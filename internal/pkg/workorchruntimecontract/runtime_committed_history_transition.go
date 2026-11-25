@@ -61,6 +61,14 @@ func ValidateRuntimeCommittedHistoryTransitionWithDiff(before, after RuntimeStat
 				return fmt.Errorf("runtime transition rewrites committed work purpose")
 			}
 		}
+		if len(after.ImplementationWork.Reopens) < len(before.ImplementationWork.Reopens) {
+			return fmt.Errorf("runtime transition removes committed work reopen")
+		}
+		for i, reopen := range before.ImplementationWork.Reopens {
+			if !runtimeRawEqual(reopen, after.ImplementationWork.Reopens[i]) {
+				return fmt.Errorf("runtime transition rewrites committed work reopen")
+			}
+		}
 		if len(after.ImplementationWork.Rounds) < len(before.ImplementationWork.Rounds) {
 			return fmt.Errorf("runtime transition removes work round")
 		}

@@ -417,6 +417,9 @@ ComparisonHash 只沿用 owner 已声明的 scratch noise 规则，不清洗耗�
 只有完整来源归属后才沿既有 typed diagnostic→resource-owner confirmation→exact repair→fresh all-of 路线；
 SM-2/3/4 没有新 transition、counter 或预算，SM-1 不变。真实 owner producer 回归不代表 live 或公开默认准入。
 
+针对 `shell/project-multi-failure-artifact-validation`（`shell/go-test-json/project-multi-failure-artifact`，`RequireBehavior = false`）：
+项目 build/test/race 失败完成受控多源孤立诊断与完整原文保全后（跳过 coverage/process 行为插桩，保留 unchanged-source 与完整断言检查），若失败为 `validation_test_failed`，Shell 过滤 `workorch_validation/` 与 `*_test.go` 后发布 `artifact_validation_failed`：命中 1..16 个 manifest-scoped deliverable 目标时发布 `failure_surface` 候选并生成 `ValidationFailureObservation`（经 File 确认后进入现有精确编辑）；命中 0 个或超过 16 个 deliverable 目标时不伪造 `TargetRefs` 或 `ValidationFailureObservation`，发布 `validation_output` 供 declared convergence 判定是否重开 `ImplementationWork`；`RequireBehavior = true` 的行为协议仍严格要求完整行为归因，未观测继续 fail-closed 为 `validation_failure_behavior_unobserved`。
+
 公开 Shell owner 在原 seal、scope、receipt miss、生命周期票与 catalog revision 核验之后选择该私有 runner；
 runner 的成功观察保持未分类；只有 owner completion 确认完整四阶段、准确 native checks、
 真实行为、原输出持久引用、清理及原 deadline 全部成立后，才署名 `behavioral` 模态。

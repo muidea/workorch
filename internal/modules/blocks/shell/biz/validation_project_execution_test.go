@@ -13,6 +13,7 @@ import (
 	"time"
 
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
+	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -569,5 +570,130 @@ func TestProjectMultiFailureArtifactAdapterFailClosedPassAndFail(t *testing.T) {
 	failObs := failed.Result.Evidence.Validation
 	if failObs.ObservationProtocolRef != shellProjectMultiFailureArtifactProtocolRef || failObs.ProofClass != "" || len(failObs.FailedChecks) == 0 {
 		t.Fatalf("failed artifact observation drifted: %+v", failObs)
+	}
+}
+
+func TestProjectMultiFailureArtifactFailureDiagnostics(t *testing.T) {
+	_, multiReqTemplate, _ := conjunctiveSourceRequirement(t)
+	artifactRecipe := runtimecontract.RuntimeValidationRecipe{
+		ID: "artifact-recipe", AdapterRef: modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact,
+		InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol, Command: "go", Args: []string{"test", "-v", "./..."}, TimeoutMillis: 60000,
+	}
+	boundReq := multiReqTemplate
+	boundReq.ValidationRecipeID = artifactRecipe.ID
+	boundReq.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(boundReq)
+	checks, ok := shellValidationCheckAttestations(artifactRecipe, boundReq)
+	if !ok {
+		t.Fatal("failed to map checks to artifact recipe")
+	}
+
+	for _, scenario := range []string{"zero-deliverable-targets", "bounded-deliverable-targets", "over-capacity-deliverable-targets"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, internal := t.TempDir(), t.TempDir()
+			target := shellValidationNativeCheckTargetRef(boundReq, checks...)
+			var assertionBody string
+			files := map[string]string{
+				"go.mod": "module fixture\ngo 1.26\n",
+				"delivery/value_test.go": `package delivery
+import "testing"
+func TestHelper(t *testing.T) {}
+`,
+			}
+			switch scenario {
+			case "zero-deliverable-targets":
+				files["delivery/value.go"] = "package delivery\nfunc Value() int { return 4 }\n"
+				assertionBody = `t.Fatalf("formatting mismatch in delivery/value.go without line number and %s:1: ignored", "delivery/value_test.go")`
+			case "bounded-deliverable-targets":
+				files["delivery/value.go"] = "package delivery\nfunc Value() int { return 4 }\n"
+				assertionBody = `t.Fatalf("lint issue at delivery/value.go:1:1: unformatted\nalso ignore delivery/value_test.go:1:1: helper\nalso ignore workorch_validation/ignored.go:1:1:")`
+			case "over-capacity-deliverable-targets":
+				var msg strings.Builder
+				for i := 0; i < 18; i++ {
+					ref := fmt.Sprintf("delivery/file_%02d.go", i)
+					files[ref] = fmt.Sprintf("package delivery\nfunc Value%02d() int { return %d }\n", i, i)
+					fmt.Fprintf(&msg, "t.Errorf(\"%s:1: unformatted\"); ", ref)
+				}
+				assertionBody = msg.String()
+			}
+			var testSrc strings.Builder
+			testSrc.WriteString("package checks\nimport (\"os\"; \"testing\")\n")
+			fmt.Fprintf(&testSrc, "func %s(t *testing.T){ %s }\n", checks[0].NativeCheckRef, assertionBody)
+			for _, c := range checks[1:] {
+				fmt.Fprintf(&testSrc, "func %s(t *testing.T){ if _, err := os.Stat(\"../../../go.mod\"); err != nil { t.Fatal(err) } }\n", c.NativeCheckRef)
+			}
+			files[target] = testSrc.String()
+			var refs []string
+			for ref, body := range files {
+				writeNativeStructureSource(t, root, ref, body)
+				refs = append(refs, ref)
+			}
+			slices.Sort(refs)
+			manifest := shellTestWorkspaceManifestBinding("artifact-diag-manifest", refs)
+			surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{artifactRecipe}, []runtimecontract.RuntimeValidationRecipe{artifactRecipe}, []runtimecontract.RuntimeValidationRecipe{artifactRecipe}, []runtimecontract.RuntimeValidationProofRequirement{boundReq}, manifest, "policy", root)
+			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+				t.Fatalf("unexpected surfaces: %+v", surfaces)
+			}
+			binding := surfaces[0].ProofRequirementBindings[0]
+			request := RuntimeCommandRequest{
+				WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				ValidationRecipeID: artifactRecipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{artifactRecipe},
+				Command: artifactRecipe.Command, Args: artifactRecipe.Args, TimeoutMillis: 60000,
+				TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+				validationProofBinding: binding,
+				ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+			}
+			if err := resolveManagedValidationRecipe(&request); err != nil {
+				t.Fatal(err)
+			}
+			execution := runtimecontract.RuntimeOperationExecutionContext{
+				WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "auth-1"},
+				Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+					ExecutionKey: runtimecontract.StableRuntimeOperationExecutionKey("ws", "run", "dispatch", "op"),
+					Fence:        1, OperationHash: "op-hash", AuthorityHash: "auth-hash",
+					ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+				},
+			}
+			failed, failErr := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+			if failErr == nil || failed.Conjunction == nil || failed.Conjunction.Complete || len(failed.Conjunction.BehaviorTargetRefs) != 0 {
+				t.Fatalf("expected incomplete artifact conjunction without behavior refs: err=%v res=%+v", failErr, failed)
+			}
+			diagStageFound := false
+			for _, st := range failed.Conjunction.Stages {
+				if st.DiagnosticSourceRef != "" {
+					diagStageFound = true
+					if st.Identity.RequireBehavior || len(st.BehaviorTargetRefs) != 0 {
+						t.Fatalf("artifact diagnostic stage unexpectedly required/carried behavior: %+v", st)
+					}
+				}
+			}
+			if !diagStageFound {
+				t.Fatal("missing isolated diagnostic stage on artifact failure")
+			}
+			diag := failed.Result.ValidationFailureDiagnostic
+			if diag == nil || diag.Class != runtimecontract.ValidationDiagnosticTestFailed || diag.Unavailability != "" ||
+				diag.OwnerCode != modulecommon.ValidationDiagnosticCodeArtifactValidationFailed || diag.TargetRejection != nil {
+				t.Fatalf("unexpected artifact validation failure diagnostic: %+v", diag)
+			}
+			obs := shellValidationFailureObservation(execution, shellevents.RuntimeExecutionAuthorization{
+				TargetRole: "deliverable_implementation", ValidationScopeTargetRefs: refs,
+			}, *diag)
+			if scenario == "bounded-deliverable-targets" {
+				if diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
+					!reflect.DeepEqual(diag.TargetRefs, []string{"delivery/value.go"}) || obs == nil || !reflect.DeepEqual(obs.CandidateTargetRefs, []string{"delivery/value.go"}) {
+					t.Fatalf("bounded deliverable diagnostic = %+v obs=%+v", diag, obs)
+				}
+			} else {
+				if diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput ||
+					len(diag.TargetRefs) != 0 || obs != nil {
+					t.Fatalf("expected validation_output with nil targets/obs for %s: diag=%+v obs=%+v", scenario, diag, obs)
+				}
+			}
+			if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(failed.Result.Evidence.Validation, binding, refs, obs, diag); err != nil {
+				t.Fatalf("contract validation failed for %s: %v", scenario, err)
+			}
+		})
 	}
 }

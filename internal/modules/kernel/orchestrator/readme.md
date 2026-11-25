@@ -985,7 +985,8 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
   `RuntimeImplementationWorkContentExcludedTargets` 携带 canonical `ExcludedTargetRefs` 并在采集阶段跳过受保护输入写入可编辑 `Snapshots`，使受保护验证输入不进入普通可写 `Snapshots`（仅显式 `InputRevision` 解锁的目标除外）；当同 CWI 上一已提交回执轮次通过 `InputRevision` 修改了某个仍处于 `ExcludedTargetRefs` 中的受保护目标时，下一轮在保持 `ExcludedTargetRefs` 写排斥的前提下，通过 `RuntimeImplementationWorkContentReviewTargets` 在同一 manifest revision 边界只读采集该目标当前全文至 `Content.ReviewSnapshots` 专供 `PreviousRoundReview` 与 `ChangeReview` 核对 `before`/`after`；scope 采集、`observeImplementationWorkScope`、working/semantic 校验与 LLM wire 往返均强制一致性。Core 不解析文件名/语言，capability owner 不选择 SM-2/SM-3/SM-4 transition；SM-1 不变。
   这是普通修改准入，不是 LLM semantic review；越界重复只走既有 bounded candidate failure，不能制造治理 ticket。
 - 验收扩展只允许与原 Goal/DoD 一致的补充和细化，并与原义务合取；不允许通过 approval、输入版本或外部参考
-  覆盖原准则。测试实现不等同于验收准则，修改输入不能从失败本身推导授权。shared contract 的
+  覆盖原准则。测试实现不等同于验收准则，修改输入不能从失败本身推导授权。
+- 若 Profile 声明的精确验证失败收敛路由设置了 `reopenImplementationWork: true`（且经 `RequiresStructuredObservation() == false`、关联 `ImplementationWorkPolicy` 与 `MaxAttempts` 校验），SM-2 在拒绝 receipt（或 `FailureInputReview` 结论为 `consistent`）后退休当前 `CoverageEvidenceBinding`（进入 `Planning` 与 `BindingRetirementLineage`）、在 `ImplementationWork.Reopens` 追加包含触发证据、路由哈希和 `AfterPurposeChoiceCount` 水位的不可变记录、清除前序 failure/directive 并将活跃 semantic generation 退入历史，从而在不擦除既有 `PurposeChoices`/`Rounds` 与预算历史的前提下重新激活同一 `ImplementationWork` 通道完成多轮修复与强制 fresh validation。shared contract 的
   `RuntimeValidationInputAddition.MatchesBinding` / `RuntimeValidationInputRepair.MatchesBinding` 对完整原始
   binding 执行唯一映射和别名冲突校验，不能在 normalization 去重后或首条匹配后认可输入维护。
   该检查仍由既有 SM-2/SM-3 owner-private transaction 消费，不新增 event、状态机、预算或组件写入入口；

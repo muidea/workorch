@@ -42,6 +42,7 @@ const (
 	ValidationDiagnosticCodeModuleManifestParseFailed = "module_manifest_parse_failed"
 	ValidationDiagnosticCodeSourceCompileFailed       = "source_compile_failed"
 	ValidationDiagnosticCodeTestFailed                = "test_failed"
+	ValidationDiagnosticCodeArtifactValidationFailed  = "artifact_validation_failed"
 	ValidationDiagnosticCodeModuleChecksumCreate      = "module_checksum_create_candidate"
 	ValidationDiagnosticCodeModuleChecksumUpdate      = "module_checksum_update_required"
 )

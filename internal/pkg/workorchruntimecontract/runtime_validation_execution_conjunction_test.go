@@ -348,3 +348,24 @@ func TestIsolatedDiagnosticsOverlapOnlyAfterTheirExactOriginalFailure(t *testing
 		t.Fatal("copy/origin facts lost on reload", err)
 	}
 }
+
+func TestRuntimeValidationNonBehaviorDiagnosticAllowsEmptyBehaviorRefs(t *testing.T) {
+	original := diagnosticExecutionFixture()
+	c := original.ExecutionConjunction
+	identities := []RuntimeValidationExecutionStageIdentity{
+		c.Stages[0].Identity,
+		{ID: c.Stages[1].Identity.ID, Scope: c.Stages[1].Identity.Scope, RequireTests: true, RequireBehavior: false},
+	}
+	c.RequiredStagesHash = StableRuntimeValidationExecutionStagesHash(identities)
+	c.Stages[1].Identity = identities[1]
+	c.Stages[1].BehaviorTargetRefs = nil
+	c.BehaviorTargetRefs = nil
+	if err := original.ValidateFailureDetails(); err != nil {
+		t.Fatalf("non-behavior diagnostic stage with empty behavior refs rejected: %v", err)
+	}
+	requireBehavior := original.Clone()
+	requireBehavior.ExecutionConjunction.Stages[1].Identity.RequireBehavior = true
+	if err := requireBehavior.ValidateFailureDetails(); err == nil {
+		t.Fatal("behavior-required diagnostic stage without behavior refs was accepted")
+	}
+}

@@ -2566,6 +2566,7 @@ func snapshotRuntimeImplementationWorkLedgerFromStored(in RuntimeImplementationW
 		}
 	}
 	out.PurposeChoices = slices.Clone(in.PurposeChoices)
+	out.Reopens = slices.Clone(in.Reopens)
 	if in.ScopePreview != nil {
 		previewCopy := in.ScopePreview.Clone()
 		out.ScopePreview = &previewCopy

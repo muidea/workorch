@@ -257,6 +257,9 @@ func validateRuntimeImplementationWorkStateComplete(definition RuntimeDefinition
 			return fmt.Errorf("implementation purpose choice has no unique original accepted order")
 		}
 	}
+	if err := validateRuntimeImplementationWorkReopens(facts, ledger, semanticSession); err != nil {
+		return err
+	}
 	if len(ledger.Rounds) == 0 {
 		if active != nil && active.ImplementationWorkCommitment != nil {
 			return fmt.Errorf("implementation dispatch has no private round ledger")
@@ -598,6 +601,83 @@ func validateImplementationWorkUnknownConsumption(dispatch RuntimeDispatchRecord
 	}
 	if consumptions != 1 {
 		return fmt.Errorf("implementation unknown physical claim requires unique original unknown consumption")
+	}
+	return nil
+}
+
+func validateRuntimeImplementationWorkReopens(facts RuntimeFacts, ledger RuntimeImplementationWorkLedger, semanticSession *runtimeSemanticValidationSession) error {
+	if len(ledger.Reopens) == 0 {
+		return nil
+	}
+	seenTriggers := map[string]bool{}
+	reopenCounts := map[string]int{}
+	lastPurposeCount := 0
+	for index, raw := range ledger.Reopens {
+		if !implementationWorkExactRef(string(raw.CoverageWorkItemID)) ||
+			!implementationWorkExactRef(string(raw.TriggerEvidenceID)) ||
+			!implementationWorkExactRef(raw.TriggerEvidenceHash) ||
+			!implementationWorkExactRef(raw.RouteID) ||
+			!implementationWorkExactRef(raw.RouteHash) {
+			return fmt.Errorf("implementation work reopen %d requires exact trigger and route identity", index)
+		}
+		if raw.AfterPurposeChoiceCount < 0 || raw.AfterPurposeChoiceCount > len(ledger.PurposeChoices) || raw.AfterPurposeChoiceCount < lastPurposeCount {
+			return fmt.Errorf("implementation work reopen %d has invalid purpose choice watermark", index)
+		}
+		lastPurposeCount = raw.AfterPurposeChoiceCount
+		triggerKey := string(raw.TriggerEvidenceID)
+		if seenTriggers[triggerKey] {
+			return fmt.Errorf("implementation work reopen %d duplicates trigger evidence", index)
+		}
+		seenTriggers[triggerKey] = true
+		cwiKey := string(raw.CoverageWorkItemID)
+		reopenCounts[cwiKey]++
+		if semanticSession != nil && semanticSession.committedPreimage != nil {
+			committed := false
+			for _, prior := range semanticSession.committedPreimage.ImplementationWork.Reopens {
+				if runtimeRawEqual(prior, raw) {
+					committed = true
+					break
+				}
+			}
+			if committed {
+				continue
+			}
+		}
+		evidenceMatches := 0
+		for _, rejected := range facts.Evidence.Rejected {
+			if rejected.ID == raw.TriggerEvidenceID && rejected.Kind == EvidenceKindValidation &&
+				StableRuntimeEvidenceFactHash(rejected) == raw.TriggerEvidenceHash {
+				evidenceMatches++
+			}
+		}
+		if evidenceMatches != 1 {
+			return fmt.Errorf("implementation work reopen %d has no unique rejected validation trigger", index)
+		}
+		declarationMatches := 0
+		var declaration RuntimeDefinitionFocus
+		for _, focus := range facts.DefinitionFocuses {
+			if len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == raw.CoverageWorkItemID {
+				declaration = focus
+				declarationMatches++
+			}
+		}
+		if declarationMatches != 1 || declaration.ImplementationWorkPolicy == nil || declaration.ValidationFailureRepairConvergence == nil {
+			return fmt.Errorf("implementation work reopen %d lacks sealed implementation/repair declaration", index)
+		}
+		convergence := declaration.ValidationFailureRepairConvergence.Normalized()
+		if reopenCounts[cwiKey] > convergence.MaxAttempts {
+			return fmt.Errorf("implementation work reopen %d exceeds sealed repair max attempts", index)
+		}
+		routeMatched := false
+		for _, route := range convergence.Routes {
+			if route.ID == raw.RouteID && StableRuntimeValidationFailureRepairRouteHash(route) == raw.RouteHash && route.ReopenImplementationWork {
+				routeMatched = true
+				break
+			}
+		}
+		if !routeMatched {
+			return fmt.Errorf("implementation work reopen %d route is not a sealed reopen route", index)
+		}
 	}
 	return nil
 }

@@ -474,3 +474,101 @@ func TestRuntimeImplementationWorkContentReviewTargetsAndSemanticValidation(t *t
 		t.Fatalf("rejected valid PurposeChoiceOnly work with ReviewSnapshots: %v", err)
 	}
 }
+
+func TestRuntimeImplementationWorkReopensInvalidatePriorTerminalPurposeAndVerifySources(t *testing.T) {
+	cwi := common.CoverageWorkItemID("cwi-1")
+	otherCWI := common.CoverageWorkItemID("cwi-other")
+	ledger := RuntimeImplementationWorkLedger{
+		PurposeChoices: []RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: cwi, ScopeRequestID: "req-1", Purpose: RuntimeImplementationWorkPurposeTerminal},
+			{CoverageWorkItemID: otherCWI, ScopeRequestID: "req-other", Purpose: RuntimeImplementationWorkPurposeTerminal},
+		},
+	}
+	if !RuntimeImplementationWorkTerminalPurposeSelected(ledger, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected initial terminal_proof before reopen")
+	}
+	ledger.Reopens = []RuntimeImplementationWorkReopen{{
+		CoverageWorkItemID:      cwi,
+		TriggerEvidenceID:       "evidence-rej-1",
+		TriggerEvidenceHash:     "hash-rej-1",
+		RouteID:                 "reopen-work",
+		RouteHash:               "hash-route-1",
+		AfterPurposeChoiceCount: len(ledger.PurposeChoices),
+	}}
+	if RuntimeImplementationWorkTerminalPurposeSelected(ledger, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected reopen to invalidate pre-reopen terminal_proof")
+	}
+	if !RuntimeImplementationWorkTerminalPurposeSelected(ledger, RuntimeSemanticPlanningLedger{}, otherCWI) {
+		t.Fatal("reopen on one CWI leaked onto another CWI")
+	}
+	ledger.PurposeChoices = append(ledger.PurposeChoices, RuntimeImplementationWorkPurposeChoice{
+		CoverageWorkItemID: cwi, ScopeRequestID: "req-2", Purpose: RuntimeImplementationWorkPurposeTerminal,
+	})
+	if !RuntimeImplementationWorkTerminalPurposeSelected(ledger, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected post-reopen terminal_proof to select terminal phase")
+	}
+
+	// Reverse-proof check on ValidateRuntimeImplementationWorkState with 0 rounds + Reopens.
+	in := workCompilerSessionFixture(t)
+	route := RuntimeValidationFailureRepairRoute{
+		ID: "reopen-work", TriggerOwnerModuleID: RuntimeModuleShell, TriggerOperationKind: RuntimeBlockKindManagedValidationSession,
+		TriggerDiagnosticClass: ValidationDiagnosticTestFailed, TriggerEvidenceTargetType: ValidationEvidenceTargetValidationOutput,
+		TriggerOwnerDiagnosticCode: "owner_check_failed", RepairEvidenceKind: EvidenceKindStateChange,
+		RepairOwnerModuleID: RuntimeModuleFile, RepairOperationKinds: []string{StepKindFileWrite},
+		RepairTargetPolicy: RuntimeOperationTargetPolicyExistingOwnerScope, RepairTargetRole: "deliverable_implementation",
+		RepairDeclarationTargetSelectorRef: "file/workspace_deliverable", RepairDeclarationTargetSelectorOwnerRef: "software-dev",
+		RepairDeclarationTargetSelectorSubjectRef: "dodItem_implementation", RepairOperationTargetSelectorRef: "workspace-relative-existing-file-target",
+		ReopenImplementationWork: true,
+	}
+	convergence := RuntimeValidationFailureRepairConvergence{
+		ID: "repair", Routes: []RuntimeValidationFailureRepairRoute{route}, RequireFreshValidation: true, MaxAttempts: 2,
+	}
+	focus := in.Sources.Focuses[0].Clone()
+	focus.ValidationFailureRepairConvergence = &convergence
+	focus = focus.Normalized()
+	rejected := EvidenceFact{ID: "ev-rej-1", Kind: EvidenceKindValidation, Revision: "ev-rev-1"}
+	state := RuntimeStateRecord{
+		Definition: in.Definition,
+		Facts: RuntimeFacts{
+			WorkspaceID:       in.Sources.WorkspaceID,
+			RunID:             in.Sources.RunID,
+			DefinitionSeed:    in.Sources.Seed,
+			DefinitionFocuses: []RuntimeDefinitionFocus{focus},
+			Evidence:          EvidenceLedger{Rejected: []EvidenceFact{rejected}},
+			Activation:        RuntimeActivationContext{ExecutionContract: in.Execution},
+		},
+		ImplementationWork: RuntimeImplementationWorkLedger{
+			Reopens: []RuntimeImplementationWorkReopen{{
+				CoverageWorkItemID:      in.Sources.Focuses[0].CoverageWorkItemIDs[0],
+				TriggerEvidenceID:       rejected.ID,
+				TriggerEvidenceHash:     StableRuntimeEvidenceFactHash(rejected),
+				RouteID:                 route.ID,
+				RouteHash:               StableRuntimeValidationFailureRepairRouteHash(route),
+				AfterPurposeChoiceCount: 0,
+			}},
+		},
+	}
+	if err := ValidateRuntimeImplementationWorkState(state.Definition, state.Facts, state.ImplementationWork, state.SemanticPlanning, nil, nil, nil, nil, state.ExecutionBudget); err != nil {
+		t.Fatalf("valid reopen with 0 rounds rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*RuntimeStateRecord){
+		"forged trigger hash": func(r *RuntimeStateRecord) { r.ImplementationWork.Reopens[0].TriggerEvidenceHash = "forged" },
+		"forged route hash":   func(r *RuntimeStateRecord) { r.ImplementationWork.Reopens[0].RouteHash = "forged" },
+		"non-reopen route": func(r *RuntimeStateRecord) {
+			f := r.Facts.DefinitionFocuses[0].Clone()
+			c := f.ValidationFailureRepairConvergence.Clone()
+			c.Routes[0].ReopenImplementationWork = false
+			f.ValidationFailureRepairConvergence = &c
+			r.Facts.DefinitionFocuses[0] = f
+			r.ImplementationWork.Reopens[0].RouteHash = StableRuntimeValidationFailureRepairRouteHash(c.Routes[0])
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := state.Clone()
+			mutate(&bad)
+			if err := ValidateRuntimeImplementationWorkState(bad.Definition, bad.Facts, bad.ImplementationWork, bad.SemanticPlanning, nil, nil, nil, nil, bad.ExecutionBudget); err == nil {
+				t.Fatalf("forged reopen %s accepted", name)
+			}
+		})
+	}
+}

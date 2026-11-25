@@ -9,8 +9,11 @@ import (
 
 func TestCommittedHistoryPreservesOriginalsAndAllowsPackingAndCurrentChanges(t *testing.T) {
 	before := RuntimeStateRecord{SemanticPlanning: RuntimeSemanticPlanningLedger{History: []RuntimeSemanticPlanningGeneration{{RetiredAtStateRevision: 8, Reason: RuntimeSemanticPlanningRetirementResourceInvalidated}}},
-		ImplementationWork: RuntimeImplementationWorkLedger{Rounds: []RuntimeImplementationWorkRound{{CompletedReceiptSetHash: "collective", Hash: "original"}}},
-		Facts:              RuntimeFacts{Evidence: EvidenceLedger{Accepted: []EvidenceFact{{ID: "z", Summary: "原始结果"}}}}}
+		ImplementationWork: RuntimeImplementationWorkLedger{
+			Rounds:  []RuntimeImplementationWorkRound{{CompletedReceiptSetHash: "collective", Hash: "original"}},
+			Reopens: []RuntimeImplementationWorkReopen{{CoverageWorkItemID: "cwi-1", TriggerEvidenceID: "ev-1", TriggerEvidenceHash: "h1", RouteID: "r1", RouteHash: "rh1", AfterPurposeChoiceCount: 1}},
+		},
+		Facts: RuntimeFacts{Evidence: EvidenceLedger{Accepted: []EvidenceFact{{ID: "z", Summary: "原始结果"}}}}}
 	// Packing validation remains a separate current-schema gate. The transition
 	// invariant preserves bodies across storage containers without rereading the
 	// semantic inputs that originally produced them.
@@ -27,6 +30,8 @@ func TestCommittedHistoryPreservesOriginalsAndAllowsPackingAndCurrentChanges(t *
 			r.SemanticPlanning.HistoryArchive.Segments[0][0].Reason = RuntimeSemanticPlanningRetirementInputRevision
 		},
 		"rehash completed round":      func(r *RuntimeStateRecord) { r.ImplementationWork.Rounds[0].Hash = "new self hash" },
+		"remove reopen":               func(r *RuntimeStateRecord) { r.ImplementationWork.Reopens = nil },
+		"rewrite reopen":              func(r *RuntimeStateRecord) { r.ImplementationWork.Reopens[0].RouteID = "rewritten" },
 		"rewritten original evidence": func(r *RuntimeStateRecord) { r.Facts.Evidence.Accepted[1].Summary = "replacement" },
 		"cross workspace":             func(r *RuntimeStateRecord) { r.Facts.WorkspaceID = "other" },
 	} {

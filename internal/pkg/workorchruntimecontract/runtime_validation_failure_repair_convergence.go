@@ -33,6 +33,7 @@ type RuntimeValidationFailureRepairConvergence struct {
 type RuntimeValidationFailureRepairRoute struct {
 	RequireInputRepair         bool `json:",omitempty"`
 	RequireInputAddition       bool `json:",omitempty"`
+	ReopenImplementationWork   bool `json:",omitempty"`
 	ID                         string
 	TriggerOwnerModuleID       string
 	TriggerOperationKind       string
@@ -178,6 +179,9 @@ func (r RuntimeValidationFailureRepairRoute) Validate() error {
 		len(r.RepairOperationKinds) != 1 || r.RepairOperationKinds[0] != RuntimeBlockKindPatchApply) {
 		return fmt.Errorf("validation input repair requires one existing-scope operation with owner pre/postimage replay proof")
 	}
+	if r.ReopenImplementationWork && (r.RequireInputAddition || r.RequireInputRepair) {
+		return fmt.Errorf("implementation work reopen cannot be combined with validation input addition or repair")
+	}
 	if r.RepairTargetRole == "" || r.RepairDeclarationTargetSelectorRef == "" || r.RepairDeclarationTargetSelectorOwnerRef == "" || r.RepairDeclarationTargetSelectorSubjectRef == "" || r.RepairOperationTargetSelectorRef == "" {
 		return fmt.Errorf("requires an independent repair target role and complete selector identity")
 	}
@@ -242,6 +246,9 @@ func (r RuntimeValidationFailureRepairRoute) MatchesTrigger(ownerModuleID, opera
 // candidates and the resource owner must confirm them first.
 func (r RuntimeValidationFailureRepairRoute) RequiresStructuredObservation() bool {
 	r = r.Normalized()
+	if r.ReopenImplementationWork {
+		return false
+	}
 	return r.RepairTargetPolicy == RuntimeOperationTargetPolicyExistingOwnerScope
 }
 
@@ -298,6 +305,9 @@ func StableRuntimeValidationFailureRepairRouteHash(value RuntimeValidationFailur
 	}
 	if value.RequireInputRepair {
 		writeHashString(h, "require-validation-input-repair/v1")
+	}
+	if value.ReopenImplementationWork {
+		writeHashString(h, "reopen-implementation-work/v1")
 	}
 	return "runtime-validation-failure-repair-route-" + hex.EncodeToString(h.Sum(nil))[:20]
 }

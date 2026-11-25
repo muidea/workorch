@@ -294,7 +294,7 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 		}
 		origins[stage.Identity.ID] = stage
 		if stage.DiagnosticSourceRef != "" || stage.BehaviorTargetRefs != nil {
-			if c.Complete || !stage.Started || stage.DiagnosticReproduction.Validate() != nil || stage.TimedOut || stage.CleanupFailed || !stage.TerminalComplete || !stage.Stdout.Complete || !stage.Stderr.Complete || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || !boundedValidationExecutionRef(stage.DiagnosticSourceRef, 512) || len(stage.BehaviorTargetRefs) == 0 || len(stage.BehaviorTargetRefs) > 64 || !reflect.DeepEqual(stage.BehaviorTargetRefs, normalizeStrings(stage.BehaviorTargetRefs)) {
+			if c.Complete || !stage.Started || stage.DiagnosticReproduction.Validate() != nil || stage.TimedOut || stage.CleanupFailed || !stage.TerminalComplete || !stage.Stdout.Complete || !stage.Stderr.Complete || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || !boundedValidationExecutionRef(stage.DiagnosticSourceRef, 512) || (stage.Identity.RequireBehavior && len(stage.BehaviorTargetRefs) == 0) || len(stage.BehaviorTargetRefs) > 64 || !reflect.DeepEqual(stage.BehaviorTargetRefs, normalizeStrings(stage.BehaviorTargetRefs)) {
 				return fmt.Errorf("diagnostic execution requires bounded source-specific behavior, never complete proof")
 			}
 			for _, ref := range stage.BehaviorTargetRefs {

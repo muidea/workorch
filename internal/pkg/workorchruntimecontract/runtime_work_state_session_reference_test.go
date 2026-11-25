@@ -78,6 +78,9 @@ func referenceWorkStateCompilerSession(definition RuntimeDefinitionContext, fact
 			return fmt.Errorf("implementation purpose choice has no unique original accepted order")
 		}
 	}
+	if err := validateRuntimeImplementationWorkReopens(facts, ledger, nil); err != nil {
+		return err
+	}
 	if len(ledger.Rounds) == 0 {
 		if active != nil && active.ImplementationWorkCommitment != nil {
 			return fmt.Errorf("implementation dispatch has no private round ledger")

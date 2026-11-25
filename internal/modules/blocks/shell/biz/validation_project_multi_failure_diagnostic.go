@@ -114,14 +114,15 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	var specs []shellProjectStageSpec
 	// The runner decoded this exact stage once. Preserve the failed native
 	// facts independently of whether every source can acquire repair behavior.
+	protocol := shellProjectMultiFailureDiagnosticProtocolRef
+	if len(request.ValidationCheckAttestations) != 0 && request.ValidationCheckAttestations[0].ObservationProtocolRef != "" {
+		protocol = request.ValidationCheckAttestations[0].ObservationProtocolRef
+	}
+	requireBehavior := shellProjectRequiresBehavior(protocol)
 	if baseline.ValidationObservation != nil {
 		observation := baseline.ValidationObservation.Clone()
 		observation.ProofClass = ""
-		if len(request.ValidationCheckAttestations) != 0 && request.ValidationCheckAttestations[0].ObservationProtocolRef != "" {
-			observation.ObservationProtocolRef = request.ValidationCheckAttestations[0].ObservationProtocolRef
-		} else {
-			observation.ObservationProtocolRef = shellProjectMultiFailureDiagnosticProtocolRef
-		}
+		observation.ObservationProtocolRef = protocol
 		baseline.ValidationObservation = &observation
 	}
 	reject := func(unavailability runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string) ([]shellProjectStageFact, []shellProjectStageSpec, *RuntimeCommandResult) {
@@ -170,9 +171,13 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	if baseline.ValidationObservation == nil || baseline.ValidationObservation.ValidateFailureDetails() != nil || baseline.ValidationObservation.FailureDetailsTruncated {
 		return reject(runtimecontract.ValidationDiagnosticAssertionsUnavailable, "validation_failure_assertions_unavailable", "native source-bound assertion bodies are missing, invalid, ambiguous or over capacity")
 	}
-	coveragePackages, err := shellIsolatedCoveragePackages(directory, request.ValidationScopeTargetRefs, "")
-	if err != nil {
-		return reject(runtimecontract.ValidationDiagnosticSourcesUnavailable, "validation_failure_scope_unavailable", "independent coverage scope could not be compiled")
+	var coveragePackages string
+	if requireBehavior {
+		var err error
+		coveragePackages, err = shellIsolatedCoveragePackages(directory, request.ValidationScopeTargetRefs, "")
+		if err != nil {
+			return reject(runtimecontract.ValidationDiagnosticSourcesUnavailable, "validation_failure_scope_unavailable", "independent coverage scope could not be compiled")
+		}
 	}
 	type job struct {
 		source runtimecontract.RuntimeValidationDiagnosticSource
@@ -199,7 +204,7 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 		go func(index int) {
 			defer joined.Done()
 			j := &jobs[index]
-			j.result = runShellProjectFailureSourceIsolated(ctx, directory, env, request, *original, baseline, j.source, j.cases, coveragePackages)
+			j.result = runShellProjectFailureSourceIsolated(ctx, directory, env, request, *original, baseline, j.source, j.cases, coveragePackages, requireBehavior)
 		}(index)
 	}
 	joined.Wait()
@@ -224,7 +229,11 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	}
 	result.Status, result.ExitCode = "failed", int64(original.ExitCode)
 	result.ValidationObservation = baseline.ValidationObservation
-	result.workspaceBehaviorTargetRefs = canonicalShellBehaviorTargets(result.workspaceBehaviorTargetRefs)
+	if len(result.workspaceBehaviorTargetRefs) != 0 {
+		result.workspaceBehaviorTargetRefs = canonicalShellBehaviorTargets(result.workspaceBehaviorTargetRefs)
+	} else {
+		result.workspaceBehaviorTargetRefs = nil
+	}
 	// Preserve the complete independently observed union. The common diagnostic
 	// candidate boundary reports overflow explicitly; dropping it here would
 	// hide a known capacity failure as missing attribution.
@@ -241,7 +250,7 @@ type shellSourceDiagnosticResult struct {
 	code, reason   string
 }
 
-func runShellProjectFailureSourceIsolated(ctx context.Context, directory string, env []string, request RuntimeCommandRequest, original shellProjectStageFact, baseline RuntimeCommandResult, source runtimecontract.RuntimeValidationDiagnosticSource, cases []string, coveragePackages string) (result shellSourceDiagnosticResult) {
+func runShellProjectFailureSourceIsolated(ctx context.Context, directory string, env []string, request RuntimeCommandRequest, original shellProjectStageFact, baseline RuntimeCommandResult, source runtimecontract.RuntimeValidationDiagnosticSource, cases []string, coveragePackages string, requireBehavior bool) (result shellSourceDiagnosticResult) {
 	fail := func(kind runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string) shellSourceDiagnosticResult {
 		result.unavailability, result.code, result.reason = kind, code, reason
 		result.targets = nil
@@ -281,33 +290,47 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 	request.ValidationScratchDirectory = scratch
 	env = managedValidationEnvironment(env, scratch)
 	sources := request.validationNativeSources
-	file, err := os.CreateTemp(request.ValidationScratchDirectory, "project-source-*.cover")
-	if err != nil {
-		return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent diagnostic scratch could not be created")
-	}
-	coveragePath := file.Name()
-	if file.Close() != nil {
-		return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent diagnostic scratch could not be closed")
-	}
-	processPath, err := prepareShellProcessBehavior(request, directory)
-	if err != nil {
-		return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent process observation could not be prepared")
-	}
+	var (
+		coveragePath string
+		processPath  string
+		args         []string
+		stageEnv     []string
+	)
 	native := path.Base(source.NativeCaseRef)
 	pkg := path.Dir(source.InputTargetRef)
 	selector := "./" + pkg
 	if pkg == "." {
 		selector = "."
 	}
-	args := []string{"test", "-coverpkg=" + coveragePackages, "-covermode=atomic", "-coverprofile=" + coveragePath, "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
-	if original.ID == "project-race" {
-		args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
+	if requireBehavior {
+		file, err := os.CreateTemp(request.ValidationScratchDirectory, "project-source-*.cover")
+		if err != nil {
+			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent diagnostic scratch could not be created")
+		}
+		coveragePath = file.Name()
+		if file.Close() != nil {
+			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent diagnostic scratch could not be closed")
+		}
+		processPath, err = prepareShellProcessBehavior(request, directory)
+		if err != nil {
+			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent process observation could not be prepared")
+		}
+		args = []string{"test", "-coverpkg=" + coveragePackages, "-covermode=atomic", "-coverprofile=" + coveragePath, "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
+		if original.ID == "project-race" {
+			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
+		}
+		args = shellProcessBehaviorArgs(args, processPath)
+		stageEnv = shellProcessBehaviorEnvironment(shellBehaviorEnvironment(env), processPath, args)
+	} else {
+		args = []string{"test", "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
+		if original.ID == "project-race" {
+			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
+		}
+		stageEnv = env
 	}
-	args = shellProcessBehaviorArgs(args, processPath)
 	spec := shellProjectStageSpec{ID: "project-diagnostic-" + strings.TrimPrefix(source.SourceRef, "shell-project-source-"), Scope: "diagnostic-source:" + source.SourceRef, Args: args, JSON: true}
 	spec.NativeSources = []runtimecontract.RuntimeValidationDiagnosticSource{source}
 	result.spec = &spec
-	stageEnv := shellProcessBehaviorEnvironment(shellBehaviorEnvironment(env), processPath, args)
 	stage, _ := runShellProjectStageWithBudget(ctx, directory, stageEnv, spec, request.projectRawBudget)
 	if stage.Started {
 		stage.DiagnosticOriginStageID = original.ID
@@ -351,16 +374,24 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 		}
 	}
 	result.stage = &stage
-	output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.ValidationScopeTargetRefs)
-	_ = attachShellWorkspaceBehavior(&output, request, directory, coveragePath)
-	after, sourceErr := shellProjectSourceSetHash(directory)
-	if sourceErr != nil || after != original.SourceAfter || len(output.workspaceBehaviorTargetRefs) == 0 || output.workspaceProcessBehaviorError != nil || ctx.Err() != nil {
-		return fail(runtimecontract.ValidationDiagnosticBehaviorUnobserved, "validation_failure_behavior_unobserved", "independent execution lacks complete unchanged-source implementation behavior")
+	if requireBehavior {
+		output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.ValidationScopeTargetRefs)
+		_ = attachShellWorkspaceBehavior(&output, request, directory, coveragePath)
+		after, sourceErr := shellProjectSourceSetHash(directory)
+		if sourceErr != nil || after != original.SourceAfter || len(output.workspaceBehaviorTargetRefs) == 0 || output.workspaceProcessBehaviorError != nil || ctx.Err() != nil {
+			return fail(runtimecontract.ValidationDiagnosticBehaviorUnobserved, "validation_failure_behavior_unobserved", "independent execution lacks complete unchanged-source implementation behavior")
+		}
+		stage.BehaviorTargetRefs = slices.Clone(output.workspaceBehaviorTargetRefs)
+		result.targets = slices.Clone(output.workspaceBehaviorTargetRefs)
+	} else {
+		after, sourceErr := shellProjectSourceSetHash(directory)
+		if sourceErr != nil || after != original.SourceAfter || ctx.Err() != nil {
+			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent execution lacks complete unchanged-source verification")
+		}
+		stage.BehaviorTargetRefs = nil
+		result.targets = nil
 	}
 	stage.DiagnosticSourceRef = source.SourceRef
-	stage.BehaviorTargetRefs = slices.Clone(output.workspaceBehaviorTargetRefs)
-
-	result.targets = slices.Clone(output.workspaceBehaviorTargetRefs)
 	return result
 }
 

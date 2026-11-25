@@ -226,3 +226,95 @@ func TestRuntimeValidationFailureRepairConvergenceIsSealedAcrossProfileAndDefini
 		t.Fatal("mutable CoverageFocus must not carry Profile validation repair convergence")
 	}
 }
+
+func TestValidationFailureRepairRouteReopenImplementationWorkContractAndProfileValidation(t *testing.T) {
+	route := testValidationFailureRepairRoute("reopen-work", ValidationDiagnosticTestFailed, ValidationEvidenceTargetValidationOutput)
+	route.RepairTargetPolicy = RuntimeOperationTargetPolicyExistingOwnerScope
+	route.RepairOperationTargetSelectorRef = "workspace-relative-existing-file-target"
+	route.ReopenImplementationWork = true
+
+	if route.RequiresStructuredObservation() {
+		t.Fatal("reopenImplementationWork route must not require preexisting structured target observation")
+	}
+	withoutReopen := route.Clone()
+	withoutReopen.ReopenImplementationWork = false
+	if StableRuntimeValidationFailureRepairRouteHash(route) == StableRuntimeValidationFailureRepairRouteHash(withoutReopen) {
+		t.Fatal("route hash did not bind ReopenImplementationWork")
+	}
+	if err := route.Validate(); err != nil {
+		t.Fatalf("valid reopen route rejected: %v", err)
+	}
+	for _, edit := range []func(*RuntimeValidationFailureRepairRoute){
+		func(r *RuntimeValidationFailureRepairRoute) {
+			r.RequireInputAddition = true
+			r.RepairTargetPolicy = RuntimeOperationTargetPolicyProspectiveOwnerTarget
+		},
+		func(r *RuntimeValidationFailureRepairRoute) {
+			r.RequireInputRepair = true
+			r.RepairOperationKinds = []string{RuntimeBlockKindPatchApply}
+		},
+	} {
+		invalid := route.Clone()
+		edit(&invalid)
+		if err := invalid.Validate(); err == nil {
+			t.Fatal("reopen route combined with input addition/repair was accepted")
+		}
+	}
+
+	policy := RuntimeImplementationWorkPolicy{
+		ProtocolRef:                          RuntimeImplementationWorkProtocolV1,
+		OwnerModuleID:                        RuntimeModuleFile,
+		AllowedOperations:                    []RuntimeOperationVariantRef{{Kind: StepKindFileWrite}, {Kind: RuntimeBlockKindPatchApply, VariantID: "file_write"}},
+		AllowedTargetPolicies:                []RuntimeOperationTargetPolicy{RuntimeOperationTargetPolicyExistingOwnerScope, RuntimeOperationTargetPolicyProspectiveOwnerTarget},
+		TargetSelectorRef:                    "file/workspace_deliverable",
+		TargetSelectorOwnerRef:               "software-dev",
+		TargetSelectorSubjectRef:             "dodItem_implementation",
+		ProspectiveTargetAllOfConstraintRefs: []string{"workspace-relative-path"},
+		MaxRepeatedWorkStates:                2,
+		MaxTargetsPerRound:                   4,
+		RequireFreshObservation:              true,
+		RequireFreshValidation:               true,
+		ProtectValidationInputs:              true,
+	}
+	profile := RuntimeProfileContract{
+		ID: "software-dev",
+		EvidenceRequirements: []RuntimeProfileEvidenceRequirement{{
+			ID: "*", Scope: "dodItem",
+			RequiredEvidenceKinds:    []string{EvidenceKindValidation},
+			AcceptedStepKinds:        []string{RuntimeBlockKindManagedValidationSession},
+			ImplementationWorkPolicy: &policy,
+			ValidationFailureRepairConvergence: &RuntimeValidationFailureRepairConvergence{
+				ID: "dod-repair", Routes: []RuntimeValidationFailureRepairRoute{route},
+				RequireFreshValidation: true, MaxAttempts: 2,
+			},
+		}},
+	}
+	if err := ValidateRuntimeProfileContracts([]RuntimeProfileContract{profile}); err != nil {
+		t.Fatalf("valid reopen profile rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*RuntimeProfileContract){
+		"missing implementation policy": func(p *RuntimeProfileContract) {
+			p.EvidenceRequirements[0].ImplementationWorkPolicy = nil
+		},
+		"owner mismatch": func(p *RuntimeProfileContract) {
+			next := policy.Clone()
+			next.AllowedOperations = []RuntimeOperationVariantRef{{Kind: StepKindGitWrite, VariantID: "commit"}}
+			next.OwnerModuleID = RuntimeModuleGit
+			p.EvidenceRequirements[0].ImplementationWorkPolicy = &next
+		},
+		"operation outside policy": func(p *RuntimeProfileContract) {
+			next := policy.Clone()
+			next.AllowedOperations = []RuntimeOperationVariantRef{{Kind: StepKindFileWrite}}
+			p.EvidenceRequirements[0].ImplementationWorkPolicy = &next
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := profile
+			invalid.EvidenceRequirements = append([]RuntimeProfileEvidenceRequirement(nil), profile.EvidenceRequirements...)
+			mutate(&invalid)
+			if err := ValidateRuntimeProfileContracts([]RuntimeProfileContract{invalid}); err == nil {
+				t.Fatalf("invalid reopen profile %s accepted", name)
+			}
+		})
+	}
+}

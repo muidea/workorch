@@ -152,6 +152,18 @@ func writeRuntimeDiagnosticSourceReviewHash(h interface{ Write([]byte) (int, err
 	}
 }
 
+func runtimeValidationBindingRequiresBehavior(binding RuntimeValidationProofRequirementBinding) bool {
+	if binding.InputReview == nil || binding.InputReview.ExecutionPlan == nil {
+		return true
+	}
+	for _, stage := range binding.InputReview.ExecutionPlan.Stages {
+		if stage.Identity.RequireBehavior {
+			return true
+		}
+	}
+	return false
+}
+
 // Reverse proof against the immutable owner binding, not a current inventory.
 // Core compares opaque identities only; native parsing and actual attribution
 // remain the capability owner's responsibility.
@@ -199,10 +211,18 @@ func ValidateRuntimeValidationDiagnosticExecution(observation RuntimeValidationO
 			return fmt.Errorf("diagnostic execution changed sealed protocol or stages")
 		}
 	}
+	hasPlan := binding.InputReview != nil && binding.InputReview.ExecutionPlan != nil
+	requireBehavior := runtimeValidationBindingRequiresBehavior(binding)
 	var targets []string
 	for _, stage := range c.Stages {
 		if stage.DiagnosticSourceRef == "" {
 			continue
+		}
+		if hasPlan && stage.Identity.RequireBehavior != requireBehavior {
+			return fmt.Errorf("diagnostic stage behavior requirement differs from sealed execution plan")
+		}
+		if requireBehavior && len(stage.BehaviorTargetRefs) == 0 {
+			return fmt.Errorf("diagnostic stage requires behavior target attribution")
 		}
 		if !runtimeValidationSourceMatches(c, binding, stage.DiagnosticSourceRef, "") {
 			return fmt.Errorf("diagnostic execution source is absent from owner inventory")
@@ -260,7 +280,7 @@ func ValidateRuntimeValidationDiagnosticFailureObservation(observation *RuntimeV
 	if failure == nil {
 		return nil
 	}
-	if observation == nil || observation.ExecutionConjunction == nil || observation.ExecutionConjunction.Complete || len(observation.ExecutionConjunction.BehaviorTargetRefs) == 0 {
+	if observation == nil || observation.ExecutionConjunction == nil || observation.ExecutionConjunction.Complete {
 		return fmt.Errorf("diagnostic failure requires original independently attributed source execution")
 	}
 	hasSources := false
@@ -289,8 +309,28 @@ func ValidateRuntimeValidationDiagnosticFailureObservation(observation *RuntimeV
 	if len(requiredSources) == 0 || !reflect.DeepEqual(normalizeStrings(requiredSources), normalizeStrings(observedSources)) {
 		return fmt.Errorf("repair requires the complete original failed source union, not partial behavior")
 	}
-	if !reflect.DeepEqual(failure.CandidateTargetRefs, observation.ExecutionConjunction.BehaviorTargetRefs) {
-		return fmt.Errorf("diagnostic failure candidates differ from original independently attributed source union")
+	requireBehavior := runtimeValidationBindingRequiresBehavior(binding)
+	if requireBehavior {
+		if len(observation.ExecutionConjunction.BehaviorTargetRefs) == 0 || !reflect.DeepEqual(failure.CandidateTargetRefs, observation.ExecutionConjunction.BehaviorTargetRefs) {
+			return fmt.Errorf("diagnostic failure candidates differ from original independently attributed source union")
+		}
+		return nil
+	}
+	if len(observation.ExecutionConjunction.BehaviorTargetRefs) != 0 {
+		if !reflect.DeepEqual(failure.CandidateTargetRefs, observation.ExecutionConjunction.BehaviorTargetRefs) {
+			return fmt.Errorf("diagnostic failure candidates differ from original independently attributed source union")
+		}
+		return nil
+	}
+	if diagnostic == nil || len(failure.CandidateTargetRefs) == 0 || failure.DiagnosticClass != diagnostic.Class ||
+		!sameStrings(failure.CandidateTargetRefs, diagnostic.TargetRefs) ||
+		failure.DiagnosticHash != StableRuntimeValidationFailureObservationDiagnosticHash(*diagnostic, scope) {
+		return fmt.Errorf("diagnostic failure candidates differ from typed owner diagnostic or sealed scope")
+	}
+	for _, ref := range failure.CandidateTargetRefs {
+		if !slices.Contains(scope, ref) {
+			return fmt.Errorf("diagnostic failure target %q is outside sealed scope", ref)
+		}
 	}
 	return nil
 }

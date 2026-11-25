@@ -385,3 +385,94 @@ func TestDiagnosticStorageOmissionPreservesHistoryButNeverRepairAuthority(t *tes
 		}
 	}
 }
+
+func TestDiagnosticNonBehaviorPlanAllowsEmptyBehaviorAndValidatesTypedDiagnostic(t *testing.T) {
+	binding, _ := diagnosticSourceReviewFixture(t)
+	original := diagnosticExecutionFixture()
+	c := original.ExecutionConjunction
+	for i := range c.Stages {
+		c.Stages[i].Stdout.Storage = &RuntimeValidationOutputStorage{Reference: "owner-stdout"}
+		c.Stages[i].Stderr.Storage = &RuntimeValidationOutputStorage{Reference: "owner-stderr"}
+	}
+	identities := []RuntimeValidationExecutionStageIdentity{
+		c.Stages[0].Identity,
+		{ID: c.Stages[1].Identity.ID, Scope: c.Stages[1].Identity.Scope, RequireTests: true, RequireBehavior: false},
+	}
+	c.RequiredStagesHash = StableRuntimeValidationExecutionStagesHash(identities)
+	c.Stages[0].FailedSourceRefs = []string{binding.InputReview.DiagnosticSources[0].SourceRef}
+	c.Stages[1].Identity = identities[1]
+	c.Stages[1].DiagnosticSourceRef = binding.InputReview.DiagnosticSources[0].SourceRef
+	c.Stages[1].BehaviorTargetRefs = nil
+	c.BehaviorTargetRefs = nil
+	original.RecipeID = binding.ValidationRecipeID
+	for i := range binding.CheckAttestations {
+		binding.CheckAttestations[i].ObservationProtocolRef = c.ProtocolRef
+		binding.CheckAttestations[i].ExecutionStagesHash = c.RequiredStagesHash
+	}
+	plan := &RuntimeValidationExecutionPlan{
+		Stages: []RuntimeValidationPlannedStage{
+			{Identity: identities[0], Command: "owner-tool", Args: []string{"test"}, RequiredCheckRefs: nil},
+			{Identity: identities[1], Command: "owner-tool", Args: []string{"test"}, RequiredCheckRefs: slices.Clone(binding.RequiredCheckRefs)},
+		},
+	}
+	binding.InputReview.ExecutionPlan = plan
+	binding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+
+	scope := []string{"deliverable.go"}
+	diagnostic := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticTestFailed,
+		OwnerCode:                     "non_behavior_check_failed",
+		Reason:                        "format check failed",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetFailureSurface,
+		Stage:                         c.Stages[1].Identity.ID,
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "owner-tool",
+		ExitCode:                      1,
+		TargetRefs:                    []string{"deliverable.go"},
+	}
+	failure := RuntimeValidationFailureObservation{
+		DiagnosticClass:     diagnostic.Class,
+		CandidateTargetRefs: []string{"deliverable.go"},
+		DiagnosticHash:      StableRuntimeValidationFailureObservationDiagnosticHash(diagnostic, scope),
+	}
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, scope, &failure, &diagnostic); err != nil {
+		t.Fatalf("valid non-behavior failure observation rejected: %v", err)
+	}
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, scope, nil, &diagnostic); err != nil {
+		t.Fatalf("non-behavior failure without structured target observation rejected: %v", err)
+	}
+
+	// Spoofing RequireBehavior=false in ExecutionConjunction against a RequireBehavior=true plan must fail closed.
+	behaviorPlanBinding := binding.Clone()
+	behaviorIdentities := []RuntimeValidationExecutionStageIdentity{
+		c.Stages[0].Identity,
+		{ID: c.Stages[1].Identity.ID, Scope: c.Stages[1].Identity.Scope, RequireTests: true, RequireBehavior: true},
+	}
+	for i := range behaviorPlanBinding.CheckAttestations {
+		behaviorPlanBinding.CheckAttestations[i].ExecutionStagesHash = StableRuntimeValidationExecutionStagesHash(behaviorIdentities)
+	}
+	behaviorPlanBinding.InputReview.ExecutionPlan.Stages[1].Identity.RequireBehavior = true
+	behaviorPlanBinding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*behaviorPlanBinding.InputReview, behaviorPlanBinding)
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, behaviorPlanBinding, scope, &failure, &diagnostic); err == nil {
+		t.Fatal("spoofed non-behavior diagnostic accepted against behavior-required execution plan")
+	}
+
+	// Missing plan on binding defaults fail-closed to requireBehavior=true.
+	noPlanBinding := binding.Clone()
+	noPlanBinding.InputReview.ExecutionPlan = nil
+	noPlanBinding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*noPlanBinding.InputReview, noPlanBinding)
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, noPlanBinding, scope, &failure, &diagnostic); err == nil {
+		t.Fatal("binding without execution plan allowed empty behavior target refs")
+	}
+
+	// Out-of-scope or mismatched diagnostic targets must still be rejected.
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, []string{"other.go"}, &failure, &diagnostic); err == nil {
+		t.Fatal("out-of-scope candidate accepted")
+	}
+	mismatched := failure.Clone()
+	mismatched.CandidateTargetRefs = []string{"other.go"}
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, []string{"deliverable.go", "other.go"}, &mismatched, &diagnostic); err == nil {
+		t.Fatal("mismatched diagnostic candidate accepted")
+	}
+}

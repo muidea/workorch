@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	runtimeCWIReopenReasonValidationFailureRepairRequired = "validation_failure_repair_required"
-	runtimeCWIReopenReasonValidationFailureRepairSettled  = "validation_failure_repair_settled"
-	runtimeValidationFailureRepairSealRepair              = "repair"
-	runtimeValidationFailureRepairSealFreshValidation     = "fresh_validation"
+	runtimeCWIReopenReasonValidationFailureRepairRequired             = "validation_failure_repair_required"
+	runtimeCWIReopenReasonValidationFailureRepairSettled              = "validation_failure_repair_settled"
+	runtimeCWIReopenReasonValidationFailureImplementationWorkReopened = "validation_failure_implementation_work_reopened"
+	runtimeValidationFailureRepairSealRepair                          = "repair"
+	runtimeValidationFailureRepairSealFreshValidation                 = "fresh_validation"
 )
 
 // Both pre-dispatch infeasibility and a rejected repair receipt retire the same
@@ -129,6 +130,9 @@ func openRuntimeValidationFailureRepairGeneration(aggregate *RuntimeAggregate, f
 		// generation. The validation owner must publish an exact bounded
 		// observation and the resource owner must confirm it first.
 		return false, nil
+	}
+	if trigger.route.ReopenImplementationWork {
+		return reopenImplementationWorkFromValidationFailure(aggregate, trigger)
 	}
 	if aggregate.Facts.Repair.Exhausted || aggregate.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts {
 		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
@@ -1104,4 +1108,147 @@ func runtimeValidationFailureRepairReopenReason(item runtimecontract.RuntimeCove
 		return ""
 	}
 	return strings.TrimSpace(item.ReopenLineage[len(item.ReopenLineage)-1].Normalized().Reason)
+}
+
+func reopenImplementationWorkFromValidationFailure(aggregate *RuntimeAggregate, trigger runtimeValidationFailureRepairTrigger) (bool, error) {
+	if aggregate == nil {
+		return false, common.ErrInvalidArgument
+	}
+	reopenCount := 0
+	for _, existing := range aggregate.ImplementationWork.Reopens {
+		if existing.CoverageWorkItemID == trigger.coverageID {
+			reopenCount++
+		}
+	}
+	if aggregate.Facts.Repair.Exhausted || aggregate.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts || reopenCount >= trigger.convergence.MaxAttempts {
+		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	declaration, found, err := runtimeDefinitionFocusForCoverage(aggregate.Facts.DefinitionFocuses, trigger.coverageID)
+	if err != nil {
+		return false, err
+	}
+	if !found || declaration.ImplementationWorkPolicy == nil {
+		return false, fmt.Errorf("%w: implementation work reopen requires declared implementationWorkPolicy", common.ErrConflict)
+	}
+	currentWork, err := CurrentRuntimeImplementationWorkReservation(*aggregate)
+	if err != nil {
+		return false, err
+	}
+	if currentWork != nil {
+		return false, fmt.Errorf("%w: cannot reopen implementation work while a round is outstanding", common.ErrConflict)
+	}
+	for _, round := range aggregate.ImplementationWork.Rounds {
+		if round.CoverageWorkItemID == trigger.coverageID && round.FailedReceiptHash != "" {
+			return false, fmt.Errorf("%w: failed implementation work round cannot reopen", common.ErrConflict)
+		}
+	}
+
+	facts := aggregate.Facts.Normalized()
+	coverageIndex := runtimeCWICoverageIndex(facts.Coverage, trigger.coverageID)
+	if coverageIndex < 0 {
+		return false, fmt.Errorf("%w: validation failure reopen references unknown coverage %q", common.ErrConflict, trigger.coverageID)
+	}
+	item := facts.Coverage[coverageIndex]
+	if item.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound || item.CurrentBindingRef == nil ||
+		item.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+		return false, fmt.Errorf("%w: implementation work reopen requires one current unsatisfied binding", common.ErrConflict)
+	}
+	previousFocusID := facts.Focus.ID
+	carriedRepair := facts.Repair.Normalized()
+	bindingRef := item.CurrentBindingRef.Clone()
+
+	if err := retireRuntimeValidationRepairBinding(
+		aggregate,
+		trigger.coverageID,
+		bindingRef,
+		string(trigger.fact.ID),
+		runtimeCWIReopenReasonValidationFailureImplementationWorkReopened,
+	); err != nil {
+		return false, err
+	}
+
+	retireFocusScopedPrerequisites(&aggregate.Facts, previousFocusID)
+	aggregate.Facts.Resources.TargetSelection = nil
+	aggregate.Facts.Resources.TargetSnapshots = nil
+	aggregate.Facts.Resources.FailureTarget = nil
+	aggregate.Facts.Feasibility = nil
+	aggregate.Facts.Failure = nil
+	aggregate.Facts.RepairDirective = nil
+	carriedRepair.FocusID = aggregate.Facts.Focus.ID
+	carriedRepair.SliceID = aggregate.Facts.Focus.SliceID
+	carriedRepair.ActiveGap = nil
+	aggregate.Facts.Repair = carriedRepair.Normalized()
+	aggregate.Facts = aggregate.Facts.Normalized()
+
+	work := aggregate.ImplementationWork.Clone()
+	work.ScopePreview = nil
+	work.Reopens = append(work.Reopens, runtimecontract.RuntimeImplementationWorkReopen{
+		CoverageWorkItemID:      trigger.coverageID,
+		TriggerEvidenceID:       trigger.fact.ID,
+		TriggerEvidenceHash:     runtimecontract.StableRuntimeEvidenceFactHash(trigger.fact),
+		RouteID:                 trigger.route.ID,
+		RouteHash:               runtimecontract.StableRuntimeValidationFailureRepairRouteHash(trigger.route),
+		AfterPurposeChoiceCount: len(work.PurposeChoices),
+	})
+	aggregate.ImplementationWork = work
+
+	if err := retireSemanticPlanningGenerationForBindingRetirement(aggregate, trigger.coverageID, string(trigger.fact.ID)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func retireSemanticPlanningGenerationForBindingRetirement(aggregate *RuntimeAggregate, coverageID common.CoverageWorkItemID, triggerRef string) error {
+	if aggregate == nil {
+		return common.ErrInvalidArgument
+	}
+	ledger := runtimecontract.SnapshotSemanticPlanningLedgerWithSharedHistory(aggregate.SemanticPlanning)
+	if ledger.Phase == runtimecontract.RuntimeSemanticPlanningRequired {
+		return nil
+	}
+	if ledger.Phase == runtimecontract.RuntimeSemanticPlanningFailed {
+		return fmt.Errorf("%w: failed semantic planning generation cannot be reopened", common.ErrConflict)
+	}
+	if ledger.Manifest == nil {
+		return fmt.Errorf("%w: semantic planning generation has no manifest", common.ErrConflict)
+	}
+	if aggregate.ActiveDispatch != nil {
+		return fmt.Errorf("%w: semantic planning generation cannot retire an active dispatch", common.ErrConflict)
+	}
+	if err := ledger.ValidateHistoryStorage(); err != nil {
+		return err
+	}
+	index := runtimeCWICoverageIndex(aggregate.Facts.Coverage, coverageID)
+	if index < 0 || aggregate.Facts.Coverage[index].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStatePlanning ||
+		len(aggregate.Facts.Coverage[index].BindingRetirementLineage) == 0 {
+		return fmt.Errorf("%w: binding retirement semantic reset requires planning state with retirement lineage", common.ErrConflict)
+	}
+	snapshot := ledger.WithoutHistory().CloneRaw()
+	history := runtimecontract.RuntimeSemanticPlanningGeneration{
+		RetiredAtStateRevision: aggregate.StateRevision + 1,
+		Reason:                 runtimecontract.RuntimeSemanticPlanningRetirementCWIReopened,
+		ReopenedCoverageIDs:    []common.CoverageWorkItemID{coverageID},
+		ReopenTriggerRefs:      []string{triggerRef},
+		Snapshot:               snapshot,
+	}
+	newLedger := runtimecontract.RuntimeSemanticPlanningLedger{
+		FailureInputReview:     ledger.FailureInputReview.Clone(),
+		SchemaVersion:          ledger.SchemaVersion,
+		Phase:                  runtimecontract.RuntimeSemanticPlanningRequired,
+		DefinitionSeedHash:     ledger.DefinitionSeedHash,
+		CatalogRefreshAttempts: ledger.CatalogRefreshAttempts,
+		History:                ledger.History, HistoryArchive: ledger.HistoryArchive,
+	}
+	appended, err := newLedger.AppendHistory(history)
+	if err != nil {
+		return err
+	}
+	if err := retireSemanticPlanningRequestSessions(aggregate, ledger, runtimeCWIReopenReasonValidationFailureImplementationWorkReopened); err != nil {
+		return err
+	}
+	aggregate.SemanticPlanning = appended
+	return nil
 }

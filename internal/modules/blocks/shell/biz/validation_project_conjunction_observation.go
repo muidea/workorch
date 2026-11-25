@@ -50,7 +50,7 @@ func shellProjectConjunctionObservation(fact shellProjectConjunctionFact, expect
 			if !found {
 				return runtimecontract.RuntimeValidationExecutionConjunction{}, fmt.Errorf("diagnostic stage has no pre-execution specification")
 			}
-			identity = runtimecontract.RuntimeValidationExecutionStageIdentity{ID: spec.ID, Scope: spec.Scope, RequireTests: true, RequireBehavior: true}
+			identity = runtimecontract.RuntimeValidationExecutionStageIdentity{ID: spec.ID, Scope: spec.Scope, RequireTests: true, RequireBehavior: requireBehavior}
 		} else if index >= len(expected) {
 			return runtimecontract.RuntimeValidationExecutionConjunction{}, fmt.Errorf("unknown additional execution stage")
 		}

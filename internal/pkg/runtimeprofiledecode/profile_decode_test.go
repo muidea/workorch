@@ -4,7 +4,7 @@ import "testing"
 
 func TestDecodePreservesNestedProfileContractValues(t *testing.T) {
 	repairRoute := map[string]any{
-		"id": "route", "requireInputAddition": true, "requireInputRepair": true,
+		"id": "route", "requireInputAddition": true, "requireInputRepair": true, "reopenImplementationWork": true,
 		"triggerOwnerModuleId": "trigger", "triggerOperationKind": "operation", "triggerDiagnosticClass": "diagnostic",
 		"triggerEvidenceTargetType": "target", "triggerOwnerDiagnosticCode": "code", "repairEvidenceKind": "repair",
 		"repairOwnerModuleId": "repair-owner", "repairOperationKinds": []any{"operation"}, "repairTargetPolicy": "target",
@@ -67,8 +67,12 @@ func TestDecodePreservesNestedProfileContractValues(t *testing.T) {
 	if err := ValidateInputShape(input); err != nil {
 		t.Fatalf("valid Profile rejected: %v", err)
 	}
-	if decodedEvidence.ValidationFailureRepairConvergence.Routes[0].TriggerDiagnosticClass != "diagnostic" {
+	if decodedEvidence.ValidationFailureRepairConvergence.Routes[0].TriggerDiagnosticClass != "diagnostic" ||
+		!decodedEvidence.ValidationFailureRepairConvergence.Routes[0].ReopenImplementationWork {
 		t.Fatal("nested repair policy field was lost")
+	}
+	if ValidationFailureRepairRouteHasExactShape(map[string]any{"reopenImplementationWork": "yes"}) {
+		t.Fatal("non-bool reopenImplementationWork accepted")
 	}
 }
 

@@ -260,6 +260,8 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 					output.ValidationObservation = diagnostic.ValidationObservation
 					output.workspaceBehaviorTargetRefs = diagnostic.workspaceBehaviorTargetRefs
 					if diagnostic.ValidationFailureDiagnostic == nil {
+						diagnostic.Args, diagnostic.FailureCode = spec.Args, ""
+						diagnostic.Stage = spec.ID
 						attachShellValidationFailureDiagnostic(diagnostic, request, "go", stage.ExitCode, false, false, stageErr)
 					}
 					output.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
@@ -285,7 +287,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 				attributed = append(attributed, stage.BehaviorTargetRefs...)
 			}
 		}
-		if hasSources {
+		if hasSources && len(attributed) != 0 {
 			behavior = canonicalShellBehaviorTargets(attributed)
 		}
 	}

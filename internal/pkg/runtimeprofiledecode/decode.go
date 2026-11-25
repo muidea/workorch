@@ -199,7 +199,8 @@ func validationFailureRepairRoutes(value any) []runtimecontract.RuntimeValidatio
 		}
 		ret = append(ret, runtimecontract.RuntimeValidationFailureRepairRoute{
 			ID: String(raw["id"]), RequireInputAddition: Bool(raw["requireInputAddition"]), RequireInputRepair: Bool(raw["requireInputRepair"]),
-			TriggerOwnerModuleID: String(raw["triggerOwnerModuleId"]), TriggerOperationKind: String(raw["triggerOperationKind"]),
+			ReopenImplementationWork: Bool(raw["reopenImplementationWork"]),
+			TriggerOwnerModuleID:     String(raw["triggerOwnerModuleId"]), TriggerOperationKind: String(raw["triggerOperationKind"]),
 			TriggerDiagnosticClass: String(raw["triggerDiagnosticClass"]), TriggerEvidenceTargetType: String(raw["triggerEvidenceTargetType"]),
 			TriggerOwnerDiagnosticCode: String(raw["triggerOwnerDiagnosticCode"]), RepairEvidenceKind: String(raw["repairEvidenceKind"]),
 			RepairOwnerModuleID: String(raw["repairOwnerModuleId"]), RepairOperationKinds: Strings(raw["repairOperationKinds"]),
@@ -269,7 +270,7 @@ func validationFailureRepairRouteHasExactShape(raw map[string]any) bool {
 			if _, ok := value.(string); !ok {
 				return false
 			}
-		case "requireInputAddition", "requireInputRepair":
+		case "requireInputAddition", "requireInputRepair", "reopenImplementationWork":
 			if _, ok := value.(bool); !ok {
 				return false
 			}

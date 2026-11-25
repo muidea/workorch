@@ -977,7 +977,7 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						t.Fatalf("dodItem validation failure repair convergence = %+v", repair)
 					}
 					routes, ok := repair["routes"].([]any)
-					if !ok || len(routes) != 7 {
+					if !ok || len(routes) != 9 {
 						t.Fatalf("dodItem validation failure repair routes = %+v", repair["routes"])
 					}
 					routesByID := make(map[string]map[string]any, len(routes))
@@ -1010,9 +1010,10 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						targetType      string
 						ownerCode       string
 					}{
-						"module-manifest-parse-to-file-edit": {diagnosticClass: "validation_build_failed", targetType: "failure_surface", ownerCode: "module_manifest_parse_failed"},
-						"source-compile-to-file-edit":        {diagnosticClass: "validation_build_failed", targetType: "failure_surface", ownerCode: "source_compile_failed"},
-						"test-failure-to-file-edit":          {diagnosticClass: "validation_test_failed", targetType: "behavior_evidence", ownerCode: "test_failed"},
+						"module-manifest-parse-to-file-edit":       {diagnosticClass: "validation_build_failed", targetType: "failure_surface", ownerCode: "module_manifest_parse_failed"},
+						"source-compile-to-file-edit":              {diagnosticClass: "validation_build_failed", targetType: "failure_surface", ownerCode: "source_compile_failed"},
+						"test-failure-to-file-edit":                {diagnosticClass: "validation_test_failed", targetType: "behavior_evidence", ownerCode: "test_failed"},
+						"artifact-validation-failure-to-file-edit": {diagnosticClass: "validation_test_failed", targetType: "failure_surface", ownerCode: "artifact_validation_failed"},
 					}
 					for routeID, expected := range expectedRoutes {
 						route := routesByID[routeID]
@@ -1031,6 +1032,21 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						}
 						assertStringListContains(t, operationKinds, "file/edit")
 					}
+					reopen := routesByID["artifact-validation-failure-to-implementation-work"]
+					reopenKinds, _ := reopen["repairOperationKinds"].([]any)
+					if reopen["triggerOwnerModuleId"] != "blocks/shell" || reopen["triggerOperationKind"] != "validation/managed_session" ||
+						reopen["triggerDiagnosticClass"] != "validation_test_failed" || reopen["triggerEvidenceTargetType"] != "validation_output" ||
+						reopen["triggerOwnerDiagnosticCode"] != "artifact_validation_failed" || reopen["repairEvidenceKind"] != "state_change" ||
+						reopen["repairOwnerModuleId"] != "blocks/file" || reopen["repairTargetPolicy"] != "existing_owner_scope" ||
+						reopen["repairTargetRole"] != "deliverable_implementation" || reopen["repairDeclarationTargetSelectorRef"] != "file/workspace_deliverable" ||
+						reopen["repairDeclarationTargetSelectorOwnerRef"] != "software-dev" || reopen["repairDeclarationTargetSelectorSubjectRef"] != "dodItem_implementation" ||
+						reopen["repairOperationTargetSelectorRef"] != "workspace-relative-existing-file-target" ||
+						reopen["reopenImplementationWork"] != true || reopen["requireInputAddition"] == true || reopen["requireInputRepair"] == true ||
+						len(reopenKinds) != 2 {
+						t.Fatalf("dodItem artifact reopen route = %+v", reopen)
+					}
+					assertStringListContains(t, reopenKinds, "file/edit")
+					assertStringListContains(t, reopenKinds, "file/write")
 					for _, spec := range []struct{ id, code, policy, selector, operation string }{
 						{"module-checksum-missing-to-file-write", "module_checksum_create_candidate", "prospective_owner_target", "workspace-relative-new-file-target", "file/write"},
 						{"module-checksum-incomplete-to-file-edit", "module_checksum_update_required", "existing_owner_scope", "workspace-relative-existing-file-target", "file/edit"},

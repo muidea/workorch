@@ -155,6 +155,7 @@ func RuntimeConvergenceProgressEqual(left, right RuntimeAggregate) bool {
 		len(left.PrerequisiteInvalidations) != len(right.PrerequisiteInvalidations) ||
 		len(left.ImplementationWork.Rounds) != len(right.ImplementationWork.Rounds) ||
 		len(left.ImplementationWork.PurposeChoices) != len(right.ImplementationWork.PurposeChoices) ||
+		len(left.ImplementationWork.Reopens) != len(right.ImplementationWork.Reopens) ||
 		(left.ImplementationWork.ScopePreview == nil) != (right.ImplementationWork.ScopePreview == nil) ||
 		strings.TrimSpace(left.Facts.EvidenceRevision) != strings.TrimSpace(right.Facts.EvidenceRevision) ||
 		(left.Facts.Failure == nil) != (right.Facts.Failure == nil) ||

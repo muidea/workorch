@@ -415,6 +415,34 @@ func ValidateRuntimeProfileContracts(values []RuntimeProfileContract) error {
 				if err := item.ValidationFailureRepairConvergence.Validate(); err != nil {
 					return fmt.Errorf("runtime profile evidence requirement %q: %w", item.ID, err)
 				}
+				for _, rawRoute := range item.ValidationFailureRepairConvergence.Routes {
+					route := rawRoute.Normalized()
+					if !route.ReopenImplementationWork {
+						continue
+					}
+					if item.ImplementationWorkPolicy == nil {
+						return fmt.Errorf("runtime profile evidence requirement %q route %q reopens implementation work without implementationWorkPolicy", item.ID, route.ID)
+					}
+					workPolicy := item.ImplementationWorkPolicy.Normalized()
+					if workPolicy.OwnerModuleID != route.RepairOwnerModuleID {
+						return fmt.Errorf("runtime profile evidence requirement %q route %q repair owner %q differs from implementation work owner %q", item.ID, route.ID, route.RepairOwnerModuleID, workPolicy.OwnerModuleID)
+					}
+					if !workPolicy.RequireFreshValidation {
+						return fmt.Errorf("runtime profile evidence requirement %q route %q reopens implementation work without fresh validation", item.ID, route.ID)
+					}
+					for _, kind := range route.RepairOperationKinds {
+						allowed := false
+						for _, op := range workPolicy.AllowedOperations {
+							if op.Kind == kind {
+								allowed = true
+								break
+							}
+						}
+						if !allowed {
+							return fmt.Errorf("runtime profile evidence requirement %q route %q operation %q is outside implementationWorkPolicy allowedOperations", item.ID, route.ID, kind)
+						}
+					}
+				}
 			}
 			selectorRef, selectorOwnerRef, selectorSubjectRef := ResolveRuntimeProfileTargetSelectorIdentity(profile.ID, item)
 			for _, ownerFact := range item.RequiredOwnerFacts {

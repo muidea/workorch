@@ -89,7 +89,7 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 			}
 		}
 	}
-	if parsedRepair == nil || len(parsedRepair.Routes) != 7 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 2 {
+	if parsedRepair == nil || len(parsedRepair.Routes) != 9 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 2 {
 		t.Fatalf("builtin software-dev repair convergence was not parsed into the admission candidate: %+v", parsedRepair)
 	}
 	addition, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticOutputInconclusive, runtimecontract.ValidationEvidenceTargetValidationOutput, "validation_workspace_behavior_unobserved")
@@ -110,6 +110,7 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 		{runtimecontract.ValidationDiagnosticBuildFailed, runtimecontract.ValidationEvidenceTargetFailureSurface, "module_manifest_parse_failed", false, ""},
 		{runtimecontract.ValidationDiagnosticBuildFailed, runtimecontract.ValidationEvidenceTargetFailureSurface, "source_compile_failed", false, ""},
 		{runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetBehaviorEvidence, "test_failed", false, ""},
+		{runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetFailureSurface, "artifact_validation_failed", false, ""},
 		{runtimecontract.ValidationDiagnosticDependencyMismatch, runtimecontract.ValidationEvidenceTargetDependencyContract, "module_checksum_update_required", false, "go.sum"},
 		{runtimecontract.ValidationDiagnosticDependencyMismatch, runtimecontract.ValidationEvidenceTargetDependencyContract, "module_checksum_create_candidate", true, "go.sum"},
 	}
@@ -131,6 +132,11 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 		if expected.candidate != "" && !reflect.DeepEqual(route.RepairDeclarationTargetSelectorCandidateRefs, []string{expected.candidate}) {
 			t.Fatalf("checksum repair escaped its exact candidate: %+v", route)
 		}
+	}
+	if _, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetValidationOutput, "artifact_validation_failed"); !found {
+		t.Fatal("artifact validation reopen route missing during admission")
+	} else if reopen, _ := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetValidationOutput, "artifact_validation_failed"); !reopen.ReopenImplementationWork || reopen.RequireInputAddition || reopen.RequireInputRepair || reopen.RequiresStructuredObservation() || reopen.RepairOwnerModuleID != runtimecontract.RuntimeModuleFile || reopen.RepairTargetPolicy != runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope || len(reopen.RepairOperationKinds) != 2 {
+		t.Fatalf("artifact reopen route invalid during admission: %+v", reopen)
 	}
 	_, dependencyMisrouted := parsedRepair.RouteForTrigger(
 		runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession,

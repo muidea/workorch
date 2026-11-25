@@ -46,10 +46,34 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 	var targetRejection *runtimemodel.RuntimeValidationFailureTargetRejection
 	targetCandidatesValid := true
 	workspaceBehavior := class == runtimemodel.ValidationDiagnosticTestFailed && shellRequiresWorkspaceBehavior(request)
+	artifactProject := class == runtimemodel.ValidationDiagnosticTestFailed && shellRequestUsesArtifactProjectProtocol(request)
 	if shellValidationDiagnosticMayIdentifyImplementationEffect(class) && !workspaceBehavior {
 		targetRefs, targetCandidatesValid = shellValidationDiagnosticTargetCandidates(*output, request, execCommand, class)
-		if !targetCandidatesValid {
+		if !targetCandidatesValid && !artifactProject {
 			targetRejection = &runtimemodel.RuntimeValidationFailureTargetRejection{Code: runtimemodel.RuntimeFailureTargetsOverCapacity, CandidateCount: len(targetRefs), Limit: runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs}
+			targetRefs = nil
+		}
+	}
+	if artifactProject {
+		deliverables := make([]string, 0, len(targetRefs))
+		for _, ref := range targetRefs {
+			if !strings.HasSuffix(ref, "_test.go") && !strings.HasPrefix(ref, "workorch_validation/") {
+				deliverables = append(deliverables, ref)
+			}
+		}
+		targetRejection = nil
+		targetCandidatesValid = true
+		if output.OutputTruncated {
+			ownerCode = "validation_test_failure_unattributed"
+			targetType = runtimemodel.ValidationEvidenceTargetValidationOutput
+			targetRefs = nil
+		} else if len(deliverables) > 0 && len(deliverables) <= runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs {
+			ownerCode = shellcommon.ValidationDiagnosticCodeArtifactValidationFailed
+			targetType = runtimemodel.ValidationEvidenceTargetFailureSurface
+			targetRefs = deliverables
+		} else {
+			ownerCode = shellcommon.ValidationDiagnosticCodeArtifactValidationFailed
+			targetType = runtimemodel.ValidationEvidenceTargetValidationOutput
 			targetRefs = nil
 		}
 	}
@@ -367,6 +391,18 @@ func shellDiagnosticOperationKind(request RuntimeCommandRequest) string {
 		return runtimemodel.RuntimeBlockKindManagedValidationSession
 	}
 	return runtimemodel.StepKindShellCommand
+}
+
+func shellRequestUsesArtifactProjectProtocol(request RuntimeCommandRequest) bool {
+	if len(request.ValidationCheckAttestations) == 0 {
+		return false
+	}
+	for _, attestation := range request.ValidationCheckAttestations {
+		if attestation.ObservationProtocolRef != shellProjectMultiFailureArtifactProtocolRef {
+			return false
+		}
+	}
+	return true
 }
 
 func allowedShellValidationDiagnosticClass(value string) string {

@@ -1214,3 +1214,361 @@ func (r unacceptedRepairSnapshotRepository) Load(ctx context.Context, ws common.
 	}
 	return a, nil
 }
+
+func runtimeReopenImplementationWorkConvergenceForTest(
+	maxAttempts int,
+	diagnosticClass, targetType, ownerCode string,
+) (runtimecontract.RuntimeValidationFailureRepairConvergence, runtimecontract.RuntimeImplementationWorkPolicy) {
+	route := runtimeValidationFailureRepairRouteForTest("route-reopen-impl-work", diagnosticClass, targetType)
+	route.ReopenImplementationWork = true
+	route.TriggerOwnerDiagnosticCode = ownerCode
+	route.RepairOwnerModuleID = runtimecontract.RuntimeModuleFile
+	route.RepairOperationKinds = []string{runtimecontract.StepKindFileEdit}
+	route.RepairTargetPolicy = runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope
+	route.RepairDeclarationTargetSelectorCandidateRefs = nil
+	policy := runtimecontract.RuntimeImplementationWorkPolicy{
+		ProtocolRef:              runtimecontract.RuntimeImplementationWorkProtocolV1,
+		OwnerModuleID:            runtimecontract.RuntimeModuleFile,
+		AllowedOperations:        []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileEdit}},
+		AllowedTargetPolicies:    []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope},
+		TargetSelectorRef:        runtimecontract.RuntimeImplementationWorkFileWorkspaceDeliverableSelectorRef,
+		TargetSelectorOwnerRef:   "test-profile",
+		TargetSelectorSubjectRef: "dodItem_implementation",
+		MaxRepeatedWorkStates:    2,
+		MaxTargetsPerRound:       1,
+		RequireFreshObservation:  true,
+		RequireFreshValidation:   true,
+		ProtectValidationInputs:  true,
+	}.Normalized()
+	convergence := runtimecontract.RuntimeValidationFailureRepairConvergence{
+		ID:                     "dod-reopen-repair",
+		RequireFreshValidation: true,
+		MaxAttempts:            maxAttempts,
+		Routes:                 []runtimecontract.RuntimeValidationFailureRepairRoute{route},
+	}.Normalized()
+	return convergence, policy
+}
+
+func applyReopenImplementationWorkPolicyForTest(
+	aggregate *RuntimeAggregate,
+	policy runtimecontract.RuntimeImplementationWorkPolicy,
+	convergence *runtimecontract.RuntimeValidationFailureRepairConvergence,
+) {
+	if len(aggregate.Facts.Activation.ExecutionContract.ProfileContracts) == 0 {
+		profileConvergence := convergence
+		if profileConvergence == nil && len(aggregate.Facts.DefinitionFocuses) != 0 {
+			profileConvergence = aggregate.Facts.DefinitionFocuses[0].ValidationFailureRepairConvergence
+		}
+		var copiedConvergence *runtimecontract.RuntimeValidationFailureRepairConvergence
+		if profileConvergence != nil {
+			copied := profileConvergence.Normalized()
+			copiedConvergence = &copied
+		}
+		copyPolicy := policy.Clone()
+		aggregate.Facts.Activation.ExecutionContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{
+			{
+				ID: "test-profile",
+				EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{
+					{
+						ID: "*", Scope: "dodItem",
+						RequiredEvidenceKinds:              []string{runtimecontract.EvidenceKindValidation},
+						AcceptedStepKinds:                  []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+						ImplementationWorkPolicy:           &copyPolicy,
+						ValidationFailureRepairConvergence: copiedConvergence,
+					},
+				},
+			},
+		}
+	} else {
+		for i := range aggregate.Facts.Activation.ExecutionContract.ProfileContracts {
+			profile := &aggregate.Facts.Activation.ExecutionContract.ProfileContracts[i]
+			for j := range profile.EvidenceRequirements {
+				copyPolicy := policy.Clone()
+				profile.EvidenceRequirements[j].ImplementationWorkPolicy = &copyPolicy
+				if convergence != nil {
+					copied := convergence.Normalized()
+					profile.EvidenceRequirements[j].ValidationFailureRepairConvergence = &copied
+				}
+			}
+		}
+	}
+	for i := range aggregate.Facts.DefinitionFocuses {
+		copyPolicy := policy.Clone()
+		aggregate.Facts.DefinitionFocuses[i].ImplementationWorkPolicy = &copyPolicy
+		if convergence != nil {
+			copied := convergence.Normalized()
+			aggregate.Facts.DefinitionFocuses[i].ValidationFailureRepairConvergence = &copied
+		}
+	}
+	aggregate.Facts = aggregate.Facts.Normalized()
+}
+
+func TestRejectedValidationReopenImplementationWorkDirectAndIdempotent(t *testing.T) {
+	convergence, policy := runtimeReopenImplementationWorkConvergenceForTest(
+		2,
+		runtimecontract.ValidationDiagnosticBuildFailed,
+		runtimecontract.ValidationEvidenceTargetValidationOutput,
+		"owner_check_failed",
+	)
+	aggregate := runtimeValidationFailureRepairAggregateForTest(t, convergence, func(a *RuntimeAggregate) {
+		applyReopenImplementationWorkPolicyForTest(a, policy, nil)
+	})
+	repository := &durableRuntimeStateRepository{aggregate: aggregate}
+	coordinator, err := NewDispatchCoordinator(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := sealCandidateForTest(t, repository, validationCandidate())
+	evidence := runtimeRejectedValidationEvidenceForTest(
+		t, sealed, "event-validation-reopen-direct", runtimecontract.ValidationDiagnosticBuildFailed,
+	)
+	evidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetValidationOutput
+	evidence.Failure.ValidationDiagnostic.OwnerCode = "owner_check_failed"
+	evidence.Failure.ValidationDiagnostic.TargetRefs = nil
+	attachRuntimeTestOwnerReceipt(t, &repository.aggregate, &evidence)
+
+	committed, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := committed.Aggregate
+	if err := got.Validate(); err != nil {
+		t.Fatalf("reopened aggregate invalid: %v", err)
+	}
+	if len(got.ImplementationWork.Reopens) != 1 {
+		t.Fatalf("expected 1 reopen entry, got %+v", got.ImplementationWork.Reopens)
+	}
+	reopen := got.ImplementationWork.Reopens[0]
+	if len(got.Facts.Evidence.Rejected) != 1 {
+		t.Fatalf("expected 1 rejected validation fact, got %+v", got.Facts.Evidence.Rejected)
+	}
+	wantTrigger := got.Facts.Evidence.Rejected[0]
+	if reopen.CoverageWorkItemID != "cwi-1" || reopen.TriggerEvidenceID != wantTrigger.ID ||
+		reopen.TriggerEvidenceHash != runtimecontract.StableRuntimeEvidenceFactHash(wantTrigger) ||
+		reopen.RouteID != "route-reopen-impl-work" || reopen.AfterPurposeChoiceCount != 0 {
+		t.Fatalf("unexpected reopen ledger entry: %+v", reopen)
+	}
+	if got.Facts.Failure != nil || got.Facts.RepairDirective != nil ||
+		got.Facts.Resources.FailureTarget != nil || got.Facts.Feasibility != nil {
+		t.Fatalf("reopen left stale failure/repair state: failure=%+v directive=%+v target=%+v feasibility=%+v",
+			got.Facts.Failure, got.Facts.RepairDirective, got.Facts.Resources.FailureTarget, got.Facts.Feasibility)
+	}
+	if got.Facts.Coverage[0].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStatePlanning ||
+		got.Facts.Coverage[0].CurrentBindingRef != nil {
+		t.Fatalf("reopen did not retire binding back to planning: %+v", got.Facts.Coverage[0])
+	}
+	if got.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired {
+		t.Fatalf("expected semantic planning reset to required, got %s", got.SemanticPlanning.Phase)
+	}
+	if !RuntimeImplementationWorkPurposePending(got) {
+		t.Fatal("reopened CWI should be implementation-work purpose pending")
+	}
+	if got.Facts.Repair.RepairAttempts != 1 || got.Facts.Repair.ValidationOnlyRetries != 0 || got.Facts.Repair.Exhausted {
+		t.Fatalf("unexpected repair accounting after reopen: %+v", got.Facts.Repair)
+	}
+
+	reducedFacts, reducedDecision, err := reduceRuntimeAggregateWithDirective(got, got.Facts, &got.Decision.AuthoritySnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reducedFacts.RepairDirective != nil || reducedDecision.State == runtimecontract.ConvergenceStateFailed {
+		t.Fatalf("reduction with retained RepairAttempts synthesized directive or failed: directive=%+v decision=%+v",
+			reducedFacts.RepairDirective, reducedDecision)
+	}
+
+	revision := got.StateRevision
+	duplicate, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil || duplicate.Disposition != CommitDispositionDuplicate ||
+		duplicate.Aggregate.StateRevision != revision || len(duplicate.Aggregate.ImplementationWork.Reopens) != 1 {
+		t.Fatalf("duplicate commit mutated reopened state: res=%+v err=%v", duplicate, err)
+	}
+	restarted, err := NewDispatchCoordinator(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedDup, err := restarted.commitEvidence(context.Background(), evidence)
+	if err != nil || restartedDup.Disposition != CommitDispositionDuplicate ||
+		restartedDup.Aggregate.StateRevision != revision || len(restartedDup.Aggregate.ImplementationWork.Reopens) != 1 {
+		t.Fatalf("restarted duplicate mutated reopened state: res=%+v err=%v", restartedDup, err)
+	}
+}
+
+func TestRejectedValidationReopenImplementationWorkAfterFailureInputReview(t *testing.T) {
+	repository, _, evidence, _ := runtimeFailureInputReviewFixture(t, false, true, true)
+	route := runtimeValidationFailureRepairRouteForTest(
+		"route-reopen-after-review",
+		evidence.Failure.ValidationDiagnostic.Class,
+		evidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType,
+	)
+	route.TriggerOwnerDiagnosticCode = evidence.Failure.ValidationDiagnostic.OwnerCode
+	route.ReopenImplementationWork = true
+	route.RepairOwnerModuleID = runtimecontract.RuntimeModuleFile
+	route.RepairOperationKinds = []string{runtimecontract.StepKindFileEdit}
+	route.RepairTargetPolicy = runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope
+	route.RepairDeclarationTargetSelectorCandidateRefs = nil
+
+	_, policy := runtimeReopenImplementationWorkConvergenceForTest(
+		2,
+		evidence.Failure.ValidationDiagnostic.Class,
+		evidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType,
+		evidence.Failure.ValidationDiagnostic.OwnerCode,
+	)
+	baseConvergence := repository.aggregate.Facts.DefinitionFocuses[0].ValidationFailureRepairConvergence
+	if baseConvergence == nil {
+		t.Fatal("expected fixture definition focus to carry validation failure repair convergence")
+	}
+	convergence := baseConvergence.Clone()
+	convergence.Routes = []runtimecontract.RuntimeValidationFailureRepairRoute{route}
+	convergence = convergence.Normalized()
+	applyReopenImplementationWorkPolicyForTest(&repository.aggregate, policy, &convergence)
+
+	coordinator, err := NewDispatchCoordinator(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviewed.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FailureInputReview before reopen, got phase=%s failure=%+v reopens=%d",
+			reviewed.Aggregate.SemanticPlanning.Phase, reviewed.Aggregate.Facts.Failure, len(reviewed.Aggregate.ImplementationWork.Reopens))
+	}
+
+	_, updated := runtimeSubmitFailureInputReportForTest(t, repository, runtimecontract.RuntimeValidationInputConsistent)
+	if err := updated.Validate(); err != nil {
+		t.Fatalf("reopened aggregate invalid after FailureInputReview: %v", err)
+	}
+	if updated.SemanticPlanning.FailureInputReview != nil {
+		t.Fatalf("FailureInputReview remained open after consistent reopen: %+v", updated.SemanticPlanning.FailureInputReview)
+	}
+	if len(updated.ImplementationWork.Reopens) != 1 || updated.ImplementationWork.Reopens[0].RouteID != route.ID {
+		t.Fatalf("consistent FailureInputReview did not append reopen: %+v", updated.ImplementationWork.Reopens)
+	}
+	if updated.Facts.Failure != nil || updated.Facts.RepairDirective != nil ||
+		updated.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired ||
+		!RuntimeImplementationWorkPurposePending(updated) {
+		t.Fatalf("reopened state after consistent FailureInputReview is inconsistent: failure=%+v directive=%+v phase=%s pending=%v",
+			updated.Facts.Failure, updated.Facts.RepairDirective, updated.SemanticPlanning.Phase, RuntimeImplementationWorkPurposePending(updated))
+	}
+}
+
+func TestRejectedValidationReopenImplementationWorkRespectsMaxAttempts(t *testing.T) {
+	convergence, policy := runtimeReopenImplementationWorkConvergenceForTest(
+		1,
+		runtimecontract.ValidationDiagnosticBuildFailed,
+		runtimecontract.ValidationEvidenceTargetValidationOutput,
+		"owner_check_failed",
+	)
+
+	t.Run("repair attempts exhausted", func(t *testing.T) {
+		aggregate := runtimeValidationFailureRepairAggregateForTest(t, convergence, func(a *RuntimeAggregate) {
+			applyReopenImplementationWorkPolicyForTest(a, policy, nil)
+			a.Facts.Repair.RepairAttempts = 1
+		})
+		repository := &durableRuntimeStateRepository{aggregate: aggregate}
+		coordinator, err := NewDispatchCoordinator(repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed := sealCandidateForTest(t, repository, validationCandidate())
+		evidence := runtimeRejectedValidationEvidenceForTest(
+			t, sealed, "event-validation-reopen-attempt-exhausted", runtimecontract.ValidationDiagnosticBuildFailed,
+		)
+		evidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetValidationOutput
+		evidence.Failure.ValidationDiagnostic.OwnerCode = "owner_check_failed"
+		evidence.Failure.ValidationDiagnostic.TargetRefs = nil
+		attachRuntimeTestOwnerReceipt(t, &repository.aggregate, &evidence)
+
+		committed, err := coordinator.commitEvidence(context.Background(), evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := committed.Aggregate
+		if got.Decision.State != runtimecontract.ConvergenceStateFailed || got.Decision.Terminal == nil ||
+			got.Decision.Terminal.Code != "validation_failure_repair_exhausted" || !got.Facts.Repair.Exhausted ||
+			len(got.ImplementationWork.Reopens) != 0 {
+			t.Fatalf("expected repair exhaustion without reopen: state=%s terminal=%+v repair=%+v reopens=%d",
+				got.Decision.State, got.Decision.Terminal, got.Facts.Repair, len(got.ImplementationWork.Reopens))
+		}
+	})
+
+	t.Run("reopen count exhausted across focus rebinds", func(t *testing.T) {
+		firstAgg := runtimeValidationFailureRepairAggregateForTest(t, convergence, func(a *RuntimeAggregate) {
+			applyReopenImplementationWorkPolicyForTest(a, policy, nil)
+		})
+		firstRepo := &durableRuntimeStateRepository{aggregate: firstAgg}
+		firstCoord, err := NewDispatchCoordinator(firstRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstSealed := sealCandidateForTest(t, firstRepo, validationCandidate())
+		firstEvidence := runtimeRejectedValidationEvidenceForTest(
+			t, firstSealed, "event-validation-reopen-first", runtimecontract.ValidationDiagnosticBuildFailed,
+		)
+		firstEvidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetValidationOutput
+		firstEvidence.Failure.ValidationDiagnostic.OwnerCode = "owner_check_failed"
+		firstEvidence.Failure.ValidationDiagnostic.TargetRefs = nil
+		attachRuntimeTestOwnerReceipt(t, &firstRepo.aggregate, &firstEvidence)
+
+		firstCommitted, err := firstCoord.commitEvidence(context.Background(), firstEvidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(firstCommitted.Aggregate.ImplementationWork.Reopens) != 1 {
+			t.Fatalf("expected 1 initial reopen entry, got %+v", firstCommitted.Aggregate.ImplementationWork.Reopens)
+		}
+
+		secondAgg := runtimeValidationFailureRepairAggregateForTest(t, convergence, func(a *RuntimeAggregate) {
+			applyReopenImplementationWorkPolicyForTest(a, policy, nil)
+		})
+		secondAgg.CompletedDispatches = append([]runtimecontract.RuntimeDispatchRecord(nil), firstCommitted.Aggregate.CompletedDispatches...)
+		secondAgg.OperationReceipts = append([]runtimecontract.RuntimeOperationReceipt(nil), firstCommitted.Aggregate.OperationReceipts...)
+		secondAgg.ProcessedEventIDs = append([]string(nil), firstCommitted.Aggregate.ProcessedEventIDs...)
+		secondAgg.CandidateAttempts = append([]runtimecontract.RuntimeCandidateAttemptRecord(nil), firstCommitted.Aggregate.CandidateAttempts...)
+		secondAgg.CandidateRequestSessions = append([]runtimecontract.RuntimeCandidateRequestSession(nil), firstCommitted.Aggregate.CandidateRequestSessions...)
+		secondAgg.ExecutionBudget = firstCommitted.Aggregate.ExecutionBudget.Clone()
+		secondAgg.EvidenceSequence = firstCommitted.Aggregate.EvidenceSequence
+		secondAgg.Facts.Evidence = runtimecontract.EvidenceLedger{
+			Accepted: append([]runtimecontract.EvidenceFact(nil), firstCommitted.Aggregate.Facts.Evidence.Accepted...),
+			Rejected: append([]runtimecontract.EvidenceFact(nil), firstCommitted.Aggregate.Facts.Evidence.Rejected...),
+		}
+		secondAgg.Facts.EvidenceRevision = firstCommitted.Aggregate.Facts.EvidenceRevision
+		secondAgg.ImplementationWork.Reopens = append([]runtimecontract.RuntimeImplementationWorkReopen(nil), firstCommitted.Aggregate.ImplementationWork.Reopens...)
+		secondAgg.Facts.Repair.RepairAttempts = 0
+		facts, decision, err := ReduceRuntimeStateWithDirective(secondAgg.Facts, nil, secondAgg.CoverageProofLineage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secondAgg.Facts, secondAgg.Decision = facts, decision
+		if err := secondAgg.Validate(); err != nil {
+			t.Fatalf("second aggregate pre-dispatch invalid: %v", err)
+		}
+
+		repository := &durableRuntimeStateRepository{aggregate: secondAgg}
+		coordinator, err := NewDispatchCoordinator(repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed := sealCandidateForTest(t, repository, validationCandidate())
+		evidence := runtimeRejectedValidationEvidenceForTest(
+			t, sealed, "event-validation-reopen-count-exhausted", runtimecontract.ValidationDiagnosticBuildFailed,
+		)
+		evidence.Failure.ValidationDiagnostic.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetValidationOutput
+		evidence.Failure.ValidationDiagnostic.OwnerCode = "owner_check_failed"
+		evidence.Failure.ValidationDiagnostic.TargetRefs = nil
+		attachRuntimeTestOwnerReceipt(t, &repository.aggregate, &evidence)
+
+		committed, err := coordinator.commitEvidence(context.Background(), evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := committed.Aggregate
+		if got.Decision.State != runtimecontract.ConvergenceStateFailed || got.Decision.Terminal == nil ||
+			got.Decision.Terminal.Code != "validation_failure_repair_exhausted" || !got.Facts.Repair.Exhausted ||
+			len(got.ImplementationWork.Reopens) != 1 {
+			t.Fatalf("expected reopen count exhaustion across focus rebinds: state=%s terminal=%+v repair=%+v reopens=%d",
+				got.Decision.State, got.Decision.Terminal, got.Facts.Repair, len(got.ImplementationWork.Reopens))
+		}
+	})
+}

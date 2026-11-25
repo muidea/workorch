@@ -20,6 +20,20 @@ type RuntimeImplementationWorkLedger struct {
 	// ScopePreview 仅封存只读需求/观察；模型 purpose 被 SM-2 接受前不是 effect round。
 	ScopePreview   *RuntimeImplementationWorkScopePreview
 	PurposeChoices []RuntimeImplementationWorkPurposeChoice
+	Reopens        []RuntimeImplementationWorkReopen `json:",omitempty"`
+}
+
+// RuntimeImplementationWorkReopen records an immutable SM-2 reopening of
+// ImplementationWork triggered by a declared validation-failure repair route.
+// It invalidates earlier non-revision PurposeChoices for that CWI without
+// erasing prior rounds or choices from history.
+type RuntimeImplementationWorkReopen struct {
+	CoverageWorkItemID      common.CoverageWorkItemID
+	TriggerEvidenceID       common.EvidenceRecordID
+	TriggerEvidenceHash     string
+	RouteID                 string
+	RouteHash               string
+	AfterPurposeChoiceCount int
 }
 
 type RuntimeImplementationWorkScopePreview struct {
@@ -137,6 +151,7 @@ type RuntimeImplementationWorkReceiptSet struct {
 func (l RuntimeImplementationWorkLedger) Clone() RuntimeImplementationWorkLedger {
 	l.Rounds = cloneRuntimeStateRawSlice(l.Rounds, func(r RuntimeImplementationWorkRound) RuntimeImplementationWorkRound { return r.Clone() })
 	l.PurposeChoices = slices.Clone(l.PurposeChoices)
+	l.Reopens = slices.Clone(l.Reopens)
 	if l.ScopePreview != nil {
 		copy := l.ScopePreview.Clone()
 		l.ScopePreview = &copy

@@ -237,7 +237,7 @@ func completeEvidenceDispatch(
 	// while the initial validation (which has no rejected source fact) remains
 	// outside the validation-only retry budget.
 	facts = recordAuthorizedValidationOnlyRetry(facts, nextDecision,
-		admission.Evidence.Status == ExecutionEvidenceStatusRejected && !repairSurfaceConfirmationPending)
+		admission.Evidence.Status == ExecutionEvidenceStatusRejected && !repairSurfaceConfirmationPending && !RuntimeImplementationWorkPurposePending(*aggregate))
 	aggregate.Facts = facts
 	aggregate.Decision = nextDecision
 	return nil

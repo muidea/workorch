@@ -443,6 +443,12 @@ func RuntimeImplementationWorkTerminalPurposeSelected(w RuntimeImplementationWor
 	if pending != nil {
 		return false
 	}
+	reopenedAfter := 0
+	for _, reopen := range w.Reopens {
+		if reopen.CoverageWorkItemID == cwi && reopen.AfterPurposeChoiceCount > reopenedAfter {
+			reopenedAfter = reopen.AfterPurposeChoiceCount
+		}
+	}
 	inputRevisionScopes := make(map[string]struct{})
 	for _, r := range w.Rounds {
 		if r.CoverageWorkItemID == cwi && r.ScopeRequest.InputRevision != nil {
@@ -450,8 +456,8 @@ func RuntimeImplementationWorkTerminalPurposeSelected(w RuntimeImplementationWor
 		}
 	}
 	last := RuntimeImplementationWorkPurpose("")
-	for _, p := range w.PurposeChoices {
-		if p.CoverageWorkItemID != cwi {
+	for idx, p := range w.PurposeChoices {
+		if idx < reopenedAfter || p.CoverageWorkItemID != cwi {
 			continue
 		}
 		if _, isRevision := inputRevisionScopes[p.ScopeRequestID]; isRevision {

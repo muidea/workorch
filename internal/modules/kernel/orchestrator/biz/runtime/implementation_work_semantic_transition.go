@@ -93,10 +93,11 @@ func reduceImplementationWork(a RuntimeAggregate) (runtimecontract.RuntimeDecisi
 		if err != nil {
 			return runtimecontract.RuntimeDecision{}, false, err
 		}
-		if pending != nil {
-			// The committed conflict owns input maintenance until its work binding
-			// is sealed. Retained repair counters are audit/budget facts, not a new
-			// generic missing-evidence directive that can preempt this transaction.
+		if pending != nil || RuntimeImplementationWorkPurposePending(a) {
+			// Pending input maintenance or reopened/pending implementation work owns the
+			// transaction until its work binding or terminal choice is sealed. Retained
+			// repair counters are audit/budget facts, not a new generic missing-evidence
+			// directive that can preempt this transaction.
 			decision, err := validationOutputDecision(runtimecontract.RuntimeDecision{Focus: a.Facts.Focus}, a.Facts)
 			return decision, true, err
 		}

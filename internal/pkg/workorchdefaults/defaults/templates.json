@@ -1227,6 +1227,48 @@
                     "repairDeclarationTargetSelectorCandidateRefs": [],
                     "repairOperationTargetSelectorRef": "workspace-relative-new-file-target",
                     "requireInputAddition": true
+                  },
+                  {
+                    "id": "artifact-validation-failure-to-file-edit",
+                    "triggerOwnerModuleId": "blocks/shell",
+                    "triggerOperationKind": "validation/managed_session",
+                    "triggerDiagnosticClass": "validation_test_failed",
+                    "triggerEvidenceTargetType": "failure_surface",
+                    "triggerOwnerDiagnosticCode": "artifact_validation_failed",
+                    "repairEvidenceKind": "state_change",
+                    "repairOwnerModuleId": "blocks/file",
+                    "repairOperationKinds": [
+                      "file/edit"
+                    ],
+                    "repairTargetPolicy": "existing_owner_scope",
+                    "repairTargetRole": "deliverable_implementation",
+                    "repairDeclarationTargetSelectorRef": "file/workspace_deliverable",
+                    "repairDeclarationTargetSelectorOwnerRef": "software-dev",
+                    "repairDeclarationTargetSelectorSubjectRef": "dodItem_repair",
+                    "repairDeclarationTargetSelectorCandidateRefs": [],
+                    "repairOperationTargetSelectorRef": "workspace-relative-existing-file-target"
+                  },
+                  {
+                    "id": "artifact-validation-failure-to-implementation-work",
+                    "triggerOwnerModuleId": "blocks/shell",
+                    "triggerOperationKind": "validation/managed_session",
+                    "triggerDiagnosticClass": "validation_test_failed",
+                    "triggerEvidenceTargetType": "validation_output",
+                    "triggerOwnerDiagnosticCode": "artifact_validation_failed",
+                    "repairEvidenceKind": "state_change",
+                    "repairOwnerModuleId": "blocks/file",
+                    "repairOperationKinds": [
+                      "file/edit",
+                      "file/write"
+                    ],
+                    "repairTargetPolicy": "existing_owner_scope",
+                    "repairTargetRole": "deliverable_implementation",
+                    "repairDeclarationTargetSelectorRef": "file/workspace_deliverable",
+                    "repairDeclarationTargetSelectorOwnerRef": "software-dev",
+                    "repairDeclarationTargetSelectorSubjectRef": "dodItem_implementation",
+                    "repairDeclarationTargetSelectorCandidateRefs": [],
+                    "repairOperationTargetSelectorRef": "workspace-relative-existing-file-target",
+                    "reopenImplementationWork": true
                   }
                 ],
                 "requireFreshValidation": true,
