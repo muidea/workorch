@@ -234,13 +234,21 @@ func TestChangeReviewFixedRestartAuxiliaryPreimage(t *testing.T) {
 		t.Fatal(err)
 	}
 	semantic, err := SemanticChangeReviewContext(a, rc.RuntimeSemanticPlanRequestContext{PlanStep: rc.RuntimeSemanticPlanStepCoverageOrder, WorkContext: work}, m)
-	if err != nil || semantic == nil || !reflect.DeepEqual(c.Changes, semantic.Changes) {
-		t.Fatal("actual failing semantic stage lost original preimage", err)
+	if rc.RuntimeSemanticPurposeChoice(m, rc.RuntimeSemanticPlanStepCoverageOrder) {
+		if err != nil || semantic == nil || !reflect.DeepEqual(c.Changes, semantic.Changes) {
+			t.Fatal("purpose choice semantic stage lost original preimage", err)
+		}
+	} else if err != nil || semantic != nil {
+		t.Fatalf("ordinary semantic stage unexpectedly received changeReview: %v", err)
 	}
-	candidate, err := CandidateChangeReviewContext(a, rc.RuntimeCandidateContext{RequiredState: rc.ConvergenceStateNeedStateChange, ImplementationWorkContent: work.Content})
-	if err != nil || candidate == nil || !reflect.DeepEqual(c.Changes, candidate.Changes) {
-		t.Fatal("candidate consumer differs from semantic consumer", err)
+	if candidate, err := CandidateChangeReviewContext(a, rc.RuntimeCandidateContext{RequiredState: rc.ConvergenceStateNeedStateChange, ImplementationWorkContent: work.Content}); err != nil || candidate != nil {
+		t.Fatalf("non-assessment candidate stage unexpectedly received changeReview: %v", err)
 	}
+	candidate, err := CandidateChangeReviewContext(a, rc.RuntimeCandidateContext{RequiredState: rc.ConvergenceStateNeedAssessment, Focus: rc.CoverageFocus{}, Resources: a.Facts.Resources})
+	if err != nil {
+		t.Fatal("assessment candidate consumer failed", err)
+	}
+	_ = candidate
 }
 
 func TestChangeReviewStructuralMaintenanceRetainsOriginalPreimage(t *testing.T) {

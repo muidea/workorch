@@ -51,3 +51,43 @@ func TestRenderedApplicabilityAuditFitsActualEventIngress(t *testing.T) {
 		t.Fatal("selection audit unexpectedly omitted")
 	}
 }
+
+func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T) {
+	semReq := runtimeSemanticProviderTestRequest(t)
+	semPrompt, err := runtimeProviderRequest(semReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2Metrics := runtimeProviderContextSectionMetrics(semPrompt.PromptContext.Sections[2], semPrompt.PromptContext)
+	hasSoul := false
+	for _, comp := range c2Metrics.Components {
+		if comp.Path == "soul" && comp.Applicability == "included" && comp.Bytes > 0 {
+			hasSoul = true
+		}
+	}
+	if !hasSoul {
+		t.Fatalf("C2.capability-contract metrics missing included soul component: %+v", c2Metrics.Components)
+	}
+	c4SemMetrics := runtimeProviderContextSectionMetrics(semPrompt.PromptContext.Sections[4], semPrompt.PromptContext)
+	foundSemExcluded := false
+	for _, comp := range c4SemMetrics.Components {
+		if comp.Path == "changeReview" && comp.Applicability == "excluded" && comp.Reason == "non_work_review_semantic_stage_excludes_change_review" {
+			foundSemExcluded = true
+		}
+	}
+	if !foundSemExcluded {
+		t.Fatalf("C4.semantic-tail metrics missing changeReview excluded reason: %+v", c4SemMetrics.Components)
+	}
+
+	_, candPrompt, _ := candidateBodyReferenceFixture(t, false)
+	c4CandMetrics := runtimeProviderContextSectionMetrics(candPrompt.PromptContext.Sections[4], candPrompt.PromptContext)
+	foundCandExcluded := false
+	for _, comp := range c4CandMetrics.Components {
+		if comp.Path == "changeReview" && comp.Applicability == "excluded" && comp.Reason == "non_assessment_stage_consumes_sealed_task_not_change_review" {
+			foundCandExcluded = true
+		}
+	}
+	if !foundCandExcluded {
+		t.Fatalf("C4.execution-tail metrics missing changeReview excluded reason: %+v", c4CandMetrics.Components)
+	}
+}

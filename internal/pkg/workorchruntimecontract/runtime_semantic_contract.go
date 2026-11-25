@@ -763,7 +763,11 @@ func (c RuntimeSemanticPlanRequestContext) Validate(manifest RuntimeSemanticPlan
 	if err := c.ExecutionBudget.Validate(c, manifest); err != nil {
 		return err
 	}
-	if err := c.ChangeReview.Validate(c.WorkspaceID, c.RunID, c.Definition.Revision); err != nil {
+	if !RuntimeSemanticChangeReviewApplicable(c, manifest) {
+		if c.ChangeReview != nil {
+			return fmt.Errorf("change review is not applicable to this semantic stage")
+		}
+	} else if err := c.ChangeReview.Validate(c.WorkspaceID, c.RunID, c.Definition.Revision); err != nil {
 		return err
 	}
 	if err := c.WorkContext.Validate(manifest); err != nil {

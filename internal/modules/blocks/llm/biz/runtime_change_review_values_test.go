@@ -111,3 +111,145 @@ func TestChangeReviewBaselineAndParameterPathSources(t *testing.T) {
 		t.Fatalf("path expansion failed: %v", err)
 	}
 }
+
+func TestChangeReviewValueReferencesUTF8SubslicesAndBoundaries(t *testing.T) {
+	prefix := "头部说明：前置上下文内容。\n"
+	suffix := "\n尾部注记：后置约束文本。"
+	curSub := "当前目标片段：" + strings.Repeat("多字节字符αβγ。", 32)
+	curFull := prefix + curSub + suffix
+
+	baseSub := "基线核心段落：" + strings.Repeat("历史对照文本。", 32)
+	baseFull := prefix + "唯一基线前缀\n" + baseSub + suffix
+
+	pathSub := "生成来源片段：" + strings.Repeat("契约原文内容。", 32)
+	pathFull := prefix + "唯一生成前缀\n" + pathSub + suffix
+	pathHash := rc.RuntimeValidationInputContentHash(pathFull)
+
+	paramSub1 := "早期参数片段一：" + strings.Repeat("同轮防自引用片段。", 32)
+	paramSub2 := "早期参数片段二：" + strings.Repeat("跨轮增量引用片段。", 32)
+	paramFull := "参数头部边界\n" + paramSub1 + "\n分隔\n" + paramSub2 + "\n参数尾部边界"
+
+	op0 := rc.RuntimeOperation{
+		ID:         "op-0",
+		Kind:       rc.StepKindFileEdit,
+		TargetRefs: []string{"doc.txt"},
+		Parameters: []rc.OperationParameter{
+			{Name: "fromCurrent", String: &curSub},
+			{Name: "fromPath", String: &pathSub},
+		},
+	}
+	op1 := rc.RuntimeOperation{
+		ID:         "op-1",
+		Kind:       rc.StepKindFileEdit,
+		TargetRefs: []string{"doc.txt"},
+		Parameters: []rc.OperationParameter{
+			{Name: "fromOwnBaseline", String: &baseSub},
+		},
+	}
+	op2 := rc.RuntimeOperation{
+		ID:         "op-2",
+		Kind:       rc.StepKindFileEdit,
+		TargetRefs: []string{"doc.txt"},
+		Parameters: []rc.OperationParameter{
+			{Name: "keptInline", String: &paramFull},
+			{Name: "sameChangeSub", String: &paramSub1},
+		},
+	}
+	op3 := rc.RuntimeOperation{
+		ID:         "op-3",
+		Kind:       rc.StepKindFileEdit,
+		TargetRefs: []string{"doc.txt"},
+		Parameters: []rc.OperationParameter{
+			{Name: "fromEarlierParam", String: &paramSub2},
+		},
+	}
+
+	original := &rc.RuntimeChangeReviewContext{
+		Current: []rc.RuntimeValidationInputReviewFile{{
+			TargetRef:   "doc.txt",
+			Content:     curFull,
+			ContentHash: rc.RuntimeValidationInputContentHash(curFull),
+		}},
+		Changes: []rc.RuntimeChangeReviewOperation{
+			{TargetRef: "doc.txt", OperationID: op0.ID, Operation: op0, OperationHash: rc.StableRuntimeOperationHash(op0)},
+			{
+				TargetRef: "doc.txt", OperationID: op1.ID, Operation: op1, OperationHash: rc.StableRuntimeOperationHash(op1),
+				Baseline: &rc.RuntimeValidationInputReviewFile{TargetRef: "doc.txt", Content: baseFull, ContentHash: rc.RuntimeValidationInputContentHash(baseFull)},
+			},
+			{TargetRef: "doc.txt", OperationID: op2.ID, Operation: op2, OperationHash: rc.StableRuntimeOperationHash(op2)},
+			{TargetRef: "doc.txt", OperationID: op3.ID, Operation: op3, OperationHash: rc.StableRuntimeOperationHash(op3)},
+		},
+	}
+
+	sources := []runtimeChangeReviewBodySource{{
+		ref:  "C3.manifest.validationGenerationContexts[0].context.Files[0].content",
+		file: rc.RuntimeValidationInputReviewFile{TargetRef: "doc.txt", Content: pathFull, ContentHash: pathHash},
+	}}
+
+	c := original.Clone()
+	bRefs, vRefs := compactChangeReviewBaselinesAndValues(c, sources)
+	if len(bRefs) != 0 {
+		t.Fatalf("unexpected baselineRefs: %+v", bRefs)
+	}
+	// op0[0]=current subslice, op0[1]=path subslice, op1[0]=baseline subslice,
+	// op2[1] must NOT self-reference op2[0], op3[0]=parameter(2,0) subslice.
+	if len(vRefs) != 4 {
+		t.Fatalf("expected 4 UTF-8 subslice refs, got %+v", vRefs)
+	}
+	wantKinds := []string{"current", "path", "baseline", "parameter"}
+	for i, wantKind := range wantKinds {
+		if vRefs[i].SourceKind != wantKind || vRefs[i].Start <= 0 || vRefs[i].End <= vRefs[i].Start {
+			t.Fatalf("ref[%d] = %+v, want SourceKind=%s with positive slice bounds", i, vRefs[i], wantKind)
+		}
+	}
+	if vRefs[3].Change != 3 || vRefs[3].SourceIndex != 2 || vRefs[3].SourceParameter != 0 {
+		t.Fatalf("earlier parameter slice ref = %+v, want change=3 sourceIndex=2 sourceParameter=0", vRefs[3])
+	}
+	if c.Changes[2].Operation.Parameters[1].String == nil || *c.Changes[2].Operation.Parameters[1].String != paramSub1 {
+		t.Fatalf("same-change parameter was unexpectedly self-referenced: %+v", vRefs)
+	}
+
+	before, _ := json.Marshal(original)
+	compacted, _ := json.Marshal(struct {
+		Context any
+		Refs    any
+	}{c, vRefs})
+	if len(compacted) >= len(before) {
+		t.Fatalf("subslice compaction did not reduce payload bytes: compacted=%d before=%d", len(compacted), len(before))
+	}
+
+	if err := expandChangeReviewBaselinesAndValues(c, bRefs, vRefs, sources); err != nil || !reflect.DeepEqual(c, original) {
+		t.Fatalf("subslice roundtrip failed: err=%v equal=%v", err, reflect.DeepEqual(c, original))
+	}
+	for i, ch := range c.Changes {
+		if rc.StableRuntimeOperationHash(ch.Operation) != ch.OperationHash {
+			t.Fatalf("change[%d] OperationHash mismatch after UTF-8 subslice expand", i)
+		}
+	}
+
+	midRuneStart := len("头部说明") + 1 // splits multi-byte rune '：'
+	midRuneEnd := len(curFull) - 1  // splits trailing '。'
+	for _, tc := range []struct {
+		name   string
+		mutate func([]runtimeChangeReviewValueRef)
+	}{
+		{"negative start", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = -1 }},
+		{"negative end", func(refs []runtimeChangeReviewValueRef) { refs[0].End = -1 }},
+		{"start without end", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = 5; refs[0].End = 0 }},
+		{"start equals end", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = 10; refs[0].End = 10 }},
+		{"start greater than end", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = 20; refs[0].End = 10 }},
+		{"end beyond length", func(refs []runtimeChangeReviewValueRef) { refs[0].End = len(curFull) + 1 }},
+		{"full range explicit", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = 0; refs[0].End = len(curFull) }},
+		{"mid-rune start", func(refs []runtimeChangeReviewValueRef) { refs[0].Start = midRuneStart }},
+		{"mid-rune end", func(refs []runtimeChangeReviewValueRef) { refs[0].End = midRuneEnd }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badCtx := original.Clone()
+			badB, badV := compactChangeReviewBaselinesAndValues(badCtx, sources)
+			tc.mutate(badV)
+			if err := expandChangeReviewBaselinesAndValues(badCtx, badB, badV, sources); err == nil {
+				t.Fatalf("invalid UTF-8 subslice case %q accepted", tc.name)
+			}
+		})
+	}
+}

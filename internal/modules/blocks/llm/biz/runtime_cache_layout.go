@@ -106,14 +106,12 @@ func cacheLayoutJSON(raw []byte, path string) ([]byte, error) {
 func cacheLayoutOrder(path string) (first, last []string) {
 	switch path {
 	case "semantic-shared":
-		return []string{"workspaceId", "runId", "soul", "definitionSeed", "contextEncoding", "workContext"}, []string{"planStep", "outputInstruction", "schema", "manifest", "batchId", "batchSequence", "batchCoverageWorkItemIds"}
+		return []string{"workspaceId", "runId", "definitionSeed", "contextEncoding", "workContext"}, []string{"planStep", "outputInstruction", "schema", "manifest", "batchId", "batchSequence", "batchCoverageWorkItemIds"}
 	case "semantic-shared/workContext/content":
 		return []string{"ProtocolRef", "Snapshots", "reviewSnapshots"}, []string{"SnapshotObservations", "reviewSnapshotObservations", "ManifestRevision"}
 	case "semantic-shared/workContext/content/Snapshots/[]", "semantic-shared/workContext/content/reviewSnapshots/[]":
 		return []string{"TargetRef", "Content"}, []string{"ContentHash"}
-	case "semantic":
-		return []string{"workspaceId", "runId", "soul", "definitionSeed", "planStep", "outputInstruction", "schema"}, []string{"manifest", "batchId", "batchSequence", "batchCoverageWorkItemIds"}
-	case "semantic/manifest", "semantic-shared/manifest":
+	case "semantic-shared/manifest":
 		return []string{"schemaVersion", "hash", "definitionRevision", "definitionSeedHash", "operationContractRevision", "coverageItems", "allowedOwnerModuleIds", "allowedOperationKinds", "allowedTargetPolicies", "ownerCatalogs", "proofObligations"}, []string{"validationGenerationContexts"}
 	case "operations":
 		return []string{"context", "outputContract"}, []string{"decision", "transaction"}
@@ -127,7 +125,7 @@ func cacheLayoutOrder(path string) (first, last []string) {
 		return []string{"targetRef", "content"}, []string{"contentHash"}
 	}
 	if strings.Contains(path, "/schema/") && strings.HasSuffix(path, "/properties") {
-		return nil, []string{"manifestHash", "wireContractHash", "requiredOperationRef", "batchId", "batchSequence"}
+		return nil, []string{"manifestHash", "wireContractHash", "requiredOperationRef", "batchId", "batchSequence", "prospectiveConstraintRefs"}
 	}
 	return nil, nil
 }

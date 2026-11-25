@@ -463,9 +463,11 @@ owner 声明的 `EvaluationScope=input_semantics` 同样完整保留在 C3。该
 消费自己的 receipt/终态 join；assessment 从原判据及完整适用变更事实判断必要性/最小性。输入映射不授 credit。
 
 C4 `changeReview` 消费 Orchestrator 编译的 request-local 当前正文及原变更链，包含 recent history 之外的辅助 effect。
+适用阶段由闭合合同门禁严格限定：`operations` 仅 `need_assessment`（`RuntimeCandidateChangeReviewApplicable`）携带，`need_state_change`、`need_validation`、`need_governance` 均排除并 fail-closed；`semantic` 仅 `WorkContext != nil` 的工作审查阶段（`RuntimeSemanticChangeReviewApplicable`：有 `WorkContext` 的 `proof_batch` 与 `PurposeChoiceOnly` `coverage_order`）携带，普通 `coverage_order` 与无 `WorkContext` 的 `proof_batch` 均排除并拒绝混入。
 不重建 owner authority，也不把正文或回执存在当验收结论。`changeReviewFileRefs` 只可引用本冻结请求中相同
 目标/hash/原文的正文；渲染后完整展开逐值检查，缺源、错域、篡改或丢引用在 provider 前拒绝。
-动态事实不进入 C0-C2；actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存收益。
+动态事实不进入 C0-C2；semantic 常驻 `planning` Soul 置于 `C2.capability-contract`（随 `C2` 稳定前缀缓存复用，`operations` 阶段 Soul 仍保留在 `C3.runtime-authority`），且 C3 schema `properties` 将动态 `prospectiveConstraintRefs` 置于尾段（与 `manifestHash`/`wireContractHash`/`requiredOperationRef`/`batchId`/`batchSequence` 同属尾部）以稳定前缀。
+actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存收益。
 恢复继续使用原冻结请求，不读取新正文来改写旧输入。
 
 operations 的闭合正文来源包括 C3 `context.validationGenerationContexts` 和本次
@@ -483,9 +485,9 @@ Orchestrator 原 scope 与依赖成员继续完整保留：selected work body �
 
 ### 阶段历史与同请求操作值复用
 
-普通 coverage order 的 receipt history 由 Orchestrator typed compiler 明确判为不适用，LLM直接消费零值而非先全量传入再隐藏。purpose choice 和 proof 请求保留当前合同要求的完整因果历史。缺适用历史及不适用字段混入均按现有门禁拒绝，不用最近若干轮替代作用范围。
+普通 coverage order 的 receipt history 由 Orchestrator typed compiler 明确判为不适用，LLM直接消费零值而非先全量传入再隐藏。purpose choice 和 proof 请求保留当前合同要求的完整因果历史，但对 `ExecutionHistory.Receipts` 中的验证观测仅在相交当前请求可见 CWI（`RuntimeSemanticVisibleCoverageWorkItemIDs`）的最新回执保留完整 `Validation`，out-of-scope 或被新回执替代的验证回执投影为有界 `ValidationSummary`。当 `C4.executionFeedback` 与 `C4.executionHistory.Receipts[historyIndex]` 在相同 `receiptRef`+`receiptHash` 携带逐值相同的 `Validation` 时，`executionHistoryValidationRefs`（配对 `executionHistoryValidationRefRule`）在同一请求 C4 内去重并清空重复 `executionFeedback[feedbackIndex].validation`，render gate 闭合还原并校验不改写调用方切片。缺适用历史、失配规则、循环或混合值均按现有门禁拒绝，不用最近若干轮替代作用范围。
 
-`changeReviewValueRefs` 是 C4 内部闭合引用：只将同目标完全相同且足够大的 String 参数引用 current 正文、baseline 正文或较早未压缩参数。不识别参数名/语言/文件名，不省略任何 operation、参数位、baseline、版本边或原意图。先展开文件引用，再按 change/parameter 顺序展开值引用，逐值比较原 typed 输入及 operationHash；越界、duplicate、倒序、循环、混合值、错目标或丢引用均在provider前拒绝。已冻结Messages/CacheKey、same-contract correction及恢复继续消费原字节，旧布局的离线解码只用于审计，不进入生产迁移/兼容路径。
+`changeReviewValueRefs` 是 C4 内部闭合引用：除整段相等外，还支持同目标、同 UTF-8 原文的连续子串切片（`start`/`end` UTF-8 字节半开区间，`end > 0` 且需严密缩减序列化字节），将 `current`、`path`（`C3.workContext` / `validationGenerationContexts`）、未压缩 `baseline` 或较早变更未压缩 `parameter`（严格 `sourceIndex < change`，禁止同变更自引用）映射到 `Operation.Parameters[parameter].String`。不识别参数名/语言/文件名，不省略任何 operation、参数位、baseline、版本边或原意图。先展开文件引用，再按 change/parameter 顺序展开 baseline 与 value（及子串 UTF-8 边界）引用，逐值比较原 typed 输入及 operationHash；越界、duplicate、倒序、循环、非合法 UTF-8 切分、冗余整段 `end==len`、混合值、错目标或丢引用均在provider前拒绝。已冻结Messages/CacheKey、same-contract correction及恢复继续消费原字节，旧布局的离线解码只用于审计，不进入生产迁移/兼容路径。
 
 固定原件重放与mock transport只证明本地保真和字段映射，不证明网关已转发或远端C3缓存有效；native known/unknown/zero继续分别记录，不从断点hash推断命中。无新增cache/session/owner或执行权限。
 

@@ -231,69 +231,39 @@ func changeReviewSealedPreimage(a RuntimeAggregate, d rc.RuntimeDispatchRecord, 
 }
 
 func SemanticChangeReviewContext(a RuntimeAggregate, c rc.RuntimeSemanticPlanRequestContext, m rc.RuntimeSemanticPlanManifest) (*rc.RuntimeChangeReviewContext, error) {
-	if c.PlanStep == rc.RuntimeSemanticPlanStepCoverageOrder && !rc.RuntimeSemanticPurposeChoice(m, c.PlanStep) {
+	if !rc.RuntimeSemanticChangeReviewApplicable(c, m) {
 		return nil, nil
 	}
+	if c.WorkContext.Content == nil {
+		return nil, fmt.Errorf("change review work source content missing")
+	}
 	var files []rc.RuntimeValidationInputReviewFile
-	if c.WorkContext != nil {
-		if c.WorkContext.Content == nil {
-			return nil, fmt.Errorf("change review work source content missing")
-		}
-		for _, f := range c.WorkContext.Content.Snapshots {
-			files = append(files, rc.RuntimeValidationInputReviewFile{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content})
-		}
-		for _, f := range c.WorkContext.Content.ReviewSnapshots {
-			files = append(files, rc.RuntimeValidationInputReviewFile{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content})
-		}
-	} else {
-		for _, o := range m.ProofObligations {
-			if len(c.BatchCoverageWorkItemIDs) != 0 && !slices.Contains(c.BatchCoverageWorkItemIDs, o.CoverageWorkItemID) {
-				continue
-			}
-			for _, catalog := range append(append([]rc.RuntimeOperationAdmissibility(nil), m.OwnerCatalogs...), m.OwnerFactDependencyCatalogs...) {
-				for _, s := range catalog.ValidationSurfaces {
-					if s.GenerationContext != nil {
-						selected := false
-						for _, binding := range s.ProofRequirementBindings {
-							selected = selected || binding.CoverageWorkItemID == o.CoverageWorkItemID
-						}
-						for _, preparation := range s.ProofRequirementPreparations {
-							selected = selected || preparation.CoverageWorkItemID == o.CoverageWorkItemID
-						}
-						if selected {
-							files = append(files, s.GenerationContext.Files...)
-						}
-					}
-				}
-			}
-		}
+	for _, f := range c.WorkContext.Content.Snapshots {
+		files = append(files, rc.RuntimeValidationInputReviewFile{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content})
+	}
+	for _, f := range c.WorkContext.Content.ReviewSnapshots {
+		files = append(files, rc.RuntimeValidationInputReviewFile{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content})
 	}
 	return ChangeReviewContext(a, files)
 }
 
 func CandidateChangeReviewContext(a RuntimeAggregate, c rc.RuntimeCandidateContext) (*rc.RuntimeChangeReviewContext, error) {
-	if c.RequiredState != rc.ConvergenceStateNeedAssessment && c.RequiredState != rc.ConvergenceStateNeedStateChange {
+	if !rc.RuntimeCandidateChangeReviewApplicable(c.Normalized().RequiredState) {
 		return nil, nil
 	}
 	var files []rc.RuntimeValidationInputReviewFile
-	if c.ImplementationWorkContent != nil {
-		for _, f := range c.ImplementationWorkContent.Snapshots {
-			files = append(files, rc.RuntimeValidationInputReviewFile{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content})
-		}
-	} else {
-		for _, catalog := range c.Resources.OperationAdmissibilities {
-			for _, s := range catalog.ValidationSurfaces {
-				if s.GenerationContext != nil {
-					selected := false
-					for _, b := range s.ProofRequirementBindings {
-						selected = selected || slices.Contains(c.Focus.CoverageWorkItemIDs, b.CoverageWorkItemID)
-					}
-					for _, p := range s.ProofRequirementPreparations {
-						selected = selected || slices.Contains(c.Focus.CoverageWorkItemIDs, p.CoverageWorkItemID)
-					}
-					if selected {
-						files = append(files, s.GenerationContext.Files...)
-					}
+	for _, catalog := range c.Resources.OperationAdmissibilities {
+		for _, s := range catalog.ValidationSurfaces {
+			if s.GenerationContext != nil {
+				selected := false
+				for _, b := range s.ProofRequirementBindings {
+					selected = selected || slices.Contains(c.Focus.CoverageWorkItemIDs, b.CoverageWorkItemID)
+				}
+				for _, p := range s.ProofRequirementPreparations {
+					selected = selected || slices.Contains(c.Focus.CoverageWorkItemIDs, p.CoverageWorkItemID)
+				}
+				if selected {
+					files = append(files, s.GenerationContext.Files...)
 				}
 			}
 		}

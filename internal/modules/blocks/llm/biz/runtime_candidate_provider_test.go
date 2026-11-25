@@ -471,9 +471,37 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 			}) {
 				t.Fatalf("semantic section order = %v", got)
 			}
-			if authority := initial.PromptContext.Sections[3].Content; !strings.Contains(authority, "planning-soul-guidance") {
-				t.Fatalf("semantic C3 lost planning Soul guidance: %s", authority)
+			if capability := initial.PromptContext.Sections[2].Content; !strings.Contains(capability, "planning-soul-guidance") {
+				t.Fatalf("semantic C2 lost planning Soul guidance: %s", capability)
 			}
+			if authority := initial.PromptContext.Sections[3].Content; strings.Contains(authority, "planning-soul-guidance") || strings.Contains(authority, `"soul":`) {
+				t.Fatalf("semantic C3 unexpectedly kept planning Soul: %s", authority)
+			}
+			t.Run("rejects tampered C2 Soul or injected C3 soul", func(t *testing.T) {
+				badC2 := initial
+				pC2 := *initial.PromptContext
+				pC2.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
+				pC2.Sections[2].Content = strings.Replace(pC2.Sections[2].Content, "planning-soul-guidance", "altered-soul-guidance", 1)
+				badC2.PromptContext = &pC2
+				if err := validateRuntimeSemanticContextIntegrity(base.SemanticContext, base.SemanticManifest, 0, nil, nil, badC2.ContextBudget, badC2.PromptContext); err == nil || !strings.Contains(err.Error(), "P0.semantic_capability_contract") {
+					t.Fatalf("tampered C2 Soul was not rejected: %v", err)
+				}
+
+				badC3 := initial
+				pC3 := *initial.PromptContext
+				pC3.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(pC3.Sections[3].Content), &fields); err != nil {
+					t.Fatal(err)
+				}
+				fields["soul"] = json.RawMessage(`{"id":"injected"}`)
+				raw, _ := json.Marshal(fields)
+				pC3.Sections[3].Content = string(raw)
+				badC3.PromptContext = &pC3
+				if err := validateRuntimeSemanticContextIntegrity(base.SemanticContext, base.SemanticManifest, 0, nil, nil, badC3.ContextBudget, badC3.PromptContext); err == nil || !strings.Contains(err.Error(), "P0.semantic_authority_soul_moved") {
+					t.Fatalf("injected C3 soul was not rejected: %v", err)
+				}
+			})
 			if authority := initial.PromptContext.Sections[3].Content; !strings.Contains(authority, "proposals=[]") || !strings.Contains(authority, "must be present and empty") {
 				t.Fatalf("coverage-order instruction contradicts its required empty proposals field: %s", authority)
 			}

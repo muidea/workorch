@@ -68,6 +68,9 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	if err := validateRuntimeCandidateManifestSupportingFacts(manifest, candidateContext.Resources); err != nil {
 		return llmmodels.ProviderRequest{}, fmt.Errorf("runtime candidate manifest supporting facts: %w", err)
 	}
+	if !runtimecontract.RuntimeCandidateChangeReviewApplicable(candidateContext.RequiredState) && candidateContext.ChangeReview != nil {
+		return llmmodels.ProviderRequest{}, fmt.Errorf("runtime candidate change review is excluded for non-assessment stage %q", candidateContext.RequiredState)
+	}
 	switch request.CandidateAttempt {
 	case 0:
 		if request.CandidateCorrectionObservation != nil || request.CandidateCorrection != nil {
@@ -378,6 +381,9 @@ func validateRuntimeCandidateContextIntegrity(
 	}
 	if context.Focus.ID == "" || len(context.Focus.CoverageWorkItemIDs) == 0 {
 		missing = append(missing, "P2.coverage_scope")
+	}
+	if !runtimecontract.RuntimeCandidateChangeReviewApplicable(context.RequiredState) && context.ChangeReview != nil {
+		missing = append(missing, "P4.change_review_applicability")
 	}
 	if context.Resources.ProviderCeiling == nil {
 		missing = append(missing, "P4.current_snapshots")

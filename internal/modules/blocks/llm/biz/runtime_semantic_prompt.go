@@ -32,6 +32,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 		return runtimeSemanticPrompt{}, err
 	}
 	capabilityJSON, err := json.Marshal(runtimeSemanticCapabilityProjection{
+		Soul:              runtimeCandidateSoul(prepared.context.Activation, "planning"),
 		CapabilityKinds:   prepared.context.Definition.CapabilityContract,
 		ExecutionContract: prepared.context.Activation.ExecutionContract.ExecutionMethod(),
 	})
@@ -45,7 +46,6 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 	authority := runtimeSemanticAuthorityProjection{
 		WorkspaceID:       string(prepared.context.WorkspaceID),
 		RunID:             string(prepared.context.RunID),
-		Soul:              runtimeCandidateSoul(prepared.context.Activation, "planning"),
 		DefinitionSeed:    runtimeSemanticDefinitionSeedForProvider(prepared.context.DefinitionSeed),
 		Manifest:          manifestProjection,
 		Schema:            json.RawMessage(compactSemanticPlanPromptSchema([]byte(prepared.schema))),
@@ -90,6 +90,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 	reviewSources := changeReviewBodySources(workContent, "C3.workContext.content", authority.Manifest.ValidationGenerationContexts, "C3.manifest.validationGenerationContexts")
 	tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs = compactChangeReviewBaselinesAndValues(tail.ChangeReview, reviewSources)
 	tail.ChangeReviewFileRefs = compactChangeReviewFiles(tail.ChangeReview, reviewSources)
+	compactSemanticExecutionHistoryValidationRefs(&tail)
 	tailJSON, err := json.Marshal(tail)
 	if err != nil {
 		return runtimeSemanticPrompt{}, err

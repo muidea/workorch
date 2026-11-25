@@ -181,12 +181,43 @@ func TestChangeReviewStageSelectionUsesExactCWIAndOwnerDependencyCorpus(t *testi
 	if projected, err = CandidateChangeReviewContext(a, c); err != nil || projected != nil {
 		t.Fatal("foreign CWI corpus included", err)
 	}
+	for _, state := range []rc.ConvergenceState{
+		rc.ConvergenceStateNeedStateChange,
+		rc.ConvergenceStateNeedValidation,
+		rc.ConvergenceStateNeedGovernance,
+	} {
+		excluded := c
+		excluded.RequiredState = state
+		excluded.Focus.CoverageWorkItemIDs = []common.CoverageWorkItemID{"selected"}
+		if projected, err = CandidateChangeReviewContext(a, excluded); err != nil || projected != nil {
+			t.Fatalf("non-assessment candidate state %q received changeReview: %+v err=%v", state, projected, err)
+		}
+	}
 	manifest := rc.RuntimeSemanticPlanManifest{ProofObligations: []rc.RuntimeSemanticProofObligation{{CoverageWorkItemID: "selected"}}, OwnerFactDependencyCatalogs: []rc.RuntimeOperationAdmissibility{catalog}}
 	context := rc.RuntimeSemanticPlanRequestContext{PlanStep: rc.RuntimeSemanticPlanStepProofBatch, BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{"selected"}}
+	if projected, err = SemanticChangeReviewContext(a, context, manifest); err != nil || projected != nil {
+		t.Fatalf("proof_batch without WorkContext received changeReview: %+v err=%v", projected, err)
+	}
+	context.WorkContext = &rc.RuntimeSemanticWorkContext{
+		Content: &rc.RuntimeImplementationWorkContent{
+			ProtocolRef:      rc.RuntimeImplementationWorkContentV1,
+			ManifestRevision: "tree-1",
+			Snapshots: []rc.TargetSnapshot{{
+				TargetRef: files[0].TargetRef, Content: files[0].Content, ContentHash: files[0].ContentHash,
+				ContentState: rc.SnapshotContentStateComplete, Size: int64(len(files[0].Content)),
+			}},
+		},
+	}
 	if projected, err = SemanticChangeReviewContext(a, context, manifest); err != nil || projected == nil || len(projected.Changes) != 1 {
-		t.Fatal("input preparation lost dependency-owner sources", err)
+		t.Fatal("work-review proof_batch lost changeReview sources", err)
+	}
+	ordinary := context
+	ordinary.PlanStep = rc.RuntimeSemanticPlanStepCoverageOrder
+	if projected, err = SemanticChangeReviewContext(a, ordinary, manifest); err != nil || projected != nil {
+		t.Fatalf("ordinary coverage_order with WorkContext received changeReview: %+v err=%v", projected, err)
 	}
 	context.BatchCoverageWorkItemIDs = []common.CoverageWorkItemID{"other"}
+	context.WorkContext = nil
 	if projected, err = SemanticChangeReviewContext(a, context, manifest); err != nil || projected != nil {
 		t.Fatal("unselected batch source escaped scope", err)
 	}

@@ -7,6 +7,19 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
+// RuntimeSemanticChangeReviewApplicable limits full mutation-chain review to
+// work-review stages where WorkContext is visible (excluding ordinary ordering
+// and non-work proof/input-review requests).
+func RuntimeSemanticChangeReviewApplicable(c RuntimeSemanticPlanRequestContext, m RuntimeSemanticPlanManifest) bool {
+	return c.WorkContext != nil && (c.PlanStep != RuntimeSemanticPlanStepCoverageOrder || RuntimeSemanticPurposeChoice(m, c.PlanStep))
+}
+
+// RuntimeCandidateChangeReviewApplicable restricts full Run mutation history to
+// independent Definition assessment.
+func RuntimeCandidateChangeReviewApplicable(state ConvergenceState) bool {
+	return state == ConvergenceStateNeedAssessment
+}
+
 // RuntimeChangeReviewContext is an exact request-local observation, never a
 // second receipt ledger or an acceptance result. Complete means the complete
 // mutation chain for these owner-selected current targets, not all Workspace

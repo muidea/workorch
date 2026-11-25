@@ -114,3 +114,79 @@ func runtimeSemanticSharedWorkOutputInstruction(c rc.RuntimeSemanticPlanRequestC
 	}
 	return strings.ReplaceAll(runtimeSemanticOutputInstruction(c, m), "C4 workContext", "C3 workContext") + semanticSharedWorkInstruction
 }
+
+const semanticExecutionHistoryValidationRefRule = "executionHistoryValidationRefs replace null executionFeedback[feedbackIndex].validation in C4 using exact same-request validation in executionHistory.receipts[historyIndex] when receiptRef and receiptHash match identically. Restore before verifying causal feedback integrity."
+
+func compactSemanticExecutionHistoryValidationRefs(tail *runtimeSemanticTailProjection) {
+	if tail == nil || len(tail.ExecutionFeedback) == 0 || len(tail.ExecutionHistory.Receipts) == 0 {
+		return
+	}
+	feedback := make([]rc.RuntimeSemanticExecutionFeedback, len(tail.ExecutionFeedback))
+	for i, item := range tail.ExecutionFeedback {
+		feedback[i] = item.Clone()
+	}
+	var refs []runtimeSemanticExecutionHistoryValidationRef
+	for fi := range feedback {
+		f := &feedback[fi]
+		if f.Validation == nil || f.ReceiptRef == "" || f.ReceiptHash == "" {
+			continue
+		}
+		for hi, r := range tail.ExecutionHistory.Receipts {
+			if r.ReceiptRef == f.ReceiptRef && r.ReceiptHash == f.ReceiptHash && r.Validation != nil && reflect.DeepEqual(r.Validation, f.Validation) {
+				refs = append(refs, runtimeSemanticExecutionHistoryValidationRef{
+					FeedbackIndex: fi,
+					HistoryIndex:  hi,
+					ReceiptRef:    f.ReceiptRef,
+					ReceiptHash:   f.ReceiptHash,
+				})
+				f.Validation = nil
+				break
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	tail.ExecutionFeedback = feedback
+	tail.ExecutionHistoryValidationRefs = refs
+	tail.ExecutionHistoryValidationRefRule = semanticExecutionHistoryValidationRefRule
+}
+
+func expandSemanticExecutionHistoryValidationRefs(tail *runtimeSemanticTailProjection) error {
+	if tail == nil {
+		return nil
+	}
+	if len(tail.ExecutionHistoryValidationRefs) == 0 {
+		if tail.ExecutionHistoryValidationRefRule != "" {
+			return fmt.Errorf("semantic execution history validation ref rule requires non-empty references")
+		}
+		return nil
+	}
+	if tail.ExecutionHistoryValidationRefRule != semanticExecutionHistoryValidationRefRule {
+		return fmt.Errorf("semantic execution history validation ref rule mismatch")
+	}
+	lastFeedback := -1
+	for _, ref := range tail.ExecutionHistoryValidationRefs {
+		if ref.FeedbackIndex < 0 || ref.FeedbackIndex >= len(tail.ExecutionFeedback) || ref.FeedbackIndex <= lastFeedback {
+			return fmt.Errorf("semantic execution history validation ref feedback index %d is invalid or unordered", ref.FeedbackIndex)
+		}
+		if ref.HistoryIndex < 0 || ref.HistoryIndex >= len(tail.ExecutionHistory.Receipts) {
+			return fmt.Errorf("semantic execution history validation ref history index %d is out of range", ref.HistoryIndex)
+		}
+		if ref.ReceiptRef == "" || ref.ReceiptHash == "" {
+			return fmt.Errorf("semantic execution history validation ref requires receiptRef and receiptHash")
+		}
+		f := &tail.ExecutionFeedback[ref.FeedbackIndex]
+		r := tail.ExecutionHistory.Receipts[ref.HistoryIndex]
+		if f.Validation != nil || f.ReceiptRef != ref.ReceiptRef || f.ReceiptHash != ref.ReceiptHash {
+			return fmt.Errorf("semantic execution history validation ref feedback slot mismatch at index %d", ref.FeedbackIndex)
+		}
+		if r.ReceiptRef != ref.ReceiptRef || r.ReceiptHash != ref.ReceiptHash || r.Validation == nil {
+			return fmt.Errorf("semantic execution history validation ref source receipt mismatch at index %d", ref.HistoryIndex)
+		}
+		v := r.Validation.Clone()
+		f.Validation = &v
+		lastFeedback = ref.FeedbackIndex
+	}
+	return nil
+}

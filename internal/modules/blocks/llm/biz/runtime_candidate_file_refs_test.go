@@ -46,13 +46,9 @@ func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.Runtim
 	}
 	c := rc.RuntimeCandidateContext{WorkspaceID: semantic.SemanticContext.WorkspaceID, RunID: semantic.SemanticContext.RunID, RequiredState: rc.ConvergenceStateNeedStateChange,
 		Focus: rc.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi"}}, ImplementationWorkContent: source,
-		ChangeReview: &rc.RuntimeChangeReviewContext{WorkspaceID: semantic.SemanticContext.WorkspaceID, RunID: semantic.SemanticContext.RunID, Current: files},
 	}
 	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
 	c.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", SnapshotID: "snapshot", OwnerModuleID: "owner", ValidationSurfaces: []rc.RuntimeValidationSurface{{ID: "recipe", GenerationContext: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{files[0]}}, ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{{CoverageWorkItemID: "cwi", RequirementHash: "requirement", RequiredCheckRefs: []string{"check"}}}}}}}
-	baseline := file("reviewed", "distinct original before image\r\n")
-	op := rc.RuntimeOperation{ID: "original", Kind: rc.StepKindFileEdit, TargetRefs: []string{"reviewed"}, Parameters: []rc.OperationParameter{{Name: "before", String: &baseline.Content}, {Name: "after", String: &files[1].Content}}}
-	c.ChangeReview.Changes = []rc.RuntimeChangeReviewOperation{{TargetRef: "reviewed", Operation: op, OperationHash: rc.StableRuntimeOperationHash(op), Baseline: &baseline}}
 	m := rc.RuntimeCandidateContractManifest{Hash: "manifest", RequiredOperationSequence: []rc.RuntimeRequiredOperationVariant{{RequirementID: "one", TargetRef: "reviewed"}, {RequirementID: "two", TargetRef: "work-only"}},
 		ImplementationWorkingBinding: &rc.RuntimeImplementationWorkingBinding{IntentBinding: &rc.RuntimeImplementationWorkIntentBinding{Source: rc.RuntimeImplementationWorkPurposeChoice{ScopeRequestID: "scope"}, Intent: &rc.RuntimeImplementationIntent{ContentHash: source.Hash()}}},
 		Operations:                   []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
@@ -79,6 +75,81 @@ func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.Runtim
 	return r, p, original
 }
 
+func candidateAssessmentChangeReviewFixture(t *testing.T) (models.RuntimeCandidateRequest, models.ProviderRequest, runtimeCandidateExecutionTailProjection) {
+	t.Helper()
+	semantic := runtimeSemanticProviderTestRequest(t)
+	p, err := runtimeProviderRequest(semantic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(target, body string) rc.RuntimeValidationInputReviewFile {
+		body = t.Name() + "\r\n" + body
+		return rc.RuntimeValidationInputReviewFile{TargetRef: target, ContentHash: rc.RuntimeValidationInputContentHash(body), Content: body}
+	}
+	files := []rc.RuntimeValidationInputReviewFile{
+		file("reviewed", strings.Repeat("完整输入\r\n", 1000)),
+		file("other-reviewed", strings.Repeat("独立审查目标原文\r\n", 200)),
+	}
+	revision := &rc.RuntimeValidationInputRevision{
+		SourceLogicalRequestID: "original-review",
+		SourceDocumentHash:     "original-report",
+		Binding:                rc.RuntimeValidationProofRequirementBinding{InputReview: &rc.RuntimeValidationInputReviewSubject{Files: []rc.RuntimeValidationInputReviewFile{files[0]}}},
+	}
+	projectedRevision := inputRevisionForProvider(revision)
+	baseline := file("reviewed", strings.Repeat("distinct original before image\r\n", 20))
+	op0 := rc.RuntimeOperation{
+		ID:         "op-0",
+		Kind:       rc.StepKindFileWrite,
+		TargetRefs: []string{"reviewed"},
+		Parameters: []rc.OperationParameter{{Name: "content", String: &baseline.Content}},
+	}
+	op1 := rc.RuntimeOperation{
+		ID:         "op-1",
+		Kind:       rc.StepKindFileEdit,
+		TargetRefs: []string{"reviewed"},
+		Parameters: []rc.OperationParameter{{Name: "before", String: &baseline.Content}, {Name: "after", String: &files[0].Content}},
+	}
+	c := rc.RuntimeCandidateContext{
+		WorkspaceID:   semantic.SemanticContext.WorkspaceID,
+		RunID:         semantic.SemanticContext.RunID,
+		RequiredState: rc.ConvergenceStateNeedAssessment,
+		Focus:         rc.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi"}},
+		ChangeReview: &rc.RuntimeChangeReviewContext{
+			WorkspaceID: semantic.SemanticContext.WorkspaceID,
+			RunID:       semantic.SemanticContext.RunID,
+			Current:     files,
+			Changes: []rc.RuntimeChangeReviewOperation{
+				{TargetRef: "reviewed", OperationID: op0.ID, Operation: op0, OperationHash: rc.StableRuntimeOperationHash(op0), AfterHash: baseline.ContentHash},
+				{TargetRef: "reviewed", OperationID: op1.ID, Operation: op1, OperationHash: rc.StableRuntimeOperationHash(op1), BeforeHash: baseline.ContentHash, AfterHash: files[0].ContentHash, Baseline: &baseline},
+			},
+		},
+	}
+	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
+	m := rc.RuntimeCandidateContractManifest{
+		Hash:       "manifest",
+		Operations: []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
+	}
+	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: projectedRevision}}}
+	authority, _ := json.Marshal(struct {
+		Context  runtimeCandidateAuthorityProjection      `json:"context"`
+		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
+		Decision struct{ FocusRef string }                `json:"decision"`
+	}{runtimeCandidateAuthorityContextProjection(c, m), output, struct{ FocusRef string }{"context.focus"}})
+	tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
+	before, _ := json.Marshal(tail)
+	compactRuntimeCandidateFiles(&tail, runtimeCandidateAuthorityBodySources(output, runtimeCandidateApplicableGenerationContexts(c, m)))
+	raw, _ := json.Marshal(tail)
+	p.PromptContext.Sections[3].ID, p.PromptContext.Sections[3].Content = "C3.runtime-authority", string(authority)
+	p.PromptContext.Sections[4].ID, p.PromptContext.Sections[4].Content = "C4.execution-tail", string(raw)
+	var original runtimeCandidateExecutionTailProjection
+	if err := json.Unmarshal(before, &original); err != nil {
+		t.Fatal(err)
+	}
+	r := models.RuntimeCandidateRequest{DocumentKind: rc.RuntimeProviderDocumentOperations, CandidateContext: c, CandidateManifest: m}
+	r.DefinitionContext = semantic.SemanticContext.Definition
+	return r, p, original
+}
+
 func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 	for _, structural := range []bool{false, true} {
 		t.Run(map[bool]string{false: "semantic-review", true: "owner-observation"}[structural], func(t *testing.T) {
@@ -86,19 +157,14 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			r, p, original := candidateBodyReferenceFixture(t, structural)
 			var tail runtimeCandidateExecutionTailProjection
 			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
-			if len(tail.WorkFileRefs) != 1 || len(tail.ChangeReviewFileRefs) != 3 || len(tail.ChangeReviewValueRefs) == 0 {
-				t.Fatal("three input roles did not share exact bodies", tail.WorkFileRefs, tail.ChangeReviewFileRefs)
+			if len(tail.WorkFileRefs) != 1 || len(tail.ChangeReviewFileRefs) != 0 || len(tail.ChangeReviewValueRefs) != 0 || tail.ChangeReview != nil {
+				t.Fatal("state change did not restrict refs to work bodies without changeReview", tail.WorkFileRefs, tail.ChangeReviewFileRefs)
 			}
-			if len(tail.ImplementationWorkContent.Snapshots) != 2 || len(tail.ChangeReview.Current) != 4 || len(r.CandidateContext.ImplementationWorkContent.Snapshots) != 4 {
+			if len(tail.ImplementationWorkContent.Snapshots) != 2 || len(r.CandidateContext.ImplementationWorkContent.Snapshots) != 4 {
 				t.Fatal("selected work targets changed review/dependency scope")
 			}
 			if err := expandRuntimeCandidateFiles(&tail, p.PromptContext); err != nil {
 				t.Fatal(err)
-			}
-			for _, ch := range tail.ChangeReview.Changes {
-				if rc.StableRuntimeOperationHash(ch.Operation) != ch.OperationHash {
-					t.Fatal("historical operation or preimage changed")
-				}
 			}
 			count := len(tail.WorkFileRefs) + len(tail.ChangeReviewFileRefs) + len(tail.ChangeReviewBaselineRefs) + len(tail.ChangeReviewValueRefs)
 			tail.WorkFileRefs, tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, tail.ReferenceRule = nil, nil, nil, nil, ""
@@ -115,12 +181,49 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			}
 		})
 	}
+	t.Run("assessment", func(t *testing.T) {
+		t.Parallel()
+		r, p, original := candidateAssessmentChangeReviewFixture(t)
+		var tail runtimeCandidateExecutionTailProjection
+		json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+		if len(tail.WorkFileRefs) != 0 || len(tail.ChangeReviewFileRefs) != 1 || len(tail.ChangeReviewBaselineRefs) != 1 || len(tail.ChangeReviewValueRefs) == 0 {
+			t.Fatal("assessment did not share exact ChangeReview bodies and values", tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs)
+		}
+		if err := expandRuntimeCandidateFiles(&tail, p.PromptContext); err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range tail.ChangeReview.Changes {
+			if rc.StableRuntimeOperationHash(ch.Operation) != ch.OperationHash {
+				t.Fatal("historical operation or preimage changed")
+			}
+		}
+		count := len(tail.WorkFileRefs) + len(tail.ChangeReviewFileRefs) + len(tail.ChangeReviewBaselineRefs) + len(tail.ChangeReviewValueRefs)
+		tail.WorkFileRefs, tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, tail.ReferenceRule = nil, nil, nil, nil, ""
+		if !reflect.DeepEqual(tail, original) {
+			t.Fatal("local reuse changed full original ChangeReview values")
+		}
+		expanded, _ := json.Marshal(original)
+		metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
+		if metrics.LocalReferences != count || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
+			t.Fatal("request accounting did not use the same ChangeReview expansion", metrics)
+		}
+		if _, err := runtimeCandidateExecutionTailForIntegrity(r.CandidateContext, r.CandidateManifest, p.PromptContext); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestCandidateRequestLocalBodiesRejectBrokenReferences(t *testing.T) {
 	for _, name := range []string{"missing-C3", "duplicate-C3", "missing-source", "wrong-target", "wrong-hash", "changed-source", "work-cycle", "review-cycle", "duplicate-work", "duplicate-review", "mixed-work", "lost-work-ref", "lost-review-ref", "lost-value-ref", "foreign-source", "unknown-rule"} {
 		t.Run(name, func(t *testing.T) {
-			r, p, _ := candidateBodyReferenceFixture(t, false)
+			var r models.RuntimeCandidateRequest
+			var p models.ProviderRequest
+			switch name {
+			case "review-cycle", "duplicate-review", "lost-review-ref", "lost-value-ref":
+				r, p, _ = candidateAssessmentChangeReviewFixture(t)
+			default:
+				r, p, _ = candidateBodyReferenceFixture(t, false)
+			}
 			var tail runtimeCandidateExecutionTailProjection
 			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
 			switch name {
@@ -236,8 +339,8 @@ func TestCandidateLocalReferencesFreezeCorrectionAndRecovery(t *testing.T) {
 	// cannot replace its source, despite a matching path in the new workspace.
 	for _, foreign := range []bool{false, true} {
 		current := r
-		current.CandidateContext.ChangeReview = r.CandidateContext.ChangeReview.Clone()
-		current.CandidateContext.ChangeReview.Current[0].Content = "new observation"
+		current.CandidateContext.ImplementationWorkContent = r.CandidateContext.ImplementationWorkContent.Clone()
+		current.CandidateContext.ImplementationWorkContent.Snapshots[0].Content = "new observation"
 		if foreign {
 			current.CandidateContext.WorkspaceID = "foreign"
 		}
@@ -250,6 +353,29 @@ func TestCandidateLocalReferencesFreezeCorrectionAndRecovery(t *testing.T) {
 			t.Fatal("recovery re-rendered body references", err)
 		}
 	}
+	t.Run("assessment frozen ChangeReview recovery", func(t *testing.T) {
+		assessReq, assessPrompt, _ := candidateAssessmentChangeReviewFixture(t)
+		assessReq.StablePrefixHash = rc.StableRuntimeCandidatePrefixHashWithExecutionContract(assessReq.DefinitionContext, assessReq.CandidateContext.Activation.ExecutionContract)
+		assessContract := rc.RuntimeExpectedDocumentContract{SchemaVersion: rc.RuntimeExpectedDocumentSchemaCurrent, DocumentKind: assessReq.DocumentKind, OperationsContextEncoding: rc.RuntimeOperationsContextEncoding, ManifestHash: assessReq.CandidateManifest.Hash, WireContractHash: "sealed-wire", LogicalRequestID: "request", StablePrefixHash: assessReq.StablePrefixHash, MaxOutputTokens: assessReq.CandidateContext.Resources.ProviderCeiling.EffectiveMaxOutputTokens, MaxRecoveryAttempts: 1}
+		assessContract.Hash = rc.StableRuntimeExpectedDocumentHash(assessContract)
+		assessReq.ExpectedDocument, assessReq.RequestIdentity.LogicalRequestID = &assessContract, assessContract.LogicalRequestID
+		assessRaw, assessRef, err := freezeRuntimeProviderInput(assessReq, assessPrompt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assessReq.FrozenInput, assessReq.FrozenInputRef = assessRaw, assessRef
+		assessFirst, err := runtimeProviderRequestForSubmission(assessReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changedAssess := assessReq
+		changedAssess.CandidateContext.ChangeReview = assessReq.CandidateContext.ChangeReview.Clone()
+		changedAssess.CandidateContext.ChangeReview.Current[0].Content = "new observation"
+		replayedAssess, err := runtimeProviderRequestForSubmission(changedAssess)
+		if err != nil || !bytes.Equal(responsesWireInputForRequest(&replayedAssess), responsesWireInputForRequest(&assessFirst)) {
+			t.Fatalf("assessment ChangeReview recovery re-rendered body references: %v", err)
+		}
+	})
 	r.BaseFrozenInput, r.BaseFrozenInputRef = raw, ref
 	e = e.Clone()
 	e.CorrectionAttempt = 1
@@ -333,7 +459,7 @@ func TestCandidateCorrectionConsumesOriginalFrozenProjection(t *testing.T) {
 	}
 	var tail runtimeCandidateExecutionTailProjection
 	json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
-	tail.ChangeReview.Current[0].ContentHash = "tampered"
+	tail.ImplementationWorkContent.Snapshots[0].ContentHash = "tampered"
 	broken, _ := json.Marshal(tail)
 	p.PromptContext.Sections[4].Content = string(broken)
 	if _, _, err := freezeRuntimeProviderInput(r, p); err == nil {
@@ -409,7 +535,7 @@ func TestRuntimeCandidateTargetSnapshotRefsDeduplicateAndPreserveFailureLocation
 }
 
 func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *testing.T) {
-	r, p, _ := candidateBodyReferenceFixture(t, false)
+	r, p, _ := candidateAssessmentChangeReviewFixture(t)
 	v1 := strings.Repeat("initial large implementation\r\n", 150)
 	v2 := strings.Repeat("revised large implementation\r\n", 150)
 	v1Hash := rc.RuntimeValidationInputContentHash(v1)
@@ -570,5 +696,136 @@ func TestCandidateFailedSourceInputsBodyRefRoundtripAndOperationRule(t *testing.
 	tamperedContracts[0].InputRevision = tamperedRev
 	if runtimeCandidateInputRevisionSourcesMatch(tempManifest, tamperedContracts) {
 		t.Fatal("runtimeCandidateInputRevisionSourcesMatch accepted tampered FailedSourceInputs")
+	}
+}
+
+func TestCandidateChangeReviewExcludedOnNonAssessmentStages(t *testing.T) {
+	reviewBody := "current body\n"
+	review := &rc.RuntimeChangeReviewContext{
+		WorkspaceID:        "ws-1",
+		RunID:              "run-1",
+		DefinitionRevision: "definition-1",
+		Current: []rc.RuntimeValidationInputReviewFile{{
+			TargetRef:   "artifact.txt",
+			Content:     reviewBody,
+			ContentHash: rc.RuntimeValidationInputContentHash(reviewBody),
+		}},
+	}
+	for _, state := range []rc.ConvergenceState{
+		rc.ConvergenceStateNeedStateChange,
+		rc.ConvergenceStateNeedValidation,
+		rc.ConvergenceStateNeedGovernance,
+	} {
+		t.Run("integrity_"+string(state), func(t *testing.T) {
+			r, p, _ := candidateBodyReferenceFixture(t, false)
+			badCtx := r.CandidateContext
+			badCtx.RequiredState = state
+			badCtx.ChangeReview = review.Clone()
+			err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, badCtx, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext)
+			if err == nil || !strings.Contains(err.Error(), "P4.change_review_applicability") {
+				t.Fatalf("state %q with non-nil ChangeReview was not rejected by integrity gate: %v", state, err)
+			}
+		})
+	}
+
+	target := rc.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "model-1"}
+	selection := rc.RuntimeTargetSelection{
+		PrerequisiteID:        "target-selection-1",
+		OwnerModuleID:         rc.RuntimeModuleFile,
+		TargetRole:            "deliverable",
+		SelectorRef:           "workspace-relative-new-file-target",
+		SelectorOwnerRef:      rc.RuntimeModuleFile,
+		SelectorSubjectRef:    "deliverable",
+		SelectorCandidateRefs: []string{"artifact.txt"},
+		Disposition:           rc.RuntimeTargetSelectionCreate,
+		ProspectiveTargetRef:  "artifact.txt",
+		ObservedRevision:      "tree-1",
+	}
+	selection.SnapshotID = rc.StableRuntimeTargetSelectionSnapshotID(selection)
+	fileInventory := rc.RuntimeOperationAdmissibility{
+		PrerequisiteID: "file-admissibility-1",
+		OwnerModuleID:  rc.RuntimeModuleFile,
+		OperationKinds: []string{rc.StepKindFileWrite},
+		OperationVariants: []rc.RuntimeOperationAdmissibilityVariant{{
+			Kind:                  rc.StepKindFileWrite,
+			AllowedTargetPolicies: []rc.RuntimeOperationTargetPolicy{rc.RuntimeOperationTargetPolicyProspectiveOwnerTarget},
+			SelectorRefs:          []string{"workspace-relative-new-file-target"},
+			ConstraintRefs:        []string{"workspace-relative-path", "new-target-requires-owner-selector"},
+		}},
+		SelectorRefs:     []string{"workspace-relative-new-file-target"},
+		ConstraintRefs:   []string{"workspace-relative-path", "new-target-requires-owner-selector"},
+		ObservedRevision: "file-revision-1",
+	}
+	fileInventory.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(fileInventory)
+	facts := rc.RuntimeFacts{
+		WorkspaceID:        "ws-1",
+		RunID:              "run-1",
+		DefinitionRevision: "definition-1",
+		EvidenceRevision:   rc.InitialRuntimeEvidenceRevision,
+		Focus: rc.CoverageFocus{
+			ID:                  "focus-1",
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"},
+			TargetRole:          "deliverable",
+		},
+		Coverage:     []rc.RuntimeCoverageItemFact{{ID: "cwi-1", State: rc.RuntimeCoverageItemStateOpen}},
+		Capabilities: rc.RuntimeCapabilities{StateChangeKinds: []string{rc.StepKindFileWrite}},
+		Resources: rc.RuntimeResourceFacts{
+			ProviderCeiling: &rc.ProviderCeiling{
+				Selection:                rc.ProviderInferenceSelection{Target: target},
+				ContextWindowTokens:      8192,
+				ProviderMaxOutputTokens:  4096,
+				EffectiveMaxOutputTokens: 2048,
+				MaxInputTokens:           4096,
+				MaxBytes:                 96 * 1024,
+				CapabilityRevision:       "cap-1",
+				ConfigurationRevision:    "config-1",
+			},
+			TargetSelection:          &selection,
+			OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{fileInventory},
+		},
+		Activation: rc.RuntimeActivationContext{
+			ProviderSelection: rc.ProviderInferenceSelection{Target: target},
+			ExecutionContract: rc.RuntimeExecutionContract{StateChangePolicy: rc.RuntimeStateChangeAllowedButNotRequired},
+		},
+	}
+	sealRuntimeProviderTestPolicies(&facts)
+	bindRuntimeCandidateTestSelection(&facts, selection)
+	bindRuntimeCandidateTestFocus(t, &facts, rc.ConvergenceStateNeedStateChange, []string{rc.StepKindFileWrite})
+	decision, err := rc.SealRuntimeDecision(facts, rc.RuntimeDecision{
+		State: rc.ConvergenceStateNeedStateChange,
+		Focus: facts.Focus,
+		RequiredOutput: rc.RequiredOutputContract{
+			AcceptedKinds:        []string{rc.StepKindFileWrite},
+			AcceptedEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  facts.Focus.CoverageWorkItemIDs,
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candCtx := rc.RuntimeCandidateContextForDecision(facts, decision, nil)
+	manifest := runtimeCandidateManifestForRequest(t, decision, candCtx)
+	candCtx.ChangeReview = review.Clone()
+	definition := rc.RuntimeDefinitionContext{
+		StartupInputHash:   "startup-input-test",
+		Revision:           "definition-1",
+		GoalID:             "goal-1",
+		GoalDefinition:     "goal",
+		DoDID:              "dod-1",
+		DoDDefinition:      "dod",
+		CapabilityContract: []string{rc.StepKindFileWrite},
+	}
+	req := models.RuntimeCandidateRequest{
+		DocumentKind:      rc.RuntimeProviderDocumentOperations,
+		Decision:          decision,
+		Transaction:       decision.AuthorityTransaction(),
+		StablePrefixHash:  rc.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, facts.Activation.ExecutionContract),
+		CandidateManifest: manifest,
+		DefinitionContext: definition,
+		CandidateContext:  candCtx,
+	}
+	if _, err := runtimeProviderRequest(req); err == nil || !strings.Contains(err.Error(), "excluded for non-assessment stage") {
+		t.Fatalf("runtimeOperationsProviderRequest admitted ChangeReview on NeedStateChange: %v", err)
 	}
 }

@@ -6,21 +6,30 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+type runtimeSemanticExecutionHistoryValidationRef struct {
+	FeedbackIndex int    `json:"feedbackIndex"`
+	HistoryIndex  int    `json:"historyIndex"`
+	ReceiptRef    string `json:"receiptRef"`
+	ReceiptHash   string `json:"receiptHash"`
+}
+
 type runtimeSemanticTailProjection struct {
-	ChangeReviewBaselineRefs []runtimeChangeReviewBaselineRef                      `json:"changeReviewBaselineRefs,omitempty"`
-	ChangeReviewValueRefs    []runtimeChangeReviewValueRef                         `json:"changeReviewValueRefs,omitempty"`
-	ChangeReviewFileRefs     []runtimeChangeReviewFileRef                          `json:"changeReviewFileRefs,omitempty"`
-	ChangeReview             *runtimecontract.RuntimeChangeReviewContext           `json:"changeReview,omitempty"`
-	WorkContextRef           string                                                `json:"workContextRef,omitempty"`
-	WorkContext              *runtimecontract.RuntimeSemanticWorkContext           `json:"workContext,omitempty"`
-	CoverageProgress         runtimecontract.RuntimeSemanticCoverageProgress       `json:"coverageProgress"`
-	ExecutionHistory         runtimecontract.RuntimeSemanticExecutionHistory       `json:"executionHistory,omitzero"`
-	ExecutionBudget          runtimecontract.RuntimeSemanticExecutionBudget        `json:"executionBudget"`
-	ExecutionFeedback        []runtimecontract.RuntimeSemanticExecutionFeedback    `json:"executionFeedback,omitempty"`
-	Attempt                  int                                                   `json:"attempt"`
-	PreviousRejection        *runtimecontract.RuntimeSemanticCorrectionObservation `json:"previousRejection,omitempty"`
-	CorrectionDirective      *runtimecontract.RuntimeSemanticCorrectionDirective   `json:"correctionDirective,omitempty"`
-	ExistingTarget           *runtimeSemanticExistingTargetProjection              `json:"existingTarget,omitempty"`
+	ChangeReviewBaselineRefs          []runtimeChangeReviewBaselineRef                      `json:"changeReviewBaselineRefs,omitempty"`
+	ChangeReviewValueRefs             []runtimeChangeReviewValueRef                         `json:"changeReviewValueRefs,omitempty"`
+	ChangeReviewFileRefs              []runtimeChangeReviewFileRef                          `json:"changeReviewFileRefs,omitempty"`
+	ExecutionHistoryValidationRefs    []runtimeSemanticExecutionHistoryValidationRef        `json:"executionHistoryValidationRefs,omitempty"`
+	ExecutionHistoryValidationRefRule string                                                `json:"executionHistoryValidationRefRule,omitempty"`
+	ChangeReview                      *runtimecontract.RuntimeChangeReviewContext           `json:"changeReview,omitempty"`
+	WorkContextRef                    string                                                `json:"workContextRef,omitempty"`
+	WorkContext                       *runtimecontract.RuntimeSemanticWorkContext           `json:"workContext,omitempty"`
+	CoverageProgress                  runtimecontract.RuntimeSemanticCoverageProgress       `json:"coverageProgress"`
+	ExecutionHistory                  runtimecontract.RuntimeSemanticExecutionHistory       `json:"executionHistory,omitzero"`
+	ExecutionBudget                   runtimecontract.RuntimeSemanticExecutionBudget        `json:"executionBudget"`
+	ExecutionFeedback                 []runtimecontract.RuntimeSemanticExecutionFeedback    `json:"executionFeedback,omitempty"`
+	Attempt                           int                                                   `json:"attempt"`
+	PreviousRejection                 *runtimecontract.RuntimeSemanticCorrectionObservation `json:"previousRejection,omitempty"`
+	CorrectionDirective               *runtimecontract.RuntimeSemanticCorrectionDirective   `json:"correctionDirective,omitempty"`
+	ExistingTarget                    *runtimeSemanticExistingTargetProjection              `json:"existingTarget,omitempty"`
 }
 
 // runtimeSemanticExistingTargetProjection keeps the latest owner catalog and

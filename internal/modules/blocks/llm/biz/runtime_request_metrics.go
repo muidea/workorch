@@ -95,7 +95,7 @@ func runtimeMetricComponentNames(section string) map[string]bool {
 			ret[name] = true
 		}
 	case "C2.capability-contract":
-		for _, name := range []string{"kinds", "capabilityKinds", "executionContract"} {
+		for _, name := range []string{"soul", "kinds", "capabilityKinds", "executionContract"} {
 			ret[name] = true
 		}
 	}
@@ -167,14 +167,24 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		var p runtimeSemanticTailProjection
 		if json.Unmarshal([]byte(s.Content), &p) == nil {
 			add("executionHistory", "owner.semantic.executionHistory", "work_and_proof_causal_receipts_ordering_excluded", p.ExecutionHistory.Hash != "", p.ExecutionHistory)
-			m.LocalReferences = len(p.ChangeReviewFileRefs) + len(p.ChangeReviewBaselineRefs) + len(p.ChangeReviewValueRefs)
-			var authority runtimeSemanticAuthorityProjection
+			m.LocalReferences = len(p.ChangeReviewFileRefs) + len(p.ChangeReviewBaselineRefs) + len(p.ChangeReviewValueRefs) + len(p.ExecutionHistoryValidationRefs)
+			historyRefsExpanded := expandSemanticExecutionHistoryValidationRefs(&p) == nil
+			if historyRefsExpanded {
+				p.ExecutionHistoryValidationRefs = nil
+				p.ExecutionHistoryValidationRefRule = ""
+			}
+			changeReviewReason := "exact_current_target_mutation_corpus"
+			reviewExpanded := len(p.ChangeReviewFileRefs) == 0 && len(p.ChangeReviewBaselineRefs) == 0 && len(p.ChangeReviewValueRefs) == 0
 			for _, section := range prompt.Sections {
 				if section.ID != "C3.semantic-authority" {
 					continue
 				}
+				var authority runtimeSemanticAuthorityProjection
 				if json.Unmarshal([]byte(section.Content), &authority) != nil {
 					break
+				}
+				if p.ChangeReview == nil && (authority.WorkContext == nil || (authority.PlanStep == rc.RuntimeSemanticPlanStepCoverageOrder && authority.Manifest.ImplementationPurpose == nil)) {
+					changeReviewReason = "non_work_review_semantic_stage_excludes_change_review"
 				}
 				var content *rc.RuntimeImplementationWorkContent
 				if authority.WorkContext != nil {
@@ -185,11 +195,14 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 					p.ChangeReviewBaselineRefs = nil
 					p.ChangeReviewValueRefs = nil
 					p.ChangeReviewFileRefs = nil
-					raw, _ := json.Marshal(p)
-					m.ExpandedBytes = len(raw)
+					reviewExpanded = true
 				}
 			}
-			add("changeReview", "owner.committedDispatches_and_scoped_observation", "exact_current_target_mutation_corpus", p.ChangeReview != nil, p.ChangeReview)
+			if historyRefsExpanded && reviewExpanded && m.LocalReferences > 0 {
+				raw, _ := json.Marshal(p)
+				m.ExpandedBytes = len(raw)
+			}
+			add("changeReview", "owner.committedDispatches_and_scoped_observation", changeReviewReason, p.ChangeReview != nil, p.ChangeReview)
 		}
 	case "C4.execution-tail":
 		var tail runtimeCandidateExecutionTailProjection
@@ -203,6 +216,21 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 				raw, _ := json.Marshal(tail)
 				m.ExpandedBytes = len(raw)
 			}
+			changeReviewReason := "exact_current_target_mutation_corpus"
+			for _, section := range prompt.Sections {
+				if section.ID != "C3.runtime-authority" {
+					continue
+				}
+				var auth struct {
+					Context struct {
+						RequiredState rc.ConvergenceState `json:"requiredState"`
+					} `json:"context"`
+				}
+				if json.Unmarshal([]byte(section.Content), &auth) == nil && !rc.RuntimeCandidateChangeReviewApplicable(auth.Context.RequiredState) && tail.ChangeReview == nil {
+					changeReviewReason = "non_assessment_stage_consumes_sealed_task_not_change_review"
+				}
+			}
+			add("changeReview", "owner.committedDispatches_and_scoped_observation", changeReviewReason, tail.ChangeReview != nil, tail.ChangeReview)
 			add("latestAcceptedEvidence", "owner.evidence.accepted", "current_focus_cwi_allowed_refs_or_failure", len(tail.AcceptedEvidence) > 0, tail.AcceptedEvidence)
 			add("latestRejectedEvidence", "owner.evidence.rejected", "current_focus_cwi_or_exact_failure_no_recent_cutoff", len(tail.RejectedEvidence) > 0, tail.RejectedEvidence)
 			add("recentAssessments", "owner.assessments", "current_focus_or_cwi", len(tail.Assessments) > 0, tail.Assessments)

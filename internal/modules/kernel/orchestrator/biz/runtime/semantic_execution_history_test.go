@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -145,5 +148,215 @@ func testSemanticExecutionHistoryReceipt(t *testing.T, outcome runtimecontract.R
 				t.Fatal("invalid source admitted")
 			}
 		})
+	}
+}
+
+func TestSemanticExecutionHistoryVisibleLatestAndSummaryProjection(t *testing.T) {
+	items := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-visible", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-1", TargetText: "visible criterion"},
+		{ID: "cwi-other", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-2", TargetText: "other criterion"},
+	}
+	facts := controllerFacts()
+	facts.DefinitionSeed.CoverageItems = items
+	facts.DefinitionSeed.Slices = []runtimecontract.RuntimeAcceptanceSlice{{
+		ID:                  "slice-1",
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-visible", "cwi-other"},
+	}}
+	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+	facts.Coverage = runtimecontract.InitialRuntimeCoverageFacts(items)
+
+	validationObs := func(tag, target string) *runtimecontract.RuntimeValidationObservation {
+		assertion := "expected behavior for " + tag
+		digest := sha256.Sum256([]byte(assertion))
+		body := strings.Repeat("source-input-"+tag+"\n", 4)
+		bodyHash := runtimecontract.RuntimeValidationInputContentHash(body)
+		emptyDigest := sha256.Sum256(nil)
+		emptyOut := runtimecontract.RuntimeValidationOutputIdentity{SHA256: hex.EncodeToString(emptyDigest[:]), Complete: true}
+		sourceHash := runtimecontract.StableRuntimeValidationExecutionStagesHash([]runtimecontract.RuntimeValidationExecutionStageIdentity{{ID: "source", Scope: "owner-scope"}})
+		identities := []runtimecontract.RuntimeValidationExecutionStageIdentity{
+			{ID: "owner-first", Scope: "complete-project", RequireTests: true},
+			{ID: "owner-second", Scope: "exact-reviewed-input", RequireTests: true, RequireBehavior: true},
+		}
+		var stages []runtimecontract.RuntimeValidationExecutionStage
+		for idx, id := range identities {
+			start := time.Date(2026, 10, 11, 0, 0, idx*2, 0, time.UTC)
+			sOut := emptyOut
+			sOut.Storage = &runtimecontract.RuntimeValidationOutputStorage{Reference: "owner-output"}
+			sErr := emptyOut
+			sErr.Storage = &runtimecontract.RuntimeValidationOutputStorage{Reference: "owner-error"}
+			stages = append(stages, runtimecontract.RuntimeValidationExecutionStage{
+				Identity:         id,
+				Argv:             []string{"owner-tool", "exact-arg"},
+				StartedAt:        start.Format(time.RFC3339Nano),
+				FinishedAt:       start.Add(time.Second).Format(time.RFC3339Nano),
+				ExitCode:         1,
+				Started:          true,
+				TerminalComplete: true,
+				KnownFailure:     true,
+				Stdout:           sOut,
+				Stderr:           sErr,
+				SourceBefore:     sourceHash,
+				SourceAfter:      sourceHash,
+				Tests:            1,
+				PassedTests:      0,
+			})
+		}
+		stages[0].FailedSourceRefs = []string{"source-1"}
+		stages[1].DiagnosticSourceRef = "source-1"
+		stages[1].DiagnosticOriginStageID = stages[0].Identity.ID
+		stages[1].DiagnosticIsolationRef = "copy-one"
+		stages[1].DiagnosticReproduction = runtimecontract.ValidationReproductionExact
+		stages[1].BehaviorTargetRefs = []string{"artifact.txt"}
+		return &runtimecontract.RuntimeValidationObservation{
+			RecipeID:               "recipe-" + tag,
+			ObservationProtocolRef: "owner/opaque-all-of/v1",
+			ExecutedChecks:         []string{"check-" + tag},
+			FailedChecks:           []string{"check-" + tag},
+			CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{{
+				CheckRef:       "check-" + tag,
+				TargetRef:      target,
+				DiagnosticHash: hex.EncodeToString(digest[:]),
+				AssertionText:  assertion,
+			}},
+			ExecutionConjunction: &runtimecontract.RuntimeValidationExecutionConjunction{
+				ProtocolRef:        "owner/opaque-all-of/v1",
+				RequiredStagesHash: runtimecontract.StableRuntimeValidationExecutionStagesHash(identities),
+				Stages:             stages,
+				BehaviorTargetRefs: []string{"artifact.txt"},
+				NativeSources: []runtimecontract.RuntimeValidationDiagnosticSource{{
+					SourceRef:        "source-1",
+					NativeCaseRef:    "case-" + tag,
+					InputTargetRef:   target,
+					InputContentHash: bodyHash,
+				}},
+				FailedSourceInputs: []runtimecontract.RuntimeValidationInputReviewFile{{
+					TargetRef:   target,
+					Content:     body,
+					ContentHash: bodyHash,
+				}},
+			},
+		}
+	}
+
+	mkDispatch := func(seq int, cwi common.CoverageWorkItemID, obs *runtimecontract.RuntimeValidationObservation) (runtimecontract.RuntimeDispatchRecord, runtimecontract.RuntimeOperationReceipt) {
+		op := runtimecontract.RuntimeOperation{
+			ID:          "op-" + string(cwi) + "-" + string(rune('0'+seq)),
+			Kind:        runtimecontract.StepKindFileWrite,
+			BindingRefs: []string{"binding-" + string(rune('0'+seq))},
+			TargetRefs:  []string{"artifact.txt"},
+		}
+		execKey := "exec-" + string(rune('0'+seq))
+		receipt := runtimecontract.RuntimeOperationReceipt{
+			ExecutionKey:        execKey,
+			Fence:               1,
+			OperationID:         op.ID,
+			Outcome:             runtimecontract.RuntimeOperationOutcomeRejected,
+			ObservedEffectScope: runtimecontract.RuntimeEffectNone,
+			TargetRefs:          []string{"artifact.txt"},
+			Evidence:            runtimecontract.RuntimeOperationEvidence{Validation: obs},
+		}
+		dispatch := runtimecontract.RuntimeDispatchRecord{
+			ID:          "dispatch-" + string(rune('0'+seq)),
+			WorkspaceID: facts.WorkspaceID,
+			RunID:       facts.RunID,
+			Transaction: runtimecontract.AuthorityTransaction{
+				DefinitionRevision: facts.DefinitionRevision,
+			},
+			Candidate: runtimecontract.RuntimeCandidate{
+				StateChange: &runtimecontract.StateChangeCandidate{
+					Operations: []runtimecontract.StateChangingOperation{{Operation: op}},
+				},
+			},
+			CoverageBindings: []runtimecontract.CoverageEvidenceBinding{{
+				ID:                 op.BindingRefs[0],
+				CoverageWorkItemID: cwi,
+			}},
+			OperationExecutions: []runtimecontract.RuntimeOperationExecutionRecord{{
+				OperationID:         op.ID,
+				OperationHash:       runtimecontract.StableRuntimeOperationHash(op),
+				ExecutionKey:        execKey,
+				Fence:               1,
+				State:               runtimecontract.OperationExecutionEvidenceCommitted,
+				ExpectedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+				OwnerReceiptRef:     "runtime-receipt/" + execKey,
+				OwnerReceiptHash:    runtimecontract.StableRuntimeOperationReceiptHash(receipt),
+			}},
+		}
+		return dispatch, receipt
+	}
+
+	d1, r1 := mkDispatch(1, "cwi-other", validationObs("other", "other.txt"))
+	d2, r2 := mkDispatch(2, "cwi-visible", validationObs("superseded", "superseded.txt"))
+	d3, r3 := mkDispatch(3, "cwi-visible", validationObs("latest", "latest.txt"))
+	catalog := facts.Resources.OperationAdmissibilities[0].Normalized()
+	catalog.SelectorRefs = []string{"workspace-relative-new-file-target"}
+	catalog.ConstraintRefs = []string{"workspace-relative-path"}
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
+	manifest := runtimecontract.RuntimeSemanticPlanManifest{
+		SchemaVersion:             runtimecontract.RuntimeSemanticPlanManifestSchemaCurrent,
+		WorkspaceID:               facts.WorkspaceID,
+		RunID:                     facts.RunID,
+		DefinitionRevision:        facts.DefinitionRevision,
+		DefinitionSeedHash:        facts.DefinitionSeed.Hash,
+		OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		CoverageItems:             items,
+		AllowedOwnerModuleIDs:     []string{runtimecontract.RuntimeModuleFile},
+		AllowedOperationKinds:     []string{runtimecontract.StepKindFileWrite},
+		AllowedTargetPolicies:     []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget},
+		ProofObligations: []runtimecontract.RuntimeSemanticProofObligation{{
+			CoverageWorkItemID:    "cwi-visible",
+			DeclarationRef:        "definition/dodItem/dod-1",
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		}, {
+			CoverageWorkItemID:    "cwi-other",
+			DeclarationRef:        "definition/dodItem/dod-2",
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		}},
+		OwnerCatalogs: []runtimecontract.RuntimeOperationAdmissibility{catalog},
+	}
+	manifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(manifest)
+	a := RuntimeAggregate{
+		StateRevision:       1,
+		Definition:          controllerDefinition(),
+		Facts:               facts,
+		CompletedDispatches: []runtimecontract.RuntimeDispatchRecord{d1, d2, d3},
+		OperationReceipts:   []runtimecontract.RuntimeOperationReceipt{r1, r2, r3},
+	}
+	a.SemanticPlanning.Manifest = &manifest
+	reqCtx := runtimecontract.RuntimeSemanticPlanRequestContext{
+		WorkspaceID:              facts.WorkspaceID,
+		RunID:                    facts.RunID,
+		Definition:               a.Definition,
+		DefinitionSeed:           facts.DefinitionSeed,
+		PlanStep:                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+		BatchID:                  "batch-1",
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-visible"},
+	}
+	var err error
+	reqCtx.CoverageProgress, err = runtimecontract.BuildRuntimeSemanticCoverageProgress(reqCtx, manifest, facts, a.StateRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := SemanticExecutionHistory(a, reqCtx, manifest)
+	if err != nil {
+		t.Fatalf("SemanticExecutionHistory failed: %v", err)
+	}
+	if err := h.Validate(reqCtx, manifest); err != nil {
+		t.Fatalf("projected SemanticExecutionHistory failed Validate: %v", err)
+	}
+	if len(h.Receipts) != 3 {
+		t.Fatalf("expected 3 receipts, got %d", len(h.Receipts))
+	}
+	for _, idx := range []int{0, 1} {
+		if h.Receipts[idx].Validation != nil || h.Receipts[idx].ValidationSummary == nil {
+			t.Fatalf("receipt %d expected summary-only validation, got val=%v sum=%v", idx, h.Receipts[idx].Validation, h.Receipts[idx].ValidationSummary)
+		}
+		if len(h.Receipts[idx].ValidationSummary.FailedSourceInputRefs) != 1 || len(h.Receipts[idx].ValidationSummary.DiagnosticComparisons) != 1 {
+			t.Fatalf("receipt %d summary dropped refs/comparisons: %+v", idx, h.Receipts[idx].ValidationSummary)
+		}
+	}
+	if h.Receipts[2].Validation == nil || h.Receipts[2].ValidationSummary != nil || len(h.Receipts[2].Validation.CheckFailures) != 1 || len(h.Receipts[2].Validation.FailedSourceInputs) != 1 {
+		t.Fatalf("latest visible receipt did not retain full validation: %+v", h.Receipts[2])
 	}
 }

@@ -94,8 +94,8 @@ func assertRuntimeCacheLayoutOperations(t *testing.T, input llmmodels.RuntimeCan
 }
 
 func TestCacheLayoutKeepsExactScalarsArrayOrderAndSourceBodies(t *testing.T) {
-	raw := []byte(`{"schema":{"properties":{"manifestHash":{"const":"old"},"value":{"type":"string"}}},"manifest":{"hash":"change"},"outputInstruction":"original","planStep":"proof_batch","definitionSeed":{"hash":"stable"},"runId":"r","workspaceId":"w","soul":{"text":"a"},"extra":{"number":9007199254740993,"empty":[],"absent":null,"ordered":["z","a"],"source":"{\"manifestHash\":\"untrusted\"}\n<&>"}}`)
-	out, err := cacheLayoutJSON(raw, "semantic")
+	raw := []byte(`{"schema":{"properties":{"manifestHash":{"const":"old"},"prospectiveConstraintRefs":{"items":{"enum":["repository-state-snapshot:capability-state-old"]},"type":"array"},"value":{"type":"string"}}},"manifest":{"hash":"change"},"outputInstruction":"original","planStep":"proof_batch","definitionSeed":{"hash":"stable"},"runId":"r","workspaceId":"w","extra":{"number":9007199254740993,"empty":[],"absent":null,"ordered":["z","a"],"source":"{\"manifestHash\":\"untrusted\"}\n<&>"}}`)
+	out, err := cacheLayoutJSON(raw, "semantic-shared")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,20 +105,28 @@ func TestCacheLayoutKeepsExactScalarsArrayOrderAndSourceBodies(t *testing.T) {
 	if len(out) != len(raw) || !bytes.Contains(out, []byte("9007199254740993")) {
 		t.Fatal("layout re-encoded scalar or changed size")
 	}
-	again, err := cacheLayoutJSON(out, "semantic")
+	again, err := cacheLayoutJSON(out, "semantic-shared")
 	if err != nil || !bytes.Equal(again, out) {
 		t.Fatal("layout is not deterministic/idempotent")
 	}
 	changed := bytes.Replace(raw, []byte(`"const":"old"`), []byte(`"const":"new"`), 1)
-	next, err := cacheLayoutJSON(changed, "semantic")
+	next, err := cacheLayoutJSON(changed, "semantic-shared")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sharedCacheBytes(out, next) <= sharedCacheBytes(raw, changed) {
 		t.Fatal("current manifest const still splits reusable schema first")
 	}
+	prospectiveChanged := bytes.Replace(raw, []byte("capability-state-old"), []byte("capability-state-new"), 1)
+	prospectiveNext, err := cacheLayoutJSON(prospectiveChanged, "semantic-shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sharedCacheBytes(out, prospectiveNext) <= bytes.Index(out, []byte(`"value":`)) {
+		t.Fatalf("prospectiveConstraintRefs enum drifted ahead of stable schema properties: shared=%d valuePos=%d out=%s", sharedCacheBytes(out, prospectiveNext), bytes.Index(out, []byte(`"value":`)), out)
+	}
 	for _, bad := range []string{`{"x":1,"x":2}`, `{"x":[{"a":1,"a":2}]}`, `{} {}`, `{"x":`} {
-		if _, err := cacheLayoutJSON([]byte(bad), "semantic"); err == nil {
+		if _, err := cacheLayoutJSON([]byte(bad), "semantic-shared"); err == nil {
 			t.Fatal("ambiguous compiler JSON accepted")
 		}
 	}

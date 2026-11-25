@@ -1,6 +1,8 @@
 package workorchruntimecontract
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -24,7 +26,7 @@ func TestSemanticExecutionHistoryScopeCapacityAndDetachedClone(t *testing.T) {
 			ReceiptRef: fmt.Sprint("runtime-receipt/execution-", i), ReceiptHash: fmt.Sprint("hash-", i), Fence: 1,
 			BoundCoverageWorkItemIDs: []common.CoverageWorkItemID{"done"}, ObservedState: RuntimeOperationOutcomeAccepted, ObservedEffectScope: RuntimeEffectWorkspaceDurable,
 			Changed: true, TargetRefs: []string{"source.txt"}, AfterHash: "after", ExpectedEffectScope: RuntimeEffectWorkspaceDurable, RequestedTargetRefs: []string{"source.txt"},
-			Validation: ProjectRuntimeValidationExecutionFeedback(&RuntimeValidationObservation{RecipeID: "recipe", PassedChecks: []string{"check"}, OutputPreview: "RAW_NOT_FOR_PROVIDER"}),
+			ValidationSummary: ProjectRuntimeSemanticValidationReceiptSummary(&RuntimeValidationObservation{RecipeID: "recipe", PassedChecks: []string{"check"}, OutputPreview: "RAW_NOT_FOR_PROVIDER"}),
 		})
 	}
 	h, err := BuildRuntimeSemanticExecutionHistory(c, m, 17, receipts)
@@ -46,8 +48,8 @@ func TestSemanticExecutionHistoryScopeCapacityAndDetachedClone(t *testing.T) {
 	cloned.Receipts[0].TargetRefs[0] = "other"
 	cloned.Receipts[0].RequestedTargetRefs[0] = "other"
 	cloned.Receipts[0].BoundCoverageWorkItemIDs[0] = "other"
-	cloned.Receipts[0].Validation.PassedChecks[0] = "other"
-	if h.Receipts[0].RequestedTargetRefs[0] != "source.txt" || h.Receipts[0].TargetRefs[0] != "source.txt" || h.Receipts[0].BoundCoverageWorkItemIDs[0] != "done" || h.Receipts[0].Validation.PassedChecks[0] != "check" {
+	cloned.Receipts[0].ValidationSummary.PassedChecks[0] = "other"
+	if h.Receipts[0].RequestedTargetRefs[0] != "source.txt" || h.Receipts[0].TargetRefs[0] != "source.txt" || h.Receipts[0].BoundCoverageWorkItemIDs[0] != "done" || h.Receipts[0].ValidationSummary.PassedChecks[0] != "check" {
 		t.Fatal("clone aliases owner observations")
 	}
 	for name, mutate := range map[string]func(*RuntimeSemanticExecutionHistory){
@@ -81,5 +83,149 @@ func TestSemanticExecutionHistoryScopeCapacityAndDetachedClone(t *testing.T) {
 	}
 	if (RuntimeSemanticExecutionHistory{}).Validate(c, m) == nil {
 		t.Fatal("missing observation defaulted to no execution")
+	}
+}
+
+func TestSemanticExecutionHistoryVisibleLatestValidationAndSummaryBoundaries(t *testing.T) {
+	c, m, facts := semanticProgressFixture()
+	var err error
+	c.CoverageProgress, err = BuildRuntimeSemanticCoverageProgress(c, m, facts, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedObs := func(tag string) *RuntimeValidationObservation {
+		obs := diagnosticExecutionFixture()
+		obs.RecipeID = "recipe"
+		obs.ExecutedChecks = []string{"check-fail"}
+		obs.FailedChecks = []string{"check-fail"}
+		obs.FailureDetailProtocolRef = ""
+		bodyA := strings.Repeat("source-a-"+tag+"\n", 4)
+		bodyB := strings.Repeat("source-b-"+tag+"\n", 4)
+		hashA := RuntimeValidationInputContentHash(bodyA)
+		hashB := RuntimeValidationInputContentHash(bodyB)
+		assertion := "expected equality for " + tag
+		digest := sha256.Sum256([]byte(assertion))
+		obs.CheckFailures = []RuntimeValidationCheckFailure{{
+			CheckRef:       obs.FailedChecks[0],
+			DiagnosticHash: hex.EncodeToString(digest[:]),
+			AssertionText:  assertion,
+		}}
+		obs.ExecutionConjunction.Stages[0].FailedSourceRefs = []string{"source-1", "source-2"}
+		obs.ExecutionConjunction.Stages[1].DiagnosticSourceRef = "source-1"
+		obs.ExecutionConjunction.NativeSources = []RuntimeValidationDiagnosticSource{
+			{SourceRef: "source-1", NativeCaseRef: "case-a-" + tag, InputTargetRef: "a.txt", InputContentHash: hashA},
+			{SourceRef: "source-2", NativeCaseRef: "case-b-" + tag, InputTargetRef: "b.txt", InputContentHash: hashB},
+		}
+		obs.ExecutionConjunction.FailedSourceInputs = []RuntimeValidationInputReviewFile{
+			{TargetRef: "a.txt", Content: bodyA, ContentHash: hashA},
+			{TargetRef: "b.txt", Content: bodyB, ContentHash: hashB},
+		}
+		obs.OutputPreview = "RAW_NOT_FOR_PROVIDER"
+		return &obs
+	}
+	mkReceipt := func(seq int, cwi common.CoverageWorkItemID, obs *RuntimeValidationObservation, full bool) RuntimeSemanticReceiptObservation {
+		r := RuntimeSemanticReceiptObservation{
+			ReceiptSequence: seq, DispatchID: fmt.Sprint("dispatch-", seq), OperationID: fmt.Sprint("op-", seq), OperationKind: StepKindFileWrite, OwnerModuleID: RuntimeModuleFile,
+			ReceiptRef: fmt.Sprint("runtime-receipt/execution-", seq), ReceiptHash: fmt.Sprint("hash-", seq), Fence: 1,
+			BoundCoverageWorkItemIDs: []common.CoverageWorkItemID{cwi}, ObservedState: RuntimeOperationOutcomeRejected, ObservedEffectScope: RuntimeEffectNone,
+			ExpectedEffectScope: RuntimeEffectWorkspaceDurable, RequestedTargetRefs: []string{"a.txt"},
+		}
+		if full {
+			r.Validation = ProjectRuntimeValidationExecutionFeedback(obs)
+		} else {
+			r.ValidationSummary = ProjectRuntimeSemanticValidationReceiptSummary(obs)
+		}
+		return r
+	}
+	receipts := []RuntimeSemanticReceiptObservation{
+		mkReceipt(1, "done", failedObs("done"), false),
+		mkReceipt(2, "current", failedObs("superseded"), false),
+		mkReceipt(3, "current", failedObs("latest"), true),
+	}
+	h, err := BuildRuntimeSemanticExecutionHistory(c, m, 3, receipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Receipts[0].Validation != nil || h.Receipts[0].ValidationSummary == nil ||
+		h.Receipts[1].Validation != nil || h.Receipts[1].ValidationSummary == nil ||
+		h.Receipts[2].Validation == nil || h.Receipts[2].ValidationSummary != nil {
+		t.Fatalf("unexpected validation/summary assignment: %+v", h.Receipts)
+	}
+	if !reflect.DeepEqual(h.Receipts[1].ValidationSummary.FailedSourceInputRefs, []string{"a.txt", "b.txt"}) ||
+		len(h.Receipts[1].ValidationSummary.DiagnosticComparisons) != 1 {
+		t.Fatalf("summary lost refs or comparisons: %+v", h.Receipts[1].ValidationSummary)
+	}
+	encoded, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(encoded)
+	if strings.Contains(text, "expected equality for superseded") || strings.Contains(text, "source-a-superseded") || !strings.Contains(text, "expected equality for latest") {
+		t.Fatalf("history retained superseded failure body or dropped latest failure body: %s", text)
+	}
+	cloned := h.Clone()
+	cloned.Receipts[1].ValidationSummary.FailedSourceInputRefs[0] = "tampered.txt"
+	if h.Receipts[1].ValidationSummary.FailedSourceInputRefs[0] != "a.txt" {
+		t.Fatal("Clone aliased ValidationSummary.FailedSourceInputRefs")
+	}
+
+	for name, mutate := range map[string]func(*RuntimeSemanticExecutionHistory){
+		"both validation and summary": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[2].ValidationSummary = ProjectRuntimeSemanticValidationReceiptSummary(failedObs("latest"))
+		},
+		"out-of-scope full validation": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[0].ValidationSummary = nil
+			v.Receipts[0].Validation = ProjectRuntimeValidationExecutionFeedback(failedObs("done"))
+		},
+		"superseded full validation": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[1].ValidationSummary = nil
+			v.Receipts[1].Validation = ProjectRuntimeValidationExecutionFeedback(failedObs("superseded"))
+		},
+		"latest summary only": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[2].Validation = nil
+			v.Receipts[2].ValidationSummary = ProjectRuntimeSemanticValidationReceiptSummary(failedObs("latest"))
+		},
+		"non-canonical unsorted refs": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[1].ValidationSummary.FailedSourceInputRefs = []string{"b.txt", "a.txt"}
+		},
+		"non-canonical passed check alongside failed": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[1].ValidationSummary.PassedChecks = []string{"not-in-failed"}
+		},
+		"omitted source input not marked incomplete": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[1].ValidationSummary.SourceInputFailure = "too_many_files"
+			v.Receipts[1].ValidationSummary.FailedSourceInputRefs = nil
+			v.Receipts[1].ValidationSummary.FailureDetailsIncomplete = false
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := h.Clone()
+			mutate(&bad)
+			bad.Hash = StableRuntimeSemanticExecutionHistoryHash(bad)
+			if bad.Validate(c, m) == nil {
+				t.Fatalf("accepted invalid history case %q", name)
+			}
+		})
+	}
+
+	purposeCtx := c
+	purposeCtx.PlanStep = RuntimeSemanticPlanStepCoverageOrder
+	purposeCtx.BatchID = ""
+	purposeCtx.BatchCoverageWorkItemIDs = nil
+	purposeManifest := m.Clone()
+	purposeManifest.ProofObligations = []RuntimeSemanticProofObligation{{
+		CoverageWorkItemID: "current",
+		ImplementationWork: &RuntimeSemanticImplementationWork{PurposeChoiceOnly: true},
+	}}
+	purposeCtx.CoverageProgress, err = BuildRuntimeSemanticCoverageProgress(purposeCtx, purposeManifest, facts, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purposeReceipts := []RuntimeSemanticReceiptObservation{
+		mkReceipt(1, "remaining", failedObs("unselected"), false),
+		mkReceipt(2, "current", failedObs("chosen"), true),
+	}
+	ph, err := BuildRuntimeSemanticExecutionHistory(purposeCtx, purposeManifest, 2, purposeReceipts)
+	if err != nil || ph.Validate(purposeCtx, purposeManifest) != nil {
+		t.Fatalf("purpose choice visible CWI validation failed: %v", err)
 	}
 }

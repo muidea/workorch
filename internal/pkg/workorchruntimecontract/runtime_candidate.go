@@ -130,7 +130,12 @@ func (c RuntimeCandidateContext) Normalized() RuntimeCandidateContext {
 }
 
 func (c RuntimeCandidateContext) Validate(decision RuntimeDecision) error {
-	if err := c.ChangeReview.Validate(c.WorkspaceID, c.RunID, c.DefinitionRevision); err != nil {
+	state := c.Normalized().RequiredState
+	if !RuntimeCandidateChangeReviewApplicable(state) {
+		if c.ChangeReview != nil {
+			return fmt.Errorf("change review is not applicable to candidate state %q", state)
+		}
+	} else if err := c.ChangeReview.Validate(c.WorkspaceID, c.RunID, c.DefinitionRevision); err != nil {
 		return err
 	}
 	// Activation evidence policies are immutable cross-owner authority. Check

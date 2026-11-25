@@ -2248,7 +2248,7 @@ SM-2/SM-3 的 candidate manifest、complete admission、pre-seal 与 owner-fact 
 `runtime.ChangeReviewContext` 消费正式 aggregate 的唯一 dispatch/execution/fence/receipt 链，
 按 owner 已选择的完整当前目标正文收集全部适用 accepted changed durable effects，保留原 sealed operation 完整参数及 hash，包含辅助 effect，
 不使用 recent-N 或本 CWI priorRounds 代替证明集合，不重新执行 effect 或历史业务判定。
-purpose/proof、输入生成/维护及独立 assessment 按需使用该 typed 请求事实；普通 order 和无关阶段不携带。
+阶段适用性由合同闭合限定：`operations` 仅 `need_assessment`（`RuntimeCandidateChangeReviewApplicable`）携带 `ChangeReviewContext`，`need_state_change`、`need_validation`、`need_governance` 等非评估阶段不携带并 fail-closed 拒绝；`semantic` 仅带 `WorkContext != nil` 的工作审查阶段（`RuntimeSemanticChangeReviewApplicable`：有 `WorkContext` 的 `proof_batch`，以及有 `WorkContext` 且 `PurposeChoiceOnly` 的 `coverage_order`）携带，普通 `coverage_order` 与无 `WorkContext` 的 `proof_batch` 均返回 `nil` 并由契约校验拒绝混入。
 现有目标的首个前像及合法中途变化的前像按原操作来源消费：实施轮取原 sealed ImplementationWorkCommitment；
 没有实施轮的辅助操作沿原 dispatch → 唯一 accepted attempt → 原 logical request/session → 原 manifest 的
 MutationInputCatalogs 读取原 owner 正文（generation corpus、input-review subject 或结构不可用时的原 maintenance files）。
@@ -2270,7 +2270,7 @@ credit/reopen 与终态裁决不由该投影替代，SM-1 不变。完整性/来
 
 ### Semantic request history applicability
 
-普通 coverage order 不适用 receipt history：`SemanticExecutionHistory` 在确认本次scope/manifest/progress身份后返回精确零值，不扫描和组装整个receipt/dispatch ledger再让LLM隐藏。共同typed contract拒绝非零history混入；purpose choice和proof仍保留完整适用receipt来源校验与原有限suffix，完整priorRounds及changeReview版本链不受该suffix裁剪。主Loop仍只调用现有owner编译入口，不新增调度/缓存或历史业务重判。此变化只作用于新SM-3请求；SM-1/SM-2及SM-4原冻结恢复和交付合同不变。
+普通 coverage order 不适用 receipt history：`SemanticExecutionHistory` 在确认本次scope/manifest/progress身份后返回精确零值，不扫描和组装整个receipt/dispatch ledger再让LLM隐藏。共同typed contract拒绝非零history混入；purpose choice和proof仍保留完整适用receipt来源校验与原有限suffix，完整priorRounds及changeReview版本链不受该suffix裁剪。对带 `Validation` 的历史回执，仅与当前请求可见 CWI（`RuntimeSemanticVisibleCoverageWorkItemIDs`）相交且属该 CWI 最新序列号的回执保留完整 `Validation`；out-of-scope 或同 CWI 已被更新验证回执替代的历史验证回执只投影有界 `ValidationSummary`（`RuntimeSemanticValidationReceiptSummary`，保留 checks、`DiagnosticComparisons`、`FailedSourceInputRefs` 与 explicit 缺失/截断标记，省略 `CheckFailures` 与 `FailedSourceInputs` 文件正文），两者在合同中互斥且严格校验。主Loop仍只调用现有owner编译入口，不新增调度/缓存或历史业务重判。此变化只作用于新SM-3请求；SM-1/SM-2及SM-4原冻结恢复和交付合同不变。
 
 ### 验证执行语义与不可用诊断收敛
 

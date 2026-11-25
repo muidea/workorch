@@ -190,6 +190,20 @@ func (f RuntimeValidationExecutionFeedback) Clone() RuntimeValidationExecutionFe
 	return f
 }
 
+func validateRuntimeValidationDiagnosticComparisons(comparisons []RuntimeValidationDiagnosticComparison) error {
+	if len(comparisons) > RuntimeValidationExecutionMaxStages {
+		return fmt.Errorf("diagnostic comparison capacity exceeded")
+	}
+	seen := map[string]bool{}
+	for _, v := range comparisons {
+		if !boundedValidationExecutionRef(v.StageID, 512) || !boundedValidationExecutionRef(v.OriginStageID, 512) || !boundedValidationExecutionRef(v.SourceRef, 512) || seen[v.SourceRef] || v.ExitCode < 0 || v.Reproduction.Validate() != nil || (v.Reproduction == ValidationReproductionAbsent) != (v.ExitCode == 0) {
+			return fmt.Errorf("invalid diagnostic comparison")
+		}
+		seen[v.SourceRef] = true
+	}
+	return nil
+}
+
 func (f RuntimeValidationExecutionFeedback) Validate() error {
 	if err := validateRuntimeExecutionSourceInputs(f.FailedSourceInputs); err != nil {
 		return err
@@ -197,15 +211,8 @@ func (f RuntimeValidationExecutionFeedback) Validate() error {
 	if f.SourceInputFailure != "" && (!boundedValidationExecutionRef(f.SourceInputFailure, 512) || !f.FailureDetailsIncomplete || len(f.FailedSourceInputs) != 0) {
 		return fmt.Errorf("failed source input omission must remain explicit and incomplete")
 	}
-	if len(f.DiagnosticComparisons) > RuntimeValidationExecutionMaxStages {
-		return fmt.Errorf("diagnostic comparison capacity exceeded")
-	}
-	seen := map[string]bool{}
-	for _, v := range f.DiagnosticComparisons {
-		if !boundedValidationExecutionRef(v.StageID, 512) || !boundedValidationExecutionRef(v.OriginStageID, 512) || !boundedValidationExecutionRef(v.SourceRef, 512) || seen[v.SourceRef] || v.ExitCode < 0 || v.Reproduction.Validate() != nil || (v.Reproduction == ValidationReproductionAbsent) != (v.ExitCode == 0) {
-			return fmt.Errorf("invalid diagnostic comparison")
-		}
-		seen[v.SourceRef] = true
+	if err := validateRuntimeValidationDiagnosticComparisons(f.DiagnosticComparisons); err != nil {
+		return err
 	}
 	for _, checks := range [][]string{f.ExecutedChecks, f.PassedChecks, f.FailedChecks, f.SkippedChecks, f.IncompleteChecks} {
 		if len(checks) > RuntimeValidationFailureDetailLimit {

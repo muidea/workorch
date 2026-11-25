@@ -51,12 +51,26 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		}
 	}
 	expectedWorkContext := runtimeSemanticVisibleWorkContext(context, manifest)
+	var capability runtimeSemanticCapabilityProjection
+	if json.Unmarshal([]byte(contents["C2"]), &capability) != nil ||
+		!reflect.DeepEqual(capability.Soul, runtimeCandidateSoul(context.Activation, "planning")) {
+		missing = append(missing, "P0.semantic_capability_contract")
+	}
 	var tail runtimeSemanticTailProjection
 	var authority runtimeSemanticAuthorityProjection
 	tailErr := json.Unmarshal([]byte(contents["C4"]), &tail)
 	authorityErr := json.Unmarshal([]byte(contents["C3"]), &authority)
+	var authorityFields map[string]json.RawMessage
+	if authorityErr == nil && json.Unmarshal([]byte(contents["C3"]), &authorityFields) == nil {
+		if _, hasSoul := authorityFields["soul"]; hasSoul {
+			missing = append(missing, "P0.semantic_authority_soul_moved")
+		}
+	}
 	if authorityErr != nil || !samePromptSchemaJSON(authority.Schema, compactSemanticPlanPromptSchema([]byte(schema))) {
 		missing = append(missing, "P0.semantic_output_schema")
+	}
+	if expandSemanticExecutionHistoryValidationRefs(&tail) != nil {
+		missing = append(missing, "P3.semantic_execution_history_reference")
 	}
 	if authorityErr != nil || authority.ContextEncoding != runtimecontract.RuntimeSemanticContextEncoding || tail.WorkContext != nil || (expectedWorkContext != nil && tail.WorkContextRef != semanticWorkContextRef) || (expectedWorkContext == nil && tail.WorkContextRef != "") {
 		missing = append(missing, "P4.semantic_work_reference")
@@ -72,6 +86,10 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 	var workContent *runtimecontract.RuntimeImplementationWorkContent
 	if authority.WorkContext != nil {
 		workContent = authority.WorkContext.Content
+	}
+	if !runtimecontract.RuntimeSemanticChangeReviewApplicable(context, manifest) &&
+		(context.ChangeReview != nil || tail.ChangeReview != nil || len(tail.ChangeReviewFileRefs) > 0 || len(tail.ChangeReviewBaselineRefs) > 0 || len(tail.ChangeReviewValueRefs) > 0) {
+		missing = append(missing, "P4.change_review_applicability")
 	}
 	reviewSources := changeReviewBodySources(workContent, "C3.workContext.content", authority.Manifest.ValidationGenerationContexts, "C3.manifest.validationGenerationContexts")
 	if expandChangeReviewFiles(tail.ChangeReview, tail.ChangeReviewFileRefs, reviewSources) != nil || expandChangeReviewBaselinesAndValues(tail.ChangeReview, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, reviewSources) != nil {
