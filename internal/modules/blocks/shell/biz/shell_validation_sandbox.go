@@ -48,7 +48,11 @@ func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverable
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
-	inputs, err := copyManagedValidationWorkspace(deliverableDirectory, root)
+	var isolatedPackage string
+	if pkg, pkgErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations); pkgErr == nil {
+		isolatedPackage = pkg
+	}
+	inputs, err := copyManagedValidationWorkspaceForPackage(deliverableDirectory, root, isolatedPackage)
 	if err != nil {
 		return "", err
 	}
@@ -81,6 +85,24 @@ func validateManagedValidationScratchPath(deliverableDirectory, scratch string) 
 }
 
 func copyManagedValidationWorkspace(source, destination string) ([]shellValidationCopiedInput, error) {
+	return copyManagedValidationWorkspaceForPackage(source, destination, "")
+}
+
+func managedValidationTargetIncludedInIsolatedPackage(ref, isolatedPackage string) bool {
+	if isolatedPackage == "" {
+		return true
+	}
+	return !strings.HasPrefix(ref, "workorch_validation/") || ref == isolatedPackage || strings.HasPrefix(ref, isolatedPackage+"/")
+}
+
+func managedValidationDirIncludedInIsolatedPackage(clean, isolatedPackage string) bool {
+	if isolatedPackage == "" || (clean != "workorch_validation" && !strings.HasPrefix(clean, "workorch_validation/")) {
+		return true
+	}
+	return clean == isolatedPackage || strings.HasPrefix(clean, isolatedPackage+"/") || strings.HasPrefix(isolatedPackage+"/", clean+"/")
+}
+
+func copyManagedValidationWorkspaceForPackage(source, destination, isolatedPackage string) ([]shellValidationCopiedInput, error) {
 	source, err := filepath.Abs(strings.TrimSpace(source))
 	if err != nil || source == "" {
 		return nil, common.ErrInvalidArgument
@@ -101,10 +123,13 @@ func copyManagedValidationWorkspace(source, destination string) ([]shellValidati
 		}
 		clean := filepath.ToSlash(filepath.Clean(rel))
 		if entry.IsDir() {
-			if managedValidationSandboxPathExcluded(clean) {
+			if managedValidationSandboxPathExcluded(clean) || !managedValidationDirIncludedInIsolatedPackage(clean, isolatedPackage) {
 				return filepath.SkipDir
 			}
 			return os.MkdirAll(filepath.Join(destination, rel), 0o755)
+		}
+		if !managedValidationTargetIncludedInIsolatedPackage(clean, isolatedPackage) {
+			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%w: managed validation sandbox rejects workspace symlink %q", common.ErrInvalidArgument, clean)

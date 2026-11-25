@@ -20,6 +20,7 @@ type runtimeInputRevisionProjection struct {
 	Binding                rc.RuntimeValidationProofRequirementBinding
 	Recipe                 *rc.RuntimeValidationRecipe                `json:",omitempty"`
 	Report                 *rc.RuntimeValidationInputReview           `json:"report,omitempty"`
+	FailedSourceInputs     []rc.RuntimeValidationInputReviewFile      `json:"failedSourceInputs,omitempty"`
 	Observation            *runtimeInputRevisionObservationProjection `json:"ownerObservation,omitempty"`
 }
 type runtimeInputRevisionObservationProjection struct {
@@ -49,18 +50,41 @@ func inputRevisionForProvider(v *rc.RuntimeValidationInputRevision) *runtimeInpu
 	} else {
 		r := v.Report.Clone()
 		p.Report = &r
+		p.FailedSourceInputs = slices.Clone(v.FailedSourceInputs)
 	}
 	return p
 }
-func (p *runtimeInputRevisionProjection) inputFiles() []rc.RuntimeValidationInputReviewFile {
+
+// inputFileSlots returns pointers to the backing file slices in canonical
+// order so local-reference compaction and expansion mutate the projection
+// in place without writing to detached copies.
+func (p *runtimeInputRevisionProjection) inputFileSlots() []*rc.RuntimeValidationInputReviewFile {
 	if p == nil {
 		return nil
 	}
 	if p.Observation != nil {
-		return p.Observation.Files
+		slots := make([]*rc.RuntimeValidationInputReviewFile, 0, len(p.Observation.Files))
+		for i := range p.Observation.Files {
+			slots = append(slots, &p.Observation.Files[i])
+		}
+		return slots
 	}
+	var count int
 	if p.Binding.InputReview != nil {
-		return p.Binding.InputReview.Files
+		count += len(p.Binding.InputReview.Files)
 	}
-	return nil
+	count += len(p.FailedSourceInputs)
+	if count == 0 {
+		return nil
+	}
+	slots := make([]*rc.RuntimeValidationInputReviewFile, 0, count)
+	if p.Binding.InputReview != nil {
+		for i := range p.Binding.InputReview.Files {
+			slots = append(slots, &p.Binding.InputReview.Files[i])
+		}
+	}
+	for i := range p.FailedSourceInputs {
+		slots = append(slots, &p.FailedSourceInputs[i])
+	}
+	return slots
 }

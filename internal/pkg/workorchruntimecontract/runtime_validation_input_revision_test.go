@@ -572,3 +572,178 @@ func TestRuntimeImplementationWorkReopensInvalidatePriorTerminalPurposeAndVerify
 		})
 	}
 }
+
+func TestFailedSourceInputsRevisionTripleGateCapacityAndOmitEmpty(t *testing.T) {
+	plain, _ := inputRevisionFixture(t)
+	rawPlain, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawPlain), "FailedSourceInputs") {
+		t.Fatal("empty FailedSourceInputs leaked into JSON despite omitempty")
+	}
+
+	buildLedger := func(surfaceHas, failedHas, depConflictHas bool, sourceInputFailure string, duplicateInBinding bool) (RuntimeSemanticPlanningLedger, RuntimeValidationInputReviewFile) {
+		_, baseLedger := inputRevisionFixture(t)
+		m := baseLedger.Manifest.Clone()
+		d := baseLedger.BatchDocuments[0].Clone()
+		failedTarget := "delivery/lint_test.go"
+		if duplicateInBinding {
+			failedTarget = plain.Binding.InputReview.Files[0].TargetRef
+		}
+		failedBody := "package delivery\nimport \"testing\"\nfunc TestLint(t *testing.T){t.Fatal(\"lint conflict\")}\n"
+		failedFile := RuntimeValidationInputReviewFile{
+			TargetRef:   failedTarget,
+			Content:     failedBody,
+			ContentHash: RuntimeValidationInputContentHash(failedBody),
+		}
+		for i := range m.OwnerCatalogs {
+			c := &m.OwnerCatalogs[i]
+			for j := range c.ValidationSurfaces {
+				s := &c.ValidationSurfaces[j]
+				if s.ID == plain.Binding.ValidationRecipeID && surfaceHas && !duplicateInBinding {
+					s.InputTargetRefs = normalizeStrings(append(s.InputTargetRefs, failedTarget))
+				}
+			}
+			c.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(*c)
+		}
+		if failedHas {
+			m.FailureInputReview = &RuntimeValidationFailureInputReview{
+				SubjectHash: plain.Binding.InputReview.Hash,
+				Feedback: RuntimeSemanticExecutionFeedback{
+					CoverageWorkItemID: plain.Binding.CoverageWorkItemID,
+					Validation: &RuntimeValidationExecutionFeedback{
+						RecipeID:           plain.Binding.ValidationRecipeID,
+						CheckFailures:      []RuntimeValidationCheckFailure{{CheckRef: plain.Binding.RequiredCheckRefs[0], DiagnosticHash: "diag-1"}},
+						SourceInputFailure: sourceInputFailure,
+						FailedSourceInputs: []RuntimeValidationInputReviewFile{failedFile},
+					},
+				},
+			}
+		}
+		m.Hash = StableRuntimeSemanticPlanManifestHash(m)
+		d.ManifestHash = m.Hash
+		if depConflictHas {
+			for pi := range d.Proposals {
+				if d.Proposals[pi].ValidationInputReview != nil {
+					d.Proposals[pi].ValidationInputReview.Checks[0].DependencyTargetRefs = []string{failedTarget}
+				}
+			}
+		}
+		return RuntimeSemanticPlanningLedger{
+			Phase:            RuntimeSemanticPlanningProofBatchDocumentAccepted,
+			Manifest:         &m,
+			LogicalRequestID: baseLedger.LogicalRequestID,
+			ActiveBatchID:    d.BatchID,
+			BatchDocuments:   []RuntimeSemanticPlanDocument{d},
+		}, failedFile
+	}
+
+	t.Run("positive triple gate, replay proof, source match, capacity isolation", func(t *testing.T) {
+		l, failedFile := buildLedger(true, true, true, "", false)
+		v, err := CompileRuntimeValidationInputRevision(l)
+		if err != nil {
+			t.Fatalf("CompileRuntimeValidationInputRevision failed: %v", err)
+		}
+		if !reflect.DeepEqual(v.FailedSourceInputs, []RuntimeValidationInputReviewFile{failedFile}) || !v.TargetsInput([]string{failedFile.TargetRef}) {
+			t.Fatalf("triple-gated FailedSourceInputs missing: %+v targets=%v", v.FailedSourceInputs, v.InputTargetRefs)
+		}
+		if err := v.Validate(); err != nil {
+			t.Fatalf("valid FailedSourceInputs revision failed Validate: %v", err)
+		}
+		history := RuntimeSemanticPlanningLedger{History: []RuntimeSemanticPlanningGeneration{{Reason: RuntimeSemanticPlanningRetirementInputRevision, Snapshot: l}}}
+		if err := ValidateRuntimeInputRevisionSource(v, history); err != nil {
+			t.Fatalf("ValidateRuntimeInputRevisionSource rejected FailedSourceInputs revision: %v", err)
+		}
+		p := &RuntimeOperationReplayProof{
+			OwnerModuleID:           v.OwnerModuleID,
+			OperationID:             "edit",
+			TargetRefs:              []string{failedFile.TargetRef},
+			BeforeHash:              failedFile.ContentHash,
+			AfterHash:               RuntimeValidationInputContentHash("updated project test"),
+			AdmissibilitySnapshotID: "file-catalog",
+		}
+		if !v.MatchesReplayProof(p) {
+			t.Fatal("MatchesReplayProof rejected valid FailedSourceInputs edit")
+		}
+		badProof := p.Clone()
+		badProof.BeforeHash = "wrong-preimage"
+		if v.MatchesReplayProof(&badProof) {
+			t.Fatal("MatchesReplayProof accepted wrong preimage hash")
+		}
+
+		// Capacity stays isolated between primary InputReview corpus and FailedSourceInputs.
+		nearMax := strings.Repeat("a", RuntimeValidationInputReviewMaxBytes-16)
+		v.Binding.InputReview.Files[0].Content = nearMax
+		v.Binding.InputReview.Files[0].ContentHash = RuntimeValidationInputContentHash(nearMax)
+		v.Binding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*v.Binding.InputReview, v.Binding)
+		capView := v.Capacity()
+		if capView.Bytes != len(nearMax) || capView.RemainingBytes != 16 || capView.FileCount != len(v.Binding.InputReview.Files) {
+			t.Fatalf("FailedSourceInputs polluted primary Capacity envelope: %+v", capView)
+		}
+		largeFailedPost := RuntimeValidationInputReviewFile{TargetRef: failedFile.TargetRef, Content: strings.Repeat("b", 1024)}
+		if !capView.PostimageFits(largeFailedPost) {
+			t.Fatalf("FailedSourceInputs postimage wrongly constrained by primary RemainingBytes: %+v", capView)
+		}
+		overDiag := RuntimeValidationInputReviewFile{TargetRef: failedFile.TargetRef, Content: strings.Repeat("b", RuntimeValidationDiagnosticSourceMaxBytes+1)}
+		if capView.PostimageFits(overDiag) {
+			t.Fatal("FailedSourceInputs postimage exceeded diagnostic max bytes but was accepted")
+		}
+		overPrimary := RuntimeValidationInputReviewFile{TargetRef: v.Binding.InputReview.Files[0].TargetRef, Content: nearMax + strings.Repeat("x", 17)}
+		if capView.PostimageFits(overPrimary) {
+			t.Fatal("primary postimage exceeded primary remaining bytes")
+		}
+	})
+
+	for _, name := range []string{"missing_surface_target", "missing_failed_source", "missing_dependency_finding", "source_input_failure_nonempty", "duplicate_in_binding"} {
+		t.Run("negative_"+name, func(t *testing.T) {
+			var l RuntimeSemanticPlanningLedger
+			switch name {
+			case "missing_surface_target":
+				l, _ = buildLedger(false, true, true, "", false)
+			case "missing_failed_source":
+				l, _ = buildLedger(true, false, true, "", false)
+			case "missing_dependency_finding":
+				l, _ = buildLedger(true, true, false, "", false)
+			case "source_input_failure_nonempty":
+				l, _ = buildLedger(true, true, true, "native_source_timeout", false)
+			case "duplicate_in_binding":
+				l, _ = buildLedger(true, true, true, "", true)
+			}
+			v, err := CompileRuntimeValidationInputRevision(l)
+			if err != nil {
+				t.Fatalf("CompileRuntimeValidationInputRevision failed unexpectedly on primary conflict: %v", err)
+			}
+			if len(v.FailedSourceInputs) != 0 {
+				t.Fatalf("%s unexpectedly unlocked FailedSourceInputs: %+v", name, v.FailedSourceInputs)
+			}
+		})
+	}
+
+	t.Run("negative_owner_observation_with_failed_sources", func(t *testing.T) {
+		v, _ := buildLedger(true, true, true, "", false)
+		compiled, err := CompileRuntimeValidationInputRevision(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compiled.OwnerObservation = &RuntimeValidationInputRevisionObservation{}
+		if compiled.Validate() == nil {
+			t.Fatal("Validate accepted OwnerObservation carrying FailedSourceInputs")
+		}
+	})
+
+	t.Run("negative_validate_rejects_manually_duplicated_binding_file", func(t *testing.T) {
+		l, _ := buildLedger(true, true, true, "", false)
+		compiled, err := CompileRuntimeValidationInputRevision(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dup := compiled.Binding.InputReview.Files[0]
+		compiled.FailedSourceInputs = append(compiled.FailedSourceInputs, dup)
+		compiled.Report.Checks[0].DependencyTargetRefs = normalizeStrings(append(compiled.Report.Checks[0].DependencyTargetRefs, dup.TargetRef))
+		compiled.InputTargetRefs = normalizeStrings(append(compiled.InputTargetRefs, dup.TargetRef))
+		if compiled.Validate() == nil {
+			t.Fatal("Validate accepted FailedSourceInputs duplicating Binding.InputReview.Files")
+		}
+	})
+}

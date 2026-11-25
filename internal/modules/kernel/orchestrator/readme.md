@@ -1832,6 +1832,7 @@ SM-2 的 exact complete input-review conflict 私有事件保留旧 generation�
 唯一原 CWI、同一 resource owner 继续使用原普通实施 policy/scope；冲突 findings/owner protected targets/实际读取输入
 三者交集只决定额外开放哪些受保护输入，不把整轮限制为只能修改验证输入。缺失交付依赖可按原 prospective
 owner 分支创建，已有交付依赖可在原 existing scope 修正；原 findings 和仍未满足的义务继续保留。
+若来源为 `FailureInputReview` 且其 `Feedback.Validation.SourceInputFailure == ""` 时带有越出当前 `Binding.InputReview.Files` 的 `FailedSourceInputs`，则仅当目标同时满足 validation `surface.InputTargetRefs`、`FailedSourceInputs` 与 `FailureInputReview` 冲突检查 `DependencyTargetRefs` 三重交集时，方编译为 `RuntimeValidationInputRevision.FailedSourceInputs` 并在本轮 `InputTargetRefs` 内按受保护输入协议解锁；主审查语料与 `FailedSourceInputs` 的容量上界分别核算且不可由 `OwnerObservation` 维护途径携带。
 新 `RuntimeValidationInputRevision` 保留完整原 binding/input/report 或 typed owner 结构观察，随 scope→semantic work→working binding→candidate manifest
 →dispatch 封存；fresh load 反查原拒绝 generation 与 request/session，历史消费不能前向引用。旧 terminal purpose 留存，
 待修订来源只允许真实 effect purpose，不允许 unchanged re-review 或借用 post-execution repair。未 opt-in 继续原 conflict/不可用失败。
@@ -2180,7 +2181,7 @@ SM-1 生命周期不变；SM-2 裁决当前 credit/focus；SM-3 负责封存操�
 failure-input-review 继续各自原事务。该需求只由现有工作、原来源及失效记录派生，不新增 pending 队列、
 已校验标记、预算或写权限，也不重开旧授权。scope 入口和 semantic manifest 消费同一 owner 内部投影。
 
-需要审查的新后像沿普通 semantic/input-review 路径取得 fresh owner subject。新 conflict 才产生新 exact
+需要审查的新后像沿普通 semantic/input-review 路径取得 fresh owner subject。若该轮修改目标仅为经 `FailedSourceInputs` 解锁但不在当前 `subjectTargets` 中的既有受影响来源，则 `currentImplementationInputReview` 在编辑完成后立即要求一次新的普通独立 `InputReview`；当对应工作轮次绑定的生成 `(SemanticManifestHash, LogicalRequestID)` 退场之后已产生至少一次新的已封存普通一致报告（`FailureInputReview == nil` 且 `Manifest.FailureInputReview == nil`）且当前 owner 目录无待决或不可用前提时，确认该非主体输入变更已在正常闭环中完成重验并不再阻塞后续推进（如 `ReopenImplementationWork`），同时保留对 `subjectTargets` 内文件后像 `ContentHash` 的精确校验。新 conflict 才产生新 exact
 维护来源；consistent 在同一普通证明事务内继续 feasibility、all-of 和独立 assessment，不先退休报告再
 发 purpose 请求重判同一输入。SM-3 原冻结/纠正保持原输入，SM-4 从正式聚合恢复；SM-1 和三 ACK 不变。
 `TestDriveRuntimeIncrementalNativeMaintenanceAndRecovery` 使用真实 File/Shell/Run/Workspace/Result owners，

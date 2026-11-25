@@ -322,12 +322,7 @@ owner 从当前 requirement package 的准确输入 bytes 编译本次语义来�
 全部 checks/helpers/fixtures、共享非 Go project data/docs 和根定义；其它独立 harness 的正文不累计进入本次评审。
 非 test/non-harness Go 仍为 delivery；依赖未提供外部 harness/fixture 不得猜作 consistent。
 审查 envelope 保持64 files/256 KiB、64 sources、64 KiB report；真实适用超界明确不可用，不裁剪。
-全项目 build/test/race 仍实际执行全部旧/新测试，原输入仍全部受保护。Shell 在同一隔离 operation 快照读取完整
-原生来源库存（native identity、target 与 input hash），通过 `ExecutionConjunction.NativeSources` 保全实际执行来源，
-不把该库存当作语义审查结果。库存读取前后与实际首阶段的完整 source-set hash 必须一致；单文件/来源数与实际执行
-边界继续有界，准备及全部阶段共享原deadline。已提交历史语义结论不因邻接CWI新增输入而重判。
-新失败的完整来源并集继续独立执行/定位；当前subject之外的受影响原始正文通过
-`FailedSourceInputs` 沿原receipt、execution feedback和既有独立输入重审事务提供，保持bytes/hash。
+全项目 build/test/race 对每次 CWI 验证在隔离沙箱中运行：沙箱复制、`OwnerRevisionSet` 依赖基线与结构就绪检查仅纳入非 `workorch_validation/` 工程源码、项目自有 `*_test.go` 与当前 CWI 自有包（`workorch_validation/<adapter>/<current-package>/`），排除其它 CWI 与历史孤立 `workorch_validation/` harness，避免无关 CWI 或内置更新遗留 harness 污染本轮执行与 readiness；同时 `surface.InputTargetRefs` 与写保护排斥清单仍覆盖全部 `workorch_validation/` 路径。项目自有 `*_test.go` 失败通过 `FailedSourceInputs` 沿原receipt、execution feedback和既有独立输入重审事务提供（保持bytes/hash），经三重交集解锁修订并接受写前防篡改检查，其它受保护文件保持不可写。
 省略当前subject已有正文仅避免重复，不能省略必要依赖。缺失/漂移拒绝；保存超界以 `SourceInputFailure`
 明确记录，feedback保持incomplete及原FAIL，不授盲修权限；原64KiB完整feedback边界继续生效。
 允许普通附加 native Test 和同包 helper method；Go 原生 Test 名称发现与独立诊断 inventory 使用同一规则，method 和 Testhelper 不冒充 native Test。
@@ -340,7 +335,7 @@ Shell 通过同一固定阶段与 native-selector compiler 发布 `InputReview.E
 required checks 和原总期限；仅实际准备时加入私有 scratch 路径。该计划进入 subject hash 和 C3 精确投影，
 供独立评审判断嵌套 suite 与方法是否满足原义务；它不是已执行证据或耗时保证。
 
-受控验证均以 `GOFLAGS=-trimpath`、`GOWORK=off` 在测试包目录（cwd）下运行；`workorch_validation/` 下输入须通过 `os.Getwd()` 向上定位 `go.mod`，构建与临时产物须写进 `t.TempDir()`（禁止向隔离工作区写入构建产物以免 `source drift`）。若 `workorch_validation/` 文件直接调用 `runtime.Caller` 或 `runtime.CallersFrames`（含别名及点导入），结构检查与写前 postimage 检查返回 `native_check_trimpath_caller_path`，经既有 `OwnerInputRevision` 受保护维护（包括当前 CWI 尚未建包时对相邻 `workorch_validation/` 文件的维护）修复，不误伤用户自有 `*_test.go`。
+受控验证均以 `GOFLAGS=-trimpath`、`GOWORK=off` 在测试包目录（cwd）下运行；`workorch_validation/` 下输入须通过 `os.Getwd()` 向上定位 `go.mod`，构建与临时产物须写进 `t.TempDir()`（禁止向隔离工作区写入构建产物以免 `source drift`）。若当前隔离包下 `workorch_validation/` 文件直接调用 `runtime.Caller` 或 `runtime.CallersFrames`（含别名及点导入），结构检查与写前 postimage 检查返回 `native_check_trimpath_caller_path`，经既有 `OwnerInputRevision` 受保护维护修复，不误伤用户自有 `*_test.go`；邻近包外仅对项目自有 `*_test.go` 的禁止运行方式（如 `os.Executable`）在当前 CWI 尚未建包时发布维护请求，其它 `workorch_validation/` harness 保持隔离。
 
 原生测试需要独立子执行时，当前生成与完整来源评审统一声明 owner source channel 方法。
 同包 helper 在 `WORKORCH_NATIVE_SOURCE_CHILD == t.Name()` 时执行完整原断言；否则以 `t.Parallel()`
@@ -686,6 +681,7 @@ File 的现有 patch preview 返回精确后像 bytes/hash 和原 replay proof�
 容量按完整 corpus 的目标替换关系计算，不是目标单文件或增量片段限额；文件数/bytes 上限保持原 owner 合同。
 新请求可从原 InputRevision 派生总量、余量及 exact target 后像上限，零执行或验收 credit。
 此接点只覆盖已有授权的 input-revision File edit/patch，不宣称普通业务源码或首次创建输入都已做写前语言校验。
+当修订来源带有 `FailedSourceInputs` 且编辑目标位于当前隔离包外时，Shell 仍硬拒绝任何 `workorch_validation/` 目标（`native_check_source_out_of_scope`），仅允许已解锁的项目自有 `*_test.go` 并执行防篡改校验：保留原 `package` 名、既有 `func Test*` 入口（不缺失、不重名）、合法 `(t *testing.T)` 签名、可达 `*testing.T` 断言与合法运行方式，同时主 `Binding.InputReview.Files` 包内文件仍按主语料检查并保持与 `FailedSourceInputs` 互相独立的容量预算。
 具体 operation 未触及原 InputTargetRefs 时不调用该结构 query；普通交付依赖仍由 File 正常 feasibility/权限负责。
 通过仍须执行 File 原 CAS/权限门禁、fresh readiness、新独立 review 和普通 validation；零验收 credit。
 

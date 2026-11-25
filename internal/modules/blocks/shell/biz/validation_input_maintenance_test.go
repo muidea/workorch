@@ -221,14 +221,31 @@ func TestProjectNeighborMethodMaintenanceAllowsAbsentCurrentSubjectPackage(t *te
 			recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact
 			requirement.ValidationRecipeID = recipe.ID
 			requirement.Hash = rc.StableRuntimeValidationProofRequirementHash(requirement)
+			orphan := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
+			orphanRoot := t.TempDir()
+			writeNativeStructureSource(t, orphanRoot, "go.mod", "module fixture\ngo 1.26\n")
+			writeNativeStructureSource(t, orphanRoot, orphan, tc.body)
+			orphanRefs := []string{"go.mod", orphan}
+			orphanBinding := shellTestWorkspaceManifestBinding("absent-subject-orphan", orphanRefs)
+			orphanSurfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, orphanBinding, "tree", orphanRoot)
+			if len(orphanSurfaces) != 1 || len(orphanSurfaces[0].ProofRequirementPreparations) != 1 || len(orphanSurfaces[0].ProofRequirementUnavailabilities) != 0 || !slices.Contains(orphanSurfaces[0].InputTargetRefs, orphan) {
+				t.Fatalf("orphan workorch_validation harness should remain write-protected but isolated from unrelated CWI: %+v", orphanSurfaces)
+			}
+
+			neighbor := "historical_test.go"
 			root := t.TempDir()
-			neighbor := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
 			writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
 			writeNativeStructureSource(t, root, neighbor, tc.body)
 			// Note: current CWI's own package file does NOT exist on disk yet!
 			refs := []string{"go.mod", neighbor}
 			binding := shellTestWorkspaceManifestBinding("absent-subject-neighbor", refs)
 			surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, binding, "tree", root)
+			if tc.wantCode == "native_check_trimpath_caller_path" {
+				if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 1 || len(surfaces[0].ProofRequirementUnavailabilities) != 0 {
+					t.Fatalf("project-owned test with runtime.Caller must not trigger trimpath_caller_path blocking: %+v", surfaces)
+				}
+				return
+			}
 			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 0 || len(surfaces[0].ProofRequirementUnavailabilities) != 1 {
 				t.Fatalf("unexpected surface state when neighbor method defect blocks uncreated CWI: %+v", surfaces)
 			}

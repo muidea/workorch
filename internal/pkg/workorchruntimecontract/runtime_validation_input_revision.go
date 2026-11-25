@@ -1,6 +1,7 @@
 package workorchruntimecontract
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -39,9 +40,10 @@ type RuntimeValidationInputRevision struct {
 	// Recipe is the original owner declaration, including its declared deadline.
 	// It describes the proof being maintained; it grants no execution authority.
 	// Owners with opaque recipe identities need not expose transport metadata.
-	Recipe           *RuntimeValidationRecipe `json:",omitempty"`
-	Report           RuntimeValidationInputReview
-	OwnerObservation *RuntimeValidationInputRevisionObservation `json:",omitempty"`
+	Recipe             *RuntimeValidationRecipe `json:",omitempty"`
+	Report             RuntimeValidationInputReview
+	FailedSourceInputs []RuntimeValidationInputReviewFile         `json:",omitempty"`
+	OwnerObservation   *RuntimeValidationInputRevisionObservation `json:",omitempty"`
 }
 
 func (v *RuntimeValidationInputRevision) Clone() *RuntimeValidationInputRevision {
@@ -59,6 +61,7 @@ func (v *RuntimeValidationInputRevision) Clone() *RuntimeValidationInputRevision
 		c.Binding.InputReview = &b
 	}
 	c.Report = v.Report.Clone()
+	c.FailedSourceInputs = slices.Clone(v.FailedSourceInputs)
 	c.OwnerObservation = v.OwnerObservation.Clone()
 	return &c
 }
@@ -89,6 +92,27 @@ func (v RuntimeValidationInputRevision) Validate() error {
 	}
 	if RuntimeValidationInputReviewConclusion(v.Report) != RuntimeValidationInputConflict {
 		return fmt.Errorf("input revision requires an actual conflict, not a retry of unchanged accepted/unknown input")
+	}
+	if len(v.FailedSourceInputs) != 0 {
+		if err := validateRuntimeExecutionSourceInputs(v.FailedSourceInputs); err != nil {
+			return err
+		}
+		var depFindings []string
+		for _, check := range v.Report.Checks {
+			if check.Conclusion == RuntimeValidationInputConflict {
+				depFindings = append(depFindings, check.DependencyTargetRefs...)
+			}
+		}
+		for _, f := range v.FailedSourceInputs {
+			for _, reviewed := range v.Binding.InputReview.Files {
+				if reviewed.TargetRef == f.TargetRef {
+					return fmt.Errorf("failed source input duplicates reviewed subject input")
+				}
+			}
+			if !slices.Contains(v.InputTargetRefs, f.TargetRef) || !slices.Contains(depFindings, f.TargetRef) {
+				return fmt.Errorf("failed source input lacks exact conflict target or dependency finding")
+			}
+		}
 	}
 	if len(v.InputTargetRefs) == 0 || !reflect.DeepEqual(v.InputTargetRefs, normalizeStrings(v.InputTargetRefs)) {
 		return fmt.Errorf("input revision requires exact conflict input targets")
@@ -184,9 +208,12 @@ func runtimeValidationInputRevision(l RuntimeSemanticPlanningLedger) (*RuntimeVa
 		var recipe *RuntimeValidationRecipe
 		var targets []string
 		var findings []string
+		var dependencyFindings []string
+		var failedSourceInputs []RuntimeValidationInputReviewFile
 		for _, check := range p.ValidationInputReview.Checks {
 			if check.Conclusion == RuntimeValidationInputConflict {
 				findings = append(findings, check.InputTargetRefs...)
+				dependencyFindings = append(dependencyFindings, check.DependencyTargetRefs...)
 			}
 		}
 		for _, source := range p.ValidationInputReview.DiagnosticSources {
@@ -220,12 +247,32 @@ func runtimeValidationInputRevision(l RuntimeSemanticPlanningLedger) (*RuntimeVa
 								targets = append(targets, f.TargetRef)
 							}
 						}
+						if l.Manifest.FailureInputReview != nil && l.Manifest.FailureInputReview.Feedback.Validation != nil && l.Manifest.FailureInputReview.Feedback.Validation.SourceInputFailure == "" {
+							for _, f := range l.Manifest.FailureInputReview.Feedback.Validation.FailedSourceInputs {
+								inBinding := false
+								for _, reviewed := range b.InputReview.Files {
+									if reviewed.TargetRef == f.TargetRef {
+										inBinding = true
+										break
+									}
+								}
+								if !inBinding && slices.Contains(surface.InputTargetRefs, f.TargetRef) && slices.Contains(dependencyFindings, f.TargetRef) {
+									targets = append(targets, f.TargetRef)
+									failedSourceInputs = append(failedSourceInputs, f)
+								}
+							}
+						}
 					}
 				}
 			}
 		}
+		if len(failedSourceInputs) > 1 {
+			slices.SortFunc(failedSourceInputs, func(a, b RuntimeValidationInputReviewFile) int {
+				return cmp.Compare(a.TargetRef, b.TargetRef)
+			})
+		}
 
-		v = &RuntimeValidationInputRevision{WorkspaceID: l.Manifest.WorkspaceID, RunID: l.Manifest.RunID, DefinitionSeedHash: l.Manifest.DefinitionSeedHash, SourceManifestHash: l.Manifest.Hash, SourceLogicalRequestID: l.LogicalRequestID, SourceDocumentHash: StableRuntimeSemanticPlanDocumentHash(*doc), OwnerModuleID: owner, InputTargetRefs: normalizeStrings(targets), Binding: b, Recipe: cloneRuntimeInputRecipe(recipe), Report: p.ValidationInputReview.Clone()}
+		v = &RuntimeValidationInputRevision{WorkspaceID: l.Manifest.WorkspaceID, RunID: l.Manifest.RunID, DefinitionSeedHash: l.Manifest.DefinitionSeedHash, SourceManifestHash: l.Manifest.Hash, SourceLogicalRequestID: l.LogicalRequestID, SourceDocumentHash: StableRuntimeSemanticPlanDocumentHash(*doc), OwnerModuleID: owner, InputTargetRefs: normalizeStrings(targets), Binding: b, Recipe: cloneRuntimeInputRecipe(recipe), Report: p.ValidationInputReview.Clone(), FailedSourceInputs: failedSourceInputs}
 	}
 	if v == nil {
 		return nil, fmt.Errorf("no actual input review conflict")

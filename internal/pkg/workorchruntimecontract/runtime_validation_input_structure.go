@@ -1,11 +1,13 @@
 package workorchruntimecontract
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -69,16 +71,38 @@ func (v RuntimeValidationInputRevision) Capacity() RuntimeValidationInputCapacit
 	if v.Binding.InputReview != nil {
 		maxFiles, maxBytes, _ = RuntimeValidationInputReviewBounds(*v.Binding.InputReview)
 	}
-	files := v.InputFiles()
-	c := RuntimeValidationInputCapacity{MaxFiles: maxFiles, MaxBytes: maxBytes, FileCount: len(files)}
-	for _, f := range files {
+	var primaryFiles []RuntimeValidationInputReviewFile
+	if m := v.ownerMaintenance(); m != nil {
+		primaryFiles = m.Files
+	} else if v.Binding.InputReview != nil {
+		primaryFiles = v.Binding.InputReview.Files
+	}
+	c := RuntimeValidationInputCapacity{MaxFiles: maxFiles, MaxBytes: maxBytes, FileCount: len(primaryFiles)}
+	for _, f := range primaryFiles {
 		c.Bytes += len(f.Content)
 	}
 	c.RemainingBytes = c.MaxBytes - c.Bytes
-	for _, f := range files {
+	for _, f := range primaryFiles {
 		if v.TargetsInput([]string{f.TargetRef}) {
 			c.Targets = append(c.Targets, RuntimeValidationInputTargetCapacity{TargetRef: f.TargetRef, Bytes: len(f.Content), MaxPostimageBytes: c.RemainingBytes + len(f.Content)})
 		}
+	}
+	if len(v.FailedSourceInputs) != 0 {
+		failedBytes := 0
+		for _, f := range v.FailedSourceInputs {
+			failedBytes += len(f.Content)
+		}
+		failedRemaining := RuntimeValidationDiagnosticSourceMaxBytes - failedBytes
+		for _, f := range v.FailedSourceInputs {
+			if v.TargetsInput([]string{f.TargetRef}) {
+				c.Targets = append(c.Targets, RuntimeValidationInputTargetCapacity{TargetRef: f.TargetRef, Bytes: len(f.Content), MaxPostimageBytes: failedRemaining + len(f.Content)})
+			}
+		}
+	}
+	if len(c.Targets) > 1 {
+		slices.SortFunc(c.Targets, func(a, b RuntimeValidationInputTargetCapacity) int {
+			return cmp.Compare(a.TargetRef, b.TargetRef)
+		})
 	}
 	return c
 }

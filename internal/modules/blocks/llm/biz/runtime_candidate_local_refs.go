@@ -91,14 +91,20 @@ func runtimeCandidateAuthorityBodySources(output runtimeCandidateOutputContractP
 		if r == nil {
 			continue
 		}
-		path := fmt.Sprintf("C3.outputContract.operationContracts[%d].inputRevision", oi)
+		base := fmt.Sprintf("C3.outputContract.operationContracts[%d].inputRevision", oi)
 		if r.Observation != nil {
-			path += ".ownerObservation.Files"
-		} else {
-			path += ".Binding.InputReview.Files"
+			for fi, f := range r.Observation.Files {
+				sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.ownerObservation.Files[%d].content", base, fi), f})
+			}
+			continue
 		}
-		for fi, f := range r.inputFiles() {
-			sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s[%d].content", path, fi), f})
+		if r.Binding.InputReview != nil {
+			for fi, f := range r.Binding.InputReview.Files {
+				sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.Binding.InputReview.Files[%d].content", base, fi), f})
+			}
+		}
+		for fi, f := range r.FailedSourceInputs {
+			sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.failedSourceInputs[%d].content", base, fi), f})
 		}
 	}
 	return sources

@@ -15,7 +15,7 @@ import (
 // reviewer. Read exact test bytes on the isolated operation snapshot. The review
 // envelope is per applicable subject; it is not a cumulative project byte cap.
 // The existing native-source count, per-file and actual execution bounds remain.
-func shellProjectExecutionSources(directory string, targets []string) ([]rc.RuntimeValidationDiagnosticSource, []rc.RuntimeValidationInputReviewFile, string) {
+func shellProjectExecutionSources(directory string, targets []string, isolatedPackage string) ([]rc.RuntimeValidationDiagnosticSource, []rc.RuntimeValidationInputReviewFile, string) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return nil, nil, "validation_execution_sources_unavailable"
@@ -23,6 +23,9 @@ func shellProjectExecutionSources(directory string, targets []string) ([]rc.Runt
 	defer root.Close()
 	var files []rc.RuntimeValidationInputReviewFile
 	for _, ref := range targets {
+		if !managedValidationTargetIncludedInIsolatedPackage(ref, isolatedPackage) {
+			continue
+		}
 		if ref != "go.mod" && !strings.HasSuffix(ref, "_test.go") {
 			continue
 		}

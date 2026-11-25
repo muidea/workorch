@@ -97,7 +97,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		if err != nil {
 			code = "validation_execution_sources_unavailable"
 		} else {
-			request.validationNativeSources, request.validationNativeInputs, code = shellProjectExecutionSources(directory, request.ValidationScopeTargetRefs)
+			request.validationNativeSources, request.validationNativeInputs, code = shellProjectExecutionSources(directory, request.ValidationScopeTargetRefs, pkg)
 			current, sourceErr := shellProjectSourceSetHash(directory)
 			if code == "" && (sourceErr != nil || current != executionSourceRevision) {
 				code = "validation_execution_sources_changed"

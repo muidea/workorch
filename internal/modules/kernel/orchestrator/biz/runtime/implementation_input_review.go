@@ -11,6 +11,24 @@ type implementationInputTarget struct {
 	owner, target string
 }
 
+type changedInputRevision struct {
+	revision       string
+	roundRetiredAt uint64
+}
+
+func implementationWorkRoundRetiredAt(a RuntimeAggregate, r rc.RuntimeImplementationWorkRound) uint64 {
+	if r.WorkingBinding == nil || r.WorkingBinding.SemanticManifestHash == "" {
+		return 0
+	}
+	for _, g := range a.SemanticPlanning.AllHistory() {
+		if g.Snapshot.Manifest != nil && g.Snapshot.Manifest.Hash == r.WorkingBinding.SemanticManifestHash &&
+			(r.WorkingBinding.LogicalRequestID == "" || g.Snapshot.LogicalRequestID == r.WorkingBinding.LogicalRequestID) {
+			return g.RetiredAtStateRevision
+		}
+	}
+	return 0
+}
+
 // implementationInputReview projects formal work and its original input source.
 // It is not a second pending queue or a write permission.
 type implementationInputReview struct {
@@ -29,7 +47,7 @@ func currentImplementationInputReview(a RuntimeAggregate) (*implementationInputR
 	targets := map[implementationInputTarget]struct{}{}
 	ownerMaintenanceTargets := map[implementationInputTarget]struct{}{}
 	semanticTargets := map[implementationInputTarget]struct{}{}
-	changed := map[implementationInputTarget]string{}
+	changed := map[implementationInputTarget]changedInputRevision{}
 	for i := range a.ImplementationWork.Rounds {
 		r := &a.ImplementationWork.Rounds[i]
 		if r.CoverageWorkItemID != cwi {
@@ -59,13 +77,14 @@ func currentImplementationInputReview(a RuntimeAggregate) (*implementationInputR
 		// Receipt settlement persists these exact owner-observed edges in the
 		// same CAS as completion and catalog invalidation. Proposed scope alone
 		// does not establish that a protected input actually changed.
+		roundRetiredAt := implementationWorkRoundRetiredAt(a, *r)
 		for _, invalidation := range a.PrerequisiteInvalidations {
 			if r.DispatchID == "" || invalidation.DispatchID != r.DispatchID {
 				continue
 			}
 			for _, change := range invalidation.ResourceChanges {
 				if _, intersects := targets[implementationInputTarget{change.OwnerModuleID, change.SubjectRef}]; intersects && change.BeforeRevision != change.AfterRevision {
-					changed[implementationInputTarget{change.OwnerModuleID, change.SubjectRef}] = change.AfterRevision
+					changed[implementationInputTarget{change.OwnerModuleID, change.SubjectRef}] = changedInputRevision{revision: change.AfterRevision, roundRetiredAt: roundRetiredAt}
 				}
 			}
 		}
@@ -78,7 +97,8 @@ func currentImplementationInputReview(a RuntimeAggregate) (*implementationInputR
 	// a ready binding or created package). Once fresh owner catalogs resolve the
 	// CWI cleanly with zero unavailability, ignore changes that exist solely on
 	// such non-subject owner-maintenance files while failing closed otherwise.
-	if subjectTargets, resolved := currentValidationInputReviewSubjectTargets(a.Facts, cwi); resolved {
+	subjectTargets, resolved := currentValidationInputReviewSubjectTargets(a.Facts, cwi)
+	if resolved {
 		for target := range changed {
 			_, isMaint := ownerMaintenanceTargets[target]
 			_, isSem := semanticTargets[target]
@@ -97,7 +117,7 @@ func currentImplementationInputReview(a RuntimeAggregate) (*implementationInputR
 	// never reopen historical work merely because an old edge still exists.
 	for _, generation := range a.SemanticPlanning.AllHistory() {
 		l := generation.Snapshot
-		if l.Phase != rc.RuntimeSemanticPlanningSealed || l.Manifest == nil {
+		if l.Phase != rc.RuntimeSemanticPlanningSealed || l.Manifest == nil || l.FailureInputReview != nil || l.Manifest.FailureInputReview != nil {
 			continue
 		}
 		for _, document := range l.BatchDocuments {
@@ -122,14 +142,26 @@ func currentImplementationInputReview(a RuntimeAggregate) (*implementationInputR
 					}
 				}
 				covered := 0
-				for target, revision := range changed {
+				for target, change := range changed {
 					if target.owner != inputOwner {
 						continue
 					}
+					inBinding := false
+					matchedRevision := false
 					for _, file := range binding.InputReview.Files {
-						if file.TargetRef == target.target && file.ContentHash == revision {
-							covered++
+						if file.TargetRef == target.target {
+							inBinding = true
+							matchedRevision = file.ContentHash == change.revision
 							break
+						}
+					}
+					if inBinding {
+						if matchedRevision {
+							covered++
+						}
+					} else if resolved {
+						if _, inSubject := subjectTargets[target]; !inSubject && change.roundRetiredAt > 0 && generation.RetiredAtStateRevision > change.roundRetiredAt {
+							covered++
 						}
 					}
 				}

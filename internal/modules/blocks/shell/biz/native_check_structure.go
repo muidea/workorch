@@ -110,10 +110,10 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 	fileCount, sourceBytes := 0, int64(0)
 	for _, ref := range normalizeShellStrings(targetRefs) {
 		outsideSubject := isolatedPackage != "" && !strings.HasPrefix(ref, isolatedPackage+"/")
-		// Project methods execute neighboring tests too. Inspect their runner
-		// method without borrowing their declarations or semantic obligations
-		// into the current CWI's independent input subject.
-		if outsideSubject && (!shellProjectObservationProtocol(attestations[0].ObservationProtocolRef) || (!strings.HasSuffix(ref, "_test.go") && !strings.HasPrefix(ref, "workorch_validation/"))) {
+		// Project methods execute project-owned tests too, excluding other CWIs'
+		// and orphaned workorch_validation/ harnesses from this CWI's sandbox
+		// and readiness inventory. Cross-CWI regressions use SM-2 reopen.
+		if outsideSubject && (!shellProjectObservationProtocol(attestations[0].ObservationProtocolRef) || strings.HasPrefix(ref, "workorch_validation/") || !strings.HasSuffix(ref, "_test.go")) {
 			continue
 		}
 		if !strings.HasSuffix(ref, ".go") || managedValidationSandboxPathExcluded(ref) {

@@ -64,7 +64,7 @@ func shellValidationInputMaintenance(directory string, refs []string, inspection
 		targets = []string{shellValidationNativeCheckTargetRef(requirement, checks...)}
 	}
 	for _, target := range targets {
-		if !slices.Contains(refs, target) || (!strings.HasPrefix(target, pkg+"/") && (!shellProjectObservationProtocol(checks[0].ObservationProtocolRef) || (!strings.HasSuffix(target, "_test.go") && !strings.HasPrefix(target, "workorch_validation/")))) {
+		if !slices.Contains(refs, target) || (!strings.HasPrefix(target, pkg+"/") && (!shellProjectObservationProtocol(checks[0].ObservationProtocolRef) || strings.HasPrefix(target, "workorch_validation/") || !strings.HasSuffix(target, "_test.go"))) {
 			return nil
 		}
 	}

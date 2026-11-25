@@ -16,7 +16,7 @@ import (
 // 使用真实 Go、真实 managed copy 和 owner instrumentation；尚不开放公开
 // adapter，也不把本测试当作 authoring/activation/fullflow 或 fresh-process 验收。
 func TestProjectConjunctionOwnerRunnerKeepsProjectAndCWIAllOf(t *testing.T) {
-	for _, scenario := range []string{"pass", "old-failure", "neighbor-compile", "skip", "final-behavior-fails", "behavior-unobserved", "missing-mapping", "source-change", "race"} {
+	for _, scenario := range []string{"pass", "orphan-harness-isolated", "old-failure", "neighbor-compile", "skip", "final-behavior-fails", "behavior-unobserved", "missing-mapping", "source-change", "race"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			recipe := isolatedInputRecipe()
@@ -51,10 +51,14 @@ func TestProjectConjunctionOwnerRunnerKeepsProjectAndCWIAllOf(t *testing.T) {
 				target:                   fmt.Sprintf("package checks\nimport (%s)\nfunc %s(t *testing.T){%s}\n", imports, checks[0].NativeCheckRef, body),
 			}
 			if scenario == "old-failure" {
-				files["workorch_validation/entrypoint/old_test.go"] = "package old\nimport \"testing\"\nfunc TestOld(t *testing.T){t.Fatal(\"original failure\")}\n"
+				files["delivery/old_test.go"] = "package delivery\nimport \"testing\"\nfunc TestOld(t *testing.T){t.Fatal(\"original failure\")}\n"
 			}
 			if scenario == "neighbor-compile" {
-				files["workorch_validation/isolated/neighbor/input_test.go"] = "package neighbor\nfunc broken(\n"
+				files["neighbor/broken_test.go"] = "package neighbor\nfunc broken(\n"
+			}
+			orphanHarness := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
+			if scenario == "orphan-harness-isolated" {
+				files[orphanHarness] = "package broken_orphan\nfunc broken(\n"
 			}
 			if scenario == "race" {
 				files["delivery/value_test.go"] = "package delivery\nimport (\"testing\";\"sync\")\nfunc TestRace(t *testing.T){var n int;var wg sync.WaitGroup;wg.Add(2);for range 2 {go func(){defer wg.Done();for range 10000 {n++}}()};wg.Wait();_=n}\n"
@@ -85,12 +89,20 @@ func TestProjectConjunctionOwnerRunnerKeepsProjectAndCWIAllOf(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
 			defer cancel()
 			result, fact, err := runShellProjectConjunction(ctx, copied, env, request)
-			if scenario == "pass" {
+			if scenario == "pass" || scenario == "orphan-harness-isolated" {
 				if err != nil || !fact.Complete || len(fact.Stages) != 4 || result.Evidence.Quality != common.EvidenceQualityValid || result.ValidationObservation == nil || !runtimecontract.RuntimeValidationCheckPassed(*result.ValidationObservation, checks[0].NativeCheckRef) {
-					t.Fatalf("真实合取未完成：%+v err=%v", fact, err)
+					t.Fatalf("真实合取未完成 (%s)：%+v err=%v", scenario, fact, err)
 				}
 				if !reflect.DeepEqual(fact.BehaviorTargetRefs, []string{"delivery/value.go"}) || result.ValidationObservation.ProofClass != "" {
 					t.Fatal("private producer 补造 Runtime proof 或丢失实际行为")
+				}
+				if scenario == "orphan-harness-isolated" {
+					if _, statErr := os.Stat(filepath.Join(copied, orphanHarness)); !os.IsNotExist(statErr) {
+						t.Fatalf("unrelated/orphan workorch_validation harness leaked into sandbox: %v", statErr)
+					}
+					if _, statErr := os.Stat(filepath.Join(root, orphanHarness)); statErr != nil {
+						t.Fatalf("root orphan harness was removed unexpectedly: %v", statErr)
+					}
 				}
 			} else if err == nil || fact.Complete || result.Evidence.Quality == common.EvidenceQualityValid {
 				t.Fatalf("合取反例被接受：%s %+v", scenario, fact)

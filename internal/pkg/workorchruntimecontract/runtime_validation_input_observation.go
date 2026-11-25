@@ -101,12 +101,21 @@ func (v RuntimeValidationInputRevision) InputFiles() []RuntimeValidationInputRev
 	if m := v.ownerMaintenance(); m != nil {
 		return m.Files
 	}
-	if v.Binding.InputReview != nil {
+	if v.Binding.InputReview == nil {
+		return slices.Clone(v.FailedSourceInputs)
+	}
+	if len(v.FailedSourceInputs) == 0 {
 		return v.Binding.InputReview.Files
 	}
-	return nil
+	files := make([]RuntimeValidationInputReviewFile, 0, len(v.Binding.InputReview.Files)+len(v.FailedSourceInputs))
+	files = append(files, v.Binding.InputReview.Files...)
+	files = append(files, v.FailedSourceInputs...)
+	return files
 }
 func (v RuntimeValidationInputRevision) validateOwnerObservation() error {
+	if len(v.FailedSourceInputs) != 0 {
+		return fmt.Errorf("structural input observation cannot carry failed validation source inputs")
+	}
 	o := v.OwnerObservation
 	if o == nil || o.Catalog.Validate() != nil || o.Observation.Validate() != nil || o.Observation.Kind != PrerequisiteKindOperationAdmissibility || o.Observation.PrerequisiteID != o.Catalog.PrerequisiteID || o.Observation.OwnerModuleID != o.Catalog.OwnerModuleID || o.Observation.ContentHash != o.Catalog.SnapshotID {
 		return fmt.Errorf("input revision requires an exact observed owner catalog")

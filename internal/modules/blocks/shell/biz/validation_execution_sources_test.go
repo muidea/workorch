@@ -17,12 +17,16 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 	root := t.TempDir()
 	writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26.7\n")
 	writeNativeStructureSource(t, root, "delivery/value.go", "package delivery\nfunc Value()int{return 4}\n")
-	refs := []string{"go.mod", "delivery/value.go"}
+	writeNativeStructureSource(t, root, "delivery/value_test.go", "package delivery\nimport \"testing\"\nfunc TestDeliveryValue(t *testing.T){if Value()!=4{t.Fatal(\"value is not four\")}}\n")
+	refs := []string{"go.mod", "delivery/value.go", "delivery/value_test.go"}
 	recipe := isolatedInputRecipe()
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
 	recipe.InputReviewProtocolRef = rc.RuntimeValidationInputReviewProtocol
 	var previous rc.RuntimeValidationProofRequirementBinding
 	var original *rc.RuntimeValidationInputReviewSubject
+	var firstTarget, secondTarget string
+	var firstRequest RuntimeCommandRequest
+	var firstCopied []shellValidationCopiedInput
 	for ordinal := 0; ordinal < 2; ordinal++ {
 		requirement := shellValidationProofRequirementForTest(t, recipe.ID, common.CoverageWorkItemID(fmt.Sprintf("cwi-%d", ordinal)))
 		checks, ok := shellValidationCheckAttestations(recipe, requirement)
@@ -57,8 +61,25 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 			t.Fatal(err)
 		}
 		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "operation-" + fmt.Sprint(ordinal)})
-		if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete || len(execution.Conjunction.NativeSources) != ordinal+1 {
+		if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete || len(execution.Conjunction.NativeSources) != 2 {
 			t.Fatalf("sequential execution %d: %v result=%+v", ordinal, err, execution.Conjunction)
+		}
+		if ordinal == 0 {
+			firstTarget = target
+			firstRequest = request
+			firstCopied = slices.Clone(execution.Result.validationCopiedInputs)
+		} else {
+			secondTarget = target
+			for _, src := range execution.Conjunction.NativeSources {
+				if src.InputTargetRef == firstTarget {
+					t.Fatalf("sibling CWI harness leaked into NativeSources: %s", firstTarget)
+				}
+			}
+			for _, ci := range execution.Result.validationCopiedInputs {
+				if ci.TargetRef == firstTarget {
+					t.Fatalf("sibling CWI harness leaked into validationCopiedInputs: %s", firstTarget)
+				}
+			}
 		}
 		if err := rc.ValidateRuntimeValidationDiagnosticExecution(*execution.Result.Evidence.Validation, binding, refs); err != nil {
 			t.Fatal(err)
@@ -83,9 +104,31 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 			}
 		}
 		for _, stage := range execution.Conjunction.Stages[1:3] {
-			if stage.Tests != ordinal+1 || len(stage.NativeExecutions) != ordinal+1 {
-				t.Fatal("fresh root test/race omitted a historical source")
+			if stage.Tests != 2 || len(stage.NativeExecutions) != 1 {
+				t.Fatalf("fresh root test/race unexpected test/native execution counts: tests=%d native=%d", stage.Tests, len(stage.NativeExecutions))
 			}
 		}
+	}
+	deps0, err := shellValidationOwnerDependencies("definition", firstRequest, firstCopied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeNativeStructureSource(t, root, secondTarget, "// edited unrelated sibling harness\n")
+	obsInputs, missing, err := observeShellValidationCopiedInputs(context.Background(), root, deps0)
+	if err != nil || missing {
+		t.Fatalf("cwi-0 copied inputs unexpectedly missing after adding/editing cwi-1: missing=%v err=%v", missing, err)
+	}
+	reDeps0, err := shellValidationOwnerDependencies("definition", firstRequest, obsInputs)
+	if err != nil || reDeps0.SetHash != deps0.SetHash {
+		t.Fatalf("cwi-0 owner dependencies drifted after adding/editing sibling CWI: got=%s want=%s err=%v", reDeps0.SetHash, deps0.SetHash, err)
+	}
+	writeNativeStructureSource(t, root, "delivery/value.go", "package delivery\nfunc Value()int{return 9}\n")
+	changedInputs, missingChanged, err := observeShellValidationCopiedInputs(context.Background(), root, deps0)
+	if err != nil || missingChanged {
+		t.Fatalf("re-observing mutated project source failed: missing=%v err=%v", missingChanged, err)
+	}
+	changedDeps0, err := shellValidationOwnerDependencies("definition", firstRequest, changedInputs)
+	if err != nil || changedDeps0.SetHash == deps0.SetHash {
+		t.Fatalf("mutating delivery/value.go did not invalidate cwi-0 owner dependencies: got=%s err=%v", changedDeps0.SetHash, err)
 	}
 }

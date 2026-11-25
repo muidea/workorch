@@ -267,3 +267,261 @@ func TestImplementationInputPostimageReviewSkipsOutOfSubjectNeighborMaintenanceO
 		})
 	}
 }
+
+func TestImplementationInputPostimageReviewSettlesOutOfSubjectFailedSourceInputs(t *testing.T) {
+	base := implementationInputPostimageFixture(t)
+	failedTarget := "delivery/lint_test.go"
+	ownTarget := "workorch_validation/project/own/input_test.go"
+	failedFile := rc.RuntimeValidationInputReviewFile{TargetRef: failedTarget, Content: "package delivery\n"}
+	failedFile.ContentHash = rc.RuntimeValidationInputContentHash(failedFile.Content)
+	ownFile := rc.RuntimeValidationInputReviewFile{TargetRef: ownTarget, Content: "package checks\n"}
+	ownFile.ContentHash = rc.RuntimeValidationInputContentHash(ownFile.Content)
+
+	v := base.SemanticPlanning.History[0].OwnerInputRevision.Clone()
+	v.OwnerObservation = nil
+	v.SourceManifestHash = "m-rev-1"
+	v.SourceLogicalRequestID = "req-rev-1"
+	v.SourceDocumentHash = "doc-rev-1"
+	v.Binding.InputReview = &rc.RuntimeValidationInputReviewSubject{
+		ProtocolRef: rc.RuntimeValidationInputReviewProtocol,
+		Hash:        "subj-orig",
+		Files:       []rc.RuntimeValidationInputReviewFile{ownFile},
+	}
+	checkRef := "check-1"
+	if len(v.Binding.RequiredCheckRefs) != 0 {
+		checkRef = v.Binding.RequiredCheckRefs[0]
+	}
+	v.Report = rc.RuntimeValidationInputReview{
+		SubjectHash: "subj-orig",
+		Checks: []rc.RuntimeValidationInputCheckReview{{
+			RequiredCheckRef:     checkRef,
+			Conclusion:           rc.RuntimeValidationInputConflict,
+			Reason:               "lint test conflict",
+			InputTargetRefs:      []string{ownTarget},
+			DependencyTargetRefs: []string{failedTarget},
+		}},
+	}
+	v.FailedSourceInputs = []rc.RuntimeValidationInputReviewFile{failedFile}
+	v.InputTargetRefs = []string{failedTarget, ownTarget}
+
+	base.SemanticPlanning.History = []rc.RuntimeSemanticPlanningGeneration{
+		{
+			Reason:                 rc.RuntimeSemanticPlanningRetirementInputRevision,
+			RetiredAtStateRevision: 8,
+			OwnerInputRevision:     v.Clone(),
+			Snapshot: rc.RuntimeSemanticPlanningLedger{
+				Phase:            rc.RuntimeSemanticPlanningProofBatchDocumentAccepted,
+				Manifest:         &rc.RuntimeSemanticPlanManifest{Hash: "m-rev-1"},
+				LogicalRequestID: "req-rev-1",
+			},
+		},
+		{
+			RetiredAtStateRevision: 10,
+			Snapshot: rc.RuntimeSemanticPlanningLedger{
+				Phase:            rc.RuntimeSemanticPlanningSealed,
+				Manifest:         &rc.RuntimeSemanticPlanManifest{Hash: "m-work-1", OwnerCatalogs: base.Facts.Resources.OperationAdmissibilities},
+				LogicalRequestID: "req-work-1",
+			},
+		},
+	}
+	base.ImplementationWork.Rounds[0].ScopeRequest.InputRevision = v.Clone()
+	base.ImplementationWork.Rounds[0].WorkingBinding = &rc.RuntimeImplementationWorkingBinding{
+		SemanticManifestHash: "m-work-1",
+		LogicalRequestID:     "req-work-1",
+	}
+	base.PrerequisiteInvalidations[0].ResourceChanges = []rc.RuntimeResourceChange{{
+		OwnerModuleID:  v.OwnerModuleID,
+		SubjectRef:     failedTarget,
+		BeforeRevision: failedFile.ContentHash,
+		AfterRevision:  "edited-lint-hash-1",
+	}}
+
+	reqHash := base.Facts.DefinitionFocuses[0].RequiredOwnerFacts[0].ValidationProofRequirementHash
+	s := &base.Facts.Resources.OperationAdmissibilities[0].ValidationSurfaces[0]
+	s.ProofRequirementUnavailabilities = nil
+	s.ProofRequirementPreparations = []rc.RuntimeValidationProofPreparation{{
+		RequirementHash:    reqHash,
+		CoverageWorkItemID: v.Binding.CoverageWorkItemID,
+		DeclarationRef:     v.Binding.DeclarationRef,
+		ValidationRecipeID: v.Binding.ValidationRecipeID,
+		TargetRef:          ownTarget,
+	}}
+
+	makeGen := func(retiredAt uint64, manifestHash, logicalReq string, ledgerFailure, manifestFailure *rc.RuntimeValidationFailureInputReview, ownHash string) rc.RuntimeSemanticPlanningGeneration {
+		binding := v.Binding.Clone()
+		binding.InputReview = &rc.RuntimeValidationInputReviewSubject{
+			Hash:  "formal-current-subject",
+			Files: []rc.RuntimeValidationInputReviewFile{{TargetRef: ownTarget, ContentHash: ownHash}},
+		}
+		report := rc.RuntimeValidationInputReview{
+			SubjectHash: binding.InputReview.Hash,
+			Checks:      []rc.RuntimeValidationInputCheckReview{{Conclusion: rc.RuntimeValidationInputConsistent}},
+		}
+		proposal := rc.RuntimeSemanticProofProposal{
+			CoverageWorkItemID:    binding.CoverageWorkItemID,
+			DeclarationRef:        binding.DeclarationRef,
+			OwnerModuleID:         rc.RuntimeModuleShell,
+			OperationKind:         rc.RuntimeBlockKindManagedValidationSession,
+			ValidationRecipeID:    binding.ValidationRecipeID,
+			RequiredEvidenceKinds: []string{rc.EvidenceKindValidation},
+			ValidationInputReview: &report,
+		}
+		catalog := rc.RuntimeOperationAdmissibility{
+			OwnerModuleID: proposal.OwnerModuleID,
+			ValidationSurfaces: []rc.RuntimeValidationSurface{{
+				ID:                       proposal.ValidationRecipeID,
+				OperationKind:            proposal.OperationKind,
+				InputTargetOwnerModuleID: v.OwnerModuleID,
+				ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{binding},
+			}},
+		}
+		return rc.RuntimeSemanticPlanningGeneration{
+			RetiredAtStateRevision: retiredAt,
+			Snapshot: rc.RuntimeSemanticPlanningLedger{
+				Phase:              rc.RuntimeSemanticPlanningSealed,
+				FailureInputReview: ledgerFailure,
+				Manifest:           &rc.RuntimeSemanticPlanManifest{Hash: manifestHash, FailureInputReview: manifestFailure, OwnerCatalogs: []rc.RuntimeOperationAdmissibility{catalog}},
+				LogicalRequestID:   logicalReq,
+				BatchDocuments:     []rc.RuntimeSemanticPlanDocument{{Proposals: []rc.RuntimeSemanticProofProposal{proposal}}},
+			},
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		setup    func(*RuntimeAggregate)
+		wantNeed bool
+	}{
+		{
+			name:     "requires ordinary input review right after edit round",
+			setup:    func(a *RuntimeAggregate) {},
+			wantNeed: true,
+		},
+		{
+			name: "settles after subsequent retired ordinary consistent generation",
+			setup: func(a *RuntimeAggregate) {
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-ord-1", "req-ord-1", nil, nil, ownFile.ContentHash))
+			},
+			wantNeed: false,
+		},
+		{
+			name: "fail closed when retired generation carries FailureInputReview on ledger",
+			setup: func(a *RuntimeAggregate) {
+				f := &rc.RuntimeValidationFailureInputReview{SubjectHash: "fail-subj"}
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-fail-1", "req-fail-1", f, nil, ownFile.ContentHash))
+			},
+			wantNeed: true,
+		},
+		{
+			name: "fail closed when retired generation carries FailureInputReview on manifest",
+			setup: func(a *RuntimeAggregate) {
+				f := &rc.RuntimeValidationFailureInputReview{SubjectHash: "fail-subj"}
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-fail-2", "req-fail-2", nil, f, ownFile.ContentHash))
+			},
+			wantNeed: true,
+		},
+		{
+			name: "fail closed when prerequisites are pending",
+			setup: func(a *RuntimeAggregate) {
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-ord-1", "req-ord-1", nil, nil, ownFile.ContentHash))
+				a.Facts.Prerequisites.Pending = []rc.RuntimePrerequisite{{ID: "catalog-refresh", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: rc.RuntimeModuleShell}}
+			},
+			wantNeed: true,
+		},
+		{
+			name: "fail closed when proof requirement has unavailability",
+			setup: func(a *RuntimeAggregate) {
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-ord-1", "req-ord-1", nil, nil, ownFile.ContentHash))
+				surf := &a.Facts.Resources.OperationAdmissibilities[0].ValidationSurfaces[0]
+				surf.ProofRequirementPreparations = nil
+				surf.ProofRequirementUnavailabilities = []rc.RuntimeValidationProofUnavailability{{Requirement: rc.RuntimeValidationProofRequirement{Hash: reqHash, CoverageWorkItemID: v.Binding.CoverageWorkItemID}}}
+			},
+			wantNeed: true,
+		},
+		{
+			name: "fail closed on subsequent edit round reusing ManifestHash with newer LogicalRequestID",
+			setup: func(a *RuntimeAggregate) {
+				v2 := v.Clone()
+				v2.SourceLogicalRequestID = "req-rev-2"
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History,
+					makeGen(12, "m-ord-1", "req-ord-1", nil, nil, ownFile.ContentHash),
+					rc.RuntimeSemanticPlanningGeneration{
+						Reason:                 rc.RuntimeSemanticPlanningRetirementInputRevision,
+						RetiredAtStateRevision: 13,
+						OwnerInputRevision:     v2.Clone(),
+						Snapshot: rc.RuntimeSemanticPlanningLedger{
+							Phase:            rc.RuntimeSemanticPlanningProofBatchDocumentAccepted,
+							Manifest:         &rc.RuntimeSemanticPlanManifest{Hash: "m-rev-2"},
+							LogicalRequestID: "req-rev-2",
+						},
+					},
+					rc.RuntimeSemanticPlanningGeneration{
+						RetiredAtStateRevision: 15,
+						Snapshot: rc.RuntimeSemanticPlanningLedger{
+							Phase:            rc.RuntimeSemanticPlanningSealed,
+							Manifest:         &rc.RuntimeSemanticPlanManifest{Hash: "m-work-1", OwnerCatalogs: base.Facts.Resources.OperationAdmissibilities},
+							LogicalRequestID: "req-work-2",
+						},
+					},
+				)
+				r2 := a.ImplementationWork.Rounds[0].Clone()
+				r2.DispatchID = "dispatch-2"
+				r2.ScopeRequest.InputRevision = v2
+				r2.WorkingBinding = &rc.RuntimeImplementationWorkingBinding{
+					SemanticManifestHash: "m-work-1",
+					LogicalRequestID:     "req-work-2",
+				}
+				a.ImplementationWork.Rounds = append(a.ImplementationWork.Rounds, r2)
+				a.PrerequisiteInvalidations = append(a.PrerequisiteInvalidations, rc.RuntimePrerequisiteInvalidationRecord{
+					DispatchID: "dispatch-2",
+					ResourceChanges: []rc.RuntimeResourceChange{{
+						OwnerModuleID:  v.OwnerModuleID,
+						SubjectRef:     failedTarget,
+						BeforeRevision: "edited-lint-hash-1",
+						AfterRevision:  "edited-lint-hash-2",
+					}},
+				})
+			},
+			wantNeed: true,
+		},
+		{
+			name: "in-subject file mismatch fails closed even with settled out-of-subject edit",
+			setup: func(a *RuntimeAggregate) {
+				a.PrerequisiteInvalidations[0].ResourceChanges = append(a.PrerequisiteInvalidations[0].ResourceChanges, rc.RuntimeResourceChange{
+					OwnerModuleID:  v.OwnerModuleID,
+					SubjectRef:     ownTarget,
+					BeforeRevision: ownFile.ContentHash,
+					AfterRevision:  "new-own-hash",
+				})
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-ord-1", "req-ord-1", nil, nil, "stale-own-hash"))
+			},
+			wantNeed: true,
+		},
+		{
+			name: "in-subject file exact match plus settled out-of-subject edit succeeds",
+			setup: func(a *RuntimeAggregate) {
+				a.PrerequisiteInvalidations[0].ResourceChanges = append(a.PrerequisiteInvalidations[0].ResourceChanges, rc.RuntimeResourceChange{
+					OwnerModuleID:  v.OwnerModuleID,
+					SubjectRef:     ownTarget,
+					BeforeRevision: ownFile.ContentHash,
+					AfterRevision:  "new-own-hash",
+				})
+				a.SemanticPlanning.History = append(a.SemanticPlanning.History, makeGen(12, "m-ord-1", "req-ord-1", nil, nil, "new-own-hash"))
+			},
+			wantNeed: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := base.CloneRaw()
+			tc.setup(&a)
+			before := a.CloneRaw()
+			need, err := currentImplementationInputReview(a)
+			if err != nil || (need != nil) != tc.wantNeed {
+				t.Fatalf("need=%v err=%v, wantNeed=%v", need, err, tc.wantNeed)
+			}
+			if !reflect.DeepEqual(a, before) {
+				t.Fatal("read projection mutated aggregate")
+			}
+		})
+	}
+}

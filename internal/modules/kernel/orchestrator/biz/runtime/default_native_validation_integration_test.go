@@ -1166,8 +1166,18 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	}
 
 	writeFile("go-mod", "go.mod", "module fixture\ngo 1.26\n")
-	neighborTarget := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
-	badNeighbor := "package project_test\nimport (\"runtime\";\"testing\")\nfunc TestOld(t *testing.T){_,_,_,ok:=runtime.Caller(0);if !ok{t.Fatal(\"no\")}}\n"
+	orphanTarget := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
+	orphanBody := "package project_test\nimport (\"runtime\";\"testing\")\nfunc TestOrphan(t *testing.T){_,_,_,ok:=runtime.Caller(0);if !ok{t.Fatal(\"no\")}}\n"
+	writeFile("orphan-harness", orphanTarget, orphanBody)
+	m0 := sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
+	c0 := acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, m0, nil, requirements)
+	orphanSurface, foundOrphan := runtimecontract.RuntimeValidationSurfaceForID(c0.Acquisition.Admissibility.ValidationSurfaces, "software-dev-artifact-validation-evidence")
+	if !foundOrphan || !slices.Contains(orphanSurface.InputTargetRefs, orphanTarget) || len(orphanSurface.ProofRequirementUnavailabilities) != 0 || len(orphanSurface.ProofRequirementPreparations) != 1 || orphanSurface.ProofRequirementPreparations[0].RequirementHash != reqBuildTest.Hash {
+		t.Fatalf("orphan workorch_validation harness should stay write-protected without blocking unrelated dod-005: %+v", orphanSurface)
+	}
+
+	neighborTarget := "historical_test.go"
+	badNeighbor := "package project_test\nimport (\"os\";\"testing\")\nfunc TestOld(t *testing.T){if _,err:=os.Executable();err!=nil{t.Fatal(err)}}\n"
 	writeFile("bad-neighbor", neighborTarget, badNeighbor)
 
 	// Observe real File manifest + real Shell admissibility while dod-005's own artifact input is absent.
@@ -1178,8 +1188,8 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	aggregate.Facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{m1.Observation, c1.Acquisition.Observation}
 
 	surface, found := runtimecontract.RuntimeValidationSurfaceForID(c1.Acquisition.Admissibility.ValidationSurfaces, "software-dev-artifact-validation-evidence")
-	if !found || len(surface.ProofRequirementUnavailabilities) != 1 || surface.ProofRequirementUnavailabilities[0].OriginalDiagnostic.OriginalCode != "native_check_trimpath_caller_path" {
-		t.Fatalf("expected native_check_trimpath_caller_path unavailability on artifact surface, got %+v", surface)
+	if !found || len(surface.ProofRequirementUnavailabilities) != 1 || surface.ProofRequirementUnavailabilities[0].OriginalDiagnostic.OriginalCode != "native_check_unmanaged_self_execution" {
+		t.Fatalf("expected native_check_unmanaged_self_execution unavailability on artifact surface, got %+v", surface)
 	}
 	retained, changed, err := retainRuntimeOwnerInputRevision(aggregate)
 	if err != nil || !changed || !pendingRuntimeOwnerInputRevision(&retained, retained.Facts) {
@@ -1195,7 +1205,7 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	for _, tc := range []struct {
 		content, wantCode string
 	}{
-		{badNeighbor + "// still broken\n", "native_check_trimpath_caller_path"},
+		{badNeighbor + "// still broken\n", "native_check_unmanaged_self_execution"},
 		{fixedNeighbor, ""},
 	} {
 		post := runtimecontract.RuntimeValidationInputReviewFile{TargetRef: neighborTarget, Content: tc.content, ContentHash: runtimecontract.RuntimeValidationInputContentHash(tc.content)}

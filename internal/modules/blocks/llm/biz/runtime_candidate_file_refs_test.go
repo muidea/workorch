@@ -453,3 +453,122 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 		t.Fatal("expected cyclic baseline ref to fail integrity check")
 	}
 }
+
+func TestCandidateFailedSourceInputsBodyRefRoundtripAndOperationRule(t *testing.T) {
+	r, p, _ := candidateBodyReferenceFixture(t, false)
+	failedTarget := "delivery/lint_test.go"
+	failedBody := strings.Repeat("package delivery\n// failed project lint source\r\n", 10)
+	failedFile := rc.RuntimeValidationInputReviewFile{
+		TargetRef:   failedTarget,
+		Content:     failedBody,
+		ContentHash: rc.RuntimeValidationInputContentHash(failedBody),
+	}
+
+	withoutFailed := runtimeCandidateOperationContractsForManifest(r.CandidateManifest.Operations, rc.RuntimeCandidateWireContract{})
+	for _, rule := range withoutFailed[0].Rules {
+		if strings.Contains(rule, "inputRevision.failedSourceInputs") {
+			t.Fatalf("unexpected failedSourceInputs rule when FailedSourceInputs is empty: %s", rule)
+		}
+	}
+
+	revWithFailed := r.CandidateManifest.Operations[0].InputRevision.Clone()
+	revWithFailed.FailedSourceInputs = []rc.RuntimeValidationInputReviewFile{failedFile}
+	revWithFailed.InputTargetRefs = append(revWithFailed.InputTargetRefs, failedTarget)
+	revWithFailed.Report.Checks = []rc.RuntimeValidationInputCheckReview{{
+		RequiredCheckRef:     "check-1",
+		Conclusion:           rc.RuntimeValidationInputConflict,
+		Reason:               "project test failed",
+		InputTargetRefs:      []string{revWithFailed.Binding.InputReview.Files[0].TargetRef},
+		DependencyTargetRefs: []string{failedTarget},
+	}}
+	manifests := []rc.RuntimeCandidateOperationManifest{{
+		Kind:          r.CandidateManifest.Operations[0].Kind,
+		OwnerModuleID: r.CandidateManifest.Operations[0].OwnerModuleID,
+		Target:        r.CandidateManifest.Operations[0].Target,
+		InputRevision: revWithFailed,
+	}}
+
+	withFailed := runtimeCandidateOperationContractsForManifest(manifests, rc.RuntimeCandidateWireContract{})
+	hasRule := false
+	for _, rule := range withFailed[0].Rules {
+		if strings.Contains(rule, "inputRevision.failedSourceInputs") {
+			hasRule = true
+		}
+	}
+	if !hasRule {
+		t.Fatal("missing inputRevision.failedSourceInputs rule when FailedSourceInputs is non-empty")
+	}
+
+	output := runtimeCandidateOutputContractProjection{OperationContracts: withFailed}
+	sources := runtimeCandidateAuthorityBodySources(output, nil)
+	wantSource := "C3.outputContract.operationContracts[0].inputRevision.failedSourceInputs[0].content"
+	foundSource := false
+	for _, src := range sources {
+		if src.ref == wantSource && reflect.DeepEqual(src.file, failedFile) {
+			foundSource = true
+		}
+	}
+	if !foundSource {
+		t.Fatalf("runtimeCandidateAuthorityBodySources omitted FailedSourceInputs source %s: %+v", wantSource, sources)
+	}
+
+	r.CandidateContext.ImplementationWorkContent.Snapshots = []rc.TargetSnapshot{{
+		TargetRef:    failedFile.TargetRef,
+		ContentHash:  failedFile.ContentHash,
+		Content:      failedFile.Content,
+		ContentState: rc.SnapshotContentStateComplete,
+		Size:         int64(len(failedFile.Content)),
+	}}
+	bindingCopy := r.CandidateManifest.ImplementationWorkingBinding.Clone()
+	intentCopy := bindingCopy.IntentBinding.Intent.Clone()
+	intentCopy.ContentHash = r.CandidateContext.ImplementationWorkContent.Hash()
+	bindingCopy.IntentBinding.Intent = intentCopy
+	manifestForTail := r.CandidateManifest
+	manifestForTail.ImplementationWorkingBinding = &bindingCopy
+	manifestForTail.RequiredOperationSequence = []rc.RuntimeRequiredOperationVariant{{RequirementID: "one", TargetRef: failedFile.TargetRef}}
+	compactTail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, manifestForTail, nil)
+	compactRuntimeCandidateFiles(&compactTail, sources)
+	if len(compactTail.WorkFileRefs) != 1 || compactTail.WorkFileRefs[0].Source != wantSource || compactTail.ImplementationWorkContent.Snapshots[0].Content != "" {
+		t.Fatalf("WorkFileRefs did not compact against FailedSourceInputs source: %+v", compactTail.WorkFileRefs)
+	}
+
+	// Render updated C3 outputContract + C4 compacted tail, verify lossless expand and integrity match.
+	var c3 struct {
+		Context  json.RawMessage                          `json:"context"`
+		Decision json.RawMessage                          `json:"decision"`
+		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
+	}
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3); err != nil {
+		t.Fatal(err)
+	}
+	c3.Output = output
+	c3Raw, _ := json.Marshal(c3)
+	c4Raw, _ := json.Marshal(compactTail)
+	promptCopy := *p.PromptContext
+	promptCopy.Sections = append([]models.PromptSection(nil), p.PromptContext.Sections...)
+	promptCopy.Sections[3].Content = string(c3Raw)
+	promptCopy.Sections[4].Content = string(c4Raw)
+
+	var decodedTail runtimeCandidateExecutionTailProjection
+	_ = json.Unmarshal(c4Raw, &decodedTail)
+	if err := expandRuntimeCandidateFiles(&decodedTail, &promptCopy); err != nil {
+		t.Fatalf("expandRuntimeCandidateFiles failed on FailedSourceInputs source: %v", err)
+	}
+	if decodedTail.ImplementationWorkContent.Snapshots[0].Content != failedFile.Content {
+		t.Fatal("expanded WorkSnapshot content differs from original FailedSourceInputs bytes")
+	}
+
+	tempManifest := r.CandidateManifest
+	tempManifest.Operations = manifests
+	if !runtimeCandidateInputRevisionSourcesMatch(tempManifest, output.OperationContracts) {
+		t.Fatal("runtimeCandidateInputRevisionSourcesMatch rejected matching FailedSourceInputs")
+	}
+	tamperedContracts := append([]runtimeCandidateOperationContractProjection(nil), output.OperationContracts...)
+	tamperedRev := inputRevisionForProvider(revWithFailed)
+	tamperedRev.FailedSourceInputs[0].Content += "tampered"
+	tamperedRev.FailedSourceInputs[0].ContentHash = rc.RuntimeValidationInputContentHash(tamperedRev.FailedSourceInputs[0].Content)
+	tamperedContracts[0].InputRevision = tamperedRev
+	if runtimeCandidateInputRevisionSourcesMatch(tempManifest, tamperedContracts) {
+		t.Fatal("runtimeCandidateInputRevisionSourcesMatch accepted tampered FailedSourceInputs")
+	}
+}

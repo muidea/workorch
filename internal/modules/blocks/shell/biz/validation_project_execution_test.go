@@ -43,7 +43,7 @@ func projectExecutionFixture(t *testing.T, failed bool, adapters ...string) (Run
 		target:              fmt.Sprintf("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\nfunc %s(t *testing.T){if delivery.Value()!=4{t.Fatal(\"wrong\")}}\n", checks[0].NativeCheckRef),
 	}
 	if failed {
-		files["workorch_validation/entrypoint/old_test.go"] = "package old\nimport \"testing\"\nfunc TestOld(t *testing.T){t.Fatal(\"原已知失败\")}\n"
+		files["delivery/old_test.go"] = "package delivery\nimport \"testing\"\nfunc TestOld(t *testing.T){t.Fatal(\"原已知失败\")}\n"
 	}
 	var refs []string
 	for ref, body := range files {

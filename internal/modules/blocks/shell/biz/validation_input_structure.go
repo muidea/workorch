@@ -2,9 +2,12 @@ package shell
 
 import (
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -32,28 +35,43 @@ func inspectShellValidationInputPostimage(r rc.RuntimeValidationInputStructureRe
 		files[f.TargetRef] = f.Content
 		refs = append(refs, f.TargetRef)
 	}
-	if _, found := files[r.Postimage.TargetRef]; !found {
+	preimageBody, found := files[r.Postimage.TargetRef]
+	if !found {
 		return rc.RuntimeValidationInputStructureObservation{}, common.ErrInvalidArgument
 	}
 	files[r.Postimage.TargetRef] = r.Postimage.Content
-	// A neighboring method maintenance edits its exact observed input only.
-	// Other unchanged invalid inputs retain their own failure and later repair;
-	// this postimage observation is not project readiness or semantic credit.
+	// A neighboring project-test maintenance edits its exact observed input
+	// only. Cross-CWI workorch_validation/ edits remain forbidden, and
+	// project test edits must preserve pre-existing package, test entries and
+	// reachable assertions.
 	pkg, err := shellIsolatedValidationPackage(r.Revision.Binding.CheckAttestations)
 	if err != nil {
 		return rc.RuntimeValidationInputStructureObservation{}, err
 	}
-	if r.Revision.OwnerObservation != nil && pkg != "" && !strings.HasPrefix(r.Postimage.TargetRef, pkg+"/") {
+	if pkg != "" && !strings.HasPrefix(r.Postimage.TargetRef, pkg+"/") && (r.Revision.OwnerObservation != nil || len(r.Revision.FailedSourceInputs) != 0) {
+		if strings.HasPrefix(r.Postimage.TargetRef, "workorch_validation/") {
+			fact.Code = "native_check_source_out_of_scope"
+			fact.TargetRefs = []string{r.Postimage.TargetRef}
+			return fact, nil
+		}
 		file, parseErr := parser.ParseFile(token.NewFileSet(), r.Postimage.TargetRef, r.Postimage.Content, 0)
 		if parseErr != nil {
 			fact.Code = "native_check_source_invalid"
+		} else if code := shellProjectInputMethodCode(r.Postimage.TargetRef, file); code != "" {
+			fact.Code = code
 		} else {
-			fact.Code = shellProjectInputMethodCode(r.Postimage.TargetRef, file)
+			fact.Code, fact.CheckRef = inspectShellProjectTestPostimagePreservation(r.Postimage.TargetRef, preimageBody, file)
 		}
 		if fact.Code != "" {
 			fact.TargetRefs = []string{r.Postimage.TargetRef}
 		}
 		return fact, nil
+	}
+	if r.Revision.OwnerObservation == nil && r.Revision.Binding.InputReview != nil {
+		refs = make([]string, 0, len(r.Revision.Binding.InputReview.Files))
+		for _, f := range r.Revision.Binding.InputReview.Files {
+			refs = append(refs, f.TargetRef)
+		}
 	}
 	// Pure declaration and assertion readiness only, never semantic consistency.
 	inspection := inspectShellNativeValidationSources(refs, r.Revision.Binding.CheckAttestations, func(ref string) ([]byte, error) {
@@ -68,6 +86,98 @@ func inspectShellValidationInputPostimage(r rc.RuntimeValidationInputStructureRe
 	})
 	fact.Code, fact.CheckRef, fact.TargetRefs = inspection.Code, inspection.CheckRef, inspection.TargetRefs
 	return fact, nil
+}
+
+func extractShellFileTestFunctions(ref string, file *ast.File) (map[string][]shellNativeCheckFunction, map[string][]shellNativeCheckFunction) {
+	alias := ""
+	for _, item := range file.Imports {
+		importPath, _ := strconv.Unquote(item.Path.Value)
+		if importPath == "testing" {
+			alias = "testing"
+			if item.Name != nil {
+				alias = item.Name.Name
+			}
+		}
+	}
+	packageKey := filepath.ToSlash(filepath.Dir(ref)) + "\x00" + file.Name.Name
+	functions := make(map[string][]shellNativeCheckFunction)
+	entries := make(map[string][]shellNativeCheckFunction)
+	for _, declaration := range file.Decls {
+		fn, ok := declaration.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil {
+			continue
+		}
+		value := shellNativeCheckFunction{decl: fn, targetRef: ref, packageKey: packageKey, testingAlias: alias}
+		key := packageKey + "\x00" + fn.Name.Name
+		functions[key] = append(functions[key], value)
+		if strings.HasSuffix(ref, "_test.go") && shellGoTestName(fn.Name.Name) {
+			entries[fn.Name.Name] = append(entries[fn.Name.Name], value)
+		}
+	}
+	return functions, entries
+}
+
+func shellNativeCheckValidTestingSignature(entry shellNativeCheckFunction) (*ast.Object, bool) {
+	parameters := nativeCheckTestingParameters(entry.decl.Type, entry.testingAlias)
+	if entry.decl.Type.Results != nil || len(parameters) != 1 || parameters[0] == nil || entry.decl.Type.Params.NumFields() != 1 {
+		return nil, false
+	}
+	return parameters[0].Obj, true
+}
+
+func inspectShellProjectTestPostimagePreservation(ref, preimageBody string, postFile *ast.File) (string, string) {
+	preFile, preErr := parser.ParseFile(token.NewFileSet(), ref, preimageBody, 0)
+	if preErr != nil {
+		return "", ""
+	}
+	if postFile.Name.Name != preFile.Name.Name {
+		return "native_check_versioned_contract_invalid", ""
+	}
+	preFuncs, preEntries := extractShellFileTestFunctions(ref, preFile)
+	if len(preEntries) == 0 {
+		return "", ""
+	}
+	postFuncs, postEntries := extractShellFileTestFunctions(ref, postFile)
+	names := make([]string, 0, len(preEntries))
+	for name := range preEntries {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		preMatches := preEntries[name]
+		postMatches := postEntries[name]
+		if len(postMatches) == 0 {
+			return "native_check_missing", name
+		}
+		if len(postMatches) != 1 {
+			return "native_check_ambiguous", name
+		}
+		if len(preMatches) != 1 {
+			continue
+		}
+		preEntry, postEntry := preMatches[0], postMatches[0]
+		preParam, preValidSig := shellNativeCheckValidTestingSignature(preEntry)
+		if !preValidSig {
+			continue
+		}
+		postParam, postValidSig := shellNativeCheckValidTestingSignature(postEntry)
+		if !postValidSig {
+			return "native_check_signature_invalid", name
+		}
+		preWalk := shellNativeCheckWalk{functions: preFuncs, visiting: make(map[*ast.FuncDecl]bool)}
+		hadAssertion := preWalk.function(preEntry, map[*ast.Object]bool{preParam: true}) && !preWalk.limitExceeded
+		if !hadAssertion {
+			continue
+		}
+		postWalk := shellNativeCheckWalk{functions: postFuncs, visiting: make(map[*ast.FuncDecl]bool)}
+		if !postWalk.function(postEntry, map[*ast.Object]bool{postParam: true}) || postWalk.limitExceeded {
+			if postWalk.limitExceeded {
+				return "native_check_analysis_limit", name
+			}
+			return "native_check_assertion_unresolved", name
+		}
+	}
+	return "", ""
 }
 
 func (m *Biz) handleRuntimeValidationInputStructure(event magicevent.Event, result magicevent.Result) {
