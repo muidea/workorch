@@ -514,17 +514,17 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 		t.Fatal("sanity check failed")
 	}
 
-	renderSemantic := func(obligations, genCtx, target string) llmmodels.ProviderRequest {
+	renderSemantic := func(genCtx, obligations, schema, target string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_semantic_prompt"
 		r.PromptContext.Sections[0].ID = "C0.runtime-semantic-contract"
 		r.PromptContext.Sections[0].Content = runtimeSemanticPlanContractCatalog()
 		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
-		r.PromptContext.Sections[3].Content = `{"workspaceId":"ws","runId":"run","manifest":{"proofObligations":"` + obligations + `","ownerCatalogs":"cat","validationGenerationContexts":"` + genCtx + `"},"targets":"` + target + `","focus":"f"}`
+		r.PromptContext.Sections[3].Content = `{"workspaceId":"ws","runId":"run","manifest":{"schemaVersion":"v1","validationGenerationContexts":"` + genCtx + `","hash":"mhash","ownerCatalogs":"cat","proofObligations":"` + obligations + `"},"schema":"` + schema + `","targets":"` + target + `","focus":"f"}`
 		r.PromptContext.Sections = append(r.PromptContext.Sections, llmmodels.PromptSection{ID: "C4.semantic-tail", Role: "user", Content: "tail"})
 		return r
 	}
-	baseSem := renderSemantic("obl1", "gen1", "t1")
+	baseSem := renderSemantic("gen1", "obl1", "sch1", "t1")
 	origSem := sectionMessages(baseSem, false)
 	if len(origSem[3].Content) != 3 {
 		t.Fatalf("semantic C3 without workContext blocks = %d, want 3", len(origSem[3].Content))
@@ -532,12 +532,15 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 	if joinResponsesBlocks(origSem[3].Content) != "### C3.semantic-authority\n"+baseSem.PromptContext.Sections[3].Content {
 		t.Fatal("semantic C3 without workContext text changed")
 	}
-	changedSemGen := sectionMessages(renderSemantic("obl1", "gen2", "t2"), false)
-	if !reflect.DeepEqual(origSem[3].Content[:2], changedSemGen[3].Content[:2]) {
-		t.Fatal("validationGenerationContexts/targets change invalidated semantic manifest prefix m3[:2]")
+	changedSemOblAndSchema := sectionMessages(renderSemantic("gen1", "obl2", "sch2", "t2"), false)
+	if !reflect.DeepEqual(origSem[3].Content[:2], changedSemOblAndSchema[3].Content[:2]) {
+		t.Fatal("proofObligations/schema/targets change invalidated semantic manifest prefix m3[:2]")
 	}
-	changedSemObl := sectionMessages(renderSemantic("obl2", "gen1", "t1"), false)
-	if !reflect.DeepEqual(origSem[3].Content[0], changedSemObl[3].Content[0]) {
-		t.Fatal("manifest proofObligations change invalidated semantic authority header m3[0]")
+	changedSemGen := sectionMessages(renderSemantic("gen2", "obl1", "sch1", "t1"), false)
+	if !reflect.DeepEqual(origSem[3].Content[0], changedSemGen[3].Content[0]) {
+		t.Fatal("validationGenerationContexts change invalidated semantic authority header m3[0]")
+	}
+	if reflect.DeepEqual(origSem[3].Content[1], changedSemGen[3].Content[1]) {
+		t.Fatal("validationGenerationContexts change did not update m3[1]")
 	}
 }

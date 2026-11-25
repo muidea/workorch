@@ -242,7 +242,7 @@ func semanticManifestGenerationPrefixEnd(content string) int {
 	if mEnd == 0 {
 		return 0
 	}
-	end := jsonPrefixEndBeforeKeys(content[mStart:mEnd], "validationGenerationContexts")
+	end := jsonPrefixEndBeforeKeys(content[mStart:mEnd], "hash", "ownerCatalogs", "proofObligations")
 	if end <= 0 {
 		return 0
 	}

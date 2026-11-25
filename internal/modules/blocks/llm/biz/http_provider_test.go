@@ -16,6 +16,8 @@ import (
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
+	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestHTTPProviderCompleteUsesAIProxyResponses(t *testing.T) {
@@ -644,6 +646,106 @@ func TestHTTPProviderExplicitJSONSchemaFailureDoesNotFallbackSecondCall(t *testi
 	}
 	if string(result.Payload) != "not-json" || result.PhysicalResponseMode != llmaudit.PhysicalResponseModeNonStreaming {
 		t.Fatalf("provider result = %+v", result)
+	}
+}
+
+func TestResolvedAIProxyClientSendsJSONSchemaResponseInCompleteAndStreamComplete(t *testing.T) {
+	for _, rawTextOutput := range []bool{false, true} {
+		for _, streaming := range []bool{false, true} {
+			var calls atomic.Int32
+			var got responsesRequest
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Fatalf("decode request: %v", err)
+				}
+				if streaming {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output_text\":\"{\\\"ok\\\":true}\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}}}\n\n"))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"completed","output_text":"{\"ok\":true}","usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`))
+			}))
+
+			cfg := workorchconfig.DefaultLLMConfig()
+			cfg.AIProxy.BaseURL = server.URL
+			cfg.AIProxy.APIKey = "test-key"
+			target := runtimecontract.ProviderModelTarget{ProviderID: workorchconfig.BuiltinAIProxyProviderID, ModelID: "target-model"}
+			profile := llmmodels.ResolvedProviderModelProfile{
+				Target:                   target,
+				ContextWindowTokens:      8192,
+				ProviderMaxOutputTokens:  1024,
+				EffectiveMaxOutputTokens: 1024,
+				ReservedOutputTokens:     1024,
+				MaxInputTokens:           4096,
+				EstimatedTokensPerByte:   0.25,
+				MaxRequestBytes:          65536,
+			}
+			clientCfg, err := ResolveProviderClient(cfg, target, profile)
+			if err != nil {
+				server.Close()
+				t.Fatalf("ResolveProviderClient: %v", err)
+			}
+			clientCfg.Capabilities.Streaming = streaming
+			provider := NewHTTPProvider(clientCfg)
+			req := llmProviderRequest()
+			req.Model = "target-model"
+			req.RawTextOutput = rawTextOutput
+			req.Schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`
+			if streaming {
+				_, err = provider.StreamComplete(context.Background(), req, func(llmmodels.ProviderStreamEvent) error { return nil })
+			} else {
+				_, err = provider.Complete(context.Background(), req)
+			}
+			server.Close()
+			if err != nil {
+				t.Fatalf("rawTextOutput=%t streaming=%t call failed: %v", rawTextOutput, streaming, err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("rawTextOutput=%t streaming=%t calls=%d, want 1", rawTextOutput, streaming, calls.Load())
+			}
+			if !rawTextOutput {
+				if got.Text == nil || got.Text.Format == nil || got.Text.Format.Type != "json_schema" || got.Text.Format.Name != "workorch_runtime_candidate" || !got.Text.Format.Strict || got.Text.Format.Schema == nil {
+					t.Fatalf("rawTextOutput=false streaming=%t expected text.format json_schema, got %+v", streaming, got.Text)
+				}
+			} else if got.Text != nil {
+				t.Fatalf("rawTextOutput=true streaming=%t expected omitted text config, got %+v", streaming, got.Text)
+			}
+		}
+	}
+
+	// Verify HTTP 400 with resolved JSONSchemaResponse fails closed after 1 physical call with no fallback without text.format.
+	for _, streaming := range []bool{false, true} {
+		var errCalls atomic.Int32
+		errServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			errCalls.Add(1)
+			http.Error(w, `{"error":{"message":"unsupported schema"}}`, http.StatusBadRequest)
+		}))
+		cfg := workorchconfig.DefaultLLMConfig()
+		cfg.AIProxy.BaseURL = errServer.URL
+		cfg.AIProxy.APIKey = "test-key"
+		target := runtimecontract.ProviderModelTarget{ProviderID: workorchconfig.BuiltinAIProxyProviderID, ModelID: "target-model"}
+		profile := llmmodels.ResolvedProviderModelProfile{Target: target, ContextWindowTokens: 8192, ProviderMaxOutputTokens: 1024, EffectiveMaxOutputTokens: 1024, ReservedOutputTokens: 1024, MaxInputTokens: 4096, EstimatedTokensPerByte: 0.25, MaxRequestBytes: 65536}
+		clientCfg, err := ResolveProviderClient(cfg, target, profile)
+		if err != nil {
+			errServer.Close()
+			t.Fatalf("ResolveProviderClient: %v", err)
+		}
+		clientCfg.Capabilities.Streaming = streaming
+		provider := NewHTTPProvider(clientCfg)
+		req := llmProviderRequest()
+		req.Model = "target-model"
+		req.Schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
+		if streaming {
+			_, err = provider.StreamComplete(context.Background(), req, func(llmmodels.ProviderStreamEvent) error { return nil })
+		} else {
+			_, err = provider.Complete(context.Background(), req)
+		}
+		errServer.Close()
+		if err == nil || errCalls.Load() != 1 {
+			t.Fatalf("streaming=%t expected error with single call (no fallback), err=%v calls=%d", streaming, err, errCalls.Load())
+		}
 	}
 }
 

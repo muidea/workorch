@@ -123,8 +123,7 @@ miss/fresh/TTL/LKG、未完 refresh、配置轮换、完整性/隔离、生命�
   [context assembly](../../../../docs/00-core/runtime-request-context-assembly.md#semantic-repair-的执行事实反馈)。
 - `Configure` 缺 EventHub 立即失败；`Start` 冻结配置且重复调用不重复订阅，`Stop` 清除订阅、配置和 physical guard。
 - provider/model 必须由 exact catalog/config fact 解析；capacity 不完整时 fail-closed，不按模型名猜测、不静默换 target。
-- `JSONSchemaResponse` 只有显式 capability fact 为 true 才发送；未声明时依赖同一 sealed manifest、prompt 和 local strict
-  decoder，不发第二次无-format fallback call。
+- `ai-proxy` Responses 客户端默认声明 `JSONSchemaResponse=true`，对非 `RawTextOutput` 且携带合法 JSON Schema 的请求发送 `text.format`（`json_schema`）；未提供 schema 或能力关闭时依赖同一 sealed manifest、prompt 和 local strict decoder，失败时保持 fail-closed，不发第二次无-format fallback call。
 - 通用 ProviderRequest 的可选 `SchemaFormat=json_schema` 明确表示 `Schema` 是 JSON Schema 正文，而不是版本名称；显式格式必须在物理调用前校验为合法对象，不能因能力关闭而忽略畸形合同。空格式保留既有 schema ID／内联 schema 兼容语义，不为旧 Runtime 请求回填新字段或改变身份。格式标记不是 provider capability，不授予第二次调用或本地准入权限。创建期 proposal／review 使用各自完整 closed schema；原生 format 仍只在能力支持时映射。
 - semantic Definition gap 仍是非权威 provider document。`undeclared_prerequisite` 必须按 schema 输出 CWI-bound
   `prerequisiteClaims` 的 exact owner/fact/operation tuple；prompt 明确禁止把 C2 已声明 requirement 描述为 undeclared，包含 C3
@@ -467,6 +466,7 @@ C4 `changeReview` 消费 Orchestrator 编译的 request-local 当前正文及原
 不重建 owner authority，也不把正文或回执存在当验收结论。`changeReviewFileRefs` 只可引用本冻结请求中相同
 目标/hash/原文的正文；渲染后完整展开逐值检查，缺源、错域、篡改或丢引用在 provider 前拒绝。
 动态事实不进入 C0-C2；semantic 常驻 `planning` Soul 置于 `C2.capability-contract`（随 `C2` 稳定前缀缓存复用，`operations` 阶段 Soul 仍保留在 `C3.runtime-authority`），且 C3 schema `properties` 将动态 `prospectiveConstraintRefs` 置于尾段（与 `manifestHash`/`wireContractHash`/`requiredOperationRef`/`batchId`/`batchSequence` 同属尾部）以稳定前缀。
+C3 内部分层按变化频率排序：`semantic-shared` 将 `manifest` 置于 `schema` 之前、`manifest` 将 `validationGenerationContexts` 置于 `hash`/`ownerCatalogs`/`proofObligations` 之前，`semanticManifestGenerationPrefixEnd` 在 `hash`/`ownerCatalogs`/`proofObligations` 前分段；`operations/context` 将 `validationGenerationContexts` 紧接 `activation` 置于 `implementationIntent`/`resources`/`evidenceRevision`/`focus` 之前；两者的 `validationGenerationContexts[]` 均将 `context` 置于 `catalogSnapshotId`/`requirementHashes` 之前并保留 `ObservedRevision` 与 `contentHash` 后置。
 actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存收益。
 恢复继续使用原冻结请求，不读取新正文来改写旧输入。
 
@@ -492,8 +492,7 @@ Orchestrator 原 scope 与依赖成员继续完整保留：selected work body �
 固定原件重放与mock transport只证明本地保真和字段映射，不证明网关已转发或远端C3缓存有效；native known/unknown/zero继续分别记录，不从断点hash推断命中。无新增cache/session/owner或执行权限。
 
 
-输入重审当前 wire 只让模型选择逐 obligation 的 canonical observed `inputTargetRefs`，check scope 由
-Orchestrator compiler 取其并集，禁止回显 `checks[].inputTargetRefs`。diagnostic source 的 exact source
+输入重审当前 wire 只让模型将 `validationInputReview` 置于对应 `proposals[i].validationInputReview`（`outputInstruction` 明确禁止放到文档根级），并逐 obligation 从该选中 `inputReviews[*].files[*].targetRef` 选择 canonical observed `inputTargetRefs`（禁止引用 `validationGenerationContexts`、`executionHistory` 等非审查输入路径；缺失/冲突交付依赖使用 `checks[*].dependencyTargetRefs`），check scope 由 Orchestrator compiler 取其并集，禁止回显 `checks[].inputTargetRefs`。diagnostic source 的 exact source
 input 由 frozen diagnosticSources 中的 sourceIndex 解析到原 sourceRef 后绑定；模型仅可额外选择其它 observed helper/fixture 的
 `supportingInputTargetRefs`，禁止回显 source `inputTargetRefs`。完整 check/source 的语义判断、原准则、
 全部义务和消费者仍必需；内部持久化 report 保留完整引用。schema、指令与 local strict admission 使用同一当前

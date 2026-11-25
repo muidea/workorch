@@ -293,10 +293,9 @@ func ResolveProviderClient(cfg workorchconfig.LLMConfig, target runtimecontract.
 		Capabilities: llmmodels.ProviderCapabilities{
 			Responses: true,
 			Streaming: true,
-			// ai-proxy's Responses integration supports the base text
-			// contract only. It does not advertise JSON Schema response
-			// formatting to upstream providers.
-			JSONSchemaResponse: false,
+			// Responses API natively supports text.format json_schema (and
+			// unsupported subfields are ignored by compatible gateways).
+			JSONSchemaResponse: true,
 			NonChatOperations:  []string{workorchconfig.LLMOperationEmbeddings},
 		},
 		InferenceProfile: llmmodels.ProviderInferenceProfile{

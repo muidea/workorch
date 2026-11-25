@@ -106,6 +106,22 @@ func TestEmbeddingLocalBudgetBoundsUnknownAndLargeKnownCapacity(t *testing.T) {
 	}
 }
 
+func TestResolveProviderClientEnablesJSONSchemaResponse(t *testing.T) {
+	cfg := workorchconfig.DefaultLLMConfig()
+	cfg.AIProxy.BaseURL = "http://provider.example.test"
+	cfg.AIProxy.APIKey = "test-key"
+	target := runtimecontract.ProviderModelTarget{ProviderID: workorchconfig.BuiltinAIProxyProviderID, ModelID: "target-model"}
+	profile := llmmodels.ResolvedProviderModelProfile{Target: target, EffectiveMaxOutputTokens: 1024}
+
+	client, err := ResolveProviderClient(cfg, target, profile)
+	if err != nil {
+		t.Fatalf("ResolveProviderClient: %v", err)
+	}
+	if !client.Capabilities.Responses || !client.Capabilities.JSONSchemaResponse {
+		t.Fatalf("client capabilities = %+v, want Responses=true and JSONSchemaResponse=true", client.Capabilities)
+	}
+}
+
 func testCatalogOutputCeilingConfig(modelID string) workorchconfig.LLMConfig {
 	cfg := workorchconfig.DefaultLLMConfig()
 	cfg.AIProxy.BaseURL = "http://provider.example.test"

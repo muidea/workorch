@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -363,6 +365,112 @@ func TestInputReviewMinimalReferencesNativeAndPromptAgree(t *testing.T) {
 		bad := strings.Replace(string(raw), `"requiredCheckRef":`, `"inputTargetRefs":["checks/input_test.go"],"requiredCheckRef":`, 1)
 		if _, err := runtimecontract.DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(bad)); err == nil {
 			t.Fatalf("mode %t accepted retired provider field", enabled)
+		}
+	}
+}
+
+func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *testing.T) {
+	request := runtimeInputReviewProviderFixture(t)
+	normal, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var normalAuthority runtimeSemanticAuthorityProjection
+	if err := json.Unmarshal([]byte(normal.PromptContext.Sections[3].Content), &normalAuthority); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"proposals[i].validationInputReview, never at the top-level document root",
+		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
+		"never emit paths from validationGenerationContexts, executionHistory",
+		"checks[*].dependencyTargetRefs",
+	} {
+		if !strings.Contains(normalAuthority.OutputInstruction, want) {
+			t.Fatalf("normal proof_batch inputReview outputInstruction missing %q", want)
+		}
+	}
+
+	// FailureInputReview re-review also places validationInputReview under proposals[i] without drifting C0-C2 or stablePrefixHash.
+	m, c := &request.SemanticManifest, &request.SemanticContext
+	binding := m.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0]
+	input := binding.InputReview
+	body := "expected 15, got 13"
+	digest := sha256.Sum256([]byte(body))
+	f := runtimecontract.RuntimeSemanticExecutionFeedback{
+		WorkspaceID: c.WorkspaceID, RunID: c.RunID, DefinitionRevision: c.Definition.Revision,
+		StartupInputHash: c.Definition.StartupInputHash, ManifestHash: m.Hash,
+		CoverageWorkItemID: m.CoverageItems[0].ID, FailedFocusID: "original-focus",
+		FailureSignature: "failure", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+		OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+		EvidenceID:    "failure-event", EvidenceRevision: "evidence:1",
+		DispatchID: "dispatch", OperationID: "operation", ReceiptRef: "receipt", ReceiptHash: "receipt-hash",
+		Diagnostic: &runtimecontract.RuntimeSemanticExecutionDiagnostic{FeedbackHash: "owner-feedback", OwnerModuleID: runtimecontract.RuntimeModuleShell, OriginalClass: "execution_failure", OriginalCode: "validation_failed", Signature: "failure", SummaryOnly: true},
+		Validation: runtimecontract.ProjectRuntimeValidationExecutionFeedback(&runtimecontract.RuntimeValidationObservation{
+			RecipeID:                 "review-recipe",
+			FailedChecks:             []string{"check"},
+			FailureDetailProtocolRef: runtimecontract.RuntimeValidationFailureDetailProtocol,
+			CheckFailures:            []runtimecontract.RuntimeValidationCheckFailure{{CheckRef: "check", TargetRef: "checks/input_test.go", Line: 15, DiagnosticHash: hex.EncodeToString(digest[:]), ComparisonHash: hex.EncodeToString(digest[:]), AssertionText: body}},
+		}),
+	}
+	f.Validation.DiagnosticComparisons = []runtimecontract.RuntimeValidationDiagnosticComparison{{StageID: "independent", OriginStageID: "original", SourceRef: "source", ExitCode: 0, Reproduction: runtimecontract.ValidationReproductionAbsent}}
+	adjacent := "package checks\n// adjacent input body\n"
+	f.Validation.FailedSourceInputs = []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "adjacent/input_test.go", Content: adjacent, ContentHash: runtimecontract.RuntimeValidationInputContentHash(adjacent)}}
+	report := runtimecontract.RuntimeValidationInputReview{SubjectHash: input.Hash}
+	for _, check := range binding.RequiredCheckRefs {
+		report.Checks = append(report.Checks, runtimecontract.RuntimeValidationInputCheckReview{
+			RequiredCheckRef: check,
+			Conclusion:       runtimecontract.RuntimeValidationInputConsistent,
+			Reason:           "previous formal input review",
+			InputTargetRefs:  []string{input.Files[0].TargetRef},
+			Obligations: []runtimecontract.RuntimeValidationInputObligationReview{{
+				CriterionText:   m.CoverageItems[0].TargetText,
+				Finding:         runtimecontract.RuntimeValidationInputCovered,
+				Reason:          "original criterion preserved",
+				InputTargetRefs: []string{input.Files[0].TargetRef},
+			}},
+		})
+	}
+	previous, err := runtimecontract.ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-original", binding, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.PreviousInputReview = &previous
+	f.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(f)
+	m.FailureInputReview = &runtimecontract.RuntimeValidationFailureInputReview{
+		BindingRef:         runtimecontract.RuntimeCWIBindingRef{BindingID: "binding", BindingHash: "binding-hash", FocusID: "original-focus", SemanticManifestHash: m.Hash},
+		SubjectHash:        input.Hash,
+		FailureFingerprint: "fingerprint",
+		EvidenceHash:       "evidence-hash",
+		Feedback:           f,
+	}
+	m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(*m)
+	f.ManifestHash = m.Hash
+	f.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(f)
+	c.ExecutionFeedback = []runtimecontract.RuntimeSemanticExecutionFeedback{f}
+	refreshSemanticProgressForTest(t, &request)
+
+	failureReq, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= 2; i++ {
+		if normal.PromptContext.Sections[i].Content != failureReq.PromptContext.Sections[i].Content {
+			t.Fatalf("failure review drifted C%d", i)
+		}
+	}
+	if normal.ContextBudget.CachePlan.StablePrefixHash != failureReq.ContextBudget.CachePlan.StablePrefixHash {
+		t.Fatal("failure review drifted stablePrefixHash")
+	}
+	var failureAuthority runtimeSemanticAuthorityProjection
+	if err := json.Unmarshal([]byte(failureReq.PromptContext.Sections[3].Content), &failureAuthority); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"proposals[i].validationInputReview (inside the proposal item, never at the top-level document root)",
+		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
+	} {
+		if !strings.Contains(failureAuthority.OutputInstruction, want) {
+			t.Fatalf("failureInputReview outputInstruction missing %q", want)
 		}
 	}
 }
