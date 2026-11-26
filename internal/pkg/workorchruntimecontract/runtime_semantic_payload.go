@@ -134,9 +134,9 @@ func DecodeRuntimeSemanticPlanPayloadWithManifest(manifest RuntimeSemanticPlanMa
 	}
 	document := RuntimeSemanticPlanDocument{
 		SchemaVersion: wire.SchemaVersion, ManifestHash: wire.ManifestHash, DefinitionSeedHash: wire.DefinitionSeedHash,
-		BatchID: wire.BatchID, BatchSequence: runtimeSemanticBatchSequence(wire.BatchSequence), BatchCoverageWorkItemIDs: wire.BatchCoverageWorkItemIDs,
+		BatchID: wire.BatchID, BatchSequence: runtimeSemanticBatchSequence(wire.BatchSequence), BatchCoverageWorkItemIDs: cloneNonEmptySlice(wire.BatchCoverageWorkItemIDs),
 		PlanStep:              wire.PlanStep,
-		CoverageOrder:         wire.CoverageOrder,
+		CoverageOrder:         cloneNonEmptySlice(wire.CoverageOrder),
 		ImplementationPurpose: wire.ImplementationPurpose,
 		ImplementationIntent:  nil,
 		Proposals:             make([]RuntimeSemanticProofProposal, 0, len(wire.Proposals)),
@@ -151,9 +151,12 @@ func DecodeRuntimeSemanticPlanPayloadWithManifest(manifest RuntimeSemanticPlanMa
 			CoverageWorkItemID: value.CoverageWorkItemID, OwnerModuleID: value.OwnerModuleID,
 			OperationKind: value.OperationKind, OperationVariantID: value.OperationVariantID,
 			Target: RuntimeOperationTargetAuthorization{
-				Policy: value.Target.Policy, ExactTargetRefs: value.Target.ExactTargetRefs,
-				OwnerScopeTargetRefs: value.Target.OwnerScopeTargetRefs, OwnerSelectorRefs: value.Target.OwnerSelectorRefs,
-				ProspectiveConstraintRefs: value.Target.ProspectiveConstraintRefs, ProspectiveTargetRefs: value.Target.ProspectiveTargetRefs,
+				Policy:                    value.Target.Policy,
+				ExactTargetRefs:           cloneNonEmptySlice(value.Target.ExactTargetRefs),
+				OwnerScopeTargetRefs:      cloneNonEmptySlice(value.Target.OwnerScopeTargetRefs),
+				OwnerSelectorRefs:         cloneNonEmptySlice(value.Target.OwnerSelectorRefs),
+				ProspectiveConstraintRefs: cloneNonEmptySlice(value.Target.ProspectiveConstraintRefs),
+				ProspectiveTargetRefs:     cloneNonEmptySlice(value.Target.ProspectiveTargetRefs),
 			},
 			RequiredEvidenceKinds: value.RequiredEvidenceKinds, RequiredEffectScopes: deriveRuntimeSemanticProposalEffects(manifest, value),
 			ValidationRecipeID: value.ValidationRecipeID,

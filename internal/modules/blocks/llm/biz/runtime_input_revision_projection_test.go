@@ -263,8 +263,15 @@ func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testin
 		if err := json.Unmarshal(raw, &wire); err != nil {
 			t.Fatal(err)
 		}
-		if len(wire.FileRefs) != 1 || wire.FileRefs[0].File != primaryLen || wire.FileRefs[0].Snapshot != 0 || len(raw) >= len(inline) {
-			t.Fatalf("FailedSourceInputs not compacted via FileRefs in-place: refs=%+v raw=%d inline=%d", wire.FileRefs, len(raw), len(inline))
+		foundFailedRef := false
+		for _, ref := range wire.SharedFileRefs {
+			if ref.Scope == semanticSharedFileScopeInputRevision && ref.Owner == -1 && ref.Slot == primaryLen &&
+				wire.SharedFiles[ref.Shared].TargetRef == failedFile.TargetRef && wire.SharedFiles[ref.Shared].ContentHash == failedFile.ContentHash {
+				foundFailedRef = true
+			}
+		}
+		if len(wire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 3 || !foundFailedRef || len(raw) >= len(inline) {
+			t.Fatalf("FailedSourceInputs not compacted via SharedFileRefs in-place: shared=%d refs=%+v raw=%d inline=%d", len(wire.SharedFiles), wire.SharedFileRefs, len(raw), len(inline))
 		}
 		var expanded runtimeSemanticAuthorityProjection
 		if err := json.Unmarshal(raw, &expanded); err != nil {

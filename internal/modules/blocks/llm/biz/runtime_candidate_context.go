@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"fmt"
 	"sort"
 
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
@@ -51,6 +52,41 @@ type runtimeCandidateActivationProjection struct {
 	Continuation       *runtimecontract.RuntimeContinuationContext   `json:"continuation,omitempty"`
 }
 
+const candidateChangeReviewRef = "C3.context.changeReview"
+
+type runtimeCandidateChangeReviewWire struct {
+	*runtimecontract.RuntimeChangeReviewContext
+	BaselineRefs []runtimeChangeReviewBaselineRef `json:"changeReviewBaselineRefs,omitempty"`
+	ValueRefs    []runtimeChangeReviewValueRef    `json:"changeReviewValueRefs,omitempty"`
+}
+
+func compactCandidateAuthorityChangeReview(c *runtimecontract.RuntimeChangeReviewContext) *runtimeCandidateChangeReviewWire {
+	if c == nil {
+		return nil
+	}
+	cloned := c.Clone()
+	baselineRefs, valueRefs := compactChangeReviewBaselinesAndValues(cloned, nil)
+	return &runtimeCandidateChangeReviewWire{
+		RuntimeChangeReviewContext: cloned,
+		BaselineRefs:               baselineRefs,
+		ValueRefs:                  valueRefs,
+	}
+}
+
+func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire) (*runtimecontract.RuntimeChangeReviewContext, error) {
+	if wire == nil {
+		return nil, nil
+	}
+	if wire.RuntimeChangeReviewContext == nil {
+		return nil, fmt.Errorf("candidate C3 changeReview is empty")
+	}
+	cr := wire.RuntimeChangeReviewContext.Clone()
+	if err := expandChangeReviewBaselinesAndValues(cr, wire.BaselineRefs, wire.ValueRefs, nil); err != nil {
+		return nil, err
+	}
+	return cr, nil
+}
+
 // runtimeCandidateAuthorityProjection is C3: the current sealed authority
 // needed to choose one legal candidate. Historical evidence and retry
 // correction intentionally live in C4 so they cannot pollute the stable
@@ -58,6 +94,7 @@ type runtimeCandidateActivationProjection struct {
 type runtimeCandidateAuthorityProjection struct {
 	ImplementationIntent         *runtimecontract.RuntimeImplementationWorkIntentBinding `json:"implementationIntent,omitempty"`
 	ValidationGenerationContexts []runtimeValidationGenerationContextProjection          `json:"validationGenerationContexts,omitempty"`
+	ChangeReview                 *runtimeCandidateChangeReviewWire                       `json:"changeReview,omitempty"`
 	WorkspaceID                  common.WorkspaceID                                      `json:"workspaceId"`
 	RunID                        common.RunID                                            `json:"runId"`
 	DefinitionRevision           string                                                  `json:"definitionRevision"`
@@ -78,9 +115,7 @@ type runtimeCandidateAuthorityProjection struct {
 // evidence and retry context. It never changes C0-C2 and never carries raw
 // provider payloads.
 type runtimeCandidateExecutionTailProjection struct {
-	ChangeReviewBaselineRefs   []runtimeChangeReviewBaselineRef                       `json:"changeReviewBaselineRefs,omitempty"`
-	ChangeReviewValueRefs      []runtimeChangeReviewValueRef                          `json:"changeReviewValueRefs,omitempty"`
-	ChangeReviewFileRefs       []runtimeChangeReviewFileRef                           `json:"changeReviewFileRefs,omitempty"`
+	ChangeReviewRef            string                                                 `json:"changeReviewRef,omitempty"`
 	ChangeReviewResponsibility string                                                 `json:"changeReviewResponsibility,omitempty"`
 	ChangeReview               *runtimecontract.RuntimeChangeReviewContext            `json:"changeReview,omitempty"`
 	WorkFileRefs               []runtimeCandidateWorkFileRef                          `json:"workFileRefs,omitempty"`
@@ -250,8 +285,14 @@ func runtimeCandidateAuthorityContextProjection(context runtimecontract.RuntimeC
 	if manifest.ImplementationWorkingBinding != nil {
 		intent = manifest.ImplementationWorkingBinding.IntentBinding.Clone()
 	}
+	var changeReview *runtimeCandidateChangeReviewWire
+	if context.ChangeReview != nil && runtimecontract.RuntimeCandidateChangeReviewApplicable(context.RequiredState) {
+		changeReview = compactCandidateAuthorityChangeReview(context.ChangeReview)
+	}
 	return runtimeCandidateAuthorityProjection{
 		ImplementationIntent:         intent,
+		ValidationGenerationContexts: runtimeCandidateApplicableGenerationContexts(context, manifest),
+		ChangeReview:                 changeReview,
 		WorkspaceID:                  context.WorkspaceID,
 		RunID:                        context.RunID,
 		DefinitionRevision:           context.DefinitionRevision,
@@ -263,7 +304,6 @@ func runtimeCandidateAuthorityContextProjection(context runtimecontract.RuntimeC
 		RepairDirective:              runtimeCandidateRepairAuthority(context.RepairDirective),
 		AllowedEvidenceRefs:          runtimecontract.AcceptedEvidenceRefsForFocus(facts),
 		ValidationProofPreparations:  runtimeCandidateApplicablePreparations(context),
-		ValidationGenerationContexts: runtimeCandidateApplicableGenerationContexts(context, manifest),
 		Resources:                    resources,
 		TargetSelectionInstruction:   runtimeTargetSelectionInstruction(resources.TargetSelection, manifest.State),
 		Activation:                   activation,
@@ -552,10 +592,15 @@ func buildRuntimeCandidateExecutionTailProjection(
 		failure = context.RepairDirective.CurrentFailure
 	}
 	content, _ := runtimecontract.ProjectRuntimeCandidateWorkContent(context, manifest)
+	var changeReviewRef string
+	if context.ChangeReview != nil {
+		changeReviewRef = candidateChangeReviewRef
+	}
 	return runtimeCandidateExecutionTailProjection{
 		ImplementationWorkContent:  content,
-		ChangeReview:               context.ChangeReview.Clone(),
-		ChangeReviewResponsibility: runtimeChangeReviewInstruction(context.ChangeReview),
+		ChangeReviewRef:            changeReviewRef,
+		ChangeReviewResponsibility: runtimeCandidateChangeReviewInstruction(context.ChangeReview),
+		ChangeReview:               nil,
 		Attempt:                    attempt,
 		Retry:                      runtimeCandidateRetryForManifest(attempt, previousFailure, manifest, correction),
 		Failure:                    runtimeProviderSafeFailure(failure),
@@ -734,9 +779,18 @@ func runtimeCandidateSoul(activation runtimecontract.RuntimeActivationContext, s
 	return &value
 }
 
+const runtimeChangeReviewCoreResponsibility = changeReviewValueReferenceRule + runtimeDefinitionAssessmentResponsibility + " changeReview contains the complete original committed mutation chain for its exact current target set, including auxiliary effects outside priorRounds/recent receipt tails. Original sealed operations (including their complete parameters), current bytes and owner-observed existing preimages are supplied; absent initial beforeHash denotes creation. Current observations may differ from historical after-images; evaluate the new facts without rewriting old results. This covers only the exact selected current target set, not deleted or out-of-scope resources; preserve any wider original proof gap. These are owner facts, not necessity/minimality conclusions. In definition assessment independently evaluate original obligations against these facts; reference real accepted evidence and preserve unresolved gaps. Never turn corpus presence, a receipt or input-consistency review into acceptance credit."
+
+func runtimeCandidateChangeReviewInstruction(c *runtimecontract.RuntimeChangeReviewContext) string {
+	if c == nil {
+		return ""
+	}
+	return "C4.changeReviewRef points to the complete C3.context.changeReview object (with its internal changeReviewBaselineRefs and changeReviewValueRefs)." + runtimeChangeReviewCoreResponsibility
+}
+
 func runtimeChangeReviewInstruction(c *runtimecontract.RuntimeChangeReviewContext) string {
 	if c == nil {
 		return ""
 	}
-	return runtimeChangeReviewReferenceRule + changeReviewValueReferenceRule + runtimeDefinitionAssessmentResponsibility + " changeReview contains the complete original committed mutation chain for its exact current target set, including auxiliary effects outside priorRounds/recent receipt tails. Original sealed operations (including their complete parameters), current bytes and owner-observed existing preimages are supplied; absent initial beforeHash denotes creation. Current observations may differ from historical after-images; evaluate the new facts without rewriting old results. This covers only the exact selected current target set, not deleted or out-of-scope resources; preserve any wider original proof gap. These are owner facts, not necessity/minimality conclusions. In definition assessment independently evaluate original obligations against these facts; reference real accepted evidence and preserve unresolved gaps. Never turn corpus presence, a receipt or input-consistency review into acceptance credit."
+	return runtimeChangeReviewReferenceRule + runtimeChangeReviewCoreResponsibility
 }

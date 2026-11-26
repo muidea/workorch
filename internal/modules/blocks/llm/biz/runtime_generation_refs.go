@@ -1,130 +1,287 @@
 package llm
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"slices"
 
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-type runtimeSemanticGenerationFileRef struct {
-	Generation       int     `json:"generation"`
-	File             int     `json:"file"`
-	Snapshot         *int    `json:"snapshot,omitempty"`
-	SourceReview     *[3]int `json:"sourceReview,omitempty"`
-	SourceGeneration *int    `json:"sourceGeneration,omitempty"`
-	SourceFile       int     `json:"sourceFile,omitempty"`
+type runtimeSemanticSharedFile struct {
+	TargetRef   string `json:"targetRef"`
+	Content     string `json:"content"`
+	ContentHash string `json:"contentHash"`
 }
 
-func sameGenerationFile(a, b rc.RuntimeValidationInputReviewFile) bool {
-	return a.TargetRef == b.TargetRef && a.ContentHash == b.ContentHash && a.Content == b.Content && len(a.Content) >= 256
+const (
+	semanticSharedFileScopeWorkSnapshot       = "work_snapshot"
+	semanticSharedFileScopeWorkReviewSnapshot = "work_review_snapshot"
+	semanticSharedFileScopeInputRevision      = "input_revision"
+	semanticSharedFileScopeGeneration         = "generation"
+	semanticSharedFileScopeInputReview        = "input_review"
+)
+
+type runtimeSemanticSharedFileRef struct {
+	Scope  string `json:"scope"`
+	Owner  int    `json:"owner,omitempty"`
+	Group  int    `json:"group,omitempty"`
+	Slot   int    `json:"slot"`
+	Shared int    `json:"shared"`
 }
-func compactSemanticGenerationFiles(p *runtimeSemanticAuthorityProjection) []runtimeSemanticGenerationFileRef {
-	var refs []runtimeSemanticGenerationFileRef
-	for gi, g := range p.Manifest.ValidationGenerationContexts {
-		if g.Context == nil {
+
+type semanticSharedFileSlot struct {
+	scope       string
+	owner       int
+	group       int
+	slot        int
+	targetRef   string
+	contentHash string
+	content     *string
+}
+
+func collectSemanticSharedFileSlots(p *runtimeSemanticAuthorityProjection) []semanticSharedFileSlot {
+	if p == nil {
+		return nil
+	}
+	var slots []semanticSharedFileSlot
+	if p.WorkContext != nil && p.WorkContext.Content != nil {
+		for si := range p.WorkContext.Content.Snapshots {
+			s := &p.WorkContext.Content.Snapshots[si]
+			slots = append(slots, semanticSharedFileSlot{
+				scope: semanticSharedFileScopeWorkSnapshot, slot: si,
+				targetRef: s.TargetRef, contentHash: s.ContentHash, content: &s.Content,
+			})
+		}
+		for si := range p.WorkContext.Content.ReviewSnapshots {
+			s := &p.WorkContext.Content.ReviewSnapshots[si]
+			slots = append(slots, semanticSharedFileSlot{
+				scope: semanticSharedFileScopeWorkReviewSnapshot, slot: si,
+				targetRef: s.TargetRef, contentHash: s.ContentHash, content: &s.Content,
+			})
+		}
+	}
+	for _, wi := range semanticLocalWorkIndexes(p) {
+		w := semanticLocalWork(p, wi)
+		if w == nil || w.InputRevision == nil {
 			continue
 		}
-		for fi := range g.Context.Files {
-			f := &g.Context.Files[fi]
-			var ref *runtimeSemanticGenerationFileRef
-			if p.WorkContext != nil && p.WorkContext.Content != nil {
-				for si, s := range p.WorkContext.Content.Snapshots {
-					if sameGenerationFile(*f, rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content}) {
-						n := si
-						ref = &runtimeSemanticGenerationFileRef{Generation: gi, File: fi, Snapshot: &n}
-						break
-					}
-				}
-			}
-			if ref == nil {
-				for pi, proof := range p.Manifest.ProofObligations {
-					if proof.ValidationProofRequirement == nil {
-						continue
-					}
-					for ri, review := range proof.ValidationProofRequirement.InputReviews {
-						for si, s := range review.Files {
-							if sameGenerationFile(*f, s) {
-								source := [3]int{pi, ri, si}
-								ref = &runtimeSemanticGenerationFileRef{Generation: gi, File: fi, SourceReview: &source}
-								break
-							}
-						}
-						if ref != nil {
-							break
-						}
-					}
-					if ref != nil {
-						break
-					}
-				}
-			}
-			if ref == nil {
-				for previous := 0; previous < gi; previous++ {
-					source := p.Manifest.ValidationGenerationContexts[previous].Context
-					if source == nil {
-						continue
-					}
-					for si, s := range source.Files {
-						if sameGenerationFile(*f, s) {
-							n := previous
-							ref = &runtimeSemanticGenerationFileRef{Generation: gi, File: fi, SourceGeneration: &n, SourceFile: si}
-							break
-						}
-					}
-					if ref != nil {
-						break
-					}
-				}
-			}
-			if ref != nil {
-				f.Content = ""
-				refs = append(refs, *ref)
+		for fi, f := range w.InputRevision.inputFileSlots() {
+			slots = append(slots, semanticSharedFileSlot{
+				scope: semanticSharedFileScopeInputRevision, owner: wi, slot: fi,
+				targetRef: f.TargetRef, contentHash: f.ContentHash, content: &f.Content,
+			})
+		}
+	}
+	for gi := range p.Manifest.ValidationGenerationContexts {
+		ctx := p.Manifest.ValidationGenerationContexts[gi].Context
+		if ctx == nil {
+			continue
+		}
+		for fi := range ctx.Files {
+			f := &ctx.Files[fi]
+			slots = append(slots, semanticSharedFileSlot{
+				scope: semanticSharedFileScopeGeneration, owner: gi, slot: fi,
+				targetRef: f.TargetRef, contentHash: f.ContentHash, content: &f.Content,
+			})
+		}
+	}
+	for pi := range p.Manifest.ProofObligations {
+		req := p.Manifest.ProofObligations[pi].ValidationProofRequirement
+		if req == nil {
+			continue
+		}
+		for ri := range req.InputReviews {
+			for fi := range req.InputReviews[ri].Files {
+				f := &req.InputReviews[ri].Files[fi]
+				slots = append(slots, semanticSharedFileSlot{
+					scope: semanticSharedFileScopeInputReview, owner: pi, group: ri, slot: fi,
+					targetRef: f.TargetRef, contentHash: f.ContentHash, content: &f.Content,
+				})
 			}
 		}
 	}
-	return refs
+	return slots
 }
-func expandSemanticGenerationFiles(p *runtimeSemanticAuthorityProjection, refs []runtimeSemanticGenerationFileRef) error {
-	for _, r := range refs {
+
+func resolveSemanticSharedFileSlot(p *runtimeSemanticAuthorityProjection, ref runtimeSemanticSharedFileRef) (targetRef, contentHash string, content *string, err error) {
+	if p == nil || ref.Slot < 0 {
+		return "", "", nil, fmt.Errorf("shared file reference outside request")
+	}
+	switch ref.Scope {
+	case semanticSharedFileScopeWorkSnapshot:
+		if ref.Owner != 0 || ref.Group != 0 || p.WorkContext == nil || p.WorkContext.Content == nil || ref.Slot >= len(p.WorkContext.Content.Snapshots) {
+			return "", "", nil, fmt.Errorf("shared work snapshot reference outside work scope")
+		}
+		s := &p.WorkContext.Content.Snapshots[ref.Slot]
+		return s.TargetRef, s.ContentHash, &s.Content, nil
+	case semanticSharedFileScopeWorkReviewSnapshot:
+		if ref.Owner != 0 || ref.Group != 0 || p.WorkContext == nil || p.WorkContext.Content == nil || ref.Slot >= len(p.WorkContext.Content.ReviewSnapshots) {
+			return "", "", nil, fmt.Errorf("shared work review snapshot reference outside work scope")
+		}
+		s := &p.WorkContext.Content.ReviewSnapshots[ref.Slot]
+		return s.TargetRef, s.ContentHash, &s.Content, nil
+	case semanticSharedFileScopeInputRevision:
+		w := semanticLocalWork(p, ref.Owner)
+		if ref.Group != 0 || w == nil || w.InputRevision == nil {
+			return "", "", nil, fmt.Errorf("shared input revision reference has no original input")
+		}
+		slots := w.InputRevision.inputFileSlots()
+		if ref.Slot >= len(slots) {
+			return "", "", nil, fmt.Errorf("shared input revision file reference outside input scope")
+		}
+		f := slots[ref.Slot]
+		return f.TargetRef, f.ContentHash, &f.Content, nil
+	case semanticSharedFileScopeGeneration:
 		contexts := p.Manifest.ValidationGenerationContexts
-		if r.Generation < 0 || r.Generation >= len(contexts) || contexts[r.Generation].Context == nil || r.File < 0 || r.File >= len(contexts[r.Generation].Context.Files) {
-			return fmt.Errorf("generation reference destination outside local context")
+		if ref.Group != 0 || ref.Owner < 0 || ref.Owner >= len(contexts) || contexts[ref.Owner].Context == nil || ref.Slot >= len(contexts[ref.Owner].Context.Files) {
+			return "", "", nil, fmt.Errorf("shared generation file reference outside manifest scope")
 		}
-		target := &contexts[r.Generation].Context.Files[r.File]
-		var source rc.RuntimeValidationInputReviewFile
-		count := 0
-		if r.Snapshot != nil {
-			count++
-			if p.WorkContext == nil || p.WorkContext.Content == nil || *r.Snapshot < 0 || *r.Snapshot >= len(p.WorkContext.Content.Snapshots) {
-				return fmt.Errorf("generation snapshot reference outside work scope")
+		f := &contexts[ref.Owner].Context.Files[ref.Slot]
+		return f.TargetRef, f.ContentHash, &f.Content, nil
+	case semanticSharedFileScopeInputReview:
+		if ref.Owner < 0 || ref.Owner >= len(p.Manifest.ProofObligations) {
+			return "", "", nil, fmt.Errorf("shared input review reference outside proof scope")
+		}
+		req := p.Manifest.ProofObligations[ref.Owner].ValidationProofRequirement
+		if req == nil || ref.Group < 0 || ref.Group >= len(req.InputReviews) || ref.Slot >= len(req.InputReviews[ref.Group].Files) {
+			return "", "", nil, fmt.Errorf("shared input review file reference outside review scope")
+		}
+		f := &req.InputReviews[ref.Group].Files[ref.Slot]
+		return f.TargetRef, f.ContentHash, &f.Content, nil
+	default:
+		return "", "", nil, fmt.Errorf("unknown shared file reference scope %q", ref.Scope)
+	}
+}
+
+func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtimeSemanticSharedFile, []runtimeSemanticSharedFileRef) {
+	slots := collectSemanticSharedFileSlots(p)
+	if len(slots) == 0 {
+		return nil, nil
+	}
+	seen := make(map[runtimeSemanticSharedFile]int, len(slots))
+	shared := make([]runtimeSemanticSharedFile, 0, len(slots))
+	active := make([]semanticSharedFileSlot, 0, len(slots))
+	for _, slot := range slots {
+		if slot.targetRef == "" || *slot.content == "" {
+			continue
+		}
+		key := runtimeSemanticSharedFile{
+			TargetRef:   slot.targetRef,
+			Content:     *slot.content,
+			ContentHash: slot.contentHash,
+		}
+		if _, exists := seen[key]; !exists {
+			seen[key] = 1
+			shared = append(shared, key)
+		}
+		active = append(active, slot)
+	}
+	if len(active) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(shared, func(a, b runtimeSemanticSharedFile) int {
+		if c := cmp.Compare(a.TargetRef, b.TargetRef); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.ContentHash, b.ContentHash); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Content, b.Content)
+	})
+	indexByFile := make(map[runtimeSemanticSharedFile]int, len(shared))
+	for i, item := range shared {
+		indexByFile[item] = i
+	}
+	refs := make([]runtimeSemanticSharedFileRef, 0, len(active))
+	for _, slot := range active {
+		key := runtimeSemanticSharedFile{
+			TargetRef:   slot.targetRef,
+			Content:     *slot.content,
+			ContentHash: slot.contentHash,
+		}
+		*slot.content = ""
+		refs = append(refs, runtimeSemanticSharedFileRef{
+			Scope:  slot.scope,
+			Owner:  slot.owner,
+			Group:  slot.group,
+			Slot:   slot.slot,
+			Shared: indexByFile[key],
+		})
+	}
+	return shared, refs
+}
+
+func expandSemanticSharedFiles(p *runtimeSemanticAuthorityProjection, sharedFiles []runtimeSemanticSharedFile, refs []runtimeSemanticSharedFileRef) error {
+	if len(sharedFiles) == 0 && len(refs) == 0 {
+		return nil
+	}
+	if len(sharedFiles) == 0 || len(refs) == 0 {
+		return fmt.Errorf("shared files and references must both be present")
+	}
+	for i, s := range sharedFiles {
+		if s.TargetRef == "" || s.Content == "" {
+			return fmt.Errorf("shared file %d requires targetRef and non-empty content", i)
+		}
+		if i > 0 {
+			prev := sharedFiles[i-1]
+			ordered := prev.TargetRef < s.TargetRef ||
+				(prev.TargetRef == s.TargetRef && (prev.ContentHash < s.ContentHash || (prev.ContentHash == s.ContentHash && prev.Content < s.Content)))
+			if !ordered {
+				return fmt.Errorf("shared files must be strictly sorted and unique")
 			}
-			s := p.WorkContext.Content.Snapshots[*r.Snapshot]
-			source = rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content}
 		}
-		if r.SourceReview != nil {
-			count++
-			a := *r.SourceReview
-			if a[0] < 0 || a[0] >= len(p.Manifest.ProofObligations) {
-				return fmt.Errorf("generation review source outside proof scope")
-			}
-			proof := p.Manifest.ProofObligations[a[0]].ValidationProofRequirement
-			if proof == nil || a[1] < 0 || a[1] >= len(proof.InputReviews) || a[2] < 0 || a[2] >= len(proof.InputReviews[a[1]].Files) {
-				return fmt.Errorf("generation review file source outside proof scope")
-			}
-			source = proof.InputReviews[a[1]].Files[a[2]]
+	}
+	type slotKey struct {
+		scope string
+		owner int
+		group int
+		slot  int
+	}
+	seenSlots := make(map[slotKey]bool, len(refs))
+	usedShared := make([]bool, len(sharedFiles))
+	for _, ref := range refs {
+		if ref.Shared < 0 || ref.Shared >= len(sharedFiles) {
+			return fmt.Errorf("shared file index %d out of range", ref.Shared)
 		}
-		if r.SourceGeneration != nil {
-			count++
-			n := *r.SourceGeneration
-			if n < 0 || n >= r.Generation || contexts[n].Context == nil || r.SourceFile < 0 || r.SourceFile >= len(contexts[n].Context.Files) {
-				return fmt.Errorf("generation reference is forward/cyclic or outside local context")
-			}
-			source = contexts[n].Context.Files[r.SourceFile]
+		key := slotKey{scope: ref.Scope, owner: ref.Owner, group: ref.Group, slot: ref.Slot}
+		if seenSlots[key] {
+			return fmt.Errorf("duplicate shared file slot reference %+v", key)
 		}
-		if count != 1 || target.Content != "" || source.Content == "" || target.TargetRef != source.TargetRef || target.ContentHash != source.ContentHash {
-			return fmt.Errorf("generation reference requires one exact original source without mixed content")
+		seenSlots[key] = true
+		targetRef, contentHash, contentPtr, err := resolveSemanticSharedFileSlot(p, ref)
+		if err != nil {
+			return err
 		}
-		target.Content = source.Content
+		shared := sharedFiles[ref.Shared]
+		if *contentPtr != "" || targetRef != shared.TargetRef || contentHash != shared.ContentHash {
+			return fmt.Errorf("shared file reference differs from slot target/hash or mixes content")
+		}
+		*contentPtr = shared.Content
+		usedShared[ref.Shared] = true
+	}
+	for i, used := range usedShared {
+		if !used {
+			return fmt.Errorf("unused shared file entry %d outside request applicability", i)
+		}
 	}
 	return nil
+}
+
+func semanticSharedFileBodySourcesFromJSON(c3Raw []byte) []runtimeChangeReviewBodySource {
+	var wire struct {
+		SharedFiles []runtimeSemanticSharedFile `json:"sharedFiles"`
+	}
+	if json.Unmarshal(c3Raw, &wire) != nil || len(wire.SharedFiles) == 0 {
+		return nil
+	}
+	ret := make([]runtimeChangeReviewBodySource, 0, len(wire.SharedFiles))
+	for i, s := range wire.SharedFiles {
+		ret = append(ret, runtimeChangeReviewBodySource{
+			ref:  fmt.Sprintf("C3.sharedFiles[%d].content", i),
+			file: rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content},
+		})
+	}
+	return ret
 }

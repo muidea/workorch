@@ -66,7 +66,7 @@ func runtimeProviderSectionMetrics(s models.PromptSection) models.ProviderCacheS
 		if json.Unmarshal([]byte(s.Content), &wire) == nil && json.Unmarshal([]byte(s.Content), &p) == nil {
 			raw, _ := json.Marshal(runtimeSemanticAuthorityInline(p))
 			m.ExpandedBytes = len(raw)
-			m.LocalReferences = len(wire.FileRefs) + len(wire.IntentRefs) + len(wire.GenerationRefs)
+			m.LocalReferences = len(wire.SharedFileRefs) + len(wire.IntentRefs)
 		}
 	}
 	return m
@@ -137,15 +137,33 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		var p struct {
 			Context        runtimeCandidateAuthorityProjection      `json:"context"`
 			OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+			Decision       json.RawMessage                          `json:"decision,omitempty"`
+			Transaction    json.RawMessage                          `json:"transaction,omitempty"`
 		}
 		if json.Unmarshal([]byte(s.Content), &p) == nil {
+			recomputeExpanded := false
 			if len(p.Context.Resources.TargetSnapshotRefs) != 0 {
 				m.LocalReferences += len(p.Context.Resources.TargetSnapshotRefs)
 				if expandRuntimeCandidateAuthorityTargetSnapshots(&p.Context, p.OutputContract) == nil {
 					p.Context.Resources.TargetSnapshotRefs, p.Context.Resources.TargetSnapshotReferenceRule = nil, ""
-					raw, _ := json.Marshal(p)
-					m.ExpandedBytes = len(raw)
+					recomputeExpanded = true
 				}
+			}
+			if p.Context.ChangeReview != nil {
+				refsCount := len(p.Context.ChangeReview.BaselineRefs) + len(p.Context.ChangeReview.ValueRefs)
+				if refsCount != 0 {
+					m.LocalReferences += refsCount
+					if expanded, err := expandCandidateAuthorityChangeReview(p.Context.ChangeReview); err == nil {
+						p.Context.ChangeReview.RuntimeChangeReviewContext = expanded
+						p.Context.ChangeReview.BaselineRefs = nil
+						p.Context.ChangeReview.ValueRefs = nil
+						recomputeExpanded = true
+					}
+				}
+			}
+			if recomputeExpanded {
+				raw, _ := json.Marshal(p)
+				m.ExpandedBytes = len(raw)
 			}
 			work := p.Context.RequiredState == rc.ConvergenceStateNeedStateChange
 			reason := "sealed_state_change_source_and_dependencies"
@@ -186,11 +204,7 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 				if p.ChangeReview == nil && (authority.WorkContext == nil || (authority.PlanStep == rc.RuntimeSemanticPlanStepCoverageOrder && authority.Manifest.ImplementationPurpose == nil)) {
 					changeReviewReason = "non_work_review_semantic_stage_excludes_change_review"
 				}
-				var content *rc.RuntimeImplementationWorkContent
-				if authority.WorkContext != nil {
-					content = authority.WorkContext.Content
-				}
-				reviewSources := changeReviewBodySources(content, "C3.workContext.content", authority.Manifest.ValidationGenerationContexts, "C3.manifest.validationGenerationContexts")
+				reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(section.Content))
 				if expandChangeReviewFiles(p.ChangeReview, p.ChangeReviewFileRefs, reviewSources) == nil && expandChangeReviewBaselinesAndValues(p.ChangeReview, p.ChangeReviewBaselineRefs, p.ChangeReviewValueRefs, reviewSources) == nil {
 					p.ChangeReviewBaselineRefs = nil
 					p.ChangeReviewValueRefs = nil
@@ -207,12 +221,12 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 	case "C4.execution-tail":
 		var tail runtimeCandidateExecutionTailProjection
 		if json.Unmarshal([]byte(s.Content), &tail) == nil {
-			m.LocalReferences = len(tail.WorkFileRefs) + len(tail.ChangeReviewFileRefs) + len(tail.ChangeReviewBaselineRefs) + len(tail.ChangeReviewValueRefs)
+			m.LocalReferences = len(tail.WorkFileRefs)
+			if tail.ChangeReviewRef != "" {
+				m.LocalReferences++
+			}
 			if expandRuntimeCandidateFiles(&tail, prompt) == nil {
-				tail.ChangeReviewBaselineRefs = nil
-				tail.ChangeReviewValueRefs = nil
-				tail.ChangeReviewFileRefs = nil
-				tail.WorkFileRefs, tail.ReferenceRule = nil, ""
+				tail.WorkFileRefs, tail.ReferenceRule, tail.ChangeReviewRef = nil, "", ""
 				raw, _ := json.Marshal(tail)
 				m.ExpandedBytes = len(raw)
 			}

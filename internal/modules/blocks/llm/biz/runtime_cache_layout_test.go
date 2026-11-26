@@ -264,45 +264,56 @@ func TestCacheLayoutSemanticRejectsStaleUnknownAndOverBudgetBeforeSubmission(t *
 }
 
 func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.T) {
-	base := []byte(`{"schema":{"properties":{"value":{"type":"string"},"prospectiveConstraintRefs":{"items":{"enum":["repository-state-snapshot:capability-state-old"]}}}},"manifest":{"proofObligations":[{"id":"obl-old"}],"ownerCatalogs":[{"id":"cat-old"}],"hash":"manifest-old","validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"snap-old","validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","coverageInstruction":"inst","requiredCoverage":["cwi-001"],"context":{"ObservedRevision":"rev-old","Files":[{"contentHash":"filehash-old","content":"package p\nfunc F() {}\n","targetRef":"a.go"}]}}],"coverageItems":[{"id":"cwi-001"}],"allowedTargetPolicies":["exact_target"],"allowedOperationKinds":["validation/managed_session"],"allowedOwnerModuleIds":["blocks/shell"],"operationContractRevision":"op-1","definitionSeedHash":"seed-1","definitionRevision":"def-1","schemaVersion":"v1"},"batchCoverageWorkItemIds":["cwi-001"],"batchSequence":0,"batchId":"batch-old","outputInstruction":"instr","planStep":"proof_batch","contextEncoding":"semantic/shared-work","definitionSeed":{"hash":"seed-1"},"runId":"run-1","workspaceId":"ws-1"}`)
+	base := []byte(`{"schema":{"properties":{"value":{"type":"string"},"prospectiveConstraintRefs":{"items":{"enum":["repository-state-snapshot:capability-state-old"]}}}},"intentRefs":[{"work":-1,"round":0}],"sharedFileRefs":[{"scope":"generation","slot":0,"shared":0}],"referenceRule":"rule-stable","sharedFiles":[{"contentHash":"shared-hash-1","content":"shared file body","targetRef":"shared.go"}],"manifest":{"implementationPurpose":{"ordinal":1},"proofObligations":[{"id":"obl-old"}],"hash":"manifest-old","failureInputReviewSubjectHash":"subject-old","coverageItems":[{"id":"cwi-old"}],"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"snap-old","validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","coverageInstruction":"inst","requiredCoverage":["cwi-old"],"context":{"ObservedRevision":"rev-old","Files":[{"contentHash":"filehash-old","content":"package p\nfunc F() {}\n","targetRef":"a.go"}]}}],"ownerCatalogs":[{"id":"cat-stable"}],"allowedTargetPolicies":["exact_target"],"allowedOperationKinds":["validation/managed_session"],"allowedOwnerModuleIds":["blocks/shell"],"operationContractRevision":"op-1","definitionSeedHash":"seed-1","definitionRevision":"def-1","schemaVersion":"v1"},"batchCoverageWorkItemIds":["cwi-old"],"batchSequence":0,"batchId":"batch-old","outputInstruction":"instr-old","planStep":"proof_batch","contextEncoding":"semantic/shared-work","definitionSeed":{"hash":"seed-1"},"runId":"run-1","workspaceId":"ws-1"}`)
 
 	laidOut, err := cacheLayoutJSON(base, "semantic-shared")
 	if err != nil {
 		t.Fatalf("cacheLayoutJSON: %v", err)
 	}
 	if !reflect.DeepEqual(cacheJSONValue(t, base), cacheJSONValue(t, laidOut)) {
-		t.Fatal("P1.5 semantic-shared layout changed JSON values")
+		t.Fatal("semantic-shared layout changed JSON values")
 	}
 	if len(laidOut) != len(base) {
-		t.Fatalf("P1.5 semantic-shared changed encoded length %d vs %d", len(laidOut), len(base))
+		t.Fatalf("semantic-shared changed encoded length %d vs %d", len(laidOut), len(base))
 	}
 	again, err := cacheLayoutJSON(laidOut, "semantic-shared")
 	if err != nil || !bytes.Equal(again, laidOut) {
-		t.Fatalf("P1.5 semantic-shared layout is not idempotent: err=%v", err)
+		t.Fatalf("semantic-shared layout is not idempotent: err=%v", err)
 	}
-	// Verify manifest precedes schema, and validationGenerationContexts precedes hash/ownerCatalogs/proofObligations.
+	// Verify sharedFiles/referenceRule precede planStep/manifest/outputInstruction/schema,
+	// ownerCatalogs/validationGenerationContexts precede coverageItems/hash/proofObligations,
+	// and validationGenerationContexts[].context precedes requiredCoverage/catalogSnapshotId/requirementHashes.
+	idxSharedFiles := bytes.Index(laidOut, []byte(`"sharedFiles":`))
+	idxRule := bytes.Index(laidOut, []byte(`"referenceRule":`))
+	idxPlanStep := bytes.Index(laidOut, []byte(`"planStep":`))
 	idxManifest := bytes.Index(laidOut, []byte(`"manifest":`))
+	idxOutputInstr := bytes.Index(laidOut, []byte(`"outputInstruction":`))
 	idxSchema := bytes.Index(laidOut, []byte(`"schema":`))
-	idxVGC := bytes.Index(laidOut, []byte(`"validationGenerationContexts":`))
-	idxManifestHash := bytes.Index(laidOut, []byte(`"hash":"manifest-old"`))
 	idxOwnerCatalogs := bytes.Index(laidOut, []byte(`"ownerCatalogs":`))
+	idxVGC := bytes.Index(laidOut, []byte(`"validationGenerationContexts":`))
+	idxCoverageItems := bytes.Index(laidOut, []byte(`"coverageItems":`))
+	idxFailureSubj := bytes.Index(laidOut, []byte(`"failureInputReviewSubjectHash":`))
+	idxManifestHash := bytes.Index(laidOut, []byte(`"hash":"manifest-old"`))
 	idxProofObl := bytes.Index(laidOut, []byte(`"proofObligations":`))
 	idxFileContent := bytes.Index(laidOut, []byte(`"content":"package p\nfunc F() {}\n"`))
-	idxSnapID := bytes.Index(laidOut, []byte(`"catalogSnapshotId":`))
-	if !(idxManifest > 0 && idxManifest < idxSchema && idxVGC > idxManifest && idxVGC < idxManifestHash && idxManifestHash < idxOwnerCatalogs && idxOwnerCatalogs < idxProofObl) {
-		t.Fatalf("unexpected P1.5 semantic key order: manifest=%d schema=%d vgc=%d hash=%d cats=%d obl=%d", idxManifest, idxSchema, idxVGC, idxManifestHash, idxOwnerCatalogs, idxProofObl)
+	idxReqCov := bytes.Index(laidOut, []byte(`"requiredCoverage":`))
+	if !(idxSharedFiles > 0 && idxSharedFiles < idxRule && idxRule < idxPlanStep && idxPlanStep < idxManifest && idxManifest < idxOutputInstr && idxOutputInstr < idxSchema) {
+		t.Fatalf("unexpected semantic top key order: shared=%d rule=%d step=%d manifest=%d instr=%d schema=%d", idxSharedFiles, idxRule, idxPlanStep, idxManifest, idxOutputInstr, idxSchema)
 	}
-	if !(idxFileContent > idxVGC && idxFileContent < idxSnapID) {
-		t.Fatalf("expected VGC file content (%d) before catalogSnapshotId (%d)", idxFileContent, idxSnapID)
+	if !(idxOwnerCatalogs > idxManifest && idxOwnerCatalogs < idxVGC && idxVGC < idxCoverageItems && idxCoverageItems < idxFailureSubj && idxFailureSubj < idxManifestHash && idxManifestHash < idxProofObl) {
+		t.Fatalf("unexpected semantic manifest key order: cats=%d vgc=%d cov=%d subj=%d hash=%d obl=%d", idxOwnerCatalogs, idxVGC, idxCoverageItems, idxFailureSubj, idxManifestHash, idxProofObl)
+	}
+	if !(idxFileContent > idxVGC && idxFileContent < idxReqCov) {
+		t.Fatalf("expected VGC file content (%d) before requiredCoverage (%d)", idxFileContent, idxReqCov)
 	}
 
-	// Mutating catalogSnapshotId, ObservedRevision, contentHash, manifest.hash, ownerCatalogs, proofObligations, schema capability-state, and batchId
-	// must keep the entire reusable manifest + VGC context.Files prefix intact up to contentHash.
 	mutated := string(base)
 	for oldVal, newVal := range map[string]string{
 		"capability-state-old": "capability-state-new",
 		"manifest-old":         "manifest-new",
-		"cat-old":              "cat-new",
+		"subject-old":          "subject-new",
+		"cwi-old":              "cwi-new",
+		"instr-old":            "instr-new",
 		"obl-old":              "obl-new",
 		"snap-old":             "snap-new",
 		"req-old":              "req-new",
@@ -319,41 +330,57 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 	shared := sharedCacheBytes(laidOut, laidOutMutated)
 	wantStableThrough := idxFileContent + len(`"content":"package p\nfunc F() {}\n"`)
 	if shared < wantStableThrough {
-		t.Fatalf("P1.5 semantic prefix diverged at %d, want >= %d (before contentHash/ObservedRevision/catalogSnapshotId/manifest.hash/schema)", shared, wantStableThrough)
+		t.Fatalf("semantic prefix diverged at %d, want >= %d (before contentHash/ObservedRevision/requiredCoverage/coverageItems/manifest.hash/schema)", shared, wantStableThrough)
 	}
 }
 
 func TestCacheLayoutP15OperationsContextPlacesVGCBeforeIntentAndResources(t *testing.T) {
-	base := []byte(`{"transaction":{"authoritySnapshotId":"snap-1"},"decision":{"State":"need_state_change"},"outputContract":{"kind":"ops"},"context":{"focus":{"id":"focus-old"},"evidenceRevision":"ev-old","resources":{"budget":"b-old"},"implementationIntent":{"remainingWork":"work-old"},"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"cat-snap-old","validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","context":{"ObservedRevision":"obs-old","Files":[{"contentHash":"fh-old","content":"package main\nfunc main() {}\n","targetRef":"main.go"}]}}],"activation":{"contract":"stable"},"requiredEvidenceKinds":["state_change"],"requiredEffectScopes":["workspace_durable"],"requiredState":"need_state_change","definitionRevision":"def-1","runId":"run-1","workspaceId":"ws-1"}}`)
+	base := []byte(`{"transaction":{"authoritySnapshotId":"snap-1"},"decision":{"State":"need_state_change"},"outputContract":{"kind":"ops"},"context":{"focus":{"id":"focus-old"},"evidenceRevision":"ev-old","resources":{"budget":"b-old"},"allowedAcceptedEvidenceRefs":["ref-old"],"validationProofPreparations":[{"check":"prep-old"}],"implementationIntent":{"remainingWork":"work-old"},"changeReview":{"changeReviewValueRefs":[{"change":0}],"changes":[{"targetRef":"main.go"}],"definitionRevision":"def-1","workspaceId":"ws-1","runId":"run-1","current":[{"content":"current body","targetRef":"main.go"}]},"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"cat-snap-old","requiredCoverage":["cwi-old"],"validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","context":{"ObservedRevision":"obs-old","Files":[{"contentHash":"fh-old","content":"package main\nfunc main() {}\n","targetRef":"main.go"}]}}],"activation":{"contract":"stable"},"requiredEvidenceKinds":["state_change"],"requiredEffectScopes":["workspace_durable"],"requiredState":"need_state_change","definitionRevision":"def-1","runId":"run-1","workspaceId":"ws-1"}}`)
 
 	laidOut, err := cacheLayoutJSON(base, "operations")
 	if err != nil {
 		t.Fatalf("cacheLayoutJSON operations: %v", err)
 	}
 	if !reflect.DeepEqual(cacheJSONValue(t, base), cacheJSONValue(t, laidOut)) {
-		t.Fatal("P1.5 operations layout changed JSON values")
+		t.Fatal("operations layout changed JSON values")
 	}
 	if len(laidOut) != len(base) {
-		t.Fatalf("P1.5 operations changed encoded length %d vs %d", len(laidOut), len(base))
+		t.Fatalf("operations changed encoded length %d vs %d", len(laidOut), len(base))
 	}
 	idxAct := bytes.Index(laidOut, []byte(`"activation":`))
 	idxVGC := bytes.Index(laidOut, []byte(`"validationGenerationContexts":`))
+	idxCR := bytes.Index(laidOut, []byte(`"changeReview":`))
+	idxCRCurrent := bytes.Index(laidOut, []byte(`"current":`))
+	idxCRChanges := bytes.Index(laidOut, []byte(`"changes":`))
+	idxReqScopes := bytes.Index(laidOut, []byte(`"requiredEffectScopes":`))
+	idxReqKinds := bytes.Index(laidOut, []byte(`"requiredEvidenceKinds":`))
 	idxIntent := bytes.Index(laidOut, []byte(`"implementationIntent":`))
+	idxPreps := bytes.Index(laidOut, []byte(`"validationProofPreparations":`))
+	idxAllowedRefs := bytes.Index(laidOut, []byte(`"allowedAcceptedEvidenceRefs":`))
 	idxResources := bytes.Index(laidOut, []byte(`"resources":`))
 	idxEvRev := bytes.Index(laidOut, []byte(`"evidenceRevision":`))
 	idxFocus := bytes.Index(laidOut, []byte(`"focus":`))
 	idxFileContent := bytes.Index(laidOut, []byte(`"content":"package main\nfunc main() {}\n"`))
-	if !(idxAct > 0 && idxAct < idxVGC && idxVGC < idxIntent && idxIntent < idxResources && idxResources < idxEvRev && idxEvRev < idxFocus) {
-		t.Fatalf("unexpected P1.5 operations/context key order: act=%d vgc=%d intent=%d res=%d ev=%d focus=%d", idxAct, idxVGC, idxIntent, idxResources, idxEvRev, idxFocus)
+	idxReqCov := bytes.Index(laidOut, []byte(`"requiredCoverage":`))
+	if !(idxAct > 0 && idxAct < idxVGC && idxVGC < idxCR && idxCR < idxReqScopes && idxReqScopes < idxReqKinds && idxReqKinds < idxIntent && idxIntent < idxPreps && idxPreps < idxAllowedRefs && idxAllowedRefs < idxResources && idxResources < idxEvRev && idxEvRev < idxFocus) {
+		t.Fatalf("unexpected operations/context key order: act=%d vgc=%d cr=%d scopes=%d kinds=%d intent=%d preps=%d refs=%d res=%d ev=%d focus=%d", idxAct, idxVGC, idxCR, idxReqScopes, idxReqKinds, idxIntent, idxPreps, idxAllowedRefs, idxResources, idxEvRev, idxFocus)
+	}
+	if !(idxFileContent > idxVGC && idxFileContent < idxReqCov && idxCRCurrent > idxCR && idxCRCurrent < idxCRChanges) {
+		t.Fatalf("unexpected VGC/changeReview inner order: vgcFile=%d reqCov=%d cur=%d chg=%d", idxFileContent, idxReqCov, idxCRCurrent, idxCRChanges)
 	}
 
 	mutated := string(base)
 	for oldVal, newVal := range map[string]string{
+		`"requiredEvidenceKinds":["state_change"]`:     `"requiredEvidenceKinds":["validation"]`,
+		`"requiredEffectScopes":["workspace_durable"]`: `"requiredEffectScopes":["ephemeral_session"]`,
 		"work-old":     "work-new",
+		"prep-old":     "prep-new",
+		"ref-old":      "ref-new",
 		"b-old":        "b-new",
 		"ev-old":       "ev-new",
 		"focus-old":    "focus-new",
 		"cat-snap-old": "cat-snap-new",
+		"cwi-old":      "cwi-new",
 		"req-old":      "req-new",
 		"obs-old":      "obs-new",
 		"fh-old":       "fh-new",
@@ -367,6 +394,6 @@ func TestCacheLayoutP15OperationsContextPlacesVGCBeforeIntentAndResources(t *tes
 	shared := sharedCacheBytes(laidOut, laidOutMutated)
 	wantStableThrough := idxFileContent + len(`"content":"package main\nfunc main() {}\n"`)
 	if shared < wantStableThrough {
-		t.Fatalf("P1.5 operations prefix diverged at %d, want >= %d", shared, wantStableThrough)
+		t.Fatalf("operations prefix diverged at %d, want >= %d", shared, wantStableThrough)
 	}
 }

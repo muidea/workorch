@@ -157,8 +157,8 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			r, p, original := candidateBodyReferenceFixture(t, structural)
 			var tail runtimeCandidateExecutionTailProjection
 			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
-			if len(tail.WorkFileRefs) != 1 || len(tail.ChangeReviewFileRefs) != 0 || len(tail.ChangeReviewValueRefs) != 0 || tail.ChangeReview != nil {
-				t.Fatal("state change did not restrict refs to work bodies without changeReview", tail.WorkFileRefs, tail.ChangeReviewFileRefs)
+			if len(tail.WorkFileRefs) != 1 || tail.ChangeReviewRef != "" || tail.ChangeReview != nil {
+				t.Fatal("state change did not restrict refs to work bodies without changeReview", tail.WorkFileRefs, tail.ChangeReviewRef)
 			}
 			if len(tail.ImplementationWorkContent.Snapshots) != 2 || len(r.CandidateContext.ImplementationWorkContent.Snapshots) != 4 {
 				t.Fatal("selected work targets changed review/dependency scope")
@@ -166,8 +166,8 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			if err := expandRuntimeCandidateFiles(&tail, p.PromptContext); err != nil {
 				t.Fatal(err)
 			}
-			count := len(tail.WorkFileRefs) + len(tail.ChangeReviewFileRefs) + len(tail.ChangeReviewBaselineRefs) + len(tail.ChangeReviewValueRefs)
-			tail.WorkFileRefs, tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, tail.ReferenceRule = nil, nil, nil, nil, ""
+			count := len(tail.WorkFileRefs)
+			tail.WorkFileRefs, tail.ReferenceRule = nil, ""
 			if !reflect.DeepEqual(tail, original) {
 				t.Fatal("local reuse changed full original values")
 			}
@@ -184,10 +184,19 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 	t.Run("assessment", func(t *testing.T) {
 		t.Parallel()
 		r, p, original := candidateAssessmentChangeReviewFixture(t)
+		var auth struct {
+			Context runtimeCandidateAuthorityProjection `json:"context"`
+		}
+		if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &auth); err != nil {
+			t.Fatal(err)
+		}
+		if auth.Context.ChangeReview == nil || len(auth.Context.ChangeReview.BaselineRefs) != 1 || len(auth.Context.ChangeReview.ValueRefs) == 0 {
+			t.Fatalf("assessment C3 did not compact ChangeReview baselines/values: %+v", auth.Context.ChangeReview)
+		}
 		var tail runtimeCandidateExecutionTailProjection
 		json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
-		if len(tail.WorkFileRefs) != 0 || len(tail.ChangeReviewFileRefs) != 1 || len(tail.ChangeReviewBaselineRefs) != 1 || len(tail.ChangeReviewValueRefs) == 0 {
-			t.Fatal("assessment did not share exact ChangeReview bodies and values", tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs)
+		if len(tail.WorkFileRefs) != 0 || tail.ChangeReview != nil || tail.ChangeReviewRef != candidateChangeReviewRef {
+			t.Fatalf("assessment C4 did not reference C3.context.changeReview cleanly: work=%+v cr=%+v ref=%q", tail.WorkFileRefs, tail.ChangeReview, tail.ChangeReviewRef)
 		}
 		if err := expandRuntimeCandidateFiles(&tail, p.PromptContext); err != nil {
 			t.Fatal(err)
@@ -197,15 +206,24 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 				t.Fatal("historical operation or preimage changed")
 			}
 		}
-		count := len(tail.WorkFileRefs) + len(tail.ChangeReviewFileRefs) + len(tail.ChangeReviewBaselineRefs) + len(tail.ChangeReviewValueRefs)
-		tail.WorkFileRefs, tail.ChangeReviewFileRefs, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, tail.ReferenceRule = nil, nil, nil, nil, ""
+		if !reflect.DeepEqual(tail.ChangeReview, r.CandidateContext.ChangeReview) {
+			t.Fatal("C3 changeReview expansion differs from original ChangeReview")
+		}
+		tail.ChangeReviewRef = ""
+		original.ChangeReviewRef = ""
+		original.ChangeReview = tail.ChangeReview
 		if !reflect.DeepEqual(tail, original) {
-			t.Fatal("local reuse changed full original ChangeReview values")
+			t.Fatal("local reuse changed full original assessment tail")
 		}
 		expanded, _ := json.Marshal(original)
 		metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
-		if metrics.LocalReferences != count || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
-			t.Fatal("request accounting did not use the same ChangeReview expansion", metrics)
+		if metrics.LocalReferences != 1 || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
+			t.Fatal("request accounting did not use C4.changeReviewRef expansion", metrics)
+		}
+		c3Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
+		c3Refs := len(auth.Context.ChangeReview.BaselineRefs) + len(auth.Context.ChangeReview.ValueRefs)
+		if c3Metrics.LocalReferences != c3Refs || c3Metrics.ExpandedBytes <= c3Metrics.BodyBytes {
+			t.Fatal("C3 request accounting did not include ChangeReview baseline/value expansion", c3Metrics)
 		}
 		if _, err := runtimeCandidateExecutionTailForIntegrity(r.CandidateContext, r.CandidateManifest, p.PromptContext); err != nil {
 			t.Fatal(err)
@@ -214,18 +232,24 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 }
 
 func TestCandidateRequestLocalBodiesRejectBrokenReferences(t *testing.T) {
-	for _, name := range []string{"missing-C3", "duplicate-C3", "missing-source", "wrong-target", "wrong-hash", "changed-source", "work-cycle", "review-cycle", "duplicate-work", "duplicate-review", "mixed-work", "lost-work-ref", "lost-review-ref", "lost-value-ref", "foreign-source", "unknown-rule"} {
+	for _, name := range []string{"missing-C3", "duplicate-C3", "missing-source", "wrong-target", "wrong-hash", "changed-source", "work-cycle", "review-cycle", "duplicate-work", "duplicate-review", "mixed-work", "inline-review", "wrong-review-ref", "missing-c3-review", "lost-work-ref", "lost-review-ref", "lost-value-ref", "foreign-source", "unknown-rule"} {
 		t.Run(name, func(t *testing.T) {
 			var r models.RuntimeCandidateRequest
 			var p models.ProviderRequest
 			switch name {
-			case "review-cycle", "duplicate-review", "lost-review-ref", "lost-value-ref":
+			case "review-cycle", "duplicate-review", "inline-review", "wrong-review-ref", "missing-c3-review", "lost-review-ref", "lost-value-ref":
 				r, p, _ = candidateAssessmentChangeReviewFixture(t)
 			default:
 				r, p, _ = candidateBodyReferenceFixture(t, false)
 			}
 			var tail runtimeCandidateExecutionTailProjection
 			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+			var c3 struct {
+				Context  runtimeCandidateAuthorityProjection      `json:"context"`
+				Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
+				Decision json.RawMessage                          `json:"decision"`
+			}
+			json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3)
 			switch name {
 			case "missing-C3":
 				p.PromptContext.Sections[3].ID = "absent"
@@ -242,23 +266,33 @@ func TestCandidateRequestLocalBodiesRejectBrokenReferences(t *testing.T) {
 			case "work-cycle":
 				tail.WorkFileRefs[0].Source = "C4.implementationWorkContent.snapshots[0].Content"
 			case "review-cycle":
-				tail.ChangeReviewFileRefs[0].Source = "C4.changeReview.current[0].content"
+				c3.Context.ChangeReview.ValueRefs[0].SourceIndex = len(c3.Context.ChangeReview.Changes)
 			case "duplicate-work":
 				tail.WorkFileRefs = append(tail.WorkFileRefs, tail.WorkFileRefs[0])
 			case "duplicate-review":
-				tail.ChangeReviewFileRefs = append(tail.ChangeReviewFileRefs, tail.ChangeReviewFileRefs[0])
+				c3.Context.ChangeReview.BaselineRefs = append(c3.Context.ChangeReview.BaselineRefs, c3.Context.ChangeReview.BaselineRefs[0])
 			case "mixed-work":
 				tail.ImplementationWorkContent.Snapshots[0].Content = "also inline"
+			case "inline-review":
+				tail.ChangeReview = r.CandidateContext.ChangeReview.Clone()
+			case "wrong-review-ref":
+				tail.ChangeReviewRef = "other.changeReview"
+			case "missing-c3-review":
+				c3.Context.ChangeReview = nil
 			case "lost-work-ref":
 				tail.WorkFileRefs, tail.ReferenceRule = nil, ""
 			case "lost-review-ref":
-				tail.ChangeReviewFileRefs = nil
+				tail.ChangeReviewRef = ""
 			case "lost-value-ref":
-				tail.ChangeReviewValueRefs = nil
+				c3.Context.ChangeReview.ValueRefs = nil
 			case "foreign-source":
 				tail.WorkFileRefs[0].Source = "other-workspace/C3/input"
 			case "unknown-rule":
 				tail.ReferenceRule = "unrecognized"
+			}
+			if name != "missing-C3" && name != "missing-source" && name != "changed-source" {
+				rawC3, _ := json.Marshal(c3)
+				p.PromptContext.Sections[3].Content = string(rawC3)
 			}
 			raw, _ := json.Marshal(tail)
 			p.PromptContext.Sections[4].Content = string(raw)
@@ -551,32 +585,44 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 		{TargetRef: target, OperationID: op1.ID, Operation: op1, OperationHash: rc.StableRuntimeOperationHash(op1), BeforeHash: v1Hash, AfterHash: v2Hash, Baseline: &rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: v1, ContentHash: v1Hash}},
 		{TargetRef: target, OperationID: op2.ID, Operation: op2, OperationHash: rc.StableRuntimeOperationHash(op2), BeforeHash: v2Hash, AfterHash: currentHash, Baseline: &rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: v2, ContentHash: v2Hash}},
 	}
-	originalTail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
-	compactTail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
-	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: inputRevisionForProvider(r.CandidateManifest.Operations[0].InputRevision)}}}
-	compactRuntimeCandidateFiles(&compactTail, runtimeCandidateAuthorityBodySources(output, runtimeCandidateApplicableGenerationContexts(r.CandidateContext, r.CandidateManifest)))
-	if len(compactTail.ChangeReviewBaselineRefs) != 2 ||
-		compactTail.ChangeReviewBaselineRefs[0].Change != 1 || compactTail.ChangeReviewBaselineRefs[0].SourceKind != "parameter" || compactTail.ChangeReviewBaselineRefs[0].SourceIndex != 0 || compactTail.ChangeReviewBaselineRefs[0].SourceParameter != 0 ||
-		compactTail.ChangeReviewBaselineRefs[1].Change != 2 || compactTail.ChangeReviewBaselineRefs[1].SourceKind != "parameter" || compactTail.ChangeReviewBaselineRefs[1].SourceIndex != 1 || compactTail.ChangeReviewBaselineRefs[1].SourceParameter != 1 {
-		t.Fatalf("expected baselines 1 and 2 to reference prior operation parameters, got %+v", compactTail.ChangeReviewBaselineRefs)
+	authorityContext := runtimeCandidateAuthorityContextProjection(r.CandidateContext, r.CandidateManifest)
+	if authorityContext.ChangeReview == nil || len(authorityContext.ChangeReview.BaselineRefs) != 2 ||
+		authorityContext.ChangeReview.BaselineRefs[0].Change != 1 || authorityContext.ChangeReview.BaselineRefs[0].SourceKind != "parameter" || authorityContext.ChangeReview.BaselineRefs[0].SourceIndex != 0 || authorityContext.ChangeReview.BaselineRefs[0].SourceParameter != 0 ||
+		authorityContext.ChangeReview.BaselineRefs[1].Change != 2 || authorityContext.ChangeReview.BaselineRefs[1].SourceKind != "parameter" || authorityContext.ChangeReview.BaselineRefs[1].SourceIndex != 1 || authorityContext.ChangeReview.BaselineRefs[1].SourceParameter != 1 {
+		t.Fatalf("expected C3 baselines 1 and 2 to reference prior operation parameters, got %+v", authorityContext.ChangeReview)
 	}
-	rawTail, _ := json.Marshal(compactTail)
+	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: inputRevisionForProvider(r.CandidateManifest.Operations[0].InputRevision)}}}
+	authorityBytes, _ := json.Marshal(struct {
+		Context  runtimeCandidateAuthorityProjection      `json:"context"`
+		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
+		Decision struct{ FocusRef string }                `json:"decision"`
+	}{authorityContext, output, struct{ FocusRef string }{"context.focus"}})
+	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
+	if tail.ChangeReview != nil || tail.ChangeReviewRef != candidateChangeReviewRef {
+		t.Fatalf("expected C4 changeReviewRef only, got ref=%q inline=%+v", tail.ChangeReviewRef, tail.ChangeReview)
+	}
+	rawTail, _ := json.Marshal(tail)
+	p.PromptContext.Sections[3].Content = string(authorityBytes)
 	p.PromptContext.Sections[4].Content = string(rawTail)
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err != nil {
-		t.Fatalf("valid baseline ref tail failed integrity check: %v", err)
+		t.Fatalf("valid C3 baseline ref assessment failed integrity check: %v", err)
 	}
 	expanded, err := runtimeCandidateExecutionTailForIntegrity(r.CandidateContext, r.CandidateManifest, p.PromptContext)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(expanded.ChangeReview, originalTail.ChangeReview) {
+	if !reflect.DeepEqual(expanded.ChangeReview, r.CandidateContext.ChangeReview) {
 		t.Fatal("expanded candidate changeReview differs from original")
 	}
-	compactTail.ChangeReviewBaselineRefs[0].SourceIndex = compactTail.ChangeReviewBaselineRefs[0].Change
-	tamperedRaw, _ := json.Marshal(compactTail)
-	p.PromptContext.Sections[4].Content = string(tamperedRaw)
+	authorityContext.ChangeReview.BaselineRefs[0].SourceIndex = authorityContext.ChangeReview.BaselineRefs[0].Change
+	tamperedAuthority, _ := json.Marshal(struct {
+		Context  runtimeCandidateAuthorityProjection      `json:"context"`
+		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
+		Decision struct{ FocusRef string }                `json:"decision"`
+	}{authorityContext, output, struct{ FocusRef string }{"context.focus"}})
+	p.PromptContext.Sections[3].Content = string(tamperedAuthority)
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err == nil {
-		t.Fatal("expected cyclic baseline ref to fail integrity check")
+		t.Fatal("expected cyclic baseline ref in C3 to fail integrity check")
 	}
 }
 

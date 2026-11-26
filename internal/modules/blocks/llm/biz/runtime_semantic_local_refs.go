@@ -10,11 +10,6 @@ import (
 
 // These aliases have a closed, typed address space inside one C3. They never
 // resolve a mutable file, another request, an external hash or an owner store.
-type runtimeSemanticFileRef struct {
-	Work     int `json:"work"` // -1: implementationPurpose; otherwise proofObligations index
-	File     int `json:"file"`
-	Snapshot int `json:"snapshot"`
-}
 type runtimeSemanticIntentRef struct {
 	Work  int `json:"work"`
 	Round int `json:"round"`
@@ -22,13 +17,13 @@ type runtimeSemanticIntentRef struct {
 type runtimeSemanticAuthorityInline runtimeSemanticAuthorityProjection
 type runtimeSemanticAuthorityWire struct {
 	runtimeSemanticAuthorityInline
-	FileRefs       []runtimeSemanticFileRef           `json:"fileRefs,omitempty"`
-	IntentRefs     []runtimeSemanticIntentRef         `json:"intentRefs,omitempty"`
-	GenerationRefs []runtimeSemanticGenerationFileRef `json:"generationRefs,omitempty"`
-	ReferenceRule  string                             `json:"referenceRule,omitempty"`
+	SharedFiles    []runtimeSemanticSharedFile    `json:"sharedFiles,omitempty"`
+	SharedFileRefs []runtimeSemanticSharedFileRef `json:"sharedFileRefs,omitempty"`
+	IntentRefs     []runtimeSemanticIntentRef     `json:"intentRefs,omitempty"`
+	ReferenceRule  string                         `json:"referenceRule,omitempty"`
 }
 
-const semanticLocalReferenceRule = "fileRefs replace only empty inputRevision input content (Binding.InputReview.Files followed by failedSourceInputs, or ownerObservation.Files)[file].content with exact workContext.content.Snapshots[snapshot].Content (matching target and hash). intentRefs replace only null previousRound.intentBinding.intent with exact workContext.priorRounds[round].intent (matching ordinal, dispatch and receipt set). work=-1 names manifest.implementationPurpose; other work indexes name manifest.proofObligations[work].implementationWork. generationRefs replace only empty validationGenerationContexts[generation].context.Files[file].content from exactly one local snapshot, sourceReview=[proof,review,file], or earlier sourceGeneration/sourceFile with matching target/hash. Expand these same-C3 aliases before review; all original conflict reports, before-content, criteria and lineage remain mandatory."
+const semanticLocalReferenceRule = "sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for files already included in this C3 request. sharedFileRefs replace empty content slots in scope=work_snapshot (workContext.content.Snapshots[slot]), work_review_snapshot (workContext.content.reviewSnapshots[slot]), input_revision (implementationWork.inputRevision input files[slot], work=-1 for implementationPurpose or proofObligations[work].implementationWork), generation (manifest.validationGenerationContexts[owner].context.Files[slot]), and input_review (manifest.proofObligations[owner].validationProofRequirement.inputReviews[group].files[slot]) with exact sharedFiles[shared] (matching targetRef and contentHash). intentRefs replace only null previousRound.intentBinding.intent with exact workContext.priorRounds[round].intent (matching ordinal, dispatch and receipt set). Expand these same-C3 aliases before review; all original conflict reports, before-content, criteria and lineage remain mandatory."
 
 func semanticLocalWork(p *runtimeSemanticAuthorityProjection, index int) *runtimeSemanticImplementationWorkProjection {
 	if index == -1 {
@@ -64,21 +59,6 @@ func (p runtimeSemanticAuthorityProjection) MarshalJSON() ([]byte, error) {
 		if w == nil || p.WorkContext == nil {
 			continue
 		}
-		if v := w.InputRevision; v != nil && p.WorkContext.Content != nil {
-			slots := v.inputFileSlots()
-			for fi, f := range slots {
-				if len(f.Content) < 256 {
-					continue
-				}
-				for si, s := range p.WorkContext.Content.Snapshots {
-					if f.TargetRef == s.TargetRef && f.ContentHash == s.ContentHash && f.Content == s.Content {
-						f.Content = ""
-						wire.FileRefs = append(wire.FileRefs, runtimeSemanticFileRef{wi, fi, si})
-						break
-					}
-				}
-			}
-		}
 		if prev := w.PreviousRound; prev != nil && prev.IntentBinding != nil && prev.IntentBinding.Intent != nil {
 			for ri, r := range p.WorkContext.PriorRounds {
 				if prev.Ordinal == r.Ordinal && prev.DispatchID == r.DispatchID && prev.ReceiptSetHash == r.ReceiptSetHash && reflect.DeepEqual(prev.IntentBinding.Intent, r.Intent) {
@@ -89,9 +69,9 @@ func (p runtimeSemanticAuthorityProjection) MarshalJSON() ([]byte, error) {
 			}
 		}
 	}
-	wire.GenerationRefs = compactSemanticGenerationFiles(&p)
+	wire.SharedFiles, wire.SharedFileRefs = compactSemanticSharedFiles(&p)
 	wire.runtimeSemanticAuthorityInline = runtimeSemanticAuthorityInline(p)
-	if len(wire.FileRefs)+len(wire.IntentRefs)+len(wire.GenerationRefs) > 0 {
+	if len(wire.SharedFiles)+len(wire.SharedFileRefs)+len(wire.IntentRefs) > 0 {
 		wire.ReferenceRule = semanticLocalReferenceRule
 	}
 	return json.Marshal(wire)
@@ -102,24 +82,18 @@ func (p *runtimeSemanticAuthorityProjection) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	value := runtimeSemanticAuthorityProjection(wire.runtimeSemanticAuthorityInline)
-	if len(wire.FileRefs)+len(wire.IntentRefs) > 0 && (wire.ReferenceRule != semanticLocalReferenceRule || value.WorkContext == nil) {
-		return fmt.Errorf("semantic local references require exact rule and current work context")
+	hasRefs := len(wire.SharedFiles)+len(wire.SharedFileRefs)+len(wire.IntentRefs) > 0
+	if hasRefs && wire.ReferenceRule != semanticLocalReferenceRule {
+		return fmt.Errorf("semantic local references require exact reference rule")
 	}
-	for _, ref := range wire.FileRefs {
-		w := semanticLocalWork(&value, ref.Work)
-		if w == nil || w.InputRevision == nil || value.WorkContext.Content == nil {
-			return fmt.Errorf("semantic file reference has no original input")
-		}
-		slots := w.InputRevision.inputFileSlots()
-		snapshots := value.WorkContext.Content.Snapshots
-		if len(slots) == 0 || ref.File < 0 || ref.File >= len(slots) || ref.Snapshot < 0 || ref.Snapshot >= len(snapshots) {
-			return fmt.Errorf("semantic file reference is outside local scope")
-		}
-		f, s := slots[ref.File], snapshots[ref.Snapshot]
-		if f.Content != "" || s.Content == "" || f.TargetRef != s.TargetRef || f.ContentHash != s.ContentHash {
-			return fmt.Errorf("semantic file reference differs from original target/hash or mixes content")
-		}
-		f.Content = s.Content
+	if !hasRefs && wire.ReferenceRule != "" {
+		return fmt.Errorf("semantic local reference rule present without references")
+	}
+	if err := expandSemanticSharedFiles(&value, wire.SharedFiles, wire.SharedFileRefs); err != nil {
+		return err
+	}
+	if len(wire.IntentRefs) > 0 && value.WorkContext == nil {
+		return fmt.Errorf("semantic intent references require current work context")
 	}
 	for _, ref := range wire.IntentRefs {
 		w := semanticLocalWork(&value, ref.Work)
@@ -131,12 +105,6 @@ func (p *runtimeSemanticAuthorityProjection) UnmarshalJSON(raw []byte) error {
 			return fmt.Errorf("semantic intent reference has different lineage or mixed value")
 		}
 		prev.IntentBinding.Intent = r.Intent.Clone()
-	}
-	if len(wire.GenerationRefs) > 0 && wire.ReferenceRule != semanticLocalReferenceRule {
-		return fmt.Errorf("generation references require exact local rule")
-	}
-	if err := expandSemanticGenerationFiles(&value, wire.GenerationRefs); err != nil {
-		return err
 	}
 	*p = value
 	return nil

@@ -154,7 +154,7 @@ func DecodeRuntimeCandidatePayload(state ConvergenceState, payload []byte) (Runt
 			for _, param := range op.Parameters {
 				params = append(params, OperationParameter{Name: param.Name, String: param.String, Integer: param.Integer, Boolean: param.Boolean, StringList: param.StringList})
 			}
-			operations = append(operations, RuntimeOperation{Kind: op.Kind, RequiredOperationRef: op.RequiredOperationRef, BindingRefs: op.BindingRefs, TargetRefs: op.TargetRefs, Parameters: params})
+			operations = append(operations, RuntimeOperation{Kind: op.Kind, RequiredOperationRef: op.RequiredOperationRef, BindingRefs: cloneNonEmptySlice(op.BindingRefs), TargetRefs: cloneNonEmptySlice(op.TargetRefs), Parameters: params})
 		}
 		if state == ConvergenceStateNeedStateChange {
 			ret := make([]StateChangingOperation, 0, len(operations))
@@ -181,7 +181,7 @@ func DecodeRuntimeCandidatePayload(state ConvergenceState, payload []byte) (Runt
 		if value.Gap != nil {
 			gap = &RuntimeAssessmentGap{CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), value.Gap.CoverageWorkItemIDs...), MissingEvidenceKinds: append([]string(nil), value.Gap.MissingEvidenceKinds...), TargetRefs: append([]string(nil), value.Gap.TargetRefs...), EvidenceRefs: append([]string(nil), value.Gap.EvidenceRefs...), Reason: value.Gap.Reason, FailureClass: FailureClass(value.Gap.FailureClass), FailureCode: value.Gap.FailureCode, FailureSignature: value.Gap.FailureSignature}
 		}
-		return RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: value.FocusID, SliceID: value.SliceID, CoverageWorkItemIDs: value.CoverageWorkItemIDs, Disposition: AssessmentDisposition(value.Disposition), Items: items, Gap: gap, Summary: value.Summary, EvidenceRefs: value.EvidenceRefs, ArtifactRefs: value.ArtifactRefs}}, nil
+		return RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: value.FocusID, SliceID: value.SliceID, CoverageWorkItemIDs: value.CoverageWorkItemIDs, Disposition: AssessmentDisposition(value.Disposition), Items: items, Gap: gap, Summary: value.Summary, EvidenceRefs: cloneNonEmptySlice(value.EvidenceRefs), ArtifactRefs: cloneNonEmptySlice(value.ArtifactRefs)}}, nil
 	case ConvergenceStateNeedGovernance:
 		var value runtimeCandidateGovernancePayload
 		if err := strictDecodeRuntimeCandidatePayload(payload, &value); err != nil {

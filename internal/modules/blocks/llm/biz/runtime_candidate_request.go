@@ -411,7 +411,7 @@ func validateRuntimeCandidateExecutionTail(context runtimecontract.RuntimeCandid
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(tail.ChangeReview, context.ChangeReview) || tail.ChangeReviewResponsibility != runtimeChangeReviewInstruction(context.ChangeReview) ||
+	if !reflect.DeepEqual(tail.ChangeReview, context.ChangeReview) || tail.ChangeReviewResponsibility != runtimeCandidateChangeReviewInstruction(context.ChangeReview) ||
 		!reflect.DeepEqual(tail.AcceptedEvidence, runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Accepted))) ||
 		!reflect.DeepEqual(tail.RejectedEvidence, runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Rejected))) ||
 		!reflect.DeepEqual(tail.Assessments, runtimeProviderSafeAssessments(runtimeCandidateRelevantAssessments(context))) {

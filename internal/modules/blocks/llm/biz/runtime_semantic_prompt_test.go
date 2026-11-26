@@ -358,3 +358,72 @@ func mustSemanticSchemaProperty(t *testing.T, schema, name string) json.RawMessa
 	}
 	return v.Properties[name]
 }
+
+func TestRuntimeSemanticWorkContextIntegrityAcceptsDecodedEmptyDependencyTargets(t *testing.T) {
+	purposeReq := runtimeSemanticWorkProviderRequestForTest(t, true)
+	manifest := purposeReq.SemanticManifest
+	work := manifest.ProofObligations[0].ImplementationWork
+	refs := runtimecontract.RuntimeImplementationRequirementRefs(manifest, *work, manifest.ProofObligations[0].DeclarationRef)
+	reviews := make([]map[string]any, 0, len(refs))
+	for _, ref := range refs {
+		reviews = append(reviews, map[string]any{"requirementRef": ref, "workRequired": true})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"batchCoverageWorkItemIds": nil,
+		"batchId":                  nil,
+		"batchSequence":            nil,
+		"coverageOrder":            []common.CoverageWorkItemID{manifest.CoverageItems[0].ID},
+		"definitionSeedHash":       manifest.DefinitionSeedHash,
+		"diagnosticMessage":        nil,
+		"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+		"gapKind":                  nil,
+		"implementationIntent": map[string]any{
+			"dependencyTargetRefs":    []string{},
+			"previousRoundReview":     nil,
+			"reason":                  "current content needs a bounded effect",
+			"remainingWork":           "Implement the complete original requirement",
+			"requirementReviews":      reviews,
+			"selectedRequirementRefs": refs,
+			"uncertainty":             nil,
+		},
+		"implementationPurpose": string(runtimecontract.RuntimeImplementationWorkPurposeEffect),
+		"manifestHash":          manifest.Hash,
+		"offendingItemRefs":     nil,
+		"planStep":              string(runtimecontract.RuntimeSemanticPlanStepCoverageOrder),
+		"prerequisiteClaims":    nil,
+		"proposals":             []any{},
+		"resultKind":            nil,
+		"schemaVersion":         runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := runtimecontract.DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, raw)
+	if err != nil {
+		t.Fatalf("decode strict-schema effect purpose: %v", err)
+	}
+	if decoded.ImplementationIntent.DependencyTargetRefs != nil {
+		t.Fatalf("expected nil DependencyTargetRefs after strict decode, got %#v", decoded.ImplementationIntent.DependencyTargetRefs)
+	}
+
+	proofReq := runtimeSemanticWorkProviderRequestForTest(t, false)
+	proofReq.SemanticContext.WorkContext.Intent = decoded.ImplementationIntent.Clone()
+	roundTripBytes, err := json.Marshal(proofReq.SemanticContext.WorkContext.Intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTripIntent runtimecontract.RuntimeImplementationIntent
+	if err := json.Unmarshal(roundTripBytes, &roundTripIntent); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(&roundTripIntent, proofReq.SemanticContext.WorkContext.Intent) {
+		t.Fatalf("WorkContext.Intent omitempty round-trip mismatch:\ngot:  %#v\nwant: %#v", &roundTripIntent, proofReq.SemanticContext.WorkContext.Intent)
+	}
+	provider, err := runtimeSemanticPlanProviderRequest(proofReq)
+	if err != nil {
+		t.Fatalf("proof_batch after decoded empty dependencyTargetRefs failed integrity: %v", err)
+	}
+	if err := validateRuntimeSemanticContextIntegrity(proofReq.SemanticContext, proofReq.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext); err != nil {
+		t.Fatalf("rendered semantic context integrity failed: %v", err)
+	}
+}

@@ -106,6 +106,13 @@ type RuntimeImplementationIntent struct {
 	PreviousRoundReview     *RuntimeImplementationRoundReview        `json:"previousRoundReview,omitempty"`
 }
 
+func cloneNonEmptySlice[T any](values []T) []T {
+	if len(values) == 0 {
+		return nil
+	}
+	return slices.Clone(values)
+}
+
 func (i *RuntimeImplementationIntent) Clone() *RuntimeImplementationIntent {
 	if i == nil {
 		return nil

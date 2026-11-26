@@ -83,15 +83,11 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		}
 	}
 
-	var workContent *runtimecontract.RuntimeImplementationWorkContent
-	if authority.WorkContext != nil {
-		workContent = authority.WorkContext.Content
-	}
 	if !runtimecontract.RuntimeSemanticChangeReviewApplicable(context, manifest) &&
 		(context.ChangeReview != nil || tail.ChangeReview != nil || len(tail.ChangeReviewFileRefs) > 0 || len(tail.ChangeReviewBaselineRefs) > 0 || len(tail.ChangeReviewValueRefs) > 0) {
 		missing = append(missing, "P4.change_review_applicability")
 	}
-	reviewSources := changeReviewBodySources(workContent, "C3.workContext.content", authority.Manifest.ValidationGenerationContexts, "C3.manifest.validationGenerationContexts")
+	reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(contents["C3"]))
 	if expandChangeReviewFiles(tail.ChangeReview, tail.ChangeReviewFileRefs, reviewSources) != nil || expandChangeReviewBaselinesAndValues(tail.ChangeReview, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, reviewSources) != nil {
 		missing = append(missing, "P4.change_review_reference")
 	}

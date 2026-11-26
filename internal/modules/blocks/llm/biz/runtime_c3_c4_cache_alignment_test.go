@@ -1,0 +1,1101 @@
+package llm
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/common"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
+)
+
+type alignedSemanticFixtures struct {
+	coverageWork  llmmodels.RuntimeCandidateRequest
+	proofCWI1     llmmodels.RuntimeCandidateRequest
+	proofCWI2     llmmodels.RuntimeCandidateRequest
+	failureReview llmmodels.RuntimeCandidateRequest
+	specBody      string
+}
+
+func makeTestReviewFile(target, body string) runtimecontract.RuntimeValidationInputReviewFile {
+	return runtimecontract.RuntimeValidationInputReviewFile{
+		TargetRef:   target,
+		ContentHash: runtimecontract.RuntimeValidationInputContentHash(body),
+		Content:     body,
+	}
+}
+
+func buildAlignedSemanticFixtures(t *testing.T, wsID common.WorkspaceID, runID common.RunID) alignedSemanticFixtures {
+	t.Helper()
+	base := runtimeSemanticProviderTestRequest(t)
+	ctx := &base.SemanticContext
+	ctx.WorkspaceID = wsID
+	ctx.RunID = runID
+
+	item1 := runtimecontract.RuntimeCoverageItem{
+		ID:          "cwi-001",
+		SliceID:     base.SemanticManifest.CoverageItems[0].SliceID,
+		SourceScope: "dodItem",
+		SourceID:    "dod-001",
+		TargetText:  "Makefile builds binary cleanly",
+	}
+	item2 := runtimecontract.RuntimeCoverageItem{
+		ID:          "cwi-002",
+		SliceID:     base.SemanticManifest.CoverageItems[0].SliceID,
+		SourceScope: "dodItem",
+		SourceID:    "dod-002",
+		TargetText:  "PRD specification is verified end to end",
+	}
+	seed := ctx.DefinitionSeed
+	seed.CoverageItems = []runtimecontract.RuntimeCoverageItem{item1, item2}
+	seed.Slices[0].CoverageWorkItemIDs = []common.CoverageWorkItemID{item1.ID, item2.ID}
+	seed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(seed)
+	ctx.DefinitionSeed = seed
+	ctx.Definition.StartupInputHash = "startup-" + string(wsID)
+
+	workTargets := []string{"Makefile", "main.go", "prd/spec.md"}
+	policy := runtimecontract.RuntimeImplementationWorkPolicy{
+		ProtocolRef:                 runtimecontract.RuntimeImplementationWorkProtocolV1,
+		OwnerModuleID:               runtimecontract.RuntimeModuleFile,
+		AllowedOperations:           []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileWrite}},
+		AllowedTargetPolicies:       []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope},
+		TargetSelectorRef:           "work-scope",
+		TargetSelectorOwnerRef:      "profile/work",
+		TargetSelectorSubjectRef:    "implementation",
+		TargetSelectorCandidateRefs: append([]string(nil), workTargets...),
+		MaxRepeatedWorkStates:       2,
+		MaxTargetsPerRound:          3,
+		RequireFreshObservation:     true,
+		RequireFreshValidation:      true,
+		ProtectValidationInputs:     true,
+	}
+	ctx.Activation.ExecutionContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{{
+		ID: "work",
+		EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{{
+			ID: "*", Scope: "dodItem",
+			RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			ImplementationWorkPolicy: &policy,
+		}},
+	}}
+	base.StablePrefixHash = runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(ctx.Definition, ctx.Activation.ExecutionContract)
+
+	makefileBody := "build:\n\tgo build -o ./bin/app .\n" + strings.Repeat("# mk "+string(wsID)+"\n", 40)
+	mainBody := "package main\nfunc main() { println(\"" + string(wsID) + "\") }\n" + strings.Repeat("// main "+string(wsID)+"\n", 40)
+	specBody := "# PRD Spec (" + string(wsID) + ")\n" + strings.Repeat("- requirement preserved for "+string(wsID)+"\n", 40)
+	cwi1TestBody := "package checks\n// cwi-001 test for " + string(wsID) + "\n" + strings.Repeat("var _ = 1\n", 30)
+	cwi2TestBody := "package checks\n// cwi-002 test for " + string(wsID) + "\n" + strings.Repeat("var _ = 2\n", 30)
+
+	fMakefile := makeTestReviewFile("Makefile", makefileBody)
+	fMain := makeTestReviewFile("main.go", mainBody)
+	fSpec := makeTestReviewFile("prd/spec.md", specBody)
+	fCWI1Test := makeTestReviewFile("workorch_validation/cwi1_test.go", cwi1TestBody)
+	fCWI2Test := makeTestReviewFile("workorch_validation/cwi2_test.go", cwi2TestBody)
+
+	// 1. coverage_order(work)
+	reqWork := base
+	reqWork.SemanticContext = base.SemanticContext.Clone()
+	wCtx := &reqWork.SemanticContext
+	fileCatalog := base.SemanticManifest.OwnerCatalogs[0].Clone()
+	fileCatalog.SelectorRefs = []string{"work-scope"}
+	fileCatalog.TargetRefs = append([]string(nil), workTargets...)
+	fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+	manifestObs := runtimecontract.RuntimePrerequisiteObservation{
+		PrerequisiteID: "manifest-work", Kind: runtimecontract.PrerequisiteKindManifest,
+		OwnerModuleID: runtimecontract.RuntimeModuleFile, ContentHash: fileCatalog.ObservedRevision,
+		Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+			OwnerModuleID: runtimecontract.RuntimeModuleFile, Domain: runtimecontract.RuntimeResourceWorkspaceTree,
+			SubjectRef: "workspace_deliverable", Revision: fileCatalog.ObservedRevision,
+		}},
+	}
+	manifestObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(manifestObs)
+	focusWork := runtimecontract.RuntimeDefinitionFocus{
+		ID: "focus-work", SliceID: item1.SliceID, AssessmentScope: item1.SourceScope, AssessmentID: item1.SourceID, AssessmentText: item1.TargetText,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{item1.ID}, EvidenceDeclarationRef: "definition/dodItem/" + item1.SourceID,
+		RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ImplementationWorkPolicy: &policy,
+	}
+	focusItem2 := runtimecontract.RuntimeDefinitionFocus{
+		ID: "focus-cwi2", SliceID: item2.SliceID, AssessmentScope: item2.SourceScope, AssessmentID: item2.SourceID, AssessmentText: item2.TargetText,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{item2.ID}, EvidenceDeclarationRef: "definition/dodItem/" + item2.SourceID,
+		RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ImplementationWorkPolicy: &policy,
+	}
+	scopeReq, err := runtimecontract.CompileRuntimeImplementationWorkScopeRequest(
+		wCtx.WorkspaceID, wCtx.RunID, "authority-work", wCtx.DefinitionSeed,
+		[]runtimecontract.RuntimeDefinitionFocus{focusWork, focusItem2}, wCtx.Activation.ExecutionContract.ProfileContracts, item1.ID,
+		runtimecontract.RuntimeWorkspaceManifestBinding{
+			Manifest:    runtimecontract.WorkspaceManifest{Revision: fileCatalog.ObservedRevision, TargetRefs: append([]string(nil), workTargets...)},
+			Observation: manifestObs,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := runtimecontract.RuntimeTargetSelection{
+		PrerequisiteID: scopeReq.RequestID, OwnerModuleID: policy.OwnerModuleID, TargetRole: "implementation_work",
+		SelectorRef: policy.TargetSelectorRef, SelectorOwnerRef: policy.TargetSelectorOwnerRef,
+		SelectorSubjectRef: policy.TargetSelectorSubjectRef, SelectorCandidateRefs: append([]string(nil), workTargets...),
+		Disposition: runtimecontract.RuntimeTargetSelectionScope, TargetRefs: append([]string(nil), workTargets...),
+		CandidateTargetRefs: append([]string(nil), workTargets...), CandidateCount: len(workTargets),
+		ObservedRevision: fileCatalog.ObservedRevision,
+	}
+	selection.SnapshotID = runtimecontract.StableRuntimeTargetSelectionSnapshotID(selection)
+	selObs := manifestObs
+	selObs.PrerequisiteID, selObs.Kind, selObs.ContentHash = scopeReq.RequestID, runtimecontract.PrerequisiteKindTargetSelection, selection.SnapshotID
+	selObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(selObs)
+	scope := runtimecontract.RuntimeImplementationWorkScopeObservation{Request: scopeReq, Selection: selection, Observation: selObs}
+	scope.Content = &runtimecontract.RuntimeImplementationWorkContent{
+		ProtocolRef: runtimecontract.RuntimeImplementationWorkContentV1, ManifestRevision: selection.ObservedRevision,
+	}
+	for _, f := range []runtimecontract.RuntimeValidationInputReviewFile{fMakefile, fMain, fSpec} {
+		scope.Content.Snapshots = append(scope.Content.Snapshots, runtimecontract.TargetSnapshot{
+			TargetRef: f.TargetRef, Content: f.Content, ContentHash: f.ContentHash,
+			ContentState: runtimecontract.SnapshotContentStateComplete, Size: int64(len(f.Content)),
+		})
+	}
+	workManifest, err := runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(
+		wCtx.WorkspaceID, wCtx.RunID, wCtx.Definition, wCtx.DefinitionSeed,
+		[]runtimecontract.RuntimeDefinitionFocus{focusWork, focusItem2}, wCtx.Activation.ExecutionContract,
+		[]runtimecontract.RuntimeOperationAdmissibility{fileCatalog},
+		runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeReq, Observation: &scope}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqWork.SemanticManifest = workManifest
+	wCtx.PlanStep, wCtx.BatchID, wCtx.BatchSequence, wCtx.BatchCoverageWorkItemIDs = runtimecontract.RuntimeSemanticPlanStepCoverageOrder, "", 0, nil
+	wCtx.WorkContext = &runtimecontract.RuntimeSemanticWorkContext{Content: scope.Content.Clone()}
+	refreshSemanticProgressForTest(t, &reqWork)
+
+	// Shared Shell catalog with GenerationContexts & InputReviews for both cwi-001 and cwi-002.
+	req1 := runtimeValidationProofRequirementForLLMTest(t, base.SemanticContext.Definition.Revision, item1.ID, item1.SourceID, item1.TargetText, runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", item1.SourceID), "review-recipe-1")
+	bind1, err := runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(req1, "review-recipe-1", runtimeValidationCheckAttestationsForLLMTest(req1.RequiredCheckRefs)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind1.InputReview = &runtimecontract.RuntimeValidationInputReviewSubject{
+		ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+		Files:       []runtimecontract.RuntimeValidationInputReviewFile{fCWI1Test},
+	}
+	bind1.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*bind1.InputReview, bind1)
+
+	req2 := runtimeValidationProofRequirementForLLMTest(t, base.SemanticContext.Definition.Revision, item2.ID, item2.SourceID, item2.TargetText, runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", item2.SourceID), "review-recipe-2")
+	bind2, err := runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(req2, "review-recipe-2", runtimeValidationCheckAttestationsForLLMTest(req2.RequiredCheckRefs)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind2.InputReview = &runtimecontract.RuntimeValidationInputReviewSubject{
+		ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+		Files:       []runtimecontract.RuntimeValidationInputReviewFile{fCWI2Test},
+	}
+	bind2.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*bind2.InputReview, bind2)
+
+	shellRev := "shell-review-policy-1"
+	shellCatalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID:       "shell-review",
+		OwnerModuleID:        runtimecontract.RuntimeModuleShell,
+		OperationKinds:       []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ObservedRevision:     shellRev,
+		TargetRefs:           []string{"main.go"},
+		ValidationRecipeRefs: []string{"review-recipe-1", "review-recipe-2"},
+		ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{
+			{
+				ID: "review-recipe-1", OwnerModuleID: runtimecontract.RuntimeModuleShell, OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+				Readiness: runtimecontract.RuntimeValidationSurfaceReady, InputSchemaHash: "schema-review-1", InputBindingRef: "input-review-1",
+				CheckRefs: req1.RequiredCheckRefs, ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{bind1},
+				ProofApplicability: runtimecontract.RuntimeValidationProofDirect, EffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+				GenerationContext: &runtimecontract.RuntimeValidationGenerationContext{
+					Version: runtimecontract.RuntimeValidationGenerationContextVersion, ContractRef: "owner/project-context/v1",
+					ObservedRevision: shellRev, Outcome: runtimecontract.RuntimeValidationGenerationContextComplete,
+					Files: []runtimecontract.RuntimeValidationInputReviewFile{fMakefile, fMain, fSpec, fCWI1Test},
+				},
+			},
+			{
+				ID: "review-recipe-2", OwnerModuleID: runtimecontract.RuntimeModuleShell, OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+				Readiness: runtimecontract.RuntimeValidationSurfaceReady, InputSchemaHash: "schema-review-2", InputBindingRef: "input-review-2",
+				CheckRefs: req2.RequiredCheckRefs, ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{bind2},
+				ProofApplicability: runtimecontract.RuntimeValidationProofDirect, EffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+				GenerationContext: &runtimecontract.RuntimeValidationGenerationContext{
+					Version: runtimecontract.RuntimeValidationGenerationContextVersion, ContractRef: "owner/project-context/v1",
+					ObservedRevision: shellRev, Outcome: runtimecontract.RuntimeValidationGenerationContextComplete,
+					Files: []runtimecontract.RuntimeValidationInputReviewFile{fMakefile, fMain, fSpec, fCWI2Test},
+				},
+			},
+		},
+		ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{
+			{ID: "review-recipe-1", AdapterRef: "owner/review", Command: "check-1", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol},
+			{ID: "review-recipe-2", AdapterRef: "owner/review", Command: "check-2", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol},
+		},
+	}
+	shellCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(shellCatalog)
+
+	obl1 := runtimecontract.RuntimeSemanticProofObligation{
+		CoverageWorkItemID: item1.ID, DeclarationRef: req1.DeclarationRef,
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation}, ValidationProofRequirement: &req1,
+	}
+	obl2 := runtimecontract.RuntimeSemanticProofObligation{
+		CoverageWorkItemID: item2.ID, DeclarationRef: req2.DeclarationRef,
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation}, ValidationProofRequirement: &req2,
+	}
+
+	buildProofManifest := func(items []runtimecontract.RuntimeCoverageItem, obligations []runtimecontract.RuntimeSemanticProofObligation) runtimecontract.RuntimeSemanticPlanManifest {
+		m := base.SemanticManifest.Clone()
+		m.WorkspaceID = wsID
+		m.RunID = runID
+		m.DefinitionSeedHash = seed.Hash
+		m.CoverageItems = items
+		m.OwnerCatalogs = []runtimecontract.RuntimeOperationAdmissibility{shellCatalog.Clone()}
+		m.AllowedOwnerModuleIDs = []string{runtimecontract.RuntimeModuleShell}
+		m.AllowedOperationKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+		m.AllowedTargetPolicies = []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget}
+		m.ProofObligations = obligations
+		m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(m)
+		return m
+	}
+
+	// 2. proof_batch(cwi-001)
+	reqProof1 := base
+	reqProof1.SemanticContext = base.SemanticContext.Clone()
+	reqProof1.SemanticManifest = buildProofManifest([]runtimecontract.RuntimeCoverageItem{item1, item2}, []runtimecontract.RuntimeSemanticProofObligation{obl1, obl2})
+	reqProof1.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepProofBatch
+	reqProof1.SemanticContext.BatchID = "batch-1"
+	reqProof1.SemanticContext.BatchSequence = 1
+	reqProof1.SemanticContext.BatchCoverageWorkItemIDs = []common.CoverageWorkItemID{item1.ID}
+	refreshSemanticProgressForTest(t, &reqProof1)
+
+	// 3. proof_batch(cwi-002)
+	reqProof2 := base
+	reqProof2.SemanticContext = base.SemanticContext.Clone()
+	reqProof2.SemanticManifest = buildProofManifest([]runtimecontract.RuntimeCoverageItem{item1, item2}, []runtimecontract.RuntimeSemanticProofObligation{obl1, obl2})
+	reqProof2.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepProofBatch
+	reqProof2.SemanticContext.BatchID = "batch-2"
+	reqProof2.SemanticContext.BatchSequence = 2
+	reqProof2.SemanticContext.BatchCoverageWorkItemIDs = []common.CoverageWorkItemID{item2.ID}
+	refreshSemanticProgressForTest(t, &reqProof2)
+
+	// 4. proof_batch(cwi-002, failure_input_review) sharing ownerCatalogs & validationGenerationContexts
+	reqFailure := base
+	reqFailure.SemanticContext = base.SemanticContext.Clone()
+	reqFailure.SemanticManifest = buildProofManifest([]runtimecontract.RuntimeCoverageItem{item2}, []runtimecontract.RuntimeSemanticProofObligation{obl2})
+	reqFailure.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepProofBatch
+	reqFailure.SemanticContext.BatchID = "batch-2-failure-review"
+	reqFailure.SemanticContext.BatchSequence = 3
+	reqFailure.SemanticContext.BatchCoverageWorkItemIDs = []common.CoverageWorkItemID{item2.ID}
+
+	assertionText := "expected 200, got 500"
+	digest := sha256.Sum256([]byte(assertionText))
+	m := &reqFailure.SemanticManifest
+	c := &reqFailure.SemanticContext
+	feedback := runtimecontract.RuntimeSemanticExecutionFeedback{
+		WorkspaceID: c.WorkspaceID, RunID: c.RunID, DefinitionRevision: c.Definition.Revision,
+		StartupInputHash: c.Definition.StartupInputHash, ManifestHash: m.Hash,
+		CoverageWorkItemID: item2.ID, FailedFocusID: "original-focus-cwi2",
+		FailureSignature: "failure-cwi2", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+		OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+		EvidenceID:    "failure-event-2", EvidenceRevision: "evidence:2",
+		DispatchID: "dispatch-2", OperationID: "operation-2", ReceiptRef: "receipt-2", ReceiptHash: "receipt-hash-2",
+		Diagnostic: &runtimecontract.RuntimeSemanticExecutionDiagnostic{
+			FeedbackHash: "owner-feedback-2", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OriginalClass: "execution_failure", OriginalCode: "validation_failed",
+			Signature: "failure-cwi2", SummaryOnly: true,
+		},
+		Validation: runtimecontract.ProjectRuntimeValidationExecutionFeedback(&runtimecontract.RuntimeValidationObservation{
+			RecipeID:                 "review-recipe-2",
+			ExecutedChecks:           []string{req2.RequiredCheckRefs[0]},
+			FailedChecks:             []string{req2.RequiredCheckRefs[0]},
+			FailureDetailProtocolRef: runtimecontract.RuntimeValidationFailureDetailProtocol,
+			CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{{
+				CheckRef: req2.RequiredCheckRefs[0], TargetRef: fCWI2Test.TargetRef, Line: 10,
+				DiagnosticHash: hex.EncodeToString(digest[:]), ComparisonHash: hex.EncodeToString(digest[:]), AssertionText: assertionText,
+			}},
+		}),
+	}
+	feedback.Validation.DiagnosticComparisons = []runtimecontract.RuntimeValidationDiagnosticComparison{{
+		StageID: "independent", OriginStageID: "original", SourceRef: "source", ExitCode: 0, Reproduction: runtimecontract.ValidationReproductionAbsent,
+	}}
+	prevReport := runtimecontract.RuntimeValidationInputReview{SubjectHash: bind2.InputReview.Hash}
+	for _, check := range bind2.RequiredCheckRefs {
+		prevReport.Checks = append(prevReport.Checks, runtimecontract.RuntimeValidationInputCheckReview{
+			RequiredCheckRef: check,
+			Conclusion:       runtimecontract.RuntimeValidationInputConsistent,
+			Reason:           "previous formal input review",
+			InputTargetRefs:  []string{fCWI2Test.TargetRef},
+			Obligations: []runtimecontract.RuntimeValidationInputObligationReview{{
+				CriterionText:   item2.TargetText,
+				Finding:         runtimecontract.RuntimeValidationInputCovered,
+				Reason:          "original criterion preserved",
+				InputTargetRefs: []string{fCWI2Test.TargetRef},
+			}},
+		})
+	}
+	previousReview, err := runtimecontract.ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-original-2", bind2, prevReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedback.PreviousInputReview = &previousReview
+	feedback.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(feedback)
+	m.FailureInputReview = &runtimecontract.RuntimeValidationFailureInputReview{
+		BindingRef:         runtimecontract.RuntimeCWIBindingRef{BindingID: "binding-2", BindingHash: "binding-hash-2", FocusID: "original-focus-cwi2", SemanticManifestHash: m.Hash},
+		SubjectHash:        bind2.InputReview.Hash,
+		FailureFingerprint: "fingerprint-2",
+		EvidenceHash:       "evidence-hash-2",
+		Feedback:           feedback,
+	}
+	m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(*m)
+	feedback.ManifestHash = m.Hash
+	feedback.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(feedback)
+	c.ExecutionFeedback = []runtimecontract.RuntimeSemanticExecutionFeedback{feedback}
+	refreshSemanticProgressForTest(t, &reqFailure)
+
+	return alignedSemanticFixtures{
+		coverageWork:  reqWork,
+		proofCWI1:     reqProof1,
+		proofCWI2:     reqProof2,
+		failureReview: reqFailure,
+		specBody:      specBody,
+	}
+}
+
+func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testing.T) {
+	fx := buildAlignedSemanticFixtures(t, "ws-align", "run-align")
+	requests := []llmmodels.RuntimeCandidateRequest{fx.coverageWork, fx.proofCWI1, fx.proofCWI2, fx.failureReview}
+	providers := make([]llmmodels.ProviderRequest, len(requests))
+	wires := make([]json.RawMessage, len(requests))
+	cacheKey := ""
+
+	for i, req := range requests {
+		p, err := runtimeSemanticPlanProviderRequest(req)
+		if err != nil {
+			t.Fatalf("render request %d: %v", i, err)
+		}
+		if err := validateRuntimeSemanticContextIntegrity(req.SemanticContext, req.SemanticManifest, req.CandidateAttempt,
+			req.SemanticCorrectionObservation, req.SemanticCorrectionDirective, p.ContextBudget, p.PromptContext); err != nil {
+			t.Fatalf("integrity request %d: %v", i, err)
+		}
+		providers[i] = p
+		wires[i] = responsesWireInputForRequest(&p)
+		for g := 0; g <= 2; g++ {
+			if p.PromptContext.Sections[g].Content != providers[0].PromptContext.Sections[g].Content {
+				t.Fatalf("request %d C%d drifted from coverage_order(work)", i, g)
+			}
+		}
+		if p.ContextBudget.CachePlan.StablePrefixHash != providers[0].ContextBudget.CachePlan.StablePrefixHash {
+			t.Fatalf("request %d stablePrefixHash drifted", i)
+		}
+		key := responsesPromptCacheKey(p)
+		if i == 0 {
+			cacheKey = key
+		} else if key != cacheKey {
+			t.Fatalf("request %d prompt_cache_key = %q, want single shared key %q", i, key, cacheKey)
+		}
+		if i > 0 {
+			var auth runtimeSemanticAuthorityProjection
+			if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &auth); err != nil {
+				t.Fatalf("unmarshal C3 request %d: %v", i, err)
+			}
+			if len(auth.Schema) == 0 || !strings.Contains(string(auth.Schema), `"validationInputReview"`) {
+				t.Fatalf("request %d omitted intact C3.schema", i)
+			}
+		}
+	}
+
+	// Verify byte-for-byte wire prefix alignment through prd/spec.md inside C3.sharedFiles
+	// across coverage_order(work), proof_batch(cwi-001), and proof_batch(cwi-002).
+	encodedSpec, _ := json.Marshal(fx.specBody)
+	doubleEncodedSpec, _ := json.Marshal(string(encodedSpec))
+	wireSpec := doubleEncodedSpec[1 : len(doubleEncodedSpec)-1]
+	specIdx := bytes.Index(wires[0], wireSpec)
+	if specIdx <= 0 {
+		t.Fatalf("wire 0 missing shared prd/spec.md body")
+	}
+	sharedThroughSpecEnd := specIdx + len(wireSpec)
+	for i := 1; i < len(wires); i++ {
+		if len(wires[i]) < sharedThroughSpecEnd || !bytes.Equal(wires[0][:sharedThroughSpecEnd], wires[i][:sharedThroughSpecEnd]) {
+			t.Fatalf("wire %d shared prefix with coverage_order(work) diverged before end of prd/spec.md (%d bytes)", i, sharedThroughSpecEnd)
+		}
+	}
+
+	// Verify sectionMessages[3].Content[:2] (sharedFiles + manifest through validationGenerationContexts)
+	// are byte-for-byte identical between proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review).
+	msgsProof2 := sectionMessages(providers[2], false)
+	msgsFailure := sectionMessages(providers[3], false)
+	if len(msgsProof2[3].Content) != 3 || len(msgsFailure[3].Content) != 3 {
+		t.Fatalf("unexpected C3 block count proof2=%d failure=%d, want 3", len(msgsProof2[3].Content), len(msgsFailure[3].Content))
+	}
+	if !reflect.DeepEqual(msgsProof2[3].Content[:2], msgsFailure[3].Content[:2]) {
+		t.Fatal("proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review) diverged before coverageItems/proofObligations")
+	}
+
+	// Fail-closed tamper checks on C3.semantic-authority.
+	tamperCases := []struct {
+		name   string
+		mutate func(*jsonMap)
+	}{
+		{"orphan sharedFile", func(m *jsonMap) { m.appendSharedFile("workorch_validation/orphan_test.go", "orphan content") }},
+		{"unsorted sharedFiles", func(m *jsonMap) { m.reverseSharedFiles() }},
+		{"wrong hash", func(m *jsonMap) { m.setSharedFileHash(0, "wrong-hash") }},
+		{"wrong target", func(m *jsonMap) { m.setSharedFileTarget(0, "wrong-target.txt") }},
+		{"missing ref", func(m *jsonMap) { m.popSharedFileRef() }},
+		{"duplicate slot", func(m *jsonMap) { m.duplicateFirstSharedFileRef() }},
+		{"mixed inline+ref", func(m *jsonMap) { m.restoreFirstGenerationInlineContent() }},
+	}
+	for _, tc := range tamperCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			cloned := cloneProviderRequestForTest(providers[2])
+			rawMap := newJSONMap(t, []byte(cloned.PromptContext.Sections[3].Content))
+			tc.mutate(rawMap)
+			tamperedBytes := rawMap.marshal(t)
+			cloned.PromptContext.Sections[3].Content = string(tamperedBytes)
+
+			var wireAuth runtimeSemanticAuthorityProjection
+			unmarshalErr := json.Unmarshal(tamperedBytes, &wireAuth)
+			integrityErr := validateRuntimeSemanticContextIntegrity(
+				requests[2].SemanticContext, requests[2].SemanticManifest, requests[2].CandidateAttempt,
+				requests[2].SemanticCorrectionObservation, requests[2].SemanticCorrectionDirective,
+				cloned.ContextBudget, cloned.PromptContext,
+			)
+			if unmarshalErr == nil && integrityErr == nil {
+				t.Fatalf("tampered C3 (%s) was neither rejected at decode nor integrity gate", tc.name)
+			}
+			if integrityErr == nil {
+				t.Fatalf("tampered C3 (%s) bypassed validateRuntimeSemanticContextIntegrity", tc.name)
+			}
+		})
+	}
+}
+
+type jsonMap struct {
+	raw map[string]json.RawMessage
+}
+
+func newJSONMap(t *testing.T, data []byte) *jsonMap {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return &jsonMap{raw: m}
+}
+
+func (m *jsonMap) marshal(t *testing.T) []byte {
+	t.Helper()
+	b, err := json.Marshal(m.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func (m *jsonMap) sharedFiles(t *testing.T) []runtimeSemanticSharedFile {
+	t.Helper()
+	var files []runtimeSemanticSharedFile
+	if err := json.Unmarshal(m.raw["sharedFiles"], &files); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func (m *jsonMap) setSharedFiles(t *testing.T, files []runtimeSemanticSharedFile) {
+	t.Helper()
+	b, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.raw["sharedFiles"] = b
+}
+
+func (m *jsonMap) appendSharedFile(target, body string) {
+	var files []runtimeSemanticSharedFile
+	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	files = append(files, runtimeSemanticSharedFile{
+		TargetRef:   target,
+		Content:     body,
+		ContentHash: runtimecontract.RuntimeValidationInputContentHash(body),
+	})
+	m.raw["sharedFiles"], _ = json.Marshal(files)
+}
+
+func (m *jsonMap) reverseSharedFiles() {
+	var files []runtimeSemanticSharedFile
+	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	for l, r := 0, len(files)-1; l < r; l, r = l+1, r-1 {
+		files[l], files[r] = files[r], files[l]
+	}
+	m.raw["sharedFiles"], _ = json.Marshal(files)
+}
+
+func (m *jsonMap) setSharedFileHash(idx int, hash string) {
+	var files []runtimeSemanticSharedFile
+	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	files[idx].ContentHash = hash
+	m.raw["sharedFiles"], _ = json.Marshal(files)
+}
+
+func (m *jsonMap) setSharedFileTarget(idx int, target string) {
+	var files []runtimeSemanticSharedFile
+	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	files[idx].TargetRef = target
+	m.raw["sharedFiles"], _ = json.Marshal(files)
+}
+
+func (m *jsonMap) popSharedFileRef() {
+	var refs []runtimeSemanticSharedFileRef
+	_ = json.Unmarshal(m.raw["sharedFileRefs"], &refs)
+	m.raw["sharedFileRefs"], _ = json.Marshal(refs[:len(refs)-1])
+}
+
+func (m *jsonMap) duplicateFirstSharedFileRef() {
+	var refs []runtimeSemanticSharedFileRef
+	_ = json.Unmarshal(m.raw["sharedFileRefs"], &refs)
+	refs = append(refs, refs[0])
+	m.raw["sharedFileRefs"], _ = json.Marshal(refs)
+}
+
+func (m *jsonMap) restoreFirstGenerationInlineContent() {
+	var refs []runtimeSemanticSharedFileRef
+	_ = json.Unmarshal(m.raw["sharedFileRefs"], &refs)
+	var files []runtimeSemanticSharedFile
+	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	var manifest runtimeSemanticManifestProjection
+	_ = json.Unmarshal(m.raw["manifest"], &manifest)
+	for _, ref := range refs {
+		if ref.Scope == semanticSharedFileScopeGeneration {
+			manifest.ValidationGenerationContexts[ref.Owner].Context.Files[ref.Slot].Content = files[ref.Shared].Content
+			break
+		}
+	}
+	m.raw["manifest"], _ = json.Marshal(manifest)
+}
+
+func cloneProviderRequestForTest(src llmmodels.ProviderRequest) llmmodels.ProviderRequest {
+	dst := src
+	if src.PromptContext != nil {
+		pc := *src.PromptContext
+		pc.Sections = append([]llmmodels.PromptSection(nil), src.PromptContext.Sections...)
+		dst.PromptContext = &pc
+	}
+	if src.ContextBudget != nil {
+		cb := *src.ContextBudget
+		dst.ContextBudget = &cb
+	}
+	return dst
+}
+
+func buildAssessmentRequestForCacheTest(
+	t *testing.T,
+	wsID common.WorkspaceID,
+	runID common.RunID,
+	focusID string,
+	cwiID common.CoverageWorkItemID,
+	evRev string,
+	reqEvidenceKinds []string,
+	evSourceRef string,
+	cr *runtimecontract.RuntimeChangeReviewContext,
+) llmmodels.RuntimeCandidateRequest {
+	t.Helper()
+	facts := runtimecontract.RuntimeFacts{
+		Activation: runtimecontract.RuntimeActivationContext{
+			ProviderSelection: runtimecontract.ProviderInferenceSelection{
+				Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"},
+			},
+			StageSoulBindings: []runtimecontract.RuntimeStageSoulBinding{{
+				Stage: "validation",
+				Soul: runtimecontract.RuntimeSoulContext{
+					ID: "soul-validation", Revision: 1, ContentHash: "soul-validation-hash", SourceProvenance: "test",
+					Instructions: "validation soul prefix\n" + strings.Repeat("v", 2048),
+				},
+			}},
+		},
+		WorkspaceID: wsID, RunID: runID, DefinitionRevision: "definition-1", EvidenceRevision: evRev,
+		Focus: runtimecontract.CoverageFocus{
+			ID: focusID, CoverageWorkItemIDs: []common.CoverageWorkItemID{cwiID},
+			RequiredEvidenceKinds: reqEvidenceKinds, RequireAssessment: true,
+		},
+		Coverage: []runtimecontract.RuntimeCoverageItemFact{{ID: cwiID, State: runtimecontract.RuntimeCoverageItemStateOpen}},
+		Evidence: runtimecontract.EvidenceLedger{Accepted: []runtimecontract.EvidenceFact{{
+			ID: common.EvidenceRecordID("runtime-operation-" + string(cwiID)), Kind: runtimecontract.EvidenceKindStateChange,
+			SourceRef: evSourceRef, EvidenceRefs: []string{"workorch://workspace/main.go"},
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{cwiID},
+		}}},
+		Capabilities: runtimecontract.RuntimeCapabilities{StateChangeKinds: []string{"file/write"}},
+		Resources: runtimecontract.RuntimeResourceFacts{ProviderCeiling: &runtimecontract.ProviderCeiling{
+			Selection: runtimecontract.ProviderInferenceSelection{
+				Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"},
+			},
+			ContextWindowTokens: 128000, ProviderMaxOutputTokens: 16384, EffectiveMaxOutputTokens: 4096,
+			MaxInputTokens: 92928, MaxBytes: 256 * 1024, CapabilityRevision: "capability-1", ConfigurationRevision: "config-1",
+		}},
+	}
+	sealRuntimeProviderTestPolicies(&facts)
+	facts.Focus.TargetSelectorRef = "selector/assessment-test"
+	facts.Focus.TargetSelectorOwnerRef = runtimecontract.RuntimeModuleFile
+	facts.Focus.TargetSelectorSubjectRef = "workspace"
+	proofs := make([]runtimecontract.CoverageEvidenceProof, 0, len(reqEvidenceKinds))
+	for _, kind := range reqEvidenceKinds {
+		switch kind {
+		case runtimecontract.EvidenceKindStateChange:
+			proofs = append(proofs, runtimecontract.CoverageEvidenceProof{
+				EvidenceKind:          runtimecontract.EvidenceKindStateChange,
+				AllowedOperationKinds: []string{runtimecontract.StepKindFileWrite},
+				RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			})
+		case runtimecontract.EvidenceKindValidation:
+			req := runtimeValidationProofRequirementForLLMTest(
+				t, facts.DefinitionRevision, cwiID, string(cwiID), "validation requirement",
+				runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", string(cwiID)),
+				"recipe/assessment-"+string(cwiID),
+			)
+			proofs = append(proofs, runtimecontract.CoverageEvidenceProof{
+				EvidenceKind:                   runtimecontract.EvidenceKindValidation,
+				AllowedOperationKinds:          []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+				RequiredEffectScopes:           []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectNone},
+				ValidationRecipeID:             "recipe/assessment-" + string(cwiID),
+				ValidationProofRequirementHash: req.Hash,
+				RequiredCheckRefs:              append([]string(nil), req.RequiredCheckRefs...),
+				ValidationCheckAttestations:    runtimeValidationCheckAttestationsForLLMTest(req.RequiredCheckRefs),
+			})
+		}
+	}
+	binding := runtimecontract.CoverageEvidenceBinding{
+		ID: "binding/assessment/" + string(cwiID), CoverageWorkItemID: cwiID, FocusID: facts.Focus.ID,
+		DefinitionRevision: facts.DefinitionRevision,
+		Proofs:             proofs,
+		TargetSelectorRef:  facts.Focus.TargetSelectorRef, TargetSelectorOwnerRef: facts.Focus.TargetSelectorOwnerRef,
+		TargetSelectorSubjectRef: facts.Focus.TargetSelectorSubjectRef, DeclarationRef: "definition/" + string(cwiID),
+	}
+	binding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(binding)
+	facts.Focus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{binding}
+	facts.Evidence.Accepted[0].FocusID = facts.Focus.ID
+	facts.Evidence.Accepted[0].BindingRefs = []string{binding.ID}
+	facts = facts.Normalized()
+
+	decision, err := runtimecontract.SealRuntimeDecision(facts, runtimecontract.RuntimeDecision{
+		State: runtimecontract.ConvergenceStateNeedAssessment, Focus: facts.Focus,
+		RequiredOutput: runtimecontract.RequiredOutputContract{
+			RequiredEvidenceKinds: append([]string(nil), reqEvidenceKinds...),
+			CoverageWorkItemIDs:   facts.Focus.CoverageWorkItemIDs,
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := runtimecontract.RuntimeDefinitionContext{
+		StartupInputHash: "startup-input-" + string(wsID),
+		Revision:         "definition-1", GoalID: "goal-1", GoalDefinition: "goal", DoDID: "dod-1", DoDDefinition: "dod",
+	}
+	prefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, facts.Activation.ExecutionContract)
+	context := runtimecontract.RuntimeCandidateContextForDecision(facts, decision, nil)
+	context.ChangeReview = cr.Clone()
+	manifest := runtimeCandidateManifestForRequest(t, decision, context)
+	return llmmodels.RuntimeCandidateRequest{
+		DocumentKind:      runtimecontract.RuntimeProviderDocumentOperations,
+		RequestIdentity:   runtimecontract.RuntimeCandidateRequestIdentity{LogicalRequestID: "assess-" + string(cwiID)},
+		Decision:          decision,
+		Transaction:       decision.AuthorityTransaction(),
+		StablePrefixHash:  prefix,
+		CandidateManifest: manifest,
+		DefinitionContext: definition,
+		CandidateContext:  context,
+	}
+}
+
+func makeTestChangeReviewContext(wsID common.WorkspaceID, runID common.RunID) *runtimecontract.RuntimeChangeReviewContext {
+	mainV1 := "package main\nfunc v1() {}\n" + strings.Repeat("// v1 body "+string(wsID)+"\n", 30)
+	mainV2 := "package main\nfunc v2() {}\n" + strings.Repeat("// v2 body "+string(wsID)+"\n", 30)
+	readmeBody := "# Deliverable\n" + strings.Repeat("line for "+string(wsID)+"\n", 30)
+	fMainV1 := makeTestReviewFile("main.go", mainV1)
+	fMainV2 := makeTestReviewFile("main.go", mainV2)
+	fReadme := makeTestReviewFile("README.md", readmeBody)
+
+	op0 := runtimecontract.RuntimeOperation{
+		ID: "op-write-main", Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{"main.go"},
+		Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &fMainV1.Content}},
+	}
+	op1 := runtimecontract.RuntimeOperation{
+		ID: "op-edit-main", Kind: runtimecontract.StepKindFileEdit, TargetRefs: []string{"main.go"},
+		Parameters: []runtimecontract.OperationParameter{
+			{Name: "oldText", String: &fMainV1.Content},
+			{Name: "newText", String: &fMainV2.Content},
+		},
+	}
+	op2 := runtimecontract.RuntimeOperation{
+		ID: "op-write-readme", Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{"README.md"},
+		Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &fReadme.Content}},
+	}
+	return &runtimecontract.RuntimeChangeReviewContext{
+		WorkspaceID:        wsID,
+		RunID:              runID,
+		DefinitionRevision: "definition-1",
+		Current:            []runtimecontract.RuntimeValidationInputReviewFile{fMainV2, fReadme},
+		Changes: []runtimecontract.RuntimeChangeReviewOperation{
+			{
+				Operation: op0, OperationHash: runtimecontract.StableRuntimeOperationHash(op0),
+				ExecutionKey: "key-0", Fence: 1, DispatchID: "disp-0", OperationID: op0.ID,
+				OwnerModuleID: runtimecontract.RuntimeModuleFile, ReceiptRef: "rcpt-0", ReceiptHash: "rh-0",
+				TargetRef: "main.go", AfterHash: fMainV1.ContentHash,
+			},
+			{
+				Operation: op1, OperationHash: runtimecontract.StableRuntimeOperationHash(op1),
+				ExecutionKey: "key-1", Fence: 2, DispatchID: "disp-1", OperationID: op1.ID,
+				OwnerModuleID: runtimecontract.RuntimeModuleFile, ReceiptRef: "rcpt-1", ReceiptHash: "rh-1",
+				TargetRef: "main.go", BeforeHash: fMainV1.ContentHash, AfterHash: fMainV2.ContentHash,
+				Baseline: &fMainV1,
+			},
+			{
+				Operation: op2, OperationHash: runtimecontract.StableRuntimeOperationHash(op2),
+				ExecutionKey: "key-2", Fence: 3, DispatchID: "disp-2", OperationID: op2.ID,
+				OwnerModuleID: runtimecontract.RuntimeModuleFile, ReceiptRef: "rcpt-2", ReceiptHash: "rh-2",
+				TargetRef: "README.md", AfterHash: fReadme.ContentHash,
+			},
+		},
+	}
+}
+
+func countMessageBreakpoints(msgs []responsesInputMessage) int {
+	count := 0
+	for _, msg := range msgs {
+		for _, block := range msg.Content {
+			if block.PromptCacheBreakpoint != nil {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(t *testing.T) {
+	cr := makeTestChangeReviewContext("ws-assess", "run-assess")
+	r1 := buildAssessmentRequestForCacheTest(
+		t, "ws-assess", "run-assess", "focus-1", "cwi-1", "runtime-evidence-00000000000000000001",
+		[]string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation},
+		"workorch://runtime-operations/dispatch-1/op-1", cr,
+	)
+	r2 := buildAssessmentRequestForCacheTest(
+		t, "ws-assess", "run-assess", "focus-2", "cwi-2", "runtime-evidence-00000000000000000002",
+		[]string{runtimecontract.EvidenceKindStateChange},
+		"workorch://runtime-operations/dispatch-2/op-2", cr,
+	)
+
+	p1, err := runtimeProviderRequest(r1)
+	if err != nil {
+		t.Fatalf("render r1: %v", err)
+	}
+	p2, err := runtimeProviderRequest(r2)
+	if err != nil {
+		t.Fatalf("render r2: %v", err)
+	}
+	for i := 0; i <= 2; i++ {
+		if p1.PromptContext.Sections[i].Content != p2.PromptContext.Sections[i].Content {
+			t.Fatalf("consecutive assessments drifted C%d", i)
+		}
+	}
+	if p1.PromptContext.Sections[0].Content != runtimeCandidateContractCatalogCurrent() {
+		t.Fatal("C0 modified unexpectedly")
+	}
+	if p1.ContextBudget.CachePlan.StablePrefixHash != p2.ContextBudget.CachePlan.StablePrefixHash {
+		t.Fatal("consecutive assessments drifted StablePrefixHash")
+	}
+
+	var auth1 struct {
+		Context runtimeCandidateAuthorityProjection `json:"context"`
+	}
+	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[3].Content), &auth1); err != nil {
+		t.Fatalf("unmarshal C3: %v", err)
+	}
+	if auth1.Context.ChangeReview == nil || len(auth1.Context.ChangeReview.ValueRefs) == 0 {
+		t.Fatalf("expected compacted C3.context.changeReview, got %+v", auth1.Context.ChangeReview)
+	}
+	var tail1 runtimeCandidateExecutionTailProjection
+	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[4].Content), &tail1); err != nil {
+		t.Fatalf("unmarshal C4: %v", err)
+	}
+	if tail1.ChangeReviewRef != candidateChangeReviewRef || tail1.ChangeReview != nil {
+		t.Fatalf("unexpected C4 changeReview state: ref=%q inline=%+v", tail1.ChangeReviewRef, tail1.ChangeReview)
+	}
+
+	msgs1 := sectionMessages(p1, false)
+	msgs2 := sectionMessages(p2, false)
+	if len(msgs1[3].Content) < 2 || len(msgs2[3].Content) < 2 {
+		t.Fatalf("unexpected C3 block count m1=%d m2=%d", len(msgs1[3].Content), len(msgs2[3].Content))
+	}
+	if !reflect.DeepEqual(msgs1[3].Content[0], msgs2[3].Content[0]) {
+		t.Fatal("C3 activation+changeReview block 0 drifted across consecutive assessments")
+	}
+	if count := countMessageBreakpoints(msgs1); count > 4 {
+		t.Fatalf("cache breakpoint count = %d, want <= 4", count)
+	}
+
+	mC3 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[3], p1.PromptContext)
+	if mC3.LocalReferences != len(auth1.Context.ChangeReview.BaselineRefs)+len(auth1.Context.ChangeReview.ValueRefs) || mC3.LocalReferences == 0 || mC3.ExpandedBytes <= mC3.BodyBytes {
+		t.Fatalf("unexpected C3 metrics: %+v", mC3)
+	}
+	mC4 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[4], p1.PromptContext)
+	if mC4.LocalReferences != 1 || mC4.ExpandedBytes <= mC4.BodyBytes {
+		t.Fatalf("unexpected C4 metrics: %+v", mC4)
+	}
+
+	// Verify freezeRuntimeProviderInput + attempt=1 correction composition preserves C0..C3 & cache key.
+	wire := runtimeCandidateWireForTest(t, r1.CandidateManifest)
+	expected := runtimecontract.RuntimeExpectedDocumentContract{
+		SchemaVersion:             runtimecontract.RuntimeExpectedDocumentSchemaCurrent,
+		DocumentKind:              r1.DocumentKind,
+		OperationsContextEncoding: runtimecontract.RuntimeOperationsContextEncoding,
+		ManifestHash:              r1.CandidateManifest.Hash,
+		WireContractHash:          wire.Hash,
+		LogicalRequestID:          r1.RequestIdentity.LogicalRequestID,
+		StablePrefixHash:          r1.StablePrefixHash,
+		MaxOutputTokens:           r1.CandidateContext.Resources.ProviderCeiling.EffectiveMaxOutputTokens,
+		MaxRecoveryAttempts:       1,
+	}
+	expected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expected)
+	r1Frozen := r1
+	r1Frozen.ExpectedDocument = &expected
+	p1Frozen, err := runtimeProviderRequest(r1Frozen)
+	if err != nil {
+		t.Fatalf("render r1Frozen: %v", err)
+	}
+	rawFrozen, refFrozen, err := freezeRuntimeProviderInput(r1Frozen, p1Frozen)
+	if err != nil {
+		t.Fatalf("freeze r1: %v", err)
+	}
+
+	failure := runtimecontract.RuntimeCandidateFailure{
+		Class: runtimecontract.RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "candidate-schema-invalid", Reason: "missing field",
+	}
+	corrObs, corrInput := runtimeCandidateCorrectionPairForProviderTest(failure, r1.CandidateManifest.Hash, "$.evidenceRefs", "field_present")
+	corrReq := r1Frozen
+	corrReq.BaseFrozenInput = rawFrozen
+	corrReq.BaseFrozenInputRef = refFrozen
+	corrReq.CandidateAttempt = 1
+	corrReq.CandidateCorrectionObservation = corrObs
+	corrReq.CandidateCorrection = corrInput
+	corrExpected := expected.Clone()
+	corrExpected.CorrectionAttempt = 1
+	corrExpected.LogicalRequestID = "assess-cwi-1-correction"
+	corrExpected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(corrExpected)
+	corrReq.ExpectedDocument = &corrExpected
+	corrReq.RequestIdentity.LogicalRequestID = corrExpected.LogicalRequestID
+
+	pCorr, err := runtimeProviderRequest(corrReq)
+	if err != nil {
+		t.Fatalf("render attempt=1 correction: %v", err)
+	}
+	rawCorr, refCorr, err := freezeRuntimeProviderInput(corrReq, pCorr)
+	if err != nil {
+		t.Fatalf("freeze attempt=1 correction: %v", err)
+	}
+	corrReq.FrozenInput, corrReq.FrozenInputRef = rawCorr, refCorr
+	restoredCorr, err := runtimeProviderRequestForSubmission(corrReq)
+	if err != nil {
+		t.Fatalf("restore attempt=1 correction submission: %v", err)
+	}
+	var baseFrozen runtimeFrozenProviderInput
+	if err := json.Unmarshal(rawFrozen, &baseFrozen); err != nil {
+		t.Fatal(err)
+	}
+	if restoredCorr.FrozenCacheKey != baseFrozen.CacheKey {
+		t.Fatalf("correction cache key = %q, want %q", restoredCorr.FrozenCacheKey, baseFrozen.CacheKey)
+	}
+	var baseMsgs, corrMsgs []responsesInputMessage
+	if err := json.Unmarshal(baseFrozen.Messages, &baseMsgs); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(restoredCorr.FrozenSectionMessages, &corrMsgs); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(baseMsgs[:4], corrMsgs[:4]) {
+		t.Fatal("attempt=1 correction modified C0..C3 physical messages")
+	}
+	if err := validateRuntimeCandidateExecutionTail(corrReq.CandidateContext, corrReq.CandidateManifest, restoredCorr.PromptContext); err != nil {
+		t.Fatalf("attempt=1 correction failed validateRuntimeCandidateExecutionTail: %v", err)
+	}
+
+	// Fail-closed tamper checks for assessment C3/C4 changeReview contract.
+	tamperCases := []string{
+		"inline_c4_change_review",
+		"missing_c3_change_review",
+		"wrong_change_review_ref",
+		"non_assessment_c3_change_review",
+		"cyclic_baseline_ref_in_c3",
+	}
+	for _, tc := range tamperCases {
+		t.Run("reject_"+tc, func(t *testing.T) {
+			switch tc {
+			case "inline_c4_change_review":
+				bad := cloneProviderRequestForTest(p1)
+				var tail runtimeCandidateExecutionTailProjection
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[4].Content), &tail)
+				tail.ChangeReview = cr.Clone()
+				b, _ := json.Marshal(tail)
+				bad.PromptContext.Sections[4].Content = string(b)
+				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
+					t.Fatal("accepted inline C4 changeReview")
+				}
+			case "missing_c3_change_review":
+				bad := cloneProviderRequestForTest(p1)
+				var auth struct {
+					Context        runtimeCandidateAuthorityProjection      `json:"context"`
+					OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+					Decision       json.RawMessage                          `json:"decision,omitempty"`
+					Transaction    json.RawMessage                          `json:"transaction,omitempty"`
+				}
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &auth)
+				auth.Context.ChangeReview = nil
+				b, _ := json.Marshal(auth)
+				bad.PromptContext.Sections[3].Content = string(b)
+				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
+					t.Fatal("accepted missing C3.context.changeReview")
+				}
+			case "wrong_change_review_ref":
+				bad := cloneProviderRequestForTest(p1)
+				var tail runtimeCandidateExecutionTailProjection
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[4].Content), &tail)
+				tail.ChangeReviewRef = "C4.foreign"
+				b, _ := json.Marshal(tail)
+				bad.PromptContext.Sections[4].Content = string(b)
+				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
+					t.Fatal("accepted wrong changeReviewRef")
+				}
+			case "non_assessment_c3_change_review":
+				nonAssess := buildAssessmentRequestForCacheTest(
+					t, "ws-non-assess", "run-non-assess", "focus-na", "cwi-na", "ev-na",
+					[]string{runtimecontract.EvidenceKindStateChange}, "workorch://op/1", nil,
+				)
+				nonAssess.CandidateContext.RequiredState = runtimecontract.ConvergenceStateNeedGovernance
+				nonAssess.CandidateContext.ChangeReview = cr.Clone()
+				nonAssess.CandidateManifest = runtimeCandidateManifestForRequest(t, nonAssess.Decision, nonAssess.CandidateContext)
+				if _, err := runtimeProviderRequest(nonAssess); err == nil {
+					t.Fatal("accepted non-assessment request with changeReview")
+				}
+			case "cyclic_baseline_ref_in_c3":
+				bad := cloneProviderRequestForTest(p1)
+				var auth struct {
+					Context        runtimeCandidateAuthorityProjection      `json:"context"`
+					OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+					Decision       json.RawMessage                          `json:"decision,omitempty"`
+					Transaction    json.RawMessage                          `json:"transaction,omitempty"`
+				}
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &auth)
+				auth.Context.ChangeReview.Changes[1].Baseline.Content = ""
+				auth.Context.ChangeReview.BaselineRefs = []runtimeChangeReviewBaselineRef{{Change: 1, SourceKind: "baseline", SourceIndex: 1}}
+				b, _ := json.Marshal(auth)
+				bad.PromptContext.Sections[3].Content = string(b)
+				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
+					t.Fatal("accepted cyclic baseline ref in C3.context.changeReview")
+				}
+			}
+		})
+	}
+}
+
+func TestC3CacheLayoutMultiWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
+	type workspaceResult struct {
+		ws          common.WorkspaceID
+		semReq      llmmodels.RuntimeCandidateRequest
+		semProvider llmmodels.ProviderRequest
+		assReq      llmmodels.RuntimeCandidateRequest
+		assProvider llmmodels.ProviderRequest
+	}
+	buildWS := func(t *testing.T, ws common.WorkspaceID, run common.RunID) workspaceResult {
+		t.Helper()
+		fx := buildAlignedSemanticFixtures(t, ws, run)
+		// Force identical shared filenames AND file bodies across both workspaces
+		// to prove workspace identity/cache-key and C3/C4 isolation never conflate them.
+		semReq := fx.proofCWI1
+		for i := range semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].GenerationContext.Files {
+			f := &semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].GenerationContext.Files[i]
+			f.Content = "identical body for " + f.TargetRef
+			f.ContentHash = runtimecontract.RuntimeValidationInputContentHash(f.Content)
+		}
+		fInput := &semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].InputReview.Files[0]
+		fInput.Content = "identical body for " + fInput.TargetRef
+		fInput.ContentHash = runtimecontract.RuntimeValidationInputContentHash(fInput.Content)
+		semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(
+			*semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].InputReview,
+			semReq.SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0],
+		)
+		semReq.SemanticManifest.OwnerCatalogs[0].SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(semReq.SemanticManifest.OwnerCatalogs[0])
+		semReq.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(semReq.SemanticManifest)
+		refreshSemanticProgressForTest(t, &semReq)
+		semP, err := runtimeSemanticPlanProviderRequest(semReq)
+		if err != nil {
+			t.Fatalf("%s semantic render: %v", ws, err)
+		}
+		if err := validateRuntimeSemanticContextIntegrity(semReq.SemanticContext, semReq.SemanticManifest, 0, nil, nil, semP.ContextBudget, semP.PromptContext); err != nil {
+			t.Fatalf("%s semantic integrity: %v", ws, err)
+		}
+
+		cr := makeTestChangeReviewContext(ws, run)
+		// Normalize Current/Changes content to identical bodies too while keeping ws identity.
+		bodyIdent := "shared assessment body\n" + strings.Repeat("line\n", 20)
+		fIdent := makeTestReviewFile("main.go", bodyIdent)
+		opIdent := runtimecontract.RuntimeOperation{
+			ID: "op-ident", Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{"main.go"},
+			Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &fIdent.Content}},
+		}
+		cr.Current = []runtimecontract.RuntimeValidationInputReviewFile{fIdent}
+		cr.Changes = []runtimecontract.RuntimeChangeReviewOperation{{
+			Operation: opIdent, OperationHash: runtimecontract.StableRuntimeOperationHash(opIdent),
+			ExecutionKey: "key-ident", Fence: 1, DispatchID: "disp-ident", OperationID: opIdent.ID,
+			OwnerModuleID: runtimecontract.RuntimeModuleFile, ReceiptRef: "rcpt-ident", ReceiptHash: "rh-ident",
+			TargetRef: "main.go", AfterHash: fIdent.ContentHash,
+		}}
+		assReq := buildAssessmentRequestForCacheTest(
+			t, ws, run, "focus-shared", "cwi-shared", "ev-shared",
+			[]string{runtimecontract.EvidenceKindStateChange}, "workorch://op/shared", cr,
+		)
+		assP, err := runtimeProviderRequest(assReq)
+		if err != nil {
+			t.Fatalf("%s assessment render: %v", ws, err)
+		}
+		if err := validateRuntimeCandidateContextIntegrity(assReq.DefinitionContext, assReq.CandidateContext, assReq.CandidateManifest, 0, nil, assP.ContextBudget, assP.PromptContext); err != nil {
+			t.Fatalf("%s assessment integrity: %v", ws, err)
+		}
+		return workspaceResult{ws: ws, semReq: semReq, semProvider: semP, assReq: assReq, assProvider: assP}
+	}
+
+	results := make([]workspaceResult, 2)
+	pairs := []struct {
+		ws  common.WorkspaceID
+		run common.RunID
+	}{{"ws-alpha", "run-alpha"}, {"ws-beta", "run-beta"}}
+	t.Run("render", func(t *testing.T) {
+		for i, pair := range pairs {
+			i, pair := i, pair
+			t.Run(string(pair.ws), func(t *testing.T) {
+				t.Parallel()
+				results[i] = buildWS(t, pair.ws, pair.run)
+			})
+		}
+	})
+	resA, resB := results[0], results[1]
+
+	if responsesPromptCacheKey(resA.semProvider) == responsesPromptCacheKey(resB.semProvider) {
+		t.Fatalf("workspaces shared semantic prompt_cache_key: %q", responsesPromptCacheKey(resA.semProvider))
+	}
+	if responsesPromptCacheKey(resA.assProvider) == responsesPromptCacheKey(resB.assProvider) {
+		t.Fatalf("workspaces shared assessment prompt_cache_key: %q", responsesPromptCacheKey(resA.assProvider))
+	}
+
+	// Swapping ws-alpha C3 into ws-beta fails integrity for both semantic and assessment paths.
+	mixedSem := cloneProviderRequestForTest(resB.semProvider)
+	mixedSem.PromptContext.Sections[3].Content = resA.semProvider.PromptContext.Sections[3].Content
+	if err := validateRuntimeSemanticContextIntegrity(resB.semReq.SemanticContext, resB.semReq.SemanticManifest, 0, nil, nil, mixedSem.ContextBudget, mixedSem.PromptContext); err == nil {
+		t.Fatal("cross-workspace semantic C3 mix was accepted")
+	}
+
+	mixedAss := cloneProviderRequestForTest(resB.assProvider)
+	mixedAss.PromptContext.Sections[3].Content = resA.assProvider.PromptContext.Sections[3].Content
+	if err := validateRuntimeCandidateContextIntegrity(resB.assReq.DefinitionContext, resB.assReq.CandidateContext, resB.assReq.CandidateManifest, 0, nil, mixedAss.ContextBudget, mixedAss.PromptContext); err == nil {
+		t.Fatal("cross-workspace assessment C3 mix was accepted")
+	}
+}

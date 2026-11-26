@@ -14,7 +14,7 @@ type runtimeCandidateWorkFileRef struct {
 	Source   string `json:"source"`
 }
 
-const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.implementationWorkContent.snapshots[snapshot].Content with the exact source path in this request's C3 generation corpus or operationContracts inputRevision input files. Target, hash and complete bytes must match. Expand workFileRefs first, then changeReviewFileRefs (which may reference the expanded C4 work snapshots), then changeReviewBaselineRefs and changeReviewValueRefs. No external lookup or cycles are allowed. Restore all original inputs and operations before proposing changes; references grant no execution or validation credit."
+const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.implementationWorkContent.snapshots[snapshot].Content with the exact source path in this request's C3 generation corpus or operationContracts inputRevision input files. Target, hash and complete bytes must match. No external lookup or cycles are allowed. Restore all original inputs and operations before proposing changes; references grant no execution or validation credit."
 
 const runtimeCandidateTargetSnapshotReferenceRule = "targetSnapshotRefs replace only empty C3.context.resources.targetSnapshots[snapshot].Content with the exact source path in this request's C3 generation corpus or operationContracts inputRevision input files. Target, contentHash and complete bytes must match."
 
@@ -129,19 +129,7 @@ func runtimeCandidateInputRevisionSourcesMatch(manifest rc.RuntimeCandidateContr
 }
 
 func compactRuntimeCandidateFiles(tail *runtimeCandidateExecutionTailProjection, sources []runtimeChangeReviewBodySource) {
-	// Capture the complete work sources before replacing their bodies. The
-	// decoder restores work before using it as a review source.
-	reviewSources := append(changeReviewBodySources(candidateReviewWorkSource(tail), "C4.implementationWorkContent", nil, ""), sources...)
-	tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs = compactChangeReviewBaselinesAndValues(tail.ChangeReview, reviewSources)
-	tail.ChangeReviewFileRefs = compactChangeReviewFiles(tail.ChangeReview, reviewSources)
 	compactRuntimeCandidateWorkFiles(tail, sources)
-}
-
-func candidateReviewWorkSource(tail *runtimeCandidateExecutionTailProjection) *rc.RuntimeImplementationWorkContent {
-	if tail.ImplementationWorkContent == nil {
-		return nil
-	}
-	return &rc.RuntimeImplementationWorkContent{Snapshots: tail.ImplementationWorkContent.Snapshots}
 }
 
 func compactRuntimeCandidateWorkFiles(tail *runtimeCandidateExecutionTailProjection, sources []runtimeChangeReviewBodySource) {
@@ -196,9 +184,9 @@ func expandRuntimeCandidateWorkFiles(tail *runtimeCandidateExecutionTailProjecti
 	return nil
 }
 
-func runtimeCandidatePromptBodySources(prompt *models.PromptContext) ([]runtimeChangeReviewBodySource, error) {
+func runtimeCandidateAuthorityFromPrompt(prompt *models.PromptContext) (*runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, bool, error) {
 	if prompt == nil {
-		return nil, fmt.Errorf("file references lack request")
+		return nil, nil, false, fmt.Errorf("file references lack request")
 	}
 	var authority struct {
 		Context        runtimeCandidateAuthorityProjection      `json:"context"`
@@ -210,33 +198,55 @@ func runtimeCandidatePromptBodySources(prompt *models.PromptContext) ([]runtimeC
 			continue
 		}
 		if err := json.Unmarshal([]byte(s.Content), &authority); err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
 		count++
 	}
-	if count != 1 {
-		return nil, fmt.Errorf("file references require unique C3")
+	if count > 1 {
+		return nil, nil, false, fmt.Errorf("file references require unique C3")
 	}
-	return runtimeCandidateAuthorityBodySources(authority.OutputContract, authority.Context.ValidationGenerationContexts), nil
+	if count == 0 {
+		return nil, nil, false, nil
+	}
+	return &authority.Context, &authority.OutputContract, true, nil
 }
 
 // The renderer, integrity gate, metrics and correction composition all expand
 // the same encoding, in the same order, without rebuilding owner authority.
 func expandRuntimeCandidateFiles(tail *runtimeCandidateExecutionTailProjection, prompt *models.PromptContext) error {
-	var sources []runtimeChangeReviewBodySource
-	if len(tail.WorkFileRefs)+len(tail.ChangeReviewFileRefs)+len(tail.ChangeReviewBaselineRefs)+len(tail.ChangeReviewValueRefs) != 0 {
-		var err error
-		sources, err = runtimeCandidatePromptBodySources(prompt)
-		if err != nil {
+	if tail.ChangeReview != nil {
+		return fmt.Errorf("candidate changeReview must use C4.changeReviewRef pointing to C3.context.changeReview")
+	}
+	hasWorkRefs := len(tail.WorkFileRefs) != 0 || tail.ReferenceRule != ""
+	authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt)
+	if err != nil {
+		return err
+	}
+	if hasWorkRefs {
+		if !hasC3 {
+			return fmt.Errorf("file references require unique C3")
+		}
+		sources := runtimeCandidateAuthorityBodySources(*outputContract, authCtx.ValidationGenerationContexts)
+		if err := expandRuntimeCandidateWorkFiles(tail, sources); err != nil {
 			return err
 		}
 	}
-	if err := expandRuntimeCandidateWorkFiles(tail, sources); err != nil {
+	if tail.ChangeReviewRef == "" {
+		if hasC3 && authCtx.ChangeReview != nil {
+			return fmt.Errorf("missing C4.changeReviewRef for C3.context.changeReview")
+		}
+		return nil
+	}
+	if tail.ChangeReviewRef != candidateChangeReviewRef {
+		return fmt.Errorf("unsupported candidate changeReview reference %q", tail.ChangeReviewRef)
+	}
+	if !hasC3 || authCtx.ChangeReview == nil {
+		return fmt.Errorf("candidate changeReview reference %q missing C3.context.changeReview", tail.ChangeReviewRef)
+	}
+	cr, err := expandCandidateAuthorityChangeReview(authCtx.ChangeReview)
+	if err != nil {
 		return err
 	}
-	sources = append(changeReviewBodySources(candidateReviewWorkSource(tail), "C4.implementationWorkContent", nil, ""), sources...)
-	if err := expandChangeReviewFiles(tail.ChangeReview, tail.ChangeReviewFileRefs, sources); err != nil {
-		return err
-	}
-	return expandChangeReviewBaselinesAndValues(tail.ChangeReview, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, sources)
+	tail.ChangeReview = cr
+	return nil
 }

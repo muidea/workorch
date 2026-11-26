@@ -48,7 +48,21 @@ func (w *runtimeImplementationIntentPayload) compile(m RuntimeSemanticPlanManife
 	if work == nil || work.Scope.Content == nil {
 		return nil, fmt.Errorf("implementation intent lacks frozen current work content")
 	}
-	i := &RuntimeImplementationIntent{DeclarationRef: declaration, ContentHash: work.Scope.Content.Hash(), Uncertainty: w.Uncertainty.Clone(), DependencyTargetRefs: w.DependencyTargetRefs, RemainingWork: w.RemainingWork, Reason: w.Reason, RequirementReviews: w.RequirementReviews, SelectedRequirementRefs: w.SelectedRequirementRefs}
+	var uncertainty *RuntimeImplementationUncertainty
+	if w.Uncertainty != nil {
+		uncertainty = w.Uncertainty.Clone()
+		uncertainty.TargetRefs = cloneNonEmptySlice(uncertainty.TargetRefs)
+	}
+	i := &RuntimeImplementationIntent{
+		DeclarationRef:          declaration,
+		ContentHash:             work.Scope.Content.Hash(),
+		Uncertainty:             uncertainty,
+		DependencyTargetRefs:    cloneNonEmptySlice(w.DependencyTargetRefs),
+		RemainingWork:           w.RemainingWork,
+		Reason:                  w.Reason,
+		RequirementReviews:      cloneNonEmptySlice(w.RequirementReviews),
+		SelectedRequirementRefs: cloneNonEmptySlice(w.SelectedRequirementRefs),
+	}
 	if p := w.PreviousRoundReview; p != nil {
 		if work.PreviousRound == nil {
 			return nil, fmt.Errorf("previous review has no frozen preceding round")

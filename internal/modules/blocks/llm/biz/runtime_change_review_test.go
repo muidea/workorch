@@ -74,7 +74,7 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &expanded); err != nil {
 		t.Fatal(err)
 	}
-	reviewSources := changeReviewBodySources(r.SemanticContext.WorkContext.Content, "C3.workContext.content", nil, "")
+	reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(p.PromptContext.Sections[3].Content))
 	if err := expandChangeReviewFiles(expanded.ChangeReview, expanded.ChangeReviewFileRefs, reviewSources); err != nil {
 		t.Fatal(err)
 	}
@@ -457,12 +457,12 @@ func TestChangeReviewCompactsAndValidatesExcludedReviewSnapshots(t *testing.T) {
 	}
 	foundReviewRef := false
 	for _, ref := range tail.ChangeReviewFileRefs {
-		if ref.Source == "C3.workContext.content.reviewSnapshots[0].Content" {
+		if strings.HasPrefix(ref.Source, "C3.sharedFiles[") && strings.HasSuffix(ref.Source, "].content") && tail.ChangeReview.Current[ref.Current].TargetRef == target {
 			foundReviewRef = true
 		}
 	}
 	if !foundReviewRef {
-		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.workContext.content.reviewSnapshots[0].Content", tail.ChangeReviewFileRefs)
+		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.sharedFiles[*].content for %s", tail.ChangeReviewFileRefs, target)
 	}
 	if err := validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext); err != nil {
 		t.Fatalf("validateRuntimeSemanticContextIntegrity rejected ReviewSnapshots ChangeReview: %v", err)

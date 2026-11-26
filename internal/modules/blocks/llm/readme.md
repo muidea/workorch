@@ -332,10 +332,9 @@ Source observations never authorize writing another target, skipping review or c
 ### Semantic shared work rendering
 
 The sole current `semantic/shared-work` encoding is sealed by the Orchestrator; the adapter rejects other encodings. C0-C2, their roles, and their actual stable prefix remain unchanged for the same
-sealed Profile. Complete current work content and prior rounds move to volatile user C3 `workContext`, before planStep,
-schema and generation identity. C4 uses the closed local `workContextRef="C3.workContext"` and retains complete budgets,
+sealed Profile. Shared workspace/validation/work file bodies move once into canonical sorted `C3.sharedFiles` (ascending `(targetRef, contentHash, content)`) paired with typed `C3.sharedFileRefs` across `work_snapshot`, `work_review_snapshot`, `input_revision`, `generation`, and `input_review`, keeping `C3.workContext` complete while separating file bodies from per-CWI metadata, `planStep`, `schema`, and generation identity. C4 uses the closed local `workContextRef="C3.workContext"` and retains complete budgets,
 coverage progress, execution history, feedback and correction context. This location is not a stable authority tier.
-Current content appears once; source arrays and raw bodies remain complete. `content.Snapshots` carries ordered TargetRef/Content bodies; `content.SnapshotObservations` carries every original metadata value at the same index/target with empty Content. When a preceding completed round modified a currently excluded protected target via `InputRevision`, `content.reviewSnapshots` / `content.reviewSnapshotObservations` mirror that wire layout read-only strictly for `PreviousRoundReview` and `ChangeReview` while `excludedTargetRefs` write exclusion stays intact. The decoder restores exact TargetSnapshot values, rejecting missing, mixed or foreign observations. The first C3 boundary ends after all snapshot bodies, before observation metadata and manifest revision. Metadata is not discarded or silently refreshed.
+Current content appears once; source arrays and raw bodies remain complete. `content.Snapshots` carries ordered TargetRef/empty-Content slots resolved via `C3.sharedFiles/sharedFileRefs` and `content.SnapshotObservations` carries every original metadata value at the same index/target with empty Content. When a preceding completed round modified a currently excluded protected target via `InputRevision`, `content.reviewSnapshots` / `content.reviewSnapshotObservations` mirror that wire layout read-only strictly for `PreviousRoundReview` and `ChangeReview` while `excludedTargetRefs` write exclusion stays intact. The decoder restores exact `sharedFiles` slots and TargetSnapshot values, rejecting missing, unsorted, duplicate, orphan, mixed or foreign entries/observations. The first C3 boundary ends after `C3.sharedFiles`, followed by `workContext` (when present) or the manifest generation/owner-catalog prefix (before `coverageItems`/`failureInputReviewSubjectHash`/`hash`/`proofObligations`/`implementationPurpose`), then full C3 authority. Metadata is not discarded or silently refreshed.
 
 Prior-round targets use an inline complete `value`, or `receiptSequence` referencing the same dispatch in C4 execution history,
 only after exact field equality (operation, ordered targets, receipt identity/hash, before/after hashes and changed) is proved.
@@ -346,8 +345,7 @@ Hashes, local references, compressed byte count and cache reuse never grant owne
 No cross-request cache or mutable global dictionary is introduced; Workspace/Profile differences remain in their own inputs.
 Native transport schema and local decoder retain the complete current source contract.
 
-Regressions: `runtime_semantic_shared_work_test.go` covers exact expansion, inline old receipts, tampering, cross-stage prefix,
-stable C1/C2, and concurrent unrelated projects. `runtime_implementation_progress_test.go` tests original-set
+Regressions: `runtime_semantic_shared_work_test.go`, `runtime_semantic_local_refs_test.go`, and `runtime_c3_c4_cache_alignment_test.go` cover `C3.sharedFiles` expansion, prefix alignment across `coverage_order(work)`/`proof_batch`/`need_assessment`, inline old receipts, tampering, stable C1/C2, and concurrent unrelated projects. `runtime_implementation_progress_test.go` tests original-set
 coverage and purpose consistency; owner tests exercise real File rounds with per-event CAS/reload. These deterministic
 checks do not establish upstream cached-token gains or model semantic sufficiency; both still need deployment observation.
 
@@ -368,9 +366,8 @@ proof planning/review 保留匹配 CWI 的完整 corpus，并使用观察指令�
 ### 请求去重、冻结与物理复用边界
 
 C1 的 Goal/DoD 保持完整 inline；inventory 中逐 bytes 相等的长原文使用同一 C1 内闭合引用，来源与义务身份不变。
-C3 中 input revision 与当前快照、generation context 中相同来源文件、previousRound 与 priorRounds 中相同原意图
-分别在精确 target/hash/bytes 或完整结构相等后共享；不同前后像、版本或作用域绝不合并。完整展开后通过原 integrity
-门禁，未知、混合、缺失、循环或错域引用拒绝；原始 owner 数据与完整历史不被改写。
+C3 中 semantic 请求统一将工作正文（`work_snapshot`/`work_review_snapshot`）、`input_revision`、generation context 与 `input_review` 中相同来源文件在精确 `(targetRef, contentHash, content)` 相等后去重并升序合入 `C3.sharedFiles`（配对 `C3.sharedFileRefs`），`previousRound` 与 `priorRounds` 中相同原意图在精确结构相等后共享 `intentRefs`；不同前后像、版本或作用域绝不合并。完整展开后通过原 integrity
+门禁，未知、无序、孤立、重复、混合、缺失、循环或错域引用拒绝；原始 owner 数据与完整历史不被改写。
 
 普通 coverage order 只表达顺序规则，不要求 schema 禁止的 implementationIntent，也不附加实施正文；purpose 与 proof
 保持各自适用的语义合同。验证输入 review 只携带实际存在的 lineage 规则，独立语义审查与原验收范围保持完整。
@@ -380,9 +377,8 @@ C3 中 input revision 与当前快照、generation context 中相同来源文件
 不再按可变内容重渲染。correction 仅换原合同允许的 C4/C5，复用原 C0–C3/schema/消息块/key。预检无物理调用身份；
 真实提交及 native usage 仍按原 logical/physical identity 关联。
 
-新 semantic C3 在完整 snapshot bodies、workContext 及完整 authority 末尾按适用情况分段，operations 在完整 C3 末尾请求断点；
-拼接文本逐字节保持原角色。C4 可用 workFileRefs 精确引用本请求 C3 的同 target/hash/bytes corpus 文件，
-render gate 先闭合展开，再分别对原 corpus 与 frozen work source 逐值反证；不同前像不共享。
+新 semantic C3 在完整 `C3.sharedFiles` 末尾、`workContext`（若存在）或 `manifest` 易变字段前（`ownerCatalogs`/`validationGenerationContexts` 之后、`coverageItems`/`failureInputReviewSubjectHash`/`hash`/`proofObligations`/`implementationPurpose` 之前）及完整 authority 末尾按适用情况分段；operations C3 在 `context.changeReview`（若存在）或 `context.activation` 末尾、`outputContract` 末尾（`decision`/`transaction` 之前）及完整 C3 末尾分段（含 C2 在内总断点不超过 4 处）；拼接文本逐字节保持原角色。`need_state_change` 的 C4 可用 `workFileRefs` 精确引用本请求 C3 的同 target/hash/bytes corpus 文件，`need_assessment` 的 `changeReview` 留在 `C3.context.changeReview` 并由 `C4.changeReviewRef="C3.context.changeReview"` 引用；
+render gate 先闭合展开，再分别对原 corpus 与 frozen source 逐值反证；不同前像不共享。
 C0–C2 前缀隔离不变；requested hint 与 effective unknown 分开，不能据客户端断点声称网关已生效。section 统计记录
 body/expanded bytes、本地引用数及闭合组件字段 bytes，经原 usage/event/projection 链路展示，不导出任意业务 JSON key。
 不增加估算预算、跨 Workspace 字典或结果缓存。native tokens、费用和模型重复评测尚需部署验证。
@@ -462,26 +458,24 @@ owner 声明的 `EvaluationScope=input_semantics` 同样完整保留在 C3。该
 生成、修订、独立输入审查和 assessment 使用同一职责说明：native input 证明实际行为，原 lineage owner
 消费自己的 receipt/终态 join；assessment 从原判据及完整适用变更事实判断必要性/最小性。输入映射不授 credit。
 
-C4 `changeReview` 消费 Orchestrator 编译的 request-local 当前正文及原变更链，包含 recent history 之外的辅助 effect。
-适用阶段由闭合合同门禁严格限定：`operations` 仅 `need_assessment`（`RuntimeCandidateChangeReviewApplicable`）携带，`need_state_change`、`need_validation`、`need_governance` 均排除并 fail-closed；`semantic` 仅 `WorkContext != nil` 的工作审查阶段（`RuntimeSemanticChangeReviewApplicable`：有 `WorkContext` 的 `proof_batch` 与 `PurposeChoiceOnly` `coverage_order`）携带，普通 `coverage_order` 与无 `WorkContext` 的 `proof_batch` 均排除并拒绝混入。
-不重建 owner authority，也不把正文或回执存在当验收结论。`changeReviewFileRefs` 只可引用本冻结请求中相同
+operations `need_assessment` 将 Orchestrator 编译的 request-local 当前正文及原变更链（含 recent history 之外的辅助 effect）置于 `C3.context.changeReview`（内部可用 `changeReviewBaselineRefs`/`changeReviewValueRefs`），`C4.changeReviewRef="C3.context.changeReview"` 指向该对象，不再使用 `C4.changeReviewFileRefs` 或内联 `C4.changeReview`；semantic `WorkContext != nil` 的工作审查阶段（有 `WorkContext` 的 `proof_batch` 与 `PurposeChoiceOnly` `coverage_order`）继续在 C4 携带 `changeReview` 与 `changeReviewFileRefs`（引用 `C3.sharedFiles`）。
+适用阶段由闭合合同门禁严格限定：`operations` 仅 `need_assessment`（`RuntimeCandidateChangeReviewApplicable`）携带，`need_state_change`、`need_validation`、`need_governance` 均排除并 fail-closed；`semantic` 仅 `WorkContext != nil` 的工作审查阶段（`RuntimeSemanticChangeReviewApplicable`）携带，普通 `coverage_order` 与无 `WorkContext` 的 `proof_batch` 均排除并拒绝混入。
+不重建 owner authority，也不把正文或回执存在当验收结论。`changeReviewFileRefs` 只可引用 semantic 冻结请求 `C3.sharedFiles` 中相同
 目标/hash/原文的正文；渲染后完整展开逐值检查，缺源、错域、篡改或丢引用在 provider 前拒绝。
 动态事实不进入 C0-C2；semantic 常驻 `planning` Soul 置于 `C2.capability-contract`（随 `C2` 稳定前缀缓存复用，`operations` 阶段 Soul 仍保留在 `C3.runtime-authority`），且 C3 schema `properties` 将动态 `prospectiveConstraintRefs` 置于尾段（与 `manifestHash`/`wireContractHash`/`requiredOperationRef`/`batchId`/`batchSequence` 同属尾部）以稳定前缀。
-C3 内部分层按变化频率排序：`semantic-shared` 将 `manifest` 置于 `schema` 之前、`manifest` 将 `validationGenerationContexts` 置于 `hash`/`ownerCatalogs`/`proofObligations` 之前，`semanticManifestGenerationPrefixEnd` 在 `hash`/`ownerCatalogs`/`proofObligations` 前分段；`operations/context` 将 `validationGenerationContexts` 紧接 `activation` 置于 `implementationIntent`/`resources`/`evidenceRevision`/`focus` 之前；两者的 `validationGenerationContexts[]` 均将 `context` 置于 `catalogSnapshotId`/`requirementHashes` 之前并保留 `ObservedRevision` 与 `contentHash` 后置。
+C3 内部分层按变化频率排序：`semantic-shared` 将 `sharedFiles`/`referenceRule` 置于 `workContext`/`manifest`/`schema` 之前、`manifest` 将 `ownerCatalogs` 与 `validationGenerationContexts` 置于 `coverageItems`/`failureInputReviewSubjectHash`/`hash`/`proofObligations`/`implementationPurpose` 之前，`semanticManifestGenerationPrefixEnd` 也在这些易变字段前分段；`operations/context` 将 `activation`、`validationGenerationContexts`、`changeReview` 依次前置，位于 `requiredEffectScopes`/`requiredEvidenceKinds`/`implementationIntent`/`validationProofPreparations`/`allowedAcceptedEvidenceRefs`/`resources`/`evidenceRevision`/`focus` 之前；两者的 `validationGenerationContexts[]` 均将 `context` 置于 `catalogSnapshotId`/`requirementHashes` 之前并保留 `ObservedRevision` 与 `contentHash` 后置。
 actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存收益。
 恢复继续使用原冻结请求，不读取新正文来改写旧输入。
 
-operations 的闭合正文来源包括 C3 `context.validationGenerationContexts` 和本次
+`need_state_change` 的闭合正文来源包括 C3 `context.validationGenerationContexts` 和本次
 `outputContract.operationContracts[].inputRevision` 的适用输入文件（semantic review 的
 `Binding.InputReview.Files` 或 structural maintenance 的 `ownerObservation.Files`）。C3 原文件、完整报告与原 recipe
-仍 inline；`workFileRefs` 以 `snapshot + source` 精确复用 C3 正文，不接受外部 JSON 路径查询。
-`changeReviewFileRefs` 还可复用本次 C4 工作 snapshots；展开顺序固定为 C3 来源→work→changeReview→operation value，
-故不允许 work 自引用、review 循环或反向引用。只有 target/hash/正文逐值相等才复用，不把历史前像与新 revision 合并。
+仍 inline；`workFileRefs` 以 `snapshot + source` 精确复用 C3 正文，不接受外部 JSON 路径查询；`need_assessment` 的 `C4.changeReviewRef` 必须严格指向 `C3.context.changeReview`，展开 `changeReviewBaselineRefs`/`changeReviewValueRefs` 时按 change/parameter 顺序校验。只有 target/hash/正文逐值相等才复用，不把历史前像与新 revision 合并。
 同一解码实现供完整性门禁、actual/expanded bytes 审计和 correction 原 C3/新 C4 组合使用；原 report、recipe、文件与
 来源身份须逐值等于 sealed manifest 的 provider 投影，此检查不重新裁决已提交的语义报告。
 Orchestrator 原 scope 与依赖成员继续完整保留：selected work body 和 change-review corpus 的责任不同，不因只改两个目标
 就删除其它适用依赖。只有新请求采用当前编码；已冻结 Messages/CacheKey、同请求恢复和旧执行事实不重渲染、不迁移。
-回归：`runtime_candidate_file_refs_test.go`、`runtime_input_applicability_test.go`、`runtime_provider_input_test.go`。
+回归：`runtime_candidate_file_refs_test.go`、`runtime_input_applicability_test.go`、`runtime_provider_input_test.go`、`runtime_c3_c4_cache_alignment_test.go`。
 
 
 ### 阶段历史与同请求操作值复用

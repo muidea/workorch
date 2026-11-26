@@ -60,18 +60,27 @@ func sectionMessages(request llmmodels.ProviderRequest, prefixOnly bool) []respo
 			// New blocks concatenate exactly; old frozen messages are never rebuilt.
 			ends := []int{}
 			if section.ID == "C3.semantic-authority" {
-				if end := semanticContentPrefixEnd(section.Content); end > 0 {
+				if end := semanticSharedFilesPrefixEnd(section.Content); end > 0 {
 					ends = append(ends, end)
-				}
-				if end := semanticWorkPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-					ends = append(ends, end)
-				}
-				if len(ends) == 0 {
-					if end := semanticManifestPrefixEnd(section.Content); end > 0 {
+					if workEnd := semanticWorkPrefixEnd(section.Content); workEnd > end {
+						ends = append(ends, workEnd)
+					} else if manifestEnd := semanticManifestGenerationPrefixEnd(section.Content); manifestEnd > end {
+						ends = append(ends, manifestEnd)
+					}
+				} else {
+					if end := semanticContentPrefixEnd(section.Content); end > 0 {
 						ends = append(ends, end)
 					}
-					if end := semanticManifestGenerationPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+					if end := semanticWorkPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
 						ends = append(ends, end)
+					}
+					if len(ends) == 0 {
+						if end := semanticManifestPrefixEnd(section.Content); end > 0 {
+							ends = append(ends, end)
+						}
+						if end := semanticManifestGenerationPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+							ends = append(ends, end)
+						}
 					}
 				}
 			} else if section.ID == "C3.runtime-authority" {
@@ -227,6 +236,11 @@ func jsonFieldRange(content, field string) (start, end int) {
 	return
 }
 
+func semanticSharedFilesPrefixEnd(content string) int {
+	_, end := jsonFieldRange(content, "sharedFiles")
+	return end
+}
+
 func semanticContentPrefixEnd(content string) int {
 	start, end := jsonFieldRange(content, "workContext")
 	if end == 0 {
@@ -252,7 +266,7 @@ func semanticManifestGenerationPrefixEnd(content string) int {
 	if mEnd == 0 {
 		return 0
 	}
-	end := jsonPrefixEndBeforeKeys(content[mStart:mEnd], "hash", "ownerCatalogs", "proofObligations")
+	end := jsonPrefixEndBeforeKeys(content[mStart:mEnd], "coverageItems", "failureInputReviewSubjectHash", "hash", "proofObligations", "implementationPurpose")
 	if end <= 0 {
 		return 0
 	}
@@ -265,6 +279,9 @@ func operationsContextStablePrefixEnd(content string) int {
 		return 0
 	}
 	ctxJSON := content[ctxStart:ctxEnd]
+	if _, crEnd := jsonFieldRange(ctxJSON, "changeReview"); crEnd > 0 && crEnd < len(ctxJSON)-1 {
+		return ctxStart + crEnd
+	}
 	if _, actEnd := jsonFieldRange(ctxJSON, "activation"); actEnd > 0 && actEnd < len(ctxJSON)-1 {
 		return ctxStart + actEnd
 	}

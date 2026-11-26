@@ -83,11 +83,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 		tail.WorkContext = nil
 		tail.WorkContextRef = semanticWorkContextRef
 	}
-	var workContent *runtimecontract.RuntimeImplementationWorkContent
-	if authority.WorkContext != nil {
-		workContent = authority.WorkContext.Content
-	}
-	reviewSources := changeReviewBodySources(workContent, "C3.workContext.content", authority.Manifest.ValidationGenerationContexts, "C3.manifest.validationGenerationContexts")
+	reviewSources := semanticSharedFileBodySourcesFromJSON(authorityJSON)
 	tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs = compactChangeReviewBaselinesAndValues(tail.ChangeReview, reviewSources)
 	tail.ChangeReviewFileRefs = compactChangeReviewFiles(tail.ChangeReview, reviewSources)
 	compactSemanticExecutionHistoryValidationRefs(&tail)
