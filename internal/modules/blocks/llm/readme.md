@@ -487,7 +487,10 @@ Orchestrator 原 scope 与依赖成员继续完整保留：selected work body �
 固定原件重放与mock transport只证明本地保真和字段映射，不证明网关已转发或远端C3缓存有效；native known/unknown/zero继续分别记录，不从断点hash推断命中。无新增cache/session/owner或执行权限。
 
 
-输入重审当前 wire 只让模型将 `validationInputReview` 置于对应 `proposals[i].validationInputReview`（`outputInstruction` 明确禁止放到文档根级），并逐 obligation 从该选中 `inputReviews[*].files[*].targetRef` 选择 canonical observed `inputTargetRefs`（禁止引用 `validationGenerationContexts`、`executionHistory` 等非审查输入路径；缺失/冲突交付依赖使用 `checks[*].dependencyTargetRefs`），check scope 由 Orchestrator compiler 取其并集，禁止回显 `checks[].inputTargetRefs`。diagnostic source 的 exact source
+输入重审与 implementation work 的易变 C3 投影与指示均不进入 C0～C2（`stablePrefixHash` 不变）：
+- `Manifest.ImplementationWorkInformation` 在 C3 分别投影至 `implementationPurpose.information`（`coverage_order`）与 `ProofObligations[].ImplementationWork.Information`（`proof_batch`），并纳入 rendering 与完整性门禁校验。
+- `InputRevision` 且 `PurposeChoiceOnly` 的 C3 `outputInstruction` 明确指导模型遵守 `ExecutionPlan.ExecutionEnvironment`（不依赖宿主受限的 user namespace 等机制，同时不得弱化原准则），并在既有测试/探针吞掉子进程 stdout/stderr 仅报通用退出码时允许先发起可维持准则的有界 `implementation_effect` 暴露完整诊断输出再判 `implementation_inconclusive`。
+- 输入重审当前 wire 只让模型将 `validationInputReview` 置于对应 `proposals[i].validationInputReview`（`outputInstruction` 明确禁止放到文档根级），并逐 obligation 从该选中 `inputReviews[*].files[*].targetRef` 选择 canonical observed `inputTargetRefs`（禁止引用 `validationGenerationContexts`、`executionHistory` 等非审查输入路径；缺失/冲突交付依赖使用 `checks[*].dependencyTargetRefs`），check scope 由 Orchestrator compiler 取其并集，禁止回显 `checks[].inputTargetRefs`。diagnostic source 的 exact source
 input 由 frozen diagnosticSources 中的 sourceIndex 解析到原 sourceRef 后绑定；模型仅可额外选择其它 observed helper/fixture 的
 `supportingInputTargetRefs`，禁止回显 source `inputTargetRefs`。完整 check/source 的语义判断、原准则、
 全部义务和消费者仍必需；内部持久化 report 保留完整引用。schema、指令与 local strict admission 使用同一当前

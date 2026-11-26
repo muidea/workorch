@@ -74,6 +74,7 @@ type runtimeSemanticImplementationWorkProjection struct {
 	Policy                       runtimecontract.RuntimeImplementationWorkPolicy         `json:"policy"`
 	Scope                        runtimeSemanticImplementationScopeProjection            `json:"scope"`
 	ExcludedTargetRefs           []string                                                `json:"excludedTargetRefs,omitempty"`
+	Information                  []runtimecontract.RuntimeImplementationWorkInformation  `json:"information,omitempty"`
 	TerminalEvidenceCredit       bool                                                    `json:"terminalEvidenceCredit"`
 }
 
@@ -363,6 +364,11 @@ func runtimeSemanticManifestForProvider(manifest runtimecontract.RuntimeSemantic
 			if err != nil {
 				return runtimeSemanticManifestProjection{}, err
 			}
+			for _, information := range manifest.ImplementationWorkInformation {
+				if information.CoverageWorkItemID == projection.ImplementationPurpose.CoverageWorkItemID {
+					projection.ImplementationPurpose.Information = append(projection.ImplementationPurpose.Information, information)
+				}
+			}
 		}
 	}
 	if step != runtimecontract.RuntimeSemanticPlanStepCoverageOrder {
@@ -381,6 +387,13 @@ func runtimeSemanticManifestForProvider(manifest runtimecontract.RuntimeSemantic
 			return runtimeSemanticManifestProjection{}, err
 		}
 		for i := range projection.ProofObligations {
+			if work := projection.ProofObligations[i].ImplementationWork; work != nil {
+				for _, information := range manifest.ImplementationWorkInformation {
+					if information.CoverageWorkItemID == work.CoverageWorkItemID {
+						work.Information = append(work.Information, information)
+					}
+				}
+			}
 			requirement := projection.ProofObligations[i].ValidationProofRequirement
 			if requirement == nil {
 				continue

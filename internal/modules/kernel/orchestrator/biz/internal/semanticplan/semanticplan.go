@@ -29,12 +29,13 @@ type ManifestIdentity struct {
 	// ValidationFailureRepair is present only after a private SM-2 CWI reopen
 	// persisted the exact typed rejection and Profile convergence. It selects
 	// the shared repair-purpose compiler; it is never synthesized here.
-	ValidationFailureRepair      *runtimecontract.RuntimeValidationFailureRepairGenerationInput
-	InputReviewInformation       []runtimecontract.RuntimeValidationInputReviewInformation
-	ImplementationIntent         *runtimecontract.RuntimeImplementationWorkIntentBinding
-	ImplementationWork           *runtimecontract.RuntimeImplementationWorkRound
-	ImplementationPurposePreview *runtimecontract.RuntimeImplementationWorkScopePreview
-	ImplementationWorkRounds     []runtimecontract.RuntimeImplementationWorkRound
+	ValidationFailureRepair       *runtimecontract.RuntimeValidationFailureRepairGenerationInput
+	InputReviewInformation        []runtimecontract.RuntimeValidationInputReviewInformation
+	ImplementationWorkInformation []runtimecontract.RuntimeImplementationWorkInformation
+	ImplementationIntent          *runtimecontract.RuntimeImplementationWorkIntentBinding
+	ImplementationWork            *runtimecontract.RuntimeImplementationWorkRound
+	ImplementationPurposePreview  *runtimecontract.RuntimeImplementationWorkScopePreview
+	ImplementationWorkRounds      []runtimecontract.RuntimeImplementationWorkRound
 }
 
 // CompileManifest is the single focused-package entry for compiling a
@@ -58,6 +59,7 @@ func CompileManifest(identity ManifestIdentity) (runtimecontract.RuntimeSemantic
 	}
 	manifest.FailureInputReview = identity.FailureInputReview.Clone()
 	manifest.InputReviewInformation = runtimecontract.RuntimeSemanticInputReviewInformationForCatalogs(identity.InputReviewInformation, manifest.OwnerCatalogs)
+	manifest.ImplementationWorkInformation = runtimecontract.RuntimeSemanticImplementationWorkInformationForObligations(identity.ImplementationWorkInformation, manifest.ProofObligations)
 	manifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(manifest)
 	if err := manifest.Validate(); err != nil {
 		return runtimecontract.RuntimeSemanticPlanManifest{}, err

@@ -1175,6 +1175,11 @@ func (c *authorityComponent) projectEligibleRuntimeFocus(ctx context.Context, wo
 			return RuntimeAggregate{}, common.ErrConflict
 		}
 	}
+	for _, retired := range aggregate.SemanticPlanning.AllHistory() {
+		if retired.Reason == runtimecontract.RuntimeSemanticPlanningRetirementImplementationWorkInformation && retired.Snapshot.Manifest != nil && retired.Snapshot.Manifest.Hash == manifestHash && retired.Snapshot.CoverageOrderDocument != nil && sameCoverageIDs(retired.Snapshot.CoverageOrderDocument.CoverageOrder, acceptedOrder) {
+			return aggregate, nil
+		}
+	}
 	projectionOrder := append([]common.CoverageWorkItemID(nil), acceptedOrder...)
 	var generationEligible []common.CoverageWorkItemID
 	semanticGenerationProjection := false

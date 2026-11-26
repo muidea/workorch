@@ -33,6 +33,9 @@ type RunInventoryItem struct {
 	ReconciliationScope       rc.RuntimeCWIReconciliationScope
 	HasRuntimeBootstrap       bool
 	HasRuntimeState           bool
+	HasReplacementIntent      bool
+	ReplacementRequestID      string
+	HasTerminalDelivery       bool
 	RuntimeStateRevision      uint64
 	ReplacementState          ReplacementIntentState
 	ReplacementRecoveryState  ReplacementRecoveryState
@@ -50,6 +53,7 @@ func InventoryFromRun(r *Run) RunInventoryItem {
 		StartedAt: r.StartedAt, EndedAt: r.EndedAt, ActivationRequestID: r.ActivationRequestID,
 		ReconciliationRequestID: r.ReconciliationRequestID, ReconciliationScope: r.ReconciliationScope,
 		HasRuntimeBootstrap: r.RuntimeBootstrap != nil, HasRuntimeState: r.RuntimeState != nil,
+		HasTerminalDelivery: r.TerminalDelivery != nil,
 	}
 	if r.RuntimeBootstrap != nil {
 		v.ActivationMemorySelection = memorycontract.CloneRecallSelectionEvidence(r.RuntimeBootstrap.Activation.MemorySelection)
@@ -62,6 +66,8 @@ func InventoryFromRun(r *Run) RunInventoryItem {
 		v.RuntimeStateRevision = r.RuntimeState.StateRevision
 	}
 	if r.ReplacementIntent != nil {
+		v.HasReplacementIntent = true
+		v.ReplacementRequestID = r.ReplacementIntent.RequestID
 		v.ReplacementState = r.ReplacementIntent.State
 		v.ReplacementRecoveryState = r.ReplacementIntent.Recovery.State
 	}

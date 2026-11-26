@@ -161,9 +161,27 @@ func CompileExecutionIntentReceipt(workspaceID common.WorkspaceID, requestID str
 	if ValidatePreparationHistoryWorkspaceID(workspaceID) != nil || !ValidExecutionIntentIdentity(requestID) {
 		return nil, common.ErrInvalidArgument
 	}
-	var found *WorkspaceExecutionIntentReceipt
+	envelopes := make([]RunPreparationEnvelope, 0, len(items))
 	for _, item := range items {
 		if item == nil || item.WorkspaceID != workspaceID || ValidateExecutionIntentReceipts(item) != nil {
+			return nil, common.ErrConflict
+		}
+		envelopes = append(envelopes, RunPreparationEnvelope{
+			ID:                      item.ID,
+			WorkspaceID:             item.WorkspaceID,
+			ExecutionIntentReceipts: item.ExecutionIntentReceipts,
+		})
+	}
+	return CompileExecutionIntentReceiptFromEnvelopes(workspaceID, requestID, envelopes)
+}
+
+func CompileExecutionIntentReceiptFromEnvelopes(workspaceID common.WorkspaceID, requestID string, items []RunPreparationEnvelope) (*WorkspaceExecutionIntentReceipt, error) {
+	if ValidatePreparationHistoryWorkspaceID(workspaceID) != nil || !ValidExecutionIntentIdentity(requestID) {
+		return nil, common.ErrInvalidArgument
+	}
+	var found *WorkspaceExecutionIntentReceipt
+	for _, item := range items {
+		if item.WorkspaceID != workspaceID {
 			return nil, common.ErrConflict
 		}
 		for _, receipt := range item.ExecutionIntentReceipts {

@@ -228,6 +228,7 @@ func validateRuntimeImplementationWorkStateComplete(definition RuntimeDefinition
 				return compileErr
 			}
 			expectedManifest.InputReviewInformation = snapshot.Manifest.InputReviewInformation
+			expectedManifest.ImplementationWorkInformation = snapshot.Manifest.ImplementationWorkInformation
 			expectedManifest.Hash = StableRuntimeSemanticPlanManifestHash(expectedManifest)
 			if !runtimeRawEqual(expectedManifest, *snapshot.Manifest) {
 				return fmt.Errorf("implementation purpose vocabulary differs from independent prior collective receipts")

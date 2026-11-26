@@ -29,28 +29,18 @@ func (r *RunRepository) readWorkspacePreparation(ctx context.Context, workspaceI
 	if err := ctx.Err(); err != nil {
 		return runmodel.WorkspacePreparationHistory{}, err
 	}
-	items, err := loadRunMap(r.path)
-	if err != nil {
-		return runmodel.WorkspacePreparationHistory{}, err
-	}
 	heads, err := loadMap[common.WorkspaceID, runWorkspacePersistenceHead](r.workspaceGenerationPath())
 	if err != nil {
 		return runmodel.WorkspacePreparationHistory{}, err
 	}
-	if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+	envelopes, err := loadRunPreparationEnvelopesForPath(r.path, workspaceID, heads, true)
+	if err != nil {
 		return runmodel.WorkspacePreparationHistory{}, err
 	}
 	head := heads[workspaceID]
-	runs := []*runmodel.Run{}
-	for _, item := range items {
-		if item.WorkspaceID == workspaceID {
-			value := item
-			runs = append(runs, &value)
-		}
-	}
-	history, err := runmodel.CompileWorkspacePreparationHistory(workspaceID, head.Generation, head.Retirement, runs)
+	history, err := runmodel.CompileWorkspacePreparationHistoryFromEnvelopes(workspaceID, head.Generation, head.Retirement, envelopes)
 	if err == nil && receipt != nil {
-		*receipt, err = runmodel.CompileExecutionIntentReceipt(workspaceID, requestID, runs)
+		*receipt, err = runmodel.CompileExecutionIntentReceiptFromEnvelopes(workspaceID, requestID, envelopes)
 	}
 	return history, err
 }

@@ -49,6 +49,7 @@ func referenceWorkStateCompilerSession(definition RuntimeDefinitionContext, fact
 				return compileErr
 			}
 			expectedManifest.InputReviewInformation = snapshot.Manifest.InputReviewInformation
+			expectedManifest.ImplementationWorkInformation = snapshot.Manifest.ImplementationWorkInformation
 			expectedManifest.Hash = StableRuntimeSemanticPlanManifestHash(expectedManifest)
 			if !reflect.DeepEqual(expectedManifest, *snapshot.Manifest) {
 				return fmt.Errorf("implementation purpose vocabulary differs from independent prior collective receipts")

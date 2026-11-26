@@ -26,9 +26,32 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 	if err = json.Unmarshal(raw, &frozen); err != nil || !reflect.DeepEqual(frozen, b) {
 		t.Fatal("frozen method changed", err)
 	}
-	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation"} {
+	baseHash := s.Hash
+	withEnv := b.Clone()
+	withEnv.InputReview.ExecutionPlan.ExecutionEnvironment = &RuntimeValidationExecutionEnvironment{
+		ProcessPrivilege:          RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:        RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace: RuntimeValidationUserNamespaceRestricted,
+		NetworkScope:              RuntimeValidationNetworkScopeHostLoopback,
+	}
+	withEnv.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*withEnv.InputReview, withEnv)
+	if withEnv.InputReview.Hash == baseHash {
+		t.Fatal("executionEnvironment did not participate in frozen subject hash")
+	}
+	if err := withEnv.InputReview.ValidateAgainstBinding(withEnv); err != nil {
+		t.Fatalf("valid executionEnvironment rejected: %v", err)
+	}
+	clonedEnv := withEnv.InputReview.ExecutionPlan.Clone()
+	clonedEnv.ExecutionEnvironment.UnprivilegedUserNamespace = RuntimeValidationUserNamespaceAllowed
+	if withEnv.InputReview.ExecutionPlan.ExecutionEnvironment.UnprivilegedUserNamespace != RuntimeValidationUserNamespaceRestricted {
+		t.Fatal("ExecutionPlan.Clone aliased ExecutionEnvironment")
+	}
+	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation", "env-privilege", "env-userns"} {
 		t.Run(arm, func(t *testing.T) {
 			v := b.Clone()
+			if arm == "env-privilege" || arm == "env-userns" {
+				v = withEnv.Clone()
+			}
 			p := v.InputReview.ExecutionPlan
 			switch arm {
 			case "timeout":
@@ -47,6 +70,10 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 				p.Stages[0].Args[0] = "different"
 			case "instrumentation":
 				p.Stages[0].Instrumentation[0] = "different"
+			case "env-privilege":
+				p.ExecutionEnvironment.ProcessPrivilege = "privileged"
+			case "env-userns":
+				p.ExecutionEnvironment.UnprivilegedUserNamespace = "bogus"
 			}
 			if v.InputReview.ValidateAgainstBinding(v) == nil {
 				t.Fatal("changed method retained original subject identity")

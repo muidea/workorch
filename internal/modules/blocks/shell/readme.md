@@ -19,7 +19,7 @@ Last Verified: 2026-09-10
 
 原始 stdout/stderr 保持本次实际取得的 bytes，不为脱敏替换，也不按命令名称删除进度行。
 通用 FailureMessage 只携带原失败阶段与退出事实，不塞入改写的工具输出；原输出仍由 owner 受限证据链保全。
-显式 OutputPreview 继续受原预览边界约束，但不进行敏感词替换，不代表完整原始输出或新的验收 credit。
+显式 `OutputPreview` 继续受原预览边界约束（当 `go test -json` 存在失败检查时优先截选失败用例与构建诊断片段，仍仅用于审计/人工排障，严禁投影进入 LLM prompt），不进行敏感词替换，不代表完整原始输出或新的验收 credit；`blocks/shell` 对省略的原始命令 stdout/stderr 仅设置 `OmittedReason = "raw_shell_command_output"` 与字节统计，不主动伪造 `Redacted = true`（`RuntimeOriginalDiagnostic` 对 `ValidationDiagnostic` 预览的既有脱敏约定仍由核心 feedback 合同负责）。
 
 ## 组件交互及合同
 
@@ -332,8 +332,8 @@ preparation/supplement 使用实际选中协议的容量和期限说明：multi-
 普通 mutation 排除全部原 project test 与 validation namespace；来源评审不开放输入维护授权。
 
 Shell 通过同一固定阶段与 native-selector compiler 发布 `InputReview.ExecutionPlan`，绑定每阶段的身份、命令、参数、插桩（包含全局注入的 `gowork_off`、`trimpath` 及各阶段对应的 `race`/`coverage_behavior`/`process_behavior`/`native_source_channel`）、
-required checks 和原总期限；仅实际准备时加入私有 scratch 路径。该计划进入 subject hash 和 C3 精确投影，
-供独立评审判断嵌套 suite 与方法是否满足原义务；它不是已执行证据或耗时保证。
+required checks 和原总期限；并通过只读主机文件探测（零子进程）附加中立的 `ExecutionEnvironment`（`ProcessPrivilege`、`WorkspaceIsolation`、`UnprivilegedUserNamespace`、`NetworkScope`）；仅实际准备时加入私有 scratch 路径。该计划进入 subject hash 和 C3 精确投影，
+供独立评审与后续 `InputRevision` 判断嵌套 suite 与环境约束是否满足原义务（不要求宿主受限的隔离原语）；它不是已执行证据或耗时保证。
 
 受控验证均以 `GOFLAGS=-trimpath`、`GOWORK=off` 在测试包目录（cwd）下运行；`workorch_validation/` 下输入须通过 `os.Getwd()` 向上定位 `go.mod`，构建与临时产物须写进 `t.TempDir()`（禁止向隔离工作区写入构建产物以免 `source drift`）。若当前隔离包下 `workorch_validation/` 文件直接调用 `runtime.Caller` 或 `runtime.CallersFrames`（含别名及点导入），结构检查与写前 postimage 检查返回 `native_check_trimpath_caller_path`，经既有 `OwnerInputRevision` 受保护维护修复，不误伤用户自有 `*_test.go`；邻近包外仅对项目自有 `*_test.go` 的禁止运行方式（如 `os.Executable`）在当前 CWI 尚未建包时发布维护请求，其它 `workorch_validation/` harness 保持隔离。
 

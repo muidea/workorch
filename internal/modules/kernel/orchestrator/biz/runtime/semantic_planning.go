@@ -57,6 +57,10 @@ func semanticManifestIdentity(aggregate RuntimeAggregate) (semanticplan.Manifest
 	if err != nil {
 		return semanticplan.ManifestIdentity{}, err
 	}
+	identity.ImplementationWorkInformation, err = RuntimeImplementationWorkInformation(aggregate)
+	if err != nil {
+		return semanticplan.ManifestIdentity{}, err
+	}
 	if identity.FailureInputReview != nil {
 		return identity, nil
 	}

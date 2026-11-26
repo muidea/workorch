@@ -1,13 +1,57 @@
 package shell
 
 import (
+	"os"
+	"runtime"
 	"slices"
+	"strings"
 
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+var (
+	shellReadProcFile = os.ReadFile
+	shellStatProcPath = os.Stat
+)
+
+func shellObserveValidationExecutionEnvironment() *rc.RuntimeValidationExecutionEnvironment {
+	env := &rc.RuntimeValidationExecutionEnvironment{
+		ProcessPrivilege:          rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:        rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace: rc.RuntimeValidationUserNamespaceUnavailable,
+		NetworkScope:              rc.RuntimeValidationNetworkScopeHostLoopback,
+	}
+	if runtime.GOOS != "linux" {
+		return env
+	}
+	observedSysctl := false
+	if raw, err := shellReadProcFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil {
+		observedSysctl = true
+		if strings.TrimSpace(string(raw)) == "1" {
+			env.UnprivilegedUserNamespace = rc.RuntimeValidationUserNamespaceRestricted
+			return env
+		}
+	}
+	if raw, err := shellReadProcFile("/proc/sys/kernel/unprivileged_userns_clone"); err == nil {
+		observedSysctl = true
+		if strings.TrimSpace(string(raw)) == "0" {
+			env.UnprivilegedUserNamespace = rc.RuntimeValidationUserNamespaceRestricted
+			return env
+		}
+	}
+	if observedSysctl {
+		env.UnprivilegedUserNamespace = rc.RuntimeValidationUserNamespaceAllowed
+		return env
+	}
+	if _, err := shellStatProcPath("/proc/self/ns/user"); err == nil {
+		env.UnprivilegedUserNamespace = rc.RuntimeValidationUserNamespaceAllowed
+	}
+	return env
+}
+
 // The same owner compiler used by dispatch supplies exact native selectors.
-// This function performs no I/O and makes no semantic sufficiency judgment.
+// It performs only read-only host sysctl file observation for environment facts,
+// launches no subprocesses, and makes no semantic sufficiency judgment.
 func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSubject, binding rc.RuntimeValidationProofRequirementBinding) (*rc.RuntimeValidationExecutionPlan, error) {
 	if len(binding.CheckAttestations) == 0 || !shellProjectObservationProtocol(binding.CheckAttestations[0].ObservationProtocolRef) {
 		return nil, nil
@@ -17,7 +61,9 @@ func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSub
 		return nil, err
 	}
 	request := RuntimeCommandRequest{Command: "go", Args: []string{"test", "-v", "./..."}, ValidationCheckAttestations: binding.CheckAttestations}
-	plan := &rc.RuntimeValidationExecutionPlan{}
+	plan := &rc.RuntimeValidationExecutionPlan{
+		ExecutionEnvironment: shellObserveValidationExecutionEnvironment(),
+	}
 	if subject.Recipe != nil {
 		if subject.Recipe.Command != "" {
 			request.Command, request.Args = subject.Recipe.Command, slices.Clone(subject.Recipe.Args)

@@ -354,7 +354,7 @@ func TestRuntimeProviderTransportRetrySM4SchedulingBackoffAndPerRequestReset(t *
 		}
 	})
 
-	t.Run("operations_exponential_backoff_progression_2s_to_60s", func(t *testing.T) {
+	t.Run("operations_exponential_backoff_progression_2s_to_120s", func(t *testing.T) {
 		ctx := context.Background()
 		hub := magicevent.NewHub(16)
 		t.Cleanup(func() { hub.Terminate(context.Background()) })
@@ -400,7 +400,9 @@ func TestRuntimeProviderTransportRetrySM4SchedulingBackoffAndPerRequestReset(t *
 			8 * time.Second,
 			16 * time.Second,
 			32 * time.Second,
-			60 * time.Second,
+			64 * time.Second,
+			2 * time.Minute,
+			2 * time.Minute,
 		}
 		cmd := orchestratorevents.DriveRuntimeCommand{WorkspaceID: initialized.Facts.WorkspaceID, RunID: initialized.Facts.RunID}
 		for idx, wantDelta := range wantDeltas {

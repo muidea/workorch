@@ -208,8 +208,12 @@ func (c *authorityComponent) commitGovernanceResolutionWithContinuationLease(
 	}
 	dependency := aggregate.ActiveDispatch.Candidate.Governance.ExternalDependency
 	inputReview := dependency.RequestedAction == runtimecontract.RuntimeValidationInputReviewInformationAction
+	implWorkInfo := dependency.RequestedAction == runtimecontract.RuntimeImplementationWorkInformationAction
 	if inputReview && !runtimeInputReviewResolutionMatches(aggregate, aggregate.SemanticPlanning, resolution) {
 		return EvidenceCommitResult{}, fmt.Errorf("%w: input-review resolution has no exact complete report", common.ErrConflict)
+	}
+	if implWorkInfo && !runtimeImplementationWorkInfoResolutionMatches(aggregate, aggregate.SemanticPlanning, resolution) {
+		return EvidenceCommitResult{}, fmt.Errorf("%w: implementation-work resolution has no exact complete inconclusive order", common.ErrConflict)
 	}
 	dispatchFacts := governancecheck.DispatchFacts{
 		DecisionState: aggregate.Decision.State, DispatchID: aggregate.ActiveDispatch.ID,
@@ -303,6 +307,11 @@ func (c *authorityComponent) commitGovernanceResolutionWithContinuationLease(
 	aggregate.ActiveDispatch = nil
 	if inputReview && resolution.Outcome == runtimecontract.RuntimeGovernanceResolutionOutcomeContinue {
 		if err := retireRuntimeInputReviewForInformation(&aggregate, resolution); err != nil {
+			return EvidenceCommitResult{}, err
+		}
+	}
+	if implWorkInfo && resolution.Outcome == runtimecontract.RuntimeGovernanceResolutionOutcomeContinue {
+		if err := retireRuntimeImplementationWorkForInformation(&aggregate, resolution); err != nil {
 			return EvidenceCommitResult{}, err
 		}
 	}

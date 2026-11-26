@@ -1868,6 +1868,9 @@ func cloneRuntimeSemanticPlanManifestRaw(in RuntimeSemanticPlanManifest) Runtime
 	out.InputReviewInformation = cloneRuntimeStateRawSlice(in.InputReviewInformation, func(item RuntimeValidationInputReviewInformation) RuntimeValidationInputReviewInformation {
 		return item
 	})
+	out.ImplementationWorkInformation = cloneRuntimeStateRawSlice(in.ImplementationWorkInformation, func(item RuntimeImplementationWorkInformation) RuntimeImplementationWorkInformation {
+		return item
+	})
 	out.CoverageItems = cloneRuntimeStateRawSlice(in.CoverageItems, func(item RuntimeCoverageItem) RuntimeCoverageItem { return cloneRuntimeCoverageItemRaw(item) })
 	out.AllowedOwnerModuleIDs = cloneRuntimeStateRawSlice(in.AllowedOwnerModuleIDs, func(item string) string { return item })
 	out.AllowedOperationKinds = cloneRuntimeStateRawSlice(in.AllowedOperationKinds, func(item string) string { return item })
@@ -2344,6 +2347,7 @@ func SnapshotSemanticPlanningLedgerWithSharedHistory(in RuntimeSemanticPlanningL
 		manifestCopy := *in.Manifest
 		manifestCopy.FailureInputReview = in.Manifest.FailureInputReview.Clone()
 		manifestCopy.InputReviewInformation = clipRuntimeStateRawSliceCap(in.Manifest.InputReviewInformation)
+		manifestCopy.ImplementationWorkInformation = clipRuntimeStateRawSliceCap(in.Manifest.ImplementationWorkInformation)
 		manifestCopy.CoverageItems = clipRuntimeStateRawSliceCap(in.Manifest.CoverageItems)
 		manifestCopy.AllowedOwnerModuleIDs = clipRuntimeStateRawSliceCap(in.Manifest.AllowedOwnerModuleIDs)
 		manifestCopy.AllowedOperationKinds = clipRuntimeStateRawSliceCap(in.Manifest.AllowedOperationKinds)

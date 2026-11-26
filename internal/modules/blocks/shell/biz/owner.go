@@ -410,7 +410,6 @@ func (m *Biz) handleShellOperation(event magicevent.Event, result magicevent.Res
 			receipt.Feedback.OriginalDiagnostic.ContentType = "text/plain"
 			receipt.Feedback.OriginalDiagnostic.OmittedReason = "raw_shell_command_output"
 			receipt.Feedback.OriginalDiagnostic.Truncated = operationResult.OutputTruncated
-			receipt.Feedback.OriginalDiagnostic.Redacted = true
 		}
 	}
 	committed, err := m.commitRuntimeOperationReceipt(event.Context(), command.WorkspaceID, command.RunID, command.Transaction.AuthoritySnapshotID, command.DispatchID, command.Execution, receipt)

@@ -147,6 +147,11 @@ func (a RuntimeAggregate) validateOwnerAggregateTransitionWithDiff(previous *Run
 			return err
 		}
 	}
+	if changedSemanticPlanning || changedGovernanceResolutions || changedFailure || diff.ImplementationWork || changedActiveDispatch {
+		if err := validateRuntimeImplementationWorkInformationAggregate(a); err != nil {
+			return err
+		}
+	}
 	changedReceiptJoinFacts := changedFactsScope || changedAcceptedEvidence || changedRejectedEvidence
 	activeHasCommittedExec := func(d *rc.RuntimeDispatchRecord) bool {
 		if d == nil {

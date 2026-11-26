@@ -269,6 +269,9 @@ func referenceDispatchReuseValidateRuntimeAggregateGovernanceLedgers(a RuntimeAg
 	if err := validateRuntimeInputReviewAggregate(a); err != nil {
 		return err
 	}
+	if err := validateRuntimeImplementationWorkInformationAggregate(a); err != nil {
+		return err
+	}
 	if err := runtimecontract.ValidateRuntimeGovernanceResolutionRecords(a.GovernanceResolutions); err != nil {
 		return err
 	}

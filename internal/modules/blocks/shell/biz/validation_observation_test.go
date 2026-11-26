@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
@@ -495,4 +497,80 @@ func equalValidationChecks(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		got := shellObserveValidationExecutionEnvironment()
+		if got == nil || got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
+			t.Fatalf("non-linux environment = %+v", got)
+		}
+		return
+	}
+	origRead := shellReadProcFile
+	origStat := shellStatProcPath
+	t.Cleanup(func() {
+		shellReadProcFile = origRead
+		shellStatProcPath = origStat
+	})
+
+	shellReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
+			return []byte("1\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted ||
+		got.ProcessPrivilege != runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost ||
+		got.WorkspaceIsolation != runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy ||
+		got.NetworkScope != runtimecontract.RuntimeValidationNetworkScopeHostLoopback {
+		t.Fatalf("restricted apparmor environment = %+v", got)
+	}
+
+	shellReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/kernel/unprivileged_userns_clone" {
+			return []byte("0\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted {
+		t.Fatalf("clone=0 environment = %+v", got)
+	}
+
+	shellReadProcFile = func(path string) ([]byte, error) {
+		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
+			return []byte("0\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceAllowed {
+		t.Fatalf("allowed sysctl environment = %+v", got)
+	}
+
+	shellReadProcFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	shellStatProcPath = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
+		t.Fatalf("unavailable sysctl/ns environment = %+v", got)
+	}
+}
+
+func TestShellGoTestJSONOutputPreviewPrioritizesFailingCheckDiagnostics(t *testing.T) {
+	var stdout strings.Builder
+	for i := 0; i < 40; i++ {
+		stdout.WriteString(fmt.Sprintf(`{"Action":"output","Package":"pkg/a","Test":"TestPass","Output":"passing-noise-%02d %s\n"}`+"\n", i, strings.Repeat("x", 64)))
+	}
+	stdout.WriteString(`{"Action":"pass","Package":"pkg/a","Test":"TestPass"}` + "\n")
+	stdout.WriteString(`{"Action":"run","Package":"pkg/a","Test":"TestFailing"}` + "\n")
+	stdout.WriteString(`{"Action":"output","Package":"pkg/a","Test":"TestFailing","Output":"EXPECTED_FAILURE_DETAIL: exit status 1 without bwrap\n"}` + "\n")
+	stdout.WriteString(`{"Action":"fail","Package":"pkg/a","Test":"TestFailing"}` + "\n")
+
+	result := RuntimeCommandResult{Stdout: stdout.String(), Stderr: "stderr tail"}
+	attachShellValidationObservation(&result, "go", []string{"test", "-json", "./..."}, "recipe", true)
+	if result.ValidationObservation == nil {
+		t.Fatal("missing validation observation")
+	}
+	preview := result.ValidationObservation.OutputPreview
+	if !strings.Contains(preview, "EXPECTED_FAILURE_DETAIL") || strings.Contains(preview, "passing-noise-00") {
+		t.Fatalf("OutputPreview did not prioritize failing test output: %q", preview)
+	}
 }

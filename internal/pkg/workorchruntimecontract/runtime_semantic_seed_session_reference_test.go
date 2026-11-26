@@ -40,6 +40,17 @@ func referenceSemanticGenerationBeforeSeedSession(raw, g RuntimeSemanticPlanning
 		if _, err := CompileRuntimeValidationInputRevisionGeneration(g); err != nil {
 			return err
 		}
+	case RuntimeSemanticPlanningRetirementImplementationWorkInformation:
+		if g.ImplementationWorkResolutionID == "" || g.InputReviewResolutionID != "" ||
+			len(g.InvalidationSignatures) != 0 || len(g.PrerequisiteIDs) != 0 || len(g.ReopenedCoverageIDs) != 0 ||
+			len(g.ReopenTriggerRefs) != 0 || len(g.ChangedCoverageIDs) != 0 || len(g.ClosureChangeTriggerRefs) != 0 ||
+			g.Snapshot.Phase != RuntimeSemanticPlanningOrderAccepted || g.Snapshot.CoverageOrderDocument == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationPurpose != RuntimeImplementationWorkPurposeInconclusive ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent.Uncertainty == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent.Uncertainty.Kind != RuntimeImplementationSemanticInformationMissing {
+			return fmt.Errorf("implementation work information retirement requires only an exact missing-information inconclusive order")
+		}
 	case RuntimeSemanticPlanningRetirementInputReviewInformation:
 		if g.InputReviewResolutionID == "" || len(g.InvalidationSignatures) != 0 || len(g.PrerequisiteIDs) != 0 || len(g.ReopenedCoverageIDs) != 0 || len(g.ReopenTriggerRefs) != 0 || len(g.ChangedCoverageIDs) != 0 || len(g.ClosureChangeTriggerRefs) != 0 {
 			return fmt.Errorf("runtime input review retirement requires only exact information resolution lineage")
@@ -64,6 +75,9 @@ func referenceSemanticGenerationBeforeSeedSession(raw, g RuntimeSemanticPlanning
 	}
 	if g.Reason != RuntimeSemanticPlanningRetirementInputReviewInformation && g.InputReviewResolutionID != "" {
 		return fmt.Errorf("runtime non-review retirement cannot carry an information resolution")
+	}
+	if g.Reason != RuntimeSemanticPlanningRetirementImplementationWorkInformation && g.ImplementationWorkResolutionID != "" {
+		return fmt.Errorf("runtime non-implementation-info retirement cannot carry an implementation-work information resolution")
 	}
 	if g.Snapshot.History != nil || g.Snapshot.HistoryArchive != nil {
 		return fmt.Errorf("runtime semantic planning generation snapshot must not contain nested history")

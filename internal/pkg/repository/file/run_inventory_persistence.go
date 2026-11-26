@@ -2,6 +2,7 @@ package file
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,20 +22,24 @@ import (
 type runInventoryPhysicalMap map[common.RunID]runInventoryPhysicalImage
 
 type runInventoryPhysicalImage struct {
-	raw               json.RawMessage
-	bootstrapRaw      json.RawMessage
-	stateRaw          json.RawMessage
-	stateSpans        *rc.RuntimeStateJSONSpans
-	alloc             []byte
-	prevAlloc         []byte
-	rawCanonical      bool
-	metadata          run.Run
-	stateRevision     uint64
-	hasState          bool
-	hasBootstrap      bool
-	memorySelection   *memorycontract.RecallSelectionEvidence
-	providerSelection *rc.ProviderInferenceSelection
-	aggregate         *run.Run
+	raw                  json.RawMessage
+	bootstrapRaw         json.RawMessage
+	stateRaw             json.RawMessage
+	stateSpans           *rc.RuntimeStateJSONSpans
+	alloc                []byte
+	prevAlloc            []byte
+	rawCanonical         bool
+	metadata             run.Run
+	stateRevision        uint64
+	hasState             bool
+	hasBootstrap         bool
+	hasReplacementIntent bool
+	replacementRequestID string
+	hasTerminalDelivery  bool
+	memorySelection      *memorycontract.RecallSelectionEvidence
+	providerSelection    *rc.ProviderInferenceSelection
+	envelope             *run.RunPreparationEnvelope
+	aggregate            *run.Run
 }
 
 func canReuseValidatedRunBootstraps(cached *run.Run, item *run.Run) bool {
@@ -86,6 +91,12 @@ type runInventoryPersistenceWire struct {
 	ReplacementIntent         inventoryJSONView
 	RetiredReplacementIntents inventoryJSONView
 	ExecutionIntentReceipts   inventoryJSONView
+	TerminalDelivery          inventoryJSONView
+}
+
+type runPreparationEnvelopeWire struct {
+	runInventoryPersistenceAlias
+	RuntimeState inventoryJSONView
 }
 
 // Projection views borrow the immutable decoder image instead of copying each
@@ -118,16 +129,25 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 			image.providerSelection = &provider
 		}
 	}
+	terminalDelivery := bytes.TrimSpace(wire.TerminalDelivery)
+	image.hasTerminalDelivery = len(terminalDelivery) > 0 && !bytes.Equal(terminalDelivery, []byte("null"))
 	replacement := bytes.TrimSpace(wire.ReplacementIntent)
 	if len(replacement) > 0 && !bytes.Equal(replacement, []byte("null")) {
 		var selected struct {
-			State    run.ReplacementIntentState
-			Recovery struct{ State run.ReplacementRecoveryState }
+			RequestID string
+			State     run.ReplacementIntentState
+			Recovery  struct{ State run.ReplacementRecoveryState }
 		}
 		if err := json.Unmarshal(replacement, &selected); err != nil {
 			return runInventoryPhysicalImage{}, err
 		}
-		image.metadata.ReplacementIntent = &run.ReplacementIntent{State: selected.State, Recovery: run.ReplacementRecoveryLease{State: selected.Recovery.State}}
+		image.hasReplacementIntent = true
+		image.replacementRequestID = selected.RequestID
+		image.metadata.ReplacementIntent = &run.ReplacementIntent{
+			RequestID: selected.RequestID,
+			State:     selected.State,
+			Recovery:  run.ReplacementRecoveryLease{State: selected.Recovery.State},
+		}
 	}
 	state := bytes.TrimSpace(wire.RuntimeState)
 	image.hasState = len(state) != 0 && !bytes.Equal(state, []byte("null"))
@@ -175,6 +195,9 @@ func (image runInventoryPhysicalImage) inventory() run.RunInventoryItem {
 	fact := run.InventoryFromRun(&image.metadata)
 	fact.HasRuntimeState, fact.RuntimeStateRevision = image.hasState, image.stateRevision
 	fact.HasRuntimeBootstrap = image.hasBootstrap
+	fact.HasReplacementIntent = image.hasReplacementIntent
+	fact.ReplacementRequestID = image.replacementRequestID
+	fact.HasTerminalDelivery = image.hasTerminalDelivery
 	fact.ActivationMemorySelection = memorycontract.CloneRecallSelectionEvidence(image.memorySelection)
 	if image.providerSelection != nil {
 		s := *image.providerSelection
@@ -288,6 +311,121 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 // Materialization occurs only for a full aggregate read/write. It consumes the
 // exact original bytes and the existing complete physical/shape gate. It never
 // rebuilds Runtime semantic authority or modifies the persisted file.
+func decodeRunPreparationEnvelopeImage(path string, id common.RunID, originals *map[common.RunID]json.RawMessage, image runInventoryPhysicalImage) (*run.RunPreparationEnvelope, error) {
+	if image.envelope != nil {
+		env := image.envelope.Clone()
+		return &env, nil
+	}
+	if image.aggregate != nil {
+		env, err := run.PreparationEnvelopeFromRun(image.aggregate)
+		if err != nil {
+			return nil, err
+		}
+		return &env, nil
+	}
+	raw := image.raw
+	if len(raw) == 0 {
+		if *originals == nil {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil, common.ErrNotFound
+				}
+				return nil, err
+			}
+			parsed := map[common.RunID]json.RawMessage{}
+			if err := json.Unmarshal(data, &parsed); err != nil {
+				return nil, err
+			}
+			*originals = parsed
+		}
+		var found bool
+		raw, found = (*originals)[id]
+		if !found {
+			return nil, common.ErrNotFound
+		}
+	}
+	var wire runPreparationEnvelopeWire
+	if err := decodeCurrentJSON(raw, &wire); err != nil {
+		return nil, err
+	}
+	item := run.Run(wire.runInventoryPersistenceAlias)
+	if item.ID != id {
+		return nil, fmt.Errorf("%w: persisted run key %q does not match id %q", common.ErrConflict, id, item.ID)
+	}
+	env, err := run.PreparationEnvelopeFromRun(&item)
+	if err != nil {
+		return nil, err
+	}
+	return &env, nil
+}
+
+func loadRunPreparationEnvelopesForPath(path string, workspaceID common.WorkspaceID, heads map[common.WorkspaceID]runWorkspacePersistenceHead, checkWatermarks bool) ([]run.RunPreparationEnvelope, error) {
+	if _, err := loadRunInventory(path); err != nil {
+		return nil, err
+	}
+	cache := mapCacheEntry(path)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	switch items := cache.items.(type) {
+	case map[common.RunID]run.Run:
+		if checkWatermarks {
+			if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+				return nil, err
+			}
+		}
+		ret := make([]run.RunPreparationEnvelope, 0, len(items))
+		for id := range items {
+			item := items[id]
+			env, err := run.PreparationEnvelopeFromRun(&item)
+			if err != nil {
+				return nil, err
+			}
+			if workspaceID == "" || env.WorkspaceID == workspaceID {
+				ret = append(ret, env)
+			}
+		}
+		return ret, nil
+	case runInventoryPhysicalMap:
+		if checkWatermarks {
+			if err := validatePersistedRunGenerationWatermarksPhysical(items, heads); err != nil {
+				return nil, err
+			}
+		}
+		var originals map[common.RunID]json.RawMessage
+		ret := make([]run.RunPreparationEnvelope, 0, len(items))
+		for id, image := range items {
+			env, err := decodeRunPreparationEnvelopeImage(path, id, &originals, image)
+			if err != nil {
+				return nil, err
+			}
+			if image.envelope == nil {
+				cached := env.Clone()
+				image.envelope = &cached
+				items[id] = image
+			}
+			if workspaceID == "" || env.WorkspaceID == workspaceID {
+				ret = append(ret, env.Clone())
+			}
+		}
+		return ret, nil
+	default:
+		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
+	}
+}
+
+func (r *RunRepository) ReadPreparationEnvelopes(ctx context.Context) ([]run.RunPreparationEnvelope, error) {
+	if ctx == nil {
+		return nil, common.ErrInvalidArgument
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return loadRunPreparationEnvelopesForPath(r.path, "", nil, false)
+}
+
 func materializeRunInventoryImages(images runInventoryPhysicalMap) (map[common.RunID]run.Run, error) {
 	items := make(map[common.RunID]run.Run, len(images))
 	for id, image := range images {

@@ -6,13 +6,57 @@ import (
 	"slices"
 )
 
+const (
+	RuntimeValidationProcessPrivilegeUnprivilegedHost = "unprivileged_host_process"
+	RuntimeValidationWorkspaceIsolationEphemeralCopy  = "ephemeral_copy_directory"
+	RuntimeValidationUserNamespaceAllowed             = "allowed"
+	RuntimeValidationUserNamespaceRestricted          = "restricted"
+	RuntimeValidationUserNamespaceUnavailable         = "unavailable"
+	RuntimeValidationNetworkScopeHostLoopback         = "host_loopback_available"
+)
+
+// RuntimeValidationExecutionEnvironment records the validation owner's observed
+// unprivileged process/host capabilities at input-observation time so downstream
+// semantic input reviews do not assume unavailable kernel isolation features.
+type RuntimeValidationExecutionEnvironment struct {
+	ProcessPrivilege          string `json:",omitempty"`
+	WorkspaceIsolation        string `json:",omitempty"`
+	UnprivilegedUserNamespace string `json:",omitempty"`
+	NetworkScope              string `json:",omitempty"`
+}
+
+func (e *RuntimeValidationExecutionEnvironment) Clone() *RuntimeValidationExecutionEnvironment {
+	if e == nil {
+		return nil
+	}
+	v := *e
+	return &v
+}
+
+func (e RuntimeValidationExecutionEnvironment) validate() error {
+	if e.ProcessPrivilege != RuntimeValidationProcessPrivilegeUnprivilegedHost ||
+		e.WorkspaceIsolation != RuntimeValidationWorkspaceIsolationEphemeralCopy ||
+		e.NetworkScope != RuntimeValidationNetworkScopeHostLoopback {
+		return fmt.Errorf("validation execution environment has unsupported host mode")
+	}
+	switch e.UnprivilegedUserNamespace {
+	case RuntimeValidationUserNamespaceAllowed,
+		RuntimeValidationUserNamespaceRestricted,
+		RuntimeValidationUserNamespaceUnavailable:
+		return nil
+	default:
+		return fmt.Errorf("validation execution environment has unsupported user-namespace state")
+	}
+}
+
 // RuntimeValidationExecutionPlan is the validation owner's declared method at
 // the input observation boundary. It is not execution evidence or a scheduler.
 // Args exclude private scratch paths; Instrumentation names those additional
 // owner observations explicitly instead of pretending they are the same run.
 type RuntimeValidationExecutionPlan struct {
-	TimeoutMillis int64
-	Stages        []RuntimeValidationPlannedStage
+	TimeoutMillis        int64
+	Stages               []RuntimeValidationPlannedStage
+	ExecutionEnvironment *RuntimeValidationExecutionEnvironment `json:",omitempty"`
 }
 
 type RuntimeValidationPlannedStage struct {
@@ -30,12 +74,18 @@ func (p RuntimeValidationExecutionPlan) Clone() RuntimeValidationExecutionPlan {
 		p.Stages[i].Instrumentation = slices.Clone(p.Stages[i].Instrumentation)
 		p.Stages[i].RequiredCheckRefs = slices.Clone(p.Stages[i].RequiredCheckRefs)
 	}
+	p.ExecutionEnvironment = p.ExecutionEnvironment.Clone()
 	return p
 }
 
 func (p RuntimeValidationExecutionPlan) validate(b RuntimeValidationProofRequirementBinding, recipe *RuntimeValidationRecipe) error {
 	if len(p.Stages) == 0 || len(p.Stages) > RuntimeValidationExecutionMaxStages || p.TimeoutMillis < 0 || recipe == nil && p.TimeoutMillis != 0 || recipe != nil && p.TimeoutMillis != recipe.TimeoutMillis {
 		return fmt.Errorf("validation execution plan lacks bounded stages or exact declared deadline")
+	}
+	if p.ExecutionEnvironment != nil {
+		if err := p.ExecutionEnvironment.validate(); err != nil {
+			return err
+		}
 	}
 	var identities []RuntimeValidationExecutionStageIdentity
 	var checks []string

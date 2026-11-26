@@ -215,8 +215,9 @@ type RuntimeSemanticPlanManifest struct {
 	// provider I/O. They prevent the semantic planner from guessing targets,
 	// selectors, constraints, recipes, or catalog revisions and then learning
 	// those facts only through a later rejection.
-	OwnerCatalogs          []RuntimeOperationAdmissibility
-	InputReviewInformation []RuntimeValidationInputReviewInformation `json:",omitempty"`
+	OwnerCatalogs                 []RuntimeOperationAdmissibility
+	InputReviewInformation        []RuntimeValidationInputReviewInformation `json:",omitempty"`
+	ImplementationWorkInformation []RuntimeImplementationWorkInformation    `json:",omitempty"`
 	// OwnerFactDependencyCatalogs seal capability-owner facts that are required
 	// to judge a prospective owner-fact acquisition but are intentionally not
 	// selectable semantic-plan vocabulary. They participate in freshness/CAS
@@ -793,6 +794,7 @@ func (m RuntimeSemanticPlanManifest) Normalized() RuntimeSemanticPlanManifest {
 	m.OwnerCatalogs = NormalizeRuntimeOperationAdmissibilities(m.OwnerCatalogs)
 	m.OwnerFactDependencyCatalogs = NormalizeRuntimeOperationAdmissibilities(m.OwnerFactDependencyCatalogs)
 	m.InputReviewInformation = append([]RuntimeValidationInputReviewInformation(nil), m.InputReviewInformation...)
+	m.ImplementationWorkInformation = append([]RuntimeImplementationWorkInformation(nil), m.ImplementationWorkInformation...)
 	return m
 }
 
@@ -909,6 +911,9 @@ func validateRuntimeSemanticPlanManifestInSession(m RuntimeSemanticPlanManifest,
 		return runtimeValidatedSemanticManifest{}, err
 	}
 	if err := validateRuntimeSemanticInputReviewInformation(m); err != nil {
+		return runtimeValidatedSemanticManifest{}, err
+	}
+	if err := validateRuntimeSemanticImplementationWorkInformation(m); err != nil {
 		return runtimeValidatedSemanticManifest{}, err
 	}
 	manifestKey := strings.TrimSpace(m.Hash)
@@ -1713,6 +1718,7 @@ func stableRuntimeSemanticPlanManifestHashCanonical(manifest RuntimeSemanticPlan
 	h := newRuntimeHashWriter()
 	writeRuntimeFailureInputReviewHash(h, manifest.FailureInputReview)
 	writeRuntimeSemanticInputReviewInformationHash(h, manifest.InputReviewInformation)
+	writeRuntimeSemanticImplementationWorkInformationHash(h, manifest.ImplementationWorkInformation)
 	writeHashString(h, RuntimeSemanticPlanManifestSchemaCurrent)
 	writeHashString(h, string(manifest.WorkspaceID))
 	writeHashString(h, string(manifest.RunID))
@@ -2566,12 +2572,13 @@ const (
 	RuntimeSemanticPlanningRetirementEligibleClosureChanged RuntimeSemanticPlanningRetirementReason = "eligible_closure_changed"
 	// An ordinary generation's complete execution focus was consumed. Other
 	// ready branches retain all original obligations and need a fresh manifest.
-	RuntimeSemanticPlanningRetirementFrontierCompleted      RuntimeSemanticPlanningRetirementReason = "planning_frontier_completed"
-	RuntimeSemanticPlanningRetirementImplementationPurpose  RuntimeSemanticPlanningRetirementReason = "implementation_purpose_selected"
-	RuntimeSemanticPlanningRetirementInputReviewInformation RuntimeSemanticPlanningRetirementReason = "input_review_information"
-	RuntimeSemanticPlanningRetirementInputRevision          RuntimeSemanticPlanningRetirementReason = "input_review_revision"
-	RuntimeSemanticPlanningRetirementFailureInputReview     RuntimeSemanticPlanningRetirementReason = "validation_failure_input_review"
-	RuntimeSemanticPlanningRetirementFailureInputReviewed   RuntimeSemanticPlanningRetirementReason = "validation_failure_input_reviewed"
+	RuntimeSemanticPlanningRetirementFrontierCompleted             RuntimeSemanticPlanningRetirementReason = "planning_frontier_completed"
+	RuntimeSemanticPlanningRetirementImplementationPurpose         RuntimeSemanticPlanningRetirementReason = "implementation_purpose_selected"
+	RuntimeSemanticPlanningRetirementImplementationWorkInformation RuntimeSemanticPlanningRetirementReason = "implementation_work_information"
+	RuntimeSemanticPlanningRetirementInputReviewInformation        RuntimeSemanticPlanningRetirementReason = "input_review_information"
+	RuntimeSemanticPlanningRetirementInputRevision                 RuntimeSemanticPlanningRetirementReason = "input_review_revision"
+	RuntimeSemanticPlanningRetirementFailureInputReview            RuntimeSemanticPlanningRetirementReason = "validation_failure_input_review"
+	RuntimeSemanticPlanningRetirementFailureInputReviewed          RuntimeSemanticPlanningRetirementReason = "validation_failure_input_reviewed"
 )
 
 // RuntimeSemanticPlanningHistoryLimit is the segment/tail size, NOT a Run
@@ -2676,12 +2683,13 @@ func (g RuntimeSemanticFeasibilityGap) Validate() error {
 // original owner observation ID and exact requirement hash, and its Required
 // snapshot retains the same immutable Definition seed.
 type RuntimeSemanticPlanningGeneration struct {
-	InputReviewResolutionID common.ResolutionID             `json:",omitempty"`
-	OwnerInputRevision      *RuntimeValidationInputRevision `json:",omitempty"`
-	RetiredAtStateRevision  uint64
-	Reason                  RuntimeSemanticPlanningRetirementReason
-	InvalidationSignatures  []string
-	PrerequisiteIDs         []string
+	InputReviewResolutionID        common.ResolutionID             `json:",omitempty"`
+	ImplementationWorkResolutionID common.ResolutionID             `json:",omitempty"`
+	OwnerInputRevision             *RuntimeValidationInputRevision `json:",omitempty"`
+	RetiredAtStateRevision         uint64
+	Reason                         RuntimeSemanticPlanningRetirementReason
+	InvalidationSignatures         []string
+	PrerequisiteIDs                []string
 	// ReopenedCoverageIDs and ReopenTriggerRefs bind a CWI-reopen retirement
 	// to the owner-local SM-2 facts that invalidated prior credit. They are
 	// audit lineage only and never select an operation or a recovery action.
@@ -2731,6 +2739,7 @@ func (g RuntimeSemanticPlanningGeneration) ValidateWithHistory(precedingHistory 
 
 func sameRuntimeSemanticPlanningGenerationShallow(a, b RuntimeSemanticPlanningGeneration) bool {
 	if a.InputReviewResolutionID != b.InputReviewResolutionID ||
+		a.ImplementationWorkResolutionID != b.ImplementationWorkResolutionID ||
 		a.OwnerInputRevision != b.OwnerInputRevision ||
 		a.RetiredAtStateRevision != b.RetiredAtStateRevision ||
 		a.Reason != b.Reason ||
@@ -2836,6 +2845,17 @@ func validateRuntimeSemanticPlanningGenerationCompleteWithHistory(raw, g Runtime
 		if _, err := CompileRuntimeValidationInputRevisionGeneration(g); err != nil {
 			return err
 		}
+	case RuntimeSemanticPlanningRetirementImplementationWorkInformation:
+		if g.ImplementationWorkResolutionID == "" || g.InputReviewResolutionID != "" ||
+			len(g.InvalidationSignatures) != 0 || len(g.PrerequisiteIDs) != 0 || len(g.ReopenedCoverageIDs) != 0 ||
+			len(g.ReopenTriggerRefs) != 0 || len(g.ChangedCoverageIDs) != 0 || len(g.ClosureChangeTriggerRefs) != 0 ||
+			g.Snapshot.Phase != RuntimeSemanticPlanningOrderAccepted || g.Snapshot.CoverageOrderDocument == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationPurpose != RuntimeImplementationWorkPurposeInconclusive ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent.Uncertainty == nil ||
+			g.Snapshot.CoverageOrderDocument.ImplementationIntent.Uncertainty.Kind != RuntimeImplementationSemanticInformationMissing {
+			return fmt.Errorf("implementation work information retirement requires only an exact missing-information inconclusive order")
+		}
 	case RuntimeSemanticPlanningRetirementInputReviewInformation:
 		if g.InputReviewResolutionID == "" || len(g.InvalidationSignatures) != 0 || len(g.PrerequisiteIDs) != 0 || len(g.ReopenedCoverageIDs) != 0 || len(g.ReopenTriggerRefs) != 0 || len(g.ChangedCoverageIDs) != 0 || len(g.ClosureChangeTriggerRefs) != 0 {
 			return fmt.Errorf("runtime input review retirement requires only exact information resolution lineage")
@@ -2860,6 +2880,9 @@ func validateRuntimeSemanticPlanningGenerationCompleteWithHistory(raw, g Runtime
 	}
 	if g.Reason != RuntimeSemanticPlanningRetirementInputReviewInformation && g.InputReviewResolutionID != "" {
 		return fmt.Errorf("runtime non-review retirement cannot carry an information resolution")
+	}
+	if g.Reason != RuntimeSemanticPlanningRetirementImplementationWorkInformation && g.ImplementationWorkResolutionID != "" {
+		return fmt.Errorf("runtime non-implementation-info retirement cannot carry an implementation-work information resolution")
 	}
 	if g.Snapshot.History != nil || g.Snapshot.HistoryArchive != nil {
 		return fmt.Errorf("runtime semantic planning generation snapshot must not contain nested history")

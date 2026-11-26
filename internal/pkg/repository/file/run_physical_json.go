@@ -108,6 +108,7 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 			}
 			img.raw = raw
 			img.rawCanonical = true
+			img.envelope = nil
 			images[id] = img
 			e.out.Write(raw)
 			continue
@@ -158,10 +159,16 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		writtenImg.metadata.RuntimeBootstrap = nil
 		writtenImg.metadata.RetiredReplacementIntents = nil
 		writtenImg.metadata.ExecutionIntentReceipts = nil
+		writtenImg.hasReplacementIntent = written.ReplacementIntent != nil
+		writtenImg.replacementRequestID = ""
+		writtenImg.hasTerminalDelivery = written.TerminalDelivery != nil
+		writtenImg.envelope = nil
 		if written.ReplacementIntent != nil {
+			writtenImg.replacementRequestID = written.ReplacementIntent.RequestID
 			writtenImg.metadata.ReplacementIntent = &run.ReplacementIntent{
-				State:    written.ReplacementIntent.State,
-				Recovery: run.ReplacementRecoveryLease{State: written.ReplacementIntent.Recovery.State},
+				RequestID: written.ReplacementIntent.RequestID,
+				State:     written.ReplacementIntent.State,
+				Recovery:  run.ReplacementRecoveryLease{State: written.ReplacementIntent.Recovery.State},
 			}
 		}
 		if written.RuntimeBootstrap != nil {

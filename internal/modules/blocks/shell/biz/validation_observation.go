@@ -106,7 +106,13 @@ func attachShellValidationObservation(output *RuntimeCommandResult, command stri
 		observation.ObservationProtocolRef = shellGoTestObservationProtocolRef
 	}
 	rawOutput := strings.Join([]string{output.Stdout, output.Stderr}, "\n")
-	if preview := strings.TrimSpace(rawOutput); preview != "" {
+	previewSource := rawOutput
+	if isGoTestJSON && output.goTestJSONFacts != nil && len(observation.FailedChecks) > 0 {
+		if failurePreview := shellFailedGoTestJSONPreview(*output.goTestJSONFacts, observation.FailedChecks, output.Stderr); failurePreview != "" {
+			previewSource = failurePreview
+		}
+	}
+	if preview := strings.TrimSpace(previewSource); preview != "" {
 		observation.OutputPreview = shellPreview(preview, 2048)
 	}
 	observation = observation.Normalized()
@@ -170,6 +176,42 @@ func shellGoTestJSONEnabled(args []string) bool {
 
 func goTestJSONValidationObservation(stdout, stderr string) runtimecontract.RuntimeValidationObservation {
 	return parseGoTestJSONFacts(stdout, stderr).Observation
+}
+
+func shellFailedGoTestJSONPreview(facts shellGoTestJSONFacts, failedChecks []string, stderr string) string {
+	failedSet := make(map[string]struct{}, len(failedChecks))
+	for _, check := range failedChecks {
+		check = strings.TrimSpace(check)
+		if check != "" {
+			failedSet[check] = struct{}{}
+		}
+	}
+	var out strings.Builder
+	for _, record := range facts.DiagnosticRecords {
+		if record.Action == "build-output" || record.Action == "" {
+			out.WriteString(record.Output)
+			if !strings.HasSuffix(record.Output, "\n") {
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		testName := strings.TrimSpace(record.Test)
+		if top, _, _ := strings.Cut(testName, "/"); top != "" {
+			if _, failed := failedSet[top]; failed {
+				out.WriteString(record.Output)
+				if !strings.HasSuffix(record.Output, "\n") {
+					out.WriteByte('\n')
+				}
+			}
+		}
+	}
+	if errText := strings.TrimSpace(stderr); errText != "" && !strings.Contains(out.String(), errText) {
+		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
+			out.WriteByte('\n')
+		}
+		out.WriteString(errText)
+	}
+	return strings.TrimSpace(out.String())
 }
 
 func parseGoTestJSONFacts(stdout, stderr string) shellGoTestJSONFacts {

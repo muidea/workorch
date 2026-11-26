@@ -66,7 +66,7 @@ func (r *workspaceScopedRunRepository) readWorkspacePreparation(ctx context.Cont
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return runmodel.WorkspacePreparationHistory{}, err
 	}
-	items := []*runmodel.Run{}
+	items := []runmodel.RunPreparationEnvelope{}
 	// ReadDir is exact, sorted and error-aware. The ordinary helper uses Glob
 	// and intentionally hides errors; it cannot establish complete history.
 	for _, entry := range entries {
@@ -84,7 +84,7 @@ func (r *workspaceScopedRunRepository) readWorkspacePreparation(ctx context.Cont
 		if !info.Mode().IsRegular() {
 			return runmodel.WorkspacePreparationHistory{}, common.ErrConflict
 		}
-		values, err := r.store.runRepo(path).List(ctx)
+		values, err := r.store.runRepo(path).ReadPreparationEnvelopes(ctx)
 		if err != nil {
 			return runmodel.WorkspacePreparationHistory{}, err
 		}
@@ -93,14 +93,14 @@ func (r *workspaceScopedRunRepository) readWorkspacePreparation(ctx context.Cont
 		if len(values) == 0 && head.Generation > 0 {
 			continue
 		}
-		if len(values) != 1 || values[0] == nil || string(values[0].ID) != entry.Name() || values[0].WorkspaceID != workspaceID {
+		if len(values) != 1 || string(values[0].ID) != entry.Name() || values[0].WorkspaceID != workspaceID {
 			return runmodel.WorkspacePreparationHistory{}, common.ErrConflict
 		}
 		items = append(items, values[0])
 	}
-	history, err := runmodel.CompileWorkspacePreparationHistory(workspaceID, head.Generation, head.Retirement, items)
+	history, err := runmodel.CompileWorkspacePreparationHistoryFromEnvelopes(workspaceID, head.Generation, head.Retirement, items)
 	if err == nil && receipt != nil {
-		*receipt, err = runmodel.CompileExecutionIntentReceipt(workspaceID, requestID, items)
+		*receipt, err = runmodel.CompileExecutionIntentReceiptFromEnvelopes(workspaceID, requestID, items)
 	}
 	return history, err
 }

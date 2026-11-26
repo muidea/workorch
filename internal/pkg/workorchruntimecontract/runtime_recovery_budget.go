@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	DefaultMaxProviderTransportAttempts           = 32
-	DefaultMaxProviderTransportAttemptsPerRequest = 8
+	DefaultMaxProviderTransportAttempts           = 64
+	DefaultMaxProviderTransportAttemptsPerRequest = 12
 	RuntimeProviderTransportBackoffBase           = 2 * time.Second
-	RuntimeProviderTransportBackoffCap            = time.Minute
+	RuntimeProviderTransportBackoffCap            = 2 * time.Minute
 	DefaultMaxOperationRecoveryAttempts           = 3
 	DefaultMaxCASReloadAttempts                   = 5
 	DefaultMaxTerminalDeliveryAttempts            = 5

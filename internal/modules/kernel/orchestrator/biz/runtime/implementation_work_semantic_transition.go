@@ -37,6 +37,34 @@ func projectImplementationPurpose(a *RuntimeAggregate) (bool, error) {
 	if err := ledger.ValidateHistoryStorage(); err != nil {
 		return false, err
 	}
+	if cwi, intent, ok := runtimeImplementationWorkInfoSubject(ledger); ok && runtimeImplementationWorkInfoBudgetAvailable(*a, cwi) {
+		dependency := runtimeImplementationWorkInfoDependency(*a, ledger)
+		if a.Facts.Failure != nil &&
+			a.Facts.Failure.Class == runtimecontract.FailureClassGovernanceDependency &&
+			a.Facts.Failure.GovernanceDependency != nil &&
+			runtimecontract.SameExternalDependency(*a.Facts.Failure.GovernanceDependency, dependency) {
+			return false, nil
+		}
+		failure := runtimecontract.FailureFact{
+			Class:                runtimecontract.FailureClassGovernanceDependency,
+			Code:                 "implementation_work_information_required",
+			Signature:            "implementation_work_information_required/" + ledger.Manifest.Hash,
+			Message:              "implementation intent review requires bounded factual clarification",
+			GovernanceDependency: &dependency,
+			OriginalDiagnostic: &runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion:   runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+				OwnerModuleID:   runtimecontract.RuntimeModuleLLM,
+				OriginalClass:   "implementation_work_observation",
+				OriginalCode:    string(runtimecontract.RuntimeImplementationWorkPurposeInconclusive),
+				OriginalMessage: intent.Reason,
+				Signature:       ledger.DocumentHash,
+			},
+		}
+		if err := replaceRuntimeFailureAuthority(&a.Facts, failure, runtimeFailureAuthorityRetire, nil); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	preview := a.ImplementationWork.ScopePreview.Clone()
 	choice := runtimecontract.RuntimeImplementationWorkPurposeChoice{CoverageWorkItemID: preview.Request.CoverageWorkItemID, ScopeRequestID: preview.Request.RequestID, SemanticManifestHash: ledger.Manifest.Hash, LogicalRequestID: ledger.LogicalRequestID, DocumentHash: ledger.DocumentHash, Purpose: ledger.CoverageOrderDocument.ImplementationPurpose}
 	a.ImplementationWork = a.ImplementationWork.Clone()

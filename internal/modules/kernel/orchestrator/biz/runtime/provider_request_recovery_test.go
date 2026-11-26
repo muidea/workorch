@@ -540,9 +540,13 @@ func TestProviderRequestRecoveryEnforcesPerRequestExhaustionAcrossDocumentKinds(
 		8 * time.Second,
 		16 * time.Second,
 		32 * time.Second,
-		60 * time.Second,
-		60 * time.Second,
-		60 * time.Second,
+		64 * time.Second,
+		2 * time.Minute,
+		2 * time.Minute,
+		2 * time.Minute,
+		2 * time.Minute,
+		2 * time.Minute,
+		2 * time.Minute,
 	}
 	for _, kind := range []runtimecontract.RuntimeProviderDocumentKind{
 		runtimecontract.RuntimeProviderDocumentOperations,
@@ -631,7 +635,7 @@ func TestProviderRequestRecoveryEnforcesPerRequestExhaustionAcrossDocumentKinds(
 			stored := terminal.CandidateRequestSessions[0]
 			if stored.State != runtimecontract.RuntimeCandidateRequestSessionTerminal ||
 				stored.TransportRetryDueAt != "" ||
-				stored.TransportOutcomes != 9 ||
+				stored.TransportOutcomes != runtimecontract.DefaultMaxProviderTransportAttemptsPerRequest+1 ||
 				terminal.Facts.Recovery.ProviderTransportAttempts != runtimecontract.DefaultMaxProviderTransportAttemptsPerRequest ||
 				terminal.Decision.State != runtimecontract.ConvergenceStateFailed ||
 				terminal.Facts.Failure == nil ||

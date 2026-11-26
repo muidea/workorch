@@ -675,7 +675,7 @@ func implementationWorkPrivatePipeline(t *testing.T, purpose runtimecontract.Run
 			}
 		}
 		if purpose == runtimecontract.RuntimeImplementationWorkPurposeInconclusive {
-			intent.Uncertainty = &runtimecontract.RuntimeImplementationUncertainty{Kind: runtimecontract.RuntimeImplementationSemanticInformationMissing}
+			intent.Uncertainty = &runtimecontract.RuntimeImplementationUncertainty{Kind: runtimecontract.RuntimeImplementationTargetScopeUnavailable, TargetRefs: []string{"unavailable.txt"}}
 		}
 		document.ImplementationIntent = intent
 	}

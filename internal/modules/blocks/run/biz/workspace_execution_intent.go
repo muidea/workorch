@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -131,13 +132,16 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 		return runevents.WorkspaceExecutionIntentResult{}, err
 	}
 	requestedIntent := replacementIntentFromCommand(cmd)
-	items, err := m.runs.ListByWorkspaceID(ctx, cmd.WorkspaceID)
+	facts, err := m.runs.ListInventory(ctx, cmd.WorkspaceID)
 	if err != nil {
 		return runevents.WorkspaceExecutionIntentResult{}, err
 	}
-	inventory := runInventoryByWorkspaceAndID(items)
-	for _, item := range items {
-		if item != nil && strings.TrimSpace(item.ActivationRequestID) == cmd.RequestID {
+	for _, fact := range facts {
+		if strings.TrimSpace(fact.ActivationRequestID) == cmd.RequestID {
+			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
+			if err != nil {
+				return runevents.WorkspaceExecutionIntentResult{}, err
+			}
 			if !replacementRunMatchesIntent(item, requestedIntent) {
 				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
 			}
@@ -146,7 +150,17 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 				if err := validatePendingWorkspaceActivation(item); err != nil {
 					return runevents.WorkspaceExecutionIntentResult{}, err
 				}
-				predecessor, err := validatePendingReplacementSuccessor(item, inventory)
+				var related []*runmodel.Run
+				if item.Lineage.PredecessorRunID != "" {
+					pred, predErr := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, item.Lineage.PredecessorRunID)
+					if predErr != nil && !errors.Is(predErr, common.ErrNotFound) {
+						return runevents.WorkspaceExecutionIntentResult{}, predErr
+					}
+					if pred != nil {
+						related = []*runmodel.Run{pred}
+					}
+				}
+				predecessor, err := validatePendingReplacementSuccessor(item, runInventoryByWorkspaceAndID(append(related, item)))
 				if err != nil {
 					return runevents.WorkspaceExecutionIntentResult{}, err
 				}
@@ -184,9 +198,13 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 	// SuccessorRunID CAS. Resolve the exact ActivationRequestID across the
 	// complete inventory first; repository ordering must not let the older
 	// predecessor shadow that already-materialized child.
-	for _, item := range items {
-		if item != nil && item.ReplacementIntent != nil && item.ReplacementIntent.RequestID == cmd.RequestID {
-			if !item.ReplacementIntent.ValidFor(item) {
+	for _, fact := range facts {
+		if fact.HasReplacementIntent && fact.ReplacementRequestID == cmd.RequestID {
+			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
+			if err != nil {
+				return runevents.WorkspaceExecutionIntentResult{}, err
+			}
+			if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
 				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
 			}
 			expectedIntent := replacementIntentForPredecessor(requestedIntent, item)
@@ -204,45 +222,57 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 			return runExecutionIntentResult(cmd, runID, runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart), nil
 		}
 	}
-	for _, item := range items {
-		if item != nil && item.State == common.RunStatePending && strings.TrimSpace(item.ActivationRequestID) != "" {
+	for _, fact := range facts {
+		if fact.State == common.RunStatePending && strings.TrimSpace(fact.ActivationRequestID) != "" {
 			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: another restart activation is durably pending", common.ErrConflict)
 		}
 	}
-	for _, item := range items {
-		if item == nil || item.ReplacementIntent == nil {
+	for _, fact := range facts {
+		if !fact.HasReplacementIntent {
 			continue
 		}
-		if !item.ReplacementIntent.ValidFor(item) {
-			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
-		}
-		if item.ReplacementIntent.State != runmodel.ReplacementIntentCompleted &&
-			item.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionRejected {
+		if fact.ReplacementState != runmodel.ReplacementIntentCompleted &&
+			fact.ReplacementState != runmodel.ReplacementIntentClarificationResolutionRejected {
+			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
+			if err != nil {
+				return runevents.WorkspaceExecutionIntentResult{}, err
+			}
+			if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
+				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
+			}
 			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: another Workspace replacement transaction is still open", common.ErrConflict)
 		}
 	}
-	var predecessor *runmodel.Run
-	var terminalPredecessor *runmodel.Run
-	for _, item := range items {
-		if item == nil {
-			continue
-		}
-		if runStateIsTerminal(item.State) {
-			if item.WorkspaceRunGeneration == 0 {
+	var predecessorFact *runmodel.RunInventoryItem
+	var terminalFact *runmodel.RunInventoryItem
+	for i := range facts {
+		fact := &facts[i]
+		if runStateIsTerminal(fact.State) {
+			if fact.WorkspaceRunGeneration == 0 {
 				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: terminal Run lacks owner generation", common.ErrConflict)
 			}
-			if terminalPredecessor == nil || item.WorkspaceRunGeneration > terminalPredecessor.WorkspaceRunGeneration {
-				terminalPredecessor = item
+			if terminalFact == nil || fact.WorkspaceRunGeneration > terminalFact.WorkspaceRunGeneration {
+				terminalFact = fact
 			}
 			continue
 		}
-		if predecessor != nil && predecessor.ID != item.ID {
+		if predecessorFact != nil && predecessorFact.ID != fact.ID {
 			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: more than one non-terminal Run belongs to Workspace", common.ErrConflict)
 		}
-		predecessor = item
+		predecessorFact = fact
 	}
-	if predecessor == nil {
-		predecessor = terminalPredecessor
+	if predecessorFact == nil {
+		predecessorFact = terminalFact
+	}
+	var predecessor *runmodel.Run
+	if predecessorFact != nil {
+		predecessor, err = m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, predecessorFact.ID)
+		if err != nil {
+			return runevents.WorkspaceExecutionIntentResult{}, err
+		}
+		if predecessor.ReplacementIntent != nil && !predecessor.ReplacementIntent.ValidFor(predecessor) {
+			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
+		}
 	}
 	if predecessor == nil {
 		if err := m.requireFreshExecutionReceiptSink(ctx, cmd); err != nil {
@@ -400,12 +430,16 @@ func (m *Biz) createWorkspaceExecutionReplacement(ctx context.Context, intent ru
 	if err := bootstrap.Validate(); err != nil {
 		return nil, err
 	}
-	items, err := m.runs.ListByWorkspaceID(ctx, intent.WorkspaceID)
+	facts, err := m.runs.ListInventory(ctx, intent.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range items {
-		if item != nil && strings.TrimSpace(item.ActivationRequestID) == intent.RequestID {
+	for _, fact := range facts {
+		if strings.TrimSpace(fact.ActivationRequestID) == intent.RequestID {
+			item, err := m.runs.GetByWorkspaceID(ctx, intent.WorkspaceID, fact.ID)
+			if err != nil {
+				return nil, err
+			}
 			if replacementRunMatchesIntent(item, intent) {
 				return item, nil
 			}
@@ -414,12 +448,9 @@ func (m *Biz) createWorkspaceExecutionReplacement(ctx context.Context, intent ru
 	}
 	var predecessorResultID common.ResultID
 	if predecessorID != "" {
-		var predecessor *runmodel.Run
-		for _, item := range items {
-			if item != nil && item.ID == predecessorID {
-				predecessor = item
-				break
-			}
+		predecessor, err := m.runs.GetByWorkspaceID(ctx, intent.WorkspaceID, predecessorID)
+		if err != nil && !errors.Is(err, common.ErrNotFound) {
+			return nil, err
 		}
 		if predecessor == nil || !runStateIsTerminal(predecessor.State) || predecessor.TerminalDelivery == nil || predecessor.TerminalResultID == "" {
 			return nil, fmt.Errorf("%w: replacement predecessor lacks terminal Result lineage", common.ErrConflict)

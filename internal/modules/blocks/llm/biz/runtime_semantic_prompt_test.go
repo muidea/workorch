@@ -427,3 +427,117 @@ func TestRuntimeSemanticWorkContextIntegrityAcceptsDecodedEmptyDependencyTargets
 		t.Fatalf("rendered semantic context integrity failed: %v", err)
 	}
 }
+
+func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *testing.T) {
+	baseReq := runtimeSemanticWorkProviderRequestForTest(t, true)
+	baseProvider, err := runtimeSemanticPlanProviderRequest(baseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	revFixture := inputRevisionProviderFixture(t)
+	revReq := runtimeSemanticWorkProviderRequestForTest(t, true, revFixture)
+	// Keep identical definition/contract for comparing C0..C2 stability against a revision request without InputRevision.
+	revReqNoRevision := runtimeSemanticWorkProviderRequestForTest(t, true)
+	revReqNoRevision.SemanticContext.Definition = revReq.SemanticContext.Definition
+	revReqNoRevision.SemanticContext.Activation.ExecutionContract = revReq.SemanticContext.Activation.ExecutionContract
+	revReqNoRevision.StablePrefixHash = revReq.StablePrefixHash
+	revNoRevProvider, err := runtimeSemanticPlanProviderRequest(revReqNoRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revProvider, err := runtimeSemanticPlanProviderRequest(revReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if revProvider.PromptContext.Sections[i].Content != revNoRevProvider.PromptContext.Sections[i].Content {
+			t.Fatalf("inputRevision changed stable C%d", i)
+		}
+	}
+	if revProvider.ContextBudget.CachePlan.StablePrefixHash != revNoRevProvider.ContextBudget.CachePlan.StablePrefixHash ||
+		revProvider.ContextBudget.CachePlan.RenderedStablePrefixHash != revNoRevProvider.ContextBudget.CachePlan.RenderedStablePrefixHash {
+		t.Fatal("inputRevision drifted C0..C2 stable prefix hash")
+	}
+
+	var baseAuth, revAuth runtimeSemanticAuthorityProjection
+	if err := json.Unmarshal([]byte(baseProvider.PromptContext.Sections[3].Content), &baseAuth); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(revProvider.PromptContext.Sections[3].Content), &revAuth); err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "surfaces full diagnostic output", "implementationPurpose.information"} {
+		target := revAuth.OutputInstruction
+		if required == "implementationPurpose.information" {
+			target = baseAuth.OutputInstruction
+		}
+		if !strings.Contains(target, required) {
+			t.Fatalf("missing C3 guidance %q in %q", required, target)
+		}
+	}
+}
+
+func TestRuntimeSemanticWorkInformationProjectsInC3AndKeepsStablePrefixFixed(t *testing.T) {
+	for _, purpose := range []bool{true, false} {
+		t.Run(map[bool]string{true: "purpose", false: "proof"}[purpose], func(t *testing.T) {
+			withoutInfo := runtimeSemanticWorkProviderRequestForTest(t, purpose)
+			beforeProvider, err := runtimeSemanticPlanProviderRequest(withoutInfo)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			withInfo := runtimeSemanticWorkProviderRequestForTest(t, purpose)
+			cwi := withInfo.SemanticManifest.ProofObligations[0].CoverageWorkItemID
+			withInfo.SemanticManifest.ImplementationWorkInformation = []runtimecontract.RuntimeImplementationWorkInformation{{
+				CoverageWorkItemID: cwi,
+				PurposeRef:         "implementation-work-info/" + string(cwi) + "/abc",
+				TicketID:           "ticket-info-1",
+				ResolutionID:       "res-info-1",
+				Summary:            "Run loopback test directly without user namespaces.",
+			}}
+			withInfo.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(withInfo.SemanticManifest)
+			refreshSemanticProgressForTest(t, &withInfo)
+
+			afterProvider, err := runtimeSemanticPlanProviderRequest(withInfo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if afterProvider.PromptContext.Sections[i].Content != beforeProvider.PromptContext.Sections[i].Content {
+					t.Fatalf("ImplementationWorkInformation drifted C%d", i)
+				}
+			}
+			if afterProvider.ContextBudget.CachePlan.StablePrefixHash != beforeProvider.ContextBudget.CachePlan.StablePrefixHash ||
+				afterProvider.ContextBudget.CachePlan.RenderedStablePrefixHash != beforeProvider.ContextBudget.CachePlan.RenderedStablePrefixHash {
+				t.Fatal("ImplementationWorkInformation drifted stable prefix hash")
+			}
+
+			var projection runtimeSemanticAuthorityProjection
+			if err := json.Unmarshal([]byte(afterProvider.PromptContext.Sections[3].Content), &projection); err != nil {
+				t.Fatal(err)
+			}
+			var gotInfo []runtimecontract.RuntimeImplementationWorkInformation
+			if purpose {
+				gotInfo = projection.Manifest.ImplementationPurpose.Information
+			} else {
+				gotInfo = projection.Manifest.ProofObligations[0].ImplementationWork.Information
+			}
+			if len(gotInfo) != 1 || gotInfo[0].Summary != "Run loopback test directly without user namespaces." {
+				t.Fatalf("C3 projection lost ImplementationWorkInformation: %+v", gotInfo)
+			}
+
+			// Tampered C3 projection fails integrity check.
+			if purpose {
+				projection.Manifest.ImplementationPurpose.Information[0].Summary = "tampered"
+			} else {
+				projection.Manifest.ProofObligations[0].ImplementationWork.Information[0].Summary = "tampered"
+			}
+			corrupt, _ := json.Marshal(projection)
+			afterProvider.PromptContext.Sections[3].Content = string(corrupt)
+			if err := validateRuntimeSemanticContextIntegrity(withInfo.SemanticContext, withInfo.SemanticManifest, 0, nil, nil, afterProvider.ContextBudget, afterProvider.PromptContext); err == nil {
+				t.Fatal("tampered C3 ImplementationWorkInformation passed integrity")
+			}
+		})
+	}
+}

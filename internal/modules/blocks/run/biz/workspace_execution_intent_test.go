@@ -1204,3 +1204,147 @@ func TestWorkspaceExecutionResumeRetainsCurrentRunOpaqueCWILedger(t *testing.T) 
 	}
 	_ = biz
 }
+
+type noFullListSpyRunRepository struct {
+	repository.RunRepository
+	listByWorkspaceCalls int
+	listCalls            int
+	inventoryCalls       int
+	getIDs               []common.RunID
+	mu                   sync.Mutex
+}
+
+func (s *noFullListSpyRunRepository) List(ctx context.Context) ([]*runmodel.Run, error) {
+	s.mu.Lock()
+	s.listCalls++
+	s.mu.Unlock()
+	return nil, errors.New("unexpected full List scan")
+}
+
+func (s *noFullListSpyRunRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*runmodel.Run, error) {
+	s.mu.Lock()
+	s.listByWorkspaceCalls++
+	s.mu.Unlock()
+	return nil, errors.New("unexpected ListByWorkspaceID full scan during restart")
+}
+
+func (s *noFullListSpyRunRepository) ListInventory(ctx context.Context, workspaceID common.WorkspaceID) ([]runmodel.RunInventoryItem, error) {
+	s.mu.Lock()
+	s.inventoryCalls++
+	s.mu.Unlock()
+	return s.RunRepository.ListInventory(ctx, workspaceID)
+}
+
+func (s *noFullListSpyRunRepository) GetByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (*runmodel.Run, error) {
+	s.mu.Lock()
+	s.getIDs = append(s.getIDs, id)
+	s.mu.Unlock()
+	return s.RunRepository.GetByWorkspaceID(ctx, workspaceID, id)
+}
+
+func (s *noFullListSpyRunRepository) ObserveWorkspacePreparationHistory(ctx context.Context, workspaceID common.WorkspaceID) (runmodel.WorkspacePreparationHistory, error) {
+	return s.RunRepository.(repository.RunPreparationHistoryReader).ObserveWorkspacePreparationHistory(ctx, workspaceID)
+}
+
+func (s *noFullListSpyRunRepository) ReadWorkspaceExecutionIntentReceipt(ctx context.Context, workspaceID common.WorkspaceID, requestID string) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	return s.RunRepository.(repository.RunExecutionIntentReceiptReader).ReadWorkspaceExecutionIntentReceipt(ctx, workspaceID, requestID)
+}
+
+func TestWorkspaceExecutionRestartUsesInventoryWithoutFullWorkspaceList(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.json")
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-spy")
+	fileRepo := filerepo.NewRunRepository(path)
+	bootstrap := restartTestBootstrap(t, "ws-spy")
+
+	// Seed 3 historical terminal Runs so a naive ListByWorkspaceID scan would decode all 3.
+	var lastRunID common.RunID
+	for gen := 1; gen <= 3; gen++ {
+		term := &runmodel.Run{
+			WorkspaceID:         "ws-spy",
+			GoalID:              "goal-1",
+			DoDID:               "dod-1",
+			DefinitionRevision:  "def-1",
+			StartupInputHash:    "startup-input-test",
+			ActivationRequestID: "seed-req-" + string(rune('0'+gen)),
+			State:               common.RunStateFailed,
+			Lineage:             runmodel.RunLineage{LineageState: runmodel.RunLineageStateActive},
+			RuntimeBootstrap:    &bootstrap,
+			RuntimeState:        &runtimecontract.RuntimeStateRecord{StateRevision: uint64(gen)},
+			TerminalResultID:    common.ResultID("res-" + string(rune('0'+gen))),
+			TerminalDelivery: &runtimecontract.RuntimeTerminalDeliveryIdentity{
+				WorkspaceID:        "ws-spy",
+				RunID:              "pending-owner-id",
+				TerminalDeliveryID: "delivery-" + string(rune('0'+gen)),
+			},
+		}
+		if err := fileRepo.CreateNextWorkspaceRun(ctx, term); err != nil {
+			t.Fatal(err)
+		}
+		term.TerminalDelivery.RunID = term.ID
+		if err := fileRepo.Update(ctx, term); err != nil {
+			t.Fatal(err)
+		}
+		lastRunID = term.ID
+	}
+
+	spy := &noFullListSpyRunRepository{RunRepository: fileRepo}
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	owner := New()
+	if err := owner.Configure(runBizTestDependencies(spy, nil, nil, hub, nil)); err != nil {
+		t.Fatalf("configure Run owner: %v", err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatalf("start Run owner: %v", err)
+	}
+	t.Cleanup(func() { _ = owner.Stop(ctx) })
+
+	restartCmd := runevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID: "ws-spy", RequestID: "restart-spy-1", Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		GoalID: "goal-1", DoDID: "dod-1", DefinitionRevision: "def-1", StartupInputHash: "startup-input-test",
+		Bootstrap: &bootstrap,
+	}
+	resEv := hub.Send(magicevent.NewEventWithContext(
+		runevents.TopicRunCommandWorkspaceExecutionIntent,
+		workspaceExecutionIntentRunSource,
+		runevents.CommandDestination,
+		magicevent.NewHeader(),
+		ctx,
+		restartCmd,
+	))
+	got, err := resEv.Get()
+	if err != nil {
+		t.Fatalf("restart failed: %v", err)
+	}
+	intentRes, ok := got.(runevents.WorkspaceExecutionIntentResult)
+	if !ok || intentRes.Outcome != runtimecontract.RuntimeExecutionIntentReplacementPending || intentRes.RunID != lastRunID {
+		t.Fatalf("unexpected restart result: %+v", got)
+	}
+
+	if spy.listByWorkspaceCalls != 0 || spy.listCalls != 0 {
+		t.Fatalf("restart performed forbidden full scan: listByWS=%d list=%d", spy.listByWorkspaceCalls, spy.listCalls)
+	}
+	if spy.inventoryCalls == 0 {
+		t.Fatal("restart did not query ListInventory")
+	}
+	for _, fetchedID := range spy.getIDs {
+		if fetchedID != lastRunID {
+			t.Fatalf("restart decoded historical non-target Run %q (expected only %q)", fetchedID, lastRunID)
+		}
+	}
+
+	// Verify createWorkspaceExecutionReplacement also uses ListInventory + GetByWorkspaceID on only the predecessor.
+	spy.getIDs = nil
+	intent := replacementIntentFromCommand(runevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID: "ws-spy", RequestID: "restart-spy-successor", Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		GoalID: "goal-1", DoDID: "dod-1", DefinitionRevision: "def-1", StartupInputHash: "startup-input-test",
+		Bootstrap: &bootstrap,
+	})
+	created, createErr := owner.createWorkspaceExecutionReplacement(ctx, intent, lastRunID)
+	if createErr != nil {
+		t.Fatalf("createWorkspaceExecutionReplacement failed: %v", createErr)
+	}
+	if created.Lineage.PredecessorRunID != lastRunID || spy.listByWorkspaceCalls != 0 || len(spy.getIDs) != 1 || spy.getIDs[0] != lastRunID {
+		t.Fatalf("createWorkspaceExecutionReplacement fetched unexpected Runs: created=%+v listByWS=%d gets=%v", created.ID, spy.listByWorkspaceCalls, spy.getIDs)
+	}
+}

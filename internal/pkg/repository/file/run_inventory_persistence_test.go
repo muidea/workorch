@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -361,5 +362,103 @@ func TestTerminalSingleRunEvictsRawAndAggregateWhileServingInventory(t *testing.
 	cache.mu.RUnlock()
 	if afterReadImg.aggregate != nil || afterReadImg.raw != nil {
 		t.Fatalf("on-demand terminal read pinned aggregate/raw in cache: agg=%v raw=%d", afterReadImg.aggregate != nil, len(afterReadImg.raw))
+	}
+}
+
+func TestPreparationHistoryAndReceiptReadAvoidRuntimeStateMaterialization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.json")
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-prep")
+	repo := NewRunRepository(path)
+
+	bootstrap := rc.RuntimeBootstrap{
+		Definition: rc.RuntimeDefinitionContext{
+			GoalID:           "goal-1",
+			DoDID:            "dod-1",
+			Revision:         "def-1",
+			StartupInputHash: "startup-prep",
+		},
+	}
+	failed := &run.Run{
+		WorkspaceID:         "ws-prep",
+		GoalID:              "goal-1",
+		DoDID:               "dod-1",
+		DefinitionRevision:  "def-1",
+		StartupInputHash:    "startup-prep",
+		ActivationRequestID: "req-prep-1",
+		State:               common.RunStateFailed,
+		RuntimeBootstrap:    &bootstrap,
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     5,
+			ProcessedEventIDs: []string{"ev-1", "ev-2"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := run.ExecutionIntentPayloadHash(failed.WorkspaceID, failed.ActivationRequestID, *failed.RuntimeBootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := run.WorkspaceExecutionIntentReceipt{
+		Version:     run.WorkspaceExecutionIntentReceiptVersion,
+		PayloadHash: hash,
+		RecordedAt:  time.Now().UTC(),
+		Admission: rc.RuntimeExecutionIntentAdmission{
+			WorkspaceID: "ws-prep",
+			RunID:       failed.ID,
+			RequestID:   "req-prep-1",
+			Kind:        rc.RuntimeExecutionIntentRestart,
+			Outcome:     rc.RuntimeExecutionIntentReconciliationRequested,
+			Reason:      rc.RuntimeExecutionIntentReasonNewRunActivated,
+		},
+	}
+	failed.ExecutionIntentReceipts = []run.WorkspaceExecutionIntentReceipt{receipt}
+	if err := repo.CompareAndSwap(ctx, failed, failed.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	// Evict cache to simulate cold process / cold workspace restart.
+	EvictMapFileCache(path)
+	repo = NewRunRepository(path)
+
+	history, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-prep")
+	if err != nil || history.GenerationHead != 1 || history.RunCount != 1 {
+		t.Fatalf("ObserveWorkspacePreparationHistory = %+v err=%v", history, err)
+	}
+	gotReceipt, err := repo.ReadWorkspaceExecutionIntentReceipt(ctx, "ws-prep", "req-prep-1")
+	if err != nil || gotReceipt == nil || gotReceipt.PayloadHash != hash {
+		t.Fatalf("ReadWorkspaceExecutionIntentReceipt = %+v err=%v", gotReceipt, err)
+	}
+
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	images := cache.items.(runInventoryPhysicalMap)
+	img := images[failed.ID]
+	cache.mu.RUnlock()
+	if img.aggregate != nil || img.raw != nil {
+		t.Fatalf("preparation/receipt read materialized aggregate or retained raw JSON: agg=%v raw=%d", img.aggregate != nil, len(img.raw))
+	}
+	if img.envelope == nil || len(img.envelope.ExecutionIntentReceipts) != 1 {
+		t.Fatalf("warm envelope cache was not populated: %+v", img.envelope)
+	}
+
+	// Update via CompareAndSwap invalidates/rebuilds envelope cleanly without stale values.
+	reloaded, err := repo.GetByWorkspaceID(ctx, "ws-prep", failed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.FailureReason = "updated failure reason"
+	if err := repo.CompareAndSwap(ctx, reloaded, reloaded.Revision); err != nil {
+		t.Fatal(err)
+	}
+	cache.mu.RLock()
+	afterWriteImages := cache.items.(runInventoryPhysicalMap)
+	afterWriteImg := afterWriteImages[failed.ID]
+	cache.mu.RUnlock()
+	if afterWriteImg.envelope != nil {
+		t.Fatalf("CompareAndSwap retained stale cached envelope: %+v", afterWriteImg.envelope)
+	}
+	if updatedHistory, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-prep"); err != nil || updatedHistory.GenerationHead != 1 || updatedHistory.RunCount != 1 {
+		t.Fatalf("post-update history = %+v err=%v", updatedHistory, err)
 	}
 }

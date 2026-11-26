@@ -18,7 +18,15 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 	catalog := &request.SemanticManifest.OwnerCatalogs[0]
 	binding := &catalog.ValidationSurfaces[0].ProofRequirementBindings[0]
 	identity := rc.RuntimeValidationExecutionStageIdentity{ID: "ordinary", Scope: "whole", RequireTests: true}
-	binding.InputReview.ExecutionPlan = &rc.RuntimeValidationExecutionPlan{Stages: []rc.RuntimeValidationPlannedStage{{Identity: identity, Command: "owner-tool", Args: []string{"all"}, Instrumentation: []string{"independent_observation"}, RequiredCheckRefs: binding.RequiredCheckRefs}}}
+	binding.InputReview.ExecutionPlan = &rc.RuntimeValidationExecutionPlan{
+		Stages: []rc.RuntimeValidationPlannedStage{{Identity: identity, Command: "owner-tool", Args: []string{"all"}, Instrumentation: []string{"independent_observation"}, RequiredCheckRefs: binding.RequiredCheckRefs}},
+		ExecutionEnvironment: &rc.RuntimeValidationExecutionEnvironment{
+			ProcessPrivilege:          rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+			WorkspaceIsolation:        rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+			UnprivilegedUserNamespace: rc.RuntimeValidationUserNamespaceRestricted,
+			NetworkScope:              rc.RuntimeValidationNetworkScopeHostLoopback,
+		},
+	}
 	for i := range binding.CheckAttestations {
 		binding.CheckAttestations[i].ExecutionStagesHash = rc.StableRuntimeValidationExecutionStagesHash([]rc.RuntimeValidationExecutionStageIdentity{identity})
 	}

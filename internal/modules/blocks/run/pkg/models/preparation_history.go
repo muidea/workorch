@@ -1,6 +1,7 @@
 package run
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -46,14 +47,62 @@ func (h WorkspacePreparationHistory) Validate() error {
 	return nil
 }
 
+// RunPreparationEnvelope is the detached non-RuntimeState Run envelope used
+// by owner preparation-history and execution-intent-receipt readers after
+// verifying all bootstrap, replacement-intent and receipt invariants.
+type RunPreparationEnvelope struct {
+	ID                      common.RunID
+	WorkspaceID             common.WorkspaceID
+	Revision                uint64
+	WorkspaceRunGeneration  uint64
+	State                   common.RunState
+	HasReplacementIntent    bool
+	ExecutionIntentReceipts []WorkspaceExecutionIntentReceipt
+}
+
+func (e RunPreparationEnvelope) Clone() RunPreparationEnvelope {
+	e.ExecutionIntentReceipts = slices.Clone(e.ExecutionIntentReceipts)
+	return e
+}
+
+func PreparationEnvelopeFromRun(item *Run) (RunPreparationEnvelope, error) {
+	if item == nil || ValidateRunRuntimeBootstrapsRaw(item) != nil {
+		return RunPreparationEnvelope{}, common.ErrConflict
+	}
+	if item.ReplacementIntent != nil && !item.ReplacementIntent.ValidFor(item) {
+		return RunPreparationEnvelope{}, common.ErrConflict
+	}
+	return RunPreparationEnvelope{
+		ID:                      item.ID,
+		WorkspaceID:             item.WorkspaceID,
+		Revision:                item.Revision,
+		WorkspaceRunGeneration:  item.WorkspaceRunGeneration,
+		State:                   item.State,
+		HasReplacementIntent:    item.ReplacementIntent != nil,
+		ExecutionIntentReceipts: slices.Clone(item.ExecutionIntentReceipts),
+	}, nil
+}
+
 // CompileWorkspacePreparationHistory must receive the complete inventory and
 // watermark from the same repository read lock. It rejects inconsistent or
 // duplicate coordinates rather than silently filtering malformed records.
 func CompileWorkspacePreparationHistory(workspaceID common.WorkspaceID, head uint64, retirement *WorkspaceRetirementFence, items []*Run) (WorkspacePreparationHistory, error) {
+	envelopes := make([]RunPreparationEnvelope, 0, len(items))
+	for _, item := range items {
+		env, err := PreparationEnvelopeFromRun(item)
+		if err != nil {
+			return WorkspacePreparationHistory{}, err
+		}
+		envelopes = append(envelopes, env)
+	}
+	return CompileWorkspacePreparationHistoryFromEnvelopes(workspaceID, head, retirement, envelopes)
+}
+
+func CompileWorkspacePreparationHistoryFromEnvelopes(workspaceID common.WorkspaceID, head uint64, retirement *WorkspaceRetirementFence, items []RunPreparationEnvelope) (WorkspacePreparationHistory, error) {
 	h := WorkspacePreparationHistory{WorkspaceID: workspaceID, GenerationHead: head, Retirement: retirement}
 	ids, generations := map[common.RunID]bool{}, map[uint64]bool{}
 	for _, item := range items {
-		if item == nil || item.WorkspaceID != workspaceID || item.ID == "" || item.Revision == 0 || item.WorkspaceRunGeneration == 0 || item.WorkspaceRunGeneration > head || ids[item.ID] || generations[item.WorkspaceRunGeneration] || ValidateRunRuntimeBootstrapsRaw(item) != nil {
+		if item.WorkspaceID != workspaceID || item.ID == "" || item.Revision == 0 || item.WorkspaceRunGeneration == 0 || item.WorkspaceRunGeneration > head || ids[item.ID] || generations[item.WorkspaceRunGeneration] {
 			return WorkspacePreparationHistory{}, common.ErrConflict
 		}
 		ids[item.ID], generations[item.WorkspaceRunGeneration] = true, true
@@ -66,10 +115,7 @@ func CompileWorkspacePreparationHistory(workspaceID common.WorkspaceID, head uin
 		if item.State == common.RunStatePending {
 			h.PendingActivationCount++
 		}
-		if item.ReplacementIntent != nil {
-			if !item.ReplacementIntent.ValidFor(item) {
-				return WorkspacePreparationHistory{}, common.ErrConflict
-			}
+		if item.HasReplacementIntent {
 			h.ReplacementCount++
 		}
 	}

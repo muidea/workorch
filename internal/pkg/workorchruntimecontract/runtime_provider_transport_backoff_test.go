@@ -10,15 +10,16 @@ import (
 
 func TestRuntimeProviderTransportBackoffAndDueAt(t *testing.T) {
 	wantDelays := map[int]time.Duration{
-		0: 2 * time.Second,
-		1: 2 * time.Second,
-		2: 4 * time.Second,
-		3: 8 * time.Second,
-		4: 16 * time.Second,
-		5: 32 * time.Second,
-		6: 60 * time.Second,
-		7: 60 * time.Second,
-		8: 60 * time.Second,
+		0:  2 * time.Second,
+		1:  2 * time.Second,
+		2:  4 * time.Second,
+		3:  8 * time.Second,
+		4:  16 * time.Second,
+		5:  32 * time.Second,
+		6:  64 * time.Second,
+		7:  120 * time.Second,
+		8:  120 * time.Second,
+		12: 120 * time.Second,
 	}
 	for attempt, want := range wantDelays {
 		if got := RuntimeProviderTransportBackoff(attempt); got != want {
@@ -26,7 +27,7 @@ func TestRuntimeProviderTransportBackoffAndDueAt(t *testing.T) {
 		}
 	}
 
-	if DefaultMaxProviderTransportAttempts != 32 || DefaultMaxProviderTransportAttemptsPerRequest != 8 {
+	if DefaultMaxProviderTransportAttempts != 64 || DefaultMaxProviderTransportAttemptsPerRequest != 12 {
 		t.Fatalf("unexpected transport retry defaults: run=%d perRequest=%d", DefaultMaxProviderTransportAttempts, DefaultMaxProviderTransportAttemptsPerRequest)
 	}
 

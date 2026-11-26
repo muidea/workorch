@@ -33,6 +33,7 @@ func semanticManifestHashFullEncodingReference(manifest RuntimeSemanticPlanManif
 	manifest = manifest.Normalized()
 	h := sha256.New()
 	writeRuntimeSemanticInputReviewInformationHash(h, manifest.InputReviewInformation)
+	writeRuntimeSemanticImplementationWorkInformationHash(h, manifest.ImplementationWorkInformation)
 	writeHashString(h, RuntimeSemanticPlanManifestSchemaCurrent)
 	writeHashString(h, string(manifest.WorkspaceID))
 	writeHashString(h, string(manifest.RunID))

@@ -229,6 +229,44 @@ func TestShellOwnerRejectsWorkspaceEffectOutsideSealedTargets(t *testing.T) {
 	}
 }
 
+func TestShellOwnerRawCommandOmissionDoesNotSetRedacted(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	receipts := map[string]runtimecontract.RuntimeOperationReceipt{}
+	receiptObserver := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	receiptObserver.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(orchestratorevents.QueryRuntimeOperationReceiptCommand)
+		receipt, found := receipts[command.ExecutionKey]
+		response := orchestratorevents.QueryRuntimeOperationReceiptResult{Found: found}
+		if found {
+			response.Receipt = &receipt
+		}
+		result.Set(response, nil)
+	})
+	receiptObserver.Subscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(orchestratorevents.CommitRuntimeOperationReceiptCommand)
+		receipts[command.Receipt.ExecutionKey] = command.Receipt
+		result.Set(orchestratorevents.CommitRuntimeOperationReceiptResult{Receipt: command.Receipt}, nil)
+	})
+	t.Cleanup(func() {
+		receiptObserver.Unsubscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt)
+		receiptObserver.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt)
+	})
+	owner := &Biz{Base: basebiz.New(modulecommon.ModuleID, hub, nil), runtimeAdapter: NewRuntimeAdapter()}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Teardown(ctx) })
+	workspace := t.TempDir()
+	command := shellStateChangingReceiptCommand(t, owner.runtimeAdapter, workspace, "printf ok > generated.txt; printf rogue > rogue.txt; printf 'raw_shell_stdout_line'")
+	response := sendShellStateChangingReceiptCommand(t, ctx, hub, command)
+	diag := response.Receipt.Feedback.OriginalDiagnostic
+	if diag == nil || diag.OmittedReason != "raw_shell_command_output" || diag.Redacted || diag.DetailsBytes == 0 {
+		t.Fatalf("raw shell omission metadata unexpected: %+v", diag)
+	}
+}
+
 func TestShellOwnerAcceptsObservedEffectsWithinMultipleSealedTargets(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 	workspace := t.TempDir()
