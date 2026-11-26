@@ -15,7 +15,7 @@ func validateRuntimeValidationInputReviewPayload(path string, raw json.RawMessag
 	if err := validateRuntimeSemanticObjectFields(path, review, []string{"checks", "diagnosticSources"}, []string{"checks"}); err != nil {
 		return err
 	}
-	if raw, exists := review["diagnosticSources"]; exists {
+	if raw, exists := review["diagnosticSources"]; exists && !isRawJSONNull(raw) {
 		var sources []json.RawMessage
 		if json.Unmarshal(raw, &sources) != nil || len(sources) == 0 || len(sources) > RuntimeValidationDiagnosticSourceLimit {
 			return &RuntimeCandidatePayloadDiagnostic{Path: path + ".diagnosticSources", Actual: "empty_or_unbounded_mapping", Required: []string{"complete bounded diagnostic source array"}}
@@ -30,7 +30,7 @@ func validateRuntimeValidationInputReviewPayload(path string, raw json.RawMessag
 			if err := validateRuntimeSemanticObjectFields(p, source, append(append([]string(nil), fields...), "uncertaintyKind", "supportingInputTargetRefs"), fields); err != nil {
 				return err
 			}
-			if raw, exists := source["supportingInputTargetRefs"]; exists {
+			if raw, exists := source["supportingInputTargetRefs"]; exists && !isRawJSONNull(raw) {
 				var refs []string
 				if json.Unmarshal(raw, &refs) != nil || len(refs) == 0 {
 					return &RuntimeCandidatePayloadDiagnostic{Path: p + ".supportingInputTargetRefs", Actual: "empty_or_non_array", Required: []string{"omit or supply nonempty observed supporting refs"}}
@@ -58,7 +58,7 @@ func validateRuntimeValidationInputReviewPayload(path string, raw json.RawMessag
 		if err := validateRuntimeInputReviewUncertaintyPayload(checkPath, check); err != nil {
 			return err
 		}
-		if raw, exists := check["dependencyTargetRefs"]; exists {
+		if raw, exists := check["dependencyTargetRefs"]; exists && !isRawJSONNull(raw) {
 			if err := validateRuntimeDependencyRefsPayload(raw); err != nil {
 				return err
 			}
@@ -78,7 +78,7 @@ func validateRuntimeValidationInputReviewPayload(path string, raw json.RawMessag
 				if err := validateRuntimeSemanticObjectFields(path, obligation, append(append([]string(nil), fields...), "proofConsumerRefs"), fields); err != nil {
 					return err
 				}
-				if raw, exists := obligation["proofConsumerRefs"]; exists {
+				if raw, exists := obligation["proofConsumerRefs"]; exists && !isRawJSONNull(raw) {
 					var refs []string
 					if err := json.Unmarshal(raw, &refs); err != nil || len(refs) == 0 || len(refs) > MaxRuntimeLineageAssertions+2 {
 						return &RuntimeCandidatePayloadDiagnostic{Path: path + ".proofConsumerRefs", Actual: "empty_or_unbounded_mapping", Required: []string{"complete bounded consumer array"}}
@@ -202,7 +202,7 @@ func addRuntimeSemanticInputReviewSchema(proposal map[string]any, manifest Runti
 }
 
 func validateRuntimeInputReviewUncertaintyPayload(path string, object map[string]json.RawMessage) error {
-	if raw, exists := object["uncertaintyKind"]; exists {
+	if raw, exists := object["uncertaintyKind"]; exists && !isRawJSONNull(raw) {
 		var kind string
 		if json.Unmarshal(raw, &kind) != nil || kind == "" {
 			return &RuntimeCandidatePayloadDiagnostic{Path: path + ".uncertaintyKind", Actual: "non_string_or_empty", Required: []string{"nonempty declared uncertainty kind"}}

@@ -211,6 +211,23 @@ type runtimeCandidateCompiledWireEnvelope struct {
 	Operations []map[string]json.RawMessage `json:"operations"`
 }
 
+var runtimeCandidateKnownOperationWireFields = map[string]bool{
+	"kind":                 true,
+	"requiredOperationRef": true,
+	"bindingRefs":          true,
+	"targetRefs":           true,
+	"parameters":           true,
+}
+
+func isRawJSONEmptyArray(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return false
+	}
+	var items []json.RawMessage
+	return json.Unmarshal(trimmed, &items) == nil && items != nil && len(items) == 0
+}
+
 func compileRuntimeCandidateProviderWireOperation(wire RuntimeCandidateWireContract, rawOperation json.RawMessage, index int) (map[string]json.RawMessage, *RuntimeCandidateWireRuleIdentity, error) {
 	compiled, identity, err := compileRuntimeCandidateProviderWireOperationHeader(wire, rawOperation, index)
 	if err != nil {
@@ -219,6 +236,17 @@ func compileRuntimeCandidateProviderWireOperation(wire RuntimeCandidateWireContr
 	rule, _ := runtimeCandidateWireRuleForIdentitySelector(wire, identity.RequiredOperationRef, identity.OperationKind)
 	if err := compileRuntimeCandidateWireParameters(compiled, rule, fmt.Sprintf("$.operations[%d]", index), identity); err != nil {
 		return nil, nil, err
+	}
+	for _, field := range rule.RequiredProviderFields {
+		if field != "targetRefs" && field != "bindingRefs" {
+			continue
+		}
+		if rawVal, ok := compiled[field]; ok && isRawJSONNull(rawVal) {
+			return nil, nil, runtimeCandidatePayloadDiagnosticWithWireRule(
+				runtimeCandidateRequiredArrayDiagnostic(fmt.Sprintf("$.operations[%d].%s", index, field), field, rawVal),
+				identity,
+			)
+		}
 	}
 	return compiled, identity, nil
 }
@@ -264,8 +292,18 @@ func compileRuntimeCandidateProviderWireOperationHeader(wire RuntimeCandidateWir
 	if err != nil {
 		return nil, nil, &RuntimeCandidatePayloadDiagnostic{Path: path, Actual: "invalid_wire_rule_identity", Cause: err}
 	}
-	for field := range raw {
+	for field, rawValue := range raw {
 		if !runtimeCandidateWireContains(rule.ProviderFields, field) {
+			if field == "parameters" {
+				if isRawJSONEmptyArray(rawValue) {
+					continue
+				}
+				if isRawJSONNull(rawValue) {
+					return nil, nil, runtimeCandidatePayloadDiagnosticWithWireRule(runtimeCandidateRequiredArrayDiagnostic(path+".parameters", "parameters", rawValue), wireRule)
+				}
+			} else if runtimeCandidateKnownOperationWireFields[field] && isRawJSONNull(rawValue) {
+				continue
+			}
 			actual := field
 			if runtimeCandidateWireRuleDerivesField(rule, field) {
 				actual = "locally_derived_" + field
@@ -278,13 +316,19 @@ func compileRuntimeCandidateProviderWireOperationHeader(wire RuntimeCandidateWir
 	}
 	for _, field := range rule.RequiredProviderFields {
 		value, present := raw[field]
-		if !present || ((field == "kind" || field == "requiredOperationRef") && strings.TrimSpace(runtimeCandidatePayloadRawString(value)) == "") {
+		if !present || ((field == "kind" || field == "requiredOperationRef") && (isRawJSONNull(value) || strings.TrimSpace(runtimeCandidatePayloadRawString(value)) == "")) {
 			return nil, nil, runtimeCandidatePayloadDiagnosticWithWireRule(&RuntimeCandidatePayloadDiagnostic{Path: path + "." + field, Actual: "missing_" + field, Required: append([]string(nil), rule.RequiredProviderFields...), Allowed: append([]string(nil), rule.ProviderFields...)}, wireRule)
 		}
 	}
 
 	compiled := make(map[string]json.RawMessage, len(raw)+4)
 	for field, value := range raw {
+		if !runtimeCandidateWireContains(rule.ProviderFields, field) {
+			continue
+		}
+		if isRawJSONNull(value) && field != "parameters" && !runtimeCandidateWireContains(rule.RequiredProviderFields, field) {
+			continue
+		}
 		compiled[field] = append(json.RawMessage(nil), value...)
 	}
 	compiled["kind"] = runtimeCandidateWireJSONValue(rule.Kind)
@@ -445,7 +489,7 @@ func runtimeCandidateRawJSONType(raw json.RawMessage) string {
 
 func runtimeCandidateWireRawString(raw map[string]json.RawMessage, field string) (string, bool) {
 	value, found := raw[field]
-	if !found {
+	if !found || isRawJSONNull(value) {
 		return "", false
 	}
 	return strings.TrimSpace(runtimeCandidatePayloadRawString(value)), true
@@ -1033,7 +1077,7 @@ func runtimeCandidateRawParameterEntryHasContractValue(parameter map[string]json
 	}
 	valueCount := 0
 	for _, field := range []string{"string", "integer", "boolean", "stringList"} {
-		if value, exists := parameter[field]; exists {
+		if value, exists := parameter[field]; exists && !isRawJSONNull(value) {
 			valueCount++
 			if field != wireField || !runtimeCandidateRawValueMatchesParameterType(value, parameterType) {
 				return false
@@ -1068,14 +1112,49 @@ func validateRuntimeCandidatePayloadManifest(manifest RuntimeCandidateContractMa
 		return &RuntimeCandidatePayloadDiagnostic{Path: "$", Actual: "invalid_json", Cause: err}
 	}
 	for _, field := range manifest.RequiredTopLevelFields {
-		if _, found := envelope[field]; !found {
+		val, found := envelope[field]
+		if !found {
 			return &RuntimeCandidatePayloadDiagnostic{Path: "$." + field, Actual: "missing_" + field, Required: manifest.RequiredTopLevelFields, Allowed: manifest.AllowedTopLevelFields}
+		}
+		if isRawJSONNull(val) {
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$." + field, Actual: "null", Required: manifest.RequiredTopLevelFields, Allowed: manifest.AllowedTopLevelFields}
 		}
 	}
 	for field := range envelope {
 		if !runtimeCandidatePayloadContains(manifest.AllowedTopLevelFields, field) {
 			return &RuntimeCandidatePayloadDiagnostic{Path: "$." + field, Actual: field, Allowed: manifest.AllowedTopLevelFields, Forbidden: manifest.ForbiddenTopLevelFields}
 		}
+	}
+	if manifest.State == ConvergenceStateNeedAssessment {
+		if rawItems, exists := envelope["items"]; exists && !isRawJSONNull(rawItems) {
+			var rawItemMaps []map[string]json.RawMessage
+			if json.Unmarshal(rawItems, &rawItemMaps) == nil {
+				for idx, item := range rawItemMaps {
+					for _, reqField := range []string{"coverageWorkItemId", "satisfied"} {
+						if val, ok := item[reqField]; ok && isRawJSONNull(val) {
+							return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.items[%d].%s", idx, reqField), Actual: "null", Required: []string{reqField}}
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if manifest.State == ConvergenceStateNeedGovernance {
+		var dep map[string]json.RawMessage
+		if err := json.Unmarshal(envelope["externalDependency"], &dep); err != nil || dep == nil {
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.externalDependency", Actual: "not_object", Required: []string{"externalDependency"}, Cause: err}
+		}
+		for _, reqField := range []string{"kind", "subjectRef", "reason"} {
+			val, found := dep[reqField]
+			if !found {
+				return &RuntimeCandidatePayloadDiagnostic{Path: "$.externalDependency." + reqField, Actual: "missing_" + reqField, Required: []string{"kind", "subjectRef", "reason"}}
+			}
+			if isRawJSONNull(val) {
+				return &RuntimeCandidatePayloadDiagnostic{Path: "$.externalDependency." + reqField, Actual: "null", Required: []string{"kind", "subjectRef", "reason"}}
+			}
+		}
+		return nil
 	}
 	if manifest.State != ConvergenceStateNeedStateChange && manifest.State != ConvergenceStateNeedValidation {
 		return nil

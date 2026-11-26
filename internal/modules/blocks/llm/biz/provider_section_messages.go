@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"strings"
 
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 )
@@ -150,6 +151,15 @@ func responsesCacheSchemaScope(request llmmodels.ProviderRequest) string {
 			switch request.PromptContext.SchemaVersion {
 			case "workorch.runtime_candidate_prompt":
 				if first.ID == "C0.runtime-candidate-contract" && first.Content == runtimeCandidateContractCatalogCurrent() {
+					var parsed map[string]any
+					if json.Unmarshal([]byte(strings.TrimSpace(request.Schema)), &parsed) == nil && parsed != nil {
+						switch detectResponsesStrictSchemaStage(request, parsed) {
+						case "runtime_candidate_assessment":
+							return "runtime/assessment-schema"
+						case "runtime_candidate_governance":
+							return "runtime/governance-schema"
+						}
+					}
 					return "runtime/operations-schema"
 				}
 			case "workorch.runtime_semantic_plan_prompt":

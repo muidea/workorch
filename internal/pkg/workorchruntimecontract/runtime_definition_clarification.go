@@ -737,6 +737,14 @@ func (s RuntimeDefinitionClarificationState) Validate() error {
 	return nil
 }
 
+type runtimeDefinitionGapWirePayload struct {
+	RuntimeDefinitionGapProviderDocument
+	CoverageOrder         []common.CoverageWorkItemID         `json:"coverageOrder,omitempty"`
+	ImplementationPurpose *RuntimeImplementationWorkPurpose   `json:"implementationPurpose,omitempty"`
+	ImplementationIntent  *runtimeImplementationIntentPayload `json:"implementationIntent,omitempty"`
+	Proposals             []runtimeSemanticProposalPayload    `json:"proposals,omitempty"`
+}
+
 // DecodeRuntimeDefinitionGapPayloadWithManifest is intentionally separate
 // from normal semantic-plan admission. Callers use it only when resultKind is
 // the explicit factual gap discriminator; arbitrary schema failures remain
@@ -749,25 +757,33 @@ func DecodeRuntimeDefinitionGapPayloadWithManifest(manifest RuntimeSemanticPlanM
 	if err := json.Unmarshal(payload, &envelope); err != nil {
 		return RuntimeDefinitionGapProviderDocument{}, err
 	}
-	allowed := []string{"batchCoverageWorkItemIds", "batchId", "batchSequence", "definitionSeedHash", "diagnosticMessage", "documentKind", "gapKind", "manifestHash", "offendingItemRefs", "planStep", "prerequisiteClaims", "resultKind", "schemaVersion"}
+	allowed := []string{"definitionSeedHash", "diagnosticMessage", "documentKind", "gapKind", "manifestHash", "offendingItemRefs", "planStep", "resultKind", "schemaVersion"}
 	required := []string{"definitionSeedHash", "diagnosticMessage", "documentKind", "gapKind", "manifestHash", "offendingItemRefs", "planStep", "resultKind", "schemaVersion"}
+	nullOnly := []string{"coverageOrder", "implementationIntent", "implementationPurpose", "proposals"}
 	var gapKind RuntimeDefinitionGapKind
-	if rawGapKind, found := envelope["gapKind"]; found {
+	if rawGapKind, found := envelope["gapKind"]; found && !isRawJSONNull(rawGapKind) {
 		_ = json.Unmarshal(rawGapKind, &gapKind)
 	}
 	if RuntimeDefinitionGapKind(strings.TrimSpace(string(gapKind))) == RuntimeDefinitionGapUndeclaredPrerequisite {
+		allowed = append(allowed, "prerequisiteClaims")
 		required = append(required, "prerequisiteClaims")
+	} else {
+		nullOnly = append(nullOnly, "prerequisiteClaims")
 	}
 	if expected.Normalized().PlanStep == RuntimeSemanticPlanStepProofBatch {
+		allowed = append(allowed, "batchCoverageWorkItemIds", "batchId", "batchSequence")
 		required = append(required, "batchCoverageWorkItemIds", "batchId", "batchSequence")
+	} else {
+		nullOnly = append(nullOnly, "batchCoverageWorkItemIds", "batchId", "batchSequence")
 	}
-	if err := validateRuntimeSemanticObjectFields("$", envelope, allowed, required); err != nil {
+	if err := validateRuntimeSemanticObjectFieldsWithNullOnly("$", envelope, allowed, required, nullOnly); err != nil {
 		return RuntimeDefinitionGapProviderDocument{}, err
 	}
-	var document RuntimeDefinitionGapProviderDocument
-	if err := strictDecodeRuntimeCandidatePayload(payload, &document); err != nil {
+	var wire runtimeDefinitionGapWirePayload
+	if err := strictDecodeRuntimeCandidatePayload(payload, &wire); err != nil {
 		return RuntimeDefinitionGapProviderDocument{}, err
 	}
+	document := wire.RuntimeDefinitionGapProviderDocument
 	if err := document.ValidateAgainst(manifest, expected); err != nil {
 		return RuntimeDefinitionGapProviderDocument{}, err
 	}

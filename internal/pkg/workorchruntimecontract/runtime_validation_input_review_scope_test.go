@@ -110,7 +110,7 @@ func TestInputSemanticsPreservesRealUncertaintyConflictAndFrozenSources(t *testi
 
 func TestInputReviewUncertaintyWireAndSchemaAgree(t *testing.T) {
 	binding, report := inputSemanticsReviewFixture(t)
-	for _, value := range []string{"null", `""`, "3", "{}"} {
+	for _, value := range []string{`""`, "3", "{}"} {
 		raw, _ := json.Marshal(inputReviewWireForBinding(t, binding, report))
 		var object map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &object)
@@ -122,6 +122,42 @@ func TestInputReviewUncertaintyWireAndSchemaAgree(t *testing.T) {
 		if validateRuntimeValidationInputReviewPayload("$.review", raw) == nil {
 			t.Fatalf("invalid uncertainty wire accepted: %s", value)
 		}
+	}
+	// On a conclusive check, uncertaintyKind=null is allowed per strict schema.
+	conclusiveRaw, _ := json.Marshal(inputReviewWireForBinding(t, binding, report))
+	var conclusiveObj map[string]json.RawMessage
+	_ = json.Unmarshal(conclusiveRaw, &conclusiveObj)
+	var conclusiveChecks []map[string]json.RawMessage
+	_ = json.Unmarshal(conclusiveObj["checks"], &conclusiveChecks)
+	conclusiveChecks[0]["uncertaintyKind"] = json.RawMessage("null")
+	conclusiveObj["checks"], _ = json.Marshal(conclusiveChecks)
+	conclusiveRaw, _ = json.Marshal(conclusiveObj)
+	if err := validateRuntimeValidationInputReviewPayload("$.review", conclusiveRaw); err != nil {
+		t.Fatalf("conclusive uncertaintyKind=null rejected: %v", err)
+	}
+	// On an inconclusive check under EvaluationScope=input_semantics, uncertaintyKind=null is rejected by ValidateAgainstBinding.
+	incReport := report.Clone()
+	incReport.Checks[0].Conclusion = RuntimeValidationInputInconclusive
+	incReport.Checks[0].Obligations[0].Finding = RuntimeValidationInputUnknown
+	incReport.Checks[0].UncertaintyKind = RuntimeValidationSemanticInformationMissing
+	incRaw, _ := json.Marshal(inputReviewWireForBinding(t, binding, incReport))
+	var incObj map[string]json.RawMessage
+	_ = json.Unmarshal(incRaw, &incObj)
+	var incChecks []map[string]json.RawMessage
+	_ = json.Unmarshal(incObj["checks"], &incChecks)
+	incChecks[0]["uncertaintyKind"] = json.RawMessage("null")
+	incObj["checks"], _ = json.Marshal(incChecks)
+	incRaw, _ = json.Marshal(incObj)
+	if err := validateRuntimeValidationInputReviewPayload("$.review", incRaw); err != nil {
+		t.Fatalf("inconclusive wire precheck failed unexpectedly: %v", err)
+	}
+	var decodedChecks []RuntimeValidationInputCheckReview
+	if err := json.Unmarshal(incObj["checks"], &decodedChecks); err != nil {
+		t.Fatal(err)
+	}
+	incReport.Checks = decodedChecks
+	if incReport.ValidateAgainstBinding(binding) == nil {
+		t.Fatal("inconclusive check with uncertaintyKind=null admitted")
 	}
 	schema := map[string]any{"properties": map[string]any{}}
 	addRuntimeInputReviewUncertaintySchema(schema, *binding.InputReview)

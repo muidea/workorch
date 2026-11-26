@@ -299,7 +299,7 @@ func startOwnerModules(exports Exports, rawHub magicevent.Hub, dataRoot string) 
 		return configured, err
 	}
 	llmModule := llmmodule.New()
-	if err := configure(llmModule, llmModule.Configure(llmbiz.Dependencies{EventHub: rawHub})); err != nil {
+	if err := configure(llmModule, llmModule.Configure(llmbiz.Dependencies{EventHub: rawHub, DiagnosticDataDir: dataRoot})); err != nil {
 		return configured, err
 	}
 	mcpBlockModule := mcpblockmodule.New()

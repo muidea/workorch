@@ -42,6 +42,8 @@ type Biz struct {
 	catalogService                    *CatalogService
 	candidateProvider                 llmruntime.CandidateProvider
 	loadLLMConfig                     func() (workorchconfig.LLMConfig, error)
+	diagnosticDataDir                 string
+	diagnosticDataDirFromConfig       bool
 	configMu                          sync.RWMutex
 	activeLLMConfig                   workorchconfig.LLMConfig
 	activeLLMConfigurationRevision    string
@@ -62,6 +64,7 @@ type Dependencies struct {
 	CatalogService    *CatalogService
 	CandidateProvider llmruntime.CandidateProvider
 	LoadLLMConfig     func() (workorchconfig.LLMConfig, error)
+	DiagnosticDataDir string
 }
 
 type providerExecutionMetadata struct {
@@ -91,6 +94,7 @@ func New(eventHub magicevent.Hub, backgroundRoutine task.BackgroundRoutine, deps
 		m.catalogService = deps[0].CatalogService
 		m.candidateProvider = deps[0].CandidateProvider
 		m.loadLLMConfig = deps[0].LoadLLMConfig
+		m.diagnosticDataDir = strings.TrimSpace(deps[0].DiagnosticDataDir)
 	}
 	if m.catalogService == nil {
 		m.catalogService = NewCatalogService()
@@ -99,6 +103,9 @@ func New(eventHub magicevent.Hub, backgroundRoutine task.BackgroundRoutine, deps
 		m.candidateProvider = m
 	}
 	if m.loadLLMConfig == nil {
+		if m.diagnosticDataDir == "" {
+			m.diagnosticDataDirFromConfig = true
+		}
 		m.loadLLMConfig = func() (workorchconfig.LLMConfig, error) {
 			cfg, err := workorchconfig.Current()
 			if err != nil {
@@ -1221,12 +1228,29 @@ func (m *Biz) executeCommand(ev magicevent.Event) (providerCommandExecution, err
 		}
 		request.ContextBudget = cloneProviderContextBudget(request.ContextBudget)
 		attachProviderCachePlan(&request)
+		if request.ContextBudget == nil {
+			request.ContextBudget = &llmmodels.ProviderContextBudget{}
+		}
 		startedAt := time.Now().UTC()
 		completion, metadata, err := m.completeProvider(ctx, cmd.Target, request, cmd.ExpectedConfigurationRevision)
 		audit := providerCommandAudit(request, metadata, completion.RequestBytes, completion.ResponseBytes, startedAt, time.Now().UTC(), err)
 		applyProviderUsageToAudit(audit, completion.Usage)
 		execution := providerCommandExecution{Audit: audit, Usage: cloneProviderUsage(completion.Usage)}
-		if err == nil {
+		if err != nil {
+			m.recordProviderHTTPErrorDiagnostic(llmHTTPErrorDiagnosticRecord{
+				WorkspaceID:          strings.TrimSpace(request.WorkspaceID),
+				RunID:                strings.TrimSpace(request.RunID),
+				StepID:               strings.TrimSpace(request.StepID),
+				RequestID:            audit.RequestID,
+				ProviderID:           metadata.Target.ProviderID,
+				ModelID:              metadata.Target.ModelID,
+				Operation:            audit.Operation,
+				Kind:                 audit.Kind,
+				PhysicalResponseMode: audit.PhysicalResponseMode,
+				WireSchemaHash:       request.ContextBudget.WireSchemaHash,
+				RequestBytes:         audit.RequestBytes,
+			}, completion.WireObservation, completion.ResponseBytes, err)
+		} else {
 			response := llmevents.CompleteProviderResult{Target: metadata.Target, Completion: llmCompletionEventData(completion)}
 			if err = response.ValidateFor(cmd); err == nil {
 				execution.Result = response

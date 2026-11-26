@@ -19,18 +19,27 @@ var (
 )
 
 type runtimeSemanticPlanPayload struct {
-	DocumentKind             RuntimeProviderDocumentKind         `json:"documentKind"`
-	SchemaVersion            string                              `json:"schemaVersion"`
-	ManifestHash             string                              `json:"manifestHash"`
-	DefinitionSeedHash       string                              `json:"definitionSeedHash"`
-	PlanStep                 RuntimeSemanticPlanStep             `json:"planStep,omitempty"`
-	BatchID                  string                              `json:"batchId,omitempty"`
-	BatchSequence            *int                                `json:"batchSequence,omitempty"`
-	BatchCoverageWorkItemIDs []common.CoverageWorkItemID         `json:"batchCoverageWorkItemIds,omitempty"`
-	CoverageOrder            []common.CoverageWorkItemID         `json:"coverageOrder,omitempty"`
-	ImplementationPurpose    RuntimeImplementationWorkPurpose    `json:"implementationPurpose,omitempty"`
-	ImplementationIntent     *runtimeImplementationIntentPayload `json:"implementationIntent,omitempty"`
-	Proposals                []runtimeSemanticProposalPayload    `json:"proposals"`
+	DocumentKind             RuntimeProviderDocumentKind             `json:"documentKind"`
+	SchemaVersion            string                                  `json:"schemaVersion"`
+	ManifestHash             string                                  `json:"manifestHash"`
+	DefinitionSeedHash       string                                  `json:"definitionSeedHash"`
+	PlanStep                 RuntimeSemanticPlanStep                 `json:"planStep,omitempty"`
+	BatchID                  string                                  `json:"batchId,omitempty"`
+	BatchSequence            *int                                    `json:"batchSequence,omitempty"`
+	BatchCoverageWorkItemIDs []common.CoverageWorkItemID             `json:"batchCoverageWorkItemIds,omitempty"`
+	CoverageOrder            []common.CoverageWorkItemID             `json:"coverageOrder,omitempty"`
+	ImplementationPurpose    RuntimeImplementationWorkPurpose        `json:"implementationPurpose,omitempty"`
+	ImplementationIntent     *runtimeImplementationIntentPayload     `json:"implementationIntent,omitempty"`
+	Proposals                []runtimeSemanticProposalPayload        `json:"proposals"`
+	ResultKind               *string                                 `json:"resultKind,omitempty"`
+	GapKind                  *RuntimeDefinitionGapKind               `json:"gapKind,omitempty"`
+	OffendingItemRefs        []string                                `json:"offendingItemRefs,omitempty"`
+	PrerequisiteClaims       []RuntimeDefinitionGapPrerequisiteClaim `json:"prerequisiteClaims,omitempty"`
+	DiagnosticMessage        *string                                 `json:"diagnosticMessage,omitempty"`
+}
+
+func isRawJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 type runtimeSemanticProposalPayload struct {
@@ -271,35 +280,41 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 		return &RuntimeCandidatePayloadDiagnostic{Path: "$", Actual: strings.TrimSpace(err.Error()), Allowed: runtimeSemanticTopLevelFields, Cause: err}
 	}
 	var planStep RuntimeSemanticPlanStep
-	if raw, found := envelope["planStep"]; found {
+	if raw, found := envelope["planStep"]; found && !isRawJSONNull(raw) {
 		_ = json.Unmarshal(raw, &planStep)
 	}
-	allowed := runtimeSemanticTopLevelFields
+	var allowed, nullOnly []string
 	required := []string{"documentKind", "schemaVersion", "manifestHash", "definitionSeedHash", "planStep", "proposals"}
 	switch planStep {
 	case RuntimeSemanticPlanStepCoverageOrder:
+		allowed = []string{"coverageOrder", "definitionSeedHash", "documentKind", "implementationIntent", "implementationPurpose", "manifestHash", "planStep", "proposals", "schemaVersion"}
 		required = append(required, "coverageOrder")
+		nullOnly = []string{"batchCoverageWorkItemIds", "batchId", "batchSequence", "diagnosticMessage", "gapKind", "offendingItemRefs", "prerequisiteClaims", "resultKind"}
 	case RuntimeSemanticPlanStepProofBatch:
 		allowed = []string{"batchCoverageWorkItemIds", "batchId", "batchSequence", "definitionSeedHash", "documentKind", "manifestHash", "planStep", "proposals", "schemaVersion"}
 		required = append(required, "batchId", "batchSequence", "batchCoverageWorkItemIds")
+		nullOnly = []string{"coverageOrder", "diagnosticMessage", "gapKind", "implementationIntent", "implementationPurpose", "offendingItemRefs", "prerequisiteClaims", "resultKind"}
+	default:
+		allowed = []string{"batchCoverageWorkItemIds", "batchId", "batchSequence", "coverageOrder", "definitionSeedHash", "documentKind", "implementationIntent", "implementationPurpose", "manifestHash", "planStep", "proposals", "schemaVersion"}
+		nullOnly = []string{"diagnosticMessage", "gapKind", "offendingItemRefs", "prerequisiteClaims", "resultKind"}
 	}
-	if err := validateRuntimeSemanticObjectFields("$", envelope, allowed, required); err != nil {
+	if err := validateRuntimeSemanticObjectFieldsWithNullOnly("$", envelope, allowed, required, nullOnly); err != nil {
 		return err
 	}
-	if raw, exists := envelope["implementationIntent"]; exists {
+	if raw, exists := envelope["implementationIntent"]; exists && !isRawJSONNull(raw) {
 		var intent map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &intent); err != nil {
+		if err := json.Unmarshal(raw, &intent); err != nil || intent == nil {
 			return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent", Actual: "non_object", Cause: err}
 		}
 		if err := validateRuntimeSemanticObjectFields("$.implementationIntent", intent, []string{"remainingWork", "reason", "requirementReviews", "selectedRequirementRefs", "previousRoundReview", "uncertainty", "dependencyTargetRefs"}, []string{"remainingWork", "reason"}); err != nil {
 			return err
 		}
-		if rawRefs, exists := intent["dependencyTargetRefs"]; exists {
+		if rawRefs, exists := intent["dependencyTargetRefs"]; exists && !isRawJSONNull(rawRefs) {
 			if err := validateRuntimeDependencyRefsPayload(rawRefs); err != nil {
 				return err
 			}
 		}
-		if rawUncertainty, exists := intent["uncertainty"]; exists {
+		if rawUncertainty, exists := intent["uncertainty"]; exists && !isRawJSONNull(rawUncertainty) {
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(rawUncertainty, &fields) != nil || fields == nil {
 				return fmt.Errorf("implementation uncertainty must be an object")
@@ -307,13 +322,13 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 			if err := validateRuntimeSemanticObjectFields("$.implementationIntent.uncertainty", fields, []string{"kind", "targetRefs"}, []string{"kind"}); err != nil {
 				return err
 			}
-			if rawRefs, exists := fields["targetRefs"]; exists {
+			if rawRefs, exists := fields["targetRefs"]; exists && !isRawJSONNull(rawRefs) {
 				if err := validateRuntimeDependencyRefsPayload(rawRefs); err != nil {
 					return err
 				}
 			}
 		}
-		if rawReview, exists := intent["previousRoundReview"]; exists {
+		if rawReview, exists := intent["previousRoundReview"]; exists && !isRawJSONNull(rawReview) {
 			var review map[string]json.RawMessage
 			if err := json.Unmarshal(rawReview, &review); err != nil || review == nil {
 				return fmt.Errorf("previous implementation review must be an object")
@@ -322,15 +337,15 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 				return err
 			}
 		}
-		if rawReviews, exists := intent["requirementReviews"]; exists {
+		if rawReviews, exists := intent["requirementReviews"]; exists && !isRawJSONNull(rawReviews) {
 			var reviews []json.RawMessage
-			if err := json.Unmarshal(rawReviews, &reviews); err != nil {
+			if err := json.Unmarshal(rawReviews, &reviews); err != nil || reviews == nil {
 				return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent.requirementReviews", Actual: "non_array", Cause: err}
 			}
 			for n, rawReview := range reviews {
 				path := fmt.Sprintf("$.implementationIntent.requirementReviews[%d]", n)
 				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(rawReview, &fields); err != nil {
+				if err := json.Unmarshal(rawReview, &fields); err != nil || fields == nil {
 					return &RuntimeCandidatePayloadDiagnostic{Path: path, Actual: "non_object", Cause: err}
 				}
 				if err := validateRuntimeSemanticObjectFields(path, fields, []string{"requirementRef", "workRequired"}, []string{"requirementRef", "workRequired"}); err != nil {
@@ -344,30 +359,30 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 		}
 	}
 	var proposals []json.RawMessage
-	if err := json.Unmarshal(envelope["proposals"], &proposals); err != nil {
+	if err := json.Unmarshal(envelope["proposals"], &proposals); err != nil || proposals == nil {
 		return &RuntimeCandidatePayloadDiagnostic{Path: "$.proposals", Actual: "non_array", Allowed: []string{"array"}, Cause: err}
 	}
 	for idx, raw := range proposals {
 		var proposal map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &proposal); err != nil {
+		if err := json.Unmarshal(raw, &proposal); err != nil || proposal == nil {
 			return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d]", idx), Actual: "non_object", Allowed: []string{"object"}, Cause: err}
 		}
 		if err := validateRuntimeSemanticObjectFields(fmt.Sprintf("$.proposals[%d]", idx), proposal, runtimeSemanticProposalFields, []string{"coverageWorkItemId", "ownerModuleId", "operationKind", "target", "requiredEvidenceKinds", "declarationRef"}); err != nil {
 			return err
 		}
-		if review, exists := proposal["validationInputReview"]; exists {
+		if review, exists := proposal["validationInputReview"]; exists && !isRawJSONNull(review) {
 			if err := validateRuntimeValidationInputReviewPayload(fmt.Sprintf("$.proposals[%d].validationInputReview", idx), review); err != nil {
 				return err
 			}
 		}
 		var target map[string]json.RawMessage
-		if err := json.Unmarshal(proposal["target"], &target); err != nil {
+		if err := json.Unmarshal(proposal["target"], &target); err != nil || target == nil {
 			return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target", idx), Actual: "non_object", Allowed: []string{"object"}, Cause: err}
 		}
 		if err := validateRuntimeSemanticObjectFields(fmt.Sprintf("$.proposals[%d].target", idx), target, runtimeSemanticTargetFields, []string{"policy"}); err != nil {
 			return err
 		}
-		if rawRefs, found := target["prospectiveTargetRefs"]; found {
+		if rawRefs, found := target["prospectiveTargetRefs"]; found && !isRawJSONNull(rawRefs) {
 			var refs []string
 			if err := json.Unmarshal(rawRefs, &refs); err != nil {
 				return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs", idx), Actual: "non_string_array", Allowed: []string{"bounded unique string array"}, Cause: err}
@@ -387,15 +402,27 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 }
 
 func validateRuntimeSemanticObjectFields(path string, object map[string]json.RawMessage, allowed, required []string) error {
+	return validateRuntimeSemanticObjectFieldsWithNullOnly(path, object, allowed, required, nil)
+}
+
+func validateRuntimeSemanticObjectFieldsWithNullOnly(path string, object map[string]json.RawMessage, allowed, required, nullOnly []string) error {
 	allowedSet := make(map[string]struct{}, len(allowed))
 	for _, field := range allowed {
 		allowedSet[field] = struct{}{}
 	}
+	nullOnlySet := make(map[string]struct{}, len(nullOnly))
+	for _, field := range nullOnly {
+		nullOnlySet[field] = struct{}{}
+	}
 	unknown := make([]string, 0)
-	for field := range object {
-		if _, found := allowedSet[field]; !found {
-			unknown = append(unknown, field)
+	for field, raw := range object {
+		if _, found := allowedSet[field]; found {
+			continue
 		}
+		if _, nullableBranch := nullOnlySet[field]; nullableBranch && isRawJSONNull(raw) {
+			continue
+		}
+		unknown = append(unknown, field)
 	}
 	if len(unknown) != 0 {
 		sort.Strings(unknown)
@@ -403,7 +430,8 @@ func validateRuntimeSemanticObjectFields(path string, object map[string]json.Raw
 	}
 	missing := make([]string, 0)
 	for _, field := range required {
-		if _, found := object[field]; !found {
+		raw, found := object[field]
+		if !found || isRawJSONNull(raw) {
 			missing = append(missing, field)
 		}
 	}

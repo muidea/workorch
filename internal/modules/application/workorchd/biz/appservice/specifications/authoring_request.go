@@ -211,7 +211,7 @@ func authoringSpecificationCommandFor(ref string, id common.WorkspaceID, target 
 		instructions = instructions[:start] + instructions[end:]
 	}
 	if phase == "proposal" {
-		instructions += "\nrequiredEvidencePurposes 是 owner 从封存 Profile 完整计算的必需来源及允许的原 DoD 候选。每个必需 SourceRef 必须在 ProfileAcceptanceSelections 恰好出现一次，只提供 SourceRef、AcceptanceItemRef；SourceRef 逐字复制 requiredEvidencePurposes[*].source.HistoricalItemRef；AcceptanceItemRef 须逐字取自该来源 eligibleAcceptanceItemRefs，并语义承接完整原交付义务。不得返回这些来源的 EvidencePurposeMappings，不输出 Profile ID/hash/原文等机器字段。owner 从原快照编译。缺项、重复、错域或无可用候选均阻塞；禁止猜第一条、按文件名或 CWI 选择。六审仍逐项检查消费者是否语义充分；关系声明不是行为、普通验收或终态 credit。没有必需来源时省略或提供空数组。\n"
+		instructions += "\nrequiredEvidencePurposes 是 owner 从封存 Profile 完整计算的必需来源及允许的原 DoD 候选。每个必需 SourceRef 必须在 ProfileAcceptanceSelections 恰好出现一次，只提供 SourceRef、AcceptanceItemRef；SourceRef 逐字复制 requiredEvidencePurposes[*].source.HistoricalItemRef；AcceptanceItemRef 须逐字取自该来源 eligibleAcceptanceItemRefs，并语义承接完整原交付义务。不得返回这些来源的 EvidencePurposeMappings，不输出 Profile ID/hash/原文等机器字段。owner 从原快照编译。缺项、重复、错域或无可用候选均阻塞；禁止猜第一条、按文件名或 CWI 选择。六审仍逐项检查消费者是否语义充分；关系声明不是行为、普通验收或终态 credit。没有必需来源时使用 null、省略或提供空数组。\n"
 	} else {
 		instructions += "\nrequiredEvidencePurposes 为同一封存 Profile 的必需来源及允许候选；逐项核对 specification.EvidencePurposeMappings 与之完整对应，并审查选定原 DoD 能否完整承接历史原义务。缺项或语义不足返回 FAIL／UNKNOWN；关系声明不代表实际行为或普通终验。只返回 review，不提出、补写或改动映射。\n"
 	}
@@ -227,7 +227,7 @@ func authoringSpecificationCommandFor(ref string, id common.WorkspaceID, target 
 	if err != nil {
 		return llmevents.CompleteProviderCommand{}, err
 	}
-	contract := instructions + "\n输出合同 " + ref + "；禁止未知、重复、null 字段，禁止旧协议回显；原文独立归档，local owner decoder 是最终门禁。\nJSON Schema:\n" + schema
+	contract := instructions + "\n输出合同 " + ref + "；禁止未知字段、重复字段及必需字段为 null（不适用的可选字段可使用 null），禁止旧协议回显；原文独立归档，local owner decoder 是最终门禁。\nJSON Schema:\n" + schema
 	if len(payload)+len(contract) > maxDocumentBytes {
 		return llmevents.CompleteProviderCommand{}, fmt.Errorf("authoring request exceeds bounded context")
 	}

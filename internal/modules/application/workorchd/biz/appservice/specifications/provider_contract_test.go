@@ -62,12 +62,14 @@ func TestAuthoringBuilderMappingHTTPOutputContract(t *testing.T) {
 					}
 					if native {
 						format := text.(map[string]any)["format"].(map[string]any)
-						var expected any
-						_ = json.Unmarshal([]byte(command.request.Schema), &expected)
-						got, _ := json.Marshal(format["schema"])
-						want, _ := json.Marshal(expected)
-						if string(got) != string(want) || format["strict"] != true {
-							t.Error("native schema drift")
+						if format["type"] != "json_schema" || format["strict"] != true {
+							t.Error("native schema format missing strict json_schema")
+						}
+						schemaMap, ok := format["schema"].(map[string]any)
+						if !ok {
+							t.Error("native schema missing object")
+						} else {
+							assertStrictAuthoringWireSchema(t, schemaMap, command.name)
 						}
 					}
 					encoded, _ := json.Marshal(body["input"])
@@ -118,4 +120,51 @@ func mustProviderModel(t *testing.T, request events.ProviderRequest) models.Prov
 		t.Fatal(err)
 	}
 	return result
+}
+
+func assertStrictAuthoringWireSchema(t *testing.T, schema map[string]any, commandName string) {
+	t.Helper()
+	if schema["type"] != "object" {
+		t.Fatalf("%s root type = %v, want object", commandName, schema["type"])
+	}
+	for _, forbidden := range []string{"oneOf", "anyOf", "allOf", "enum", "not"} {
+		if _, found := schema[forbidden]; found {
+			t.Fatalf("%s root cannot have %s", commandName, forbidden)
+		}
+	}
+	props, _ := schema["properties"].(map[string]any)
+	wantTop := map[string]string{"derivation": "AdditionalItems", "proposal": "mapping", "review": "review"}[commandName]
+	if _, found := props[wantTop]; !found {
+		t.Fatalf("%s schema missing expected top key %q", commandName, wantTop)
+	}
+	var walk func(map[string]any)
+	walk = func(node map[string]any) {
+		for _, k := range []string{"maxItems", "minItems", "minLength", "maxLength", "pattern", "allOf", "oneOf", "not", "if", "then", "else"} {
+			if _, found := node[k]; found {
+				t.Fatalf("%s strict schema contains forbidden keyword %q", commandName, k)
+			}
+		}
+		if branches, ok := node["anyOf"].([]any); ok {
+			for _, branch := range branches {
+				walk(branch.(map[string]any))
+			}
+			return
+		}
+		if node["type"] == "object" {
+			if node["additionalProperties"] != false {
+				t.Fatalf("%s object missing additionalProperties=false", commandName)
+			}
+			objProps := node["properties"].(map[string]any)
+			req := node["required"].([]any)
+			if len(req) != len(objProps) {
+				t.Fatalf("%s object required (%d) != properties (%d)", commandName, len(req), len(objProps))
+			}
+			for _, prop := range objProps {
+				walk(prop.(map[string]any))
+			}
+		} else if node["type"] == "array" {
+			walk(node["items"].(map[string]any))
+		}
+	}
+	walk(schema)
 }

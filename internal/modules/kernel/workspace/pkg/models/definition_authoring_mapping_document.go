@@ -103,6 +103,9 @@ var authoringMappingShape = mappingObject(map[string]mappingShape{"mapping": map
 func (s mappingShape) validate(raw json.RawMessage, path string) error {
 	raw = bytes.TrimSpace(raw)
 	if bytes.Equal(raw, []byte("null")) {
+		if s.optional {
+			return nil
+		}
 		return fmt.Errorf("%s: null_not_allowed", path)
 	}
 	switch s.kind {
@@ -188,7 +191,8 @@ func ValidateEvidencePurposeMappingWireFields(raw []byte) error {
 		return err
 	}
 	for _, name := range []string{"HistoricalProfileID", "HistoricalDeliverableID", "HistoricalProfileHash", "HistoricalText"} {
-		_, present := fields[name]
+		rawVal, ok := fields[name]
+		present := ok && !bytes.Equal(bytes.TrimSpace(rawVal), []byte("null"))
 		if present != (contract == runtimecontract.RuntimeProfileDeliverableEvidencePurpose) {
 			return fmt.Errorf("evidence purpose kind does not permit field presence %s", name)
 		}

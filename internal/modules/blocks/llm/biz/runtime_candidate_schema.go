@@ -54,7 +54,7 @@ func runtimeGovernanceCandidateSchema() string {
 	value := map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"externalDependency"},
 		"properties": map[string]any{"externalDependency": map[string]any{
-			"type": "object", "additionalProperties": false, "required": []string{"kind", "reason"},
+			"type": "object", "additionalProperties": false, "required": []string{"kind", "subjectRef", "reason"},
 			"properties": map[string]any{"kind": stringSchema, "subjectRef": stringSchema, "reason": stringSchema},
 		}},
 	}

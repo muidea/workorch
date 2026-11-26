@@ -3,6 +3,7 @@ package workspace
 import (
 	"encoding/json"
 	"fmt"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"slices"
 	"sort"
 	"strings"
@@ -114,7 +115,20 @@ func TestSealedMappingDecoderRejectsEachMissingNullCaseAndWrongTypeField(t *test
 					reject(path + "." + key + ".missing")
 				}
 				object[key] = nil
-				reject(path + "." + key + ".null")
+				conditionallyRequired := (key == "ConsumerGoalText" && object["ContractRef"] == runtimecontract.RuntimeGoalSourceExecutionProof) ||
+					((key == "HistoricalProfileID" || key == "HistoricalDeliverableID" || key == "HistoricalProfileHash" || key == "HistoricalText") &&
+						object["ContractRef"] == runtimecontract.RuntimeProfileDeliverableEvidencePurpose)
+				if !child.optional || conditionallyRequired {
+					reject(path + "." + key + ".null")
+				} else {
+					rawNull, err := json.Marshal(root)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := decodeCurrentMappingFixture(rawNull); err != nil {
+						t.Fatalf("optional field %s.%s=null rejected: %v", path, key, err)
+					}
+				}
 				object[key] = false
 				reject(path + "." + key + ".wrong_type")
 				delete(object, key)

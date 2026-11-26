@@ -534,6 +534,10 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 	if err := request.ValidateSchemaFormat(); err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
 	}
+	textConfig, err := responsesTextForRequestChecked(p.config.Capabilities, request)
+	if err != nil {
+		return llmmodels.ProviderCompletionResult{}, err
+	}
 	limits, err := providerCompletionResponseLimits(p.config, request)
 	if err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
@@ -550,7 +554,7 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 		Temperature:        providerTemperature(p.config),
 		MaxOutputTokens:    maxOutputTokensForRequest(p.config, request),
 		Reasoning:          responsesReasoningForRequest(request),
-		Text:               responsesTextForRequest(p.config.Capabilities, request),
+		Text:               textConfig,
 	}
 	observeResponsesCacheWire(request.ContextBudget, requestPayload)
 	payload, err := json.Marshal(requestPayload)
@@ -579,16 +583,20 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 		return result, providerRequestError(err)
 	}
 	defer resp.Body.Close()
+	var observed *providerDocumentObservationReader
 	var responseReader io.Reader = resp.Body
 	if request.CaptureDocumentObservation {
-		observed := newProviderDocumentObservationReader(resp.Body)
+		observed = newProviderDocumentObservationReader(resp.Body)
 		responseReader = observed
 		defer func() { result.WireObservation = observed.observation() }()
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		if request.CaptureDocumentObservation {
-			_, result.ResponseBytes, _ = readBoundedProviderBody(responseReader, limits.MaxNonStreamWireBytes)
+		if observed == nil {
+			observed = newProviderDocumentObservationReader(resp.Body)
+			responseReader = observed
 		}
+		_, result.ResponseBytes, _ = readBoundedProviderBody(responseReader, limits.MaxNonStreamWireBytes)
+		result.WireObservation = observed.observation()
 		return result, providerHTTPStatusError(resp.StatusCode)
 	}
 	if err := validateProviderResponseMediaType(resp.Header, providerResponseMediaTypeJSON); err != nil {
@@ -681,6 +689,10 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 	if err := request.ValidateSchemaFormat(); err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
 	}
+	textConfig, err := responsesTextForRequestChecked(p.config.Capabilities, request)
+	if err != nil {
+		return llmmodels.ProviderCompletionResult{}, err
+	}
 	limits, err := providerCompletionResponseLimits(p.config, request)
 	if err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
@@ -697,7 +709,7 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 		Temperature:        providerTemperature(p.config),
 		MaxOutputTokens:    maxOutputTokensForRequest(p.config, request),
 		Reasoning:          responsesReasoningForRequest(request),
-		Text:               responsesTextForRequest(p.config.Capabilities, request),
+		Text:               textConfig,
 		Stream:             true,
 	}
 	observeResponsesCacheWire(request.ContextBudget, requestPayload)
@@ -730,17 +742,21 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 	}
 	idleGuard.progress()
 	defer resp.Body.Close()
+	var observed *providerDocumentObservationReader
 	var responseReader io.Reader = resp.Body
 	if request.CaptureDocumentObservation {
-		observed := newProviderDocumentObservationReader(resp.Body)
+		observed = newProviderDocumentObservationReader(resp.Body)
 		responseReader = observed
 		defer func() { result.WireObservation = observed.observation() }()
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		if request.CaptureDocumentObservation {
-			progress := &providerResponseProgressReader{reader: responseReader, guard: idleGuard}
-			_, result.ResponseBytes, _ = readBoundedProviderBody(progress, limits.MaxStreamWireBytes)
+		if observed == nil {
+			observed = newProviderDocumentObservationReader(resp.Body)
+			responseReader = observed
 		}
+		progress := &providerResponseProgressReader{reader: responseReader, guard: idleGuard}
+		_, result.ResponseBytes, _ = readBoundedProviderBody(progress, limits.MaxStreamWireBytes)
+		result.WireObservation = observed.observation()
 		return result, providerHTTPStatusError(resp.StatusCode)
 	}
 	if err := validateProviderResponseMediaType(resp.Header, providerResponseMediaTypeEventStream); err != nil {
@@ -1107,15 +1123,39 @@ func responsesInputForRequest(request *llmmodels.ProviderRequest) string {
 	return strings.Join(parts, "\n\n")
 }
 
+func responsesTextForRequestChecked(capabilities llmmodels.ProviderCapabilities, request llmmodels.ProviderRequest) (*responsesTextConfig, error) {
+	if request.RawTextOutput {
+		return nil, nil
+	}
+	if request.SchemaFormat == llmmodels.ProviderSchemaFormatJSONSchema {
+		schema, err := responsesStrictSchemaForRequest(request)
+		if err != nil {
+			return nil, err
+		}
+		if !capabilities.JSONSchemaResponse || schema == nil {
+			return nil, nil
+		}
+		return &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "workorch_runtime_candidate", Schema: schema, Strict: true}}, nil
+	}
+	if !capabilities.JSONSchemaResponse || strings.TrimSpace(request.Schema) == "" {
+		return nil, nil
+	}
+	schema, err := responsesStrictSchemaForRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	if schema == nil {
+		return nil, nil
+	}
+	return &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "workorch_runtime_candidate", Schema: schema, Strict: true}}, nil
+}
+
 func responsesTextForRequest(capabilities llmmodels.ProviderCapabilities, request llmmodels.ProviderRequest) *responsesTextConfig {
-	if request.RawTextOutput || !capabilities.JSONSchemaResponse || strings.TrimSpace(request.Schema) == "" {
+	config, err := responsesTextForRequestChecked(capabilities, request)
+	if err != nil {
 		return nil
 	}
-	var schema any
-	if err := json.Unmarshal([]byte(request.Schema), &schema); err != nil {
-		return nil
-	}
-	return &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "workorch_runtime_candidate", Schema: schema, Strict: true}}
+	return config
 }
 
 type embeddingRequest struct {

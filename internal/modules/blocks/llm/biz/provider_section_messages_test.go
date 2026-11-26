@@ -110,10 +110,17 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 					if wire.Text == nil || wire.Text.Format == nil || !wire.Text.Format.Strict {
 						return nil, fmt.Errorf("missing dynamic strict schema")
 					}
-					want := strings.TrimPrefix(messages[3].Content[0].Text, "### C3.review\n")
-					exact, _ := json.Marshal(wire.Text.Format.Schema)
-					if string(exact) != fmt.Sprintf(`{"const":%q,"type":"string"}`, want) {
-						return nil, fmt.Errorf("mixed physical schema and tail")
+					schemaMap, ok := wire.Text.Format.Schema.(map[string]any)
+					if !ok || validateStrictResponsesJSONSchema(schemaMap) != nil {
+						return nil, fmt.Errorf("invalid 2B strict schema on wire")
+					}
+					wantSchema, _ := json.Marshal(runtimeSemanticPlanStrictResponsesSchema())
+					gotSchema, _ := json.Marshal(schemaMap)
+					if string(gotSchema) != string(wantSchema) {
+						return nil, fmt.Errorf("unexpected semantic strict schema on wire")
+					}
+					if !strings.HasPrefix(messages[3].Content[0].Text, "### C3.review\n") {
+						return nil, fmt.Errorf("missing C3 tail")
 					}
 				}
 				snapshot := messages[1].Content[0].Text

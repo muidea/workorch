@@ -590,7 +590,7 @@ func TestHTTPProviderSubmissionFactUsesExactDoBoundary(t *testing.T) {
 func TestResponsesJSONSchemaRequiresExplicitCapability(t *testing.T) {
 	request := llmProviderRequest()
 	request.Model = "json-looking-model-name"
-	request.Schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
+	request.Schema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
 
 	if got := responsesTextForRequest(llmmodels.ProviderCapabilities{}, request); got != nil {
 		t.Fatalf("model name enabled JSON schema without capability: %+v", got)
@@ -633,7 +633,7 @@ func TestHTTPProviderExplicitJSONSchemaFailureDoesNotFallbackSecondCall(t *testi
 	config.Capabilities.Streaming = false
 	config.Capabilities.JSONSchemaResponse = true
 	request := llmProviderRequest()
-	request.Schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
+	request.Schema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
 	result, err := NewHTTPProvider(config).Complete(context.Background(), request)
 	if err != nil {
 		t.Fatalf("structured provider response: %v", err)
@@ -736,7 +736,7 @@ func TestResolvedAIProxyClientSendsJSONSchemaResponseInCompleteAndStreamComplete
 		provider := NewHTTPProvider(clientCfg)
 		req := llmProviderRequest()
 		req.Model = "target-model"
-		req.Schema = `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
+		req.Schema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"}},"required":["ok"]}`
 		if streaming {
 			_, err = provider.StreamComplete(context.Background(), req, func(llmmodels.ProviderStreamEvent) error { return nil })
 		} else {

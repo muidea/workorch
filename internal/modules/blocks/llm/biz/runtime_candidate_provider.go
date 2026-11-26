@@ -151,6 +151,25 @@ func (m *Biz) GenerateCandidate(ctx context.Context, request llmmodels.RuntimeCa
 		audit := sealedAuditFromRequest(request, requestID, budgetSnapshot, startedAt, completedAt, submitted, llmmodels.RuntimeCandidateStatusFailed, string(failureClass), responseBytes)
 		audit.PhysicalResponseMode = canonicalProviderPhysicalResponseMode(execution)
 		audit.RequestBytes = providerAuditRequestBytes(completion.RequestBytes, budgetSnapshot)
+		wireSchemaHash := ""
+		if budgetSnapshot != nil {
+			wireSchemaHash = budgetSnapshot.WireSchemaHash
+		}
+		m.recordProviderHTTPErrorDiagnostic(llmHTTPErrorDiagnosticRecord{
+			WorkspaceID:          audit.WorkspaceID,
+			RunID:                audit.RunID,
+			StepID:               audit.StepID,
+			RequestID:            audit.RequestID,
+			LogicalRequestID:     audit.LogicalRequestID,
+			PhysicalCallID:       audit.PhysicalCallID,
+			ProviderID:           audit.Target.ProviderID,
+			ModelID:              audit.Target.ModelID,
+			Operation:            audit.Operation,
+			Kind:                 audit.Kind,
+			PhysicalResponseMode: audit.PhysicalResponseMode,
+			WireSchemaHash:       wireSchemaHash,
+			RequestBytes:         audit.RequestBytes,
+		}, completion.WireObservation, completion.ResponseBytes, err)
 		return llmmodels.RuntimeCandidateGenerationResult{
 			RequestID: requestID, Audit: audit, Status: llmmodels.RuntimeCandidateStatusFailed,
 			FailureClass: string(failureClass), FailureReason: err.Error(), PrerequisiteStale: stale,

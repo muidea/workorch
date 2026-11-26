@@ -93,14 +93,15 @@ func TestParameterCardinalityRefusesPartialMixedAndOverflowFacts(t *testing.T) {
 	t.Parallel()
 	m := cardinalityTestManifest(t)
 	for name, doc := range map[string]string{
-		"invalid slot":       strings.Replace(cardinalityRejectedTestDocument, `,{"requiredOperationRef":"second"`, `,{"requiredOperationRef":"absent"`, 1),
-		"type":               strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"string":"1"`, 1),
-		"unknown name":       strings.Replace(cardinalityRejectedTestDocument, `"name":"occurrence"`, `"name":"unknown"`, 1),
-		"JSON duplicate key": strings.Replace(cardinalityRejectedTestDocument, `"name":"oldText"`, `"name":"ignored","name":"oldText"`, 1),
-		"missing required":   strings.ReplaceAll(cardinalityRejectedTestDocument, `"name":"newText"`, `"name":"oldText"`),
-		"extra object field": strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"integer":1,"comment":"no"`, 1),
-		"null sibling":       strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"integer":1,"string":null`, 1),
-		"duplicate slot":     strings.Replace(cardinalityRejectedTestDocument, `"requiredOperationRef":"second"`, `"requiredOperationRef":"first"`, 1),
+		"invalid slot":        strings.Replace(cardinalityRejectedTestDocument, `,{"requiredOperationRef":"second"`, `,{"requiredOperationRef":"absent"`, 1),
+		"type":                strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"string":"1"`, 1),
+		"unknown name":        strings.Replace(cardinalityRejectedTestDocument, `"name":"occurrence"`, `"name":"unknown"`, 1),
+		"JSON duplicate key":  strings.Replace(cardinalityRejectedTestDocument, `"name":"oldText"`, `"name":"ignored","name":"oldText"`, 1),
+		"missing required":    strings.ReplaceAll(cardinalityRejectedTestDocument, `"name":"newText"`, `"name":"oldText"`),
+		"extra object field":  strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"integer":1,"comment":"no"`, 1),
+		"two non-null values": strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"integer":1,"string":"1"`, 1),
+		"all null values":     strings.Replace(cardinalityRejectedTestDocument, `"integer":1`, `"integer":null,"string":null,"boolean":null,"stringList":null`, 1),
+		"duplicate slot":      strings.Replace(cardinalityRejectedTestDocument, `"requiredOperationRef":"second"`, `"requiredOperationRef":"first"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := DecodeRuntimeCandidatePayloadWithManifest(m, []byte(doc))
@@ -109,6 +110,10 @@ func TestParameterCardinalityRefusesPartialMixedAndOverflowFacts(t *testing.T) {
 				t.Fatalf("mixed document gained correction facts: %v", err)
 			}
 		})
+	}
+	validNullSiblings := strings.Replace(cardinalityCorrectedTestDocument, `{"name":"occurrence","integer":1}`, `{"name":"occurrence","integer":1,"string":null,"boolean":null,"stringList":null}`, 1)
+	if _, err := DecodeRuntimeCandidatePayloadWithManifest(m, []byte(validNullSiblings)); err != nil {
+		t.Fatalf("valid strict null-sibling parameter rejected: %v", err)
 	}
 	var document map[string]any
 	json.Unmarshal([]byte(cardinalityRejectedTestDocument), &document)

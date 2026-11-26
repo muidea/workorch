@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -32,11 +33,30 @@ func (m *Biz) handleProviderDocument(ev magicevent.Event, result magicevent.Resu
 	}
 	request.ContextBudget = cloneProviderContextBudget(request.ContextBudget)
 	attachProviderCachePlan(&request)
+	if request.ContextBudget == nil {
+		request.ContextBudget = &llmmodels.ProviderContextBudget{}
+	}
 	request.CaptureDocumentObservation = true
 	started := time.Now().UTC()
 	completion, metadata, callErr := m.completeProvider(ev.Context(), command.Target, request, command.ExpectedConfigurationRevision)
 	audit := providerCommandAudit(request, metadata, completion.RequestBytes, completion.ResponseBytes, started, time.Now().UTC(), callErr)
 	applyProviderUsageToAudit(audit, completion.Usage)
+	if callErr != nil {
+		m.recordProviderHTTPErrorDiagnostic(llmHTTPErrorDiagnosticRecord{
+			WorkspaceID:          strings.TrimSpace(request.WorkspaceID),
+			RunID:                strings.TrimSpace(request.RunID),
+			StepID:               strings.TrimSpace(request.StepID),
+			RequestID:            audit.RequestID,
+			LogicalRequestID:     strings.TrimSpace(command.RequestIdentity),
+			ProviderID:           metadata.Target.ProviderID,
+			ModelID:              metadata.Target.ModelID,
+			Operation:            audit.Operation,
+			Kind:                 audit.Kind,
+			PhysicalResponseMode: audit.PhysicalResponseMode,
+			WireSchemaHash:       request.ContextBudget.WireSchemaHash,
+			RequestBytes:         audit.RequestBytes,
+		}, completion.WireObservation, completion.ResponseBytes, callErr)
+	}
 	status, failureClass := providerCommandAuditOutcome(callErr, metadata.Submitted)
 	auditErr := m.publishLLMUsageRecorded(ev.Context(), audit, completion.Usage, status, failureClass)
 	response := llmevents.CompleteProviderDocumentResult{

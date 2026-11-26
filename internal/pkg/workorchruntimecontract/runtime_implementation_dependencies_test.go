@@ -60,11 +60,17 @@ func TestImplementationUncertaintyClosedWireAndRecovery(t *testing.T) {
 	for _, bad := range []string{
 		strings.Replace(string(raw), `"semantic_information_missing"`, `"unknown_kind"`, 1),
 		strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"semantic_information_missing","permission":true`, 1),
-		strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"semantic_information_missing","targetRefs":null`, 1),
+		strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"target_scope_unavailable","targetRefs":null`, 1),
+		strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"target_scope_unavailable","targetRefs":[]`, 1),
+		strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"semantic_information_missing","targetRefs":"file.go"`, 1),
 	} {
 		if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(bad)); err == nil {
 			t.Fatal("malformed uncertainty admitted", bad)
 		}
+	}
+	nullTargetRefs := strings.Replace(string(raw), `"kind":"semantic_information_missing"`, `"kind":"semantic_information_missing","targetRefs":null`, 1)
+	if decodedNull, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(nullTargetRefs)); err != nil || len(decodedNull.ImplementationIntent.Uncertainty.TargetRefs) != 0 {
+		t.Fatalf("strict optional null targetRefs rejected: %v", err)
 	}
 	got, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, raw)
 	if err != nil || !reflect.DeepEqual(got.ImplementationIntent.Uncertainty, d.ImplementationIntent.Uncertainty) {
@@ -183,11 +189,17 @@ func TestInputDependencyReviewHashWireAndCloneRetainExactFindings(t *testing.T) 
 	if StableRuntimeSemanticProofProposalHash(cloned.Proposals[index]) == before || review.Checks[0].DependencyTargetRefs[0] != "missing-delivery" {
 		t.Fatal("dependency mutation was not hashed or cloned")
 	}
-	bad := strings.Replace(string(raw), `"dependencyTargetRefs":["missing-delivery"]`, `"dependencyTargetRefs":null`, 1)
-	if bad == string(raw) {
+	nullDeps := strings.Replace(string(raw), `"dependencyTargetRefs":["missing-delivery"]`, `"dependencyTargetRefs":null`, 1)
+	if nullDeps == string(raw) {
 		t.Fatal("test did not change dependency refs")
 	}
-	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(bad)); err == nil {
-		t.Fatal("null dependency silently treated as not applicable")
+	if decodedNull, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(nullDeps)); err != nil || len(decodedNull.Proposals[index].ValidationInputReview.Checks[0].DependencyTargetRefs) != 0 {
+		t.Fatalf("strict optional null dependencyTargetRefs rejected: %v", err)
+	}
+	for _, badReplacement := range []string{`"dependencyTargetRefs":["same","same"]`, `"dependencyTargetRefs":[""]`, `"dependencyTargetRefs":"missing-delivery"`} {
+		bad := strings.Replace(string(raw), `"dependencyTargetRefs":["missing-delivery"]`, badReplacement, 1)
+		if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(m, []byte(bad)); err == nil {
+			t.Fatalf("malformed dependency %s admitted", badReplacement)
+		}
 	}
 }

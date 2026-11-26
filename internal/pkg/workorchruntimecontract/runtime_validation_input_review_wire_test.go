@@ -129,7 +129,7 @@ func TestInputReviewWireRejectsMissingForeignAndRetiredFields(t *testing.T) {
 	if err := schema.Validate(valid); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"retired check", "retired source", "foreign obligation", "empty obligation refs", "missing obligations", "duplicate obligation", "missing source", "duplicate source", "foreign source", "stale subject", "foreign owner", "foreign recipe", "foreign cwi", "foreign support", "repeat anchor", "duplicate support", "empty support", "null support", "wrong support type"} {
+	for _, name := range []string{"retired check", "retired source", "foreign obligation", "empty obligation refs", "missing obligations", "duplicate obligation", "missing source", "duplicate source", "foreign source", "stale subject", "foreign owner", "foreign recipe", "foreign cwi", "foreign support", "repeat anchor", "duplicate support", "empty support", "null support element", "wrong support type"} {
 		t.Run(name, func(t *testing.T) {
 			var wire map[string]any
 			_ = json.Unmarshal(raw, &wire)
@@ -172,8 +172,8 @@ func TestInputReviewWireRejectsMissingForeignAndRetiredFields(t *testing.T) {
 				s["supportingInputTargetRefs"] = []string{"checks/support.go", "checks/support.go"}
 			case "empty support":
 				s["supportingInputTargetRefs"] = []string{}
-			case "null support":
-				s["supportingInputTargetRefs"] = nil
+			case "null support element":
+				s["supportingInputTargetRefs"] = []any{nil}
 			case "wrong support type":
 				s["supportingInputTargetRefs"] = "checks/support.go"
 			}
@@ -206,6 +206,22 @@ func TestInputReviewWireRejectsMissingForeignAndRetiredFields(t *testing.T) {
 			}
 		})
 	}
+	t.Run("optional null support accepted", func(t *testing.T) {
+		var wire map[string]any
+		_ = json.Unmarshal(raw, &wire)
+		p := wire["proposals"].([]any)[proposalIndex].(map[string]any)
+		r := p["validationInputReview"].(map[string]any)
+		s := r["diagnosticSources"].([]any)[0].(map[string]any)
+		s["supportingInputTargetRefs"] = nil
+		encoded, _ := json.Marshal(wire)
+		decoded, decodeErr := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, encoded)
+		if decodeErr != nil {
+			t.Fatalf("optional supportingInputTargetRefs=null rejected: %v", decodeErr)
+		}
+		if !reflect.DeepEqual(decoded.Proposals[proposalIndex].ValidationInputReview.DiagnosticSources[0].InputTargetRefs, []string{"checks/input_test.go"}) {
+			t.Fatalf("expected only fixed anchor inputTargetRefs, got %+v", decoded.Proposals[proposalIndex].ValidationInputReview.DiagnosticSources[0].InputTargetRefs)
+		}
+	})
 }
 
 func inputReviewProposalIndex(t *testing.T, document RuntimeSemanticPlanDocument) int {

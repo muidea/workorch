@@ -45,6 +45,7 @@ exact opaque RequestIdentity、完整 accepted command hash、target、configura
 不保存任何截断前缀，未读取不发明 bytes／hash。原始 leaf 只进入受限诊断，普通错误及 audit 保留安全分类，
 不混入 request URL、配置或凭据。审计发布错误单独记录，不覆盖已经确定的 typed outcome；发布不等于持久投递。
 Runtime 的原始 body／stream 禁止跨 owner 规则不变，此文档诊断合同只用于创建期 Workspace 受限查询。
+同时，adapter 在所有非 2xx HTTP 响应（streaming 与 non-streaming）捕获受 bounded `ProviderDocumentObservationLimit` 约束的原始错误 body 及其 SHA256 至 `Completion.WireObservation`，由 `blocks/llm`（`GenerateCandidate`、`CompleteProviderCommand`、`CompleteProviderDocumentCommand`）best-effort 原子持久化至受限自有存储 `<dataDir>/internal/workspaces/<ws>/runtime/llm-http-error-diagnostics/`（无 Workspace 时为 `<dataDir>/internal/llm-http-error-diagnostics/`；目录 `0700`、文件 `0600`、拒绝 symlink 与路径穿越），按 UTF-8 或 lossless base64 原样保存原文与 `wireSchemaHash`/`requestBytes`/`statusCode`（超界时置 `responseSaved=false`、`responseReason="observation_storage_limit"`），绝不将原始错误 body、API key 或 `Authorization` 头写入 `ProviderHTTPStatusError.Error()`、EventHub 通知或 RuntimeAggregate，存储失败也不影响调用方错误、重试计数或 Runtime 权威。
 
 ### 生命周期合同
 
@@ -123,18 +124,18 @@ miss/fresh/TTL/LKG、未完 refresh、配置轮换、完整性/隔离、生命�
   [context assembly](../../../../docs/00-core/runtime-request-context-assembly.md#semantic-repair-的执行事实反馈)。
 - `Configure` 缺 EventHub 立即失败；`Start` 冻结配置且重复调用不重复订阅，`Stop` 清除订阅、配置和 physical guard。
 - provider/model 必须由 exact catalog/config fact 解析；capacity 不完整时 fail-closed，不按模型名猜测、不静默换 target。
-- `ai-proxy` Responses 客户端默认声明 `JSONSchemaResponse=true`，对非 `RawTextOutput` 且携带合法 JSON Schema 的请求发送 `text.format`（`json_schema`）；未提供 schema 或能力关闭时依赖同一 sealed manifest、prompt 和 local strict decoder，失败时保持 fail-closed，不发第二次无-format fallback call。
-- 通用 ProviderRequest 的可选 `SchemaFormat=json_schema` 明确表示 `Schema` 是 JSON Schema 正文，而不是版本名称；显式格式必须在物理调用前校验为合法对象，不能因能力关闭而忽略畸形合同。空格式保留既有 schema ID／内联 schema 兼容语义，不为旧 Runtime 请求回填新字段或改变身份。格式标记不是 provider capability，不授予第二次调用或本地准入权限。创建期 proposal／review 使用各自完整 closed schema；原生 format 仍只在能力支持时映射。
+- `ai-proxy` Responses 客户端默认声明 `JSONSchemaResponse=true`，对非 `RawTextOutput` 且携带 JSON Schema 的请求发送 `text.format`（`type="json_schema"`、`strict=true`）：known Runtime 阶段（`runtime_semantic_plan`、`runtime_candidate` 的 `operations`/`assessment`/`governance`）在 wire 层固定投影为阶段级静态严格 JSON Schema（根对象 `type="object"`、无顶层组合器、全量 `additionalProperties=false`、`required` 覆盖 100% 属性、可选与跨分支字段使用 `anyOf: [<schema>, null]`、`parameters` 为非空数组），保证 `WireSchemaHash` 在同阶段不同 batch/focus/step 间稳定以保护 C0～C3 KV cache 复用；创建期 Authoring 及通用 closed schema 通过确定性 `compileStrictResponsesJSONSchema` 编译为 OpenAI strict 子集（不改动 `AuthoringWireSchema`/`AuthoringWireHash`），并经 `validateStrictResponsesJSONSchema` 在物理 HTTP 调用前 fail-closed 校验（非法或开放 schema 返回参数错误且零物理 HTTP 调用，不退回无 format 调用）；能力关闭时依赖同一 sealed manifest、prompt 与唯一当前可选-`null` local strict decoder，且绝不改写原始 provider 响应 bytes。
+- 通用 ProviderRequest 的可选 `SchemaFormat=json_schema` 明确表示 `Schema` 是 JSON Schema 正文，而不是版本名称；显式格式必须在物理调用前校验为合法且可编译为 strict 子集的封闭对象，不能因能力关闭或畸形开放 schema 而放行或回退。空格式保留既有阶段检测与内联 schema 语义，不为旧 Runtime 请求回填新字段或改变身份。格式标记不是 provider capability，不授予第二次调用或本地准入权限。创建期 proposal／review 保留完整 `AuthoringWireHash` 原型并在 outbound HTTP 编译为 strict 子集。
 - semantic Definition gap 仍是非权威 provider document。`undeclared_prerequisite` 必须按 schema 输出 CWI-bound
   `prerequisiteClaims` 的 exact owner/fact/operation tuple；prompt 明确禁止把 C2 已声明 requirement 描述为 undeclared，包含 C3
   已显示该 fact selectable 或已有 `ownerFactAcquisition` 的情况。LLM block 不判断 claim 真伪、不建票；同一 strict decoder 与 Orchestrator pure
-  manifest admission 在 JSONSchemaResponse on/off 下统一 fail closed。
+  manifest admission 在 JSONSchemaResponse on/off 下统一 fail closed；不适用或跨分支声明字段在当前 wire 合同允许显式 `null`（视作缺席），非-`null` 越界字段、必填字段为 `null` 及未知字段（含 `null`）均拒绝，且不改写原始文档 bytes。
 - operations renderer 只消费 sealed manifest 纯编译的 `RuntimeCandidateWireContract`，schema、C3 output contract、
   instruction 和 local strict compiler 共用其 exact hash/rules。required 与 auxiliary operation 都只要求模型提供真实
   选择；required kind、唯一 reachable variant、所有 reachable authorization 共有的 singleton binding、required
-  cardinality-one singleton target 和 fixed parameter 由 Runtime 本地派生，provider 回显必须拒绝；unreachable variant
-  authorization 不得重新暴露 binding。
-  `operations` 与每个 `parameters` 都是 JSON array；parameter 必须逐项编码为 `{name,<typed-value-field>}`，不能使用 object/map。
+  cardinality-one singleton target 和 fixed parameter 由 Runtime 本地派生，非-`null` provider 回显必须拒绝；unreachable variant
+  authorization 不得重新暴露 binding。在 strict schema 当前单一合同下，operation 中不适用或由本地派生的已知字段及 `parameters[]` 条目中未选用的类型值字段允许显式 `null`，无 provider 参数的操作发送 `"parameters": []`（`"parameters": null`、必填 `targetRefs`/`bindingRefs` 为 `null`、全 `null` parameter 条目、多非-`null` 值与未知字段含 `null` 均拒绝）。
+  `operations` 与每个 `parameters` 都是非-`null` JSON array；parameter 必须逐项编码为 `{name,<typed-value-field>}`，不能使用 object/map。
   required sequence 的 canonical layout 展示全部 required slots；auxiliary-only manifest 只展示一个非强制 operation example，
   完整 selectable set 仍由同一 schema/wire rules 表达，不能因 layout 产生第二份 required authority。
   JSONSchemaResponse on/off 不改变该最小 wire 或 local admission；LLM block 不做 JSON repair，不选择 correction/retry。

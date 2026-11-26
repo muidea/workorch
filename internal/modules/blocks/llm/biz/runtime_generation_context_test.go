@@ -151,17 +151,24 @@ func TestRuntimeCacheNamespacePreservesExactDynamicSchemaAndAdmission(t *testing
 	if responsesPromptCacheKey(first) != responsesPromptCacheKey(second) {
 		t.Fatal("same owner contract and actual stable prefix split by dynamic schema")
 	}
+	var prevFormat *responsesTextConfig
 	for _, r := range []llmmodels.ProviderRequest{first, second} {
 		assertRuntimeSectionCacheWire(t, r)
 		for _, enabled := range []bool{false, true} {
 			format := responsesTextForRequest(llmmodels.ProviderCapabilities{JSONSchemaResponse: enabled}, r)
 			if enabled {
-				var expected any
-				if err := json.Unmarshal([]byte(r.Schema), &expected); err != nil {
-					t.Fatal(err)
+				if format == nil || format.Format == nil || !format.Format.Strict {
+					t.Fatal("cache namespace disabled or cleared strict format")
 				}
-				if format == nil || format.Format == nil || !format.Format.Strict || !reflect.DeepEqual(format.Format.Schema, expected) {
-					t.Fatal("cache namespace changed exact provider schema")
+				schemaMap, ok := format.Format.Schema.(map[string]any)
+				if !ok || validateStrictResponsesJSONSchema(schemaMap) != nil {
+					t.Fatalf("compiled schema violates 2B strict rules: %v", validateStrictResponsesJSONSchema(schemaMap))
+				}
+				if prevFormat != nil && !reflect.DeepEqual(prevFormat.Format.Schema, format.Format.Schema) {
+					t.Fatal("2B stage schema drifted across semantic plan steps")
+				}
+				if prevFormat == nil {
+					prevFormat = format
 				}
 			} else if format != nil {
 				t.Fatal("cache namespace enabled undeclared provider format")

@@ -243,16 +243,77 @@ func TestValidationProofCompositionRejectsMalformedConsumerRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"null", "[]", `"validation_input"`, `[123]`} {
+	for _, value := range []string{"[]", `"validation_input"`, `[123]`, `[null]`} {
 		t.Run(value, func(t *testing.T) {
 			changed := strings.Replace(string(payload), `"criterionText":`, `"proofConsumerRefs":`+value+`,"criterionText":`, 1)
 			if changed == string(payload) {
 				t.Fatal("fixture has no obligation mapping")
 			}
 			if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, []byte(changed)); err == nil {
-				t.Fatal("legacy wire accepted composition extension")
+				t.Fatal("legacy wire accepted malformed consumer refs")
 			}
 		})
+	}
+	// When LineageAssertions is absent, proofConsumerRefs=null is accepted as optional absent.
+	nullOptional := strings.Replace(string(payload), `"criterionText":`, `"proofConsumerRefs":null,"criterionText":`, 1)
+	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, []byte(nullOptional)); err != nil {
+		t.Fatalf("optional proofConsumerRefs=null without lineageAssertions rejected: %v", err)
+	}
+	// When LineageAssertions is present, proofConsumerRefs=null leaves empty consumer refs and must be rejected.
+	compManifest, compDoc, compBinding := semanticInputReviewV2Fixture(t)
+	for i := range compManifest.ProofObligations {
+		obligation := &compManifest.ProofObligations[i]
+		if obligation.ValidationProofRequirement == nil {
+			continue
+		}
+		obligation.LineageAssertions = []RuntimeLineageAssertionRule{{Ref: "rounds", Kind: RuntimeLineageCompletedWorkRounds, ConsumptionPoint: RuntimeProofPhaseExecution, MinCompletedRounds: 2}}
+		for _, item := range compManifest.CoverageItems {
+			if item.ID == obligation.CoverageWorkItemID {
+				obligation.ValidationProofRequirement.LineageAssertions, err = CompileRuntimeLineageAssertions(obligation.LineageAssertions, obligation.DeclarationRef, item)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		obligation.ValidationProofRequirement.Hash = StableRuntimeValidationProofRequirementHash(*obligation.ValidationProofRequirement)
+		compBinding.RequirementHash = obligation.ValidationProofRequirement.Hash
+		compBinding.InputReview.ProtocolRef = RuntimeValidationInputReviewProtocol
+		compBinding.InputReview.LineageAssertions = slices.Clone(obligation.ValidationProofRequirement.LineageAssertions)
+		compBinding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*compBinding.InputReview, compBinding)
+	}
+	for i := range compManifest.OwnerCatalogs {
+		catalog := &compManifest.OwnerCatalogs[i]
+		if catalog.OwnerModuleID == RuntimeModuleShell {
+			catalog.ValidationSurfaces[0].ProofRequirementBindings[0] = compBinding.Clone()
+			catalog.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(*catalog)
+		}
+	}
+	compManifest.Hash = StableRuntimeSemanticPlanManifestHash(compManifest)
+	compDoc.ManifestHash = compManifest.Hash
+	compDoc.Proposals[1].ValidationInputReview.SubjectHash = compBinding.InputReview.Hash
+	for i := range compDoc.Proposals[1].ValidationInputReview.Checks {
+		compDoc.Proposals[1].ValidationInputReview.Checks[i].Obligations[0].ProofConsumerRefs = RuntimeValidationProofConsumerRefs(*compBinding.InputReview)
+	}
+	compPayload, err := EncodeRuntimeSemanticPlanPayloadWithManifest(compManifest, compDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(compPayload, &wire); err != nil {
+		t.Fatal(err)
+	}
+	proposals := wire["proposals"].([]any)
+	for _, entry := range proposals {
+		p := entry.(map[string]any)
+		if rev, ok := p["validationInputReview"].(map[string]any); ok {
+			chk := rev["checks"].([]any)[0].(map[string]any)
+			ob := chk["obligations"].([]any)[0].(map[string]any)
+			ob["proofConsumerRefs"] = nil
+		}
+	}
+	nullComposite, _ := json.Marshal(wire)
+	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(compManifest, nullComposite); err == nil {
+		t.Fatal("required proofConsumerRefs=null with lineageAssertions admitted")
 	}
 }
 

@@ -76,6 +76,9 @@ func validateCurrentDocument(payload []byte, shape documentShape) error {
 func (s documentShape) validate(raw json.RawMessage, path string) error {
 	raw = bytes.TrimSpace(raw)
 	if bytes.Equal(raw, []byte("null")) {
+		if s.optional {
+			return nil
+		}
 		return fmt.Errorf("%s: null_not_allowed", path)
 	}
 	switch s.kind {

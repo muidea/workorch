@@ -1034,7 +1034,7 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
   `RuntimeCandidateContractManifest`；`RuntimeOperationRequiresTargetRefs` 是 SM-3 manifest 编译、LLM candidate schema（`minItems: 1`）与 SM-2 receipt/binding 校验共享的唯一 targetRefs 必需谓词（非空 `exact_target` 与之保持一致，要求提供 `targetRefs`）。Orchestrator 从该 manifest 纯编译 `RuntimeCandidateWireContract`；required slot 仅由
   `requiredOperationRef` 选中，auxiliary rule 仅由 canonical kind 选中。唯一 reachable variant、所有 reachable
   authorization 共有的 singleton binding、required cardinality-one singleton target 和 fixed parameter 均本地派生；
-  unreachable variant authorization 不扩大 wire。LLM wire 不包含这些本地值或 operation ID/dependency；本地 compiler
+  unreachable variant authorization 不扩大 wire。LLM wire 不包含非-`null` 本地派生值或 operation ID/dependency（在 `strict: true` 阶段级 wire 合同下，不适用或由本地派生的已知字段及 `parameters[]` 未选类型槽位允许显式 `null`，无 provider 参数时使用 `"parameters": []`，绝不改写原始文档 bytes）；本地 compiler
   唯一派生完整 DTO、identity 与 graph。
 - owner catalog 可提供 typed target-parameter preimage。SM-3 将完整 bounded existing target literal 或 prospective 无
   preimage 声明封入 manifest/wire/hash，并在选定 singleton target 后纯派生 exact 参数；provider echo 必须拒绝，owner
@@ -1161,7 +1161,7 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
   typed owner command/result 与 SM-2 private event/CAS 结算，再从 fresh authority transaction 编译下一 proof batch 和
   `RequestLogicalID`。pending 窗口不得创建 request session、调用 provider 或扣减 budget；provider 前 guard 只是 fail-closed
   防线，不能替代 batch identity 之前的 owner-fact convergence。
-- missing/empty required field 必须 schema-first 封存 `field_absent -> field_present`；required field 已存在但为 `null` 或错误
+- missing/empty required field 必须 schema-first 封存 `field_absent -> field_present`；required field（含 non-nullable `operations`/`parameters`/必填 `targetRefs`/`bindingRefs`/必填 `assessment`/`governance`/`semantic_plan` 字段）已存在但为 `null` 或错误
   JSON type 时封存 `<actual_type> -> field_present`，并由 diagnostic 的 `Required`/expected type 证明 schema rule。两类情况都不能
   把 strict decoder 的 field/type vocabulary 当作 target/binding alternative。strict decoder 一旦选中 operation wire rule，必须把
   `wireContractHash + operationIndex + requiredOperationRef|operationKind + variantId` 作为
