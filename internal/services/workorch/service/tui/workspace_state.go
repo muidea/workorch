@@ -54,28 +54,33 @@ type workspaceDisplayState struct {
 // Server projection remains authoritative; local fields only protect UI
 // command intent while projection refresh is catching up.
 type workspaceRuntimeState struct {
-	Overview              projectioncontract.Workspace
-	HasOverview           bool
-	Projection            projectioncontract.ProjectionStatus
-	RuntimeView           projectioncontract.WorkspaceRuntimeView
-	HasRuntimeView        bool
-	AppliedRevision       projectioncontract.WorkspaceRefreshRevision
-	DirtyRevision         projectioncontract.WorkspaceRefreshRevision
-	PromptMode            string
-	PromptModeRevision    int64
-	Display               workspaceDisplayState
-	HasDisplay            bool
-	DisplayRevision       int64
-	LastRevision          int64
-	RevisionGapCount      int64
-	LastRevisionGap       int64
-	ContextRequestSeq     int64
-	ContextInFlight       bool
-	ContextPending        bool
-	ActivityDirtyRevision int64
-	FollowTail            bool
-	UnreadUpdateCount     int
-	GovernanceCommand     governanceCommandTechnicalState
+	Overview                projectioncontract.Workspace
+	HasOverview             bool
+	Projection              projectioncontract.ProjectionStatus
+	RuntimeView             projectioncontract.WorkspaceRuntimeView
+	HasRuntimeView          bool
+	AppliedRevision         projectioncontract.WorkspaceRefreshRevision
+	AppliedRunID            string
+	DirtyRevision           projectioncontract.WorkspaceRefreshRevision
+	DirtyRunID              string
+	LastLaggingRevision     projectioncontract.WorkspaceRefreshRevision
+	LastLaggingRunID        string
+	LaggingReadbackAttempts int
+	PromptMode              string
+	PromptModeRevision      int64
+	Display                 workspaceDisplayState
+	HasDisplay              bool
+	DisplayRevision         int64
+	LastRevision            int64
+	RevisionGapCount        int64
+	LastRevisionGap         int64
+	ContextRequestSeq       int64
+	ContextInFlight         bool
+	ContextPending          bool
+	ActivityDirtyRevision   int64
+	FollowTail              bool
+	UnreadUpdateCount       int
+	GovernanceCommand       governanceCommandTechnicalState
 }
 
 const (
@@ -853,7 +858,8 @@ func (m *AppModel) applyWorkspaceRuntimeView(view projectioncontract.WorkspaceRu
 	if entry == nil {
 		return
 	}
-	if !runtimeViewRevisionAcceptable(entry.AppliedRevision, view.Revision) {
+	viewRunID := effectiveRuntimeViewRunID(view)
+	if !runtimeViewRevisionAcceptableForRun(entry.AppliedRevision, entry.AppliedRunID, view.Revision, viewRunID) {
 		return
 	}
 	// CR04: equal revision + equal effective display content is a full no-op.
@@ -861,13 +867,20 @@ func (m *AppModel) applyWorkspaceRuntimeView(view projectioncontract.WorkspaceRu
 	if entry.HasRuntimeView &&
 		runtimeRefreshRevisionEqual(entry.AppliedRevision, view.Revision) &&
 		runtimeViewDisplayContentEqual(entry.RuntimeView, view) {
+		if entry.AppliedRunID == "" && viewRunID != "" {
+			entry.AppliedRunID = viewRunID
+		}
+		if runDomainChanged(entry.DirtyRunID, viewRunID) && workspaceMonotonicAtOrAbove(view.Revision, entry.DirtyRevision) {
+			entry.DirtyRevision, entry.DirtyRunID = clearDirtyAtOrBelowForRun(entry.DirtyRevision, entry.DirtyRunID, view.Revision, viewRunID)
+		}
 		return
 	}
 	defer m.settleGovernanceCommandFromProjection(workspaceID)
 	entry.RuntimeView = view
 	entry.HasRuntimeView = true
 	entry.AppliedRevision = view.Revision
-	entry.DirtyRevision = clearDirtyAtOrBelow(entry.DirtyRevision, view.Revision)
+	entry.AppliedRunID = viewRunID
+	entry.DirtyRevision, entry.DirtyRunID = clearDirtyAtOrBelowForRun(entry.DirtyRevision, entry.DirtyRunID, view.Revision, viewRunID)
 	entry.Projection = view.Projection
 	if view.PromptMode != "" {
 		entry.PromptMode = view.PromptMode
@@ -947,16 +960,18 @@ func (m *AppModel) applyWorkspaceRuntimeView(view projectioncontract.WorkspaceRu
 }
 
 func clearDirtyAtOrBelow(dirty, applied projectioncontract.WorkspaceRefreshRevision) projectioncontract.WorkspaceRefreshRevision {
+	cleared, _ := clearDirtyAtOrBelowForRun(dirty, "", applied, "")
+	return cleared
+}
+
+func clearDirtyAtOrBelowForRun(dirty projectioncontract.WorkspaceRefreshRevision, dirtyRunID string, applied projectioncontract.WorkspaceRefreshRevision, appliedRunID string) (projectioncontract.WorkspaceRefreshRevision, string) {
 	if revisionGenerationChanged(dirty, applied) {
 		// A RuntimeView from a new server generation is the authority for a new
 		// comparison domain. Old-generation dirty counters cannot be compared.
-		return projectioncontract.WorkspaceRefreshRevision{}
+		return projectioncontract.WorkspaceRefreshRevision{}, strings.TrimSpace(appliedRunID)
 	}
 	if dirty.WorkspaceRevision > 0 && dirty.WorkspaceRevision <= applied.WorkspaceRevision {
 		dirty.WorkspaceRevision = 0
-	}
-	if dirty.RuntimeStateRevision > 0 && dirty.RuntimeStateRevision <= applied.RuntimeStateRevision {
-		dirty.RuntimeStateRevision = 0
 	}
 	if dirty.ActivityRevision > 0 && dirty.ActivityRevision <= applied.ActivityRevision {
 		dirty.ActivityRevision = 0
@@ -964,13 +979,28 @@ func clearDirtyAtOrBelow(dirty, applied projectioncontract.WorkspaceRefreshRevis
 	if dirty.ProjectedSourceRevision > 0 && dirty.ProjectedSourceRevision <= applied.ProjectedSourceRevision {
 		dirty.ProjectedSourceRevision = 0
 	}
-	if dirty.EvidenceSequence > 0 && dirty.EvidenceSequence <= applied.EvidenceSequence {
-		dirty.EvidenceSequence = 0
-	}
 	if dirty.StreamRevision > 0 && dirty.StreamRevision <= applied.StreamRevision {
 		dirty.StreamRevision = 0
 	}
-	return dirty
+	if runDomainChanged(dirtyRunID, appliedRunID) {
+		// Run-local revisions (RuntimeStateRevision, EvidenceSequence) are not comparable across Run restarts.
+		if workspaceMonotonicAtOrAbove(applied, dirty) {
+			dirty.RuntimeStateRevision = 0
+			dirty.EvidenceSequence = 0
+			dirtyRunID = strings.TrimSpace(appliedRunID)
+		}
+		return dirty, strings.TrimSpace(dirtyRunID)
+	}
+	if dirty.RuntimeStateRevision > 0 && dirty.RuntimeStateRevision <= applied.RuntimeStateRevision {
+		dirty.RuntimeStateRevision = 0
+	}
+	if dirty.EvidenceSequence > 0 && dirty.EvidenceSequence <= applied.EvidenceSequence {
+		dirty.EvidenceSequence = 0
+	}
+	if strings.TrimSpace(dirtyRunID) == "" && strings.TrimSpace(appliedRunID) != "" {
+		dirtyRunID = strings.TrimSpace(appliedRunID)
+	}
+	return dirty, strings.TrimSpace(dirtyRunID)
 }
 
 func runtimeRefreshRevisionEqual(a, b projectioncontract.WorkspaceRefreshRevision) bool {
@@ -1550,6 +1580,10 @@ func approvalInfoEqual(a, b *projectioncontract.Approval) bool {
 }
 
 func runtimeViewRevisionAcceptable(current, incoming projectioncontract.WorkspaceRefreshRevision) bool {
+	return runtimeViewRevisionAcceptableForRun(current, "", incoming, "")
+}
+
+func runtimeViewRevisionAcceptableForRun(current projectioncontract.WorkspaceRefreshRevision, currentRunID string, incoming projectioncontract.WorkspaceRefreshRevision, incomingRunID string) bool {
 	if revisionGenerationChanged(current, incoming) {
 		// Cross-generation RuntimeView readback is authoritative. Numeric
 		// revisions are intentionally incomparable across this boundary.
@@ -1561,7 +1595,7 @@ func runtimeViewRevisionAcceptable(current, incoming projectioncontract.Workspac
 			return false
 		}
 	}
-	if current.RuntimeStateRevision > 0 {
+	if !runDomainChanged(currentRunID, incomingRunID) && current.RuntimeStateRevision > 0 {
 		if incoming.RuntimeStateRevision == 0 || incoming.RuntimeStateRevision < current.RuntimeStateRevision {
 			return false
 		}
@@ -1570,6 +1604,29 @@ func runtimeViewRevisionAcceptable(current, incoming projectioncontract.Workspac
 		if incoming.ActivityRevision == 0 || incoming.ActivityRevision < current.ActivityRevision {
 			return false
 		}
+	}
+	return true
+}
+
+func effectiveRuntimeViewRunID(view projectioncontract.WorkspaceRuntimeView) string {
+	if id := strings.TrimSpace(string(view.DisplayRunID)); id != "" {
+		return id
+	}
+	return strings.TrimSpace(string(view.ActiveRunID))
+}
+
+func runDomainChanged(currentRunID, incomingRunID string) bool {
+	left := strings.TrimSpace(currentRunID)
+	right := strings.TrimSpace(incomingRunID)
+	return left != "" && right != "" && left != right
+}
+
+func workspaceMonotonicAtOrAbove(current, target projectioncontract.WorkspaceRefreshRevision) bool {
+	if target.WorkspaceRevision > 0 && current.WorkspaceRevision < target.WorkspaceRevision {
+		return false
+	}
+	if target.ProjectedSourceRevision > 0 && current.ProjectedSourceRevision < target.ProjectedSourceRevision {
+		return false
 	}
 	return true
 }
@@ -2048,6 +2105,10 @@ func (m *AppModel) syncActiveWorkspaceOverview() tea.Cmd {
 }
 
 func refreshRevisionBelow(current, target projectioncontract.WorkspaceRefreshRevision) bool {
+	return refreshRevisionBelowForRun(current, "", target, "")
+}
+
+func refreshRevisionBelowForRun(current projectioncontract.WorkspaceRefreshRevision, currentRunID string, target projectioncontract.WorkspaceRefreshRevision, targetRunID string) bool {
 	if revisionGenerationChanged(current, target) {
 		return false
 	}
@@ -2057,16 +2118,19 @@ func refreshRevisionBelow(current, target projectioncontract.WorkspaceRefreshRev
 	if target.WorkspaceRevision > 0 && current.WorkspaceRevision < target.WorkspaceRevision {
 		return true
 	}
-	if target.RuntimeStateRevision > 0 && current.RuntimeStateRevision < target.RuntimeStateRevision {
-		return true
-	}
 	if target.ActivityRevision > 0 && current.ActivityRevision < target.ActivityRevision {
 		return true
 	}
-	if target.EvidenceSequence > 0 && current.EvidenceSequence < target.EvidenceSequence {
+	if target.ProjectedSourceRevision > 0 && current.ProjectedSourceRevision < target.ProjectedSourceRevision {
 		return true
 	}
-	if target.ProjectedSourceRevision > 0 && current.ProjectedSourceRevision < target.ProjectedSourceRevision {
+	if runDomainChanged(currentRunID, targetRunID) {
+		return false
+	}
+	if target.RuntimeStateRevision > 0 && current.RuntimeStateRevision < target.RuntimeStateRevision {
+		return true
+	}
+	if target.EvidenceSequence > 0 && current.EvidenceSequence < target.EvidenceSequence {
 		return true
 	}
 	return false

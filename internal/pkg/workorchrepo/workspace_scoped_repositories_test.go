@@ -915,3 +915,65 @@ func corruptFirstJSONLLine(t *testing.T, path string) {
 		t.Fatalf("write corrupt event jsonl %s: %v", path, err)
 	}
 }
+
+func TestWorkspaceScopedEventRecordDuplicateAppendPreservesGlobalPosition(t *testing.T) {
+	ctx := context.Background()
+	dataRoot := t.TempDir()
+	repos := NewWorkspaceScopedFileRepositorySet(dataRoot)
+	ws := &workspacemodel.Workspace{ID: "ws-dup-pos", Title: "dup pos", State: common.WorkspaceStateActive}
+	if err := repos.Workspaces.Create(ctx, ws); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pos1, err := repos.EventRecords.ReserveEventRecordStreamPosition(ctx)
+	if err != nil {
+		t.Fatalf("reserve pos1: %v", err)
+	}
+	record := &eventstreammodel.EventRecord{
+		ID:             "result-notification/res-ws-dup",
+		Version:        "workorch.event",
+		Topic:          "/result/accepted",
+		OccurredAt:     "2026-11-26T00:00:00Z",
+		SourceModule:   "blocks/result",
+		SubjectType:    "result",
+		SubjectID:      "res-ws-dup",
+		WorkspaceID:    ws.ID,
+		RunID:          "run-1",
+		Revision:       1,
+		StreamPosition: pos1,
+	}
+	if err := repos.EventRecords.Append(ctx, record); err != nil {
+		t.Fatalf("initial Append: %v", err)
+	}
+	checker, ok := repos.EventRecords.(interface {
+		HasEventRecord(context.Context, common.WorkspaceID, common.RunID, common.EventRecordID) (bool, error)
+	})
+	if !ok {
+		t.Fatalf("expected scoped HasEventRecord method")
+	}
+	exists, err := checker.HasEventRecord(ctx, ws.ID, "run-1", record.ID)
+	if err != nil || !exists {
+		t.Fatalf("HasEventRecord = %v, %v", exists, err)
+	}
+
+	globalPosPath := filepath.Join(dataRoot, "system", ".eventstream-position", ".eventstream-stream-position.json")
+	runPosPath := filepath.Join(dataRoot, "internal", "workspaces", string(ws.ID), "runs", "run-1", ".eventstream-stream-position.json")
+	globalBefore, err := os.ReadFile(globalPosPath)
+	if err != nil {
+		t.Fatalf("read global position: %v", err)
+	}
+	runBefore, err := os.ReadFile(runPosPath)
+	if err != nil {
+		t.Fatalf("read run position: %v", err)
+	}
+
+	dup := *record
+	dup.StreamPosition = 999
+	if err := repos.EventRecords.Append(ctx, &dup); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("duplicate Append = %v, want ErrConflict", err)
+	}
+	globalAfter, _ := os.ReadFile(globalPosPath)
+	runAfter, _ := os.ReadFile(runPosPath)
+	if string(globalBefore) != string(globalAfter) || string(runBefore) != string(runAfter) {
+		t.Fatalf("duplicate Append advanced stream positions: global %q->%q run %q->%q", globalBefore, globalAfter, runBefore, runAfter)
+	}
+}

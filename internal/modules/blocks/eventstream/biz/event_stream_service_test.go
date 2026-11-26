@@ -1596,3 +1596,60 @@ func TestServicePersistsProcessAndWorkspaceScopedLLMUsage(t *testing.T) {
 		t.Fatalf("persisted LLM response modes = %+v", modes)
 	}
 }
+
+type existenceCheckingEventRecordRepository struct {
+	*countingEventRecordRepository
+	mu           sync.Mutex
+	reserveCalls int
+}
+
+func (r *existenceCheckingEventRecordRepository) HasEventRecord(ctx context.Context, _ common.WorkspaceID, _ common.RunID, id common.EventRecordID) (bool, error) {
+	_, err := r.base.Get(ctx, id)
+	if errors.Is(err, common.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *existenceCheckingEventRecordRepository) ReserveEventRecordStreamPosition(ctx context.Context) (int64, error) {
+	r.mu.Lock()
+	r.reserveCalls++
+	r.mu.Unlock()
+	return r.base.ReserveEventRecordStreamPosition(ctx)
+}
+
+func TestAppendRecordSkipsStreamPositionReservationWhenRecordAlreadyExists(t *testing.T) {
+	ctx := context.Background()
+	repo := &existenceCheckingEventRecordRepository{countingEventRecordRepository: newCountingEventRecordRepository()}
+	service, _ := newEventStreamTestService(t, repo)
+
+	record := &eventstreammodel.EventRecord{
+		ID:           "result-notification/res-precheck-1",
+		Version:      "workorch.event",
+		Topic:        resultevents.TopicResultAccepted,
+		OccurredAt:   "2026-11-26T00:00:00Z",
+		SourceModule: resultcommon.ModuleID,
+		SubjectType:  "result",
+		SubjectID:    "res-precheck-1",
+		WorkspaceID:  "ws-precheck",
+		RunID:        "run-1",
+	}
+	if err := service.appendRecord(ctx, record); err != nil {
+		t.Fatalf("first appendRecord: %v", err)
+	}
+	if repo.reserveCalls != 1 || repo.AppendCount() != 1 {
+		t.Fatalf("after first append: reserve=%d append=%d", repo.reserveCalls, repo.AppendCount())
+	}
+
+	dup := *record
+	dup.StreamPosition = 0
+	if err := service.appendRecord(ctx, &dup); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("duplicate appendRecord = %v, want ErrConflict", err)
+	}
+	if repo.reserveCalls != 1 || repo.AppendCount() != 1 {
+		t.Fatalf("duplicate append reserved stream position or appended: reserve=%d append=%d", repo.reserveCalls, repo.AppendCount())
+	}
+}

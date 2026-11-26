@@ -1164,6 +1164,29 @@ func NewEventStreamWorkspacePurger(eventRecords *EventRecordRepository, workspac
 	return &eventStreamWorkspacePurger{eventRecords: eventRecords, workspaceDeletions: workspaceDeletions, physicalLock: physicalLock}
 }
 
+func (r *EventRecordRepository) HasEventRecord(_ context.Context, id common.EventRecordID) (bool, error) {
+	if r == nil || id == "" {
+		return false, common.ErrInvalidArgument
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, _, err := r.recoverEventRecordPurgeSwap(nil); err != nil {
+		return false, err
+	}
+	if r.isEventDeleted(id) {
+		return false, nil
+	}
+	idPath := filepath.Join(r.eventLogRoot(), "ids", safeEventRecordFileName(string(id))+".marker")
+	_, err := os.Stat(idPath)
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, err
+}
+
 func (r *EventRecordRepository) Append(_ context.Context, item *eventstream.EventRecord) error {
 	if r == nil {
 		return common.ErrInvalidArgument
@@ -1181,9 +1204,6 @@ func (r *EventRecordRepository) Append(_ context.Context, item *eventstream.Even
 	if err != nil || canonicalOccurredAt != item.OccurredAt {
 		return fmt.Errorf("%w: event record occurredAt must use canonical UTC RFC3339", common.ErrInvalidArgument)
 	}
-	if err := r.observeEventRecordStreamPosition(item.StreamPosition); err != nil {
-		return err
-	}
 	root := r.eventLogRoot()
 	idPath := filepath.Join(root, "ids", safeEventRecordFileName(string(item.ID))+".marker")
 	if err := os.MkdirAll(filepath.Dir(idPath), 0o755); err != nil {
@@ -1197,7 +1217,12 @@ func (r *EventRecordRepository) Append(_ context.Context, item *eventstream.Even
 		return err
 	}
 	if closeErr := marker.Close(); closeErr != nil {
+		_ = os.Remove(idPath)
 		return closeErr
+	}
+	if err := r.observeEventRecordStreamPosition(item.StreamPosition); err != nil {
+		_ = os.Remove(idPath)
+		return err
 	}
 	if err := r.removeDeletedMarker(item.ID); err != nil {
 		_ = os.Remove(idPath)
@@ -3039,12 +3064,15 @@ func loadRunMap(path string) (map[common.RunID]run.Run, error) {
 	if images, ok := cache.items.(runInventoryPhysicalMap); ok {
 		detached := make(map[common.RunID]run.Run, len(images))
 		for id, image := range images {
-			materialized, err := materializeRunPhysicalImage(id, image)
+			decoded, err := decodeRunPhysicalImage(path, id, image)
 			if err != nil {
 				return nil, err
 			}
-			images[id] = materialized
-			detached[id] = *cloneRun(materialized.aggregate)
+			if !fileRunStateIsTerminal(decoded.State) {
+				image.aggregate = decoded
+				images[id] = image
+			}
+			detached[id] = *cloneRun(decoded)
 		}
 		return detached, nil
 	}
@@ -3202,12 +3230,16 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 		ret := make([]*run.Run, 0, len(ids))
 		for _, id := range ids {
 			runID := common.RunID(id)
-			image, err := materializeRunPhysicalImage(runID, items[runID])
+			image := items[runID]
+			decoded, err := decodeRunPhysicalImage(path, runID, image)
 			if err != nil {
 				return nil, err
 			}
-			items[runID] = image
-			ret = append(ret, image.aggregate)
+			if !fileRunStateIsTerminal(decoded.State) {
+				image.aggregate = decoded
+				items[runID] = image
+			}
+			ret = append(ret, decoded)
 		}
 		return ret, nil
 	default:
@@ -3358,6 +3390,7 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 	if err != nil {
 		return err
 	}
+	compactTerminalRunPhysicalMap(images)
 	item.RuntimeStateHash, item.Revision = stored.RuntimeStateHash, stored.Revision
 	return publishMapBytes(r.path, images, body, 0o644, commitFileAtomically)
 }

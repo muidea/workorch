@@ -246,6 +246,7 @@ func (m *Biz) deleteWorkspace(ctx context.Context, ev magicevent.Event) (workspa
 	if err != nil {
 		return workspaceevents.DeleteWorkspaceResult{}, err
 	}
+	m.markDeletionReconcilePending()
 	item, err := m.driveWorkspaceDeletion(ctx, cmd.WorkspaceID)
 	if err != nil {
 		return workspaceevents.DeleteWorkspaceResult{}, err

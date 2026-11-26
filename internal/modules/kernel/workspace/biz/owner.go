@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
@@ -49,8 +50,9 @@ type Biz struct {
 	// against owner public mutation ingresses. Persisted CAS remains the
 	// authority; this lock only closes same-process non-Workspace side-effect
 	// windows such as Goal/DoD writes.
-	deletionIngressMu sync.RWMutex
-	deletionWorkMu    sync.Mutex
+	deletionIngressMu        sync.RWMutex
+	deletionWorkMu           sync.Mutex
+	deletionReconcilePending atomic.Bool
 
 	runProjectionStateMu    sync.Mutex
 	runProjectionWorkMu     sync.Mutex

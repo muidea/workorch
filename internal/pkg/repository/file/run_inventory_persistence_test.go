@@ -109,10 +109,16 @@ func TestColdRunInventoryRejectsOriginalStateCorruptionBeforeProjection(t *testi
 func TestExactRunReadKeepsUnselectedHistoryOpaque(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.json")
 	originals := map[common.RunID]run.Run{}
-	for _, id := range []common.RunID{"selected", "history"} {
-		item := run.Run{ID: id, WorkspaceID: "ws", State: common.RunStateFailed, RuntimeState: &rc.RuntimeStateRecord{StateRevision: 3}}
+	for _, spec := range []struct {
+		id    common.RunID
+		state common.RunState
+	}{
+		{id: "selected", state: common.RunStateActive},
+		{id: "history", state: common.RunStateFailed},
+	} {
+		item := run.Run{ID: spec.id, WorkspaceID: "ws", State: spec.state, RuntimeState: &rc.RuntimeStateRecord{StateRevision: 3}}
 		item.RuntimeStateHash = rc.StableRuntimeStateRecordHash(*item.RuntimeState)
-		originals[id] = item
+		originals[spec.id] = item
 	}
 	raw, _ := json.Marshal(originals)
 	if err := os.WriteFile(path, raw, 0600); err != nil {
@@ -271,5 +277,89 @@ func TestCompareAndSwapRuntimeStateKeepsHistoricalRunsUnmaterializedAndByteCanon
 				}
 			}
 		})
+	}
+}
+
+func TestTerminalSingleRunEvictsRawAndAggregateWhileServingInventory(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "run.json")
+	defer EvictMapFileCache(path)
+
+	repo := NewRunRepository(path)
+	active := &run.Run{
+		ID:           run.WorkspaceRunID(1),
+		WorkspaceID:  "ws-term",
+		State:        common.RunStateActive,
+		RuntimeState: &rc.RuntimeStateRecord{StateRevision: 1, ProcessedEventIDs: []string{"init"}},
+	}
+	if err := repo.Create(ctx, active); err != nil {
+		t.Fatalf("create active: %v", err)
+	}
+
+	// Step 1: advance RuntimeState via CompareAndSwapRuntimeState while active.
+	step2 := cloneRun(active)
+	step2.RuntimeState.StateRevision = 2
+	step2.RuntimeState.ProcessedEventIDs = append(step2.RuntimeState.ProcessedEventIDs, "failed")
+	if err := repo.CompareAndSwapRuntimeState(ctx, step2, active.Revision, 1); err != nil {
+		t.Fatalf("CAS runtime state: %v", err)
+	}
+	// Step 2: transition single-Run file to terminal via CompareAndSwap.
+	failed := cloneRun(step2)
+	failed.State = common.RunStateFailed
+	if err := repo.CompareAndSwap(ctx, failed, step2.Revision); err != nil {
+		t.Fatalf("CAS to failed: %v", err)
+	}
+
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	images, ok := cache.items.(runInventoryPhysicalMap)
+	if !ok {
+		cache.mu.RUnlock()
+		t.Fatalf("expected physical cache map after terminal CAS")
+	}
+	img := images[failed.ID]
+	cache.mu.RUnlock()
+	if img.aggregate != nil || img.raw != nil || img.alloc != nil || img.prevAlloc != nil || img.stateRaw != nil || img.bootstrapRaw != nil {
+		t.Fatalf("terminal single run retained heavy payloads in cache: agg=%v raw=%d alloc=%d prevAlloc=%d", img.aggregate != nil, len(img.raw), len(img.alloc), len(img.prevAlloc))
+	}
+
+	// Cold ListInventory on terminal single-Run validates integrity, serves inventory, and retains no raw/aggregate.
+	EvictMapFileCache(path)
+	facts, err := repo.ListInventory(ctx, "ws-term")
+	if err != nil || len(facts) != 1 || facts[0].RuntimeStateRevision != 2 || facts[0].State != common.RunStateFailed {
+		t.Fatalf("cold terminal inventory = %+v err=%v", facts, err)
+	}
+	cache = mapCacheEntry(path)
+	cache.mu.RLock()
+	images = cache.items.(runInventoryPhysicalMap)
+	coldImg := images[failed.ID]
+	cache.mu.RUnlock()
+	if coldImg.aggregate != nil || coldImg.raw != nil {
+		t.Fatalf("cold ListInventory pinned terminal single run bytes/aggregate: agg=%v raw=%d", coldImg.aggregate != nil, len(coldImg.raw))
+	}
+
+	// Full reads work from disk without pinning raw or aggregate in cache.
+	got, err := repo.GetByWorkspaceID(ctx, "ws-term", failed.ID)
+	if err != nil || !reflect.DeepEqual(got.RuntimeState, failed.RuntimeState) {
+		t.Fatalf("GetByWorkspaceID terminal run mismatch: %v", err)
+	}
+	listed, err := repo.ListByWorkspaceID(ctx, "ws-term")
+	if err != nil || len(listed) != 1 || !reflect.DeepEqual(listed[0].RuntimeState, failed.RuntimeState) {
+		t.Fatalf("ListByWorkspaceID terminal run mismatch: %v", err)
+	}
+	base, err := repo.GetRuntimeStateWriteBase(ctx, "ws-term", failed.ID)
+	if err != nil || base.RuntimeStateRevision != 2 || base.Run == nil || base.Run.State != common.RunStateFailed {
+		t.Fatalf("GetRuntimeStateWriteBase terminal run mismatch: %+v err=%v", base, err)
+	}
+	casRev, casState, err := repo.GetRuntimeStateCASPrecondition(ctx, "ws-term", failed.ID)
+	if err != nil || casRev != failed.Revision || casState != common.RunStateFailed {
+		t.Fatalf("GetRuntimeStateCASPrecondition terminal run mismatch: rev=%d state=%q err=%v", casRev, casState, err)
+	}
+	cache.mu.RLock()
+	images = cache.items.(runInventoryPhysicalMap)
+	afterReadImg := images[failed.ID]
+	cache.mu.RUnlock()
+	if afterReadImg.aggregate != nil || afterReadImg.raw != nil {
+		t.Fatalf("on-demand terminal read pinned aggregate/raw in cache: agg=%v raw=%d", afterReadImg.aggregate != nil, len(afterReadImg.raw))
 	}
 }

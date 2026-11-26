@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cd "github.com/muidea/magicCommon/def"
@@ -41,6 +42,9 @@ type Biz struct {
 	released                   bool
 	notificationRecoveryMu     sync.Mutex
 	notificationRecoveryCancel context.CancelFunc
+	postStartRecoveryDone      bool
+	notificationRecoveryDirty  atomic.Bool
+	replayedPostStart          map[string]struct{}
 	workspaceDeletions         repository.ResultWorkspaceDeletionRepository
 	workspaceLocksMu           sync.Mutex
 	workspaceLocks             map[common.WorkspaceID]*sync.Mutex
@@ -99,7 +103,12 @@ func (m *Biz) Start() error {
 		}
 	}
 	m.started = true
-	if err := m.replayTerminalNotifications(context.Background()); err != nil {
+	m.notificationRecoveryMu.Lock()
+	m.postStartRecoveryDone = false
+	m.replayedPostStart = nil
+	m.notificationRecoveryDirty.Store(false)
+	m.notificationRecoveryMu.Unlock()
+	if err := m.replayTerminalNotificationsPass(context.Background(), false); err != nil {
 		slog.Warn("workorch Result notification recovery failed", "err", err)
 	}
 	if m.BackgroundRoutine() != nil {
@@ -119,7 +128,7 @@ func (m *Biz) Start() error {
 				return
 			}
 			defer leave()
-			if err := m.replayTerminalNotifications(recoveryCtx); err != nil && recoveryCtx.Err() == nil {
+			if err := m.replayTerminalNotificationsPass(recoveryCtx, true); err != nil && recoveryCtx.Err() == nil {
 				slog.Warn("workorch Result notification recovery failed", "err", err)
 			}
 		}); err != nil {
@@ -169,10 +178,19 @@ func (m *Biz) Teardown(ctx context.Context) error {
 	m.notificationRecoveryCancel = nil
 	m.released = true
 	m.shutdownMu.Unlock()
+	m.notificationRecoveryMu.Lock()
+	m.postStartRecoveryDone = false
+	m.replayedPostStart = nil
+	m.notificationRecoveryDirty.Store(false)
+	m.notificationRecoveryMu.Unlock()
 	return nil
 }
 
 func (m *Biz) replayTerminalNotifications(ctx context.Context) error {
+	return m.replayTerminalNotificationsPass(ctx, false)
+}
+
+func (m *Biz) replayTerminalNotificationsPass(ctx context.Context, fromTimer bool) error {
 	if m == nil {
 		return common.ErrInvalidArgument
 	}
@@ -181,26 +199,50 @@ func (m *Biz) replayTerminalNotifications(ctx context.Context) error {
 	if !m.started || m.service == nil || ctx.Err() != nil {
 		return nil
 	}
+	if fromTimer && m.postStartRecoveryDone && !m.notificationRecoveryDirty.Load() {
+		return nil
+	}
 	inventory, ok := m.service.results.(repository.ResultRecoveryRepository)
 	if !ok {
 		return nil
+	}
+	if fromTimer {
+		m.notificationRecoveryDirty.Store(false)
+		if m.replayedPostStart == nil {
+			m.replayedPostStart = map[string]struct{}{}
+		}
 	}
 	cursor := ""
 	seen := map[string]struct{}{}
 	for page := 0; page < resultNotificationRecoveryMaxPages; page++ {
 		items, next, err := inventory.ListForRecovery(ctx, cursor, resultevents.MaxListLimit)
 		if err != nil {
+			if fromTimer {
+				m.notificationRecoveryDirty.Store(true)
+			}
 			return err
 		}
 		for _, item := range items {
-			if item == nil || resultevents.ResultNotificationID(item) == "" {
+			if item == nil {
 				continue
+			}
+			notificationID := resultevents.ResultNotificationID(item)
+			if notificationID == "" {
+				continue
+			}
+			if fromTimer {
+				if _, alreadyReplayed := m.replayedPostStart[notificationID]; alreadyReplayed {
+					continue
+				}
 			}
 			unlock := m.lockWorkspaceMutation(item.WorkspaceID)
 			fenceErr := m.workspaceDeletions.WithWorkspaceActiveFence(ctx, item.WorkspaceID, func(context.Context) error {
 				switch item.State {
 				case common.ResultStateAccepted, common.ResultStateRejected, common.ResultStateSuperseded:
 					m.publishResultChanged(ctx, item)
+					if fromTimer {
+						m.replayedPostStart[notificationID] = struct{}{}
+					}
 				}
 				return nil
 			})
@@ -209,17 +251,29 @@ func (m *Biz) replayTerminalNotifications(ctx context.Context) error {
 				if errors.Is(fenceErr, common.ErrNotFound) {
 					continue
 				}
+				if fromTimer {
+					m.notificationRecoveryDirty.Store(true)
+				}
 				return fenceErr
 			}
 		}
 		if next == "" {
+			if fromTimer {
+				m.postStartRecoveryDone = true
+			}
 			return nil
 		}
 		if _, exists := seen[next]; exists {
+			if fromTimer {
+				m.notificationRecoveryDirty.Store(true)
+			}
 			return common.ErrConflict
 		}
 		seen[next] = struct{}{}
 		cursor = next
+	}
+	if fromTimer {
+		m.notificationRecoveryDirty.Store(true)
 	}
 	return common.ErrConflict
 }

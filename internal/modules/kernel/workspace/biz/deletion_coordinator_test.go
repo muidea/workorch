@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
 	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
@@ -591,4 +593,96 @@ func subscribeWorkspaceDeletionPurgeFixture(subscribe func(string, string, func(
 		scope := command.Scope()
 		return eventstreamevents.PurgeWorkspaceResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: eventstreamevents.StableEventStreamDeletionFenceID(scope), PurgeID: eventstreamevents.StableEventStreamDeletionPurgeID(scope), Revision: 2, AckHash: eventstreamevents.StableEventStreamDeletionPurgeAckHash(scope), PurgeProofHash: eventstreamevents.StableEventStreamDeletionPurgeProofHash(scope)}
 	})
+}
+
+type countingReadOnlyWorkspaceRepo struct {
+	repository.WorkspaceRepository
+	listCalls        atomic.Int32
+	listIDsCalls     atomic.Int32
+	getCalls         atomic.Int32
+	getReadOnlyCalls atomic.Int32
+}
+
+func (r *countingReadOnlyWorkspaceRepo) List(ctx context.Context) ([]*workspacemodel.Workspace, error) {
+	r.listCalls.Add(1)
+	return r.WorkspaceRepository.List(ctx)
+}
+
+func (r *countingReadOnlyWorkspaceRepo) ListIDs(ctx context.Context) ([]common.WorkspaceID, error) {
+	r.listIDsCalls.Add(1)
+	return r.WorkspaceRepository.ListIDs(ctx)
+}
+
+func (r *countingReadOnlyWorkspaceRepo) Get(ctx context.Context, id common.WorkspaceID) (*workspacemodel.Workspace, error) {
+	r.getCalls.Add(1)
+	return r.WorkspaceRepository.Get(ctx, id)
+}
+
+func (r *countingReadOnlyWorkspaceRepo) GetReadOnly(ctx context.Context, id common.WorkspaceID) (*workspacemodel.Workspace, error) {
+	r.getReadOnlyCalls.Add(1)
+	if ro, ok := r.WorkspaceRepository.(workspaceReadOnlyGetter); ok {
+		return ro.GetReadOnly(ctx, id)
+	}
+	return r.WorkspaceRepository.Get(ctx, id)
+}
+
+func TestReconcileWorkspaceDeletionInventoryUsesReadOnlyAndSkipsIdleTicks(t *testing.T) {
+	ctx := context.Background()
+	owner, workspaceRepo, _, workspaceID := newWorkspaceDeletionCoordinatorFixture(t, false)
+	countingRepo := &countingReadOnlyWorkspaceRepo{WorkspaceRepository: workspaceRepo}
+	owner.workspaces = countingRepo
+
+	inventory := magicevent.NewSimpleObserver(runevents.CommandDestination, owner.EventHub())
+	inventory.Subscribe(runevents.TopicRunCommandLifecycleFactInventory, func(event magicevent.Event, result magicevent.Result) {
+		result.Set(runevents.QueryRunLifecycleFactInventoryResult{}, nil)
+	})
+	t.Cleanup(func() { inventory.Unsubscribe(runevents.TopicRunCommandLifecycleFactInventory) })
+
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Teardown(context.Background()) })
+
+	// Start() ran the initial startup deletion check via ListIDs + GetReadOnly and never List().
+	if countingRepo.listCalls.Load() != 0 || countingRepo.listIDsCalls.Load() != 1 || countingRepo.getReadOnlyCalls.Load() != 1 || countingRepo.getCalls.Load() != 0 {
+		t.Fatalf("after Start counts: list=%d listIDs=%d getRO=%d get=%d",
+			countingRepo.listCalls.Load(), countingRepo.listIDsCalls.Load(), countingRepo.getReadOnlyCalls.Load(), countingRepo.getCalls.Load())
+	}
+	if owner.deletionReconcilePending.Load() {
+		t.Fatal("expected deletionReconcilePending to clear when no deletions exist")
+	}
+
+	// Periodic task ticks while idle must NOT re-scan deletion inventory.
+	owner.runProjectionStateMu.Lock()
+	owner.runProjectionCtx = ctx
+	owner.runProjectionStateMu.Unlock()
+	task := &workspaceRunProjectionReconciliationTask{owner: owner}
+	task.Run()
+	task.Run()
+	if countingRepo.listCalls.Load() != 0 || countingRepo.listIDsCalls.Load() != 1 || countingRepo.getReadOnlyCalls.Load() != 1 || countingRepo.getCalls.Load() != 0 {
+		t.Fatalf("idle task ticks re-scanned deletion inventory: list=%d listIDs=%d getRO=%d get=%d",
+			countingRepo.listCalls.Load(), countingRepo.listIDsCalls.Load(), countingRepo.getReadOnlyCalls.Load(), countingRepo.getCalls.Load())
+	}
+
+	// Requesting a deletion and marking pending re-arms the scan and drives completion.
+	command := workspaceevents.DeleteWorkspaceCommand{WorkspaceID: workspaceID, RequestID: "request-rearm"}
+	if _, err := owner.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{
+		Kind:      workspaceDeletionInternalEventRequested,
+		Requested: &workspaceDeletionRequestedFact{Command: command, OccurredAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owner.markDeletionReconcilePending()
+	task.Run()
+	if countingRepo.listCalls.Load() != 0 || countingRepo.listIDsCalls.Load() != 2 || countingRepo.getReadOnlyCalls.Load() != 2 {
+		t.Fatalf("armed task tick counts: list=%d listIDs=%d getRO=%d",
+			countingRepo.listCalls.Load(), countingRepo.listIDsCalls.Load(), countingRepo.getReadOnlyCalls.Load())
+	}
+	if owner.deletionReconcilePending.Load() {
+		t.Fatal("expected deletionReconcilePending to clear once deletion completed")
+	}
+	completed, err := workspaceRepo.Get(ctx, workspaceID)
+	if err != nil || completed.Deletion == nil || !completed.Deletion.Completed {
+		t.Fatalf("armed deletion not completed: ws=%+v err=%v", completed, err)
+	}
 }

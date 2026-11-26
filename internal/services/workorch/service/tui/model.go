@@ -445,15 +445,16 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setLastError(msg.Error)
 			return m, nil
 		}
+		viewRunID := effectiveRuntimeViewRunID(*msg.View)
 		// Zero revision while DirtyRevision is non-zero: do not apply, keep dirty,
-		// and schedule exactly one pending readback.
+		// and schedule a bounded pending readback.
 		if entry := m.workspaceRuntimeState(requestWorkspaceID); entry != nil {
-			if refreshRevisionBelow(msg.View.Revision, entry.DirtyRevision) &&
+			if refreshRevisionBelowForRun(msg.View.Revision, viewRunID, entry.DirtyRevision, entry.DirtyRunID) &&
 				msg.View.Revision.WorkspaceRevision == 0 &&
 				msg.View.Revision.RuntimeStateRevision == 0 &&
 				msg.View.Revision.ActivityRevision == 0 {
 				if !entry.ContextInFlight {
-					return m, m.requestWorkspaceContextFor(requestWorkspaceID, false)
+					return m, m.scheduleLaggingRuntimeViewReadback(entry, requestWorkspaceID, *msg.View)
 				}
 				entry.ContextPending = true
 				return m, nil
@@ -465,14 +466,16 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.workspaceMessageBelongsToActiveWorkspace(requestWorkspaceID) {
 			cmds = append(cmds, m.fetchActiveBlockerDetails())
 		}
-		if entry := m.workspaceRuntimeState(requestWorkspaceID); entry != nil {
-			if refreshRevisionBelow(msg.View.Revision, entry.DirtyRevision) {
-				// response still below dirty notification; schedule one more readback
-				contextPendingRefresh = true
-			}
-		}
+		entry := m.workspaceRuntimeState(requestWorkspaceID)
 		if contextPendingRefresh {
+			if entry != nil {
+				entry.LaggingReadbackAttempts = 0
+			}
 			cmds = append(cmds, m.requestWorkspaceContextFor(requestWorkspaceID, false))
+		} else if entry != nil {
+			if cmd := m.scheduleLaggingRuntimeViewReadback(entry, requestWorkspaceID, *msg.View); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 		}
 		return m, tea.Batch(cmds...)
 	case DecisionListMsg:
@@ -2253,7 +2256,25 @@ func (m *AppModel) applyWorkspaceProjectionChanged(info projectioncontract.Works
 	}
 	// notification only advances DirtyRevision, never AppliedRevision.
 	generationChanged := revisionGenerationChanged(entry.DirtyRevision, info.Revision)
-	entry.DirtyRevision = mergeRefreshRevisionMax(entry.DirtyRevision, info.Revision)
+	incomingRunID := strings.TrimSpace(string(info.RunID))
+	switch {
+	case generationChanged:
+		entry.DirtyRevision = info.Revision
+		entry.DirtyRunID = incomingRunID
+	case runDomainChanged(entry.DirtyRunID, incomingRunID):
+		if workspaceMonotonicAtOrAbove(info.Revision, entry.DirtyRevision) {
+			entry.DirtyRevision = mergeWorkspaceMonotonicRevisionMax(entry.DirtyRevision, info.Revision)
+			entry.DirtyRevision.RuntimeStateRevision = info.Revision.RuntimeStateRevision
+			entry.DirtyRevision.EvidenceSequence = info.Revision.EvidenceSequence
+			entry.DirtyRunID = incomingRunID
+		}
+	default:
+		entry.DirtyRevision = mergeRefreshRevisionMax(entry.DirtyRevision, info.Revision)
+		if entry.DirtyRunID == "" && incomingRunID != "" {
+			entry.DirtyRunID = incomingRunID
+		}
+	}
+	entry.LaggingReadbackAttempts = 0
 	if generationChanged || info.Revision.ActivityRevision > entry.ActivityDirtyRevision {
 		entry.ActivityDirtyRevision = info.Revision.ActivityRevision
 	}
@@ -2297,7 +2318,36 @@ func projectionSectionsNeedRuntimeView(sections []projectioncontract.WorkspacePr
 	return false
 }
 
-func mergeRefreshRevisionMax(current, incoming projectioncontract.WorkspaceRefreshRevision) projectioncontract.WorkspaceRefreshRevision {
+const maxLaggingRuntimeViewReadbackAttempts = 3
+
+func (m *AppModel) scheduleLaggingRuntimeViewReadback(entry *workspaceRuntimeState, workspaceID string, view projectioncontract.WorkspaceRuntimeView) tea.Cmd {
+	if entry == nil {
+		return nil
+	}
+	viewRunID := effectiveRuntimeViewRunID(view)
+	if !refreshRevisionBelowForRun(view.Revision, viewRunID, entry.DirtyRevision, entry.DirtyRunID) {
+		entry.LaggingReadbackAttempts = 0
+		entry.LastLaggingRevision = projectioncontract.WorkspaceRefreshRevision{}
+		entry.LastLaggingRunID = ""
+		return nil
+	}
+	if runtimeRefreshRevisionEqual(view.Revision, entry.LastLaggingRevision) && viewRunID == entry.LastLaggingRunID {
+		entry.LaggingReadbackAttempts++
+	} else {
+		entry.LaggingReadbackAttempts = 1
+		entry.LastLaggingRevision = view.Revision
+		entry.LastLaggingRunID = viewRunID
+	}
+	if entry.LaggingReadbackAttempts == 1 {
+		return m.requestWorkspaceContextFor(workspaceID, false)
+	}
+	if entry.LaggingReadbackAttempts <= maxLaggingRuntimeViewReadbackAttempts {
+		return RetryWorkspaceContext(workspaceID, false)
+	}
+	return nil
+}
+
+func mergeWorkspaceMonotonicRevisionMax(current, incoming projectioncontract.WorkspaceRefreshRevision) projectioncontract.WorkspaceRefreshRevision {
 	if revisionGenerationChanged(current, incoming) {
 		return incoming
 	}
@@ -2313,14 +2363,22 @@ func mergeRefreshRevisionMax(current, incoming projectioncontract.WorkspaceRefre
 	if incoming.ProjectedSourceRevision > current.ProjectedSourceRevision {
 		current.ProjectedSourceRevision = incoming.ProjectedSourceRevision
 	}
+	if incoming.ActivityRevision > current.ActivityRevision {
+		current.ActivityRevision = incoming.ActivityRevision
+	}
+	return current
+}
+
+func mergeRefreshRevisionMax(current, incoming projectioncontract.WorkspaceRefreshRevision) projectioncontract.WorkspaceRefreshRevision {
+	if revisionGenerationChanged(current, incoming) {
+		return incoming
+	}
+	current = mergeWorkspaceMonotonicRevisionMax(current, incoming)
 	if incoming.RuntimeStateRevision > current.RuntimeStateRevision {
 		current.RuntimeStateRevision = incoming.RuntimeStateRevision
 	}
 	if incoming.EvidenceSequence > current.EvidenceSequence {
 		current.EvidenceSequence = incoming.EvidenceSequence
-	}
-	if incoming.ActivityRevision > current.ActivityRevision {
-		current.ActivityRevision = incoming.ActivityRevision
 	}
 	return current
 }

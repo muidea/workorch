@@ -1413,3 +1413,51 @@ func TestWorkspaceRepositoryIndependentInstancesConcurrentCreateStress(t *testin
 		t.Fatalf("workspace count = %d, want %d", len(items), total)
 	}
 }
+
+func TestEventRecordRepositoryDuplicateAppendPreservesStreamPositionFile(t *testing.T) {
+	ctx := context.Background()
+	repo := NewEventRecordRepository(filepath.Join(t.TempDir(), "events.jsonl"))
+	first := &eventstreammodel.EventRecord{
+		ID:             "result-notification/res-dup-1",
+		Version:        "workorch.event",
+		Topic:          "/result/accepted",
+		OccurredAt:     "2026-11-26T00:00:00Z",
+		SourceModule:   "blocks/result",
+		SubjectType:    "result",
+		SubjectID:      "res-dup-1",
+		StreamPosition: 1,
+	}
+	if err := repo.Append(ctx, first); err != nil {
+		t.Fatalf("initial Append: %v", err)
+	}
+	exists, err := repo.HasEventRecord(ctx, first.ID)
+	if err != nil || !exists {
+		t.Fatalf("HasEventRecord after Append = %v, %v", exists, err)
+	}
+	posPath := repo.eventRecordStreamPositionPath()
+	posBefore, err := os.ReadFile(posPath)
+	if err != nil {
+		t.Fatalf("read position file: %v", err)
+	}
+	posInfoBefore, err := os.Stat(posPath)
+	if err != nil {
+		t.Fatalf("stat position file: %v", err)
+	}
+
+	dup := *first
+	dup.StreamPosition = 99
+	if err := repo.Append(ctx, &dup); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("duplicate Append = %v, want ErrConflict", err)
+	}
+	posAfter, err := os.ReadFile(posPath)
+	if err != nil {
+		t.Fatalf("read position file after conflict: %v", err)
+	}
+	posInfoAfter, err := os.Stat(posPath)
+	if err != nil {
+		t.Fatalf("stat position file after conflict: %v", err)
+	}
+	if !bytes.Equal(posBefore, posAfter) || !posInfoBefore.ModTime().Equal(posInfoAfter.ModTime()) {
+		t.Fatalf("duplicate Append touched stream position file: before=%q (%v) after=%q (%v)", posBefore, posInfoBefore.ModTime(), posAfter, posInfoAfter.ModTime())
+	}
+}

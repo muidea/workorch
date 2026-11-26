@@ -1,6 +1,11 @@
 package eventstream
 
-import "github.com/muidea/workorch/internal/pkg/repository"
+import (
+	"context"
+
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
+)
 
 type eventStreamBizTestBoundRecords struct {
 	repository.EventRecordRepository
@@ -9,6 +14,16 @@ type eventStreamBizTestBoundRecords struct {
 
 func (r eventStreamBizTestBoundRecords) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
 	return r.binding
+}
+
+func (r eventStreamBizTestBoundRecords) HasEventRecord(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.EventRecordID) (bool, error) {
+	if checker, ok := r.EventRecordRepository.(scopedEventRecordExistenceChecker); ok {
+		return checker.HasEventRecord(ctx, workspaceID, runID, id)
+	}
+	if checker, ok := r.EventRecordRepository.(flatEventRecordExistenceChecker); ok {
+		return checker.HasEventRecord(ctx, id)
+	}
+	return false, nil
 }
 
 type eventStreamBizTestBoundDeletions struct {

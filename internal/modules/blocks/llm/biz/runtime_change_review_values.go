@@ -12,11 +12,12 @@ import (
 // Only exact strings within this request's same-target corpus can be
 // shared. Paths and indices address typed slots, never external files or arbitrary JSON.
 type runtimeChangeReviewBaselineRef struct {
-	Change          int    `json:"change"`
-	SourceKind      string `json:"sourceKind"`
-	Source          string `json:"source,omitempty"`
-	SourceIndex     int    `json:"sourceIndex,omitempty"`
-	SourceParameter int    `json:"sourceParameter,omitempty"`
+	Change          int                       `json:"change"`
+	SourceKind      string                    `json:"sourceKind"`
+	Source          string                    `json:"source,omitempty"`
+	SourceIndex     int                       `json:"sourceIndex,omitempty"`
+	SourceParameter int                       `json:"sourceParameter,omitempty"`
+	Segments        []runtimeLocalTextSegment `json:"segments,omitempty"`
 }
 
 type runtimeChangeReviewValueRef struct {
@@ -30,7 +31,7 @@ type runtimeChangeReviewValueRef struct {
 	End             int    `json:"end,omitempty"`
 }
 
-const changeReviewValueReferenceRule = " changeReviewBaselineRefs replace only empty changes[change].baseline.content and changeReviewValueRefs replace only null operation.Parameters[parameter].String in changes[change]. When start and end are both 0, the whole UTF-8 source body is restored; when end > 0, the exact UTF-8 byte slice [start:end] is restored (0 <= start < end <= len(source), strict subslice). SourceKind=path names an exact same-request C3/C4 body source; current names current[sourceIndex].content; baseline names changes[sourceIndex].baseline.content (for baseline refs, sourceIndex < change; for value refs, sourceIndex <= change); parameter names an earlier changes[sourceIndex].operation.Parameters[sourceParameter].String (sourceIndex < change). Sources must have the same target. Expand work/file references first, then baseline and value references in ascending change/parameter order; restore complete baselines and operations before checking hashes. No content or historical version edge is omitted."
+const changeReviewValueReferenceRule = " changeReviewBaselineRefs replace only empty changes[change].baseline.content (matching whole source body when segments is omitted, or losslessly reconstructing baseline.contentHash from UTF-8 byte slices {start, end} of source interleaved with literal {text} segments when segments is present) and changeReviewValueRefs replace only null operation.Parameters[parameter].String in changes[change]. When start and end are both 0 in changeReviewValueRefs, the whole UTF-8 source body is restored; when end > 0, the exact UTF-8 byte slice [start:end] is restored (0 <= start < end <= len(source), strict subslice). SourceKind=path names an exact same-request C3/C4 body source; current names current[sourceIndex].content; baseline names changes[sourceIndex].baseline.content (for baseline refs, sourceIndex < change; for value refs, sourceIndex <= change); parameter names an earlier changes[sourceIndex].operation.Parameters[sourceParameter].String (sourceIndex < change). Sources must have the same target. Expand work/file references first, then baseline and value references in ascending change/parameter order; restore complete baselines and operations before checking hashes. No content or historical version edge is omitted."
 
 func changeReviewResolveCorpusSource(c *rc.RuntimeChangeReviewContext, target, expectedHash string, limitChange int, allowSameChangeBaseline bool, sourceKind, sourcePath string, sourceIndex, sourceParameter int, sources []runtimeChangeReviewBodySource) (string, bool) {
 	if c == nil || sourceIndex < 0 || sourceParameter < 0 {
@@ -131,7 +132,38 @@ func compactChangeReviewBaselinesAndValues(c *rc.RuntimeChangeReviewContext, bod
 				})
 				b.Content = ""
 			} else {
-				add(ch.TargetRef, b.Content, canonicalSource{kind: "baseline", index: ci})
+				origBody := b.Content
+				compactedBaseline := false
+				if utf8.ValidString(origBody) {
+					if origRaw, err := json.Marshal(origBody); err == nil {
+						bestSize := len(origRaw)
+						var bestRef runtimeChangeReviewBaselineRef
+						seenBodies := map[string]struct{}{}
+						for _, src := range sourcesByTarget[ch.TargetRef] {
+							if _, dup := seenBodies[src.body]; dup {
+								continue
+							}
+							seenBodies[src.body] = struct{}{}
+							segs, ok := buildLocalTextSegments(src.body, origBody)
+							if !ok {
+								continue
+							}
+							cand := runtimeChangeReviewBaselineRef{
+								Change: ci, SourceKind: src.kind, Source: src.path, SourceIndex: src.index, SourceParameter: src.parameter, Segments: segs,
+							}
+							if candRaw, err := json.Marshal(cand); err == nil && len(candRaw) < bestSize {
+								bestSize = len(candRaw)
+								bestRef = cand
+								compactedBaseline = true
+							}
+						}
+						if compactedBaseline {
+							baselineRefs = append(baselineRefs, bestRef)
+							b.Content = ""
+						}
+					}
+				}
+				add(ch.TargetRef, origBody, canonicalSource{kind: "baseline", index: ci})
 			}
 		}
 		type pendingSource struct {
@@ -210,9 +242,23 @@ func expandChangeReviewBaselinesAndValues(c *rc.RuntimeChangeReviewContext, base
 			if ch.Baseline == nil || ch.Baseline.Content != "" || ch.Baseline.TargetRef != ch.TargetRef {
 				return fmt.Errorf("change review baseline reference differs from its exact same-target source")
 			}
-			body, ok := changeReviewResolveCorpusSource(c, ch.TargetRef, ch.Baseline.ContentHash, ci, false, r.SourceKind, r.Source, r.SourceIndex, r.SourceParameter, sources)
+			expectedHash := ch.Baseline.ContentHash
+			if len(r.Segments) > 0 {
+				expectedHash = ""
+			}
+			body, ok := changeReviewResolveCorpusSource(c, ch.TargetRef, expectedHash, ci, false, r.SourceKind, r.Source, r.SourceIndex, r.SourceParameter, sources)
 			if !ok {
 				return fmt.Errorf("change review baseline reference differs from its exact same-target source")
+			}
+			if len(r.Segments) > 0 {
+				restored, err := expandLocalTextSegments(body, r.Segments)
+				if err != nil {
+					return err
+				}
+				if rc.RuntimeValidationInputContentHash(restored) != ch.Baseline.ContentHash {
+					return fmt.Errorf("change review baseline segment expansion differs from original hash")
+				}
+				body = restored
 			}
 			ch.Baseline.Content = body
 			bi++

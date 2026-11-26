@@ -48,6 +48,7 @@ func (m *Biz) startRunProjectionReconciliation() error {
 	m.runProjectionLastError = nil
 	m.runProjectionStateMu.Unlock()
 	m.shutdownMu.Unlock()
+	m.markDeletionReconcilePending()
 
 	background := m.BackgroundRoutine()
 	if background == nil {
@@ -83,7 +84,7 @@ func (t *workspaceRunProjectionReconciliationTask) Run() {
 		t.owner.runProjectionStateMu.Lock()
 		ctx := t.owner.runProjectionCtx
 		t.owner.runProjectionStateMu.Unlock()
-		if ctx != nil && ctx.Err() == nil {
+		if ctx != nil && ctx.Err() == nil && t.owner.deletionReconcilePending.Load() {
 			t.owner.reconcileWorkspaceDeletionInventory(ctx)
 		}
 	}

@@ -1555,6 +1555,7 @@ func (r *workspaceScopedWorkspaceRepository) readWorkspaceIndex(ctx context.Cont
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
+	reconciledUnindexed := false
 	for _, root := range roots {
 		if !root.IsDir() {
 			continue
@@ -1563,6 +1564,7 @@ func (r *workspaceScopedWorkspaceRepository) readWorkspaceIndex(ctx context.Cont
 		if indexed[id] {
 			continue
 		}
+		reconciledUnindexed = true
 		path := filepath.Join(r.store.workspaceRoot(id), workspaceScopedWorkspaceFile)
 		lock := workspacePersistenceLock(path)
 		lock.Lock()
@@ -1574,6 +1576,9 @@ func (r *workspaceScopedWorkspaceRepository) readWorkspaceIndex(ctx context.Cont
 		if readErr != nil && !errors.Is(readErr, common.ErrNotFound) {
 			return nil, readErr
 		}
+	}
+	if !reconciledUnindexed {
+		return entries, nil
 	}
 	entries, err = r.store.listWorkspaceIndexEntries()
 	if err != nil {
@@ -3904,11 +3909,40 @@ func (r *workspaceScopedEventRecordRepository) OwnerRepositoryBinding() reposito
 	return r.store.eventStreamOwnerBinding
 }
 
+func (r *workspaceScopedEventRecordRepository) eventRecordStoragePath(workspaceID common.WorkspaceID, runID common.RunID) string {
+	if workspaceID != "" && runID != "" {
+		return r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedEventRecordFile)
+	}
+	return r.store.systemPath(workspaceScopedEventRecordFile)
+}
+
+func (r *workspaceScopedEventRecordRepository) HasEventRecord(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.EventRecordID) (bool, error) {
+	if r == nil || r.store == nil || id == "" {
+		return false, common.ErrInvalidArgument
+	}
+	storagePath := r.eventRecordStoragePath(workspaceID, runID)
+	storageLock := workspaceDeletionFileLock(storagePath)
+	storageLock.Lock()
+	defer storageLock.Unlock()
+	return r.store.eventRecordRepo(storagePath).HasEventRecord(ctx, id)
+}
+
 func (r *workspaceScopedEventRecordRepository) Append(ctx context.Context, item *eventstreammodel.EventRecord) error {
 	if r == nil || r.store == nil || r.deletions == nil || item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
 	appendRecord := func(guarded context.Context) error {
+		storagePath := r.eventRecordStoragePath(item.WorkspaceID, item.RunID)
+		storageLock := workspaceDeletionFileLock(storagePath)
+		storageLock.Lock()
+		exists, existsErr := r.store.eventRecordRepo(storagePath).HasEventRecord(guarded, item.ID)
+		storageLock.Unlock()
+		if existsErr != nil {
+			return existsErr
+		}
+		if exists {
+			return common.ErrConflict
+		}
 		positionPath := r.store.systemPath(workspaceScopedEventPositionFile)
 		positionLock := workspaceDeletionFileLock(positionPath)
 		positionLock.Lock()
@@ -3917,11 +3951,6 @@ func (r *workspaceScopedEventRecordRepository) Append(ctx context.Context, item 
 		if err != nil {
 			return err
 		}
-		storagePath := r.store.systemPath(workspaceScopedEventRecordFile)
-		if item.WorkspaceID != "" && item.RunID != "" {
-			storagePath = r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedEventRecordFile)
-		}
-		storageLock := workspaceDeletionFileLock(storagePath)
 		storageLock.Lock()
 		defer storageLock.Unlock()
 		return r.store.eventRecordRepo(storagePath).Append(guarded, item)

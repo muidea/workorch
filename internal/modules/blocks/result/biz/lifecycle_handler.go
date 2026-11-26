@@ -184,6 +184,7 @@ func (m *Biz) applyTerminalDelivery(ctx context.Context, cmd resultevents.Runtim
 		// before the SM-4 acknowledgement reached Orchestrator. Re-emit the same
 		// stable notification before acknowledging an idempotent replay.
 		m.publishResultChanged(ctx, existing)
+		m.notificationRecoveryDirty.Store(true)
 		acknowledgedState := runtimecontract.RuntimeDeliveryAcknowledgedNoop
 		if created {
 			acknowledgedState = runtimecontract.RuntimeDeliveryAcknowledgedResultRecorded
@@ -224,6 +225,7 @@ func (m *Biz) applyTerminalDelivery(ctx context.Context, cmd resultevents.Runtim
 		transitioned = false
 	}
 	m.publishResultChanged(ctx, finalized)
+	m.notificationRecoveryDirty.Store(true)
 	return resultevents.ResultLifecycleCommandResult{
 		Result:       finalized,
 		Transitioned: transitioned,

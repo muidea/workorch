@@ -12,6 +12,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"sync/atomic"
 
 	"sync"
@@ -295,5 +296,106 @@ func TestOwnerLifecycleWaitsForActualRecoveryCallbackAndRejectsQueuedReplay(t *t
 	background.callback.Run()
 	if repo.calls.Load() != 2 {
 		t.Fatal("released callback touched repository")
+	}
+}
+
+type countingRecoveryResultRepo struct {
+	repository.ResultRepository
+	calls atomic.Int32
+}
+
+func (r *countingRecoveryResultRepo) ListForRecovery(ctx context.Context, cursor string, limit int) ([]*resultmodel.Result, string, error) {
+	r.calls.Add(1)
+	return r.ResultRepository.(repository.ResultRecoveryRepository).ListForRecovery(ctx, cursor, limit)
+}
+
+func TestResultNotificationRecoveryTimerSkipsIdleScansAndDeduplicatesReplayed(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	ownerSet := memoryrepo.NewResultOwnerRepositorySet()
+	b, err := New(hub, nil, Dependencies{OwnerRepositories: ownerSet.OwnerRepositories(), EventHub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	background := &capturedRecoveryTimer{}
+	b.Base = basebiz.New(ModuleID, hub, background)
+	counting := &countingRecoveryResultRepo{ResultRepository: b.service.results}
+	b.service.results = counting
+
+	res1 := &resultmodel.Result{
+		ID:          "res-idle-1",
+		WorkspaceID: "ws-idle",
+		RunID:       "run-1",
+		State:       common.ResultStateAccepted,
+		TerminalDelivery: &runtimecontract.RuntimeTerminalDeliveryIdentity{
+			WorkspaceID: "ws-idle", RunID: "run-1", TerminalDeliveryID: "delivery-idle-1",
+		},
+		TerminalMaterialHash: "result-material-sha256:1111111111111111",
+	}
+	if err := b.service.CreateResult(ctx, res1); err != nil {
+		t.Fatal(err)
+	}
+
+	const observerID = "/result/consumers/idle-dedup-test"
+	observer := magicevent.NewSimpleObserverWithMatchID(observerID, observerID, hub)
+	var notifications atomic.Int32
+	if err := observer.Subscribe(events.TopicResultAccepted, func(magicevent.Event, magicevent.Result) {
+		notifications.Add(1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = observer.Unsubscribe(events.TopicResultAccepted); _ = b.Teardown(ctx) })
+
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Start() ran startup pass (calls=1, published=1).
+	deadline := time.Now().Add(time.Second)
+	for notifications.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if counting.calls.Load() != 1 || notifications.Load() != 1 {
+		t.Fatalf("after Start: listCalls=%d notifications=%d", counting.calls.Load(), notifications.Load())
+	}
+
+	// First timer tick performs one post-start safety pass (calls=2, published=2).
+	background.callback.Run()
+	for notifications.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if counting.calls.Load() != 2 || notifications.Load() != 2 {
+		t.Fatalf("after first timer tick: listCalls=%d notifications=%d", counting.calls.Load(), notifications.Load())
+	}
+
+	// Subsequent idle timer ticks must skip ListForRecovery and notifications completely.
+	background.callback.Run()
+	background.callback.Run()
+	time.Sleep(20 * time.Millisecond)
+	if counting.calls.Load() != 2 || notifications.Load() != 2 {
+		t.Fatalf("idle timer ticks unexpectedly scanned or published: listCalls=%d notifications=%d", counting.calls.Load(), notifications.Load())
+	}
+
+	// When a new terminal result is committed via applyTerminalDelivery, notificationRecoveryDirty
+	// arms one timer scan that publishes only the newly committed result and skips res-idle-1.
+	cmd2 := terminalDeliveryFixture("delivery-idle-2", nil)
+	if _, err := b.applyTerminalDelivery(ctx, cmd2); err != nil {
+		t.Fatal(err)
+	}
+	for notifications.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	background.callback.Run()
+	for notifications.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if counting.calls.Load() != 3 || notifications.Load() != 4 {
+		t.Fatalf("after dirty timer tick: listCalls=%d notifications=%d, want 3/4 (historical res-idle-1 must be skipped)", counting.calls.Load(), notifications.Load())
+	}
+	// Back to idle: zero ListForRecovery calls.
+	background.callback.Run()
+	if counting.calls.Load() != 3 {
+		t.Fatalf("post-dirty idle tick scanned again: listCalls=%d", counting.calls.Load())
 	}
 }

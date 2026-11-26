@@ -27,6 +27,12 @@ import (
 
 const workspaceDeletionMaxDriveSteps = 64
 
+func (m *Biz) markDeletionReconcilePending() {
+	if m != nil {
+		m.deletionReconcilePending.Store(true)
+	}
+}
+
 // driveWorkspaceDeletion is a coordinator over persisted Workspace-owner
 // phase authority. Cross-owner responses are facts only; every phase advance
 // is revalidated and committed by submitWorkspaceDeletionInternalEvent.
@@ -36,7 +42,11 @@ func (m *Biz) driveWorkspaceDeletion(ctx context.Context, workspaceID common.Wor
 	}
 	m.deletionWorkMu.Lock()
 	defer m.deletionWorkMu.Unlock()
-	return m.driveWorkspaceDeletionLocked(ctx, workspaceID)
+	item, err := m.driveWorkspaceDeletionLocked(ctx, workspaceID)
+	if err != nil || item == nil || item.Deletion == nil || !item.Deletion.Completed {
+		m.markDeletionReconcilePending()
+	}
+	return item, err
 }
 
 func (m *Biz) driveWorkspaceDeletionLocked(ctx context.Context, workspaceID common.WorkspaceID) (*workspacemodel.Workspace, error) {
@@ -582,14 +592,27 @@ func (m *Biz) reconcileWorkspaceDeletionInventory(ctx context.Context) {
 	if ctx.Err() != nil || m.workspaces == nil {
 		return
 	}
-	items, err := m.workspaces.List(ctx)
+	m.deletionReconcilePending.Store(false)
+	ids, err := m.workspaces.ListIDs(ctx)
 	if err != nil {
+		m.markDeletionReconcilePending()
 		return
 	}
-	for _, item := range items {
+	for _, id := range ids {
+		item, err := m.getWorkspaceReadOnly(ctx, id)
+		if errors.Is(err, common.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			m.markDeletionReconcilePending()
+			continue
+		}
 		if item == nil || item.Deletion == nil || item.Deletion.Completed {
 			continue
 		}
-		_, _ = m.driveWorkspaceDeletionLocked(ctx, item.ID)
+		updated, driveErr := m.driveWorkspaceDeletionLocked(ctx, item.ID)
+		if driveErr != nil || updated == nil || updated.Deletion == nil || !updated.Deletion.Completed {
+			m.markDeletionReconcilePending()
+		}
 	}
 }

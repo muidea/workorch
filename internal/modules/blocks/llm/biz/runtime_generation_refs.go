@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -16,19 +17,21 @@ type runtimeSemanticSharedFile struct {
 }
 
 const (
-	semanticSharedFileScopeWorkSnapshot       = "work_snapshot"
-	semanticSharedFileScopeWorkReviewSnapshot = "work_review_snapshot"
-	semanticSharedFileScopeInputRevision      = "input_revision"
-	semanticSharedFileScopeGeneration         = "generation"
-	semanticSharedFileScopeInputReview        = "input_review"
+	semanticSharedFileScopeWorkSnapshot        = "work_snapshot"
+	semanticSharedFileScopeWorkReviewSnapshot  = "work_review_snapshot"
+	semanticSharedFileScopeInputRevision       = "input_revision"
+	semanticSharedFileScopeGeneration          = "generation"
+	semanticSharedFileScopeInputReview         = "input_review"
+	semanticSharedFileScopePreviousRoundBefore = "previous_round_before"
 )
 
 type runtimeSemanticSharedFileRef struct {
-	Scope  string `json:"scope"`
-	Owner  int    `json:"owner,omitempty"`
-	Group  int    `json:"group,omitempty"`
-	Slot   int    `json:"slot"`
-	Shared int    `json:"shared"`
+	Scope    string                    `json:"scope"`
+	Owner    int                       `json:"owner,omitempty"`
+	Group    int                       `json:"group,omitempty"`
+	Slot     int                       `json:"slot"`
+	Shared   int                       `json:"shared"`
+	Segments []runtimeLocalTextSegment `json:"segments,omitempty"`
 }
 
 type semanticSharedFileSlot struct {
@@ -150,6 +153,13 @@ func resolveSemanticSharedFileSlot(p *runtimeSemanticAuthorityProjection, ref ru
 		}
 		f := &req.InputReviews[ref.Group].Files[ref.Slot]
 		return f.TargetRef, f.ContentHash, &f.Content, nil
+	case semanticSharedFileScopePreviousRoundBefore:
+		w := semanticLocalWork(p, ref.Owner)
+		if ref.Group != 0 || w == nil || w.PreviousRound == nil || ref.Slot >= len(w.PreviousRound.Before) {
+			return "", "", nil, fmt.Errorf("shared previous round before reference outside work scope")
+		}
+		s := &w.PreviousRound.Before[ref.Slot]
+		return s.TargetRef, s.ContentHash, &s.Content, nil
 	default:
 		return "", "", nil, fmt.Errorf("unknown shared file reference scope %q", ref.Scope)
 	}
@@ -210,6 +220,69 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 			Shared: indexByFile[key],
 		})
 	}
+	for _, wi := range semanticLocalWorkIndexes(p) {
+		w := semanticLocalWork(p, wi)
+		if w == nil || w.PreviousRound == nil {
+			continue
+		}
+		for bi := range w.PreviousRound.Before {
+			s := &w.PreviousRound.Before[bi]
+			if s.TargetRef == "" || s.Content == "" {
+				continue
+			}
+			key := runtimeSemanticSharedFile{
+				TargetRef:   s.TargetRef,
+				Content:     s.Content,
+				ContentHash: s.ContentHash,
+			}
+			if sharedIdx, ok := indexByFile[key]; ok {
+				s.Content = ""
+				refs = append(refs, runtimeSemanticSharedFileRef{
+					Scope:  semanticSharedFileScopePreviousRoundBefore,
+					Owner:  wi,
+					Slot:   bi,
+					Shared: sharedIdx,
+				})
+				continue
+			}
+			if !utf8.ValidString(s.Content) {
+				continue
+			}
+			origRaw, err := json.Marshal(s.Content)
+			if err != nil {
+				continue
+			}
+			bestSize := len(origRaw)
+			var bestRef runtimeSemanticSharedFileRef
+			bestSet := false
+			for si, cand := range shared {
+				if cand.TargetRef != s.TargetRef {
+					continue
+				}
+				segs, ok := buildLocalTextSegments(cand.Content, s.Content)
+				if !ok {
+					continue
+				}
+				candRef := runtimeSemanticSharedFileRef{
+					Scope:    semanticSharedFileScopePreviousRoundBefore,
+					Owner:    wi,
+					Slot:     bi,
+					Shared:   si,
+					Segments: segs,
+				}
+				candRaw, err := json.Marshal(candRef)
+				if err == nil && len(candRaw) < bestSize {
+					bestSize = len(candRaw)
+					bestRef = candRef
+					bestSet = true
+				}
+			}
+			if bestSet {
+				s.Content = ""
+				refs = append(refs, bestRef)
+			}
+		}
+	}
 	return shared, refs
 }
 
@@ -255,10 +328,24 @@ func expandSemanticSharedFiles(p *runtimeSemanticAuthorityProjection, sharedFile
 			return err
 		}
 		shared := sharedFiles[ref.Shared]
-		if *contentPtr != "" || targetRef != shared.TargetRef || contentHash != shared.ContentHash {
-			return fmt.Errorf("shared file reference differs from slot target/hash or mixes content")
+		if len(ref.Segments) > 0 {
+			if ref.Scope != semanticSharedFileScopePreviousRoundBefore || *contentPtr != "" || targetRef != shared.TargetRef {
+				return fmt.Errorf("shared file segment reference outside previous round scope or target mismatch")
+			}
+			restored, err := expandLocalTextSegments(shared.Content, ref.Segments)
+			if err != nil {
+				return err
+			}
+			if rc.RuntimeValidationInputContentHash(restored) != contentHash {
+				return fmt.Errorf("shared file segment expansion differs from original hash")
+			}
+			*contentPtr = restored
+		} else {
+			if *contentPtr != "" || targetRef != shared.TargetRef || contentHash != shared.ContentHash {
+				return fmt.Errorf("shared file reference differs from slot target/hash or mixes content")
+			}
+			*contentPtr = shared.Content
 		}
-		*contentPtr = shared.Content
 		usedShared[ref.Shared] = true
 	}
 	for i, used := range usedShared {

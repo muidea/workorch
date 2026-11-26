@@ -183,6 +183,64 @@ func (image runInventoryPhysicalImage) inventory() run.RunInventoryItem {
 	return fact
 }
 
+func compactTerminalRunPhysicalMap(images runInventoryPhysicalMap) {
+	if len(images) == 0 {
+		return
+	}
+	singleRun := len(images) == 1
+	for id, img := range images {
+		if !fileRunStateIsTerminal(img.metadata.State) {
+			continue
+		}
+		img.aggregate = nil
+		img.prevAlloc = nil
+		if singleRun {
+			// A completed single-Run file only needs lightweight inventory metadata in
+			// memory; full aggregates are decoded from canonical disk bytes on demand.
+			img.raw = nil
+			img.bootstrapRaw = nil
+			img.stateRaw = nil
+			img.stateSpans = nil
+			img.alloc = nil
+			img.rawCanonical = false
+		}
+		images[id] = img
+	}
+}
+
+func decodeRunPhysicalImage(path string, id common.RunID, image runInventoryPhysicalImage) (*run.Run, error) {
+	if image.aggregate != nil {
+		return image.aggregate, nil
+	}
+	raw := image.raw
+	if len(raw) == 0 {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, common.ErrNotFound
+			}
+			return nil, err
+		}
+		originals := map[common.RunID]json.RawMessage{}
+		if err := json.Unmarshal(data, &originals); err != nil {
+			return nil, err
+		}
+		var found bool
+		raw, found = originals[id]
+		if !found {
+			return nil, common.ErrNotFound
+		}
+	}
+	var item run.Run
+	if err := decodeCurrentJSON(raw, &item); err != nil {
+		return nil, err
+	}
+	if err := validateRunMapIntegrity(map[common.RunID]run.Run{id: item}); err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
 func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
@@ -206,6 +264,7 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 			}
 			physical[id] = image
 		}
+		compactTerminalRunPhysicalMap(physical)
 		cache.items, cache.loaded = physical, true
 	}
 	switch items := cache.items.(type) {
@@ -269,13 +328,15 @@ func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.
 		if !found || workspaceID != "" && image.metadata.WorkspaceID != workspaceID {
 			return nil, common.ErrNotFound
 		}
-		var err error
-		image, err = materializeRunPhysicalImage(id, image)
+		decoded, err := decodeRunPhysicalImage(path, id, image)
 		if err != nil {
 			return nil, err
 		}
-		items[id] = image
-		return image.aggregate, nil
+		if !fileRunStateIsTerminal(decoded.State) {
+			image.aggregate = decoded
+			items[id] = image
+		}
+		return decoded, nil
 	default:
 		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
 	}
@@ -297,8 +358,10 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 					cached := img
 					cached.prevAlloc = nil
 					existingPhysical[id] = cached
+					physical[id] = img
+				} else if len(img.raw) != 0 || img.aggregate != nil {
+					physical[id] = img
 				}
-				physical[id] = img
 			}
 		}
 	}
@@ -338,22 +401,8 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 	if err != nil {
 		return err
 	}
+	compactTerminalRunPhysicalMap(physical)
 	return publishMapBytes(path, physical, body, 0o644, commitFileAtomically)
-}
-
-func materializeRunPhysicalImage(id common.RunID, image runInventoryPhysicalImage) (runInventoryPhysicalImage, error) {
-	if image.aggregate != nil {
-		return image, nil
-	}
-	var item run.Run
-	if err := decodeCurrentJSON(image.raw, &item); err != nil {
-		return runInventoryPhysicalImage{}, err
-	}
-	if err := validateRunMapIntegrity(map[common.RunID]run.Run{id: item}); err != nil {
-		return runInventoryPhysicalImage{}, err
-	}
-	image.aggregate = &item
-	return image, nil
 }
 
 func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {
@@ -372,17 +421,19 @@ func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id
 		if image.metadata.WorkspaceID != workspaceID || image.metadata.Revision != expectedRevision {
 			return nil, run.Run{}, common.ErrConflict
 		}
-		var err error
-		image, err = materializeRunPhysicalImage(id, image)
+		decoded, err := decodeRunPhysicalImage(path, id, image)
 		if err != nil {
 			return nil, run.Run{}, err
 		}
-		cached := image
-		cached.prevAlloc = nil
-		items[id] = cached
+		image.aggregate = decoded
+		if !fileRunStateIsTerminal(decoded.State) {
+			cached := image
+			cached.prevAlloc = nil
+			items[id] = cached
+		}
 		ret := cloneStoredMap(items)
 		ret[id] = image
-		return ret, *image.aggregate, nil
+		return ret, *decoded, nil
 	case map[common.RunID]run.Run:
 		current, found := items[id]
 		if !found {

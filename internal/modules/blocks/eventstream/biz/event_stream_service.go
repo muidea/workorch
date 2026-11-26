@@ -742,6 +742,27 @@ func (s *Biz) samePersistedRecord(ctx context.Context, expected *eventstreammode
 		current.Payload.Equal(expected.Payload)
 }
 
+type scopedEventRecordExistenceChecker interface {
+	HasEventRecord(context.Context, common.WorkspaceID, common.RunID, common.EventRecordID) (bool, error)
+}
+
+type flatEventRecordExistenceChecker interface {
+	HasEventRecord(context.Context, common.EventRecordID) (bool, error)
+}
+
+func (s *Biz) eventRecordExists(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.EventRecordID) (bool, error) {
+	if s == nil || s.repo == nil || id == "" {
+		return false, nil
+	}
+	if checker, ok := s.repo.(scopedEventRecordExistenceChecker); ok {
+		return checker.HasEventRecord(ctx, workspaceID, runID, id)
+	}
+	if checker, ok := s.repo.(flatEventRecordExistenceChecker); ok {
+		return checker.HasEventRecord(ctx, id)
+	}
+	return false, nil
+}
+
 func (s *Biz) appendRecord(ctx context.Context, record *eventstreammodel.EventRecord) error {
 	if s == nil || s.repo == nil || record == nil || record.Topic == "" {
 		return common.ErrInvalidArgument
@@ -757,7 +778,8 @@ func (s *Biz) appendRecord(ctx context.Context, record *eventstreammodel.EventRe
 			return common.ErrNotFound
 		}
 	}
-	if record.ID == "" {
+	explicitID := record.ID != ""
+	if !explicitID {
 		record.ID = common.EventRecordID(fmt.Sprintf("evt-%d-%d", time.Now().UTC().UnixNano(), eventRecordIDSequence.Add(1)))
 	}
 	if record.Version == "" {
@@ -774,6 +796,15 @@ func (s *Biz) appendRecord(ctx context.Context, record *eventstreammodel.EventRe
 	}
 	record.Payload = recordpayload.SanitizeAuditPayload(record.Payload)
 	record.PayloadSummary = recordpayload.SanitizeAuditPayload(record.PayloadSummary)
+	if explicitID {
+		exists, err := s.eventRecordExists(ctx, record.WorkspaceID, record.RunID, record.ID)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return common.ErrConflict
+		}
+	}
 	if record.StreamPosition == 0 {
 		position, err := s.reserveStreamPosition(ctx)
 		if err != nil {

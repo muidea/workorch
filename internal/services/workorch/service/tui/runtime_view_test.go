@@ -1466,3 +1466,191 @@ func TestActiveRunningWorkspaceSwitchAndResizeFollowExecutionTail(t *testing.T) 
 		t.Fatalf("window resize cleared user scroll pause: userScrolled=%v followTail=%v", m.mainViewportUserScrolled, m.activeWorkspaceFollowTail())
 	}
 }
+
+func TestCrossRunRestartResetsRunScopedRevisionDomainAndStopsSpin(t *testing.T) {
+	m := NewAppModel(newFake(t), "ws-restart", "")
+	m.activeWorkspaceID = "ws-restart"
+
+	// Previous run ended with higher RuntimeStateRevision/EvidenceSequence.
+	_ = m.applyWorkspaceProjectionChanged(projectioncontract.WorkspaceProjectionChanged{
+		WorkspaceID: "ws-restart",
+		RunID:       "run-015",
+		Revision: projectioncontract.WorkspaceRefreshRevision{
+			StreamGeneration:        "gen-1",
+			WorkspaceRevision:       500,
+			ProjectedSourceRevision: 600,
+			RuntimeStateRevision:    296,
+			EvidenceSequence:        12,
+			ActivityRevision:        500,
+		},
+		ChangedSections: []projectioncontract.WorkspaceProjectionSection{projectioncontract.WorkspaceProjectionSectionRuntimeProgress},
+	})
+	m.applyWorkspaceRuntimeView(projectioncontract.WorkspaceRuntimeView{
+		WorkspaceID:  "ws-restart",
+		DisplayRunID: "run-015",
+		RunState:     string(common.RunStateFailed),
+		Revision: projectioncontract.WorkspaceRefreshRevision{
+			StreamGeneration:        "gen-1",
+			WorkspaceRevision:       500,
+			ProjectedSourceRevision: 600,
+			RuntimeStateRevision:    296,
+			EvidenceSequence:        12,
+			ActivityRevision:        500,
+		},
+		TaskProgress: projectioncontract.TaskProgress{
+			State:   "failed",
+			Summary: "run-015 failed",
+			Runtime: &projectioncontract.RuntimeProgress{StateRevision: 296, EvidenceSequence: 12},
+		},
+	}, true)
+
+	// New run-016 starts with lower Run-scoped counters while workspace counters advance.
+	_ = m.applyWorkspaceProjectionChanged(projectioncontract.WorkspaceProjectionChanged{
+		WorkspaceID: "ws-restart",
+		RunID:       "run-016",
+		Revision: projectioncontract.WorkspaceRefreshRevision{
+			StreamGeneration:        "gen-1",
+			WorkspaceRevision:       550,
+			ProjectedSourceRevision: 647,
+			RuntimeStateRevision:    352,
+			EvidenceSequence:        10,
+			ActivityRevision:        550,
+		},
+		ChangedSections: []projectioncontract.WorkspaceProjectionSection{projectioncontract.WorkspaceProjectionSectionRuntimeProgress},
+	})
+
+	entry := m.workspaceRuntimeState("ws-restart")
+	if entry == nil || entry.DirtyRunID != "run-016" {
+		t.Fatalf("expected DirtyRunID to switch to run-016, got %+v", entry)
+	}
+	if entry.DirtyRevision.RuntimeStateRevision != 352 || entry.DirtyRevision.EvidenceSequence != 10 {
+		t.Fatalf("expected Run-scoped dirty counters replaced for run-016, got %+v", entry.DirtyRevision)
+	}
+
+	// An earlier run-016 readback (stateRev=4, evidenceSeq=2) after run-015 (stateRev=296, evidenceSeq=12)
+	// must be accepted across the Run boundary while still keeping run-016's dirty counters pending.
+	entry.ContextRequestSeq = 2
+	entry.ContextInFlight = true
+	next, _ := m.Update(WorkspaceRuntimeViewMsg{
+		RequestSeq:  2,
+		WorkspaceID: "ws-restart",
+		View: &projectioncontract.WorkspaceRuntimeView{
+			WorkspaceID:  "ws-restart",
+			ActiveRunID:  "run-016",
+			DisplayRunID: "run-016",
+			RunState:     string(common.RunStateActive),
+			Revision: projectioncontract.WorkspaceRefreshRevision{
+				StreamGeneration:        "gen-1",
+				WorkspaceRevision:       510,
+				ProjectedSourceRevision: 605,
+				RuntimeStateRevision:    4,
+				EvidenceSequence:        2,
+				ActivityRevision:        510,
+			},
+			TaskProgress: projectioncontract.TaskProgress{
+				State:   "running",
+				Summary: "run-016 early",
+				Runtime: &projectioncontract.RuntimeProgress{StateRevision: 4, EvidenceSequence: 2},
+			},
+		},
+	})
+	m = asModel(next)
+	entry = m.workspaceRuntimeState("ws-restart")
+	if entry.AppliedRunID != "run-016" || entry.AppliedRevision.RuntimeStateRevision != 4 {
+		t.Fatalf("early run-016 view rejected across run restart: appliedRun=%q rev=%+v", entry.AppliedRunID, entry.AppliedRevision)
+	}
+	if !entry.ContextInFlight || entry.ContextRequestSeq != 3 {
+		t.Fatalf("expected one catch-up readback for newer run-016 dirty counters, got inFlight=%v seq=%d", entry.ContextInFlight, entry.ContextRequestSeq)
+	}
+
+	// Converged run-016 readback clears dirty counters and schedules no further RuntimeView readback.
+	next, _ = m.Update(WorkspaceRuntimeViewMsg{
+		RequestSeq:  3,
+		WorkspaceID: "ws-restart",
+		View: &projectioncontract.WorkspaceRuntimeView{
+			WorkspaceID:  "ws-restart",
+			ActiveRunID:  "run-016",
+			DisplayRunID: "run-016",
+			RunState:     string(common.RunStateFailed),
+			Revision: projectioncontract.WorkspaceRefreshRevision{
+				StreamGeneration:        "gen-1",
+				WorkspaceRevision:       550,
+				ProjectedSourceRevision: 647,
+				RuntimeStateRevision:    352,
+				EvidenceSequence:        10,
+				ActivityRevision:        550,
+			},
+			TaskProgress: projectioncontract.TaskProgress{
+				State:   "failed",
+				Summary: "run-016 final",
+				Runtime: &projectioncontract.RuntimeProgress{StateRevision: 352, EvidenceSequence: 10},
+			},
+		},
+	})
+	m = asModel(next)
+	entry = m.workspaceRuntimeState("ws-restart")
+	if entry.ContextInFlight || entry.ContextRequestSeq != 3 || entry.LaggingReadbackAttempts != 0 {
+		t.Fatalf("settled run-016 view triggered unexpected readback: inFlight=%v seq=%d attempts=%d", entry.ContextInFlight, entry.ContextRequestSeq, entry.LaggingReadbackAttempts)
+	}
+	if entry.AppliedRunID != "run-016" || entry.AppliedRevision.EvidenceSequence != 10 {
+		t.Fatalf("run-016 view not applied: appliedRun=%q rev=%+v", entry.AppliedRunID, entry.AppliedRevision)
+	}
+	if entry.DirtyRevision.WorkspaceRevision != 0 || entry.DirtyRevision.EvidenceSequence != 0 || entry.DirtyRevision.RuntimeStateRevision != 0 {
+		t.Fatalf("dirty counters not cleared after run-016 convergence: %+v", entry.DirtyRevision)
+	}
+}
+
+func TestLaggingRuntimeViewReadbackBoundsRepeatedIdenticalResponses(t *testing.T) {
+	m := NewAppModel(newFake(t), "ws-other", "")
+	m.activeWorkspaceID = "ws-other"
+	entry := m.ensureWorkspaceRuntimeState("ws-bound")
+	entry.DirtyRunID = "run-1"
+	entry.DirtyRevision = projectioncontract.WorkspaceRefreshRevision{
+		StreamGeneration:     "gen-1",
+		WorkspaceRevision:    10,
+		RuntimeStateRevision: 5,
+		ActivityRevision:     10,
+	}
+	laggingView := &projectioncontract.WorkspaceRuntimeView{
+		WorkspaceID:  "ws-bound",
+		DisplayRunID: "run-1",
+		Revision: projectioncontract.WorkspaceRefreshRevision{
+			StreamGeneration:     "gen-1",
+			WorkspaceRevision:    9,
+			RuntimeStateRevision: 4,
+			ActivityRevision:     9,
+		},
+	}
+
+	var cmds []tea.Cmd
+	for attempt := int64(1); attempt <= 5; attempt++ {
+		next, cmd := m.Update(WorkspaceRuntimeViewMsg{
+			RequestSeq:  entry.ContextRequestSeq,
+			WorkspaceID: "ws-bound",
+			View:        laggingView,
+		})
+		m = asModel(next)
+		entry = m.workspaceRuntimeState("ws-bound")
+		cmds = append(cmds, cmd)
+	}
+	if cmds[0] == nil || cmds[1] == nil || cmds[2] == nil {
+		t.Fatalf("expected bounded initial + retry readbacks, got nil in first 3 attempts: %v", cmds[:3])
+	}
+	if cmds[3] != nil || cmds[4] != nil {
+		t.Fatalf("expected lagging readback to stop after cap, got cmd on attempts 4/5")
+	}
+	// New projection notification resets the retry cap.
+	_ = m.applyWorkspaceProjectionChanged(projectioncontract.WorkspaceProjectionChanged{
+		WorkspaceID: "ws-bound",
+		RunID:       "run-1",
+		Revision: projectioncontract.WorkspaceRefreshRevision{
+			StreamGeneration:     "gen-1",
+			WorkspaceRevision:    11,
+			RuntimeStateRevision: 6,
+			ActivityRevision:     11,
+		},
+	})
+	if entry.LaggingReadbackAttempts != 0 {
+		t.Fatalf("expected projection notification to reset LaggingReadbackAttempts, got %d", entry.LaggingReadbackAttempts)
+	}
+}
