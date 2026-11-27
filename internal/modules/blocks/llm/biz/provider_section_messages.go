@@ -35,34 +35,22 @@ func sectionLogicalC3PrefixEnds(sectionID, content string) []int {
 	// Used for local wire-prefix observation; wire items stay unsplit for implicit prefix caching.
 	ends := []int{}
 	if sectionID == "C3.semantic-authority" {
-		if end := semanticSharedFilesPrefixEnd(content); end > 0 {
+		if end := semanticContentPrefixEnd(content); end > 0 {
 			ends = append(ends, end)
-			if workEnd := semanticWorkPrefixEnd(content); workEnd > end {
-				ends = append(ends, workEnd)
-			} else if manifestEnd := semanticManifestGenerationPrefixEnd(content); manifestEnd > end {
-				ends = append(ends, manifestEnd)
-			}
-		} else {
-			if end := semanticContentPrefixEnd(content); end > 0 {
+		}
+		if end := semanticWorkPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+			ends = append(ends, end)
+		}
+		if len(ends) == 0 {
+			if end := semanticManifestPrefixEnd(content); end > 0 {
 				ends = append(ends, end)
 			}
-			if end := semanticWorkPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+			if end := semanticManifestGenerationPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
 				ends = append(ends, end)
-			}
-			if len(ends) == 0 {
-				if end := semanticManifestPrefixEnd(content); end > 0 {
-					ends = append(ends, end)
-				}
-				if end := semanticManifestGenerationPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-					ends = append(ends, end)
-				}
 			}
 		}
 	} else {
-		if end := operationsContextStablePrefixEnd(content); end > 0 {
-			ends = append(ends, end)
-		}
-		if end := operationsAuthorityPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+		if end := operationsAuthorityPrefixEnd(content); end > 0 {
 			ends = append(ends, end)
 		}
 	}
@@ -218,11 +206,6 @@ func jsonFieldRange(content, field string) (start, end int) {
 	return
 }
 
-func semanticSharedFilesPrefixEnd(content string) int {
-	_, end := jsonFieldRange(content, "sharedFiles")
-	return end
-}
-
 func semanticContentPrefixEnd(content string) int {
 	start, end := jsonFieldRange(content, "workContext")
 	if end == 0 {
@@ -253,25 +236,6 @@ func semanticManifestGenerationPrefixEnd(content string) int {
 		return 0
 	}
 	return mStart + end
-}
-
-func operationsContextStablePrefixEnd(content string) int {
-	ctxStart, ctxEnd := jsonFieldRange(content, "context")
-	if ctxEnd == 0 {
-		return 0
-	}
-	ctxJSON := content[ctxStart:ctxEnd]
-	if _, crEnd := jsonFieldRange(ctxJSON, "changeReview"); crEnd > 0 && crEnd < len(ctxJSON)-1 {
-		return ctxStart + crEnd
-	}
-	if _, actEnd := jsonFieldRange(ctxJSON, "activation"); actEnd > 0 && actEnd < len(ctxJSON)-1 {
-		return ctxStart + actEnd
-	}
-	end := jsonPrefixEndBeforeKeys(ctxJSON, "evidenceRevision", "focus")
-	if end <= 0 {
-		return 0
-	}
-	return ctxStart + end
 }
 
 func operationsAuthorityPrefixEnd(content string) int {

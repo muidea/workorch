@@ -114,10 +114,14 @@ func (m *Biz) driveRuntimeSemanticOrderAccepted(ctx context.Context, aggregate r
 	aggregate = projected.Aggregate
 	ledger = aggregate.SemanticPlanning
 	// EligibleFocusProjected is an owner-private SM-2 event and may retire the
-	// generation when a normal Definition closure has changed. Hand that new
-	// phase back to the outer SM-4 drive immediately; never continue with the
-	// pre-event manifest/order snapshot (or dereference the retired nil values).
-	if ledger.Phase != runtimecontract.RuntimeSemanticPlanningOrderAccepted {
+	// generation when a normal Definition closure has changed, or transition an
+	// inconclusive semantic_information_missing order into NeedGovernance while
+	// intentionally retaining OrderAccepted as preimage. FailureInputReview and
+	// target-grounding semantic re-drive can legitimately carry Failed while
+	// still needing compileRuntimeSemanticPlanBatch, so only NeedGovernance
+	// hands back to the outer SM-4 drive loop (runtime_drive.go:442).
+	if ledger.Phase != runtimecontract.RuntimeSemanticPlanningOrderAccepted ||
+		aggregate.Decision.State == runtimecontract.ConvergenceStateNeedGovernance {
 		return aggregate, nil
 	}
 	if ledger.Manifest == nil || ledger.CoverageOrderDocument == nil ||

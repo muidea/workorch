@@ -16,17 +16,19 @@ func TestSemanticLocalAliasesPreserveConflictBeforeContentAndIntent(t *testing.T
 	input := rc.RuntimeValidationInputReviewFile{TargetRef: "input", ContentHash: "exact-hash", Content: text}
 	p := runtimeSemanticAuthorityProjection{Schema: json.RawMessage(`{}`), WorkContext: &runtimeSemanticWorkProjection{Content: &rc.RuntimeImplementationWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: input.TargetRef, ContentHash: input.ContentHash, Content: input.Content}}}, PriorRounds: []runtimeSemanticWorkRoundProjection{{Ordinal: 17, DispatchID: "dispatch-17", ReceiptSetHash: "set-17", Intent: intent}}}, Manifest: runtimeSemanticManifestProjection{ImplementationPurpose: &runtimeSemanticImplementationWorkProjection{PreviousRound: prev, InputRevision: &runtimeInputRevisionProjection{Binding: rc.RuntimeValidationProofRequirementBinding{InputReview: &rc.RuntimeValidationInputReviewSubject{Files: []rc.RuntimeValidationInputReviewFile{input, {TargetRef: "input", ContentHash: "old-hash", Content: text + "old"}}}}}}, ValidationGenerationContexts: []runtimeValidationGenerationContextProjection{{Context: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{input}}}}}}
 	before, _ := json.Marshal(runtimeSemanticAuthorityInline(p))
-	raw, err := json.Marshal(p)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wire runtimeSemanticAuthorityWire
-	json.Unmarshal(raw, &wire)
-	if len(wire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 4 || len(wire.IntentRefs) != 1 || !strings.Contains(string(raw), "different preimage") {
-		t.Fatalf("did not share exact sources or discarded original preimage: shared=%d refs=%d intent=%d", len(wire.SharedFiles), len(wire.SharedFileRefs), len(wire.IntentRefs))
+	var sharedWire runtimeSemanticSharedFilesWire
+	var wire runtimeSemanticAuthoritySectionWire
+	_ = json.Unmarshal(sharedRaw, &sharedWire)
+	_ = json.Unmarshal(authRaw, &wire)
+	if len(sharedWire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 4 || len(wire.IntentRefs) != 1 || !strings.Contains(string(authRaw), "different preimage") {
+		t.Fatalf("did not share exact sources or discarded original preimage: shared=%d refs=%d intent=%d", len(sharedWire.SharedFiles), len(wire.SharedFileRefs), len(wire.IntentRefs))
 	}
-	var expanded runtimeSemanticAuthorityProjection
-	if err = json.Unmarshal(raw, &expanded); err != nil || !reflect.DeepEqual(p, expanded) {
+	_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
+	if err != nil || !reflect.DeepEqual(p, expanded) {
 		t.Fatal("exact source expansion failed", err)
 	}
 	after, _ := json.Marshal(runtimeSemanticAuthorityInline(p))
@@ -35,8 +37,10 @@ func TestSemanticLocalAliasesPreserveConflictBeforeContentAndIntent(t *testing.T
 	}
 	for _, kind := range []string{"missing", "wrong-shared", "mixed", "duplicate", "foreign-round", "orphan-shared", "missing-rule"} {
 		t.Run(kind, func(t *testing.T) {
-			var w runtimeSemanticAuthorityWire
-			json.Unmarshal(raw, &w)
+			var sw runtimeSemanticSharedFilesWire
+			var w runtimeSemanticAuthoritySectionWire
+			_ = json.Unmarshal(sharedRaw, &sw)
+			_ = json.Unmarshal(authRaw, &w)
 			switch kind {
 			case "missing":
 				w.WorkContext.Content = nil
@@ -49,12 +53,13 @@ func TestSemanticLocalAliasesPreserveConflictBeforeContentAndIntent(t *testing.T
 			case "foreign-round":
 				w.WorkContext.PriorRounds[0].DispatchID = "foreign"
 			case "orphan-shared":
-				w.SharedFiles = append(w.SharedFiles, runtimeSemanticSharedFile{TargetRef: "zz-orphan.go", Content: text + "extra", ContentHash: "extra-hash"})
+				sw.SharedFiles = append(sw.SharedFiles, runtimeSemanticSharedFile{TargetRef: "zz-orphan.go", Content: text + "extra", ContentHash: "extra-hash"})
 			case "missing-rule":
 				w.ReferenceRule = ""
 			}
-			bad, _ := json.Marshal(w)
-			if json.Unmarshal(bad, &expanded) == nil {
+			badShared, _ := json.Marshal(sw)
+			badAuth, _ := json.Marshal(w)
+			if _, _, err := unmarshalRuntimeSemanticC3(badShared, badAuth); err == nil {
 				t.Fatal("untrusted local reference accepted", kind)
 			}
 		})
@@ -87,23 +92,27 @@ func TestStructuralInputLocalReferenceExpandsExactOriginalBytes(t *testing.T) {
 	f := rc.RuntimeValidationInputReviewFile{TargetRef: "checks/input", Content: content, ContentHash: rc.RuntimeValidationInputContentHash(content)}
 	p := runtimeSemanticAuthorityProjection{Schema: json.RawMessage(`{}`), WorkContext: &runtimeSemanticWorkProjection{Content: &rc.RuntimeImplementationWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: f.TargetRef, ContentHash: f.ContentHash, Content: f.Content}}}}, Manifest: runtimeSemanticManifestProjection{ImplementationPurpose: &runtimeSemanticImplementationWorkProjection{InputRevision: &runtimeInputRevisionProjection{Observation: &runtimeInputRevisionObservationProjection{Files: []rc.RuntimeValidationInputReviewFile{f}}}}}}
 	inline, _ := json.Marshal(runtimeSemanticAuthorityInline(p))
-	raw, err := json.Marshal(p)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var w runtimeSemanticAuthorityWire
-	if err := json.Unmarshal(raw, &w); err != nil || len(w.SharedFiles) != 1 || len(w.SharedFileRefs) != 2 || len(raw) >= len(inline) {
-		t.Fatalf("structural input did not reuse its exact shared corpus: err=%v shared=%d refs=%d", err, len(w.SharedFiles), len(w.SharedFileRefs))
+	var sw runtimeSemanticSharedFilesWire
+	var w runtimeSemanticAuthoritySectionWire
+	if err := json.Unmarshal(sharedRaw, &sw); err != nil {
+		t.Fatal(err)
 	}
-	var expanded runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal(raw, &expanded); err != nil || !reflect.DeepEqual(p, expanded) {
+	if err := json.Unmarshal(authRaw, &w); err != nil || len(sw.SharedFiles) != 1 || len(w.SharedFileRefs) != 2 || len(sharedRaw)+len(authRaw) >= len(inline) {
+		t.Fatalf("structural input did not reuse its exact shared corpus: err=%v shared=%d refs=%d", err, len(sw.SharedFiles), len(w.SharedFileRefs))
+	}
+	_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
+	if err != nil || !reflect.DeepEqual(p, expanded) {
 		t.Fatal("structural source expansion differs from original", err)
 	}
-	t.Logf("fixture C3 inline=%d bytes, physical=%d bytes; expanded source remains exact", len(inline), len(raw))
+	t.Logf("fixture C3 inline=%d bytes, physical=%d bytes; expanded source remains exact", len(inline), len(sharedRaw)+len(authRaw))
 	for _, kind := range []string{"missing source", "other target", "other version", "mixed content", "duplicate"} {
 		t.Run(kind, func(t *testing.T) {
-			var bad runtimeSemanticAuthorityWire
-			if err := json.Unmarshal(raw, &bad); err != nil {
+			var bad runtimeSemanticAuthoritySectionWire
+			if err := json.Unmarshal(authRaw, &bad); err != nil {
 				t.Fatal(err)
 			}
 			switch kind {
@@ -119,7 +128,7 @@ func TestStructuralInputLocalReferenceExpandsExactOriginalBytes(t *testing.T) {
 				bad.SharedFileRefs = append(bad.SharedFileRefs, bad.SharedFileRefs[0])
 			}
 			bytes, _ := json.Marshal(bad)
-			if err := json.Unmarshal(bytes, &expanded); err == nil {
+			if _, _, err := unmarshalRuntimeSemanticC3(sharedRaw, bytes); err == nil {
 				t.Fatal("non-exact structural alias accepted")
 			}
 		})
@@ -136,25 +145,31 @@ func TestGenerationAliasesRetainExactReviewAndEarlierGenerationSources(t *testin
 			{Context: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{second, {TargetRef: second.TargetRef, ContentHash: "changed", Content: second.Content + "actual change"}}}},
 		},
 	}}
-	raw, err := json.Marshal(p)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var w runtimeSemanticAuthorityWire
-	if err := json.Unmarshal(raw, &w); err != nil {
+	var sw runtimeSemanticSharedFilesWire
+	if err := json.Unmarshal(sharedRaw, &sw); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.SharedFiles) != 3 || len(w.SharedFileRefs) != 5 {
-		t.Fatalf("exact sources were not shared via sharedFiles: shared=%d refs=%d", len(w.SharedFiles), len(w.SharedFileRefs))
+	var w runtimeSemanticAuthoritySectionWire
+	if err := json.Unmarshal(authRaw, &w); err != nil {
+		t.Fatal(err)
 	}
-	var expanded runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal(raw, &expanded); err != nil || !reflect.DeepEqual(p, expanded) {
+	if len(sw.SharedFiles) != 3 || len(w.SharedFileRefs) != 5 {
+		t.Fatalf("exact sources were not shared via sharedFiles: shared=%d refs=%d", len(sw.SharedFiles), len(w.SharedFileRefs))
+	}
+	_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
+	if err != nil || !reflect.DeepEqual(p, expanded) {
 		t.Fatal("generation sources did not expand exactly", err)
 	}
-	for _, kind := range []string{"missing-review", "wrong-hash", "wrong-target", "unsorted-shared", "mixed", "duplicate", "rule"} {
+	for _, kind := range []string{"missing-review", "wrong-hash", "wrong-target", "unsorted-shared", "mixed", "duplicate", "rule", "hoisted-authority", "extra-shared-field"} {
 		t.Run(kind, func(t *testing.T) {
-			var bad runtimeSemanticAuthorityWire
-			json.Unmarshal(raw, &bad)
+			var badShared runtimeSemanticSharedFilesWire
+			var bad runtimeSemanticAuthoritySectionWire
+			_ = json.Unmarshal(sharedRaw, &badShared)
+			_ = json.Unmarshal(authRaw, &bad)
 			switch kind {
 			case "missing-review":
 				bad.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews = nil
@@ -163,7 +178,7 @@ func TestGenerationAliasesRetainExactReviewAndEarlierGenerationSources(t *testin
 			case "wrong-target":
 				bad.Manifest.ValidationGenerationContexts[1].Context.Files[0].TargetRef = "foreign"
 			case "unsorted-shared":
-				bad.SharedFiles[0], bad.SharedFiles[1] = bad.SharedFiles[1], bad.SharedFiles[0]
+				badShared.SharedFiles[0], badShared.SharedFiles[1] = badShared.SharedFiles[1], badShared.SharedFiles[0]
 			case "mixed":
 				bad.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0].Files[0].Content = "inline"
 			case "duplicate":
@@ -171,8 +186,15 @@ func TestGenerationAliasesRetainExactReviewAndEarlierGenerationSources(t *testin
 			case "rule":
 				bad.ReferenceRule = "unknown"
 			}
-			value, _ := json.Marshal(bad)
-			if json.Unmarshal(value, &expanded) == nil {
+			bs, _ := json.Marshal(badShared)
+			ba, _ := json.Marshal(bad)
+			if kind == "hoisted-authority" {
+				ba = []byte(strings.Replace(string(ba), "{", `{"sharedFiles":[],`, 1))
+			}
+			if kind == "extra-shared-field" {
+				bs = []byte(strings.Replace(string(bs), "{", `{"manifest":{},`, 1))
+			}
+			if _, _, err := unmarshalRuntimeSemanticC3(bs, ba); err == nil {
 				t.Fatal("untrusted shared file alias accepted", kind)
 			}
 		})

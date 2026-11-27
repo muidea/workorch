@@ -116,7 +116,7 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 	for gi, g := range authority.Contexts {
 		if g.Context != nil {
 			for fi, f := range g.Context.Files {
-				sources[fmt.Sprintf("C3.context.validationGenerationContexts[%d].context.Files[%d].content", gi, fi)] = f
+				sources[fmt.Sprintf("C3.runtime-shared-context.validationGenerationContexts[%d].context.Files[%d].content", gi, fi)] = f
 			}
 		}
 	}
@@ -172,7 +172,7 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 func TestFixtureFrozenWorkSourceCurrentReferences(t *testing.T) {
 	f := rc.RuntimeValidationInputReviewFile{TargetRef: "exact-target", Content: "完整原文\r\n"}
 	f.ContentHash = rc.RuntimeValidationInputContentHash(f.Content)
-	for _, source := range []string{"C3.context.validationGenerationContexts[0].context.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.Binding.InputReview.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.ownerObservation.Files[0].content"} {
+	for _, source := range []string{"C3.runtime-shared-context.validationGenerationContexts[0].context.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.Binding.InputReview.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.ownerObservation.Files[0].content"} {
 		t.Run(source, func(t *testing.T) {
 			context, _ := json.Marshal(map[string]any{"validationGenerationContexts": []any{map[string]any{"context": map[string]any{"Files": []any{f}}}}})
 			revision := map[string]any{"Binding": map[string]any{"InputReview": map[string]any{"Files": []any{f}}}}

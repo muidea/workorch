@@ -37,10 +37,7 @@ func TestRuntimeInputRevisionCompleteC3StablePrefixAndClosedPurpose(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, provider.PromptContext)
 			projected := authority.Manifest.ImplementationPurpose
 			if !purpose {
 				projected = authority.Manifest.ProofObligations[0].ImplementationWork
@@ -78,15 +75,11 @@ func TestRuntimeInputRevisionCompleteC3StablePrefixAndClosedPurpose(t *testing.T
 					t.Fatal("volatile review drifted stable C0-C2")
 				}
 			}
-			if provider.PromptContext.Sections[3].Content == after.PromptContext.Sections[3].Content {
+			if provider.PromptContext.Sections[4].Content == after.PromptContext.Sections[4].Content {
 				t.Fatal("fresh findings omitted from C3")
 			}
 			projected.InputCoverageRevisionTasks = nil
-			corrupt, err := json.Marshal(authority)
-			if err != nil {
-				t.Fatal(err)
-			}
-			provider.PromptContext.Sections[3].Content = string(corrupt)
+			setSemanticC3(t, provider.PromptContext, authority)
 			if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
 				t.Fatal("lost coverage revision worklist passed exact C3 integrity")
 			}
@@ -176,10 +169,7 @@ func TestInputRevisionCapacityIsExactC3AndTamperingIsRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var authority runtimeSemanticAuthorityProjection
-		if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-			t.Fatal(err)
-		}
+		authority := mustParseSemanticC3(t, provider.PromptContext)
 		work := authority.Manifest.ImplementationPurpose
 		if !purpose {
 			work = authority.Manifest.ProofObligations[0].ImplementationWork
@@ -189,11 +179,7 @@ func TestInputRevisionCapacityIsExactC3AndTamperingIsRejected(t *testing.T) {
 			t.Fatal("missing exact owner-selected replacement capacity")
 		}
 		work.InputRevision.Capacity.Targets[0].MaxPostimageBytes++
-		raw, err := json.Marshal(authority)
-		if err != nil {
-			t.Fatal(err)
-		}
-		provider.PromptContext.Sections[3].Content = string(raw)
+		setSemanticC3(t, provider.PromptContext, authority)
 		if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
 			t.Fatal("rendered capacity drift passed the sealed C3 gate")
 		}
@@ -255,26 +241,30 @@ func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := json.Marshal(proj)
+		sharedRaw, authRaw, err := marshalRuntimeSemanticC3(proj)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var wire runtimeSemanticAuthorityWire
-		if err := json.Unmarshal(raw, &wire); err != nil {
+		var sharedWire runtimeSemanticSharedFilesWire
+		if err := json.Unmarshal(sharedRaw, &sharedWire); err != nil {
+			t.Fatal(err)
+		}
+		var wire runtimeSemanticAuthoritySectionWire
+		if err := json.Unmarshal(authRaw, &wire); err != nil {
 			t.Fatal(err)
 		}
 		foundFailedRef := false
 		for _, ref := range wire.SharedFileRefs {
 			if ref.Scope == semanticSharedFileScopeInputRevision && ref.Owner == -1 && ref.Slot == primaryLen &&
-				wire.SharedFiles[ref.Shared].TargetRef == failedFile.TargetRef && wire.SharedFiles[ref.Shared].ContentHash == failedFile.ContentHash {
+				sharedWire.SharedFiles[ref.Shared].TargetRef == failedFile.TargetRef && sharedWire.SharedFiles[ref.Shared].ContentHash == failedFile.ContentHash {
 				foundFailedRef = true
 			}
 		}
-		if len(wire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 3 || !foundFailedRef || len(raw) >= len(inline) {
-			t.Fatalf("FailedSourceInputs not compacted via SharedFileRefs in-place: shared=%d refs=%+v raw=%d inline=%d", len(wire.SharedFiles), wire.SharedFileRefs, len(raw), len(inline))
+		if len(sharedWire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 3 || !foundFailedRef || len(sharedRaw)+len(authRaw) >= len(inline) {
+			t.Fatalf("FailedSourceInputs not compacted via SharedFileRefs in-place: shared=%d refs=%+v raw=%d inline=%d", len(sharedWire.SharedFiles), wire.SharedFileRefs, len(sharedRaw)+len(authRaw), len(inline))
 		}
-		var expanded runtimeSemanticAuthorityProjection
-		if err := json.Unmarshal(raw, &expanded); err != nil {
+		_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(proj, expanded) {
@@ -283,8 +273,8 @@ func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testin
 
 		for _, tamper := range []string{"wrong hash", "wrong target", "mixed inline"} {
 			t.Run(tamper, func(t *testing.T) {
-				var bad runtimeSemanticAuthorityWire
-				_ = json.Unmarshal(raw, &bad)
+				var bad runtimeSemanticAuthoritySectionWire
+				_ = json.Unmarshal(authRaw, &bad)
 				switch tamper {
 				case "wrong hash":
 					bad.WorkContext.Content.Snapshots[0].ContentHash = "wrong-hash"
@@ -294,8 +284,7 @@ func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testin
 					bad.Manifest.ImplementationPurpose.InputRevision.FailedSourceInputs[0].Content = "inline"
 				}
 				badBytes, _ := json.Marshal(bad)
-				var dst runtimeSemanticAuthorityProjection
-				if err := json.Unmarshal(badBytes, &dst); err == nil {
+				if _, _, err := unmarshalRuntimeSemanticC3(sharedRaw, badBytes); err == nil {
 					t.Fatalf("tampered FileRefs for FailedSourceInputs (%s) accepted", tamper)
 				}
 			})
@@ -397,17 +386,13 @@ func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testin
 				}
 			}
 
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, provider.PromptContext)
 			if purpose {
 				authority.Manifest.ImplementationPurpose.InputRevision.FailedSourceInputs[0].Content += "tampered"
 			} else {
 				authority.Manifest.ProofObligations[0].ImplementationWork.InputRevision.FailedSourceInputs[0].Content += "tampered"
 			}
-			rawMutated, _ := json.Marshal(authority)
-			provider.PromptContext.Sections[3].Content = string(rawMutated)
+			setSemanticC3(t, provider.PromptContext, authority)
 			if validateRuntimeSemanticContextIntegrity(req.SemanticContext, req.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
 				t.Fatal("mutated FailedSourceInputs in C3 passed integrity check")
 			}

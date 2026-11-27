@@ -25,7 +25,7 @@ func TestRuntimeSemanticExecutionBudgetIsVolatileAndIntegrityProtected(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range 4 {
+	for i := range 5 {
 		if !reflect.DeepEqual(before.PromptContext.Sections[i], after.PromptContext.Sections[i]) {
 			t.Fatalf("budget changed C%d", i)
 		}
@@ -34,7 +34,7 @@ func TestRuntimeSemanticExecutionBudgetIsVolatileAndIntegrityProtected(t *testin
 		t.Fatal("budget changed stable prefix")
 	}
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(after.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(after.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(tail.ExecutionBudget, c.ExecutionBudget) || tail.CoverageProgress.Satisfied != 0 {
@@ -65,7 +65,7 @@ func TestRuntimeSemanticExecutionBudgetIsVolatileAndIntegrityProtected(t *testin
 			}
 			value.ExecutionBudget.Hash = runtimecontract.StableRuntimeSemanticExecutionBudgetHash(value.ExecutionBudget)
 			encoded, _ := json.Marshal(value)
-			provider.PromptContext.Sections[4].Content = string(encoded)
+			provider.PromptContext.Sections[5].Content = string(encoded)
 			err = validateRuntimeSemanticContextIntegrity(*c, request.SemanticManifest, request.CandidateAttempt, request.SemanticCorrectionObservation, request.SemanticCorrectionDirective, provider.ContextBudget, provider.PromptContext)
 			if err == nil || !strings.Contains(err.Error(), "P3.semantic_execution_budget") {
 				t.Fatalf("post-render mutation accepted: %v", err)

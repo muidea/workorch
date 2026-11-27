@@ -37,7 +37,7 @@ func TestRuntimeSemanticExecutionHistoryStaysVolatileAndIntegrityProtected(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range 4 {
+	for i := range 5 {
 		if !reflect.DeepEqual(before.PromptContext.Sections[i], after.PromptContext.Sections[i]) {
 			t.Fatalf("history changed C%d", i)
 		}
@@ -46,7 +46,7 @@ func TestRuntimeSemanticExecutionHistoryStaysVolatileAndIntegrityProtected(t *te
 		t.Fatal("history changed stable prefix")
 	}
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(after.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(after.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(tail.ExecutionHistory, c.ExecutionHistory) || tail.CoverageProgress.Satisfied != 0 {
@@ -86,7 +86,7 @@ func TestRuntimeSemanticExecutionHistoryStaysVolatileAndIntegrityProtected(t *te
 			}
 			value.ExecutionHistory.Hash = runtimecontract.StableRuntimeSemanticExecutionHistoryHash(value.ExecutionHistory)
 			encoded, _ := json.Marshal(value)
-			provider.PromptContext.Sections[4].Content = string(encoded)
+			provider.PromptContext.Sections[5].Content = string(encoded)
 			err = validateRuntimeSemanticContextIntegrity(*c, request.SemanticManifest, request.CandidateAttempt, request.SemanticCorrectionObservation, request.SemanticCorrectionDirective, provider.ContextBudget, provider.PromptContext)
 			if err == nil || !strings.Contains(err.Error(), "P3.semantic_execution_history") {
 				t.Fatalf("post-render mutation accepted: %v", err)
@@ -272,14 +272,14 @@ func TestRuntimeSemanticExecutionHistoryValidationRefsRoundtripAndBoundaries(t *
 	}
 
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	if len(tail.ExecutionHistoryValidationRefs) != 1 || tail.ExecutionHistoryValidationRefRule != semanticExecutionHistoryValidationRefRule ||
 		tail.ExecutionFeedback[0].Validation != nil || tail.ExecutionHistory.Receipts[0].Validation == nil {
 		t.Fatalf("expected C4 ExecutionFeedback validation deduplicated against ExecutionHistory, tail=%+v", tail)
 	}
-	metrics := runtimeProviderContextSectionMetrics(provider.PromptContext.Sections[4], provider.PromptContext)
+	metrics := runtimeProviderContextSectionMetrics(provider.PromptContext.Sections[5], provider.PromptContext)
 	if metrics.LocalReferences != 1 || metrics.ExpandedBytes <= metrics.BodyBytes {
 		t.Fatalf("expected metrics LocalReferences=1 and ExpandedBytes > BodyBytes, got %+v", metrics)
 	}
@@ -328,13 +328,13 @@ func TestRuntimeSemanticExecutionHistoryValidationRefsRoundtripAndBoundaries(t *
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p runtimeSemanticTailProjection
-			_ = json.Unmarshal([]byte(provider.PromptContext.Sections[4].Content), &p)
+			_ = json.Unmarshal([]byte(provider.PromptContext.Sections[5].Content), &p)
 			tc.mutate(&p)
 			badProvider := provider
 			prompt := *provider.PromptContext
 			prompt.Sections = append([]llmmodels.PromptSection(nil), provider.PromptContext.Sections...)
 			raw, _ := json.Marshal(p)
-			prompt.Sections[4].Content = string(raw)
+			prompt.Sections[5].Content = string(raw)
 			badProvider.PromptContext = &prompt
 			if validateRuntimeSemanticContextIntegrity(*c, request.SemanticManifest, 0, nil, nil, badProvider.ContextBudget, badProvider.PromptContext) == nil {
 				t.Fatalf("tampered executionHistoryValidationRefs case %q passed integrity", tc.name)
@@ -355,7 +355,7 @@ func TestRuntimeSemanticExecutionHistoryValidationRefsRoundtripAndBoundaries(t *
 		t.Fatal(err)
 	}
 	var nonMatchingTail runtimeSemanticTailProjection
-	_ = json.Unmarshal([]byte(nonMatchingProvider.PromptContext.Sections[4].Content), &nonMatchingTail)
+	_ = json.Unmarshal([]byte(nonMatchingProvider.PromptContext.Sections[5].Content), &nonMatchingTail)
 	if len(nonMatchingTail.ExecutionHistoryValidationRefs) != 0 || nonMatchingTail.ExecutionFeedback[0].Validation == nil {
 		t.Fatalf("non-matching receipt should keep inline feedback validation, tail=%+v", nonMatchingTail)
 	}

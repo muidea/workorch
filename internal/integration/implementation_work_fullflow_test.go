@@ -665,12 +665,21 @@ func (p *implementationWorkFullflowProvider) serveHTTP(w http.ResponseWriter, r 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	var sharedSemantic map[string]json.RawMessage
+	var sharedOpsRaw json.RawMessage
 	var authority map[string]json.RawMessage
 	for _, line := range strings.Split(string(request.Input), "\n") {
 		var value map[string]json.RawMessage
-		if json.Unmarshal([]byte(line), &value) == nil && (value["planStep"] != nil || value["outputContract"] != nil) {
+		if json.Unmarshal([]byte(line), &value) != nil {
+			continue
+		}
+		switch {
+		case value["definitionSeed"] != nil && value["workspaceId"] != nil:
+			sharedSemantic = value
+		case value["requiredState"] != nil && value["activation"] != nil:
+			sharedOpsRaw = json.RawMessage(line)
+		case value["planStep"] != nil || value["outputContract"] != nil:
 			authority = value
-			break
 		}
 	}
 	if authority == nil {
@@ -682,6 +691,11 @@ func (p *implementationWorkFullflowProvider) serveHTTP(w http.ResponseWriter, r 
 	var payload []byte
 	var kind string
 	if authority["planStep"] != nil {
+		for _, key := range []string{"workspaceId", "runId", "definitionSeed", "contextEncoding", "sharedFiles"} {
+			if val, ok := sharedSemantic[key]; ok {
+				authority[key] = val
+			}
+		}
 		payload, kind, err = p.semantic(authority)
 	} else {
 		var c3 struct {
@@ -689,7 +703,7 @@ func (p *implementationWorkFullflowProvider) serveHTTP(w http.ResponseWriter, r 
 		}
 		_ = json.Unmarshal(authority["context"], &c3)
 		if c3.Intent != nil {
-			source, attempt, sourceErr := fixtureFrozenWorkSource(request.Input, authority["context"], authority["outputContract"])
+			source, attempt, sourceErr := fixtureFrozenWorkSource(request.Input, sharedOpsRaw, authority["outputContract"])
 			if sourceErr != nil || c3.Intent.Intent == nil || source == nil || source.ContentHash != c3.Intent.Intent.ContentHash || source.ScopeRequestID != c3.Intent.Source.ScopeRequestID || len(source.Snapshots) != 1 || source.Snapshots[0].TargetRef != "internal/logic/logic.go" || source.Snapshots[0].ContentHash != runtimecontract.RuntimeValidationInputContentHash(source.Snapshots[0].Content) {
 				err = fmt.Errorf("operations request lost exact selected frozen work bytes: source=%v", sourceErr)
 				kind = "runtime/frozen_source_missing"

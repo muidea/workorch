@@ -141,10 +141,7 @@ func TestRuntimeSemanticWorkPurposeAndProofProviderContracts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, provider.PromptContext)
 			var work *runtimeSemanticImplementationWorkProjection
 			if purpose {
 				work = authority.Manifest.ImplementationPurpose
@@ -172,8 +169,7 @@ func TestRuntimeSemanticWorkPurposeAndProofProviderContracts(t *testing.T) {
 			} else {
 				authority.Manifest.ProofObligations[0].ImplementationWork = nil
 			}
-			data, _ := json.Marshal(authority)
-			tampered.Sections[3].Content = string(data)
+			setSemanticC3(t, &tampered, authority)
 			if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, &tampered); err == nil {
 				t.Fatal("missing work C3 preimage passed integrity")
 			}
@@ -460,13 +456,8 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		t.Fatal("inputRevision drifted C0..C2 stable prefix hash")
 	}
 
-	var baseAuth, revAuth runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(baseProvider.PromptContext.Sections[3].Content), &baseAuth); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(revProvider.PromptContext.Sections[3].Content), &revAuth); err != nil {
-		t.Fatal(err)
-	}
+	baseAuth := mustParseSemanticC3(t, baseProvider.PromptContext)
+	revAuth := mustParseSemanticC3(t, revProvider.PromptContext)
 	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "surfaces full diagnostic output", "implementationPurpose.information"} {
 		target := revAuth.OutputInstruction
 		if required == "implementationPurpose.information" {
@@ -513,10 +504,7 @@ func TestRuntimeSemanticWorkInformationProjectsInC3AndKeepsStablePrefixFixed(t *
 				t.Fatal("ImplementationWorkInformation drifted stable prefix hash")
 			}
 
-			var projection runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(afterProvider.PromptContext.Sections[3].Content), &projection); err != nil {
-				t.Fatal(err)
-			}
+			projection := mustParseSemanticC3(t, afterProvider.PromptContext)
 			var gotInfo []runtimecontract.RuntimeImplementationWorkInformation
 			if purpose {
 				gotInfo = projection.Manifest.ImplementationPurpose.Information
@@ -533,8 +521,7 @@ func TestRuntimeSemanticWorkInformationProjectsInC3AndKeepsStablePrefixFixed(t *
 			} else {
 				projection.Manifest.ProofObligations[0].ImplementationWork.Information[0].Summary = "tampered"
 			}
-			corrupt, _ := json.Marshal(projection)
-			afterProvider.PromptContext.Sections[3].Content = string(corrupt)
+			setSemanticC3(t, afterProvider.PromptContext, projection)
 			if err := validateRuntimeSemanticContextIntegrity(withInfo.SemanticContext, withInfo.SemanticManifest, 0, nil, nil, afterProvider.ContextBudget, afterProvider.PromptContext); err == nil {
 				t.Fatal("tampered C3 ImplementationWorkInformation passed integrity")
 			}
@@ -566,10 +553,7 @@ func TestRuntimeSemanticProofBatchNarrowsC3OwnerCatalogsWhilePreservingCorpusAnd
 	if err != nil {
 		t.Fatal(err)
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, provider.PromptContext)
 	if !reflect.DeepEqual(projection.Manifest.AllowedOwnerModuleIDs, []string{runtimecontract.RuntimeModuleShell}) ||
 		!reflect.DeepEqual(projection.Manifest.AllowedOperationKinds, []string{runtimecontract.RuntimeBlockKindManagedValidationSession}) ||
 		len(projection.Manifest.OwnerCatalogs) != 1 || projection.Manifest.OwnerCatalogs[0].OwnerModuleID != runtimecontract.RuntimeModuleShell {
@@ -583,10 +567,9 @@ func TestRuntimeSemanticProofBatchNarrowsC3OwnerCatalogsWhilePreservingCorpusAnd
 	}
 	// Tampering narrowed C3 ownerCatalogs must fail integrity.
 	projection.Manifest.OwnerCatalogs = append(projection.Manifest.OwnerCatalogs, runtimeSemanticOwnerCatalogProjection{OwnerModuleID: runtimecontract.RuntimeModuleFile, OperationKinds: []string{runtimecontract.StepKindFileWrite}})
-	corrupt, _ := json.Marshal(projection)
 	tampered := *provider.PromptContext
 	tampered.Sections = append([]llmmodels.PromptSection(nil), provider.PromptContext.Sections...)
-	tampered.Sections[3].Content = string(corrupt)
+	setSemanticC3(t, &tampered, projection)
 	if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, &tampered); err == nil {
 		t.Fatal("tampered C3 ownerCatalogs bypassed integrity")
 	}

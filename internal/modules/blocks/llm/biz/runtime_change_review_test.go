@@ -70,9 +70,9 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 			t.Fatalf("volatile change facts moved into C%d", i)
 		}
 	}
-	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
+	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
 	var expanded runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &expanded); err != nil {
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &expanded); err != nil {
 		t.Fatal(err)
 	}
 	reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(p.PromptContext.Sections[3].Content))
@@ -90,11 +90,11 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 	expanded.ChangeReviewBaselineRefs = nil
 	expanded.ChangeReviewValueRefs = nil
 	expandedJSON, _ := json.Marshal(expanded)
-	if metrics.LocalReferences != refCount || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes != len(expandedJSON) {
+	if metrics.LocalReferences != refCount || metrics.BodyBytes != len(p.PromptContext.Sections[5].Content) || metrics.ExpandedBytes != len(expandedJSON) {
 		t.Fatal("actual/expanded accounting is not exact", metrics)
 	}
 	var tail runtimeSemanticTailProjection
-	if json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail) != nil || len(tail.ChangeReviewFileRefs) != len(c.Current) || len(tail.ChangeReviewValueRefs) == 0 {
+	if json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail) != nil || len(tail.ChangeReviewFileRefs) != len(c.Current) || len(tail.ChangeReviewValueRefs) == 0 {
 		t.Fatal("body duplicated instead of exactly referenced")
 	}
 	for _, mutate := range []string{"omitted", "foreign", "changed", "lost-ref", "lost-value-ref", "foreign-value-ref", "mixed-value", "instruction"} {
@@ -103,7 +103,7 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 		prompt.Sections = append(prompt.Sections[:0:0], p.PromptContext.Sections...)
 		candidate.PromptContext = &prompt
 		var v runtimeSemanticTailProjection
-		json.Unmarshal([]byte(prompt.Sections[4].Content), &v)
+		json.Unmarshal([]byte(prompt.Sections[5].Content), &v)
 		switch mutate {
 		case "omitted":
 			v.ChangeReview = nil
@@ -120,11 +120,11 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 		case "mixed-value":
 			v.ChangeReview.Changes[0].Operation.Parameters[0].String = &body
 		case "instruction":
-			prompt.Sections[3].Content = strings.Replace(prompt.Sections[3].Content, "changeReview contains", "changeReview does not contain", 1)
+			prompt.Sections[4].Content = strings.Replace(prompt.Sections[4].Content, "changeReview contains", "changeReview does not contain", 1)
 		}
 		if mutate != "instruction" {
 			raw, _ := json.Marshal(v)
-			prompt.Sections[4].Content = string(raw)
+			prompt.Sections[5].Content = string(raw)
 		}
 		if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, candidate.ContextBudget, candidate.PromptContext) == nil {
 			t.Fatal("corrupt source/instruction admitted", mutate)
@@ -449,21 +449,21 @@ func TestChangeReviewCompactsAndValidatesExcludedReviewSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runtimeProviderRequest with ReviewSnapshots: %v", err)
 	}
-	if !strings.Contains(p.PromptContext.Sections[3].Content, `"reviewSnapshots":`) || !strings.Contains(p.PromptContext.Sections[3].Content, `"reviewSnapshotObservations":`) {
-		t.Fatalf("C3 missing reviewSnapshots/reviewSnapshotObservations: %s", p.PromptContext.Sections[3].Content)
+	if !strings.Contains(p.PromptContext.Sections[4].Content, `"reviewSnapshots":`) || !strings.Contains(p.PromptContext.Sections[4].Content, `"reviewSnapshotObservations":`) {
+		t.Fatalf("C3 missing reviewSnapshots/reviewSnapshotObservations: %s", p.PromptContext.Sections[4].Content)
 	}
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	foundReviewRef := false
 	for _, ref := range tail.ChangeReviewFileRefs {
-		if strings.HasPrefix(ref.Source, "C3.sharedFiles[") && strings.HasSuffix(ref.Source, "].content") && tail.ChangeReview.Current[ref.Current].TargetRef == target {
+		if strings.HasPrefix(ref.Source, "C3.semantic-shared-files.sharedFiles[") && strings.HasSuffix(ref.Source, "].content") && tail.ChangeReview.Current[ref.Current].TargetRef == target {
 			foundReviewRef = true
 		}
 	}
 	if !foundReviewRef {
-		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.sharedFiles[*].content for %s", tail.ChangeReviewFileRefs, target)
+		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.semantic-shared-files.sharedFiles[*].content for %s", tail.ChangeReviewFileRefs, target)
 	}
 	if err := validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext); err != nil {
 		t.Fatalf("validateRuntimeSemanticContextIntegrity rejected ReviewSnapshots ChangeReview: %v", err)
@@ -733,12 +733,16 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 		t.Fatalf("runtimeProviderRequest: %v", err)
 	}
 	// Verify C3 previousRound.before was compacted with segments without adding a duplicate copy to sharedFiles.
-	var c3Wire runtimeSemanticAuthorityWire
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3Wire); err != nil {
+	var c3Shared runtimeSemanticSharedFilesWire
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3Shared); err != nil {
 		t.Fatal(err)
 	}
-	if len(c3Wire.SharedFiles) != 2 {
-		t.Fatalf("expected 2 unique sharedFiles (no duplicate previousRound.before copy), got %d", len(c3Wire.SharedFiles))
+	if len(c3Shared.SharedFiles) != 2 {
+		t.Fatalf("expected 2 unique sharedFiles (no duplicate previousRound.before copy), got %d", len(c3Shared.SharedFiles))
+	}
+	var c3Wire runtimeSemanticAuthoritySectionWire
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c3Wire); err != nil {
+		t.Fatal(err)
 	}
 	foundPrevSegRef := false
 	for _, ref := range c3Wire.SharedFileRefs {
@@ -755,7 +759,7 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 
 	// Verify C4 changeReview.changes[0].baseline was compacted with segments and metrics show expansion.
 	var c4Tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c4Tail); err != nil {
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &c4Tail); err != nil {
 		t.Fatal(err)
 	}
 	if len(c4Tail.ChangeReviewBaselineRefs) != 1 || len(c4Tail.ChangeReviewBaselineRefs[0].Segments) == 0 {
@@ -765,8 +769,8 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 		t.Fatalf("expected C4 baseline inline content cleared")
 	}
 
-	c3Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
-	c4Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
+	c3Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
+	c4Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
 	if c3Metrics.ExpandedBytes <= c3Metrics.BodyBytes+len(round1Body)/2 {
 		t.Fatalf("C3 metrics did not reflect massive segment savings: %+v", c3Metrics)
 	}
@@ -783,15 +787,15 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 	t.Run("reject_tampered_c3_segment", func(t *testing.T) {
 		badPrompt := *p.PromptContext
 		badPrompt.Sections = append([]llmmodels.PromptSection(nil), p.PromptContext.Sections...)
-		var w runtimeSemanticAuthorityWire
-		_ = json.Unmarshal([]byte(badPrompt.Sections[3].Content), &w)
+		var w runtimeSemanticAuthoritySectionWire
+		_ = json.Unmarshal([]byte(badPrompt.Sections[4].Content), &w)
 		for i := range w.SharedFileRefs {
 			if w.SharedFileRefs[i].Scope == semanticSharedFileScopePreviousRoundBefore && len(w.SharedFileRefs[i].Segments) > 0 {
 				w.SharedFileRefs[i].Segments[0].End--
 			}
 		}
 		badBytes, _ := json.Marshal(w)
-		badPrompt.Sections[3].Content = string(badBytes)
+		badPrompt.Sections[4].Content = string(badBytes)
 		if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, &badPrompt) == nil {
 			t.Fatal("tampered C3 previous_round_before segment bypassed integrity gate")
 		}
@@ -800,10 +804,10 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 		badPrompt := *p.PromptContext
 		badPrompt.Sections = append([]llmmodels.PromptSection(nil), p.PromptContext.Sections...)
 		var tail runtimeSemanticTailProjection
-		_ = json.Unmarshal([]byte(badPrompt.Sections[4].Content), &tail)
+		_ = json.Unmarshal([]byte(badPrompt.Sections[5].Content), &tail)
 		tail.ChangeReviewBaselineRefs[0].Segments[0].End--
 		badBytes, _ := json.Marshal(tail)
-		badPrompt.Sections[4].Content = string(badBytes)
+		badPrompt.Sections[5].Content = string(badBytes)
 		if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, &badPrompt) == nil {
 			t.Fatal("tampered C4 changeReviewBaselineRefs segment bypassed integrity gate")
 		}

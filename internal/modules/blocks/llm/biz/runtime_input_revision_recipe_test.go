@@ -49,17 +49,13 @@ func TestInputRevisionRecipeStaysInC3AndRejectsRenderedTampering(t *testing.T) {
 			t.Fatal("volatile input method drifted stable C0-C2")
 		}
 	}
-	var authority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(before.PromptContext.Sections[3].Content), &authority); err != nil {
-		t.Fatal(err)
-	}
+	authority := mustParseSemanticC3(t, before.PromptContext)
 	p := authority.Manifest.ImplementationPurpose.InputRevision
 	if p.Recipe == nil || p.Recipe.TimeoutMillis != 60000 {
 		t.Fatal("frozen old transaction used new method")
 	}
 	p.Recipe.TimeoutMillis = 300000
-	raw, _ := json.Marshal(authority)
-	before.PromptContext.Sections[3].Content = string(raw)
+	setSemanticC3(t, before.PromptContext, authority)
 	if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, before.ContextBudget, before.PromptContext) == nil {
 		t.Fatal("rendered deadline substitution passed exact input integrity")
 	}
@@ -87,17 +83,13 @@ func TestIndependentReviewReceivesExactDeclaredMethod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var authority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority); err != nil {
-		t.Fatal(err)
-	}
+	authority := mustParseSemanticC3(t, p.PromptContext)
 	projection := &authority.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
 	if !reflect.DeepEqual(projection.Recipe, &method) {
 		t.Fatal("independent review lost exact owner method")
 	}
 	projection.Recipe.TimeoutMillis = 60000
-	raw, _ := json.Marshal(authority)
-	p.PromptContext.Sections[3].Content = string(raw)
+	setSemanticC3(t, p.PromptContext, authority)
 	if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext) == nil {
 		t.Fatal("independent review accepted a substituted method")
 	}

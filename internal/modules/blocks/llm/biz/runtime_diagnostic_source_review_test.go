@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,10 +27,7 @@ func TestRuntimeDiagnosticSourcesAreIndependentProtectedC3AndSchemaOnly(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if json.Unmarshal([]byte(before.PromptContext.Sections[3].Content), &projection) != nil {
-		t.Fatal("C3 invalid")
-	}
+	projection := mustParseSemanticC3(t, before.PromptContext)
 	input := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
 	if input.DiagnosticSourceContractRef != runtimecontract.RuntimeValidationDiagnosticSourceReviewV1 || !reflect.DeepEqual(input.DiagnosticSources, binding.InputReview.DiagnosticSources) || !strings.Contains(projection.OutputInstruction, "one independent report for EVERY exact sourceRef") {
 		t.Fatal("source inventory/instruction omitted")

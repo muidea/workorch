@@ -18,13 +18,13 @@ const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.im
 
 const runtimeCandidateTargetSnapshotReferenceRule = "targetSnapshotRefs replace only empty C3.context.resources.targetSnapshots[snapshot].Content with the exact source path in this request's C3 generation corpus or operationContracts inputRevision input files. Target, contentHash and complete bytes must match."
 
-const runtimeCandidateInputRevisionFileReferenceRule = "fileRefs replace only empty inputRevision file slots (ownerObservation.Files when present, otherwise Binding.InputReview.Files followed by failedSourceInputs) with the exact source path in this request's C3.context.validationGenerationContexts. Target, contentHash and complete bytes must match."
+const runtimeCandidateInputRevisionFileReferenceRule = "fileRefs replace only empty inputRevision file slots (ownerObservation.Files when present, otherwise Binding.InputReview.Files followed by failedSourceInputs) with the exact source path in this request's C3.runtime-shared-context.validationGenerationContexts. Target, contentHash and complete bytes must match."
 
 func compactRuntimeCandidateInputRevisionFiles(output *runtimeCandidateOutputContractProjection, contexts []runtimeValidationGenerationContextProjection) {
 	if output == nil || len(output.OperationContracts) == 0 {
 		return
 	}
-	sources := changeReviewBodySources(nil, "", contexts, "C3.context.validationGenerationContexts")
+	sources := changeReviewBodySources(nil, "", contexts, "C3.runtime-shared-context.validationGenerationContexts")
 	if len(sources) == 0 {
 		return
 	}
@@ -57,7 +57,7 @@ func expandRuntimeCandidateInputRevisionFiles(output *runtimeCandidateOutputCont
 	if output == nil {
 		return nil
 	}
-	sources := changeReviewBodySources(nil, "", contexts, "C3.context.validationGenerationContexts")
+	sources := changeReviewBodySources(nil, "", contexts, "C3.runtime-shared-context.validationGenerationContexts")
 	for oi := range output.OperationContracts {
 		rev := output.OperationContracts[oi].InputRevision
 		if rev == nil {
@@ -162,7 +162,7 @@ func expandRuntimeCandidateAuthorityTargetSnapshots(authorityContext *runtimeCan
 // This ordering is acyclic even when a current review body and a frozen work
 // body happen to be identical to an original input-review preimage.
 func runtimeCandidateAuthorityBodySources(output runtimeCandidateOutputContractProjection, contexts []runtimeValidationGenerationContextProjection) []runtimeChangeReviewBodySource {
-	sources := changeReviewBodySources(nil, "", contexts, "C3.context.validationGenerationContexts")
+	sources := changeReviewBodySources(nil, "", contexts, "C3.runtime-shared-context.validationGenerationContexts")
 	for oi, operation := range output.OperationContracts {
 		r := operation.InputRevision
 		if r == nil {
@@ -267,41 +267,85 @@ func expandRuntimeCandidateWorkFiles(tail *runtimeCandidateExecutionTailProjecti
 	return nil
 }
 
+func unmarshalRuntimeCandidateC3(sharedRaw, authorityRaw []byte) (*runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, error) {
+	var sharedFields map[string]json.RawMessage
+	if err := json.Unmarshal(sharedRaw, &sharedFields); err != nil {
+		return nil, nil, err
+	}
+	for key := range sharedFields {
+		switch key {
+		case "workspaceId", "runId", "definitionRevision", "requiredState", "activation", "validationGenerationContexts", "changeReview":
+		default:
+			return nil, nil, fmt.Errorf("unexpected field %q in C3.runtime-shared-context", key)
+		}
+	}
+	var rawAuth struct {
+		Context json.RawMessage `json:"context"`
+	}
+	if err := json.Unmarshal(authorityRaw, &rawAuth); err != nil {
+		return nil, nil, err
+	}
+	var authContextFields map[string]json.RawMessage
+	if err := json.Unmarshal(rawAuth.Context, &authContextFields); err != nil {
+		return nil, nil, err
+	}
+	for _, forbidden := range []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "validationGenerationContexts", "changeReview"} {
+		if _, exists := authContextFields[forbidden]; exists {
+			return nil, nil, fmt.Errorf("forbidden hoisted field %q in C3.runtime-authority.context", forbidden)
+		}
+	}
+	var shared runtimeCandidateSharedContextProjection
+	if err := json.Unmarshal(sharedRaw, &shared); err != nil {
+		return nil, nil, err
+	}
+	var authority struct {
+		Context        runtimeCandidateVolatileContextProjection `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+	}
+	if err := json.Unmarshal(authorityRaw, &authority); err != nil {
+		return nil, nil, err
+	}
+	merged := mergeRuntimeCandidateAuthorityContext(shared, authority.Context)
+	if err := expandRuntimeCandidateInputRevisionFiles(&authority.OutputContract, merged.ValidationGenerationContexts); err != nil {
+		return nil, &authority.OutputContract, err
+	}
+	return &merged, &authority.OutputContract, nil
+}
+
 func runtimeCandidateAuthorityFromPrompt(prompt *models.PromptContext) (*runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, bool, error) {
 	if prompt == nil {
 		return nil, nil, false, fmt.Errorf("file references lack request")
 	}
-	var authority struct {
-		Context        runtimeCandidateAuthorityProjection      `json:"context"`
-		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-	}
-	count := 0
+	var sharedRaw, authorityRaw []byte
+	sharedCount, authorityCount := 0, 0
 	for _, s := range prompt.Sections {
-		if s.ID != "C3.runtime-authority" {
-			continue
+		switch s.ID {
+		case "C3.runtime-shared-context":
+			sharedRaw = []byte(s.Content)
+			sharedCount++
+		case "C3.runtime-authority":
+			authorityRaw = []byte(s.Content)
+			authorityCount++
 		}
-		if err := json.Unmarshal([]byte(s.Content), &authority); err != nil {
-			return nil, nil, false, err
-		}
-		count++
 	}
-	if count > 1 {
-		return nil, nil, false, fmt.Errorf("file references require unique C3")
-	}
-	if count == 0 {
+	if sharedCount == 0 && authorityCount == 0 {
 		return nil, nil, false, nil
 	}
-	if err := expandRuntimeCandidateInputRevisionFiles(&authority.OutputContract, authority.Context.ValidationGenerationContexts); err != nil {
-		return nil, nil, true, err
+	if sharedCount != 1 || authorityCount != 1 {
+		return nil, nil, false, fmt.Errorf("file references require unique C3 shared-context and authority sections")
 	}
-	return &authority.Context, &authority.OutputContract, true, nil
+	merged, outputContract, err := unmarshalRuntimeCandidateC3(sharedRaw, authorityRaw)
+	if err != nil {
+		return nil, outputContract, true, err
+	}
+	return merged, outputContract, true, nil
 }
 
 // The renderer, integrity gate, metrics and correction composition all expand
 // the same encoding, in the same order, without rebuilding owner authority.
 func expandRuntimeCandidateFiles(tail *runtimeCandidateExecutionTailProjection, prompt *models.PromptContext) error {
 	if tail.ChangeReview != nil {
-		return fmt.Errorf("candidate changeReview must use C4.changeReviewRef pointing to C3.context.changeReview")
+		return fmt.Errorf("candidate changeReview must use C4.changeReviewRef pointing to C3.runtime-shared-context.changeReview")
 	}
 	hasWorkRefs := len(tail.WorkFileRefs) != 0 || tail.ReferenceRule != ""
 	authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt)
@@ -319,7 +363,7 @@ func expandRuntimeCandidateFiles(tail *runtimeCandidateExecutionTailProjection, 
 	}
 	if tail.ChangeReviewRef == "" {
 		if hasC3 && authCtx.ChangeReview != nil {
-			return fmt.Errorf("missing C4.changeReviewRef for C3.context.changeReview")
+			return fmt.Errorf("missing C4.changeReviewRef for C3.runtime-shared-context.changeReview")
 		}
 		return nil
 	}
@@ -327,7 +371,7 @@ func expandRuntimeCandidateFiles(tail *runtimeCandidateExecutionTailProjection, 
 		return fmt.Errorf("unsupported candidate changeReview reference %q", tail.ChangeReviewRef)
 	}
 	if !hasC3 || authCtx.ChangeReview == nil {
-		return fmt.Errorf("candidate changeReview reference %q missing C3.context.changeReview", tail.ChangeReviewRef)
+		return fmt.Errorf("candidate changeReview reference %q missing C3.runtime-shared-context.changeReview", tail.ChangeReviewRef)
 	}
 	cr, err := expandCandidateAuthorityChangeReview(authCtx.ChangeReview)
 	if err != nil {

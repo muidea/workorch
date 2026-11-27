@@ -366,7 +366,7 @@ func semanticSharedFileBodySourcesFromJSON(c3Raw []byte) []runtimeChangeReviewBo
 	ret := make([]runtimeChangeReviewBodySource, 0, len(wire.SharedFiles))
 	for i, s := range wire.SharedFiles {
 		ret = append(ret, runtimeChangeReviewBodySource{
-			ref:  fmt.Sprintf("C3.sharedFiles[%d].content", i),
+			ref:  fmt.Sprintf("C3.semantic-shared-files.sharedFiles[%d].content", i),
 			file: rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content},
 		})
 	}

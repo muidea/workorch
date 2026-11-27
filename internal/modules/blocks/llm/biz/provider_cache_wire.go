@@ -85,14 +85,21 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 			joined += block.Text
 		}
 		sectionID, ok := sectionIDFromWireText(joined)
-		if !ok || (sectionID != "C3.semantic-authority" && sectionID != "C3.runtime-authority") {
+		if !ok {
 			continue
 		}
-		content := strings.TrimPrefix(joined, "### "+sectionID+"\n")
-		for j, end := range sectionLogicalC3PrefixEnds(sectionID, content) {
+		switch sectionID {
+		case "C3.semantic-shared-files", "C3.runtime-shared-context":
 			p := append([]responsesInputMessage(nil), messages[:i+1]...)
-			p[i].Content = []responsesInputContent{{Type: "input_text", Text: "### " + sectionID + "\n" + content[:end]}}
-			recordPrefix(i, j, p)
+			p[i].Content = append([]responsesInputContent(nil), message.Content...)
+			recordPrefix(i, 0, p)
+		case "C3.semantic-authority", "C3.runtime-authority":
+			content := strings.TrimPrefix(joined, "### "+sectionID+"\n")
+			for j, end := range sectionLogicalC3PrefixEnds(sectionID, content) {
+				p := append([]responsesInputMessage(nil), messages[:i+1]...)
+				p[i].Content = []responsesInputContent{{Type: "input_text", Text: "### " + sectionID + "\n" + content[:end]}}
+				recordPrefix(i, j, p)
+			}
 		}
 	}
 }

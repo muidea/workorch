@@ -99,12 +99,18 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 	contexts := []runtimeValidationGenerationContextProjection{{Context: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{{TargetRef: "a", ContentHash: hash, Content: body}}}}}
 	source := runtimeCandidateExecutionTailProjection{ImplementationWorkContent: &rc.RuntimeCandidateWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: "a", ContentHash: hash, Content: body}}}}
 	makePrompt := func() *models.PromptContext {
-		var p struct {
-			Context runtimeCandidateAuthorityProjection `json:"context"`
-		}
-		p.Context.ValidationGenerationContexts = contexts
-		raw, _ := json.Marshal(p)
-		return &models.PromptContext{Sections: []models.PromptSection{{ID: "C3.runtime-authority", Content: string(raw)}}}
+		var p runtimeCandidateAuthorityProjection
+		p.ValidationGenerationContexts = contexts
+		shared, volatile := splitRuntimeCandidateAuthorityContext(p)
+		sharedRaw, _ := json.Marshal(shared)
+		authRaw, _ := json.Marshal(struct {
+			Context        runtimeCandidateVolatileContextProjection `json:"context"`
+			OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+		}{Context: volatile})
+		return &models.PromptContext{Sections: []models.PromptSection{
+			{ID: "C3.runtime-shared-context", Content: string(sharedRaw)},
+			{ID: "C3.runtime-authority", Content: string(authRaw)},
+		}}
 	}
 	clone := func() runtimeCandidateExecutionTailProjection {
 		raw, _ := json.Marshal(source)
@@ -126,7 +132,7 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 			case "duplicate":
 				tail.WorkFileRefs = append(tail.WorkFileRefs, tail.WorkFileRefs[0])
 			case "scope":
-				tail.WorkFileRefs[0].Source = "C3.context.validationGenerationContexts[1].context.Files[0].content"
+				tail.WorkFileRefs[0].Source = "C3.runtime-shared-context.validationGenerationContexts[1].context.Files[0].content"
 			case "hash":
 				tail.ImplementationWorkContent.Snapshots[0].ContentHash = "foreign"
 			case "text":
@@ -178,23 +184,20 @@ func TestCandidateStageGateRejectsInapplicableCorpusAndUnrelatedEvidence(t *test
 	c := rc.RuntimeCandidateContext{WorkspaceID: semantic.SemanticContext.WorkspaceID, RunID: semantic.SemanticContext.RunID, RequiredState: rc.ConvergenceStateNeedAssessment, Focus: rc.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi"}}}
 	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
 	for _, change := range []string{"none", "corpus", "evidence"} {
+		candProvider := provider
 		prompt := *provider.PromptContext
 		prompt.Sections = append([]models.PromptSection(nil), prompt.Sections...)
+		candProvider.PromptContext = &prompt
 		actual := runtimeCandidateAuthorityContextProjection(c, rc.RuntimeCandidateContractManifest{})
 		if change == "corpus" {
 			actual.ValidationGenerationContexts = []runtimeValidationGenerationContextProjection{{OwnerModuleID: "injected"}}
 		}
-		raw, _ := json.Marshal(struct {
-			Context  runtimeCandidateAuthorityProjection `json:"context"`
-			Decision struct{ FocusRef string }           `json:"decision"`
-		}{actual, struct{ FocusRef string }{"context.focus"}})
-		prompt.Sections[3].Content = string(raw)
 		tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, rc.RuntimeCandidateContractManifest{}, nil)
 		if change == "evidence" {
 			tail.AcceptedEvidence = []runtimeCandidateProviderSafeEvidenceProjection{{ID: "foreign"}}
 		}
-		raw, _ = json.Marshal(tail)
-		prompt.Sections[4].Content = string(raw)
+		tailRaw, _ := json.Marshal(tail)
+		setCandidateFixtureSections(&candProvider, actual, runtimeCandidateOutputContractProjection{}, string(tailRaw))
 		budget := *provider.ContextBudget
 		err := validateRuntimeCandidateContextIntegrity(semantic.SemanticContext.Definition, c, rc.RuntimeCandidateContractManifest{}, 0, nil, &budget, &prompt)
 		if (err == nil) != (change == "none") {

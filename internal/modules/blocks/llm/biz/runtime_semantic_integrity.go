@@ -20,13 +20,23 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 	if budget.RenderContractRef != runtimecontract.RuntimeSemanticContextEncoding {
 		missing = append(missing, "P0.context_encoding")
 	}
-	contents := make(map[string]string, len(prompt.Sections))
+	sectionContents := make(map[string]string, len(prompt.Sections))
 	for _, section := range prompt.Sections {
-		contents[promptSectionGroup(section.ID)] += strings.TrimSpace(section.Content)
+		sectionContents[section.ID] = strings.TrimSpace(section.Content)
 	}
-	for _, group := range []string{"C0", "C1", "C2", "C3", "C4"} {
-		if contents[group] == "" {
-			missing = append(missing, group)
+	for _, requiredSection := range []struct {
+		id    string
+		group string
+	}{
+		{"C0.runtime-semantic-contract", "C0"},
+		{"C1.goal-dod", "C1"},
+		{"C2.capability-contract", "C2"},
+		{"C3.semantic-shared-files", "C3"},
+		{"C3.semantic-authority", "C3"},
+		{"C4.semantic-tail", "C4"},
+	} {
+		if sectionContents[requiredSection.id] == "" {
+			missing = append(missing, requiredSection.group)
 		}
 	}
 	if context.Definition.GoalDefinition == "" || context.Definition.DoDDefinition == "" || len(manifest.CoverageItems) == 0 {
@@ -46,22 +56,26 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 	}
 	if context.Definition.SourceObligations != nil {
 		var definition runtimeCandidateDefinitionProjection
-		if json.Unmarshal([]byte(contents["C1"]), &definition) != nil || !runtimecontract.SameRuntimeSourceObligationInventory(definition.SourceObligations, context.Definition.SourceObligations) {
+		if json.Unmarshal([]byte(sectionContents["C1.goal-dod"]), &definition) != nil || !runtimecontract.SameRuntimeSourceObligationInventory(definition.SourceObligations, context.Definition.SourceObligations) {
 			missing = append(missing, "P0.source_obligation_inventory")
 		}
 	}
 	expectedWorkContext := runtimeSemanticVisibleWorkContext(context, manifest)
 	var capability runtimeSemanticCapabilityProjection
-	if json.Unmarshal([]byte(contents["C2"]), &capability) != nil ||
+	if json.Unmarshal([]byte(sectionContents["C2.capability-contract"]), &capability) != nil ||
 		!reflect.DeepEqual(capability.Soul, runtimeCandidateSoul(context.Activation, "planning")) {
 		missing = append(missing, "P0.semantic_capability_contract")
 	}
 	var tail runtimeSemanticTailProjection
-	var authority runtimeSemanticAuthorityProjection
-	tailErr := json.Unmarshal([]byte(contents["C4"]), &tail)
-	authorityErr := json.Unmarshal([]byte(contents["C3"]), &authority)
+	tailErr := json.Unmarshal([]byte(sectionContents["C4.semantic-tail"]), &tail)
+	_, authority, sharedRaw, _, authorityErr := parseRuntimeSemanticC3FromPrompt(prompt)
+	if authorityErr == nil && (authority.WorkspaceID != string(context.WorkspaceID) ||
+		authority.RunID != string(context.RunID) ||
+		authority.DefinitionSeed.Hash != context.DefinitionSeed.Hash) {
+		missing = append(missing, "P0.semantic_shared_files_identity")
+	}
 	var authorityFields map[string]json.RawMessage
-	if authorityErr == nil && json.Unmarshal([]byte(contents["C3"]), &authorityFields) == nil {
+	if json.Unmarshal([]byte(sectionContents["C3.semantic-authority"]), &authorityFields) == nil {
 		if _, hasSoul := authorityFields["soul"]; hasSoul {
 			missing = append(missing, "P0.semantic_authority_soul_moved")
 		}
@@ -87,7 +101,7 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		(context.ChangeReview != nil || tail.ChangeReview != nil || len(tail.ChangeReviewFileRefs) > 0 || len(tail.ChangeReviewBaselineRefs) > 0 || len(tail.ChangeReviewValueRefs) > 0) {
 		missing = append(missing, "P4.change_review_applicability")
 	}
-	reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(contents["C3"]))
+	reviewSources := semanticSharedFileBodySourcesFromJSON(sharedRaw)
 	if expandChangeReviewFiles(tail.ChangeReview, tail.ChangeReviewFileRefs, reviewSources) != nil || expandChangeReviewBaselinesAndValues(tail.ChangeReview, tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs, reviewSources) != nil {
 		missing = append(missing, "P4.change_review_reference")
 	}
@@ -115,11 +129,10 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		if err != nil {
 			return err
 		}
-		var actual runtimeSemanticAuthorityProjection
-		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil || !reflect.DeepEqual(actual.Manifest, projection) {
+		if authorityErr != nil || !reflect.DeepEqual(authority.Manifest, projection) {
 			missing = append(missing, "P0.implementation_work_preimage")
 		}
-		if contents["C0"] != runtimeSemanticPlanContractCatalog() {
+		if sectionContents["C0.runtime-semantic-contract"] != runtimeSemanticPlanContractCatalog() {
 			missing = append(missing, "P0.implementation_work_static_contract")
 		}
 		break
@@ -132,17 +145,16 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		if err != nil {
 			return err
 		}
-		var actual runtimeSemanticAuthorityProjection
-		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil {
+		if authorityErr != nil {
 			missing = append(missing, "P0.semantic_authority")
 		} else {
-			if !reflect.DeepEqual(actual.Manifest.AllowedOwnerModuleIDs, projection.AllowedOwnerModuleIDs) ||
-				!reflect.DeepEqual(actual.Manifest.AllowedOperationKinds, projection.AllowedOperationKinds) ||
-				!reflect.DeepEqual(actual.Manifest.AllowedTargetPolicies, projection.AllowedTargetPolicies) ||
-				!reflect.DeepEqual(actual.Manifest.OwnerCatalogs, projection.OwnerCatalogs) {
+			if !reflect.DeepEqual(authority.Manifest.AllowedOwnerModuleIDs, projection.AllowedOwnerModuleIDs) ||
+				!reflect.DeepEqual(authority.Manifest.AllowedOperationKinds, projection.AllowedOperationKinds) ||
+				!reflect.DeepEqual(authority.Manifest.AllowedTargetPolicies, projection.AllowedTargetPolicies) ||
+				!reflect.DeepEqual(authority.Manifest.OwnerCatalogs, projection.OwnerCatalogs) {
 				missing = append(missing, "P0.semantic_authority")
 			}
-			if !reflect.DeepEqual(actual.Manifest.ValidationGenerationContexts, projection.ValidationGenerationContexts) {
+			if !reflect.DeepEqual(authority.Manifest.ValidationGenerationContexts, projection.ValidationGenerationContexts) {
 				missing = append(missing, "P4.validation_generation_context")
 			}
 			for _, obligation := range projection.ProofObligations {
@@ -150,7 +162,7 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 					continue
 				}
 				found := false
-				for _, rendered := range actual.Manifest.ProofObligations {
+				for _, rendered := range authority.Manifest.ProofObligations {
 					if rendered.CoverageWorkItemID == obligation.CoverageWorkItemID && reflect.DeepEqual(rendered.ValidationProofRequirement, obligation.ValidationProofRequirement) {
 						found = true
 					}

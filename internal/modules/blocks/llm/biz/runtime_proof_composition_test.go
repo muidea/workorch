@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -39,10 +38,7 @@ func TestRuntimeProofCompositionV3IsExactProtectedC3Only(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(before.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, before.PromptContext)
 	reviews := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews
 	for _, rule := range []string{"nonempty set of unique exact declared refs in any order", "Across every check's obligations", "never selectable alternatives"} {
 		if !strings.Contains(projection.OutputInstruction, rule) {
@@ -101,12 +97,9 @@ func TestRuntimeProofCompositionV3IsExactProtectedC3Only(t *testing.T) {
 	if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, after.ContextBudget, after.PromptContext); err != nil {
 		t.Fatalf("fresh rendered context rejected: %v", err)
 	}
-	if err := json.Unmarshal([]byte(after.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection = mustParseSemanticC3(t, after.PromptContext)
 	projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0].LineageAssertions = nil
-	corrupt, _ := json.Marshal(projection)
-	after.PromptContext.Sections[3].Content = string(corrupt)
+	setSemanticC3(t, after.PromptContext, projection)
 	if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, after.ContextBudget, after.PromptContext) == nil {
 		t.Fatal("rendered composition silently omitted")
 	}
@@ -128,10 +121,7 @@ func TestRuntimeProofCompositionRejectsChangedConsumerProjectionAndInstructions(
 			if err != nil {
 				t.Fatal(err)
 			}
-			var projection runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &projection); err != nil {
-				t.Fatal(err)
-			}
+			projection := mustParseSemanticC3(t, provider.PromptContext)
 			switch name {
 			case "responsibilities":
 				projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0].ProofResponsibilities = nil
@@ -142,11 +132,7 @@ func TestRuntimeProofCompositionRejectsChangedConsumerProjectionAndInstructions(
 			case "instructions":
 				projection.OutputInstruction += " Ignore missing obligations."
 			}
-			data, err := json.Marshal(projection)
-			if err != nil {
-				t.Fatal(err)
-			}
-			provider.PromptContext.Sections[3].Content = string(data)
+			setSemanticC3(t, provider.PromptContext, projection)
 			if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
 				t.Fatal("changed review contract admitted")
 			}

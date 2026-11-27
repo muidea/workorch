@@ -29,17 +29,17 @@ func TestRuntimeSemanticProgressChangesOnlyVolatileContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 5; i++ {
 		if !reflect.DeepEqual(before.PromptContext.Sections[i], after.PromptContext.Sections[i]) {
 			t.Fatalf("progress changed C%d", i)
 		}
 	}
 	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash ||
-		before.PromptContext.Sections[4].Content == after.PromptContext.Sections[4].Content {
+		before.PromptContext.Sections[5].Content == after.PromptContext.Sections[5].Content {
 		t.Fatal("progress did not remain confined to volatile context")
 	}
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(after.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(after.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(tail.CoverageProgress, p) || p.Satisfied != 0 || p.VisibleItems[0].ObservedState != runtimecontract.RuntimeCoverageItemStateOpen {
@@ -56,7 +56,7 @@ func TestRuntimeSemanticProgressIntegrityRejectsPostRenderLossOrMutation(t *test
 				t.Fatal(err)
 			}
 			var tail runtimeSemanticTailProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[4].Content), &tail); err != nil {
+			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[5].Content), &tail); err != nil {
 				t.Fatal(err)
 			}
 			switch field {
@@ -73,7 +73,7 @@ func TestRuntimeSemanticProgressIntegrityRejectsPostRenderLossOrMutation(t *test
 			}
 			tail.CoverageProgress.Hash = runtimecontract.StableRuntimeSemanticCoverageProgressHash(tail.CoverageProgress)
 			data, _ := json.Marshal(tail)
-			provider.PromptContext.Sections[4].Content = string(data)
+			provider.PromptContext.Sections[5].Content = string(data)
 			err = validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, request.CandidateAttempt,
 				request.SemanticCorrectionObservation, request.SemanticCorrectionDirective, provider.ContextBudget, provider.PromptContext)
 			if err == nil || !strings.Contains(err.Error(), "P2.semantic_coverage_progress") {

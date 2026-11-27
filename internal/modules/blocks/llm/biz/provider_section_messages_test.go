@@ -413,25 +413,60 @@ func testRuntimeCacheScopeConcurrentWorkspaceProfileIsolation(t *testing.T, cata
 	}
 }
 
+func findPromptSection(t *testing.T, prompt *llmmodels.PromptContext, id string) llmmodels.PromptSection {
+	t.Helper()
+	if prompt == nil {
+		t.Fatalf("nil prompt looking up section %s", id)
+	}
+	for _, section := range prompt.Sections {
+		if section.ID == id {
+			return section
+		}
+	}
+	t.Fatalf("section %s not found", id)
+	return llmmodels.PromptSection{}
+}
+
+func mustParseSemanticC3(t testing.TB, prompt *llmmodels.PromptContext) runtimeSemanticAuthorityProjection {
+	t.Helper()
+	_, authority, _, _, err := parseRuntimeSemanticC3FromPrompt(prompt)
+	if err != nil {
+		t.Fatalf("parseRuntimeSemanticC3FromPrompt: %v", err)
+	}
+	return authority
+}
+
+func setSemanticC3(t testing.TB, prompt *llmmodels.PromptContext, authority runtimeSemanticAuthorityProjection) {
+	t.Helper()
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(authority)
+	if err != nil {
+		t.Fatalf("marshalRuntimeSemanticC3: %v", err)
+	}
+	for i := range prompt.Sections {
+		switch prompt.Sections[i].ID {
+		case "C3.semantic-shared-files":
+			prompt.Sections[i].Content = string(sharedRaw)
+		case "C3.semantic-authority":
+			prompt.Sections[i].Content = string(authRaw)
+		}
+	}
+}
+
 func TestSemanticWorkPhysicalBoundaryIsExactUserDataAndSeparateFromTail(t *testing.T) {
 	r := runtimeSemanticWorkProviderRequestForTest(t, true)
 	p, err := runtimeProviderRequest(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var source string
-	var sectionContent string
-	for _, s := range p.PromptContext.Sections {
-		if s.ID == "C3.semantic-authority" {
-			source = "### " + s.ID + "\n" + s.Content
-			sectionContent = s.Content
-		}
-	}
+	sharedSection := findPromptSection(t, p.PromptContext, "C3.semantic-shared-files")
+	authSection := findPromptSection(t, p.PromptContext, "C3.semantic-authority")
 	msgs := sectionMessages(p, false)
-	if len(msgs) < 4 || msgs[3].Type != "message" || msgs[3].Role != "user" || len(msgs[3].Content) != 1 || msgs[3].Content[0].Text != source {
-		t.Fatalf("wire changed bytes/role or split C3: %+v", msgs[3])
+	if len(msgs) < 5 ||
+		msgs[3].Type != "message" || msgs[3].Role != "user" || len(msgs[3].Content) != 1 || msgs[3].Content[0].Text != "### "+sharedSection.ID+"\n"+sharedSection.Content ||
+		msgs[4].Type != "message" || msgs[4].Role != "user" || len(msgs[4].Content) != 1 || msgs[4].Content[0].Text != "### "+authSection.ID+"\n"+authSection.Content {
+		t.Fatalf("wire changed bytes/role or split C3: %+v", msgs[3:5])
 	}
-	if len(sectionLogicalC3PrefixEnds("C3.semantic-authority", sectionContent)) < 2 {
+	if len(sectionLogicalC3PrefixEnds("C3.semantic-authority", authSection.Content)) < 2 {
 		t.Fatal("no logical C3 cache boundary")
 	}
 	observeResponsesCacheWire(p.ContextBudget, responsesRequest{
@@ -440,8 +475,11 @@ func TestSemanticWorkPhysicalBoundaryIsExactUserDataAndSeparateFromTail(t *testi
 		PromptCacheKey: responsesPromptCacheKey(p),
 	})
 	observed := providerContextBudgetAudit(p.ContextBudget).CacheObservation
-	if observed.RequestedHints != "implicit_prefix_key" || observed.WireCacheMode != "implicit_prefix" || observed.WireCacheBreakpoints != 0 || len(observed.WireCachePrefixes) < 2 {
+	if observed.RequestedHints != "implicit_prefix_key" || observed.WireCacheMode != "implicit_prefix" || observed.WireCacheBreakpoints != 0 || len(observed.WireCachePrefixes) < 3 {
 		t.Fatalf("actual requested/observed cache hints lost: %+v", observed)
+	}
+	if observed.WireCachePrefixes[1].MessageIndex != 3 || observed.WireCachePrefixes[1].BlockIndex != 0 {
+		t.Fatalf("expected WireCachePrefixes[1] on shared C3 messageIndex=3 blockIndex=0, got %+v", observed.WireCachePrefixes)
 	}
 	effective, _ := observed.Payload().String("effectiveHints")
 	if effective != "unknown" {
@@ -460,39 +498,44 @@ func joinResponsesBlocks(blocks []responsesInputContent) string {
 func TestSemanticCacheBoundariesReuseContentAcrossIntentAndHistoryChanges(t *testing.T) {
 	render := func(body, history, intent, authority, tail string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest("ws", "phase")
-		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
-		// The actual renderer orders work content ahead of prior rounds and intent.
-		r.PromptContext.Sections[3].Content = `{"workContext":{"content":{"Snapshots":[{"Content":"` + body + `"}]},"priorRounds":["` + history + `"],"intent":"` + intent + `"},"manifest":"` + authority + `"}`
-		r.PromptContext.Sections = append(r.PromptContext.Sections, llmmodels.PromptSection{ID: "C4.semantic-tail", Role: "user", Content: tail})
+		r.PromptContext.Sections = []llmmodels.PromptSection{
+			r.PromptContext.Sections[0],
+			r.PromptContext.Sections[1],
+			r.PromptContext.Sections[2],
+			{ID: "C3.semantic-shared-files", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","sharedFiles":[]}`},
+			{ID: "C3.semantic-authority", Role: "user", DisplayOrder: 4, Content: `{"workContext":{"content":{"Snapshots":[{"Content":"` + body + `"}]},"priorRounds":["` + history + `"],"intent":"` + intent + `"},"manifest":"` + authority + `"}`},
+			{ID: "C4.semantic-tail", Role: "user", DisplayOrder: 5, Content: tail},
+		}
 		return r
 	}
 	base := render("exactsource", "round1", "intent1", "manifest", "attempt0")
 	original := sectionMessages(base, false)
-	if len(original[3].Content) != 1 || original[3].Type != "message" || original[3].Content[0].Text != "### C3.semantic-authority\n"+base.PromptContext.Sections[3].Content {
+	if len(original[4].Content) != 1 || original[4].Type != "message" || original[4].Content[0].Text != "### C3.semantic-authority\n"+base.PromptContext.Sections[4].Content {
 		t.Fatal("wire item split or text changed")
 	}
-	ends := sectionLogicalC3PrefixEnds("C3.semantic-authority", base.PromptContext.Sections[3].Content)
+	ends := sectionLogicalC3PrefixEnds("C3.semantic-authority", base.PromptContext.Sections[4].Content)
 	if len(ends) != 3 {
 		t.Fatalf("logical C3 boundaries = %d, want 3", len(ends))
 	}
 	b := &llmmodels.ProviderContextBudget{}
 	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Input: responsesWireInputForRequest(&base), PromptCacheKey: responsesPromptCacheKey(base)})
-	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 4 {
+	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 5 ||
+		b.WireCachePrefixes[1].MessageIndex != 3 || b.WireCachePrefixes[1].BlockIndex != 0 {
 		t.Fatalf("logical prefix observation mismatch: %+v", b)
 	}
 	for _, changed := range []llmmodels.ProviderRequest{render("exactsource", "round1", "intent2", "manifest", "attempt0"), render("exactsource", "round1+round2", "intent1", "manifest", "attempt0")} {
-		changedEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changed.PromptContext.Sections[3].Content)
-		if len(changedEnds) != 3 || base.PromptContext.Sections[3].Content[:ends[0]] != changed.PromptContext.Sections[3].Content[:changedEnds[0]] || responsesPromptCacheKey(base) != responsesPromptCacheKey(changed) {
+		changedEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changed.PromptContext.Sections[4].Content)
+		if len(changedEnds) != 3 || base.PromptContext.Sections[4].Content[:ends[0]] != changed.PromptContext.Sections[4].Content[:changedEnds[0]] || responsesPromptCacheKey(base) != responsesPromptCacheKey(changed) {
 			t.Fatal("intent/history broke unchanged content prefix")
 		}
 	}
 	tailChanged := sectionMessages(render("exactsource", "round1", "intent1", "manifest", "attempt1"), false)
-	if !reflect.DeepEqual(original[:4], tailChanged[:4]) {
+	if !reflect.DeepEqual(original[:5], tailChanged[:5]) {
 		t.Fatal("correction tail changed authority blocks")
 	}
 	sourceChanged := render("newsource", "round1", "intent1", "manifest", "attempt0")
-	sourceEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", sourceChanged.PromptContext.Sections[3].Content)
-	if base.PromptContext.Sections[3].Content[:ends[0]] == sourceChanged.PromptContext.Sections[3].Content[:sourceEnds[0]] {
+	sourceEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", sourceChanged.PromptContext.Sections[4].Content)
+	if base.PromptContext.Sections[4].Content[:ends[0]] == sourceChanged.PromptContext.Sections[4].Content[:sourceEnds[0]] {
 		t.Fatal("real change reused stale source")
 	}
 	for _, bad := range []string{`{"workContext":`, `{"workContext":{"content":{}}} trailing`, `[]`} {
@@ -503,47 +546,55 @@ func TestSemanticCacheBoundariesReuseContentAcrossIntentAndHistoryChanges(t *tes
 }
 
 func TestProviderSectionMessagesSplitOperationsAuthorityWithoutChangingBytes(t *testing.T) {
-	render := func(resources, evRev, focus, snapID, tail string) llmmodels.ProviderRequest {
+	render := func(activation, resources, evRev, focus, snapID, tail string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_candidate_prompt"
-		r.PromptContext.Sections[0].ID = "C0.runtime-candidate-contract"
-		r.PromptContext.Sections[0].Content = runtimeCandidateContractCatalogCurrent()
-		r.PromptContext.Sections[3].ID = "C3.runtime-authority"
-		r.PromptContext.Sections[3].Content = `{"context":{"workspaceId":"ws","resources":"` + resources + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"outputContract":{"kind":"ops"},"decision":{"action":"need_state_change"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`
-		r.PromptContext.Sections = append(r.PromptContext.Sections, llmmodels.PromptSection{ID: "C4.execution-tail", Role: "user", Content: tail})
+		r.PromptContext.Sections = []llmmodels.PromptSection{
+			{ID: "C0.runtime-candidate-contract", Role: "system", DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+			r.PromptContext.Sections[1],
+			r.PromptContext.Sections[2],
+			{ID: "C3.runtime-shared-context", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","requiredState":"need_assessment","activation":"` + activation + `","changeReview":{"workspaceId":"ws"}}`},
+			{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: `{"context":{"resources":"` + resources + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"outputContract":{"kind":"ops"},"decision":{"action":"need_assessment"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`},
+			{ID: "C4.execution-tail", Role: "user", DisplayOrder: 5, Content: tail},
+		}
 		return r
 	}
-	base := render("res1", "ev1", "focus1", "snap1", "attempt0")
+	base := render("act1", "res1", "ev1", "focus1", "snap1", "attempt0")
 	original := sectionMessages(base, false)
-	if len(original[3].Content) != 1 || original[3].Type != "message" || original[3].Content[0].Text != "### C3.runtime-authority\n"+base.PromptContext.Sections[3].Content {
-		t.Fatalf("operations C3 blocks = %d or exact text changed", len(original[3].Content))
+	if len(original[3].Content) != 1 || original[3].Type != "message" || original[3].Content[0].Text != "### C3.runtime-shared-context\n"+base.PromptContext.Sections[3].Content ||
+		len(original[4].Content) != 1 || original[4].Type != "message" || original[4].Content[0].Text != "### C3.runtime-authority\n"+base.PromptContext.Sections[4].Content {
+		t.Fatalf("operations C3 blocks or exact text changed: %+v", original[3:5])
 	}
-	ends := sectionLogicalC3PrefixEnds("C3.runtime-authority", base.PromptContext.Sections[3].Content)
-	if len(ends) != 3 {
-		t.Fatalf("operations C3 logical boundaries = %d, want 3", len(ends))
+	ends := sectionLogicalC3PrefixEnds("C3.runtime-authority", base.PromptContext.Sections[4].Content)
+	if len(ends) != 2 {
+		t.Fatalf("operations C3 logical boundaries = %d, want 2", len(ends))
 	}
 	b := &llmmodels.ProviderContextBudget{}
 	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Input: responsesWireInputForRequest(&base), PromptCacheKey: responsesPromptCacheKey(base)})
-	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 4 {
+	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 4 ||
+		b.WireCachePrefixes[1].MessageIndex != 3 || b.WireCachePrefixes[1].BlockIndex != 0 ||
+		b.WireCachePrefixes[2].MessageIndex != 4 || b.WireCachePrefixes[2].BlockIndex != 0 {
 		t.Fatalf("operations logical prefix observation = %+v", b)
 	}
-	changedFocus := render("res1", "ev2", "focus2", "snap2", "attempt0")
-	focusEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", changedFocus.PromptContext.Sections[3].Content)
-	if base.PromptContext.Sections[3].Content[:ends[0]] != changedFocus.PromptContext.Sections[3].Content[:focusEnds[0]] {
-		t.Fatal("volatile evidenceRevision/focus/transaction broke stable C3 context prefix")
+	changedFocus := render("act1", "res1", "ev2", "focus2", "snap2", "attempt0")
+	bFocus := &llmmodels.ProviderContextBudget{}
+	observeResponsesCacheWire(bFocus, responsesRequest{Model: changedFocus.Model, Input: responsesWireInputForRequest(&changedFocus), PromptCacheKey: responsesPromptCacheKey(changedFocus)})
+	if b.WireCachePrefixes[1].Hash != bFocus.WireCachePrefixes[1].Hash {
+		t.Fatal("volatile evidenceRevision/focus/transaction broke shared C3 wire prefix")
 	}
-	changedSnapOnly := render("res1", "ev1", "focus1", "snap2", "attempt0")
-	snapEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", changedSnapOnly.PromptContext.Sections[3].Content)
-	if base.PromptContext.Sections[3].Content[:ends[1]] != changedSnapOnly.PromptContext.Sections[3].Content[:snapEnds[1]] {
+	changedSnapOnly := render("act1", "res1", "ev1", "focus1", "snap2", "attempt0")
+	snapEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", changedSnapOnly.PromptContext.Sections[4].Content)
+	if base.PromptContext.Sections[4].Content[:ends[0]] != changedSnapOnly.PromptContext.Sections[4].Content[:snapEnds[0]] {
 		t.Fatal("transaction authoritySnapshotId change broke C3 outputContract prefix")
 	}
-	changedResources := render("res2", "ev1", "focus1", "snap1", "attempt0")
-	resEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", changedResources.PromptContext.Sections[3].Content)
-	if base.PromptContext.Sections[3].Content[:ends[0]] == changedResources.PromptContext.Sections[3].Content[:resEnds[0]] {
-		t.Fatal("real resource change reused stale C3 prefix")
+	changedActivation := render("act2", "res1", "ev1", "focus1", "snap1", "attempt0")
+	bAct := &llmmodels.ProviderContextBudget{}
+	observeResponsesCacheWire(bAct, responsesRequest{Model: changedActivation.Model, Input: responsesWireInputForRequest(&changedActivation), PromptCacheKey: responsesPromptCacheKey(changedActivation)})
+	if b.WireCachePrefixes[1].Hash == bAct.WireCachePrefixes[1].Hash {
+		t.Fatal("real activation change reused stale C3 shared prefix")
 	}
 	for _, bad := range []string{`{"context":`, `{"context":{"evidenceRevision":"1"}} trailing`, `[]`} {
-		if operationsContextStablePrefixEnd(bad) != 0 || operationsAuthorityPrefixEnd(bad) != 0 {
+		if operationsAuthorityPrefixEnd(bad) != 0 {
 			t.Fatal("invalid JSON created operations boundary")
 		}
 	}
@@ -553,58 +604,65 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 	renderOps := func(genCtx, res, evRev, focus, snapID string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_candidate_prompt"
-		r.PromptContext.Sections[0].ID = "C0.runtime-candidate-contract"
-		r.PromptContext.Sections[0].Content = runtimeCandidateContractCatalogCurrent()
-		r.PromptContext.Sections[3].ID = "C3.runtime-authority"
-		r.PromptContext.Sections[3].Content = `{"context":{"workspaceId":"ws","activation":{"contract":"c1"},"validationGenerationContexts":"` + genCtx + `","resources":"` + res + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"outputContract":{"kind":"ops"},"decision":{"action":"need_state_change"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`
-		r.PromptContext.Sections = append(r.PromptContext.Sections, llmmodels.PromptSection{ID: "C4.execution-tail", Role: "user", Content: "attempt0"})
+		r.PromptContext.Sections = []llmmodels.PromptSection{
+			{ID: "C0.runtime-candidate-contract", Role: "system", DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+			r.PromptContext.Sections[1],
+			r.PromptContext.Sections[2],
+			{ID: "C3.runtime-shared-context", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","activation":{"contract":"c1"},"validationGenerationContexts":"` + genCtx + `"}`},
+			{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: `{"context":{"resources":"` + res + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"outputContract":{"kind":"ops"},"decision":{"action":"need_state_change"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`},
+			{ID: "C4.execution-tail", Role: "user", DisplayOrder: 5, Content: "attempt0"},
+		}
 		return r
 	}
 	baseOps := renderOps("gen1", "res1", "ev1", "focus1", "snap1")
 	origOps := sectionMessages(baseOps, false)
-	if len(origOps[3].Content) != 1 || origOps[3].Type != "message" || origOps[3].Content[0].Text != "### C3.runtime-authority\n"+baseOps.PromptContext.Sections[3].Content {
-		t.Fatalf("operations C3 with activation blocks = %d or text changed", len(origOps[3].Content))
+	if len(origOps[3].Content) != 1 || origOps[3].Type != "message" || origOps[3].Content[0].Text != "### C3.runtime-shared-context\n"+baseOps.PromptContext.Sections[3].Content ||
+		len(origOps[4].Content) != 1 || origOps[4].Type != "message" || origOps[4].Content[0].Text != "### C3.runtime-authority\n"+baseOps.PromptContext.Sections[4].Content {
+		t.Fatalf("operations C3 with activation blocks = %+v", origOps[3:5])
 	}
-	opsEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", baseOps.PromptContext.Sections[3].Content)
-	if len(opsEnds) != 3 {
-		t.Fatalf("operations C3 with activation logical boundaries = %d, want 3", len(opsEnds))
+	opsEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", baseOps.PromptContext.Sections[4].Content)
+	if len(opsEnds) != 2 {
+		t.Fatalf("operations C3 logical boundaries = %d, want 2", len(opsEnds))
 	}
-	changedGenAndRes := renderOps("gen2", "res2", "ev2", "focus2", "snap2")
-	changedOpsEnds := sectionLogicalC3PrefixEnds("C3.runtime-authority", changedGenAndRes.PromptContext.Sections[3].Content)
-	if baseOps.PromptContext.Sections[3].Content[:opsEnds[0]] != changedGenAndRes.PromptContext.Sections[3].Content[:changedOpsEnds[0]] {
-		t.Fatal("validationGenerationContexts/resources edit invalidated activation prefix m3[0]")
+	changedRes := renderOps("gen1", "res2", "ev2", "focus2", "snap2")
+	bBase := &llmmodels.ProviderContextBudget{}
+	bRes := &llmmodels.ProviderContextBudget{}
+	observeResponsesCacheWire(bBase, responsesRequest{Model: baseOps.Model, Input: responsesWireInputForRequest(&baseOps), PromptCacheKey: responsesPromptCacheKey(baseOps)})
+	observeResponsesCacheWire(bRes, responsesRequest{Model: changedRes.Model, Input: responsesWireInputForRequest(&changedRes), PromptCacheKey: responsesPromptCacheKey(changedRes)})
+	if bBase.WireCachePrefixes[1].Hash != bRes.WireCachePrefixes[1].Hash {
+		t.Fatal("volatile resources/evRev/focus edit invalidated shared C3 message prefix")
 	}
 
 	renderSemantic := func(genCtx, obligations, schema, target string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_semantic_prompt"
-		r.PromptContext.Sections[0].ID = "C0.runtime-semantic-contract"
-		r.PromptContext.Sections[0].Content = runtimeSemanticPlanContractCatalog()
-		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
-		r.PromptContext.Sections[3].Content = `{"workspaceId":"ws","runId":"run","manifest":{"schemaVersion":"v1","validationGenerationContexts":"` + genCtx + `","hash":"mhash","ownerCatalogs":"cat","proofObligations":"` + obligations + `"},"schema":"` + schema + `","targets":"` + target + `","focus":"f"}`
-		r.PromptContext.Sections = append(r.PromptContext.Sections, llmmodels.PromptSection{ID: "C4.semantic-tail", Role: "user", Content: "tail"})
+		r.PromptContext.Sections = []llmmodels.PromptSection{
+			{ID: "C0.runtime-semantic-contract", Role: "system", DisplayOrder: 0, Content: runtimeSemanticPlanContractCatalog()},
+			r.PromptContext.Sections[1],
+			r.PromptContext.Sections[2],
+			{ID: "C3.semantic-shared-files", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","runId":"run","sharedFiles":[{"targetRef":"` + target + `","content":"body"}]}`},
+			{ID: "C3.semantic-authority", Role: "user", DisplayOrder: 4, Content: `{"manifest":{"schemaVersion":"v1","validationGenerationContexts":"` + genCtx + `","ownerCatalogs":"cat","proofObligations":"` + obligations + `"},"schema":"` + schema + `","planStep":"proof_batch"}`},
+			{ID: "C4.semantic-tail", Role: "user", DisplayOrder: 5, Content: "tail"},
+		}
 		return r
 	}
 	baseSem := renderSemantic("gen1", "obl1", "sch1", "t1")
 	origSem := sectionMessages(baseSem, false)
-	if len(origSem[3].Content) != 1 || origSem[3].Type != "message" || origSem[3].Content[0].Text != "### C3.semantic-authority\n"+baseSem.PromptContext.Sections[3].Content {
-		t.Fatalf("semantic C3 without workContext blocks = %d or text changed", len(origSem[3].Content))
+	if len(origSem[4].Content) != 1 || origSem[4].Type != "message" || origSem[4].Content[0].Text != "### C3.semantic-authority\n"+baseSem.PromptContext.Sections[4].Content {
+		t.Fatalf("semantic C3 without workContext blocks = %d or text changed", len(origSem[4].Content))
 	}
-	semEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", baseSem.PromptContext.Sections[3].Content)
-	if len(semEnds) != 3 {
-		t.Fatalf("semantic C3 without workContext logical boundaries = %d, want 3", len(semEnds))
+	semEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", baseSem.PromptContext.Sections[4].Content)
+	if len(semEnds) != 2 {
+		t.Fatalf("semantic C3 without workContext logical boundaries = %d, want 2", len(semEnds))
 	}
-	changedSemOblAndSchema := renderSemantic("gen1", "obl2", "sch2", "t2")
-	changedSemOblEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changedSemOblAndSchema.PromptContext.Sections[3].Content)
-	if baseSem.PromptContext.Sections[3].Content[:semEnds[1]] != changedSemOblAndSchema.PromptContext.Sections[3].Content[:changedSemOblEnds[1]] {
-		t.Fatal("proofObligations/schema/targets change invalidated semantic manifest prefix m3[:2]")
+	changedSemOblAndSchema := renderSemantic("gen1", "obl2", "sch2", "t1")
+	changedSemOblEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changedSemOblAndSchema.PromptContext.Sections[4].Content)
+	if baseSem.PromptContext.Sections[4].Content[:semEnds[0]] != changedSemOblAndSchema.PromptContext.Sections[4].Content[:changedSemOblEnds[0]] {
+		t.Fatal("proofObligations/schema change invalidated semantic manifest prefix")
 	}
 	changedSemGen := renderSemantic("gen2", "obl1", "sch1", "t1")
-	changedSemGenEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changedSemGen.PromptContext.Sections[3].Content)
-	if baseSem.PromptContext.Sections[3].Content[:semEnds[0]] != changedSemGen.PromptContext.Sections[3].Content[:changedSemGenEnds[0]] {
-		t.Fatal("validationGenerationContexts change invalidated semantic authority header m3[0]")
-	}
-	if baseSem.PromptContext.Sections[3].Content[:semEnds[1]] == changedSemGen.PromptContext.Sections[3].Content[:changedSemGenEnds[1]] {
-		t.Fatal("validationGenerationContexts change did not update m3[1]")
+	changedSemGenEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changedSemGen.PromptContext.Sections[4].Content)
+	if baseSem.PromptContext.Sections[4].Content[:semEnds[0]] == changedSemGen.PromptContext.Sections[4].Content[:changedSemGenEnds[0]] {
+		t.Fatal("validationGenerationContexts change did not update semantic authority prefix")
 	}
 }

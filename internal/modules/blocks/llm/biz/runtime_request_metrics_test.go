@@ -68,7 +68,7 @@ func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T
 	if !hasSoul {
 		t.Fatalf("C2.capability-contract metrics missing included soul component: %+v", c2Metrics.Components)
 	}
-	c4SemMetrics := runtimeProviderContextSectionMetrics(semPrompt.PromptContext.Sections[4], semPrompt.PromptContext)
+	c4SemMetrics := runtimeProviderContextSectionMetrics(findPromptSection(t, semPrompt.PromptContext, "C4.semantic-tail"), semPrompt.PromptContext)
 	foundSemExcluded := false
 	for _, comp := range c4SemMetrics.Components {
 		if comp.Path == "changeReview" && comp.Applicability == "excluded" && comp.Reason == "non_work_review_semantic_stage_excludes_change_review" {
@@ -80,7 +80,7 @@ func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T
 	}
 
 	_, candPrompt, _ := candidateBodyReferenceFixture(t, false)
-	c4CandMetrics := runtimeProviderContextSectionMetrics(candPrompt.PromptContext.Sections[4], candPrompt.PromptContext)
+	c4CandMetrics := runtimeProviderContextSectionMetrics(findPromptSection(t, candPrompt.PromptContext, "C4.execution-tail"), candPrompt.PromptContext)
 	foundCandExcluded := false
 	for _, comp := range c4CandMetrics.Components {
 		if comp.Path == "changeReview" && comp.Applicability == "excluded" && comp.Reason == "non_assessment_stage_consumes_sealed_task_not_change_review" {

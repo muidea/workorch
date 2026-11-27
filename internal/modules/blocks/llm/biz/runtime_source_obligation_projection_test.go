@@ -97,10 +97,7 @@ func TestRuntimeSourceObligationProviderPreservesExactC1AndC3(t *testing.T) {
 	if !runtimecontract.SameRuntimeSourceObligationInventory(definition.SourceObligations, request.SemanticContext.Definition.SourceObligations) {
 		t.Fatal("C1 lost exact immutable source inventory")
 	}
-	var authority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-		t.Fatal(err)
-	}
+	authority := mustParseSemanticC3(t, provider.PromptContext)
 	requirement := authority.Manifest.ProofObligations[0].ValidationProofRequirement
 	if len(requirement.SourceObligationChecks[0].ProjectDesigns) != 1 || requirement.SourceObligationChecks[0].ProjectDesigns[0].Decision != " Original project rule\r\n" || requirement.SourceObligationChecks[0].ProjectDesigns[0].VerificationBasis != " Independent expected outcome\t " {
 		t.Fatal("C3 lost exact project design")
@@ -123,7 +120,9 @@ func TestRuntimeSourceObligationProviderPreservesExactC1AndC3(t *testing.T) {
 	if err == nil || rejected.ContextBudget == nil || !rejected.ContextBudget.OverBudget {
 		t.Fatal("source inventory silently bypassed provider ceiling")
 	}
-	if rejected.PromptContext.Sections[1].Content != provider.PromptContext.Sections[1].Content || rejected.PromptContext.Sections[3].Content != provider.PromptContext.Sections[3].Content {
+	if rejected.PromptContext.Sections[1].Content != provider.PromptContext.Sections[1].Content ||
+		rejected.PromptContext.Sections[3].Content != provider.PromptContext.Sections[3].Content ||
+		rejected.PromptContext.Sections[4].Content != provider.PromptContext.Sections[4].Content {
 		t.Fatal("budget refusal silently truncated exact source material")
 	}
 }
@@ -149,10 +148,7 @@ func TestRuntimeSourceObligationProviderRejectsOmittedAndChangedPreimages(t *tes
 				data, _ := json.Marshal(projection)
 				provider.PromptContext.Sections[1].Content = string(data)
 			} else {
-				var projection runtimeSemanticAuthorityProjection
-				if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &projection); err != nil {
-					t.Fatal(err)
-				}
+				projection := mustParseSemanticC3(t, provider.PromptContext)
 				requirement := projection.Manifest.ProofObligations[0].ValidationProofRequirement
 				switch name {
 				case "C3 missing B":
@@ -162,8 +158,7 @@ func TestRuntimeSourceObligationProviderRejectsOmittedAndChangedPreimages(t *tes
 				case "C3 altered declaration":
 					requirement.SourceObligationChecks[0].Declaration = "验证 A"
 				}
-				data, _ := json.Marshal(projection)
-				provider.PromptContext.Sections[3].Content = string(data)
+				setSemanticC3(t, provider.PromptContext, projection)
 			}
 			if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext); err == nil {
 				t.Fatal("incomplete or altered exact source preimage admitted")
@@ -200,12 +195,12 @@ func TestRuntimeSourceObligationProviderCorrectionPreservesC0ThroughC3(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for n := 0; n <= 3; n++ {
+	for n := 0; n <= 4; n++ {
 		if before.PromptContext.Sections[n].Content != after.PromptContext.Sections[n].Content {
 			t.Fatalf("same-contract correction changed C%d", n)
 		}
 	}
-	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash || before.ContextBudget.CachePlan.RenderedStablePrefixHash != after.ContextBudget.CachePlan.RenderedStablePrefixHash || before.PromptContext.Sections[4].Content == after.PromptContext.Sections[4].Content {
+	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash || before.ContextBudget.CachePlan.RenderedStablePrefixHash != after.ContextBudget.CachePlan.RenderedStablePrefixHash || before.PromptContext.Sections[5].Content == after.PromptContext.Sections[5].Content {
 		t.Fatal("correction failed to preserve exact prefix and update C4")
 	}
 }
@@ -233,7 +228,7 @@ func TestRuntimeSourceObligationProviderStablePrefixAcrossOwnerGeneration(t *tes
 			t.Fatalf("owner generation changed C%d", n)
 		}
 	}
-	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash || before.ContextBudget.CachePlan.RenderedStablePrefixHash != after.ContextBudget.CachePlan.RenderedStablePrefixHash || before.PromptContext.Sections[3].Content == after.PromptContext.Sections[3].Content {
+	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash || before.ContextBudget.CachePlan.RenderedStablePrefixHash != after.ContextBudget.CachePlan.RenderedStablePrefixHash || before.PromptContext.Sections[4].Content == after.PromptContext.Sections[4].Content {
 		t.Fatal("owner generation failed to preserve stable prefix and refresh volatile authority")
 	}
 }

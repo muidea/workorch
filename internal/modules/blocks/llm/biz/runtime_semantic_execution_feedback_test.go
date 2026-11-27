@@ -68,12 +68,12 @@ func TestRuntimeSemanticFeedbackIntegrityRejectsPostRenderMutation(t *testing.T)
 	// An ordinary proof has no repair provenance and must never receive an
 	// unrelated failure even if that packet has a self-consistent hash.
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	tail.ExecutionFeedback = []runtimecontract.RuntimeSemanticExecutionFeedback{{ReceiptRef: "unrelated"}}
 	data, _ := json.Marshal(tail)
-	provider.PromptContext.Sections[4].Content = string(data)
+	provider.PromptContext.Sections[5].Content = string(data)
 	err = validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, request.CandidateAttempt,
 		request.SemanticCorrectionObservation, request.SemanticCorrectionDirective, provider.ContextBudget, provider.PromptContext)
 	if err == nil || !strings.Contains(err.Error(), "P1.semantic_execution_feedback") {

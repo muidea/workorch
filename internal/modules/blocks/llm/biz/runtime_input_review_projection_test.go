@@ -21,7 +21,7 @@ func TestInputReviewExactCorrectionRendersOnlyInC4(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rule := range []string{"criterionText MUST be unique within each check", "one obligation with joint proofConsumerRefs", "A covered consumer cannot cancel"} {
-		if !strings.Contains(initial.PromptContext.Sections[3].Content, rule) {
+		if !strings.Contains(initial.PromptContext.Sections[4].Content, rule) {
 			t.Fatalf("missing owner rule: %s", rule)
 		}
 	}
@@ -44,7 +44,7 @@ func TestInputReviewExactCorrectionRendersOnlyInC4(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for n := 0; n <= 3; n++ {
+		for n := 0; n <= 4; n++ {
 			if initial.PromptContext.Sections[n].Content != retry.PromptContext.Sections[n].Content {
 				t.Fatalf("correction changed frozen C%d", n)
 			}
@@ -52,7 +52,7 @@ func TestInputReviewExactCorrectionRendersOnlyInC4(t *testing.T) {
 		if initial.ContextBudget.CachePlan.RenderedStablePrefixHash != retry.ContextBudget.CachePlan.RenderedStablePrefixHash {
 			t.Fatal("correction changed stable prefix")
 		}
-		tail := retry.PromptContext.Sections[4].Content
+		tail := retry.PromptContext.Sections[5].Content
 		for _, value := range []string{violation.Path, violation.Actual, violation.Required[0]} {
 			if !strings.Contains(tail, value) {
 				t.Fatalf("lost precise correction fact: %s", value)
@@ -117,10 +117,7 @@ func TestRuntimeInputReviewSelectableProtocolsHaveCompleteOrderIndependentInstru
 	if err != nil {
 		t.Fatal(err)
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, provider.PromptContext)
 	instruction := projection.OutputInstruction
 	for _, required := range []string{"For validation/input-consistency", "one independent report for EVERY exact sourceRef", "scopeContractRef/scopeRequirements"} {
 		if strings.Count(instruction, required) != 1 {
@@ -202,10 +199,7 @@ func TestRuntimeInputReviewExactSourceAndInformationStayInC3(t *testing.T) {
 	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash {
 		t.Fatal("stable cache prefix drifted")
 	}
-	var authority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(after.PromptContext.Sections[3].Content), &authority); err != nil {
-		t.Fatal(err)
-	}
+	authority := mustParseSemanticC3(t, after.PromptContext)
 	reviews := authority.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews
 	if len(reviews) != 1 || reviews[0].Files[0] != binding.InputReview.Files[0] || len(reviews[0].Information) != 1 || reviews[0].Information[0].Summary != "new bounded factual answer" {
 		t.Fatal("input content or information dropped from C3")
@@ -220,8 +214,7 @@ func TestRuntimeInputReviewExactSourceAndInformationStayInC3(t *testing.T) {
 	}
 	// Context budget processing cannot silently shorten protected review bytes.
 	authority.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0].Files[0].Content = "truncated"
-	corrupt, _ := json.Marshal(authority)
-	after.PromptContext.Sections[3].Content = string(corrupt)
+	setSemanticC3(t, after.PromptContext, authority)
 	if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, after.ContextBudget, after.PromptContext); err == nil {
 		t.Fatal("truncated review context admitted")
 	}
@@ -246,10 +239,7 @@ func TestRuntimeInputReviewV2ObligationsSchemaAndFreshContentOnlyChangeC3(t *tes
 			t.Fatalf("v2 schema lost %s", field)
 		}
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(before.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, before.PromptContext)
 	if !strings.Contains(projection.OutputInstruction, "EVERY conjunct") || !strings.Contains(projection.OutputInstruction, "cannot authorize publication") {
 		t.Fatal("v2 instruction omitted complete mapping or observation-only boundary")
 	}
@@ -268,7 +258,8 @@ func TestRuntimeInputReviewV2ObligationsSchemaAndFreshContentOnlyChangeC3(t *tes
 			t.Fatalf("v2 content changed stable C%d", i)
 		}
 	}
-	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash || before.PromptContext.Sections[3].Content == after.PromptContext.Sections[3].Content {
+	if before.ContextBudget.CachePlan.StablePrefixHash != after.ContextBudget.CachePlan.StablePrefixHash ||
+		(before.PromptContext.Sections[3].Content == after.PromptContext.Sections[3].Content && before.PromptContext.Sections[4].Content == after.PromptContext.Sections[4].Content) {
 		t.Fatal("v2 content did not preserve stable prefix and refresh exact C3")
 	}
 	if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, before.ContextBudget, before.PromptContext) == nil {
@@ -301,17 +292,13 @@ func TestRuntimeInputReviewOwnerScopeIsCompleteAndOnlyChangesC3(t *testing.T) {
 	if legacy.ContextBudget.CachePlan.StablePrefixHash != current.ContextBudget.CachePlan.StablePrefixHash {
 		t.Fatal("scope changed stable cache prefix")
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(current.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, current.PromptContext)
 	review := &projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
 	if review.ScopeContractRef != binding.InputReview.ScopeContractRef || review.ScopeRequirements != binding.InputReview.ScopeRequirements || !strings.Contains(projection.OutputInstruction, "scopeContractRef/scopeRequirements") {
 		t.Fatal("complete owner execution scope missing from review")
 	}
 	review.ScopeRequirements = ""
-	corrupt, _ := json.Marshal(projection)
-	current.PromptContext.Sections[3].Content = string(corrupt)
+	setSemanticC3(t, current.PromptContext, projection)
 	if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, current.ContextBudget, current.PromptContext) == nil {
 		t.Fatal("truncated execution scope admitted")
 	}
@@ -332,7 +319,7 @@ func TestInputReviewMinimalReferencesNativeAndPromptAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, required := range []string{"never emit checks.inputTargetRefs", "do not emit diagnosticSources.inputTargetRefs", "supportingInputTargetRefs"} {
-		if !strings.Contains(provider.PromptContext.Sections[3].Content, required) {
+		if !strings.Contains(provider.PromptContext.Sections[4].Content, required) {
 			t.Fatal("missing current provider contract:", required)
 		}
 	}
@@ -375,10 +362,7 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	var normalAuthority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(normal.PromptContext.Sections[3].Content), &normalAuthority); err != nil {
-		t.Fatal(err)
-	}
+	normalAuthority := mustParseSemanticC3(t, normal.PromptContext)
 	for _, want := range []string{
 		"proposals[i].validationInputReview, never at the top-level document root",
 		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
@@ -461,10 +445,7 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 	if normal.ContextBudget.CachePlan.StablePrefixHash != failureReq.ContextBudget.CachePlan.StablePrefixHash {
 		t.Fatal("failure review drifted stablePrefixHash")
 	}
-	var failureAuthority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(failureReq.PromptContext.Sections[3].Content), &failureAuthority); err != nil {
-		t.Fatal(err)
-	}
+	failureAuthority := mustParseSemanticC3(t, failureReq.PromptContext)
 	for _, want := range []string{
 		"proposals[i].validationInputReview (inside the proposal item, never at the top-level document root)",
 		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",

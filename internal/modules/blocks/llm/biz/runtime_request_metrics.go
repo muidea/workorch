@@ -61,11 +61,8 @@ func runtimeProviderSectionMetrics(s models.PromptSection) models.ProviderCacheS
 			m.LocalReferences = len(wire.TextRefs)
 		}
 	case "C3.semantic-authority":
-		var wire runtimeSemanticAuthorityWire
-		var p runtimeSemanticAuthorityProjection
-		if json.Unmarshal([]byte(s.Content), &wire) == nil && json.Unmarshal([]byte(s.Content), &p) == nil {
-			raw, _ := json.Marshal(runtimeSemanticAuthorityInline(p))
-			m.ExpandedBytes = len(raw)
+		var wire runtimeSemanticAuthoritySectionWire
+		if json.Unmarshal([]byte(s.Content), &wire) == nil {
 			m.LocalReferences = len(wire.SharedFileRefs) + len(wire.IntentRefs)
 		}
 	}
@@ -80,12 +77,16 @@ func runtimeMetricComponentNames(section string) map[string]bool {
 	switch section {
 	case "C1.goal-dod":
 		t = reflect.TypeFor[runtimeDefinitionWire]()
+	case "C3.semantic-shared-files":
+		t = reflect.TypeFor[runtimeSemanticSharedFilesWire]()
 	case "C3.semantic-authority":
-		t = reflect.TypeFor[runtimeSemanticAuthorityWire]()
+		t = reflect.TypeFor[runtimeSemanticAuthoritySectionWire]()
 	case "C4.semantic-tail":
 		t = reflect.TypeFor[runtimeSemanticTailProjection]()
 	case "C4.execution-tail":
 		t = reflect.TypeFor[runtimeCandidateExecutionTailProjection]()
+	case "C3.runtime-shared-context":
+		t = reflect.TypeFor[runtimeCandidateSharedContextProjection]()
 	case "C3.runtime-authority":
 		for _, name := range []string{"decision", "transaction", "outputContract", "context"} {
 			ret[name] = true
@@ -133,61 +134,95 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		m.Components = append(m.Components, component)
 	}
 	switch s.ID {
+	case "C3.semantic-authority":
+		if _, p, _, _, err := parseRuntimeSemanticC3FromPrompt(prompt); err == nil && m.LocalReferences > 0 {
+			inline := runtimeSemanticAuthorityInline(p)
+			wire := runtimeSemanticAuthoritySectionWire{
+				WorkContext:       inline.WorkContext,
+				Manifest:          inline.Manifest,
+				PlanStep:          inline.PlanStep,
+				OutputInstruction: inline.OutputInstruction,
+				Schema:            inline.Schema,
+				BatchID:           inline.BatchID,
+				BatchSequence:     inline.BatchSequence,
+				BatchCoverageIDs:  inline.BatchCoverageIDs,
+			}
+			if raw, err := json.Marshal(wire); err == nil {
+				m.ExpandedBytes = len(raw)
+			}
+		}
+	case "C3.runtime-shared-context":
+		var shared runtimeCandidateSharedContextProjection
+		if json.Unmarshal([]byte(s.Content), &shared) == nil {
+			if shared.ChangeReview != nil {
+				refsCount := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
+				if refsCount != 0 {
+					m.LocalReferences += refsCount
+					if expanded, err := expandCandidateAuthorityChangeReview(shared.ChangeReview); err == nil {
+						shared.ChangeReview.RuntimeChangeReviewContext = expanded
+						shared.ChangeReview.BaselineRefs = nil
+						shared.ChangeReview.ValueRefs = nil
+						if raw, err := json.Marshal(shared); err == nil {
+							m.ExpandedBytes = len(raw)
+						}
+					}
+				}
+			}
+			work := shared.RequiredState == rc.ConvergenceStateNeedStateChange
+			corpusReason := "sealed_state_change_source_and_dependencies"
+			if !work {
+				corpusReason = "sealed_task_consumes_bindings_and_observations_not_generation"
+			} else if len(shared.ValidationGenerationContexts) == 0 {
+				corpusReason = "no_matching_owner_generation_declaration"
+			}
+			add("validationGenerationContexts", "owner.operationAdmissibilities.validationSurfaces", corpusReason, len(shared.ValidationGenerationContexts) > 0, shared.ValidationGenerationContexts)
+			add("activation.memories", "owner.activation.memories", "explicit_activation_snapshot_no_stage_selector", len(shared.Activation.Memories) > 0, shared.Activation.Memories)
+		}
 	case "C3.runtime-authority":
 		var p struct {
-			Context        runtimeCandidateAuthorityProjection      `json:"context"`
-			OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-			Decision       json.RawMessage                          `json:"decision,omitempty"`
-			Transaction    json.RawMessage                          `json:"transaction,omitempty"`
+			Context        runtimeCandidateVolatileContextProjection `json:"context"`
+			OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+			Decision       json.RawMessage                           `json:"decision,omitempty"`
+			Transaction    json.RawMessage                           `json:"transaction,omitempty"`
 		}
 		if json.Unmarshal([]byte(s.Content), &p) == nil {
+			mergedPtr, _, _, mergeErr := runtimeCandidateAuthorityFromPrompt(prompt)
+			hasMerged := mergeErr == nil && mergedPtr != nil
+			var merged runtimeCandidateAuthorityProjection
+			if hasMerged {
+				merged = *mergedPtr
+			}
 			recomputeExpanded := false
 			for oi := range p.OutputContract.OperationContracts {
 				if rev := p.OutputContract.OperationContracts[oi].InputRevision; rev != nil {
 					m.LocalReferences += len(rev.FileRefs)
 				}
 			}
-			if m.LocalReferences != 0 && expandRuntimeCandidateInputRevisionFiles(&p.OutputContract, p.Context.ValidationGenerationContexts) == nil {
+			if m.LocalReferences != 0 && hasMerged && expandRuntimeCandidateInputRevisionFiles(&p.OutputContract, merged.ValidationGenerationContexts) == nil {
 				recomputeExpanded = true
 			}
-			if len(p.Context.Resources.TargetSnapshotRefs) != 0 {
+			if len(p.Context.Resources.TargetSnapshotRefs) != 0 && hasMerged {
 				m.LocalReferences += len(p.Context.Resources.TargetSnapshotRefs)
-				if expandRuntimeCandidateAuthorityTargetSnapshots(&p.Context, p.OutputContract) == nil {
+				if expandRuntimeCandidateAuthorityTargetSnapshots(&merged, p.OutputContract) == nil {
+					p.Context.Resources = merged.Resources
 					p.Context.Resources.TargetSnapshotRefs, p.Context.Resources.TargetSnapshotReferenceRule = nil, ""
 					recomputeExpanded = true
-				}
-			}
-			if p.Context.ChangeReview != nil {
-				refsCount := len(p.Context.ChangeReview.BaselineRefs) + len(p.Context.ChangeReview.ValueRefs)
-				if refsCount != 0 {
-					m.LocalReferences += refsCount
-					if expanded, err := expandCandidateAuthorityChangeReview(p.Context.ChangeReview); err == nil {
-						p.Context.ChangeReview.RuntimeChangeReviewContext = expanded
-						p.Context.ChangeReview.BaselineRefs = nil
-						p.Context.ChangeReview.ValueRefs = nil
-						recomputeExpanded = true
-					}
 				}
 			}
 			if recomputeExpanded {
 				raw, _ := json.Marshal(p)
 				m.ExpandedBytes = len(raw)
 			}
-			work := p.Context.RequiredState == rc.ConvergenceStateNeedStateChange
-			reason := "sealed_state_change_source_and_dependencies"
-			if !work {
-				reason = "sealed_task_consumes_bindings_and_observations_not_generation"
+			if hasMerged {
+				work := merged.RequiredState == rc.ConvergenceStateNeedStateChange
+				preparationReason := "sealed_state_change_source_and_dependencies"
+				if !work {
+					preparationReason = "sealed_task_consumes_bindings_and_observations_not_generation"
+				} else if len(p.Context.ValidationProofPreparations) == 0 {
+					preparationReason = "no_preparation_for_selected_prospective_targets"
+				}
+				add("context.validationProofPreparations", "owner.focus.prospectiveTargets", preparationReason, len(p.Context.ValidationProofPreparations) > 0, p.Context.ValidationProofPreparations)
 			}
-			corpusReason, preparationReason := reason, reason
-			if work && len(p.Context.ValidationGenerationContexts) == 0 {
-				corpusReason = "no_matching_owner_generation_declaration"
-			}
-			if work && len(p.Context.ValidationProofPreparations) == 0 {
-				preparationReason = "no_preparation_for_selected_prospective_targets"
-			}
-			add("context.validationGenerationContexts", "owner.operationAdmissibilities.validationSurfaces", corpusReason, len(p.Context.ValidationGenerationContexts) > 0, p.Context.ValidationGenerationContexts)
-			add("context.validationProofPreparations", "owner.focus.prospectiveTargets", preparationReason, len(p.Context.ValidationProofPreparations) > 0, p.Context.ValidationProofPreparations)
-			add("context.activation.memories", "owner.activation.memories", "explicit_activation_snapshot_no_stage_selector", len(p.Context.Activation.Memories) > 0, p.Context.Activation.Memories)
 		}
 	case "C4.semantic-tail":
 		var p runtimeSemanticTailProjection
@@ -201,18 +236,11 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			}
 			changeReviewReason := "exact_current_target_mutation_corpus"
 			reviewExpanded := len(p.ChangeReviewFileRefs) == 0 && len(p.ChangeReviewBaselineRefs) == 0 && len(p.ChangeReviewValueRefs) == 0
-			for _, section := range prompt.Sections {
-				if section.ID != "C3.semantic-authority" {
-					continue
-				}
-				var authority runtimeSemanticAuthorityProjection
-				if json.Unmarshal([]byte(section.Content), &authority) != nil {
-					break
-				}
+			if _, authority, sharedRaw, _, err := parseRuntimeSemanticC3FromPrompt(prompt); err == nil {
 				if p.ChangeReview == nil && (authority.WorkContext == nil || (authority.PlanStep == rc.RuntimeSemanticPlanStepCoverageOrder && authority.Manifest.ImplementationPurpose == nil)) {
 					changeReviewReason = "non_work_review_semantic_stage_excludes_change_review"
 				}
-				reviewSources := semanticSharedFileBodySourcesFromJSON([]byte(section.Content))
+				reviewSources := semanticSharedFileBodySourcesFromJSON(sharedRaw)
 				if expandChangeReviewFiles(p.ChangeReview, p.ChangeReviewFileRefs, reviewSources) == nil && expandChangeReviewBaselinesAndValues(p.ChangeReview, p.ChangeReviewBaselineRefs, p.ChangeReviewValueRefs, reviewSources) == nil {
 					p.ChangeReviewBaselineRefs = nil
 					p.ChangeReviewValueRefs = nil
@@ -240,15 +268,11 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			}
 			changeReviewReason := "exact_current_target_mutation_corpus"
 			for _, section := range prompt.Sections {
-				if section.ID != "C3.runtime-authority" {
+				if section.ID != "C3.runtime-shared-context" {
 					continue
 				}
-				var auth struct {
-					Context struct {
-						RequiredState rc.ConvergenceState `json:"requiredState"`
-					} `json:"context"`
-				}
-				if json.Unmarshal([]byte(section.Content), &auth) == nil && !rc.RuntimeCandidateChangeReviewApplicable(auth.Context.RequiredState) && tail.ChangeReview == nil {
+				var shared runtimeCandidateSharedContextProjection
+				if json.Unmarshal([]byte(section.Content), &shared) == nil && !rc.RuntimeCandidateChangeReviewApplicable(shared.RequiredState) && tail.ChangeReview == nil {
 					changeReviewReason = "non_assessment_stage_consumes_sealed_task_not_change_review"
 				}
 			}

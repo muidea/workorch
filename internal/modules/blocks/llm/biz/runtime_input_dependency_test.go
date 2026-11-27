@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -19,10 +18,7 @@ func TestInputRevisionPurposeRetainsOwnerObservationMethodAndDeliveryWork(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	var a runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &a); err != nil {
-		t.Fatal(err)
-	}
+	a := mustParseSemanticC3(t, p.PromptContext)
 	got := a.Manifest.ImplementationPurpose.InputRevision.Binding.InputReview
 	if got.ScopeRequirements != v.Binding.InputReview.ScopeRequirements || got.ScopeContractRef != v.Binding.InputReview.ScopeContractRef {
 		t.Fatal("purpose lost the original owner's legal observation method")
@@ -33,8 +29,12 @@ func TestInputRevisionPurposeRetainsOwnerObservationMethodAndDeliveryWork(t *tes
 		}
 	}
 	got.ScopeRequirements += " altered"
-	raw, _ := json.Marshal(a)
-	p.PromptContext.Sections[3].Content = string(raw)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.PromptContext.Sections[3].Content = string(sharedRaw)
+	p.PromptContext.Sections[4].Content = string(authRaw)
 	if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext) == nil {
 		t.Fatal("rendered owner method tampering was accepted")
 	}
@@ -50,10 +50,7 @@ func TestDependencyTaskProjectionAndIntegrityUseExactOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var a runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &a); err != nil {
-		t.Fatal(err)
-	}
+	a := mustParseSemanticC3(t, p.PromptContext)
 	w := a.Manifest.ImplementationPurpose
 	if w == nil || len(w.DependencyTasks) != len(revision.Report.Checks) || w.DependencyTasks[0].TargetRef != "delivery-dependency" || w.DependencyTasks[0].PresentInOwnerManifest {
 		t.Fatal("dependency projection omitted current owner membership")
@@ -62,8 +59,12 @@ func TestDependencyTaskProjectionAndIntegrityUseExactOwnerScope(t *testing.T) {
 		t.Fatal("existing-only fixture invented prospective authority")
 	}
 	w.DependencyTasks[0].CandidatePolicies = []rc.RuntimeOperationTargetPolicy{rc.RuntimeOperationTargetPolicyProspectiveOwnerTarget}
-	raw, _ := json.Marshal(a)
-	p.PromptContext.Sections[3].Content = string(raw)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.PromptContext.Sections[3].Content = string(sharedRaw)
+	p.PromptContext.Sections[4].Content = string(authRaw)
 	if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext) == nil {
 		t.Fatal("provider projection forged dependency eligibility")
 	}

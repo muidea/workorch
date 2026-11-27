@@ -92,7 +92,7 @@ func assertRuntimeSectionCacheWire(t *testing.T, request llmmodels.ProviderReque
 			t.Fatal("wire changed protected section")
 		}
 	}
-	if len(sectionLogicalC3PrefixEnds(request.PromptContext.Sections[3].ID, request.PromptContext.Sections[3].Content)) < 2 {
+	if len(sectionLogicalC3PrefixEnds(request.PromptContext.Sections[4].ID, request.PromptContext.Sections[4].Content)) < 2 {
 		t.Fatal("missing logical C3 cache prefix boundary")
 	}
 }
@@ -109,7 +109,7 @@ func TestRuntimeSemanticUsesIsolatedSectionCacheWithoutMovingVolatileState(t *te
 	value := *base.PromptContext
 	copy.PromptContext = &value
 	copy.PromptContext.Sections = append([]llmmodels.PromptSection(nil), base.PromptContext.Sections...)
-	for _, i := range []int{3, 4, 5} {
+	for _, i := range []int{3, 4, 5, 6} {
 		copy.PromptContext.Sections[i].Content += " volatile observation"
 		if responsesPromptCacheKey(copy) != before {
 			t.Fatal("volatile state changed cache key")
@@ -144,7 +144,7 @@ func TestRuntimeCacheNamespacePreservesExactDynamicSchemaAndAdmission(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Schema == second.Schema || first.PromptContext.Sections[3].Content == second.PromptContext.Sections[3].Content {
+	if first.Schema == second.Schema || first.PromptContext.Sections[4].Content == second.PromptContext.Sections[4].Content {
 		t.Fatal("test must exercise different exact schema and volatile authority")
 	}
 	if responsesPromptCacheKey(first) != responsesPromptCacheKey(second) {
@@ -259,18 +259,14 @@ func TestRuntimeGenerationContextIntegrityRejectsLostForgedAndForeignSource(t *t
 			case "invented source":
 				expected.Resources.OperationAdmissibilities = nil
 			}
-			data, err := json.Marshal(struct {
-				Context  runtimeCandidateAuthorityProjection `json:"context"`
-				Decision struct{ FocusRef string }           `json:"decision"`
-			}{Context: actual, Decision: struct{ FocusRef string }{"context.focus"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			prompt := *provider.PromptContext
-			prompt.Sections = append([]llmmodels.PromptSection(nil), prompt.Sections...)
-			prompt.Sections[3].Content = string(data)
+			candProvider := provider
+			candPrompt := *provider.PromptContext
+			candPrompt.Sections = append([]llmmodels.PromptSection(nil), candPrompt.Sections...)
+			candProvider.PromptContext = &candPrompt
+			tailBytes, _ := json.Marshal(buildRuntimeCandidateExecutionTailProjection(expected, 0, nil, runtimecontract.RuntimeCandidateContractManifest{}, nil))
+			setCandidateFixtureSections(&candProvider, actual, runtimeCandidateOutputContractProjection{}, string(tailBytes))
 			budget := *provider.ContextBudget
-			err = validateRuntimeCandidateContextIntegrity(semantic.SemanticContext.Definition, expected, runtimecontract.RuntimeCandidateContractManifest{}, 0, nil, &budget, &prompt)
+			err = validateRuntimeCandidateContextIntegrity(semantic.SemanticContext.Definition, expected, runtimecontract.RuntimeCandidateContractManifest{}, 0, nil, &budget, &candPrompt)
 			if (err == nil) != (scenario == "unchanged") {
 				t.Fatalf("integrity result for %s: %v", scenario, err)
 			}
@@ -293,12 +289,19 @@ func TestRuntimeGenerationContextIntegrityRejectsLostForgedAndForeignSource(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, err = json.Marshal(runtimeSemanticAuthorityProjection{ContextEncoding: runtimecontract.RuntimeSemanticContextEncoding, Manifest: projection, Schema: compactSemanticPlanPromptSchema([]byte(schema)), OutputInstruction: runtimeSemanticOutputInstruction(semantic.SemanticContext, manifest)})
+			semAuthority := mustParseSemanticC3(t, provider.PromptContext)
+			semAuthority.Manifest = projection
+			semAuthority.Schema = compactSemanticPlanPromptSchema([]byte(schema))
+			semAuthority.OutputInstruction = runtimeSemanticOutputInstruction(semantic.SemanticContext, manifest)
+			sharedBytes, authBytes, err := marshalRuntimeSemanticC3(semAuthority)
 			if err != nil {
 				t.Fatal(err)
 			}
-			prompt.Sections[3].Content = string(data)
-			err = validateRuntimeSemanticContextIntegrity(semantic.SemanticContext, manifest, 0, nil, nil, &budget, &prompt)
+			semPrompt := *provider.PromptContext
+			semPrompt.Sections = append([]llmmodels.PromptSection(nil), semPrompt.Sections...)
+			semPrompt.Sections[3].Content = string(sharedBytes)
+			semPrompt.Sections[4].Content = string(authBytes)
+			err = validateRuntimeSemanticContextIntegrity(semantic.SemanticContext, manifest, 0, nil, nil, &budget, &semPrompt)
 			if (err == nil) != (scenario == "unchanged") {
 				t.Fatalf("semantic integrity result for %s: %v", scenario, err)
 			}

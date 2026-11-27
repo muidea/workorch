@@ -64,10 +64,7 @@ func TestSemanticSchemaIntegrityRejectsRenderedLossOrMutation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, p.PromptContext)
 			switch field {
 			case "missing":
 				authority.Schema = nil
@@ -76,8 +73,7 @@ func TestSemanticSchemaIntegrityRejectsRenderedLossOrMutation(t *testing.T) {
 			case "foreign":
 				authority.Schema = json.RawMessage(`{"const":"foreign workspace"}`)
 			}
-			body, _ := json.Marshal(authority)
-			p.PromptContext.Sections[3].Content = string(body)
+			setSemanticC3(t, p.PromptContext, authority)
 			err = validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, r.CandidateAttempt, r.SemanticCorrectionObservation, r.SemanticCorrectionDirective, p.ContextBudget, p.PromptContext)
 			if err == nil || !strings.Contains(err.Error(), "P0.semantic_output_schema") {
 				t.Fatalf("schema corruption accepted: %v", err)

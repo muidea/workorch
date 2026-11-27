@@ -52,7 +52,7 @@ type runtimeCandidateActivationProjection struct {
 	Continuation       *runtimecontract.RuntimeContinuationContext   `json:"continuation,omitempty"`
 }
 
-const candidateChangeReviewRef = "C3.context.changeReview"
+const candidateChangeReviewRef = "C3.runtime-shared-context.changeReview"
 
 type runtimeCandidateChangeReviewWire struct {
 	*runtimecontract.RuntimeChangeReviewContext
@@ -85,6 +85,76 @@ func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire
 		return nil, err
 	}
 	return cr, nil
+}
+
+type runtimeCandidateSharedContextProjection struct {
+	WorkspaceID                  common.WorkspaceID                             `json:"workspaceId"`
+	RunID                        common.RunID                                   `json:"runId"`
+	DefinitionRevision           string                                         `json:"definitionRevision"`
+	RequiredState                runtimecontract.ConvergenceState               `json:"requiredState"`
+	Activation                   runtimeCandidateActivationProjection           `json:"activation"`
+	ValidationGenerationContexts []runtimeValidationGenerationContextProjection `json:"validationGenerationContexts,omitempty"`
+	ChangeReview                 *runtimeCandidateChangeReviewWire              `json:"changeReview,omitempty"`
+}
+
+type runtimeCandidateVolatileContextProjection struct {
+	ImplementationIntent        *runtimecontract.RuntimeImplementationWorkIntentBinding `json:"implementationIntent,omitempty"`
+	EvidenceRevision            string                                                  `json:"evidenceRevision"`
+	Focus                       runtimecontract.CoverageFocus                           `json:"focus"`
+	RequiredEffectScopes        []runtimecontract.RuntimeEffectScope                    `json:"requiredEffectScopes,omitempty"`
+	RequiredEvidenceKinds       []string                                                `json:"requiredEvidenceKinds,omitempty"`
+	RepairDirective             *runtimeCandidateRepairAuthorityProjection              `json:"repairDirective,omitempty"`
+	AllowedEvidenceRefs         []string                                                `json:"allowedAcceptedEvidenceRefs,omitempty"`
+	ValidationProofPreparations []runtimeSemanticNativeCheckAttestationProjection       `json:"validationProofPreparations,omitempty"`
+	Resources                   runtimeCandidateAuthorityResourceProjection             `json:"resources"`
+	TargetSelectionInstruction  string                                                  `json:"targetSelectionInstruction,omitempty"`
+}
+
+func splitRuntimeCandidateAuthorityContext(p runtimeCandidateAuthorityProjection) (runtimeCandidateSharedContextProjection, runtimeCandidateVolatileContextProjection) {
+	shared := runtimeCandidateSharedContextProjection{
+		WorkspaceID:                  p.WorkspaceID,
+		RunID:                        p.RunID,
+		DefinitionRevision:           p.DefinitionRevision,
+		RequiredState:                p.RequiredState,
+		Activation:                   p.Activation,
+		ValidationGenerationContexts: p.ValidationGenerationContexts,
+		ChangeReview:                 p.ChangeReview,
+	}
+	volatile := runtimeCandidateVolatileContextProjection{
+		ImplementationIntent:        p.ImplementationIntent,
+		EvidenceRevision:            p.EvidenceRevision,
+		Focus:                       p.Focus,
+		RequiredEffectScopes:        p.RequiredEffectScopes,
+		RequiredEvidenceKinds:       p.RequiredEvidenceKinds,
+		RepairDirective:             p.RepairDirective,
+		AllowedEvidenceRefs:         p.AllowedEvidenceRefs,
+		ValidationProofPreparations: p.ValidationProofPreparations,
+		Resources:                   p.Resources,
+		TargetSelectionInstruction:  p.TargetSelectionInstruction,
+	}
+	return shared, volatile
+}
+
+func mergeRuntimeCandidateAuthorityContext(shared runtimeCandidateSharedContextProjection, volatile runtimeCandidateVolatileContextProjection) runtimeCandidateAuthorityProjection {
+	return runtimeCandidateAuthorityProjection{
+		ImplementationIntent:         volatile.ImplementationIntent,
+		ValidationGenerationContexts: shared.ValidationGenerationContexts,
+		ChangeReview:                 shared.ChangeReview,
+		WorkspaceID:                  shared.WorkspaceID,
+		RunID:                        shared.RunID,
+		DefinitionRevision:           shared.DefinitionRevision,
+		EvidenceRevision:             volatile.EvidenceRevision,
+		Focus:                        volatile.Focus,
+		RequiredState:                shared.RequiredState,
+		RequiredEffectScopes:         volatile.RequiredEffectScopes,
+		RequiredEvidenceKinds:        volatile.RequiredEvidenceKinds,
+		RepairDirective:              volatile.RepairDirective,
+		AllowedEvidenceRefs:          volatile.AllowedEvidenceRefs,
+		ValidationProofPreparations:  volatile.ValidationProofPreparations,
+		Resources:                    volatile.Resources,
+		TargetSelectionInstruction:   volatile.TargetSelectionInstruction,
+		Activation:                   shared.Activation,
+	}
 }
 
 // runtimeCandidateAuthorityProjection is C3: the current sealed authority
@@ -785,7 +855,7 @@ func runtimeCandidateChangeReviewInstruction(c *runtimecontract.RuntimeChangeRev
 	if c == nil {
 		return ""
 	}
-	return "C4.changeReviewRef points to the complete C3.context.changeReview object (with its internal changeReviewBaselineRefs and changeReviewValueRefs)." + runtimeChangeReviewCoreResponsibility
+	return "C4.changeReviewRef points to the complete C3.runtime-shared-context.changeReview object (with its internal changeReviewBaselineRefs and changeReviewValueRefs)." + runtimeChangeReviewCoreResponsibility
 }
 
 func runtimeChangeReviewInstruction(c *runtimecontract.RuntimeChangeReviewContext) string {

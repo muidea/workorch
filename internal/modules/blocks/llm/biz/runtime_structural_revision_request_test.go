@@ -54,15 +54,12 @@ func TestStructuralRevisionPurposeAndProofRequestRoundtrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, p.PromptContext)
 			work := semanticLocalWork(&authority, -1)
 			if !purpose {
 				work = semanticLocalWork(&authority, 0)
 			}
-			if work == nil || work.InputCoverageRevisionTasks != nil || work.InputRevision == nil || work.InputRevision.Report != nil || work.InputRevision.Observation == nil || work.TerminalEvidenceCredit || strings.Contains(p.PromptContext.Sections[3].Content, "inputCoverageRevisionTasks") {
+			if work == nil || work.InputCoverageRevisionTasks != nil || work.InputRevision == nil || work.InputRevision.Report != nil || work.InputRevision.Observation == nil || work.TerminalEvidenceCredit || strings.Contains(p.PromptContext.Sections[4].Content, "inputCoverageRevisionTasks") {
 				t.Fatal("structural request invented semantic findings or lost original observation")
 			}
 			expected, err := runtimeSemanticManifestForProvider(r.SemanticManifest, r.SemanticContext.PlanStep, r.SemanticContext.BatchCoverageWorkItemIDs)
@@ -72,10 +69,7 @@ func TestStructuralRevisionPurposeAndProofRequestRoundtrip(t *testing.T) {
 			// Real missing and altered structural facts must still fail closed.
 			for _, kind := range []string{"observation", "file", "diagnostic", "invented_task"} {
 				t.Run(kind, func(t *testing.T) {
-					var bad runtimeSemanticAuthorityProjection
-					if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &bad); err != nil {
-						t.Fatal(err)
-					}
+					bad := mustParseSemanticC3(t, p.PromptContext)
 					w := semanticLocalWork(&bad, -1)
 					if !purpose {
 						w = semanticLocalWork(&bad, 0)
@@ -90,13 +84,9 @@ func TestStructuralRevisionPurposeAndProofRequestRoundtrip(t *testing.T) {
 					case "invented_task":
 						w.InputCoverageRevisionTasks = []runtimeInputCoverageRevisionTask{{RequiredCheckRef: "invented"}}
 					}
-					raw, err := json.Marshal(bad)
-					if err != nil {
-						t.Fatal(err)
-					}
 					prompt := *p.PromptContext
 					prompt.Sections = append(prompt.Sections[:0:0], p.PromptContext.Sections...)
-					prompt.Sections[3].Content = string(raw)
+					setSemanticC3(t, &prompt, bad)
 					if validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, &prompt) == nil {
 						t.Fatal("corrupt structural preimage passed integrity")
 					}

@@ -105,6 +105,32 @@ type inventoryJSONView []byte
 
 func (v *inventoryJSONView) UnmarshalJSON(raw []byte) error { *v = raw; return nil }
 
+func decodeRunPreparationEnvelopeFromPersistenceWire(wire runInventoryPersistenceWire) (*run.RunPreparationEnvelope, error) {
+	item := run.Run(wire.runInventoryPersistenceAlias)
+	for _, field := range []struct {
+		raw  inventoryJSONView
+		dest any
+	}{
+		{wire.RuntimeBootstrap, &item.RuntimeBootstrap},
+		{wire.ReplacementIntent, &item.ReplacementIntent},
+		{wire.RetiredReplacementIntents, &item.RetiredReplacementIntents},
+		{wire.ExecutionIntentReceipts, &item.ExecutionIntentReceipts},
+	} {
+		trimmed := bytes.TrimSpace(field.raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		if err := decodeCurrentJSON(trimmed, field.dest); err != nil {
+			return nil, err
+		}
+	}
+	env, err := run.PreparationEnvelopeFromRun(&item)
+	if err != nil {
+		return nil, err
+	}
+	return &env, nil
+}
+
 func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalImage, error) {
 	var wire runInventoryPersistenceWire
 	if err := decodeCurrentJSON(raw, &wire); err != nil {
@@ -148,6 +174,9 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 			State:     selected.State,
 			Recovery:  run.ReplacementRecoveryLease{State: selected.Recovery.State},
 		}
+	}
+	if env, envErr := decodeRunPreparationEnvelopeFromPersistenceWire(wire); envErr == nil {
+		image.envelope = env
 	}
 	state := bytes.TrimSpace(wire.RuntimeState)
 	image.hasState = len(state) != 0 && !bytes.Equal(state, []byte("null"))
@@ -284,6 +313,9 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 			image, err := readRunInventoryPhysicalImage(raw)
 			if err != nil {
 				return nil, fmt.Errorf("load Run %q inventory: %w", id, err)
+			}
+			if image.metadata.ID != id {
+				image.envelope = nil
 			}
 			physical[id] = image
 		}

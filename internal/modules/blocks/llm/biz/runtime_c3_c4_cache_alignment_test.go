@@ -397,8 +397,8 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 			t.Fatalf("request %d prompt_cache_key = %q, want single shared key %q", i, key, cacheKey)
 		}
 		if i > 0 {
-			var auth runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &auth); err != nil {
+			_, auth, _, _, err := parseRuntimeSemanticC3FromPrompt(p.PromptContext)
+			if err != nil {
 				t.Fatalf("unmarshal C3 request %d: %v", i, err)
 			}
 			if len(auth.Schema) == 0 || !strings.Contains(string(auth.Schema), `"validationInputReview"`) {
@@ -407,8 +407,10 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 		}
 	}
 
-	// Verify byte-for-byte wire prefix alignment through prd/spec.md inside C3.sharedFiles
-	// across coverage_order(work), proof_batch(cwi-001), and proof_batch(cwi-002).
+	// Verify byte-for-byte wire prefix alignment through prd/spec.md inside C3.semantic-shared-files
+	// across coverage_order(work), proof_batch(cwi-001), and proof_batch(cwi-002),
+	// and verify consecutive semantic requests with identical sharedFiles keep identical messages[0..3]
+	// and WireCachePrefixes[1] (MessageIndex=3, BlockIndex=0) while messages[4] (C3.semantic-authority) differs.
 	encodedSpec, _ := json.Marshal(fx.specBody)
 	doubleEncodedSpec, _ := json.Marshal(string(encodedSpec))
 	wireSpec := doubleEncodedSpec[1 : len(doubleEncodedSpec)-1]
@@ -422,56 +424,87 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 			t.Fatalf("wire %d shared prefix with coverage_order(work) diverged before end of prd/spec.md (%d bytes)", i, sharedThroughSpecEnd)
 		}
 	}
+	nextProof := requests[1]
+	nextProof.SemanticContext = requests[1].SemanticContext.Clone()
+	nextProof.SemanticContext.BatchID = "batch-1-follow-up"
+	nextProof.SemanticContext.BatchSequence = 9
+	refreshSemanticProgressForTest(t, &nextProof)
+	nextProofP, err := runtimeSemanticPlanProviderRequest(nextProof)
+	if err != nil {
+		t.Fatalf("render consecutive semantic request: %v", err)
+	}
+	msgsProof1 := sectionMessages(providers[1], false)
+	msgsNextProof := sectionMessages(nextProofP, false)
+	if !reflect.DeepEqual(msgsProof1[:4], msgsNextProof[:4]) {
+		t.Fatal("consecutive semantic requests with identical sharedFiles diverged in messages[0..3]")
+	}
+	if reflect.DeepEqual(msgsProof1[4], msgsNextProof[4]) {
+		t.Fatal("consecutive semantic requests unexpectedly had identical messages[4] (C3.semantic-authority)")
+	}
+	bProof1 := cloneProviderContextBudget(providers[1].ContextBudget)
+	bNextProof := cloneProviderContextBudget(nextProofP.ContextBudget)
+	observeResponsesCacheWire(bProof1, responsesRequest{Model: providers[1].Model, Input: wires[1], PromptCacheKey: responsesPromptCacheKey(providers[1])})
+	observeResponsesCacheWire(bNextProof, responsesRequest{Model: nextProofP.Model, Input: responsesWireInputForRequest(&nextProofP), PromptCacheKey: responsesPromptCacheKey(nextProofP)})
+	if len(bProof1.WireCachePrefixes) < 2 || len(bNextProof.WireCachePrefixes) < 2 ||
+		bProof1.WireCachePrefixes[1].MessageIndex != 3 || bProof1.WireCachePrefixes[1].BlockIndex != 0 ||
+		bProof1.WireCachePrefixes[1].Hash != bNextProof.WireCachePrefixes[1].Hash {
+		t.Fatalf("consecutive semantic WireCachePrefixes[1] drifted: p1=%+v next=%+v", bProof1.WireCachePrefixes, bNextProof.WireCachePrefixes)
+	}
 
-	// Verify logical C3 prefix ends[:2] (sharedFiles + manifest through validationGenerationContexts)
-	// are byte-for-byte identical between proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review),
+	// Verify logical C3 prefix ends[0] (manifest through validationGenerationContexts inside C3.semantic-authority)
+	// is byte-for-byte identical between proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review),
 	// while sectionMessages emits single-block message items for implicit prefix caching.
 	msgsProof2 := sectionMessages(providers[2], false)
 	msgsFailure := sectionMessages(providers[3], false)
 	assertSingleBlockMessageLayout(t, msgsProof2)
 	assertSingleBlockMessageLayout(t, msgsFailure)
-	endsProof2 := sectionLogicalC3PrefixEnds(providers[2].PromptContext.Sections[3].ID, providers[2].PromptContext.Sections[3].Content)
-	endsFailure := sectionLogicalC3PrefixEnds(providers[3].PromptContext.Sections[3].ID, providers[3].PromptContext.Sections[3].Content)
-	if len(endsProof2) != 3 || len(endsFailure) != 3 {
-		t.Fatalf("unexpected logical C3 boundaries proof2=%v failure=%v, want 3", endsProof2, endsFailure)
+	endsProof2 := sectionLogicalC3PrefixEnds(providers[2].PromptContext.Sections[4].ID, providers[2].PromptContext.Sections[4].Content)
+	endsFailure := sectionLogicalC3PrefixEnds(providers[3].PromptContext.Sections[4].ID, providers[3].PromptContext.Sections[4].Content)
+	if len(endsProof2) != 2 || len(endsFailure) != 2 {
+		t.Fatalf("unexpected logical C3.semantic-authority boundaries proof2=%v failure=%v, want 2", endsProof2, endsFailure)
 	}
-	if providers[2].PromptContext.Sections[3].Content[:endsProof2[1]] != providers[3].PromptContext.Sections[3].Content[:endsFailure[1]] {
+	if providers[2].PromptContext.Sections[4].Content[:endsProof2[0]] != providers[3].PromptContext.Sections[4].Content[:endsFailure[0]] {
 		t.Fatal("proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review) diverged before coverageItems/proofObligations")
 	}
 
-	// Fail-closed tamper checks on C3.semantic-authority.
+	// Fail-closed tamper checks across C3.semantic-shared-files & C3.semantic-authority.
 	tamperCases := []struct {
-		name   string
-		mutate func(*jsonMap)
+		name      string
+		sectionID string
+		mutate    func(shared *jsonMap, auth *jsonMap)
 	}{
-		{"orphan sharedFile", func(m *jsonMap) { m.appendSharedFile("workorch_validation/orphan_test.go", "orphan content") }},
-		{"unsorted sharedFiles", func(m *jsonMap) { m.reverseSharedFiles() }},
-		{"wrong hash", func(m *jsonMap) { m.setSharedFileHash(0, "wrong-hash") }},
-		{"wrong target", func(m *jsonMap) { m.setSharedFileTarget(0, "wrong-target.txt") }},
-		{"missing ref", func(m *jsonMap) { m.popSharedFileRef() }},
-		{"duplicate slot", func(m *jsonMap) { m.duplicateFirstSharedFileRef() }},
-		{"mixed inline+ref", func(m *jsonMap) { m.restoreFirstGenerationInlineContent() }},
+		{"orphan sharedFile", "C3.semantic-shared-files", func(shared, _ *jsonMap) {
+			shared.appendSharedFile("workorch_validation/orphan_test.go", "orphan content")
+		}},
+		{"unsorted sharedFiles", "C3.semantic-shared-files", func(shared, _ *jsonMap) { shared.reverseSharedFiles() }},
+		{"wrong hash", "C3.semantic-shared-files", func(shared, _ *jsonMap) { shared.setSharedFileHash(0, "wrong-hash") }},
+		{"wrong target", "C3.semantic-shared-files", func(shared, _ *jsonMap) { shared.setSharedFileTarget(0, "wrong-target.txt") }},
+		{"unexpected field in shared", "C3.semantic-shared-files", func(shared, auth *jsonMap) { shared.raw["manifest"] = auth.raw["manifest"] }},
+		{"missing ref", "C3.semantic-authority", func(_, auth *jsonMap) { auth.popSharedFileRef() }},
+		{"duplicate slot", "C3.semantic-authority", func(_, auth *jsonMap) { auth.duplicateFirstSharedFileRef() }},
+		{"mixed inline+ref", "C3.semantic-authority", func(shared, auth *jsonMap) { auth.restoreFirstGenerationInlineContentFrom(shared) }},
+		{"hoisted sharedFiles in authority", "C3.semantic-authority", func(shared, auth *jsonMap) { auth.raw["sharedFiles"] = shared.raw["sharedFiles"] }},
 	}
 	for _, tc := range tamperCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
 			cloned := cloneProviderRequestForTest(providers[2])
-			rawMap := newJSONMap(t, []byte(cloned.PromptContext.Sections[3].Content))
-			tc.mutate(rawMap)
-			tamperedBytes := rawMap.marshal(t)
-			cloned.PromptContext.Sections[3].Content = string(tamperedBytes)
+			sharedMap := newJSONMap(t, []byte(cloned.PromptContext.Sections[3].Content))
+			authMap := newJSONMap(t, []byte(cloned.PromptContext.Sections[4].Content))
+			tc.mutate(sharedMap, authMap)
+			cloned.PromptContext.Sections[3].Content = string(sharedMap.marshal(t))
+			cloned.PromptContext.Sections[4].Content = string(authMap.marshal(t))
 
-			var wireAuth runtimeSemanticAuthorityProjection
-			unmarshalErr := json.Unmarshal(tamperedBytes, &wireAuth)
+			_, _, unmarshalErr := unmarshalRuntimeSemanticC3([]byte(cloned.PromptContext.Sections[3].Content), []byte(cloned.PromptContext.Sections[4].Content))
 			integrityErr := validateRuntimeSemanticContextIntegrity(
 				requests[2].SemanticContext, requests[2].SemanticManifest, requests[2].CandidateAttempt,
 				requests[2].SemanticCorrectionObservation, requests[2].SemanticCorrectionDirective,
 				cloned.ContextBudget, cloned.PromptContext,
 			)
 			if unmarshalErr == nil && integrityErr == nil {
-				t.Fatalf("tampered C3 (%s) was neither rejected at decode nor integrity gate", tc.name)
+				t.Fatalf("tampered %s (%s) was neither rejected at decode nor integrity gate", tc.sectionID, tc.name)
 			}
 			if integrityErr == nil {
-				t.Fatalf("tampered C3 (%s) bypassed validateRuntimeSemanticContextIntegrity", tc.name)
+				t.Fatalf("tampered %s (%s) bypassed validateRuntimeSemanticContextIntegrity", tc.sectionID, tc.name)
 			}
 		})
 	}
@@ -564,11 +597,11 @@ func (m *jsonMap) duplicateFirstSharedFileRef() {
 	m.raw["sharedFileRefs"], _ = json.Marshal(refs)
 }
 
-func (m *jsonMap) restoreFirstGenerationInlineContent() {
+func (m *jsonMap) restoreFirstGenerationInlineContentFrom(shared *jsonMap) {
 	var refs []runtimeSemanticSharedFileRef
 	_ = json.Unmarshal(m.raw["sharedFileRefs"], &refs)
 	var files []runtimeSemanticSharedFile
-	_ = json.Unmarshal(m.raw["sharedFiles"], &files)
+	_ = json.Unmarshal(shared.raw["sharedFiles"], &files)
 	var manifest runtimeSemanticManifestProjection
 	_ = json.Unmarshal(m.raw["manifest"], &manifest)
 	for _, ref := range refs {
@@ -806,17 +839,15 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 		t.Fatal("consecutive assessments drifted StablePrefixHash")
 	}
 
-	var auth1 struct {
-		Context runtimeCandidateAuthorityProjection `json:"context"`
+	var shared1 runtimeCandidateSharedContextProjection
+	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[3].Content), &shared1); err != nil {
+		t.Fatalf("unmarshal C3 shared context: %v", err)
 	}
-	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[3].Content), &auth1); err != nil {
-		t.Fatalf("unmarshal C3: %v", err)
-	}
-	if auth1.Context.ChangeReview == nil || len(auth1.Context.ChangeReview.ValueRefs) == 0 {
-		t.Fatalf("expected compacted C3.context.changeReview, got %+v", auth1.Context.ChangeReview)
+	if shared1.ChangeReview == nil || len(shared1.ChangeReview.ValueRefs) == 0 {
+		t.Fatalf("expected compacted C3.runtime-shared-context.changeReview, got %+v", shared1.ChangeReview)
 	}
 	var tail1 runtimeCandidateExecutionTailProjection
-	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[4].Content), &tail1); err != nil {
+	if err := json.Unmarshal([]byte(p1.PromptContext.Sections[5].Content), &tail1); err != nil {
 		t.Fatalf("unmarshal C4: %v", err)
 	}
 	if tail1.ChangeReviewRef != candidateChangeReviewRef || tail1.ChangeReview != nil {
@@ -827,27 +858,31 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 	msgs2 := sectionMessages(p2, false)
 	assertSingleBlockMessageLayout(t, msgs1)
 	assertSingleBlockMessageLayout(t, msgs2)
-	ends1 := sectionLogicalC3PrefixEnds(p1.PromptContext.Sections[3].ID, p1.PromptContext.Sections[3].Content)
-	ends2 := sectionLogicalC3PrefixEnds(p2.PromptContext.Sections[3].ID, p2.PromptContext.Sections[3].Content)
+	if !reflect.DeepEqual(msgs1[:4], msgs2[:4]) {
+		t.Fatal("consecutive assessments diverged in messages[0..3] (C0..C2 + C3.runtime-shared-context)")
+	}
+	if reflect.DeepEqual(msgs1[4], msgs2[4]) {
+		t.Fatal("consecutive assessments unexpectedly shared volatile C3.runtime-authority message[4]")
+	}
+	ends1 := sectionLogicalC3PrefixEnds(p1.PromptContext.Sections[4].ID, p1.PromptContext.Sections[4].Content)
+	ends2 := sectionLogicalC3PrefixEnds(p2.PromptContext.Sections[4].ID, p2.PromptContext.Sections[4].Content)
 	if len(ends1) < 2 || len(ends2) < 2 {
 		t.Fatalf("unexpected logical C3 prefix count e1=%v e2=%v", ends1, ends2)
-	}
-	if p1.PromptContext.Sections[3].Content[:ends1[0]] != p2.PromptContext.Sections[3].Content[:ends2[0]] {
-		t.Fatal("C3 activation+changeReview logical prefix drifted across consecutive assessments")
 	}
 	b1 := cloneProviderContextBudget(p1.ContextBudget)
 	b2 := cloneProviderContextBudget(p2.ContextBudget)
 	observeResponsesCacheWire(b1, responsesRequest{Model: p1.Model, Input: responsesWireInputForRequest(&p1), PromptCacheKey: responsesPromptCacheKey(p1)})
 	observeResponsesCacheWire(b2, responsesRequest{Model: p2.Model, Input: responsesWireInputForRequest(&p2), PromptCacheKey: responsesPromptCacheKey(p2)})
-	if b1.WireCacheMode != "implicit_prefix" || b1.WireCacheBreakpoints != 0 || len(b1.WireCachePrefixes) < 2 || len(b2.WireCachePrefixes) < 2 || b1.WireCachePrefixes[1].Hash != b2.WireCachePrefixes[1].Hash {
+	if b1.WireCacheMode != "implicit_prefix" || b1.WireCacheBreakpoints != 0 || len(b1.WireCachePrefixes) < 2 || len(b2.WireCachePrefixes) < 2 ||
+		b1.WireCachePrefixes[1].MessageIndex != 3 || b1.WireCachePrefixes[1].BlockIndex != 0 || b1.WireCachePrefixes[1].Hash != b2.WireCachePrefixes[1].Hash {
 		t.Fatalf("C3 activation+changeReview wire prefix drifted: b1=%+v b2=%+v", b1.WireCachePrefixes, b2.WireCachePrefixes)
 	}
 
 	mC3 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[3], p1.PromptContext)
-	if mC3.LocalReferences != len(auth1.Context.ChangeReview.BaselineRefs)+len(auth1.Context.ChangeReview.ValueRefs) || mC3.LocalReferences == 0 || mC3.ExpandedBytes <= mC3.BodyBytes {
-		t.Fatalf("unexpected C3 metrics: %+v", mC3)
+	if mC3.LocalReferences != len(shared1.ChangeReview.BaselineRefs)+len(shared1.ChangeReview.ValueRefs) || mC3.LocalReferences == 0 || mC3.ExpandedBytes <= mC3.BodyBytes {
+		t.Fatalf("unexpected C3 shared-context metrics: %+v", mC3)
 	}
-	mC4 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[4], p1.PromptContext)
+	mC4 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[5], p1.PromptContext)
 	if mC4.LocalReferences != 1 || mC4.ExpandedBytes <= mC4.BodyBytes {
 		t.Fatalf("unexpected C4 metrics: %+v", mC4)
 	}
@@ -921,7 +956,7 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 	if err := json.Unmarshal(restoredCorr.FrozenSectionMessages, &corrMsgs); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(baseMsgs[:4], corrMsgs[:4]) {
+	if !reflect.DeepEqual(baseMsgs[:5], corrMsgs[:5]) {
 		t.Fatal("attempt=1 correction modified C0..C3 physical messages")
 	}
 	if err := validateRuntimeCandidateExecutionTail(corrReq.CandidateContext, corrReq.CandidateManifest, restoredCorr.PromptContext); err != nil {
@@ -935,6 +970,8 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 		"wrong_change_review_ref",
 		"non_assessment_c3_change_review",
 		"cyclic_baseline_ref_in_c3",
+		"hoisted_activation_in_authority",
+		"unexpected_field_in_shared_context",
 	}
 	for _, tc := range tamperCases {
 		t.Run("reject_"+tc, func(t *testing.T) {
@@ -942,35 +979,30 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 			case "inline_c4_change_review":
 				bad := cloneProviderRequestForTest(p1)
 				var tail runtimeCandidateExecutionTailProjection
-				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[4].Content), &tail)
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[5].Content), &tail)
 				tail.ChangeReview = cr.Clone()
 				b, _ := json.Marshal(tail)
-				bad.PromptContext.Sections[4].Content = string(b)
+				bad.PromptContext.Sections[5].Content = string(b)
 				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
 					t.Fatal("accepted inline C4 changeReview")
 				}
 			case "missing_c3_change_review":
 				bad := cloneProviderRequestForTest(p1)
-				var auth struct {
-					Context        runtimeCandidateAuthorityProjection      `json:"context"`
-					OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-					Decision       json.RawMessage                          `json:"decision,omitempty"`
-					Transaction    json.RawMessage                          `json:"transaction,omitempty"`
-				}
-				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &auth)
-				auth.Context.ChangeReview = nil
-				b, _ := json.Marshal(auth)
+				var shared runtimeCandidateSharedContextProjection
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &shared)
+				shared.ChangeReview = nil
+				b, _ := json.Marshal(shared)
 				bad.PromptContext.Sections[3].Content = string(b)
 				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
-					t.Fatal("accepted missing C3.context.changeReview")
+					t.Fatal("accepted missing C3.runtime-shared-context.changeReview")
 				}
 			case "wrong_change_review_ref":
 				bad := cloneProviderRequestForTest(p1)
 				var tail runtimeCandidateExecutionTailProjection
-				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[4].Content), &tail)
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[5].Content), &tail)
 				tail.ChangeReviewRef = "C4.foreign"
 				b, _ := json.Marshal(tail)
-				bad.PromptContext.Sections[4].Content = string(b)
+				bad.PromptContext.Sections[5].Content = string(b)
 				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
 					t.Fatal("accepted wrong changeReviewRef")
 				}
@@ -987,19 +1019,26 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 				}
 			case "cyclic_baseline_ref_in_c3":
 				bad := cloneProviderRequestForTest(p1)
-				var auth struct {
-					Context        runtimeCandidateAuthorityProjection      `json:"context"`
-					OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-					Decision       json.RawMessage                          `json:"decision,omitempty"`
-					Transaction    json.RawMessage                          `json:"transaction,omitempty"`
-				}
-				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &auth)
-				auth.Context.ChangeReview.Changes[1].Baseline.Content = ""
-				auth.Context.ChangeReview.BaselineRefs = []runtimeChangeReviewBaselineRef{{Change: 1, SourceKind: "baseline", SourceIndex: 1}}
-				b, _ := json.Marshal(auth)
+				var shared runtimeCandidateSharedContextProjection
+				_ = json.Unmarshal([]byte(bad.PromptContext.Sections[3].Content), &shared)
+				shared.ChangeReview.Changes[1].Baseline.Content = ""
+				shared.ChangeReview.BaselineRefs = []runtimeChangeReviewBaselineRef{{Change: 1, SourceKind: "baseline", SourceIndex: 1}}
+				b, _ := json.Marshal(shared)
 				bad.PromptContext.Sections[3].Content = string(b)
 				if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, r1.CandidateContext, r1.CandidateManifest, 0, nil, bad.ContextBudget, bad.PromptContext); err == nil {
-					t.Fatal("accepted cyclic baseline ref in C3.context.changeReview")
+					t.Fatal("accepted cyclic baseline ref in C3.runtime-shared-context.changeReview")
+				}
+			case "hoisted_activation_in_authority":
+				bad := cloneProviderRequestForTest(p1)
+				bad.PromptContext.Sections[4].Content = strings.Replace(bad.PromptContext.Sections[4].Content, `"context":{`, `"context":{"activation":{},`, 1)
+				if _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
+					t.Fatal("accepted hoisted activation field in C3.runtime-authority.context")
+				}
+			case "unexpected_field_in_shared_context":
+				bad := cloneProviderRequestForTest(p1)
+				bad.PromptContext.Sections[3].Content = strings.Replace(bad.PromptContext.Sections[3].Content, `{`, `{"outputContract":{},`, 1)
+				if _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
+					t.Fatal("accepted unexpected field in C3.runtime-shared-context")
 				}
 			}
 		})
@@ -1097,15 +1136,20 @@ func TestC3CacheLayoutMultiWorkspaceIsolation(t *testing.T) {
 	}
 
 	// Swapping ws-alpha C3 into ws-beta fails integrity for both semantic and assessment paths.
-	mixedSem := cloneProviderRequestForTest(resB.semProvider)
-	mixedSem.PromptContext.Sections[3].Content = resA.semProvider.PromptContext.Sections[3].Content
-	if err := validateRuntimeSemanticContextIntegrity(resB.semReq.SemanticContext, resB.semReq.SemanticManifest, 0, nil, nil, mixedSem.ContextBudget, mixedSem.PromptContext); err == nil {
-		t.Fatal("cross-workspace semantic C3 mix was accepted")
+	mixedSemShared := cloneProviderRequestForTest(resB.semProvider)
+	mixedSemShared.PromptContext.Sections[3].Content = resA.semProvider.PromptContext.Sections[3].Content
+	if err := validateRuntimeSemanticContextIntegrity(resB.semReq.SemanticContext, resB.semReq.SemanticManifest, 0, nil, nil, mixedSemShared.ContextBudget, mixedSemShared.PromptContext); err == nil {
+		t.Fatal("cross-workspace semantic C3[3] mix was accepted")
+	}
+	mixedSemAuth := cloneProviderRequestForTest(resB.semProvider)
+	mixedSemAuth.PromptContext.Sections[4].Content = resA.semProvider.PromptContext.Sections[4].Content
+	if err := validateRuntimeSemanticContextIntegrity(resB.semReq.SemanticContext, resB.semReq.SemanticManifest, 0, nil, nil, mixedSemAuth.ContextBudget, mixedSemAuth.PromptContext); err == nil {
+		t.Fatal("cross-workspace semantic C3[4] mix was accepted")
 	}
 
 	mixedAss := cloneProviderRequestForTest(resB.assProvider)
 	mixedAss.PromptContext.Sections[3].Content = resA.assProvider.PromptContext.Sections[3].Content
 	if err := validateRuntimeCandidateContextIntegrity(resB.assReq.DefinitionContext, resB.assReq.CandidateContext, resB.assReq.CandidateManifest, 0, nil, mixedAss.ContextBudget, mixedAss.PromptContext); err == nil {
-		t.Fatal("cross-workspace assessment C3 mix was accepted")
+		t.Fatal("cross-workspace assessment C3[3] mix was accepted")
 	}
 }

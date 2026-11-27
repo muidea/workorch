@@ -93,7 +93,7 @@ func TestSemanticSharedWorkV5IntegrityAndStagePrefix(t *testing.T) {
 	if v4.definition != v5.definition || v4.capability != v5.capability || prepared.stablePrefix != legacy.stablePrefix {
 		t.Fatal("stable source prefix changed")
 	}
-	if strings.Contains(v5.tail, "完整当前业务正文") || !strings.Contains(v5.authority, "完整当前业务正文") || !strings.Contains(v5.tail, `"workContextRef":"C3.workContext"`) {
+	if strings.Contains(v5.tail, "完整当前业务正文") || !strings.Contains(v5.sharedFiles+v5.authority, "完整当前业务正文") || !strings.Contains(v5.tail, `"workContextRef":"C3.workContext"`) {
 		t.Fatal("current source omitted or duplicated")
 	}
 	provider := newRuntimeSemanticProviderRequest(request, prepared, v5)
@@ -113,8 +113,10 @@ func TestSemanticSharedWorkV5IntegrityAndStagePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v5C3 := v5.sharedFiles + "\n" + v5.authority
+	nextC3 := next.sharedFiles + "\n" + next.authority
 	lcp := 0
-	for lcp < len(v5.authority) && lcp < len(next.authority) && v5.authority[lcp] == next.authority[lcp] {
+	for lcp < len(v5C3) && lcp < len(nextC3) && v5C3[lcp] == nextC3[lcp] {
 		lcp++
 	}
 	if lcp < len(body) {
@@ -129,17 +131,15 @@ func TestSemanticSharedWorkV5IntegrityAndStagePrefix(t *testing.T) {
 				if strings.HasPrefix(s.ID, "C4.") && kind == "wrong-ref" {
 					s.Content = strings.ReplaceAll(s.Content, semanticWorkContextRef, "another-context")
 				}
-				if strings.HasPrefix(s.ID, "C3.") && (kind == "dropped-content" || kind == "altered-content") {
-					var a runtimeSemanticAuthorityProjection
-					json.Unmarshal([]byte(s.Content), &a)
-					if kind == "dropped-content" {
-						a.WorkContext.Content = nil
-					} else {
-						a.WorkContext.Content.Snapshots[0].Content = "changed"
-					}
-					raw, _ := json.Marshal(a)
-					s.Content = string(raw)
+			}
+			if kind == "dropped-content" || kind == "altered-content" {
+				a := mustParseSemanticC3(t, p.PromptContext)
+				if kind == "dropped-content" {
+					a.WorkContext.Content = nil
+				} else {
+					a.WorkContext.Content.Snapshots[0].Content = "changed"
 				}
+				setSemanticC3(t, p.PromptContext, a)
 			}
 			if kind == "unsealed-version" {
 				p.ContextBudget.RenderContractRef = "unknown"

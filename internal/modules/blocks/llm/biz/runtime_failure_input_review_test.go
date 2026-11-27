@@ -59,7 +59,7 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 		t.Fatal(err)
 	}
 	var projected runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(rendered.PromptContext.Sections[4].Content), &projected); err != nil || len(projected.ExecutionFeedback) != 1 || len(projected.ExecutionFeedback[0].Validation.CheckFailures) != 39 || !reflect.DeepEqual(projected.ExecutionFeedback[0].Validation.DiagnosticComparisons, f.Validation.DiagnosticComparisons) {
+	if err := json.Unmarshal([]byte(rendered.PromptContext.Sections[5].Content), &projected); err != nil || len(projected.ExecutionFeedback) != 1 || len(projected.ExecutionFeedback[0].Validation.CheckFailures) != 39 || !reflect.DeepEqual(projected.ExecutionFeedback[0].Validation.DiagnosticComparisons, f.Validation.DiagnosticComparisons) {
 		t.Fatal("39 failures did not reach provider unchanged", err)
 	}
 	if !reflect.DeepEqual(projected.ExecutionFeedback[0].Validation.FailedSourceInputs, f.Validation.FailedSourceInputs) {
@@ -70,10 +70,10 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 			t.Fatalf("failure review changed stable C%d", i)
 		}
 	}
-	if !strings.Contains(rendered.PromptContext.Sections[4].Content, "previous formal input review") || !strings.Contains(rendered.PromptContext.Sections[3].Content, "failureInputReviewSubjectHash") || !strings.Contains(rendered.PromptContext.Sections[4].Content, `expected 15, got 13\n        exact native continuation`) {
+	if !strings.Contains(rendered.PromptContext.Sections[5].Content, "previous formal input review") || !strings.Contains(rendered.PromptContext.Sections[4].Content, "failureInputReviewSubjectHash") || !strings.Contains(rendered.PromptContext.Sections[5].Content, `expected 15, got 13\n        exact native continuation`) {
 		t.Fatal("source or exact assertion missing")
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 5; i++ {
 		if strings.Contains(rendered.PromptContext.Sections[i].Content, "expected 15, got 13") {
 			t.Fatalf("failure body leaked into C%d", i)
 		}
@@ -118,12 +118,12 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			var tail runtimeSemanticTailProjection
-			if err := json.Unmarshal([]byte(replay.PromptContext.Sections[4].Content), &tail); err != nil {
+			if err := json.Unmarshal([]byte(replay.PromptContext.Sections[5].Content), &tail); err != nil {
 				t.Fatal(err)
 			}
 			mutate(&tail)
 			mutated, _ := json.Marshal(tail)
-			rendered.PromptContext.Sections[4].Content = string(mutated)
+			rendered.PromptContext.Sections[5].Content = string(mutated)
 			if validateRuntimeSemanticContextIntegrity(*c, *m, 0, nil, nil, rendered.ContextBudget, rendered.PromptContext) == nil {
 				t.Fatal("changed source body passed rendered integrity")
 			}

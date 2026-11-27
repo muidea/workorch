@@ -15,6 +15,25 @@ import (
 // The reference fixture exercises the three independent input roles without
 // depending on local docs, a live workspace or provider calls. The full owner
 // and renderer admission paths have their own contract fixtures.
+func setCandidateFixtureSections(p *models.ProviderRequest, authCtx runtimeCandidateAuthorityProjection, output runtimeCandidateOutputContractProjection, tailJSON string) {
+	shared, volatile := splitRuntimeCandidateAuthorityContext(authCtx)
+	sharedJSON, _ := json.Marshal(shared)
+	authority, _ := json.Marshal(struct {
+		Context        runtimeCandidateVolatileContextProjection `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+		Decision       struct{ FocusRef string }                 `json:"decision"`
+	}{volatile, output, struct{ FocusRef string }{"context.focus"}})
+	p.PromptContext.Sections = []models.PromptSection{
+		{ID: "C0.runtime-candidate-contract", Role: "system", DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+		p.PromptContext.Sections[1],
+		p.PromptContext.Sections[2],
+		{ID: "C3.runtime-shared-context", Role: "user", DisplayOrder: 3, Content: string(sharedJSON)},
+		{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: string(authority)},
+		{ID: "C4.execution-tail", Role: "user", DisplayOrder: 5, Content: tailJSON},
+		p.PromptContext.Sections[len(p.PromptContext.Sections)-1],
+	}
+}
+
 func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.RuntimeCandidateRequest, models.ProviderRequest, runtimeCandidateExecutionTailProjection) {
 	t.Helper()
 	semantic := runtimeSemanticProviderTestRequest(t)
@@ -54,17 +73,11 @@ func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.Runtim
 		Operations:                   []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: projectedRevision}}}
-	authority, _ := json.Marshal(struct {
-		Context  runtimeCandidateAuthorityProjection      `json:"context"`
-		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision struct{ FocusRef string }                `json:"decision"`
-	}{runtimeCandidateAuthorityContextProjection(c, m), output, struct{ FocusRef string }{"context.focus"}})
 	tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
 	before, _ := json.Marshal(tail)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateAuthorityBodySources(output, runtimeCandidateApplicableGenerationContexts(c, m)))
 	raw, _ := json.Marshal(tail)
-	p.PromptContext.Sections[3].ID, p.PromptContext.Sections[3].Content = "C3.runtime-authority", string(authority)
-	p.PromptContext.Sections[4].ID, p.PromptContext.Sections[4].Content = "C4.execution-tail", string(raw)
+	setCandidateFixtureSections(&p, runtimeCandidateAuthorityContextProjection(c, m), output, string(raw))
 	var original runtimeCandidateExecutionTailProjection
 	if err := json.Unmarshal(before, &original); err != nil {
 		t.Fatal(err)
@@ -130,17 +143,11 @@ func candidateAssessmentChangeReviewFixture(t *testing.T) (models.RuntimeCandida
 		Operations: []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: projectedRevision}}}
-	authority, _ := json.Marshal(struct {
-		Context  runtimeCandidateAuthorityProjection      `json:"context"`
-		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision struct{ FocusRef string }                `json:"decision"`
-	}{runtimeCandidateAuthorityContextProjection(c, m), output, struct{ FocusRef string }{"context.focus"}})
 	tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
 	before, _ := json.Marshal(tail)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateAuthorityBodySources(output, runtimeCandidateApplicableGenerationContexts(c, m)))
 	raw, _ := json.Marshal(tail)
-	p.PromptContext.Sections[3].ID, p.PromptContext.Sections[3].Content = "C3.runtime-authority", string(authority)
-	p.PromptContext.Sections[4].ID, p.PromptContext.Sections[4].Content = "C4.execution-tail", string(raw)
+	setCandidateFixtureSections(&p, runtimeCandidateAuthorityContextProjection(c, m), output, string(raw))
 	var original runtimeCandidateExecutionTailProjection
 	if err := json.Unmarshal(before, &original); err != nil {
 		t.Fatal(err)
@@ -156,7 +163,7 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			t.Parallel()
 			r, p, original := candidateBodyReferenceFixture(t, structural)
 			var tail runtimeCandidateExecutionTailProjection
-			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+			json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail)
 			if len(tail.WorkFileRefs) != 1 || tail.ChangeReviewRef != "" || tail.ChangeReview != nil {
 				t.Fatal("state change did not restrict refs to work bodies without changeReview", tail.WorkFileRefs, tail.ChangeReviewRef)
 			}
@@ -172,8 +179,8 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 				t.Fatal("local reuse changed full original values")
 			}
 			expanded, _ := json.Marshal(original)
-			metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
-			if metrics.LocalReferences != count || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
+			metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
+			if metrics.LocalReferences != count || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[5].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
 				t.Fatal("request accounting did not use the same expansion", metrics)
 			}
 			if _, err := runtimeCandidateExecutionTailForIntegrity(r.CandidateContext, r.CandidateManifest, p.PromptContext); err != nil {
@@ -184,19 +191,17 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 	t.Run("assessment", func(t *testing.T) {
 		t.Parallel()
 		r, p, original := candidateAssessmentChangeReviewFixture(t)
-		var auth struct {
-			Context runtimeCandidateAuthorityProjection `json:"context"`
-		}
-		if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &auth); err != nil {
+		var shared runtimeCandidateSharedContextProjection
+		if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &shared); err != nil {
 			t.Fatal(err)
 		}
-		if auth.Context.ChangeReview == nil || len(auth.Context.ChangeReview.BaselineRefs) != 1 || len(auth.Context.ChangeReview.ValueRefs) == 0 {
-			t.Fatalf("assessment C3 did not compact ChangeReview baselines/values: %+v", auth.Context.ChangeReview)
+		if shared.ChangeReview == nil || len(shared.ChangeReview.BaselineRefs) != 1 || len(shared.ChangeReview.ValueRefs) == 0 {
+			t.Fatalf("assessment C3 did not compact ChangeReview baselines/values: %+v", shared.ChangeReview)
 		}
 		var tail runtimeCandidateExecutionTailProjection
-		json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+		json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail)
 		if len(tail.WorkFileRefs) != 0 || tail.ChangeReview != nil || tail.ChangeReviewRef != candidateChangeReviewRef {
-			t.Fatalf("assessment C4 did not reference C3.context.changeReview cleanly: work=%+v cr=%+v ref=%q", tail.WorkFileRefs, tail.ChangeReview, tail.ChangeReviewRef)
+			t.Fatalf("assessment C4 did not reference C3.runtime-shared-context.changeReview cleanly: work=%+v cr=%+v ref=%q", tail.WorkFileRefs, tail.ChangeReview, tail.ChangeReviewRef)
 		}
 		if err := expandRuntimeCandidateFiles(&tail, p.PromptContext); err != nil {
 			t.Fatal(err)
@@ -216,12 +221,12 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			t.Fatal("local reuse changed full original assessment tail")
 		}
 		expanded, _ := json.Marshal(original)
-		metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
-		if metrics.LocalReferences != 1 || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[4].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
+		metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
+		if metrics.LocalReferences != 1 || metrics.ExpandedBytes != len(expanded) || metrics.BodyBytes != len(p.PromptContext.Sections[5].Content) || metrics.ExpandedBytes <= metrics.BodyBytes {
 			t.Fatal("request accounting did not use C4.changeReviewRef expansion", metrics)
 		}
 		c3Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
-		c3Refs := len(auth.Context.ChangeReview.BaselineRefs) + len(auth.Context.ChangeReview.ValueRefs)
+		c3Refs := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
 		if c3Metrics.LocalReferences != c3Refs || c3Metrics.ExpandedBytes <= c3Metrics.BodyBytes {
 			t.Fatal("C3 request accounting did not include ChangeReview baseline/value expansion", c3Metrics)
 		}
@@ -243,34 +248,38 @@ func TestCandidateRequestLocalBodiesRejectBrokenReferences(t *testing.T) {
 				r, p, _ = candidateBodyReferenceFixture(t, false)
 			}
 			var tail runtimeCandidateExecutionTailProjection
-			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+			json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail)
+			var shared runtimeCandidateSharedContextProjection
+			json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &shared)
 			var c3 struct {
-				Context  runtimeCandidateAuthorityProjection      `json:"context"`
-				Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
-				Decision json.RawMessage                          `json:"decision"`
+				Context  runtimeCandidateVolatileContextProjection `json:"context"`
+				Output   runtimeCandidateOutputContractProjection  `json:"outputContract"`
+				Decision json.RawMessage                           `json:"decision"`
 			}
-			json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3)
+			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c3)
 			switch name {
 			case "missing-C3":
-				p.PromptContext.Sections[3].ID = "absent"
+				p.PromptContext.Sections[4].ID = "absent"
 			case "duplicate-C3":
-				p.PromptContext.Sections = append(p.PromptContext.Sections, p.PromptContext.Sections[3])
+				p.PromptContext.Sections = append(p.PromptContext.Sections, p.PromptContext.Sections[4])
 			case "missing-source":
 				p.PromptContext.Sections[3].Content = `{}`
+				p.PromptContext.Sections[4].Content = `{}`
 			case "wrong-target":
 				tail.ImplementationWorkContent.Snapshots[0].TargetRef = "foreign"
 			case "wrong-hash":
 				tail.ImplementationWorkContent.Snapshots[0].ContentHash = "foreign"
 			case "changed-source":
 				p.PromptContext.Sections[3].Content = strings.ReplaceAll(p.PromptContext.Sections[3].Content, "完整输入", "篡改输入")
+				p.PromptContext.Sections[4].Content = strings.ReplaceAll(p.PromptContext.Sections[4].Content, "完整输入", "篡改输入")
 			case "work-cycle":
 				tail.WorkFileRefs[0].Source = "C4.implementationWorkContent.snapshots[0].Content"
 			case "review-cycle":
-				c3.Context.ChangeReview.ValueRefs[0].SourceIndex = len(c3.Context.ChangeReview.Changes)
+				shared.ChangeReview.ValueRefs[0].SourceIndex = len(shared.ChangeReview.Changes)
 			case "duplicate-work":
 				tail.WorkFileRefs = append(tail.WorkFileRefs, tail.WorkFileRefs[0])
 			case "duplicate-review":
-				c3.Context.ChangeReview.BaselineRefs = append(c3.Context.ChangeReview.BaselineRefs, c3.Context.ChangeReview.BaselineRefs[0])
+				shared.ChangeReview.BaselineRefs = append(shared.ChangeReview.BaselineRefs, shared.ChangeReview.BaselineRefs[0])
 			case "mixed-work":
 				tail.ImplementationWorkContent.Snapshots[0].Content = "also inline"
 			case "inline-review":
@@ -278,24 +287,26 @@ func TestCandidateRequestLocalBodiesRejectBrokenReferences(t *testing.T) {
 			case "wrong-review-ref":
 				tail.ChangeReviewRef = "other.changeReview"
 			case "missing-c3-review":
-				c3.Context.ChangeReview = nil
+				shared.ChangeReview = nil
 			case "lost-work-ref":
 				tail.WorkFileRefs, tail.ReferenceRule = nil, ""
 			case "lost-review-ref":
 				tail.ChangeReviewRef = ""
 			case "lost-value-ref":
-				c3.Context.ChangeReview.ValueRefs = nil
+				shared.ChangeReview.ValueRefs = nil
 			case "foreign-source":
 				tail.WorkFileRefs[0].Source = "other-workspace/C3/input"
 			case "unknown-rule":
 				tail.ReferenceRule = "unrecognized"
 			}
 			if name != "missing-C3" && name != "missing-source" && name != "changed-source" {
+				rawShared, _ := json.Marshal(shared)
+				p.PromptContext.Sections[3].Content = string(rawShared)
 				rawC3, _ := json.Marshal(c3)
-				p.PromptContext.Sections[3].Content = string(rawC3)
+				p.PromptContext.Sections[4].Content = string(rawC3)
 			}
 			raw, _ := json.Marshal(tail)
-			p.PromptContext.Sections[4].Content = string(raw)
+			p.PromptContext.Sections[5].Content = string(raw)
 			if validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext) == nil {
 				t.Fatal("corrupt encoding admitted", name)
 			}
@@ -313,7 +324,7 @@ func TestCandidateRevisionSourcesRejectRehashedOrForeignOriginals(t *testing.T) 
 			var authority struct {
 				Output runtimeCandidateOutputContractProjection `json:"outputContract"`
 			}
-			json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority)
+			json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &authority)
 			v := authority.Output.OperationContracts[0].InputRevision
 			switch name {
 			case "body-and-hash":
@@ -419,20 +430,21 @@ func TestCandidateLocalReferencesFreezeCorrectionAndRecovery(t *testing.T) {
 	// Correcting C4 composes with the actual old C3. A new source layout must
 	// not silently replace that prefix, and refs into it must still resolve.
 	p.PromptContext.Sections[3].Content = `{}`
+	p.PromptContext.Sections[4].Content = `{}`
 	corrected, correctedRef, err := freezeRuntimeProviderInput(r, p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.FrozenInput, r.FrozenInputRef = corrected, correctedRef
 	restored, err := runtimeProviderRequestForSubmission(r)
-	if err != nil || restored.PromptContext.Sections[3].Content != first.PromptContext.Sections[3].Content || restored.PromptContext.Sections[4].Content != first.PromptContext.Sections[4].Content {
+	if err != nil || restored.PromptContext.Sections[3].Content != first.PromptContext.Sections[3].Content || restored.PromptContext.Sections[4].Content != first.PromptContext.Sections[4].Content || restored.PromptContext.Sections[5].Content != first.PromptContext.Sections[5].Content {
 		t.Fatal("correction did not preserve local source composition", err)
 	}
 	var broken runtimeCandidateExecutionTailProjection
-	json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &broken)
+	json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &broken)
 	broken.WorkFileRefs[0].Source = "C3.outputContract.operationContracts[1].inputRevision.Binding.InputReview.Files[0].content"
 	bad, _ := json.Marshal(broken)
-	p.PromptContext.Sections[4].Content = string(bad)
+	p.PromptContext.Sections[5].Content = string(bad)
 	if _, _, err := freezeRuntimeProviderInput(r, p); err == nil {
 		t.Fatal("correction reference into fresh/foreign source admitted")
 	}
@@ -456,7 +468,7 @@ func TestCandidateCorrectionConsumesOriginalFrozenProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var authority map[string]json.RawMessage
-	json.Unmarshal([]byte(original.Request.PromptContext.Sections[3].Content), &authority)
+	json.Unmarshal([]byte(original.Request.PromptContext.Sections[4].Content), &authority)
 	var output runtimeCandidateOutputContractProjection
 	json.Unmarshal(authority["outputContract"], &output)
 	encoded, _ := json.Marshal(output)
@@ -465,11 +477,11 @@ func TestCandidateCorrectionConsumesOriginalFrozenProjection(t *testing.T) {
 	delete(tree["operationContracts"].([]any)[0].(map[string]any)["inputRevision"].(map[string]any), "Capacity")
 	authority["outputContract"], _ = json.Marshal(tree)
 	body, _ := json.Marshal(authority)
-	original.Request.PromptContext.Sections[3].Content = string(body)
+	original.Request.PromptContext.Sections[4].Content = string(body)
 	var messages []responsesInputMessage
 	json.Unmarshal(original.Messages, &messages)
-	messages[3].Content = messages[3].Content[:1]
-	messages[3].Content[0].Text = "### " + original.Request.PromptContext.Sections[3].ID + "\n" + string(body)
+	messages[4].Content = messages[4].Content[:1]
+	messages[4].Content[0].Text = "### " + original.Request.PromptContext.Sections[4].ID + "\n" + string(body)
 	original.Messages, _ = json.Marshal(messages)
 	raw, _ = json.Marshal(original)
 	ref := &rc.RuntimeProviderInputRef{Hash: rc.RuntimeProviderInputHash(raw), Bytes: len(raw)}
@@ -488,14 +500,14 @@ func TestCandidateCorrectionConsumesOriginalFrozenProjection(t *testing.T) {
 	}
 	r.FrozenInput, r.FrozenInputRef = corrected, correctedRef
 	restored, err := runtimeProviderRequestForSubmission(r)
-	if err != nil || restored.PromptContext.Sections[3].Content != string(body) {
+	if err != nil || restored.PromptContext.Sections[4].Content != string(body) {
 		t.Fatal("correction replaced the original prefix", err)
 	}
 	var tail runtimeCandidateExecutionTailProjection
-	json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &tail)
+	json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail)
 	tail.ImplementationWorkContent.Snapshots[0].ContentHash = "tampered"
 	broken, _ := json.Marshal(tail)
-	p.PromptContext.Sections[4].Content = string(broken)
+	p.PromptContext.Sections[5].Content = string(broken)
 	if _, _, err := freezeRuntimeProviderInput(r, p); err == nil {
 		t.Fatal("new correction tail bypassed original source integrity")
 	}
@@ -504,37 +516,40 @@ func TestCandidateCorrectionConsumesOriginalFrozenProjection(t *testing.T) {
 func TestRuntimeCandidateTargetSnapshotRefsDeduplicateAndPreserveFailureLocations(t *testing.T) {
 	r, p, _ := candidateBodyReferenceFixture(t, false)
 	genFile := r.CandidateContext.Resources.OperationAdmissibilities[0].ValidationSurfaces[0].GenerationContext.Files[0]
-	var authority struct {
-		Context        runtimeCandidateAuthorityProjection      `json:"context"`
-		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision       struct{ FocusRef string }                `json:"decision"`
-	}
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority); err != nil {
+	merged, outputContract, _, err := runtimeCandidateAuthorityFromPrompt(p.PromptContext)
+	if err != nil {
 		t.Fatal(err)
 	}
-	authority.Context.Resources.TargetSnapshots = []rc.TargetSnapshot{
+	var authority struct {
+		Context        runtimeCandidateVolatileContextProjection `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+		Decision       struct{ FocusRef string }                 `json:"decision"`
+	}
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &authority); err != nil {
+		t.Fatal(err)
+	}
+	merged.Resources.TargetSnapshots = []rc.TargetSnapshot{
 		{TargetRef: genFile.TargetRef, ContentHash: genFile.ContentHash, Content: genFile.Content, ContentState: rc.SnapshotContentStateComplete, Size: int64(len(genFile.Content))},
 		{TargetRef: "distinct.go", ContentHash: rc.RuntimeValidationInputContentHash("package distinct\n"), Content: "package distinct\n", ContentState: rc.SnapshotContentStateComplete, Size: 17},
 	}
-	compactRuntimeCandidateAuthorityTargetSnapshots(&authority.Context, authority.OutputContract)
-	if len(authority.Context.Resources.TargetSnapshotRefs) != 1 || authority.Context.Resources.TargetSnapshotRefs[0].Snapshot != 0 || authority.Context.Resources.TargetSnapshotRefs[0].Source == "" {
-		t.Fatalf("expected TargetSnapshotRefs to deduplicate snapshot 0 against validationGenerationContexts, got %+v", authority.Context.Resources.TargetSnapshotRefs)
+	compactRuntimeCandidateAuthorityTargetSnapshots(merged, *outputContract)
+	if len(merged.Resources.TargetSnapshotRefs) != 1 || merged.Resources.TargetSnapshotRefs[0].Snapshot != 0 || merged.Resources.TargetSnapshotRefs[0].Source == "" {
+		t.Fatalf("expected TargetSnapshotRefs to deduplicate snapshot 0 against validationGenerationContexts, got %+v", merged.Resources.TargetSnapshotRefs)
 	}
-	if len(authority.Context.Resources.TargetSnapshots) != 2 || authority.Context.Resources.TargetSnapshots[0].Content != "" || authority.Context.Resources.TargetSnapshots[1].Content != "package distinct\n" {
-		t.Fatalf("expected snapshot 0 content compacted and snapshot 1 retained inline, got %+v", authority.Context.Resources.TargetSnapshots)
+	if len(merged.Resources.TargetSnapshots) != 2 || merged.Resources.TargetSnapshots[0].Content != "" || merged.Resources.TargetSnapshots[1].Content != "package distinct\n" {
+		t.Fatalf("expected snapshot 0 content compacted and snapshot 1 retained inline, got %+v", merged.Resources.TargetSnapshots)
 	}
+	authority.Context.Resources = merged.Resources
 	compacted, _ := json.Marshal(authority)
-	p.PromptContext.Sections[3].Content = string(compacted)
-	var expanded runtimeCandidateAuthorityProjection
-	if err := json.Unmarshal([]byte(compacted), &struct {
-		Context *runtimeCandidateAuthorityProjection `json:"context"`
-	}{&expanded}); err != nil {
+	p.PromptContext.Sections[4].Content = string(compacted)
+	expandedPtr, expandedOutPtr, _, err := runtimeCandidateAuthorityFromPrompt(p.PromptContext)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := expandRuntimeCandidateAuthorityTargetSnapshots(&expanded, authority.OutputContract); err != nil {
+	if err := expandRuntimeCandidateAuthorityTargetSnapshots(expandedPtr, *expandedOutPtr); err != nil {
 		t.Fatalf("expandRuntimeCandidateAuthorityTargetSnapshots failed: %v", err)
 	}
-	if expanded.Resources.TargetSnapshots[0].Content != genFile.Content {
+	if expandedPtr.Resources.TargetSnapshots[0].Content != genFile.Content {
 		t.Fatal("expanded TargetSnapshots[0].Content did not match exact generation corpus content")
 	}
 	projectedFailure := runtimeProviderSafeFailure(&rc.FailureFact{
@@ -562,7 +577,7 @@ func TestRuntimeCandidateTargetSnapshotRefsDeduplicateAndPreserveFailureLocation
 	}
 	authority.Context.Resources.TargetSnapshotRefs[0].Source = "C3.context.resources.targetSnapshots[0].Content"
 	tampered, _ := json.Marshal(authority)
-	p.PromptContext.Sections[3].Content = string(tampered)
+	p.PromptContext.Sections[4].Content = string(tampered)
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, r.CandidateAttempt, r.CandidateCorrectionObservation, p.ContextBudget, p.PromptContext); err == nil {
 		t.Fatal("expected self-referential TargetSnapshotRefs source to fail integrity check")
 	}
@@ -592,18 +607,12 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 		t.Fatalf("expected C3 baselines 1 and 2 to reference prior operation parameters, got %+v", authorityContext.ChangeReview)
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: inputRevisionForProvider(r.CandidateManifest.Operations[0].InputRevision)}}}
-	authorityBytes, _ := json.Marshal(struct {
-		Context  runtimeCandidateAuthorityProjection      `json:"context"`
-		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision struct{ FocusRef string }                `json:"decision"`
-	}{authorityContext, output, struct{ FocusRef string }{"context.focus"}})
 	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
 	if tail.ChangeReview != nil || tail.ChangeReviewRef != candidateChangeReviewRef {
 		t.Fatalf("expected C4 changeReviewRef only, got ref=%q inline=%+v", tail.ChangeReviewRef, tail.ChangeReview)
 	}
 	rawTail, _ := json.Marshal(tail)
-	p.PromptContext.Sections[3].Content = string(authorityBytes)
-	p.PromptContext.Sections[4].Content = string(rawTail)
+	setCandidateFixtureSections(&p, authorityContext, output, string(rawTail))
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err != nil {
 		t.Fatalf("valid C3 baseline ref assessment failed integrity check: %v", err)
 	}
@@ -615,12 +624,7 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 		t.Fatal("expanded candidate changeReview differs from original")
 	}
 	authorityContext.ChangeReview.BaselineRefs[0].SourceIndex = authorityContext.ChangeReview.BaselineRefs[0].Change
-	tamperedAuthority, _ := json.Marshal(struct {
-		Context  runtimeCandidateAuthorityProjection      `json:"context"`
-		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision struct{ FocusRef string }                `json:"decision"`
-	}{authorityContext, output, struct{ FocusRef string }{"context.focus"}})
-	p.PromptContext.Sections[3].Content = string(tamperedAuthority)
+	setCandidateFixtureSections(&p, authorityContext, output, string(rawTail))
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err == nil {
 		t.Fatal("expected cyclic baseline ref in C3 to fail integrity check")
 	}
@@ -710,7 +714,7 @@ func TestCandidateFailedSourceInputsBodyRefRoundtripAndOperationRule(t *testing.
 		Decision json.RawMessage                          `json:"decision"`
 		Output   runtimeCandidateOutputContractProjection `json:"outputContract"`
 	}
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3); err != nil {
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c3); err != nil {
 		t.Fatal(err)
 	}
 	c3.Output = output
@@ -718,8 +722,8 @@ func TestCandidateFailedSourceInputsBodyRefRoundtripAndOperationRule(t *testing.
 	c4Raw, _ := json.Marshal(compactTail)
 	promptCopy := *p.PromptContext
 	promptCopy.Sections = append([]models.PromptSection(nil), p.PromptContext.Sections...)
-	promptCopy.Sections[3].Content = string(c3Raw)
-	promptCopy.Sections[4].Content = string(c4Raw)
+	promptCopy.Sections[4].Content = string(c3Raw)
+	promptCopy.Sections[5].Content = string(c4Raw)
 
 	var decodedTail runtimeCandidateExecutionTailProjection
 	_ = json.Unmarshal(c4Raw, &decodedTail)
@@ -892,29 +896,19 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	}
 	compactRuntimeCandidateInputRevisionFiles(&outputContract, authorityContext.ValidationGenerationContexts)
 
-	authorityBytes, err := json.Marshal(struct {
-		Context        runtimeCandidateAuthorityProjection      `json:"context"`
-		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Decision       struct{ FocusRef string }                `json:"decision"`
-	}{authorityContext, outputContract, struct{ FocusRef string }{"context.focus"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.PromptContext.Sections[3].Content = string(authorityBytes)
-
 	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateAuthorityBodySources(outputContract, authorityContext.ValidationGenerationContexts))
 	tailBytes, err := json.Marshal(tail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.PromptContext.Sections[4].Content = string(tailBytes)
+	setCandidateFixtureSections(&p, authorityContext, outputContract, string(tailBytes))
 
 	var c3 struct {
-		Context        runtimeCandidateAuthorityProjection      `json:"context"`
-		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+		Context        runtimeCandidateVolatileContextProjection `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
 	}
-	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3); err != nil {
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c3); err != nil {
 		t.Fatal(err)
 	}
 	projRev := c3.OutputContract.OperationContracts[0].InputRevision
@@ -925,7 +919,7 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 		t.Fatalf("expected shared inputRevision file cleared and unique file retained: %+v", projRev.Binding.InputReview.Files)
 	}
 
-	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
+	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
 	if metrics.LocalReferences < 1 || metrics.ExpandedBytes <= metrics.BodyBytes {
 		t.Fatalf("expected C3 metrics to account for inputRevision fileRefs expansion, got %+v", metrics)
 	}
@@ -957,7 +951,7 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var authority map[string]json.RawMessage
-			_ = json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority)
+			_ = json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &authority)
 			var out runtimeCandidateOutputContractProjection
 			_ = json.Unmarshal(authority["outputContract"], &out)
 			tc.mutate(out.OperationContracts[0].InputRevision)
@@ -965,7 +959,7 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 			tamperedBytes, _ := json.Marshal(authority)
 			badPrompt := *p.PromptContext
 			badPrompt.Sections = append([]models.PromptSection(nil), p.PromptContext.Sections...)
-			badPrompt.Sections[3].Content = string(tamperedBytes)
+			badPrompt.Sections[4].Content = string(tamperedBytes)
 			if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, &badPrompt); err == nil {
 				t.Fatalf("tampered inputRevision fileRefs case %q passed integrity", tc.name)
 			}

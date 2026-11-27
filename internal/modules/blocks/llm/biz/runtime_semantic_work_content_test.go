@@ -3,7 +3,6 @@ package llm
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	contract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"reflect"
 	"strings"
@@ -46,8 +45,8 @@ func TestRuntimeSemanticWorkContentStaysInVolatileTailAndCannotBeDropped(t *test
 			if prompt.definition != old.definition || prompt.capability != old.capability || prepared.stablePrefix != baseline.stablePrefix {
 				t.Fatal("volatile content changed stable C1/C2/prefix")
 			}
-			if !strings.Contains(prompt.authority, `exact current content\n`) || strings.Contains(prompt.tail, `exact current content\n`) {
-				t.Fatal("exact file body not solely in C4")
+			if !strings.Contains(prompt.sharedFiles+prompt.authority, `exact current content\n`) || strings.Contains(prompt.tail, `exact current content\n`) {
+				t.Fatal("exact file body not solely in C3")
 			}
 			if !strings.Contains(runtimeSemanticOutputInstruction(prepared.context, prepared.manifest), "implementationIntent") {
 				t.Fatal("prompt did not describe typed intent")
@@ -59,18 +58,12 @@ func TestRuntimeSemanticWorkContentStaysInVolatileTailAndCannotBeDropped(t *test
 			if err := validateRuntimeSemanticContextIntegrity(prepared.context, prepared.manifest, 0, nil, nil, budget, provider.PromptContext); err != nil {
 				t.Fatal(err)
 			}
-			for i := range provider.PromptContext.Sections {
-				if strings.HasPrefix(provider.PromptContext.Sections[i].ID, "C3.") {
-					var authority runtimeSemanticAuthorityProjection
-					json.Unmarshal([]byte(provider.PromptContext.Sections[i].Content), &authority)
-					if !reflect.DeepEqual(authority.WorkContext.Content, prepared.context.WorkContext.Content) {
-						t.Fatal("projection changed original content")
-					}
-					authority.WorkContext.Content = nil
-					raw, _ := json.Marshal(authority)
-					provider.PromptContext.Sections[i].Content = string(raw)
-				}
+			authority := mustParseSemanticC3(t, provider.PromptContext)
+			if !reflect.DeepEqual(authority.WorkContext.Content, prepared.context.WorkContext.Content) {
+				t.Fatal("projection changed original content")
 			}
+			authority.WorkContext.Content = nil
+			setSemanticC3(t, provider.PromptContext, authority)
 			if validateRuntimeSemanticContextIntegrity(prepared.context, prepared.manifest, 0, nil, nil, budget, provider.PromptContext) == nil {
 				t.Fatal("dropped current body passed integrity")
 			}

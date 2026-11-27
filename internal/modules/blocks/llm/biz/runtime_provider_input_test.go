@@ -146,8 +146,9 @@ func TestFrozenCorrectionPreservesBasePrefixWireAndSchema(t *testing.T) {
 	// Simulate changed built-in rendering between the original submission and
 	// a permitted correction. Only the new C4/C5 input is selected for correction.
 	p.PromptContext.Sections[0].Content = "new built-in prose"
-	p.PromptContext.Sections[3].Content = "new layout"
-	p.PromptContext.Sections[4].Content = `{"correction":"exact original finding"}`
+	p.PromptContext.Sections[3].Content = "new shared layout"
+	p.PromptContext.Sections[4].Content = "new layout"
+	p.PromptContext.Sections[5].Content = `{"correction":"exact original finding"}`
 	p.Schema = `{"changed":true}`
 	corrected, correctedRef, err := freezeRuntimeProviderInput(r, p)
 	if err != nil {
@@ -166,12 +167,12 @@ func TestFrozenCorrectionPreservesBasePrefixWireAndSchema(t *testing.T) {
 	var actual, prior []responsesInputMessage
 	json.Unmarshal(replay.FrozenSectionMessages, &actual)
 	json.Unmarshal(base.Messages, &prior)
-	a, _ := json.Marshal(actual[:4])
-	b, _ := json.Marshal(prior[:4])
+	a, _ := json.Marshal(actual[:5])
+	b, _ := json.Marshal(prior[:5])
 	if !bytes.Equal(a, b) {
 		t.Fatal("correction changed C0-C3 physical bytes")
 	}
-	if !strings.Contains(actual[4].Content[0].Text, "exact original finding") {
+	if !strings.Contains(actual[5].Content[0].Text, "exact original finding") {
 		t.Fatal("correction input lost")
 	}
 }
@@ -312,21 +313,20 @@ func TestFrozenPromptSchemaIsNotRecompactedOnSubmissionOrCorrection(t *testing.T
 	}
 	// Simulate the original complete, unshared prompt grammar. The original
 	// transaction stays frozen even though a fresh render now shares subtrees.
-	var authority runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(frozen.Request.PromptContext.Sections[3].Content), &authority); err != nil {
-		t.Fatal(err)
-	}
+	authority := mustParseSemanticC3(t, frozen.Request.PromptContext)
 	authority.Schema = json.RawMessage(frozen.Request.Schema)
-	body, _ := json.Marshal(authority)
-	frozen.Request.PromptContext.Sections[3].Content = string(body)
+	setSemanticC3(t, frozen.Request.PromptContext, authority)
+	sharedBody := frozen.Request.PromptContext.Sections[3].Content
+	authBody := frozen.Request.PromptContext.Sections[4].Content
 	var messages []responsesInputMessage
 	if err := json.Unmarshal(frozen.Messages, &messages); err != nil {
 		t.Fatal(err)
 	}
-	messages[3].Type = ""
-	messages[3].Content = []responsesInputContent{
-		{Type: "input_text", Text: "### C3.semantic-authority\n" + string(body[:16])},
-		{Type: "input_text", Text: string(body[16:])},
+	messages[3].Content = []responsesInputContent{{Type: "input_text", Text: "### C3.semantic-shared-files\n" + sharedBody}}
+	messages[4].Type = ""
+	messages[4].Content = []responsesInputContent{
+		{Type: "input_text", Text: "### C3.semantic-authority\n" + authBody[:16]},
+		{Type: "input_text", Text: authBody[16:]},
 	}
 	frozen.Messages, _ = json.Marshal(messages)
 	raw, _ = json.Marshal(frozen)
@@ -356,7 +356,7 @@ func TestFrozenPromptSchemaIsNotRecompactedOnSubmissionOrCorrection(t *testing.T
 	if err := json.Unmarshal(result.Messages, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if result.Request.PromptContext.Sections[3].Content != string(body) || !reflect.DeepEqual(actual[:4], messages[:4]) || result.Request.Schema != frozen.Request.Schema {
+	if result.Request.PromptContext.Sections[3].Content != sharedBody || result.Request.PromptContext.Sections[4].Content != authBody || !reflect.DeepEqual(actual[:5], messages[:5]) || result.Request.Schema != frozen.Request.Schema {
 		t.Fatal("correction recompiled original prompt/transport schema")
 	}
 }

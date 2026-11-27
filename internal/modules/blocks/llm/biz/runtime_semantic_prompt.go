@@ -11,11 +11,12 @@ import (
 )
 
 type runtimeSemanticPrompt struct {
-	definition string
-	capability string
-	authority  string
-	tail       string
-	slices     string
+	definition  string
+	capability  string
+	sharedFiles string
+	authority   string
+	tail        string
+	slices      string
 }
 
 func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepared runtimeSemanticPreparedRequest) (runtimeSemanticPrompt, error) {
@@ -58,11 +59,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 	authority.ContextEncoding = runtimecontract.RuntimeSemanticContextEncoding
 	authority.WorkContext = compactSemanticWorkContext(runtimeSemanticVisibleWorkContext(prepared.context, prepared.manifest), prepared.context.ExecutionHistory)
 	authority.OutputInstruction = runtimeSemanticSharedWorkOutputInstruction(prepared.context, prepared.manifest) + runtimeChangeReviewInstruction(prepared.context.ChangeReview)
-	authorityJSON, err := json.Marshal(authority)
-	if err != nil {
-		return runtimeSemanticPrompt{}, err
-	}
-	authorityJSON, err = cacheLayoutJSON(authorityJSON, "semantic-shared")
+	sharedJSON, authorityJSON, err := marshalRuntimeSemanticC3(authority)
 	if err != nil {
 		return runtimeSemanticPrompt{}, err
 	}
@@ -83,7 +80,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 		tail.WorkContext = nil
 		tail.WorkContextRef = semanticWorkContextRef
 	}
-	reviewSources := semanticSharedFileBodySourcesFromJSON(authorityJSON)
+	reviewSources := semanticSharedFileBodySourcesFromJSON(sharedJSON)
 	tail.ChangeReviewBaselineRefs, tail.ChangeReviewValueRefs = compactChangeReviewBaselinesAndValues(tail.ChangeReview, reviewSources)
 	tail.ChangeReviewFileRefs = compactChangeReviewFiles(tail.ChangeReview, reviewSources)
 	compactSemanticExecutionHistoryValidationRefs(&tail)
@@ -100,7 +97,7 @@ func buildRuntimeSemanticPrompt(request llmmodels.RuntimeCandidateRequest, prepa
 	}
 	return runtimeSemanticPrompt{
 		definition: string(definitionJSON), capability: string(capabilityJSON),
-		authority: string(authorityJSON), tail: string(tailJSON), slices: string(slicesJSON),
+		sharedFiles: string(sharedJSON), authority: string(authorityJSON), tail: string(tailJSON), slices: string(slicesJSON),
 	}, nil
 }
 
@@ -133,9 +130,10 @@ func newRuntimeSemanticProviderRequest(request llmmodels.RuntimeCandidateRequest
 				{ID: "C0.runtime-semantic-contract", Name: "Runtime semantic plan contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, SourceRefs: []string{"runtime://semantic-plan-contract"}, Content: runtimeSemanticPlanContractCatalog()},
 				{ID: "C1.goal-dod", Name: "Goal and DoD", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 1, DefinitionRevision: context.Definition.Revision, SourceRefs: []string{"runtime://definition/" + context.Definition.Revision}, Content: prompt.definition},
 				{ID: "C2.capability-contract", Name: "Capability contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 2, SourceRefs: []string{"runtime://execution-contract/" + context.Definition.Revision}, Content: prompt.capability},
-				{ID: "C3.semantic-authority", Name: "Current semantic plan authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://semantic-manifest/" + prepared.manifest.Hash}, Content: prompt.authority},
-				{ID: "C4.semantic-tail", Name: "Semantic plan correction", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, SourceRefs: []string{"runtime://semantic-request/" + strings.TrimSpace(request.RequestIdentity.LogicalRequestID)}, Content: prompt.tail},
-				{ID: "C5.acceptance-slices", Name: "Acceptance slice references", Role: "user", Cacheability: "volatile", DisplayOrder: 5, SourceRefs: []string{"runtime://definition-seed/" + context.DefinitionSeed.Hash}, Content: prompt.slices},
+				{ID: "C3.semantic-shared-files", Name: "Current semantic shared files", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://definition-seed/" + context.DefinitionSeed.Hash}, Content: prompt.sharedFiles},
+				{ID: "C3.semantic-authority", Name: "Current semantic plan authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, SourceRefs: []string{"runtime://semantic-manifest/" + prepared.manifest.Hash}, Content: prompt.authority},
+				{ID: "C4.semantic-tail", Name: "Semantic plan correction", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 5, SourceRefs: []string{"runtime://semantic-request/" + strings.TrimSpace(request.RequestIdentity.LogicalRequestID)}, Content: prompt.tail},
+				{ID: "C5.acceptance-slices", Name: "Acceptance slice references", Role: "user", Cacheability: "volatile", DisplayOrder: 6, SourceRefs: []string{"runtime://definition-seed/" + context.DefinitionSeed.Hash}, Content: prompt.slices},
 			},
 		},
 		ContextBudget: &llmmodels.ProviderContextBudget{

@@ -116,16 +116,25 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
 	compactRuntimeCandidateInputRevisionFiles(&outputContract, authorityContext.ValidationGenerationContexts)
 	compactRuntimeCandidateAuthorityTargetSnapshots(&authorityContext, outputContract)
+	sharedContext, volatileContext := splitRuntimeCandidateAuthorityContext(authorityContext)
+	sharedContextJSON, err := json.Marshal(sharedContext)
+	if err != nil {
+		return llmmodels.ProviderRequest{}, err
+	}
+	sharedContextJSON, err = cacheLayoutJSON(sharedContextJSON, "operations-shared")
+	if err != nil {
+		return llmmodels.ProviderRequest{}, err
+	}
 	authorityJSON, err := json.Marshal(struct {
-		Decision       runtimecontract.RuntimeDecision          `json:"decision"`
-		Transaction    runtimecontract.AuthorityTransaction     `json:"transaction"`
-		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
-		Context        runtimeCandidateAuthorityProjection      `json:"context"`
+		Decision       runtimecontract.RuntimeDecision           `json:"decision"`
+		Transaction    runtimecontract.AuthorityTransaction      `json:"transaction"`
+		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+		Context        runtimeCandidateVolatileContextProjection `json:"context"`
 	}{
 		request.Decision,
 		request.Transaction,
 		outputContract,
-		authorityContext,
+		volatileContext,
 	})
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
@@ -158,9 +167,10 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 			{ID: "C0.runtime-candidate-contract", Name: "Runtime candidate contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, SourceRefs: []string{"runtime://candidate-contract"}, Content: catalog},
 			{ID: "C1.goal-dod", Name: "Goal and DoD", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 1, DefinitionRevision: definitionContext.Revision, SourceRefs: []string{"runtime://definition/" + definitionContext.Revision}, Content: string(definitionJSON)},
 			{ID: "C2.capability-contract", Name: "Capability contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 2, SourceRefs: []string{"runtime://execution-contract/" + definitionContext.Revision}, Content: string(capabilityJSON)},
-			{ID: "C3.runtime-authority", Name: "Current runtime authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://authority/" + request.Transaction.AuthoritySnapshotID}, Content: string(authorityJSON)},
-			{ID: "C4.execution-tail", Name: "Current failure and evidence", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, SourceRefs: []string{"runtime://evidence/" + candidateContext.EvidenceRevision}, Content: string(executionTailJSON)},
-			{ID: "C5.large-refs", Name: "Large and historical references", Role: "user", Cacheability: "volatile", DisplayOrder: 5, SourceRefs: []string{"runtime://remaining-focuses"}, Content: string(largeRefsJSON)},
+			{ID: "C3.runtime-shared-context", Name: "Current runtime shared context", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://definition/" + definitionContext.Revision}, Content: string(sharedContextJSON)},
+			{ID: "C3.runtime-authority", Name: "Current runtime authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, SourceRefs: []string{"runtime://authority/" + request.Transaction.AuthoritySnapshotID}, Content: string(authorityJSON)},
+			{ID: "C4.execution-tail", Name: "Current failure and evidence", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 5, SourceRefs: []string{"runtime://evidence/" + candidateContext.EvidenceRevision}, Content: string(executionTailJSON)},
+			{ID: "C5.large-refs", Name: "Large and historical references", Role: "user", Cacheability: "volatile", DisplayOrder: 6, SourceRefs: []string{"runtime://remaining-focuses"}, Content: string(largeRefsJSON)},
 		}},
 		ContextBudget: &llmmodels.ProviderContextBudget{
 			RenderContractRef: renderer,
@@ -298,11 +308,11 @@ func validateRuntimeCandidateWorkIntentIntegrity(manifest runtimecontract.Runtim
 	}
 	matches := 0
 	for _, section := range prompt.Sections {
-		if promptSectionGroup(section.ID) != "C3" {
+		if section.ID != "C3.runtime-authority" {
 			continue
 		}
 		var actual struct {
-			Context runtimeCandidateAuthorityProjection `json:"context"`
+			Context runtimeCandidateVolatileContextProjection `json:"context"`
 		}
 		if json.Unmarshal([]byte(section.Content), &actual) != nil || !reflect.DeepEqual(expected, actual.Context.ImplementationIntent) {
 			return fmt.Errorf("P2.implementation_intent: rendered intent differs from sealed original")
@@ -328,35 +338,45 @@ func validateRuntimeCandidateContextIntegrity(
 		return fmt.Errorf("runtime candidate context integrity requires prompt and budget metadata")
 	}
 	missing := make([]string, 0, 5)
-	contents := make(map[string]string, len(prompt.Sections))
+	sectionContents := make(map[string]string, len(prompt.Sections))
 	for _, section := range prompt.Sections {
-		contents[promptSectionGroup(section.ID)] += strings.TrimSpace(section.Content)
+		sectionContents[section.ID] = strings.TrimSpace(section.Content)
 	}
-	for _, group := range []string{"C0", "C1", "C2", "C3", "C4"} {
-		if strings.TrimSpace(contents[group]) == "" {
-			missing = append(missing, group)
+	for _, required := range []struct {
+		id    string
+		group string
+	}{
+		{"C0.runtime-candidate-contract", "C0"},
+		{"C1.goal-dod", "C1"},
+		{"C2.capability-contract", "C2"},
+		{"C3.runtime-shared-context", "C3"},
+		{"C3.runtime-authority", "C3"},
+		{"C4.execution-tail", "C4"},
+	} {
+		if sectionContents[required.id] == "" {
+			missing = append(missing, required.group)
 		}
 	}
 	definition = definition.Normalized()
 	context = context.Normalized()
 	expectedPreparations := runtimeCandidateApplicablePreparations(context)
 	expectedContexts := runtimeCandidateApplicableGenerationContexts(context, manifest)
-	{
-		var actual struct {
-			Context        runtimeCandidateAuthorityProjection      `json:"context"`
-			OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+	if authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
+		missing = append(missing, "P4.validation_preparation_context")
+		missing = append(missing, "P4.input_revision_sources")
+	} else {
+		if authCtx.WorkspaceID != context.WorkspaceID ||
+			authCtx.RunID != context.RunID ||
+			authCtx.DefinitionRevision != context.DefinitionRevision {
+			missing = append(missing, "P0.candidate_shared_context_identity")
 		}
-		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil {
+		if expandRuntimeCandidateAuthorityTargetSnapshots(authCtx, *outputContract) != nil ||
+			!reflect.DeepEqual(authCtx.ValidationProofPreparations, expectedPreparations) ||
+			!reflect.DeepEqual(authCtx.ValidationGenerationContexts, expectedContexts) {
 			missing = append(missing, "P4.validation_preparation_context")
+		}
+		if !runtimeCandidateInputRevisionSourcesMatch(manifest, outputContract.OperationContracts) {
 			missing = append(missing, "P4.input_revision_sources")
-		} else {
-			inputRevisionErr := expandRuntimeCandidateInputRevisionFiles(&actual.OutputContract, actual.Context.ValidationGenerationContexts)
-			if expandRuntimeCandidateAuthorityTargetSnapshots(&actual.Context, actual.OutputContract) != nil || !reflect.DeepEqual(actual.Context.ValidationProofPreparations, expectedPreparations) || !reflect.DeepEqual(actual.Context.ValidationGenerationContexts, expectedContexts) {
-				missing = append(missing, "P4.validation_preparation_context")
-			}
-			if inputRevisionErr != nil || !runtimeCandidateInputRevisionSourcesMatch(manifest, actual.OutputContract.OperationContracts) {
-				missing = append(missing, "P4.input_revision_sources")
-			}
 		}
 	}
 	if err := validateRuntimeCandidateExecutionTail(context, manifest, prompt); err != nil {
@@ -372,7 +392,7 @@ func validateRuntimeCandidateContextIntegrity(
 				Focus    json.RawMessage
 			} `json:"decision"`
 		}
-		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil || !reflect.DeepEqual(actual.Context.Focus, context.Focus) || actual.Decision.FocusRef != "context.focus" || len(actual.Decision.Focus) != 0 {
+		if json.Unmarshal([]byte(sectionContents["C3.runtime-authority"]), &actual) != nil || !reflect.DeepEqual(actual.Context.Focus, context.Focus) || actual.Decision.FocusRef != "context.focus" || len(actual.Decision.Focus) != 0 {
 			missing = append(missing, "P2.current_focus_reference")
 		}
 
@@ -382,7 +402,7 @@ func validateRuntimeCandidateContextIntegrity(
 	}
 	if definition.SourceObligations != nil {
 		var rendered runtimeCandidateDefinitionProjection
-		if json.Unmarshal([]byte(contents["C1"]), &rendered) != nil || !runtimecontract.SameRuntimeSourceObligationInventory(rendered.SourceObligations, definition.SourceObligations) {
+		if json.Unmarshal([]byte(sectionContents["C1.goal-dod"]), &rendered) != nil || !runtimecontract.SameRuntimeSourceObligationInventory(rendered.SourceObligations, definition.SourceObligations) {
 			missing = append(missing, "P0.source_obligation_inventory")
 		}
 	}

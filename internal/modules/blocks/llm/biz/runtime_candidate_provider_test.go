@@ -467,15 +467,17 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 				t.Fatalf("semantic cache plan = %+v", initial.ContextBudget)
 			}
 			if got := runtimePromptSectionIDs(initial.PromptContext); !reflect.DeepEqual(got, []string{
-				"C0.runtime-semantic-contract", "C1.goal-dod", "C2.capability-contract", "C3.semantic-authority", "C4.semantic-tail", "C5.acceptance-slices",
+				"C0.runtime-semantic-contract", "C1.goal-dod", "C2.capability-contract", "C3.semantic-shared-files", "C3.semantic-authority", "C4.semantic-tail", "C5.acceptance-slices",
 			}) {
 				t.Fatalf("semantic section order = %v", got)
 			}
 			if capability := initial.PromptContext.Sections[2].Content; !strings.Contains(capability, "planning-soul-guidance") {
 				t.Fatalf("semantic C2 lost planning Soul guidance: %s", capability)
 			}
-			if authority := initial.PromptContext.Sections[3].Content; strings.Contains(authority, "planning-soul-guidance") || strings.Contains(authority, `"soul":`) {
-				t.Fatalf("semantic C3 unexpectedly kept planning Soul: %s", authority)
+			for _, c3Idx := range []int{3, 4} {
+				if authority := initial.PromptContext.Sections[c3Idx].Content; strings.Contains(authority, "planning-soul-guidance") || strings.Contains(authority, `"soul":`) {
+					t.Fatalf("semantic C3[%d] unexpectedly kept planning Soul: %s", c3Idx, authority)
+				}
 			}
 			t.Run("rejects tampered C2 Soul or injected C3 soul", func(t *testing.T) {
 				badC2 := initial
@@ -491,18 +493,18 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 				pC3 := *initial.PromptContext
 				pC3.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
 				var fields map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(pC3.Sections[3].Content), &fields); err != nil {
+				if err := json.Unmarshal([]byte(pC3.Sections[4].Content), &fields); err != nil {
 					t.Fatal(err)
 				}
 				fields["soul"] = json.RawMessage(`{"id":"injected"}`)
 				raw, _ := json.Marshal(fields)
-				pC3.Sections[3].Content = string(raw)
+				pC3.Sections[4].Content = string(raw)
 				badC3.PromptContext = &pC3
 				if err := validateRuntimeSemanticContextIntegrity(base.SemanticContext, base.SemanticManifest, 0, nil, nil, badC3.ContextBudget, badC3.PromptContext); err == nil || !strings.Contains(err.Error(), "P0.semantic_authority_soul_moved") {
 					t.Fatalf("injected C3 soul was not rejected: %v", err)
 				}
 			})
-			if authority := initial.PromptContext.Sections[3].Content; !strings.Contains(authority, "proposals=[]") || !strings.Contains(authority, "must be present and empty") {
+			if authority := initial.PromptContext.Sections[4].Content; !strings.Contains(authority, "proposals=[]") || !strings.Contains(authority, "must be present and empty") {
 				t.Fatalf("coverage-order instruction contradicts its required empty proposals field: %s", authority)
 			}
 
@@ -530,7 +532,7 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 			if err != nil {
 				t.Fatal(err)
 			}
-			for idx := 0; idx < 4; idx++ {
+			for idx := 0; idx < 5; idx++ {
 				if initial.PromptContext.Sections[idx].Content != retry.PromptContext.Sections[idx].Content {
 					t.Fatalf("semantic stable section %d drifted between attempts", idx)
 				}
@@ -552,7 +554,7 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 					t.Fatalf("semantic correction changed stable %s: initial=%q retry=%q", name, initialHash, retryHash)
 				}
 			}
-			tail := retry.PromptContext.Sections[4].Content
+			tail := retry.PromptContext.Sections[5].Content
 			if strings.Contains(tail, rejection.OriginalMessage) || !strings.Contains(tail, `"missing_target"`) || !strings.Contains(tail, `"$.coverageOrder"`) || !strings.Contains(tail, `"requiredBeforeId":"cwi-000"`) {
 				t.Fatalf("semantic correction tail is not provider-safe: %s", tail)
 			}
@@ -594,7 +596,7 @@ func TestRuntimeSemanticCoverageOrderCorrectionProjectsExactManifestCoverage(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	tail := providerRequest.PromptContext.Sections[4].Content
+	tail := providerRequest.PromptContext.Sections[5].Content
 	for _, required := range []string{`"kind":"coverage_order_document"`, `"path":"$.proposals"`, `"requiredCoverageWorkItemIds":["cwi-001"]`} {
 		if !strings.Contains(tail, required) {
 			t.Fatalf("coverage-order correction tail lost %s: %s", required, tail)
@@ -625,7 +627,7 @@ func TestRuntimeSemanticProviderKeepsOwnerFactDeclarationInC2AndCurrentFactsInC3
 		t.Fatal(err)
 	}
 	c2 := providerRequest.PromptContext.Sections[2].Content
-	c3 := providerRequest.PromptContext.Sections[3].Content
+	c3 := providerRequest.PromptContext.Sections[3].Content + providerRequest.PromptContext.Sections[4].Content
 	for _, required := range []string{"RequiredOwnerFacts", runtimecontract.RuntimeModuleShell, string(runtimecontract.RuntimeOwnerFactSelectableValidationSurface), runtimecontract.RuntimeBlockKindManagedValidationSession} {
 		if !strings.Contains(c2, required) {
 			t.Fatalf("semantic C2 lost owner-fact declaration %q: %s", required, c2)
@@ -696,8 +698,8 @@ func TestRuntimeSemanticExistingTargetCorrectionCarriesOwnerRevisionAndReplaceme
 	if err != nil {
 		t.Fatal(err)
 	}
-	tail := providerRequest.PromptContext.Sections[4].Content
-	authority := providerRequest.PromptContext.Sections[3].Content
+	tail := providerRequest.PromptContext.Sections[5].Content
+	authority := providerRequest.PromptContext.Sections[4].Content
 	for _, want := range []string{"\"existingTarget\"", "\"observedRevision\":\"tree-v2\"", "\"catalogSnapshotId\":\"" + catalog.SnapshotID + "\"", "patch/apply/text_replace", "\"existingTargetObserved\":true"} {
 		if !strings.Contains(tail, want) {
 			t.Fatalf("semantic correction tail lost %q: %s", want, tail)
@@ -741,8 +743,8 @@ func TestRuntimeSemanticProofBatchProviderProjectionOmitsUnrelatedCoverage(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority := providerRequest.PromptContext.Sections[3].Content
-	sliceProjection := providerRequest.PromptContext.Sections[5].Content
+	authority := providerRequest.PromptContext.Sections[4].Content
+	sliceProjection := providerRequest.PromptContext.Sections[6].Content
 	if strings.Contains(authority, second.TargetText) || strings.Contains(sliceProjection, "cwi-002") || strings.Contains(authority, `"CoverageItems"`) || strings.Contains(authority, `"Slices"`) {
 		t.Fatalf("proof batch leaked unrelated/full definition context: authority=%s slices=%s", authority, sliceProjection)
 	}
@@ -912,11 +914,8 @@ func TestRuntimeSemanticProviderProjectsDefinitionLineageAndExactAcquisitionSele
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority := providerRequest.PromptContext.Sections[3].Content
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(authority), &projection); err != nil {
-		t.Fatal(err)
-	}
+	authority := providerRequest.PromptContext.Sections[4].Content
+	projection := mustParseSemanticC3(t, providerRequest.PromptContext)
 	if len(projection.Manifest.ProofObligations) != 1 || projection.Manifest.ProofObligations[0].OwnerFactAcquisition == nil {
 		t.Fatalf("provider projection lost current owner-fact acquisition: %+v", projection.Manifest.ProofObligations)
 	}
@@ -1053,12 +1052,12 @@ func TestRuntimeSemanticProviderProjectsDefinitionLineageAndExactAcquisitionSele
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index <= 3; index++ {
+	for index := 0; index <= 4; index++ {
 		if openSelectorProviderRequest.PromptContext.Sections[index].Content != retryProviderRequest.PromptContext.Sections[index].Content {
 			t.Fatalf("typed prospective-target correction drifted C%d authority", index)
 		}
 	}
-	retryTail := retryProviderRequest.PromptContext.Sections[4].Content
+	retryTail := retryProviderRequest.PromptContext.Sections[5].Content
 	if !strings.Contains(retryTail, diagnostic.Path) || strings.Contains(retryTail, `"prospectiveTargetConstraint"`) || strings.Contains(retryTail, rejection.OriginalMessage) {
 		t.Fatalf("C4 did not remain a typed reference to the single C3 prospective-target authority: %s", retryTail)
 	}
@@ -1190,15 +1189,15 @@ func assertRuntimeRepairProjection(t *testing.T, requireInputAddition bool) {
 		t.Fatal(err)
 	}
 
-	authority := providerRequest.PromptContext.Sections[3].Content
+	authority := providerRequest.PromptContext.Sections[4].Content
 	var tail runtimeSemanticTailProjection
-	if err := json.Unmarshal([]byte(providerRequest.PromptContext.Sections[4].Content), &tail); err != nil {
+	if err := json.Unmarshal([]byte(providerRequest.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
 	if len(tail.ExecutionFeedback) != 1 || tail.ExecutionFeedback[0].Hash != repairRequest.SemanticContext.ExecutionFeedback[0].Hash {
 		t.Fatalf("semantic repair lost its causal execution feedback: %+v", tail)
 	}
-	if strings.Contains(providerRequest.PromptContext.Sections[4].Content, "RAW_SECRET_MUST_NOT_TRAVEL") {
+	if strings.Contains(providerRequest.PromptContext.Sections[5].Content, "RAW_SECRET_MUST_NOT_TRAVEL") {
 		t.Fatal("semantic feedback exposed raw owner output")
 	}
 	withoutFeedback := repairRequest
@@ -1215,7 +1214,7 @@ func assertRuntimeRepairProjection(t *testing.T, requireInputAddition bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index < 4; index++ {
+	for index := 0; index < 5; index++ {
 		if updatedProvider.PromptContext.Sections[index].Content != providerRequest.PromptContext.Sections[index].Content {
 			t.Fatalf("execution feedback changed section C%d", index)
 		}
@@ -1225,14 +1224,11 @@ func assertRuntimeRepairProjection(t *testing.T, requireInputAddition bool) {
 		t.Fatal("execution feedback changed stable cache identity")
 	}
 	// Even syntactically valid post-render removal is a protected-context loss.
-	updatedProvider.PromptContext.Sections[4].Content = `{"attempt":0}`
+	updatedProvider.PromptContext.Sections[5].Content = `{"attempt":0}`
 	if err := validateRuntimeSemanticContextIntegrity(updatedFeedback.SemanticContext, repairManifest, 0, nil, nil, updatedProvider.ContextBudget, updatedProvider.PromptContext); err == nil {
 		t.Fatal("post-render feedback removal passed integrity check")
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(authority), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, providerRequest.PromptContext)
 	if len(projection.Manifest.ProofObligations) != 1 || projection.Manifest.ProofObligations[0].ValidationFailureRepair == nil {
 		t.Fatalf("provider projection lost validation-failure repair: %+v", projection.Manifest.ProofObligations)
 	}
@@ -1261,8 +1257,8 @@ func assertRuntimeRepairProjection(t *testing.T, requireInputAddition bool) {
 			t.Fatalf("provider repair instruction lost %q: %s", required, projection.OutputInstruction)
 		}
 	}
-	if strings.Contains(baseline.PromptContext.Sections[3].Content, "Specialized validation-failure repair rule") {
-		t.Fatalf("ordinary semantic generation received irrelevant repair instructions: %s", baseline.PromptContext.Sections[3].Content)
+	if strings.Contains(baseline.PromptContext.Sections[4].Content, "Specialized validation-failure repair rule") {
+		t.Fatalf("ordinary semantic generation received irrelevant repair instructions: %s", baseline.PromptContext.Sections[4].Content)
 	}
 	for _, forbidden := range []string{"originalMessage", "rawDiagnostic", "receipt", "runtimeAction", "terminalState", "retryDecision"} {
 		if strings.Contains(authority, forbidden) {
@@ -1366,8 +1362,8 @@ func TestRuntimeSemanticCoverageOrderProjectionOmitsUnrelatedDefinitionSlices(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority := providerRequest.PromptContext.Sections[3].Content
-	slices := providerRequest.PromptContext.Sections[5].Content
+	authority := providerRequest.PromptContext.Sections[4].Content
+	slices := providerRequest.PromptContext.Sections[6].Content
 	if strings.Contains(authority, "cwi-024") || strings.Contains(slices, "cwi-024") || strings.Contains(slices, "unrelated") {
 		t.Fatalf("coverage-order dynamic context leaked unrelated Definition rows: authority=%s slices=%s", authority, slices)
 	}
@@ -1812,10 +1808,10 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			t.Fatal("compact rendering changed acceptance grammar")
 		}
 		var legacy, modern map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(request.PromptContext.Sections[3].Content), &legacy); err != nil {
+		if err := json.Unmarshal([]byte(request.PromptContext.Sections[4].Content), &legacy); err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal([]byte(compact.PromptContext.Sections[3].Content), &modern); err != nil {
+		if err := json.Unmarshal([]byte(compact.PromptContext.Sections[4].Content), &modern); err != nil {
 			t.Fatal(err)
 		}
 		for _, key := range []string{"decision", "transaction", "context"} {
@@ -1823,9 +1819,9 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 				t.Fatalf("compact renderer changed %s", key)
 			}
 		}
-		for _, i := range []int{1, 2, 4, 5} {
+		for _, i := range []int{1, 2, 3, 5, 6} {
 			if compact.PromptContext.Sections[i].Content != request.PromptContext.Sections[i].Content {
-				t.Fatalf("C%d lost original context", i)
+				t.Fatalf("section %d lost original context", i)
 			}
 		}
 		for _, strict := range []bool{false, true} {
@@ -1870,7 +1866,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 				t.Fatal("v3 schema/audit diverged")
 			}
 			var current map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(modern.PromptContext.Sections[3].Content), &current); err != nil {
+			if err := json.Unmarshal([]byte(modern.PromptContext.Sections[4].Content), &current); err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Contains(current["outputContract"], []byte(`maxContains`)) {
@@ -1898,7 +1894,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i := 0; i < 4; i++ {
+			for i := 0; i < 5; i++ {
 				if modern.PromptContext.Sections[i].Content != retry.PromptContext.Sections[i].Content {
 					t.Fatalf("bounded retry drifted C%d", i)
 				}
@@ -1906,7 +1902,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if modern.Schema != retry.Schema || modern.ContextBudget.CachePlan.RenderedStablePrefixHash != retry.ContextBudget.CachePlan.RenderedStablePrefixHash {
 				t.Fatal("retry changed schema or cache prefix")
 			}
-			tail := retry.PromptContext.Sections[4].Content
+			tail := retry.PromptContext.Sections[5].Content
 			if !strings.Contains(tail, "Only values of the listed repeated names may change") || !strings.Contains(tail, `"parameterCardinality"`) || strings.Contains(tail, content) || strings.Contains(tail, "second private value") {
 				t.Fatal("C4 lost bounded facts or exposed raw values")
 			}
@@ -1944,7 +1940,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 	}
 	assertRuntimeSectionCacheWire(t, request)
 	if request.ContextBudget == nil || request.ContextBudget.CachePlan == nil || request.ContextBudget.CachePlan.StablePrefixHash != prefix ||
-		request.ContextBudget.CachePlan.RenderedStablePrefixHash == "" || len(request.PromptContext.Sections) != 6 {
+		request.ContextBudget.CachePlan.RenderedStablePrefixHash == "" || len(request.PromptContext.Sections) != 7 {
 		t.Fatalf("provider request cache plan = %+v prompt=%+v", request.ContextBudget, request.PromptContext)
 	}
 	if request.ContextBudget.ActualBytes <= 0 || request.ContextBudget.ActualBytes >= 96*1024 {
@@ -1974,12 +1970,12 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 5; i++ {
 			if withFeedback.PromptContext.Sections[i].Content != request.PromptContext.Sections[i].Content {
 				t.Fatalf("failure feedback changed C%d", i)
 			}
 		}
-		tail := withFeedback.PromptContext.Sections[4].Content
+		tail := withFeedback.PromptContext.Sections[5].Content
 		for _, want := range []string{"currentValidationFailure", "causal-validation-receipt", "check-A", "checks/a.test", `"line":47`, `"failureDetailsIncomplete":true`, `"occurrences":1`, `"contentContractRef":"owner/input/v1"`, `"contentRequirements":"One declared entry with local supporting declarations."`, `"inputLocations"`, `"line":137`, `"column":23`, `"symbol":"expectedvalue"`} {
 			if !strings.Contains(tail, want) {
 				t.Fatalf("final C4 lost current failure fact %q: %s", want, tail)
@@ -2012,12 +2008,12 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if renderErr != nil {
 				t.Fatal(renderErr)
 			}
-			for i := 0; i < 4; i++ {
+			for i := 0; i < 5; i++ {
 				if rendered.PromptContext.Sections[i].Content != withFeedback.PromptContext.Sections[i].Content {
 					t.Fatalf("diagnostic extension changed C%d", i)
 				}
 			}
-			newTail := rendered.PromptContext.Sections[4].Content
+			newTail := rendered.PromptContext.Sections[5].Content
 			if !strings.Contains(newTail, `"failureDetailProtocolRef":"validation/check-failure"`) ||
 				!strings.Contains(newTail, fmt.Sprintf(`"failureDetailsIncomplete":%t`, !complete)) {
 				t.Fatalf("diagnostic completeness lost: %s", newTail)
@@ -2033,7 +2029,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			t.Fatal("missing assertion details silently appeared complete")
 		}
 	})
-	if request.PromptContext.Sections[3].Content == "" || request.PromptContext.Sections[4].Content == "" || request.Schema == "" {
+	if request.PromptContext.Sections[3].Content == "" || request.PromptContext.Sections[4].Content == "" || request.PromptContext.Sections[5].Content == "" || request.Schema == "" {
 		t.Fatalf("provider request lost dynamic context: %+v", request)
 	}
 	contractSection := request.PromptContext.Sections[0].Content
@@ -2047,10 +2043,11 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			t.Fatalf("provider request stable contract retained manifest-specific rule %q: %s", forbidden, contractSection)
 		}
 	}
-	dynamicSection := request.PromptContext.Sections[3].Content
-	executionTail := request.PromptContext.Sections[4].Content
-	largeRefs := request.PromptContext.Sections[5].Content
-	if request.PromptContext.Sections[3].ID != "C3.runtime-authority" || request.PromptContext.Sections[4].ID != "C4.execution-tail" || request.PromptContext.Sections[5].ID != "C5.large-refs" {
+	sharedSection := request.PromptContext.Sections[3].Content
+	dynamicSection := request.PromptContext.Sections[4].Content
+	executionTail := request.PromptContext.Sections[5].Content
+	largeRefs := request.PromptContext.Sections[6].Content
+	if request.PromptContext.Sections[3].ID != "C3.runtime-shared-context" || request.PromptContext.Sections[4].ID != "C3.runtime-authority" || request.PromptContext.Sections[5].ID != "C4.execution-tail" || request.PromptContext.Sections[6].ID != "C5.large-refs" {
 		t.Fatalf("runtime prompt sections = %+v", request.PromptContext.Sections)
 	}
 	for _, value := range []string{
@@ -2059,7 +2056,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 		`"forbiddenParameters":["input","output","payload","path","targetRef","targetRefs"]`,
 		`"targetSelectionInstruction"`, "empty workspace creation scope", `sealed prospective target \"initial-deliverable.txt\"`, `"skillContextBudget"`,
 	} {
-		if !strings.Contains(dynamicSection, value) {
+		if !strings.Contains(dynamicSection+sharedSection, value) {
 			t.Fatalf("provider request dynamic output contract lost %q: %s", value, dynamicSection)
 		}
 	}
@@ -2181,7 +2178,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			retrySection := retryRequest.PromptContext.Sections[4].Content
+			retrySection := retryRequest.PromptContext.Sections[5].Content
 			for _, value := range append([]string{`"candidateAttempt":1`, `"previousFailure"`, `"correctionInput"`, `"path":"` + testCase.correctionPath + `"`, `"alternativeValue":"` + testCase.alternative + `"`, "outputContract.structuredOutputInstruction", "sealed manifest hash"}, testCase.want...) {
 				if !strings.Contains(retrySection, value) {
 					t.Fatalf("provider retry lost correction %q: %s", value, retrySection)
@@ -2218,12 +2215,12 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 					t.Fatalf("provider retry changed typed correction delta: got=%+v want=%+v", diagnostic, want)
 				}
 			}
-			for idx := 0; idx <= 3; idx++ {
+			for idx := 0; idx <= 4; idx++ {
 				if retryRequest.PromptContext.Sections[idx].Content != request.PromptContext.Sections[idx].Content {
 					t.Fatalf("same-transaction retry changed C%d", idx)
 				}
 			}
-			if retryRequest.PromptContext.Sections[4].Content == request.PromptContext.Sections[4].Content || retryRequest.ContextBudget.CachePlan.StablePrefixHash != request.ContextBudget.CachePlan.StablePrefixHash || retryRequest.PromptContext.Sections[0].Content != contractSection {
+			if retryRequest.PromptContext.Sections[5].Content == request.PromptContext.Sections[5].Content || retryRequest.ContextBudget.CachePlan.StablePrefixHash != request.ContextBudget.CachePlan.StablePrefixHash || retryRequest.PromptContext.Sections[0].Content != contractSection {
 				t.Fatalf("retry changed stable provider contract: initial=%+v retry=%+v", request.ContextBudget.CachePlan, retryRequest.ContextBudget.CachePlan)
 			}
 		})
@@ -2248,11 +2245,13 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			t.Fatalf("freshness metadata drifted stable C%d section", idx)
 		}
 	}
-	if strings.Contains(freshRequest.PromptContext.Sections[3].Content, `"prerequisiteObservations"`) || strings.Contains(freshRequest.PromptContext.Sections[3].Content, "tree-v2") {
-		t.Fatalf("raw freshness metadata leaked into manifest-scoped C3: %s", freshRequest.PromptContext.Sections[3].Content)
-	}
-	if freshRequest.PromptContext.Sections[3].Content != request.PromptContext.Sections[3].Content {
-		t.Fatal("freshness-only aggregate change must not change the manifest-scoped provider C3 projection")
+	for _, idx := range []int{3, 4} {
+		if strings.Contains(freshRequest.PromptContext.Sections[idx].Content, `"prerequisiteObservations"`) || strings.Contains(freshRequest.PromptContext.Sections[idx].Content, "tree-v2") {
+			t.Fatalf("raw freshness metadata leaked into manifest-scoped C3[%d]: %s", idx, freshRequest.PromptContext.Sections[idx].Content)
+		}
+		if freshRequest.PromptContext.Sections[idx].Content != request.PromptContext.Sections[idx].Content {
+			t.Fatalf("freshness-only aggregate change must not change the manifest-scoped provider C3[%d] projection", idx)
+		}
 	}
 	limitedContext := runtimecontract.RuntimeCandidateContextForDecision(facts, decision, nil)
 	limitedContext.Resources.ProviderCeiling = &runtimecontract.ProviderCeiling{
@@ -2458,9 +2457,10 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	dynamic := initial.PromptContext.Sections[3].Content
+	shared := initial.PromptContext.Sections[3].Content
+	dynamic := initial.PromptContext.Sections[4].Content
 	for _, retained := range []string{criticalTargetBodyMarker, "manifest-scoped-soul-marker", skillInstruction, "manifest-scoped-memory-marker", `"requiredOperationReferences":["patch-required-00","patch-required-08"]`} {
-		if !strings.Contains(dynamic, retained) {
+		if !strings.Contains(shared+"\n"+dynamic, retained) {
 			t.Fatalf("manifest-scoped C3 lost %q", retained)
 		}
 	}
@@ -2469,7 +2469,7 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 		`"admissibleOperationKinds"`, `"capabilities"`, `"operationAdmissibilities"`, `"prerequisiteObservations"`, `"capabilityStates"`,
 		`"mcpServerIds"`, `"mcpCapabilities"`, `"evidencePolicyIds"`, "unrelated/private.txt",
 	} {
-		if strings.Contains(dynamic, forbidden) {
+		if strings.Contains(shared+"\n"+dynamic, forbidden) {
 			t.Fatalf("manifest-scoped C3 retained non-manifest/raw value %q", forbidden)
 		}
 	}
@@ -2510,7 +2510,7 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 	legacyRequest := initial
 	legacyPrompt := *initial.PromptContext
 	legacyPrompt.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
-	legacyPrompt.Sections[3].Content = string(legacyDynamic)
+	legacyPrompt.Sections[4].Content = string(legacyDynamic)
 	legacyRequest.PromptContext = &legacyPrompt
 	legacyWire, err := json.Marshal(legacyRequest)
 	if err != nil {
@@ -2537,7 +2537,7 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for idx := 0; idx <= 3; idx++ {
+	for idx := 0; idx <= 4; idx++ {
 		if retry.PromptContext.Sections[idx].Content != initial.PromptContext.Sections[idx].Content {
 			t.Fatalf("same-contract attempt 1 changed C%d", idx)
 		}
@@ -4188,7 +4188,7 @@ func TestRuntimeProviderRequestNarrowsFileScopeAcrossSchemaContextAndRetry(t *te
 	if !strings.Contains(request.Schema, `"const":"patch/apply"`) || !strings.Contains(request.Schema, `"const":"shell/command"`) {
 		t.Fatalf("scope provider schema did not retain durable File and declared target-bound operation: %s", request.Schema)
 	}
-	dynamic := request.PromptContext.Sections[3].Content
+	dynamic := request.PromptContext.Sections[4].Content
 	for _, required := range []string{`"operationContracts":[{"kind":"patch/apply"`, `"kind":"shell/command"`, "bounded workspace feasibility scope"} {
 		if !strings.Contains(dynamic, required) {
 			t.Fatalf("scope provider C3 lost %q: %s", required, dynamic)
@@ -4209,7 +4209,7 @@ func TestRuntimeProviderRequestNarrowsFileScopeAcrossSchemaContextAndRetry(t *te
 				t.Fatalf("volatile validation input facts changed C%d", index)
 			}
 		}
-		if rendered.ContextBudget.CachePlan.RenderedStablePrefixHash != request.ContextBudget.CachePlan.RenderedStablePrefixHash || rendered.ContextBudget.CachePlan.StablePrefixHash != request.ContextBudget.CachePlan.StablePrefixHash || !strings.Contains(rendered.PromptContext.Sections[3].Content, `"excludedTargetRefs":["input.fixture"]`) {
+		if rendered.ContextBudget.CachePlan.RenderedStablePrefixHash != request.ContextBudget.CachePlan.RenderedStablePrefixHash || rendered.ContextBudget.CachePlan.StablePrefixHash != request.ContextBudget.CachePlan.StablePrefixHash || !strings.Contains(rendered.PromptContext.Sections[4].Content, `"excludedTargetRefs":["input.fixture"]`) {
 			t.Fatal("input protection drifted stable prefix or disappeared from C3")
 		}
 	})
@@ -4273,7 +4273,7 @@ func TestRuntimeProviderRequestNarrowsFileScopeAcrossSchemaContextAndRetry(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	retryTail := retryRequest.PromptContext.Sections[4].Content
+	retryTail := retryRequest.PromptContext.Sections[5].Content
 	if !strings.Contains(retryTail, "outputContract.structuredOutputInstruction") || strings.Contains(retryTail, "context.outputContract") ||
 		!strings.Contains(retryTail, "sealed manifest hash") || strings.Contains(retryTail, "do not use Git, MCP, Web, or SSH") {
 		t.Fatalf("scope provider retry did not use manifest-bound correction: %s", retryTail)
@@ -4599,7 +4599,7 @@ func TestRuntimeAssessmentRequestPublishesCanonicalEvidenceRefContract(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	dynamic := request.PromptContext.Sections[3].Content
+	dynamic := request.PromptContext.Sections[4].Content
 	for _, ref := range wantRefs {
 		if !strings.Contains(dynamic, ref) {
 			t.Fatalf("assessment context lost allowed evidence ref %q: %s", ref, dynamic)
@@ -4624,7 +4624,7 @@ func TestRuntimeAssessmentRequestPublishesCanonicalEvidenceRefContract(t *testin
 		t.Fatal(err)
 	}
 	for _, ref := range wantRefs {
-		if !strings.Contains(retry.PromptContext.Sections[3].Content, ref) {
+		if !strings.Contains(retry.PromptContext.Sections[4].Content, ref) {
 			t.Fatalf("assessment retry lost allowed evidence ref %q", ref)
 		}
 	}

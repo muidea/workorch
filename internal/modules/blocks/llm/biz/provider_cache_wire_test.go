@@ -146,4 +146,23 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 	if legacyGot.WireSchemaHash != "" || legacyGot.WireCacheMode != "" || len(legacyGot.WireCachePrefixes) != 0 {
 		t.Fatal("stale audit retained for unrequested cache")
 	}
+	for _, sharedID := range []string{"C3.semantic-shared-files", "C3.runtime-shared-context"} {
+		authID := "C3.semantic-authority"
+		if sharedID == "C3.runtime-shared-context" {
+			authID = "C3.runtime-authority"
+		}
+		split := sectionCacheRequest("ws-split", "current")
+		split.PromptContext.Sections = []models.PromptSection{
+			split.PromptContext.Sections[0],
+			split.PromptContext.Sections[1],
+			split.PromptContext.Sections[2],
+			{ID: sharedID, Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws-split"}`},
+			{ID: authID, Role: "user", DisplayOrder: 4, Content: `{"exact":"volatile authority"}`},
+			{ID: "C4.tail", Role: "user", DisplayOrder: 5, Content: "attempt zero"},
+		}
+		obs := observe(responsesRequest{Model: "model", Input: responsesWireInputForRequest(&split), PromptCacheKey: responsesPromptCacheKey(split)})
+		if len(obs.WireCachePrefixes) < 3 || obs.WireCachePrefixes[1].MessageIndex != 3 || obs.WireCachePrefixes[1].BlockIndex != 0 || obs.WireCachePrefixes[2].MessageIndex != 4 {
+			t.Fatalf("%s did not record MessageIndex=3 prefix ahead of MessageIndex=4: %+v", sharedID, obs.WireCachePrefixes)
+		}
+	}
 }

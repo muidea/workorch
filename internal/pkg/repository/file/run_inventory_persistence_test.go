@@ -462,3 +462,101 @@ func TestPreparationHistoryAndReceiptReadAvoidRuntimeStateMaterialization(t *tes
 		t.Fatalf("post-update history = %+v err=%v", updatedHistory, err)
 	}
 }
+
+func TestColdListInventoryPopulatesPreparationEnvelopeWithoutRawRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.json")
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-cold-env")
+	repo := NewRunRepository(path)
+
+	bootstrap := rc.RuntimeBootstrap{
+		Definition: rc.RuntimeDefinitionContext{
+			GoalID:           "goal-1",
+			DoDID:            "dod-1",
+			Revision:         "def-1",
+			StartupInputHash: "startup-cold-env",
+		},
+	}
+	failed := &run.Run{
+		WorkspaceID:         "ws-cold-env",
+		GoalID:              "goal-1",
+		DoDID:               "dod-1",
+		DefinitionRevision:  "def-1",
+		StartupInputHash:    "startup-cold-env",
+		ActivationRequestID: "req-cold-1",
+		State:               common.RunStateFailed,
+		RuntimeBootstrap:    &bootstrap,
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     5,
+			ProcessedEventIDs: []string{"ev-1"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := run.ExecutionIntentPayloadHash(failed.WorkspaceID, failed.ActivationRequestID, *failed.RuntimeBootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed.ExecutionIntentReceipts = []run.WorkspaceExecutionIntentReceipt{{
+		Version:     run.WorkspaceExecutionIntentReceiptVersion,
+		PayloadHash: hash,
+		RecordedAt:  time.Now().UTC(),
+		Admission: rc.RuntimeExecutionIntentAdmission{
+			WorkspaceID: "ws-cold-env",
+			RunID:       failed.ID,
+			RequestID:   "req-cold-1",
+			Kind:        rc.RuntimeExecutionIntentRestart,
+			Outcome:     rc.RuntimeExecutionIntentReconciliationRequested,
+			Reason:      rc.RuntimeExecutionIntentReasonNewRunActivated,
+		},
+	}}
+	if err := repo.CompareAndSwap(ctx, failed, failed.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	EvictMapFileCache(path)
+	repo = NewRunRepository(path)
+	items, err := repo.ListInventory(ctx, "ws-cold-env")
+	if err != nil || len(items) != 1 || items[0].ID != failed.ID {
+		t.Fatalf("cold ListInventory = %+v err=%v", items, err)
+	}
+
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	img := cache.items.(runInventoryPhysicalMap)[failed.ID]
+	cache.mu.RUnlock()
+	if img.raw != nil || img.aggregate != nil {
+		t.Fatalf("cold terminal inventory did not compact raw/aggregate: raw=%d agg=%v", len(img.raw), img.aggregate != nil)
+	}
+	if img.envelope == nil || len(img.envelope.ExecutionIntentReceipts) != 1 || img.envelope.ExecutionIntentReceipts[0].Admission.RequestID != "req-cold-1" {
+		t.Fatalf("cold ListInventory did not populate envelope: %+v", img.envelope)
+	}
+
+	// Ensure subsequent preparation/receipt reads use the cached envelope without re-reading disk.
+	if err := os.WriteFile(path, []byte("not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	history, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-cold-env")
+	if err != nil || history.GenerationHead != 1 || history.RunCount != 1 {
+		t.Fatalf("ObserveWorkspacePreparationHistory = %+v err=%v", history, err)
+	}
+	gotReceipt, err := repo.ReadWorkspaceExecutionIntentReceipt(ctx, "ws-cold-env", "req-cold-1")
+	if err != nil || gotReceipt == nil || gotReceipt.PayloadHash != hash {
+		t.Fatalf("ReadWorkspaceExecutionIntentReceipt = %+v err=%v", gotReceipt, err)
+	}
+
+	// Map key vs ID mismatch must not bypass ReadPreparationEnvelopes conflict check.
+	EvictMapFileCache(path)
+	mismatched := map[common.RunID]run.Run{"wrong-key": *failed}
+	raw, err := json.Marshal(mismatched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo = NewRunRepository(path)
+	if _, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-cold-env"); err == nil {
+		t.Fatal("expected ErrConflict on mismatched map key vs Run.ID")
+	}
+}

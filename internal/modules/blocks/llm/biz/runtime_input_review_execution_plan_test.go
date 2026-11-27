@@ -43,10 +43,7 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 			t.Fatalf("method observation changed stable C%d", i)
 		}
 	}
-	var projection runtimeSemanticAuthorityProjection
-	if err := json.Unmarshal([]byte(current.PromptContext.Sections[3].Content), &projection); err != nil {
-		t.Fatal(err)
-	}
+	projection := mustParseSemanticC3(t, current.PromptContext)
 	method := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0].ExecutionPlan
 	if !reflect.DeepEqual(method, binding.InputReview.ExecutionPlan) {
 		t.Fatal("method lost declared command, instrumentation or complete check membership")
@@ -61,8 +58,7 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 		t.Fatal("frozen method changed during recovery", err)
 	}
 	method.Stages[0].Args[0] = "another method"
-	corrupt, _ := json.Marshal(projection)
-	replay.PromptContext.Sections[3].Content = string(corrupt)
+	setSemanticC3(t, replay.PromptContext, projection)
 	if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, replay.ContextBudget, replay.PromptContext) == nil {
 		t.Fatal("rendered method drift admitted")
 	}
@@ -108,10 +104,7 @@ func TestInputReviewExecutionMethodSurvivesMaintenanceHandoff(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(provider.PromptContext.Sections, recovered.PromptContext.Sections) {
 				t.Fatal("maintenance recovery changed frozen method", err)
 			}
-			var authority runtimeSemanticAuthorityProjection
-			if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &authority); err != nil {
-				t.Fatal(err)
-			}
+			authority := mustParseSemanticC3(t, provider.PromptContext)
 			work := authority.Manifest.ImplementationPurpose
 			if !purpose {
 				work = authority.Manifest.ProofObligations[0].ImplementationWork
@@ -121,8 +114,7 @@ func TestInputReviewExecutionMethodSurvivesMaintenanceHandoff(t *testing.T) {
 				t.Fatal("maintenance lost original stage/check mapping or instrumentation")
 			}
 			method.Stages[0].Args[0] = "substituted"
-			corrupt, _ := json.Marshal(authority)
-			provider.PromptContext.Sections[3].Content = string(corrupt)
+			setSemanticC3(t, provider.PromptContext, authority)
 			if validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
 				t.Fatal("maintenance accepted rendered method substitution")
 			}
