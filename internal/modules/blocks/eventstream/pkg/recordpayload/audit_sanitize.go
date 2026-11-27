@@ -13,7 +13,7 @@ import (
 
 const (
 	MaxAuditPayloadBytes       = 16 * 1024
-	maxAuditPayloadBudget      = 12 * 1024
+	maxAuditPayloadBudget      = 14 * 1024
 	maxAuditPayloadFields      = 32
 	maxAuditPayloadArrayItems  = 32
 	maxAuditPayloadStringBytes = 512

@@ -442,7 +442,7 @@ func TestPreparationHistoryAndReceiptReadAvoidRuntimeStateMaterialization(t *tes
 		t.Fatalf("warm envelope cache was not populated: %+v", img.envelope)
 	}
 
-	// Update via CompareAndSwap invalidates/rebuilds envelope cleanly without stale values.
+	// Update via CompareAndSwap invalidates stale envelope and rebuilds fresh envelope cleanly.
 	reloaded, err := repo.GetByWorkspaceID(ctx, "ws-prep", failed.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -455,11 +455,23 @@ func TestPreparationHistoryAndReceiptReadAvoidRuntimeStateMaterialization(t *tes
 	afterWriteImages := cache.items.(runInventoryPhysicalMap)
 	afterWriteImg := afterWriteImages[failed.ID]
 	cache.mu.RUnlock()
-	if afterWriteImg.envelope != nil {
-		t.Fatalf("CompareAndSwap retained stale cached envelope: %+v", afterWriteImg.envelope)
+	if afterWriteImg.raw != nil || afterWriteImg.aggregate != nil {
+		t.Fatalf("terminal CompareAndSwap retained heavy payloads: raw=%d agg=%v", len(afterWriteImg.raw), afterWriteImg.aggregate != nil)
+	}
+	if afterWriteImg.envelope == nil || afterWriteImg.envelope.Revision != reloaded.Revision {
+		t.Fatalf("CompareAndSwap did not rebuild fresh cached envelope: got=%+v wantRevision=%d", afterWriteImg.envelope, reloaded.Revision)
 	}
 	if updatedHistory, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-prep"); err != nil || updatedHistory.GenerationHead != 1 || updatedHistory.RunCount != 1 {
 		t.Fatalf("post-update history = %+v err=%v", updatedHistory, err)
+	}
+	// Corrupt disk bytes to prove post-write ObserveWorkspacePreparationHistory /
+	// ReadWorkspaceExecutionIntentReceipt read from the freshly rebuilt envelope.
+	if err := os.WriteFile(path, []byte("not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotPostWriteReceipt, err := repo.ReadWorkspaceExecutionIntentReceipt(ctx, "ws-prep", "req-prep-1")
+	if err != nil || gotPostWriteReceipt == nil || gotPostWriteReceipt.PayloadHash != hash {
+		t.Fatalf("post-write cached ReadWorkspaceExecutionIntentReceipt = %+v err=%v", gotPostWriteReceipt, err)
 	}
 }
 
@@ -558,5 +570,129 @@ func TestColdListInventoryPopulatesPreparationEnvelopeWithoutRawRetention(t *tes
 	repo = NewRunRepository(path)
 	if _, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-cold-env"); err == nil {
 		t.Fatal("expected ErrConflict on mismatched map key vs Run.ID")
+	}
+}
+
+func TestColdListInventoryPopulatesEnvelopeForSupersededTerminalRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.json")
+	defer EvictMapFileCache(path)
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-cold-sup")
+	repo := NewRunRepository(path)
+
+	bootstrap := rc.RuntimeBootstrap{
+		Definition: rc.RuntimeDefinitionContext{
+			GoalID:           "goal-1",
+			DoDID:            "dod-1",
+			Revision:         "def-1",
+			StartupInputHash: "startup-cold-sup",
+		},
+	}
+	superseded := &run.Run{
+		WorkspaceID:        "ws-cold-sup",
+		GoalID:             "goal-1",
+		DoDID:              "dod-1",
+		DefinitionRevision: "def-1",
+		StartupInputHash:   "startup-cold-sup",
+		State:              common.RunStateFailed,
+		Lineage: run.RunLineage{
+			SuccessorRunID: "run-002",
+			LineageState:   run.RunLineageStateSuperseded,
+		},
+		TerminalResultID: "ws-cold-sup/run-001/result/dod-assessment",
+		TerminalDelivery: &rc.RuntimeTerminalDeliveryIdentity{
+			TerminalDeliveryID:  "td-1",
+			WorkspaceID:         "ws-cold-sup",
+			RunID:               "run-001",
+			AuthoritySnapshotID: "authority-1",
+			DefinitionRevision:  "def-1",
+			EvidenceRevision:    "runtime-evidence-00000000000000000001",
+			DispatchID:          "authority-1",
+			Outcome:             rc.TerminalOutcome{Kind: rc.TerminalOutcomeKindFailed, Code: "provider_transport_exhausted"},
+		},
+		RuntimeBootstrap: &bootstrap,
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     5,
+			ProcessedEventIDs: []string{"ev-1"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, superseded); err != nil {
+		t.Fatal(err)
+	}
+	intent := run.ReplacementIntent{
+		RequestID:            "req-sup-1",
+		WorkspaceID:          "ws-cold-sup",
+		GoalID:               "goal-1",
+		DoDID:                "dod-1",
+		DefinitionRevision:   "def-1",
+		StartupInputHash:     "startup-cold-sup",
+		Bootstrap:            &bootstrap,
+		ReconciliationScope:  rc.RuntimeCWIReconciliationScopeWorkspaceFull,
+		Kind:                 rc.RuntimeTerminationSuperseded,
+		Reason:               "workspace execution restart/req-sup-1",
+		State:                run.ReplacementIntentCompleted,
+		TerminalDeliveryID:   "td-1",
+		RuntimeStateRevision: 5,
+		SuccessorRunID:       "run-002",
+		AcknowledgedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	intent.Recovery = run.ReplacementRecoveryLease{
+		RequestID:   intent.RequestID,
+		IntentHash:  run.StableReplacementIntentHash(intent),
+		Stage:       run.ReplacementRecoverySuccessorMaterialization,
+		State:       run.ReplacementRecoveryCompleted,
+		Generation:  1,
+		MaxAttempts: 8,
+	}
+	hash, err := run.ExecutionIntentPayloadHash(superseded.WorkspaceID, intent.RequestID, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	superseded.ReplacementIntent = &intent
+	superseded.ExecutionIntentReceipts = []run.WorkspaceExecutionIntentReceipt{{
+		Version:     run.WorkspaceExecutionIntentReceiptVersion,
+		PayloadHash: hash,
+		RecordedAt:  time.Now().UTC(),
+		Admission: rc.RuntimeExecutionIntentAdmission{
+			WorkspaceID: "ws-cold-sup",
+			RunID:       superseded.ID,
+			RequestID:   intent.RequestID,
+			Kind:        rc.RuntimeExecutionIntentRestart,
+			Outcome:     rc.RuntimeExecutionIntentReplacementPending,
+			Reason:      rc.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested,
+		},
+	}}
+	if err := repo.CompareAndSwap(ctx, superseded, superseded.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	EvictMapFileCache(path)
+	repo = NewRunRepository(path)
+	items, err := repo.ListInventory(ctx, "ws-cold-sup")
+	if err != nil || len(items) != 1 || !items[0].HasTerminalDelivery || !items[0].HasReplacementIntent {
+		t.Fatalf("cold ListInventory = %+v err=%v", items, err)
+	}
+
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	img := cache.items.(runInventoryPhysicalMap)[superseded.ID]
+	cache.mu.RUnlock()
+	if img.raw != nil || img.aggregate != nil {
+		t.Fatalf("cold terminal superseded run did not compact raw/aggregate: raw=%d agg=%v", len(img.raw), img.aggregate != nil)
+	}
+	if img.envelope == nil || !img.envelope.HasReplacementIntent || len(img.envelope.ExecutionIntentReceipts) != 1 {
+		t.Fatalf("cold ListInventory failed to populate superseded terminal envelope (missing TerminalDelivery decode?): %+v", img.envelope)
+	}
+
+	// Prove ObserveWorkspacePreparationHistory & ReadWorkspaceExecutionIntentReceipt hit warm envelope without disk.
+	if err := os.WriteFile(path, []byte("not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	history, err := repo.ObserveWorkspacePreparationHistory(ctx, "ws-cold-sup")
+	if err != nil || history.GenerationHead != 1 || history.RunCount != 1 || history.ReplacementCount != 1 {
+		t.Fatalf("ObserveWorkspacePreparationHistory = %+v err=%v", history, err)
+	}
+	gotReceipt, err := repo.ReadWorkspaceExecutionIntentReceipt(ctx, "ws-cold-sup", "req-sup-1")
+	if err != nil || gotReceipt == nil || gotReceipt.PayloadHash != hash {
+		t.Fatalf("ReadWorkspaceExecutionIntentReceipt = %+v err=%v", gotReceipt, err)
 	}
 }

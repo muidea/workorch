@@ -1,6 +1,8 @@
 package recordpayload
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -145,6 +147,85 @@ func TestLLMUsagePayloadUsesTypedAuditDTOs(t *testing.T) {
 		if _, found := payload.Field(forbidden); found {
 			t.Fatalf("LLM usage payload leaked forbidden field %q", forbidden)
 		}
+	}
+}
+
+func TestLLMUsagePayloadPreservesCacheUsageBeforeContextBudgetEvenOnTruncation(t *testing.T) {
+	sections := make([]llmaudit.ContextSection, 0, 12)
+	for i := 0; i < 12; i++ {
+		components := make([]llmaudit.ContextComponent, 0, 16)
+		for j := 0; j < 16; j++ {
+			components = append(components, llmaudit.ContextComponent{
+				Path:          fmt.Sprintf("component_%02d_%02d", i, j),
+				Bytes:         1024 + j,
+				Applicability: "included",
+				Reason:        "current_phase_input_oversized_fixture",
+				Source:        fmt.Sprintf("C%d.oversized-section", i),
+			})
+		}
+		sections = append(sections, llmaudit.ContextSection{
+			ID:            fmt.Sprintf("C%d.oversized-section", i),
+			Hash:          strings.Repeat("a", 64),
+			SizeBytes:     2048,
+			BodyBytes:     2048,
+			ExpandedBytes: 4096,
+			Applicability: "current_request_authority",
+			Components:    components,
+		})
+	}
+	payload := (LLMUsagePayloadData{
+		RequestID:            "physical-trunc",
+		LogicalRequestID:     "logical-trunc",
+		PhysicalCallID:       "physical-trunc",
+		WorkspaceID:          "ws-1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+		RunID:                "run-020",
+		Status:               "completed",
+		PhysicalResponseMode: llmaudit.PhysicalResponseModeStreaming,
+		ProviderSubmitted:    true,
+		InputTokens:          150740,
+		OutputTokens:         420,
+		TotalTokens:          151160,
+		RequestBytes:         557004,
+		ContextBudget: llmaudit.ContextBudget{
+			ProviderID:    "ai-proxy",
+			ModelID:       "gpt-6.1-sol",
+			SectionHashes: sections,
+		},
+		CacheUsage: llmaudit.CacheUsage{
+			CacheReadTokensKnown:  true,
+			CacheWriteTokensKnown: true,
+			CacheReadTokens:       41216,
+			CacheWriteTokens:      0,
+			Source:                "provider_native",
+		},
+	}).EventPayload()
+
+	cacheIdx, budgetIdx := -1, -1
+	for idx, f := range payload.Fields {
+		switch f.Name {
+		case PayloadKeyCacheUsage:
+			cacheIdx = idx
+		case PayloadKeyContextBudget:
+			budgetIdx = idx
+		}
+	}
+	if cacheIdx < 0 || budgetIdx < 0 || cacheIdx > budgetIdx {
+		t.Fatalf("cacheUsage must precede contextBudget: cacheIdx=%d budgetIdx=%d", cacheIdx, budgetIdx)
+	}
+
+	sanitized := SanitizeAuditPayload(payload)
+	if truncated, _ := sanitized.Bool("auditPayloadTruncated"); !truncated {
+		t.Fatal("expected oversized contextBudget fixture to trigger auditPayloadTruncated")
+	}
+	cache, ok := sanitized.Object(PayloadKeyCacheUsage)
+	if !ok {
+		t.Fatalf("cacheUsage was dropped during audit truncation: %+v", sanitized)
+	}
+	if read, ok := cache.Int64("cacheReadTokens"); !ok || read != 41216 {
+		t.Fatalf("cacheReadTokens = %d/%v, want 41216/true", read, ok)
+	}
+	if known, ok := cache.Bool("cacheReadTokensKnown"); !ok || !known {
+		t.Fatalf("cacheReadTokensKnown = %v/%v, want true", known, ok)
 	}
 }
 

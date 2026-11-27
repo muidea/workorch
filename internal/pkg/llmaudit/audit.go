@@ -101,8 +101,6 @@ func (v ContextBudget) Payload() workorcheventpayload.Payload {
 	fields := []workorcheventpayload.Field{
 		workorcheventpayload.StringField("providerId", v.ProviderID),
 		workorcheventpayload.StringField("modelId", v.ModelID),
-		workorcheventpayload.StringField("capabilityRevision", v.CapabilityRevision),
-		workorcheventpayload.StringField("configurationRevision", v.ConfigurationRevision),
 		workorcheventpayload.IntField("contextWindowTokens", int64(v.ContextWindowTokens)),
 		workorcheventpayload.IntField("providerMaxOutputTokens", int64(v.ProviderMaxOutputTokens)),
 		workorcheventpayload.IntField("effectiveMaxOutputTokens", int64(v.EffectiveMaxOutputTokens)),
@@ -118,54 +116,90 @@ func (v ContextBudget) Payload() workorcheventpayload.Payload {
 		workorcheventpayload.BoolField("providerSubmitted", v.ProviderSubmitted),
 		workorcheventpayload.BoolField("overBudget", v.OverBudget),
 		workorcheventpayload.BoolField("truncated", v.Truncated),
-		workorcheventpayload.StringField("stablePrefixHash", v.StablePrefixHash),
-		workorcheventpayload.StringField("renderedStablePrefixHash", v.RenderedStablePrefixHash),
-		workorcheventpayload.StringField("cacheStrategy", v.CacheStrategy),
-		workorcheventpayload.StringField("contextGateAction", v.ContextGateAction),
-		workorcheventpayload.StringField("contextGateReason", v.ContextGateReason),
-		workorcheventpayload.StringField("budgetFailureClass", v.BudgetFailureClass),
 		// Versioned grouping keeps all metadata within Eventstream's 32-field
 		// guard. It does not increase that guard or truncate the provider prompt.
 		workorcheventpayload.StringField("schemaVersion", "workorch.context_budget_audit/v2"),
-		workorcheventpayload.ObjectField("processing", workorcheventpayload.New(
-			workorcheventpayload.StringArrayField("includedSections", v.IncludedSections),
-			workorcheventpayload.StringArrayField("normalizedSections", v.NormalizedSections),
-			workorcheventpayload.StringArrayField("compressedSections", v.CompressedSections),
-			workorcheventpayload.StringArrayField("omittedSections", v.OmittedSections),
-			workorcheventpayload.StringArrayField("redactedPaths", v.RedactedPaths),
-			workorcheventpayload.StringArrayField("protectedFields", v.ProtectedFields),
-			workorcheventpayload.StringArrayField("integrityWarnings", v.IntegrityWarnings),
-			workorcheventpayload.StringArrayField("sourceRefs", v.SourceRefs),
-		)),
 		workorcheventpayload.ObjectField("cacheObservation", v.CacheObservation.Payload()),
+	}
+	for _, opt := range []struct {
+		name  string
+		value string
+	}{
+		{"capabilityRevision", v.CapabilityRevision},
+		{"configurationRevision", v.ConfigurationRevision},
+		{"stablePrefixHash", v.StablePrefixHash},
+		{"renderedStablePrefixHash", v.RenderedStablePrefixHash},
+		{"cacheStrategy", v.CacheStrategy},
+		{"contextGateAction", v.ContextGateAction},
+		{"contextGateReason", v.ContextGateReason},
+		{"budgetFailureClass", v.BudgetFailureClass},
+	} {
+		if opt.value != "" {
+			fields = append(fields, workorcheventpayload.StringField(opt.name, opt.value))
+		}
+	}
+	var processingFields []workorcheventpayload.Field
+	for _, arr := range []struct {
+		name   string
+		values []string
+	}{
+		{"includedSections", v.IncludedSections},
+		{"normalizedSections", v.NormalizedSections},
+		{"compressedSections", v.CompressedSections},
+		{"omittedSections", v.OmittedSections},
+		{"redactedPaths", v.RedactedPaths},
+		{"protectedFields", v.ProtectedFields},
+		{"integrityWarnings", v.IntegrityWarnings},
+		{"sourceRefs", v.SourceRefs},
+	} {
+		if len(arr.values) > 0 {
+			processingFields = append(processingFields, workorcheventpayload.StringArrayField(arr.name, arr.values))
+		}
+	}
+	if len(processingFields) > 0 {
+		fields = append(fields, workorcheventpayload.ObjectField("processing", workorcheventpayload.New(processingFields...)))
 	}
 	if len(v.SectionHashes) > 0 {
 		sections := make([]workorcheventpayload.Value, 0, len(v.SectionHashes))
 		for _, section := range v.SectionHashes {
-			var paths, applicability, reasons, sources []string
-			var sizes []workorcheventpayload.Value
-			for _, c := range section.Components {
-				paths = append(paths, c.Path)
-				applicability = append(applicability, c.Applicability)
-				reasons = append(reasons, c.Reason)
-				sources = append(sources, c.Source)
-				sizes = append(sizes, workorcheventpayload.Value{Kind: workorcheventpayload.ValueInt, Int: int64(c.Bytes)})
-			}
-			sections = append(sections, workorcheventpayload.Value{Kind: workorcheventpayload.ValueObject, Object: workorcheventpayload.New(
-				workorcheventpayload.StringArrayField("componentPaths", paths),
-				workorcheventpayload.StringArrayField("componentApplicability", applicability),
-				workorcheventpayload.StringArrayField("componentReasons", reasons),
-				workorcheventpayload.StringArrayField("componentSources", sources),
-				workorcheventpayload.Field{Name: "componentBytes", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: sizes}},
-				workorcheventpayload.IntField("bodyBytes", int64(section.BodyBytes)),
-				workorcheventpayload.IntField("expandedBytes", int64(section.ExpandedBytes)),
-				workorcheventpayload.IntField("localReferences", int64(section.LocalReferences)),
-				workorcheventpayload.StringField("applicability", section.Applicability),
+			sectionFields := []workorcheventpayload.Field{
 				workorcheventpayload.StringField("id", section.ID),
 				workorcheventpayload.StringField("hash", section.Hash),
 				workorcheventpayload.IntField("sizeBytes", int64(section.SizeBytes)),
-				workorcheventpayload.StringArrayField("sourceRefs", section.SourceRefs),
-			).Fields})
+				workorcheventpayload.IntField("bodyBytes", int64(section.BodyBytes)),
+				workorcheventpayload.IntField("expandedBytes", int64(section.ExpandedBytes)),
+			}
+			if section.Applicability != "" {
+				sectionFields = append(sectionFields, workorcheventpayload.StringField("applicability", section.Applicability))
+			}
+			if section.LocalReferences != 0 {
+				sectionFields = append(sectionFields, workorcheventpayload.IntField("localReferences", int64(section.LocalReferences)))
+			}
+			if len(section.SourceRefs) > 0 {
+				sectionFields = append(sectionFields, workorcheventpayload.StringArrayField("sourceRefs", section.SourceRefs))
+			}
+			if len(section.Components) > 0 {
+				paths := make([]string, 0, len(section.Components))
+				applicability := make([]string, 0, len(section.Components))
+				reasons := make([]string, 0, len(section.Components))
+				sources := make([]string, 0, len(section.Components))
+				sizes := make([]workorcheventpayload.Value, 0, len(section.Components))
+				for _, c := range section.Components {
+					paths = append(paths, c.Path)
+					applicability = append(applicability, c.Applicability)
+					reasons = append(reasons, c.Reason)
+					sources = append(sources, c.Source)
+					sizes = append(sizes, workorcheventpayload.Value{Kind: workorcheventpayload.ValueInt, Int: int64(c.Bytes)})
+				}
+				sectionFields = append(sectionFields,
+					workorcheventpayload.StringArrayField("componentPaths", paths),
+					workorcheventpayload.StringArrayField("componentApplicability", applicability),
+					workorcheventpayload.StringArrayField("componentReasons", reasons),
+					workorcheventpayload.StringArrayField("componentSources", sources),
+					workorcheventpayload.Field{Name: "componentBytes", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: sizes}},
+				)
+			}
+			sections = append(sections, workorcheventpayload.Value{Kind: workorcheventpayload.ValueObject, Object: workorcheventpayload.New(sectionFields...).Fields})
 		}
 		fields = append(fields, workorcheventpayload.Field{Name: "sectionHashes", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: sections}})
 	}

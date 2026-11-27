@@ -73,11 +73,11 @@ func (data LLMUsagePayloadData) EventPayload() workorcheventpayload.Payload {
 	fields = appendOptionalPayloadString(fields, PayloadKeyStartedAt, data.StartedAt)
 	fields = appendOptionalPayloadString(fields, PayloadKeyCompletedAt, data.CompletedAt)
 	fields = appendOptionalPayloadString(fields, PayloadKeyFailureClass, data.FailureClass)
-	if !data.ContextBudget.Empty() {
-		fields = append(fields, workorcheventpayload.ObjectField(PayloadKeyContextBudget, data.ContextBudget.Payload()))
-	}
 	if !data.CacheUsage.Empty() {
 		fields = append(fields, workorcheventpayload.ObjectField(PayloadKeyCacheUsage, data.CacheUsage.Payload()))
+	}
+	if !data.ContextBudget.Empty() {
+		fields = append(fields, workorcheventpayload.ObjectField(PayloadKeyContextBudget, data.ContextBudget.Payload()))
 	}
 	return workorcheventpayload.New(fields...)
 }

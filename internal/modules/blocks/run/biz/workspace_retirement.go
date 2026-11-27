@@ -34,6 +34,8 @@ func (m *Biz) executeWorkspaceRetirementCommand(ctx context.Context, ev magiceve
 		if err := cmd.Validate(); err != nil {
 			return nil, err
 		}
+		m.workspaceReplacementMu.Lock()
+		defer m.workspaceReplacementMu.Unlock()
 		m.workspaceExecutionMu.Lock()
 		defer m.workspaceExecutionMu.Unlock()
 		internal, err := m.submitWorkspaceRetirementInternalEvent(ctx, workspaceRetirementInternalEvent{Kind: workspaceRetirementInternalEventPrepare, Prepare: &cmd})
@@ -54,6 +56,8 @@ func (m *Biz) executeWorkspaceRetirementCommand(ctx context.Context, ev magiceve
 		if err := cmd.Validate(); err != nil {
 			return nil, err
 		}
+		m.workspaceReplacementMu.Lock()
+		defer m.workspaceReplacementMu.Unlock()
 		m.workspaceExecutionMu.Lock()
 		defer m.workspaceExecutionMu.Unlock()
 		internal, err := m.submitWorkspaceRetirementInternalEvent(ctx, workspaceRetirementInternalEvent{Kind: workspaceRetirementInternalEventFinalize, Finalize: &cmd})
@@ -74,6 +78,8 @@ func (m *Biz) executeWorkspaceRetirementCommand(ctx context.Context, ev magiceve
 		if err := cmd.Validate(); err != nil {
 			return nil, err
 		}
+		m.workspaceReplacementMu.Lock()
+		defer m.workspaceReplacementMu.Unlock()
 		m.workspaceExecutionMu.Lock()
 		defer m.workspaceExecutionMu.Unlock()
 		internal, err := m.submitWorkspaceRetirementInternalEvent(ctx, workspaceRetirementInternalEvent{

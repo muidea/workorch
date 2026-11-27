@@ -38,20 +38,24 @@ type Biz struct {
 	// framework 串行执行 Configure/Start/Stop 生命周期调用。
 	commandMu sync.RWMutex
 	lifecycle basebiz.Lifecycle
-	// workspaceExecutionMu serializes Workspace-scoped restart admission with
-	// successor materialization. Durable repository guards remain the final
-	// fence; this lock prevents two owner-private workflows from racing toward
-	// different live Runs in one process.
-	workspaceExecutionMu sync.Mutex
-	stopping             bool
-	notifier             runStateNotifier
-	runs                 repository.RunRepository
-	steps                repository.StepRepository
-	checkpoints          repository.RuntimeCheckpointRepository
-	workspacePurger      repository.RunWorkspaceResourcePurger
-	topics               []string
-	recoveryReady        bool
-	started              bool
+	// Lock order (strict, never invert): workspaceReplacementMu -> workspaceExecutionMu.
+	// workspaceReplacementMu serializes multi-step Workspace-scoped execution-intent
+	// admission, successor materialization, activation recovery, and retirement so
+	// concurrent restarts never observe intermediate pending successors or open
+	// replacement intents. Read-only receipt/history/recovery queries acquire only
+	// workspaceExecutionMu and therefore never block behind heavy predecessor CAS
+	// writes during successor materialization.
+	workspaceReplacementMu sync.Mutex
+	workspaceExecutionMu   sync.Mutex
+	stopping               bool
+	notifier               runStateNotifier
+	runs                   repository.RunRepository
+	steps                  repository.StepRepository
+	checkpoints            repository.RuntimeCheckpointRepository
+	workspacePurger        repository.RunWorkspaceResourcePurger
+	topics                 []string
+	recoveryReady          bool
+	started                bool
 	// replacementRecoveryTasks is process-local wakeup deduplication only. The
 	// exact stage/generation/due time authority remains persisted inside the
 	// Run-owned ReplacementIntent recovery lease.

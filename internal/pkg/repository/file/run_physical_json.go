@@ -163,6 +163,9 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		writtenImg.replacementRequestID = ""
 		writtenImg.hasTerminalDelivery = written.TerminalDelivery != nil
 		writtenImg.envelope = nil
+		if env, envErr := run.PreparationEnvelopeFromRun(written); envErr == nil {
+			writtenImg.envelope = &env
+		}
 		if written.ReplacementIntent != nil {
 			writtenImg.replacementRequestID = written.ReplacementIntent.RequestID
 			writtenImg.metadata.ReplacementIntent = &run.ReplacementIntent{

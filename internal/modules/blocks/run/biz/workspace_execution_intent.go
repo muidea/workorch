@@ -125,36 +125,56 @@ func (m *Biz) resumeWorkspaceExecutionIntent(ctx context.Context, cmd runevents.
 	}
 }
 
+type restartPostUnlockActions struct {
+	recallRun          *runmodel.Run
+	scheduleRecoveryWS common.WorkspaceID
+	scheduleRecoveryID common.RunID
+}
+
 func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents.WorkspaceExecutionIntentCommand) (runevents.WorkspaceExecutionIntentResult, error) {
+	response, actions, err := m.restartWorkspaceExecutionIntentLocked(ctx, cmd)
+	if actions.recallRun != nil {
+		m.publishCreatedRunActivationMemoryRecall(ctx, actions.recallRun)
+	}
+	if actions.scheduleRecoveryID != "" {
+		m.scheduleReplacementRecovery(actions.scheduleRecoveryWS, actions.scheduleRecoveryID)
+	}
+	return response, err
+}
+
+func (m *Biz) restartWorkspaceExecutionIntentLocked(ctx context.Context, cmd runevents.WorkspaceExecutionIntentCommand) (runevents.WorkspaceExecutionIntentResult, restartPostUnlockActions, error) {
+	m.workspaceReplacementMu.Lock()
+	defer m.workspaceReplacementMu.Unlock()
 	m.workspaceExecutionMu.Lock()
 	defer m.workspaceExecutionMu.Unlock()
+	var actions restartPostUnlockActions
 	if _, err := runevents.WorkspaceExecutionIntentPayloadHash(cmd); err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, err
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
 	requestedIntent := replacementIntentFromCommand(cmd)
 	facts, err := m.runs.ListInventory(ctx, cmd.WorkspaceID)
 	if err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, err
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
 	for _, fact := range facts {
 		if strings.TrimSpace(fact.ActivationRequestID) == cmd.RequestID {
 			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
 			if err != nil {
-				return runevents.WorkspaceExecutionIntentResult{}, err
+				return runevents.WorkspaceExecutionIntentResult{}, actions, err
 			}
 			if !replacementRunMatchesIntent(item, requestedIntent) {
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
 			}
 			switch item.State {
 			case common.RunStatePending:
 				if err := validatePendingWorkspaceActivation(item); err != nil {
-					return runevents.WorkspaceExecutionIntentResult{}, err
+					return runevents.WorkspaceExecutionIntentResult{}, actions, err
 				}
 				var related []*runmodel.Run
 				if item.Lineage.PredecessorRunID != "" {
 					pred, predErr := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, item.Lineage.PredecessorRunID)
 					if predErr != nil && !errors.Is(predErr, common.ErrNotFound) {
-						return runevents.WorkspaceExecutionIntentResult{}, predErr
+						return runevents.WorkspaceExecutionIntentResult{}, actions, predErr
 					}
 					if pred != nil {
 						related = []*runmodel.Run{pred}
@@ -162,7 +182,7 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 				}
 				predecessor, err := validatePendingReplacementSuccessor(item, runInventoryByWorkspaceAndID(append(related, item)))
 				if err != nil {
-					return runevents.WorkspaceExecutionIntentResult{}, err
+					return runevents.WorkspaceExecutionIntentResult{}, actions, err
 				}
 				if predecessor != nil {
 					// A linked successor is not an ordinary create-before-activate
@@ -170,27 +190,28 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 					// superseded lineage through the replacement private reducer.
 					// Exact ingress replay may wake that persisted transaction, but
 					// must not activate the child directly.
-					m.scheduleReplacementRecovery(predecessor.WorkspaceID, predecessor.ID)
-					return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart), nil
+					actions.scheduleRecoveryWS = predecessor.WorkspaceID
+					actions.scheduleRecoveryID = predecessor.ID
+					return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart), actions, nil
 				}
 				transition, err := m.applyRunActivation(ctx, activateRunFact{
 					WorkspaceID: item.WorkspaceID, RunID: item.ID,
 					CausationID: "workspace-execution/restart-replay/" + cmd.RequestID,
 				})
 				if err != nil {
-					return runevents.WorkspaceExecutionIntentResult{}, err
+					return runevents.WorkspaceExecutionIntentResult{}, actions, err
 				}
-				return runExecutionIntentResult(cmd, transition.Run.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonPendingRunActivated), nil
+				return runExecutionIntentResult(cmd, transition.Run.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonPendingRunActivated), actions, nil
 			case common.RunStateActive:
 				// Run-state notifications are an at-least-once hint, not durable
 				// authority. Replaying the exact restart must therefore provide a
 				// fresh owner fact after the activation CAS/notification cut.
 				m.publishContinuationRequested(ctx, item, "workspace-execution/restart-replay/"+cmd.RequestID)
-				return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonCurrentRunContinuationAccepted), nil
+				return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonCurrentRunContinuationAccepted), actions, nil
 			case common.RunStateBlockedOnDecision, common.RunStateBlockedOnApproval:
-				return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonGovernancePending), nil
+				return runExecutionIntentResult(cmd, item.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonGovernancePending), actions, nil
 			default:
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: restart request already belongs to a terminal or non-reconcilable Run", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: restart request already belongs to a terminal or non-reconcilable Run", common.ErrConflict)
 			}
 		}
 	}
@@ -202,29 +223,30 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 		if fact.HasReplacementIntent && fact.ReplacementRequestID == cmd.RequestID {
 			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
 			if err != nil {
-				return runevents.WorkspaceExecutionIntentResult{}, err
+				return runevents.WorkspaceExecutionIntentResult{}, actions, err
 			}
 			if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
 			}
 			expectedIntent := replacementIntentForPredecessor(requestedIntent, item)
 			if !replacementIntentMatches(item.ReplacementIntent, expectedIntent) {
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
 			}
 			if item.ReplacementIntent.State == runmodel.ReplacementIntentClarificationResolutionRejected {
-				return runevents.WorkspaceExecutionIntentResult{}, common.ErrConflict
+				return runevents.WorkspaceExecutionIntentResult{}, actions, common.ErrConflict
 			}
 			runID := item.ID
 			if item.ReplacementIntent.SuccessorRunID != "" {
 				runID = item.ReplacementIntent.SuccessorRunID
 			}
-			m.scheduleReplacementRecovery(item.WorkspaceID, item.ID)
-			return runExecutionIntentResult(cmd, runID, runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart), nil
+			actions.scheduleRecoveryWS = item.WorkspaceID
+			actions.scheduleRecoveryID = item.ID
+			return runExecutionIntentResult(cmd, runID, runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart), actions, nil
 		}
 	}
 	for _, fact := range facts {
 		if fact.State == common.RunStatePending && strings.TrimSpace(fact.ActivationRequestID) != "" {
-			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: another restart activation is durably pending", common.ErrConflict)
+			return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: another restart activation is durably pending", common.ErrConflict)
 		}
 	}
 	for _, fact := range facts {
@@ -235,12 +257,12 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 			fact.ReplacementState != runmodel.ReplacementIntentClarificationResolutionRejected {
 			item, err := m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, fact.ID)
 			if err != nil {
-				return runevents.WorkspaceExecutionIntentResult{}, err
+				return runevents.WorkspaceExecutionIntentResult{}, actions, err
 			}
 			if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
 			}
-			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: another Workspace replacement transaction is still open", common.ErrConflict)
+			return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: another Workspace replacement transaction is still open", common.ErrConflict)
 		}
 	}
 	var predecessorFact *runmodel.RunInventoryItem
@@ -249,7 +271,7 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 		fact := &facts[i]
 		if runStateIsTerminal(fact.State) {
 			if fact.WorkspaceRunGeneration == 0 {
-				return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: terminal Run lacks owner generation", common.ErrConflict)
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: terminal Run lacks owner generation", common.ErrConflict)
 			}
 			if terminalFact == nil || fact.WorkspaceRunGeneration > terminalFact.WorkspaceRunGeneration {
 				terminalFact = fact
@@ -257,7 +279,7 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 			continue
 		}
 		if predecessorFact != nil && predecessorFact.ID != fact.ID {
-			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: more than one non-terminal Run belongs to Workspace", common.ErrConflict)
+			return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: more than one non-terminal Run belongs to Workspace", common.ErrConflict)
 		}
 		predecessorFact = fact
 	}
@@ -268,53 +290,54 @@ func (m *Biz) restartWorkspaceExecutionIntent(ctx context.Context, cmd runevents
 	if predecessorFact != nil {
 		predecessor, err = m.runs.GetByWorkspaceID(ctx, cmd.WorkspaceID, predecessorFact.ID)
 		if err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, err
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
 		if predecessor.ReplacementIntent != nil && !predecessor.ReplacementIntent.ValidFor(predecessor) {
-			return runevents.WorkspaceExecutionIntentResult{}, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
+			return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
 		}
 	}
 	if predecessor == nil {
 		if err := m.requireFreshExecutionReceiptSink(ctx, cmd); err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, err
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
-		created, err := m.createWorkspaceExecutionReplacement(ctx, requestedIntent, "")
+		created, err := m.createWorkspaceExecutionReplacementLocked(ctx, requestedIntent, "")
 		if err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, err
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
+		actions.recallRun = created
 		if err := m.activateWorkspaceExecutionReplacement(ctx, created, cmd.RequestID); err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, err
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
 		response := runExecutionIntentResult(cmd, created.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonNewRunActivated)
 		if err := m.recordExecutionIntentResponse(ctx, cmd, response); err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, err
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
-		return response, nil
+		return response, actions, nil
 	}
 	requestedIntent = replacementIntentForPredecessor(requestedIntent, predecessor)
 	if runtimeDefinitionClarificationInputNotRevised(predecessor, requestedIntent) {
-		return runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending), nil
+		return runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending), actions, nil
 	}
 	if err := m.requireFreshExecutionReceiptSink(ctx, cmd); err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, err
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
 	if err := m.persistReplacementIntent(ctx, predecessor, requestedIntent); err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, err
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
-	// The predecessor owns the durable request. A non-terminal predecessor must
-	// first complete ordered SM-4 delivery; an already-terminal predecessor
-	// starts at the same transaction's successor-materialization stage. No
-	// successor is activated before the Run-private lineage CAS.
-	m.scheduleReplacementRecovery(predecessor.WorkspaceID, predecessor.ID)
+	// Record the durable original response under workspaceExecutionMu BEFORE
+	// waking background replacement recovery after unlock, avoiding CAS races
+	// and lock starvation against receipt reads.
+	actions.scheduleRecoveryWS = predecessor.WorkspaceID
+	actions.scheduleRecoveryID = predecessor.ID
 	reason := runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested
 	if runStateIsTerminal(predecessor.State) {
 		reason = runtimecontract.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested
 	}
 	response := runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentReplacementPending, reason)
 	if err := m.recordExecutionIntentResponse(ctx, cmd, response); err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, err
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
-	return response, nil
+	return response, actions, nil
 }
 
 // replacementIntentForPredecessor derives the immutable clarification
@@ -420,6 +443,27 @@ func (m *Biz) persistReplacementIntent(ctx context.Context, predecessor *runmode
 }
 
 func (m *Biz) createWorkspaceExecutionReplacement(ctx context.Context, intent runmodel.ReplacementIntent, predecessorID common.RunID) (*runmodel.Run, error) {
+	item, err := m.createWorkspaceExecutionReplacementLocked(ctx, intent, predecessorID)
+	if err != nil {
+		return nil, err
+	}
+	// Workspace execution replacement persists the successor and its lineage
+	// inside the Run owner. Hand off the sealed activation-memory fact only
+	// after the Run record is durable.
+	m.publishCreatedRunActivationMemoryRecall(ctx, item)
+	return item, nil
+}
+
+func (m *Biz) publishCreatedRunActivationMemoryRecall(ctx context.Context, item *runmodel.Run) {
+	if m == nil || item == nil {
+		return
+	}
+	m.publishRuntimeActivationMemoryRecall(ctx, runtimeActivationMemoryRecall{
+		RunID: item.ID, WorkspaceID: item.WorkspaceID, RuntimeBootstrap: item.RuntimeBootstrap,
+	}, item.CreatedAt)
+}
+
+func (m *Biz) createWorkspaceExecutionReplacementLocked(ctx context.Context, intent runmodel.ReplacementIntent, predecessorID common.RunID) (*runmodel.Run, error) {
 	if intent.Bootstrap == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -473,12 +517,6 @@ func (m *Biz) createWorkspaceExecutionReplacement(ctx context.Context, intent ru
 	if err := m.publishRunEvent(ctx, runevents.TopicRunCreated, item); err != nil {
 		return nil, err
 	}
-	// Workspace execution replacement persists the successor and its lineage
-	// inside the Run owner. Hand off the sealed activation-memory fact only
-	// after the Run record is durable.
-	m.publishRuntimeActivationMemoryRecall(ctx, runtimeActivationMemoryRecall{
-		RunID: item.ID, WorkspaceID: item.WorkspaceID, RuntimeBootstrap: item.RuntimeBootstrap,
-	}, item.CreatedAt)
 	return item, nil
 }
 
@@ -597,6 +635,8 @@ func (m *Biz) recoverPendingWorkspaceActivations() error {
 	if m == nil || m.runs == nil {
 		return common.ErrInvalidArgument
 	}
+	m.workspaceReplacementMu.Lock()
+	defer m.workspaceReplacementMu.Unlock()
 	m.workspaceExecutionMu.Lock()
 	defer m.workspaceExecutionMu.Unlock()
 
@@ -983,60 +1023,84 @@ func (m *Biz) activeRunRepository() (repository.RunRepository, error) {
 }
 
 func (m *Biz) materializeReplacementAfterTerminalDelivery(ctx context.Context, predecessor *runmodel.Run, terminalDeliveryID string, generations ...uint64) (*runmodel.Run, error) {
-	m.workspaceExecutionMu.Lock()
-	defer m.workspaceExecutionMu.Unlock()
-	if predecessor == nil || strings.TrimSpace(terminalDeliveryID) == "" {
-		return nil, common.ErrInvalidArgument
+	created, recallRun, err := m.materializeReplacementAfterTerminalDeliveryLocked(ctx, predecessor, terminalDeliveryID, generations...)
+	if recallRun != nil {
+		m.publishCreatedRunActivationMemoryRecall(ctx, recallRun)
 	}
-	authoritative, err := m.runs.GetByWorkspaceID(ctx, predecessor.WorkspaceID, predecessor.ID)
-	if err != nil {
-		return nil, err
-	}
-	predecessor = authoritative
-	if predecessor.ReplacementIntent == nil || !runStateIsTerminal(predecessor.State) {
-		return nil, common.ErrInvalidArgument
-	}
-	intent := *predecessor.ReplacementIntent
-	if !intent.ValidFor(predecessor) {
-		return nil, common.ErrConflict
-	}
-	if intent.State == runmodel.ReplacementIntentCompleted && intent.TerminalDeliveryID == terminalDeliveryID {
-		return m.runs.GetByWorkspaceID(ctx, predecessor.WorkspaceID, intent.SuccessorRunID)
-	}
-	generation := intent.Recovery.Generation
-	if len(generations) > 0 {
-		generation = generations[0]
-	}
-	if generation == 0 || intent.Recovery.Stage != runmodel.ReplacementRecoverySuccessorMaterialization || intent.Recovery.State != runmodel.ReplacementRecoveryRunning || intent.Recovery.Generation != generation {
-		return nil, common.ErrConflict
-	}
-	created, err := m.createWorkspaceExecutionReplacement(ctx, intent, predecessor.ID)
-	if err != nil {
-		return nil, fmt.Errorf("create replacement successor: %w", err)
+	return created, err
+}
+
+func (m *Biz) materializeReplacementAfterTerminalDeliveryLocked(ctx context.Context, predecessor *runmodel.Run, terminalDeliveryID string, generations ...uint64) (*runmodel.Run, *runmodel.Run, error) {
+	m.workspaceReplacementMu.Lock()
+	defer m.workspaceReplacementMu.Unlock()
+	created, authoritative, intent, generation, done, err := m.prepareAndCreateReplacementSuccessorLocked(ctx, predecessor, terminalDeliveryID, generations...)
+	if err != nil || done {
+		return created, nil, err
 	}
 	if _, err := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
-		Kind: replacementInternalEventSuccessorMaterialized, WorkspaceID: predecessor.WorkspaceID, RunID: predecessor.ID,
+		Kind: replacementInternalEventSuccessorMaterialized, WorkspaceID: authoritative.WorkspaceID, RunID: authoritative.ID,
 		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
 		SuccessorMaterialized: &replacementSuccessorMaterializedFact{
 			RequestID: intent.RequestID, Generation: generation, SuccessorRunID: created.ID, TerminalDeliveryID: terminalDeliveryID,
 		},
 	}); err != nil {
-		return nil, fmt.Errorf("record replacement successor materialization: %w", err)
+		return nil, created, fmt.Errorf("record replacement successor materialization: %w", err)
 	}
-	if err := m.activateWorkspaceExecutionReplacement(ctx, created, intent.RequestID); err != nil {
-		return nil, fmt.Errorf("activate replacement successor: %w", err)
+	if err := m.activateReplacementSuccessorLocked(ctx, created, intent.RequestID); err != nil {
+		return nil, created, fmt.Errorf("activate replacement successor: %w", err)
 	}
 	if _, err := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
-		Kind: replacementInternalEventSuccessorActivated, WorkspaceID: predecessor.WorkspaceID, RunID: predecessor.ID,
+		Kind: replacementInternalEventSuccessorActivated, WorkspaceID: authoritative.WorkspaceID, RunID: authoritative.ID,
 		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
 		SuccessorActivated: &replacementSuccessorActivatedFact{
 			RequestID: intent.RequestID, Generation: generation, SuccessorRunID: created.ID,
 			TerminalDeliveryID: terminalDeliveryID, AcknowledgedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		},
 	}); err != nil {
-		return nil, fmt.Errorf("record replacement successor activation: %w", err)
+		return nil, created, fmt.Errorf("record replacement successor activation: %w", err)
 	}
-	return created, nil
+	return created, created, nil
+}
+
+func (m *Biz) prepareAndCreateReplacementSuccessorLocked(ctx context.Context, predecessor *runmodel.Run, terminalDeliveryID string, generations ...uint64) (*runmodel.Run, *runmodel.Run, runmodel.ReplacementIntent, uint64, bool, error) {
+	m.workspaceExecutionMu.Lock()
+	defer m.workspaceExecutionMu.Unlock()
+	if predecessor == nil || strings.TrimSpace(terminalDeliveryID) == "" {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, common.ErrInvalidArgument
+	}
+	authoritative, err := m.runs.GetByWorkspaceID(ctx, predecessor.WorkspaceID, predecessor.ID)
+	if err != nil {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, err
+	}
+	if authoritative.ReplacementIntent == nil || !runStateIsTerminal(authoritative.State) {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, common.ErrInvalidArgument
+	}
+	intent := *authoritative.ReplacementIntent
+	if !intent.ValidFor(authoritative) {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, common.ErrConflict
+	}
+	if intent.State == runmodel.ReplacementIntentCompleted && intent.TerminalDeliveryID == terminalDeliveryID {
+		existing, err := m.runs.GetByWorkspaceID(ctx, authoritative.WorkspaceID, intent.SuccessorRunID)
+		return existing, authoritative, intent, 0, true, err
+	}
+	generation := intent.Recovery.Generation
+	if len(generations) > 0 {
+		generation = generations[0]
+	}
+	if generation == 0 || intent.Recovery.Stage != runmodel.ReplacementRecoverySuccessorMaterialization || intent.Recovery.State != runmodel.ReplacementRecoveryRunning || intent.Recovery.Generation != generation {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, common.ErrConflict
+	}
+	created, err := m.createWorkspaceExecutionReplacementLocked(ctx, intent, authoritative.ID)
+	if err != nil {
+		return nil, nil, runmodel.ReplacementIntent{}, 0, false, fmt.Errorf("create replacement successor: %w", err)
+	}
+	return created, authoritative, intent, generation, false, nil
+}
+
+func (m *Biz) activateReplacementSuccessorLocked(ctx context.Context, created *runmodel.Run, requestID string) error {
+	m.workspaceExecutionMu.Lock()
+	defer m.workspaceExecutionMu.Unlock()
+	return m.activateWorkspaceExecutionReplacement(ctx, created, requestID)
 }
 
 func (m *Biz) recoverPendingWorkspaceExecutionSuccessors() {

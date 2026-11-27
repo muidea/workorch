@@ -5,6 +5,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	models "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"strings"
 	"testing"
@@ -89,5 +90,104 @@ func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T
 	}
 	if !foundCandExcluded {
 		t.Fatalf("C4.execution-tail metrics missing changeReview excluded reason: %+v", c4CandMetrics.Components)
+	}
+}
+
+func TestSevenSectionProofBatchWithWorkContextFitsAuditWithoutDroppingCacheUsage(t *testing.T) {
+	r := runtimeSemanticWorkProviderSourceRequestForTest(t, false, 3, inputRevisionProviderFixture(t))
+	p, err := runtimeSemanticPlanProviderRequest(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSections := len(p.PromptContext.Sections); gotSections != 7 {
+		t.Fatalf("section count = %d, want 7", gotSections)
+	}
+	attachProviderCachePlan(&p)
+	p.Model = "gpt-6.1-sol"
+	p.Config.ID = "ai-proxy"
+	p.Config.Capabilities.JSONSchemaResponse = true
+	requestPayload := responsesRequest{
+		Model:          p.Model,
+		Input:          responsesWireInputForRequest(&p),
+		PromptCacheKey: responsesPromptCacheKey(p),
+		Text:           &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "semantic_plan", Schema: map[string]any{"type": "object"}, Strict: true}},
+	}
+	observeResponsesCacheWire(p.ContextBudget, requestPayload)
+	p.ContextBudget.CapabilityRevision = "sha256:" + strings.Repeat("a", 64)
+	p.ContextBudget.ConfigurationRevision = "sha256:" + strings.Repeat("b", 64)
+	p.ContextBudget.ProviderSubmitted = true
+	p.ContextBudget.IncludedSections = []string{
+		"C0.runtime-semantic-contract", "C1.goal-dod", "C2.capability-contract",
+		"C3.semantic-shared-files", "C3.semantic-authority", "C4.semantic-tail", "C5.acceptance-slices",
+	}
+	// Populate additional WireCachePrefixes up to 5 to mirror live proof_batch with WorkContext.
+	for len(p.ContextBudget.WireCachePrefixes) < 5 {
+		p.ContextBudget.WireCachePrefixes = append(p.ContextBudget.WireCachePrefixes, llmaudit.CachePrefixObservation{
+			MessageIndex: 4, BlockIndex: len(p.ContextBudget.WireCachePrefixes), WireBytes: 500000, Hash: "sha256:" + strings.Repeat("c", 64),
+		})
+	}
+	budget := providerContextBudgetAudit(p.ContextBudget)
+	raw := (recordpayload.LLMUsagePayloadData{
+		RequestID:             "physical-proof-batch-work-ctx",
+		LogicalRequestID:      "logical-proof-batch-work-ctx",
+		PhysicalCallID:        "physical-proof-batch-work-ctx",
+		WorkspaceID:           "ws-92b1ede85b8910ed57c339bb0ea046e077d7f4f264f2f7e0d2b7750b6d231795",
+		RunID:                 "run-020",
+		StepID:                "semantic-plan-proof-batch",
+		ProviderID:            "ai-proxy",
+		Provider:              "ai-proxy",
+		APISurface:            "responses",
+		Model:                 "gpt-6.1-sol",
+		Operation:             "responses",
+		CapabilityRevision:    "sha256:" + strings.Repeat("a", 64),
+		ConfigurationRevision: "sha256:" + strings.Repeat("b", 64),
+		StablePrefixHash:      budget.StablePrefixHash,
+		Kind:                  "runtime_semantic_plan",
+		InputTokens:           150740,
+		OutputTokens:          1024,
+		TotalTokens:           151764,
+		UsageSource:           "provider_native",
+		RequestBytes:          557004,
+		ResponseBytes:         4096,
+		PhysicalResponseMode:  llmaudit.PhysicalResponseModeStreaming,
+		ProviderSubmitted:     true,
+		StartedAt:             "2026-11-27T09:07:20.439123456Z",
+		CompletedAt:           "2026-11-27T09:07:30.439123456Z",
+		DurationMs:            10000,
+		Status:                "completed",
+		ContextBudget:         budget,
+		CacheUsage: llmaudit.CacheUsage{
+			CacheReadTokensKnown:  true,
+			CacheWriteTokensKnown: true,
+			CacheReadTokens:       41216,
+			Source:                "provider_native",
+		},
+	}).EventPayload()
+	// Make sectionHashes carry realistic C3/C4 component counts even with WorkContext present.
+	got := recordpayload.SanitizeAuditPayload(raw)
+	if truncated, _ := got.Bool("auditPayloadTruncated"); truncated {
+		t.Fatalf("7-section proof_batch audit unexpectedly truncated: %s", got.CanonicalString())
+	}
+	cache, ok := got.Object(recordpayload.PayloadKeyCacheUsage)
+	if !ok {
+		t.Fatal("cacheUsage missing from sanitized 7-section proof_batch payload")
+	}
+	if read, ok := cache.Int64("cacheReadTokens"); !ok || read != 41216 {
+		t.Fatalf("cacheReadTokens = %d/%v, want 41216", read, ok)
+	}
+	cb, ok := got.Object(recordpayload.PayloadKeyContextBudget)
+	if !ok {
+		t.Fatal("contextBudget missing from sanitized payload")
+	}
+	secs, ok := cb.Field("sectionHashes")
+	if !ok || secs.Kind != workorcheventpayload.ValueArray || len(secs.Array) != 7 {
+		t.Fatalf("sectionHashes len = %d (%v), want 7", len(secs.Array), ok)
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > recordpayload.MaxAuditPayloadBytes {
+		t.Fatalf("encoded audit JSON bytes = %d > MaxAuditPayloadBytes %d", len(encoded), recordpayload.MaxAuditPayloadBytes)
 	}
 }

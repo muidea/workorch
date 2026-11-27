@@ -115,6 +115,7 @@ func decodeRunPreparationEnvelopeFromPersistenceWire(wire runInventoryPersistenc
 		{wire.ReplacementIntent, &item.ReplacementIntent},
 		{wire.RetiredReplacementIntents, &item.RetiredReplacementIntents},
 		{wire.ExecutionIntentReceipts, &item.ExecutionIntentReceipts},
+		{wire.TerminalDelivery, &item.TerminalDelivery},
 	} {
 		trimmed := bytes.TrimSpace(field.raw)
 		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

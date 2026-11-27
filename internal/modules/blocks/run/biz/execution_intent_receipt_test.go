@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	magictask "github.com/muidea/magicCommon/task"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -478,6 +480,249 @@ func TestExecutionReceiptFirstAdmissionRejectsKnownInvalidInputBeforeEffect(t *t
 			items, err := runs.List(context.Background())
 			if err != nil || len(items) != 0 {
 				t.Fatal("known refusal happened after Run effect")
+			}
+		})
+	}
+}
+
+type blockingRunCASRepository struct {
+	repository.RunRepository
+	blockID common.RunID
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingRunCASRepository) ReadWorkspaceExecutionIntentReceipt(ctx context.Context, ws common.WorkspaceID, id string) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	return r.RunRepository.(repository.RunExecutionIntentReceiptReader).ReadWorkspaceExecutionIntentReceipt(ctx, ws, id)
+}
+
+func (r *blockingRunCASRepository) ObserveWorkspacePreparationHistory(ctx context.Context, ws common.WorkspaceID) (runmodel.WorkspacePreparationHistory, error) {
+	return r.RunRepository.(repository.RunPreparationHistoryReader).ObserveWorkspacePreparationHistory(ctx, ws)
+}
+
+func (r *blockingRunCASRepository) CompareAndSwap(ctx context.Context, item *runmodel.Run, revision uint64) error {
+	if r.blockID != "" && item != nil && item.ID == r.blockID {
+		r.once.Do(func() { close(r.entered) })
+		<-r.release
+	}
+	return r.RunRepository.CompareAndSwap(ctx, item, revision)
+}
+
+type spyRecoveryScheduleBackground struct {
+	magictask.BackgroundRoutine
+	onSchedule func()
+}
+
+func (b *spyRecoveryScheduleBackground) AsyncTaskContext(_ context.Context, _ magictask.Task) error {
+	if b.onSchedule != nil {
+		b.onSchedule()
+	}
+	// Return an error so scheduleReplacementRecovery calls taskLeave() and does
+	// not leave a unstarted callback blocking Stop/Quiesce in this synchronous test.
+	return errors.New("spy observed recovery schedule")
+}
+
+func terminalPredecessorFixture(t *testing.T, wsID common.WorkspaceID) (*runmodel.Run, runevents.WorkspaceExecutionIntentCommand) {
+	t.Helper()
+	bootstrap := restartTestBootstrap(t, wsID)
+	d := bootstrap.Definition.Normalized()
+	runtimeState := runtimecontract.RuntimeStateRecord{StateRevision: 9}
+	pred := &runmodel.Run{
+		WorkspaceID:        wsID,
+		GoalID:             d.GoalID,
+		DoDID:              d.DoDID,
+		DefinitionRevision: d.Revision,
+		StartupInputHash:   d.StartupInputHash,
+		State:              common.RunStateFailed,
+		Lineage:            runmodel.RunLineage{LineageState: runmodel.RunLineageStateActive},
+		RuntimeBootstrap:   &bootstrap,
+		RuntimeState:       &runtimeState,
+		RuntimeStateHash:   runtimecontract.StableRuntimeStateRecordHash(runtimeState),
+		TerminalResultID:   common.ResultID(string(wsID) + "/run-001/result/dod-assessment"),
+		TerminalDelivery: &runtimecontract.RuntimeTerminalDeliveryIdentity{
+			TerminalDeliveryID:  "td-1",
+			WorkspaceID:         wsID,
+			RunID:               "run-001",
+			AuthoritySnapshotID: "auth-1",
+			DefinitionRevision:  d.Revision,
+			EvidenceRevision:    "runtime-evidence-00000000000000000001",
+			DispatchID:          "auth-1",
+			Outcome:             runtimecontract.TerminalOutcome{Kind: runtimecontract.TerminalOutcomeKindFailed, Code: "provider_transport_exhausted"},
+		},
+	}
+	cmd := runevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID:        wsID,
+		RequestID:          "restart-terminal-pred",
+		Kind:               runtimecontract.RuntimeExecutionIntentRestart,
+		GoalID:             d.GoalID,
+		DoDID:              d.DoDID,
+		DefinitionRevision: d.Revision,
+		StartupInputHash:   d.StartupInputHash,
+		Bootstrap:          &bootstrap,
+	}
+	return pred, cmd
+}
+
+func TestExecutionReceiptQueryNotBlockedByPredecessorMaterializationCAS(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-mat-lock")
+	hub := magicevent.NewHub(32)
+	defer hub.Terminate(ctx)
+
+	baseRuns := memory.NewRunRepository()
+	wrapper := &blockingRunCASRepository{
+		RunRepository: baseRuns,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	pred, cmd := terminalPredecessorFixture(t, "ws-mat-lock")
+	if err := baseRuns.CreateNextWorkspaceRun(ctx, pred); err != nil {
+		t.Fatal(err)
+	}
+	owner := New()
+	if err := owner.Configure(runBizTestDependencies(wrapper, nil, nil, hub, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Stop(context.Background())
+
+	resp, err := owner.restartWorkspaceExecutionIntent(ctx, cmd)
+	if err != nil || resp.Reason != runtimecontract.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested {
+		t.Fatalf("restart on terminal predecessor = %+v err=%v", resp, err)
+	}
+	if _, drive, err := owner.claimReplacementRecovery(cmd.WorkspaceID, pred.ID, 1); err != nil || !drive {
+		t.Fatalf("claimReplacementRecovery: drive=%v err=%v", drive, err)
+	}
+	latestPred, err := baseRuns.GetByWorkspaceID(ctx, cmd.WorkspaceID, pred.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper.blockID = pred.ID
+	matDone := make(chan error, 1)
+	go func() {
+		_, matErr := owner.materializeReplacementAfterTerminalDelivery(ctx, latestPred, pred.TerminalDelivery.TerminalDeliveryID, 1)
+		matDone <- matErr
+	}()
+
+	select {
+	case <-wrapper.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("materializeReplacementAfterTerminalDelivery did not reach predecessor CAS")
+	}
+
+	q := receiptQueryCommand(t, cmd)
+	queryDone := make(chan runevents.QueryWorkspaceExecutionIntentReceiptResult, 1)
+	queryErr := make(chan error, 1)
+	go func() {
+		r := hub.Send(magicevent.NewEventWithContext(runevents.TopicQueryWorkspaceExecutionIntentReceipt, "blocks/workspace", runevents.CommandDestination, nil, ctx, q))
+		if r == nil || r.Error() != nil {
+			queryErr <- errors.New("receipt query failed during materialization")
+			return
+		}
+		data, err := r.Get()
+		if err != nil {
+			queryErr <- err
+			return
+		}
+		res, ok := data.(runevents.QueryWorkspaceExecutionIntentReceiptResult)
+		if !ok || res.ValidateFor(q) != nil {
+			queryErr <- common.ErrConflict
+			return
+		}
+		queryDone <- res
+	}()
+
+	select {
+	case err := <-queryErr:
+		close(wrapper.release)
+		t.Fatalf("concurrent receipt query errored: %v", err)
+	case res := <-queryDone:
+		if res.Receipt == nil || res.Receipt.Admission != resp.RuntimeExecutionIntentAdmission {
+			close(wrapper.release)
+			t.Fatalf("concurrent receipt query = %+v, want %+v", res, resp)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(wrapper.release)
+		t.Fatal("TopicQueryWorkspaceExecutionIntentReceipt blocked behind predecessor materialization CAS")
+	}
+
+	close(wrapper.release)
+	if err := <-matDone; err != nil {
+		t.Fatalf("materializeReplacementAfterTerminalDelivery failed: %v", err)
+	}
+	afterPred, err := baseRuns.GetByWorkspaceID(ctx, cmd.WorkspaceID, pred.ID)
+	if err != nil || afterPred.ReplacementIntent == nil || afterPred.ReplacementIntent.State != runmodel.ReplacementIntentCompleted {
+		t.Fatalf("predecessor did not complete replacement after release: %+v err=%v", afterPred, err)
+	}
+}
+
+func TestRestartPredecessorRecordsReceiptBeforeSchedulingRecovery(t *testing.T) {
+	for _, cutMode := range []string{"none", "before"} {
+		t.Run(cutMode, func(t *testing.T) {
+			wsID := common.WorkspaceID("ws-order-" + cutMode)
+			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+			hub := magicevent.NewHub(32)
+			defer hub.Terminate(ctx)
+
+			path := filepath.Join(t.TempDir(), "runs.json")
+			defer filerepo.EvictMapFileCache(path)
+			runs := &executionReceiptCutRepository{RunRepository: filerepo.NewRunRepository(path), mode: cutMode}
+			pred, cmd := terminalPredecessorFixture(t, wsID)
+			if err := runs.RunRepository.CreateNextWorkspaceRun(ctx, pred); err != nil {
+				t.Fatal(err)
+			}
+
+			var owner *Biz
+			var schedules atomic.Int64
+			var receiptAtSchedule atomic.Bool
+			var lockFreeAtSchedule atomic.Bool
+			bg := &spyRecoveryScheduleBackground{
+				onSchedule: func() {
+					schedules.Add(1)
+					execFree := owner.workspaceExecutionMu.TryLock()
+					if execFree {
+						owner.workspaceExecutionMu.Unlock()
+					}
+					replFree := owner.workspaceReplacementMu.TryLock()
+					if replFree {
+						owner.workspaceReplacementMu.Unlock()
+					}
+					if execFree && replFree {
+						lockFreeAtSchedule.Store(true)
+					}
+					r, err := runs.ReadWorkspaceExecutionIntentReceipt(ctx, cmd.WorkspaceID, cmd.RequestID)
+					if err == nil && r != nil && r.Admission.RequestID == cmd.RequestID {
+						receiptAtSchedule.Store(true)
+					}
+				},
+			}
+			owner = New()
+			if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, bg)); err != nil {
+				t.Fatal(err)
+			}
+			if err := owner.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Stop(context.Background())
+
+			_, err := owner.restartWorkspaceExecutionIntent(ctx, cmd)
+			if (cutMode == "none" && err != nil) || (cutMode == "before" && err == nil) {
+				t.Fatalf("cut=%s restart err = %v", cutMode, err)
+			}
+			if schedules.Load() != 1 {
+				t.Fatalf("schedule count = %d, want 1", schedules.Load())
+			}
+			if !lockFreeAtSchedule.Load() {
+				t.Fatal("scheduleReplacementRecovery ran while workspaceExecutionMu was held")
+			}
+			if cutMode == "none" && !receiptAtSchedule.Load() {
+				t.Fatal("scheduleReplacementRecovery ran before durable receipt CAS committed")
+			}
+			if cutMode == "before" && receiptAtSchedule.Load() {
+				t.Fatal("receipt existed despite cut=before")
 			}
 		})
 	}

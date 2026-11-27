@@ -3232,7 +3232,7 @@ func (m *Biz) launchRuntimeDriveLeaseTimer(_ context.Context, lease runtimecontr
 			}
 			return
 		}
-		if err := m.scheduleRuntimeDriveWithLease(retryCtx, claimedLease.WorkspaceID, claimedLease.RunID, "recovery_lease:"+source, claimedLease.RecoveryGeneration, epoch, gateToken); err != nil {
+		if err := m.scheduleRuntimeDriveWithLease(retryCtx, claimedLease.WorkspaceID, claimedLease.RunID, runtimeRecoveryLeaseDriveSource(source), claimedLease.RecoveryGeneration, epoch, gateToken); err != nil {
 			if errors.Is(err, context.Canceled) && m.runtimeDriveLeaseTimerLifecycleCanceled(retryCtx, epoch) {
 				stopCanceled = true
 				return
@@ -3800,4 +3800,12 @@ func classifyRuntimeDriveFailure(err error) runtimecontract.FailureFact {
 	default:
 		return runtimecontract.FailureFact{Class: runtimecontract.FailureClassRuntimeContractMisalignment, Code: "runtime_drive_failed", Signature: "runtime-drive-failed", Message: msg}
 	}
+}
+
+func runtimeRecoveryLeaseDriveSource(source string) string {
+	source = strings.TrimSpace(source)
+	if strings.HasPrefix(source, "recovery_lease:") {
+		return source
+	}
+	return "recovery_lease:" + source
 }

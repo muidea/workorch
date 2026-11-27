@@ -4626,3 +4626,19 @@ func TestRetainOrAcquireRuntimeDriveGateSettlementTakesGateAfterStaleSnapshotRel
 	module.clearRuntimeDriveGateSettlement(key, registration.Epoch, registration.Token)
 	module.endRuntimeDriveExact(key, newGate.Epoch, newGate.Token)
 }
+
+func TestRuntimeRecoveryLeaseDriveSourceDeduplicatesPrefix(t *testing.T) {
+	if got := runtimeRecoveryLeaseDriveSource("run_state_active"); got != "recovery_lease:run_state_active" {
+		t.Fatalf("first prefix = %q, want recovery_lease:run_state_active", got)
+	}
+	source := "run_state_active"
+	for i := 0; i < 12; i++ {
+		source = runtimeRecoveryLeaseDriveSource(source)
+	}
+	if source != "recovery_lease:run_state_active" {
+		t.Fatalf("repeated calls stacked prefix: %q", source)
+	}
+	if got := runtimeRecoveryLeaseDriveSource(" recovery_lease:timer "); got != "recovery_lease:timer" {
+		t.Fatalf("trimmed prefixed source = %q, want recovery_lease:timer", got)
+	}
+}
