@@ -114,6 +114,7 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		return llmmodels.ProviderRequest{}, err
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
+	compactRuntimeCandidateInputRevisionFiles(&outputContract, authorityContext.ValidationGenerationContexts)
 	compactRuntimeCandidateAuthorityTargetSnapshots(&authorityContext, outputContract)
 	authorityJSON, err := json.Marshal(struct {
 		Decision       runtimecontract.RuntimeDecision          `json:"decision"`
@@ -139,7 +140,7 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		}
 	}
 	executionTail := buildRuntimeCandidateExecutionTailProjection(candidateContext, request.CandidateAttempt, request.CandidateCorrectionObservation, manifest, request.CandidateCorrection)
-	compactRuntimeCandidateFiles(&executionTail, runtimeCandidateAuthorityBodySources(outputContract, runtimeCandidateApplicableGenerationContexts(candidateContext, manifest)))
+	compactRuntimeCandidateFiles(&executionTail, runtimeCandidateAuthorityBodySources(outputContract, authorityContext.ValidationGenerationContexts))
 	executionTailJSON, err := json.Marshal(executionTail)
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
@@ -345,11 +346,17 @@ func validateRuntimeCandidateContextIntegrity(
 			Context        runtimeCandidateAuthorityProjection      `json:"context"`
 			OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
 		}
-		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil || expandRuntimeCandidateAuthorityTargetSnapshots(&actual.Context, actual.OutputContract) != nil || !reflect.DeepEqual(actual.Context.ValidationProofPreparations, expectedPreparations) || !reflect.DeepEqual(actual.Context.ValidationGenerationContexts, expectedContexts) {
+		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil {
 			missing = append(missing, "P4.validation_preparation_context")
-		}
-		if !runtimeCandidateInputRevisionSourcesMatch(manifest, actual.OutputContract.OperationContracts) {
 			missing = append(missing, "P4.input_revision_sources")
+		} else {
+			inputRevisionErr := expandRuntimeCandidateInputRevisionFiles(&actual.OutputContract, actual.Context.ValidationGenerationContexts)
+			if expandRuntimeCandidateAuthorityTargetSnapshots(&actual.Context, actual.OutputContract) != nil || !reflect.DeepEqual(actual.Context.ValidationProofPreparations, expectedPreparations) || !reflect.DeepEqual(actual.Context.ValidationGenerationContexts, expectedContexts) {
+				missing = append(missing, "P4.validation_preparation_context")
+			}
+			if inputRevisionErr != nil || !runtimeCandidateInputRevisionSourcesMatch(manifest, actual.OutputContract.OperationContracts) {
+				missing = append(missing, "P4.input_revision_sources")
+			}
 		}
 	}
 	if err := validateRuntimeCandidateExecutionTail(context, manifest, prompt); err != nil {

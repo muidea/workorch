@@ -14,15 +14,15 @@ func TestCacheBreakpointAuditSeparatesBodyMetadataAndRemoteFacts(t *testing.T) {
 		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
 		r.PromptContext.Sections[3].Content = `{"workspaceId":"ws-exact","workContext":{"content":{"Snapshots":[{"TargetRef":"a","Content":"原文\\r\\n"}],"SnapshotObservations":[{"TargetRef":"a","ObservedAt":"` + observation + `"}],"ManifestRevision":"revision"},"priorRounds":null},"manifest":"current"}`
 		r.PromptContext.Sections = append(r.PromptContext.Sections, models.PromptSection{ID: "C4.tail", Role: "user", Content: tail})
-		wire := responsesRequest{Model: "model", Input: responsesWireInputForRequest(&r), PromptCacheKey: responsesPromptCacheKey(r), PromptCacheOptions: responsesPromptCacheOptions(r)}
+		wire := responsesRequest{Model: "model", Input: responsesWireInputForRequest(&r), PromptCacheKey: responsesPromptCacheKey(r)}
 		observeResponsesCacheWire(r.ContextBudget, wire)
 		return r.ContextBudget
 	}
 	base := render("time-a", "attempt0")
 	tail := render("time-a", "attempt1")
 	metadata := render("time-b", "attempt0")
-	if len(base.WireCachePrefixes) != 4 || base.WireCacheBreakpoints != 4 || !reflect.DeepEqual(base.WireCachePrefixes, tail.WireCachePrefixes) {
-		t.Fatal("tail or breakpoints lost", base.WireCachePrefixes)
+	if len(base.WireCachePrefixes) != 4 || base.WireCacheBreakpoints != 0 || base.WireCacheMode != "implicit_prefix" || !reflect.DeepEqual(base.WireCachePrefixes, tail.WireCachePrefixes) {
+		t.Fatal("tail or logical prefix inventory lost", base.WireCachePrefixes)
 	}
 	for i, p := range base.WireCachePrefixes {
 		if p.WireBytes <= 0 || p.Hash == "" || i > 0 && p.WireBytes <= base.WireCachePrefixes[i-1].WireBytes {

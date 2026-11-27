@@ -378,9 +378,18 @@ func runtimeSemanticManifestForProvider(manifest runtimecontract.RuntimeSemantic
 		for i := range projection.ValidationGenerationContexts {
 			projection.ValidationGenerationContexts[i].CoverageInstruction = runtimeCorpusObservationInstruction
 		}
-		projection.AllowedOwnerModuleIDs = append([]string(nil), manifest.AllowedOwnerModuleIDs...)
-		projection.AllowedOperationKinds = append([]string(nil), manifest.AllowedOperationKinds...)
-		projection.AllowedTargetPolicies = append([]runtimecontract.RuntimeOperationTargetPolicy(nil), manifest.AllowedTargetPolicies...)
+		if step == runtimecontract.RuntimeSemanticPlanStepProofBatch {
+			scope := runtimecontract.RuntimeSemanticBatchApplicableProposalScope(manifest, batchCoverageIDs)
+			projection.AllowedOwnerModuleIDs = scope.AllowedOwnerModuleIDs
+			projection.AllowedOperationKinds = scope.AllowedOperationKinds
+			projection.AllowedTargetPolicies = scope.AllowedTargetPolicies
+			projection.OwnerCatalogs = runtimeSemanticOwnerCatalogsForProvider(scope.OwnerCatalogs)
+		} else {
+			projection.AllowedOwnerModuleIDs = append([]string(nil), manifest.AllowedOwnerModuleIDs...)
+			projection.AllowedOperationKinds = append([]string(nil), manifest.AllowedOperationKinds...)
+			projection.AllowedTargetPolicies = append([]runtimecontract.RuntimeOperationTargetPolicy(nil), manifest.AllowedTargetPolicies...)
+			projection.OwnerCatalogs = runtimeSemanticOwnerCatalogsForProvider(manifest.OwnerCatalogs)
+		}
 		var err error
 		projection.ProofObligations, err = runtimeSemanticProofObligationsForProvider(manifest.ProofObligations, manifest.OwnerCatalogs, manifest.OwnerFactDependencyCatalogs, batchCoverageIDs)
 		if err != nil {
@@ -406,7 +415,6 @@ func runtimeSemanticManifestForProvider(manifest runtimecontract.RuntimeSemantic
 				}
 			}
 		}
-		projection.OwnerCatalogs = runtimeSemanticOwnerCatalogsForProvider(manifest.OwnerCatalogs)
 	}
 	return projection, nil
 }

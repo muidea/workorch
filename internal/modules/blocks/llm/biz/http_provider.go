@@ -547,14 +547,13 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 		return llmmodels.ProviderCompletionResult{}, err
 	}
 	requestPayload := responsesRequest{
-		Model:              p.config.Model,
-		Input:              responsesWireInputForRequest(&request),
-		PromptCacheKey:     responsesPromptCacheKey(request),
-		PromptCacheOptions: responsesPromptCacheOptions(request),
-		Temperature:        providerTemperature(p.config),
-		MaxOutputTokens:    maxOutputTokensForRequest(p.config, request),
-		Reasoning:          responsesReasoningForRequest(request),
-		Text:               textConfig,
+		Model:           p.config.Model,
+		Input:           responsesWireInputForRequest(&request),
+		PromptCacheKey:  responsesPromptCacheKey(request),
+		Temperature:     providerTemperature(p.config),
+		MaxOutputTokens: maxOutputTokensForRequest(p.config, request),
+		Reasoning:       responsesReasoningForRequest(request),
+		Text:            textConfig,
 	}
 	observeResponsesCacheWire(request.ContextBudget, requestPayload)
 	payload, err := json.Marshal(requestPayload)
@@ -702,15 +701,14 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 		return llmmodels.ProviderCompletionResult{}, err
 	}
 	requestPayload := responsesRequest{
-		Model:              p.config.Model,
-		Input:              responsesWireInputForRequest(&request),
-		PromptCacheKey:     responsesPromptCacheKey(request),
-		PromptCacheOptions: responsesPromptCacheOptions(request),
-		Temperature:        providerTemperature(p.config),
-		MaxOutputTokens:    maxOutputTokensForRequest(p.config, request),
-		Reasoning:          responsesReasoningForRequest(request),
-		Text:               textConfig,
-		Stream:             true,
+		Model:           p.config.Model,
+		Input:           responsesWireInputForRequest(&request),
+		PromptCacheKey:  responsesPromptCacheKey(request),
+		Temperature:     providerTemperature(p.config),
+		MaxOutputTokens: maxOutputTokensForRequest(p.config, request),
+		Reasoning:       responsesReasoningForRequest(request),
+		Text:            textConfig,
+		Stream:          true,
 	}
 	observeResponsesCacheWire(request.ContextBudget, requestPayload)
 	payload, err := json.Marshal(requestPayload)
@@ -925,15 +923,14 @@ func setBearerAuthorization(header http.Header, apiKey string) {
 // It is deliberately kept local to the protocol adapter; runtime contracts do
 // not carry provider-specific JSON.
 type responsesRequest struct {
-	Model              string                 `json:"model"`
-	Input              json.RawMessage        `json:"input"`
-	PromptCacheKey     string                 `json:"prompt_cache_key,omitempty"`
-	PromptCacheOptions *responsesCacheOptions `json:"prompt_cache_options,omitempty"`
-	Temperature        float64                `json:"temperature,omitempty"`
-	MaxOutputTokens    int64                  `json:"max_output_tokens,omitempty"`
-	Reasoning          *responsesReasoning    `json:"reasoning,omitempty"`
-	Text               *responsesTextConfig   `json:"text,omitempty"`
-	Stream             bool                   `json:"stream,omitempty"`
+	Model           string               `json:"model"`
+	Input           json.RawMessage      `json:"input"`
+	PromptCacheKey  string               `json:"prompt_cache_key,omitempty"`
+	Temperature     float64              `json:"temperature,omitempty"`
+	MaxOutputTokens int64                `json:"max_output_tokens,omitempty"`
+	Reasoning       *responsesReasoning  `json:"reasoning,omitempty"`
+	Text            *responsesTextConfig `json:"text,omitempty"`
+	Stream          bool                 `json:"stream,omitempty"`
 }
 
 type responsesReasoning struct {

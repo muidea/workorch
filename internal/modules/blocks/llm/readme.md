@@ -243,14 +243,11 @@ STEP02 的 derive/proposal/review 显式选择 `PromptContext.MessageLayout=sect
 - Responses adapter 按 section 顺序保留真实消息边界；system 合同映射 developer，业务数据仍为 user。
   正文保留 exact section bytes，仅添加 section heading；不把数据提升为 developer 来获得缓存。
 - LLM owner 编译计划并在 adapter 根据实际内容重算，不能接受调用方自报 hash/key 代替内容。
-  `renderedStablePrefixHash` 绑定 C0～C2 实际消息、role 与断点；section hash/size 绑定完整原内容。
-  稳定 key 绑定 Workspace、实际 provider/model、schema/格式、reasoning 与共享前缀；不包含时间、物理请求身份、
+  `renderedStablePrefixHash` 绑定 C0～C2 实际消息与 role；section hash/size 绑定完整原内容。
+  稳定 key（36 字符 RFC 4122 v5 小写 UUID）绑定 Workspace、实际 provider/model、schema/格式、reasoning 与共享前缀；不包含时间、物理请求身份、
   review kind、endpoint 或凭据。不同 Workspace 即使模板/文本相同也隔离；同 Workspace 内容变化重新生成 key。
-- 新布局声明 `prompt_cache_key`、`prompt_cache_options.mode=explicit`，在最后一个连续共享 section 的
-  input_text 上设置显式断点。Runtime 新请求另按完整 snapshot bodies、workContext、C3 authority 设置可用边界，
-  连同稳定前缀最多四个；不更改 TTL，不补齐最小 token 数、不重试 unsupported 请求。
-  这些是 Responses 缓存请求参数，不是上游支持、已写入或已命中的证明。网关可能剥离参数；实际路线和转发效果
-  必须另行核对，不能仅凭本地 wire 或公共前缀相等宣称真实命中。
+- 新布局发送 `"type": "message"` 与每 section 单块未拆分 `input_text` 并携带 `prompt_cache_key`，不再发送 `prompt_cache_options` 或 `prompt_cache_breakpoint`，以兼容基于隐式前缀的 Responses 网关/路由（预部署冻结的多块消息按原字节恢复并提交）。C3 正文仍按共享前缀顺序稳定组织并由本地 `wireCachePrefixes` 观测逻辑前缀边界。
+  `prompt_cache_key` 只是路由与缓存线索，不是上游支持、已写入或已命中的证明；实际路线和转发效果必须另行核对，不能仅凭本地 wire 或公共前缀相等宣称真实命中。
 - 每次调用独立持有预算/计划，不共享全局会话、结果、可变缓存或用量；缓存不减少物理调用、独立审查或预算记账。
   新布局的完整 wire（含缓存 metadata）继续受已配置 request byte limit 限制，超限零提交。
 - Responses 用量分别保留 `cached_tokens`/`cache_write_tokens` 与字段 presence；缺失/null 为 unknown，明确 0 为已知零。
@@ -377,7 +374,7 @@ C3 中 semantic 请求统一将工作正文（`work_snapshot`/`work_review_snaps
 不再按可变内容重渲染。correction 仅换原合同允许的 C4/C5，复用原 C0–C3/schema/消息块/key。预检无物理调用身份；
 真实提交及 native usage 仍按原 logical/physical identity 关联。
 
-新 semantic C3 在完整 `C3.sharedFiles` 末尾、`workContext`（若存在）或 `manifest` 易变字段前（`ownerCatalogs`/`validationGenerationContexts` 之后、`coverageItems`/`failureInputReviewSubjectHash`/`hash`/`proofObligations`/`implementationPurpose` 之前）及完整 authority 末尾按适用情况分段；operations C3 在 `context.changeReview`（若存在）或 `context.activation` 末尾、`outputContract` 末尾（`decision`/`transaction` 之前）及完整 C3 末尾分段（含 C2 在内总断点不超过 4 处）；拼接文本逐字节保持原角色。`need_state_change` 的 C4 可用 `workFileRefs` 精确引用本请求 C3 的同 target/hash/bytes corpus 文件，`need_assessment` 的 `changeReview` 留在 `C3.context.changeReview` 并由 `C4.changeReviewRef="C3.context.changeReview"` 引用；
+新 semantic C3 在完整 `C3.sharedFiles` 末尾、`workContext`（若存在）或 `manifest` 易变字段前（`ownerCatalogs`/`validationGenerationContexts` 之后、`coverageItems`/`failureInputReviewSubjectHash`/`hash`/`proofObligations`/`implementationPurpose` 之前）及完整 authority 末尾按逻辑边界组织（`proof_batch` 并通过 `RuntimeSemanticBatchApplicableProposalScope` 将 `C3.schema` 与 `C3.manifest.{ownerCatalogs,allowedOwnerModuleIds,allowedOperationKinds,allowedTargetPolicies}` 收口到本批次适用的 owner/kind 集合，完整保留 `prerequisiteClaims`/`definition_clarification_required`、`ProofObligations`、`InputReviews` 与 `ValidationGenerationContexts`）；operations C3 在 `context.changeReview`（若存在）或 `context.activation` 末尾、`outputContract` 末尾（`decision`/`transaction` 之前）及完整 C3 末尾按逻辑边界组织；Responses 线上以 `"type": "message"` 与每 section 单块未拆分 `input_text` 发送以适配隐式前缀缓存（pre-deploy 冻结多块消息按原字节恢复并提交），文本逐字节保持原角色。`need_state_change` 的 C3 `outputContract.operationContracts[*].inputRevision` 对与 `C3.context.validationGenerationContexts` 完全相同的正文使用 `fileRefs`+`fileReferenceRule` 去重，C4 可用 `workFileRefs` 精确引用本请求 C3 的同 target/hash/bytes corpus 文件，`need_assessment` 的 `changeReview` 留在 `C3.context.changeReview` 并由 `C4.changeReviewRef="C3.context.changeReview"` 引用；
 render gate 先闭合展开，再分别对原 corpus 与 frozen source 逐值反证；不同前像不共享。
 C0–C2 前缀隔离不变；requested hint 与 effective unknown 分开，不能据客户端断点声称网关已生效。section 统计记录
 body/expanded bytes、本地引用数及闭合组件字段 bytes，经原 usage/event/projection 链路展示，不导出任意业务 JSON key。
@@ -403,10 +400,8 @@ native transport schema 和本地 decoder 保持完整原合同。遍历只进�
 coverage order 与无该责任的 batch 不附加此分支。C0–C2、原义务、适用源码和独立审查输入保持完整。
 这些渲染优化仅用于新请求，冻结请求、same-contract correction 和恢复继续使用原 schema/messages/key。
 
-Responses adapter 在完整/流式请求构造后记录 `wireSchemaHash`、`wireCachePrefixHash`、`wireCacheMode` 与
-`wireCacheBreakpoints`，通过既有 usage audit 传递。schema 指纹包括实际 `text.format`；prefix 指纹包含实际
-model、reasoning、text.format、cache key/options 及请求断点以前的角色/正文/断点。`wireCachePrefixes` 对每个实际断点记录 messageIndex/blockIndex、包含上述配置的序列化 wireBytes 和 hash；旧有整体指纹等于最后断点指纹。预算 snapshot、错误/成功结果与owner usage均保留完整列表并复制slice，observations不回写冻结输入或授予远端命中。
-无断点时 prefix 指纹不可用；这些是本地出站证据，不是远端转发、路由、命中或执行权威。
+Responses adapter 在完整/流式请求构造后记录 `wireSchemaHash`、`wireCachePrefixHash`、`wireCacheMode`（`implicit_prefix`）、`wireCacheBreakpoints`（`0`）与 `requestedHints`（`implicit_prefix_key`），通过既有 usage audit 传递。schema 指纹包括实际 `text.format`；prefix 指纹包含实际 model、reasoning、text.format、36 字符 UUID v5 `prompt_cache_key` 以及共享前缀（C2 及 `sectionLogicalC3PrefixEnds` 标定的 C3 逻辑边界，兼容恢复的历史多块消息）。`wireCachePrefixes` 对每个逻辑前缀边界记录 messageIndex/blockIndex、包含上述配置的序列化 wireBytes 和 hash；`wireCachePrefixHash` 等于最后一个观测前缀指纹。预算 snapshot、错误/成功结果与 owner usage 均保留完整列表并复制 slice，observations 不回写冻结输入或授予远端命中。
+未携带 `prompt_cache_key` 时 prefix 指纹不可用；这些是本地出站证据，不是远端转发、路由、命中或执行权威。
 `effectiveHints` 仍为 unknown，native cache-read 的 known/unknown 独立保留；没有增加探测调用或改变远端协议。
 
 ### 实施意图与验证输入维护的最小投影
@@ -469,7 +464,7 @@ actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存
 
 `need_state_change` 的闭合正文来源包括 C3 `context.validationGenerationContexts` 和本次
 `outputContract.operationContracts[].inputRevision` 的适用输入文件（semantic review 的
-`Binding.InputReview.Files` 或 structural maintenance 的 `ownerObservation.Files`）。C3 原文件、完整报告与原 recipe
+`Binding.InputReview.Files`、`failedSourceInputs` 或 structural maintenance 的 `ownerObservation.Files`）。`inputRevision` 中与 `C3.context.validationGenerationContexts` 完全相同的正文可通过 `fileRefs`+`fileReferenceRule` 去重引用并清空内联重复；其余文件、完整报告与原 recipe
 仍 inline；`workFileRefs` 以 `snapshot + source` 精确复用 C3 正文，不接受外部 JSON 路径查询；`need_assessment` 的 `C4.changeReviewRef` 必须严格指向 `C3.context.changeReview`，展开 `changeReviewBaselineRefs`/`changeReviewValueRefs` 时按 change/parameter 顺序校验。只有 target/hash/正文逐值相等才复用，不把历史前像与新 revision 合并。
 同一解码实现供完整性门禁、actual/expanded bytes 审计和 correction 原 C3/新 C4 组合使用；原 report、recipe、文件与
 来源身份须逐值等于 sealed manifest 的 provider 投影，此检查不重新裁决已提交的语义报告。
@@ -482,7 +477,7 @@ Orchestrator 原 scope 与依赖成员继续完整保留：selected work body �
 
 普通 coverage order 的 receipt history 由 Orchestrator typed compiler 明确判为不适用，LLM直接消费零值而非先全量传入再隐藏。purpose choice 和 proof 请求保留当前合同要求的完整因果历史，但对 `ExecutionHistory.Receipts` 中的验证观测仅在相交当前请求可见 CWI（`RuntimeSemanticVisibleCoverageWorkItemIDs`）的最新回执保留完整 `Validation`，out-of-scope 或被新回执替代的验证回执投影为有界 `ValidationSummary`。当 `C4.executionFeedback` 与 `C4.executionHistory.Receipts[historyIndex]` 在相同 `receiptRef`+`receiptHash` 携带逐值相同的 `Validation` 时，`executionHistoryValidationRefs`（配对 `executionHistoryValidationRefRule`）在同一请求 C4 内去重并清空重复 `executionFeedback[feedbackIndex].validation`，render gate 闭合还原并校验不改写调用方切片。缺适用历史、失配规则、循环或混合值均按现有门禁拒绝，不用最近若干轮替代作用范围。
 
-`changeReviewValueRefs` 是 C4 内部闭合引用：除整段相等外，还支持同目标、同 UTF-8 原文的连续子串切片（`start`/`end` UTF-8 字节半开区间，`end > 0` 且需严密缩减序列化字节），将 `current`、`path`（`C3.workContext` / `validationGenerationContexts`）、未压缩 `baseline` 或较早变更未压缩 `parameter`（严格 `sourceIndex < change`，禁止同变更自引用）映射到 `Operation.Parameters[parameter].String`。不识别参数名/语言/文件名，不省略任何 operation、参数位、baseline、版本边或原意图。先展开文件引用，再按 change/parameter 顺序展开 baseline 与 value（及子串 UTF-8 边界）引用，逐值比较原 typed 输入及 operationHash；越界、duplicate、倒序、循环、非合法 UTF-8 切分、冗余整段 `end==len`、混合值、错目标或丢引用均在provider前拒绝。已冻结Messages/CacheKey、same-contract correction及恢复继续消费原字节，旧布局的离线解码只用于审计，不进入生产迁移/兼容路径。
+`changeReviewValueRefs` 是 `C3.context.changeReview`（及 compatible C4）内部闭合引用：除整段相等与连续子串切片（`start`/`end` UTF-8 字节半开区间，`end > 0` 且需严密缩减序列化字节）外，还支持无损多段拼接 `segments`（与 `start`/`end` 互斥，由 UTF-8 字节区间 `{start, end}` 与字面片段 `{text}` 交替无损重构精确原参数并支持顺序变更间对较早 `parameter` 的链式增量压缩），将 `current`、`path`（`C3.workContext` / `validationGenerationContexts`）、未压缩/已压缩重构后的较早 `baseline` 或较早变更 `parameter`（严格 `sourceIndex < change`，禁止同变更自引用）映射到 `Operation.Parameters[parameter].String`。不识别参数名/语言/文件名，不省略任何 operation、参数位、baseline、版本边或原意图。先展开 `inputRevision.fileRefs` 与文件引用，再按 change/parameter 顺序展开 baseline 与 value（及子串/多段 UTF-8 边界）引用，逐值比较原 typed 输入及 operationHash；越界、duplicate、倒序、循环、非合法 UTF-8 切分、`segments` 与 `start`/`end` 混用、冗余整段 `end==len`、混合值、错目标或丢引用均在 provider 前拒绝。已冻结 Messages/CacheKey、same-contract correction 及恢复继续消费原字节，旧布局的离线解码只用于审计，不进入生产迁移/兼容路径。
 
 固定原件重放与mock transport只证明本地保真和字段映射，不证明网关已转发或远端C3缓存有效；native known/unknown/zero继续分别记录，不从断点hash推断命中。无新增cache/session/owner或执行权限。
 

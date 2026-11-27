@@ -805,10 +805,23 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 			} `json:"properties"`
 		} `json:"schema"`
 
-		Step     runtimecontract.RuntimeSemanticPlanStep `json:"planStep"`
-		Batch    string                                  `json:"batchId"`
-		Sequence int                                     `json:"batchSequence"`
-		BatchIDs []common.CoverageWorkItemID             `json:"batchCoverageWorkItemIds"`
+		Step        runtimecontract.RuntimeSemanticPlanStep            `json:"planStep"`
+		Batch       string                                             `json:"batchId"`
+		Sequence    int                                                `json:"batchSequence"`
+		BatchIDs    []common.CoverageWorkItemID                        `json:"batchCoverageWorkItemIds"`
+		SharedFiles []runtimecontract.RuntimeValidationInputReviewFile `json:"sharedFiles"`
+		SharedRefs  []struct {
+			Scope    string `json:"scope"`
+			Owner    int    `json:"owner"`
+			Group    int    `json:"group"`
+			Slot     int    `json:"slot"`
+			Shared   int    `json:"shared"`
+			Segments []struct {
+				Start int    `json:"start"`
+				End   int    `json:"end"`
+				Text  string `json:"text"`
+			} `json:"segments"`
+		} `json:"sharedFileRefs"`
 		Manifest struct {
 			Hash        string                                 `json:"hash"`
 			SeedHash    string                                 `json:"definitionSeedHash"`
@@ -840,6 +853,33 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 	}
 	if err := json.Unmarshal(data, &request); err != nil {
 		return nil, "runtime/semantic", err
+	}
+	for _, ref := range request.SharedRefs {
+		if ref.Scope != "input_review" {
+			continue
+		}
+		if ref.Owner < 0 || ref.Owner >= len(request.Manifest.Obligations) || ref.Shared < 0 || ref.Shared >= len(request.SharedFiles) {
+			continue
+		}
+		val := request.Manifest.Obligations[ref.Owner].Validation
+		if val == nil || ref.Group < 0 || ref.Group >= len(val.Inputs) || ref.Slot < 0 || ref.Slot >= len(val.Inputs[ref.Group].Files) {
+			continue
+		}
+		file := &val.Inputs[ref.Group].Files[ref.Slot]
+		src := request.SharedFiles[ref.Shared].Content
+		if len(ref.Segments) == 0 {
+			file.Content = src
+			continue
+		}
+		var b strings.Builder
+		for _, seg := range ref.Segments {
+			if seg.End == 0 {
+				b.WriteString(seg.Text)
+			} else if seg.Start >= 0 && seg.End <= len(src) && seg.Start < seg.End {
+				b.WriteString(src[seg.Start:seg.End])
+			}
+		}
+		file.Content = b.String()
 	}
 	if request.Manifest.Hash == "" || request.Manifest.SeedHash == "" {
 		return nil, "runtime/semantic", fmt.Errorf("缺 exact manifest/seed identity")
@@ -985,7 +1025,11 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 					return nil, kind, fmt.Errorf("validation recipe 不唯一，不猜 owner recipe")
 				}
 				proposal["ownerModuleId"], proposal["operationKind"], proposal["validationRecipeId"] = runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, recipe
-				target = map[string]any{"policy": runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope, "ownerScopeTargetRefs": implementationWorkFullflowCatalogTargets(request.Manifest.Catalogs, runtimecontract.RuntimeModuleFile)}
+				targets := implementationWorkFullflowCatalogTargets(request.Manifest.Catalogs, runtimecontract.RuntimeModuleShell)
+				if len(targets) == 0 {
+					targets = implementationWorkFullflowCatalogTargets(request.Manifest.Catalogs, runtimecontract.RuntimeModuleFile)
+				}
+				target = map[string]any{"policy": runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope, "ownerScopeTargetRefs": targets}
 				for _, input := range validation.Inputs {
 					if input.Recipe != recipe {
 						continue

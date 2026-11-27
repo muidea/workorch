@@ -13,39 +13,69 @@ import (
 )
 
 type responsesInputMessage struct {
+	Type    string                  `json:"type,omitempty"`
 	Role    string                  `json:"role"`
 	Content []responsesInputContent `json:"content"`
 }
 
 type responsesInputContent struct {
-	Type                  string                    `json:"type"`
-	Text                  string                    `json:"text"`
-	PromptCacheBreakpoint *responsesCacheBreakpoint `json:"prompt_cache_breakpoint,omitempty"`
-}
-
-type responsesCacheBreakpoint struct {
-	Mode string `json:"mode"`
-}
-type responsesCacheOptions struct {
-	Mode string `json:"mode"`
-}
-
-func responsesPromptCacheOptions(request llmmodels.ProviderRequest) *responsesCacheOptions {
-	if !usesSectionMessages(request) {
-		return nil
-	}
-	return &responsesCacheOptions{Mode: "explicit"}
+	Type string `json:"type"`
+	Text string `json:"text"`
 }
 
 func usesSectionMessages(request llmmodels.ProviderRequest) bool {
 	return request.PromptContext != nil && request.PromptContext.MessageLayout == llmmodels.PromptMessageLayoutSectionsV1
 }
 
+func sectionLogicalC3PrefixEnds(sectionID, content string) []int {
+	if sectionID != "C3.semantic-authority" && sectionID != "C3.runtime-authority" {
+		return nil
+	}
+	// At most three logical C3 prefix boundaries plus C2: content, complete work, authority.
+	// Used for local wire-prefix observation; wire items stay unsplit for implicit prefix caching.
+	ends := []int{}
+	if sectionID == "C3.semantic-authority" {
+		if end := semanticSharedFilesPrefixEnd(content); end > 0 {
+			ends = append(ends, end)
+			if workEnd := semanticWorkPrefixEnd(content); workEnd > end {
+				ends = append(ends, workEnd)
+			} else if manifestEnd := semanticManifestGenerationPrefixEnd(content); manifestEnd > end {
+				ends = append(ends, manifestEnd)
+			}
+		} else {
+			if end := semanticContentPrefixEnd(content); end > 0 {
+				ends = append(ends, end)
+			}
+			if end := semanticWorkPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+				ends = append(ends, end)
+			}
+			if len(ends) == 0 {
+				if end := semanticManifestPrefixEnd(content); end > 0 {
+					ends = append(ends, end)
+				}
+				if end := semanticManifestGenerationPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+					ends = append(ends, end)
+				}
+			}
+		}
+	} else {
+		if end := operationsContextStablePrefixEnd(content); end > 0 {
+			ends = append(ends, end)
+		}
+		if end := operationsAuthorityPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) == 0 || ends[len(ends)-1] < len(content) {
+		ends = append(ends, len(content))
+	}
+	return ends
+}
+
 // sectionMessages preserves real roles and exact section content. In particular,
 // cacheable user data must not become developer instructions for cache reuse.
 func sectionMessages(request llmmodels.ProviderRequest, prefixOnly bool) []responsesInputMessage {
 	var messages []responsesInputMessage
-	lastPrefix := -1
 	for _, section := range request.PromptContext.Sections {
 		if prefixOnly && !isProviderCacheablePrefixGroup(promptSectionGroup(section.ID)) {
 			break
@@ -54,64 +84,11 @@ func sectionMessages(request llmmodels.ProviderRequest, prefixOnly bool) []respo
 		if role == "system" {
 			role = "developer"
 		}
-		blocks := []responsesInputContent{{Type: "input_text", Text: "### " + section.ID + "\n" + section.Content}}
-		if role == "user" && (section.ID == "C3.semantic-authority" || section.ID == "C3.runtime-authority") {
-			// At most three C3 boundaries plus C2: content, complete work, authority.
-			// New blocks concatenate exactly; old frozen messages are never rebuilt.
-			ends := []int{}
-			if section.ID == "C3.semantic-authority" {
-				if end := semanticSharedFilesPrefixEnd(section.Content); end > 0 {
-					ends = append(ends, end)
-					if workEnd := semanticWorkPrefixEnd(section.Content); workEnd > end {
-						ends = append(ends, workEnd)
-					} else if manifestEnd := semanticManifestGenerationPrefixEnd(section.Content); manifestEnd > end {
-						ends = append(ends, manifestEnd)
-					}
-				} else {
-					if end := semanticContentPrefixEnd(section.Content); end > 0 {
-						ends = append(ends, end)
-					}
-					if end := semanticWorkPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-						ends = append(ends, end)
-					}
-					if len(ends) == 0 {
-						if end := semanticManifestPrefixEnd(section.Content); end > 0 {
-							ends = append(ends, end)
-						}
-						if end := semanticManifestGenerationPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-							ends = append(ends, end)
-						}
-					}
-				}
-			} else if section.ID == "C3.runtime-authority" {
-				if end := operationsContextStablePrefixEnd(section.Content); end > 0 {
-					ends = append(ends, end)
-				}
-				if end := operationsAuthorityPrefixEnd(section.Content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-					ends = append(ends, end)
-				}
-			}
-			if len(ends) == 0 || ends[len(ends)-1] < len(section.Content) {
-				ends = append(ends, len(section.Content))
-			}
-			blocks = nil
-			begin := 0
-			for _, end := range ends {
-				text := section.Content[begin:end]
-				if begin == 0 {
-					text = "### " + section.ID + "\n" + text
-				}
-				blocks = append(blocks, responsesInputContent{Type: "input_text", Text: text, PromptCacheBreakpoint: &responsesCacheBreakpoint{Mode: "explicit"}})
-				begin = end
-			}
-		}
-		messages = append(messages, responsesInputMessage{Role: role, Content: blocks})
-		if isProviderCacheablePrefixGroup(promptSectionGroup(section.ID)) {
-			lastPrefix = len(messages) - 1
-		}
-	}
-	if lastPrefix >= 0 {
-		messages[lastPrefix].Content[0].PromptCacheBreakpoint = &responsesCacheBreakpoint{Mode: "explicit"}
+		messages = append(messages, responsesInputMessage{
+			Type:    "message",
+			Role:    role,
+			Content: []responsesInputContent{{Type: "input_text", Text: "### " + section.ID + "\n" + section.Content}},
+		})
 	}
 	return messages
 }
@@ -144,7 +121,12 @@ func responsesPromptCacheKey(request llmmodels.ProviderRequest) string {
 		PrefixHash   string
 	}{"workorch.section-cache", request.WorkspaceID, request.Config.ID, request.Model, responsesCacheSchemaScope(request), request.SchemaFormat, request.Config.Capabilities.JSONSchemaResponse, request.RawTextOutput, request.ReasoningEffort, sectionMessagePrefixHash(request)})
 	sum := sha256.Sum256(identity)
-	return "workorch:" + hex.EncodeToString(sum[:])
+	var uuid [16]byte
+	copy(uuid[:], sum[:16])
+	uuid[6] = (uuid[6] & 0x0f) | 0x50
+	uuid[8] = (uuid[8] & 0x3f) | 0x80
+	encoded := hex.EncodeToString(uuid[:])
+	return encoded[0:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:32]
 }
 
 // Runtime schemas bind the current manifest, plan step and batch. Those are

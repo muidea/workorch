@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
+
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 
 	models "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 )
 
-// Hash the actual adapter input through its last requested breakpoint, including
+// Hash the actual adapter input through its cacheable prefix boundaries, including
 // non-message configuration that may change the model's hidden prefix. This is
 // local wire evidence only: it cannot assert forwarding, a hit or routing.
 func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire responsesRequest) {
@@ -18,10 +20,10 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 	}
 	budget.WireSchemaHash, budget.WireCachePrefixHash, budget.WireCacheMode, budget.WireCacheBreakpoints = "", "", "", 0
 	budget.WireCachePrefixes = nil
-	if wire.PromptCacheOptions == nil {
+	if wire.PromptCacheKey == "" {
 		return
 	}
-	budget.WireCacheMode = wire.PromptCacheOptions.Mode
+	budget.WireCacheMode = "implicit_prefix"
 	var messages []responsesInputMessage
 	if json.Unmarshal(wire.Input, &messages) != nil {
 		return
@@ -43,22 +45,66 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 			Reasoning *responsesReasoning
 			Text      *responsesTextConfig
 			Key       string
-			Options   *responsesCacheOptions
 			Messages  []responsesInputMessage
-		}{wire.Model, wire.Reasoning, wire.Text, wire.PromptCacheKey, wire.PromptCacheOptions, prefix}
+		}{wire.Model, wire.Reasoning, wire.Text, wire.PromptCacheKey, prefix}
+	}
+	lastPrefix := -1
+	for i, message := range messages {
+		if len(message.Content) == 0 {
+			break
+		}
+		text := message.Content[0].Text
+		sectionID, ok := sectionIDFromWireText(text)
+		if !ok || !isProviderCacheablePrefixGroup(promptSectionGroup(sectionID)) {
+			break
+		}
+		lastPrefix = i
+	}
+	recordPrefix := func(messageIndex, blockIndex int, prefix []responsesInputMessage) {
+		raw, _ := json.Marshal(cachePrefix(prefix))
+		sum := sha256.Sum256(raw)
+		budget.WireCachePrefixHash = "sha256:" + hex.EncodeToString(sum[:])
+		budget.WireCachePrefixes = append(budget.WireCachePrefixes, llmaudit.CachePrefixObservation{
+			MessageIndex: messageIndex,
+			BlockIndex:   blockIndex,
+			WireBytes:    len(raw),
+			Hash:         budget.WireCachePrefixHash,
+		})
+	}
+	if lastPrefix >= 0 {
+		p := append([]responsesInputMessage(nil), messages[:lastPrefix+1]...)
+		p[lastPrefix].Content = p[lastPrefix].Content[:1]
+		recordPrefix(lastPrefix, 0, p)
 	}
 	for i, message := range messages {
-		for j, block := range message.Content {
-			if block.PromptCacheBreakpoint == nil {
-				continue
-			}
+		if message.Role != "user" || len(message.Content) == 0 {
+			continue
+		}
+		joined := ""
+		for _, block := range message.Content {
+			joined += block.Text
+		}
+		sectionID, ok := sectionIDFromWireText(joined)
+		if !ok || (sectionID != "C3.semantic-authority" && sectionID != "C3.runtime-authority") {
+			continue
+		}
+		content := strings.TrimPrefix(joined, "### "+sectionID+"\n")
+		for j, end := range sectionLogicalC3PrefixEnds(sectionID, content) {
 			p := append([]responsesInputMessage(nil), messages[:i+1]...)
-			p[i].Content = p[i].Content[:j+1]
-			raw, _ := json.Marshal(cachePrefix(p))
-			sum := sha256.Sum256(raw)
-			budget.WireCachePrefixHash = "sha256:" + hex.EncodeToString(sum[:])
-			budget.WireCacheBreakpoints++
-			budget.WireCachePrefixes = append(budget.WireCachePrefixes, llmaudit.CachePrefixObservation{MessageIndex: i, BlockIndex: j, WireBytes: len(raw), Hash: budget.WireCachePrefixHash})
+			p[i].Content = []responsesInputContent{{Type: "input_text", Text: "### " + sectionID + "\n" + content[:end]}}
+			recordPrefix(i, j, p)
 		}
 	}
+}
+
+func sectionIDFromWireText(text string) (string, bool) {
+	if !strings.HasPrefix(text, "### ") {
+		return "", false
+	}
+	rest := text[len("### "):]
+	newline := strings.IndexByte(rest, '\n')
+	if newline <= 0 {
+		return "", false
+	}
+	return rest[:newline], true
 }

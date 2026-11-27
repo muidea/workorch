@@ -85,16 +85,15 @@ func assertRuntimeSectionCacheWire(t *testing.T, request llmmodels.ProviderReque
 		t.Fatal("Runtime wire has no exact section identity")
 	}
 	for i, section := range request.PromptContext.Sections {
-		var joined strings.Builder
-		for _, block := range messages[i].Content {
-			joined.WriteString(block.Text)
+		if messages[i].Type != "message" || len(messages[i].Content) != 1 {
+			t.Fatalf("section %s unexpected wire layout: type=%q blocks=%d", section.ID, messages[i].Type, len(messages[i].Content))
 		}
-		if joined.String() != "### "+section.ID+"\n"+section.Content {
+		if messages[i].Content[0].Text != "### "+section.ID+"\n"+section.Content {
 			t.Fatal("wire changed protected section")
 		}
-		if (i == 2 || i == 3) != (messages[i].Content[0].PromptCacheBreakpoint != nil) {
-			t.Fatal("breakpoint includes volatile authority or excludes stable contract")
-		}
+	}
+	if len(sectionLogicalC3PrefixEnds(request.PromptContext.Sections[3].ID, request.PromptContext.Sections[3].Content)) < 2 {
+		t.Fatal("missing logical C3 cache prefix boundary")
 	}
 }
 

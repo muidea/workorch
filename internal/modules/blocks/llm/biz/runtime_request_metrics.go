@@ -142,6 +142,14 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		}
 		if json.Unmarshal([]byte(s.Content), &p) == nil {
 			recomputeExpanded := false
+			for oi := range p.OutputContract.OperationContracts {
+				if rev := p.OutputContract.OperationContracts[oi].InputRevision; rev != nil {
+					m.LocalReferences += len(rev.FileRefs)
+				}
+			}
+			if m.LocalReferences != 0 && expandRuntimeCandidateInputRevisionFiles(&p.OutputContract, p.Context.ValidationGenerationContexts) == nil {
+				recomputeExpanded = true
+			}
 			if len(p.Context.Resources.TargetSnapshotRefs) != 0 {
 				m.LocalReferences += len(p.Context.Resources.TargetSnapshotRefs)
 				if expandRuntimeCandidateAuthorityTargetSnapshots(&p.Context, p.OutputContract) == nil {

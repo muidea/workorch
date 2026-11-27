@@ -136,6 +136,12 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		if json.Unmarshal([]byte(contents["C3"]), &actual) != nil {
 			missing = append(missing, "P0.semantic_authority")
 		} else {
+			if !reflect.DeepEqual(actual.Manifest.AllowedOwnerModuleIDs, projection.AllowedOwnerModuleIDs) ||
+				!reflect.DeepEqual(actual.Manifest.AllowedOperationKinds, projection.AllowedOperationKinds) ||
+				!reflect.DeepEqual(actual.Manifest.AllowedTargetPolicies, projection.AllowedTargetPolicies) ||
+				!reflect.DeepEqual(actual.Manifest.OwnerCatalogs, projection.OwnerCatalogs) {
+				missing = append(missing, "P0.semantic_authority")
+			}
 			if !reflect.DeepEqual(actual.Manifest.ValidationGenerationContexts, projection.ValidationGenerationContexts) {
 				missing = append(missing, "P4.validation_generation_context")
 			}

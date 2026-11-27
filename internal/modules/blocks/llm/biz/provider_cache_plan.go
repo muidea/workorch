@@ -3,7 +3,6 @@ package llm
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
@@ -102,24 +101,6 @@ func buildProviderCachePlan(request llmmodels.ProviderRequest) llmmodels.Provide
 		plan.RenderedStablePrefixHash = sectionMessagePrefixHash(request)
 		plan.CacheKey = responsesPromptCacheKey(request)
 		plan.ObservedRequestShape.ProviderFacingMode = llmmodels.PromptMessageLayoutSectionsV1
-		messages := sectionMessages(request, false)
-		if len(request.FrozenSectionMessages) > 0 {
-			// Observe restored physical blocks rather than a newly rendered layout.
-			var frozen []responsesInputMessage
-			if json.Unmarshal(request.FrozenSectionMessages, &frozen) == nil {
-				messages = frozen
-			} else {
-				messages = nil
-			}
-		}
-		for _, message := range messages {
-			if message.Role == "user" && len(message.Content) > 0 && (strings.HasPrefix(message.Content[0].Text, "### C3.semantic-authority\n") || strings.HasPrefix(message.Content[0].Text, "### C3.runtime-authority\n")) && message.Content[len(message.Content)-1].PromptCacheBreakpoint != nil {
-				plan.AuthorityBreakpointRequested = true
-			}
-			if message.Role == "user" && len(message.Content) > 1 && message.Content[0].PromptCacheBreakpoint != nil {
-				plan.WorkSnapshotBreakpointRequested = true
-			}
-		}
 	}
 	return plan
 }

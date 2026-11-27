@@ -273,10 +273,10 @@ func TestFrozenPhysicalLayoutSurvivesCurrentBreakpointOptimization(t *testing.T)
 		t.Fatal(err)
 	}
 	if !bytes.Equal(responsesWireInputForRequest(&restored), frozen.Messages) {
-		t.Fatal("restored input adopted new breakpoints")
+		t.Fatal("restored input adopted new layout")
 	}
-	if restored.ContextBudget.CachePlan.AuthorityBreakpointRequested || restored.ContextBudget.CachePlan.WorkSnapshotBreakpointRequested {
-		t.Fatal("restored audit claimed new hints")
+	if restored.ContextBudget.CachePlan.CacheKey != frozen.CacheKey {
+		t.Fatal("restored audit lost frozen cache key")
 	}
 	r.BaseFrozenInput, r.BaseFrozenInputRef = raw, r.FrozenInputRef
 	e := r.ExpectedDocument.Clone()
@@ -323,7 +323,11 @@ func TestFrozenPromptSchemaIsNotRecompactedOnSubmissionOrCorrection(t *testing.T
 	if err := json.Unmarshal(frozen.Messages, &messages); err != nil {
 		t.Fatal(err)
 	}
-	messages[3].Content = []responsesInputContent{{Type: "input_text", Text: "### C3.semantic-authority\n" + string(body), PromptCacheBreakpoint: &responsesCacheBreakpoint{Mode: "explicit"}}}
+	messages[3].Type = ""
+	messages[3].Content = []responsesInputContent{
+		{Type: "input_text", Text: "### C3.semantic-authority\n" + string(body[:16])},
+		{Type: "input_text", Text: string(body[16:])},
+	}
 	frozen.Messages, _ = json.Marshal(messages)
 	raw, _ = json.Marshal(frozen)
 	r.FrozenInput = raw

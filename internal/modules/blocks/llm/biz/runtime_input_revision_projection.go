@@ -10,6 +10,11 @@ import (
 // authority catalog for other CWIs. The owner retains the original catalog for
 // fresh-load reverse proof. Semantic findings and structural observations stay
 // separate; neither is execution/acceptance evidence.
+type runtimeInputRevisionFileRef struct {
+	Slot   int    `json:"slot"`
+	Source string `json:"source"`
+}
+
 type runtimeInputRevisionProjection struct {
 	SourceManifestHash     string `json:",omitempty"`
 	SourceLogicalRequestID string `json:",omitempty"`
@@ -22,6 +27,8 @@ type runtimeInputRevisionProjection struct {
 	Report                 *rc.RuntimeValidationInputReview           `json:"report,omitempty"`
 	FailedSourceInputs     []rc.RuntimeValidationInputReviewFile      `json:"failedSourceInputs,omitempty"`
 	Observation            *runtimeInputRevisionObservationProjection `json:"ownerObservation,omitempty"`
+	FileRefs               []runtimeInputRevisionFileRef              `json:"fileRefs,omitempty"`
+	FileReferenceRule      string                                     `json:"fileReferenceRule,omitempty"`
 }
 type runtimeInputRevisionObservationProjection struct {
 	ObservationID      string

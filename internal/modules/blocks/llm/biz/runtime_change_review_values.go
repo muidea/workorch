@@ -21,17 +21,18 @@ type runtimeChangeReviewBaselineRef struct {
 }
 
 type runtimeChangeReviewValueRef struct {
-	Change          int    `json:"change"`
-	Parameter       int    `json:"parameter"`
-	SourceKind      string `json:"sourceKind"`
-	Source          string `json:"source,omitempty"`
-	SourceIndex     int    `json:"sourceIndex,omitempty"`
-	SourceParameter int    `json:"sourceParameter,omitempty"`
-	Start           int    `json:"start,omitempty"`
-	End             int    `json:"end,omitempty"`
+	Change          int                       `json:"change"`
+	Parameter       int                       `json:"parameter"`
+	SourceKind      string                    `json:"sourceKind"`
+	Source          string                    `json:"source,omitempty"`
+	SourceIndex     int                       `json:"sourceIndex,omitempty"`
+	SourceParameter int                       `json:"sourceParameter,omitempty"`
+	Start           int                       `json:"start,omitempty"`
+	End             int                       `json:"end,omitempty"`
+	Segments        []runtimeLocalTextSegment `json:"segments,omitempty"`
 }
 
-const changeReviewValueReferenceRule = " changeReviewBaselineRefs replace only empty changes[change].baseline.content (matching whole source body when segments is omitted, or losslessly reconstructing baseline.contentHash from UTF-8 byte slices {start, end} of source interleaved with literal {text} segments when segments is present) and changeReviewValueRefs replace only null operation.Parameters[parameter].String in changes[change]. When start and end are both 0 in changeReviewValueRefs, the whole UTF-8 source body is restored; when end > 0, the exact UTF-8 byte slice [start:end] is restored (0 <= start < end <= len(source), strict subslice). SourceKind=path names an exact same-request C3/C4 body source; current names current[sourceIndex].content; baseline names changes[sourceIndex].baseline.content (for baseline refs, sourceIndex < change; for value refs, sourceIndex <= change); parameter names an earlier changes[sourceIndex].operation.Parameters[sourceParameter].String (sourceIndex < change). Sources must have the same target. Expand work/file references first, then baseline and value references in ascending change/parameter order; restore complete baselines and operations before checking hashes. No content or historical version edge is omitted."
+const changeReviewValueReferenceRule = " changeReviewBaselineRefs replace only empty changes[change].baseline.content (matching whole source body when segments is omitted, or losslessly reconstructing baseline.contentHash from UTF-8 byte slices {start, end} of source interleaved with literal {text} segments when segments is present) and changeReviewValueRefs replace only null operation.Parameters[parameter].String in changes[change]. When start, end and segments are all omitted in changeReviewValueRefs, the whole UTF-8 source body is restored; when end > 0 (with segments omitted), the exact UTF-8 byte slice [start:end] is restored (0 <= start < end <= len(source), strict subslice); when segments is present (mutually exclusive with start/end), the UTF-8 byte slices {start, end} of source interleaved with literal {text} segments losslessly reconstruct the exact original parameter. SourceKind=path names an exact same-request C3/C4 body source; current names current[sourceIndex].content; baseline names changes[sourceIndex].baseline.content (for baseline refs, sourceIndex < change; for value refs, sourceIndex <= change); parameter names an earlier changes[sourceIndex].operation.Parameters[sourceParameter].String (sourceIndex < change). Sources must have the same target. Expand work/file references first, then baseline and value references in ascending change/parameter order; restore complete baselines and operations before checking hashes. No content or historical version edge is omitted."
 
 func changeReviewResolveCorpusSource(c *rc.RuntimeChangeReviewContext, target, expectedHash string, limitChange int, allowSameChangeBaseline bool, sourceKind, sourcePath string, sourceIndex, sourceParameter int, sources []runtimeChangeReviewBodySource) (string, bool) {
 	if c == nil || sourceIndex < 0 || sourceParameter < 0 {
@@ -185,40 +186,56 @@ func compactChangeReviewBaselinesAndValues(c *rc.RuntimeChangeReviewContext, bod
 				p.String = nil
 				continue
 			}
-			compactedSlice := false
-			if utf8.ValidString(*p.String) {
-				if valRaw, err := json.Marshal(*p.String); err == nil {
+			origVal := *p.String
+			compacted := false
+			if utf8.ValidString(origVal) {
+				if valRaw, err := json.Marshal(origVal); err == nil {
+					bestSize := len(valRaw)
+					var bestRef runtimeChangeReviewValueRef
+					seenBodies := map[string]struct{}{}
 					for _, src := range sourcesByTarget[ch.TargetRef] {
 						if !utf8.ValidString(src.body) {
 							continue
 						}
-						idx := strings.Index(src.body, *p.String)
-						if idx < 0 {
+						if _, dup := seenBodies[src.body]; dup {
 							continue
 						}
-						end := idx + len(*p.String)
-						if idx == 0 && end == len(src.body) {
-							continue
+						seenBodies[src.body] = struct{}{}
+						if idx := strings.Index(src.body, origVal); idx >= 0 {
+							end := idx + len(origVal)
+							if !(idx == 0 && end == len(src.body)) {
+								cand := runtimeChangeReviewValueRef{
+									Change: ci, Parameter: pi, SourceKind: src.kind, Source: src.path, SourceIndex: src.index, SourceParameter: src.parameter, Start: idx, End: end,
+								}
+								if refRaw, err := json.Marshal(cand); err == nil && len(refRaw) < bestSize {
+									bestSize = len(refRaw)
+									bestRef = cand
+									compacted = true
+								}
+							}
 						}
-						ref := runtimeChangeReviewValueRef{
-							Change: ci, Parameter: pi, SourceKind: src.kind, Source: src.path, SourceIndex: src.index, SourceParameter: src.parameter, Start: idx, End: end,
+						if segs, ok := buildLocalTextSegments(src.body, origVal); ok {
+							cand := runtimeChangeReviewValueRef{
+								Change: ci, Parameter: pi, SourceKind: src.kind, Source: src.path, SourceIndex: src.index, SourceParameter: src.parameter, Segments: segs,
+							}
+							if refRaw, err := json.Marshal(cand); err == nil && len(refRaw) < bestSize {
+								bestSize = len(refRaw)
+								bestRef = cand
+								compacted = true
+							}
 						}
-						if refRaw, err := json.Marshal(ref); err == nil && len(refRaw) < len(valRaw) {
-							valueRefs = append(valueRefs, ref)
-							p.String = nil
-							compactedSlice = true
-							break
-						}
+					}
+					if compacted {
+						valueRefs = append(valueRefs, bestRef)
+						p.String = nil
 					}
 				}
 			}
-			if !compactedSlice {
-				keptParams = append(keptParams, pendingSource{
-					target: ch.TargetRef,
-					body:   *p.String,
-					source: canonicalSource{kind: "parameter", index: ci, parameter: pi},
-				})
-			}
+			keptParams = append(keptParams, pendingSource{
+				target: ch.TargetRef,
+				body:   origVal,
+				source: canonicalSource{kind: "parameter", index: ci, parameter: pi},
+			})
 		}
 		for _, kp := range keptParams {
 			add(kp.target, kp.body, kp.source)
@@ -269,7 +286,7 @@ func expandChangeReviewBaselinesAndValues(c *rc.RuntimeChangeReviewContext, base
 			if r.Parameter < 0 || r.Parameter >= len(ch.Operation.Parameters) || r.Parameter <= lastParameter {
 				return fmt.Errorf("change review value reference is duplicate, unordered or outside request")
 			}
-			if r.Start < 0 || r.End < 0 || (r.Start != 0 && r.End == 0) {
+			if (len(r.Segments) > 0 && (r.Start != 0 || r.End != 0)) || r.Start < 0 || r.End < 0 || (r.Start != 0 && r.End == 0) {
 				return fmt.Errorf("change review value reference has invalid slice bounds")
 			}
 			p := &ch.Operation.Parameters[r.Parameter]
@@ -278,7 +295,13 @@ func expandChangeReviewBaselinesAndValues(c *rc.RuntimeChangeReviewContext, base
 				return fmt.Errorf("change review value reference differs from its exact same-target source")
 			}
 			value := body
-			if r.End > 0 {
+			if len(r.Segments) > 0 {
+				restored, err := expandLocalTextSegments(body, r.Segments)
+				if err != nil {
+					return err
+				}
+				value = restored
+			} else if r.End > 0 {
 				if r.Start >= r.End || r.End > len(body) || (r.Start == 0 && r.End == len(body)) || !utf8.ValidString(body[r.Start:r.End]) {
 					return fmt.Errorf("change review value reference has invalid utf-8 slice range")
 				}

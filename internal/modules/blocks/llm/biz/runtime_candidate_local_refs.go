@@ -18,6 +18,83 @@ const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.im
 
 const runtimeCandidateTargetSnapshotReferenceRule = "targetSnapshotRefs replace only empty C3.context.resources.targetSnapshots[snapshot].Content with the exact source path in this request's C3 generation corpus or operationContracts inputRevision input files. Target, contentHash and complete bytes must match."
 
+const runtimeCandidateInputRevisionFileReferenceRule = "fileRefs replace only empty inputRevision file slots (ownerObservation.Files when present, otherwise Binding.InputReview.Files followed by failedSourceInputs) with the exact source path in this request's C3.context.validationGenerationContexts. Target, contentHash and complete bytes must match."
+
+func compactRuntimeCandidateInputRevisionFiles(output *runtimeCandidateOutputContractProjection, contexts []runtimeValidationGenerationContextProjection) {
+	if output == nil || len(output.OperationContracts) == 0 {
+		return
+	}
+	sources := changeReviewBodySources(nil, "", contexts, "C3.context.validationGenerationContexts")
+	if len(sources) == 0 {
+		return
+	}
+	for oi := range output.OperationContracts {
+		rev := output.OperationContracts[oi].InputRevision
+		if rev == nil {
+			continue
+		}
+		slots := rev.inputFileSlots()
+		for si, slot := range slots {
+			if slot.Content == "" {
+				continue
+			}
+			for _, source := range sources {
+				f := source.file
+				if slot.TargetRef == f.TargetRef && slot.ContentHash == f.ContentHash && slot.Content == f.Content {
+					rev.FileRefs = append(rev.FileRefs, runtimeInputRevisionFileRef{Slot: si, Source: source.ref})
+					slot.Content = ""
+					break
+				}
+			}
+		}
+		if len(rev.FileRefs) != 0 {
+			rev.FileReferenceRule = runtimeCandidateInputRevisionFileReferenceRule
+		}
+	}
+}
+
+func expandRuntimeCandidateInputRevisionFiles(output *runtimeCandidateOutputContractProjection, contexts []runtimeValidationGenerationContextProjection) error {
+	if output == nil {
+		return nil
+	}
+	sources := changeReviewBodySources(nil, "", contexts, "C3.context.validationGenerationContexts")
+	for oi := range output.OperationContracts {
+		rev := output.OperationContracts[oi].InputRevision
+		if rev == nil {
+			continue
+		}
+		if len(rev.FileRefs) == 0 {
+			if rev.FileReferenceRule != "" {
+				return fmt.Errorf("unexpected inputRevision file reference rule")
+			}
+			continue
+		}
+		if rev.FileReferenceRule != runtimeCandidateInputRevisionFileReferenceRule {
+			return fmt.Errorf("inputRevision file references lack exact rule")
+		}
+		slots := rev.inputFileSlots()
+		seen := map[int]bool{}
+		for _, ref := range rev.FileRefs {
+			if ref.Slot < 0 || ref.Slot >= len(slots) || seen[ref.Slot] {
+				return fmt.Errorf("inputRevision file reference duplicate or outside request")
+			}
+			seen[ref.Slot] = true
+			slot := slots[ref.Slot]
+			f, err := runtimeFileReferenceSource(ref.Source, sources)
+			if err != nil {
+				return err
+			}
+			if slot.Content != "" || slot.TargetRef != f.TargetRef || slot.ContentHash != f.ContentHash {
+				return fmt.Errorf("inputRevision file reference differs from exact target/hash/content")
+			}
+			slot.Content = f.Content
+		}
+		rev.FileRefs = nil
+		rev.FileReferenceRule = ""
+	}
+	return nil
+}
+
 func compactRuntimeCandidateAuthorityTargetSnapshots(authorityContext *runtimeCandidateAuthorityProjection, output runtimeCandidateOutputContractProjection) {
 	if authorityContext == nil || len(authorityContext.Resources.TargetSnapshots) == 0 {
 		return
@@ -94,17 +171,23 @@ func runtimeCandidateAuthorityBodySources(output runtimeCandidateOutputContractP
 		base := fmt.Sprintf("C3.outputContract.operationContracts[%d].inputRevision", oi)
 		if r.Observation != nil {
 			for fi, f := range r.Observation.Files {
-				sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.ownerObservation.Files[%d].content", base, fi), f})
+				if f.Content != "" {
+					sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.ownerObservation.Files[%d].content", base, fi), f})
+				}
 			}
 			continue
 		}
 		if r.Binding.InputReview != nil {
 			for fi, f := range r.Binding.InputReview.Files {
-				sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.Binding.InputReview.Files[%d].content", base, fi), f})
+				if f.Content != "" {
+					sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.Binding.InputReview.Files[%d].content", base, fi), f})
+				}
 			}
 		}
 		for fi, f := range r.FailedSourceInputs {
-			sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.failedSourceInputs[%d].content", base, fi), f})
+			if f.Content != "" {
+				sources = append(sources, runtimeChangeReviewBodySource{fmt.Sprintf("%s.failedSourceInputs[%d].content", base, fi), f})
+			}
 		}
 	}
 	return sources
@@ -207,6 +290,9 @@ func runtimeCandidateAuthorityFromPrompt(prompt *models.PromptContext) (*runtime
 	}
 	if count == 0 {
 		return nil, nil, false, nil
+	}
+	if err := expandRuntimeCandidateInputRevisionFiles(&authority.OutputContract, authority.Context.ValidationGenerationContexts); err != nil {
+		return nil, nil, true, err
 	}
 	return &authority.Context, &authority.OutputContract, true, nil
 }

@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -43,8 +44,15 @@ func TestValidationInputReviewV2BoundsWholeReportAndPreservesUnicodeCriteria(t *
 			for _, excerpt := range test.excerpts {
 				value.Checks[0].Obligations = append(value.Checks[0].Obligations, RuntimeValidationInputObligationReview{CriterionText: excerpt})
 			}
-			if (value.ValidateCriterionText(test.original) == nil) != test.valid {
+			err := value.ValidateCriterionText(test.original)
+			if (err == nil) != test.valid {
 				t.Fatal("textual provenance did not preserve the immutable criterion")
+			}
+			if name == "foreign paraphrase" {
+				var violation *runtimeValidationInputViolation
+				if !errors.As(err, &violation) || violation.Actual != "foreign_criterion_excerpt" || len(violation.Required) == 0 || !strings.Contains(violation.Required[0], "sourceObligationChecks[requiredCheckRef].criterion") {
+					t.Fatalf("foreign_criterion_excerpt diagnostic did not clarify criterion-only provenance: err=%v violation=%+v", err, violation)
+				}
 			}
 		})
 	}

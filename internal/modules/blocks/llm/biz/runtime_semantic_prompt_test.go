@@ -541,3 +541,61 @@ func TestRuntimeSemanticWorkInformationProjectsInC3AndKeepsStablePrefixFixed(t *
 		})
 	}
 }
+
+func TestRuntimeSemanticProofBatchNarrowsC3OwnerCatalogsWhilePreservingCorpusAndIntegrity(t *testing.T) {
+	request := runtimeInputReviewProviderFixture(t)
+	fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID: "file-write", OwnerModuleID: runtimecontract.RuntimeModuleFile,
+		OperationKinds: []string{runtimecontract.StepKindFileWrite}, ObservedRevision: "file-rev",
+		TargetRefs: []string{"main.go"},
+	}
+	fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+	gitCatalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID: "git-write", OwnerModuleID: runtimecontract.RuntimeModuleGit,
+		OperationKinds: []string{runtimecontract.StepKindGitWrite}, ObservedRevision: "git-rev",
+		TargetRefs: []string{"main.go"},
+	}
+	gitCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(gitCatalog)
+	request.SemanticManifest.OwnerCatalogs = append(request.SemanticManifest.OwnerCatalogs, fileCatalog, gitCatalog)
+	request.SemanticManifest.AllowedOwnerModuleIDs = append(request.SemanticManifest.AllowedOwnerModuleIDs, runtimecontract.RuntimeModuleFile, runtimecontract.RuntimeModuleGit)
+	request.SemanticManifest.AllowedOperationKinds = append(request.SemanticManifest.AllowedOperationKinds, runtimecontract.StepKindFileWrite, runtimecontract.StepKindGitWrite)
+	request.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(request.SemanticManifest)
+	refreshSemanticProgressForTest(t, &request)
+
+	provider, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projection runtimeSemanticAuthorityProjection
+	if err := json.Unmarshal([]byte(provider.PromptContext.Sections[3].Content), &projection); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(projection.Manifest.AllowedOwnerModuleIDs, []string{runtimecontract.RuntimeModuleShell}) ||
+		!reflect.DeepEqual(projection.Manifest.AllowedOperationKinds, []string{runtimecontract.RuntimeBlockKindManagedValidationSession}) ||
+		len(projection.Manifest.OwnerCatalogs) != 1 || projection.Manifest.OwnerCatalogs[0].OwnerModuleID != runtimecontract.RuntimeModuleShell {
+		t.Fatalf("proof_batch C3 manifest did not narrow owner catalogs: %+v", projection.Manifest)
+	}
+	if len(projection.Manifest.ProofObligations) != 1 || projection.Manifest.ProofObligations[0].ValidationProofRequirement == nil || len(projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews) != 1 {
+		t.Fatalf("proof_batch C3 manifest dropped validation input reviews: %+v", projection.Manifest.ProofObligations)
+	}
+	if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext); err != nil {
+		t.Fatalf("narrowed proof_batch C3 failed integrity: %v", err)
+	}
+	// Tampering narrowed C3 ownerCatalogs must fail integrity.
+	projection.Manifest.OwnerCatalogs = append(projection.Manifest.OwnerCatalogs, runtimeSemanticOwnerCatalogProjection{OwnerModuleID: runtimecontract.RuntimeModuleFile, OperationKinds: []string{runtimecontract.StepKindFileWrite}})
+	corrupt, _ := json.Marshal(projection)
+	tampered := *provider.PromptContext
+	tampered.Sections = append([]llmmodels.PromptSection(nil), provider.PromptContext.Sections...)
+	tampered.Sections[3].Content = string(corrupt)
+	if err := validateRuntimeSemanticContextIntegrity(request.SemanticContext, request.SemanticManifest, 0, nil, nil, provider.ContextBudget, &tampered); err == nil {
+		t.Fatal("tampered C3 ownerCatalogs bypassed integrity")
+	}
+
+	// ImplementationWork proof_batch also narrows scope to work policy owners/kinds.
+	workReq := runtimeSemanticWorkProviderRequestForTest(t, false)
+	workScope := runtimecontract.RuntimeSemanticBatchApplicableProposalScope(workReq.SemanticManifest, workReq.SemanticContext.BatchCoverageWorkItemIDs)
+	if !reflect.DeepEqual(workScope.AllowedOwnerModuleIDs, []string{runtimecontract.RuntimeModuleFile}) ||
+		!reflect.DeepEqual(workScope.AllowedOperationKinds, []string{runtimecontract.StepKindFileWrite}) {
+		t.Fatalf("implementation work batch scope did not narrow to work policy: %+v", workScope)
+	}
+}

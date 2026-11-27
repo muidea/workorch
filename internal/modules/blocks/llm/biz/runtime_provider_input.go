@@ -171,7 +171,7 @@ func runtimeProviderRequestForSubmission(r models.RuntimeCandidateRequest) (mode
 			}
 			text += block.Text
 		}
-		if messages[i].Role != role || text != "### "+s.ID+"\n"+s.Content {
+		if (messages[i].Type != "" && messages[i].Type != "message") || messages[i].Role != role || text != "### "+s.ID+"\n"+s.Content {
 			return models.ProviderRequest{}, fmt.Errorf("frozen provider wire text/role differs from original input")
 		}
 	}

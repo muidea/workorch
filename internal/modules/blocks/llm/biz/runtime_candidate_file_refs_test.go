@@ -875,3 +875,100 @@ func TestCandidateChangeReviewExcludedOnNonAssessmentStages(t *testing.T) {
 		t.Fatalf("runtimeOperationsProviderRequest admitted ChangeReview on NeedStateChange: %v", err)
 	}
 }
+
+func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTampering(t *testing.T) {
+	r, p, _ := candidateBodyReferenceFixture(t, false)
+	sharedFile := r.CandidateContext.Resources.OperationAdmissibilities[0].ValidationSurfaces[0].GenerationContext.Files[0]
+	rev := r.CandidateManifest.Operations[0].InputRevision.Clone()
+	rev.Binding.InputReview.Files = append([]rc.RuntimeValidationInputReviewFile{sharedFile}, rev.Binding.InputReview.Files...)
+	r.CandidateManifest.Operations[0].InputRevision = rev
+
+	authorityContext := runtimeCandidateAuthorityContextProjection(r.CandidateContext, r.CandidateManifest)
+	outputContract := runtimeCandidateOutputContractProjection{
+		OperationContracts: []runtimeCandidateOperationContractProjection{{
+			Kind:          rc.StepKindFileEdit,
+			InputRevision: inputRevisionForProvider(rev),
+		}},
+	}
+	compactRuntimeCandidateInputRevisionFiles(&outputContract, authorityContext.ValidationGenerationContexts)
+
+	authorityBytes, err := json.Marshal(struct {
+		Context        runtimeCandidateAuthorityProjection      `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+		Decision       struct{ FocusRef string }                `json:"decision"`
+	}{authorityContext, outputContract, struct{ FocusRef string }{"context.focus"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.PromptContext.Sections[3].Content = string(authorityBytes)
+
+	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
+	compactRuntimeCandidateFiles(&tail, runtimeCandidateAuthorityBodySources(outputContract, authorityContext.ValidationGenerationContexts))
+	tailBytes, err := json.Marshal(tail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.PromptContext.Sections[4].Content = string(tailBytes)
+
+	var c3 struct {
+		Context        runtimeCandidateAuthorityProjection      `json:"context"`
+		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+	}
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &c3); err != nil {
+		t.Fatal(err)
+	}
+	projRev := c3.OutputContract.OperationContracts[0].InputRevision
+	if projRev == nil || len(projRev.FileRefs) != 1 || projRev.FileRefs[0].Slot != 0 || projRev.FileReferenceRule != runtimeCandidateInputRevisionFileReferenceRule {
+		t.Fatalf("expected inputRevision fileRefs slot=0 compaction, got %+v", projRev)
+	}
+	if projRev.Binding.InputReview.Files[0].Content != "" || projRev.Binding.InputReview.Files[1].Content == "" {
+		t.Fatalf("expected shared inputRevision file cleared and unique file retained: %+v", projRev.Binding.InputReview.Files)
+	}
+
+	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
+	if metrics.LocalReferences < 1 || metrics.ExpandedBytes <= metrics.BodyBytes {
+		t.Fatalf("expected C3 metrics to account for inputRevision fileRefs expansion, got %+v", metrics)
+	}
+
+	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err != nil {
+		t.Fatalf("valid compacted inputRevision failed integrity: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*runtimeInputRevisionProjection)
+	}{
+		{"wrong rule", func(rev *runtimeInputRevisionProjection) { rev.FileReferenceRule = "tampered" }},
+		{"missing rule", func(rev *runtimeInputRevisionProjection) { rev.FileReferenceRule = "" }},
+		{"duplicate slot", func(rev *runtimeInputRevisionProjection) {
+			rev.FileRefs = append(rev.FileRefs, rev.FileRefs[0])
+		}},
+		{"out of bounds slot", func(rev *runtimeInputRevisionProjection) { rev.FileRefs[0].Slot = 99 }},
+		{"non-empty slot plus ref", func(rev *runtimeInputRevisionProjection) {
+			rev.Binding.InputReview.Files[0].Content = sharedFile.Content
+		}},
+		{"foreign source path", func(rev *runtimeInputRevisionProjection) {
+			rev.FileRefs[0].Source = "C4.implementationWorkContent.snapshots[0].Content"
+		}},
+		{"mismatched target", func(rev *runtimeInputRevisionProjection) { rev.Binding.InputReview.Files[0].TargetRef = "other.go" }},
+		{"mismatched hash", func(rev *runtimeInputRevisionProjection) {
+			rev.Binding.InputReview.Files[0].ContentHash = "tampered-hash"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var authority map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &authority)
+			var out runtimeCandidateOutputContractProjection
+			_ = json.Unmarshal(authority["outputContract"], &out)
+			tc.mutate(out.OperationContracts[0].InputRevision)
+			authority["outputContract"], _ = json.Marshal(out)
+			tamperedBytes, _ := json.Marshal(authority)
+			badPrompt := *p.PromptContext
+			badPrompt.Sections = append([]models.PromptSection(nil), p.PromptContext.Sections...)
+			badPrompt.Sections[3].Content = string(tamperedBytes)
+			if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, &badPrompt); err == nil {
+				t.Fatalf("tampered inputRevision fileRefs case %q passed integrity", tc.name)
+			}
+		})
+	}
+}

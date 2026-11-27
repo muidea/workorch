@@ -92,7 +92,7 @@ func checkGenerateCandidateWireAudit(t *testing.T, scenario string) {
 	want := cloneProviderContextBudget(p.ContextBudget)
 	observeResponsesCacheWire(want, wire)
 	budget := got.Audit.ContextBudget
-	if budget == nil || budget.WireCachePrefixHash == "" || budget.WireCacheMode != want.WireCacheMode || budget.WireSchemaHash != want.WireSchemaHash || budget.WireCachePrefixHash != want.WireCachePrefixHash || budget.WireCacheBreakpoints != want.WireCacheBreakpoints {
+	if budget == nil || budget.WireCachePrefixHash == "" || budget.WireCacheMode != "implicit_prefix" || budget.WireCacheMode != want.WireCacheMode || budget.WireSchemaHash != want.WireSchemaHash || budget.WireCachePrefixHash != want.WireCachePrefixHash || budget.WireCacheBreakpoints != 0 || budget.WireCacheBreakpoints != want.WireCacheBreakpoints {
 		t.Fatalf("Runtime audit lost adapter wire observations: got=%+v want=%+v", budget, want)
 	}
 	after, _ := json.Marshal(r)

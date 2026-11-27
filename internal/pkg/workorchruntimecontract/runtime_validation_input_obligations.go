@@ -76,7 +76,7 @@ func (r RuntimeValidationInputReview) ValidateCriterionText(original string) err
 		covered := make([]bool, len(original))
 		for index, obligation := range check.Obligations {
 			if obligation.CriterionText == "" || !strings.Contains(original, obligation.CriterionText) {
-				return runtimeInputViolation(fmt.Sprintf("%s.obligations[%d].criterionText", path, index), "foreign_criterion_excerpt", "exact excerpt of this check's original criterion", "input review obligation is not an exact excerpt of the original criterion")
+				return runtimeInputViolation(fmt.Sprintf("%s.obligations[%d].criterionText", path, index), "foreign_criterion_excerpt", "exact substring of this check's own criterion field only (for sourceObligationChecks use sourceObligationChecks[requiredCheckRef].criterion, never declaration or proofResponsibilities)", "input review obligation criterionText is not an exact substring of the original criterion")
 			}
 			for offset := 0; offset < len(original); {
 				index := strings.Index(original[offset:], obligation.CriterionText)

@@ -423,14 +423,19 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 		}
 	}
 
-	// Verify sectionMessages[3].Content[:2] (sharedFiles + manifest through validationGenerationContexts)
-	// are byte-for-byte identical between proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review).
+	// Verify logical C3 prefix ends[:2] (sharedFiles + manifest through validationGenerationContexts)
+	// are byte-for-byte identical between proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review),
+	// while sectionMessages emits single-block message items for implicit prefix caching.
 	msgsProof2 := sectionMessages(providers[2], false)
 	msgsFailure := sectionMessages(providers[3], false)
-	if len(msgsProof2[3].Content) != 3 || len(msgsFailure[3].Content) != 3 {
-		t.Fatalf("unexpected C3 block count proof2=%d failure=%d, want 3", len(msgsProof2[3].Content), len(msgsFailure[3].Content))
+	assertSingleBlockMessageLayout(t, msgsProof2)
+	assertSingleBlockMessageLayout(t, msgsFailure)
+	endsProof2 := sectionLogicalC3PrefixEnds(providers[2].PromptContext.Sections[3].ID, providers[2].PromptContext.Sections[3].Content)
+	endsFailure := sectionLogicalC3PrefixEnds(providers[3].PromptContext.Sections[3].ID, providers[3].PromptContext.Sections[3].Content)
+	if len(endsProof2) != 3 || len(endsFailure) != 3 {
+		t.Fatalf("unexpected logical C3 boundaries proof2=%v failure=%v, want 3", endsProof2, endsFailure)
 	}
-	if !reflect.DeepEqual(msgsProof2[3].Content[:2], msgsFailure[3].Content[:2]) {
+	if providers[2].PromptContext.Sections[3].Content[:endsProof2[1]] != providers[3].PromptContext.Sections[3].Content[:endsFailure[1]] {
 		t.Fatal("proof_batch(cwi-002) and proof_batch(cwi-002, failure_input_review) diverged before coverageItems/proofObligations")
 	}
 
@@ -759,16 +764,13 @@ func makeTestChangeReviewContext(wsID common.WorkspaceID, runID common.RunID) *r
 	}
 }
 
-func countMessageBreakpoints(msgs []responsesInputMessage) int {
-	count := 0
-	for _, msg := range msgs {
-		for _, block := range msg.Content {
-			if block.PromptCacheBreakpoint != nil {
-				count++
-			}
+func assertSingleBlockMessageLayout(t *testing.T, msgs []responsesInputMessage) {
+	t.Helper()
+	for i, msg := range msgs {
+		if msg.Type != "message" || len(msg.Content) != 1 || msg.Content[0].Type != "input_text" {
+			t.Fatalf("message[%d] unexpected layout: type=%q blocks=%d", i, msg.Type, len(msg.Content))
 		}
 	}
-	return count
 }
 
 func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(t *testing.T) {
@@ -823,14 +825,22 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 
 	msgs1 := sectionMessages(p1, false)
 	msgs2 := sectionMessages(p2, false)
-	if len(msgs1[3].Content) < 2 || len(msgs2[3].Content) < 2 {
-		t.Fatalf("unexpected C3 block count m1=%d m2=%d", len(msgs1[3].Content), len(msgs2[3].Content))
+	assertSingleBlockMessageLayout(t, msgs1)
+	assertSingleBlockMessageLayout(t, msgs2)
+	ends1 := sectionLogicalC3PrefixEnds(p1.PromptContext.Sections[3].ID, p1.PromptContext.Sections[3].Content)
+	ends2 := sectionLogicalC3PrefixEnds(p2.PromptContext.Sections[3].ID, p2.PromptContext.Sections[3].Content)
+	if len(ends1) < 2 || len(ends2) < 2 {
+		t.Fatalf("unexpected logical C3 prefix count e1=%v e2=%v", ends1, ends2)
 	}
-	if !reflect.DeepEqual(msgs1[3].Content[0], msgs2[3].Content[0]) {
-		t.Fatal("C3 activation+changeReview block 0 drifted across consecutive assessments")
+	if p1.PromptContext.Sections[3].Content[:ends1[0]] != p2.PromptContext.Sections[3].Content[:ends2[0]] {
+		t.Fatal("C3 activation+changeReview logical prefix drifted across consecutive assessments")
 	}
-	if count := countMessageBreakpoints(msgs1); count > 4 {
-		t.Fatalf("cache breakpoint count = %d, want <= 4", count)
+	b1 := cloneProviderContextBudget(p1.ContextBudget)
+	b2 := cloneProviderContextBudget(p2.ContextBudget)
+	observeResponsesCacheWire(b1, responsesRequest{Model: p1.Model, Input: responsesWireInputForRequest(&p1), PromptCacheKey: responsesPromptCacheKey(p1)})
+	observeResponsesCacheWire(b2, responsesRequest{Model: p2.Model, Input: responsesWireInputForRequest(&p2), PromptCacheKey: responsesPromptCacheKey(p2)})
+	if b1.WireCacheMode != "implicit_prefix" || b1.WireCacheBreakpoints != 0 || len(b1.WireCachePrefixes) < 2 || len(b2.WireCachePrefixes) < 2 || b1.WireCachePrefixes[1].Hash != b2.WireCachePrefixes[1].Hash {
+		t.Fatalf("C3 activation+changeReview wire prefix drifted: b1=%+v b2=%+v", b1.WireCachePrefixes, b2.WireCachePrefixes)
 	}
 
 	mC3 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[3], p1.PromptContext)

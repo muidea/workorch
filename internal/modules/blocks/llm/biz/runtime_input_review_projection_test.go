@@ -468,6 +468,7 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 	for _, want := range []string{
 		"proposals[i].validationInputReview (inside the proposal item, never at the top-level document root)",
 		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
+		"sourceObligationChecks[*].criterion ONLY — NEVER copy declaration",
 	} {
 		if !strings.Contains(failureAuthority.OutputInstruction, want) {
 			t.Fatalf("failureInputReview outputInstruction missing %q", want)

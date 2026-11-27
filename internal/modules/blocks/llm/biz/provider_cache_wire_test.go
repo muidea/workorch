@@ -61,11 +61,11 @@ func TestResponsesWireCacheAuditObservesActualAdapterAndFrozenInput(t *testing.T
 				t.Fatal(err)
 			}
 			observation := providerContextBudgetAudit(request.ContextBudget).CacheObservation
-			if calls != 1 || observation.WireSchemaHash == "" || observation.WireCachePrefixHash == "" || observation.WireCacheMode != "explicit" || observation.WireCacheBreakpoints < 2 {
+			if calls != 1 || observation.WireSchemaHash == "" || observation.WireCachePrefixHash == "" || observation.WireCacheMode != "implicit_prefix" || observation.WireCacheBreakpoints != 0 || len(observation.WireCachePrefixes) < 2 {
 				t.Fatalf("actual wire audit absent: %+v", observation)
 			}
-			if len(observation.WireCachePrefixes) != observation.WireCacheBreakpoints || observation.WireCachePrefixes[len(observation.WireCachePrefixes)-1].Hash != observation.WireCachePrefixHash {
-				t.Fatal("transport audit lost exact per-breakpoint inventory")
+			if observation.WireCachePrefixes[len(observation.WireCachePrefixes)-1].Hash != observation.WireCachePrefixHash {
+				t.Fatal("transport audit lost exact per-prefix inventory")
 			}
 			payload := observation.Payload()
 			if prefix, _ := payload.String("wireCachePrefixHash"); prefix != observation.WireCachePrefixHash {
@@ -84,7 +84,7 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
 		r.PromptContext.Sections[3].Content = `{"exact":"current authority"}`
 		r.PromptContext.Sections = append(r.PromptContext.Sections, models.PromptSection{ID: "C4.tail", Role: "user", Content: "attempt zero"})
-		return responsesRequest{Model: "model", Input: responsesWireInputForRequest(&r), PromptCacheKey: responsesPromptCacheKey(r), PromptCacheOptions: responsesPromptCacheOptions(r), Reasoning: &responsesReasoning{Effort: "high"}, Text: &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "exact", Strict: true, Schema: map[string]any{"const": "original"}}}}
+		return responsesRequest{Model: "model", Input: responsesWireInputForRequest(&r), PromptCacheKey: responsesPromptCacheKey(r), Reasoning: &responsesReasoning{Effort: "high"}, Text: &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "exact", Strict: true, Schema: map[string]any{"const": "original"}}}}
 	}
 	observe := func(w responsesRequest) *models.ProviderContextBudget {
 		b := &models.ProviderContextBudget{}
@@ -126,22 +126,24 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 			t.Fatalf("schema evidence mixed for %s", field)
 		}
 	}
+	// Pre-deploy legacy multi-block M[3] still yields complete wire prefix observations.
 	w := makeWire()
-	var messages []responsesInputMessage
-	_ = json.Unmarshal(w.Input, &messages)
-	for i := range messages {
-		for j := range messages[i].Content {
-			messages[i].Content[j].PromptCacheBreakpoint = nil
-		}
+	var legacyMessages []responsesInputMessage
+	_ = json.Unmarshal(w.Input, &legacyMessages)
+	fullC3 := legacyMessages[3].Content[0].Text
+	legacyMessages[3].Type = ""
+	legacyMessages[3].Content = []responsesInputContent{
+		{Type: "input_text", Text: fullC3[:20]},
+		{Type: "input_text", Text: fullC3[20:]},
 	}
-	w.Input, _ = json.Marshal(messages)
-	got := observe(w)
-	if got.WireCachePrefixHash != "" || got.WireCacheBreakpoints != 0 || got.WireSchemaHash == "" {
-		t.Fatal("missing breakpoint became observed cached prefix")
+	w.Input, _ = json.Marshal(legacyMessages)
+	legacyGot := observe(w)
+	if legacyGot.WireCacheMode != "implicit_prefix" || legacyGot.WireCacheBreakpoints != 0 || len(legacyGot.WireCachePrefixes) != 2 || legacyGot.WireCachePrefixHash == "" {
+		t.Fatalf("legacy multi-block wire observation lost: %+v", legacyGot)
 	}
-	w.PromptCacheOptions = nil
-	observeResponsesCacheWire(got, w)
-	if got.WireSchemaHash != "" || got.WireCacheMode != "" {
+	w.PromptCacheKey = ""
+	observeResponsesCacheWire(legacyGot, w)
+	if legacyGot.WireSchemaHash != "" || legacyGot.WireCacheMode != "" || len(legacyGot.WireCachePrefixes) != 0 {
 		t.Fatal("stale audit retained for unrequested cache")
 	}
 }

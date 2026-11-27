@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"fmt"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"reflect"
 	"strings"
@@ -249,6 +250,105 @@ func TestChangeReviewValueReferencesUTF8SubslicesAndBoundaries(t *testing.T) {
 			tc.mutate(badV)
 			if err := expandChangeReviewBaselinesAndValues(badCtx, badB, badV, sources); err == nil {
 				t.Fatalf("invalid UTF-8 subslice case %q accepted", tc.name)
+			}
+		})
+	}
+}
+
+func TestChangeReviewValueRefMultiSegmentRoundtripAndChainedEdits(t *testing.T) {
+	baseLines := make([]string, 80)
+	for i := range baseLines {
+		baseLines[i] = fmt.Sprintf("func modLine%03d() string { return \"原始多字节文本-%03d\" }", i, i)
+	}
+	curBody := strings.Join(baseLines, "\n") + "\n"
+	edit1Lines := append([]string(nil), baseLines...)
+	edit1Lines[35] = "func modLine035() string { return \"第一轮中间行修改\" }"
+	op0Val := strings.Join(edit1Lines, "\n") + "\n"
+
+	edit2Lines := append([]string(nil), edit1Lines...)
+	edit2Lines[60] = "func modLine060() string { return \"第二轮链式中间行修改\" }"
+	op1Val := strings.Join(edit2Lines, "\n") + "\n"
+
+	op0 := rc.RuntimeOperation{
+		ID:         "op-0",
+		Kind:       rc.StepKindFileWrite,
+		Parameters: []rc.OperationParameter{{Name: "content", String: &op0Val}},
+	}
+	op1 := rc.RuntimeOperation{
+		ID:         "op-1",
+		Kind:       rc.StepKindFileWrite,
+		Parameters: []rc.OperationParameter{{Name: "content", String: &op1Val}},
+	}
+	original := &rc.RuntimeChangeReviewContext{
+		Current: []rc.RuntimeValidationInputReviewFile{{
+			TargetRef:   "pkg/mod.go",
+			Content:     curBody,
+			ContentHash: rc.RuntimeValidationInputContentHash(curBody),
+		}},
+		Changes: []rc.RuntimeChangeReviewOperation{
+			{TargetRef: "pkg/mod.go", Operation: op0, OperationHash: rc.StableRuntimeOperationHash(op0)},
+			{TargetRef: "pkg/mod.go", Operation: op1, OperationHash: rc.StableRuntimeOperationHash(op1)},
+		},
+	}
+
+	c := original.Clone()
+	bRefs, vRefs := compactChangeReviewBaselinesAndValues(c, nil)
+	if len(bRefs) != 0 || len(vRefs) != 2 {
+		t.Fatalf("expected 2 compacted valueRefs, got b=%d v=%+v", len(bRefs), vRefs)
+	}
+	for i, r := range vRefs {
+		if len(r.Segments) == 0 || r.Start != 0 || r.End != 0 || c.Changes[i].Operation.Parameters[0].String != nil {
+			t.Fatalf("change[%d] did not use multi-segment compaction: ref=%+v param=%+v", i, r, c.Changes[i].Operation.Parameters[0])
+		}
+	}
+	if vRefs[1].SourceKind != "parameter" || vRefs[1].SourceIndex != 0 {
+		t.Fatalf("expected second middle-line edit to delta-chain from change[0] parameter, got %+v", vRefs[1])
+	}
+
+	before, _ := json.Marshal(original)
+	afterCompact, _ := json.Marshal(struct {
+		Context any
+		Refs    any
+	}{c, vRefs})
+	if len(afterCompact)*3 >= len(before)*2 {
+		t.Fatalf("multi-segment compaction did not substantially shrink payload: compacted=%d before=%d", len(afterCompact), len(before))
+	}
+
+	if err := expandChangeReviewBaselinesAndValues(c, bRefs, vRefs, nil); err != nil || !reflect.DeepEqual(c, original) {
+		t.Fatalf("multi-segment chained expand mismatch: err=%v equal=%v", err, reflect.DeepEqual(c, original))
+	}
+	for i, ch := range c.Changes {
+		if rc.StableRuntimeOperationHash(ch.Operation) != ch.OperationHash {
+			t.Fatalf("change[%d] OperationHash mismatch after segment expand", i)
+		}
+	}
+
+	midRuneOffset := strings.Index(curBody, "原始多字节文本") + 1
+	for _, tc := range []struct {
+		name   string
+		mutate func(*[]runtimeChangeReviewValueRef)
+	}{
+		{"segments plus start", func(refs *[]runtimeChangeReviewValueRef) { (*refs)[0].Start = 1 }},
+		{"segments plus end", func(refs *[]runtimeChangeReviewValueRef) { (*refs)[0].End = 5 }},
+		{"oob segment", func(refs *[]runtimeChangeReviewValueRef) {
+			(*refs)[0].Segments = []runtimeLocalTextSegment{{Start: 0, End: len(curBody) + 1}}
+		}},
+		{"mid utf8 rune segment", func(refs *[]runtimeChangeReviewValueRef) {
+			(*refs)[0].Segments = []runtimeLocalTextSegment{{Start: 0, End: midRuneOffset}}
+		}},
+		{"duplicate parameter ref", func(refs *[]runtimeChangeReviewValueRef) {
+			*refs = append([]runtimeChangeReviewValueRef{(*refs)[0], (*refs)[0]}, (*refs)[1])
+		}},
+		{"unordered parameter", func(refs *[]runtimeChangeReviewValueRef) {
+			(*refs)[0].Parameter = 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badCtx := original.Clone()
+			badB, badV := compactChangeReviewBaselinesAndValues(badCtx, nil)
+			tc.mutate(&badV)
+			if err := expandChangeReviewBaselinesAndValues(badCtx, badB, badV, nil); err == nil {
+				t.Fatalf("tampered multi-segment valueRef case %q was accepted", tc.name)
 			}
 		})
 	}

@@ -444,6 +444,206 @@ func validateRuntimeSemanticObjectFieldsWithNullOnly(path string, object map[str
 	return nil
 }
 
+// RuntimeSemanticProposalScope identifies the narrowed owner, kind, target
+// policy, and catalog envelope applicable to a semantic plan request.
+type RuntimeSemanticProposalScope struct {
+	AllowedOwnerModuleIDs []string
+	AllowedOperationKinds []string
+	AllowedTargetPolicies []RuntimeOperationTargetPolicy
+	OwnerCatalogs         []RuntimeOperationAdmissibility
+}
+
+func fullRuntimeSemanticProposalScope(manifest RuntimeSemanticPlanManifest) RuntimeSemanticProposalScope {
+	catalogs := make([]RuntimeOperationAdmissibility, 0, len(manifest.OwnerCatalogs))
+	for _, catalog := range manifest.OwnerCatalogs {
+		catalogs = append(catalogs, catalog.Clone())
+	}
+	return RuntimeSemanticProposalScope{
+		AllowedOwnerModuleIDs: append([]string(nil), manifest.AllowedOwnerModuleIDs...),
+		AllowedOperationKinds: append([]string(nil), manifest.AllowedOperationKinds...),
+		AllowedTargetPolicies: append([]RuntimeOperationTargetPolicy(nil), manifest.AllowedTargetPolicies...),
+		OwnerCatalogs:         catalogs,
+	}
+}
+
+// RuntimeSemanticBatchApplicableProposalScope derives the smallest owner/kind/
+// target-policy envelope sufficient for every obligation in batchCoverageIDs,
+// falling back to the full manifest envelope whenever general state-change or
+// unresolved facts apply.
+func RuntimeSemanticBatchApplicableProposalScope(manifest RuntimeSemanticPlanManifest, batchCoverageIDs []common.CoverageWorkItemID) RuntimeSemanticProposalScope {
+	manifest = manifest.Normalized()
+	batchCoverageIDs = normalizeOrderedCoverageWorkItemIDs(batchCoverageIDs)
+	fullScope := fullRuntimeSemanticProposalScope(manifest)
+	if len(batchCoverageIDs) == 0 {
+		return fullScope
+	}
+	obligationByCoverage := make(map[common.CoverageWorkItemID]RuntimeSemanticProofObligation, len(manifest.ProofObligations))
+	for _, raw := range manifest.ProofObligations {
+		value := raw.Normalized()
+		obligationByCoverage[value.CoverageWorkItemID] = value
+	}
+	allowedKindsByOwner := make(map[string]map[string]struct{})
+	allowedPolicies := make(map[RuntimeOperationTargetPolicy]struct{})
+	recordOwnerKind := func(owner, kind string) {
+		owner = strings.TrimSpace(owner)
+		kind = CanonicalRuntimeBlockKind(kind)
+		if owner == "" || kind == "" {
+			return
+		}
+		kinds := allowedKindsByOwner[owner]
+		if kinds == nil {
+			kinds = make(map[string]struct{})
+			allowedKindsByOwner[owner] = kinds
+		}
+		kinds[kind] = struct{}{}
+	}
+	recordPolicy := func(policy RuntimeOperationTargetPolicy) {
+		policy = RuntimeOperationTargetPolicy(strings.TrimSpace(string(policy)))
+		if policy != "" {
+			allowedPolicies[policy] = struct{}{}
+		}
+	}
+	for _, coverageID := range batchCoverageIDs {
+		obligation, found := obligationByCoverage[coverageID]
+		if !found {
+			return fullScope
+		}
+		ev, err := ResolveRuntimeSemanticEvidenceObligation(obligation)
+		if err != nil {
+			return fullScope
+		}
+		switch {
+		case obligation.ImplementationWork != nil:
+			branches, err := compileRuntimeSemanticWorkProposalBranches(manifest, obligation)
+			if err != nil || len(branches) == 0 {
+				return fullScope
+			}
+			workPolicy := obligation.ImplementationWork.Scope.Request.Policy
+			owner := strings.TrimSpace(workPolicy.OwnerModuleID)
+			for _, branch := range branches {
+				recordOwnerKind(owner, branch.Operation.Kind)
+				recordPolicy(branch.Policy)
+			}
+			for _, policy := range workPolicy.AllowedTargetPolicies {
+				recordPolicy(policy)
+			}
+		case obligation.ValidationFailureRepair != nil:
+			repair := obligation.ValidationFailureRepair.Normalized()
+			for _, kind := range repair.RepairOperationKinds {
+				recordOwnerKind(repair.RepairOwnerModuleID, kind)
+			}
+			recordPolicy(repair.RepairTargetPolicy)
+		case obligation.OwnerFactAcquisition != nil:
+			acq := obligation.OwnerFactAcquisition.Normalized()
+			recordOwnerKind(acq.AcquisitionOwnerModuleID, acq.AcquisitionOperationKind)
+			recordPolicy(acq.AcquisitionTargetPolicy)
+		default:
+			hasStateChange := false
+			for _, kind := range ev.CurrentRequiredEvidenceKinds {
+				if kind == EvidenceKindStateChange {
+					hasStateChange = true
+					break
+				}
+			}
+			if hasStateChange {
+				return fullScope
+			}
+			for _, rawCatalog := range manifest.OwnerCatalogs {
+				catalog := rawCatalog.Normalized()
+				readyRecipes := catalog.ValidationRecipeRefs
+				if len(catalog.ValidationSurfaces) != 0 {
+					readyRecipes = RuntimeSelectableValidationRecipeRefs(catalog.ValidationSurfaces)
+				}
+				if len(readyRecipes) == 0 {
+					continue
+				}
+				for _, rawKind := range catalog.OperationKinds {
+					kind := CanonicalRuntimeBlockKind(rawKind)
+					if kind != StepKindMCPToolCall && kind != RuntimeBlockKindManagedValidationSession {
+						continue
+					}
+					recordOwnerKind(catalog.OwnerModuleID, kind)
+					for _, policy := range runtimeSemanticOwnerTargetPolicies(catalog, kind, "") {
+						recordPolicy(policy)
+					}
+					for _, rawVariant := range catalog.OperationVariants {
+						variant := rawVariant.Normalized()
+						if variant.Kind != kind {
+							continue
+						}
+						for _, policy := range variant.AllowedTargetPolicies {
+							recordPolicy(policy)
+						}
+					}
+				}
+			}
+		}
+	}
+	manifestOwners := make(map[string]struct{}, len(manifest.AllowedOwnerModuleIDs))
+	for _, owner := range manifest.AllowedOwnerModuleIDs {
+		manifestOwners[owner] = struct{}{}
+	}
+	manifestKinds := make(map[string]struct{}, len(manifest.AllowedOperationKinds))
+	for _, kind := range manifest.AllowedOperationKinds {
+		manifestKinds[CanonicalRuntimeBlockKind(kind)] = struct{}{}
+	}
+	var scope RuntimeSemanticProposalScope
+	var ownerIDs []string
+	var opKinds []string
+	for _, rawCatalog := range manifest.OwnerCatalogs {
+		catalog := rawCatalog.Clone().Normalized()
+		if _, ok := manifestOwners[catalog.OwnerModuleID]; !ok {
+			continue
+		}
+		kindsForOwner := allowedKindsByOwner[catalog.OwnerModuleID]
+		if len(kindsForOwner) == 0 {
+			continue
+		}
+		var filteredKinds []string
+		for _, rawKind := range catalog.OperationKinds {
+			kind := CanonicalRuntimeBlockKind(rawKind)
+			if _, ok := kindsForOwner[kind]; !ok {
+				continue
+			}
+			if _, ok := manifestKinds[kind]; !ok {
+				continue
+			}
+			filteredKinds = append(filteredKinds, kind)
+		}
+		filteredKinds = normalizeStrings(filteredKinds)
+		if len(filteredKinds) == 0 {
+			continue
+		}
+		catalog.OperationKinds = filteredKinds
+		keptKinds := make(map[string]struct{}, len(filteredKinds))
+		for _, kind := range filteredKinds {
+			keptKinds[kind] = struct{}{}
+		}
+		var filteredVariants []RuntimeOperationAdmissibilityVariant
+		for _, rawVariant := range catalog.OperationVariants {
+			variant := rawVariant.Normalized()
+			if _, ok := keptKinds[variant.Kind]; ok {
+				filteredVariants = append(filteredVariants, variant)
+			}
+		}
+		catalog.OperationVariants = filteredVariants
+		scope.OwnerCatalogs = append(scope.OwnerCatalogs, catalog)
+		ownerIDs = append(ownerIDs, catalog.OwnerModuleID)
+		opKinds = append(opKinds, filteredKinds...)
+	}
+	scope.AllowedOwnerModuleIDs = normalizeStrings(ownerIDs)
+	scope.AllowedOperationKinds = normalizeStrings(opKinds)
+	for _, policy := range manifest.AllowedTargetPolicies {
+		if _, ok := allowedPolicies[policy]; ok {
+			scope.AllowedTargetPolicies = append(scope.AllowedTargetPolicies, policy)
+		}
+	}
+	if len(scope.OwnerCatalogs) == 0 || len(scope.AllowedOwnerModuleIDs) == 0 || len(scope.AllowedOperationKinds) == 0 || len(scope.AllowedTargetPolicies) == 0 {
+		return fullScope
+	}
+	return scope
+}
+
 // RuntimeSemanticPlanJSONSchema renders the request-specific semantic schema
 // exclusively from the sealed manifest.
 func RuntimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest) (string, error) {
@@ -451,12 +651,12 @@ func RuntimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest) (string
 	for _, item := range manifest.CoverageItems {
 		coverageIDs = append(coverageIDs, item.ID)
 	}
-	return runtimeSemanticPlanJSONSchema(manifest, coverageIDs)
+	return runtimeSemanticPlanJSONSchemaWithScope(manifest, coverageIDs, fullRuntimeSemanticProposalScope(manifest))
 }
 
 // The sealed manifest stays complete. Only the selected request members can
 // require input-review output; unrelated catalog bindings are owner history.
-func runtimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest, reviewCoverageIDs []common.CoverageWorkItemID) (string, error) {
+func runtimeSemanticPlanJSONSchemaWithScope(manifest RuntimeSemanticPlanManifest, reviewCoverageIDs []common.CoverageWorkItemID, scope RuntimeSemanticProposalScope) (string, error) {
 	manifest = manifest.Normalized()
 	if err := manifest.Validate(); err != nil {
 		return "", err
@@ -468,15 +668,15 @@ func runtimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest, reviewC
 		definitionRefs = append(definitionRefs, string(item.ID), item.SourceID)
 	}
 	definitionRefs = normalizeStrings(definitionRefs)
-	policies := make([]string, 0, len(manifest.AllowedTargetPolicies))
-	for _, policy := range manifest.AllowedTargetPolicies {
+	policies := make([]string, 0, len(scope.AllowedTargetPolicies))
+	for _, policy := range scope.AllowedTargetPolicies {
 		policies = append(policies, string(policy))
 	}
 	targetRefs := make([]string, 0)
 	selectorRefs := make([]string, 0)
 	constraintRefs := make([]string, 0)
 	recipeIDs := make([]string, 0)
-	for _, catalog := range manifest.OwnerCatalogs {
+	for _, catalog := range scope.OwnerCatalogs {
 		targetRefs = append(targetRefs, catalog.TargetRefs...)
 		selectorRefs = append(selectorRefs, catalog.SelectorRefs...)
 		constraintRefs = append(constraintRefs, catalog.ConstraintRefs...)
@@ -542,8 +742,8 @@ func runtimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest, reviewC
 				"required": []string{"coverageWorkItemId", "ownerModuleId", "operationKind", "target", "requiredEvidenceKinds", "declarationRef"},
 				"properties": map[string]any{
 					"coverageWorkItemId": map[string]any{"type": "string", "enum": coverageIDs},
-					"ownerModuleId":      map[string]any{"type": "string", "enum": manifest.AllowedOwnerModuleIDs},
-					"operationKind":      map[string]any{"type": "string", "enum": manifest.AllowedOperationKinds},
+					"ownerModuleId":      map[string]any{"type": "string", "enum": scope.AllowedOwnerModuleIDs},
+					"operationKind":      map[string]any{"type": "string", "enum": scope.AllowedOperationKinds},
 					"operationVariantId": map[string]any{"type": "string", "maxLength": 65536},
 					"target": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"policy"}, "properties": map[string]any{
 						"policy": map[string]any{"type": "string", "enum": policies}, "exactTargetRefs": stringEnumArraySchema(targetRefs),
@@ -608,7 +808,14 @@ func runtimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest, reviewC
 	// Dynamic capability operations do not have static RuntimeOperationVariant
 	// contracts. Their owner-scoped identity is carried by validationRecipeId
 	// (for MCP tools) or the owner feasibility facts, never by operationVariantId.
+	allowedKindSet := make(map[string]struct{}, len(scope.AllowedOperationKinds))
+	for _, kind := range scope.AllowedOperationKinds {
+		allowedKindSet[CanonicalRuntimeBlockKind(kind)] = struct{}{}
+	}
 	for _, kind := range []string{StepKindMCPToolCall, StepKindMCPResourceRead, StepKindMCPPromptGet, StepKindShellCommand, StepKindFileList, StepKindFileRead, StepKindFileWrite, StepKindFileEdit} {
+		if _, ok := allowedKindSet[CanonicalRuntimeBlockKind(kind)]; !ok {
+			continue
+		}
 		proposalItems["allOf"] = append(proposalItems["allOf"].([]any), map[string]any{
 			"if":   map[string]any{"properties": map[string]any{"operationKind": map[string]any{"const": kind}}},
 			"then": map[string]any{"not": map[string]any{"required": []string{"operationVariantId"}}},
@@ -616,7 +823,7 @@ func runtimeSemanticPlanJSONSchema(manifest RuntimeSemanticPlanManifest, reviewC
 	}
 	// Every owner receives only its own sealed catalog values. The manifest is
 	// the bounded per-run authority; no process-global registry is introduced.
-	for _, catalog := range manifest.OwnerCatalogs {
+	for _, catalog := range scope.OwnerCatalogs {
 		catalog = catalog.Normalized()
 		ownerRule := map[string]any{
 			"if": map[string]any{"properties": map[string]any{"ownerModuleId": map[string]any{"const": catalog.OwnerModuleID}}},
@@ -757,7 +964,11 @@ func RuntimeSemanticPlanJSONSchemaForRequest(manifest RuntimeSemanticPlanManifes
 			reviewCoverageIDs = append(reviewCoverageIDs, item.ID)
 		}
 	}
-	full, err := runtimeSemanticPlanJSONSchema(manifest, reviewCoverageIDs)
+	scope := fullRuntimeSemanticProposalScope(manifest)
+	if step == RuntimeSemanticPlanStepProofBatch {
+		scope = RuntimeSemanticBatchApplicableProposalScope(manifest, batchCoverageIDs)
+	}
+	full, err := runtimeSemanticPlanJSONSchemaWithScope(manifest, reviewCoverageIDs, scope)
 	if err != nil || step == "" {
 		return full, err
 	}

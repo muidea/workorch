@@ -3,10 +3,12 @@ package workorchruntimecontract
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestRuntimeSemanticPlanRequestSchemaNarrowsOrderAndProofBatch(t *testing.T) {
@@ -885,4 +887,115 @@ func TestRuntimeSemanticPlanSchemaAndRequestContextAreManifestBound(t *testing.T
 	if err := context.Validate(stale); err == nil {
 		t.Fatal("semantic request context accepted stale seed")
 	}
+}
+
+func TestRuntimeSemanticProofBatchNarrowsInapplicableOwnersAndCatalogs(t *testing.T) {
+	t.Run("validation_only", func(t *testing.T) {
+		manifest := semanticContractTestManifest(t)
+		gitCatalog := semanticTestOwnerCatalog("semantic-git-catalog", RuntimeModuleGit, []string{StepKindGitWrite})
+		gitCatalog.TargetRefs = []string{"main.go"}
+		gitCatalog.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(gitCatalog)
+		shellCatalog := semanticTestOwnerCatalog("semantic-shell-catalog", RuntimeModuleShell, []string{StepKindShellCommand, RuntimeBlockKindManagedValidationSession})
+		shellCatalog.TargetRefs = []string{"main.go"}
+		shellCatalog.SelectorRefs = []string{"workspace-validation-target"}
+		shellCatalog.ValidationRecipeRefs = []string{"recipe/allowed"}
+		shellCatalog.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(shellCatalog)
+
+		manifest.OwnerCatalogs = append(manifest.OwnerCatalogs, gitCatalog, shellCatalog)
+		manifest.AllowedOwnerModuleIDs = []string{RuntimeModuleFile, RuntimeModuleGit, RuntimeModuleShell}
+		manifest.AllowedOperationKinds = []string{StepKindFileWrite, StepKindGitWrite, StepKindShellCommand, RuntimeBlockKindManagedValidationSession}
+		manifest.AllowedTargetPolicies = []RuntimeOperationTargetPolicy{
+			RuntimeOperationTargetPolicyExactTarget,
+			RuntimeOperationTargetPolicyExistingOwnerScope,
+			RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+		}
+		manifest.ProofObligations[0].RequiredEvidenceKinds = []string{EvidenceKindValidation}
+		manifest = sealSemanticTestManifest(t, manifest)
+
+		scope := RuntimeSemanticBatchApplicableProposalScope(manifest, []common.CoverageWorkItemID{"cwi-001"})
+		if !reflect.DeepEqual(scope.AllowedOwnerModuleIDs, []string{RuntimeModuleShell}) ||
+			!reflect.DeepEqual(scope.AllowedOperationKinds, []string{RuntimeBlockKindManagedValidationSession}) ||
+			len(scope.OwnerCatalogs) != 1 || scope.OwnerCatalogs[0].OwnerModuleID != RuntimeModuleShell ||
+			!reflect.DeepEqual(scope.OwnerCatalogs[0].OperationKinds, []string{RuntimeBlockKindManagedValidationSession}) {
+			t.Fatalf("validation-only batch scope not narrowed: %+v", scope)
+		}
+
+		fullSchema, err := RuntimeSemanticPlanJSONSchema(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proofSchema, err := RuntimeSemanticPlanJSONSchemaForRequest(manifest, RuntimeSemanticPlanStepProofBatch, "batch-1", 0, []common.CoverageWorkItemID{"cwi-001"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(proofSchema) >= len(fullSchema) {
+			t.Fatalf("narrowed proof_batch schema did not shrink: narrowed=%d full=%d", len(proofSchema), len(fullSchema))
+		}
+		for _, excluded := range []string{`"blocks/file"`, `"blocks/git"`, `"shell/command"`} {
+			if strings.Contains(proofSchema, excluded) {
+				t.Fatalf("validation-only proof_batch schema retained inapplicable token %s", excluded)
+			}
+		}
+		for _, kept := range []string{`"blocks/shell"`, `"validation/managed_session"`, `"prerequisiteClaims"`, `"definition_clarification_required"`} {
+			if !strings.Contains(proofSchema, kept) {
+				t.Fatalf("validation-only proof_batch schema lost %s", kept)
+			}
+		}
+
+		schemaDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(proofSchema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		compiler := jsonschema.NewCompiler()
+		if err := compiler.AddResource("https://workorch.invalid/narrowed-proof.json", schemaDoc); err != nil {
+			t.Fatal(err)
+		}
+		compiled, err := compiler.Compile("https://workorch.invalid/narrowed-proof.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		validPayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + manifest.Hash + `","definitionSeedHash":"` + manifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/shell","operationKind":"validation/managed_session","target":{"policy":"existing_owner_scope","ownerSelectorRefs":["workspace-validation-target"]},"requiredEvidenceKinds":["validation"],"validationRecipeId":"recipe/allowed","declarationRef":"definition/dodItem/dod-001"}]}`
+		valDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(validPayload))
+		if err != nil || compiled.Validate(valDoc) != nil {
+			t.Fatalf("valid validation proposal rejected by narrowed schema: err=%v val=%v", err, compiled.Validate(valDoc))
+		}
+
+		gapPayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + manifest.Hash + `","definitionSeedHash":"` + manifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"resultKind":"definition_clarification_required","gapKind":"undeclared_prerequisite","offendingItemRefs":["cwi-001"],"diagnosticMessage":"missing selectable surface","prerequisiteClaims":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/mcp","factKind":"selectable_validation_surface","operationKind":"mcp/tool_call"}]}`
+		gapDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(gapPayload))
+		if err != nil || compiled.Validate(gapDoc) != nil {
+			t.Fatalf("definition_clarification_required with prerequisiteClaims rejected by narrowed schema: err=%v val=%v", err, compiled.Validate(gapDoc))
+		}
+
+		disallowedFile := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + manifest.Hash + `","definitionSeedHash":"` + manifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/file","operationKind":"file/write","target":{"policy":"exact_target","exactTargetRefs":["main.go"]},"requiredEvidenceKinds":["validation"],"declarationRef":"definition/dodItem/dod-001"}]}`
+		badDoc, _ := jsonschema.UnmarshalJSON(strings.NewReader(disallowedFile))
+		if compiled.Validate(badDoc) == nil {
+			t.Fatal("narrowed proof_batch schema admitted excluded blocks/file owner")
+		}
+	})
+
+	t.Run("owner_fact_acquisition_and_fallback", func(t *testing.T) {
+		manifest, _, _ := semanticMissingOwnerFactAcquisitionFixture(t)
+		gitCatalog := semanticTestOwnerCatalog("git-extra", RuntimeModuleGit, []string{StepKindGitWrite})
+		gitCatalog.TargetRefs = []string{"main.go"}
+		gitCatalog.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(gitCatalog)
+		manifest.OwnerCatalogs = append(manifest.OwnerCatalogs, gitCatalog)
+		manifest.AllowedOwnerModuleIDs = normalizeStrings(append(manifest.AllowedOwnerModuleIDs, RuntimeModuleGit))
+		manifest.AllowedOperationKinds = normalizeStrings(append(manifest.AllowedOperationKinds, StepKindGitWrite))
+		manifest.Hash = StableRuntimeSemanticPlanManifestHash(manifest)
+
+		narrow := RuntimeSemanticBatchApplicableProposalScope(manifest, []common.CoverageWorkItemID{manifest.CoverageItems[0].ID})
+		if !reflect.DeepEqual(narrow.AllowedOwnerModuleIDs, []string{RuntimeModuleFile}) ||
+			!reflect.DeepEqual(narrow.AllowedOperationKinds, []string{StepKindFileWrite}) {
+			t.Fatalf("owner_fact_acquisition scope not narrowed: %+v", narrow)
+		}
+
+		for _, ids := range [][]common.CoverageWorkItemID{nil, {"missing-cwi"}} {
+			fallback := RuntimeSemanticBatchApplicableProposalScope(manifest, ids)
+			if len(fallback.OwnerCatalogs) != len(manifest.OwnerCatalogs) ||
+				!reflect.DeepEqual(fallback.AllowedOwnerModuleIDs, manifest.AllowedOwnerModuleIDs) {
+				t.Fatalf("empty/unmatched fallback failed for ids=%v: %+v", ids, fallback)
+			}
+		}
+	})
 }

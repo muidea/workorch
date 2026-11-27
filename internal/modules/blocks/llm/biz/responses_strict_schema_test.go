@@ -240,15 +240,14 @@ func responsesWireSchemaHashForRequest(t *testing.T, caps llmmodels.ProviderCapa
 	}
 	budget := &llmmodels.ProviderContextBudget{}
 	wire := responsesRequest{
-		Model:              "test-model",
-		Input:              json.RawMessage("[]"),
-		PromptCacheOptions: &responsesCacheOptions{Mode: "explicit"},
-		Text:               textCfg,
+		Model:          "test-model",
+		Input:          json.RawMessage("[]"),
+		PromptCacheKey: "00000000-0000-5000-8000-000000000000",
+		Text:           textCfg,
 	}
 	if usesSectionMessages(req) {
 		wire.Input = responsesWireInputForRequest(&req)
 		wire.PromptCacheKey = responsesPromptCacheKey(req)
-		wire.PromptCacheOptions = responsesPromptCacheOptions(req)
 	}
 	observeResponsesCacheWire(budget, wire)
 	if budget.WireSchemaHash == "" {
