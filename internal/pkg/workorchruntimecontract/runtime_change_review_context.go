@@ -8,10 +8,10 @@ import (
 )
 
 // RuntimeSemanticChangeReviewApplicable limits full mutation-chain review to
-// work-review stages where WorkContext is visible (excluding ordinary ordering
-// and non-work proof/input-review requests).
+// purpose-choice coverage_order work-review stages where WorkContext is visible
+// (excluding ordinary ordering, proof_batch, and non-work/input-review requests).
 func RuntimeSemanticChangeReviewApplicable(c RuntimeSemanticPlanRequestContext, m RuntimeSemanticPlanManifest) bool {
-	return c.WorkContext != nil && (c.PlanStep != RuntimeSemanticPlanStepCoverageOrder || RuntimeSemanticPurposeChoice(m, c.PlanStep))
+	return c.WorkContext != nil && c.PlanStep == RuntimeSemanticPlanStepCoverageOrder && RuntimeSemanticPurposeChoice(m, c.PlanStep)
 }
 
 // RuntimeCandidateChangeReviewApplicable restricts full Run mutation history to

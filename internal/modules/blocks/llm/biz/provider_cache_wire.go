@@ -41,12 +41,13 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 	}
 	cachePrefix := func(prefix []responsesInputMessage) any {
 		return struct {
-			Model     string
-			Reasoning *responsesReasoning
-			Text      *responsesTextConfig
-			Key       string
-			Messages  []responsesInputMessage
-		}{wire.Model, wire.Reasoning, wire.Text, wire.PromptCacheKey, prefix}
+			Model        string
+			Instructions string
+			Reasoning    *responsesReasoning
+			Text         *responsesTextConfig
+			Key          string
+			Messages     []responsesInputMessage
+		}{wire.Model, wire.Instructions, wire.Reasoning, wire.Text, wire.PromptCacheKey, prefix}
 	}
 	lastPrefix := -1
 	for i, message := range messages {
@@ -75,6 +76,8 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 		p := append([]responsesInputMessage(nil), messages[:lastPrefix+1]...)
 		p[lastPrefix].Content = p[lastPrefix].Content[:1]
 		recordPrefix(lastPrefix, 0, p)
+	} else if wire.Instructions != "" {
+		recordPrefix(-1, 0, nil)
 	}
 	for i, message := range messages {
 		if message.Role != "user" || len(message.Content) == 0 {

@@ -73,9 +73,9 @@ func assertRuntimeCacheLayoutOperations(t *testing.T, input llmmodels.RuntimeCan
 		if !reflect.DeepEqual(responsesTextForRequest(modern.Config.Capabilities, modern), responsesTextForRequest(old.Config.Capabilities, old)) {
 			t.Fatal("new layout changed native transport schema")
 		}
-		first := responsesWireInputForRequest(&modern)
-		second := responsesWireInputForRequest(&modern)
-		if !bytes.Equal(first, second) {
+		firstInstr, first := responsesWirePayloadForRequest(&modern)
+		secondInstr, second := responsesWirePayloadForRequest(&modern)
+		if firstInstr != secondInstr || !bytes.Equal(first, second) {
 			t.Fatal("snapshot recovery changed provider wire")
 		}
 	}
@@ -240,7 +240,9 @@ func TestCacheLayoutParallelWorkspaceProfilesKeepDistinctContexts(t *testing.T) 
 				t.Fatal("profile/definition content collapsed")
 			}
 			replay, err := runtimeSemanticPlanProviderRequest(input)
-			if err != nil || !bytes.Equal(responsesWireInputForRequest(&r), responsesWireInputForRequest(&replay)) {
+			instrR, inR := responsesWirePayloadForRequest(&r)
+			instrReplay, inReplay := responsesWirePayloadForRequest(&replay)
+			if err != nil || instrR != instrReplay || !bytes.Equal(inR, inReplay) {
 				t.Fatal("concurrent recovery changed exact provider input", err)
 			}
 		})

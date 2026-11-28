@@ -381,7 +381,7 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 			t.Fatalf("integrity request %d: %v", i, err)
 		}
 		providers[i] = p
-		wires[i] = responsesWireInputForRequest(&p)
+		_, wires[i] = responsesWirePayloadForRequest(&p)
 		for g := 0; g <= 2; g++ {
 			if p.PromptContext.Sections[g].Content != providers[0].PromptContext.Sections[g].Content {
 				t.Fatalf("request %d C%d drifted from coverage_order(work)", i, g)
@@ -443,10 +443,12 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 	}
 	bProof1 := cloneProviderContextBudget(providers[1].ContextBudget)
 	bNextProof := cloneProviderContextBudget(nextProofP.ContextBudget)
-	observeResponsesCacheWire(bProof1, responsesRequest{Model: providers[1].Model, Input: wires[1], PromptCacheKey: responsesPromptCacheKey(providers[1])})
-	observeResponsesCacheWire(bNextProof, responsesRequest{Model: nextProofP.Model, Input: responsesWireInputForRequest(&nextProofP), PromptCacheKey: responsesPromptCacheKey(nextProofP)})
+	instrProof1, _ := responsesWirePayloadForRequest(&providers[1])
+	instrNextProof, wireNextProof := responsesWirePayloadForRequest(&nextProofP)
+	observeResponsesCacheWire(bProof1, responsesRequest{Model: providers[1].Model, Instructions: instrProof1, Input: wires[1], PromptCacheKey: responsesPromptCacheKey(providers[1])})
+	observeResponsesCacheWire(bNextProof, responsesRequest{Model: nextProofP.Model, Instructions: instrNextProof, Input: wireNextProof, PromptCacheKey: responsesPromptCacheKey(nextProofP)})
 	if len(bProof1.WireCachePrefixes) < 2 || len(bNextProof.WireCachePrefixes) < 2 ||
-		bProof1.WireCachePrefixes[1].MessageIndex != 3 || bProof1.WireCachePrefixes[1].BlockIndex != 0 ||
+		bProof1.WireCachePrefixes[1].MessageIndex != 0 || bProof1.WireCachePrefixes[1].BlockIndex != 0 ||
 		bProof1.WireCachePrefixes[1].Hash != bNextProof.WireCachePrefixes[1].Hash {
 		t.Fatalf("consecutive semantic WireCachePrefixes[1] drifted: p1=%+v next=%+v", bProof1.WireCachePrefixes, bNextProof.WireCachePrefixes)
 	}
@@ -871,10 +873,12 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 	}
 	b1 := cloneProviderContextBudget(p1.ContextBudget)
 	b2 := cloneProviderContextBudget(p2.ContextBudget)
-	observeResponsesCacheWire(b1, responsesRequest{Model: p1.Model, Input: responsesWireInputForRequest(&p1), PromptCacheKey: responsesPromptCacheKey(p1)})
-	observeResponsesCacheWire(b2, responsesRequest{Model: p2.Model, Input: responsesWireInputForRequest(&p2), PromptCacheKey: responsesPromptCacheKey(p2)})
+	instr1, in1 := responsesWirePayloadForRequest(&p1)
+	instr2, in2 := responsesWirePayloadForRequest(&p2)
+	observeResponsesCacheWire(b1, responsesRequest{Model: p1.Model, Instructions: instr1, Input: in1, PromptCacheKey: responsesPromptCacheKey(p1)})
+	observeResponsesCacheWire(b2, responsesRequest{Model: p2.Model, Instructions: instr2, Input: in2, PromptCacheKey: responsesPromptCacheKey(p2)})
 	if b1.WireCacheMode != "implicit_prefix" || b1.WireCacheBreakpoints != 0 || len(b1.WireCachePrefixes) < 2 || len(b2.WireCachePrefixes) < 2 ||
-		b1.WireCachePrefixes[1].MessageIndex != 3 || b1.WireCachePrefixes[1].BlockIndex != 0 || b1.WireCachePrefixes[1].Hash != b2.WireCachePrefixes[1].Hash {
+		b1.WireCachePrefixes[1].MessageIndex != 0 || b1.WireCachePrefixes[1].BlockIndex != 0 || b1.WireCachePrefixes[1].Hash != b2.WireCachePrefixes[1].Hash {
 		t.Fatalf("C3 activation+changeReview wire prefix drifted: b1=%+v b2=%+v", b1.WireCachePrefixes, b2.WireCachePrefixes)
 	}
 
@@ -1031,13 +1035,13 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 			case "hoisted_activation_in_authority":
 				bad := cloneProviderRequestForTest(p1)
 				bad.PromptContext.Sections[4].Content = strings.Replace(bad.PromptContext.Sections[4].Content, `"context":{`, `"context":{"activation":{},`, 1)
-				if _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
+				if _, _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
 					t.Fatal("accepted hoisted activation field in C3.runtime-authority.context")
 				}
 			case "unexpected_field_in_shared_context":
 				bad := cloneProviderRequestForTest(p1)
 				bad.PromptContext.Sections[3].Content = strings.Replace(bad.PromptContext.Sections[3].Content, `{`, `{"outputContract":{},`, 1)
-				if _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
+				if _, _, _, _, err := runtimeCandidateAuthorityFromPrompt(bad.PromptContext); err == nil {
 					t.Fatal("accepted unexpected field in C3.runtime-shared-context")
 				}
 			}
@@ -1151,5 +1155,364 @@ func TestC3CacheLayoutMultiWorkspaceIsolation(t *testing.T) {
 	mixedAss.PromptContext.Sections[3].Content = resA.assProvider.PromptContext.Sections[3].Content
 	if err := validateRuntimeCandidateContextIntegrity(resB.assReq.DefinitionContext, resB.assReq.CandidateContext, resB.assReq.CandidateManifest, 0, nil, mixedAss.ContextBudget, mixedAss.PromptContext); err == nil {
 		t.Fatal("cross-workspace assessment C3[3] mix was accepted")
+	}
+}
+
+func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t *testing.T) {
+	t.Parallel()
+	baseRevReq := runtimeInputReviewProviderFixture(t)
+	largeBody := "package checks\n" + strings.Repeat("func TestLargeCriterionCase(t *testing.T) {}\n", 400)
+	admissibility := baseRevReq.SemanticManifest.OwnerCatalogs[0].Clone()
+	binding := admissibility.ValidationSurfaces[0].ProofRequirementBindings[0]
+	method := admissibility.ValidationRecipes[0]
+	binding.InputReview.Recipe = &method
+	binding.InputReview.Files[0].Content = largeBody
+	binding.InputReview.Files[0].ContentHash = runtimecontract.RuntimeValidationInputContentHash(largeBody)
+	binding.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+	admissibility.ValidationSurfaces[0].ProofRequirementBindings[0] = binding
+
+	genFile := makeTestReviewFile("generation_corpus.go", "package app\n"+strings.Repeat("// delivery source line\n", 120))
+	admissibility.ValidationSurfaces[0].GenerationContext = &runtimecontract.RuntimeValidationGenerationContext{
+		Version:          runtimecontract.RuntimeValidationGenerationContextVersion,
+		ContractRef:      "owner/generation-corpus",
+		ObservedRevision: admissibility.ObservedRevision,
+		Outcome:          runtimecontract.RuntimeValidationGenerationContextComplete,
+		Files:            []runtimecontract.RuntimeValidationInputReviewFile{genFile},
+	}
+	admissibility.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(admissibility)
+
+	report := runtimecontract.RuntimeValidationInputReview{SubjectHash: binding.InputReview.Hash}
+	for _, check := range binding.RequiredCheckRefs {
+		report.Checks = append(report.Checks, runtimecontract.RuntimeValidationInputCheckReview{
+			RequiredCheckRef: check,
+			Conclusion:       runtimecontract.RuntimeValidationInputConflict,
+			Reason:           "The input omits the original required assertion.",
+			InputTargetRefs:  []string{binding.InputReview.Files[0].TargetRef},
+			Obligations: []runtimecontract.RuntimeValidationInputObligationReview{{
+				CriterionText:   baseRevReq.SemanticManifest.CoverageItems[0].TargetText,
+				Finding:         runtimecontract.RuntimeValidationInputMissing,
+				Reason:          "The input omits the original required assertion.",
+				InputTargetRefs: []string{binding.InputReview.Files[0].TargetRef},
+			}},
+		})
+	}
+	rev := &runtimecontract.RuntimeValidationInputRevision{
+		WorkspaceID:            baseRevReq.SemanticContext.WorkspaceID,
+		RunID:                  baseRevReq.SemanticContext.RunID,
+		DefinitionSeedHash:     baseRevReq.SemanticContext.DefinitionSeed.Hash,
+		SourceManifestHash:     "original-manifest",
+		SourceLogicalRequestID: "original-request",
+		SourceDocumentHash:     "original-rejected-report",
+		OwnerModuleID:          runtimecontract.RuntimeModuleFile,
+		Recipe:                 &method,
+		Binding:                binding,
+		Report:                 report,
+		InputTargetRefs:        []string{binding.InputReview.Files[0].TargetRef},
+	}
+	if err := rev.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	targetRef := rev.InputTargetRefs[0]
+	cwiID := rev.Binding.CoverageWorkItemID
+
+	fileInventory := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID:   "file-nsc-shared",
+		OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+		OperationKinds:   []string{runtimecontract.StepKindFileEdit},
+		ObservedRevision: "file-rev-1",
+		TargetRefs:       []string{targetRef},
+		OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+			Kind:                  runtimecontract.StepKindFileEdit,
+			AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope},
+		}},
+	}
+	fileInventory.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileInventory)
+	fileObs := runtimecontract.RuntimePrerequisiteObservation{
+		PrerequisiteID: fileInventory.PrerequisiteID,
+		Kind:           runtimecontract.PrerequisiteKindOperationAdmissibility,
+		OwnerModuleID:  fileInventory.OwnerModuleID,
+		ContentHash:    fileInventory.SnapshotID,
+		Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+			Domain:        runtimecontract.RuntimeResourceWorkspaceTree,
+			OwnerModuleID: fileInventory.OwnerModuleID,
+			SubjectRef:    "workspace_deliverable",
+			Revision:      fileInventory.ObservedRevision,
+		}},
+	}
+	fileObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(fileObs)
+
+	workContent := &runtimecontract.RuntimeImplementationWorkContent{
+		ProtocolRef:      runtimecontract.RuntimeImplementationWorkContentV1,
+		ManifestRevision: "tree-nsc-shared",
+		Snapshots: []runtimecontract.TargetSnapshot{{
+			TargetRef:    targetRef,
+			Content:      largeBody,
+			ContentHash:  runtimecontract.RuntimeValidationInputContentHash(largeBody),
+			ContentState: runtimecontract.SnapshotContentStateComplete,
+			Size:         int64(len(largeBody)),
+		}},
+	}
+	intentBinding := &runtimecontract.RuntimeImplementationWorkIntentBinding{
+		Source: runtimecontract.RuntimeImplementationWorkPurposeChoice{ScopeRequestID: "scope-nsc-shared"},
+		Intent: &runtimecontract.RuntimeImplementationIntent{ContentHash: workContent.Hash()},
+	}
+	workingBinding := &runtimecontract.RuntimeImplementationWorkingBinding{
+		IntentBinding: intentBinding,
+		InputRevision: rev.Clone(),
+		Proposals: []runtimecontract.RuntimeSemanticProofProposal{{
+			CoverageWorkItemID: cwiID,
+			OperationKind:      runtimecontract.StepKindFileEdit,
+			Target: runtimecontract.RuntimeOperationTargetAuthorization{
+				Policy:               runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope,
+				OwnerScopeTargetRefs: []string{targetRef},
+			},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+		}},
+		OwnerCatalog:       fileInventory,
+		CatalogObservation: fileObs,
+	}
+	workingBinding.Hash = runtimecontract.StableRuntimeImplementationWorkingBindingHash(*workingBinding)
+
+	definition := baseRevReq.SemanticContext.Definition
+	definition.CapabilityContract = []string{runtimecontract.StepKindFileEdit}
+	execution := runtimecontract.RuntimeExecutionContract{StateChangePolicy: runtimecontract.RuntimeStateChangeMustProduce}
+	prefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, execution)
+
+	facts := runtimecontract.RuntimeFacts{
+		WorkspaceID:        rev.WorkspaceID,
+		RunID:              rev.RunID,
+		DefinitionRevision: definition.Revision,
+		EvidenceRevision:   runtimecontract.InitialRuntimeEvidenceRevision,
+		Focus: runtimecontract.CoverageFocus{
+			ID:                  "focus-nsc-shared",
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{cwiID},
+			TargetRefs:          []string{targetRef},
+			TargetRole:          "deliverable",
+		},
+		Coverage:     []runtimecontract.RuntimeCoverageItemFact{{ID: cwiID, State: runtimecontract.RuntimeCoverageItemStateOpen}},
+		Capabilities: runtimecontract.RuntimeCapabilities{StateChangeKinds: []string{runtimecontract.StepKindFileEdit}},
+		Resources: runtimecontract.RuntimeResourceFacts{
+			OperationAdmissibilities: []runtimecontract.RuntimeOperationAdmissibility{admissibility, fileInventory},
+			PrerequisiteObservations: []runtimecontract.RuntimePrerequisiteObservation{fileObs},
+			ProviderCeiling: &runtimecontract.ProviderCeiling{
+				Selection:                runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}},
+				ContextWindowTokens:      128000,
+				ProviderMaxOutputTokens:  16384,
+				EffectiveMaxOutputTokens: 4096,
+				MaxInputTokens:           92928,
+				MaxBytes:                 256 * 1024,
+				CapabilityRevision:       "cap-nsc",
+				ConfigurationRevision:    "cfg-nsc",
+			},
+		},
+		Prerequisites: runtimecontract.PrerequisiteState{
+			Satisfied: []runtimecontract.RuntimePrerequisite{{
+				ID:            fileObs.PrerequisiteID,
+				Kind:          fileObs.Kind,
+				OwnerModuleID: fileObs.OwnerModuleID,
+				Scope:         runtimecontract.RuntimePrerequisiteScopeGlobal,
+			}},
+		},
+		Activation: runtimecontract.RuntimeActivationContext{
+			ProviderSelection: runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}},
+			ExecutionContract: execution,
+		},
+	}
+	sealRuntimeProviderTestPolicies(&facts)
+	decision, err := runtimecontract.SealRuntimeDecision(facts, runtimecontract.RuntimeDecision{
+		State: runtimecontract.ConvergenceStateNeedStateChange,
+		Focus: facts.Focus,
+		RequiredOutput: runtimecontract.RequiredOutputContract{
+			AcceptedKinds:                 []string{runtimecontract.StepKindFileEdit},
+			AcceptedOperationVariants:     []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileEdit}},
+			AcceptedEffectScopes:          []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes:          []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			RequiredEvidenceKinds:         []string{runtimecontract.EvidenceKindStateChange},
+			TargetRefs:                    []string{targetRef},
+			ImplementationWorkBindingHash: workingBinding.Hash,
+			RequiredOperationSequence: []runtimecontract.RuntimeRequiredOperationVariant{{
+				RequirementID: "revise-input",
+				Kind:          runtimecontract.StepKindFileEdit,
+				TargetRef:     targetRef,
+			}},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candCtx := runtimecontract.RuntimeCandidateContextForDecision(facts, decision, nil)
+	candCtx.ImplementationWorkContent = workContent
+	ownerFacts := runtimecontract.RuntimeCandidateManifestOwnerFactsFromResources(candCtx.Resources)
+	ownerFacts.ImplementationWorkingBinding = workingBinding
+	manifest, err := runtimecontract.BuildRuntimeCandidateContractManifest(decision, ownerFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire, err := runtimecontract.BuildRuntimeCandidateWireContract(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := runtimecontract.RuntimeExpectedDocumentContract{
+		SchemaVersion:             runtimecontract.RuntimeExpectedDocumentSchemaCurrent,
+		DocumentKind:              runtimecontract.RuntimeProviderDocumentOperations,
+		OperationsContextEncoding: runtimecontract.RuntimeOperationsContextEncoding,
+		ManifestHash:              manifest.Hash,
+		WireContractHash:          wire.Hash,
+		LogicalRequestID:          "nsc-shared-attempt-0",
+		StablePrefixHash:          prefix,
+		MaxOutputTokens:           candCtx.Resources.ProviderCeiling.EffectiveMaxOutputTokens,
+		MaxRecoveryAttempts:       1,
+	}
+	expected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expected)
+
+	req := llmmodels.RuntimeCandidateRequest{
+		DocumentKind:      runtimecontract.RuntimeProviderDocumentOperations,
+		RequestIdentity:   runtimecontract.RuntimeCandidateRequestIdentity{LogicalRequestID: expected.LogicalRequestID},
+		Decision:          decision,
+		Transaction:       decision.AuthorityTransaction(),
+		StablePrefixHash:  prefix,
+		ExpectedDocument:  &expected,
+		CandidateManifest: manifest,
+		DefinitionContext: definition,
+		CandidateContext:  candCtx,
+	}
+	p, err := runtimeProviderRequest(req)
+	if err != nil {
+		t.Fatalf("render need_state_change request: %v", err)
+	}
+
+	var shared runtimeCandidateSharedContextProjection
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 2 {
+		t.Fatalf("C3.runtime-shared-context missing sorted sharedFiles: rule=%q count=%d", shared.SharedFileReferenceRule, len(shared.SharedFiles))
+	}
+	if shared.SharedFiles[0].TargetRef != targetRef || shared.SharedFiles[1].TargetRef != genFile.TargetRef {
+		t.Fatalf("unexpected sharedFiles ordering: %+v", shared.SharedFiles)
+	}
+	sharedIdx := strings.Index(p.PromptContext.Sections[3].Content, `"sharedFiles":`)
+	genIdx := strings.Index(p.PromptContext.Sections[3].Content, `"validationGenerationContexts":`)
+	if sharedIdx <= 0 || genIdx <= sharedIdx {
+		t.Fatalf("sharedFiles must precede volatile validationGenerationContexts metadata: sharedIdx=%d genIdx=%d", sharedIdx, genIdx)
+	}
+	if len(shared.ValidationGenerationContexts) != 1 || len(shared.ValidationGenerationContexts[0].FileRefs) != 1 ||
+		shared.ValidationGenerationContexts[0].Context.Files[0].Content != "" {
+		t.Fatalf("generation corpus content not deduplicated into sharedFiles: %+v", shared.ValidationGenerationContexts)
+	}
+
+	var auth struct {
+		OutputContract runtimeCandidateOutputContractProjection `json:"outputContract"`
+	}
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &auth); err != nil {
+		t.Fatal(err)
+	}
+	projRev := auth.OutputContract.OperationContracts[0].InputRevision
+	if projRev == nil || len(projRev.FileRefs) != 1 || projRev.Binding.InputReview.Files[0].Content != "" {
+		t.Fatalf("inputRevision file body remained inline in C3.runtime-authority: %+v", projRev)
+	}
+	if len(p.PromptContext.Sections[4].Content) >= len(largeBody) {
+		t.Fatalf("C3.runtime-authority (%d B) failed to offload large inputRevision body (%d B)", len(p.PromptContext.Sections[4].Content), len(largeBody))
+	}
+
+	var tail runtimeCandidateExecutionTailProjection
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail); err != nil {
+		t.Fatal(err)
+	}
+	if len(tail.WorkFileRefs) != 1 || tail.WorkFileRefs[0].Source != "C3.runtime-shared-context.sharedFiles[0].content" || tail.ImplementationWorkContent.Snapshots[0].Content != "" {
+		t.Fatalf("C4.workFileRefs did not point to sharedFiles[0]: %+v", tail.WorkFileRefs)
+	}
+
+	mShared := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
+	mAuth := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
+	mTail := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
+	if mShared.LocalReferences != 1 || mAuth.LocalReferences != 1 || mTail.LocalReferences != 1 ||
+		mShared.ExpandedBytes <= mShared.BodyBytes || mAuth.ExpandedBytes <= mAuth.BodyBytes || mTail.ExpandedBytes <= mTail.BodyBytes {
+		t.Fatalf("unexpected section metrics: shared=%+v auth=%+v tail=%+v", mShared, mAuth, mTail)
+	}
+
+	if err := validateRuntimeCandidateContextIntegrity(req.DefinitionContext, req.CandidateContext, req.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err != nil {
+		t.Fatalf("context integrity failed: %v", err)
+	}
+
+	rawFrozen, refFrozen, err := freezeRuntimeProviderInput(req, p)
+	if err != nil {
+		t.Fatalf("freeze attempt 0: %v", err)
+	}
+	constraint := runtimecontract.RuntimeInputStructureConstraint("newText")
+	objectives := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionConformOwnerConstraint}
+	witness := runtimecontract.RuntimeCandidateCorrectionWitness{
+		Dimension:        runtimecontract.RuntimeCandidateCorrectionWitnessOwnerConstraint,
+		OperationKind:    runtimecontract.StepKindFileEdit,
+		Path:             "$.operations[0].parameters[name=newText]",
+		ConstraintRef:    constraint.Ref,
+		RejectedValue:    string(runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded),
+		AlternativeValue: string(constraint.RequiredShape),
+	}
+	corrObs := &runtimecontract.RuntimeCandidateCorrectionObservation{
+		Class: runtimecontract.RuntimeCandidateFailureClassContract, Code: "candidate_owner_constraint_nonconformant",
+		Signature: "capacity-exceeded", TargetRefs: []string{targetRef},
+		Diagnostic: &runtimecontract.RuntimeCandidateFailureDiagnostic{
+			OperationID: "edit-1", Path: witness.Path, Actual: witness.RejectedValue,
+			ConstraintRef: witness.ConstraintRef, RequiredShape: witness.AlternativeValue,
+			ManifestHash: manifest.Hash, Objectives: objectives,
+		},
+		SealedCorrectionHash: runtimecontract.StableRuntimeCandidateSealedCorrectionHash(manifest.Hash, objectives, &witness),
+	}
+	corrInput := &llmmodels.RuntimeCandidateCorrectionInput{ManifestHash: manifest.Hash, Objectives: objectives, Witness: witness}
+
+	corrReq := req
+	corrReq.BaseFrozenInput = rawFrozen
+	corrReq.BaseFrozenInputRef = refFrozen
+	corrReq.CandidateAttempt = 1
+	corrReq.CandidateCorrectionObservation = corrObs
+	corrReq.CandidateCorrection = corrInput
+	corrExpected := expected.Clone()
+	corrExpected.CorrectionAttempt = 1
+	corrExpected.LogicalRequestID = "nsc-shared-attempt-1"
+	corrExpected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(corrExpected)
+	corrReq.ExpectedDocument = &corrExpected
+	corrReq.RequestIdentity.LogicalRequestID = corrExpected.LogicalRequestID
+
+	pCorr, err := runtimeProviderRequest(corrReq)
+	if err != nil {
+		t.Fatalf("render attempt=1 correction: %v", err)
+	}
+	rawCorr, refCorr, err := freezeRuntimeProviderInput(corrReq, pCorr)
+	if err != nil {
+		t.Fatalf("freeze attempt=1 correction: %v", err)
+	}
+	corrReq.FrozenInput, corrReq.FrozenInputRef = rawCorr, refCorr
+	restoredCorr, err := runtimeProviderRequestForSubmission(corrReq)
+	if err != nil {
+		t.Fatalf("restore attempt=1 submission: %v", err)
+	}
+	var baseFrozen runtimeFrozenProviderInput
+	if err := json.Unmarshal(rawFrozen, &baseFrozen); err != nil {
+		t.Fatal(err)
+	}
+	if restoredCorr.FrozenCacheKey != baseFrozen.CacheKey {
+		t.Fatalf("correction cache key drifted: %q != %q", restoredCorr.FrozenCacheKey, baseFrozen.CacheKey)
+	}
+	var baseMsgs, corrMsgs []responsesInputMessage
+	_ = json.Unmarshal(baseFrozen.Messages, &baseMsgs)
+	_ = json.Unmarshal(restoredCorr.FrozenSectionMessages, &corrMsgs)
+	if !reflect.DeepEqual(baseMsgs[:5], corrMsgs[:5]) {
+		t.Fatal("attempt=1 correction modified frozen C0..C3 messages")
+	}
+	if err := validateRuntimeCandidateExecutionTail(corrReq.CandidateContext, corrReq.CandidateManifest, restoredCorr.PromptContext); err != nil {
+		t.Fatalf("attempt=1 correction tail integrity failed: %v", err)
+	}
+
+	// Assessment without files must omit sharedFiles and sharedFileReferenceRule completely.
+	cr := makeTestChangeReviewContext("ws-nsc-assess", "run-nsc-assess")
+	assessReq := buildAssessmentRequestForCacheTest(t, "ws-nsc-assess", "run-nsc-assess", "focus-a", "cwi-a", "ev-a", []string{runtimecontract.EvidenceKindStateChange}, "workorch://op/a", cr)
+	assessPrompt, err := runtimeProviderRequest(assessReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFiles"`) || strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFileReferenceRule"`) {
+		t.Fatalf("need_assessment C3.runtime-shared-context unexpectedly included sharedFiles metadata: %s", assessPrompt.PromptContext.Sections[3].Content)
 	}
 }

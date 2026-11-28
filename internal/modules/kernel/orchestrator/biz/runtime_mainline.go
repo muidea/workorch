@@ -464,10 +464,14 @@ func (m *Biz) handleRuntimeCandidateTransientFeedback(ctx context.Context, aggre
 	outcome := runtimecontract.RuntimeCandidateRequestOutcome{
 		Class: runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient, Code: firstNonEmptyString(failure.Code, "provider_transient"), Signature: firstNonEmptyString(failure.Signature, "provider-transient"),
 	}
+	var retryAfterSeconds int64
+	if originalDiagnostic != nil {
+		retryAfterSeconds = originalDiagnostic.RetryAfterSeconds
+	}
 	updated, err := m.runtimeCoordinateProviderRequestRecovery(ctx, aggregate, session.LogicalRequestID, physicalCallID, runtime.RuntimeProviderRequestRecoveryInput{
 		DocumentKind:     runtimecontract.RuntimeProviderDocumentOperations,
 		TransportOutcome: &outcome, Message: failure.Reason, OriginalDiagnostic: originalDiagnostic,
-		ObservedAt: m.runtimeNowUTC().Format(time.RFC3339Nano),
+		ObservedAt: m.runtimeNowUTC().Format(time.RFC3339Nano), RetryAfterSeconds: retryAfterSeconds,
 	}, settlement)
 	return updated, runtimecontract.RuntimeCandidate{}, false, err
 }

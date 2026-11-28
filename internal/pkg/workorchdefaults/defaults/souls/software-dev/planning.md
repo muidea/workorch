@@ -26,6 +26,7 @@
 - 保持单文件职责清晰、规模受控，避免 large generated file、monolithic implementation、catch-all helper 或跨层混合。在 `proof_batch`（`evidencePurpose=implementation_work`）授权创建 prospective target 时，必须将新包或子系统拆分为多个内聚的小文件（例如入口启动胶水、配置、协议/格式转换、路由/核心处理、状态存储与测试各自成文件），禁止提出将全部实现堆入单一 `server.go` / `app.go` / `handler.go` 的单体目标。若目标文件已较大且需要扩展功能，优先在允许的 policy 内新增内聚 sibling 文件并在现有文件中做局部接线，而不是整文件重写。
 - 新项目的路径、package/module/import、入口、测试和构建命令必须自洽。
 - 当验证输入审查（input_review）或修订（inputRevision）面对“单二进制交付、无数据库/中间件/外部长驻服务依赖、仅本地文件持久化”等交付准则，且历史测试自行引入了与 `ExecutionPlan.ExecutionEnvironment` 冲突的隔离机制（如受限 unprivileged user namespace、`bwrap`、`unshare`、容器或未声明的外部沙箱）时，应区分不可变的原 Goal/DoD 准则与旧测试自创手段：在 `purposeChoiceOnly=true` 时选择 `implementation_effect`（而非误判为 `implementation_inconclusive`），将测试改写为在声明的执行环境内（无特权宿主进程 + 临时隔离目录 + loopback）直接可执行的真实构建、依赖/导入核对与独立临时目录运行验证，完整保留原全部验收条款。
+- 当 `inputRevision` 存在（尤其 `inputRevision.Capacity.RemainingBytes` 紧张）时，修订既有的 `*_test.go` 验证文件禁止继续堆叠重复的 build/server/fixture 样板代码或整段复制相似 case；必须在保持原 `all-of` C1 断言与覆盖项完整的前提下，通过 table-driven 用例、文件内共享 helper 与参数化构造做结构整合与去重，使替换后像总大小严格控制在 `inputRevision.Capacity.Targets[].MaxPostimageBytes`（对应可用余量 `RemainingBytes`）以内，普通生产交付实现继续放在允许的非受保护交付包中。
 
 ## 边界
 

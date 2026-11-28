@@ -465,3 +465,42 @@ func TestValidateRuntimeProviderRequestFeedbackOwnsClosedCategoryClassMapping(t 
 		})
 	}
 }
+
+func TestValidateRuntimeProviderRequestFeedbackRetryAfterContract(t *testing.T) {
+	makeFeedback := func(category runtimecontract.RuntimeFeedbackCategory, class runtimecontract.RuntimeCandidateFailureClass, retryAfterSecs int64) runtimecontract.RuntimeFeedback {
+		return runtimecontract.RuntimeFeedback{
+			Domain:         runtimecontract.RuntimeFeedbackDomainProviderRequest,
+			StableCategory: category,
+			WorkspaceID:    "workspace-1",
+			RunID:          "run-1",
+			OriginalDiagnostic: &runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion:     runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+				OwnerModuleID:     runtimecontract.RuntimeModuleLLM,
+				OriginalClass:     string(class),
+				OriginalCode:      "provider-failure",
+				OriginalMessage:   "safe provider diagnostic",
+				Signature:         "provider-failure-1",
+				RetryAfterSeconds: retryAfterSecs,
+			},
+		}
+	}
+
+	if err := ValidateRuntimeProviderRequestFeedback(makeFeedback(runtimecontract.RuntimeFeedbackCategoryProviderTransient, runtimecontract.RuntimeCandidateFailureClassProviderTransient, 45)); err != nil {
+		t.Fatalf("transient feedback with positive retryAfterSeconds rejected: %v", err)
+	}
+	if err := ValidateRuntimeProviderRequestFeedback(makeFeedback(runtimecontract.RuntimeFeedbackCategoryProviderTransient, runtimecontract.RuntimeCandidateFailureClassProviderTransient, -1)); err == nil {
+		t.Fatal("negative retryAfterSeconds was accepted")
+	}
+	for _, tc := range []struct {
+		category runtimecontract.RuntimeFeedbackCategory
+		class    runtimecontract.RuntimeCandidateFailureClass
+	}{
+		{runtimecontract.RuntimeFeedbackCategoryProviderConfiguration, runtimecontract.RuntimeCandidateFailureClassProviderConfiguration},
+		{runtimecontract.RuntimeFeedbackCategoryProviderAuthentication, runtimecontract.RuntimeCandidateFailureClassProviderAuthentication},
+		{runtimecontract.RuntimeFeedbackCategoryProviderProtocol, runtimecontract.RuntimeCandidateFailureClassProviderProtocol},
+	} {
+		if err := ValidateRuntimeProviderRequestFeedback(makeFeedback(tc.category, tc.class, 15)); err == nil {
+			t.Fatalf("non-transient feedback %s accepted positive retryAfterSeconds", tc.category)
+		}
+	}
+}

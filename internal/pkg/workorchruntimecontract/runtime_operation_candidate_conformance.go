@@ -52,6 +52,7 @@ type RuntimeOperationCandidateActualShape string
 const (
 	RuntimeOperationCandidateActualShapeInvalidSyntax                 RuntimeOperationCandidateActualShape = "invalid_syntax"
 	RuntimeOperationCandidateActualShapeInputStructureInvalid         RuntimeOperationCandidateActualShape = "authorized_input_structure_invalid"
+	RuntimeOperationCandidateActualShapeInputCapacityExceeded         RuntimeOperationCandidateActualShape = "authorized_input_capacity_exceeded"
 	RuntimeOperationCandidateActualShapeTargetMismatch                RuntimeOperationCandidateActualShape = "target_mismatch"
 	RuntimeOperationCandidateActualShapeTargetModeMismatch            RuntimeOperationCandidateActualShape = "target_mode_mismatch"
 	RuntimeOperationCandidateActualShapeObservedTargetContextMismatch RuntimeOperationCandidateActualShape = "observed_target_context_mismatch"
@@ -266,7 +267,10 @@ func (v RuntimeOperationCandidateConstraintViolation) Validate() error {
 		if v.TargetRef == "" || v.ObservedRevision == "" {
 			return fmt.Errorf("runtime operation candidate applicability violation requires target and observed revision")
 		}
-		if v.ActualShape != RuntimeOperationCandidateActualShapeObservedTargetContextMismatch && !(v.RequiredShape == RuntimeOperationCandidateRequiredShapeInputStructure && v.ActualShape == RuntimeOperationCandidateActualShapeInputStructureInvalid) {
+		isInputStructureShape := v.RequiredShape == RuntimeOperationCandidateRequiredShapeInputStructure &&
+			(v.ActualShape == RuntimeOperationCandidateActualShapeInputStructureInvalid ||
+				v.ActualShape == RuntimeOperationCandidateActualShapeInputCapacityExceeded)
+		if v.ActualShape != RuntimeOperationCandidateActualShapeObservedTargetContextMismatch && !isInputStructureShape {
 			return fmt.Errorf("runtime operation candidate actual shape %q is not declared for target applicability", v.ActualShape)
 		}
 		return nil

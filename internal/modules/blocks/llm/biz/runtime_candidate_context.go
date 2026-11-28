@@ -93,6 +93,8 @@ type runtimeCandidateSharedContextProjection struct {
 	DefinitionRevision           string                                         `json:"definitionRevision"`
 	RequiredState                runtimecontract.ConvergenceState               `json:"requiredState"`
 	Activation                   runtimeCandidateActivationProjection           `json:"activation"`
+	SharedFiles                  []runtimeSemanticSharedFile                    `json:"sharedFiles,omitempty"`
+	SharedFileReferenceRule      string                                         `json:"sharedFileReferenceRule,omitempty"`
 	ValidationGenerationContexts []runtimeValidationGenerationContextProjection `json:"validationGenerationContexts,omitempty"`
 	ChangeReview                 *runtimeCandidateChangeReviewWire              `json:"changeReview,omitempty"`
 }

@@ -792,7 +792,11 @@ func runtimeCandidateRetryForManifest(attempt int, observation *runtimecontract.
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField && input.Witness.AlternativeValue == runtimecontract.RuntimeCandidateCorrectionFieldPresent {
 		instruction += " The previous document omitted, emptied, set null, or used the wrong JSON type for a required field. Rebuild the entire document and emit that field exactly once with the type and nested shape required by outputContract.schema; field presence without schema conformance is still invalid."
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessOwnerConstraint {
-		instruction += " The capability owner rejected one candidate parameter against a constraint already sealed in outputContract.candidateConstraints. Rebuild that parameter from the sealed required shape and the current C3 owner observation; do not copy the rejected value, parser output, or diagnostic text."
+		if runtimecontract.RuntimeOperationCandidateActualShape(input.Witness.RejectedValue) == runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded {
+			instruction += runtimeCandidateInputCapacityCorrectionGuidance(manifest, input.Witness)
+		} else {
+			instruction += " The capability owner rejected one candidate parameter against a constraint already sealed in outputContract.candidateConstraints. Rebuild that parameter from the sealed required shape and the current C3 owner observation; do not copy the rejected value, parser output, or diagnostic text."
+		}
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessOperationValueRule {
 		instruction += " The previous candidate violated one pure value rule sealed in outputContract.valueRules. Change only the parameter named by the correction path so the same rule is satisfied; do not copy the rejected value or diagnostic text, and keep the compiled kind and variant unchanged."
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessOperationSetCardinality {
@@ -845,6 +849,24 @@ func runtimeCandidateParameterEntryEncodingProjections(values []runtimecontract.
 		ret = append(ret, projection)
 	}
 	return ret
+}
+
+func runtimeCandidateInputCapacityCorrectionGuidance(manifest runtimecontract.RuntimeCandidateContractManifest, witness runtimecontract.RuntimeCandidateCorrectionWitness) string {
+	msg := " The capability owner rejected the candidate edit because the resulting protected input postimage would exceed the sealed validation input corpus capacity bound."
+	if operation, found := runtimeCandidateOperationManifestForKind(manifest.Operations, witness.OperationKind); found && operation.InputRevision != nil {
+		capInfo := operation.InputRevision.Capacity()
+		targetLimits := make([]string, 0, len(capInfo.Targets))
+		for _, target := range capInfo.Targets {
+			targetLimits = append(targetLimits, fmt.Sprintf("%s (currentBytes=%d, maxPostimageBytes=%d)", target.TargetRef, target.Bytes, target.MaxPostimageBytes))
+		}
+		targetText := strings.Join(targetLimits, "; ")
+		if targetText == "" {
+			targetText = "none"
+		}
+		msg += fmt.Sprintf(" Sealed corpus capacity: currentBytes=%d, maxCorpusBytes=%d, remainingBytes=%d, targetPostimageLimits=[%s].", capInfo.Bytes, capInfo.MaxBytes, capInfo.RemainingBytes, targetText)
+	}
+	msg += " Consolidate or deduplicate redundant helpers, tables, or repeated setup/cases and shorten the candidate postimage, preserving every required criterion so its total size stays within maxPostimageBytes (at most remainingBytes of net growth); do not delete required coverage criteria or copy the rejected value or diagnostic text."
+	return msg
 }
 
 func runtimeCandidateFailureIsOperationShapeReplay(code string) bool {

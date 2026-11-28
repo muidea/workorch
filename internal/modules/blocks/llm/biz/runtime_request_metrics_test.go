@@ -91,6 +91,22 @@ func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T
 	if !foundCandExcluded {
 		t.Fatalf("C4.execution-tail metrics missing changeReview excluded reason: %+v", c4CandMetrics.Components)
 	}
+
+	proofWorkReq := runtimeSemanticWorkProviderRequestForTest(t, false)
+	proofWorkPrompt, err := runtimeSemanticPlanProviderRequest(proofWorkReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c4ProofMetrics := runtimeProviderContextSectionMetrics(findPromptSection(t, proofWorkPrompt.PromptContext, "C4.semantic-tail"), proofWorkPrompt.PromptContext)
+	foundProofExcluded := false
+	for _, comp := range c4ProofMetrics.Components {
+		if comp.Path == "changeReview" && comp.Applicability == "excluded" && comp.Reason == "non_work_review_semantic_stage_excludes_change_review" {
+			foundProofExcluded = true
+		}
+	}
+	if !foundProofExcluded {
+		t.Fatalf("C4.semantic-tail proof_batch with WorkContext metrics missing changeReview excluded reason: %+v", c4ProofMetrics.Components)
+	}
 }
 
 func TestSevenSectionProofBatchWithWorkContextFitsAuditWithoutDroppingCacheUsage(t *testing.T) {
@@ -106,9 +122,11 @@ func TestSevenSectionProofBatchWithWorkContextFitsAuditWithoutDroppingCacheUsage
 	p.Model = "gpt-6.1-sol"
 	p.Config.ID = "ai-proxy"
 	p.Config.Capabilities.JSONSchemaResponse = true
+	wireInstr, wireIn := responsesWirePayloadForRequest(&p)
 	requestPayload := responsesRequest{
 		Model:          p.Model,
-		Input:          responsesWireInputForRequest(&p),
+		Instructions:   wireInstr,
+		Input:          wireIn,
 		PromptCacheKey: responsesPromptCacheKey(p),
 		Text:           &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "semantic_plan", Schema: map[string]any{"type": "object"}, Strict: true}},
 	}

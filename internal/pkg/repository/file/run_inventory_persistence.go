@@ -267,7 +267,7 @@ func decodeRunPhysicalImage(path string, id common.RunID, image runInventoryPhys
 	}
 	raw := image.raw
 	if len(raw) == 0 {
-		data, err := os.ReadFile(path)
+		data, err := readRunPhysicalFile(path)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil, common.ErrNotFound
@@ -299,7 +299,7 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if !cache.loaded {
-		data, err := os.ReadFile(path)
+		data, err := readRunPhysicalFile(path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -359,7 +359,7 @@ func decodeRunPreparationEnvelopeImage(path string, id common.RunID, originals *
 	raw := image.raw
 	if len(raw) == 0 {
 		if *originals == nil {
-			data, err := os.ReadFile(path)
+			data, err := readRunPhysicalFile(path)
 			if err != nil {
 				if os.IsNotExist(err) {
 					return nil, common.ErrNotFound
@@ -573,7 +573,7 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 		return err
 	}
 	compactTerminalRunPhysicalMap(physical)
-	return publishMapBytes(path, physical, body, 0o644, commitFileAtomically)
+	return publishRunPhysicalBytes(path, physical, body, 0o644, commitFileAtomically)
 }
 
 func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {

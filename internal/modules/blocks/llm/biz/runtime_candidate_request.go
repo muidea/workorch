@@ -114,9 +114,10 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		return llmmodels.ProviderRequest{}, err
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
-	compactRuntimeCandidateInputRevisionFiles(&outputContract, authorityContext.ValidationGenerationContexts)
-	compactRuntimeCandidateAuthorityTargetSnapshots(&authorityContext, outputContract)
 	sharedContext, volatileContext := splitRuntimeCandidateAuthorityContext(authorityContext)
+	compactRuntimeCandidateSharedFiles(&sharedContext, &outputContract)
+	sharedBodySources := runtimeCandidateSharedFileBodySources(sharedContext.SharedFiles)
+	compactRuntimeCandidateVolatileTargetSnapshots(&volatileContext, sharedBodySources)
 	sharedContextJSON, err := json.Marshal(sharedContext)
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
@@ -149,7 +150,7 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		}
 	}
 	executionTail := buildRuntimeCandidateExecutionTailProjection(candidateContext, request.CandidateAttempt, request.CandidateCorrectionObservation, manifest, request.CandidateCorrection)
-	compactRuntimeCandidateFiles(&executionTail, runtimeCandidateAuthorityBodySources(outputContract, authorityContext.ValidationGenerationContexts))
+	compactRuntimeCandidateFiles(&executionTail, sharedBodySources)
 	executionTailJSON, err := json.Marshal(executionTail)
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
@@ -361,7 +362,7 @@ func validateRuntimeCandidateContextIntegrity(
 	context = context.Normalized()
 	expectedPreparations := runtimeCandidateApplicablePreparations(context)
 	expectedContexts := runtimeCandidateApplicableGenerationContexts(context, manifest)
-	if authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
+	if sharedFiles, authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
 		missing = append(missing, "P4.validation_preparation_context")
 		missing = append(missing, "P4.input_revision_sources")
 	} else {
@@ -370,7 +371,7 @@ func validateRuntimeCandidateContextIntegrity(
 			authCtx.DefinitionRevision != context.DefinitionRevision {
 			missing = append(missing, "P0.candidate_shared_context_identity")
 		}
-		if expandRuntimeCandidateAuthorityTargetSnapshots(authCtx, *outputContract) != nil ||
+		if expandRuntimeCandidateAuthorityTargetSnapshots(authCtx, runtimeCandidateSharedFileBodySources(sharedFiles)) != nil ||
 			!reflect.DeepEqual(authCtx.ValidationProofPreparations, expectedPreparations) ||
 			!reflect.DeepEqual(authCtx.ValidationGenerationContexts, expectedContexts) {
 			missing = append(missing, "P4.validation_preparation_context")

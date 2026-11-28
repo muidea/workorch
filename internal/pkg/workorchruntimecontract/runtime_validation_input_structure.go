@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -240,8 +241,18 @@ func ValidateRuntimeInputStructureRecord(m RuntimeCandidateContractManifest, ope
 		if fact.Code != "" || record.ReplayProof == nil || !reflect.DeepEqual(*record.ReplayProof, fact.Proof) {
 			return fmt.Errorf("input structure failure cannot become feasible")
 		}
-	} else if fact.Code == "" || record.ReplayProof != nil {
+	} else if fact.Code == "" || record.ReplayProof != nil ||
+		record.Observation.CandidateConstraintViolation.ActualShape != RuntimeInputStructureViolationActualShape(fact.Code) {
 		return fmt.Errorf("input structure failure missing original rejection")
 	}
 	return nil
+}
+
+// RuntimeInputStructureViolationActualShape maps an owner input-structure rejection code
+// to the canonical operation-candidate actual shape preserved through correction witnesses.
+func RuntimeInputStructureViolationActualShape(code string) RuntimeOperationCandidateActualShape {
+	if strings.Contains(strings.TrimSpace(code), "capacity_exceeded") {
+		return RuntimeOperationCandidateActualShapeInputCapacityExceeded
+	}
+	return RuntimeOperationCandidateActualShapeInputStructureInvalid
 }

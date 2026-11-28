@@ -488,6 +488,12 @@ func ValidateRuntimeProviderRequestFeedback(feedback runtimecontract.RuntimeFeed
 	if feedback.OriginalDiagnostic == nil || feedback.OriginalDiagnostic.OwnerModuleID != runtimecontract.RuntimeModuleLLM {
 		return fmt.Errorf("LLM provider request feedback is missing its owner diagnostic")
 	}
+	if feedback.OriginalDiagnostic.RetryAfterSeconds < 0 {
+		return fmt.Errorf("LLM provider request feedback retryAfterSeconds cannot be negative")
+	}
+	if feedback.OriginalDiagnostic.RetryAfterSeconds > 0 && feedback.StableCategory != runtimecontract.RuntimeFeedbackCategoryProviderTransient {
+		return fmt.Errorf("LLM provider non-transient feedback must not carry retryAfterSeconds")
+	}
 	class := runtimecontract.RuntimeCandidateFailureClass(feedback.OriginalDiagnostic.OriginalClass)
 	switch feedback.StableCategory {
 	case runtimecontract.RuntimeFeedbackCategoryProviderAuthentication:

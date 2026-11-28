@@ -78,7 +78,8 @@ func TestFrozenProviderInputRestoresExactMessagesWithoutRerender(t *testing.T) {
 	}
 	r.FrozenInput = raw
 	r.FrozenInputRef = ref
-	original, _ := json.Marshal(sectionMessages(p, false))
+	origInstructions, origInput := splitResponsesSectionMessages(sectionMessages(p, false))
+	original, _ := json.Marshal(origInput)
 	// A new mutable observation must not enter an existing request, even if a
 	// current renderer would correctly reject its incomplete metadata.
 	r.SemanticContext.WorkContext.Content.Snapshots[0].Content = "different mutable bytes"
@@ -92,7 +93,8 @@ func TestFrozenProviderInputRestoresExactMessagesWithoutRerender(t *testing.T) {
 	if replay.Model != r.SemanticContext.ProviderCeiling.Selection.Target.ModelID || replay.MaxOutputTokens != r.ExpectedDocument.MaxOutputTokens {
 		t.Fatal("freeze did not bind actual provider model/output ceiling")
 	}
-	if !bytes.Equal(original, responsesWireInputForRequest(&replay)) {
+	replayInstructions, replayInput := responsesWirePayloadForRequest(&replay)
+	if replayInstructions != origInstructions || !bytes.Equal(original, replayInput) {
 		t.Fatal("restart changed exact provider message bytes")
 	}
 	replay.PromptContext.Sections[0].Content = "caller mutation"
@@ -273,7 +275,10 @@ func TestFrozenPhysicalLayoutSurvivesCurrentBreakpointOptimization(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(responsesWireInputForRequest(&restored), frozen.Messages) {
+	restoredInstr, restoredIn := responsesWirePayloadForRequest(&restored)
+	wantInstr, wantMsgs := splitResponsesSectionMessages(messages)
+	wantIn, _ := json.Marshal(wantMsgs)
+	if restoredInstr != wantInstr || !bytes.Equal(restoredIn, wantIn) {
 		t.Fatal("restored input adopted new layout")
 	}
 	if restored.ContextBudget.CachePlan.CacheKey != frozen.CacheKey {
@@ -336,7 +341,10 @@ func TestFrozenPromptSchemaIsNotRecompactedOnSubmissionOrCorrection(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(responsesWireInputForRequest(&restored), frozen.Messages) {
+	restoredInstr, restoredIn := responsesWirePayloadForRequest(&restored)
+	wantInstr, wantMsgs := splitResponsesSectionMessages(messages)
+	wantIn, _ := json.Marshal(wantMsgs)
+	if restoredInstr != wantInstr || !bytes.Equal(restoredIn, wantIn) {
 		t.Fatal("submission recompiled original prompt schema")
 	}
 	r.BaseFrozenInput, r.BaseFrozenInputRef = raw, r.FrozenInputRef

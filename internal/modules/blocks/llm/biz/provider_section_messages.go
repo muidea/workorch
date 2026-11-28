@@ -81,6 +81,39 @@ func sectionMessages(request llmmodels.ProviderRequest, prefixOnly bool) []respo
 	return messages
 }
 
+// splitResponsesSectionMessages hoists contiguous leading developer messages
+// (system-role C0-C2 contract sections) into top-level Responses instructions
+// while preserving all user-role sections in input[]. At least one message is
+// always retained in input[].
+func splitResponsesSectionMessages(messages []responsesInputMessage) (string, []responsesInputMessage) {
+	if len(messages) == 0 {
+		return "", nil
+	}
+	lead := 0
+	for lead < len(messages) && messages[lead].Role == "developer" {
+		lead++
+	}
+	if lead == len(messages) {
+		lead--
+	}
+	if lead == 0 {
+		rest := make([]responsesInputMessage, len(messages))
+		copy(rest, messages)
+		return "", rest
+	}
+	parts := make([]string, 0, lead)
+	for _, msg := range messages[:lead] {
+		var b strings.Builder
+		for _, block := range msg.Content {
+			b.WriteString(block.Text)
+		}
+		parts = append(parts, b.String())
+	}
+	rest := make([]responsesInputMessage, len(messages[lead:]))
+	copy(rest, messages[lead:])
+	return strings.Join(parts, "\n\n"), rest
+}
+
 func sectionMessagePrefixHash(request llmmodels.ProviderRequest) string {
 	prefix, _ := json.Marshal(sectionMessages(request, true)) // concrete strings only
 	sum := sha256.Sum256(prefix)
@@ -107,7 +140,7 @@ func responsesPromptCacheKey(request llmmodels.ProviderRequest) string {
 		RawText      bool
 		Reasoning    string
 		PrefixHash   string
-	}{"workorch.section-cache", request.WorkspaceID, request.Config.ID, request.Model, responsesCacheSchemaScope(request), request.SchemaFormat, request.Config.Capabilities.JSONSchemaResponse, request.RawTextOutput, request.ReasoningEffort, sectionMessagePrefixHash(request)})
+	}{"workorch.section-cache.instructions", request.WorkspaceID, request.Config.ID, request.Model, responsesCacheSchemaScope(request), request.SchemaFormat, request.Config.Capabilities.JSONSchemaResponse, request.RawTextOutput, request.ReasoningEffort, sectionMessagePrefixHash(request)})
 	sum := sha256.Sum256(identity)
 	var uuid [16]byte
 	copy(uuid[:], sum[:16])
@@ -151,10 +184,10 @@ func responsesCacheSchemaScope(request llmmodels.ProviderRequest) string {
 	return "exact-schema:" + request.Schema
 }
 
-func responsesWireInputForRequest(request *llmmodels.ProviderRequest) json.RawMessage {
+func responsesWirePayloadForRequest(request *llmmodels.ProviderRequest) (string, json.RawMessage) {
 	if !usesSectionMessages(*request) {
 		wire, _ := json.Marshal(responsesInputForRequest(request))
-		return wire
+		return "", wire
 	}
 	// Recompute from actual content; caller-supplied hashes/plans never select
 	// the wire cache identity. The shared budget is owner-local audit metadata.
@@ -164,12 +197,17 @@ func responsesWireInputForRequest(request *llmmodels.ProviderRequest) json.RawMe
 	for _, s := range request.PromptContext.Sections {
 		request.ContextBudget.IncludedSections = append(request.ContextBudget.IncludedSections, s.ID)
 	}
+	var messages []responsesInputMessage
 	if len(request.FrozenSectionMessages) > 0 {
-		return append(json.RawMessage(nil), request.FrozenSectionMessages...)
+		if json.Unmarshal(request.FrozenSectionMessages, &messages) != nil {
+			return "", append(json.RawMessage(nil), request.FrozenSectionMessages...)
+		}
+	} else {
+		messages = sectionMessages(*request, false)
 	}
-	messages := sectionMessages(*request, false)
-	wire, _ := json.Marshal(messages)
-	return wire
+	instructions, inputMessages := splitResponsesSectionMessages(messages)
+	wire, _ := json.Marshal(inputMessages)
+	return instructions, wire
 }
 
 // Return the exact complete work prefix; content has its own earlier boundary.

@@ -1924,15 +1924,29 @@ func %s(t *testing.T) {
 			t.Fatalf("unsatisfying correction escaped its original bound: failure=%+v", completed.Facts.Failure)
 		}
 		rejected := 0
+		capAttempt0Corrections := 0
 		for _, attempt := range completed.CandidateAttempts {
+			attemptCapRejected := false
 			for _, fact := range attempt.Feasibilities {
 				if fact.InputStructure != nil && fact.InputStructure.Code == "validation_input_review_capacity_exceeded" {
+					if fact.Observation == nil || fact.Observation.CandidateConstraintViolation == nil ||
+						fact.Observation.CandidateConstraintViolation.ActualShape != runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded {
+						t.Fatalf("capacity violation lost exact ActualShape: %+v", fact.Observation)
+					}
 					rejected++
+					attemptCapRejected = true
 				}
 			}
+			if attemptCapRejected && attempt.Attempt == 0 {
+				if attempt.Correction == nil || attempt.Correction.Witness == nil ||
+					attempt.Correction.Witness.RejectedValue != string(runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded) {
+					t.Fatalf("attempt 0 correction witness lost capacity RejectedValue: %+v", attempt.Correction)
+				}
+				capAttempt0Corrections++
+			}
 		}
-		if rejected != 2 {
-			t.Fatalf("capacity correction did not retain both owner observations: %d", rejected)
+		if rejected != 2 || capAttempt0Corrections != 1 {
+			t.Fatalf("capacity correction did not retain both owner observations and attempt-0 witness: rejected=%d attempt0=%d", rejected, capAttempt0Corrections)
 		}
 	}
 	if options.SequentialProjectFailures {

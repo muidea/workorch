@@ -3,6 +3,7 @@ package specifications
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,7 +73,8 @@ func TestAuthoringBuilderMappingHTTPOutputContract(t *testing.T) {
 							assertStrictAuthoringWireSchema(t, schemaMap, command.name)
 						}
 					}
-					encoded, _ := json.Marshal(body["input"])
+					encodedInput, _ := json.Marshal(body["input"])
+					combinedWire := fmt.Sprint(body["instructions"]) + "\n" + string(encodedInput)
 					requiredField := "CandidateItemRef"
 					if command.name == "review" {
 						requiredField = "SourceItemRefs"
@@ -80,7 +82,7 @@ func TestAuthoringBuilderMappingHTTPOutputContract(t *testing.T) {
 					if command.name == "derivation" {
 						requiredField = "AdditionalItems"
 					}
-					if !strings.Contains(string(encoded), requiredField) || !strings.Contains(string(encoded), "additionalProperties") {
+					if !strings.Contains(combinedWire, requiredField) || !strings.Contains(combinedWire, "additionalProperties") {
 						t.Error("full stable output contract missing")
 					}
 					w.Header().Set("Content-Type", "application/json")

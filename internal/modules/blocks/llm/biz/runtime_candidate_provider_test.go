@@ -1830,9 +1830,9 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if scope := responsesCacheSchemaScope(compact); scope != "runtime/operations-schema" {
 				t.Fatalf("v2 exact contract scope = %s", scope)
 			}
-			first := responsesWireInputForRequest(&compact)
-			second := responsesWireInputForRequest(&compact)
-			if !bytes.Equal(first, second) {
+			firstInstr, first := responsesWirePayloadForRequest(&compact)
+			secondInstr, second := responsesWirePayloadForRequest(&compact)
+			if firstInstr != secondInstr || !bytes.Equal(first, second) {
 				t.Fatal("identical snapshot rendering drifted")
 			}
 			if compact.ContextBudget.PromptRenderer != "workorch.runtime_candidate_prompt" {
@@ -2971,6 +2971,101 @@ func testRuntimeCandidateOwnerConstraintProjection(t *testing.T, kind, variant, 
 	} {
 		if strings.Contains(encoded, forbidden) {
 			t.Fatalf("owner-constraint C4 leaked %q: %s", forbidden, encoded)
+		}
+	}
+}
+
+func TestRuntimeCandidateRetryProjectsInputCapacityBoundsOnlyInC4WithoutStablePrefixDrift(t *testing.T) {
+	rev := inputRevisionProviderFixture(t)
+	constraint := runtimecontract.RuntimeInputStructureConstraint("newText")
+	targetRef := rev.InputTargetRefs[0]
+	decision := runtimecontract.RuntimeDecision{
+		State: runtimecontract.ConvergenceStateNeedStateChange,
+		RequiredOutput: runtimecontract.RequiredOutputContract{
+			AcceptedKinds:             []string{runtimecontract.StepKindFileEdit},
+			AcceptedOperationVariants: []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileEdit}},
+			AcceptedEffectScopes:      []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes:      []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			TargetRefs:                []string{targetRef},
+			RequiredOperationSequence: []runtimecontract.RuntimeRequiredOperationVariant{{
+				RequirementID: "revise-input",
+				Kind:          runtimecontract.StepKindFileEdit,
+				TargetRef:     targetRef,
+			}},
+		},
+	}
+	binding := &runtimecontract.RuntimeImplementationWorkingBinding{
+		IntentBinding: &runtimecontract.RuntimeImplementationWorkIntentBinding{
+			Source: runtimecontract.RuntimeImplementationWorkPurposeChoice{ScopeRequestID: "scope-cap"},
+			Intent: &runtimecontract.RuntimeImplementationIntent{ContentHash: "content-hash-cap"},
+		},
+		InputRevision: rev.Clone(),
+	}
+	binding.Hash = runtimecontract.StableRuntimeImplementationWorkingBindingHash(*binding)
+	manifest := runtimeCandidateManifestForSchema(t, decision, nil)
+	manifest.Bindings = nil
+	manifest.MaxOperationCount = len(manifest.RequiredOperationSequence)
+	manifest.ImplementationWorkingBinding = binding
+	manifest.Operations[0].InputRevision = rev
+	manifest.Operations[0].OwnerModuleID = rev.OwnerModuleID
+	for index := range manifest.Operations[0].BindingAuthorizations {
+		manifest.Operations[0].BindingAuthorizations[index].AllowedBindingRefs = nil
+	}
+	manifest.Operations[0].CandidateConstraints = append(manifest.Operations[0].CandidateConstraints, constraint)
+	manifest = manifest.Normalized()
+	manifest.Hash = runtimecontract.StableRuntimeCandidateContractManifestHash(manifest)
+
+	outputBefore := runtimeCandidateOutputContractForTest(t, manifest)
+	definition := runtimecontract.RuntimeDefinitionContext{
+		StartupInputHash: "startup-input-capacity-constraint", Revision: "definition-cap-1",
+		GoalID: "goal-1", GoalDefinition: "goal", DoDID: "dod-1", DoDDefinition: "dod",
+	}
+	execution := runtimecontract.RuntimeExecutionContract{StateChangePolicy: runtimecontract.RuntimeStateChangeMustProduce}
+	prefixBefore := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, execution)
+
+	objectives := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionConformOwnerConstraint}
+	witness := runtimecontract.RuntimeCandidateCorrectionWitness{
+		Dimension:        runtimecontract.RuntimeCandidateCorrectionWitnessOwnerConstraint,
+		OperationKind:    runtimecontract.StepKindFileEdit,
+		Path:             "$.operations[0].parameters[name=newText]",
+		ConstraintRef:    constraint.Ref,
+		RejectedValue:    string(runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded),
+		AlternativeValue: string(constraint.RequiredShape),
+	}
+	observation := runtimecontract.RuntimeCandidateCorrectionObservation{
+		Class:      runtimecontract.RuntimeCandidateFailureClassContract,
+		Code:       "candidate_owner_constraint_nonconformant",
+		Signature:  "candidate-input-capacity-exceeded",
+		TargetRefs: []string{targetRef},
+		Diagnostic: &runtimecontract.RuntimeCandidateFailureDiagnostic{
+			OperationID: "edit-1", Path: witness.Path, Actual: witness.RejectedValue,
+			ConstraintRef: witness.ConstraintRef, RequiredShape: witness.AlternativeValue,
+			ManifestHash: manifest.Hash, Objectives: objectives,
+		},
+		SealedCorrectionHash: runtimecontract.StableRuntimeCandidateSealedCorrectionHash(manifest.Hash, objectives, &witness),
+	}
+	correction := llmmodels.RuntimeCandidateCorrectionInput{ManifestHash: manifest.Hash, Objectives: objectives, Witness: witness}
+	if err := correction.ValidateAgainstObservation(manifest, observation); err != nil {
+		t.Fatal(err)
+	}
+	retry := runtimeCandidateRetryForManifest(1, &observation, manifest, &correction)
+	if retry == nil {
+		t.Fatal("input-capacity retry projection is nil")
+	}
+	outputAfter := runtimeCandidateOutputContractForTest(t, manifest)
+	prefixAfter := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, execution)
+	if !reflect.DeepEqual(outputBefore, outputAfter) || prefixBefore == "" || prefixBefore != prefixAfter {
+		t.Fatalf("input-capacity C4 projection changed C3/stable prefix: before=%q after=%q", prefixBefore, prefixAfter)
+	}
+	for _, want := range []string{"currentBytes=", "maxCorpusBytes=", "remainingBytes=", "maxPostimageBytes=", targetRef, "Consolidate or deduplicate"} {
+		if !strings.Contains(retry.Instruction, want) {
+			t.Fatalf("retry instruction missing %q: %s", want, retry.Instruction)
+		}
+	}
+	neutralGuidance := strings.ReplaceAll(retry.Instruction, targetRef, "<target>")
+	for _, forbidden := range []string{"_test.go", "go test"} {
+		if strings.Contains(neutralGuidance, forbidden) {
+			t.Fatalf("core retry instruction leaked Go token %q: %s", forbidden, neutralGuidance)
 		}
 	}
 }

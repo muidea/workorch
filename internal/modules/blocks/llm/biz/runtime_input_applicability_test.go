@@ -98,10 +98,17 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 	hash := rc.RuntimeValidationInputContentHash(body)
 	contexts := []runtimeValidationGenerationContextProjection{{Context: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{{TargetRef: "a", ContentHash: hash, Content: body}}}}}
 	source := runtimeCandidateExecutionTailProjection{ImplementationWorkContent: &rc.RuntimeCandidateWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: "a", ContentHash: hash, Content: body}}}}
+	compactedSources := func() []runtimeChangeReviewBodySource {
+		var s runtimeCandidateSharedContextProjection
+		s.ValidationGenerationContexts = contexts
+		compactRuntimeCandidateSharedFiles(&s, nil)
+		return runtimeCandidateSharedFileBodySources(s.SharedFiles)
+	}
 	makePrompt := func() *models.PromptContext {
 		var p runtimeCandidateAuthorityProjection
 		p.ValidationGenerationContexts = contexts
 		shared, volatile := splitRuntimeCandidateAuthorityContext(p)
+		compactRuntimeCandidateSharedFiles(&shared, nil)
 		sharedRaw, _ := json.Marshal(shared)
 		authRaw, _ := json.Marshal(struct {
 			Context        runtimeCandidateVolatileContextProjection `json:"context"`
@@ -121,7 +128,7 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 	for _, change := range []string{"none", "missing", "duplicate", "scope", "hash", "text", "mixed", "rule"} {
 		t.Run(change, func(t *testing.T) {
 			tail := clone()
-			compactRuntimeCandidateWorkFiles(&tail, runtimeCandidateAuthorityBodySources(runtimeCandidateOutputContractProjection{}, contexts))
+			compactRuntimeCandidateWorkFiles(&tail, compactedSources())
 			if len(tail.WorkFileRefs) != 1 || tail.ImplementationWorkContent.Snapshots[0].Content != "" {
 				t.Fatal("exact duplicate not shared")
 			}
@@ -132,7 +139,7 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 			case "duplicate":
 				tail.WorkFileRefs = append(tail.WorkFileRefs, tail.WorkFileRefs[0])
 			case "scope":
-				tail.WorkFileRefs[0].Source = "C3.runtime-shared-context.validationGenerationContexts[1].context.Files[0].content"
+				tail.WorkFileRefs[0].Source = "C3.runtime-shared-context.sharedFiles[1].content"
 			case "hash":
 				tail.ImplementationWorkContent.Snapshots[0].ContentHash = "foreign"
 			case "text":
@@ -159,12 +166,12 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 	}
 	tail := clone()
 	tail.ImplementationWorkContent.Snapshots[0].Content = "different before image"
-	compactRuntimeCandidateWorkFiles(&tail, runtimeCandidateAuthorityBodySources(runtimeCandidateOutputContractProjection{}, contexts))
+	compactRuntimeCandidateWorkFiles(&tail, compactedSources())
 	if len(tail.WorkFileRefs) != 0 {
 		t.Fatal("different before image shared by target/hash alone")
 	}
 	tail = clone()
-	compactRuntimeCandidateWorkFiles(&tail, runtimeCandidateAuthorityBodySources(runtimeCandidateOutputContractProjection{}, contexts))
+	compactRuntimeCandidateWorkFiles(&tail, compactedSources())
 	raw, _ := json.Marshal(tail)
 	prompt := makePrompt()
 	section := models.PromptSection{ID: "C4.execution-tail", Content: string(raw)}

@@ -154,6 +154,13 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 	case "C3.runtime-shared-context":
 		var shared runtimeCandidateSharedContextProjection
 		if json.Unmarshal([]byte(s.Content), &shared) == nil {
+			recomputeExpanded := false
+			for _, g := range shared.ValidationGenerationContexts {
+				m.LocalReferences += len(g.FileRefs)
+			}
+			if len(shared.SharedFiles) > 0 && expandRuntimeCandidateGenerationFileRefs(shared.ValidationGenerationContexts, runtimeCandidateSharedFileBodySources(shared.SharedFiles), nil) == nil {
+				recomputeExpanded = true
+			}
 			if shared.ChangeReview != nil {
 				refsCount := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
 				if refsCount != 0 {
@@ -162,10 +169,13 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 						shared.ChangeReview.RuntimeChangeReviewContext = expanded
 						shared.ChangeReview.BaselineRefs = nil
 						shared.ChangeReview.ValueRefs = nil
-						if raw, err := json.Marshal(shared); err == nil {
-							m.ExpandedBytes = len(raw)
-						}
+						recomputeExpanded = true
 					}
+				}
+			}
+			if recomputeExpanded && m.LocalReferences > 0 {
+				if raw, err := json.Marshal(shared); err == nil {
+					m.ExpandedBytes = len(raw)
 				}
 			}
 			work := shared.RequiredState == rc.ConvergenceStateNeedStateChange
@@ -186,24 +196,27 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			Transaction    json.RawMessage                           `json:"transaction,omitempty"`
 		}
 		if json.Unmarshal([]byte(s.Content), &p) == nil {
-			mergedPtr, _, _, mergeErr := runtimeCandidateAuthorityFromPrompt(prompt)
-			hasMerged := mergeErr == nil && mergedPtr != nil
+			sharedFiles, mergedPtr, _, hasC3, mergeErr := runtimeCandidateAuthorityFromPrompt(prompt)
+			hasMerged := mergeErr == nil && hasC3 && mergedPtr != nil
 			var merged runtimeCandidateAuthorityProjection
 			if hasMerged {
 				merged = *mergedPtr
 			}
+			sharedSources := runtimeCandidateSharedFileBodySources(sharedFiles)
 			recomputeExpanded := false
+			inputRevRefs := 0
 			for oi := range p.OutputContract.OperationContracts {
 				if rev := p.OutputContract.OperationContracts[oi].InputRevision; rev != nil {
-					m.LocalReferences += len(rev.FileRefs)
+					inputRevRefs += len(rev.FileRefs)
 				}
 			}
-			if m.LocalReferences != 0 && hasMerged && expandRuntimeCandidateInputRevisionFiles(&p.OutputContract, merged.ValidationGenerationContexts) == nil {
+			m.LocalReferences += inputRevRefs
+			if inputRevRefs != 0 && hasMerged && expandRuntimeCandidateInputRevisionFileRefs(&p.OutputContract, sharedSources, nil) == nil {
 				recomputeExpanded = true
 			}
 			if len(p.Context.Resources.TargetSnapshotRefs) != 0 && hasMerged {
 				m.LocalReferences += len(p.Context.Resources.TargetSnapshotRefs)
-				if expandRuntimeCandidateAuthorityTargetSnapshots(&merged, p.OutputContract) == nil {
+				if expandRuntimeCandidateAuthorityTargetSnapshots(&merged, sharedSources) == nil {
 					p.Context.Resources = merged.Resources
 					p.Context.Resources.TargetSnapshotRefs, p.Context.Resources.TargetSnapshotReferenceRule = nil, ""
 					recomputeExpanded = true
@@ -237,7 +250,7 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			changeReviewReason := "exact_current_target_mutation_corpus"
 			reviewExpanded := len(p.ChangeReviewFileRefs) == 0 && len(p.ChangeReviewBaselineRefs) == 0 && len(p.ChangeReviewValueRefs) == 0
 			if _, authority, sharedRaw, _, err := parseRuntimeSemanticC3FromPrompt(prompt); err == nil {
-				if p.ChangeReview == nil && (authority.WorkContext == nil || (authority.PlanStep == rc.RuntimeSemanticPlanStepCoverageOrder && authority.Manifest.ImplementationPurpose == nil)) {
+				if p.ChangeReview == nil && (authority.WorkContext == nil || authority.PlanStep != rc.RuntimeSemanticPlanStepCoverageOrder || authority.Manifest.ImplementationPurpose == nil) {
 					changeReviewReason = "non_work_review_semantic_stage_excludes_change_review"
 				}
 				reviewSources := semanticSharedFileBodySourcesFromJSON(sharedRaw)

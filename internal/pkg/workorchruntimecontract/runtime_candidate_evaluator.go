@@ -149,7 +149,7 @@ func (w RuntimeCandidateCorrectionWitness) Validate() error {
 			return fmt.Errorf("owner-constraint candidate correction witness requires kind, path, constraint and a bounded different shape")
 		}
 		switch RuntimeOperationCandidateActualShape(w.RejectedValue) {
-		case RuntimeOperationCandidateActualShapeInputStructureInvalid, RuntimeOperationCandidateActualShapeInvalidSyntax,
+		case RuntimeOperationCandidateActualShapeInputStructureInvalid, RuntimeOperationCandidateActualShapeInputCapacityExceeded, RuntimeOperationCandidateActualShapeInvalidSyntax,
 			RuntimeOperationCandidateActualShapeTargetMismatch,
 			RuntimeOperationCandidateActualShapeTargetModeMismatch,
 			RuntimeOperationCandidateActualShapeObservedTargetContextMismatch:

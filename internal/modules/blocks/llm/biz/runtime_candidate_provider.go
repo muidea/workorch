@@ -145,6 +145,9 @@ func (m *Biz) GenerateCandidate(ctx context.Context, request llmmodels.RuntimeCa
 		submitted := execution.Submitted
 		if budgetSnapshot != nil {
 			budgetSnapshot.ProviderSubmitted = submitted
+			if completion.Usage != nil {
+				budgetSnapshot.ActualTokens = completion.Usage.TotalTokens
+			}
 		}
 		failureClass := runtimeCandidateProviderFailureClass(err, submitted)
 		responseBytes := max(completion.ResponseBytes, providerResponseBytesFromError(err))
@@ -170,8 +173,13 @@ func (m *Biz) GenerateCandidate(ctx context.Context, request llmmodels.RuntimeCa
 			WireSchemaHash:       wireSchemaHash,
 			RequestBytes:         audit.RequestBytes,
 		}, completion.WireObservation, completion.ResponseBytes, err)
+		var errUsage *llmaudit.ProviderUsage
+		if completion.Usage != nil {
+			cloned := *completion.Usage
+			errUsage = &cloned
+		}
 		return llmmodels.RuntimeCandidateGenerationResult{
-			RequestID: requestID, Audit: audit, Status: llmmodels.RuntimeCandidateStatusFailed,
+			RequestID: requestID, Usage: errUsage, Audit: audit, Status: llmmodels.RuntimeCandidateStatusFailed,
 			FailureClass: string(failureClass), FailureReason: err.Error(), PrerequisiteStale: stale,
 		}, err
 	}

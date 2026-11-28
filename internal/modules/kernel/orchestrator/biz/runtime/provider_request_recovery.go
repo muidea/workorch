@@ -21,6 +21,7 @@ type RuntimeProviderRequestRecoveryInput struct {
 	Message            string
 	OriginalDiagnostic *runtimecontract.RuntimeOriginalDiagnostic
 	ObservedAt         string
+	RetryAfterSeconds  int64
 }
 
 // RuntimeProviderRequestRecoveryFact carries both the observed recoverable
@@ -28,11 +29,12 @@ type RuntimeProviderRequestRecoveryInput struct {
 // only when the sealed guard is exhausted, but computing it before mutation
 // keeps operations and semantic-plan recovery on one normalization path.
 type RuntimeProviderRequestRecoveryFact struct {
-	DocumentKind     runtimecontract.RuntimeProviderDocumentKind
-	TransportOutcome *runtimecontract.RuntimeCandidateRequestOutcome
-	DocumentFraming  *runtimecontract.RuntimeProviderDocumentFraming
-	ObservedAt       string
-	Terminal         RuntimeProviderRequestTerminalFact
+	DocumentKind      runtimecontract.RuntimeProviderDocumentKind
+	TransportOutcome  *runtimecontract.RuntimeCandidateRequestOutcome
+	DocumentFraming   *runtimecontract.RuntimeProviderDocumentFraming
+	ObservedAt        string
+	RetryAfterSeconds int64
+	Terminal          RuntimeProviderRequestTerminalFact
 }
 
 // NormalizeRuntimeProviderRequestRecovery is the single recovery normalizer
@@ -56,15 +58,19 @@ func NormalizeRuntimeProviderRequestRecovery(input RuntimeProviderRequestRecover
 		if _, err := time.Parse(time.RFC3339Nano, input.ObservedAt); err != nil {
 			return RuntimeProviderRequestRecoveryFact{}, common.ErrInvalidArgument
 		}
+		if input.RetryAfterSeconds < 0 {
+			return RuntimeProviderRequestRecoveryFact{}, common.ErrInvalidArgument
+		}
 		outcome := input.TransportOutcome.Normalized()
 		if err := outcome.Validate(); err != nil || outcome.Class != runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient || outcome.Code == "" || outcome.Signature == "" || input.Message == "" {
 			return RuntimeProviderRequestRecoveryFact{}, common.ErrInvalidArgument
 		}
 		diagnostic := input.OriginalDiagnostic.CloneOriginal()
-		if !providerTransientRecoveryIdentityMatches(outcome, diagnostic) || strings.TrimSpace(diagnostic.OriginalMessage) != input.Message {
+		if !providerTransientRecoveryIdentityMatches(outcome, diagnostic) || strings.TrimSpace(diagnostic.OriginalMessage) != input.Message || input.RetryAfterSeconds != diagnostic.RetryAfterSeconds {
 			return RuntimeProviderRequestRecoveryFact{}, common.ErrInvalidArgument
 		}
 		fact.TransportOutcome = &outcome
+		fact.RetryAfterSeconds = input.RetryAfterSeconds
 		terminalInput.OutcomeClass = runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient
 		terminalInput.TerminalCode = "provider_transport_exhausted"
 		terminalInput.TerminalSignature = "provider-transport-exhausted"
@@ -75,7 +81,7 @@ func NormalizeRuntimeProviderRequestRecovery(input RuntimeProviderRequestRecover
 		terminalInput.Message = input.Message
 		terminalInput.OriginalDiagnostic = diagnostic
 	} else {
-		if input.ObservedAt != "" {
+		if input.ObservedAt != "" || input.RetryAfterSeconds != 0 {
 			return RuntimeProviderRequestRecoveryFact{}, common.ErrInvalidArgument
 		}
 		framing := input.DocumentFraming.Normalized()
@@ -120,8 +126,11 @@ func (f RuntimeProviderRequestRecoveryFact) Validate() error {
 		if _, err := time.Parse(time.RFC3339Nano, f.ObservedAt); err != nil {
 			return common.ErrInvalidArgument
 		}
+		if f.RetryAfterSeconds < 0 {
+			return common.ErrInvalidArgument
+		}
 		outcome := f.TransportOutcome.Normalized()
-		if err := outcome.Validate(); err != nil || outcome.Class != runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient || outcome.Code == "" || outcome.Signature == "" || f.Terminal.RequestOutcome != outcome || !providerTransientRecoveryIdentityMatches(outcome, f.Terminal.Failure.OriginalDiagnostic) || strings.TrimSpace(f.Terminal.Failure.OriginalDiagnostic.OriginalMessage) != strings.TrimSpace(f.Terminal.Failure.Message) {
+		if err := outcome.Validate(); err != nil || outcome.Class != runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient || outcome.Code == "" || outcome.Signature == "" || f.Terminal.RequestOutcome != outcome || !providerTransientRecoveryIdentityMatches(outcome, f.Terminal.Failure.OriginalDiagnostic) || strings.TrimSpace(f.Terminal.Failure.OriginalDiagnostic.OriginalMessage) != strings.TrimSpace(f.Terminal.Failure.Message) || f.RetryAfterSeconds != f.Terminal.Failure.OriginalDiagnostic.RetryAfterSeconds {
 			return common.ErrInvalidArgument
 		}
 		expectedCode := "provider_transport_exhausted"
@@ -135,7 +144,7 @@ func (f RuntimeProviderRequestRecoveryFact) Validate() error {
 		}
 		return nil
 	}
-	if f.ObservedAt != "" {
+	if f.ObservedAt != "" || f.RetryAfterSeconds != 0 {
 		return common.ErrInvalidArgument
 	}
 	framing := f.DocumentFraming.Normalized()
@@ -236,19 +245,23 @@ func (c *planningTransactionComponent) coordinateProviderRequestRecovery(ctx con
 		if updated.TransportOutcomes > runtimecontract.DefaultMaxProviderTransportAttemptsPerRequest {
 			terminal = true
 		} else {
-			ledger, consumed, consumeErr := consumeRecoveryBudget(aggregate.Facts.Recovery, runtimecontract.RuntimeRecoveryBudgetProviderTransport, aggregate.Facts.RecoveryPolicy)
-			if consumeErr != nil {
-				return RuntimeAggregate{}, consumeErr
+			dueAt, exceeded, dueErr := runtimecontract.RuntimeProviderTransportRetryDueAtWithRetryAfter(fact.ObservedAt, updated.TransportOutcomes, fact.RetryAfterSeconds)
+			if dueErr != nil {
+				return RuntimeAggregate{}, dueErr
 			}
-			if consumed {
-				aggregate.Facts.Recovery = ledger
-				dueAt, dueErr := runtimecontract.RuntimeProviderTransportRetryDueAt(fact.ObservedAt, updated.TransportOutcomes)
-				if dueErr != nil {
-					return RuntimeAggregate{}, dueErr
-				}
-				updated.TransportRetryDueAt = dueAt
-			} else {
+			if exceeded {
 				terminal = true
+			} else {
+				ledger, consumed, consumeErr := consumeRecoveryBudget(aggregate.Facts.Recovery, runtimecontract.RuntimeRecoveryBudgetProviderTransport, aggregate.Facts.RecoveryPolicy)
+				if consumeErr != nil {
+					return RuntimeAggregate{}, consumeErr
+				}
+				if consumed {
+					aggregate.Facts.Recovery = ledger
+					updated.TransportRetryDueAt = dueAt
+				} else {
+					terminal = true
+				}
 			}
 		}
 	} else {
@@ -355,7 +368,8 @@ func providerRequestRecoveryDuplicateApplied(aggregate RuntimeAggregate, session
 		if fact.DocumentFraming != nil {
 			return session.LastDocumentFraming != nil && session.LastDocumentFraming.Normalized() == fact.DocumentFraming.Normalized() && session.ExpectedDocument != nil && session.DocumentRecoveryOutcomes > session.ExpectedDocument.MaxRecoveryAttempts
 		}
-		return session.TransportOutcomes > 0 && (session.TransportOutcomes > runtimecontract.DefaultMaxProviderTransportAttemptsPerRequest || aggregate.Facts.Recovery.Used(runtimecontract.RuntimeRecoveryBudgetProviderTransport) >= aggregate.Facts.RecoveryPolicy.Limit(runtimecontract.RuntimeRecoveryBudgetProviderTransport))
+		_, retryAfterExceeded, _ := runtimecontract.RuntimeProviderTransportRetryDueAtWithRetryAfter(fact.ObservedAt, max(session.TransportOutcomes, 1), fact.RetryAfterSeconds)
+		return session.TransportOutcomes > 0 && (session.TransportOutcomes > runtimecontract.DefaultMaxProviderTransportAttemptsPerRequest || retryAfterExceeded || aggregate.Facts.Recovery.Used(runtimecontract.RuntimeRecoveryBudgetProviderTransport) >= aggregate.Facts.RecoveryPolicy.Limit(runtimecontract.RuntimeRecoveryBudgetProviderTransport))
 	}
 	if fact.TransportOutcome != nil {
 		return session.State == runtimecontract.RuntimeCandidateRequestSessionTransportPending && session.LastOutcome == fact.TransportOutcome.Normalized()

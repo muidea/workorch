@@ -122,6 +122,7 @@ type RuntimeOriginalDiagnostic struct {
 	OmittedReason      string                             `json:"omittedReason,omitempty"`
 	Truncated          bool                               `json:"truncated,omitempty"`
 	Redacted           bool                               `json:"redacted,omitempty"`
+	RetryAfterSeconds  int64                              `json:"retryAfterSeconds,omitempty"`
 	// The following typed observations preserve safe producer facts required by
 	// the Orchestrator reducer. They are diagnostic detail, never an outcome,
 	// retry, target authorization, or transition instruction.
@@ -203,13 +204,14 @@ func (f RuntimeFeedback) Validate() error {
 func RuntimeFeedbackFromCandidateFailure(scope RuntimeFeedbackScope, domain RuntimeFeedbackDomain, category RuntimeFeedbackCategory, ownerModuleID string, failure RuntimeCandidateFailure) (RuntimeFeedback, error) {
 	scope = scope.normalized()
 	diagnostic := &RuntimeOriginalDiagnostic{
-		SchemaVersion:   RuntimeOriginalDiagnosticSchemaCurrent,
-		OwnerModuleID:   strings.TrimSpace(ownerModuleID),
-		OriginalClass:   string(failure.Class),
-		OriginalCode:    failure.Code,
-		OriginalMessage: failure.Reason,
-		Signature:       failure.Signature,
-		TargetRefs:      append([]string(nil), failure.TargetRefs...),
+		SchemaVersion:     RuntimeOriginalDiagnosticSchemaCurrent,
+		OwnerModuleID:     strings.TrimSpace(ownerModuleID),
+		OriginalClass:     string(failure.Class),
+		OriginalCode:      failure.Code,
+		OriginalMessage:   failure.Reason,
+		Signature:         failure.Signature,
+		RetryAfterSeconds: failure.RetryAfterSeconds,
+		TargetRefs:        append([]string(nil), failure.TargetRefs...),
 	}
 	if failure.Diagnostic != nil {
 		diagnostic.OperationID = failure.Diagnostic.OperationID
@@ -339,6 +341,9 @@ func StableRuntimeFeedbackHash(feedback RuntimeFeedback) string {
 }
 
 func writeRuntimeOriginalDiagnosticTypedFactsHash(h interface{ Write([]byte) (int, error) }, diagnostic *RuntimeOriginalDiagnostic) {
+	if diagnostic.RetryAfterSeconds != 0 {
+		writeHashString(h, fmt.Sprintf("retry-after:%d", diagnostic.RetryAfterSeconds))
+	}
 	writeRuntimeValidationInputReviewFeedbackHash(h, diagnostic.ValidationInputReviews)
 	if diagnostic.TargetObservation == nil {
 		writeHashString(h, "target-observation:nil")
@@ -522,6 +527,9 @@ func (d *RuntimeOriginalDiagnostic) Validate() error {
 	}
 	if canonical.DetailsBytes < 0 {
 		return fmt.Errorf("original diagnostic details bytes cannot be negative")
+	}
+	if canonical.RetryAfterSeconds < 0 {
+		return fmt.Errorf("original diagnostic retry after seconds cannot be negative")
 	}
 	if canonical.DetailsRef != "" && canonical.DetailsHash == "" {
 		return fmt.Errorf("original diagnostic details ref requires details hash")

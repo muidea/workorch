@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,8 @@ const (
 	providerResponseMediaTypeJSON        = "application/json"
 	providerResponseMediaTypeEventStream = "text/event-stream"
 	providerFinalOutputMissingCode       = "final_output_missing"
+	maxProviderRetryAfterBodyBytes       = 64 * 1024
+	maxProviderRetryAfterClamp           = 365 * 24 * time.Hour
 )
 
 var (
@@ -42,11 +46,12 @@ var (
 	errProviderRequestHardDeadline = errors.New("provider request hard deadline exceeded")
 )
 
-// ProviderHTTPStatusError 保持 audit-safe 状态码；文档调用的响应原文
+// ProviderHTTPStatusError 保持 audit-safe 状态码与有界冷却期；文档调用的响应原文
 // 通过独立的受限 WireObservation 保全，不混入错误字符串。
 type ProviderHTTPStatusError struct {
 	StatusCode int
 	Body       string
+	RetryAfter time.Duration
 }
 
 // ProviderProtocolError marks a response/framing/security defect after the
@@ -318,6 +323,164 @@ func (e *ProviderHTTPStatusError) RuntimeProviderFailureIdentity() (string, stri
 	return code, strings.ReplaceAll(code, "_", "-")
 }
 
+// RuntimeProviderRetryAfterSeconds returns the positive ceiling seconds extracted
+// from an HTTP 429/503 response, or 0 when no cooling duration was supplied.
+func (e *ProviderHTTPStatusError) RuntimeProviderRetryAfterSeconds() int64 {
+	if e == nil || e.RetryAfter <= 0 {
+		return 0
+	}
+	secs := (e.RetryAfter + time.Second - 1) / time.Second
+	if secs < 1 {
+		return 1
+	}
+	return int64(secs)
+}
+
+func clampPositiveRetryAfterSeconds(secs float64) time.Duration {
+	if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 {
+		return 0
+	}
+	ceilSecs := math.Ceil(secs)
+	maxSecs := float64(maxProviderRetryAfterClamp / time.Second)
+	if ceilSecs >= maxSecs {
+		return maxProviderRetryAfterClamp
+	}
+	return time.Duration(int64(ceilSecs)) * time.Second
+}
+
+func clampPositiveRetryAfterDuration(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	if d >= maxProviderRetryAfterClamp {
+		return maxProviderRetryAfterClamp
+	}
+	return d
+}
+
+func retryAfterFloatFromJSONValue(val any) (float64, bool) {
+	switch typed := val.(type) {
+	case json.Number:
+		f, err := typed.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	case float64:
+		if math.IsNaN(typed) || math.IsInf(typed, 0) {
+			return 0, false
+		}
+		return typed, true
+	case string:
+		raw := strings.TrimSpace(typed)
+		if raw == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	default:
+		return 0, false
+	}
+}
+
+func parseProviderRetryAfterJSONObject(obj map[string]any, now time.Time) time.Duration {
+	for _, key := range []string{"retry_after", "retry_after_seconds", "resets_in_seconds"} {
+		val, ok := obj[key]
+		if !ok || val == nil {
+			continue
+		}
+		if secs, valid := retryAfterFloatFromJSONValue(val); valid && secs > 0 {
+			return clampPositiveRetryAfterSeconds(secs)
+		}
+	}
+	if val, ok := obj["resets_at"]; ok && val != nil {
+		if str, isStr := val.(string); isStr {
+			raw := strings.TrimSpace(str)
+			if raw != "" {
+				if target, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+					if target.After(now) {
+						return clampPositiveRetryAfterDuration(target.Sub(now))
+					}
+					return 0
+				}
+			}
+		}
+		if unixSecs, valid := retryAfterFloatFromJSONValue(val); valid && unixSecs > 0 {
+			nowUnix := float64(now.Unix()) + float64(now.Nanosecond())/1e9
+			if unixSecs > nowUnix {
+				return clampPositiveRetryAfterSeconds(unixSecs - nowUnix)
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
+func parseProviderRetryAfter(header http.Header, body []byte, now time.Time) time.Duration {
+	if header != nil {
+		if raw := strings.TrimSpace(header.Get("Retry-After")); raw != "" {
+			if secs, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(secs) && !math.IsInf(secs, 0) {
+				if secs <= 0 {
+					return 0
+				}
+				return clampPositiveRetryAfterSeconds(secs)
+			}
+			if target, err := http.ParseTime(raw); err == nil {
+				if target.After(now) {
+					return clampPositiveRetryAfterDuration(target.Sub(now))
+				}
+				return 0
+			}
+		}
+		if rawMs := strings.TrimSpace(header.Get("Retry-After-Ms")); rawMs != "" {
+			if ms, err := strconv.ParseFloat(rawMs, 64); err == nil && !math.IsNaN(ms) && !math.IsInf(ms, 0) {
+				if ms <= 0 {
+					return 0
+				}
+				maxMs := float64(maxProviderRetryAfterClamp / time.Millisecond)
+				if ms >= maxMs {
+					return maxProviderRetryAfterClamp
+				}
+				return clampPositiveRetryAfterDuration(time.Duration(int64(math.Ceil(ms))) * time.Millisecond)
+			}
+		}
+	}
+	if len(body) > 0 && len(body) <= maxProviderRetryAfterBodyBytes {
+		var obj map[string]any
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if err := dec.Decode(&obj); err == nil && obj != nil {
+			if d := parseProviderRetryAfterJSONObject(obj, now); d > 0 {
+				return d
+			}
+			if nested, ok := obj["error"].(map[string]any); ok && nested != nil {
+				if d := parseProviderRetryAfterJSONObject(nested, now); d > 0 {
+					return d
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func providerHTTPStatusErrorFromResponse(resp *http.Response, body []byte, now time.Time) error {
+	if resp == nil {
+		return providerHTTPStatusError(0)
+	}
+	statusText := http.StatusText(resp.StatusCode)
+	if statusText == "" {
+		statusText = "upstream error"
+	}
+	statusErr := &ProviderHTTPStatusError{StatusCode: resp.StatusCode, Body: statusText}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		statusErr.RetryAfter = parseProviderRetryAfter(resp.Header, body, now)
+	}
+	return statusErr
+}
+
 func providerHTTPStatusError(statusCode int) error {
 	body := http.StatusText(statusCode)
 	if body == "" {
@@ -361,8 +524,9 @@ func (g *providerStreamGuard) observeDelta(delta string) error {
 }
 
 type HTTPProvider struct {
-	config llmmodels.ProviderConfig
-	client *http.Client
+	config            llmmodels.ProviderConfig
+	client            *http.Client
+	prefixCheckpoints *responsesPrefixCheckpointTracker
 }
 
 func NewHTTPProvider(config llmmodels.ProviderConfig) *HTTPProvider {
@@ -546,9 +710,11 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 	if err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
 	}
+	wireInstructions, wireInput := responsesWirePayloadForRequest(&request)
 	requestPayload := responsesRequest{
 		Model:           p.config.Model,
-		Input:           responsesWireInputForRequest(&request),
+		Instructions:    wireInstructions,
+		Input:           wireInput,
 		PromptCacheKey:  responsesPromptCacheKey(request),
 		Temperature:     providerTemperature(p.config),
 		MaxOutputTokens: maxOutputTokensForRequest(p.config, request),
@@ -567,6 +733,50 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 	if usesSectionMessages(request) && p.config.ContextProfile.MaxRequestBytes > 0 && len(payload) > p.config.ContextProfile.MaxRequestBytes {
 		return result, fmt.Errorf("%w: section message request exceeds provider byte budget", common.ErrInvalidArgument)
 	}
+	var checkpointUsage *llmaudit.ProviderUsage
+	checkpointSubmitted := false
+	if p.prefixCheckpoints != nil {
+		cpResult, cpErr := p.ensureResponsesPrefixCheckpoint(ctx, endpoint, limits, request, requestPayload)
+		if cpErr != nil {
+			cpResult.RequestBytes = len(payload)
+			return cpResult, cpErr
+		}
+		checkpointSubmitted = cpResult.ProviderSubmitted
+		checkpointUsage = cpResult.Usage
+	}
+	result, callErr = p.dispatchResponsesNonStreaming(ctx, endpoint, payload, limits, request)
+	if checkpointSubmitted && !result.ProviderSubmitted {
+		result.ProviderSubmitted = true
+	}
+	if checkpointUsage != nil {
+		result.Usage = mergeResponsesPrefixCheckpointUsage(checkpointUsage, result.Usage)
+	}
+	return result, callErr
+}
+
+func (p *HTTPProvider) dispatchResponsesPayload(
+	ctx context.Context,
+	endpoint string,
+	payload []byte,
+	limits providerResponseLimits,
+	request llmmodels.ProviderRequest,
+	streaming bool,
+	emit func(llmmodels.ProviderStreamEvent) error,
+) (llmmodels.ProviderCompletionResult, error) {
+	if streaming {
+		return p.dispatchResponsesStreaming(ctx, endpoint, payload, limits, request, emit)
+	}
+	return p.dispatchResponsesNonStreaming(ctx, endpoint, payload, limits, request)
+}
+
+func (p *HTTPProvider) dispatchResponsesNonStreaming(
+	ctx context.Context,
+	endpoint string,
+	payload []byte,
+	limits providerResponseLimits,
+	request llmmodels.ProviderRequest,
+) (result llmmodels.ProviderCompletionResult, callErr error) {
+	result = llmmodels.ProviderCompletionResult{RequestBytes: len(payload)}
 	requestCtx, cancel := p.requestContext(ctx)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -594,9 +804,10 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 			observed = newProviderDocumentObservationReader(resp.Body)
 			responseReader = observed
 		}
-		_, result.ResponseBytes, _ = readBoundedProviderBody(responseReader, limits.MaxNonStreamWireBytes)
+		errBody, responseBytes, _ := readBoundedProviderBody(responseReader, limits.MaxNonStreamWireBytes)
+		result.ResponseBytes = responseBytes
 		result.WireObservation = observed.observation()
-		return result, providerHTTPStatusError(resp.StatusCode)
+		return result, providerHTTPStatusErrorFromResponse(resp, errBody, time.Now().UTC())
 	}
 	if err := validateProviderResponseMediaType(resp.Header, providerResponseMediaTypeJSON); err != nil {
 		return result, err
@@ -700,9 +911,11 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 	if err != nil {
 		return llmmodels.ProviderCompletionResult{}, err
 	}
+	wireInstructions, wireInput := responsesWirePayloadForRequest(&request)
 	requestPayload := responsesRequest{
 		Model:           p.config.Model,
-		Input:           responsesWireInputForRequest(&request),
+		Instructions:    wireInstructions,
+		Input:           wireInput,
 		PromptCacheKey:  responsesPromptCacheKey(request),
 		Temperature:     providerTemperature(p.config),
 		MaxOutputTokens: maxOutputTokensForRequest(p.config, request),
@@ -722,6 +935,36 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 	if usesSectionMessages(request) && p.config.ContextProfile.MaxRequestBytes > 0 && len(payload) > p.config.ContextProfile.MaxRequestBytes {
 		return result, fmt.Errorf("%w: section message request exceeds provider byte budget", common.ErrInvalidArgument)
 	}
+	var checkpointUsage *llmaudit.ProviderUsage
+	checkpointSubmitted := false
+	if p.prefixCheckpoints != nil {
+		cpResult, cpErr := p.ensureResponsesPrefixCheckpoint(ctx, endpoint, limits, request, requestPayload)
+		if cpErr != nil {
+			cpResult.RequestBytes = len(payload)
+			return cpResult, cpErr
+		}
+		checkpointSubmitted = cpResult.ProviderSubmitted
+		checkpointUsage = cpResult.Usage
+	}
+	result, callErr = p.dispatchResponsesStreaming(ctx, endpoint, payload, limits, request, emit)
+	if checkpointSubmitted && !result.ProviderSubmitted {
+		result.ProviderSubmitted = true
+	}
+	if checkpointUsage != nil {
+		result.Usage = mergeResponsesPrefixCheckpointUsage(checkpointUsage, result.Usage)
+	}
+	return result, callErr
+}
+
+func (p *HTTPProvider) dispatchResponsesStreaming(
+	ctx context.Context,
+	endpoint string,
+	payload []byte,
+	limits providerResponseLimits,
+	request llmmodels.ProviderRequest,
+	emit func(llmmodels.ProviderStreamEvent) error,
+) (result llmmodels.ProviderCompletionResult, callErr error) {
+	result = llmmodels.ProviderCompletionResult{RequestBytes: len(payload)}
 	hardCtx, cancelHard := p.streamRequestContext(ctx)
 	defer cancelHard()
 	requestCtx, idleGuard := newProviderResponseIdleGuard(hardCtx, p.config.Timeout)
@@ -753,9 +996,10 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 			responseReader = observed
 		}
 		progress := &providerResponseProgressReader{reader: responseReader, guard: idleGuard}
-		_, result.ResponseBytes, _ = readBoundedProviderBody(progress, limits.MaxStreamWireBytes)
+		errBody, responseBytes, _ := readBoundedProviderBody(progress, limits.MaxStreamWireBytes)
+		result.ResponseBytes = responseBytes
 		result.WireObservation = observed.observation()
-		return result, providerHTTPStatusError(resp.StatusCode)
+		return result, providerHTTPStatusErrorFromResponse(resp, errBody, time.Now().UTC())
 	}
 	if err := validateProviderResponseMediaType(resp.Header, providerResponseMediaTypeEventStream); err != nil {
 		return result, err
@@ -866,7 +1110,11 @@ func (p *HTTPProvider) Embed(ctx context.Context, request llmmodels.ProviderEmbe
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return result, providerHTTPStatusError(resp.StatusCode)
+		var errBody []byte
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			errBody, result.ResponseBytes, _ = readBoundedProviderBody(resp.Body, min(responseLimit, maxProviderRetryAfterBodyBytes))
+		}
+		return result, providerHTTPStatusErrorFromResponse(resp, errBody, time.Now().UTC())
 	}
 	if err := validateProviderResponseMediaType(resp.Header, providerResponseMediaTypeJSON); err != nil {
 		return result, err
@@ -924,6 +1172,7 @@ func setBearerAuthorization(header http.Header, apiKey string) {
 // not carry provider-specific JSON.
 type responsesRequest struct {
 	Model           string               `json:"model"`
+	Instructions    string               `json:"instructions,omitempty"`
 	Input           json.RawMessage      `json:"input"`
 	PromptCacheKey  string               `json:"prompt_cache_key,omitempty"`
 	Temperature     float64              `json:"temperature,omitempty"`

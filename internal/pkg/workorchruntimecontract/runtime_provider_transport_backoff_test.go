@@ -190,3 +190,46 @@ func TestRuntimeCandidateRequestSessionTransportRetryDueAtValidationAndEquality(
 		t.Fatalf("snapshotRuntimeCandidateRequestSessionFromStored lost TransportRetryDueAt: %q", snap.TransportRetryDueAt)
 	}
 }
+
+func TestRuntimeProviderTransportRetryDueAtWithRetryAfterAndFeedbackHash(t *testing.T) {
+	observedAt := "2026-11-28T08:00:00Z"
+
+	if got, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 1, 0); err != nil || exceeded || got != "2026-11-28T08:00:02Z" {
+		t.Fatalf("zero retryAfter got=(%q,%v,%v)", got, exceeded, err)
+	}
+	if got, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 3, 2); err != nil || exceeded || got != "2026-11-28T08:00:08Z" {
+		t.Fatalf("smaller retryAfter than backoff got=(%q,%v,%v)", got, exceeded, err)
+	}
+	if got, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 1, 90); err != nil || exceeded || got != "2026-11-28T08:01:30Z" {
+		t.Fatalf("larger retryAfter than backoff got=(%q,%v,%v)", got, exceeded, err)
+	}
+	if got, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 1, int64(RuntimeProviderTransportRetryAfterMax/time.Second)); err != nil || exceeded || got != "2026-11-28T14:00:00Z" {
+		t.Fatalf("exact 6h ceiling got=(%q,%v,%v)", got, exceeded, err)
+	}
+	if got, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 1, int64(RuntimeProviderTransportRetryAfterMax/time.Second)+1); err != nil || !exceeded || got != "" {
+		t.Fatalf("above 6h ceiling got=(%q,%v,%v), want exceeded=true", got, exceeded, err)
+	}
+	if _, _, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, 1, -1); err == nil {
+		t.Fatal("negative retryAfter accepted")
+	}
+
+	base := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainProviderRequest,
+		StableCategory: RuntimeFeedbackCategoryProviderTransient,
+		WorkspaceID:    "ws-1",
+		RunID:          "run-1",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:   RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:   RuntimeModuleLLM,
+			OriginalClass:   string(RuntimeCandidateFailureClassProviderTransient),
+			OriginalCode:    "provider_http_status_429",
+			OriginalMessage: "rate limited",
+			Signature:       "provider-http-status-429",
+		},
+	}
+	withRetry := base.CloneOriginal()
+	withRetry.OriginalDiagnostic.RetryAfterSeconds = 30
+	if StableRuntimeFeedbackHash(base) == StableRuntimeFeedbackHash(withRetry) {
+		t.Fatal("StableRuntimeFeedbackHash ignored RetryAfterSeconds")
+	}
+}

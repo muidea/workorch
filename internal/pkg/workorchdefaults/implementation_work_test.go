@@ -92,3 +92,21 @@ func TestSoftwareDevSoulsGuideExecutionEnvironmentCompatibleValidation(t *testin
 		}
 	}
 }
+
+func TestSoftwareDevSoulsGuideInputCapacityConsolidation(t *testing.T) {
+	for _, path := range []string{
+		"defaults/souls/software-dev/planning.md",
+		"defaults/souls/software-dev/execution.md",
+	} {
+		raw, err := embeddedDefaults.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		content := string(raw)
+		for _, want := range []string{"inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "table-driven"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("%s missing %q capacity consolidation guidance", path, want)
+			}
+		}
+	}
+}

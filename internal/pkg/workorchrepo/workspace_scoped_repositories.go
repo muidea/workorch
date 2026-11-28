@@ -56,6 +56,7 @@ const (
 	workspaceScopedMemoryItemFile          = "memory_item.json"
 	workspaceScopedMemoryRecallTraceFile   = "memory_recall_trace.json"
 	workspaceScopedRunFile                 = "run.json"
+	workspaceScopedRunBlobsDir             = "blobs"
 	workspaceScopedRunGenerationDir        = "run-generations"
 	workspaceScopedStepFile                = "steps"
 	workspaceScopedToolCallFile            = "tool-calls"

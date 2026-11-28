@@ -145,8 +145,16 @@ func TestChangeReviewStageApplicabilityContract(t *testing.T) {
 	workProof := ctx.Clone()
 	workProof.WorkContext = workCtx.Clone()
 	workProof.ChangeReview = review.Clone()
-	if !RuntimeSemanticChangeReviewApplicable(workProof, manifest) {
-		t.Fatal("proof_batch with WorkContext must admit ChangeReview")
+	if RuntimeSemanticChangeReviewApplicable(workProof, manifest) {
+		t.Fatal("proof_batch with WorkContext must not admit ChangeReview")
+	}
+	if err := workProof.Validate(manifest); err == nil || !strings.Contains(err.Error(), "not applicable") {
+		t.Fatalf("proof_batch with WorkContext accepted non-nil ChangeReview: %v", err)
+	}
+	workProofManifest := manifest.Clone()
+	workProofManifest.ProofObligations[0].ImplementationWork = &RuntimeSemanticImplementationWork{PurposeChoiceOnly: false}
+	if RuntimeSemanticChangeReviewApplicable(workProof, workProofManifest) {
+		t.Fatal("implementation_work proof_batch with WorkContext must not admit ChangeReview")
 	}
 
 	orderCtx := ctx.Clone()

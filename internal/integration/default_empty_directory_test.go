@@ -254,7 +254,7 @@ operations = ["responses"]
 			}
 			requirement["implementationWorkPolicy"] = map[string]any{
 				"protocolRef": runtimecontract.RuntimeImplementationWorkProtocolV1, "ownerModuleId": runtimecontract.RuntimeModuleFile,
-				"allowedOperations":     []any{map[string]any{"kind": runtimecontract.StepKindFileWrite}},
+				"allowedOperations":     []any{map[string]any{"kind": runtimecontract.StepKindFileWrite}, map[string]any{"kind": runtimecontract.StepKindFileEdit}},
 				"allowedTargetPolicies": []string{string(runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget), string(runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope)},
 				"targetSelectorRef":     "file/profile_declared_candidates", "targetSelectorOwnerRef": "profile/software-dev", "targetSelectorSubjectRef": "implementation",
 				"targetSelectorCandidateRefs": []string{"resource-a"}, "prospectiveTargetAllOfConstraintRefs": []string{},

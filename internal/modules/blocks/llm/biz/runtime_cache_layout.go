@@ -120,13 +120,15 @@ func cacheLayoutOrder(path string) (first, last []string) {
 		return []string{"schemaVersion", "definitionRevision", "definitionSeedHash", "operationContractRevision", "allowedOwnerModuleIds", "allowedOperationKinds", "allowedTargetPolicies", "ownerCatalogs", "validationGenerationContexts"},
 			[]string{"coverageItems", "failureInputReviewSubjectHash", "hash", "proofObligations", "implementationPurpose"}
 	case "semantic-authority/manifest/validationGenerationContexts/[]", "operations-shared/validationGenerationContexts/[]":
-		return []string{"coverageInstruction", "ownerModuleId", "validationRecipeId", "context"}, []string{"requiredCoverage", "catalogSnapshotId", "requirementHashes"}
+		return []string{"coverageInstruction", "ownerModuleId", "validationRecipeId", "context"}, []string{"requiredCoverage", "catalogSnapshotId", "requirementHashes", "fileRefs"}
 	case "semantic-authority/manifest/validationGenerationContexts/[]/context", "operations-shared/validationGenerationContexts/[]/context":
 		return nil, []string{"ObservedRevision"}
 	case "semantic-authority/manifest/validationGenerationContexts/[]/context/Files/[]", "operations-shared/validationGenerationContexts/[]/context/Files/[]":
 		return []string{"targetRef", "content"}, []string{"contentHash"}
 	case "operations-shared":
-		return []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "validationGenerationContexts", "changeReview"}, nil
+		return []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "validationGenerationContexts", "changeReview"}, nil
+	case "operations-shared/sharedFiles/[]":
+		return []string{"targetRef", "content"}, []string{"contentHash"}
 	case "operations-shared/changeReview":
 		return []string{"workspaceId", "runId", "definitionRevision", "current"}, []string{"changes", "changeReviewBaselineRefs", "changeReviewValueRefs"}
 	case "operations":

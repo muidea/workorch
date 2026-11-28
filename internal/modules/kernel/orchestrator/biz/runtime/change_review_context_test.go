@@ -208,13 +208,21 @@ func TestChangeReviewStageSelectionUsesExactCWIAndOwnerDependencyCorpus(t *testi
 			}},
 		},
 	}
-	if projected, err = SemanticChangeReviewContext(a, context, manifest); err != nil || projected == nil || len(projected.Changes) != 1 {
-		t.Fatal("work-review proof_batch lost changeReview sources", err)
+	if projected, err = SemanticChangeReviewContext(a, context, manifest); err != nil || projected != nil {
+		t.Fatalf("proof_batch with WorkContext received changeReview: %+v err=%v", projected, err)
 	}
 	ordinary := context
 	ordinary.PlanStep = rc.RuntimeSemanticPlanStepCoverageOrder
 	if projected, err = SemanticChangeReviewContext(a, ordinary, manifest); err != nil || projected != nil {
 		t.Fatalf("ordinary coverage_order with WorkContext received changeReview: %+v err=%v", projected, err)
+	}
+	purposeManifest := manifest
+	purposeManifest.ProofObligations = []rc.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID: "selected",
+		ImplementationWork: &rc.RuntimeSemanticImplementationWork{PurposeChoiceOnly: true},
+	}}
+	if projected, err = SemanticChangeReviewContext(a, ordinary, purposeManifest); err != nil || projected == nil || len(projected.Changes) != 1 {
+		t.Fatalf("purpose choice coverage_order with WorkContext lost changeReview sources: %+v err=%v", projected, err)
 	}
 	context.BatchCoverageWorkItemIDs = []common.CoverageWorkItemID{"other"}
 	context.WorkContext = nil

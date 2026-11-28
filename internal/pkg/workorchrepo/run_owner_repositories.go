@@ -83,12 +83,14 @@ func (p *workspaceScopedRunWorkspaceResourcePurger) PurgeWorkspaceResources(ctx 
 
 	roots := p.store.workspaceRunRoots(expected.WorkspaceID)
 	for _, root := range roots {
-		for _, surface := range []string{workspaceScopedRunFile, workspaceScopedStepFile, workspaceScopedRuntimeCheckpointFile} {
+		for _, surface := range []string{workspaceScopedRunFile, workspaceScopedStepFile, workspaceScopedRuntimeCheckpointFile, workspaceScopedRunBlobsDir} {
 			path := p.store.runPath(root, surface)
 			if err := os.RemoveAll(path); err != nil {
 				return repository.RunWorkspaceResourcePurgeReceipt{}, err
 			}
-			fileRepo.EvictMapFileCache(path)
+			if surface != workspaceScopedRunBlobsDir {
+				fileRepo.EvictMapFileCache(path)
+			}
 		}
 	}
 	// Drop process-local raw repository caches for physically removed surfaces;
@@ -140,7 +142,18 @@ func (p *workspaceScopedRunWorkspaceResourcePurger) observeWorkspacePurgeSurface
 
 func (p *workspaceScopedRunWorkspaceResourcePurger) workspacePurgeSurfacesEmpty(workspaceID common.WorkspaceID) (bool, error) {
 	runs, steps, checkpoints, err := p.observeWorkspacePurgeSurfaces(workspaceID)
-	return runs == 0 && steps == 0 && checkpoints == 0, err
+	if err != nil || runs != 0 || steps != 0 || checkpoints != 0 {
+		return false, err
+	}
+	for _, root := range p.store.workspaceRunRoots(workspaceID) {
+		blobsPath := p.store.runPath(root, workspaceScopedRunBlobsDir)
+		if _, statErr := os.Lstat(blobsPath); statErr == nil {
+			return false, nil
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return false, statErr
+		}
+	}
+	return true, nil
 }
 
 func countRunOwnerPurgeSurface(path, surface string) (uint64, error) {

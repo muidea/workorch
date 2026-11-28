@@ -36,7 +36,21 @@ func shippedChecksumRepairConvergence(t *testing.T) runtimecontract.RuntimeValid
 					if err := convergence.Validate(); err != nil {
 						t.Fatal(err)
 					}
-					return convergence.Clone()
+					filtered := convergence.Clone()
+					routes := make([]runtimecontract.RuntimeValidationFailureRepairRoute, 0, len(filtered.Routes))
+					for _, route := range filtered.Routes {
+						if !route.ReopenImplementationWork {
+							routes = append(routes, route)
+						}
+					}
+					if len(routes) == 0 {
+						t.Fatal("shipped software-dev convergence lacks non-reopen routes")
+					}
+					filtered.Routes = routes
+					if err := filtered.Validate(); err != nil {
+						t.Fatal(err)
+					}
+					return filtered
 				}
 			}
 		}

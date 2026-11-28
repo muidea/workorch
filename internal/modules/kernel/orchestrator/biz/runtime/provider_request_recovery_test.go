@@ -728,3 +728,153 @@ func TestProviderRequestTransportPendingStalePrerequisiteClearsDueAt(t *testing.
 		t.Fatalf("stale invalidation did not seal terminal or clear TransportRetryDueAt: %+v", stored)
 	}
 }
+
+func TestProviderRequestRecoveryRetryAfterCoolingAndCeiling(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []runtimecontract.RuntimeProviderDocumentKind{
+		runtimecontract.RuntimeProviderDocumentOperations,
+		runtimecontract.RuntimeProviderDocumentSemanticPlan,
+	} {
+		t.Run(string(kind)+"/validation_errors", func(t *testing.T) {
+			outcome := runtimecontract.RuntimeCandidateRequestOutcome{
+				Class: runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient,
+				Code:  "provider_http_status_429", Signature: "provider-http-status-429",
+			}
+			diag := runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+				OwnerModuleID: runtimecontract.RuntimeModuleLLM,
+				OriginalClass: string(runtimecontract.RuntimeCandidateFailureClassProviderTransient),
+				OriginalCode:  outcome.Code, OriginalMessage: "provider rate limited",
+				Signature: outcome.Signature, RetryAfterSeconds: 90,
+			}
+			if _, err := NormalizeRuntimeProviderRequestRecovery(RuntimeProviderRequestRecoveryInput{
+				DocumentKind: kind, TransportOutcome: &outcome, Message: diag.OriginalMessage,
+				OriginalDiagnostic: &diag, ObservedAt: testProviderTransportObservedAt, RetryAfterSeconds: -1,
+			}); !errors.Is(err, common.ErrInvalidArgument) {
+				t.Fatalf("negative RetryAfterSeconds err=%v, want invalid argument", err)
+			}
+			if _, err := NormalizeRuntimeProviderRequestRecovery(RuntimeProviderRequestRecoveryInput{
+				DocumentKind: kind, TransportOutcome: &outcome, Message: diag.OriginalMessage,
+				OriginalDiagnostic: &diag, ObservedAt: testProviderTransportObservedAt, RetryAfterSeconds: 30,
+			}); !errors.Is(err, common.ErrInvalidArgument) {
+				t.Fatalf("mismatched RetryAfterSeconds err=%v, want invalid argument", err)
+			}
+			if _, err := NormalizeRuntimeProviderRequestRecovery(RuntimeProviderRequestRecoveryInput{
+				DocumentKind: kind,
+				DocumentFraming: &runtimecontract.RuntimeProviderDocumentFraming{
+					Disposition: runtimecontract.RuntimeProviderDocumentIncomplete, ExpectedDocumentHash: "hash-1",
+					ResponseHash: "resp-1", ResponseBytes: 4, Code: "incomplete_json", Signature: "incomplete",
+				},
+				RetryAfterSeconds: 10,
+			}); !errors.Is(err, common.ErrInvalidArgument) {
+				t.Fatalf("non-zero RetryAfterSeconds on framing err=%v, want invalid argument", err)
+			}
+		})
+
+		t.Run(string(kind)+"/within_ceiling_schedules_retry_after", func(t *testing.T) {
+			var aggregate RuntimeAggregate
+			var session runtimecontract.RuntimeCandidateRequestSession
+			if kind == runtimecontract.RuntimeProviderDocumentOperations {
+				aggregate, session = preparedOperationsProviderTerminalSession(t)
+			} else {
+				aggregate, session = preparedSemanticProviderTerminalSession(t)
+			}
+			repository := &providerTerminalCASRepository{aggregate: aggregate, mode: providerTerminalCASNormal}
+			controller, err := NewRuntimeController(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstCallID := session.LastPhysicalCallID
+			firstSettlement := runtimeProviderConfirmedBudgetSettlementForTest(t, session.LogicalRequestID, firstCallID, nil)
+			outcome := runtimecontract.RuntimeCandidateRequestOutcome{
+				Class: runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient,
+				Code:  "provider_http_status_429", Signature: "provider-http-status-429",
+			}
+			diag := runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+				OwnerModuleID: runtimecontract.RuntimeModuleLLM,
+				OriginalClass: string(runtimecontract.RuntimeCandidateFailureClassProviderTransient),
+				OriginalCode:  outcome.Code, OriginalMessage: "provider rate limited",
+				Signature: outcome.Signature, RetryAfterSeconds: 120,
+			}
+			fact, err := NormalizeRuntimeProviderRequestRecovery(RuntimeProviderRequestRecoveryInput{
+				DocumentKind: kind, TransportOutcome: &outcome, Message: diag.OriginalMessage,
+				OriginalDiagnostic: &diag, ObservedAt: testProviderTransportObservedAt, RetryAfterSeconds: 120,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := controller.coordinateProviderRequestRecovery(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID, session.LogicalRequestID, firstCallID, fact, firstSettlement)
+			if err != nil {
+				t.Fatalf("coordinateProviderRequestRecovery: %v", err)
+			}
+			wantDueAt := "2026-11-23T08:02:00Z"
+			if updated.CandidateRequestSessions[0].State != runtimecontract.RuntimeCandidateRequestSessionTransportPending ||
+				updated.CandidateRequestSessions[0].TransportRetryDueAt != wantDueAt ||
+				updated.Facts.Recovery.ProviderTransportAttempts != 1 {
+				t.Fatalf("unexpected cooling state: session=%+v recovery=%+v", updated.CandidateRequestSessions[0], updated.Facts.Recovery)
+			}
+			rev := updated.StateRevision
+			saves := repository.saves
+			replayed, err := controller.coordinateProviderRequestRecovery(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID, session.LogicalRequestID, firstCallID, fact, firstSettlement)
+			if err != nil || replayed.StateRevision != rev || repository.saves != saves {
+				t.Fatalf("duplicate within-ceiling recovery mutated state: saves=%d/%d rev=%d/%d err=%v", repository.saves, saves, replayed.StateRevision, rev, err)
+			}
+		})
+
+		t.Run(string(kind)+"/exceeds_ceiling_fails_closed_without_budget_consumption", func(t *testing.T) {
+			var aggregate RuntimeAggregate
+			var session runtimecontract.RuntimeCandidateRequestSession
+			if kind == runtimecontract.RuntimeProviderDocumentOperations {
+				aggregate, session = preparedOperationsProviderTerminalSession(t)
+			} else {
+				aggregate, session = preparedSemanticProviderTerminalSession(t)
+			}
+			repository := &providerTerminalCASRepository{aggregate: aggregate, mode: providerTerminalCASNormal}
+			controller, err := NewRuntimeController(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstCallID := session.LastPhysicalCallID
+			firstSettlement := runtimeProviderConfirmedBudgetSettlementForTest(t, session.LogicalRequestID, firstCallID, nil)
+			tooLongSecs := int64(runtimecontract.RuntimeProviderTransportRetryAfterMax/time.Second) + 1
+			outcome := runtimecontract.RuntimeCandidateRequestOutcome{
+				Class: runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient,
+				Code:  "provider_http_status_429", Signature: "provider-http-status-429",
+			}
+			diag := runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+				OwnerModuleID: runtimecontract.RuntimeModuleLLM,
+				OriginalClass: string(runtimecontract.RuntimeCandidateFailureClassProviderTransient),
+				OriginalCode:  outcome.Code, OriginalMessage: "provider rate limited long",
+				Signature: outcome.Signature, RetryAfterSeconds: tooLongSecs,
+			}
+			fact, err := NormalizeRuntimeProviderRequestRecovery(RuntimeProviderRequestRecoveryInput{
+				DocumentKind: kind, TransportOutcome: &outcome, Message: diag.OriginalMessage,
+				OriginalDiagnostic: &diag, ObservedAt: testProviderTransportObservedAt, RetryAfterSeconds: tooLongSecs,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			terminal, err := controller.coordinateProviderRequestRecovery(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID, session.LogicalRequestID, firstCallID, fact, firstSettlement)
+			if err != nil {
+				t.Fatalf("coordinateProviderRequestRecovery: %v", err)
+			}
+			if terminal.CandidateRequestSessions[0].State != runtimecontract.RuntimeCandidateRequestSessionTerminal ||
+				terminal.CandidateRequestSessions[0].TransportRetryDueAt != "" ||
+				terminal.Facts.Recovery.ProviderTransportAttempts != 0 ||
+				terminal.Decision.State != runtimecontract.ConvergenceStateFailed ||
+				terminal.Facts.Failure == nil ||
+				terminal.Facts.Failure.OriginalDiagnostic == nil ||
+				terminal.Facts.Failure.OriginalDiagnostic.RetryAfterSeconds != tooLongSecs {
+				t.Fatalf("exceeded ceiling state mismatch: session=%+v recovery=%+v failure=%+v", terminal.CandidateRequestSessions[0], terminal.Facts.Recovery, terminal.Facts.Failure)
+			}
+			rev := terminal.StateRevision
+			saves := repository.saves
+			replayed, err := controller.coordinateProviderRequestRecovery(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID, session.LogicalRequestID, firstCallID, fact, firstSettlement)
+			if err != nil || replayed.StateRevision != rev || repository.saves != saves {
+				t.Fatalf("duplicate exceeded-ceiling recovery mutated state: saves=%d/%d rev=%d/%d err=%v", repository.saves, saves, replayed.StateRevision, rev, err)
+			}
+		})
+	}
+}

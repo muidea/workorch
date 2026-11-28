@@ -12,6 +12,7 @@ const (
 	DefaultMaxProviderTransportAttemptsPerRequest = 12
 	RuntimeProviderTransportBackoffBase           = 2 * time.Second
 	RuntimeProviderTransportBackoffCap            = 2 * time.Minute
+	RuntimeProviderTransportRetryAfterMax         = 6 * time.Hour
 	DefaultMaxOperationRecoveryAttempts           = 3
 	DefaultMaxCASReloadAttempts                   = 5
 	DefaultMaxTerminalDeliveryAttempts            = 5
@@ -285,9 +286,32 @@ func RuntimeProviderTransportBackoff(attempt int) time.Duration {
 // timestamp before which the next physical attempt for this logical request
 // cannot be submitted.
 func RuntimeProviderTransportRetryDueAt(observedAt string, attempt int) (string, error) {
-	observed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(observedAt))
-	if err != nil || attempt < 1 {
+	dueAt, exceeded, err := RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt, attempt, 0)
+	if err != nil {
+		return "", err
+	}
+	if exceeded {
 		return "", fmt.Errorf("runtime provider transport retry due-at input is invalid")
 	}
-	return observed.Add(RuntimeProviderTransportBackoff(attempt)).UTC().Format(time.RFC3339Nano), nil
+	return dueAt, nil
+}
+
+// RuntimeProviderTransportRetryDueAtWithRetryAfter computes the bounded SM-3
+// cooling deadline from max(exponentialBackoff, retryAfterSeconds). When
+// retryAfterSeconds exceeds RuntimeProviderTransportRetryAfterMax (6h), it
+// reports exceeded=true so callers can fail closed immediately without
+// scheduling an unbounded sleep.
+func RuntimeProviderTransportRetryDueAtWithRetryAfter(observedAt string, attempt int, retryAfterSeconds int64) (string, bool, error) {
+	observed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(observedAt))
+	if err != nil || attempt < 1 || retryAfterSeconds < 0 {
+		return "", false, fmt.Errorf("runtime provider transport retry due-at input is invalid")
+	}
+	if retryAfterSeconds > int64(RuntimeProviderTransportRetryAfterMax/time.Second) {
+		return "", true, nil
+	}
+	delay := RuntimeProviderTransportBackoff(attempt)
+	if retryAfter := time.Duration(retryAfterSeconds) * time.Second; retryAfter > delay {
+		delay = retryAfter
+	}
+	return observed.Add(delay).UTC().Format(time.RFC3339Nano), false, nil
 }

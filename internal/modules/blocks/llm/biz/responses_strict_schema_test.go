@@ -246,7 +246,7 @@ func responsesWireSchemaHashForRequest(t *testing.T, caps llmmodels.ProviderCapa
 		Text:           textCfg,
 	}
 	if usesSectionMessages(req) {
-		wire.Input = responsesWireInputForRequest(&req)
+		wire.Instructions, wire.Input = responsesWirePayloadForRequest(&req)
 		wire.PromptCacheKey = responsesPromptCacheKey(req)
 	}
 	observeResponsesCacheWire(budget, wire)

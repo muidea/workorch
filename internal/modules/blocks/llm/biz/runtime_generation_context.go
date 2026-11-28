@@ -23,6 +23,7 @@ type runtimeValidationGenerationContextProjection struct {
 	ValidationRecipeID  string                                              `json:"validationRecipeId"`
 	RequirementHashes   []string                                            `json:"requirementHashes"`
 	Context             *runtimecontract.RuntimeValidationGenerationContext `json:"context"`
+	FileRefs            []runtimeInputRevisionFileRef                       `json:"fileRefs,omitempty"`
 }
 
 func runtimePreparationSourceObligation(p runtimecontract.RuntimeValidationProofPreparation, check string) *runtimeSemanticSourceObligationCheckProjection {

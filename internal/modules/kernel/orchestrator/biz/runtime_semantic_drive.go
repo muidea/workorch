@@ -399,10 +399,14 @@ func (m *Biz) handleRuntimeSemanticProviderFeedback(ctx context.Context, aggrega
 		Class: runtimecontract.RuntimeCandidateRequestOutcomeProviderTransient,
 		Code:  firstNonEmptyString(providerFailure.Code, "provider_transient"), Signature: firstNonEmptyString(providerFailure.Signature, "provider-transient"),
 	}
+	var retryAfterSeconds int64
+	if providerDiagnostic != nil {
+		retryAfterSeconds = providerDiagnostic.RetryAfterSeconds
+	}
 	return m.runtimeCoordinateProviderRequestRecovery(ctx, aggregate, session.LogicalRequestID, physicalCallID, runtime.RuntimeProviderRequestRecoveryInput{
 		DocumentKind:     runtimecontract.RuntimeProviderDocumentSemanticPlan,
 		TransportOutcome: &outcome, Message: providerFailure.Reason, OriginalDiagnostic: providerDiagnostic,
-		ObservedAt: m.runtimeNowUTC().Format(time.RFC3339Nano),
+		ObservedAt: m.runtimeNowUTC().Format(time.RFC3339Nano), RetryAfterSeconds: retryAfterSeconds,
 	}, settlement)
 }
 

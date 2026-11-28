@@ -183,11 +183,12 @@ const (
 )
 
 type RuntimeCandidateFailure struct {
-	Class      RuntimeCandidateFailureClass
-	Code       string
-	Signature  string
-	Reason     string
-	TargetRefs []string
+	Class             RuntimeCandidateFailureClass
+	Code              string
+	Signature         string
+	Reason            string
+	RetryAfterSeconds int64 `json:"retryAfterSeconds,omitempty"`
+	TargetRefs        []string
 	// Diagnostic is machine-actionable correction metadata for a schema or
 	// sealed-manifest rejection. Reason remains persisted/audit context and
 	// must never be rendered back into a provider correction request.

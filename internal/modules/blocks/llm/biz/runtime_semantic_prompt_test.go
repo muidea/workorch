@@ -463,6 +463,10 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		"distinguish immutable original C1 Goal/DoD criteria",
 		"valid criterion-preserving implementation_effect",
 		"surfaces full diagnostic output",
+		"inputRevision.Capacity",
+		"MaxPostimageBytes",
+		"RemainingBytes",
+		"consolidat",
 		"implementationPurpose.information",
 	} {
 		target := revAuth.OutputInstruction
@@ -471,6 +475,11 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		}
 		if !strings.Contains(target, required) {
 			t.Fatalf("missing C3 guidance %q in %q", required, target)
+		}
+	}
+	for _, forbidden := range []string{"_test.go", "go test"} {
+		if strings.Contains(revAuth.OutputInstruction, forbidden) {
+			t.Fatalf("core coverage_order instruction leaked domain token %q", forbidden)
 		}
 	}
 
@@ -497,8 +506,15 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		t.Fatal("proof_batch inputRevision drifted C0..C2 stable prefix hash")
 	}
 	proofRevAuth := mustParseSemanticC3(t, proofRevProvider.PromptContext)
-	if !strings.Contains(proofRevAuth.OutputInstruction, "ExecutionPlan.ExecutionEnvironment") {
-		t.Fatalf("missing C3 ExecutionPlan.ExecutionEnvironment guidance in proof_batch outputInstruction: %q", proofRevAuth.OutputInstruction)
+	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "consolidat"} {
+		if !strings.Contains(proofRevAuth.OutputInstruction, required) {
+			t.Fatalf("missing C3 %q guidance in proof_batch outputInstruction: %q", required, proofRevAuth.OutputInstruction)
+		}
+	}
+	for _, forbidden := range []string{"_test.go", "go test"} {
+		if strings.Contains(proofRevAuth.OutputInstruction, forbidden) {
+			t.Fatalf("core proof_batch instruction leaked domain token %q", forbidden)
+		}
 	}
 }
 

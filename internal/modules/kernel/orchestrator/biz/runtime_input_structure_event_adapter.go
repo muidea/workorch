@@ -51,7 +51,7 @@ func inspectRuntimeInputRevisionPostimage(ctx context.Context, hub magicevent.Hu
 	response.Postimage = nil
 	if fact.Code != "" {
 
-		violation := rc.RuntimeOperationCandidateConstraintViolation{ConstraintRef: constraint.Ref, ParameterName: constraint.ParameterName, RequiredShape: constraint.RequiredShape, ActualShape: rc.RuntimeOperationCandidateActualShapeInputStructureInvalid, TargetRef: request.Postimage.TargetRef, ObservedRevision: c.Admissibility.ObservedRevision}
+		violation := rc.RuntimeOperationCandidateConstraintViolation{ConstraintRef: constraint.Ref, ParameterName: constraint.ParameterName, RequiredShape: constraint.RequiredShape, ActualShape: rc.RuntimeInputStructureViolationActualShape(fact.Code), TargetRef: request.Postimage.TargetRef, ObservedRevision: c.Admissibility.ObservedRevision}
 		rejected, err := rc.NewRuntimeOperationCandidateConstraintViolationObservation(c, violation)
 		if err != nil {
 			return rc.RuntimeOperationFeasibilityObservation{}, err

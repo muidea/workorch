@@ -933,3 +933,276 @@ func TestRuntimeProviderTransportRetryDuplicateRecoveryPreservesOriginalDueAt(t 
 			replayed.StateRevision, first.StateRevision, replayed.CandidateRequestSessions[0].TransportRetryDueAt, wantDueAt)
 	}
 }
+
+func TestRuntimeProviderTransportRetryAfterCoolingWaitAutoResumeAndCeiling(t *testing.T) {
+	t.Run("semantic_429_retry_after_120s_autoresumes_and_completes", func(t *testing.T) {
+		var mu sync.Mutex
+		clock := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
+		semanticCalls := 0
+		opsCalls := 0
+		opsDoc := []byte(`{"operations":[{"kind":"file/edit","targetRefs":["target.txt"],"parameters":[{"name":"oldText","string":"old"},{"name":"newText","string":"new"}]}]}`)
+
+		ctx, module, repository, prefix := newRuntimeTransportRetrySemanticToOpsFixture(
+			t, runtimecontract.DefaultMaxProviderTransportAttempts,
+			func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return clock
+			},
+			func(command llmevents.RequestRuntimeCandidateCommand) (llmevents.RequestRuntimeCandidateResult, error) {
+				if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan &&
+					command.SemanticContext.PlanStep == runtimecontract.RuntimeSemanticPlanStepCoverageOrder {
+					mu.Lock()
+					semanticCalls++
+					callNo := semanticCalls
+					mu.Unlock()
+					if callNo == 1 {
+						return runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+							DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+							ExpectedDocumentHash: command.ExpectedDocument.Hash,
+							Feedback: runtimeProviderFeedbackForTest(t, command, runtimecontract.RuntimeCandidateFailure{
+								Class: runtimecontract.RuntimeCandidateFailureClassProviderTransient, Code: "provider_http_status_429",
+								Signature: "provider-http-status-429/exact", Reason: "provider request failed transiently", RetryAfterSeconds: 120,
+							}),
+						}), nil
+					}
+					return encodeTestSemanticDocumentResult(t, command), nil
+				}
+				if command.DocumentKind == runtimecontract.RuntimeProviderDocumentOperations {
+					mu.Lock()
+					opsCalls++
+					mu.Unlock()
+					return runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+						Transaction: command.Transaction, DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+						ExpectedDocumentHash: command.ExpectedDocument.Hash,
+						DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, opsDoc),
+					}), nil
+				}
+				return encodeTestSemanticDocumentResult(t, command), nil
+			},
+		)
+
+		_, err := driveUntilNextStopForTransportTest(t, ctx, module, repository, prefix, 0)
+		lease := scheduleProviderRetryThroughSM4ForTest(t, ctx, module, repository, err, 0)
+		wantDue := clock.Add(120 * time.Second).Format(time.RFC3339Nano)
+		if lease.DueAt != wantDue || repository.aggregate.Facts.Recovery.ProviderTransportAttempts != 1 {
+			t.Fatalf("semantic retry-after lease=%+v recovery=%+v, want dueAt=%s", lease, repository.aggregate.Facts.Recovery, wantDue)
+		}
+
+		// Early wakeup before 120s makes zero provider calls.
+		mu.Lock()
+		clock = clock.Add(60 * time.Second)
+		mu.Unlock()
+		_, err = driveUntilNextStopForTransportTest(t, ctx, module, repository, prefix, 0)
+		var pending *runtimeProviderTransportRetryPendingError
+		if !errors.As(err, &pending) || semanticCalls != 1 {
+			t.Fatalf("early semantic wakeup err=%v calls=%d", err, semanticCalls)
+		}
+
+		// Advance past 120s, claim SM-4 lease, and complete semantic plan into operations request.
+		mu.Lock()
+		clock = clock.Add(60 * time.Second)
+		nowText := clock.Format(time.RFC3339Nano)
+		mu.Unlock()
+		claimed, ok, claimErr := module.runtimeClaimDriveLease(ctx, lease, nowText)
+		if claimErr != nil || !ok {
+			t.Fatalf("claim lease ok=%v err=%v", ok, claimErr)
+		}
+		if _, firstStepErr := module.driveOneRuntimeTransition(ctx, nil, repository.aggregate, orchestratorevents.DriveRuntimeCommand{
+			WorkspaceID: repository.aggregate.Facts.WorkspaceID, RunID: repository.aggregate.Facts.RunID, RecoveryLeaseGeneration: claimed.RecoveryGeneration,
+		}, prefix); firstStepErr != nil {
+			t.Fatalf("first post-cooldown transition err: %v", firstStepErr)
+		}
+		for step := 0; step < 12; step++ {
+			mu.Lock()
+			gotOps := opsCalls
+			mu.Unlock()
+			if repository.aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningSealed && gotOps == 1 {
+				break
+			}
+			if _, stepErr := module.driveOneRuntimeTransition(ctx, nil, repository.aggregate, orchestratorevents.DriveRuntimeCommand{
+				WorkspaceID: repository.aggregate.Facts.WorkspaceID, RunID: repository.aggregate.Facts.RunID,
+			}, prefix); stepErr != nil {
+				t.Fatalf("post-cooldown step %d err: %v", step, stepErr)
+			}
+		}
+		mu.Lock()
+		gotSemCalls := semanticCalls
+		gotOpsCalls := opsCalls
+		mu.Unlock()
+		if len(repository.aggregate.CandidateRequestSessions) == 0 {
+			t.Fatalf("missing CandidateRequestSessions after resume: %+v", repository.aggregate)
+		}
+		semSession := repository.aggregate.CandidateRequestSessions[0]
+		if gotSemCalls != 2 || gotOpsCalls != 1 ||
+			repository.aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningSealed ||
+			semSession.DocumentKind != runtimecontract.RuntimeProviderDocumentSemanticPlan ||
+			semSession.State != runtimecontract.RuntimeCandidateRequestSessionDocumentComplete ||
+			semSession.TransportRetryDueAt != "" {
+			t.Fatalf("semantic 429 did not auto-resume cleanly: semanticCalls=%d opsCalls=%d phase=%s semSession=%+v",
+				gotSemCalls, gotOpsCalls, repository.aggregate.SemanticPlanning.Phase, semSession)
+		}
+	})
+
+	t.Run("operations_429_retry_after_120s_autoresumes_and_completes_without_candidate_attempt", func(t *testing.T) {
+		ctx := context.Background()
+		hub := magicevent.NewHub(16)
+		t.Cleanup(func() { hub.Terminate(context.Background()) })
+		startRuntimeCandidateFileEditAdmissionOwners(t, hub)
+
+		facts := runtimeCandidateSealFileEditFacts(t)
+		state := &inMemoryRuntimeStateRepository{}
+		controller, err := runtime.NewRuntimeController(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initialized, err := runtimeTestControllerInitialize(controller, ctx, facts, runtimeDefinition(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initialized = runtimeTestPersistSealedSemanticAuthority(t, ctx, state, initialized)
+		owner := newRuntimeTestOwnerWithEvidence(RuntimeEvidenceRepositories{ArtifactContinuations: memory.NewArtifactContinuationRepository()})
+		if err := owner.ConfigureRuntimeRepository(state); err != nil {
+			t.Fatal(err)
+		}
+		clock := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
+		module := newTestBiz(owner, hub, &recordingBackgroundRoutine{})
+		module.nowFn = func() time.Time { return clock }
+		prefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(initialized.Definition, initialized.Facts.Activation.ExecutionContract)
+		opsDoc := []byte(`{"operations":[{"kind":"file/edit","targetRefs":["target.txt"],"parameters":[{"name":"oldText","string":"old"},{"name":"newText","string":"new"}]}]}`)
+
+		var calls []llmevents.RequestRuntimeCandidateCommand
+		llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			calls = append(calls, command)
+			if len(calls) == 1 {
+				result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+					Transaction: command.Transaction, DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+					ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+					Feedback: runtimeProviderFeedbackForTest(t, command, runtimecontract.RuntimeCandidateFailure{
+						Class: runtimecontract.RuntimeCandidateFailureClassProviderTransient, Code: "provider_http_status_429",
+						Signature: "provider-http-status-429/exact", Reason: "provider request failed transiently", RetryAfterSeconds: 120,
+					}),
+				}), nil)
+				return
+			}
+			result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+				Transaction: command.Transaction, DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+				ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+				DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, opsDoc),
+			}), nil)
+		})
+		t.Cleanup(func() { llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+		pendingAgg, err := module.requestAndSealRuntimeCandidateWithRetry(ctx, initialized, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDueAt := clock.Add(120 * time.Second).Format(time.RFC3339Nano)
+		if pendingAgg.CandidateRequestSessions[0].TransportRetryDueAt != wantDueAt || pendingAgg.Facts.Recovery.ProviderTransportAttempts != 1 {
+			t.Fatalf("ops retry-after session=%+v recovery=%+v, want dueAt=%s", pendingAgg.CandidateRequestSessions[0], pendingAgg.Facts.Recovery, wantDueAt)
+		}
+		clock = clock.Add(90 * time.Second)
+		_, earlyErr := module.requestAndSealRuntimeCandidateWithRetry(ctx, pendingAgg, prefix)
+		var retryPending *runtimeProviderTransportRetryPendingError
+		if !errors.As(earlyErr, &retryPending) || len(calls) != 1 {
+			t.Fatalf("early retry before 120s err=%v calls=%d", earlyErr, len(calls))
+		}
+		clock = clock.Add(30 * time.Second)
+		completed, err := module.requestAndSealRuntimeCandidateWithRetry(ctx, pendingAgg, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 2 || calls[0].RequestIdentity.LogicalRequestID != calls[1].RequestIdentity.LogicalRequestID ||
+			len(completed.CandidateAttempts) != 1 || completed.ActiveDispatch == nil ||
+			completed.CandidateRequestSessions[0].TransportRetryDueAt != "" {
+			t.Fatalf("ops 429 did not preserve logical request and candidate budget: calls=%d agg=%+v", len(calls), completed)
+		}
+	})
+
+	t.Run("retry_after_above_6h_fails_closed_for_semantic_and_operations", func(t *testing.T) {
+		tooLongSecs := int64(runtimecontract.RuntimeProviderTransportRetryAfterMax/time.Second) + 1
+		clock := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
+
+		// Semantic >6h
+		semCalls := 0
+		ctx, module, repository, prefix := newRuntimeTransportRetrySemanticToOpsFixture(
+			t, runtimecontract.DefaultMaxProviderTransportAttempts,
+			func() time.Time { return clock },
+			func(command llmevents.RequestRuntimeCandidateCommand) (llmevents.RequestRuntimeCandidateResult, error) {
+				semCalls++
+				return runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+					DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+					ExpectedDocumentHash: command.ExpectedDocument.Hash,
+					Feedback: runtimeProviderFeedbackForTest(t, command, runtimecontract.RuntimeCandidateFailure{
+						Class: runtimecontract.RuntimeCandidateFailureClassProviderTransient, Code: "provider_http_status_429",
+						Signature: "provider-http-status-429/exact", Reason: "provider request failed transiently", RetryAfterSeconds: tooLongSecs,
+					}),
+				}), nil
+			},
+		)
+		outcome, err := driveUntilNextStopForTransportTest(t, ctx, module, repository, prefix, 0)
+		if err != nil || outcome.result == nil || semCalls != 1 {
+			t.Fatalf("semantic >6h outcome=%+v err=%v calls=%d", outcome, err, semCalls)
+		}
+		if repository.aggregate.Facts.Recovery.ProviderTransportAttempts != 0 ||
+			repository.aggregate.Facts.Failure == nil ||
+			repository.aggregate.Facts.Failure.OriginalDiagnostic == nil ||
+			repository.aggregate.Facts.Failure.OriginalDiagnostic.RetryAfterSeconds != tooLongSecs {
+			t.Fatalf("semantic >6h failure=%+v recovery=%+v", repository.aggregate.Facts.Failure, repository.aggregate.Facts.Recovery)
+		}
+
+		// Operations >6h
+		hub := magicevent.NewHub(16)
+		t.Cleanup(func() { hub.Terminate(context.Background()) })
+		startRuntimeCandidateFileEditAdmissionOwners(t, hub)
+		facts := runtimeCandidateSealFileEditFacts(t)
+		state := &inMemoryRuntimeStateRepository{}
+		controller, err := runtime.NewRuntimeController(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initialized, err := runtimeTestControllerInitialize(controller, ctx, facts, runtimeDefinition(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initialized = runtimeTestPersistSealedSemanticAuthority(t, ctx, state, initialized)
+		owner := newRuntimeTestOwnerWithEvidence(RuntimeEvidenceRepositories{ArtifactContinuations: memory.NewArtifactContinuationRepository()})
+		if err := owner.ConfigureRuntimeRepository(state); err != nil {
+			t.Fatal(err)
+		}
+		opsMod := newTestBiz(owner, hub, &recordingBackgroundRoutine{})
+		opsMod.nowFn = func() time.Time { return clock }
+		opsPrefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(initialized.Definition, initialized.Facts.Activation.ExecutionContract)
+		opsCalls := 0
+		opsLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		opsLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			opsCalls++
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+				Transaction: command.Transaction, DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
+				ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+				Feedback: runtimeProviderFeedbackForTest(t, command, runtimecontract.RuntimeCandidateFailure{
+					Class: runtimecontract.RuntimeCandidateFailureClassProviderTransient, Code: "provider_http_status_429",
+					Signature: "provider-http-status-429/exact", Reason: "provider request failed transiently", RetryAfterSeconds: tooLongSecs,
+				}),
+			}), nil)
+		})
+		t.Cleanup(func() { opsLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+		opsOut, err := opsMod.driveOneRuntimeTransition(ctx, nil, initialized, orchestratorevents.DriveRuntimeCommand{
+			WorkspaceID: initialized.Facts.WorkspaceID, RunID: initialized.Facts.RunID,
+		}, opsPrefix)
+		if err != nil || opsOut.result == nil || opsCalls != 1 {
+			t.Fatalf("ops >6h outcome=%+v err=%v calls=%d", opsOut, err, opsCalls)
+		}
+		loaded, _ := state.Load(ctx, initialized.Facts.WorkspaceID, initialized.Facts.RunID)
+		if loaded.Facts.Recovery.ProviderTransportAttempts != 0 ||
+			loaded.Facts.Failure == nil ||
+			loaded.Facts.Failure.Code != "provider_transport_exhausted" ||
+			loaded.Facts.Failure.OriginalDiagnostic == nil ||
+			loaded.Facts.Failure.OriginalDiagnostic.RetryAfterSeconds != tooLongSecs {
+			t.Fatalf("ops >6h failure=%+v recovery=%+v", loaded.Facts.Failure, loaded.Facts.Recovery)
+		}
+	})
+}

@@ -3046,7 +3046,7 @@ func loadRunMap(path string) (map[common.RunID]run.Run, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if !cache.loaded {
-		data, err := os.ReadFile(path)
+		data, err := readRunPhysicalFile(path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -3392,7 +3392,7 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 	}
 	compactTerminalRunPhysicalMap(images)
 	item.RuntimeStateHash, item.Revision = stored.RuntimeStateHash, stored.Revision
-	return publishMapBytes(r.path, images, body, 0o644, commitFileAtomically)
+	return publishRunPhysicalBytes(r.path, images, body, 0o644, commitFileAtomically)
 }
 
 func (r *RunRepository) Delete(_ context.Context, id common.RunID) error {
@@ -3414,7 +3414,11 @@ func (r *RunRepository) Delete(_ context.Context, id common.RunID) error {
 		return common.ErrConflict
 	}
 	delete(items, id)
-	return saveMap(r.path, items)
+	data, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	return publishRunPhysicalBytes(r.path, items, data, 0o644, commitFileAtomically)
 }
 
 func (r *RunRepository) PrepareWorkspaceRetirement(ctx context.Context, intent run.WorkspaceRetirementIntent) (*run.WorkspaceRetirementFence, error) {
@@ -4999,6 +5003,7 @@ func EvictMapFileCache(path string) {
 	if path == "" {
 		return
 	}
+	evictRunPhysicalBlobCache(path)
 	item, ok := mapFileCache.Load(path)
 	if !ok {
 		return

@@ -110,11 +110,13 @@ func TestStructuralRevisionPurposeAndProofRequestRoundtrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.FrozenInput, r.FrozenInputRef = raw, ref
-			messages, _ := json.Marshal(sectionMessages(p, false))
+			wantInstr, wantMsgs := splitResponsesSectionMessages(sectionMessages(p, false))
+			messages, _ := json.Marshal(wantMsgs)
 			r.SemanticManifest.ProofObligations[0].ImplementationWork.Scope.Request.InputRevision.OwnerObservation = nil
 			for i := 0; i < 2; i++ {
 				restored, err := runtimeProviderRequestForSubmission(r)
-				if err != nil || !bytes.Equal(messages, responsesWireInputForRequest(&restored)) {
+				gotInstr, gotIn := responsesWirePayloadForRequest(&restored)
+				if err != nil || gotInstr != wantInstr || !bytes.Equal(messages, gotIn) {
 					t.Fatal("duplicate/recovery rerendered frozen structural input", err)
 				}
 			}

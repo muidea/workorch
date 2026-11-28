@@ -194,16 +194,33 @@ func providerFailureIdentity(err error) (string, string) {
 	return "provider_request_failed", "provider-request-failed"
 }
 
+func providerFailureRetryAfterSeconds(err error) int64 {
+	if err == nil {
+		return 0
+	}
+	type retryAfterCarrier interface {
+		RuntimeProviderRetryAfterSeconds() int64
+	}
+	var carrier retryAfterCarrier
+	if errors.As(err, &carrier) && carrier != nil {
+		if secs := carrier.RuntimeProviderRetryAfterSeconds(); secs > 0 {
+			return secs
+		}
+	}
+	return 0
+}
+
 type CandidateRequestError struct {
-	Class      runtimecontract.RuntimeCandidateFailureClass
-	Code       string
-	Signature  string
-	Diagnostic *runtimecontract.RuntimeCandidateFailureDiagnostic
-	Err        error
-	Audit      *llmmodels.ProviderRequestAudit
-	RequestID  string
-	Status     string
-	Stale      *runtimecontract.RuntimePrerequisiteStale
+	Class             runtimecontract.RuntimeCandidateFailureClass
+	Code              string
+	Signature         string
+	RetryAfterSeconds int64
+	Diagnostic        *runtimecontract.RuntimeCandidateFailureDiagnostic
+	Err               error
+	Audit             *llmmodels.ProviderRequestAudit
+	RequestID         string
+	Status            string
+	Stale             *runtimecontract.RuntimePrerequisiteStale
 }
 
 func (e *CandidateRequestError) Error() string {
@@ -230,6 +247,9 @@ func CandidateFailureFromError(err error) runtimecontract.RuntimeCandidateFailur
 		failure.Class = typed.Class
 		failure.Code = typed.Code
 		failure.Signature = typed.Signature
+		if typed.RetryAfterSeconds > 0 && failure.Class == CandidateFailureClassProviderTransient {
+			failure.RetryAfterSeconds = typed.RetryAfterSeconds
+		}
 		failure.Diagnostic = typed.Diagnostic.Clone()
 	}
 	// CandidateRequestError may wrap an HTTP client error containing an
@@ -292,8 +312,13 @@ func candidateRequestErrorWithIdentity(class runtimecontract.RuntimeCandidateFai
 }
 
 func candidateRequestErrorWithDiagnosticIdentity(class runtimecontract.RuntimeCandidateFailureClass, code, signature string, diagnostic *runtimecontract.RuntimeCandidateFailureDiagnostic, err error, audit *llmmodels.ProviderRequestAudit, requestID, status string) error {
+	var retryAfterSeconds int64
+	if class == CandidateFailureClassProviderTransient {
+		retryAfterSeconds = providerFailureRetryAfterSeconds(err)
+	}
 	return &CandidateRequestError{
-		Class: class, Code: strings.TrimSpace(code), Signature: strings.TrimSpace(signature), Diagnostic: diagnostic.Clone(),
+		Class: class, Code: strings.TrimSpace(code), Signature: strings.TrimSpace(signature),
+		RetryAfterSeconds: retryAfterSeconds, Diagnostic: diagnostic.Clone(),
 		Err: err, Audit: audit, RequestID: requestID, Status: status,
 	}
 }

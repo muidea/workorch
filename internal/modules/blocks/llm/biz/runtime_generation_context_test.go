@@ -79,17 +79,19 @@ func assertRuntimeSectionCacheWire(t *testing.T, request llmmodels.ProviderReque
 	}
 	budget := *request.ContextBudget
 	request.ContextBudget = &budget
-	wire := responsesWireInputForRequest(&request)
-	var messages []responsesInputMessage
-	if json.Unmarshal(wire, &messages) != nil || len(messages) != len(request.PromptContext.Sections) || responsesPromptCacheKey(request) == "" {
+	wireInstructions, wireInput := responsesWirePayloadForRequest(&request)
+	var wireMessages []responsesInputMessage
+	if json.Unmarshal(wireInput, &wireMessages) != nil || responsesPromptCacheKey(request) == "" {
 		t.Fatal("Runtime wire has no exact section identity")
 	}
+	wantInstructions, wantMessages := splitResponsesSectionMessages(sectionMessages(request, false))
+	if wireInstructions != wantInstructions || !reflect.DeepEqual(wireMessages, wantMessages) {
+		t.Fatal("wire changed instructions/input split or protected section")
+	}
 	for i, section := range request.PromptContext.Sections {
-		if messages[i].Type != "message" || len(messages[i].Content) != 1 {
-			t.Fatalf("section %s unexpected wire layout: type=%q blocks=%d", section.ID, messages[i].Type, len(messages[i].Content))
-		}
-		if messages[i].Content[0].Text != "### "+section.ID+"\n"+section.Content {
-			t.Fatal("wire changed protected section")
+		allMessages := sectionMessages(request, false)
+		if len(allMessages) != len(request.PromptContext.Sections) || allMessages[i].Type != "message" || len(allMessages[i].Content) != 1 || allMessages[i].Content[0].Text != "### "+section.ID+"\n"+section.Content {
+			t.Fatalf("section %s unexpected wire layout", section.ID)
 		}
 	}
 	if len(sectionLogicalC3PrefixEnds(request.PromptContext.Sections[4].ID, request.PromptContext.Sections[4].Content)) < 2 {

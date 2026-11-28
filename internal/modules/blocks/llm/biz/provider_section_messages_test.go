@@ -32,14 +32,15 @@ func TestSectionMessageCacheKeepsExactPrefixRolesAndIsolatesScope(t *testing.T) 
 	if err := base.ValidatePromptLayout(); err != nil {
 		t.Fatal(err)
 	}
-	wire := responsesWireInputForRequest(&base)
+	wireInstructions, wire := responsesWirePayloadForRequest(&base)
 	var messages []responsesInputMessage
 	if err := json.Unmarshal(wire, &messages); err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 4 || messages[0].Role != "developer" || messages[1].Role != "user" || messages[2].Role != "user" ||
-		messages[1].Content[0].Text != "### C1.snapshot\n"+base.PromptContext.Sections[1].Content {
-		t.Fatalf("role or raw content lost: %+v", messages)
+	if wireInstructions != "### C0.contract\n"+base.PromptContext.Sections[0].Content ||
+		len(messages) != 3 || messages[0].Role != "user" || messages[1].Role != "user" ||
+		messages[0].Content[0].Text != "### C1.snapshot\n"+base.PromptContext.Sections[1].Content {
+		t.Fatalf("role, instructions, or raw content lost: instr=%q msgs=%+v", wireInstructions, messages)
 	}
 	for i, msg := range messages {
 		if msg.Type != "message" || len(msg.Content) != 1 || msg.Content[0].Type != "input_text" {
@@ -51,21 +52,21 @@ func TestSectionMessageCacheKeepsExactPrefixRolesAndIsolatesScope(t *testing.T) 
 		t.Fatalf("cache key %q is not 36-char RFC 4122 v5 UUID", cacheKey)
 	}
 	var wireMap map[string]any
-	wireBytes, _ := json.Marshal(responsesRequest{Model: "m", Input: wire, PromptCacheKey: cacheKey})
+	wireBytes, _ := json.Marshal(responsesRequest{Model: "m", Instructions: wireInstructions, Input: wire, PromptCacheKey: cacheKey})
 	_ = json.Unmarshal(wireBytes, &wireMap)
 	if _, hasOpts := wireMap["prompt_cache_options"]; hasOpts || strings.Contains(string(wireBytes), "prompt_cache_breakpoint") {
 		t.Fatalf("wire payload must omit explicit cache options/breakpoints: %s", wireBytes)
 	}
-	prefix, _ := json.Marshal(messages[:3])
+	prefix, _ := json.Marshal(sectionMessages(base, true))
 	if hash := base.ContextBudget.CachePlan.RenderedStablePrefixHash; hash != sectionMessagePrefixHash(base) || hash == "" {
 		t.Fatal("audit does not match wire prefix")
 	}
 	repeat := sectionCacheRequest("ws-a", "negative")
-	repeatWire := responsesWireInputForRequest(&repeat)
+	repeatInstructions, repeatWire := responsesWirePayloadForRequest(&repeat)
 	var repeated []responsesInputMessage
 	_ = json.Unmarshal(repeatWire, &repeated)
-	otherPrefix, _ := json.Marshal(repeated[:3])
-	if !bytes.Equal(prefix, otherPrefix) || responsesPromptCacheKey(base) != responsesPromptCacheKey(repeat) || bytes.Equal(wire, repeatWire) {
+	otherPrefix, _ := json.Marshal(sectionMessages(repeat, true))
+	if repeatInstructions != wireInstructions || !bytes.Equal(prefix, otherPrefix) || responsesPromptCacheKey(base) != responsesPromptCacheKey(repeat) || bytes.Equal(wire, repeatWire) {
 		t.Fatal("review tail changed prefix or did not change tail")
 	}
 	for _, change := range []func(*llmmodels.ProviderRequest){
@@ -85,14 +86,14 @@ func TestSectionMessageCacheKeepsExactPrefixRolesAndIsolatesScope(t *testing.T) 
 	}
 	spoof := sectionCacheRequest("ws-a", "coverage")
 	spoof.PromptContext.Sections[1].Hash = "caller-forged-hash"
-	responsesWireInputForRequest(&spoof)
+	responsesWirePayloadForRequest(&spoof)
 	if !reflect.DeepEqual(spoof.ContextBudget.CachePlan, base.ContextBudget.CachePlan) {
 		t.Fatal("caller hash changed actual cache plan")
 	}
 	legacy := llmProviderRequest()
-	encoded := responsesWireInputForRequest(&legacy)
+	legacyInstructions, encoded := responsesWirePayloadForRequest(&legacy)
 	var historical string
-	if json.Unmarshal(encoded, &historical) != nil || historical != responsesInputForRequest(&legacy) || responsesPromptCacheKey(legacy) != "" {
+	if legacyInstructions != "" || json.Unmarshal(encoded, &historical) != nil || historical != responsesInputForRequest(&legacy) || responsesPromptCacheKey(legacy) != "" {
 		t.Fatal("legacy Runtime wire changed")
 	}
 }
@@ -159,7 +160,7 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 						return nil, fmt.Errorf("unexpected wire message item shape: %+v", m)
 					}
 				}
-				if len(messages) != 4 || !isUUIDv5Lower(wire.PromptCacheKey) || wire.Stream != streaming {
+				if wire.Instructions == "" || len(messages) != 3 || !isUUIDv5Lower(wire.PromptCacheKey) || wire.Stream != streaming {
 					return nil, fmt.Errorf("incorrect physical request")
 				}
 				if scenario.runtime {
@@ -175,11 +176,11 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 					if string(gotSchema) != string(wantSchema) {
 						return nil, fmt.Errorf("unexpected semantic strict schema on wire")
 					}
-					if !strings.HasPrefix(messages[3].Content[0].Text, "### C3.review\n") {
+					if !strings.HasPrefix(messages[2].Content[0].Text, "### C3.review\n") {
 						return nil, fmt.Errorf("missing C3 tail")
 					}
 				}
-				snapshot := messages[1].Content[0].Text
+				snapshot := messages[0].Content[0].Text
 				ws := ""
 				for n := range workspaces {
 					candidate := fmt.Sprintf("ws-%d", n)
@@ -193,7 +194,11 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 				if ws == "" {
 					return nil, fmt.Errorf("missing workspace")
 				}
-				prefix, _ := json.Marshal(messages[:3])
+				prefixBytes, _ := json.Marshal(struct {
+					Instructions string
+					Messages     []responsesInputMessage
+				}{wire.Instructions, messages[:2]})
+				prefix := string(prefixBytes)
 				mu.Lock()
 				defer mu.Unlock()
 				if key, ok := keys[ws]; ok && key != wire.PromptCacheKey {
@@ -469,17 +474,19 @@ func TestSemanticWorkPhysicalBoundaryIsExactUserDataAndSeparateFromTail(t *testi
 	if len(sectionLogicalC3PrefixEnds("C3.semantic-authority", authSection.Content)) < 2 {
 		t.Fatal("no logical C3 cache boundary")
 	}
+	wireInstr, wireIn := responsesWirePayloadForRequest(&p)
 	observeResponsesCacheWire(p.ContextBudget, responsesRequest{
 		Model:          p.Model,
-		Input:          responsesWireInputForRequest(&p),
+		Instructions:   wireInstr,
+		Input:          wireIn,
 		PromptCacheKey: responsesPromptCacheKey(p),
 	})
 	observed := providerContextBudgetAudit(p.ContextBudget).CacheObservation
 	if observed.RequestedHints != "implicit_prefix_key" || observed.WireCacheMode != "implicit_prefix" || observed.WireCacheBreakpoints != 0 || len(observed.WireCachePrefixes) < 3 {
 		t.Fatalf("actual requested/observed cache hints lost: %+v", observed)
 	}
-	if observed.WireCachePrefixes[1].MessageIndex != 3 || observed.WireCachePrefixes[1].BlockIndex != 0 {
-		t.Fatalf("expected WireCachePrefixes[1] on shared C3 messageIndex=3 blockIndex=0, got %+v", observed.WireCachePrefixes)
+	if observed.WireCachePrefixes[1].MessageIndex != 0 || observed.WireCachePrefixes[1].BlockIndex != 0 {
+		t.Fatalf("expected WireCachePrefixes[1] on shared C3 messageIndex=0 blockIndex=0, got %+v", observed.WireCachePrefixes)
 	}
 	effective, _ := observed.Payload().String("effectiveHints")
 	if effective != "unknown" {
@@ -518,9 +525,10 @@ func TestSemanticCacheBoundariesReuseContentAcrossIntentAndHistoryChanges(t *tes
 		t.Fatalf("logical C3 boundaries = %d, want 3", len(ends))
 	}
 	b := &llmmodels.ProviderContextBudget{}
-	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Input: responsesWireInputForRequest(&base), PromptCacheKey: responsesPromptCacheKey(base)})
+	baseInstr, baseIn := responsesWirePayloadForRequest(&base)
+	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Instructions: baseInstr, Input: baseIn, PromptCacheKey: responsesPromptCacheKey(base)})
 	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 5 ||
-		b.WireCachePrefixes[1].MessageIndex != 3 || b.WireCachePrefixes[1].BlockIndex != 0 {
+		b.WireCachePrefixes[1].MessageIndex != 2 || b.WireCachePrefixes[1].BlockIndex != 0 {
 		t.Fatalf("logical prefix observation mismatch: %+v", b)
 	}
 	for _, changed := range []llmmodels.ProviderRequest{render("exactsource", "round1", "intent2", "manifest", "attempt0"), render("exactsource", "round1+round2", "intent1", "manifest", "attempt0")} {
@@ -570,15 +578,17 @@ func TestProviderSectionMessagesSplitOperationsAuthorityWithoutChangingBytes(t *
 		t.Fatalf("operations C3 logical boundaries = %d, want 2", len(ends))
 	}
 	b := &llmmodels.ProviderContextBudget{}
-	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Input: responsesWireInputForRequest(&base), PromptCacheKey: responsesPromptCacheKey(base)})
+	baseInstr, baseIn := responsesWirePayloadForRequest(&base)
+	observeResponsesCacheWire(b, responsesRequest{Model: base.Model, Instructions: baseInstr, Input: baseIn, PromptCacheKey: responsesPromptCacheKey(base)})
 	if b.WireCacheMode != "implicit_prefix" || b.WireCacheBreakpoints != 0 || len(b.WireCachePrefixes) != 4 ||
-		b.WireCachePrefixes[1].MessageIndex != 3 || b.WireCachePrefixes[1].BlockIndex != 0 ||
-		b.WireCachePrefixes[2].MessageIndex != 4 || b.WireCachePrefixes[2].BlockIndex != 0 {
+		b.WireCachePrefixes[1].MessageIndex != 2 || b.WireCachePrefixes[1].BlockIndex != 0 ||
+		b.WireCachePrefixes[2].MessageIndex != 3 || b.WireCachePrefixes[2].BlockIndex != 0 {
 		t.Fatalf("operations logical prefix observation = %+v", b)
 	}
 	changedFocus := render("act1", "res1", "ev2", "focus2", "snap2", "attempt0")
 	bFocus := &llmmodels.ProviderContextBudget{}
-	observeResponsesCacheWire(bFocus, responsesRequest{Model: changedFocus.Model, Input: responsesWireInputForRequest(&changedFocus), PromptCacheKey: responsesPromptCacheKey(changedFocus)})
+	focusInstr, focusIn := responsesWirePayloadForRequest(&changedFocus)
+	observeResponsesCacheWire(bFocus, responsesRequest{Model: changedFocus.Model, Instructions: focusInstr, Input: focusIn, PromptCacheKey: responsesPromptCacheKey(changedFocus)})
 	if b.WireCachePrefixes[1].Hash != bFocus.WireCachePrefixes[1].Hash {
 		t.Fatal("volatile evidenceRevision/focus/transaction broke shared C3 wire prefix")
 	}
@@ -589,7 +599,8 @@ func TestProviderSectionMessagesSplitOperationsAuthorityWithoutChangingBytes(t *
 	}
 	changedActivation := render("act2", "res1", "ev1", "focus1", "snap1", "attempt0")
 	bAct := &llmmodels.ProviderContextBudget{}
-	observeResponsesCacheWire(bAct, responsesRequest{Model: changedActivation.Model, Input: responsesWireInputForRequest(&changedActivation), PromptCacheKey: responsesPromptCacheKey(changedActivation)})
+	actInstr, actIn := responsesWirePayloadForRequest(&changedActivation)
+	observeResponsesCacheWire(bAct, responsesRequest{Model: changedActivation.Model, Instructions: actInstr, Input: actIn, PromptCacheKey: responsesPromptCacheKey(changedActivation)})
 	if b.WireCachePrefixes[1].Hash == bAct.WireCachePrefixes[1].Hash {
 		t.Fatal("real activation change reused stale C3 shared prefix")
 	}
@@ -627,8 +638,10 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 	changedRes := renderOps("gen1", "res2", "ev2", "focus2", "snap2")
 	bBase := &llmmodels.ProviderContextBudget{}
 	bRes := &llmmodels.ProviderContextBudget{}
-	observeResponsesCacheWire(bBase, responsesRequest{Model: baseOps.Model, Input: responsesWireInputForRequest(&baseOps), PromptCacheKey: responsesPromptCacheKey(baseOps)})
-	observeResponsesCacheWire(bRes, responsesRequest{Model: changedRes.Model, Input: responsesWireInputForRequest(&changedRes), PromptCacheKey: responsesPromptCacheKey(changedRes)})
+	baseOpsInstr, baseOpsIn := responsesWirePayloadForRequest(&baseOps)
+	resOpsInstr, resOpsIn := responsesWirePayloadForRequest(&changedRes)
+	observeResponsesCacheWire(bBase, responsesRequest{Model: baseOps.Model, Instructions: baseOpsInstr, Input: baseOpsIn, PromptCacheKey: responsesPromptCacheKey(baseOps)})
+	observeResponsesCacheWire(bRes, responsesRequest{Model: changedRes.Model, Instructions: resOpsInstr, Input: resOpsIn, PromptCacheKey: responsesPromptCacheKey(changedRes)})
 	if bBase.WireCachePrefixes[1].Hash != bRes.WireCachePrefixes[1].Hash {
 		t.Fatal("volatile resources/evRev/focus edit invalidated shared C3 message prefix")
 	}

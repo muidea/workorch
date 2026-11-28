@@ -33,8 +33,14 @@ func TestResponsesWireCacheAuditObservesActualAdapterAndFrozenInput(t *testing.T
 				if err := json.NewDecoder(req.Body).Decode(&wire); err != nil {
 					return nil, err
 				}
-				if !samePromptSchemaJSON(wire.Input, request.FrozenSectionMessages) || wire.Stream != stream || wire.Text == nil || wire.Text.Format == nil {
-					return nil, fmt.Errorf("outgoing frozen messages/schema lost")
+				var frozenMsgs []responsesInputMessage
+				if err := json.Unmarshal(request.FrozenSectionMessages, &frozenMsgs); err != nil {
+					return nil, err
+				}
+				wantInstr, wantMsgs := splitResponsesSectionMessages(frozenMsgs)
+				wantIn, _ := json.Marshal(wantMsgs)
+				if wire.Instructions != wantInstr || !samePromptSchemaJSON(wire.Input, wantIn) || wire.Stream != stream || wire.Text == nil || wire.Text.Format == nil {
+					return nil, fmt.Errorf("outgoing frozen instructions/messages/schema lost")
 				}
 				output := `{"status":"completed","output_text":"{}","usage":{"input_tokens":100,"output_tokens":1,"total_tokens":101}}`
 				if stream {
@@ -84,7 +90,8 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
 		r.PromptContext.Sections[3].Content = `{"exact":"current authority"}`
 		r.PromptContext.Sections = append(r.PromptContext.Sections, models.PromptSection{ID: "C4.tail", Role: "user", Content: "attempt zero"})
-		return responsesRequest{Model: "model", Input: responsesWireInputForRequest(&r), PromptCacheKey: responsesPromptCacheKey(r), Reasoning: &responsesReasoning{Effort: "high"}, Text: &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "exact", Strict: true, Schema: map[string]any{"const": "original"}}}}
+		instr, in := responsesWirePayloadForRequest(&r)
+		return responsesRequest{Model: "model", Instructions: instr, Input: in, PromptCacheKey: responsesPromptCacheKey(r), Reasoning: &responsesReasoning{Effort: "high"}, Text: &responsesTextConfig{Format: &responsesTextFormat{Type: "json_schema", Name: "exact", Strict: true, Schema: map[string]any{"const": "original"}}}}
 	}
 	observe := func(w responsesRequest) *models.ProviderContextBudget {
 		b := &models.ProviderContextBudget{}
@@ -92,15 +99,15 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 		return b
 	}
 	base := observe(makeWire())
-	for _, field := range []string{"tail", "stream", "output", "schema", "model", "reasoning", "authority", "scope"} {
+	for _, field := range []string{"tail", "stream", "output", "schema", "model", "reasoning", "instructions", "authority", "scope"} {
 		w := makeWire()
 		switch field {
 		case "tail", "authority":
 			var messages []responsesInputMessage
 			_ = json.Unmarshal(w.Input, &messages)
-			index := 4
+			index := 3
 			if field == "authority" {
-				index = 3
+				index = 2
 			}
 			messages[index].Content[0].Text += "changed"
 			w.Input, _ = json.Marshal(messages)
@@ -114,6 +121,8 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 			w.Model = "different"
 		case "reasoning":
 			w.Reasoning.Effort = "low"
+		case "instructions":
+			w.Instructions += "changed"
 		case "scope":
 			w.PromptCacheKey = "different-workspace"
 		}
@@ -126,13 +135,13 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 			t.Fatalf("schema evidence mixed for %s", field)
 		}
 	}
-	// Pre-deploy legacy multi-block M[3] still yields complete wire prefix observations.
+	// Pre-deploy legacy multi-block authority still yields complete wire prefix observations.
 	w := makeWire()
 	var legacyMessages []responsesInputMessage
 	_ = json.Unmarshal(w.Input, &legacyMessages)
-	fullC3 := legacyMessages[3].Content[0].Text
-	legacyMessages[3].Type = ""
-	legacyMessages[3].Content = []responsesInputContent{
+	fullC3 := legacyMessages[2].Content[0].Text
+	legacyMessages[2].Type = ""
+	legacyMessages[2].Content = []responsesInputContent{
 		{Type: "input_text", Text: fullC3[:20]},
 		{Type: "input_text", Text: fullC3[20:]},
 	}
@@ -160,9 +169,22 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 			{ID: authID, Role: "user", DisplayOrder: 4, Content: `{"exact":"volatile authority"}`},
 			{ID: "C4.tail", Role: "user", DisplayOrder: 5, Content: "attempt zero"},
 		}
-		obs := observe(responsesRequest{Model: "model", Input: responsesWireInputForRequest(&split), PromptCacheKey: responsesPromptCacheKey(split)})
-		if len(obs.WireCachePrefixes) < 3 || obs.WireCachePrefixes[1].MessageIndex != 3 || obs.WireCachePrefixes[1].BlockIndex != 0 || obs.WireCachePrefixes[2].MessageIndex != 4 {
-			t.Fatalf("%s did not record MessageIndex=3 prefix ahead of MessageIndex=4: %+v", sharedID, obs.WireCachePrefixes)
+		splitInstr, splitIn := responsesWirePayloadForRequest(&split)
+		obs := observe(responsesRequest{Model: "model", Instructions: splitInstr, Input: splitIn, PromptCacheKey: responsesPromptCacheKey(split)})
+		if len(obs.WireCachePrefixes) < 3 || obs.WireCachePrefixes[1].MessageIndex != 2 || obs.WireCachePrefixes[1].BlockIndex != 0 || obs.WireCachePrefixes[2].MessageIndex != 3 {
+			t.Fatalf("%s did not record MessageIndex=2 prefix ahead of MessageIndex=3: %+v", sharedID, obs.WireCachePrefixes)
+		}
+		// When C1 and C2 use system role (Runtime layout), all three hoist into Instructions (-1),
+		// leaving C3_shared at MessageIndex=0 and C3_authority at MessageIndex=1.
+		split.PromptContext.Sections[1].Role = "system"
+		split.PromptContext.Sections[2].Role = "system"
+		runtimeInstr, runtimeIn := responsesWirePayloadForRequest(&split)
+		runtimeObs := observe(responsesRequest{Model: "model", Instructions: runtimeInstr, Input: runtimeIn, PromptCacheKey: responsesPromptCacheKey(split)})
+		if len(runtimeObs.WireCachePrefixes) < 3 ||
+			runtimeObs.WireCachePrefixes[0].MessageIndex != -1 ||
+			runtimeObs.WireCachePrefixes[1].MessageIndex != 0 || runtimeObs.WireCachePrefixes[1].BlockIndex != 0 ||
+			runtimeObs.WireCachePrefixes[2].MessageIndex != 1 {
+			t.Fatalf("%s runtime instructions layout unexpected prefixes: %+v", sharedID, runtimeObs.WireCachePrefixes)
 		}
 	}
 }

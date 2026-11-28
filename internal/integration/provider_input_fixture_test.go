@@ -102,9 +102,7 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 		return nil, -1, fmt.Errorf("fixture requires one exact execution tail")
 	}
 	var authority struct {
-		Contexts []struct {
-			Context *rc.RuntimeValidationGenerationContext `json:"context"`
-		} `json:"validationGenerationContexts"`
+		SharedFiles []rc.RuntimeValidationInputReviewFile `json:"sharedFiles"`
 	}
 	if err := json.Unmarshal(context, &authority); err != nil {
 		return nil, -1, err
@@ -113,43 +111,10 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 		return nil, -1, fmt.Errorf("fixture reference rule missing")
 	}
 	sources := map[string]rc.RuntimeValidationInputReviewFile{}
-	for gi, g := range authority.Contexts {
-		if g.Context != nil {
-			for fi, f := range g.Context.Files {
-				sources[fmt.Sprintf("C3.runtime-shared-context.validationGenerationContexts[%d].context.Files[%d].content", gi, fi)] = f
-			}
-		}
+	for i, f := range authority.SharedFiles {
+		sources[fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", i)] = f
 	}
-	var output struct {
-		Operations []struct {
-			InputRevision *struct {
-				Binding     rc.RuntimeValidationProofRequirementBinding
-				Observation *struct {
-					Files []rc.RuntimeValidationInputReviewFile
-				} `json:"ownerObservation"`
-			} `json:"inputRevision"`
-		} `json:"operationContracts"`
-	}
-	if err := json.Unmarshal(outputContract, &output); err != nil {
-		return nil, -1, err
-	}
-	for oi, op := range output.Operations {
-		if op.InputRevision == nil {
-			continue
-		}
-		base := fmt.Sprintf("C3.outputContract.operationContracts[%d].inputRevision", oi)
-		var files []rc.RuntimeValidationInputReviewFile
-		if op.InputRevision.Observation != nil {
-			base += ".ownerObservation.Files"
-			files = op.InputRevision.Observation.Files
-		} else if op.InputRevision.Binding.InputReview != nil {
-			base += ".Binding.InputReview.Files"
-			files = op.InputRevision.Binding.InputReview.Files
-		}
-		for fi, f := range files {
-			sources[fmt.Sprintf("%s[%d].content", base, fi)] = f
-		}
-	}
+	_ = outputContract
 	seen := map[int]bool{}
 	for _, ref := range tail.Refs {
 		if ref.Snapshot < 0 || ref.Snapshot >= len(tail.Source.Snapshots) || seen[ref.Snapshot] {
@@ -172,40 +137,33 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 func TestFixtureFrozenWorkSourceCurrentReferences(t *testing.T) {
 	f := rc.RuntimeValidationInputReviewFile{TargetRef: "exact-target", Content: "完整原文\r\n"}
 	f.ContentHash = rc.RuntimeValidationInputContentHash(f.Content)
-	for _, source := range []string{"C3.runtime-shared-context.validationGenerationContexts[0].context.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.Binding.InputReview.Files[0].content", "C3.outputContract.operationContracts[0].inputRevision.ownerObservation.Files[0].content"} {
-		t.Run(source, func(t *testing.T) {
-			context, _ := json.Marshal(map[string]any{"validationGenerationContexts": []any{map[string]any{"context": map[string]any{"Files": []any{f}}}}})
-			revision := map[string]any{"Binding": map[string]any{"InputReview": map[string]any{"Files": []any{f}}}}
-			if strings.Contains(source, "ownerObservation") {
-				revision["ownerObservation"] = map[string]any{"Files": []any{f}}
+	source := "C3.runtime-shared-context.sharedFiles[0].content"
+	context, _ := json.Marshal(map[string]any{"sharedFiles": []any{f}})
+	output, _ := json.Marshal(map[string]any{"operationContracts": []any{}})
+	for _, invalid := range []string{"", "unknown-source", "wrong-hash", "duplicate"} {
+		t.Run(invalid, func(t *testing.T) {
+			hash := f.ContentHash
+			path := source
+			if invalid == "wrong-hash" {
+				hash = "wrong"
 			}
-			output, _ := json.Marshal(map[string]any{"operationContracts": []any{map[string]any{"inputRevision": revision}}})
-			for _, invalid := range []string{"", "unknown-source", "wrong-hash", "duplicate"} {
-				t.Run(invalid, func(t *testing.T) {
-					hash := f.ContentHash
-					path := source
-					if invalid == "wrong-hash" {
-						hash = "wrong"
-					}
-					if invalid == "unknown-source" {
-						path = "outside.request"
-					}
-					refs := []any{map[string]any{"snapshot": 0, "source": path}}
-					if invalid == "duplicate" {
-						refs = append(refs, refs[0])
-					}
-					tail, _ := json.Marshal(map[string]any{"candidateAttempt": 0, "implementationWorkContent": map[string]any{"snapshots": []any{map[string]any{"TargetRef": f.TargetRef, "ContentHash": hash, "Content": ""}}}, "referenceRule": "closed same-request source", "workFileRefs": refs})
-					got, attempt, err := fixtureFrozenWorkSource(fixtureResponsesInput(tail), context, output)
-					if invalid != "" {
-						if err == nil {
-							t.Fatal("broken source accepted")
-						}
-						return
-					}
-					if err != nil || attempt != 0 || got == nil || len(got.Snapshots) != 1 || got.Snapshots[0].Content != f.Content {
-						t.Fatal("exact source did not expand", err)
-					}
-				})
+			if invalid == "unknown-source" {
+				path = "outside.request"
+			}
+			refs := []any{map[string]any{"snapshot": 0, "source": path}}
+			if invalid == "duplicate" {
+				refs = append(refs, refs[0])
+			}
+			tail, _ := json.Marshal(map[string]any{"candidateAttempt": 0, "implementationWorkContent": map[string]any{"snapshots": []any{map[string]any{"TargetRef": f.TargetRef, "ContentHash": hash, "Content": ""}}}, "referenceRule": "closed same-request source", "workFileRefs": refs})
+			got, attempt, err := fixtureFrozenWorkSource(fixtureResponsesInput(tail), context, output)
+			if invalid != "" {
+				if err == nil {
+					t.Fatal("broken source accepted")
+				}
+				return
+			}
+			if err != nil || attempt != 0 || got == nil || len(got.Snapshots) != 1 || got.Snapshots[0].Content != f.Content {
+				t.Fatal("exact source did not expand", err)
 			}
 		})
 	}
