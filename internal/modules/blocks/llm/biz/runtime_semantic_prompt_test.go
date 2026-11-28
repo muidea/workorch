@@ -458,7 +458,13 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 
 	baseAuth := mustParseSemanticC3(t, baseProvider.PromptContext)
 	revAuth := mustParseSemanticC3(t, revProvider.PromptContext)
-	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "surfaces full diagnostic output", "implementationPurpose.information"} {
+	for _, required := range []string{
+		"ExecutionPlan.ExecutionEnvironment",
+		"distinguish immutable original C1 Goal/DoD criteria",
+		"valid criterion-preserving implementation_effect",
+		"surfaces full diagnostic output",
+		"implementationPurpose.information",
+	} {
 		target := revAuth.OutputInstruction
 		if required == "implementationPurpose.information" {
 			target = baseAuth.OutputInstruction
@@ -466,6 +472,33 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		if !strings.Contains(target, required) {
 			t.Fatalf("missing C3 guidance %q in %q", required, target)
 		}
+	}
+
+	proofRevReq := runtimeSemanticWorkProviderRequestForTest(t, false, revFixture)
+	proofNoRevReq := runtimeSemanticWorkProviderRequestForTest(t, false)
+	proofNoRevReq.SemanticContext.Definition = proofRevReq.SemanticContext.Definition
+	proofNoRevReq.SemanticContext.Activation.ExecutionContract = proofRevReq.SemanticContext.Activation.ExecutionContract
+	proofNoRevReq.StablePrefixHash = proofRevReq.StablePrefixHash
+	proofNoRevProvider, err := runtimeSemanticPlanProviderRequest(proofNoRevReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofRevProvider, err := runtimeSemanticPlanProviderRequest(proofRevReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if proofRevProvider.PromptContext.Sections[i].Content != proofNoRevProvider.PromptContext.Sections[i].Content {
+			t.Fatalf("proof_batch inputRevision changed stable C%d", i)
+		}
+	}
+	if proofRevProvider.ContextBudget.CachePlan.StablePrefixHash != proofNoRevProvider.ContextBudget.CachePlan.StablePrefixHash ||
+		proofRevProvider.ContextBudget.CachePlan.RenderedStablePrefixHash != proofNoRevProvider.ContextBudget.CachePlan.RenderedStablePrefixHash {
+		t.Fatal("proof_batch inputRevision drifted C0..C2 stable prefix hash")
+	}
+	proofRevAuth := mustParseSemanticC3(t, proofRevProvider.PromptContext)
+	if !strings.Contains(proofRevAuth.OutputInstruction, "ExecutionPlan.ExecutionEnvironment") {
+		t.Fatalf("missing C3 ExecutionPlan.ExecutionEnvironment guidance in proof_batch outputInstruction: %q", proofRevAuth.OutputInstruction)
 	}
 }
 

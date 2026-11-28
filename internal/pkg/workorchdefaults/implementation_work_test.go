@@ -56,3 +56,39 @@ func TestSoftwareDevPlanningSoulGuidesValidationAndModularTargets(t *testing.T) 
 		}
 	}
 }
+
+func TestSoftwareDevSoulsGuideExecutionEnvironmentCompatibleValidation(t *testing.T) {
+	for _, path := range []string{
+		"defaults/souls/software-dev/planning.md",
+		"defaults/souls/software-dev/execution.md",
+	} {
+		raw, err := embeddedDefaults.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		content := string(raw)
+		for _, want := range []string{"ExecutionPlan.ExecutionEnvironment", "bwrap", "unshare"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("%s missing %q guidance", path, want)
+			}
+		}
+	}
+
+	planningRaw, err := embeddedDefaults.ReadFile("defaults/souls/software-dev/planning.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(planningRaw), "implementation_effect") {
+		t.Fatal("software-dev planning soul missing implementation_effect guidance for host-incompatible test isolation")
+	}
+
+	executionRaw, err := embeddedDefaults.ReadFile("defaults/souls/software-dev/execution.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PATH", "go list -deps"} {
+		if !strings.Contains(string(executionRaw), want) {
+			t.Fatalf("software-dev execution soul missing %q anti-weakening guidance", want)
+		}
+	}
+}
