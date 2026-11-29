@@ -123,7 +123,8 @@ func TestOwnerEventContractsAreCompleteAndUnique(t *testing.T) {
 	// Run adds an opaque-state-free lifecycle read for the Runtime drive. It
 	// reports SM-1 metadata and cannot select actions or rebuild authority.
 	// LLM adds /llm/command/reload-configuration (ReloadConfigurationCommand -> GetActiveConfigurationResult), already adjudicated in blocks/llm/readme.md.
-	const expectedProductionTopicCount = 334
+	// Shell adds /shell/validation/query-execution-environment (read-only capability environment and adapter boundary query for authoring).
+	const expectedProductionTopicCount = 335
 	if len(contracts) != expectedProductionTopicCount {
 		t.Fatalf("production EventHub topic inventory = %d, want %d; adjudicate additions/removals in the owning component contracts and README", len(contracts), expectedProductionTopicCount)
 	}
@@ -225,6 +226,21 @@ func TestShellInputStructureAndReconciliationBatchRemainReadOnlyParticipants(t *
 				t.Fatalf("Shell query expanded to execution/transition authority: contract=%+v message=%+v", contract, message)
 			}
 		})
+	}
+}
+
+func TestShellValidationExecutionEnvironmentQueryRemainsReadOnly(t *testing.T) {
+	contracts, messages := testContractCatalog(t)
+	topic := shellevents.TopicQueryValidationExecutionEnvironment
+	contract, found := contracts[topic]
+	message, declared := messages[topic]
+	if !found || !declared || contract.Owner != "shell" || message.Owner != "shell" ||
+		!slices.Equal(contract.ReceiverOwners, []string{"shell"}) || !slices.Equal(message.ReceiverOwners, []string{"shell"}) ||
+		contract.CommandClass != eventcontract.CommandClassRead || message.CommandClass != eventcontract.CommandClassRead ||
+		contract.LanePolicy != eventcontract.LanePolicyQuery || message.LanePolicy != eventcontract.LanePolicyQuery ||
+		contract.Metadata.StateMachine != eventcontract.StateMachineNone || contract.Metadata.EffectClass != eventcontract.EffectClassReadOnly ||
+		contract.Metadata.TransitionTarget != eventcontract.TransitionTargetNone || contract.Metadata.ScopePolicy != eventcontract.ScopePolicyWorkspace {
+		t.Fatalf("Shell validation execution environment query invalid: contract=%+v message=%+v", contract, message)
 	}
 }
 

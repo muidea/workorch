@@ -19,7 +19,7 @@ func shellProjectConjunctionObservation(fact shellProjectConjunctionFact, expect
 	requireBehavior := shellProjectRequiresBehavior(fact.ProtocolRef)
 	var identities []runtimecontract.RuntimeValidationExecutionStageIdentity
 	for index, spec := range expected {
-		identities = append(identities, runtimecontract.RuntimeValidationExecutionStageIdentity{ID: spec.ID, Scope: spec.Scope, RequireTests: index > 0, RequireBehavior: index == 3 && requireBehavior})
+		identities = append(identities, runtimecontract.RuntimeValidationExecutionStageIdentity{ID: spec.ID, Scope: spec.Scope, RequireTests: index == 3, RequireBehavior: index == 3 && requireBehavior})
 	}
 	ret := runtimecontract.RuntimeValidationExecutionConjunction{ProtocolRef: fact.ProtocolRef, RequiredStagesHash: runtimecontract.StableRuntimeValidationExecutionStagesHash(identities), Complete: fact.Complete, BehaviorTargetRefs: append([]string(nil), fact.BehaviorTargetRefs...)}
 	ret.NativeSources = slices.Clone(fact.NativeSources)

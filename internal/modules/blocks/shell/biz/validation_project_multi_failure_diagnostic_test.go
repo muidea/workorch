@@ -77,6 +77,17 @@ func TestProjectMultiFailureSourcePublicationIsExactAndProtectsOriginalTests(t *
 	for i, method := range plan.Stages {
 		stage := executed.Conjunction.Stages[i]
 		argv := slices.Clone(stage.Argv[1:])
+		if i == 1 || i == 2 {
+			if !slices.Contains(method.Instrumentation, "exclude_validation_harness") {
+				t.Fatalf("stage %s missing exclude_validation_harness instrumentation: %+v", method.Identity.ID, method)
+			}
+			if method.Identity != stage.Identity || stage.Argv[0] != method.Command ||
+				!slices.Equal(method.Args[:len(method.Args)-1], argv[:len(method.Args)-1]) ||
+				!slices.Equal(argv[len(method.Args)-1:], []string{"./delivery/..."}) {
+				t.Fatalf("published deliverable stage differs from actual OS execution: %+v / %+v", method, stage)
+			}
+			continue
+		}
 		if i == 3 {
 			// The plan declares instrumentation by kind. Only owner-private
 			// scratch path arguments are added when this operation is prepared.
@@ -188,6 +199,7 @@ func TestProduction(t *testing.T){
 			}
 			if scenario == "additive-input-test" {
 				files[target] += "func TestAdditive(t *testing.T){if delivery.Value()!=4{t.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3\")}}\n"
+				files["delivery/value_test.go"] = "package delivery\nimport \"testing\"\nfunc TestProduction(t *testing.T){if Value()!=3{t.Fatal(\"wrong fixture\")}}\n"
 				if inspection := inspectShellNativeValidationChecks(root, nil, checks); inspection.Code == "" {
 					t.Fatal("absent original must not be ready")
 				}
@@ -195,6 +207,10 @@ func TestProduction(t *testing.T){
 			if scenario == "disjoint" {
 				files["delivery/other.go"] = "package delivery\nfunc Other() int{return 2}\n"
 				files["delivery/value_test.go"] = "package delivery\nimport \"testing\"\nfunc TestProduction(t *testing.T){if Other()!=4{t.Fatal(\"WORKORCH_ASSERTION_V1 code=other_mismatch expected=4 actual=2\")}}\n"
+				files["delivery/second_test.go"] = "package delivery\nimport \"testing\"\nfunc TestSecond(t *testing.T){if Value()!=4{t.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3\")}}\n"
+			}
+			if scenario == "partial-unobserved" {
+				files["delivery/unobserved_test.go"] = "package delivery\nimport \"testing\"\nfunc TestUnobserved(t *testing.T){t.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3\")}\n"
 			}
 			if scenario == "unobserved" {
 				files["delivery/value_test.go"] = "package delivery\nimport \"testing\"\nfunc TestProduction(t *testing.T){t.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3\")}\n"
@@ -245,18 +261,6 @@ func TestProduction(t *testing.T){
 			binding.InputReview, reviewCode = shellInputReview(root, refs, binding)
 			if binding.InputReview == nil {
 				t.Fatal("complete project input not observed", reviewCode)
-			}
-			if scenario == "partial-unobserved" {
-				last := binding.InputReview.DiagnosticSources[len(binding.InputReview.DiagnosticSources)-1]
-				body := files[last.InputTargetRef]
-				body = strings.ReplaceAll(body, "if delivery.Value()!=4", "if true")
-				body = strings.ReplaceAll(body, "if Value()!=4", "if true")
-				body = strings.ReplaceAll(body, `delivery "fixture/delivery"`, `_ "fixture/delivery"`)
-				writeNativeStructureSource(t, root, last.InputTargetRef, body)
-				binding.InputReview, _ = shellInputReview(root, refs, binding)
-				if binding.InputReview == nil {
-					t.Fatal("partial attribution fixture not independently observed")
-				}
 			}
 			// This is a direct owner producer fixture, not a Core binding/credit test.
 			if scenario == "drift" {
@@ -374,7 +378,7 @@ func TestProduction(t *testing.T){
 			}
 			if wantDiagnostic {
 				feedback := runtimecontract.ProjectRuntimeValidationExecutionFeedback(result.Result.Evidence.Validation)
-				if scenario != "final-stage-failure" && len(feedback.FailedSourceInputs) == 0 || feedback.SourceInputFailure != "" || feedback.Validate() != nil {
+				if scenario != "final-stage-failure" && scenario != "additive-input-test" && len(feedback.FailedSourceInputs) == 0 || feedback.SourceInputFailure != "" || feedback.Validate() != nil {
 					t.Fatal("new failure lost the applicable adjacent source body")
 				}
 				for _, file := range feedback.FailedSourceInputs {
@@ -406,13 +410,16 @@ func TestProduction(t *testing.T){
 				if result.Result.Evidence.Validation == nil || result.Result.Evidence.Validation.ObservationProtocolRef != shellProjectMultiFailureDiagnosticProtocolRef || result.Result.Evidence.Validation.ExecutionConjunction == nil || !reflect.DeepEqual(result.Result.Evidence.Validation.ExecutionConjunction, result.Conjunction) {
 					t.Fatal("receipt projection dropped source-specific conjunction or downgraded protocol")
 				}
-				wantStages := 4
+				wantStages := 3
 				diagnosticStart, origin := 2, "project-test"
+				if scenario == "disjoint" || scenario == "isolated-overlap" {
+					wantStages = 4
+				}
 				if scenario == "final-stage-failure" {
 					wantStages, diagnosticStart, origin = 5, 4, "reviewed-cwi-behavior"
 				}
-				if scenario == "additive-input-test" || scenario == "isolated-overlap" {
-					wantStages = 5
+				if scenario == "additive-input-test" {
+					wantStages, diagnosticStart, origin = 6, 4, "reviewed-cwi-behavior"
 				}
 				if len(result.Conjunction.Stages) != wantStages || !reflect.DeepEqual(result.Result.ValidationFailureDiagnostic.TargetRefs, wantTargets) || !reflect.DeepEqual(result.Conjunction.BehaviorTargetRefs, wantTargets) {
 					t.Fatal("missing independent source attribution")
@@ -462,7 +469,7 @@ func TestProduction(t *testing.T){
 				}
 			}
 			failureIndex, failureStage := 1, "project-test"
-			if scenario == "final-stage-failure" {
+			if scenario == "final-stage-failure" || scenario == "additive-input-test" {
 				failureIndex, failureStage = 3, "reviewed-cwi-behavior"
 				for _, stage := range result.Conjunction.Stages[:3] {
 					if stage.ExitCode != 0 || stage.KnownFailure || !stage.TerminalComplete {

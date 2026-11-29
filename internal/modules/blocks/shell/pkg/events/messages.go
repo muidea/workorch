@@ -49,6 +49,7 @@ func MessageContracts() []eventcontract.MessageContract {
 		eventcontract.CommandTopic[QueryRuntimeCWIReconciliationCommand, QueryRuntimeCWIReconciliationResult]("shell", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicQueryRuntimeCWIReconciliation),
 		eventcontract.CommandTopic[QueryRuntimeValidationRawOutputCommand, QueryRuntimeValidationRawOutputResult]("shell", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicQueryRuntimeValidationRawOutput),
 		eventcontract.CommandTopic[QueryRuntimeValidationReadDependenciesCommand, QueryRuntimeValidationReadDependenciesResult]("shell", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicQueryRuntimeValidationReadDependencies),
+		eventcontract.CommandTopic[QueryValidationExecutionEnvironmentCommand, QueryValidationExecutionEnvironmentResult]("shell", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicQueryValidationExecutionEnvironment),
 		eventcontract.CommandTopic[InspectRuntimeValidationInputStructureCommand, InspectRuntimeValidationInputStructureResult]("shell", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicInspectRuntimeValidationInputStructure),
 		eventcontract.CommandTopic[ExecuteOperationCommand, ExecuteOperationResult]("shell", definitionPackage, eventcontract.CommandClassExecute, eventcontract.LanePolicyExecute, TopicExecuteOperation),
 	)

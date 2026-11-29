@@ -5,10 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"strings"
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/specifications"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
+	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
+	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -196,6 +200,77 @@ func definitionProviderBindingHash(configuration llmevents.GetActiveConfiguratio
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func authoringShellValidationAdapterRefs(template workspace.WorkspaceTemplate) []string {
+	var refs []string
+	for _, policy := range template.EvidencePolicies {
+		ref, ok := policy.String("recipeAdapterRef")
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(ref)
+		if strings.HasPrefix(trimmed, "shell/") {
+			refs = append(refs, trimmed)
+		}
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
+}
+
+func (b *Biz) observeAuthoringCapabilityEnvironments(ctx context.Context, workspaceID common.WorkspaceID, template workspace.WorkspaceTemplate) ([]specifications.AuthoringCapabilityEnvironment, error) {
+	adapterRefs := authoringShellValidationAdapterRefs(template)
+	if len(adapterRefs) == 0 {
+		return nil, nil
+	}
+	if b == nil || b.EventHub() == nil || ctx == nil {
+		return nil, common.ErrInvalidArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd := shellevents.QueryValidationExecutionEnvironmentCommand{
+		WorkspaceID: workspaceID,
+		AdapterRefs: adapterRefs,
+	}
+	ev := magicevent.NewEventWithContext(shellevents.TopicQueryValidationExecutionEnvironment, ModuleID, shellcommon.ModuleID, magicevent.NewHeader(), ctx, cmd)
+	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(shellevents.Contracts(), shellevents.TopicQueryValidationExecutionEnvironment, eventcontract.LaneScope{WorkspaceID: string(workspaceID)}))
+	result := b.SendEvent(ev)
+	if result == nil {
+		return nil, common.ErrConflict
+	}
+	if err := result.Error(); err != nil {
+		return nil, err
+	}
+	value, err := result.Get()
+	if err != nil {
+		return nil, err
+	}
+	res, ok := value.(shellevents.QueryValidationExecutionEnvironmentResult)
+	if !ok {
+		return nil, common.ErrConflict
+	}
+	if err := res.ValidateFor(cmd); err != nil {
+		return nil, err
+	}
+	defaultEnv := res.ExecutionEnvironment
+	boundaries := make([]specifications.AuthoringValidationAdapterBoundary, 0, len(res.AdapterBoundaries))
+	for _, boundary := range res.AdapterBoundaries {
+		envCopy := boundary.ExecutionEnvironment
+		boundaries = append(boundaries, specifications.AuthoringValidationAdapterBoundary{
+			AdapterRef:               boundary.AdapterRef,
+			ExecutionEnvironment:     &envCopy,
+			StageIDs:                 slices.Clone(boundary.StageIDs),
+			RequiresBehaviorCoverage: boundary.RequiresBehaviorCoverage,
+			DefaultTimeoutMillis:     boundary.DefaultTimeoutMillis,
+			MaxTimeoutMillis:         boundary.MaxTimeoutMillis,
+		})
+	}
+	return []specifications.AuthoringCapabilityEnvironment{{
+		OwnerModuleID:      res.OwnerModuleID,
+		DefaultEnvironment: &defaultEnv,
+		AdapterBoundaries:  boundaries,
+	}}, nil
+}
+
 // prepareAuthoringSpecification 先重放 current ledger，再读取可变配置或渲染。
 // 每个新 review 都重新观察 owner revision，包括前序 permit/completion 推进。
 func (b *Biz) prepareAuthoringSpecification(ctx context.Context, id common.WorkspaceID, expected workspace.DefinitionAuthoringRecord, request workspace.DefinitionAuthoringSpecificationRequest, derivation workspace.DefinitionDerivationRequest, proposal *workspace.GoalSpecification) (workspace.DefinitionAuthoringSpecificationRequest, error) {
@@ -267,22 +342,26 @@ func (b *Biz) prepareAuthoringSpecification(ctx context.Context, id common.Works
 			phase = attemptReq.ReviewKind
 		}
 		attemptReq.WireContractHash = workspace.AuthoringWireHash(attemptReq.WireContractRef, phase)
+		capabilityEnvs, err := b.observeAuthoringCapabilityEnvironments(ctx, id, derivation.Template)
+		if err != nil {
+			return attemptReq, b.captureAuthoringPreparationFailure(ctx, identity, "render", err)
+		}
 		var command llmevents.CompleteProviderCommand
 		if proposal == nil {
 			if attemptReq.PreviousProposalHash == "" {
-				command, err = specifications.AuthoringProposalCommand(derivation, configuration.DefaultChat)
+				command, err = specifications.AuthoringProposalCommand(derivation, configuration.DefaultChat, capabilityEnvs...)
 			} else {
 				feedback, feedbackErr := record.SpecificationFeedback(derivation.PermitID, attemptReq.PreviousProposalHash)
 				prevProposal := record.CompletedSpecificationProposal(derivation.PermitID, attemptReq.PreviousProposalHash)
 				if feedbackErr != nil || feedback.ContentHash() != attemptReq.FeedbackHash || prevProposal == nil {
 					return attemptReq, common.ErrConflict
 				}
-				command, err = specifications.AuthoringRevisionCommand(derivation, *prevProposal, feedback, configuration.DefaultChat)
+				command, err = specifications.AuthoringRevisionCommand(derivation, *prevProposal, feedback, configuration.DefaultChat, capabilityEnvs...)
 			}
 		} else {
 			unreviewed := proposal.Clone()
 			unreviewed.Reviews = nil
-			command, err = specifications.AuthoringReviewCommand(derivation, unreviewed, attemptReq.ReviewKind, configuration.DefaultChat)
+			command, err = specifications.AuthoringReviewCommand(derivation, unreviewed, attemptReq.ReviewKind, configuration.DefaultChat, capabilityEnvs...)
 		}
 		if err != nil {
 			return attemptReq, b.captureAuthoringPreparationFailure(ctx, identity, "render", err)

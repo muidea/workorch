@@ -204,18 +204,19 @@ type runtimeSemanticInputReviewProjection struct {
 }
 
 type runtimeSemanticNativeCheckAttestationProjection struct {
-	SourceObligation           *runtimeSemanticSourceObligationCheckProjection `json:"sourceObligation,omitempty"`
-	OwnerModuleID              string                                          `json:"ownerModuleId,omitempty"`
-	CoverageWorkItemID         common.CoverageWorkItemID                       `json:"coverageWorkItemId,omitempty"`
-	RequirementHash            string                                          `json:"requirementHash,omitempty"`
-	ValidationRecipeID         string                                          `json:"validationRecipeId"`
-	RequiredCheckRef           string                                          `json:"requiredCheckRef"`
-	ObservationProtocolRef     string                                          `json:"observationProtocolRef"`
-	SupplementalNativeCheckRef string                                          `json:"supplementalNativeCheckRef,omitempty"`
-	NativeCheckRef             string                                          `json:"nativeCheckRef"`
-	TargetRef                  string                                          `json:"targetRef,omitempty"`
-	ContentContractRef         string                                          `json:"contentContractRef,omitempty"`
-	ContentRequirements        string                                          `json:"contentRequirements,omitempty"`
+	SourceObligation           *runtimeSemanticSourceObligationCheckProjection        `json:"sourceObligation,omitempty"`
+	OwnerModuleID              string                                                 `json:"ownerModuleId,omitempty"`
+	CoverageWorkItemID         common.CoverageWorkItemID                              `json:"coverageWorkItemId,omitempty"`
+	RequirementHash            string                                                 `json:"requirementHash,omitempty"`
+	ValidationRecipeID         string                                                 `json:"validationRecipeId"`
+	RequiredCheckRef           string                                                 `json:"requiredCheckRef"`
+	ObservationProtocolRef     string                                                 `json:"observationProtocolRef"`
+	SupplementalNativeCheckRef string                                                 `json:"supplementalNativeCheckRef,omitempty"`
+	NativeCheckRef             string                                                 `json:"nativeCheckRef"`
+	TargetRef                  string                                                 `json:"targetRef,omitempty"`
+	ContentContractRef         string                                                 `json:"contentContractRef,omitempty"`
+	ContentRequirements        string                                                 `json:"contentRequirements,omitempty"`
+	ExecutionEnvironment       *runtimecontract.RuntimeValidationExecutionEnvironment `json:"executionEnvironment,omitempty"`
 }
 
 // runtimeSemanticValidationFailureRepairProjection is the provider-safe C3
@@ -587,6 +588,10 @@ func runtimeSemanticProspectiveTargetConstraintForProvider(value *runtimecontrac
 				return nil, fmt.Errorf("runtime semantic validation proof preparation is missing content contract %q", preparationValue.ContentContractRef)
 			}
 		}
+		var executionEnv *runtimecontract.RuntimeValidationExecutionEnvironment
+		if preparationSurface != nil {
+			executionEnv = preparationSurface.ExecutionEnvironment.Clone()
+		}
 		for _, attestation := range preparationValue.CheckAttestations {
 			projection.ValidationProofPreparations = append(projection.ValidationProofPreparations, runtimeSemanticNativeCheckAttestationProjection{
 				SourceObligation: runtimePreparationSourceObligation(preparationValue, attestation.RequiredCheckRef),
@@ -594,6 +599,7 @@ func runtimeSemanticProspectiveTargetConstraintForProvider(value *runtimecontrac
 				ValidationRecipeID: preparationValue.ValidationRecipeID, RequiredCheckRef: attestation.RequiredCheckRef,
 				ObservationProtocolRef: attestation.ObservationProtocolRef, NativeCheckRef: attestation.NativeCheckRef, SupplementalNativeCheckRef: attestation.SupplementalNativeCheckRef,
 				TargetRef: preparationValue.TargetRef, ContentContractRef: preparationValue.ContentContractRef, ContentRequirements: contentRequirements,
+				ExecutionEnvironment: executionEnv.Clone(),
 			})
 		}
 	}
@@ -629,6 +635,7 @@ func runtimeSemanticNativeCheckAttestationsForRequirement(catalogs []runtimecont
 						ValidationRecipeID: preparation.ValidationRecipeID, RequiredCheckRef: attestation.RequiredCheckRef,
 						ObservationProtocolRef: attestation.ObservationProtocolRef, NativeCheckRef: attestation.NativeCheckRef, SupplementalNativeCheckRef: attestation.SupplementalNativeCheckRef,
 						TargetRef: preparation.TargetRef, ContentContractRef: preparation.ContentContractRef, ContentRequirements: contentRequirements,
+						ExecutionEnvironment: surface.ExecutionEnvironment.Clone(),
 					})
 				}
 			}

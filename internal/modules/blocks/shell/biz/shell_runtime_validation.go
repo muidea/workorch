@@ -273,7 +273,8 @@ func shellValidationSurfaces(declared, staticallyReady, ready []runtimemodel.Run
 		}
 		surface := runtimemodel.RuntimeValidationSurface{
 			ID: recipe.ID, OwnerModuleID: ModuleID, OperationKind: runtimemodel.RuntimeBlockKindManagedValidationSession,
-			CheckRefs: normalizeShellStrings(checks), ProofRequirementBindings: bindings, ProofRequirementPreparations: preparations,
+			ExecutionEnvironment: shellObserveValidationExecutionEnvironment(recipe.AdapterRef != modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact && recipe.AdapterRef != modulecommon.ValidationRecipeAdapterProjectNative),
+			CheckRefs:            normalizeShellStrings(checks), ProofRequirementBindings: bindings, ProofRequirementPreparations: preparations,
 			PreparationContentContracts: contentContracts, ProofRequirementUnavailabilities: unavailabilities,
 			ProofApplicability:          runtimemodel.RuntimeValidationProofNotDeclared,
 			RequireExactRecipeSelection: recipe.AdapterRef == modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact,

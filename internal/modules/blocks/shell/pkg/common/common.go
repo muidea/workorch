@@ -56,3 +56,22 @@ const ProspectiveSatisfactionContractRef = "shell/selectable-validation-surface/
 func RuntimeCapabilityKinds() []string {
 	return []string{StepKindCommand, runtimemodel.RuntimeBlockKindManagedValidationSession}
 }
+
+// IsKnownValidationRecipeAdapter reports whether ref is one of Shell's
+// declared validation recipe adapters.
+func IsKnownValidationRecipeAdapter(ref string) bool {
+	switch ref {
+	case ValidationRecipeAdapterProjectNative,
+		ValidationRecipeAdapterProjectEntrypoint,
+		ValidationRecipeAdapterReviewedEntrypoint,
+		ValidationRecipeAdapterIsolatedEntrypoint,
+		ValidationRecipeAdapterConjunctiveEntrypoint,
+		ValidationRecipeAdapterProjectConjunction,
+		ValidationRecipeAdapterProjectFailureDiagnostic,
+		ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+		ValidationRecipeAdapterProjectMultiFailureArtifact:
+		return true
+	default:
+		return false
+	}
+}

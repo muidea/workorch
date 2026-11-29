@@ -89,7 +89,12 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		result, err := finalizeShellResult(output, err)
 		return result, sealShellProjectConjunctionWithProtocol(protocol, nil, nil, nil), err
 	}
-	specs := shellProjectFixedStages(behaviorArgs, pkg, requireBehavior)
+	specs, err := shellProjectExecutionStages(behaviorArgs, pkg, request.ValidationScopeTargetRefs, requireBehavior)
+	if err != nil {
+		output.Status, output.FailureCode = "failed", "validation_project_binding_invalid"
+		result, err := finalizeShellResult(output, err)
+		return result, sealShellProjectConjunctionWithProtocol(protocol, nil, nil, nil), err
+	}
 	var executionSourceRevision string
 	if multiFailure {
 		var code string
@@ -108,6 +113,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 			result, err := finalizeShellResult(output, fmt.Errorf("execution source observation: %s", code))
 			return result, sealShellProjectConjunction(nil, nil, nil), err
 		}
+		specs[3].Args = shellProjectFinalStageArgsWithSources(behaviorArgs, pkg, request.validationNativeSources)
 		client, clientErr := prepareShellNativeRunner(ctx, request.ValidationScratchDirectory, env)
 		if clientErr != nil {
 			return output, sealShellProjectConjunction(nil, nil, nil), clientErr

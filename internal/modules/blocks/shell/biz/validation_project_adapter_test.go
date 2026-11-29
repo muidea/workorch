@@ -30,8 +30,8 @@ func TestProjectAdapterBindsExactStagesReviewAndOriginalRequirements(t *testing.
 	}
 	identities := []runtimecontract.RuntimeValidationExecutionStageIdentity{
 		{ID: "project-build", Scope: "root-module:./..."},
-		{ID: "project-test", Scope: "root-module:./...", RequireTests: true},
-		{ID: "project-race", Scope: "root-module:./...", RequireTests: true},
+		{ID: "project-test", Scope: "root-module:deliverables"},
+		{ID: "project-race", Scope: "root-module:deliverables"},
 		{ID: "reviewed-cwi-behavior", Scope: "reviewed-package:" + pkg, RequireTests: true, RequireBehavior: true},
 	}
 	hash := runtimecontract.StableRuntimeValidationExecutionStagesHash(identities)
@@ -248,11 +248,11 @@ func TestProjectAdapterPublicOwnerPreservesFailureAndReplaysOriginalReceipt(t *t
 			}
 			conjunction := first.Receipt.Evidence.Validation.ExecutionConjunction
 			if failed {
-				stages := 2
+				stageIdx, stages := 1, 2
 				if diagnostic {
-					stages = 3
+					stageIdx, stages = 3, 4
 				}
-				if first.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || conjunction.Complete || len(conjunction.Stages) != stages || !conjunction.Stages[1].KnownFailure {
+				if first.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || conjunction.Complete || len(conjunction.Stages) != stages || !conjunction.Stages[stageIdx].KnownFailure {
 					t.Fatal("old project failure disappeared")
 				}
 				if diagnostic && (first.Receipt.Feedback == nil || first.Receipt.Feedback.OriginalDiagnostic == nil || first.Receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic == nil || first.Receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic.OwnerCode != modulecommon.ValidationDiagnosticCodeTestFailed) {

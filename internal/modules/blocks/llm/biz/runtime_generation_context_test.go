@@ -27,7 +27,16 @@ func TestRuntimePreparationContextIsOwnerNeutralScopedAndShared(t *testing.T) {
 			}
 			contentContract := runtimecontract.RuntimeValidationContentContract{Ref: "owner/assertions/v1", Requirements: "Retain both exact original obligations."}
 			c := &runtimecontract.RuntimeValidationGenerationContext{Version: runtimecontract.RuntimeValidationGenerationContextVersion, ContractRef: "owner/project-context/v1", ObservedRevision: "r1", Outcome: "complete", Files: []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "project/source", Content: raw, ContentHash: runtimecontract.RuntimeValidationInputContentHash(raw)}}}
-			catalogs := []runtimecontract.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", OwnerModuleID: owner, ObservedRevision: "r1", SnapshotID: "snapshot", ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{ID: "recipe", GenerationContext: c, ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{p}, PreparationContentContracts: []runtimecontract.RuntimeValidationContentContract{contentContract}}}}}
+			surfaceEnv := &runtimecontract.RuntimeValidationExecutionEnvironment{
+				ProcessPrivilege:            runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+				WorkspaceIsolation:          runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+				UnprivilegedUserNamespace:   runtimecontract.RuntimeValidationUserNamespaceRestricted,
+				NetworkScope:                runtimecontract.RuntimeValidationNetworkScopeHostLoopback,
+				VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
+				NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
+				BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+			}
+			catalogs := []runtimecontract.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", OwnerModuleID: owner, ObservedRevision: "r1", SnapshotID: "snapshot", ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{ID: "recipe", GenerationContext: c, ExecutionEnvironment: surfaceEnv, ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{p}, PreparationContentContracts: []runtimecontract.RuntimeValidationContentContract{contentContract}}}}}
 			focus := runtimecontract.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}, ProspectiveTargetRefs: []string{p.TargetRef}}
 			preparations := runtimeCandidateValidationProofPreparations(focus, catalogs)
 			contexts := runtimeValidationGenerationContexts(focus.CoverageWorkItemIDs, focus.ProspectiveTargetRefs, catalogs)
@@ -38,8 +47,8 @@ func TestRuntimePreparationContextIsOwnerNeutralScopedAndShared(t *testing.T) {
 				t.Fatal("generation lacks complete exact coverage inventory")
 			}
 			for _, entry := range preparations {
-				if entry.OwnerModuleID != owner || entry.CoverageWorkItemID != p.CoverageWorkItemID || entry.RequirementHash != p.RequirementHash || entry.ContentRequirements != contentContract.Requirements {
-					t.Fatal("preparation lost exact ownership/source")
+				if entry.OwnerModuleID != owner || entry.CoverageWorkItemID != p.CoverageWorkItemID || entry.RequirementHash != p.RequirementHash || entry.ContentRequirements != contentContract.Requirements || entry.ExecutionEnvironment == nil || *entry.ExecutionEnvironment != *surfaceEnv {
+					t.Fatal("preparation lost exact ownership/source/executionEnvironment")
 				}
 				if entry.RequiredCheckRef == source.CheckRef && (entry.SourceObligation == nil || entry.SourceObligation.Criterion != source.Criterion || entry.SourceObligation.Declaration != source.Declaration) {
 					t.Fatal("exact check-to-source text mapping lost")
@@ -64,8 +73,90 @@ func TestRuntimePreparationContextIsOwnerNeutralScopedAndShared(t *testing.T) {
 		})
 	}
 	contract := runtimeCandidateContractCatalog()
-	if !strings.Contains(contract, "context.validationProofPreparations") || strings.Contains(contract, "testing.T") || strings.Contains(contract, "TestWorkOrchCWI_") {
-		t.Fatal("generic candidate rules assume a task-specific adapter")
+	if !strings.Contains(contract, "context.validationProofPreparations") || !strings.Contains(contract, "executionEnvironment") || strings.Contains(contract, "testing.T") || strings.Contains(contract, "TestWorkOrchCWI_") {
+		t.Fatal("generic candidate rules assume a task-specific adapter or omitted executionEnvironment")
+	}
+}
+
+func TestSurfaceExecutionEnvironmentProjectsIntoC3AndKeepsStablePrefixFixed(t *testing.T) {
+	baseReq := runtimeSemanticProviderTestRequest(t)
+	cwi := baseReq.SemanticManifest.ProofObligations[0].CoverageWorkItemID
+	requirement := runtimeValidationProofRequirementForLLMTest(t, baseReq.SemanticContext.Definition.Revision, cwi, "dod-001", "the artifact works", runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-001"), "recipe")
+	constraint := runtimecontract.RuntimeProspectiveTargetSatisfactionConstraint{
+		SchemaVersion: runtimecontract.RuntimeProspectiveTargetSatisfactionConstraintSchemaCurrent,
+		OwnerModuleID: runtimecontract.RuntimeModuleShell, ProspectiveSatisfactionContractRef: "owner/input-manifest/v1",
+		ValidationSurfaceID: "recipe", ValidationRecipeID: "recipe", InputSchemaHash: "schema", CatalogObservedRevision: "r1",
+		AllOf: []runtimecontract.RuntimeProspectiveTargetClause{{ID: "input", AllOf: []runtimecontract.RuntimeProspectiveTargetPredicate{{Kind: runtimecontract.RuntimeProspectiveTargetPredicatePathExact, Value: "checks/input.spec"}}}},
+	}
+	prep := runtimecontract.RuntimeValidationProofPreparation{
+		RequirementHash: requirement.Hash, DefinitionRevision: requirement.DefinitionRevision,
+		CoverageWorkItemID: requirement.CoverageWorkItemID, DeclarationRef: requirement.DeclarationRef,
+		ValidationRecipeID: "recipe", TargetRef: "checks/input.spec",
+		CheckAttestations:                       runtimeValidationCheckAttestationsForLLMTest(requirement.RequiredCheckRefs),
+		ProspectiveTargetSatisfactionConstraint: constraint,
+	}
+	makeReq := func(env *runtimecontract.RuntimeValidationExecutionEnvironment) llmmodels.RuntimeCandidateRequest {
+		req := runtimeSemanticProviderTestRequest(t)
+		surface := runtimecontract.RuntimeValidationSurface{
+			ID: "recipe", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKind:   runtimecontract.RuntimeBlockKindManagedValidationSession,
+			InputSchemaHash: "schema", Readiness: runtimecontract.RuntimeValidationSurfaceReady,
+			InputBindingRef: "input-binding", ProofApplicability: runtimecontract.RuntimeValidationProofDirect,
+			EffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+			ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{prep},
+			ExecutionEnvironment:         env,
+		}
+		catalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "cat-env", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			ObservedRevision: "r1", OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{surface},
+		}
+		catalog.ValidationRecipes = []runtimecontract.RuntimeValidationRecipe{{ID: "recipe", AdapterRef: "owner/review", Command: "check", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}}
+		catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
+		req.SemanticManifest.AllowedOwnerModuleIDs = []string{runtimecontract.RuntimeModuleShell}
+		req.SemanticManifest.AllowedOperationKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+		req.SemanticManifest.AllowedTargetPolicies = []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget}
+		req.SemanticManifest.OwnerCatalogs = []runtimecontract.RuntimeOperationAdmissibility{catalog}
+		req.SemanticManifest.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+			CoverageWorkItemID:         cwi,
+			DeclarationRef:             requirement.DeclarationRef,
+			RequiredEvidenceKinds:      []string{runtimecontract.EvidenceKindValidation},
+			ValidationProofRequirement: &requirement,
+		}}
+		req.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(req.SemanticManifest)
+		refreshSemanticProgressForTest(t, &req)
+		return req
+	}
+	withoutEnv, err := runtimeProviderRequest(makeReq(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &runtimecontract.RuntimeValidationExecutionEnvironment{
+		ProcessPrivilege:            runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:          runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace:   runtimecontract.RuntimeValidationUserNamespaceRestricted,
+		NetworkScope:                runtimecontract.RuntimeValidationNetworkScopeHostLoopback,
+		VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
+		NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
+		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+	}
+	withEnv, err := runtimeProviderRequest(makeReq(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if withEnv.PromptContext.Sections[i].Content != withoutEnv.PromptContext.Sections[i].Content {
+			t.Fatalf("surface ExecutionEnvironment changed stable C%d", i)
+		}
+	}
+	if withEnv.ContextBudget.CachePlan.StablePrefixHash != withoutEnv.ContextBudget.CachePlan.StablePrefixHash ||
+		withEnv.ContextBudget.CachePlan.RenderedStablePrefixHash != withoutEnv.ContextBudget.CachePlan.RenderedStablePrefixHash {
+		t.Fatal("surface ExecutionEnvironment drifted C0..C2 stablePrefixHash")
+	}
+	c3 := mustParseSemanticC3(t, withEnv.PromptContext)
+	att := c3.Manifest.ProofObligations[0].ValidationProofRequirement.OwnerNativeCheckAttestations
+	if len(att) != 1 || att[0].ExecutionEnvironment == nil || *att[0].ExecutionEnvironment != *env {
+		t.Fatalf("semantic C3 OwnerNativeCheckAttestations lost ExecutionEnvironment: %+v", att)
 	}
 }
 

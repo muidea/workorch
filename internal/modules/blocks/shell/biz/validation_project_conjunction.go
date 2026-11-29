@@ -11,6 +11,9 @@ import (
 	"hash"
 	"os"
 	"os/exec"
+	"path"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,13 +27,12 @@ import (
 // receipt 接纳边界；runner 本身不授予 Runtime proof 或 repair authority。
 const shellProjectConjunctionProtocolRef = "shell/go-test-json/project-conjunction-behavior"
 
-const shellProjectConjunctionReviewScopeRequirements = "Shell 在一个隔离副本和一个原 operation deadline 内按固定 all_of 执行当前 CWI 隔离副本的 go build ./...、go test -json -count=1 ./...、go test -race -json -count=1 ./...，最后独立执行当前 CWI 准确评审的原始/补充 InputV4 检查及实际实现行为观测。隔离副本仅包含项目自身交付代码、项目自有测试及当前 CWI 包，排除其它 CWI 与遗留 workorch_validation/ 包；跨 CWI 回归由 SM-2 applicability 独立重开，且前三阶段不是当前 CWI 语义证明，也不替相邻项目包推断语义评审。任何失败、跳过的测试、未结束事件、零实际测试或不完整输出均不能完成合取。完整 source/member set 的执行前后 hash 必须一致；GOWORK=off。评审字节仍必须包含当前 CWI 完整 package/helpers/fixtures 和根 module/workspace 定义，不提高 16 files / 64 KiB 边界。依赖未评审外部 harness/fixtures 才能解释当前准则的输入不能判为 consistent；必须明确缺失上下文或超限不可用。所有原 Goal/DoD 准则保持 mandatory，完整项目执行不代替逐 CWI 行为断言、一致性判断或验收 credit。"
-
 type shellProjectStageSpec struct {
 	ID            string
 	Scope         string
 	Args          []string
 	JSON          bool
+	RequireTests  bool
 	NativeSources []runtimecontract.RuntimeValidationDiagnosticSource
 }
 
@@ -253,6 +255,101 @@ func shellProjectJSONCompletion(stdout []byte, complete bool) (packages, tests, 
 	return
 }
 
+func shellProjectDeliverablePackages(targetRefs []string) ([]string, bool, error) {
+	selectors := make([]string, 0, 8)
+	hasDeliverableTests := false
+	for _, ref := range normalizeShellStrings(targetRefs) {
+		if !strings.HasSuffix(ref, ".go") || strings.HasPrefix(ref, "workorch_validation/") || managedValidationSandboxPathExcluded(ref) {
+			continue
+		}
+		dir := path.Dir(ref)
+		ignoredSegment := false
+		if dir != "." {
+			for _, seg := range strings.Split(dir, "/") {
+				if seg == "" || strings.HasPrefix(seg, ".") || strings.HasPrefix(seg, "_") || seg == "testdata" || seg == "vendor" {
+					ignoredSegment = true
+					break
+				}
+			}
+		}
+		if ignoredSegment {
+			continue
+		}
+		if strings.HasSuffix(ref, "_test.go") {
+			hasDeliverableTests = true
+		}
+		selector := "."
+		if dir != "." {
+			top, _, _ := strings.Cut(dir, "/")
+			selector = "./" + top + "/..."
+		}
+		selectors = append(selectors, selector)
+	}
+	selectors = normalizeShellStrings(selectors)
+	slices.Sort(selectors)
+	selectors = slices.Compact(selectors)
+	if len(selectors) > 56 {
+		return nil, false, fmt.Errorf("validation deliverable selector capacity exceeded")
+	}
+	return selectors, hasDeliverableTests, nil
+}
+
+func shellProjectFinalStageArgs(exactArgs []string) []string {
+	if len(exactArgs) == 0 {
+		return nil
+	}
+	ret := slices.Clone(exactArgs)
+	if ret[0] == "test" && !slices.Contains(ret[1:], "-race") {
+		ret = append([]string{"test", "-race"}, ret[1:]...)
+	}
+	return ret
+}
+
+func shellProjectFinalStageArgsWithSources(exactArgs []string, pkg string, sources []runtimecontract.RuntimeValidationDiagnosticSource) []string {
+	ret := shellProjectFinalStageArgs(exactArgs)
+	if len(ret) == 0 || pkg == "" || len(sources) == 0 {
+		return ret
+	}
+	runIdx := -1
+	for i := 0; i < len(ret)-1; i++ {
+		if ret[i] == "-run" {
+			runIdx = i
+			break
+		}
+	}
+	if runIdx < 0 {
+		return ret
+	}
+	existing := ret[runIdx+1]
+	if !strings.HasPrefix(existing, "^(") || !strings.HasSuffix(existing, ")$") {
+		return ret
+	}
+	var names []string
+	for _, item := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(existing, "^("), ")$"), "|") {
+		if item != "" {
+			names = append(names, item)
+		}
+	}
+	prefix := pkg + "/"
+	for _, source := range sources {
+		if !strings.HasPrefix(source.InputTargetRef, prefix) {
+			continue
+		}
+		base := path.Base(source.NativeCaseRef)
+		if base != "" && base != "." && base != "/" {
+			quoted := regexp.QuoteMeta(base)
+			if !slices.Contains(names, quoted) {
+				names = append(names, quoted)
+			}
+		}
+	}
+	slices.Sort(names)
+	if len(names) > 0 {
+		ret[runIdx+1] = "^(" + strings.Join(names, "|") + ")$"
+	}
+	return ret
+}
+
 func shellProjectFixedStages(exactArgs []string, pkg string, requireBehavior ...bool) []shellProjectStageSpec {
 	behavior := true
 	if len(requireBehavior) != 0 {
@@ -260,10 +357,32 @@ func shellProjectFixedStages(exactArgs []string, pkg string, requireBehavior ...
 	}
 	return []shellProjectStageSpec{
 		{ID: "project-build", Scope: "root-module:./...", Args: []string{"build", "./..."}},
-		{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true},
-		{ID: "project-race", Scope: "root-module:./...", Args: []string{"test", "-race", "-json", "-count=1", "./..."}, JSON: true},
-		{ID: shellProjectFinalStageID(behavior), Scope: "reviewed-package:" + pkg, Args: append([]string(nil), exactArgs...), JSON: true},
+		{ID: "project-test", Scope: "root-module:deliverables", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true},
+		{ID: "project-race", Scope: "root-module:deliverables", Args: []string{"test", "-race", "-json", "-count=1", "./..."}, JSON: true},
+		{ID: shellProjectFinalStageID(behavior), Scope: "reviewed-package:" + pkg, Args: shellProjectFinalStageArgs(exactArgs), JSON: true, RequireTests: true},
 	}
+}
+
+func shellProjectExecutionStages(exactArgs []string, pkg string, targetRefs []string, requireBehavior bool) ([]shellProjectStageSpec, error) {
+	selectors, hasDeliverableTests, err := shellProjectDeliverablePackages(targetRefs)
+	if err != nil {
+		return nil, err
+	}
+	projectArgs := selectors
+	requireProjectTests := hasDeliverableTests
+	if len(projectArgs) == 0 {
+		// Pure non-Go deliverable (e.g., artifact docs) still verifies the module.
+		projectArgs = []string{"./..."}
+		requireProjectTests = true
+	}
+	testArgs := append([]string{"test", "-json", "-count=1"}, projectArgs...)
+	raceArgs := append([]string{"test", "-race", "-json", "-count=1"}, projectArgs...)
+	return []shellProjectStageSpec{
+		{ID: "project-build", Scope: "root-module:./...", Args: []string{"build", "./..."}},
+		{ID: "project-test", Scope: "root-module:deliverables", Args: testArgs, JSON: true, RequireTests: requireProjectTests},
+		{ID: "project-race", Scope: "root-module:deliverables", Args: raceArgs, JSON: true, RequireTests: requireProjectTests},
+		{ID: shellProjectFinalStageID(requireBehavior), Scope: "reviewed-package:" + pkg, Args: shellProjectFinalStageArgs(exactArgs), JSON: true, RequireTests: true},
+	}, nil
 }
 
 // caller 只能供应同一 operation 的 deadline，禁止无 deadline 或超过 owner 最大期限。
@@ -337,6 +456,9 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 	if spec.JSON {
 		var jsonFailed bool
 		fact.Packages, fact.Tests, fact.PassedTests, fact.TerminalComplete, jsonFailed, fact.FailureCode = shellProjectJSONCompletion(fact.Stdout.Raw, fact.Stdout.Complete)
+		if !spec.RequireTests && fact.FailureCode == "validation_project_test_empty" && fact.Tests == 0 && fact.PassedTests == 0 {
+			fact.FailureCode = ""
+		}
 		fact.KnownFailure = fact.KnownFailure || jsonFailed
 	} else {
 		fact.TerminalComplete = fact.Started && cmd.ProcessState != nil
@@ -381,7 +503,7 @@ func sealShellProjectConjunctionWithProtocol(protocol string, stages []shellProj
 		fact.FailureCode = "validation_project_conjunction_incomplete"
 	} else {
 		for index, stage := range stages {
-			if stage.ID != expectedStageIDs[index] || stage.ID != expected[index].ID || stage.Scope != expected[index].Scope || strings.Join(stage.Argv, "\x00") != strings.Join(append([]string{"go"}, expected[index].Args...), "\x00") || !shellProjectRawFactValid(stage.Stdout) || !shellProjectRawFactValid(stage.Stderr) || (index > 0 && stage.SourceBefore != stages[index-1].SourceAfter) || !stage.Started || stage.ExitCode != 0 || stage.KnownFailure || stage.TimedOut || stage.CleanupFailed || !stage.Stdout.Complete || !stage.Stderr.Complete || !stage.TerminalComplete || stage.FailureCode != "" || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || (index > 0 && (stage.Tests == 0 || stage.PassedTests == 0)) {
+			if stage.ID != expectedStageIDs[index] || stage.ID != expected[index].ID || stage.Scope != expected[index].Scope || strings.Join(stage.Argv, "\x00") != strings.Join(append([]string{"go"}, expected[index].Args...), "\x00") || !shellProjectRawFactValid(stage.Stdout) || !shellProjectRawFactValid(stage.Stderr) || (index > 0 && stage.SourceBefore != stages[index-1].SourceAfter) || !stage.Started || stage.ExitCode != 0 || stage.KnownFailure || stage.TimedOut || stage.CleanupFailed || !stage.Stdout.Complete || !stage.Stderr.Complete || !stage.TerminalComplete || stage.FailureCode != "" || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || stage.PassedTests != stage.Tests || (expected[index].RequireTests && (stage.Tests == 0 || stage.PassedTests == 0)) {
 				fact.FailureCode = "validation_project_conjunction_incomplete"
 				break
 			}

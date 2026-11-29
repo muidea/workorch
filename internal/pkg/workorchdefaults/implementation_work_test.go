@@ -94,6 +94,23 @@ func TestSoftwareDevSoulsGuideExecutionEnvironmentCompatibleValidation(t *testin
 }
 
 func TestSoftwareDevSoulsGuideInputCapacityConsolidation(t *testing.T) {
+	for _, want := range []string{"inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "table-driven"} {
+		for _, path := range []string{
+			"defaults/souls/software-dev/planning.md",
+			"defaults/souls/software-dev/execution.md",
+		} {
+			raw, err := embeddedDefaults.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			if !strings.Contains(string(raw), want) {
+				t.Fatalf("%s missing %q capacity consolidation guidance", path, want)
+			}
+		}
+	}
+}
+
+func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T) {
 	for _, path := range []string{
 		"defaults/souls/software-dev/planning.md",
 		"defaults/souls/software-dev/execution.md",
@@ -103,10 +120,17 @@ func TestSoftwareDevSoulsGuideInputCapacityConsolidation(t *testing.T) {
 			t.Fatalf("read %s: %v", path, err)
 		}
 		content := string(raw)
-		for _, want := range []string{"inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "table-driven"} {
+		for _, want := range []string{"-buildvcs=false", "vcsMetadata", "nestedCommandScope", "workorch_validation/"} {
 			if !strings.Contains(content, want) {
-				t.Fatalf("%s missing %q capacity consolidation guidance", path, want)
+				t.Fatalf("%s missing %q topology/environment guidance", path, want)
 			}
 		}
+	}
+	valRaw, err := embeddedDefaults.ReadFile("defaults/souls/software-dev/validation.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(valRaw), "workorch_validation/") {
+		t.Fatal("software-dev validation soul missing harness exclusion boundary")
 	}
 }

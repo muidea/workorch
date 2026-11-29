@@ -17,12 +17,16 @@ import (
 )
 
 const (
-	runPhysicalBlobThresholdBytes = 2048
-	runPhysicalBlobKey            = "$workorch_blob"
-	runPhysicalBlobsDirName       = "blobs"
+	runPhysicalBlobThresholdBytes     = 2048
+	runPhysicalBlobKey                = "$workorch_blob"
+	runPhysicalBlobsDirName           = "blobs"
+	runPhysicalBlobWriteBufPoolMaxCap = 128 << 20
 )
 
-var runPhysicalBlobMarker = []byte(`"` + runPhysicalBlobKey + `"`)
+var (
+	runPhysicalBlobMarker       = []byte(`"` + runPhysicalBlobKey + `"`)
+	runPhysicalBlobWriteBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+)
 
 type runPhysicalBlobRef struct {
 	Digest string
@@ -63,18 +67,20 @@ func scanJSONStringEnd(data []byte, start int) (int, bool) {
 	if start < 0 || start >= len(data) || data[start] != '"' {
 		return 0, false
 	}
-	escaped := false
-	for i := start + 1; i < len(data); i++ {
-		if escaped {
-			escaped = false
-			continue
+	for pos := start + 1; pos < len(data); {
+		rel := bytes.IndexByte(data[pos:], '"')
+		if rel < 0 {
+			return 0, false
 		}
-		switch data[i] {
-		case '\\':
-			escaped = true
-		case '"':
-			return i + 1, true
+		quote := pos + rel
+		backslashes := 0
+		for j := quote - 1; j > start && data[j] == '\\'; j-- {
+			backslashes++
 		}
+		if backslashes%2 == 0 {
+			return quote + 1, true
+		}
+		pos = quote + 1
 	}
 	return 0, false
 }
@@ -182,14 +188,22 @@ func ensureRunPhysicalBlobWritten(blobsDir, digestHex string, expectedSum [sha25
 // under `<dir>/blobs/<sha256>.blob` prior to run.json publication. Object keys
 // and sub-threshold literals are never externalized.
 func externalizeRunPhysicalBlobs(runFilePath string, canonicalJSON []byte) ([]byte, error) {
+	var out bytes.Buffer
+	return externalizeRunPhysicalBlobsInto(runFilePath, canonicalJSON, &out)
+}
+
+func externalizeRunPhysicalBlobsInto(runFilePath string, canonicalJSON []byte, out *bytes.Buffer) ([]byte, error) {
 	if strings.TrimSpace(runFilePath) == "" {
 		return nil, fmt.Errorf("%w: run file path is empty", common.ErrInvalidArgument)
+	}
+	if out == nil {
+		out = new(bytes.Buffer)
 	}
 	blobsDir := filepath.Clean(filepath.Join(filepath.Dir(runFilePath), runPhysicalBlobsDirName))
 	dirVerified := false
 	writtenThisPass := make(map[string]struct{})
 	lastCopied := 0
-	var out bytes.Buffer
+	replaced := false
 
 	for i := 0; i < len(canonicalJSON); {
 		rel := bytes.IndexByte(canonicalJSON[i:], '"')
@@ -217,8 +231,11 @@ func externalizeRunPhysicalBlobs(runFilePath string, canonicalJSON []byte) ([]by
 				}
 				writtenThisPass[digestHex] = struct{}{}
 			}
-			if out.Len() == 0 {
-				out.Grow(len(canonicalJSON) / 2)
+			if !replaced {
+				if out.Cap() < len(canonicalJSON) {
+					out.Grow(len(canonicalJSON))
+				}
+				replaced = true
 			}
 			out.Write(canonicalJSON[lastCopied:strStart])
 			out.WriteString(`{"`)
@@ -232,7 +249,7 @@ func externalizeRunPhysicalBlobs(runFilePath string, canonicalJSON []byte) ([]by
 		}
 		i = strEnd
 	}
-	if lastCopied == 0 {
+	if !replaced {
 		return canonicalJSON, nil
 	}
 	out.Write(canonicalJSON[lastCopied:])
@@ -240,7 +257,16 @@ func externalizeRunPhysicalBlobs(runFilePath string, canonicalJSON []byte) ([]by
 }
 
 func publishRunPhysicalBytes[M ~map[K]V, K comparable, V any](path string, items M, canonicalBytes []byte, perm os.FileMode, commit atomicFileCommitFunc) error {
-	diskBytes, err := externalizeRunPhysicalBlobs(path, canonicalBytes)
+	buf := runPhysicalBlobWriteBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		capBytes := buf.Cap()
+		buf.Reset()
+		if capBytes <= runPhysicalBlobWriteBufPoolMaxCap {
+			runPhysicalBlobWriteBufPool.Put(buf)
+		}
+	}()
+	diskBytes, err := externalizeRunPhysicalBlobsInto(path, canonicalBytes, buf)
 	if err != nil {
 		return err
 	}

@@ -1655,14 +1655,22 @@ func implementationWorkFullflowHasProjectPlanForRecipe(plan *runtimecontract.Run
 	if plan == nil || len(plan.Stages) != 4 {
 		return false
 	}
-	for i, args := range [][]string{{"build", "./..."}, {"test", "-json", "-count=1", "./..."}, {"test", "-race", "-json", "-count=1", "./..."}} {
+	expectedStages := []struct {
+		scope string
+		args  []string
+	}{
+		{scope: "root-module:./...", args: []string{"build", "./..."}},
+		{scope: "root-module:deliverables", args: []string{"test", "-json", "-count=1", "./..."}},
+		{scope: "root-module:deliverables", args: []string{"test", "-race", "-json", "-count=1", "./..."}},
+	}
+	for i, expected := range expectedStages {
 		stage := plan.Stages[i]
-		if stage.Command != "go" || stage.Identity.Scope != "root-module:./..." || !slices.Equal(stage.Args, args) {
+		if stage.Command != "go" || stage.Identity.Scope != expected.scope || !slices.Equal(stage.Args, expected.args) {
 			return false
 		}
 	}
 	last := plan.Stages[3]
-	if last.Command != "go" || !last.Identity.RequireTests || len(last.RequiredCheckRefs) == 0 {
+	if last.Command != "go" || !last.Identity.RequireTests || len(last.RequiredCheckRefs) == 0 || !slices.Contains(last.Args, "-race") {
 		return false
 	}
 	if recipeID == "software-dev-artifact-validation-evidence" {

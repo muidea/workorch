@@ -10,7 +10,7 @@ import (
 
 func TestContractsDeclareShellAsExecutionReceiver(t *testing.T) {
 	contracts := Contracts()
-	if len(contracts) != 11 {
+	if len(contracts) != 12 {
 		t.Fatalf("contracts = %+v", contracts)
 	}
 	for _, contract := range contracts {
@@ -18,10 +18,10 @@ func TestContractsDeclareShellAsExecutionReceiver(t *testing.T) {
 			t.Fatalf("contract = %+v", contract)
 		}
 	}
-	if len(MessageContracts()) != 11 {
-		t.Fatalf("message contract count = %d, want 11", len(MessageContracts()))
+	if len(MessageContracts()) != 12 {
+		t.Fatalf("message contract count = %d, want 12", len(MessageContracts()))
 	}
-	structure, batch := 0, 0
+	structure, batch, env := 0, 0, 0
 	for _, contract := range contracts {
 		if contract.Topic == TopicQueryRuntimeCWIReconciliationBatch {
 			batch++
@@ -35,12 +35,21 @@ func TestContractsDeclareShellAsExecutionReceiver(t *testing.T) {
 				t.Fatal("structure inspection changed receiver/reducer/effect ownership", contract)
 			}
 		}
+		if contract.Topic == TopicQueryValidationExecutionEnvironment {
+			env++
+			if contract.Metadata.StateMachine != "none" || contract.Metadata.EffectClass != "read_only" || contract.Metadata.TransitionTarget != "none" {
+				t.Fatal("environment query changed metadata ownership", contract)
+			}
+		}
 	}
 	if structure != 1 {
 		t.Fatal("structure query lacks one unique owner contract")
 	}
 	if batch != 1 {
 		t.Fatal("batch query lacks one unique owner contract")
+	}
+	if env != 1 {
+		t.Fatal("execution environment query lacks one unique owner contract")
 	}
 }
 

@@ -56,6 +56,7 @@ func TestShellRuntimeIngressTopicMatrixEnforcesStrongOrchestratorCalls(t *testin
 		{"cwi-reconciliation-batch", shellevents.TopicQueryRuntimeCWIReconciliationBatch, owner.handleRuntimeCWIReconciliationBatch},
 		{"validation-raw-output", shellevents.TopicQueryRuntimeValidationRawOutput, owner.handleRuntimeValidationRawOutput},
 		{"validation-read-dependencies", shellevents.TopicQueryRuntimeValidationReadDependencies, owner.handleRuntimeValidationReadDependencies},
+		{"validation-execution-environment", shellevents.TopicQueryValidationExecutionEnvironment, owner.handleValidationExecutionEnvironment},
 		{"execute", shellevents.TopicExecuteOperation, owner.handleShellOperation},
 	}
 	for _, item := range topics {
@@ -70,6 +71,8 @@ func TestShellRuntimeIngressTopicMatrixEnforcesStrongOrchestratorCalls(t *testin
 			item.handler(shellPanicDataEvent{Event: magicevent.NewEventWithContext(item.topic, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, nil)}, nil)
 		})
 	}
+	authoringBarrier := hub.Send(magicevent.NewEventWithContext(shellevents.TopicQueryValidationExecutionEnvironment, authoringApplicationSource, ModuleID, magicevent.NewHeader(), ctx, struct{}{}))
+	assertShellRuntimeIngressInvalid(t, authoringBarrier, "payload")
 }
 
 func TestShellOwnerLifecycleCoversEveryRuntimeTopic(t *testing.T) {
@@ -94,6 +97,7 @@ func TestShellOwnerLifecycleCoversEveryRuntimeTopic(t *testing.T) {
 		shellevents.TopicQueryRuntimeCWIReconciliationBatch,
 		shellevents.TopicQueryRuntimeValidationRawOutput,
 		shellevents.TopicQueryRuntimeValidationReadDependencies,
+		shellevents.TopicQueryValidationExecutionEnvironment,
 		shellevents.TopicExecuteOperation,
 	}
 	for _, topic := range topics {

@@ -28,7 +28,8 @@ func partitionAuthoringReview(command llmevents.CompleteProviderCommand, input a
 		VerificationOptions      []authoringCandidateVerificationOptions  `json:"sourceApplicableVerificationDeclarations"`
 		ProfileSnapshotHashes    []authoringProfileSnapshotHash           `json:"profileSnapshotHashes"`
 		RequiredEvidencePurposes []authoringRequiredEvidencePurpose       `json:"requiredEvidencePurposes,omitempty"`
-	}{input.Profiles, input.VerificationOptions, input.ProfileSnapshotHashes, input.RequiredEvidencePurposes}
+		CapabilityEnvironments   []AuthoringCapabilityEnvironment         `json:"capabilityEnvironments,omitempty"`
+	}{input.Profiles, input.VerificationOptions, input.ProfileSnapshotHashes, input.RequiredEvidencePurposes, input.CapabilityEnvironments}
 	phase := struct {
 		RequiredRequirementIDs []string `json:"requiredRequirementIDs"`
 		Kind                   string   `json:"kind"`
@@ -72,7 +73,7 @@ func partitionAuthoringProposal(command llmevents.CompleteProviderCommand) (llme
 		switch key {
 		case "goal", "candidateAcceptance", "inputHash", "templateHash", "resourceSnapshotHash", "resources", "expectedResources", "goalTextHash":
 			source[key] = value
-		case "profiles", "sourceApplicableVerificationDeclarations", "profileSnapshotHashes", "requiredEvidencePurposes":
+		case "profiles", "sourceApplicableVerificationDeclarations", "profileSnapshotHashes", "requiredEvidencePurposes", "capabilityEnvironments":
 			contracts[key] = value
 		case "wireContractRef", "wireContractHash":
 			phase[key] = value

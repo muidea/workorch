@@ -469,8 +469,9 @@ consumer 依赖失效时撤销前驱当前 credit，保留原行为及全部验�
 
 `RuntimeValidationCheckAttestationBinding.ExecutionStagesHash` 可由 validation owner 显式封存有序的
 `ID + Scope + RequireTests + RequireBehavior` all-of 合同；空值保持既有 native mapping 语义和旧 hash。
+`RuntimeValidationExecutionEnvironment` 扩展为 7 项中立闭合枚举（`ProcessPrivilege`、`WorkspaceIsolation`、`UnprivilegedUserNamespace`、`NetworkScope`、`VCSMetadata`、`NestedCommandScope`、`BehaviorCoverageObservation`），除参与 `InputReview.ExecutionPlan` 外亦可直接附着于 `RuntimeValidationSurface.ExecutionEnvironment` 并进入 `RuntimeOperationAdmissibility` 确定性准入 hash。
 非空声明的准确 native PASS 还必须匹配同 protocol、同 stage hash 的完整
-`RuntimeValidationObservation.ExecutionConjunction`。Core 只验证中立身份、完整成员、执行完成、测试计数、
+`RuntimeValidationObservation.ExecutionConjunction`。Core 只验证中立身份、完整成员、执行完成、测试计数（任何阶段均强制 `PassedTests == Tests`，仅当 `RequireTests == true` 时再拒绝 `Tests == 0`）、
 输出完整性、source 前后／跨阶段一致性和实际行为要求，不识别 Shell、Go 或软件开发准则。
 同一 requirement 不得混用带合取和无合取的 mappings，阶段顺序、测试／行为要求不得降级。
 

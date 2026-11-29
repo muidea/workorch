@@ -11,5 +11,6 @@ const (
 	TopicQueryRuntimeCWIReconciliation                = "/shell/reconciliation/query-cwi"
 	TopicQueryRuntimeValidationRawOutput              = "/shell/validation/query-raw-output"
 	TopicQueryRuntimeValidationReadDependencies       = "/shell/validation/query-read-dependencies"
+	TopicQueryValidationExecutionEnvironment          = "/shell/validation/query-execution-environment"
 	TopicExecuteOperation                             = "/shell/runtime-operation/execute"
 )

@@ -29,10 +29,20 @@ func TestOwnerPreparationContentReachesSemanticAndOperationC3Unchanged(t *testin
 		Ref:          "owner/exact-input/v1",
 		Requirements: "Keep the exact original criterion and use only the declared complete input scope.",
 	}
+	env := &runtimecontract.RuntimeValidationExecutionEnvironment{
+		ProcessPrivilege:            runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:          runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace:   runtimecontract.RuntimeValidationUserNamespaceRestricted,
+		NetworkScope:                runtimecontract.RuntimeValidationNetworkScopeHostLoopback,
+		VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
+		NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
+		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+	}
 	surface := runtimecontract.RuntimeValidationSurface{
 		ID:                           "recipe",
 		ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{p},
 		PreparationContentContracts:  []runtimecontract.RuntimeValidationContentContract{contentContract},
+		ExecutionEnvironment:         env,
 	}
 	catalogs := []runtimecontract.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", OwnerModuleID: runtimecontract.RuntimeModuleShell, ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{surface}}}
 	semantic, err := runtimeSemanticProspectiveTargetConstraintForProvider(&constraint, &p, &surface)
@@ -48,20 +58,27 @@ func TestOwnerPreparationContentReachesSemanticAndOperationC3Unchanged(t *testin
 		if len(values) != 1 || values[0].ContentContractRef != p.ContentContractRef || values[0].ContentRequirements != contentContract.Requirements || values[0].TargetRef != p.TargetRef {
 			t.Fatalf("owner contract lost in C3: %+v", values)
 		}
+		if values[0].ExecutionEnvironment == nil || *values[0].ExecutionEnvironment != *env {
+			t.Fatalf("surface ExecutionEnvironment lost in C3: %+v", values[0].ExecutionEnvironment)
+		}
+		values[0].ExecutionEnvironment.VCSMetadata = runtimecontract.RuntimeValidationVCSMetadataIncluded
+		if env.VCSMetadata != runtimecontract.RuntimeValidationVCSMetadataExcluded {
+			t.Fatal("projection aliased surface ExecutionEnvironment")
+		}
 		encoded, _ := json.Marshal(values)
-		if !strings.Contains(string(encoded), `"contentContractRef"`) || !strings.Contains(string(encoded), `"contentRequirements"`) {
-			t.Fatal("provider-facing content contract omitted")
+		if !strings.Contains(string(encoded), `"contentContractRef"`) || !strings.Contains(string(encoded), `"contentRequirements"`) || !strings.Contains(string(encoded), `"executionEnvironment"`) {
+			t.Fatal("provider-facing content contract or executionEnvironment omitted")
 		}
 	}
 	legacy := p.Clone()
 	legacy.ContentContractRef = ""
-	old, err := runtimeSemanticProspectiveTargetConstraintForProvider(&constraint, &legacy, &surface)
+	old, err := runtimeSemanticProspectiveTargetConstraintForProvider(&constraint, &legacy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(old)
-	if strings.Contains(string(encoded), "contentRequirements") || strings.Contains(string(encoded), "contentContractRef") {
-		t.Fatal("legacy request gained content authority")
+	if strings.Contains(string(encoded), "contentRequirements") || strings.Contains(string(encoded), "contentContractRef") || strings.Contains(string(encoded), "executionEnvironment") {
+		t.Fatal("legacy/nil-surface request gained content authority or executionEnvironment")
 	}
 	missingSurface := surface
 	missingSurface.PreparationContentContracts = nil

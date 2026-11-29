@@ -411,6 +411,7 @@ func runtimeCandidateValidationProofPreparations(focus runtimecontract.CoverageF
 						ValidationRecipeID: preparation.ValidationRecipeID, RequiredCheckRef: attestation.RequiredCheckRef,
 						ObservationProtocolRef: attestation.ObservationProtocolRef, NativeCheckRef: attestation.NativeCheckRef, SupplementalNativeCheckRef: attestation.SupplementalNativeCheckRef,
 						TargetRef: preparation.TargetRef, ContentContractRef: preparation.ContentContractRef, ContentRequirements: contentRequirements,
+						ExecutionEnvironment: surface.ExecutionEnvironment.Clone(),
 					})
 				}
 			}

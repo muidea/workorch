@@ -427,3 +427,74 @@ func TestRunPhysicalBlobsMultiCASReuseConcurrencyAndDelete(t *testing.T) {
 		t.Fatalf("Get after Delete err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestScanJSONStringEndAndPooledPublishBytes(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  int
+		ok    bool
+	}{
+		{input: `""`, want: 2, ok: true},
+		{input: `"\"a\""`, want: 7, ok: true},
+		{input: `"\\"`, want: 4, ok: true},
+		{input: `"\\\"a"`, want: 7, ok: true},
+		{input: `"abc`, want: 0, ok: false},
+		{input: `"abc\"`, want: 0, ok: false},
+	} {
+		end, ok := scanJSONStringEnd([]byte(tc.input), 0)
+		if end != tc.want || ok != tc.ok {
+			t.Fatalf("scanJSONStringEnd(%s) = (%d, %v), want (%d, %v)", tc.input, end, ok, tc.want, tc.ok)
+		}
+	}
+
+	dir := t.TempDir()
+	path1 := filepath.Join(dir, "run1.json")
+	path2 := filepath.Join(dir, "run2.json")
+	t.Cleanup(func() {
+		EvictMapFileCache(path1)
+		EvictMapFileCache(path2)
+	})
+
+	largeA := strings.Repeat("pooled-write-a-", 300)
+	largeB := strings.Repeat("pooled-write-b-", 320)
+	canonical1 := []byte(fmt.Sprintf(`{"run-1":{"payload":%q,"tail":"ok"}}`, largeA))
+	canonical2 := []byte(fmt.Sprintf(`{"run-1":{"payload":%q,"other":%q}}`, largeA, largeB))
+
+	want1, err := externalizeRunPhysicalBlobs(path1, canonical1)
+	if err != nil {
+		t.Fatalf("externalize canonical1: %v", err)
+	}
+	if err := publishRunPhysicalBytes(path1, map[common.RunID]run.Run{"run-1": {ID: "run-1"}}, canonical1, 0o644, commitFileAtomically); err != nil {
+		t.Fatalf("publishRunPhysicalBytes canonical1: %v", err)
+	}
+	disk1, err := os.ReadFile(path1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(disk1, want1) {
+		t.Fatalf("disk1 bytes mismatch:\ngot:  %s\nwant: %s", disk1, want1)
+	}
+	gotCanonical1, err := readRunPhysicalFile(path1)
+	if err != nil || !bytes.Equal(gotCanonical1, canonical1) {
+		t.Fatalf("rehydrate canonical1 err=%v equal=%v", err, bytes.Equal(gotCanonical1, canonical1))
+	}
+
+	want2, err := externalizeRunPhysicalBlobs(path2, canonical2)
+	if err != nil {
+		t.Fatalf("externalize canonical2: %v", err)
+	}
+	if err := publishRunPhysicalBytes(path2, map[common.RunID]run.Run{"run-1": {ID: "run-1"}}, canonical2, 0o644, commitFileAtomically); err != nil {
+		t.Fatalf("publishRunPhysicalBytes canonical2: %v", err)
+	}
+	disk2, err := os.ReadFile(path2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(disk2, want2) {
+		t.Fatalf("disk2 bytes mismatch:\ngot:  %s\nwant: %s", disk2, want2)
+	}
+	gotCanonical2, err := readRunPhysicalFile(path2)
+	if err != nil || !bytes.Equal(gotCanonical2, canonical2) {
+		t.Fatalf("rehydrate canonical2 err=%v equal=%v", err, bytes.Equal(gotCanonical2, canonical2))
+	}
+}

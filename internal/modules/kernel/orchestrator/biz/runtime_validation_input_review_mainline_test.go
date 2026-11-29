@@ -369,9 +369,9 @@ func runValidationInputReviewMainline(t *testing.T, mode, cut string, requested 
 	// 成功合取的 ordinary/race 两阶段均执行原工程；已知 ordinary 失败则不进入 race。
 	projectExecutionCount := strings.Repeat("executed\n", 2*options.ValidationCount)
 	if mode == "input_revision_after_failure" {
-		// One failed project test plus fresh ordinary/race; the source-specific
-		// diagnostic runs only the failing generated check, not TestHistorical.
-		projectExecutionCount = "executed\nexecuted\nexecuted\n"
+		// Stage 1/2 deliverable checks pass twice (initial rejection + after revision);
+		// the failing CWI check rejects in Stage 3 and its isolated diagnostic excludes TestHistorical.
+		projectExecutionCount = "executed\nexecuted\nexecuted\nexecuted\n"
 	}
 	if mode == "project_history_failure" {
 		projectExecutionCount = "executed\n"
@@ -383,7 +383,7 @@ func runValidationInputReviewMainline(t *testing.T, mode, cut string, requested 
 		outcome := ""
 		if mode == "project_history_failure" {
 			outcome = `t.Fatal("原工程判据失败")`
-		} else if projectBehaviorRepair {
+		} else if options.SequentialProjectFailures {
 			outcome = `if DeliveredValue()!=4 { t.Fatal("WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3") }`
 		}
 		initialFiles["historical_test.go"] = fmt.Sprintf(`package fixture
@@ -1495,11 +1495,16 @@ func %s(t *testing.T) {
 				}
 				if options.Adapter == shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic {
 					expectation := projectConjunctionExpectation{ProtocolRef: "shell/go-test-json/project-multi-failure-behavior", BuildFailure: projectChecksumRepair}
-					if mode == "project_history_failure" {
-						expectation.RejectedPassedChecks = 1
-					}
 					if projectBehaviorRepair {
-						expectation.RepairSources = len(preparations[requirements[0].Hash].CheckAttestations) + 1
+						if options.SequentialProjectFailures {
+							expectation.RepairSources = 1
+						} else if !projectChecksumRepair {
+							expectation.FailedStage = 3
+							expectation.RepairSources = len(preparations[requirements[0].Hash].CheckAttestations)
+						}
+					} else if mode == "input_revision_after_failure" && !options.SequentialProjectFailures {
+						expectation.FailedStage = 3
+						expectation.RepairSources = 1
 					}
 					originalProjectReceipt = assertProjectReceiptReplyLossBoundary(t, before, mode != "project_history_failure" && !projectRepair, expectation)
 				} else {
@@ -1811,17 +1816,23 @@ func %s(t *testing.T) {
 			protocol = "shell/go-test-json/project-multi-failure-behavior"
 		}
 		expectation := projectConjunctionExpectation{ProtocolRef: protocol, ValidationReceipts: options.ValidationCount, BuildFailure: projectChecksumRepair}
-		if mode == "project_history_failure" && options.Adapter == shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic {
-			expectation.RejectedPassedChecks = 1
-		}
 		if options.MultiFileProject {
 			expectation.RepairTargets = []string{"cmd/delivery/main.go", "offset.go", "probe0.go", "probe1.go", "probe2.go", "probe3.go", "probe4.go", "probe5.go", "subject.go"}
 		}
 		if projectBehaviorRepair {
-			expectation.RepairSources = len(preparations[requirements[0].Hash].CheckAttestations) + 1
+			if options.SequentialProjectFailures {
+				expectation.RepairSources = 1
+			} else if !projectChecksumRepair {
+				expectation.FailedStage = 3
+				expectation.RepairSources = len(preparations[requirements[0].Hash].CheckAttestations)
+			}
 		}
 		if mode == "input_revision_after_failure" {
-			expectation.RepairSources, expectation.RejectedPassedChecks = 1, 1
+			if options.SequentialProjectFailures {
+				expectation.RepairSources = 1
+			} else {
+				expectation.FailedStage, expectation.RepairSources, expectation.RejectedPassedChecks = 3, 1, 0
+			}
 		}
 		assertProjectConjunctionPersistedOwnerOutputs(t, ctx, hub, module, *reopened.RuntimeState, success, expectation)
 		counter, err := os.ReadFile(projectExecutionCounter)

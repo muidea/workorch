@@ -93,7 +93,7 @@ func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 	if !baseline.Complete || baseline.CommitmentHash == "" {
 		t.Fatal("完整合取事实无法封存")
 	}
-	for _, mutation := range []string{"native-only", "wrong-argv", "wrong-scope", "failed", "timed-out", "cleanup", "raw-identity", "source-change", "cross-stage-source-change", "no-tests", "unfinished", "missing-behavior"} {
+	for _, mutation := range []string{"native-only", "wrong-argv", "wrong-scope", "failed", "timed-out", "cleanup", "raw-identity", "source-change", "cross-stage-source-change", "no-tests", "partial-tests", "unfinished", "missing-behavior"} {
 		t.Run(mutation, func(t *testing.T) {
 			changed := append([]shellProjectStageFact(nil), stages...)
 			behavior := []string{"delivery.go"}
@@ -117,7 +117,9 @@ func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 			case "cross-stage-source-change":
 				changed[2].SourceBefore, changed[2].SourceAfter = "source-b", "source-b"
 			case "no-tests":
-				changed[2].Tests, changed[2].PassedTests = 0, 0
+				changed[3].Tests, changed[3].PassedTests = 0, 0
+			case "partial-tests":
+				changed[2].Tests, changed[2].PassedTests = 1, 0
 			case "unfinished":
 				changed[2].TerminalComplete = false
 			case "missing-behavior":
@@ -128,6 +130,12 @@ func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 				t.Fatal("native-only/弱事实混充复合验证")
 			}
 		})
+	}
+	zeroNative := append([]shellProjectStageFact(nil), stages...)
+	zeroNative[1].Tests, zeroNative[1].PassedTests = 0, 0
+	zeroNative[2].Tests, zeroNative[2].PassedTests = 0, 0
+	if got := sealShellProjectConjunction(zeroNative, specs, []string{"delivery.go"}); !got.Complete || got.FailureCode != "" {
+		t.Fatalf("zero-native-test deliverable stages rejected: %+v", got)
 	}
 	if !reflect.DeepEqual(stages[1].Argv, append([]string{"go"}, specs[1].Args...)) {
 		t.Fatal("seal 修改原执行事实")
@@ -152,6 +160,7 @@ func TestProjectConjunctionRealGoRejectsProjectFailuresSkipsAndEmpty(t *testing.
 			case "skip":
 				body = strings.Replace(body, "if Value()!=4 {t.Fatal(\"wrong\")}", "t.Skip(\"not executed\")", 1)
 			case "empty":
+				spec.RequireTests = true
 				body = "package fixture\n"
 			case "race":
 				spec = shellProjectFixedStages(nil, "")[2]

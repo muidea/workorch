@@ -51,6 +51,7 @@ type projectConjunctionExpectation struct {
 	RejectedPassedChecks int
 	ProtocolRef          string
 	RepairSources        int
+	FailedStage          int
 	RepairTargets        []string
 	ValidationReceipts   int
 	BuildFailure         bool
@@ -58,18 +59,22 @@ type projectConjunctionExpectation struct {
 
 func assertProjectReceiptReplyLossBoundary(t *testing.T, aggregate runtime.RuntimeAggregate, success bool, selected ...projectConjunctionExpectation) runtimecontract.RuntimeOperationReceipt {
 	t.Helper()
-	failureStages := 2
+	failedStage := 1
+	if len(selected) != 0 && selected[0].FailedStage > 0 {
+		failedStage = selected[0].FailedStage
+	}
+	failureStages := failedStage + 1
 	rejectedPassed := 0
 	if len(selected) != 0 {
 		rejectedPassed = selected[0].RejectedPassedChecks
 	}
 	if len(selected) != 0 && selected[0].ProtocolRef == "shell/go-test-json/project-multi-failure-behavior" {
-		failureStages = 3
-		if selected[0].RepairSources != 0 {
-			failureStages = 2 + selected[0].RepairSources
+		repairSources := selected[0].RepairSources
+		if repairSources == 0 {
+			repairSources = 1
 		}
+		failureStages = failedStage + 1 + repairSources
 	}
-	failedStage := 1
 	if len(selected) != 0 && selected[0].BuildFailure {
 		failureStages, failedStage = 1, 0
 	}
@@ -177,10 +182,14 @@ func assertProjectConjunctionPersistedOwnerOutputs(t *testing.T, ctx context.Con
 	repairSources := 0
 	repairTargets := []string{"cmd/delivery/main.go", "subject.go"}
 	buildFailure := len(selected) != 0 && selected[0].BuildFailure
+	failedStage := 1
 	rejectedPassed := 0
 	if len(selected) != 0 {
 		rejectedPassed = selected[0].RejectedPassedChecks
 		protocol, repairSources = selected[0].ProtocolRef, selected[0].RepairSources
+		if selected[0].FailedStage > 0 {
+			failedStage = selected[0].FailedStage
+		}
 		if len(selected[0].RepairTargets) > 0 {
 			repairTargets = selected[0].RepairTargets
 		}
@@ -188,14 +197,14 @@ func assertProjectConjunctionPersistedOwnerOutputs(t *testing.T, ctx context.Con
 			expectedReceipts = selected[0].ValidationReceipts
 		}
 	}
-	failureStages := 2
+	failureStages := failedStage + 1
 	if protocol == "shell/go-test-json/project-multi-failure-behavior" {
-		failureStages = 3
-		if repairSources != 0 {
-			failureStages = 2 + repairSources
+		effectiveRepairSources := repairSources
+		if effectiveRepairSources == 0 {
+			effectiveRepairSources = 1
 		}
+		failureStages = failedStage + 1 + effectiveRepairSources
 	}
-	failedStage := 1
 	if buildFailure {
 		failureStages, failedStage = 1, 0
 	}
@@ -240,7 +249,7 @@ func assertProjectConjunctionPersistedOwnerOutputs(t *testing.T, ctx context.Con
 			if receipt.Feedback == nil || receipt.Feedback.OriginalDiagnostic == nil || receipt.Feedback.OriginalDiagnostic.ValidationFailureObservation == nil || !reflect.DeepEqual(conjunction.BehaviorTargetRefs, repairTargets) {
 				t.Fatalf("real multi-source diagnostic or implementation attribution missing: got=%v want=%v", conjunction.BehaviorTargetRefs, repairTargets)
 			}
-			for _, stage := range conjunction.Stages[2:] {
+			for _, stage := range conjunction.Stages[failedStage+1:] {
 				if stage.DiagnosticSourceRef == "" || len(stage.BehaviorTargetRefs) == 0 {
 					t.Fatal("diagnostic source borrowed aggregate coverage")
 				}

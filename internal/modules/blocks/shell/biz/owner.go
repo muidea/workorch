@@ -21,6 +21,7 @@ import (
 
 const ModuleID = modulecommon.ModuleID
 const StepKindCommand = modulecommon.StepKindCommand
+const authoringApplicationSource = "application/workorchd"
 
 type Biz struct {
 	basebiz.Base
@@ -73,25 +74,34 @@ func (m *Biz) Start() error {
 		return nil
 	}
 	subscriptions := []struct {
-		topic   string
-		handler magicevent.ObserverFunc
+		topic               string
+		handler             magicevent.ObserverFunc
+		receiptDrain        bool
+		allowAuthoringQuery bool
 	}{
-		{shellevents.TopicAcquireRuntimeCapabilities, m.handleRuntimeCapabilities},
-		{shellevents.TopicAcquireRuntimeOperationAdmissibility, m.handleRuntimeOperationAdmissibility},
-		{shellevents.TopicProbeRuntimeOperationFeasibility, m.handleRuntimeOperationFeasibility},
-		{shellevents.TopicInspectRuntimeValidationInputStructure, m.handleRuntimeValidationInputStructure},
-		{shellevents.TopicProbeRuntimeSemanticProofFeasibility, m.handleRuntimeSemanticProofFeasibility},
-		{shellevents.TopicProbeRuntimeOwnerFactProspectiveSatisfaction, m.handleRuntimeOwnerFactProspectiveSatisfaction},
-		{shellevents.TopicQueryRuntimeCWIReconciliation, m.handleRuntimeCWIReconciliationQuery},
-		{shellevents.TopicQueryRuntimeCWIReconciliationBatch, m.handleRuntimeCWIReconciliationBatch},
-		{shellevents.TopicQueryRuntimeValidationRawOutput, m.handleRuntimeValidationRawOutput},
-		{shellevents.TopicQueryRuntimeValidationReadDependencies, m.handleRuntimeValidationReadDependencies},
-		{shellevents.TopicExecuteOperation, m.handleShellOperation},
+		{topic: shellevents.TopicAcquireRuntimeCapabilities, handler: m.handleRuntimeCapabilities},
+		{topic: shellevents.TopicAcquireRuntimeOperationAdmissibility, handler: m.handleRuntimeOperationAdmissibility},
+		{topic: shellevents.TopicProbeRuntimeOperationFeasibility, handler: m.handleRuntimeOperationFeasibility},
+		{topic: shellevents.TopicInspectRuntimeValidationInputStructure, handler: m.handleRuntimeValidationInputStructure},
+		{topic: shellevents.TopicProbeRuntimeSemanticProofFeasibility, handler: m.handleRuntimeSemanticProofFeasibility},
+		{topic: shellevents.TopicProbeRuntimeOwnerFactProspectiveSatisfaction, handler: m.handleRuntimeOwnerFactProspectiveSatisfaction},
+		{topic: shellevents.TopicQueryRuntimeCWIReconciliation, handler: m.handleRuntimeCWIReconciliationQuery},
+		{topic: shellevents.TopicQueryRuntimeCWIReconciliationBatch, handler: m.handleRuntimeCWIReconciliationBatch},
+		{topic: shellevents.TopicQueryRuntimeValidationRawOutput, handler: m.handleRuntimeValidationRawOutput},
+		{topic: shellevents.TopicQueryRuntimeValidationReadDependencies, handler: m.handleRuntimeValidationReadDependencies},
+		{topic: shellevents.TopicQueryValidationExecutionEnvironment, handler: m.handleValidationExecutionEnvironment, allowAuthoringQuery: true},
+		{topic: shellevents.TopicExecuteOperation, handler: m.handleShellOperation, receiptDrain: true},
 	}
 	// A failed Start keeps every completed subscription reachable. Retrying
 	// resumes at the first unfinished topic rather than registering duplicates.
 	for _, subscription := range subscriptions[len(m.subscribedTopics):] {
-		if err := m.SubscribeFuncChecked(subscription.topic, m.lifecycleHandler(subscription.handler, subscription.topic == shellevents.TopicExecuteOperation)); err != nil {
+		var wrapped magicevent.ObserverFunc
+		if subscription.allowAuthoringQuery {
+			wrapped = m.authoringOrRuntimeLifecycleHandler(subscription.handler)
+		} else {
+			wrapped = m.lifecycleHandler(subscription.handler, subscription.receiptDrain)
+		}
+		if err := m.SubscribeFuncChecked(subscription.topic, wrapped); err != nil {
 			return err
 		}
 		m.subscribedTopics = append(m.subscribedTopics, subscription.topic)
@@ -896,6 +906,86 @@ func (m *Biz) Quiesce(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (m *Biz) authoringOrRuntimeLifecycleHandler(handler magicevent.ObserverFunc) magicevent.ObserverFunc {
+	return func(ev magicevent.Event, result magicevent.Result) {
+		if result == nil || ev == nil {
+			return
+		}
+		if ev.Source() != authoringApplicationSource && ev.Source() != runtimecontract.RuntimeModuleOrchestrator {
+			setShellRuntimeIngressInvalid(result, "validation environment query requires authoring or orchestrator source")
+			return
+		}
+		leave, err := m.lifecycle.Enter()
+		if err != nil {
+			setCapabilityError(result, err)
+			return
+		}
+		defer leave()
+		handler(ev, result)
+	}
+}
+
+func (m *Biz) handleValidationExecutionEnvironment(event magicevent.Event, result magicevent.Result) {
+	if result == nil {
+		return
+	}
+	if event == nil || (event.Source() != authoringApplicationSource && event.Source() != runtimecontract.RuntimeModuleOrchestrator) {
+		setShellRuntimeIngressInvalid(result, "validation environment query requires authoring or orchestrator source")
+		return
+	}
+	command, ok := event.Data().(shellevents.QueryValidationExecutionEnvironmentCommand)
+	if !ok {
+		setShellRuntimeIngressInvalid(result, "validation environment query payload has an invalid concrete type")
+		return
+	}
+	if err := command.Validate(); err != nil {
+		setCapabilityError(result, err)
+		return
+	}
+	if m == nil || m.runtimeAdapter == nil {
+		setCapabilityError(result, common.ErrInvalidArgument)
+		return
+	}
+	baseEnv := *shellObserveValidationExecutionEnvironment(true)
+	defaultTimeout := m.runtimeAdapter.timeout.Milliseconds()
+	if defaultTimeout <= 0 {
+		defaultTimeout = DefaultCommandTimeout.Milliseconds()
+	}
+	refs := normalizeShellStrings(command.AdapterRefs)
+	boundaries := make([]shellevents.ValidationAdapterBoundaryFact, 0, len(refs))
+	for _, ref := range refs {
+		requireBehavior := ref != modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact &&
+			ref != modulecommon.ValidationRecipeAdapterProjectNative
+		adapterEnv := *shellObserveValidationExecutionEnvironment(requireBehavior)
+		var stageIDs []string
+		if shellProjectAdapter(ref) {
+			for _, id := range shellProjectExecutionStageIdentitiesForProtocol("owner-exact-package", shellProjectAdapterProtocol(ref)) {
+				stageIDs = append(stageIDs, id.ID)
+			}
+		} else {
+			stageIDs = []string{"single-stage-native"}
+		}
+		boundaries = append(boundaries, shellevents.ValidationAdapterBoundaryFact{
+			AdapterRef:               ref,
+			ExecutionEnvironment:     adapterEnv,
+			StageIDs:                 stageIDs,
+			RequiresBehaviorCoverage: requireBehavior,
+			DefaultTimeoutMillis:     defaultTimeout,
+			MaxTimeoutMillis:         MaxCommandTimeout.Milliseconds(),
+		})
+	}
+	res := shellevents.QueryValidationExecutionEnvironmentResult{
+		OwnerModuleID:        ModuleID,
+		ExecutionEnvironment: baseEnv,
+		AdapterBoundaries:    boundaries,
+	}
+	if err := res.ValidateFor(command); err != nil {
+		setCapabilityError(result, err)
+		return
+	}
+	result.Set(res, nil)
 }
 
 // Execute 的 drain 入口仅执行 sealed command 校验与 exact persisted receipt

@@ -14,12 +14,19 @@ var (
 	shellStatProcPath = os.Stat
 )
 
-func shellObserveValidationExecutionEnvironment() *rc.RuntimeValidationExecutionEnvironment {
+func shellObserveValidationExecutionEnvironment(requireBehavior bool) *rc.RuntimeValidationExecutionEnvironment {
+	coverageObservation := rc.RuntimeValidationCoverageObservationNotRequired
+	if requireBehavior {
+		coverageObservation = rc.RuntimeValidationCoverageObservationInProcessOrBuiltChild
+	}
 	env := &rc.RuntimeValidationExecutionEnvironment{
-		ProcessPrivilege:          rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
-		WorkspaceIsolation:        rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
-		UnprivilegedUserNamespace: rc.RuntimeValidationUserNamespaceUnavailable,
-		NetworkScope:              rc.RuntimeValidationNetworkScopeHostLoopback,
+		ProcessPrivilege:            rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:          rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace:   rc.RuntimeValidationUserNamespaceUnavailable,
+		NetworkScope:                rc.RuntimeValidationNetworkScopeHostLoopback,
+		VCSMetadata:                 rc.RuntimeValidationVCSMetadataExcluded,
+		NestedCommandScope:          rc.RuntimeValidationNestedCommandScopeExcludedHarness,
+		BehaviorCoverageObservation: coverageObservation,
 	}
 	if runtime.GOOS != "linux" {
 		return env
@@ -60,9 +67,11 @@ func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSub
 	if err != nil {
 		return nil, err
 	}
+	protocol := binding.CheckAttestations[0].ObservationProtocolRef
+	requireBehavior := shellProjectRequiresBehavior(protocol)
 	request := RuntimeCommandRequest{Command: "go", Args: []string{"test", "-v", "./..."}, ValidationCheckAttestations: binding.CheckAttestations}
 	plan := &rc.RuntimeValidationExecutionPlan{
-		ExecutionEnvironment: shellObserveValidationExecutionEnvironment(),
+		ExecutionEnvironment: shellObserveValidationExecutionEnvironment(requireBehavior),
 	}
 	if subject.Recipe != nil {
 		if subject.Recipe.Command != "" {
@@ -73,16 +82,24 @@ func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSub
 	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 		return nil, err
 	}
-	protocol := binding.CheckAttestations[0].ObservationProtocolRef
-	requireBehavior := shellProjectRequiresBehavior(protocol)
 	identities := shellProjectExecutionStageIdentitiesForProtocol(pkg, protocol)
-	for i, spec := range shellProjectFixedStages(request.Args, pkg, requireBehavior) {
+	specs := shellProjectFixedStages(request.Args, pkg, requireBehavior)
+	if shellProjectMultiFailureProtocol(protocol) && len(subject.DiagnosticSources) > 0 {
+		specs[3].Args = shellProjectFinalStageArgsWithSources(specs[3].Args, pkg, subject.DiagnosticSources)
+	}
+	for i, spec := range specs {
 		instrumentation := []string{"gowork_off", "trimpath"}
-		if i == 2 {
-			instrumentation = append(instrumentation, "race")
+		if i == 1 {
+			instrumentation = append(instrumentation, "exclude_validation_harness")
 		}
-		if i == 3 && requireBehavior {
-			instrumentation = append(instrumentation, "coverage_behavior", "process_behavior")
+		if i == 2 {
+			instrumentation = append(instrumentation, "exclude_validation_harness", "race")
+		}
+		if i == 3 {
+			instrumentation = append(instrumentation, "race")
+			if requireBehavior {
+				instrumentation = append(instrumentation, "coverage_behavior", "process_behavior")
+			}
 		}
 		if spec.JSON && (shellProjectMultiFailureProtocol(protocol) || shellNativeChannelMethodRequired(subject.Files)) {
 			instrumentation = append(instrumentation, "native_source_channel")

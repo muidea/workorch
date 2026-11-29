@@ -513,6 +513,31 @@ func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.
 	}
 }
 
+func loadRunCASPreconditionByID(path string, workspaceID common.WorkspaceID, id common.RunID) (uint64, common.RunState, error) {
+	if _, err := loadRunInventory(path); err != nil {
+		return 0, "", err
+	}
+	cache := mapCacheEntry(path)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	switch items := cache.items.(type) {
+	case map[common.RunID]run.Run:
+		item, found := items[id]
+		if !found || (workspaceID != "" && item.WorkspaceID != workspaceID) || item.WorkspaceID == "" || item.ID == "" {
+			return 0, "", common.ErrNotFound
+		}
+		return item.Revision, item.State, nil
+	case runInventoryPhysicalMap:
+		image, found := items[id]
+		if !found || (workspaceID != "" && image.metadata.WorkspaceID != workspaceID) || image.metadata.WorkspaceID == "" || image.metadata.ID == "" {
+			return 0, "", common.ErrNotFound
+		}
+		return image.metadata.Revision, image.metadata.State, nil
+	default:
+		return 0, "", fmt.Errorf("file repository cache type mismatch for %s", path)
+	}
+}
+
 func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, written *run.Run) error {
 	if written == nil || written.ID == "" {
 		return common.ErrInvalidArgument

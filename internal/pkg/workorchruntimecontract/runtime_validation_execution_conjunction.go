@@ -354,7 +354,7 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 		}
 		start, startErr := time.Parse(time.RFC3339Nano, stage.StartedAt)
 		end, endErr := time.Parse(time.RFC3339Nano, stage.FinishedAt)
-		if startErr != nil || endErr != nil || end.Before(start) || index > 0 && start.Before(previousEnd) || !stage.Started || stage.ExitCode != 0 || stage.TimedOut || stage.CleanupFailed || stage.KnownFailure || stage.FailureCode != "" || !stage.TerminalComplete || !stage.Stdout.Complete || !stage.Stderr.Complete || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || index > 0 && stage.SourceBefore != c.Stages[index-1].SourceAfter || stage.Identity.RequireTests && (stage.Tests == 0 || stage.PassedTests != stage.Tests) {
+		if startErr != nil || endErr != nil || end.Before(start) || index > 0 && start.Before(previousEnd) || !stage.Started || stage.ExitCode != 0 || stage.TimedOut || stage.CleanupFailed || stage.KnownFailure || stage.FailureCode != "" || !stage.TerminalComplete || !stage.Stdout.Complete || !stage.Stderr.Complete || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter || index > 0 && stage.SourceBefore != c.Stages[index-1].SourceAfter || stage.PassedTests != stage.Tests || stage.Identity.RequireTests && stage.Tests == 0 {
 			return fmt.Errorf("complete validation execution conjunction has an incomplete stage")
 		}
 		if c.Complete && stage.Identity.RequireBehavior && len(c.BehaviorTargetRefs) == 0 {

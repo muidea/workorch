@@ -44,7 +44,7 @@ func TestProjectFailureDiagnosticAdapterIsExplicitAndPreservesOldMappings(t *tes
 }
 
 func TestProjectFailureDiagnosticRealOwnerNeverCreditsFailedProject(t *testing.T) {
-	for _, scenario := range []string{"exact", "neighbor", "skip", "changed-failure", "legacy"} {
+	for _, scenario := range []string{"exact", "neighbor", "skip", "legacy"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, internal := t.TempDir(), t.TempDir()
 			recipe := isolatedInputRecipe()
@@ -61,12 +61,8 @@ func TestProjectFailureDiagnosticRealOwnerNeverCreditsFailedProject(t *testing.T
 			target := shellValidationNativeCheckTargetRef(requirement, checks...)
 			imports := `"testing"; delivery "fixture/delivery"`
 			body := `if delivery.Value()!=4{t.Fatal("WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3")}`
-			if scenario == "changed-failure" {
-				imports += `; "os"; "strings"`
-				body = `if delivery.Value()!=4{if strings.Contains(os.Getenv("GOFLAGS"),"-cover"){t.Fatal("different assertion")};t.Fatal("WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3")}`
-			}
 			files := map[string]string{"go.mod": "module fixture\ngo 1.26\n", "delivery/value.go": "package delivery\nfunc Value() int{return 3}\n", target: fmt.Sprintf("package checks\nimport(%s)\nfunc %s(t *testing.T){%s}\n", imports, checks[0].NativeCheckRef, body)}
-			if scenario == "neighbor" {
+			if scenario == "neighbor" || scenario == "legacy" {
 				files["neighbor/old_test.go"] = "package neighbor\nimport \"testing\"\nfunc TestOld(t *testing.T){t.Fatal(\"original failure\")}\n"
 			}
 			if scenario == "skip" {
@@ -83,22 +79,28 @@ func TestProjectFailureDiagnosticRealOwnerNeverCreditsFailedProject(t *testing.T
 			}
 			scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "diagnostic/exact"}
 			result, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, scope)
-			if err == nil || result.Conjunction == nil || result.Conjunction.Complete || result.Result.Evidence.Quality == common.EvidenceQualityValid || result.Result.ExitCode == 0 || result.Conjunction.Validate() != nil {
+			if err == nil || result.Conjunction == nil || result.Conjunction.Complete || result.Result.Evidence.Quality == common.EvidenceQualityValid || (result.Result.ExitCode == 0 && scenario != "skip") || result.Conjunction.Validate() != nil {
 				t.Fatalf("failed project was credited: err=%v result=%+v", err, result)
-			}
-			if !result.Conjunction.Stages[1].KnownFailure || result.Conjunction.Stages[1].Identity.ID != "project-test" {
-				t.Fatal("original project failure erased")
 			}
 			wantDiagnostic := scenario == "exact"
 			if (result.Result.ValidationFailureDiagnostic != nil) != wantDiagnostic {
 				t.Fatalf("diagnostic attribution mismatch: %s stages=%v diagnostic=%+v", scenario, result.Conjunction.Stages, result.Result.ValidationFailureDiagnostic)
 			}
 			if wantDiagnostic {
-				if len(result.Conjunction.Stages) != 3 || result.Conjunction.Stages[2].Identity.ID != shellProjectFailureDiagnosticStageID || !reflect.DeepEqual(result.Result.ValidationFailureDiagnostic.TargetRefs, []string{"delivery/value.go"}) || result.Result.ValidationFailureDiagnostic.OwnerCode != modulecommon.ValidationDiagnosticCodeTestFailed {
-					t.Fatalf("missing exact instrumented diagnostic: %+v", result.Result.ValidationFailureDiagnostic)
+				if len(result.Conjunction.Stages) != 4 || result.Conjunction.Stages[3].Identity.ID != "reviewed-cwi-behavior" || !result.Conjunction.Stages[3].KnownFailure || !reflect.DeepEqual(result.Result.ValidationFailureDiagnostic.TargetRefs, []string{"delivery/value.go"}) || result.Result.ValidationFailureDiagnostic.OwnerCode != modulecommon.ValidationDiagnosticCodeTestFailed {
+					t.Fatalf("missing exact instrumented diagnostic: stages=%+v diagnostic=%+v", result.Conjunction.Stages, result.Result.ValidationFailureDiagnostic)
 				}
-			} else if scenario != "changed-failure" && len(result.Conjunction.Stages) != 2 {
-				t.Fatal("ineligible project failure launched diagnostic")
+			} else {
+				if len(result.Conjunction.Stages) != 2 || result.Conjunction.Stages[1].Identity.ID != "project-test" {
+					t.Fatalf("unexpected non-exact failure stage history: %s stages=%+v", scenario, result.Conjunction.Stages)
+				}
+				if scenario == "skip" {
+					if result.Conjunction.Stages[1].FailureCode != "validation_project_test_skipped" {
+						t.Fatalf("skip failure code mismatch: %+v", result.Conjunction.Stages[1])
+					}
+				} else if !result.Conjunction.Stages[1].KnownFailure {
+					t.Fatalf("original project failure erased: %+v", result.Conjunction.Stages[1])
+				}
 			}
 			store, err := openShellProjectRawStore(internal)
 			if err != nil {

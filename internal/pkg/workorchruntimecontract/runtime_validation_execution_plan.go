@@ -7,22 +7,33 @@ import (
 )
 
 const (
-	RuntimeValidationProcessPrivilegeUnprivilegedHost = "unprivileged_host_process"
-	RuntimeValidationWorkspaceIsolationEphemeralCopy  = "ephemeral_copy_directory"
-	RuntimeValidationUserNamespaceAllowed             = "allowed"
-	RuntimeValidationUserNamespaceRestricted          = "restricted"
-	RuntimeValidationUserNamespaceUnavailable         = "unavailable"
-	RuntimeValidationNetworkScopeHostLoopback         = "host_loopback_available"
+	RuntimeValidationProcessPrivilegeUnprivilegedHost         = "unprivileged_host_process"
+	RuntimeValidationWorkspaceIsolationEphemeralCopy          = "ephemeral_copy_directory"
+	RuntimeValidationUserNamespaceAllowed                     = "allowed"
+	RuntimeValidationUserNamespaceRestricted                  = "restricted"
+	RuntimeValidationUserNamespaceUnavailable                 = "unavailable"
+	RuntimeValidationNetworkScopeHostLoopback                 = "host_loopback_available"
+	RuntimeValidationVCSMetadataExcluded                      = "excluded"
+	RuntimeValidationVCSMetadataIncluded                      = "included"
+	RuntimeValidationNestedCommandScopeExcludedHarness        = "deliverable_scope_excluding_validation_harness"
+	RuntimeValidationNestedCommandScopeUnrestricted           = "unrestricted"
+	RuntimeValidationNestedCommandScopeForbidden              = "forbidden"
+	RuntimeValidationCoverageObservationInProcessOrBuiltChild = "in_process_or_instrumented_child_executable"
+	RuntimeValidationCoverageObservationNotRequired           = "not_required"
 )
 
 // RuntimeValidationExecutionEnvironment records the validation owner's observed
-// unprivileged process/host capabilities at input-observation time so downstream
-// semantic input reviews do not assume unavailable kernel isolation features.
+// unprivileged process/host capabilities and validation isolation boundaries so
+// downstream semantic input reviews, preparations, and authoring do not assume
+// unavailable kernel isolation, VCS metadata, or conflicting command scopes.
 type RuntimeValidationExecutionEnvironment struct {
-	ProcessPrivilege          string `json:",omitempty"`
-	WorkspaceIsolation        string `json:",omitempty"`
-	UnprivilegedUserNamespace string `json:",omitempty"`
-	NetworkScope              string `json:",omitempty"`
+	ProcessPrivilege            string `json:",omitempty"`
+	WorkspaceIsolation          string `json:",omitempty"`
+	UnprivilegedUserNamespace   string `json:",omitempty"`
+	NetworkScope                string `json:",omitempty"`
+	VCSMetadata                 string `json:",omitempty"`
+	NestedCommandScope          string `json:",omitempty"`
+	BehaviorCoverageObservation string `json:",omitempty"`
 }
 
 func (e *RuntimeValidationExecutionEnvironment) Clone() *RuntimeValidationExecutionEnvironment {
@@ -33,7 +44,8 @@ func (e *RuntimeValidationExecutionEnvironment) Clone() *RuntimeValidationExecut
 	return &v
 }
 
-func (e RuntimeValidationExecutionEnvironment) validate() error {
+// Validate verifies all closed-enum business-neutral capability environment facts.
+func (e RuntimeValidationExecutionEnvironment) Validate() error {
 	if e.ProcessPrivilege != RuntimeValidationProcessPrivilegeUnprivilegedHost ||
 		e.WorkspaceIsolation != RuntimeValidationWorkspaceIsolationEphemeralCopy ||
 		e.NetworkScope != RuntimeValidationNetworkScopeHostLoopback {
@@ -43,10 +55,33 @@ func (e RuntimeValidationExecutionEnvironment) validate() error {
 	case RuntimeValidationUserNamespaceAllowed,
 		RuntimeValidationUserNamespaceRestricted,
 		RuntimeValidationUserNamespaceUnavailable:
-		return nil
 	default:
 		return fmt.Errorf("validation execution environment has unsupported user-namespace state")
 	}
+	switch e.VCSMetadata {
+	case RuntimeValidationVCSMetadataExcluded,
+		RuntimeValidationVCSMetadataIncluded:
+	default:
+		return fmt.Errorf("validation execution environment has unsupported vcs metadata state")
+	}
+	switch e.NestedCommandScope {
+	case RuntimeValidationNestedCommandScopeExcludedHarness,
+		RuntimeValidationNestedCommandScopeUnrestricted,
+		RuntimeValidationNestedCommandScopeForbidden:
+	default:
+		return fmt.Errorf("validation execution environment has unsupported nested command scope")
+	}
+	switch e.BehaviorCoverageObservation {
+	case RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		RuntimeValidationCoverageObservationNotRequired:
+		return nil
+	default:
+		return fmt.Errorf("validation execution environment has unsupported coverage observation mode")
+	}
+}
+
+func (e RuntimeValidationExecutionEnvironment) validate() error {
+	return e.Validate()
 }
 
 // RuntimeValidationExecutionPlan is the validation owner's declared method at

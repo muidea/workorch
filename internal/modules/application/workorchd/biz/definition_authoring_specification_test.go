@@ -3,16 +3,22 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 
+	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
+	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
+	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
+	workspaceeventmapping "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/eventmapping"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/testkit"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -233,4 +239,216 @@ func TestAuthoringSpecificationPersistsProposalAndSixIndependentReviews(t *testi
 	if _, err := b.CompileAuthoringSpecification(ctx, input.WorkspaceID); err == nil || physicalCalls != 11 || len(record.SpecificationRequests) != 3 {
 		t.Fatalf("failed critic was resubmitted: calls=%d err=%v", physicalCalls, err)
 	}
+}
+
+func TestAuthoringSpecificationObservesShellExecutionEnvironmentAndFailsClosed(t *testing.T) {
+	runScenario := func(t *testing.T, shellErr error) {
+		t.Helper()
+		ctx := context.Background()
+		hub := magicevent.NewHub(32)
+		defer hub.Terminate(ctx)
+		input := workspace.DefinitionAuthoringInput{Version: 1, WorkspaceID: "ws-shell-env", Revision: 1, GoalText: "交付目标", TemplateID: "software-dev-fixture", AcceptanceRequirements: []string{"用户验收"}}
+		policyPayload, err := workorcheventpayload.FromMap(map[string]any{
+			"id":                           "shell-policy",
+			"profile":                      "software-dev-fixture",
+			"rule":                         "software_dev_test_zero_work_is_inconclusive",
+			"appliesTo":                    "shell/command",
+			"recipeAdapterRef":             shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+			"recipeInputReviewProtocolRef": runtimecontract.RuntimeValidationInputReviewProtocol,
+			"recipeDeclared":               true,
+			"recipeTimeoutMillis":          float64(300000),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := workspace.WorkspaceTemplate{ID: "software-dev-fixture", DoDItems: []string{"模板验收"}, EvidencePolicies: []workorcheventpayload.Payload{policyPayload}}
+		inputHashBefore := input.InputHash()
+		target := runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "test"}
+		configuration := llmevents.GetActiveConfigurationResult{ConfigurationRevision: "revision", DefaultChat: target}
+		bindingHash := definitionProviderBindingHash(configuration)
+		record := workspace.DefinitionAuthoringRecord{Input: input, InputHash: inputHashBefore, TemplateSnapshot: template, TemplateSnapshotHash: workspace.WorkspaceTemplateSnapshotHash(&template)}
+		var derivation workspace.DefinitionDerivationRequest
+		record, derivation, _, err = record.ReserveDerivation("derive/"+record.InputHash, bindingHash, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acceptance := &workspace.DefinitionDerivedAcceptance{AuthoringInputHash: record.InputHash, TemplateSnapshotHash: record.TemplateSnapshotHash, AdditionalItems: []string{"补充验收"}}
+		record, err = completeTestDerivation(record, derivation.PermitID, acceptance, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidateItems, err := acceptance.CandidateItems(input, &template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapping, _, proposal, err := testkit.Proposal(record.DerivationRequests[0], workspace.DefinitionAuthoringVerificationMapping{Status: workspace.GoalVerificationUnverified, Declaration: "待评估"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantProposalHash := proposal.ContentHash()
+
+		var mu sync.Mutex
+		var prepDiagnostics []workspaceevents.RecordPreparationDiagnosticCommand
+		owner := magicevent.NewSimpleObserver(workspaceevents.CommandDestination, hub)
+		for _, topic := range []string{
+			workspaceevents.TopicWorkspaceDefinitionAuthoringQuery,
+			workspaceevents.TopicWorkspaceAuthoringSpecificationReserve,
+			workspaceevents.TopicWorkspaceAuthoringSpecificationComplete,
+			workspaceevents.TopicWorkspacePreparationDiagnosticRecord,
+		} {
+			if err := owner.Subscribe(topic, func(ev magicevent.Event, result magicevent.Result) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch command := ev.Data().(type) {
+				case workspaceevents.QueryDefinitionAuthoringCommand:
+					copy := record.Clone()
+					result.Set(workspaceevents.QueryDefinitionAuthoringResult{WorkspaceID: input.WorkspaceID, WorkspaceRevision: 1, Record: authoringTestRecord(copy), CurrentTemplateAvailable: true, CurrentTemplateSnapshotHash: copy.TemplateSnapshotHash}, nil)
+				case workspaceevents.ReserveAuthoringSpecificationCommand:
+					next, request, fresh, err := record.ReserveSpecification(command.Request())
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					record = next
+					res := workspaceevents.AuthoringSpecificationRequestResult{Request: request.Metadata(), Consumed: uint32(len(record.SpecificationRequests)), Remaining: uint32(workspace.DefinitionAuthoringSpecificationRequestLimit - len(record.SpecificationRequests))}
+					if fresh {
+						res.FreshPermitID = request.PermitID
+					}
+					result.Set(res, nil)
+				case workspaceevents.CompleteAuthoringSpecificationCommand:
+					next, err := completeTestSpecification(record, command.PermitID, command.Proposal, command.Review, command.FailureCode, command.Diagnostic)
+					if command.Review != nil && command.SuccessAudit != nil {
+						next, err = record.CompleteReviewDocument(command.PermitID, *command.Review, *command.SuccessAudit)
+					}
+					if command.Mapping != nil {
+						next, err = record.CompleteSpecificationMapping(command.PermitID, *command.Mapping, *command.SuccessAudit)
+					}
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					record = next
+					for _, req := range record.SpecificationRequests {
+						if req.PermitID == command.PermitID {
+							result.Set(workspaceevents.AuthoringSpecificationRequestResult{Request: req.Metadata(), Consumed: uint32(len(record.SpecificationRequests)), Remaining: uint32(workspace.DefinitionAuthoringSpecificationRequestLimit - len(record.SpecificationRequests))}, nil)
+							return
+						}
+					}
+				case workspaceevents.RecordPreparationDiagnosticCommand:
+					prepDiagnostics = append(prepDiagnostics, command)
+					result.Set(workspaceevents.RecordPreparationDiagnosticResult{
+						WorkspaceID:       input.WorkspaceID,
+						WorkspaceRevision: 2,
+						Diagnostic:        workspaceeventmapping.DefinitionAuthoringPreparationDiagnosticMetadataDTO(command.Diagnostic),
+					}, nil)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Unsubscribe(topic)
+		}
+
+		shellCalls := 0
+		shellEnv := runtimecontract.RuntimeValidationExecutionEnvironment{
+			ProcessPrivilege:            runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+			WorkspaceIsolation:          runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+			UnprivilegedUserNamespace:   runtimecontract.RuntimeValidationUserNamespaceRestricted,
+			NetworkScope:                runtimecontract.RuntimeValidationNetworkScopeHostLoopback,
+			VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
+			NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
+			BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		}
+		shellObserver := magicevent.NewSimpleObserver(shellcommon.ModuleID, hub)
+		if err := shellObserver.Subscribe(shellevents.TopicQueryValidationExecutionEnvironment, func(ev magicevent.Event, result magicevent.Result) {
+			mu.Lock()
+			defer mu.Unlock()
+			shellCalls++
+			if shellErr != nil {
+				result.Set(nil, cd.NewError(cd.Unexpected, shellErr.Error()))
+				return
+			}
+			cmd := ev.Data().(shellevents.QueryValidationExecutionEnvironmentCommand)
+			if cmd.WorkspaceID != input.WorkspaceID || len(cmd.AdapterRefs) != 1 || cmd.AdapterRefs[0] != shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic {
+				t.Errorf("unexpected shell environment query: %+v", cmd)
+			}
+			result.Set(shellevents.QueryValidationExecutionEnvironmentResult{
+				OwnerModuleID:        shellcommon.ModuleID,
+				ExecutionEnvironment: shellEnv,
+				AdapterBoundaries: []shellevents.ValidationAdapterBoundaryFact{{
+					AdapterRef:               shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+					ExecutionEnvironment:     shellEnv,
+					StageIDs:                 []string{"project-build", "project-test", "project-race", "reviewed-cwi-behavior"},
+					RequiresBehaviorCoverage: true,
+					DefaultTimeoutMillis:     60000,
+					MaxTimeoutMillis:         600000,
+				}},
+			}, nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer shellObserver.Unsubscribe(shellevents.TopicQueryValidationExecutionEnvironment)
+
+		llm := magicevent.NewSimpleObserver(llmevents.CommandDestination, hub)
+		if err := llm.Subscribe(llmevents.TopicLLMCommandGetActiveConfiguration, func(_ magicevent.Event, result magicevent.Result) {
+			result.Set(configuration, nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer llm.Unsubscribe(llmevents.TopicLLMCommandGetActiveConfiguration)
+
+		llmCalls := 0
+		if err := llm.Subscribe(llmevents.TopicLLMCommandCompleteProviderDocument, func(ev magicevent.Event, result magicevent.Result) {
+			mu.Lock()
+			defer mu.Unlock()
+			llmCalls++
+			command := ev.Data().(llmevents.CompleteProviderDocumentCommand)
+			if len(command.Request.PromptContext.Sections) < 3 ||
+				!strings.Contains(command.Request.PromptContext.Sections[2].Content, `"capabilityEnvironments"`) ||
+				!strings.Contains(command.Request.PromptContext.Sections[2].Content, shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic) {
+				t.Errorf("%s omitted shell capabilityEnvironments in C2: %+v", command.Request.Kind, command.Request.PromptContext.Sections)
+			}
+			var payload []byte
+			var err error
+			if command.Request.Kind == "workspace/specification/proposal" {
+				payload, err = json.Marshal(struct {
+					Mapping workspace.DefinitionAuthoringMapping `json:"mapping"`
+				}{mapping})
+			} else {
+				kind := strings.TrimPrefix(command.Request.Kind, "workspace/specification/review/")
+				review := workspace.GoalSpecificationCompletenessReview{Kind: kind, Status: workspace.GoalReviewPass, SpecificationHash: wantProposalHash, Reason: "覆盖", EvidenceRefs: []string{candidateItems[0].CandidateItemRef}, RequirementIDs: authoringHTTPRequiredReviewRequirementIDs(t, proposal, kind)}
+				payload, err = json.Marshal(struct {
+					Review workspace.GoalSpecificationCompletenessReview `json:"review"`
+				}{review})
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			result.Set(authoringTestDocumentResult(t, command, payload), nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer llm.Unsubscribe(llmevents.TopicLLMCommandCompleteProviderDocument)
+
+		b := &Biz{Base: basebiz.New(ModuleID, hub, nil), authoringTasks: newAuthoringTaskLifecycle()}
+		spec, compileErr := b.CompileAuthoringSpecification(ctx, input.WorkspaceID)
+		if shellErr != nil {
+			if compileErr == nil || llmCalls != 0 || shellCalls != 1 || len(prepDiagnostics) != 1 || prepDiagnostics[0].Diagnostic.PhaseCode != "render" {
+				t.Fatalf("shell environment error did not fail closed with render diagnostic and zero LLM calls: err=%v llmCalls=%d shellCalls=%d diags=%+v", compileErr, llmCalls, shellCalls, prepDiagnostics)
+			}
+			return
+		}
+		if compileErr != nil || len(spec.Reviews) != 6 || llmCalls != 7 || shellCalls != 7 {
+			t.Fatalf("compile with shell capabilityEnvironments failed: err=%v reviews=%d llmCalls=%d shellCalls=%d", compileErr, len(spec.Reviews), llmCalls, shellCalls)
+		}
+		if record.Input.InputHash() != inputHashBefore || spec.ContentHash() != wantProposalHash {
+			t.Fatal("capabilityEnvironments altered InputHash or ProposalHash")
+		}
+	}
+
+	t.Run("injects-shell-environment-in-c2", func(t *testing.T) {
+		runScenario(t, nil)
+	})
+	t.Run("shell-query-error-fails-closed", func(t *testing.T) {
+		runScenario(t, errors.New("shell execution environment unavailable"))
+	})
 }

@@ -104,9 +104,12 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 			}
 		}
 		for _, stage := range execution.Conjunction.Stages[1:3] {
-			if stage.Tests != 2 || len(stage.NativeExecutions) != 1 {
-				t.Fatalf("fresh root test/race unexpected test/native execution counts: tests=%d native=%d", stage.Tests, len(stage.NativeExecutions))
+			if stage.Tests != 1 || len(stage.NativeExecutions) != 0 {
+				t.Fatalf("fresh deliverable test/race unexpected test/native execution counts: tests=%d native=%d", stage.Tests, len(stage.NativeExecutions))
 			}
+		}
+		if stage := execution.Conjunction.Stages[3]; stage.Tests != 1 || len(stage.NativeExecutions) != 1 {
+			t.Fatalf("reviewed CWI final stage unexpected test/native execution counts: tests=%d native=%d", stage.Tests, len(stage.NativeExecutions))
 		}
 	}
 	deps0, err := shellValidationOwnerDependencies("definition", firstRequest, firstCopied)

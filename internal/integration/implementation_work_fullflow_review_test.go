@@ -114,9 +114,9 @@ func TestImplementationWorkFullflowReviewCompositionPreservesOrdinaryAndTypedCon
 	scope := "Current requirement review; wording is not a method identity."
 	plan := &runtimecontract.RuntimeValidationExecutionPlan{Stages: []runtimecontract.RuntimeValidationPlannedStage{
 		{Command: "go", Args: []string{"build", "./..."}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{Scope: "root-module:./..."}},
-		{Command: "go", Args: []string{"test", "-json", "-count=1", "./..."}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{Scope: "root-module:./..."}},
-		{Command: "go", Args: []string{"test", "-race", "-json", "-count=1", "./..."}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{Scope: "root-module:./..."}},
-		{Command: "go", Args: []string{"test", "./checks"}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{RequireTests: true, RequireBehavior: true}, RequiredCheckRefs: []string{"check"}},
+		{Command: "go", Args: []string{"test", "-json", "-count=1", "./..."}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{Scope: "root-module:deliverables"}},
+		{Command: "go", Args: []string{"test", "-race", "-json", "-count=1", "./..."}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{Scope: "root-module:deliverables"}},
+		{Command: "go", Args: []string{"test", "-race", "./checks"}, Identity: runtimecontract.RuntimeValidationExecutionStageIdentity{RequireTests: true, RequireBehavior: true}, RequiredCheckRefs: []string{"check"}},
 	}}
 	review := func(input []runtimecontract.RuntimeValidationInputReviewFile, consumers []runtimecontract.RuntimeLineageAssertion) runtimecontract.RuntimeValidationInputCheckReview {
 		t.Helper()
@@ -137,6 +137,16 @@ func TestImplementationWorkFullflowReviewCompositionPreservesOrdinaryAndTypedCon
 	isolated.Stages[1].Args = []string{"test", "./checks"}
 	if implementationWorkFullflowHasProjectPlan(&isolated) {
 		t.Fatal("isolated test became root all-of")
+	}
+	unscoped := plan.Clone()
+	unscoped.Stages[1].Identity.Scope = "root-module:./..."
+	if implementationWorkFullflowHasProjectPlan(&unscoped) {
+		t.Fatal("unscoped stage became deliverable project plan")
+	}
+	noRace := plan.Clone()
+	noRace.Stages[3].Args = []string{"test", "./checks"}
+	if implementationWorkFullflowHasProjectPlan(&noRace) {
+		t.Fatal("non-race CWI stage accepted as complete project plan")
 	}
 	got, err := implementationWorkFullflowReviewCheck(&validation, "check", "完整工程", runtimecontract.RuntimeValidationInputReviewProtocol, files, scope, refs, plan, assertions)
 	if err != nil || got.Conclusion != runtimecontract.RuntimeValidationInputConsistent {

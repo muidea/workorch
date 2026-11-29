@@ -316,14 +316,14 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent process observation could not be prepared")
 		}
 		args = []string{"test", "-coverpkg=" + coveragePackages, "-covermode=atomic", "-coverprofile=" + coveragePath, "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
-		if original.ID == "project-race" {
+		if original.ID == "project-race" || original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution" {
 			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
 		}
 		args = shellProcessBehaviorArgs(args, processPath)
 		stageEnv = shellProcessBehaviorEnvironment(shellBehaviorEnvironment(env), processPath, args)
 	} else {
 		args = []string{"test", "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
-		if original.ID == "project-race" {
+		if original.ID == "project-race" || original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution" {
 			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
 		}
 		stageEnv = env

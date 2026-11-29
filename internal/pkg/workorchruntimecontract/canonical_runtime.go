@@ -1279,6 +1279,18 @@ func stableRuntimeOperationAdmissibilitySnapshotIDCanonical(value RuntimeOperati
 				writeHashString(h, file.ContentHash)
 			}
 		}
+		if env := surface.ExecutionEnvironment; env != nil {
+			writeHashString(h, "surface-execution-environment/v1")
+			writeHashStrings(h, []string{
+				env.ProcessPrivilege,
+				env.WorkspaceIsolation,
+				env.UnprivilegedUserNamespace,
+				env.NetworkScope,
+				env.VCSMetadata,
+				env.NestedCommandScope,
+				env.BehaviorCoverageObservation,
+			})
+		}
 		writeRuntimeValidationInputTargetsHash(h, surface)
 		writeHashString(h, surface.ID)
 		writeHashString(h, surface.OwnerModuleID)

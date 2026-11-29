@@ -21,10 +21,13 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 	binding.InputReview.ExecutionPlan = &rc.RuntimeValidationExecutionPlan{
 		Stages: []rc.RuntimeValidationPlannedStage{{Identity: identity, Command: "owner-tool", Args: []string{"all"}, Instrumentation: []string{"independent_observation"}, RequiredCheckRefs: binding.RequiredCheckRefs}},
 		ExecutionEnvironment: &rc.RuntimeValidationExecutionEnvironment{
-			ProcessPrivilege:          rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
-			WorkspaceIsolation:        rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
-			UnprivilegedUserNamespace: rc.RuntimeValidationUserNamespaceRestricted,
-			NetworkScope:              rc.RuntimeValidationNetworkScopeHostLoopback,
+			ProcessPrivilege:            rc.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+			WorkspaceIsolation:          rc.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+			UnprivilegedUserNamespace:   rc.RuntimeValidationUserNamespaceRestricted,
+			NetworkScope:                rc.RuntimeValidationNetworkScopeHostLoopback,
+			VCSMetadata:                 rc.RuntimeValidationVCSMetadataExcluded,
+			NestedCommandScope:          rc.RuntimeValidationNestedCommandScopeExcludedHarness,
+			BehaviorCoverageObservation: rc.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		},
 	}
 	for i := range binding.CheckAttestations {

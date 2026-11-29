@@ -40,7 +40,8 @@ const (
 type RuntimeValidationSurface struct {
 	// One bounded owner observation shared by this surface's preparations.
 	// It is generation context only, never an input review or mutation grant.
-	GenerationContext *RuntimeValidationGenerationContext `json:",omitempty"`
+	GenerationContext    *RuntimeValidationGenerationContext    `json:",omitempty"`
+	ExecutionEnvironment *RuntimeValidationExecutionEnvironment `json:",omitempty"`
 	// Input targets are capability-owner observations, not writable delivery
 	// targets. The resource owner is explicit; Core does not infer it from a
 	// filename, language or validation adapter. Empty fields preserve archives.
@@ -106,6 +107,7 @@ func (s RuntimeValidationSurface) PreparationContentRequirementsFor(ref string) 
 
 func (s RuntimeValidationSurface) Normalized() RuntimeValidationSurface {
 	s.GenerationContext = s.GenerationContext.Clone()
+	s.ExecutionEnvironment = s.ExecutionEnvironment.Clone()
 	s.InputTargetOwnerModuleID = strings.TrimSpace(s.InputTargetOwnerModuleID)
 	s.InputTargetRefs = normalizeStrings(s.InputTargetRefs)
 	s.ID = strings.TrimSpace(s.ID)
@@ -157,6 +159,11 @@ func validateAndNormalizeRuntimeValidationSurface(s RuntimeValidationSurface) (R
 			return RuntimeValidationSurface{}, fmt.Errorf("generation context requires an exact validation preparation, binding or structural maintenance source")
 		}
 		if err := s.GenerationContext.Validate(s.GenerationContext.ObservedRevision); err != nil {
+			return RuntimeValidationSurface{}, err
+		}
+	}
+	if s.ExecutionEnvironment != nil {
+		if err := s.ExecutionEnvironment.Validate(); err != nil {
 			return RuntimeValidationSurface{}, err
 		}
 	}

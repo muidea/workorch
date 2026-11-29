@@ -2240,6 +2240,7 @@ func cloneRuntimeValidationRecipeRaw(in RuntimeValidationRecipe) RuntimeValidati
 func cloneRuntimeValidationSurfaceRaw(in RuntimeValidationSurface) RuntimeValidationSurface {
 	out := in
 	out.GenerationContext = in.GenerationContext.Clone()
+	out.ExecutionEnvironment = in.ExecutionEnvironment.Clone()
 	out.InputTargetRefs = cloneRuntimeStateRawSlice(in.InputTargetRefs, func(item string) string { return item })
 	out.ProofRequirementUnavailabilities = cloneRuntimeStateRawSlice(in.ProofRequirementUnavailabilities, func(item RuntimeValidationProofUnavailability) RuntimeValidationProofUnavailability {
 		item.Requirement.LineageAssertions = cloneRuntimeStateRawSlice(item.Requirement.LineageAssertions, func(value RuntimeLineageAssertion) RuntimeLineageAssertion { return value })

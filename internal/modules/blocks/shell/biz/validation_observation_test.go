@@ -501,7 +501,7 @@ func equalValidationChecks(got, want []string) bool {
 
 func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		got := shellObserveValidationExecutionEnvironment()
+		got := shellObserveValidationExecutionEnvironment(true)
 		if got == nil || got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
 			t.Fatalf("non-linux environment = %+v", got)
 		}
@@ -520,11 +520,17 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted ||
+	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted ||
 		got.ProcessPrivilege != runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost ||
 		got.WorkspaceIsolation != runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy ||
-		got.NetworkScope != runtimecontract.RuntimeValidationNetworkScopeHostLoopback {
+		got.NetworkScope != runtimecontract.RuntimeValidationNetworkScopeHostLoopback ||
+		got.VCSMetadata != runtimecontract.RuntimeValidationVCSMetadataExcluded ||
+		got.NestedCommandScope != runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness ||
+		got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild {
 		t.Fatalf("restricted apparmor environment = %+v", got)
+	}
+	if got := shellObserveValidationExecutionEnvironment(false); got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationNotRequired {
+		t.Fatalf("artifact coverage observation = %+v", got)
 	}
 
 	shellReadProcFile = func(path string) ([]byte, error) {
@@ -533,7 +539,7 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted {
+	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted {
 		t.Fatalf("clone=0 environment = %+v", got)
 	}
 
@@ -543,13 +549,13 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceAllowed {
+	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceAllowed {
 		t.Fatalf("allowed sysctl environment = %+v", got)
 	}
 
 	shellReadProcFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
 	shellStatProcPath = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
-	if got := shellObserveValidationExecutionEnvironment(); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
+	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
 		t.Fatalf("unavailable sysctl/ns environment = %+v", got)
 	}
 }

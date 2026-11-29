@@ -102,6 +102,24 @@ func TestRuntimeValidationExecutionConjunctionRequiresExactCompleteOwnerFacts(t 
 	if !RuntimeValidationAttestationPassed(ordinary, legacy) || RuntimeValidationAttestationPassed(ordinary, binding) {
 		t.Fatal("旧 seal 被隐式提升或新 seal 缺合取被接受")
 	}
+	// Even when RequireTests is false, any executed tests must still have PassedTests == Tests.
+	optionalZeroTests, optionalZeroBinding := validationExecutionConjunctionFixture()
+	optionalZeroTests.ExecutionConjunction.Stages[0].Identity.RequireTests = false
+	identitiesZero := []RuntimeValidationExecutionStageIdentity{
+		optionalZeroTests.ExecutionConjunction.Stages[0].Identity,
+		optionalZeroTests.ExecutionConjunction.Stages[1].Identity,
+	}
+	optionalZeroTests.ExecutionConjunction.RequiredStagesHash = StableRuntimeValidationExecutionStagesHash(identitiesZero)
+	optionalZeroBinding.ExecutionStagesHash = optionalZeroTests.ExecutionConjunction.RequiredStagesHash
+	optionalZeroTests.ExecutionConjunction.Stages[0].Tests, optionalZeroTests.ExecutionConjunction.Stages[0].PassedTests = 0, 0
+	if !RuntimeValidationAttestationPassed(optionalZeroTests, optionalZeroBinding) {
+		t.Fatal("RequireTests=false with 0 tests should pass when stage succeeds cleanly")
+	}
+	partialNonRequired := optionalZeroTests.Clone()
+	partialNonRequired.ExecutionConjunction.Stages[0].Tests, partialNonRequired.ExecutionConjunction.Stages[0].PassedTests = 2, 1
+	if RuntimeValidationAttestationPassed(partialNonRequired, optionalZeroBinding) {
+		t.Fatal("RequireTests=false with PassedTests != Tests must fail closed")
+	}
 }
 
 func TestRuntimeValidationExecutionConjunctionBindsReceiptFactAndClone(t *testing.T) {

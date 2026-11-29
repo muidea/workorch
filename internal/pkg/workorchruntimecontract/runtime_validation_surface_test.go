@@ -55,6 +55,26 @@ func TestRuntimeValidationSurfaceReadinessContract(t *testing.T) {
 			value.InputBindingRef = "mcp-validation-input/empty/status/schema-v1"
 			value.ProofApplicability = ""
 		}, wantErr: true},
+		{name: "valid execution environment", mutate: func(value *RuntimeValidationSurface) {
+			value.Readiness = RuntimeValidationSurfaceReady
+			value.InputBindingRef = "mcp-validation-input/empty/status/schema-v1"
+			value.ExecutionEnvironment = &RuntimeValidationExecutionEnvironment{
+				ProcessPrivilege:            RuntimeValidationProcessPrivilegeUnprivilegedHost,
+				WorkspaceIsolation:          RuntimeValidationWorkspaceIsolationEphemeralCopy,
+				UnprivilegedUserNamespace:   RuntimeValidationUserNamespaceRestricted,
+				NetworkScope:                RuntimeValidationNetworkScopeHostLoopback,
+				VCSMetadata:                 RuntimeValidationVCSMetadataExcluded,
+				NestedCommandScope:          RuntimeValidationNestedCommandScopeExcludedHarness,
+				BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+			}
+		}},
+		{name: "invalid execution environment", mutate: func(value *RuntimeValidationSurface) {
+			value.Readiness = RuntimeValidationSurfaceReady
+			value.InputBindingRef = "mcp-validation-input/empty/status/schema-v1"
+			value.ExecutionEnvironment = &RuntimeValidationExecutionEnvironment{
+				ProcessPrivilege: RuntimeValidationProcessPrivilegeUnprivilegedHost,
+			}
+		}, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

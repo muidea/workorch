@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -362,6 +364,74 @@ func TestTerminalSingleRunEvictsRawAndAggregateWhileServingInventory(t *testing.
 	cache.mu.RUnlock()
 	if afterReadImg.aggregate != nil || afterReadImg.raw != nil {
 		t.Fatalf("on-demand terminal read pinned aggregate/raw in cache: agg=%v raw=%d", afterReadImg.aggregate != nil, len(afterReadImg.raw))
+	}
+}
+
+func TestTerminalCASPreconditionUsesMetadataCacheAndValidatesColdLoad(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-cas-term")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runs.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	active := &run.Run{
+		ID:                  run.WorkspaceRunID(1),
+		WorkspaceID:         "ws-cas-term",
+		GoalID:              "goal-1",
+		DoDID:               "dod-1",
+		DefinitionRevision:  "def-1",
+		StartupInputHash:    "startup-cas",
+		ActivationRequestID: "req-cas-1",
+		State:               common.RunStateActive,
+		RuntimeState:        &rc.RuntimeStateRecord{StateRevision: 1},
+	}
+	if err := repo.Create(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	step2 := cloneRun(active)
+	step2.RuntimeState.StateRevision = 2
+	if err := repo.CompareAndSwapRuntimeState(ctx, step2, active.Revision, 1); err != nil {
+		t.Fatal(err)
+	}
+	failed := cloneRun(step2)
+	failed.State = common.RunStateFailed
+	if err := repo.CompareAndSwap(ctx, failed, step2.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	// Compacted terminal single-Run has nil aggregate/raw, yet CAS precondition
+	// resolves directly from validated metadata cache without re-reading disk.
+	diskBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	casRev, casState, err := repo.GetRuntimeStateCASPrecondition(ctx, "ws-cas-term", failed.ID)
+	if err != nil || casRev != failed.Revision || casState != common.RunStateFailed {
+		t.Fatalf("warm GetRuntimeStateCASPrecondition = (%d, %q, %v), want (%d, %q, nil)", casRev, casState, err, failed.Revision, common.RunStateFailed)
+	}
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	images := cache.items.(runInventoryPhysicalMap)
+	img := images[failed.ID]
+	cache.mu.RUnlock()
+	if img.aggregate != nil || img.raw != nil {
+		t.Fatalf("CAS precondition materialized heavy payloads: agg=%v raw=%d", img.aggregate != nil, len(img.raw))
+	}
+
+	// Cold load still validates physical integrity before serving CAS precondition.
+	corrupted := strings.Replace(string(diskBytes), failed.RuntimeStateHash, "runtime-state-deadbeef", 1)
+	if corrupted == string(diskBytes) {
+		t.Fatal("failed to tamper RuntimeStateHash in test fixture")
+	}
+	if err := os.WriteFile(path, []byte(corrupted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	EvictMapFileCache(path)
+	if _, _, err := repo.GetRuntimeStateCASPrecondition(ctx, "ws-cas-term", failed.ID); !errors.Is(err, run.ErrRuntimeStateIntegrity) {
+		t.Fatalf("cold tampered GetRuntimeStateCASPrecondition err = %v, want ErrRuntimeStateIntegrity", err)
 	}
 }
 

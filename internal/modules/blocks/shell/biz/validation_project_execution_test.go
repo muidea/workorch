@@ -173,7 +173,7 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
 			defer cancel()
 			output, fact, known := runShellProjectConjunction(ctx, directory, managedValidationEnvironment(NewRuntimeAdapter().filteredEnv(), request.ValidationScratchDirectory), request)
-			if known == nil || output.ValidationFailureDiagnostic == nil || len(fact.Stages) != 3 || fact.Stages[2].DiagnosticSourceRef == "" {
+			if known == nil || output.ValidationFailureDiagnostic == nil || len(fact.Stages) != 5 || fact.Stages[4].DiagnosticSourceRef == "" {
 				t.Fatal("fixture did not produce real original failure and independent attribution", known)
 			}
 			conjunction, err := shellProjectConjunctionObservation(fact, output.projectStageSpecs, output.projectDiagnosticStageSpecs...)
@@ -190,7 +190,7 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			publication := errors.New("actual diagnostic stream publication failed")
 			store.linkFile = func(root *os.Root, old, new string) error {
 				links++
-				if links == 6 { // diagnostic stderr, after its real stdout was published
+				if links == 2*len(fact.Stages) { // diagnostic stderr, after its real stdout was published
 					if scenario == "deadline" {
 						cancel()
 					}
@@ -209,13 +209,13 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			if result.Conjunction.Validate() != nil || result.Result.ValidationFailureDiagnostic != nil || result.Result.RuntimeDiagnostics.ValidationFailureDiagnostic != nil || result.Result.Evidence.Quality == common.EvidenceQualityValid || result.Conjunction.Complete {
 				t.Fatal("publication failure lost historical shape or granted authority")
 			}
-			stage := result.Conjunction.Stages[2]
-			if stage.DiagnosticSourceRef != fact.Stages[2].DiagnosticSourceRef || !reflect.DeepEqual(stage.BehaviorTargetRefs, fact.Stages[2].BehaviorTargetRefs) || stage.Stderr.Storage.OmittedReason == "" || stage.Stdout.Storage.Reference == "" {
+			stage := result.Conjunction.Stages[4]
+			if stage.DiagnosticSourceRef != fact.Stages[4].DiagnosticSourceRef || !reflect.DeepEqual(stage.BehaviorTargetRefs, fact.Stages[4].BehaviorTargetRefs) || stage.Stderr.Storage.OmittedReason == "" || stage.Stdout.Storage.Reference == "" {
 				t.Fatal("real source attribution or explicit publication omission was erased")
 			}
 			scope.StageID, scope.Stream = stage.Identity.ID, "stdout"
 			raw, err := store.Read(context.Background(), scope, stage.Stdout.Storage.Reference)
-			if err != nil || !reflect.DeepEqual(raw, fact.Stages[2].Stdout) {
+			if err != nil || !reflect.DeepEqual(raw, fact.Stages[4].Stdout) {
 				t.Fatal("published source output no longer contains its complete original bytes", err)
 			}
 			observation := result.Result.Evidence.Validation

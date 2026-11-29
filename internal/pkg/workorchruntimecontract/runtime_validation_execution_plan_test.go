@@ -29,10 +29,13 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 	baseHash := s.Hash
 	withEnv := b.Clone()
 	withEnv.InputReview.ExecutionPlan.ExecutionEnvironment = &RuntimeValidationExecutionEnvironment{
-		ProcessPrivilege:          RuntimeValidationProcessPrivilegeUnprivilegedHost,
-		WorkspaceIsolation:        RuntimeValidationWorkspaceIsolationEphemeralCopy,
-		UnprivilegedUserNamespace: RuntimeValidationUserNamespaceRestricted,
-		NetworkScope:              RuntimeValidationNetworkScopeHostLoopback,
+		ProcessPrivilege:            RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:          RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace:   RuntimeValidationUserNamespaceRestricted,
+		NetworkScope:                RuntimeValidationNetworkScopeHostLoopback,
+		VCSMetadata:                 RuntimeValidationVCSMetadataExcluded,
+		NestedCommandScope:          RuntimeValidationNestedCommandScopeExcludedHarness,
+		BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 	}
 	withEnv.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*withEnv.InputReview, withEnv)
 	if withEnv.InputReview.Hash == baseHash {
@@ -46,10 +49,10 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 	if withEnv.InputReview.ExecutionPlan.ExecutionEnvironment.UnprivilegedUserNamespace != RuntimeValidationUserNamespaceRestricted {
 		t.Fatal("ExecutionPlan.Clone aliased ExecutionEnvironment")
 	}
-	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation", "env-privilege", "env-userns"} {
+	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation", "env-privilege", "env-userns", "env-vcs", "env-nested", "env-coverage"} {
 		t.Run(arm, func(t *testing.T) {
 			v := b.Clone()
-			if arm == "env-privilege" || arm == "env-userns" {
+			if arm == "env-privilege" || arm == "env-userns" || arm == "env-vcs" || arm == "env-nested" || arm == "env-coverage" {
 				v = withEnv.Clone()
 			}
 			p := v.InputReview.ExecutionPlan
@@ -74,6 +77,12 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 				p.ExecutionEnvironment.ProcessPrivilege = "privileged"
 			case "env-userns":
 				p.ExecutionEnvironment.UnprivilegedUserNamespace = "bogus"
+			case "env-vcs":
+				p.ExecutionEnvironment.VCSMetadata = "bogus"
+			case "env-nested":
+				p.ExecutionEnvironment.NestedCommandScope = "bogus"
+			case "env-coverage":
+				p.ExecutionEnvironment.BehaviorCoverageObservation = "bogus"
 			}
 			if v.InputReview.ValidateAgainstBinding(v) == nil {
 				t.Fatal("changed method retained original subject identity")
