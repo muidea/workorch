@@ -17,6 +17,7 @@ Governance 与 Orchestrator 没有直接 EventHub I/O。Governance 只向 Decisi
 - 生产装配只注入 Governance 自身的 `AutoGovernanceTraceRepository`、EventHub、配置加载器和进程级后台任务；Decision、Approval、Run、Workspace 与 Memory 的生产读写均由 Biz 内部 EventHub adapter 完成。
 - Governance 订阅 Decision `TicketCreated` 与 Run `StateChanged`。Approval 没有 created 订阅；待处理 Approval 由 Run 的 `blocked_on_approval` owner fact 或启动恢复发现。
 - 自动解决只发送 Decision `EnsureResolvedCommand` 或 Approval `EnsureApprovedCommand`。两者携带 Workspace scope 和 `auto_governance` actor；Decision resolution ID 同时包含 Workspace 隔离。
+- `approval_policy` 在评估 Runtime 审批时同步消费 `RuntimeGovernance.RiskLevel`（`critical` 归类 `L4`、`high` 归类 `L3`）与敏感 `SubjectRef`/`Context["targetRef"]` 路径（`.ssh` 路径段、`.env*`、`id_rsa`/`id_ed25519`/`.pem`/`.key`/`.crt` 触发 `secret_access` `L4`；`.git` 与 `.github/workflows` 路径段触发 `owner_high_risk` `L3`），优先级高于泛化 `workspace_write` `L2`，防止高/关键风险运行期写审批被自动放行。
 - `workspace_definition_clarification` 与 `runtime_definition_clarification` 不属于自动治理输入。Governance 对两类 ticket
   均 fail-closed 为人工定义修订 blocker，不发送 generic `EnsureResolvedCommand`，也不生成 continue/fail Runtime proposal；
   它们只能由 Decision owner 的 admission/replacement 专用合同收口。
@@ -74,7 +75,7 @@ Governance 与 Orchestrator 没有直接 EventHub I/O。Governance 只向 Decisi
 | --- | --- | --- |
 | Module lifecycle 与 dependencies | `module_test.go`、`biz/service_test.go` | configure/start/stop、subscription rollback、background registration、scoped worker |
 | concrete owner adapters | `biz/event_contract_matrix_test.go`、`biz/event_readers_test.go`、`biz/owner_context_read_fail_closed_test.go` | notification exact producer、missing/nil/wrong result、owner error、scope/identity mismatch、detached result；Goal/DoD/Memory read error 零 trace、零 Decision/Approval mutation |
-| policy and budget | `biz/policy_matrix_test.go`、`biz/service_test.go` | boundary values、human permission、shared/consecutive/prompt budget、auto resolve/escalate |
+| policy and budget | `biz/policy_matrix_test.go`（含 `TestGovernanceRuntimeApprovalRiskAndSensitiveSubjectAlignment`）、`biz/service_test.go` | boundary values、human permission、`RuntimeGovernance.RiskLevel`/敏感 `SubjectRef` 对齐、shared/consecutive/prompt budget、auto resolve/escalate |
 | trace private state | `biz/trace_internal_event_test.go`、`biz/trace_reliability_test.go` | legal/illegal transition、precommit failure、owner-commit response loss、restart recovery |
 | duplicate/recovery inventory | `biz/notification_idempotency_test.go`、`biz/recovery_inventory_test.go` | duplicate fact、workspace isolation、invalid fact、hard inventory limit |
 | typed notification/query | `pkg/events/messages_test.go`、`biz/trace_query_contract_test.go`、`module_test.go` | clone、exact producer、canonical Workspace scope、bounded list query、owner I/O 前拒绝、immutable audit notification |

@@ -357,6 +357,8 @@ func TestAuthoringSpecificationObservesShellExecutionEnvironmentAndFailsClosed(t
 			VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
 			NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
 			BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+			ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+			ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 		}
 		shellObserver := magicevent.NewSimpleObserver(shellcommon.ModuleID, hub)
 		if err := shellObserver.Subscribe(shellevents.TopicQueryValidationExecutionEnvironment, func(ev magicevent.Event, result magicevent.Result) {

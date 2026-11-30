@@ -120,7 +120,7 @@ func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T
 			t.Fatalf("read %s: %v", path, err)
 		}
 		content := string(raw)
-		for _, want := range []string{"-buildvcs=false", "vcsMetadata", "nestedCommandScope", "workorch_validation/"} {
+		for _, want := range []string{"-buildvcs=false", "vcsMetadata", "nestedCommandScope", "workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("%s missing %q topology/environment guidance", path, want)
 			}
@@ -130,7 +130,10 @@ func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(valRaw), "workorch_validation/") {
-		t.Fatal("software-dev validation soul missing harness exclusion boundary")
+	valContent := string(valRaw)
+	for _, want := range []string{"workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only"} {
+		if !strings.Contains(valContent, want) {
+			t.Fatalf("software-dev validation soul missing %q boundary guidance", want)
+		}
 	}
 }

@@ -28,6 +28,8 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 			VCSMetadata:                 rc.RuntimeValidationVCSMetadataExcluded,
 			NestedCommandScope:          rc.RuntimeValidationNestedCommandScopeExcludedHarness,
 			BehaviorCoverageObservation: rc.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+			ProcessEnvironment:          rc.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+			ExternalExecutionScope:      rc.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 		},
 	}
 	for i := range binding.CheckAttestations {

@@ -27,6 +27,8 @@ func shellObserveValidationExecutionEnvironment(requireBehavior bool) *rc.Runtim
 		VCSMetadata:                 rc.RuntimeValidationVCSMetadataExcluded,
 		NestedCommandScope:          rc.RuntimeValidationNestedCommandScopeExcludedHarness,
 		BehaviorCoverageObservation: coverageObservation,
+		ProcessEnvironment:          rc.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		ExternalExecutionScope:      rc.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 	}
 	if runtime.GOOS != "linux" {
 		return env

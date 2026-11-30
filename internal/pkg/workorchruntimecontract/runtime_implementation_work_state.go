@@ -102,25 +102,9 @@ func implementationWorkReceiptMembersBefore(dispatch RuntimeDispatchRecord, rece
 		if !known {
 			return nil, fmt.Errorf("implementation effect operation owner is unknown")
 		}
-		effectDispatchID, err := RuntimeOperationExecutionKeyOrigin(facts.WorkspaceID, facts.RunID, execution.ExecutionKey, operation.ID)
+		_, effectDispatchID, err := resolveImplementationWorkExecutionEffectDispatchID(facts.WorkspaceID, facts.RunID, execution, governance)
 		if err != nil {
 			return nil, err
-		}
-		grantMatches := 0
-		for _, binding := range governance {
-			if binding.State == RuntimeOperationGovernanceBindingGranted && binding.Grant != nil && binding.ExecutionKey == execution.ExecutionKey && binding.OperationID == operation.ID && binding.Grant.ResumeFence == execution.Fence {
-				if err := binding.Grant.Validate(); err != nil {
-					return nil, err
-				}
-				if binding.Grant.ExecutionKey != execution.ExecutionKey {
-					return nil, fmt.Errorf("implementation effect governance grant key mismatch")
-				}
-				grantMatches++
-				effectDispatchID = binding.Grant.ResumeDispatchID
-			}
-		}
-		if grantMatches > 1 {
-			return nil, fmt.Errorf("implementation effect has multiple original governance hops")
 		}
 		members = append(members, RuntimeImplementationWorkReceiptMember{OwnerModuleID: descriptor.OwnerModuleID, DispatchID: effectDispatchID, Execution: execution, Operation: operation, Receipt: receipt, Evidence: evidence})
 	}

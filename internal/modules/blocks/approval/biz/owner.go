@@ -40,6 +40,8 @@ type Biz struct {
 	reconcileMu        sync.Mutex
 	reconcileCancel    context.CancelFunc
 	reconcileDone      chan struct{}
+	reconcileBackoffMu sync.Mutex
+	reconcileBackoff   map[string]approvalReconcileBackoffEntry
 	workspaceDeletions repository.ApprovalWorkspaceDeletionRepository
 	workspaceLocksMu   sync.Mutex
 	workspaceLocks     map[common.WorkspaceID]*sync.Mutex

@@ -116,6 +116,8 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 		VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
 		NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
 		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 	}
 	capEnv := AuthoringCapabilityEnvironment{
 		OwnerModuleID:      runtimecontract.RuntimeModuleShell,
@@ -150,8 +152,10 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 		strings.Contains(propCmd.Request.PromptContext.Sections[3].Content, `"capabilityEnvironments"`) {
 		t.Fatal("proposal did not isolate capabilityEnvironments inside C2.specification-profiles")
 	}
-	if !strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "capabilityEnvironments") {
-		t.Fatal("proposal C0 omitted capabilityEnvironments guidance")
+	if !strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "capabilityEnvironments") ||
+		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "processEnvironment=sanitized_allowlist_ephemeral_home") ||
+		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "externalExecutionScope=local_workspace_only") {
+		t.Fatal("proposal C0 omitted capabilityEnvironments/processEnvironment/externalExecutionScope guidance")
 	}
 
 	// Revision preserves C2 identically and puts feedback in C4.
@@ -193,6 +197,10 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 			strings.Contains(ctx.Sections[3].Content, `"capabilityEnvironments"`) {
 			t.Fatalf("review %s placed capabilityEnvironments outside C2", kind)
 		}
+		if !strings.Contains(ctx.Sections[0].Content, "processEnvironment=sanitized_allowlist_ephemeral_home") ||
+			!strings.Contains(ctx.Sections[0].Content, "externalExecutionScope=local_workspace_only") {
+			t.Fatalf("review %s C0 omitted processEnvironment/externalExecutionScope guidance", kind)
+		}
 	}
 
 	// Invalid and duplicate rejections.
@@ -200,6 +208,16 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 	badEnum.DefaultEnvironment.VCSMetadata = "invalid"
 	if _, err := AuthoringProposalCommand(d, target, badEnum); err == nil {
 		t.Fatal("invalid ExecutionEnvironment accepted")
+	}
+	badProcessEnv := capEnv.Clone()
+	badProcessEnv.DefaultEnvironment.ProcessEnvironment = "invalid"
+	if _, err := AuthoringProposalCommand(d, target, badProcessEnv); err == nil {
+		t.Fatal("invalid ProcessEnvironment accepted")
+	}
+	badExtScope := capEnv.Clone()
+	badExtScope.DefaultEnvironment.ExternalExecutionScope = ""
+	if _, err := AuthoringReviewCommand(d, spec, workspace.GoalReviewResourceEnvironment, target, badExtScope); err == nil {
+		t.Fatal("empty ExternalExecutionScope accepted")
 	}
 	if _, err := AuthoringProposalCommand(d, target, capEnv, capEnv); err == nil {
 		t.Fatal("duplicate ownerModuleId accepted")

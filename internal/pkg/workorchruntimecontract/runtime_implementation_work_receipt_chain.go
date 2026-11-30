@@ -4,7 +4,55 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
+
+// resolveImplementationWorkExecutionEffectDispatchID derives the unique sealed
+// dispatch that executed this operation (either its original dispatch at
+// Fence=1 without governance, or the exact granted continuation dispatch at
+// Fence>1). Both the receipt-chain validator and member projector consume this
+// single rule.
+func resolveImplementationWorkExecutionEffectDispatchID(
+	workspaceID common.WorkspaceID,
+	runID common.RunID,
+	execution RuntimeOperationExecutionRecord,
+	governance []RuntimeOperationGovernanceBinding,
+) (string, string, error) {
+	originDispatchID, err := RuntimeOperationExecutionKeyOrigin(workspaceID, runID, execution.ExecutionKey, execution.OperationID)
+	if err != nil {
+		return "", "", err
+	}
+	if execution.Fence == 0 {
+		return "", "", fmt.Errorf("implementation receipt chain execution requires positive fence")
+	}
+	grants := 0
+	matchedResumeDispatchID := ""
+	for _, binding := range governance {
+		if binding.State == RuntimeOperationGovernanceBindingGranted && binding.Grant != nil &&
+			binding.ExecutionKey == execution.ExecutionKey && binding.OperationID == execution.OperationID &&
+			binding.Grant.ResumeFence == execution.Fence {
+			if err := binding.Grant.Validate(); err != nil {
+				return "", "", err
+			}
+			if binding.Grant.ExecutionKey != execution.ExecutionKey {
+				return "", "", fmt.Errorf("implementation effect governance grant key mismatch")
+			}
+			grants++
+			matchedResumeDispatchID = binding.Grant.ResumeDispatchID
+		}
+	}
+	if execution.Fence == 1 {
+		if RuntimeOperationClaimMarkerIsGovernance(execution.ClaimedAt) || grants != 0 {
+			return "", "", fmt.Errorf("implementation effect non-governance execution cannot carry governance hop")
+		}
+		return originDispatchID, originDispatchID, nil
+	}
+	if grants != 1 || matchedResumeDispatchID == "" || matchedResumeDispatchID == originDispatchID {
+		return "", "", fmt.Errorf("implementation receipt chain lacks unique original governance hop")
+	}
+	return originDispatchID, matchedResumeDispatchID, nil
+}
 
 // Every work receipt must prove the complete ordered owner revision chain.
 // This invariant does not extend Profile permissions or provider vocabulary.
@@ -101,23 +149,18 @@ func RuntimeImplementationWorkDispositionForDispatchReceipt(round RuntimeImpleme
 		if execution.ExpectedEffectScope != RuntimeEffectWorkspaceDurable || execution.AdmissibilitySnapshotID != catalog.SnapshotID || execution.AcquisitionBinding != catalog.AcquisitionBinding {
 			return "", fmt.Errorf("implementation receipt chain execution changed original owner catalog")
 		}
-		origin, err := RuntimeOperationExecutionKeyOrigin(round.WorkspaceID, round.RunID, execution.ExecutionKey, execution.OperationID)
-		if err != nil || origin != dispatch.ID && !slices.Contains(round.GovernanceDispatchIDs, origin) {
+		origin, effectDispatchID, err := resolveImplementationWorkExecutionEffectDispatchID(round.WorkspaceID, round.RunID, execution, governance)
+		if err != nil {
+			return "", err
+		}
+		if origin != dispatch.ID && !slices.Contains(round.GovernanceDispatchIDs, origin) {
 			return "", fmt.Errorf("implementation receipt chain execution belongs to another scope/dispatch")
 		}
-		if origin != dispatch.ID {
-			grants := 0
-			for _, binding := range governance {
-				if binding.State == RuntimeOperationGovernanceBindingGranted && binding.Grant != nil && binding.ExecutionKey == execution.ExecutionKey && binding.OperationID == execution.OperationID && binding.Grant.ExecutionKey == execution.ExecutionKey && binding.Grant.ResumeFence == execution.Fence && binding.Grant.ResumeDispatchID == dispatch.ID {
-					if err := binding.Grant.Validate(); err != nil {
-						return "", err
-					}
-					grants++
-				}
-			}
-			if grants != 1 {
-				return "", fmt.Errorf("implementation receipt chain lacks unique original governance hop")
-			}
+		if effectDispatchID != dispatch.ID && !slices.Contains(round.GovernanceDispatchIDs, effectDispatchID) {
+			return "", fmt.Errorf("implementation receipt chain lacks unique original governance hop")
+		}
+		if execution.State == OperationExecutionOwnerCommitted && effectDispatchID != dispatch.ID {
+			return "", fmt.Errorf("implementation receipt chain lacks unique original governance hop")
 		}
 		executionMatches++
 	}

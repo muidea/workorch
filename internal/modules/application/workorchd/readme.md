@@ -207,7 +207,7 @@ EventHub DTO 互不复用；response 在跨层前校验 workspace/run/item ident
 
 ### 前置准备诊断与正式进度
 
-创建期 proposal／review 分别使用唯一当前 closed JSON Schema，稳定合同与准确字段说明位于 C0，当前身份、资源及候选项位于动态输入；当模板 `EvidencePolicies` 声明 `shell/*` `recipeAdapterRef` 时，`workorchd` 通过只读 EventHub 查询 `TopicQueryValidationExecutionEnvironment`（`/shell/validation/query-execution-environment`）获取 `blocks/shell` 的环境与 adapter 边界事实（`capabilityEnvironments`）并置入 `C2.specification-profiles`（Proposal、Revision 及六路独立 Critic 共享同一 C0～C2 前缀，不进入 `InputHash` 或 `StartupInputHash`；Shell 查询失败按 `"render"` 准备失败 fail-closed）。Application 显式标记 schema 正文，通过既有 typed provider command 传递；schema ID 不能冒充可执行输出合同。结构约束不能替代 strict decoder、资源／来源／Profile 反证、六审查或用户确认，非法 provider 字段不做容错映射。
+创建期 proposal／review 分别使用唯一当前 closed JSON Schema，稳定合同与准确字段说明位于 C0，当前身份、资源及候选项位于动态输入；当模板 `EvidencePolicies` 声明 `shell/*` `recipeAdapterRef` 时，`workorchd` 通过只读 EventHub 查询 `TopicQueryValidationExecutionEnvironment`（`/shell/validation/query-execution-environment`）获取 `blocks/shell` 的 9 项环境（含 `processEnvironment`、`externalExecutionScope`）与 adapter 边界事实（`capabilityEnvironments`）并置入 `C2.specification-profiles`（Proposal、Revision 及六路独立 Critic 共享同一 C0～C2 前缀，不进入 `InputHash` 或 `StartupInputHash`；Shell 查询失败按 `"render"` 准备失败 fail-closed），要求在 `sanitized_allowlist_ephemeral_home` + `local_workspace_only` 下不得把要求已完成远程执行或未提供外部凭据的源义务以仅本地能力误绑为 `DECLARED`（Proposal 保持 `UNVERIFIED`，Critic 阻断放行）。Application 显式标记 schema 正文，通过既有 typed provider command 传递；schema ID 不能冒充可执行输出合同。结构约束不能替代 strict decoder、资源／来源／Profile 反证、六审查或用户确认，非法 provider 字段不做容错映射。
 
 已持久失败的同输入 compile 只返回原失败；部署新 renderer 不授予新 permit，也不迁移旧 ledger。真实修订仍受 owner CAS、累计预算和原诊断保留约束；只修代码后的新验证须由用户显式创建新事务。
 

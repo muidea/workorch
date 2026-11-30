@@ -37,6 +37,8 @@ func TestOwnerPreparationContentReachesSemanticAndOperationC3Unchanged(t *testin
 		VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
 		NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
 		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 	}
 	surface := runtimecontract.RuntimeValidationSurface{
 		ID:                           "recipe",

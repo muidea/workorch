@@ -35,6 +35,8 @@ func TestRuntimePreparationContextIsOwnerNeutralScopedAndShared(t *testing.T) {
 				VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
 				NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
 				BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+				ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+				ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 			}
 			catalogs := []runtimecontract.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", OwnerModuleID: owner, ObservedRevision: "r1", SnapshotID: "snapshot", ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{ID: "recipe", GenerationContext: c, ExecutionEnvironment: surfaceEnv, ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{p}, PreparationContentContracts: []runtimecontract.RuntimeValidationContentContract{contentContract}}}}}
 			focus := runtimecontract.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}, ProspectiveTargetRefs: []string{p.TargetRef}}
@@ -139,6 +141,8 @@ func TestSurfaceExecutionEnvironmentProjectsIntoC3AndKeepsStablePrefixFixed(t *t
 		VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
 		NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
 		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 	}
 	withEnv, err := runtimeProviderRequest(makeReq(env))
 	if err != nil {
@@ -157,6 +161,28 @@ func TestSurfaceExecutionEnvironmentProjectsIntoC3AndKeepsStablePrefixFixed(t *t
 	att := c3.Manifest.ProofObligations[0].ValidationProofRequirement.OwnerNativeCheckAttestations
 	if len(att) != 1 || att[0].ExecutionEnvironment == nil || *att[0].ExecutionEnvironment != *env {
 		t.Fatalf("semantic C3 OwnerNativeCheckAttestations lost ExecutionEnvironment: %+v", att)
+	}
+
+	inheritedEnv := *env
+	inheritedEnv.ProcessEnvironment = runtimecontract.RuntimeValidationProcessEnvironmentInheritedHost
+	withInheritedEnv, err := runtimeProviderRequest(makeReq(&inheritedEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if withInheritedEnv.PromptContext.Sections[i].Content != withEnv.PromptContext.Sections[i].Content {
+			t.Fatalf("surface ExecutionEnvironment ProcessEnvironment variation changed stable C%d", i)
+		}
+	}
+	if withInheritedEnv.ContextBudget.CachePlan.StablePrefixHash != withEnv.ContextBudget.CachePlan.StablePrefixHash ||
+		withInheritedEnv.ContextBudget.CachePlan.RenderedStablePrefixHash != withEnv.ContextBudget.CachePlan.RenderedStablePrefixHash {
+		t.Fatal("surface ExecutionEnvironment ProcessEnvironment variation drifted C0..C2 stablePrefixHash")
+	}
+	inheritedC3 := mustParseSemanticC3(t, withInheritedEnv.PromptContext)
+	inheritedAtt := inheritedC3.Manifest.ProofObligations[0].ValidationProofRequirement.OwnerNativeCheckAttestations
+	if len(inheritedAtt) != 1 || inheritedAtt[0].ExecutionEnvironment == nil ||
+		inheritedAtt[0].ExecutionEnvironment.ProcessEnvironment != runtimecontract.RuntimeValidationProcessEnvironmentInheritedHost {
+		t.Fatalf("semantic C3 OwnerNativeCheckAttestations did not preserve ProcessEnvironment variation: %+v", inheritedAtt)
 	}
 }
 

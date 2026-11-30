@@ -1289,6 +1289,8 @@ func stableRuntimeOperationAdmissibilitySnapshotIDCanonical(value RuntimeOperati
 				env.VCSMetadata,
 				env.NestedCommandScope,
 				env.BehaviorCoverageObservation,
+				env.ProcessEnvironment,
+				env.ExternalExecutionScope,
 			})
 		}
 		writeRuntimeValidationInputTargetsHash(h, surface)

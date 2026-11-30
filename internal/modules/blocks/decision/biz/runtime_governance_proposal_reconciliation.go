@@ -13,7 +13,70 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const runtimeGovernanceProposalReconciliationInterval = time.Second
+const (
+	runtimeGovernanceProposalReconciliationInterval = time.Second
+	runtimeGovernanceReconcileMaxBackoff            = 60 * time.Second
+)
+
+type decisionReconcileBackoffEntry struct {
+	failures    int
+	nextAttempt time.Time
+}
+
+func decisionReconcileBackoffKey(workspaceID common.WorkspaceID, runID common.RunID, ticketID common.TicketID) string {
+	return string(workspaceID) + "\x00" + string(runID) + "\x00" + string(ticketID)
+}
+
+func decisionReconcileBackoffDuration(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	delay := runtimeGovernanceProposalReconciliationInterval
+	for i := 1; i < failures && delay < runtimeGovernanceReconcileMaxBackoff; i++ {
+		delay *= 2
+	}
+	if delay > runtimeGovernanceReconcileMaxBackoff {
+		return runtimeGovernanceReconcileMaxBackoff
+	}
+	return delay
+}
+
+func (m *Biz) reconcileBackoffDue(key string, now time.Time) bool {
+	if m == nil || key == "" {
+		return true
+	}
+	m.reconcileBackoffMu.Lock()
+	defer m.reconcileBackoffMu.Unlock()
+	entry, ok := m.reconcileBackoff[key]
+	if !ok || entry.failures <= 0 {
+		return true
+	}
+	return !now.Before(entry.nextAttempt)
+}
+
+func (m *Biz) recordReconcileFailure(key string, now time.Time) {
+	if m == nil || key == "" {
+		return
+	}
+	m.reconcileBackoffMu.Lock()
+	defer m.reconcileBackoffMu.Unlock()
+	if m.reconcileBackoff == nil {
+		m.reconcileBackoff = map[string]decisionReconcileBackoffEntry{}
+	}
+	entry := m.reconcileBackoff[key]
+	entry.failures++
+	entry.nextAttempt = now.Add(decisionReconcileBackoffDuration(entry.failures))
+	m.reconcileBackoff[key] = entry
+}
+
+func (m *Biz) clearReconcileBackoff(key string) {
+	if m == nil || key == "" {
+		return
+	}
+	m.reconcileBackoffMu.Lock()
+	delete(m.reconcileBackoff, key)
+	m.reconcileBackoffMu.Unlock()
+}
 
 // ReconcileRuntimeGovernanceProposals performs one owner-local recovery pass.
 // Lifecycle callers use the scheduled loop; tests and controlled recovery may
@@ -27,7 +90,7 @@ func (m *Biz) ReconcileRuntimeGovernanceProposals(ctx context.Context) error {
 		return err
 	}
 	defer leave()
-	return m.reconcileRuntimeGovernanceProposals(ctx)
+	return m.reconcileRuntimeGovernanceProposalsWithBackoff(ctx, false)
 }
 
 func (m *Biz) startRuntimeGovernanceProposalReconciliation() error {
@@ -57,7 +120,15 @@ func (m *Biz) startRuntimeGovernanceProposalReconciliation() error {
 	if err := m.AsyncTask(func() {
 		defer close(done)
 		defer leave()
-		m.logRuntimeGovernanceReconciliationError(m.reconcileRuntimeGovernanceProposals(ctx))
+		reconcile := func() {
+			reconcileLeave, enterErr := m.enterOwner(true)
+			if enterErr != nil {
+				return
+			}
+			defer reconcileLeave()
+			m.logRuntimeGovernanceReconciliationError(m.reconcileRuntimeGovernanceProposalsWithBackoff(ctx, true))
+		}
+		reconcile()
 		ticker := time.NewTicker(runtimeGovernanceProposalReconciliationInterval)
 		defer ticker.Stop()
 		for {
@@ -65,7 +136,7 @@ func (m *Biz) startRuntimeGovernanceProposalReconciliation() error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				m.logRuntimeGovernanceReconciliationError(m.reconcileRuntimeGovernanceProposals(ctx))
+				reconcile()
 			}
 		}
 	}); err != nil {
@@ -95,7 +166,7 @@ func (m *Biz) logRuntimeGovernanceReconciliationError(err error) {
 	}
 }
 
-func (m *Biz) reconcileRuntimeGovernanceProposals(ctx context.Context) error {
+func (m *Biz) reconcileRuntimeGovernanceProposalsWithBackoff(ctx context.Context, useBackoff bool) error {
 	if m == nil || m.tickets == nil || m.service == nil {
 		return common.ErrInvalidArgument
 	}
@@ -103,6 +174,7 @@ func (m *Biz) reconcileRuntimeGovernanceProposals(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	var reconcileErrs []error
 	for _, ticket := range tickets {
 		if err := ctx.Err(); err != nil {
@@ -111,9 +183,18 @@ func (m *Biz) reconcileRuntimeGovernanceProposals(ctx context.Context) error {
 		if ticket == nil {
 			continue
 		}
-		if err := m.reconcileDecisionTicket(ctx, ticket); err != nil {
-			reconcileErrs = append(reconcileErrs, err)
+		key := decisionReconcileBackoffKey(ticket.WorkspaceID, ticket.RunID, ticket.ID)
+		if useBackoff && !m.reconcileBackoffDue(key, now) {
+			continue
 		}
+		if err := m.reconcileDecisionTicket(ctx, ticket); err != nil {
+			if useBackoff {
+				m.recordReconcileFailure(key, time.Now())
+			}
+			reconcileErrs = append(reconcileErrs, err)
+			continue
+		}
+		m.clearReconcileBackoff(key)
 	}
 	return errors.Join(reconcileErrs...)
 }

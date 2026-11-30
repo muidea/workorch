@@ -36,6 +36,7 @@ func (m *Biz) ensureApprovalResolution(ctx context.Context, ev magicevent.Event,
 	if cmd.ApprovalID == "" || cmd.WorkspaceID == "" || cmd.RunID == "" || validateApprovalResolutionSource(ev, cmd.Principal) != nil {
 		return nil, common.ErrInvalidArgument
 	}
+	m.clearReconcileBackoff(approvalReconcileBackoffKey(cmd.WorkspaceID, cmd.RunID, cmd.ApprovalID))
 	contract := resolveApprovalContract(cmd)
 	item, proposal, err := m.service.EnsureResolutionProposal(ctx, contract, target)
 	if err != nil {

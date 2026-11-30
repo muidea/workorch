@@ -20,12 +20,16 @@ const (
 	RuntimeValidationNestedCommandScopeForbidden              = "forbidden"
 	RuntimeValidationCoverageObservationInProcessOrBuiltChild = "in_process_or_instrumented_child_executable"
 	RuntimeValidationCoverageObservationNotRequired           = "not_required"
+	RuntimeValidationProcessEnvironmentSanitizedEphemeralHome = "sanitized_allowlist_ephemeral_home"
+	RuntimeValidationProcessEnvironmentInheritedHost          = "inherited_host"
+	RuntimeValidationExternalExecutionLocalWorkspaceOnly      = "local_workspace_only"
 )
 
 // RuntimeValidationExecutionEnvironment records the validation owner's observed
 // unprivileged process/host capabilities and validation isolation boundaries so
 // downstream semantic input reviews, preparations, and authoring do not assume
-// unavailable kernel isolation, VCS metadata, or conflicting command scopes.
+// unavailable kernel isolation, VCS metadata, external credentials, or
+// unobservable remote execution systems.
 type RuntimeValidationExecutionEnvironment struct {
 	ProcessPrivilege            string `json:",omitempty"`
 	WorkspaceIsolation          string `json:",omitempty"`
@@ -34,6 +38,8 @@ type RuntimeValidationExecutionEnvironment struct {
 	VCSMetadata                 string `json:",omitempty"`
 	NestedCommandScope          string `json:",omitempty"`
 	BehaviorCoverageObservation string `json:",omitempty"`
+	ProcessEnvironment          string `json:",omitempty"`
+	ExternalExecutionScope      string `json:",omitempty"`
 }
 
 func (e *RuntimeValidationExecutionEnvironment) Clone() *RuntimeValidationExecutionEnvironment {
@@ -74,9 +80,20 @@ func (e RuntimeValidationExecutionEnvironment) Validate() error {
 	switch e.BehaviorCoverageObservation {
 	case RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		RuntimeValidationCoverageObservationNotRequired:
-		return nil
 	default:
 		return fmt.Errorf("validation execution environment has unsupported coverage observation mode")
+	}
+	switch e.ProcessEnvironment {
+	case RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		RuntimeValidationProcessEnvironmentInheritedHost:
+	default:
+		return fmt.Errorf("validation execution environment has unsupported process environment mode")
+	}
+	switch e.ExternalExecutionScope {
+	case RuntimeValidationExternalExecutionLocalWorkspaceOnly:
+		return nil
+	default:
+		return fmt.Errorf("validation execution environment has unsupported external execution scope")
 	}
 }
 

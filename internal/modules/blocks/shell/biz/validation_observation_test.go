@@ -526,7 +526,9 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		got.NetworkScope != runtimecontract.RuntimeValidationNetworkScopeHostLoopback ||
 		got.VCSMetadata != runtimecontract.RuntimeValidationVCSMetadataExcluded ||
 		got.NestedCommandScope != runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness ||
-		got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild {
+		got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild ||
+		got.ProcessEnvironment != runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome ||
+		got.ExternalExecutionScope != runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly {
 		t.Fatalf("restricted apparmor environment = %+v", got)
 	}
 	if got := shellObserveValidationExecutionEnvironment(false); got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationNotRequired {

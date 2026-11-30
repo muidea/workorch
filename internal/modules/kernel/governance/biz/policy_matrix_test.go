@@ -186,3 +186,124 @@ func TestGovernanceSharedBudgetConsecutiveAndPromptMatrices(t *testing.T) {
 		}
 	}
 }
+
+func TestGovernanceRuntimeApprovalRiskAndSensitiveSubjectAlignment(t *testing.T) {
+	ctx := context.Background()
+	allowWorkspaceWrite := true
+	cfg := workorchconfig.GovernanceConfig{
+		AutoApproval: workorchconfig.GovernanceAutoApprovalConfig{
+			MaxPerRun:           3,
+			MinConfidence:       0.9,
+			AllowWorkspaceWrite: &allowWorkspaceWrite,
+			RequireHumanFor:     []string{"secret_access"},
+		},
+	}
+	cases := []struct {
+		name            string
+		action          string
+		runtimeRisk     string
+		subjectRef      string
+		wantRiskLevel   string
+		wantAutoApprove bool
+		wantBlocked     string
+	}{
+		{
+			name:            "high risk workflow write stays L3",
+			action:          "file/write",
+			runtimeRisk:     "high",
+			subjectRef:      ".github/workflows/ci.yml",
+			wantRiskLevel:   "L3",
+			wantAutoApprove: false,
+			wantBlocked:     "risk_level_requires_manual",
+		},
+		{
+			name:            "sensitive env subject escalates to L4 secret_access",
+			action:          "file/write",
+			runtimeRisk:     "high",
+			subjectRef:      ".env",
+			wantRiskLevel:   "L4",
+			wantAutoApprove: false,
+			wantBlocked:     "require_human_policy_matched",
+		},
+		{
+			name:            "sensitive ssh key escalates to L4 secret_access",
+			action:          "file/write",
+			runtimeRisk:     "high",
+			subjectRef:      ".ssh/id_rsa",
+			wantRiskLevel:   "L4",
+			wantAutoApprove: false,
+			wantBlocked:     "require_human_policy_matched",
+		},
+		{
+			name:            "critical risk stays L4",
+			action:          "file/write",
+			runtimeRisk:     "critical",
+			subjectRef:      "cmd/main.go",
+			wantRiskLevel:   "L4",
+			wantAutoApprove: false,
+			wantBlocked:     "risk_level_requires_manual",
+		},
+		{
+			name:            "nested absolute workflow path escalates even if owner says low",
+			action:          "file/write",
+			runtimeRisk:     "low",
+			subjectRef:      "/repo/.github/workflows/ci.yml",
+			wantRiskLevel:   "L3",
+			wantAutoApprove: false,
+			wantBlocked:     "risk_level_requires_manual",
+		},
+		{
+			name:            "nested git hook escalates to L3",
+			action:          "file/edit",
+			runtimeRisk:     "low",
+			subjectRef:      "sub/.git/hooks/pre-commit",
+			wantRiskLevel:   "L3",
+			wantAutoApprove: false,
+			wantBlocked:     "risk_level_requires_manual",
+		},
+		{
+			name:            "low risk ordinary workspace write stays L2",
+			action:          "file/write",
+			runtimeRisk:     "low",
+			subjectRef:      "internal/app.go",
+			wantRiskLevel:   "L2",
+			wantAutoApprove: true,
+			wantBlocked:     "",
+		},
+		{
+			name:            "gitignore is not confused with .git directory",
+			action:          "file/write",
+			runtimeRisk:     "low",
+			subjectRef:      ".gitignore",
+			wantRiskLevel:   "L2",
+			wantAutoApprove: true,
+			wantBlocked:     "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &Service{traces: memory.NewAutoGovernanceTraceRepository()}
+			approval := &approvalmodel.Approval{
+				ID:          "approval-risk",
+				WorkspaceID: "ws-risk",
+				RunID:       "run-risk",
+				Action:      tc.action,
+				Reason:      "patch apply requires approval",
+				State:       common.ApprovalStatePending,
+				Context: workorcheventpayload.New(
+					workorcheventpayload.StringField("targetRef", tc.subjectRef),
+					workorcheventpayload.StringField("operationKind", tc.action),
+				),
+				RuntimeGovernance: &approvalmodel.RuntimeGovernanceBinding{
+					RiskLevel:       tc.runtimeRisk,
+					SubjectRef:      tc.subjectRef,
+					RequestedAction: tc.action,
+				},
+			}
+			eval := svc.evaluateApproval(ctx, approval, nil, nil, cfg)
+			if eval.riskLevel != tc.wantRiskLevel || eval.canAutoApprove != tc.wantAutoApprove || eval.policyBlocked != tc.wantBlocked {
+				t.Fatalf("eval = %+v, want risk=%s auto=%t blocked=%q", eval, tc.wantRiskLevel, tc.wantAutoApprove, tc.wantBlocked)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package governance
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
@@ -136,10 +137,10 @@ func classifyApprovalRisk(approval *approvalmodel.Approval) (string, []string) {
 		return "L4", []string{"invalid_approval"}
 	}
 	signals := collectApprovalSignals(approval)
-	if containsAnyToken(signals, []string{"secret_access", "production_operation", "external_publish", "destructive_file_change"}) {
+	if containsAnyToken(signals, []string{"owner_critical_risk", "secret_access", "production_operation", "external_publish", "destructive_file_change"}) {
 		return "L4", signals
 	}
-	if containsAnyToken(signals, []string{"ssh_write", "external_write", "remote_operation", "network_write", "large_change"}) {
+	if containsAnyToken(signals, []string{"owner_high_risk", "ssh_write", "external_write", "remote_operation", "network_write", "large_change"}) {
 		return "L3", signals
 	}
 	if containsAnyToken(signals, []string{
@@ -207,7 +208,50 @@ func collectApprovalSignals(approval *approvalmodel.Approval) []string {
 	if containsAnyText(actionText, []string{"token", "secret", "password", "credential", ".ssh", "key", "pem", "id_rsa", "id_ed25519"}) {
 		signals = append(signals, "secret_access")
 	}
+	signals = appendRuntimeGovernanceSignals(signals, approval)
 	return compactUniqueStrings(signals)
+}
+
+func appendRuntimeGovernanceSignals(signals []string, approval *approvalmodel.Approval) []string {
+	if approval == nil {
+		return signals
+	}
+	if approval.RuntimeGovernance != nil {
+		switch normalize(approval.RuntimeGovernance.RiskLevel) {
+		case "critical":
+			signals = append(signals, "owner_critical_risk")
+		case "high":
+			signals = append(signals, "owner_high_risk")
+		}
+		if ref := strings.TrimSpace(approval.RuntimeGovernance.SubjectRef); ref != "" {
+			signals = appendSensitiveSubjectSignals(signals, ref)
+		}
+	}
+	if targetRef := strings.TrimSpace(stringFromMap(approval.Context, "targetRef")); targetRef != "" {
+		signals = appendSensitiveSubjectSignals(signals, targetRef)
+	}
+	return signals
+}
+
+func appendSensitiveSubjectSignals(signals []string, subject string) []string {
+	clean := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.TrimSpace(subject))))
+	base := filepath.Base(clean)
+	switch {
+	case hasSensitivePathSegment(clean, ".ssh") ||
+		base == ".env" || strings.HasPrefix(base, ".env.") ||
+		strings.Contains(base, "id_rsa") || strings.Contains(base, "id_ed25519") ||
+		strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".crt"):
+		return append(signals, "secret_access")
+	case hasSensitivePathSegment(clean, ".git") ||
+		hasSensitivePathSegment(clean, ".github/workflows"):
+		return append(signals, "owner_high_risk")
+	default:
+		return signals
+	}
+}
+
+func hasSensitivePathSegment(clean, prefix string) bool {
+	return clean == prefix || strings.HasPrefix(clean, prefix+"/") || strings.Contains(clean, "/"+prefix+"/") || strings.HasSuffix(clean, "/"+prefix)
 }
 
 func declaresLowRiskWorkspaceDependencyMetadata(approval *approvalmodel.Approval, actionText string, contextText string) bool {

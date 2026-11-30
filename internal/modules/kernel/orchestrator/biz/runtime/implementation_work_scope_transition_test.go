@@ -796,6 +796,9 @@ func implementationWorkPrivatePipeline(t *testing.T, purpose runtimecontract.Run
 		if aggregate.ActiveDispatch == nil || aggregate.ActiveDispatch.ImplementationWorkCommitment == nil {
 			t.Fatal("working candidate did not seal exact private dispatch")
 		}
+		if len(stopAtProof) > 2 && stopAtProof[2] {
+			return aggregate
+		}
 		if owner == nil {
 			implementationWorkReceiptMatrix(t, aggregate)
 			implementationWorkReceiptCASLoss(t, aggregate)
@@ -1428,5 +1431,242 @@ func TestObserveImplementationWorkScopeRequiresReviewSnapshotsAfterInputRevision
 		Authority: &RuntimeInternalAuthorityPayload{ImplementationWorkScopeObservation: &validObs},
 	}); err != nil {
 		t.Fatalf("valid ReviewSnapshots observation rejected: %v", err)
+	}
+}
+
+func TestImplementationWorkMultiOpMidRoundGovernanceContinuation(t *testing.T) {
+	ctx := context.Background()
+	sealed := implementationWorkPrivatePipeline(
+		t,
+		runtimecontract.RuntimeImplementationWorkPurposeEffect,
+		[]string{"first.txt", "second.txt", "third.txt"},
+		nil,
+		false, false, true,
+	)
+	initial := sealed.CloneRaw()
+	repository := &implementationWorkDetachedRepository{controllerRepository: controllerRepository{aggregate: &initial}}
+	controller, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := RuntimeInternalEventScope{WorkspaceID: initial.Facts.WorkspaceID, RunID: initial.Facts.RunID}
+	dependency := initial.ImplementationWork.Rounds[0].WorkingBinding.CatalogObservation.Dependencies[0]
+
+	acceptedReceiptFor := func(exec runtimecontract.RuntimeOperationExecutionRecord, op runtimecontract.RuntimeOperation, beforeRev, afterRev string) runtimecontract.RuntimeOperationReceipt {
+		return runtimecontract.RuntimeOperationReceipt{
+			ExecutionKey:        exec.ExecutionKey,
+			Fence:               exec.Fence,
+			OperationID:         exec.OperationID,
+			Outcome:             runtimecontract.RuntimeOperationOutcomeAccepted,
+			ObservedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+			Changed:             true,
+			TargetRefs:          slices.Clone(op.TargetRefs),
+			BeforeHash:          "before-" + exec.OperationID,
+			AfterHash:           "after-" + exec.OperationID,
+			Evidence:            runtimecontract.RuntimeOperationEvidence{ContentHash: "after-" + exec.OperationID, Summary: "owner effect", Quality: common.EvidenceQualityValid},
+			ResourceChanges:     []runtimecontract.RuntimeResourceChange{{Domain: dependency.Domain, OwnerModuleID: dependency.OwnerModuleID, SubjectRef: dependency.SubjectRef, BeforeRevision: beforeRev, AfterRevision: afterRev}},
+		}
+	}
+
+	op0ID := initial.ActiveDispatch.Candidate.StateChange.Operations[0].Operation.ID
+	op1ID := initial.ActiveDispatch.Candidate.StateChange.Operations[1].Operation.ID
+	op2ID := initial.ActiveDispatch.Candidate.StateChange.Operations[2].Operation.ID
+
+	// Step 1: Claim & complete op0 directly at Fence=1 in D0 (evidence_committed).
+	call0, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventDispatchExecutionRequested, Scope: scope, Transaction: &RuntimeInternalTransactionPayload{}})
+	if err != nil || call0.OperationCall == nil || call0.OperationCall.Request.Operation.ID != op0ID {
+		t.Fatalf("claim op0 failed: call=%+v err=%v", call0.OperationCall, err)
+	}
+	r0 := acceptedReceiptFor(call0.OperationCall.Request.Execution, call0.OperationCall.Request.Operation, dependency.Revision, "rev-op0")
+	res0, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventOperationReceiptObserved,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			DispatchID: call0.Aggregate.ActiveDispatch.ID, Fence: r0.Fence,
+			OperationReceiptOwnerSource: runtimecontract.RuntimeModuleFile, OperationReceipt: &r0,
+		},
+	})
+	if err != nil {
+		t.Fatalf("commit op0 receipt failed: %v", err)
+	}
+	if res0.Aggregate.ActiveDispatch == nil || res0.Aggregate.ImplementationWork.Rounds[0].CompletedReceiptSetHash != "" {
+		t.Fatalf("op0 alone unexpectedly completed multi-op round: %+v", res0.Aggregate.ImplementationWork.Rounds[0])
+	}
+
+	// Step 2: Claim op1 in D0 and return governance_required (sensitive target).
+	call1, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventDispatchExecutionRequested, Scope: scope, Transaction: &RuntimeInternalTransactionPayload{}})
+	if err != nil || call1.OperationCall == nil || call1.OperationCall.Request.Operation.ID != op1ID {
+		t.Fatalf("claim op1 failed: call=%+v err=%v", call1.OperationCall, err)
+	}
+	req1 := runtimecontract.RuntimeGovernanceRequirement{
+		Kind: runtimecontract.GovernanceApproval, SubjectRef: call1.OperationCall.Request.Operation.TargetRefs[0],
+		RequestedAction: runtimecontract.StepKindFileWrite, RiskLevel: "high", Reason: "sensitive path requires approval",
+		AuthorizationContext: workorcheventpayload.New(workorcheventpayload.StringField("targetRef", call1.OperationCall.Request.Operation.TargetRefs[0])),
+	}
+	govR1 := runtimecontract.RuntimeOperationReceipt{
+		ExecutionKey: call1.OperationCall.Request.Execution.ExecutionKey, Fence: call1.OperationCall.Request.Execution.Fence,
+		OperationID: call1.OperationCall.Request.Operation.ID, Outcome: runtimecontract.RuntimeOperationOutcomeGovernanceRequired,
+		ObservedEffectScope: runtimecontract.RuntimeEffectGovernanceOnly,
+		TargetRefs:          slices.Clone(call1.OperationCall.Request.Operation.TargetRefs),
+		Governance:          &req1,
+	}
+	resGov1, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventOperationReceiptObserved,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			DispatchID: call1.Aggregate.ActiveDispatch.ID, Fence: govR1.Fence,
+			OperationReceiptOwnerSource: runtimecontract.RuntimeModuleFile, OperationReceipt: &govR1,
+		},
+	})
+	if err != nil || resGov1.Aggregate.Decision.State != runtimecontract.ConvergenceStateNeedGovernance {
+		t.Fatalf("record op1 governance failed: decision=%+v err=%v", resGov1.Aggregate.Decision, err)
+	}
+
+	approveContinuation := func(waiting RuntimeAggregate, approvalID, resolutionID string) RuntimeAggregate {
+		t.Helper()
+		manifest, err := BuildRuntimeCandidateContractManifestForAggregate(waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		depReq, known := GovernanceDependencyForAggregate(waiting)
+		if !known {
+			t.Fatal("missing work governance dependency")
+		}
+		governed, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+			Kind:        RuntimeInternalEventGovernanceDispatchSealed,
+			Scope:       scope,
+			Transaction: &RuntimeInternalTransactionPayload{Manifest: &manifest, Candidate: &runtimecontract.RuntimeCandidate{Governance: &runtimecontract.GovernanceCandidate{ExternalDependency: depReq}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := controller.bindGovernanceRequest(ctx, scope.WorkspaceID, scope.RunID, runtimecontract.RuntimeGovernanceRequestRecord{
+			ApprovalID: common.ApprovalID(approvalID), AuthoritySnapshotID: governed.Aggregate.ActiveDispatch.Transaction.AuthoritySnapshotID,
+			DispatchID: governed.Aggregate.ActiveDispatch.ID, DependencyKind: depReq.Kind, SubjectRef: depReq.SubjectRef,
+			RequestedAction: depReq.RequestedAction, RiskLevel: depReq.RiskLevel,
+			AuthorizationHash: runtimecontract.StableRuntimeAuthorizationContextHash(depReq.AuthorizationContext),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		continued, err := controller.commitGovernanceResolution(ctx, runtimecontract.RuntimeGovernanceResolution{
+			ResolutionID: common.ResolutionID(resolutionID), ApprovalID: common.ApprovalID(approvalID),
+			WorkspaceID: scope.WorkspaceID, RunID: scope.RunID,
+			AuthoritySnapshotID: bound.ActiveDispatch.Transaction.AuthoritySnapshotID, DispatchID: bound.ActiveDispatch.ID,
+			DependencyKind: depReq.Kind, SubjectRef: depReq.SubjectRef,
+			Outcome: runtimecontract.RuntimeGovernanceResolutionOutcomeContinue, Summary: "approved " + approvalID,
+			EvidenceRefs: []string{"approval://" + approvalID},
+		})
+		if err != nil {
+			t.Fatalf("commitGovernanceResolution(%s) failed: %v", approvalID, err)
+		}
+		fresh, err := controller.Load(ctx, scope.WorkspaceID, scope.RunID)
+		if err != nil || !reflect.DeepEqual(ownerStateRecord(fresh), ownerStateRecord(continued.Aggregate)) {
+			t.Fatalf("fresh load after governance continuation(%s) failed: %v", approvalID, err)
+		}
+		return fresh
+	}
+
+	// Step 3: Approve op1 -> D1 carries over committed op0 (Fence=1, origin=D0) and claims op1 (Fence=2).
+	d1Aggregate := approveContinuation(resGov1.Aggregate, "approval-op1", "resolution-op1")
+	if len(d1Aggregate.ImplementationWork.Rounds[0].GovernanceDispatchIDs) != 1 || d1Aggregate.ActiveDispatch == nil {
+		t.Fatalf("unexpected D1 governance lineage: %+v", d1Aggregate.ImplementationWork.Rounds[0])
+	}
+
+	// Step 4: Execute op1 on D1 at Fence=2 and commit accepted receipt (rev-op0 -> rev-op1).
+	call1Resume, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventDispatchExecutionRequested, Scope: scope, Transaction: &RuntimeInternalTransactionPayload{}})
+	if err != nil || call1Resume.OperationCall == nil || call1Resume.OperationCall.Request.Operation.ID != op1ID || call1Resume.OperationCall.Request.Execution.Fence != 2 {
+		t.Fatalf("resume call op1 failed: call=%+v err=%v", call1Resume.OperationCall, err)
+	}
+	r1 := acceptedReceiptFor(call1Resume.OperationCall.Request.Execution, call1Resume.OperationCall.Request.Operation, "rev-op0", "rev-op1")
+	res1, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventOperationReceiptObserved,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			DispatchID: call1Resume.Aggregate.ActiveDispatch.ID, Fence: r1.Fence,
+			OperationReceiptOwnerSource: runtimecontract.RuntimeModuleFile, OperationReceipt: &r1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("commit op1 resumed receipt failed: %v", err)
+	}
+	if len(res1.Aggregate.ActiveDispatch.CompletedOperationIDs) != 2 || res1.Aggregate.ImplementationWork.Rounds[0].CompletedReceiptSetHash != "" {
+		t.Fatalf("op1 did not leave round waiting on op2: %+v", res1.Aggregate.ActiveDispatch)
+	}
+
+	// Step 5: Claim op2 on D1 (re-keyed to D1, Fence=1) and hit governance a second time in the same round!
+	call2, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventDispatchExecutionRequested, Scope: scope, Transaction: &RuntimeInternalTransactionPayload{}})
+	if err != nil || call2.OperationCall == nil || call2.OperationCall.Request.Operation.ID != op2ID {
+		t.Fatalf("claim op2 failed: call=%+v err=%v", call2.OperationCall, err)
+	}
+	req2 := runtimecontract.RuntimeGovernanceRequirement{
+		Kind: runtimecontract.GovernanceApproval, SubjectRef: call2.OperationCall.Request.Operation.TargetRefs[0],
+		RequestedAction: runtimecontract.StepKindFileWrite, RiskLevel: "high", Reason: "second sensitive path requires approval",
+		AuthorizationContext: workorcheventpayload.New(workorcheventpayload.StringField("targetRef", call2.OperationCall.Request.Operation.TargetRefs[0])),
+	}
+	govR2 := runtimecontract.RuntimeOperationReceipt{
+		ExecutionKey: call2.OperationCall.Request.Execution.ExecutionKey, Fence: call2.OperationCall.Request.Execution.Fence,
+		OperationID: call2.OperationCall.Request.Operation.ID, Outcome: runtimecontract.RuntimeOperationOutcomeGovernanceRequired,
+		ObservedEffectScope: runtimecontract.RuntimeEffectGovernanceOnly,
+		TargetRefs:          slices.Clone(call2.OperationCall.Request.Operation.TargetRefs),
+		Governance:          &req2,
+	}
+	resGov2, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventOperationReceiptObserved,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			DispatchID: call2.Aggregate.ActiveDispatch.ID, Fence: govR2.Fence,
+			OperationReceiptOwnerSource: runtimecontract.RuntimeModuleFile, OperationReceipt: &govR2,
+		},
+	})
+	if err != nil || resGov2.Aggregate.Decision.State != runtimecontract.ConvergenceStateNeedGovernance {
+		t.Fatalf("record op2 governance failed: decision=%+v err=%v", resGov2.Aggregate.Decision, err)
+	}
+
+	// Step 6: Approve op2 -> D2 carries BOTH op0 (Fence=1, D0) AND op1 (Fence=2, D0->D1) and claims op2 (Fence=2, D1->D2)!
+	d2Aggregate := approveContinuation(resGov2.Aggregate, "approval-op2", "resolution-op2")
+	if len(d2Aggregate.ImplementationWork.Rounds[0].GovernanceDispatchIDs) != 2 || d2Aggregate.ActiveDispatch == nil {
+		t.Fatalf("unexpected D2 multi-hop governance lineage: %+v", d2Aggregate.ImplementationWork.Rounds[0])
+	}
+
+	// Step 7: Execute op2 on D2 at Fence=2 and complete collective receipt set!
+	call2Resume, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventDispatchExecutionRequested, Scope: scope, Transaction: &RuntimeInternalTransactionPayload{}})
+	if err != nil || call2Resume.OperationCall == nil || call2Resume.OperationCall.Request.Operation.ID != op2ID || call2Resume.OperationCall.Request.Execution.Fence != 2 {
+		t.Fatalf("resume call op2 failed: call=%+v err=%v", call2Resume.OperationCall, err)
+	}
+	r2 := acceptedReceiptFor(call2Resume.OperationCall.Request.Execution, call2Resume.OperationCall.Request.Operation, "rev-op1", "rev-op2")
+	finalEvent := RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventOperationReceiptObserved,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			DispatchID: call2Resume.Aggregate.ActiveDispatch.ID, Fence: r2.Fence,
+			OperationReceiptOwnerSource: runtimecontract.RuntimeModuleFile, OperationReceipt: &r2,
+		},
+	}
+	beforeSaves := repository.saves
+	settled, err := controller.ApplyInternalEvent(ctx, finalEvent)
+	if err != nil || repository.saves != beforeSaves+1 {
+		t.Fatalf("final multi-hop op2 receipt failed: err=%v saves=%d->%d", err, beforeSaves, repository.saves)
+	}
+	freshFinal, err := controller.Load(ctx, scope.WorkspaceID, scope.RunID)
+	if err != nil || !reflect.DeepEqual(ownerStateRecord(freshFinal), ownerStateRecord(settled.Aggregate)) {
+		t.Fatalf("fresh load after multi-hop completion failed: %v", err)
+	}
+	if freshFinal.ActiveDispatch != nil || freshFinal.ImplementationWork.Rounds[0].CompletedReceiptSetHash == "" || freshFinal.Facts.Coverage[0].CurrentBindingRef != nil {
+		t.Fatalf("multi-hop round did not complete atomically without granting terminal credit: %+v", freshFinal.ImplementationWork.Rounds[0])
+	}
+	if err := freshFinal.Validate(); err != nil {
+		t.Fatalf("final multi-hop aggregate offline Validate failed: %v", err)
+	}
+
+	// Step 8: Duplicate replay must be a zero-save idempotent no-op.
+	reopened, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeSaves = repository.saves
+	duplicate, err := reopened.ApplyInternalEvent(ctx, finalEvent)
+	if err != nil || repository.saves != beforeSaves || !reflect.DeepEqual(ownerStateRecord(duplicate.Aggregate), ownerStateRecord(freshFinal)) {
+		t.Fatalf("duplicate multi-hop receipt mutated state: err=%v saves=%d->%d", err, beforeSaves, repository.saves)
 	}
 }

@@ -29,6 +29,7 @@ func (m *Biz) executeEnsureResolvedCommand(ctx context.Context, data any) (decis
 	if !ok || cmd.WorkspaceID == "" {
 		return decisionevents.EnsureResolvedResult{}, common.ErrInvalidArgument
 	}
+	m.clearReconcileBackoff(decisionReconcileBackoffKey(cmd.WorkspaceID, cmd.RunID, cmd.TicketID))
 	resolveCommand := resolveTicketContract(cmd)
 	if cmd.DecisionKind == "runtime_governance" {
 		return m.executeRuntimeGovernanceResolution(ctx, cmd, resolveCommand)

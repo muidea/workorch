@@ -13,7 +13,70 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const approvalReconciliationInterval = time.Second
+const (
+	approvalReconciliationInterval = time.Second
+	approvalReconcileMaxBackoff    = 60 * time.Second
+)
+
+type approvalReconcileBackoffEntry struct {
+	failures    int
+	nextAttempt time.Time
+}
+
+func approvalReconcileBackoffKey(workspaceID common.WorkspaceID, runID common.RunID, approvalID common.ApprovalID) string {
+	return string(workspaceID) + "\x00" + string(runID) + "\x00" + string(approvalID)
+}
+
+func approvalReconcileBackoffDuration(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	delay := approvalReconciliationInterval
+	for i := 1; i < failures && delay < approvalReconcileMaxBackoff; i++ {
+		delay *= 2
+	}
+	if delay > approvalReconcileMaxBackoff {
+		return approvalReconcileMaxBackoff
+	}
+	return delay
+}
+
+func (m *Biz) reconcileBackoffDue(key string, now time.Time) bool {
+	if m == nil || key == "" {
+		return true
+	}
+	m.reconcileBackoffMu.Lock()
+	defer m.reconcileBackoffMu.Unlock()
+	entry, ok := m.reconcileBackoff[key]
+	if !ok || entry.failures <= 0 {
+		return true
+	}
+	return !now.Before(entry.nextAttempt)
+}
+
+func (m *Biz) recordReconcileFailure(key string, now time.Time) {
+	if m == nil || key == "" {
+		return
+	}
+	m.reconcileBackoffMu.Lock()
+	defer m.reconcileBackoffMu.Unlock()
+	if m.reconcileBackoff == nil {
+		m.reconcileBackoff = map[string]approvalReconcileBackoffEntry{}
+	}
+	entry := m.reconcileBackoff[key]
+	entry.failures++
+	entry.nextAttempt = now.Add(approvalReconcileBackoffDuration(entry.failures))
+	m.reconcileBackoff[key] = entry
+}
+
+func (m *Biz) clearReconcileBackoff(key string) {
+	if m == nil || key == "" {
+		return
+	}
+	m.reconcileBackoffMu.Lock()
+	delete(m.reconcileBackoff, key)
+	m.reconcileBackoffMu.Unlock()
+}
 
 func (m *Biz) ReconcileApprovalDeliveries(ctx context.Context) error {
 	if m == nil {
@@ -24,7 +87,7 @@ func (m *Biz) ReconcileApprovalDeliveries(ctx context.Context) error {
 		return err
 	}
 	defer leave()
-	return m.reconcileApprovalDeliveries(ctx)
+	return m.reconcileApprovalDeliveriesWithBackoff(ctx, false)
 }
 
 func (m *Biz) startApprovalReconciliation() error {
@@ -66,7 +129,12 @@ func (m *Biz) startApprovalReconciliation() error {
 
 func (m *Biz) runApprovalReconciliation(ctx context.Context) {
 	reconcile := func() {
-		if err := m.ReconcileApprovalDeliveries(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		leave, err := m.enterOwner(true)
+		if err != nil {
+			return
+		}
+		defer leave()
+		if err := m.reconcileApprovalDeliveriesWithBackoff(ctx, true); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("approval owner reconciliation failed", "err", err)
 		}
 	}
@@ -95,7 +163,7 @@ func (m *Biz) stopApprovalReconciliation() {
 	}
 }
 
-func (m *Biz) reconcileApprovalDeliveries(ctx context.Context) error {
+func (m *Biz) reconcileApprovalDeliveriesWithBackoff(ctx context.Context, useBackoff bool) error {
 	if m == nil || m.approvals == nil || m.service == nil {
 		return common.ErrInvalidArgument
 	}
@@ -103,6 +171,7 @@ func (m *Biz) reconcileApprovalDeliveries(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	var errs []error
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
@@ -111,9 +180,18 @@ func (m *Biz) reconcileApprovalDeliveries(ctx context.Context) error {
 		if item == nil {
 			continue
 		}
-		if err := m.reconcileApprovalDelivery(ctx, item); err != nil {
-			errs = append(errs, err)
+		key := approvalReconcileBackoffKey(item.WorkspaceID, item.RunID, item.ID)
+		if useBackoff && !m.reconcileBackoffDue(key, now) {
+			continue
 		}
+		if err := m.reconcileApprovalDelivery(ctx, item); err != nil {
+			if useBackoff {
+				m.recordReconcileFailure(key, time.Now())
+			}
+			errs = append(errs, err)
+			continue
+		}
+		m.clearReconcileBackoff(key)
 	}
 	return errors.Join(errs...)
 }

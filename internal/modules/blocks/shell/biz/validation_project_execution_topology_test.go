@@ -397,13 +397,17 @@ func TestShellEventHubQueryValidationExecutionEnvironment(t *testing.T) {
 			!bDiag.RequiresBehaviorCoverage ||
 			bDiag.ExecutionEnvironment.BehaviorCoverageObservation != rc.RuntimeValidationCoverageObservationInProcessOrBuiltChild ||
 			bDiag.ExecutionEnvironment.VCSMetadata != rc.RuntimeValidationVCSMetadataExcluded ||
-			bDiag.ExecutionEnvironment.NestedCommandScope != rc.RuntimeValidationNestedCommandScopeExcludedHarness {
+			bDiag.ExecutionEnvironment.NestedCommandScope != rc.RuntimeValidationNestedCommandScopeExcludedHarness ||
+			bDiag.ExecutionEnvironment.ProcessEnvironment != rc.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome ||
+			bDiag.ExecutionEnvironment.ExternalExecutionScope != rc.RuntimeValidationExternalExecutionLocalWorkspaceOnly {
 			t.Fatalf("unexpected diagnostic adapter boundary: %+v", bDiag)
 		}
 		bArt := res.AdapterBoundaries[1]
 		if bArt.AdapterRef != modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact ||
 			bArt.RequiresBehaviorCoverage ||
-			bArt.ExecutionEnvironment.BehaviorCoverageObservation != rc.RuntimeValidationCoverageObservationNotRequired {
+			bArt.ExecutionEnvironment.BehaviorCoverageObservation != rc.RuntimeValidationCoverageObservationNotRequired ||
+			bArt.ExecutionEnvironment.ProcessEnvironment != rc.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome ||
+			bArt.ExecutionEnvironment.ExternalExecutionScope != rc.RuntimeValidationExternalExecutionLocalWorkspaceOnly {
 			t.Fatalf("unexpected artifact adapter boundary: %+v", bArt)
 		}
 	}

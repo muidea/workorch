@@ -66,6 +66,8 @@ func TestRuntimeValidationSurfaceReadinessContract(t *testing.T) {
 				VCSMetadata:                 RuntimeValidationVCSMetadataExcluded,
 				NestedCommandScope:          RuntimeValidationNestedCommandScopeExcludedHarness,
 				BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+				ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+				ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
 			}
 		}},
 		{name: "invalid execution environment", mutate: func(value *RuntimeValidationSurface) {
@@ -173,5 +175,28 @@ func TestRuntimeOperationAdmissibilityExposesOnlyReadyValidationSurfaces(t *test
 	changedBinding.ValidationSurfaces[1].InputBindingRef = "empty-status-input-v2"
 	if StableRuntimeOperationAdmissibilitySnapshotID(changedBinding) == inventory.SnapshotID {
 		t.Fatal("admissibility snapshot identity ignored validation input binding")
+	}
+
+	withEnv := inventory
+	withEnv.ValidationSurfaces = append([]RuntimeValidationSurface(nil), inventory.ValidationSurfaces...)
+	withEnv.ValidationSurfaces[1].ExecutionEnvironment = &RuntimeValidationExecutionEnvironment{
+		ProcessPrivilege:            RuntimeValidationProcessPrivilegeUnprivilegedHost,
+		WorkspaceIsolation:          RuntimeValidationWorkspaceIsolationEphemeralCopy,
+		UnprivilegedUserNamespace:   RuntimeValidationUserNamespaceRestricted,
+		NetworkScope:                RuntimeValidationNetworkScopeHostLoopback,
+		VCSMetadata:                 RuntimeValidationVCSMetadataExcluded,
+		NestedCommandScope:          RuntimeValidationNestedCommandScopeExcludedHarness,
+		BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
+		ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+		ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+	}
+	baseSnapshot := StableRuntimeOperationAdmissibilitySnapshotID(withEnv)
+	changedEnv := withEnv
+	changedEnv.ValidationSurfaces = append([]RuntimeValidationSurface(nil), withEnv.ValidationSurfaces...)
+	flippedEnv := *withEnv.ValidationSurfaces[1].ExecutionEnvironment
+	flippedEnv.ProcessEnvironment = RuntimeValidationProcessEnvironmentInheritedHost
+	changedEnv.ValidationSurfaces[1].ExecutionEnvironment = &flippedEnv
+	if StableRuntimeOperationAdmissibilitySnapshotID(changedEnv) == baseSnapshot {
+		t.Fatal("admissibility snapshot identity ignored execution environment ProcessEnvironment")
 	}
 }
