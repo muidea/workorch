@@ -131,9 +131,23 @@ func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T
 		t.Fatal(err)
 	}
 	valContent := string(valRaw)
-	for _, want := range []string{"workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only"} {
+	for _, want := range []string{"workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only", "逐条派生", "模板聚合"} {
 		if !strings.Contains(valContent, want) {
 			t.Fatalf("software-dev validation soul missing %q boundary guidance", want)
+		}
+	}
+	for _, want := range []string{"一次性", "微修"} {
+		for _, path := range []string{
+			"defaults/souls/software-dev/planning.md",
+			"defaults/souls/software-dev/execution.md",
+		} {
+			raw, err := embeddedDefaults.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			if !strings.Contains(string(raw), want) {
+				t.Fatalf("%s missing %q single-revision consolidation guidance", path, want)
+			}
 		}
 	}
 }

@@ -273,7 +273,7 @@ func (m *Biz) resolveRuntimePrerequisite(
 			var proofErr error
 			validationProofRequirements, proofErr = runtimecontract.CompileRuntimeValidationProofRequirements(
 				aggregate.Facts.DefinitionRevision,
-				aggregate.Facts.DefinitionSeed.CoverageItems,
+				runtime.RuntimeValidationCatalogScopeCoverageItems(aggregate),
 				aggregate.Facts.DefinitionFocuses,
 			)
 			if proofErr != nil {

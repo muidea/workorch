@@ -774,3 +774,11 @@ input defects remain independently unavailable until their own new owner
 observation and repair. No method/postimage observation grants readiness,
 ordinary validation, assessment or acceptance credit. Frozen recovery consumes
 the original corpus; it does not reread or rerender a different subject.
+
+Shell `AcquireRuntimeOperationAdmissibilityCommand` handling publishes an exact
+`ValidationProofScope` matching the normalized requested CWI IDs in
+`RuntimeOperationAdmissibility` (distinguishing an empty scoped catalog from an
+unscoped one in `SnapshotID`, `ValidateForRequest`, and applicability checks),
+while project adapters retain all `workorch_validation/` and `*_test.go`
+protected `InputTargetRefs` on the validation surface regardless of how few CWIs
+the current catalog prepares.

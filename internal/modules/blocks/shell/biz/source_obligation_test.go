@@ -35,7 +35,7 @@ func TestShellSourceObligationAttestationsHaveIndependentNativeChecks(t *testing
 				recipe.InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
 			}
 			attestations, supported := shellValidationCheckAttestations(recipe, requirements[0])
-			if !supported || len(attestations) != 3 {
+			if !supported || len(attestations) != 2 {
 				t.Fatalf("owner lost independent all_of checks: %+v %t", attestations, supported)
 			}
 			if err := runtimecontract.ValidateRuntimeValidationCheckAttestationBindings(attestations, requirements[0].RequiredCheckRefs); err != nil {
@@ -74,7 +74,7 @@ func TestShellSourceObligationActualOwnerExecutionRequiresBoth(t *testing.T) {
 	}
 	recipe := runtimecontract.RuntimeValidationRecipe{ID: "source-owner-proof", AdapterRef: modulecommon.ValidationRecipeAdapterProjectNative, Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60_000}
 	attestations, supported := shellValidationCheckAttestations(recipe, requirements[0])
-	if !supported || len(attestations) != 3 {
+	if !supported || len(attestations) != 2 {
 		t.Fatal("owner has no complete source native mapping")
 	}
 	proof := runtimecontract.CoverageEvidenceProof{EvidenceKind: runtimecontract.EvidenceKindValidation, RequiredEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession}, AllowedOperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, ValidationRecipeID: recipe.ID,
@@ -118,7 +118,7 @@ func TestShellSourceObligationActualOwnerExecutionRequiresBoth(t *testing.T) {
 			if passed != test.want {
 				t.Fatalf("actual owner all_of=%t want=%t error=%v observation=%+v", passed, test.want, executeErr, observation)
 			}
-			if observation == nil || len(observation.ExecutedChecks) != 3 {
+			if observation == nil || len(observation.ExecutedChecks) != 2 {
 				t.Fatal("actual owner omitted a source check observation")
 			}
 			if test.name == "B required subcheck skipped" && len(observation.IncompleteChecks) == 0 {

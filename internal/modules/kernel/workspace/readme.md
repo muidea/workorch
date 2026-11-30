@@ -757,3 +757,5 @@ Get/List 从当前未确认创作 record 派生有界 `AuthoringSummary`，仅�
 同一 mapping completion 只执行一次 common compiler／revision 判定；template applicability 单独履责。
 重复 completion 在编译前核对原 document/wire/mapping 与 outcome 身份，消费原成功或失败。
 原件、完成 request、confirmation 后像和 admission candidate 在既有 CAS 边界不可覆盖；prepared→materialized 和新 revision 的合法归档仍按原事务恢复。
+
+候选验收与确认后 `SpecificationDoDSources` 统一采用 `user -> generated -> template` 来源排序（同时保留 `derived-dod:user:%06d`、`derived-dod:generated:%06d`、`derived-dod:template:%06d` 精确候选引用及 `templateProofBindings` 来源绑定不变），避免未进入功能交付前把模板全量聚合核验排序阻塞在 `dod-001`。

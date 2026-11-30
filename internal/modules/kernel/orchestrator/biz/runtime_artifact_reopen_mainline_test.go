@@ -29,6 +29,7 @@ import (
 )
 
 func TestDriveRuntimeArtifactValidationFailureReopensImplementationWork(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hub := magicevent.NewHub(32)
 	t.Cleanup(func() { hub.Terminate(ctx) })

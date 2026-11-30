@@ -15,7 +15,7 @@ func TestRuntimeSourceObligationRequirementRejectsOnlyAEvidenceForSharedCWI(t *t
 	}
 	item.SourceObligationChecks = checks
 	requirement := runtimeValidationProofRequirementForTest(t, inventory.DefinitionRevision, item, "", "shared-recipe", nil)
-	if len(requirement.RequiredCheckRefs) != 3 || len(requirement.SourceObligationChecks) != 2 {
+	if len(requirement.RequiredCheckRefs) != 2 || len(requirement.SourceObligationChecks) != 2 {
 		t.Fatalf("missing per-obligation proof: %+v", requirement)
 	}
 	attestations := runtimeValidationCheckAttestationsForTest(requirement.RequiredCheckRefs)

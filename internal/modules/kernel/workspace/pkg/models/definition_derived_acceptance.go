@@ -58,8 +58,8 @@ func (p DefinitionDerivedAcceptance) candidateItems(input DefinitionAuthoringInp
 		}
 	}
 	appendItems("user", input.InputHash(), input.AcceptanceRequirements)
-	appendItems("template", p.TemplateSnapshotHash, template.DoDItems)
 	appendItems("generated", p.ContentHash(), p.AdditionalItems)
+	appendItems("template", p.TemplateSnapshotHash, template.DoDItems)
 	return items
 }
 

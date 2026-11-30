@@ -37,6 +37,7 @@ import (
 // through the Orchestrator drive and its private events. No repair binding,
 // receipt, or acceptance credit is supplied by the harness.
 func TestDriveRuntimeValidationInputAdditionPreservesHistoricalAssessment(t *testing.T) {
+	t.Parallel()
 	var uninterruptedCalls int64
 	for _, cut := range []string{"uninterrupted", "before_repair_seal", "after_repair_seal", "after_input_receipt", "after_fresh_validation"} {
 		t.Run(cut, func(t *testing.T) {
@@ -51,6 +52,7 @@ func TestDriveRuntimeValidationInputAdditionPreservesHistoricalAssessment(t *tes
 }
 
 func TestDriveRuntimeExecutionLimitsPreserveRealOwnerCompletionAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "after_input_receipt"} {
 		t.Run(cut, func(t *testing.T) {
@@ -70,6 +72,7 @@ func TestDriveRuntimeExecutionLimitsPreserveRealOwnerCompletionAcrossRestart(t *
 }
 
 func TestDriveRuntimeProofBudgetExhaustionClosesWithoutAnotherProviderOrEffect(t *testing.T) {
+	t.Parallel()
 	runValidationInputAdditionMainline(t, "uninterrupted", validationInputMainlineOptions{
 		ProofBudgetExhaustion: true,
 		ExecutionLimits: &runtimecontract.RuntimeExecutionLimits{
@@ -79,6 +82,7 @@ func TestDriveRuntimeProofBudgetExhaustionClosesWithoutAnotherProviderOrEffect(t
 }
 
 func TestDriveRuntimeDurableDispatchBudgetBoundsAdditionAndRepairAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, cut := range []string{"uninterrupted", "after_input_receipt"} {
 		t.Run(cut, func(t *testing.T) {
 			runValidationInputAdditionMainline(t, cut, validationInputMainlineOptions{
@@ -92,6 +96,7 @@ func TestDriveRuntimeDurableDispatchBudgetBoundsAdditionAndRepairAcrossRestart(t
 }
 
 func TestDriveRuntimeDurableDispatchBudgetRejectsUndeclaredPredecessorRevalidation(t *testing.T) {
+	t.Parallel()
 	runValidationInputAdditionMainline(t, "uninterrupted", validationInputMainlineOptions{
 		Entrypoint: true, BehaviorRepair: true, RevalidationUnavailable: true,
 		ExecutionLimits: &runtimecontract.RuntimeExecutionLimits{
@@ -101,6 +106,7 @@ func TestDriveRuntimeDurableDispatchBudgetRejectsUndeclaredPredecessorRevalidati
 }
 
 func TestDriveRuntimeInvalidSupplementClosesBeforeAnotherAcquisition(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "after_input_receipt", "after_unavailability_terminal"} {
 		t.Run(cut, func(t *testing.T) {
@@ -131,6 +137,7 @@ type validationInputMainlineOptions struct {
 }
 
 func TestDriveRuntimeOrdinaryMutationCannotWeakenValidationInputAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "after_ordinary_source_seal", "after_input_receipt"} {
 		t.Run(cut, func(t *testing.T) {
@@ -145,6 +152,7 @@ func TestDriveRuntimeOrdinaryMutationCannotWeakenValidationInputAcrossRestart(t 
 }
 
 func TestDriveRuntimeRepeatedInputWeakeningClosesWithoutEffectOrTicket(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "after_input_exclusion_terminal"} {
 		t.Run(cut, func(t *testing.T) {
@@ -159,6 +167,7 @@ func TestDriveRuntimeRepeatedInputWeakeningClosesWithoutEffectOrTicket(t *testin
 }
 
 func TestDriveRuntimeAssertionFeedbackCannotInventPredecessorRevalidationAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "before_behavior_failure", "after_behavior_failure", "before_revalidation_terminal", "after_revalidation_terminal"} {
 		t.Run(cut, func(t *testing.T) {
@@ -173,6 +182,7 @@ func TestDriveRuntimeAssertionFeedbackCannotInventPredecessorRevalidationAcrossR
 }
 
 func TestDriveRuntimeMappedHistoricalBehaviorRepairsAcceptanceAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "before_behavior_failure", "after_behavior_failure", "after_fresh_validation"} {
 		t.Run(cut, func(t *testing.T) {
@@ -187,6 +197,7 @@ func TestDriveRuntimeMappedHistoricalBehaviorRepairsAcceptanceAcrossRestart(t *t
 }
 
 func TestDriveRuntimeValidationInputCompileRepairPreservesCriteriaAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "before_input_repair_seal", "after_input_repair_seal", "after_input_repair_receipt", "after_fresh_validation"} {
 		t.Run(cut, func(t *testing.T) {
@@ -201,6 +212,7 @@ func TestDriveRuntimeValidationInputCompileRepairPreservesCriteriaAcrossRestart(
 }
 
 func TestDriveRuntimeEntrypointValidationUsesSameOwnerTransactionsAcrossRestart(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "before_repair_seal", "after_repair_seal", "after_input_receipt", "after_fresh_validation"} {
 		t.Run(cut, func(t *testing.T) {

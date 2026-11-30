@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -682,5 +683,111 @@ func TestShellExecuteRejectsUntrustedSourceAndReceiptQueryFailureBeforeEffect(t 
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "generated.txt")); !os.IsNotExist(err) {
 		t.Fatalf("receipt query failure changed workspace: %v", err)
+	}
+}
+
+func TestShellValidationAdmissibilityPublishesValidationProofScopeAndPreservesAllInputTargets(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(8)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	owner := &Biz{Base: basebiz.New(modulecommon.ModuleID, hub, nil), runtimeAdapter: NewRuntimeAdapter()}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Teardown(ctx) })
+
+	workspace := t.TempDir()
+	files := map[string]string{
+		"go.mod":       "module example.com/scoped\n\ngo 1.24\n",
+		"main.go":      "package main\nfunc main() {}\n",
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestSmoke(t *testing.T) {}\n",
+		"workorch_validation/cwi_1/input_test.go": "package cwi1\nimport \"testing\"\nfunc TestWorkOrchCWI_One(t *testing.T) { t.Fatal(\"unmet\") }\n",
+		"workorch_validation/cwi_2/input_test.go": "package cwi2\nimport \"testing\"\nfunc TestWorkOrchCWI_Two(t *testing.T) { t.Fatal(\"unmet\") }\n",
+	}
+	targetRefs := make([]string, 0, len(files))
+	for rel, content := range files {
+		full := filepath.Join(workspace, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		targetRefs = append(targetRefs, rel)
+	}
+
+	req1 := shellValidationProofRequirementForTest(t, "project-native", "cwi-1")
+	req2 := shellValidationProofRequirementForTest(t, "project-native", "cwi-2")
+	_ = req2
+	recipe := runtimecontract.RuntimeValidationRecipe{
+		ID:                     "project-native",
+		AdapterRef:             modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact,
+		InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+		TimeoutMillis:          60_000,
+	}
+	sendAcquire := func(reqs []runtimecontract.RuntimeValidationProofRequirement) runtimecontract.RuntimeOperationAdmissibility {
+		cmd := shellevents.AcquireRuntimeOperationAdmissibilityCommand{
+			WorkspaceID: "ws-scoped", RunID: "run-scoped", AuthoritySnapshotID: "auth-scoped",
+			PrerequisiteID: "admissibility-shell", OwnerModuleID: modulecommon.ModuleID,
+			WorkspaceDeliverableDirectory: workspace,
+			RequiredKinds:                 []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			MaxItems:                      8,
+			ValidationRecipes:             []runtimecontract.RuntimeValidationRecipe{recipe},
+			ValidationProofRequirements:   reqs,
+			WorkspaceManifestBinding:      shellTestWorkspaceManifestBinding("tree-scoped", targetRefs),
+		}
+		result := hub.Send(magicevent.NewEventWithContext(shellevents.TopicAcquireRuntimeOperationAdmissibility, runtimecontract.RuntimeModuleOrchestrator, modulecommon.ModuleID, magicevent.NewHeader(), ctx, cmd))
+		if result == nil {
+			t.Fatal("Shell owner returned nil admissibility result")
+		}
+		data, err := result.Get()
+		if err != nil {
+			t.Fatalf("Shell admissibility failed: %v", err)
+		}
+		resp := data.(shellevents.AcquireRuntimeOperationAdmissibilityResult)
+		return resp.Acquisition.Admissibility
+	}
+
+	// Empty validation proof requirements (state_change focus): non-nil empty ValidationProofScope, zero preparations/bindings, full InputTargetRefs, and preserved GenerationContext for change-review preimage.
+	emptyCat := sendAcquire(nil)
+	if emptyCat.ValidationProofScope == nil || len(emptyCat.ValidationProofScope.CoverageWorkItemIDs) != 0 {
+		t.Fatalf("empty validation requirements expected non-nil empty ValidationProofScope, got %+v", emptyCat.ValidationProofScope)
+	}
+	surfaceEmpty, found := shellValidationSurfaceForTest(emptyCat.ValidationSurfaces, recipe.ID)
+	if !found || len(surfaceEmpty.ProofRequirementPreparations) != 0 || len(surfaceEmpty.ProofRequirementBindings) != 0 {
+		t.Fatalf("empty scope emitted unexpected preparations or bindings: found=%t surface=%+v", found, surfaceEmpty)
+	}
+	if surfaceEmpty.GenerationContext == nil || surfaceEmpty.GenerationContext.Outcome != runtimecontract.RuntimeValidationGenerationContextComplete || len(surfaceEmpty.GenerationContext.Files) == 0 {
+		t.Fatalf("empty scope with existing protected input targets dropped GenerationContext: %+v", surfaceEmpty.GenerationContext)
+	}
+	for _, protected := range []string{"main_test.go", "workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
+		if !slices.Contains(surfaceEmpty.InputTargetRefs, protected) {
+			t.Fatalf("empty validation scope dropped protected input %q from InputTargetRefs=%+v", protected, surfaceEmpty.InputTargetRefs)
+		}
+	}
+
+	// Single-CWI scoped request: ValidationProofScope=[cwi-1], preparations/unavailabilities limited to cwi-1 only, InputTargetRefs still preserves all inputs.
+	scopedCat := sendAcquire([]runtimecontract.RuntimeValidationProofRequirement{req1})
+	if scopedCat.ValidationProofScope == nil || len(scopedCat.ValidationProofScope.CoverageWorkItemIDs) != 1 || scopedCat.ValidationProofScope.CoverageWorkItemIDs[0] != "cwi-1" {
+		t.Fatalf("single-CWI scope mismatch: %+v", scopedCat.ValidationProofScope)
+	}
+	surfaceScoped, found := shellValidationSurfaceForTest(scopedCat.ValidationSurfaces, recipe.ID)
+	if !found {
+		t.Fatal("missing project-native surface in scoped catalog")
+	}
+	for _, prep := range surfaceScoped.ProofRequirementPreparations {
+		if prep.CoverageWorkItemID != "cwi-1" {
+			t.Fatalf("scoped catalog leaked preparation for %q", prep.CoverageWorkItemID)
+		}
+	}
+	for _, unavail := range surfaceScoped.ProofRequirementUnavailabilities {
+		if unavail.Requirement.CoverageWorkItemID != "cwi-1" {
+			t.Fatalf("scoped catalog leaked unavailability for %q", unavail.Requirement.CoverageWorkItemID)
+		}
+	}
+	for _, protected := range []string{"main_test.go", "workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
+		if !slices.Contains(surfaceScoped.InputTargetRefs, protected) {
+			t.Fatalf("scoped catalog dropped protected input %q from InputTargetRefs=%+v", protected, surfaceScoped.InputTargetRefs)
+		}
 	}
 }

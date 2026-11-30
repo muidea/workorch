@@ -728,6 +728,9 @@ func (m *Biz) handleRuntimeOperationAdmissibility(event magicevent.Event, result
 		selectableRefs := runtimecontract.RuntimeSelectableValidationRecipeRefs(inventory.ValidationSurfaces)
 		inventory.ValidationRecipeRefs = selectableRefs
 		inventory.ValidationRecipes = shellValidationRecipesForRefs(confirmed, selectableRefs)
+		inventory.ValidationProofScope = &runtimecontract.RuntimeValidationProofCatalogScope{
+			CoverageWorkItemIDs: runtimecontract.RuntimeValidationProofRequirementCoverageIDs(command.ValidationProofRequirements),
+		}
 	}
 	inventory = inventory.Normalized()
 	inventory.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(inventory)

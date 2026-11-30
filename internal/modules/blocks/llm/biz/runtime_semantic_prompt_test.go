@@ -467,6 +467,7 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		"MaxPostimageBytes",
 		"RemainingBytes",
 		"consolidat",
+		"resolve all reported findings for that target together in one coherent",
 		"implementationPurpose.information",
 	} {
 		target := revAuth.OutputInstruction
@@ -506,7 +507,7 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		t.Fatal("proof_batch inputRevision drifted C0..C2 stable prefix hash")
 	}
 	proofRevAuth := mustParseSemanticC3(t, proofRevProvider.PromptContext)
-	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "consolidat"} {
+	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "consolidat", "resolve all reported findings for that target together in one coherent"} {
 		if !strings.Contains(proofRevAuth.OutputInstruction, required) {
 			t.Fatalf("missing C3 %q guidance in proof_batch outputInstruction: %q", required, proofRevAuth.OutputInstruction)
 		}

@@ -830,6 +830,7 @@ func cloneRuntimeSemanticManifestCatalogs(values []RuntimeOperationAdmissibility
 		for recipeIdx := range values[idx].ValidationRecipes {
 			values[idx].ValidationRecipes[recipeIdx].Args = append([]string(nil), values[idx].ValidationRecipes[recipeIdx].Args...)
 		}
+		values[idx].ValidationProofScope = values[idx].ValidationProofScope.Clone()
 	}
 	return nilIfEmpty(values)
 }

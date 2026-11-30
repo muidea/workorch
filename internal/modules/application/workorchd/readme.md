@@ -433,3 +433,5 @@ Workspace 结算 15 秒，各自受原请求 deadline 限制，不因子阶段�
 公共 HTTP/准备页分别呈现 required 单项、最终结算拒绝、历史 completion、当前有效性与 ActiveRunID。
 原窗口仍为 30 秒；结构编译和 HTTP 200 均不代表就绪。GET/原操作重放不补查、不重新执行效果。
 此变更属于 Workspace 准备事务，不改变 Runtime SM-1～SM-4，也不新增 Run 或模型调用。
+
+Authoring C0（`authoringReviewInstructions`、`authoringProposalInstructions`）以业务中立规则区分逐条派生候选验收与模板声明的聚合交付入口核验：逐条派生候选仅核验其自身独立可验证准则，不把模板全量目标对齐或整体交付聚合规则提前并入单条派生验证或阻塞其 `DECLARED` 声明。

@@ -307,7 +307,7 @@ func authoringCommandFixture(t *testing.T, input workspace.DefinitionAuthoringIn
 		switch n {
 		case 0, 1:
 			kind = workspace.GoalRequirementUserExplicit
-		case 2:
+		case 3:
 			kind = workspace.GoalRequirementTemplateRequired
 		}
 		id := "requirement-" + string(rune('a'+n))

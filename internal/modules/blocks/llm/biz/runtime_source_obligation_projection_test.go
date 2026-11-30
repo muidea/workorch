@@ -103,7 +103,7 @@ func TestRuntimeSourceObligationProviderPreservesExactC1AndC3(t *testing.T) {
 		t.Fatal("C3 lost exact project design")
 	}
 	want := request.SemanticManifest.ProofObligations[0].ValidationProofRequirement
-	if !reflect.DeepEqual(requirement.SourceObligationChecks, runtimeSemanticSourceObligationChecksForProvider(want.SourceObligationChecks)) || len(requirement.RequiredCheckRefs) != 3 {
+	if !reflect.DeepEqual(requirement.SourceObligationChecks, runtimeSemanticSourceObligationChecksForProvider(want.SourceObligationChecks)) || len(requirement.RequiredCheckRefs) != 2 {
 		t.Fatal("C3 lost independent A/B criteria, declarations or all_of checks")
 	}
 	if !strings.Contains(authority.OutputInstruction, "For a requiredCheckRef in sourceObligationChecks") || !strings.Contains(authority.OutputInstruction, "never substitute the shared CWI text") {

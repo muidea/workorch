@@ -218,7 +218,7 @@ func TestSpecificationDoDSourceOrderIsConfirmationAfterImageNotNormalizedSlice(t
 		{CandidateItemRef: "derived-dod:generated:000001"}, {CandidateItemRef: "derived-dod:template:000001"}, {CandidateItemRef: "derived-dod:user:000002"}, {CandidateItemRef: "derived-dod:user:000001"},
 	}
 	mapping, ok := specificationDoDSources(items)
-	if !ok || mapping["derived-dod:user:000001"] != "dod-001" || mapping["derived-dod:user:000002"] != "dod-002" || mapping["derived-dod:template:000001"] != "dod-003" || mapping["derived-dod:generated:000001"] != "dod-004" {
+	if !ok || mapping["derived-dod:user:000001"] != "dod-001" || mapping["derived-dod:user:000002"] != "dod-002" || mapping["derived-dod:generated:000001"] != "dod-003" || mapping["derived-dod:template:000001"] != "dod-004" {
 		t.Fatalf("after-image mapping=%v ok=%t", mapping, ok)
 	}
 	items[3].CandidateItemRef = "derived-dod:user:000003"

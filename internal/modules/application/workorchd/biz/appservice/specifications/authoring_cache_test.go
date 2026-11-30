@@ -154,8 +154,9 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 	}
 	if !strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "capabilityEnvironments") ||
 		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "processEnvironment=sanitized_allowlist_ephemeral_home") ||
-		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "externalExecutionScope=local_workspace_only") {
-		t.Fatal("proposal C0 omitted capabilityEnvironments/processEnvironment/externalExecutionScope guidance")
+		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "externalExecutionScope=local_workspace_only") ||
+		!strings.Contains(propCmd.Request.PromptContext.Sections[0].Content, "模板声明的聚合交付入口核验") {
+		t.Fatal("proposal C0 omitted capabilityEnvironments/processEnvironment/externalExecutionScope or aggregate-vs-derived guidance")
 	}
 
 	// Revision preserves C2 identically and puts feedback in C4.
@@ -198,8 +199,9 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 			t.Fatalf("review %s placed capabilityEnvironments outside C2", kind)
 		}
 		if !strings.Contains(ctx.Sections[0].Content, "processEnvironment=sanitized_allowlist_ephemeral_home") ||
-			!strings.Contains(ctx.Sections[0].Content, "externalExecutionScope=local_workspace_only") {
-			t.Fatalf("review %s C0 omitted processEnvironment/externalExecutionScope guidance", kind)
+			!strings.Contains(ctx.Sections[0].Content, "externalExecutionScope=local_workspace_only") ||
+			!strings.Contains(ctx.Sections[0].Content, "模板声明的聚合交付入口核验") {
+			t.Fatalf("review %s C0 omitted processEnvironment/externalExecutionScope or aggregate-vs-derived guidance", kind)
 		}
 	}
 

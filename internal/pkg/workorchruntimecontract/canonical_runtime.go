@@ -824,8 +824,44 @@ type RuntimeOperationAdmissibility struct {
 	// ValidationRecipes contains only the Shell-owner-confirmed executable
 	// recipes for validation/managed_session. It is never provider supplied and
 	// is included in this owner snapshot identity.
-	ValidationRecipes []RuntimeValidationRecipe
-	ObservedRevision  string
+	ValidationRecipes    []RuntimeValidationRecipe
+	ValidationProofScope *RuntimeValidationProofCatalogScope `json:",omitempty"`
+	ObservedRevision     string
+}
+
+// RuntimeValidationProofCatalogScope records the exact Definition CWI IDs
+// evaluated when a Shell validation operation admissibility catalog was built.
+type RuntimeValidationProofCatalogScope struct {
+	CoverageWorkItemIDs []common.CoverageWorkItemID
+}
+
+func (s RuntimeValidationProofCatalogScope) Normalized() RuntimeValidationProofCatalogScope {
+	s.CoverageWorkItemIDs = normalizeCoverageWorkItemIDs(s.CoverageWorkItemIDs)
+	return s
+}
+
+func (s *RuntimeValidationProofCatalogScope) Clone() *RuntimeValidationProofCatalogScope {
+	if s == nil {
+		return nil
+	}
+	return &RuntimeValidationProofCatalogScope{
+		CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), s.CoverageWorkItemIDs...),
+	}
+}
+
+func (s RuntimeValidationProofCatalogScope) Validate() error {
+	seen := make(map[common.CoverageWorkItemID]struct{}, len(s.CoverageWorkItemIDs))
+	for _, raw := range s.CoverageWorkItemIDs {
+		id := common.CoverageWorkItemID(strings.TrimSpace(string(raw)))
+		if id == "" || string(id) != string(raw) {
+			return fmt.Errorf("runtime validation proof catalog scope contains invalid coverage identity %q", raw)
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return fmt.Errorf("runtime validation proof catalog scope duplicates coverage identity %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
 }
 
 // RuntimeOperationAdmissibilityVariant is one owner-confirmed target-policy
@@ -1093,6 +1129,10 @@ func (a RuntimeOperationAdmissibility) Normalized() RuntimeOperationAdmissibilit
 		a.MCPCapabilities = caps
 	}
 	a.ValidationRecipes = NormalizeRuntimeValidationRecipes(a.ValidationRecipes)
+	if a.ValidationProofScope != nil {
+		scope := a.ValidationProofScope.Normalized()
+		a.ValidationProofScope = &scope
+	}
 	a.ObservedRevision = strings.TrimSpace(a.ObservedRevision)
 	return a
 }
@@ -1164,6 +1204,11 @@ func validateAndNormalizeRuntimeOperationAdmissibility(a RuntimeOperationAdmissi
 	if err := ValidateRuntimeOperationPolicyFacts(a.OperationPolicies); err != nil {
 		return RuntimeOperationAdmissibility{}, err
 	}
+	if a.ValidationProofScope != nil {
+		if err := a.ValidationProofScope.Validate(); err != nil {
+			return RuntimeOperationAdmissibility{}, err
+		}
+	}
 	// 逐项完整校验与规范化已产生 detached surface；保留原排序，不再次深拷贝同次未变正文。
 	sort.SliceStable(validatedSurfaces, func(i, j int) bool { return validatedSurfaces[i].ID < validatedSurfaces[j].ID })
 	a.ValidationSurfaces = nil
@@ -1189,6 +1234,11 @@ func validateAndNormalizeRuntimeOperationAdmissibility(a RuntimeOperationAdmissi
 	if len(a.ValidationRecipes) > 0 {
 		if a.OwnerModuleID != RuntimeModuleShell || !runtimeOperationKindsContain(a.OperationKinds, RuntimeBlockKindManagedValidationSession) {
 			return RuntimeOperationAdmissibility{}, fmt.Errorf("runtime operation admissibility validation recipes require Shell managed-validation inventory")
+		}
+	}
+	if a.ValidationProofScope != nil {
+		if a.OwnerModuleID != RuntimeModuleShell || !runtimeOperationKindsContain(a.OperationKinds, RuntimeBlockKindManagedValidationSession) {
+			return RuntimeOperationAdmissibility{}, fmt.Errorf("runtime operation admissibility validation proof scope requires Shell managed-validation inventory")
 		}
 	}
 	if len(a.ValidationSurfaces) > 0 {
@@ -1267,6 +1317,14 @@ func stableRuntimeOperationAdmissibilitySnapshotIDCanonical(value RuntimeOperati
 	writeHashStrings(h, value.SelectorRefs)
 	writeHashStrings(h, value.ConstraintRefs)
 	writeHashStrings(h, value.ValidationRecipeRefs)
+	if value.ValidationProofScope != nil {
+		writeHashString(h, "validation-proof-scope/v1")
+		scopeIDs := make([]string, 0, len(value.ValidationProofScope.CoverageWorkItemIDs))
+		for _, coverageID := range value.ValidationProofScope.CoverageWorkItemIDs {
+			scopeIDs = append(scopeIDs, string(coverageID))
+		}
+		writeHashStrings(h, scopeIDs)
+	}
 	for _, surface := range value.ValidationSurfaces {
 		if c := surface.GenerationContext; c != nil {
 			writeHashString(h, c.Version)

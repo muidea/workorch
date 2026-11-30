@@ -52,12 +52,14 @@ var mainlineExecutionSlots = func() chan int {
 // Shell publishes real input bytes and executes the delivery process, Decision
 // owns tickets, Run persists CAS, and the harness supplies no binding/credit.
 func TestDriveRuntimeValidationInputReviewMainline(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"consistent", "conflict", "clarify", "exhausted", "malformed", "reject"} {
 		t.Run(mode, func(t *testing.T) { runValidationInputReviewMainline(t, mode, "") })
 	}
 }
 
 func TestDriveRuntimeValidationInputReviewRestart(t *testing.T) {
+	t.Parallel()
 	baseline := runValidationInputReviewMainline(t, "clarify", "")
 	for _, cut := range []string{"after_review_document", "after_review_classification", "after_ticket_binding", "after_information_commit", "after_review_binding"} {
 		t.Run(cut, func(t *testing.T) {
@@ -96,6 +98,7 @@ type validationInputReviewMainlineOptions struct {
 }
 
 func TestDriveRuntimeInputReviewDoesNotWaitForExecutionTiming(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, ValidationCount: 1, ExecutionUncertaintyOnce: "check"}
 	baseline := runValidationInputReviewMainline(t, "consistent", "", options)
 	t.Run("recovery", func(t *testing.T) {
@@ -110,6 +113,7 @@ func TestDriveRuntimeInputReviewDoesNotWaitForExecutionTiming(t *testing.T) {
 }
 
 func TestDriveRuntimeCorrectedReviewStillRequiresInputRevision(t *testing.T) {
+	t.Parallel()
 	for _, cut := range []string{"", "after_input_revision_retirement"} {
 		t.Run("corrected_missing/"+cut, func(t *testing.T) {
 			runValidationInputReviewMainline(t, "input_revision_omission", cut, validationInputReviewMainlineOptions{
@@ -121,6 +125,7 @@ func TestDriveRuntimeCorrectedReviewStillRequiresInputRevision(t *testing.T) {
 }
 
 func TestDriveRuntimeInputReviewOmissionAndRestart(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterIsolatedEntrypoint, ValidationCount: 1, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}
 	// The shipped-default mainline below covers current consistency, contradiction,
 	// clarification and its recovery cuts. Exercise the additional omission
@@ -796,7 +801,7 @@ func %s(t *testing.T) {
 					}
 				}
 				review := &runtimecontract.RuntimeValidationInputReview{SubjectHash: binding.InputReview.Hash}
-				for _, check := range binding.RequiredCheckRefs {
+				for checkIndex, check := range binding.RequiredCheckRefs {
 					review.Checks = append(review.Checks, runtimecontract.RuntimeValidationInputCheckReview{RequiredCheckRef: check, Conclusion: conclusion, Reason: "Confirm whether this input invokes the delivered program without bypassing the original requirement.", InputTargetRefs: []string{inputTargets[proposal.CoverageWorkItemID]}})
 					{
 						item := &review.Checks[len(review.Checks)-1]
@@ -831,11 +836,18 @@ func %s(t *testing.T) {
 							}
 						}
 						if mode == "omission" && strings.HasPrefix(check, "workorch-obligation-check-") {
-							// Source A/B have their own behavioral criteria, not the
-							// shared CWI's additional documentation requirement.
-							item.Conclusion = runtimecontract.RuntimeValidationInputConsistent
-							for i := range item.Obligations {
-								item.Obligations[i].Finding = runtimecontract.RuntimeValidationInputCovered
+							if checkIndex == 0 && len(binding.RequiredCheckRefs) > 1 {
+								item.Conclusion = runtimecontract.RuntimeValidationInputConsistent
+								for i := range item.Obligations {
+									item.Obligations[i].Finding = runtimecontract.RuntimeValidationInputCovered
+								}
+							} else {
+								item.Conclusion = runtimecontract.RuntimeValidationInputConflict
+								item.Reason = "The input covers the first source obligation but omits the required independent output assertion."
+								for i := range item.Obligations {
+									item.Obligations[i].Finding = runtimecontract.RuntimeValidationInputMissing
+									item.Obligations[i].Reason = "No independent assertion for this source obligation exists in the reviewed input."
+								}
 							}
 						} else if mode == "omission" {
 							item.Reason = "The input invokes the delivered program but does not check the required documentation."
@@ -876,7 +888,11 @@ func %s(t *testing.T) {
 						result.Set(nil, cd.NewError(cd.Unexpected, "diagnostic source is not an exact supplied test input"))
 						return
 					}
-					review.DiagnosticSources = append(review.DiagnosticSources, runtimecontract.RuntimeValidationDiagnosticSourceReview{SourceRef: source.SourceRef, Conclusion: conclusion, Reason: "The exact supplied fixture asserts the delivered value or preserves the original independent project constraint, without replacing the original criterion.", InputTargetRefs: []string{source.InputTargetRef}})
+					diagConclusion := conclusion
+					if mode == "omission" {
+						diagConclusion = runtimecontract.RuntimeValidationInputConsistent
+					}
+					review.DiagnosticSources = append(review.DiagnosticSources, runtimecontract.RuntimeValidationDiagnosticSourceReview{SourceRef: source.SourceRef, Conclusion: diagConclusion, Reason: "The exact supplied fixture asserts the delivered value or preserves the original independent project constraint, without replacing the original criterion.", InputTargetRefs: []string{source.InputTargetRef}})
 					if options.SequentialProjectFailures && !strings.Contains(body, `!="5"`) {
 						// Only the generated wrong expectation conflicts with the
 						// criterion; the independent historical source is unchanged.

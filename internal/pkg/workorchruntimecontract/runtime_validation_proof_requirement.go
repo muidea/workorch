@@ -127,10 +127,10 @@ func duplicateRuntimeValidationProofCheckRef(values []string) string {
 // CompileRuntimeValidationProofRequirements compiles exact admitted Definition
 // declarations into exact CWI requirements without interpreting requirement
 // text. Wildcard Profile rules are quality gates only and must already have
-// been resolved by the Application into an exact Definition declaration. The
-// stable CWI check is always required, even when a Profile also declares
-// tool-native checks, so two detailed CWIs can never share the same complete
-// validation proof identity.
+// been resolved by the Application into an exact Definition declaration. When
+// SourceObligationChecks are present, each distinct source obligation check is
+// required directly; when none are present, the stable CWI check is required so
+// two detailed CWIs can never share the same complete validation proof identity.
 func CompileRuntimeValidationProofRequirements(definitionRevision string, coverageItems []RuntimeCoverageItem, focuses []RuntimeDefinitionFocus) ([]RuntimeValidationProofRequirement, error) {
 	definitionRevision = strings.TrimSpace(definitionRevision)
 	if definitionRevision == "" {
@@ -183,9 +183,11 @@ func CompileRuntimeValidationProofRequirements(definitionRevision string, covera
 		for _, check := range item.SourceObligationChecks {
 			checks = append(checks, check.CheckRef)
 		}
-		cwiCheck := StableRuntimeCWIValidationCheckRef(definitionRevision, item)
-		if !containsString(checks, cwiCheck) {
-			checks = append(checks, cwiCheck)
+		if len(item.SourceObligationChecks) == 0 {
+			cwiCheck := StableRuntimeCWIValidationCheckRef(definitionRevision, item)
+			if !containsString(checks, cwiCheck) {
+				checks = append(checks, cwiCheck)
+			}
 		}
 		assertions, err := CompileRuntimeCWILineageAssertions(focus.LineageAssertions, focus.EvidenceDeclarationRef, item)
 		if err != nil {
@@ -317,4 +319,26 @@ func sameRuntimeValidationProofRequirement(left, right RuntimeValidationProofReq
 		reflect.DeepEqual(left.LineageAssertions, right.LineageAssertions) &&
 		sameRuntimeSourceObligationChecks(left.SourceObligationChecks, right.SourceObligationChecks) &&
 		sameStrings(left.RequiredCheckRefs, right.RequiredCheckRefs)
+}
+
+func RuntimeValidationProofRequirementCoverageIDs(values []RuntimeValidationProofRequirement) []common.CoverageWorkItemID {
+	if len(values) == 0 {
+		return nil
+	}
+	ids := make([]common.CoverageWorkItemID, 0, len(values))
+	for _, value := range values {
+		ids = append(ids, value.CoverageWorkItemID)
+	}
+	return normalizeCoverageWorkItemIDs(ids)
+}
+
+// RuntimeValidationProofRequirementCoverageIDsForScope returns the exact
+// sorted, deduped CWI IDs from coverageItems whose DefinitionFocus requires
+// Shell managed-validation proof.
+func RuntimeValidationProofRequirementCoverageIDsForScope(definitionRevision string, coverageItems []RuntimeCoverageItem, focuses []RuntimeDefinitionFocus) ([]common.CoverageWorkItemID, error) {
+	requirements, err := CompileRuntimeValidationProofRequirements(definitionRevision, coverageItems, focuses)
+	if err != nil {
+		return nil, err
+	}
+	return RuntimeValidationProofRequirementCoverageIDs(requirements), nil
 }

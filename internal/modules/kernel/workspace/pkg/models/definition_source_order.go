@@ -44,7 +44,7 @@ func SpecificationDoDSources(items []DefinitionCandidateItem) (map[string]string
 	}
 	if derived {
 		ordinal := 0
-		for _, kind := range []string{"user", "template", "generated"} {
+		for _, kind := range []string{"user", "generated", "template"} {
 			for n := 1; n <= len(groups[kind]); n++ {
 				ref := groups[kind][n]
 				if ref == "" {

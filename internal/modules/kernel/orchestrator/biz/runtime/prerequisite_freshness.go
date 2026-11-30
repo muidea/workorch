@@ -27,60 +27,199 @@ type RuntimeSemanticCatalogFreshnessGap struct {
 // targets of the next semantic focus. It does not claim that the owner
 // resource revision is stale and does not select a provider repair action.
 type RuntimeSemanticCatalogScopeGap struct {
-	PrerequisiteID     string
-	ObservationID      string
-	OwnerModuleID      string
-	CatalogSnapshotID  string
-	FocusID            string
-	RequiredTargetRefs []string
+	PrerequisiteID                string
+	ObservationID                 string
+	OwnerModuleID                 string
+	CatalogSnapshotID             string
+	FocusID                       string
+	EvidenceRevision              string
+	RequiredTargetRefs            []string
+	RequiredValidationCoverageIDs []common.CoverageWorkItemID
+}
+
+// RuntimeValidationCatalogScopeCoverageIDs returns the exact sorted, deduped
+// CWI IDs required in the active Shell validation operation admissibility
+// catalog, matching semanticManifestIdentity precedence so normal focus
+// narrowing does not trigger redundant refreshes.
+func RuntimeValidationCatalogScopeCoverageIDs(aggregate RuntimeAggregate) []common.CoverageWorkItemID {
+	if source := aggregate.SemanticPlanning.FailureInputReview; source != nil {
+		if source.Feedback.CoverageWorkItemID != "" {
+			return []common.CoverageWorkItemID{source.Feedback.CoverageWorkItemID}
+		}
+		return nil
+	}
+	if repairInput, repairRequired, err := CurrentRuntimeValidationFailureRepairGenerationInput(aggregate); err == nil && repairRequired {
+		return []common.CoverageWorkItemID{repairInput.CoverageWorkItemID}
+	}
+	if need, err := currentImplementationInputReview(aggregate); err == nil && need != nil {
+		return []common.CoverageWorkItemID{need.coverageID}
+	}
+	if current, err := CurrentRuntimeImplementationWorkReservation(aggregate); err == nil && current != nil {
+		return []common.CoverageWorkItemID{current.CoverageWorkItemID}
+	}
+	if preview := aggregate.ImplementationWork.ScopePreview; preview != nil {
+		return []common.CoverageWorkItemID{preview.Request.CoverageWorkItemID}
+	}
+	if RuntimeImplementationWorkPurposePending(aggregate) {
+		return normalizeCoverageIDs(aggregate.Facts.Focus.CoverageWorkItemIDs)
+	}
+	if len(aggregate.Facts.Focus.CoverageEvidenceBindings) != 0 {
+		return normalizeCoverageIDs(aggregate.Facts.Focus.CoverageWorkItemIDs)
+	}
+	combined := append([]common.CoverageWorkItemID(nil), aggregate.Facts.Focus.CoverageWorkItemIDs...)
+	combined = append(combined, runtimeSemanticPlanningFrontier(aggregate.Facts)...)
+	return normalizeCoverageIDs(combined)
+}
+
+// RuntimeValidationCatalogScopeCoverageItems filters DefinitionSeed coverage
+// items to the active Shell validation admissibility scope.
+func RuntimeValidationCatalogScopeCoverageItems(aggregate RuntimeAggregate) []runtimecontract.RuntimeCoverageItem {
+	scopeIDs := RuntimeValidationCatalogScopeCoverageIDs(aggregate)
+	if len(scopeIDs) == 0 {
+		return nil
+	}
+	wanted := make(map[common.CoverageWorkItemID]struct{}, len(scopeIDs))
+	for _, id := range scopeIDs {
+		wanted[id] = struct{}{}
+	}
+	items := make([]runtimecontract.RuntimeCoverageItem, 0, len(scopeIDs))
+	for _, item := range aggregate.Facts.DefinitionSeed.CoverageItems {
+		if _, ok := wanted[item.ID]; ok {
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 // NextRuntimeSemanticCatalogScopeGap returns the first deterministic catalog
 // that must be reacquired before compiling a semantic manifest for the current
 // unbound focus. Only catalogs containing an operation kind declared by the
-// focus participate. A settled CWI's binding/effect/evidence is deliberately
-// outside this comparison and remains immutable lineage.
+// focus participate, plus Shell managed-validation catalogs whose sealed
+// ValidationProofScope omits the current validation scope. A settled CWI's
+// binding/effect/evidence is deliberately outside this comparison and remains
+// immutable lineage.
 func NextRuntimeSemanticCatalogScopeGap(aggregate RuntimeAggregate) (RuntimeSemanticCatalogScopeGap, bool) {
-	if aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired ||
-		len(aggregate.Facts.Focus.CoverageEvidenceBindings) != 0 || len(aggregate.Facts.Focus.TargetRefs) == 0 {
+	if aggregate.Termination != nil || aggregate.TerminalMaterialSeal != nil || aggregate.ActiveDispatch != nil ||
+		runtimeAggregateHasCurrentCandidateWork(aggregate) ||
+		(isTerminalConvergenceState(aggregate.Decision.State) && !TargetGroundingTerminalSemanticReDrivePending(aggregate)) {
 		return RuntimeSemanticCatalogScopeGap{}, false
 	}
-	focus := aggregate.Facts.Focus.Normalized()
-	if len(focus.CoverageEvidenceBindings) != 0 || len(focus.TargetRefs) == 0 {
-		return RuntimeSemanticCatalogScopeGap{}, false
+	var resources runtimecontract.RuntimeResourceFacts
+	resourcesNormalized := false
+	getResources := func() runtimecontract.RuntimeResourceFacts {
+		if !resourcesNormalized {
+			resources = aggregate.Facts.Resources.Normalized()
+			resourcesNormalized = true
+		}
+		return resources
 	}
-	requiredTargets := normalizeRuntimeTargetRefs(focus.TargetRefs)
-	acceptedKinds := make(map[string]struct{}, len(focus.AcceptedStepKinds))
-	for _, kind := range focus.AcceptedStepKinds {
-		if canonical := runtimecontract.CanonicalRuntimeBlockKind(kind); canonical != "" {
-			acceptedKinds[canonical] = struct{}{}
+	if aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningRequired &&
+		len(aggregate.Facts.Focus.CoverageEvidenceBindings) == 0 && len(aggregate.Facts.Focus.TargetRefs) > 0 {
+		focus := aggregate.Facts.Focus.Normalized()
+		if len(focus.CoverageEvidenceBindings) == 0 && len(focus.TargetRefs) > 0 {
+			requiredTargets := normalizeRuntimeTargetRefs(focus.TargetRefs)
+			acceptedKinds := make(map[string]struct{}, len(focus.AcceptedStepKinds))
+			for _, kind := range focus.AcceptedStepKinds {
+				if canonical := runtimecontract.CanonicalRuntimeBlockKind(kind); canonical != "" {
+					acceptedKinds[canonical] = struct{}{}
+				}
+			}
+			normResources := getResources()
+			for _, catalog := range normResources.OperationAdmissibilities {
+				relevant := false
+				for _, kind := range catalog.OperationKinds {
+					if _, found := acceptedKinds[kind]; found {
+						relevant = true
+						break
+					}
+				}
+				if !relevant || grounding.CatalogCoversFocusTargets(catalog, focus, requiredTargets) {
+					continue
+				}
+				observation, found := runtimecontract.RuntimePrerequisiteObservationForID(normResources.PrerequisiteObservations, catalog.PrerequisiteID)
+				if !found || observation.Kind != runtimecontract.PrerequisiteKindOperationAdmissibility ||
+					observation.OwnerModuleID != catalog.OwnerModuleID || observation.ContentHash != catalog.SnapshotID {
+					continue
+				}
+				return RuntimeSemanticCatalogScopeGap{
+					PrerequisiteID: catalog.PrerequisiteID, ObservationID: observation.ObservationID,
+					OwnerModuleID: catalog.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID,
+					FocusID: focus.ID, RequiredTargetRefs: requiredTargets,
+				}, true
+			}
 		}
 	}
-	resources := aggregate.Facts.Resources.Normalized()
-	for _, catalog := range resources.OperationAdmissibilities {
-		catalog = catalog.Normalized()
-		relevant := false
-		for _, kind := range catalog.OperationKinds {
-			if _, found := acceptedKinds[kind]; found {
-				relevant = true
+	if aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningRequired ||
+		aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningSealed {
+		hasScopedProofCatalog := false
+		for _, catalog := range aggregate.Facts.Resources.OperationAdmissibilities {
+			if catalog.ValidationProofScope != nil {
+				hasScopedProofCatalog = true
 				break
 			}
 		}
-		if !relevant || grounding.CatalogCoversFocusTargets(catalog, focus, requiredTargets) {
-			continue
+		if !hasScopedProofCatalog {
+			return RuntimeSemanticCatalogScopeGap{}, false
 		}
-		observation, found := runtimecontract.RuntimePrerequisiteObservationForID(resources.PrerequisiteObservations, catalog.PrerequisiteID)
-		if !found || observation.Kind != runtimecontract.PrerequisiteKindOperationAdmissibility ||
-			observation.OwnerModuleID != catalog.OwnerModuleID || observation.ContentHash != catalog.SnapshotID {
-			continue
+		scopedIDs := RuntimeValidationCatalogScopeCoverageIDs(aggregate)
+		if len(scopedIDs) == 0 {
+			return RuntimeSemanticCatalogScopeGap{}, false
 		}
-		return RuntimeSemanticCatalogScopeGap{
-			PrerequisiteID: catalog.PrerequisiteID, ObservationID: observation.ObservationID,
-			OwnerModuleID: catalog.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID,
-			FocusID: focus.ID, RequiredTargetRefs: requiredTargets,
-		}, true
+		anyCatalogMissingScopedID := false
+		for _, catalog := range aggregate.Facts.Resources.OperationAdmissibilities {
+			if !grounding.CatalogCoversValidationProofScope(catalog, scopedIDs) {
+				anyCatalogMissingScopedID = true
+				break
+			}
+		}
+		if !anyCatalogMissingScopedID {
+			return RuntimeSemanticCatalogScopeGap{}, false
+		}
+		scopedItems := RuntimeValidationCatalogScopeCoverageItems(aggregate)
+		if len(scopedItems) != 0 {
+			if requiredValidationIDs, err := runtimecontract.RuntimeValidationProofRequirementCoverageIDsForScope(
+				aggregate.Facts.DefinitionRevision,
+				scopedItems,
+				aggregate.Facts.DefinitionFocuses,
+			); err == nil && len(requiredValidationIDs) != 0 {
+				normResources := getResources()
+				focusID := strings.TrimSpace(aggregate.Facts.Focus.ID)
+				for _, catalog := range normResources.OperationAdmissibilities {
+					if grounding.CatalogCoversValidationProofScope(catalog, requiredValidationIDs) {
+						continue
+					}
+					observation, found := runtimecontract.RuntimePrerequisiteObservationForID(normResources.PrerequisiteObservations, catalog.PrerequisiteID)
+					if !found || observation.Kind != runtimecontract.PrerequisiteKindOperationAdmissibility ||
+						observation.OwnerModuleID != catalog.OwnerModuleID || observation.ContentHash != catalog.SnapshotID {
+						continue
+					}
+					return RuntimeSemanticCatalogScopeGap{
+						PrerequisiteID: catalog.PrerequisiteID, ObservationID: observation.ObservationID,
+						OwnerModuleID: catalog.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID,
+						FocusID: focusID, EvidenceRevision: strings.TrimSpace(aggregate.Facts.EvidenceRevision),
+						RequiredValidationCoverageIDs: requiredValidationIDs,
+					}, true
+				}
+			}
+		}
 	}
 	return RuntimeSemanticCatalogScopeGap{}, false
+}
+
+func coverageIDsSubset(required, available []common.CoverageWorkItemID) bool {
+	if len(required) == 0 {
+		return true
+	}
+	have := make(map[common.CoverageWorkItemID]struct{}, len(available))
+	for _, id := range available {
+		have[id] = struct{}{}
+	}
+	for _, id := range required {
+		if _, ok := have[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // runtimeSemanticCatalogCoversFocusTargets distinguishes an exact target
@@ -98,6 +237,14 @@ func allRuntimeTargetRefsContained(required, available []string) bool {
 }
 
 func runtimeSemanticCatalogScopeGapSignature(gap RuntimeSemanticCatalogScopeGap) string {
+	if len(gap.RequiredValidationCoverageIDs) != 0 {
+		ids := normalizeCoverageIDs(gap.RequiredValidationCoverageIDs)
+		parts := make([]string, 0, len(ids))
+		for _, id := range ids {
+			parts = append(parts, string(id))
+		}
+		return fmt.Sprintf("semantic-catalog-validation-scope/%s/%s/%s/%s/%s/%s", strings.TrimSpace(gap.FocusID), strings.TrimSpace(gap.OwnerModuleID), strings.TrimSpace(gap.PrerequisiteID), strings.TrimSpace(gap.CatalogSnapshotID), strings.Join(parts, ","), strings.TrimSpace(gap.EvidenceRevision))
+	}
 	return fmt.Sprintf("semantic-catalog-focus-scope/%s/%s/%s/%s", strings.TrimSpace(gap.FocusID), strings.TrimSpace(gap.OwnerModuleID), strings.TrimSpace(gap.PrerequisiteID), strings.TrimSpace(gap.CatalogSnapshotID))
 }
 
@@ -532,6 +679,16 @@ func validatePrerequisiteResultFreshness(result PrerequisiteResult, invalidation
 			}
 		}
 	}
+	latestScopeMismatchForPrereq := -1
+	for index, raw := range invalidations {
+		record := raw.Normalized()
+		if !containsFreshnessString(record.PrerequisiteIDs, prerequisiteID) {
+			continue
+		}
+		if isRuntimeSemanticCatalogScopeInvalidation(record) {
+			latestScopeMismatchForPrereq = index
+		}
+	}
 	for index, invalidation := range invalidations {
 		invalidation = invalidation.Normalized()
 		if !containsFreshnessString(invalidation.PrerequisiteIDs, prerequisiteID) {
@@ -541,7 +698,8 @@ func validatePrerequisiteResultFreshness(result PrerequisiteResult, invalidation
 			return fmt.Errorf("%w: prerequisite %q was invalidated and requires a fresh owner observation", common.ErrConflict, prerequisiteID)
 		}
 		observation := result.Observation.Normalized()
-		if containsFreshnessString(invalidation.ObservationIDs, observation.ObservationID) {
+		supersededScopeMismatch := isRuntimeSemanticCatalogScopeInvalidation(invalidation) && index < latestScopeMismatchForPrereq
+		if !supersededScopeMismatch && containsFreshnessString(invalidation.ObservationIDs, observation.ObservationID) {
 			return fmt.Errorf("%w: prerequisite %q reuses a retired owner observation", common.ErrConflict, prerequisiteID)
 		}
 		for _, dependency := range observation.Dependencies {
@@ -591,6 +749,18 @@ func containsFreshnessString(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+func isRuntimeSemanticCatalogScopeInvalidation(invalidation runtimecontract.RuntimePrerequisiteInvalidationRecord) bool {
+	return invalidation.Stale == nil &&
+		len(invalidation.InvalidatedDependencies) == 0 &&
+		len(invalidation.ResourceChanges) == 0 &&
+		invalidation.ReceiptHash == "" &&
+		invalidation.OperationID == "" &&
+		invalidation.RefreshDiagnostic != nil &&
+		invalidation.RefreshDiagnostic.OwnerModuleID == runtimecontract.RuntimeModuleOrchestrator &&
+		invalidation.RefreshDiagnostic.OriginalClass == "semantic_catalog_focus_scope" &&
+		invalidation.RefreshDiagnostic.OriginalCode == "semantic_catalog_focus_scope_mismatch"
 }
 
 func invalidatePrerequisiteObservationsForStale(facts runtimecontract.RuntimeFacts, stale runtimecontract.RuntimePrerequisiteStale) (runtimecontract.RuntimeFacts, []string, []string, []runtimecontract.RuntimeFreshnessDependency, error) {

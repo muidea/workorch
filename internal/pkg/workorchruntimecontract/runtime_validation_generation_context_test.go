@@ -122,4 +122,32 @@ func TestGenerationContextCannotEscapeOwnerRevisionOrPreparation(t *testing.T) {
 			}
 		})
 	}
+	protectedOnly := catalog.Clone()
+	protectedOnly.ValidationSurfaces[0].ProofRequirementPreparations = nil
+	protectedOnly.ValidationSurfaces[0].ProofApplicability = RuntimeValidationProofAuxiliary
+	protectedOnly.ValidationSurfaces[0].InputTargetOwnerModuleID = RuntimeModuleFile
+	protectedOnly.ValidationSurfaces[0].InputTargetRefs = []string{"workorch_validation/input_test.go"}
+	protectedOnly.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(protectedOnly)
+	if err := protectedOnly.Validate(); err != nil {
+		t.Fatalf("protected input surface rejected valid generation context: %v", err)
+	}
+	for _, scenario := range []string{"revision", "bytes", "empty input targets"} {
+		t.Run("protected/"+scenario, func(t *testing.T) {
+			bad := protectedOnly.Clone()
+			surface := &bad.ValidationSurfaces[0]
+			switch scenario {
+			case "revision":
+				surface.GenerationContext.ObservedRevision += "-drift"
+			case "bytes":
+				surface.GenerationContext.Files[0].Content += "modified"
+			case "empty input targets":
+				surface.InputTargetOwnerModuleID = ""
+				surface.InputTargetRefs = nil
+			}
+			bad.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(bad)
+			if bad.Validate() == nil {
+				t.Fatal("invalid protected-input observation admitted")
+			}
+		})
+	}
 }

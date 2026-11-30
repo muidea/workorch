@@ -17,6 +17,7 @@
 - 进程级执行观测只证明本次构建的交付实现被执行，仍须核对真实协议响应、错误路径与逐项语义断言；构建成功、子进程退出码或后端自身的结果均不能替代完整调用链证据。
 - 区分工程交付范围与当前 CWI harness：Stage 1/2 仅覆盖交付包（排除 `workorch_validation/`；当交付物尚无原生 `*_test.go` 时 0 个原生交付测试不阻塞进入 Stage 3，但存在空 `*_test.go` 或 `t.Skip` 仍直接拒绝），Stage 3 对已审当前 CWI harness 仅带 `-race` 单次执行并采集行为/执行证明。
 - 遵守环境边界 `processEnvironment=sanitized_allowlist_ephemeral_home` 与 `externalExecutionScope=local_workspace_only`：严禁把未放行宿主环境变量（如 `*_CI_*`、`GITHUB_TOKEN`）、`gh api` 等远程系统探测或远程 CI 运行结果当作本地可验证条件，也不得在本地缺失必需工具/LSP 二进制时通过 `t.Skip`、mock 替身或降级为尽力而为绕过失败；本地配置/静态结构校验与本地真实二进制/协议执行须保留全部必需失败拒绝语义，字面要求远程 CI 结果或未提供外部凭据的义务须明确报告未验证或阻塞。
+- 区分逐条派生验收义务与模板聚合交付入口核验：单条派生 CWI 只依据其自身独立准则及真实交付入口证据判定，不把全量交付入口聚合条件提前强加给单条派生义务。
 
 ## 评估输出
 

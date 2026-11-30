@@ -106,7 +106,7 @@ func TestEvidencePurposeAcceptanceCannotPassOnlySuccessorOrHistoricalChecks(t *t
 	}
 	current.SourceObligationChecks = checks
 	requirement := runtimeValidationProofRequirementForTest(t, i.DefinitionRevision, current, "", "mapped-recipe", nil)
-	if len(requirement.RequiredCheckRefs) != 4 || len(requirement.SourceObligationChecks) != 3 {
+	if len(requirement.RequiredCheckRefs) != 3 || len(requirement.SourceObligationChecks) != 3 {
 		t.Fatal("source conjunction did not reach ordinary validation requirement")
 	}
 	attestations := runtimeValidationCheckAttestationsForTest(requirement.RequiredCheckRefs)

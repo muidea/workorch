@@ -2387,3 +2387,21 @@ without normalizing or repeating complete catalog admission. Outbound execution
 uses that one selection for diagnostic scope and proof binding. New or changed
 catalog bodies still enter the canonical owner admission/transition; raw
 snapshot audit remains separate from committed reads.
+
+Validation proof compilation adopts a single current check contract: when
+`SourceObligationChecks` is non-empty, `CompileRuntimeValidationProofRequirements`
+requires only the exact per-obligation `workorch-obligation-check-*` entries without
+adding a duplicate synthetic `workorch-cwi-check-*` check (retaining
+`StableRuntimeCWIValidationCheckRef` only when `SourceObligationChecks` is empty).
+Shell `OperationAdmissibility` prerequisite requests are scoped to
+`RuntimeValidationCatalogScopeCoverageItems(aggregate)` (active CWI or focus/frontier);
+when focus advances to a CWI outside the acquired Shell catalog's `ValidationProofScope`,
+`NextRuntimeSemanticCatalogScopeGap` invalidates only that Shell catalog at zero
+recovery budget via `invalidateSemanticCatalogForFocusScope` (both during
+`RuntimeSemanticPlanningRequired` and for resumed bound focuses in
+`RuntimeSemanticPlanningSealed` prior to dispatch), and
+`NextRuntimeImplementationWorkScopeRequest` defers scope reservation until the
+refreshed catalog satisfies the current focus. Superseded
+`semantic_catalog_focus_scope_mismatch` invalidations do not permanently retire
+an observation on an unchanged workspace tree when focus returns to an earlier
+scope, while real stale and receipt invalidations remain strictly enforced.

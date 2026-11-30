@@ -102,6 +102,7 @@ func runtimeReviewedGitSnapshotSemanticDocument(document *runtimecontract.Runtim
 }
 
 func TestRuntimeReviewedGitTerminalSnapshotOwnerMainlineAndRestart(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectConjunction, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol, ValidationCount: 1, TerminalSnapshot: true, SnapshotInputSources: true}
 	baseline := runValidationInputReviewMainline(t, "consistent", "", options)
 	for _, cut := range []string{"before_material_seal", "after_material_seal", "after_result_persistence"} {
@@ -114,6 +115,7 @@ func TestRuntimeReviewedGitTerminalSnapshotOwnerMainlineAndRestart(t *testing.T)
 }
 
 func TestRuntimeReviewedGitTerminalSnapshotMultipleConsumerMainlineAndRestart(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectConjunction, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol, ValidationCount: 1, TerminalSnapshot: true, SnapshotInputSources: true, AdditionalTerminalSnapshotConsumer: true}
 	baseline := runValidationInputReviewMainline(t, "consistent", "", options)
 	for _, cut := range []string{"before_material_seal", "after_material_seal", "after_result_persistence"} {

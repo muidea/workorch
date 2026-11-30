@@ -25,7 +25,9 @@ func (c *authorityComponent) invalidateSemanticCatalogForFocusScope(ctx context.
 	if !found || current.PrerequisiteID != strings.TrimSpace(gap.PrerequisiteID) ||
 		current.ObservationID != strings.TrimSpace(gap.ObservationID) || current.OwnerModuleID != strings.TrimSpace(gap.OwnerModuleID) ||
 		current.CatalogSnapshotID != strings.TrimSpace(gap.CatalogSnapshotID) || current.FocusID != strings.TrimSpace(gap.FocusID) ||
-		!sameRuntimeTargetRefs(current.RequiredTargetRefs, gap.RequiredTargetRefs) {
+		current.EvidenceRevision != strings.TrimSpace(gap.EvidenceRevision) ||
+		!sameRuntimeTargetRefs(current.RequiredTargetRefs, gap.RequiredTargetRefs) ||
+		!sameCoverageIDs(normalizeCoverageIDs(current.RequiredValidationCoverageIDs), normalizeCoverageIDs(gap.RequiredValidationCoverageIDs)) {
 		return RuntimeAggregate{}, fmt.Errorf("%w: semantic catalog focus-scope gap does not match current authority", common.ErrConflict)
 	}
 	if aggregate.ActiveDispatch != nil || runtimeAggregateHasCurrentCandidateWork(aggregate) {
@@ -42,11 +44,15 @@ func (c *authorityComponent) invalidateSemanticCatalogForFocusScope(ctx context.
 	if err != nil {
 		return RuntimeAggregate{}, err
 	}
+	diagnosticMessage := "owner catalog target scope does not cover the current semantic focus"
+	if len(current.RequiredValidationCoverageIDs) != 0 {
+		diagnosticMessage = "owner catalog validation proof scope does not cover the current semantic focus"
+	}
 	diagnostic := runtimecontract.RuntimeOriginalDiagnostic{
 		SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
 		OwnerModuleID: runtimecontract.RuntimeModuleOrchestrator,
 		OriginalClass: "semantic_catalog_focus_scope", OriginalCode: "semantic_catalog_focus_scope_mismatch",
-		OriginalMessage: "owner catalog target scope does not cover the current semantic focus",
+		OriginalMessage: diagnosticMessage,
 		Signature:       signature, TargetRefs: append([]string(nil), current.RequiredTargetRefs...),
 		ExpectedRevision: current.CatalogSnapshotID, ObservedRevision: current.FocusID,
 	}

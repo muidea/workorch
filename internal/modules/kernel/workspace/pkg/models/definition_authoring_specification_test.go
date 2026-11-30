@@ -90,10 +90,10 @@ func TestAuthoringSpecificationPreservesSealedGoalAndAllItemSources(t *testing.T
 		change func(*GoalSpecification)
 	}{
 		{"dropped user requirement", func(s *GoalSpecification) { s.Obligations[1].DoDItemRefs = nil }},
-		{"downgraded template requirement", func(s *GoalSpecification) { s.Requirements[2].Required = false }},
-		{"relabelled template", func(s *GoalSpecification) { s.Requirements[2].SourceKind = GoalRequirementDerived }},
-		{"rewritten template text", func(s *GoalSpecification) { s.Obligations[2].Text = "弱化" }},
-		{"dropped generated item", func(s *GoalSpecification) { s.Obligations[3].DoDItemRefs = nil }},
+		{"downgraded template requirement", func(s *GoalSpecification) { s.Requirements[3].Required = false }},
+		{"relabelled template", func(s *GoalSpecification) { s.Requirements[3].SourceKind = GoalRequirementDerived }},
+		{"rewritten template text", func(s *GoalSpecification) { s.Obligations[3].Text = "弱化" }},
+		{"dropped generated item", func(s *GoalSpecification) { s.Obligations[2].DoDItemRefs = nil }},
 		{"lost original goal", func(s *GoalSpecification) { s.Requirements[0].Text = "另一目标" }},
 		{"optional requirement", func(s *GoalSpecification) { s.Requirements[3].Required = false }},
 		{"unverified mapping", func(s *GoalSpecification) { s.Verifications[2].Declaration = "" }},

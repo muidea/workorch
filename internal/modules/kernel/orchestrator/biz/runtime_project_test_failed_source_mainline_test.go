@@ -41,6 +41,7 @@ import (
 //     consistent -> ReopenImplementationWork fixes subject.go -> fresh validation
 //     and assessment satisfy CWI without deadlock or extra recovery calls.
 func TestDriveRuntimeProjectTestFailedSourceInputClosureAndOrphanIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hub := magicevent.NewHub(32)
 	t.Cleanup(func() { hub.Terminate(ctx) })

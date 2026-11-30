@@ -24,10 +24,10 @@ func TestDerivedAcceptancePreservesUserAndTemplateRequirements(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatalf("items=%+v err=%v", items, err)
 	}
-	if items[0].Text != input.AcceptanceRequirements[0] || items[1].Text != template.DoDItems[0] || items[2].Text != "派生条件" {
+	if items[0].Text != input.AcceptanceRequirements[0] || items[1].Text != "派生条件" || items[2].Text != template.DoDItems[0] {
 		t.Fatal("explicit requirements lost")
 	}
-	if items[0].SourceIdentity != input.InputHash() || items[1].SourceIdentity != proposal.TemplateSnapshotHash || items[2].SourceIdentity != proposal.ContentHash() {
+	if items[0].SourceIdentity != input.InputHash() || items[1].SourceIdentity != proposal.ContentHash() || items[2].SourceIdentity != proposal.TemplateSnapshotHash {
 		t.Fatal("source identity lost")
 	}
 	items[0].Text = "外部改写"

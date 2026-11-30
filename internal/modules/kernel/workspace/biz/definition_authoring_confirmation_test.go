@@ -86,7 +86,7 @@ func seedReviewedAuthoringConfirmationWithTemplate(t *testing.T, owners *fileDef
 			profiles := template.ContextHints.Map()["profileContracts"].(map[string]any)
 			declarations := profiles["generic"].(map[string]any)["evidenceRequirements"].([]any)
 			if len(declarations) > 1 {
-				sourceByRef := map[string]string{"derived-dod:user:000001": "dod-001", "derived-dod:template:000001": "dod-002", "derived-dod:generated:000001": "dod-003"}
+				sourceByRef := map[string]string{"derived-dod:user:000001": "dod-001", "derived-dod:generated:000001": "dod-002", "derived-dod:template:000001": "dod-003"}
 				for _, obligation := range proposal.Obligations {
 					if obligation.ID == verification.ObligationID && len(obligation.DoDItemRefs) == 1 {
 						verification.EvidenceRequirementID = sourceByRef[obligation.DoDItemRefs[0]]

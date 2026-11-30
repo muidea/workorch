@@ -56,7 +56,7 @@ func TestGoalExecutionProofSealsCompleteGoalANDOrdinaryOriginalChecks(t *testing
 	focus := RuntimeDefinitionFocus{ID: "ordinary", CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}, AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
 		EvidenceDeclarationRef: CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID), RequiredEvidenceKinds: []string{EvidenceKindValidation}, AcceptedStepKinds: []string{RuntimeBlockKindManagedValidationSession}}
 	reqs, err := CompileRuntimeValidationProofRequirements(i.DefinitionRevision, []RuntimeCoverageItem{item}, []RuntimeDefinitionFocus{focus})
-	if err != nil || len(reqs) != 1 || len(reqs[0].RequiredCheckRefs) != 4 || !reflect.DeepEqual(reqs[0].LineageAssertions, item.GoalExecutionAssertions) {
+	if err != nil || len(reqs) != 1 || len(reqs[0].RequiredCheckRefs) != 3 || !reflect.DeepEqual(reqs[0].LineageAssertions, item.GoalExecutionAssertions) {
 		t.Fatalf("ordinary AND Goal requirement: %v", err)
 	}
 	seed := RuntimeDefinitionSeed{DefinitionRevision: i.DefinitionRevision, SourceObligations: &i, CoverageItems: []RuntimeCoverageItem{item}}

@@ -146,6 +146,13 @@ func (a RuntimeOperationAdmissibilityAcquisition) ValidateForRequest(request Run
 				return fmt.Errorf("runtime Shell admissibility confirmed recipe %q without a ready surface", recipe.ID)
 			}
 		}
+		if len(request.ValidationRecipes) > 0 {
+			if inventory.ValidationProofScope == nil || !sameCoverageWorkItemIDs(normalizeCoverageWorkItemIDs(inventory.ValidationProofScope.CoverageWorkItemIDs), RuntimeValidationProofRequirementCoverageIDs(request.ValidationProofRequirements)) {
+				return fmt.Errorf("runtime Shell admissibility validation proof scope does not match requested proof requirements")
+			}
+		} else if inventory.ValidationProofScope != nil {
+			return fmt.Errorf("runtime Shell admissibility validation proof scope requires declared validation recipes")
+		}
 	}
 	if err := ValidateRuntimeValidationProofRequirementCatalogApplicability(request.ValidationProofRequirements, []RuntimeOperationAdmissibility{inventory}); err != nil {
 		return err
@@ -185,10 +192,21 @@ func validateRuntimeValidationProofRequirementCatalogApplicability(requirements 
 		if catalog.OwnerModuleID != RuntimeModuleShell || !runtimeOperationAdmissibilityKindsContain(catalog.OperationKinds, RuntimeBlockKindManagedValidationSession) {
 			continue
 		}
+		catalogRequested := requested
+		if catalog.ValidationProofScope != nil {
+			catalogRequested = make([]RuntimeValidationProofRequirement, 0, len(catalog.ValidationProofScope.CoverageWorkItemIDs))
+			for _, coverageID := range catalog.ValidationProofScope.CoverageWorkItemIDs {
+				requirement, found := RuntimeValidationProofRequirementForCoverage(requested, coverageID)
+				if !found {
+					return fmt.Errorf("runtime validation owner catalog proof scope references undeclared coverage %q", coverageID)
+				}
+				catalogRequested = append(catalogRequested, requirement)
+			}
+		}
 		for _, surface := range catalog.ValidationSurfaces {
 			seenSurfaceRequirements := make(map[string]struct{}, len(surface.ProofRequirementBindings)+len(surface.ProofRequirementPreparations))
 			for _, binding := range surface.ProofRequirementBindings {
-				requirement, found := RuntimeValidationProofRequirementForCoverage(requested, binding.CoverageWorkItemID)
+				requirement, found := RuntimeValidationProofRequirementForCoverage(catalogRequested, binding.CoverageWorkItemID)
 				if !found || requirement.Hash != binding.RequirementHash || requirement.DefinitionRevision != binding.DefinitionRevision ||
 					requirement.DeclarationRef != binding.DeclarationRef || binding.ValidationRecipeID != surface.ID ||
 					(requirement.ValidationRecipeID != "" && requirement.ValidationRecipeID != binding.ValidationRecipeID) ||
@@ -199,7 +217,7 @@ func validateRuntimeValidationProofRequirementCatalogApplicability(requirements 
 				seenSurfaceRequirements[binding.RequirementHash] = struct{}{}
 			}
 			for _, preparation := range surface.ProofRequirementPreparations {
-				requirement, found := RuntimeValidationProofRequirementForCoverage(requested, preparation.CoverageWorkItemID)
+				requirement, found := RuntimeValidationProofRequirementForCoverage(catalogRequested, preparation.CoverageWorkItemID)
 				if len(preparation.SourceObligationChecks) != 0 && !reflect.DeepEqual(preparation.SourceObligationChecks, requirement.SourceObligationChecks) {
 					return fmt.Errorf("validation preparation source checks drifted from original requirement")
 				}
@@ -217,14 +235,14 @@ func validateRuntimeValidationProofRequirementCatalogApplicability(requirements 
 				seenSurfaceRequirements[preparation.RequirementHash] = struct{}{}
 			}
 			for _, unavailable := range surface.ProofRequirementUnavailabilities {
-				requirement, found := RuntimeValidationProofRequirementForCoverage(requested, unavailable.Requirement.CoverageWorkItemID)
+				requirement, found := RuntimeValidationProofRequirementForCoverage(catalogRequested, unavailable.Requirement.CoverageWorkItemID)
 				if unavailable.Validate() != nil || !found || requirement.Hash != unavailable.Requirement.Hash || unavailable.ValidationRecipeID != surface.ID ||
 					(surface.RequireExactRecipeSelection && requirement.ValidationRecipeID != surface.ID) {
 					return fmt.Errorf("runtime validation owner catalog published undeclared proof unavailability %q", unavailable.Requirement.Hash)
 				}
 				seenSurfaceRequirements[requirement.Hash] = struct{}{}
 			}
-			for _, requirement := range requested {
+			for _, requirement := range catalogRequested {
 				if requirement.ValidationRecipeID != "" && requirement.ValidationRecipeID != surface.ID {
 					continue
 				}

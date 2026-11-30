@@ -551,6 +551,7 @@ func withHistoricalSuspensionSource(t *testing.T, b runtimecontract.RuntimeBoots
 }
 
 func TestDriveRuntimeUnboundImplementationWorkYieldsToStalePredecessorAndResumes(t *testing.T) {
+	t.Parallel()
 	var baseline int64
 	for _, cut := range []string{"uninterrupted", "after_yield", "after_revalidation"} {
 		t.Run(cut, func(t *testing.T) {

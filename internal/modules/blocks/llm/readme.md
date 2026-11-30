@@ -498,3 +498,7 @@ input 由 frozen diagnosticSources 中的 sourceIndex 解析到原 sourceRef 后
 无顺序语义的 input/proof-consumer/dependency/supporting ref 集合先拒绝空白、外来值及重复，再在 detached typed
 投影中规范排序；原 provider 文档保全。独立 wire／review 问题按现有32项上限一并反馈，超界显式报告，
 不新增请求尝试或改变 frozen transaction。该协议收口不证明 native cached tokens、费用或真实模型稳定性收益。
+
+在 C3 语义输出指令（`PurposeChoiceOnly` 与 `ProofBatch` 的 `inputRevision` 路径，不改动 C0 合同段以保持 `C0～C2`
+`stablePrefixHash` 固定）中，明确要求模型在同一 `inputRevision` 针对同一输入目标报告多项 `conflict` 或结构诊断时，
+在 `MaxPostimageBytes` 约束内一次性整合修正全部已报告问题，不逐条拆分成多轮碎片化微修。

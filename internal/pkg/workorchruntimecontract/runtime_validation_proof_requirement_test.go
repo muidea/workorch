@@ -370,7 +370,8 @@ func TestShellAdmissibilityAcquisitionRejectsDuplicateProofAuthorityBeforeNormal
 		PrerequisiteID: request.PrerequisiteID, OwnerModuleID: RuntimeModuleShell,
 		OperationKinds: []string{RuntimeBlockKindManagedValidationSession}, ValidationRecipeRefs: []string{recipe.ID},
 		ValidationRecipes: []RuntimeValidationRecipe{recipe}, ValidationSurfaces: []RuntimeValidationSurface{surface},
-		ObservedRevision: "shell-policy-acquisition-v1",
+		ValidationProofScope: &RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: RuntimeValidationProofRequirementCoverageIDs(request.ValidationProofRequirements)},
+		ObservedRevision:     "shell-policy-acquisition-v1",
 	}
 	catalog.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(catalog)
 	observation := RuntimePrerequisiteObservation{
@@ -418,5 +419,212 @@ func TestShellAdmissibilityAcquisitionRejectsDuplicateProofAuthorityBeforeNormal
 	}
 	if err := ValidateRuntimeOperationAdmissibilities([]RuntimeOperationAdmissibility{catalog, catalog}); err == nil || !strings.Contains(err.Error(), "duplicates prerequisite") {
 		t.Fatalf("duplicate RuntimeFacts catalog error = %v", err)
+	}
+}
+
+func TestCompileRuntimeValidationProofRequirementsSkipsSyntheticCWICheckWhenSourceObligationChecksPresent(t *testing.T) {
+	sourceCheck := RuntimeSourceObligationCheck{
+		InventoryHash:  "sha256:inv-1",
+		ObligationID:   "obl-1",
+		RequirementID:  "req-1",
+		VerificationID: "ver-1",
+		Criterion:      "source obligation check avoids synthetic duplicate",
+		Declaration:    "verified via source obligation check",
+	}
+	sourceCheck.CheckRef = StableRuntimeSourceObligationCheckRef("def-v1", "cwi-with-source", sourceCheck)
+	itemWithSource := RuntimeCoverageItem{
+		ID:                     "cwi-with-source",
+		SliceID:                "slice-1",
+		SourceScope:            "dodItem",
+		SourceID:               "dod-001",
+		TargetText:             "source obligation check avoids synthetic duplicate",
+		SourceObligationChecks: []RuntimeSourceObligationCheck{sourceCheck},
+	}
+	itemWithoutSource := RuntimeCoverageItem{
+		ID:          "cwi-no-source",
+		SliceID:     "slice-2",
+		SourceScope: "dodItem",
+		SourceID:    "dod-002",
+		TargetText:  "fallback synthetic cwi check when source obligation checks empty",
+	}
+	focusFor := func(item RuntimeCoverageItem) RuntimeDefinitionFocus {
+		return RuntimeDefinitionFocus{
+			ID: "focus-" + string(item.ID), SliceID: item.SliceID,
+			AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{item.ID},
+			RequiredEvidenceKinds:  []string{EvidenceKindValidation},
+			AcceptedStepKinds:      []string{RuntimeBlockKindManagedValidationSession},
+			RequireClaimEvidence:   true,
+			EvidenceDeclarationRef: CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID),
+			ValidationRecipeID:     "recipe/project-test",
+		}
+	}
+	reqs, err := CompileRuntimeValidationProofRequirements(
+		"def-v1",
+		[]RuntimeCoverageItem{itemWithSource, itemWithoutSource},
+		[]RuntimeDefinitionFocus{focusFor(itemWithSource), focusFor(itemWithoutSource)},
+	)
+	if err != nil {
+		t.Fatalf("compile validation proof requirements: %v", err)
+	}
+	if len(reqs) != 2 {
+		t.Fatalf("len(reqs) = %d, want 2", len(reqs))
+	}
+	syntheticWithSource := StableRuntimeCWIValidationCheckRef("def-v1", itemWithSource)
+	syntheticWithoutSource := StableRuntimeCWIValidationCheckRef("def-v1", itemWithoutSource)
+	for _, req := range reqs {
+		switch req.CoverageWorkItemID {
+		case itemWithSource.ID:
+			if containsString(req.RequiredCheckRefs, syntheticWithSource) {
+				t.Fatalf("unexpected synthetic CWI check %q when SourceObligationChecks populated: %+v", syntheticWithSource, req.RequiredCheckRefs)
+			}
+			if !containsString(req.RequiredCheckRefs, itemWithSource.SourceObligationChecks[0].CheckRef) {
+				t.Fatalf("missing source obligation check ref in %+v", req.RequiredCheckRefs)
+			}
+		case itemWithoutSource.ID:
+			if !containsString(req.RequiredCheckRefs, syntheticWithoutSource) {
+				t.Fatalf("missing synthetic CWI check %q when SourceObligationChecks empty: %+v", syntheticWithoutSource, req.RequiredCheckRefs)
+			}
+		}
+	}
+}
+
+func TestValidationProofCatalogScopeHashesCloneAndEnforcesScopedApplicability(t *testing.T) {
+	item1 := RuntimeCoverageItem{ID: "cwi-scope-1", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-001", TargetText: "scope behavior 1"}
+	item2 := RuntimeCoverageItem{ID: "cwi-scope-2", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-002", TargetText: "scope behavior 2"}
+	req1 := runtimeValidationProofRequirementForTest(t, "def-scope", item1, "", "recipe/scope", nil)
+	req2 := runtimeValidationProofRequirementForTest(t, "def-scope", item2, "", "recipe/scope", nil)
+	allReqs := []RuntimeValidationProofRequirement{req1, req2}
+
+	recipe := RuntimeValidationRecipe{ID: "recipe/scope", Command: "go", Args: []string{"test", "./..."}}
+	manifestObs := RuntimePrerequisiteObservation{
+		PrerequisiteID: "manifest-scope", Kind: PrerequisiteKindManifest, OwnerModuleID: RuntimeModuleFile,
+		ContentHash: "tree-scope", Dependencies: []RuntimeFreshnessDependency{{
+			Domain: RuntimeResourceWorkspaceTree, OwnerModuleID: RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree-scope",
+		}},
+	}
+	manifestObs.ObservationID = StableRuntimePrerequisiteObservationID(manifestObs)
+	manifestBinding := RuntimeWorkspaceManifestBinding{
+		Manifest:    WorkspaceManifest{Revision: "tree-scope", TargetRefs: []string{"go.mod", "main_test.go"}},
+		Observation: manifestObs,
+	}
+
+	makeCatalog := func(scope *RuntimeValidationProofCatalogScope, reqs []RuntimeValidationProofRequirement, surface RuntimeValidationSurface) RuntimeOperationAdmissibility {
+		c := RuntimeOperationAdmissibility{
+			PrerequisiteID: "admissibility-scope", OwnerModuleID: RuntimeModuleShell,
+			OperationKinds:       []string{RuntimeBlockKindManagedValidationSession},
+			ValidationRecipes:    []RuntimeValidationRecipe{recipe},
+			ValidationSurfaces:   []RuntimeValidationSurface{surface},
+			ValidationProofScope: scope,
+			ObservedRevision:     "shell-policy-scope-v1",
+		}
+		if surface.ProofApplicability == RuntimeValidationProofDirect || surface.ProofApplicability == RuntimeValidationProofAuxiliary {
+			c.ValidationRecipeRefs = []string{recipe.ID}
+		}
+		c.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(c)
+		return c
+	}
+
+	emptySurface := RuntimeValidationSurface{
+		ID: recipe.ID, OwnerModuleID: RuntimeModuleShell, OperationKind: RuntimeBlockKindManagedValidationSession,
+		Readiness: RuntimeValidationSurfaceReady, InputSchemaHash: "schema/scope", InputBindingRef: "input/scope",
+		ProofApplicability: RuntimeValidationProofNotDeclared, EffectScope: RuntimeEffectEphemeralSession,
+		IdempotencyClass: RuntimeOperationIdempotencyAtMostOnce,
+	}
+	surface1 := bindRuntimeValidationSurfaceForTest(emptySurface, req1)
+	surface12 := bindRuntimeValidationSurfaceForTest(emptySurface, req1)
+	binding2, _ := RuntimeValidationProofRequirementBindingForRecipe(req2, recipe.ID, RuntimeValidationCheckAttestationBinding{
+		RequiredCheckRef: req2.RequiredCheckRefs[0], ObservationProtocolRef: "test/owner-native-validation/v1", NativeCheckRef: "native-check-2",
+	})
+	surface12.ProofRequirementBindings = append(surface12.ProofRequirementBindings, binding2)
+	surface12.CheckRefs = append(surface12.CheckRefs, req2.RequiredCheckRefs...)
+
+	catNil := makeCatalog(nil, nil, emptySurface)
+	catEmpty := makeCatalog(&RuntimeValidationProofCatalogScope{}, nil, emptySurface)
+	catOne := makeCatalog(&RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-scope-1"}}, []RuntimeValidationProofRequirement{req1}, surface1)
+	catBoth := makeCatalog(&RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-scope-1", "cwi-scope-2"}}, allReqs, surface12)
+
+	if catNil.SnapshotID == catEmpty.SnapshotID || catEmpty.SnapshotID == catOne.SnapshotID || catOne.SnapshotID == catBoth.SnapshotID {
+		t.Fatalf("expected distinct SnapshotIDs across nil/empty/scoped catalogs: nil=%s empty=%s one=%s both=%s", catNil.SnapshotID, catEmpty.SnapshotID, catOne.SnapshotID, catBoth.SnapshotID)
+	}
+	if clonedEmpty := cloneRuntimeOperationAdmissibilityRaw(catEmpty); clonedEmpty.ValidationProofScope == nil || len(clonedEmpty.ValidationProofScope.CoverageWorkItemIDs) != 0 {
+		t.Fatalf("raw clone lost non-nil empty ValidationProofScope: %+v", clonedEmpty.ValidationProofScope)
+	}
+	if clonedNil := cloneRuntimeOperationAdmissibilityRaw(catNil); clonedNil.ValidationProofScope != nil {
+		t.Fatalf("raw clone invented non-nil ValidationProofScope: %+v", clonedNil.ValidationProofScope)
+	}
+	if storedEmpty := snapshotRuntimeOperationAdmissibilityFromStored(catEmpty); storedEmpty.ValidationProofScope == nil || len(storedEmpty.ValidationProofScope.CoverageWorkItemIDs) != 0 {
+		t.Fatalf("stored snapshot lost non-nil empty ValidationProofScope: %+v", storedEmpty.ValidationProofScope)
+	}
+
+	// Raw duplicate / empty coverage ID must be rejected prior to normalization.
+	rawDup := catOne.Clone()
+	rawDup.ValidationProofScope = &RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-scope-1", "cwi-scope-1"}}
+	rawDup.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(rawDup)
+	if err := rawDup.Validate(); err == nil {
+		t.Fatal("duplicate CWI ID in ValidationProofScope was accepted")
+	}
+	nonShell := RuntimeOperationAdmissibility{
+		PrerequisiteID: "admissibility-file", OwnerModuleID: RuntimeModuleFile,
+		OperationKinds:       []string{StepKindFileRead},
+		ValidationProofScope: &RuntimeValidationProofCatalogScope{},
+		ObservedRevision:     "file-policy-v1",
+	}
+	nonShell.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(nonShell)
+	if err := nonShell.Validate(); err == nil {
+		t.Fatal("non-Shell catalog accepted ValidationProofScope")
+	}
+
+	// Scoped empty & subset catalogs pass full Definition applicability and history validation.
+	if err := ValidateRuntimeValidationProofRequirementCatalogHistory(allReqs, []RuntimeOperationAdmissibility{catOne}, []RuntimeOperationAdmissibility{catEmpty, catBoth}); err != nil {
+		t.Fatalf("scoped applicability/history rejected valid catalogs: %v", err)
+	}
+	// Out-of-scope binding leakage is rejected even though req2 exists in allReqs.
+	leaked := makeCatalog(&RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-scope-1"}}, []RuntimeValidationProofRequirement{req1}, surface12)
+	if err := ValidateRuntimeValidationProofRequirementCatalogApplicability(allReqs, []RuntimeOperationAdmissibility{leaked}); err == nil {
+		t.Fatal("out-of-scope binding leakage accepted")
+	}
+	// Omitting an in-scope requirement is rejected.
+	omitted := makeCatalog(&RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-scope-1", "cwi-scope-2"}}, allReqs, surface1)
+	if err := ValidateRuntimeValidationProofRequirementCatalogApplicability(allReqs, []RuntimeOperationAdmissibility{omitted}); err == nil {
+		t.Fatal("omitted in-scope requirement accepted")
+	}
+	// Undeclared coverage identity inside ValidationProofScope is rejected.
+	undeclared := makeCatalog(&RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-undeclared"}}, nil, emptySurface)
+	if err := ValidateRuntimeValidationProofRequirementCatalogApplicability(allReqs, []RuntimeOperationAdmissibility{undeclared}); err == nil {
+		t.Fatal("undeclared coverage in ValidationProofScope accepted")
+	}
+
+	// ValidateForRequest rejects missing or mismatched ValidationProofScope.
+	reqScope := RuntimeOperationAdmissibilityRequest{
+		WorkspaceID: "ws-scope", RunID: "run-scope", AuthoritySnapshotID: "auth-scope",
+		PrerequisiteID: "admissibility-scope", OwnerModuleID: RuntimeModuleShell,
+		WorkspaceDeliverableDirectory: t.TempDir(), RequiredKinds: []string{RuntimeBlockKindManagedValidationSession},
+		ValidationRecipes: []RuntimeValidationRecipe{recipe}, ValidationProofRequirements: []RuntimeValidationProofRequirement{req1},
+		WorkspaceManifestBinding: manifestBinding, MaxItems: 4,
+	}
+	makeObs := func(cat RuntimeOperationAdmissibility) RuntimePrerequisiteObservation {
+		o := RuntimePrerequisiteObservation{
+			PrerequisiteID: reqScope.PrerequisiteID, Kind: PrerequisiteKindOperationAdmissibility, OwnerModuleID: RuntimeModuleShell,
+			ContentHash: cat.SnapshotID, Dependencies: []RuntimeFreshnessDependency{
+				{Domain: RuntimeResourceOwnerCatalog, OwnerModuleID: RuntimeModuleShell, SubjectRef: "shell_runtime_policy", Revision: cat.ObservedRevision},
+				{Domain: RuntimeResourceWorkspaceTree, OwnerModuleID: RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: manifestBinding.Manifest.Revision},
+			},
+		}
+		o.ObservationID = StableRuntimePrerequisiteObservationID(o)
+		return o
+	}
+	validAcq := RuntimeOperationAdmissibilityAcquisition{
+		WorkspaceID: reqScope.WorkspaceID, RunID: reqScope.RunID, AuthoritySnapshotID: reqScope.AuthoritySnapshotID,
+		Admissibility: catOne, Observation: makeObs(catOne),
+	}
+	if err := validAcq.ValidateForRequest(reqScope); err != nil {
+		t.Fatalf("valid scoped acquisition failed: %v", err)
+	}
+	wrongScopeAcq := validAcq
+	wrongScopeAcq.Admissibility = catEmpty
+	wrongScopeAcq.Observation = makeObs(catEmpty)
+	if err := wrongScopeAcq.ValidateForRequest(reqScope); err == nil {
+		t.Fatal("mismatched ValidationProofScope accepted by ValidateForRequest")
 	}
 }

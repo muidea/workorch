@@ -17,6 +17,7 @@ import (
 // Actual File/Shell/Run/Result/Workspace owners, scripted provider only. No
 // synthetic repair receipt, coverage fact or input mutation is injected.
 func TestDriveRuntimeInputReviewRevisionRealEffectAndFreshValidation(t *testing.T) {
+	t.Parallel()
 	baseline := runValidationInputReviewMainline(t, "input_revision", "")
 	for _, cut := range []string{"after_input_revision_retirement", "after_input_revision_receipt"} {
 		t.Run(cut, func(t *testing.T) {
@@ -28,6 +29,7 @@ func TestDriveRuntimeInputReviewRevisionRealEffectAndFreshValidation(t *testing.
 }
 
 func TestDriveRuntimeInputReviewRevisionRepeatedStateExhaustion(t *testing.T) {
+	t.Parallel()
 	baseline := runValidationInputReviewMainline(t, "input_revision_cycle", "")
 	if got := runValidationInputReviewMainline(t, "input_revision_cycle", "after_input_revision_receipt"); got != baseline {
 		t.Fatalf("restart reset physical state guard: %d != %d", got, baseline)
@@ -328,6 +330,7 @@ func (r *inputStructureCheckingRepository) save(ctx context.Context, a runtime.R
 // consumers use the same bounded revision lane as conflicts. The File effect
 // must precede a fresh subject/review and ordinary Shell validation.
 func TestDriveRuntimeCompositeCoverageOmissionRevisionAndRecovery(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectConjunction, ValidationCount: 1, SourceObligations: true, DeliveryGuard: true, ReverseProofConsumerRefs: true}
 	baseline := runValidationInputReviewMainline(t, "input_revision_omission", "", options)
 	for _, cut := range []string{"after_review_document", "after_input_revision_retirement", "after_input_revision_receipt", "after_review_binding", "after_project_receipt"} {
@@ -354,6 +357,7 @@ func runtimeLongInputRevisionMarkers() string {
 	return result.String()
 }
 func TestDriveRuntimeTwelveInputRevisionsReachFreshValidationAcrossRecovery(t *testing.T) {
+	t.Parallel()
 	// Recover after the eighth real receipt, then reach twelve, a fresh
 	// independent review, ordinary validation, assessment and all owner ACKs.
 	// The provider fixture independently rejects duplicate logical calls.
@@ -361,6 +365,7 @@ func TestDriveRuntimeTwelveInputRevisionsReachFreshValidationAcrossRecovery(t *t
 }
 
 func TestDriveRuntimeInputRevisionsConsumeOriginalCapabilityBudget(t *testing.T) {
+	t.Parallel()
 	baseline := runValidationInputReviewMainline(t, "input_revision_budget", "")
 	if got := runValidationInputReviewMainline(t, "input_revision_budget", "after_input_revision_receipt"); got != baseline {
 		t.Fatalf("restart reset actual budget: %d != %d", got, baseline)
@@ -368,6 +373,7 @@ func TestDriveRuntimeInputRevisionsConsumeOriginalCapabilityBudget(t *testing.T)
 }
 
 func TestDriveRuntimeStructuralInputRevisionRealOwnersAndRecovery(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterConjunctiveEntrypoint, ValidationCount: 1}
 	baseline := runValidationInputReviewMainline(t, "input_revision_structure", "", options)
 	for _, cut := range []string{"after_input_revision_retirement", "after_input_revision_receipt"} {
@@ -380,6 +386,7 @@ func TestDriveRuntimeStructuralInputRevisionRealOwnersAndRecovery(t *testing.T) 
 }
 
 func TestDriveRuntimeInputPostimageRejectsBeforeWriteAndRecoversCorrection(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterConjunctiveEntrypoint, ValidationCount: 1, InvalidRevisionCandidate: true}
 	baseline := runValidationInputReviewMainline(t, "input_revision_structure", "", options)
 	if got := runValidationInputReviewMainline(t, "input_revision_structure", "after_input_structure_rejection", options); got != baseline {
@@ -388,6 +395,7 @@ func TestDriveRuntimeInputPostimageRejectsBeforeWriteAndRecoversCorrection(t *te
 }
 
 func TestDriveRuntimeInputCorpusCapacityCorrectionAndRecovery(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, ValidationCount: 1, InvalidRevisionCandidate: true, NearCapacityRevisionCandidate: true}
 	baseline := runValidationInputReviewMainline(t, "input_revision", "", options)
 	for _, cut := range []string{"after_input_structure_rejection", "after_input_revision_receipt"} {
@@ -440,6 +448,7 @@ func runtimeSnapshotGrowthReplacement() string {
 	return `!="4"` + " /*" + strings.Repeat("x", 72001-64733-5) + "*/"
 }
 func TestDriveRuntimeInputRevisionCrossesReadBoundaryAndRecovers(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, ValidationCount: 1, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}
 	baseline := runValidationInputReviewMainline(t, "input_revision_growth", "", options)
 	for _, cut := range []string{"after_input_revision_receipt", "after_input_revision_retirement", "after_project_receipt", "after_result_persistence"} {
@@ -456,6 +465,7 @@ func TestDriveRuntimeInputRevisionCrossesReadBoundaryAndRecovers(t *testing.T) {
 // effect, fresh content-bound review, ordinary validation and assessment. This is
 // an input-review transaction, not attribution inferred from a failed assertion.
 func TestDriveRuntimeDeclaredArithmeticInputConflictAndRecovery(t *testing.T) {
+	t.Parallel()
 	baseline := runValidationInputReviewMainline(t, "input_revision_numeric", "")
 	if got := runValidationInputReviewMainline(t, "input_revision_numeric", "after_input_revision_receipt"); got != baseline {
 		t.Fatalf("recovery repeated provider calls: %d != %d", got, baseline)
@@ -465,6 +475,7 @@ func TestDriveRuntimeDeclaredArithmeticInputConflictAndRecovery(t *testing.T) {
 // Real failed Shell receipt -> new independent review -> protected File input
 // maintenance -> fresh all-of validation/assessment -> ordered owner closeout.
 func TestDriveRuntimeFailedValidationInputRevisionAndRecovery(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, ValidationCount: 1, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}
 	baseline := runValidationInputReviewMainline(t, "input_revision_after_failure", "", options)
 	for _, cut := range []string{"after_failure_input_review_open", "after_failure_input_review_document", "after_input_revision_receipt"} {
@@ -524,6 +535,7 @@ func assertFailureInputReviewCommittedResult(t *testing.T, a runtime.RuntimeAggr
 }
 
 func TestDriveRuntimeInputCorpusCapacityCorrectionRemainsBounded(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, ValidationCount: 1, InvalidRevisionCandidate: true, NearCapacityRevisionCandidate: true, RepeatInvalidRevisionCandidate: true}
 	baseline := runValidationInputReviewMainline(t, "input_revision", "", options)
 	if got := runValidationInputReviewMainline(t, "input_revision", "after_input_structure_rejection", options); got != baseline {

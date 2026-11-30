@@ -32,9 +32,19 @@ func configurationDoDItems(w *workspace.Workspace, t *workspace.WorkspaceTemplat
 	}
 	if w.DefinitionAuthoring != nil {
 		r := w.DefinitionAuthoring
-		// Configuration compilation also runs before derivation. Template ordinals
-		// depend only on the exact input's user items, never generated tail items.
-		p := workspace.DefinitionDerivedAcceptance{AuthoringInputHash: r.Input.InputHash(), TemplateSnapshotHash: workspace.WorkspaceTemplateSnapshotHash(t), AdditionalItems: []string{}}
+		inputHash := r.Input.InputHash()
+		templateHash := workspace.WorkspaceTemplateSnapshotHash(t)
+		for i := len(r.DerivationRequests) - 1; i >= 0; i-- {
+			d := r.DerivationRequests[i]
+			if d.Proposal == nil || d.FailureCode != "" {
+				continue
+			}
+			if d.Proposal.AuthoringInputHash == inputHash && d.Proposal.TemplateSnapshotHash == templateHash {
+				return d.Proposal.CandidateItems(r.Input, t)
+			}
+		}
+		// Pre-derivation configuration preview has no derived items yet.
+		p := workspace.DefinitionDerivedAcceptance{AuthoringInputHash: inputHash, TemplateSnapshotHash: templateHash, AdditionalItems: []string{}}
 		return p.CandidateItems(r.Input, t)
 	}
 	if w.StartupInput != nil || w.ActivationAdmission != nil || len(w.DefinitionAdmissionCandidates) != 0 {

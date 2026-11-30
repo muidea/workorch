@@ -104,7 +104,8 @@ func TestShellValidationAdmissibilityRequiresAndPreservesFileManifestBinding(t *
 			ProofApplicability: RuntimeValidationProofAuxiliary, EffectScope: RuntimeEffectEphemeralSession,
 			IdempotencyClass: RuntimeOperationIdempotencyAtMostOnce,
 		}},
-		ObservedRevision: "shell-policy-1",
+		ValidationProofScope: &RuntimeValidationProofCatalogScope{},
+		ObservedRevision:     "shell-policy-1",
 	}
 	inventory.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(inventory)
 	observation := RuntimePrerequisiteObservation{
@@ -175,7 +176,8 @@ func TestShellValidationAdmissibilityAcceptsOnlyOwnerResolutionOfAdapterDeclarat
 			ProofApplicability: RuntimeValidationProofAuxiliary, EffectScope: RuntimeEffectEphemeralSession,
 			IdempotencyClass: RuntimeOperationIdempotencyAtMostOnce,
 		}},
-		ObservedRevision: "shell-policy-adapter",
+		ValidationProofScope: &RuntimeValidationProofCatalogScope{},
+		ObservedRevision:     "shell-policy-adapter",
 	}
 	inventory.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(inventory)
 	observation := RuntimePrerequisiteObservation{

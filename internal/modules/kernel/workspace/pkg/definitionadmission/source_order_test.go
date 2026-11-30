@@ -14,7 +14,7 @@ func TestSpecificationDoDSourcesPreservesConfirmationAfterImageOrder(t *testing.
 		{CandidateItemRef: "derived-dod:user:000001"},
 	}
 	mapping, ok := specificationDoDSources(items)
-	if !ok || mapping[items[3].CandidateItemRef] != "dod-001" || mapping[items[2].CandidateItemRef] != "dod-002" || mapping[items[1].CandidateItemRef] != "dod-003" || mapping[items[0].CandidateItemRef] != "dod-004" {
+	if !ok || mapping[items[3].CandidateItemRef] != "dod-001" || mapping[items[2].CandidateItemRef] != "dod-002" || mapping[items[0].CandidateItemRef] != "dod-003" || mapping[items[1].CandidateItemRef] != "dod-004" {
 		t.Fatalf("confirmation after-image source mapping = %v (ok=%t)", mapping, ok)
 	}
 	items[3].CandidateItemRef = "derived-dod:user:000003"

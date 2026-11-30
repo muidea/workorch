@@ -11,6 +11,7 @@ import (
 )
 
 func TestRuntimeReviewedInputSnapshotSourcesOwnerMainlineAndRestart(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterConjunctiveEntrypoint, ValidationCount: 1,
 		ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol, SourceObligations: true, SnapshotInputSources: true}
 	baseline := runValidationInputReviewMainline(t, "consistent", "", options)

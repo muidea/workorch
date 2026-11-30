@@ -19,6 +19,7 @@ import (
 // provider 为脚本替身；准备、评审输入、dispatch、File/Shell 执行、文件型 Run CAS、
 // 原回执查询与 Workspace 目录读取均使用现有真实 owner。不是公开 authoring 或 fresh-process 验收。
 func TestDriveRuntimeProjectConjunctionOwnerMainline(t *testing.T) {
+	t.Parallel()
 	options := validationInputReviewMainlineOptions{Adapter: shellcommon.ValidationRecipeAdapterProjectConjunction, ValidationCount: 1, ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol, SourceObligations: true}
 	baseline := runValidationInputReviewMainline(t, "consistent", "", options)
 	var failureBaseline int64

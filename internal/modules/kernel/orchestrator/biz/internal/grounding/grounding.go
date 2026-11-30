@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -85,6 +86,43 @@ func CatalogCoversFocusTargets(catalog runtimecontract.RuntimeOperationAdmissibi
 		}
 	}
 	return false
+}
+
+// CatalogCoversValidationProofScope reports whether a managed-validation catalog
+// with a bounded ValidationProofScope already covers every required CWI ID.
+// Catalogs without ValidationProofScope or managed-validation capability do not
+// participate in proof-scope narrowing and therefore return true.
+func CatalogCoversValidationProofScope(catalog runtimecontract.RuntimeOperationAdmissibility, required []common.CoverageWorkItemID) bool {
+	if len(required) == 0 || catalog.ValidationProofScope == nil {
+		return true
+	}
+	managedValidation := false
+	for _, kind := range catalog.OperationKinds {
+		if runtimecontract.CanonicalRuntimeBlockKind(kind) == runtimecontract.RuntimeBlockKindManagedValidationSession {
+			managedValidation = true
+			break
+		}
+	}
+	if !managedValidation {
+		return true
+	}
+	have := make(map[common.CoverageWorkItemID]struct{}, len(catalog.ValidationProofScope.CoverageWorkItemIDs))
+	for _, id := range catalog.ValidationProofScope.CoverageWorkItemIDs {
+		id = common.CoverageWorkItemID(strings.TrimSpace(string(id)))
+		if id != "" {
+			have[id] = struct{}{}
+		}
+	}
+	for _, id := range required {
+		id = common.CoverageWorkItemID(strings.TrimSpace(string(id)))
+		if id == "" {
+			continue
+		}
+		if _, found := have[id]; !found {
+			return false
+		}
+	}
+	return true
 }
 
 // CurrentOperationAdmissibility returns the valid current catalog for the

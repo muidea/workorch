@@ -59,7 +59,7 @@ func TestTemplateProofSourcesResolveExactOriginalItemsAcrossUserOffsets(t *testi
 					if !reflect.DeepEqual(r.RequiredEvidenceKinds, []string{"validation"}) {
 						t.Fatal("guard replaced ordinary validation")
 					}
-					if r.ID != fmt.Sprintf("dod-%03d", users+1) && r.ID != fmt.Sprintf("dod-%03d", users+3) && r.ID != fmt.Sprintf("dod-%03d", users+4) && r.ID != fmt.Sprintf("dod-%03d", users+13) {
+					if r.ID != fmt.Sprintf("dod-%03d", users+2) && r.ID != fmt.Sprintf("dod-%03d", users+4) && r.ID != fmt.Sprintf("dod-%03d", users+5) && r.ID != fmt.Sprintf("dod-%03d", users+14) {
 						t.Fatal("guard attached to unrelated item", r.ID)
 					}
 					if r.LineageAssertions[0].ConsumptionPoint != runtimecontract.RuntimeProofPhasePostTerminalDelivery {
@@ -77,21 +77,27 @@ func TestTemplateProofSourcesResolveExactOriginalItemsAcrossUserOffsets(t *testi
 				t.Fatalf("guards=%d", guardCount)
 			}
 			wantArtifactIDs := map[string]bool{
-				fmt.Sprintf("dod-%03d", users+2):  true,
 				fmt.Sprintf("dod-%03d", users+3):  true,
 				fmt.Sprintf("dod-%03d", users+4):  true,
 				fmt.Sprintf("dod-%03d", users+5):  true,
-				fmt.Sprintf("dod-%03d", users+11): true,
+				fmt.Sprintf("dod-%03d", users+6):  true,
 				fmt.Sprintf("dod-%03d", users+12): true,
 				fmt.Sprintf("dod-%03d", users+13): true,
+				fmt.Sprintf("dod-%03d", users+14): true,
 			}
 			if !reflect.DeepEqual(artifactRecipeBound, wantArtifactIDs) {
 				t.Fatalf("artifact recipe bindings = %+v, want %+v", artifactRecipeBound, wantArtifactIDs)
 			}
-			current := &workspace.Workspace{DefinitionAuthoring: &workspace.DefinitionAuthoringRecord{Input: input}}
+			derived := workspace.DefinitionDerivedAcceptance{AuthoringInputHash: input.InputHash(), TemplateSnapshotHash: workspace.WorkspaceTemplateSnapshotHash(&template), AdditionalItems: []string{"额外真实验收"}}
+			derivation := workspace.DefinitionDerivationRequest{Input: input, Template: template, Proposal: &derived}
+			current := &workspace.Workspace{DefinitionAuthoring: &workspace.DefinitionAuthoringRecord{Input: input, DerivationRequests: []workspace.DefinitionDerivationRequest{derivation}}}
 			again, err := Compile(current, &template)
 			if err != nil || again.ProfileContractsHash != got.ProfileContractsHash {
 				t.Fatal("configuration and authoring compile diverged", err)
+			}
+			authored, err := CompileAuthoring(derivation)
+			if err != nil || authored.ProfileContractsHash != got.ProfileContractsHash {
+				t.Fatal("CompileAuthoring and CompileForItems diverged", err)
 			}
 			after, _ := json.Marshal(template)
 			if string(before) != string(after) {

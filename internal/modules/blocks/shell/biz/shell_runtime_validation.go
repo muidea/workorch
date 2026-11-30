@@ -170,8 +170,9 @@ func shellValidationSurfaces(declared, staticallyReady, ready []runtimemodel.Run
 		// existing inputs protected even when a native check is invalid/missing
 		// or belongs to a later proof batch. New create-only preparations remain
 		// available; no historical file is edited or renamed here.
+		projectAdapter := shellProjectAdapter(recipe.AdapterRef)
 		for _, target := range binding.Manifest.TargetRefs {
-			if strings.HasPrefix(target, "workorch_validation/") {
+			if strings.HasPrefix(target, "workorch_validation/") || (projectAdapter && strings.HasSuffix(target, "_test.go")) {
 				inputTargets = append(inputTargets, target)
 			}
 		}
@@ -286,7 +287,7 @@ func shellValidationSurfaces(declared, staticallyReady, ready []runtimemodel.Run
 		for _, u := range unavailabilities {
 			hasMaintenance = hasMaintenance || u.Maintenance != nil
 		}
-		if (len(bindings) != 0 || hasMaintenance) && shellValidationInputReviewRequired(recipe.AdapterRef) {
+		if (len(bindings) != 0 || hasMaintenance || (staticIDs[recipe.ID] && len(inputTargets) != 0)) && shellValidationInputReviewRequired(recipe.AdapterRef) {
 			surface.GenerationContext = shellValidationGenerationContext(workspaceDirectory, binding.Manifest, catalogObservedRevision)
 		}
 		for _, preparation := range preparations {

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -194,5 +195,38 @@ func TestOwnerGroundedCreationAndWorkspaceScopeRemainBounded(t *testing.T) {
 	facts.Failure = &runtimecontract.FailureFact{TargetRefs: []string{"go.mod"}}
 	if OwnerGroundedTargetScopeMaySelectNewTarget(facts) {
 		t.Fatal("workspace scope bypassed a higher-precedence failure target")
+	}
+}
+
+func TestCatalogCoversValidationProofScope(t *testing.T) {
+	if !CatalogCoversValidationProofScope(runtimecontract.RuntimeOperationAdmissibility{}, nil) {
+		t.Fatal("empty required coverage should always be covered")
+	}
+	nonValidation := runtimecontract.RuntimeOperationAdmissibility{
+		OperationKinds: []string{runtimecontract.StepKindFileEdit},
+		ValidationProofScope: &runtimecontract.RuntimeValidationProofCatalogScope{
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"},
+		},
+	}
+	if !CatalogCoversValidationProofScope(nonValidation, []common.CoverageWorkItemID{"cwi-2"}) {
+		t.Fatal("non-validation catalog should not report a validation proof scope gap")
+	}
+	nilScope := runtimecontract.RuntimeOperationAdmissibility{
+		OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+	}
+	if !CatalogCoversValidationProofScope(nilScope, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatal("nil ValidationProofScope should remain unconstrained")
+	}
+	scoped := runtimecontract.RuntimeOperationAdmissibility{
+		OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ValidationProofScope: &runtimecontract.RuntimeValidationProofCatalogScope{
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1", "cwi-2"},
+		},
+	}
+	if !CatalogCoversValidationProofScope(scoped, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatal("subset of ValidationProofScope should be covered")
+	}
+	if CatalogCoversValidationProofScope(scoped, []common.CoverageWorkItemID{"cwi-1", "cwi-3"}) {
+		t.Fatal("missing CWI in ValidationProofScope was falsely reported covered")
 	}
 }

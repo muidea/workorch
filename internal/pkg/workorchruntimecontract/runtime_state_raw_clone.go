@@ -1358,6 +1358,10 @@ func cloneRuntimeOperationAdmissibilityRaw(in RuntimeOperationAdmissibility) Run
 	out.ValidationRecipes = cloneRuntimeStateRawSlice(in.ValidationRecipes, func(item RuntimeValidationRecipe) RuntimeValidationRecipe {
 		return cloneRuntimeValidationRecipeRaw(item)
 	})
+	out.ValidationProofScope = cloneRuntimeStateRawPointer(in.ValidationProofScope, func(item RuntimeValidationProofCatalogScope) RuntimeValidationProofCatalogScope {
+		item.CoverageWorkItemIDs = cloneRuntimeStateRawSlice(item.CoverageWorkItemIDs, func(id common.CoverageWorkItemID) common.CoverageWorkItemID { return id })
+		return item
+	})
 	return out
 }
 
@@ -2411,6 +2415,11 @@ func snapshotRuntimeOperationAdmissibilityFromStored(in RuntimeOperationAdmissib
 	out.OperationPolicies = clipRuntimeStateRawSliceCap(in.OperationPolicies)
 	out.MCPCapabilities = clipRuntimeStateRawSliceCap(in.MCPCapabilities)
 	out.ValidationRecipes = clipRuntimeStateRawSliceCap(in.ValidationRecipes)
+	if in.ValidationProofScope != nil {
+		scopeCopy := *in.ValidationProofScope
+		scopeCopy.CoverageWorkItemIDs = clipRuntimeStateRawSliceCap(in.ValidationProofScope.CoverageWorkItemIDs)
+		out.ValidationProofScope = &scopeCopy
+	}
 	return out
 }
 

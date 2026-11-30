@@ -605,6 +605,14 @@ func (m *Biz) driveRuntimeDecision(ctx context.Context, aggregate runtime.Runtim
 				return updated, nil
 			}
 		}
+		if gap, found := runtime.NextRuntimeSemanticCatalogScopeGap(aggregate); found {
+			updated, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
+				Kind:      runtime.RuntimeInternalEventSemanticCatalogScopeInvalidated,
+				Scope:     runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID},
+				Authority: &runtime.RuntimeInternalAuthorityPayload{SemanticCatalogScopeGap: &gap},
+			})
+			return updated.Aggregate, err
+		}
 		// This gate runs before BeginCandidateAttempt. A stale selection or
 		// focus-scoped prerequisite is SM-2 authority debt, not a malformed
 		// provider candidate; persist the deterministic cleanup and let the

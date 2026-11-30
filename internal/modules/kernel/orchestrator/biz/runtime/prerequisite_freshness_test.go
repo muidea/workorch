@@ -2413,3 +2413,481 @@ func TestCommitPrerequisitesBatchWaveAndAtomicStaleRejection(t *testing.T) {
 		t.Fatalf("stale item in wave leaked partial state or skipped conflict: err=%v saves=%d manifest=%+v", err, atomicRepo.saves, atomicRepo.aggregate.Facts.Resources.Manifest)
 	}
 }
+
+func TestRuntimeSemanticCatalogValidationProofScopeGapAndSuppression(t *testing.T) {
+	ctx := context.Background()
+	itemState := runtimecontract.RuntimeCoverageItem{
+		ID: "cwi-state", SliceID: "slice-state", SourceScope: "dodItem", SourceID: "dod-state", TargetText: "state change item",
+	}
+	itemVal1 := runtimecontract.RuntimeCoverageItem{
+		ID: "cwi-val-1", SliceID: "slice-val", SourceScope: "dodItem", SourceID: "dod-val-1", TargetText: "val item 1",
+	}
+	itemVal2 := runtimecontract.RuntimeCoverageItem{
+		ID: "cwi-val-2", SliceID: "slice-val", SourceScope: "dodItem", SourceID: "dod-val-2", TargetText: "val item 2",
+	}
+	policy := runtimecontract.RuntimeImplementationWorkPolicy{
+		ProtocolRef:                 runtimecontract.RuntimeImplementationWorkProtocolV1,
+		OwnerModuleID:               runtimecontract.RuntimeModuleFile,
+		TargetSelectorRef:           "work-scope",
+		TargetSelectorOwnerRef:      "profile/work-test",
+		TargetSelectorSubjectRef:    "implementation",
+		TargetSelectorCandidateRefs: []string{"main.go"},
+		AllowedOperations:           []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileWrite}},
+		AllowedTargetPolicies:       []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope},
+		MaxRepeatedWorkStates:       2,
+		MaxTargetsPerRound:          1,
+		RequireFreshObservation:     true,
+		RequireFreshValidation:      true,
+		ProtectValidationInputs:     true,
+	}
+	focuses := []runtimecontract.RuntimeDefinitionFocus{
+		{
+			ID: "focus-state", SliceID: "slice-state", AssessmentScope: "dodItem", AssessmentID: "dod-state", AssessmentText: "state change item",
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{"cwi-state"},
+			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindStateChange},
+			AcceptedStepKinds:      []string{runtimecontract.StepKindFileWrite},
+			EvidenceDeclarationRef: "definition/dodItem/dod-state",
+		},
+		{
+			ID: "focus-val-1", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-1", AssessmentText: "val item 1",
+			CoverageWorkItemIDs:      []common.CoverageWorkItemID{"cwi-val-1"},
+			RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			RequireClaimEvidence:     true,
+			EvidenceDeclarationRef:   "definition/dodItem/dod-val-1",
+			ImplementationWorkPolicy: &policy,
+		},
+		{
+			ID: "focus-val-2", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-2", AssessmentText: "val item 2",
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{"cwi-val-2"},
+			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			RequireClaimEvidence:   true,
+			EvidenceDeclarationRef: "definition/dodItem/dod-val-2",
+		},
+	}
+
+	shellPrereq := runtimecontract.RuntimePrerequisite{
+		ID: "operation_admissibility:shell", Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+		OwnerModuleID: runtimecontract.RuntimeModuleShell, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+	}
+	shellCatalogForScope := func(scopeIDs ...common.CoverageWorkItemID) (runtimecontract.RuntimeOperationAdmissibility, runtimecontract.RuntimePrerequisiteObservation) {
+		cat := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: shellPrereq.ID, OwnerModuleID: shellPrereq.OwnerModuleID,
+			OperationKinds:       []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			ValidationProofScope: &runtimecontract.RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), scopeIDs...)},
+			ObservedRevision:     "shell-v1",
+		}
+		cat.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(cat)
+		obs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: shellPrereq.ID, Kind: shellPrereq.Kind, OwnerModuleID: shellPrereq.OwnerModuleID, ContentHash: cat.SnapshotID,
+			Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+				Domain: runtimecontract.RuntimeResourceOwnerCatalog, OwnerModuleID: shellPrereq.OwnerModuleID,
+				SubjectRef: "shell_runtime_policy", Revision: cat.ObservedRevision,
+			}},
+		}
+		obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+		return cat, obs
+	}
+
+	emptyCat, emptyObs := shellCatalogForScope()
+	initScopedController := func(
+		focus runtimecontract.CoverageFocus,
+		items []runtimecontract.RuntimeCoverageItem,
+		slices []runtimecontract.RuntimeAcceptanceSlice,
+		defFocuses []runtimecontract.RuntimeDefinitionFocus,
+		shellCat runtimecontract.RuntimeOperationAdmissibility,
+		shellObs runtimecontract.RuntimePrerequisiteObservation,
+	) (*RuntimeController, *controllerRepository, RuntimeAggregate) {
+		t.Helper()
+		facts := controllerFacts()
+		facts.Capabilities.ValidationKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+		facts.DefinitionSeed = runtimecontract.RuntimeDefinitionSeed{
+			SchemaVersion:      runtimecontract.RuntimeDefinitionSeedSchemaCurrent,
+			DefinitionRevision: facts.DefinitionRevision,
+			PolicyHash:         "policy-test",
+			CoverageItems:      items,
+			Slices:             slices,
+		}
+		facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+		facts.DefinitionFocuses = defFocuses
+		facts.Slices = slices
+		facts.Coverage = runtimecontract.InitialRuntimeCoverageFacts(items)
+		facts.Focus = focus
+		var remaining []runtimecontract.CoverageFocus
+		for _, df := range defFocuses {
+			if len(df.CoverageWorkItemIDs) == 1 && df.CoverageWorkItemIDs[0] == focus.CoverageWorkItemIDs[0] {
+				continue
+			}
+			remaining = append(remaining, runtimecontract.CoverageFocus{
+				ID:                     df.ID,
+				SliceID:                df.SliceID,
+				AssessmentScope:        df.AssessmentScope,
+				AssessmentID:           df.AssessmentID,
+				AssessmentText:         df.AssessmentText,
+				CoverageWorkItemIDs:    append([]common.CoverageWorkItemID(nil), df.CoverageWorkItemIDs...),
+				RequiredEvidenceKinds:  append([]string(nil), df.RequiredEvidenceKinds...),
+				AcceptedStepKinds:      append([]string(nil), df.AcceptedStepKinds...),
+				EvidenceDeclarationRef: df.EvidenceDeclarationRef,
+			})
+		}
+		facts.RemainingFocuses = remaining
+		facts.Activation.ExecutionContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{{
+			ID: "work-test",
+			EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{{
+				ID:                       "dod-val-1",
+				Scope:                    "dodItem",
+				RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+				AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+				ImplementationWorkPolicy: &policy,
+			}},
+		}}
+
+		fileCat, filePrereq, fileObs := semanticPlanningCatalogFixture()
+		fileCat.SelectorRefs = []string{"work-scope"}
+		fileCat.TargetRefs = []string{"main.go"}
+		fileCat.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCat)
+		fileObs.ContentHash = fileCat.SnapshotID
+		fileObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(fileObs)
+		manifest := runtimecontract.WorkspaceManifest{Revision: fileCat.ObservedRevision, TargetRefs: []string{"main.go"}}
+		manifestObs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: "work-manifest", Kind: runtimecontract.PrerequisiteKindManifest, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			ContentHash: manifest.Revision, Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+				Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+				SubjectRef: "workspace_deliverable", Revision: manifest.Revision,
+			}},
+		}
+		manifestObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(manifestObs)
+		facts.Resources.Manifest = &manifest
+		facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCat, shellCat}
+		facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{fileObs, shellObs, manifestObs}
+		facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{
+			filePrereq,
+			shellPrereq,
+			{ID: manifestObs.PrerequisiteID, Kind: manifestObs.Kind, OwnerModuleID: manifestObs.OwnerModuleID},
+		}
+		runtimeTestSealCurrentPolicies(&facts)
+
+		definition := controllerDefinition()
+		definition.CapabilityContract = append(definition.CapabilityContract, runtimecontract.RuntimeBlockKindManagedValidationSession)
+		repo := &controllerRepository{}
+		controller, err := NewRuntimeController(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aggregate, err := controller.initialize(ctx, facts, definition, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return controller, repo, aggregate
+	}
+
+	// 1. State-change-only focus produces 0 validation requirements and no scope gap loop.
+	_, _, stateAgg := initScopedController(
+		runtimecontract.CoverageFocus{
+			ID: "focus-state", SliceID: "slice-state", AssessmentScope: "dodItem", AssessmentID: "dod-state", AssessmentText: "state change item",
+			CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-state"},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+		},
+		[]runtimecontract.RuntimeCoverageItem{itemState, itemVal1, itemVal2},
+		[]runtimecontract.RuntimeAcceptanceSlice{
+			{ID: "slice-state", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-state"}},
+			{ID: "slice-val", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1", "cwi-val-2"}},
+		},
+		focuses,
+		emptyCat,
+		emptyObs,
+	)
+	if items := RuntimeValidationCatalogScopeCoverageItems(stateAgg); len(items) != 1 || items[0].ID != "cwi-state" {
+		t.Fatalf("state-change focus scoped items = %+v", items)
+	}
+	if gap, found := NextRuntimeSemanticCatalogScopeGap(stateAgg); found {
+		t.Fatalf("state-change focus triggered unexpected validation scope gap: %+v", gap)
+	}
+
+	// 2. Focusing on cwi-val-1 with empty Shell scope detects validation scope gap, blocks ScopePreview reservation, and invalidates zero-budget.
+	valCtrl, valRepo, valAgg := initScopedController(
+		runtimecontract.CoverageFocus{
+			ID: "focus-val-1", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-1", AssessmentText: "val item 1",
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		},
+		[]runtimecontract.RuntimeCoverageItem{itemVal1, itemVal2},
+		[]runtimecontract.RuntimeAcceptanceSlice{{ID: "slice-val", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1", "cwi-val-2"}}},
+		focuses[1:],
+		emptyCat,
+		emptyObs,
+	)
+	if req, err := NextRuntimeImplementationWorkScopeRequest(valAgg); err != nil || req != nil {
+		t.Fatalf("expected NextRuntimeImplementationWorkScopeRequest to defer while validation scope gap pending: req=%+v err=%v", req, err)
+	}
+	gap, found := NextRuntimeSemanticCatalogScopeGap(valAgg)
+	if !found || !sameCoverageIDs(gap.RequiredValidationCoverageIDs, []common.CoverageWorkItemID{"cwi-val-1"}) {
+		t.Fatalf("expected validation scope gap for cwi-val-1 purpose scope, got found=%t gap=%+v", found, gap)
+	}
+	savesBeforeInvalidation := valRepo.saves
+	invalidated, err := valCtrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventSemanticCatalogScopeInvalidated,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: valAgg.Facts.WorkspaceID, RunID: valAgg.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{SemanticCatalogScopeGap: &gap},
+	})
+	if err != nil {
+		t.Fatalf("invalidate validation scope gap failed: %v", err)
+	}
+	if valRepo.saves != savesBeforeInvalidation+1 || invalidated.Aggregate.Facts.Recovery.PrerequisiteRefreshes != 0 {
+		t.Fatalf("validation scope gap invalidation unexpected saves=%d refreshes=%d", valRepo.saves, invalidated.Aggregate.Facts.Recovery.PrerequisiteRefreshes)
+	}
+	if runtimeTestOperationAdmissibilityPresent(invalidated.Aggregate.Facts.Resources.OperationAdmissibilities, shellPrereq.ID) ||
+		!runtimeTestPrerequisitePresent(invalidated.Aggregate.Facts.Prerequisites.Pending, shellPrereq.ID) {
+		t.Fatalf("validation scope gap did not move shell catalog back to pending: satisf=%+v pending=%+v", invalidated.Aggregate.Facts.Resources.OperationAdmissibilities, invalidated.Aggregate.Facts.Prerequisites.Pending)
+	}
+
+	// 3. Superset [cwi-val-1, cwi-val-2] clears gap; later narrowing to ScopePreview [cwi-val-1] triggers NO redundant refresh.
+	bothCat, bothObs := shellCatalogForScope("cwi-val-1", "cwi-val-2")
+	_, _, narrowed := initScopedController(
+		valAgg.Facts.Focus,
+		[]runtimecontract.RuntimeCoverageItem{itemVal1, itemVal2},
+		[]runtimecontract.RuntimeAcceptanceSlice{{ID: "slice-val", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1", "cwi-val-2"}}},
+		focuses[1:],
+		bothCat,
+		bothObs,
+	)
+	narrowed.ImplementationWork.ScopePreview = &runtimecontract.RuntimeImplementationWorkScopePreview{
+		Request: runtimecontract.RuntimeImplementationWorkScopeRequest{CoverageWorkItemID: "cwi-val-1"},
+	}
+	if ids := RuntimeValidationCatalogScopeCoverageIDs(narrowed); len(ids) != 1 || ids[0] != "cwi-val-1" {
+		t.Fatalf("ScopePreview failed to narrow validation catalog scope: %+v", ids)
+	}
+	if gap2, found2 := NextRuntimeSemanticCatalogScopeGap(narrowed); found2 {
+		t.Fatalf("superset catalog covering narrowed CWI triggered redundant refresh: %+v", gap2)
+	}
+
+	// 4. Advancing to focus-val-2 with only [cwi-val-1] acquired detects validation scope gap for frontier including cwi-val-2.
+	onlyOneCat, onlyOneObs := shellCatalogForScope("cwi-val-1")
+	_, _, needTwo := initScopedController(
+		runtimecontract.CoverageFocus{
+			ID: "focus-val-2", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-2", AssessmentText: "val item 2",
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-2"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		},
+		[]runtimecontract.RuntimeCoverageItem{itemVal1, itemVal2},
+		[]runtimecontract.RuntimeAcceptanceSlice{{ID: "slice-val", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1", "cwi-val-2"}}},
+		focuses[1:],
+		onlyOneCat,
+		onlyOneObs,
+	)
+	if gap3, found3 := NextRuntimeSemanticCatalogScopeGap(needTwo); !found3 || !coverageIDsSubset([]common.CoverageWorkItemID{"cwi-val-2"}, gap3.RequiredValidationCoverageIDs) {
+		t.Fatalf("focus advance to cwi-val-2 missed validation scope gap: found=%t gap=%+v", found3, gap3)
+	}
+
+	// 5. Resumed bound focus (RuntimeSemanticPlanningSealed) detects a validation scope gap when Shell catalog omitted its CWI, commits zero-budget with EvidenceRevision idempotency, and clears once covered.
+	itemVal2WithPrereq := itemVal2
+	itemVal2WithPrereq.PrerequisiteCoverageWorkItemIDs = []common.CoverageWorkItemID{"cwi-val-1"}
+	resumedFacts := controllerFacts()
+	resumedFacts.Capabilities.ValidationKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+	resumedFacts.Slices = []runtimecontract.RuntimeAcceptanceSlice{{ID: "slice-val", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1", "cwi-val-2"}}}
+	resumedFacts.DefinitionSeed = runtimecontract.RuntimeDefinitionSeed{
+		SchemaVersion:      runtimecontract.RuntimeDefinitionSeedSchemaCurrent,
+		DefinitionRevision: resumedFacts.DefinitionRevision,
+		PolicyHash:         "policy-test",
+		CoverageItems:      []runtimecontract.RuntimeCoverageItem{itemVal1, itemVal2WithPrereq},
+		Slices:             resumedFacts.Slices,
+	}
+	resumedFacts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(resumedFacts.DefinitionSeed)
+	resumedFacts.Coverage = runtimecontract.InitialRuntimeCoverageFacts([]runtimecontract.RuntimeCoverageItem{itemVal1, itemVal2WithPrereq})
+	resumedFacts.Focus = runtimecontract.CoverageFocus{
+		ID: "focus-val-1", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-1", AssessmentText: "val item 1",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-val-1"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		TargetRefs:            []string{"target.txt"},
+		RequireClaimEvidence:  true,
+	}
+	resumedFacts.RemainingFocuses = []runtimecontract.CoverageFocus{{
+		ID: "focus-val-2", SliceID: "slice-val", AssessmentScope: "dodItem", AssessmentID: "dod-val-2", AssessmentText: "val item 2",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-val-2"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		TargetRefs:            []string{"target.txt"},
+		RequireClaimEvidence:  true,
+	}}
+	resumedFacts = runtimeFactsWithManagedValidationRecipe(resumedFacts)
+	resumedDef := controllerDefinition()
+	resumedDef.CapabilityContract = append(resumedDef.CapabilityContract, runtimecontract.RuntimeBlockKindManagedValidationSession)
+	resumedRepo := &controllerRepository{}
+	resumedCtrl, err := NewRuntimeController(resumedRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedAgg := runtimeTestInitializeAndSealSemanticContract(t, ctx, resumedCtrl, resumedFacts, resumedDef, nil)
+	rewriteShellScope := func(agg *RuntimeAggregate, scope *runtimecontract.RuntimeValidationProofCatalogScope, clearProof bool) {
+		for i := range agg.Facts.Resources.OperationAdmissibilities {
+			cat := &agg.Facts.Resources.OperationAdmissibilities[i]
+			if cat.OwnerModuleID != runtimecontract.RuntimeModuleShell ||
+				!runtimeStringsContain(cat.OperationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession) {
+				continue
+			}
+			if clearProof {
+				for j := range cat.ValidationSurfaces {
+					s := &cat.ValidationSurfaces[j]
+					s.ProofRequirementBindings = nil
+					s.ProofRequirementPreparations = nil
+					s.PreparationContentContracts = nil
+					s.ProofRequirementUnavailabilities = nil
+					s.CheckRefs = nil
+					s.GenerationContext = nil
+					s.ProofApplicability = runtimecontract.RuntimeValidationProofNotDeclared
+				}
+				cat.ValidationRecipeRefs = nil
+				cat.ValidationRecipes = nil
+			}
+			cat.ValidationProofScope = scope.Clone()
+			cat.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*cat)
+			for j := range agg.Facts.Resources.PrerequisiteObservations {
+				obs := &agg.Facts.Resources.PrerequisiteObservations[j]
+				if obs.Kind == runtimecontract.PrerequisiteKindOperationAdmissibility && obs.PrerequisiteID == cat.PrerequisiteID {
+					obs.ContentHash = cat.SnapshotID
+					obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(*obs)
+				}
+			}
+		}
+	}
+	resumedAgg := sealedAgg.CloneRaw()
+	rewriteShellScope(&resumedAgg, &runtimecontract.RuntimeValidationProofCatalogScope{}, true)
+	if err := resumedAgg.Validate(); err != nil {
+		t.Fatalf("sealed resumed validation scope fixture invalid: %v", err)
+	}
+	expectedEvidenceRev := resumedAgg.Facts.EvidenceRevision
+	resumedAggCopy := resumedAgg.CloneRaw()
+	resumedRepo.aggregate = &resumedAggCopy
+	sealedGap, sealedFound := NextRuntimeSemanticCatalogScopeGap(resumedAgg)
+	if !sealedFound || sealedGap.EvidenceRevision != expectedEvidenceRev || !sameCoverageIDs(sealedGap.RequiredValidationCoverageIDs, []common.CoverageWorkItemID{"cwi-val-1"}) {
+		t.Fatalf("resumed bound focus missed validation scope gap: found=%t gap=%+v", sealedFound, sealedGap)
+	}
+	resumedNextEvidenceAgg := resumedAgg.CloneRaw()
+	resumedNextEvidenceAgg.Facts.EvidenceRevision = "runtime-evidence-00000000000000000001"
+	resumedNextGap, resumedNextFound := NextRuntimeSemanticCatalogScopeGap(resumedNextEvidenceAgg)
+	if !resumedNextFound || runtimeSemanticCatalogScopeGapSignature(resumedNextGap) == runtimeSemanticCatalogScopeGapSignature(sealedGap) {
+		t.Fatalf("expected distinct validation scope gap signature across EvidenceRevision advance: prev=%+v next=%+v", sealedGap, resumedNextGap)
+	}
+	resumedBeforeSaves := resumedRepo.saves
+	resumedInv, err := resumedCtrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventSemanticCatalogScopeInvalidated,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: resumedAgg.Facts.WorkspaceID, RunID: resumedAgg.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{SemanticCatalogScopeGap: &sealedGap},
+	})
+	if err != nil {
+		t.Fatalf("invalidate resumed validation scope gap failed: %v", err)
+	}
+	if resumedRepo.saves != resumedBeforeSaves+1 || resumedInv.Aggregate.Facts.Recovery.PrerequisiteRefreshes != 0 {
+		t.Fatalf("resumed validation scope gap unexpected saves=%d refreshes=%d", resumedRepo.saves, resumedInv.Aggregate.Facts.Recovery.PrerequisiteRefreshes)
+	}
+	dupInv, err := resumedCtrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventSemanticCatalogScopeInvalidated,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: resumedAgg.Facts.WorkspaceID, RunID: resumedAgg.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{SemanticCatalogScopeGap: &sealedGap},
+	})
+	if err != nil || resumedRepo.saves != resumedBeforeSaves+1 || !reflect.DeepEqual(dupInv.Aggregate, resumedInv.Aggregate) {
+		t.Fatalf("duplicate resumed validation scope gap invalidation not idempotent: err=%v saves=%d", err, resumedRepo.saves)
+	}
+	resumedCovered := sealedAgg.CloneRaw()
+	rewriteShellScope(&resumedCovered, &runtimecontract.RuntimeValidationProofCatalogScope{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-val-1"}}, false)
+	if gapCovered, foundCovered := NextRuntimeSemanticCatalogScopeGap(resumedCovered); foundCovered {
+		t.Fatalf("covered resumed bound focus reported unexpected scope gap: %+v", gapCovered)
+	}
+
+	// 6. SM-2 target_grounding_unresolved while waiting for semantic re-drive STILL triggers validation proof scope refresh,
+	// whereas a genuine terminal suppresses the gap.
+	redriveAgg := valAgg.CloneRaw()
+	redriveAgg.SemanticPlanning.Phase = runtimecontract.RuntimeSemanticPlanningRequired
+	redriveAgg.Decision.State = runtimecontract.ConvergenceStateFailed
+	redriveAgg.Decision.Terminal = &runtimecontract.RuntimeTerminalDecision{
+		Code:    "target_grounding_unresolved",
+		Summary: "unbound focus waits for semantic planning",
+	}
+	if !TargetGroundingTerminalSemanticReDrivePending(redriveAgg) {
+		t.Fatal("expected target_grounding_unresolved aggregate to report semantic re-drive pending")
+	}
+	if redriveGap, redriveFound := NextRuntimeSemanticCatalogScopeGap(redriveAgg); !redriveFound || !sameCoverageIDs(redriveGap.RequiredValidationCoverageIDs, []common.CoverageWorkItemID{"cwi-val-1"}) {
+		t.Fatalf("terminal semantic re-drive focus missed validation scope gap: found=%t gap=%+v", redriveFound, redriveGap)
+	}
+	realFailed := redriveAgg.CloneRaw()
+	realFailed.Decision.Terminal = &runtimecontract.RuntimeTerminalDecision{
+		Code:    "semantic_contract_failed",
+		Summary: "genuine terminal failure",
+	}
+	if unexpectedGap, foundRealFailed := NextRuntimeSemanticCatalogScopeGap(realFailed); foundRealFailed {
+		t.Fatalf("genuine failed terminal reported unexpected scope gap: %+v", unexpectedGap)
+	}
+	realComplete := redriveAgg.CloneRaw()
+	realComplete.Decision.State = runtimecontract.ConvergenceStateComplete
+	realComplete.Decision.Terminal = &runtimecontract.RuntimeTerminalDecision{
+		Code:    "complete",
+		Summary: "completed",
+	}
+	if unexpectedGap, foundComplete := NextRuntimeSemanticCatalogScopeGap(realComplete); foundComplete {
+		t.Fatalf("complete terminal reported unexpected scope gap: %+v", unexpectedGap)
+	}
+}
+
+func TestPrerequisiteFreshnessAllowsSupersededScopeSwitchReuseWhileKeepingRealRetirements(t *testing.T) {
+	prereqID := "operation_admissibility:global::blocks/shell:::::::::validation/managed_session::0"
+	scopeDiag := func(focusID, sig string) *runtimecontract.RuntimeOriginalDiagnostic {
+		return &runtimecontract.RuntimeOriginalDiagnostic{
+			SchemaVersion:    runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:    runtimecontract.RuntimeModuleOrchestrator,
+			OriginalClass:    "semantic_catalog_focus_scope",
+			OriginalCode:     "semantic_catalog_focus_scope_mismatch",
+			OriginalMessage:  "owner catalog validation proof scope does not cover the current semantic focus",
+			Signature:        sig,
+			ExpectedRevision: "snap-" + focusID,
+			ObservedRevision: focusID,
+		}
+	}
+	dep := runtimecontract.RuntimeFreshnessDependency{
+		Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+		SubjectRef: "tree", Revision: "tree-1",
+	}
+	invalidations := []runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		{
+			Signature: "scope-1", PrerequisiteIDs: []string{prereqID}, ObservationIDs: []string{"obs_A"},
+			RefreshDiagnostic: scopeDiag("focus-2", "scope-1"),
+		},
+		{
+			Signature: "scope-2", PrerequisiteIDs: []string{prereqID}, ObservationIDs: []string{"obs_B"},
+			RefreshDiagnostic: scopeDiag("focus-1", "scope-2"),
+		},
+	}
+	reuseA := PrerequisiteResult{
+		PrerequisiteID: prereqID,
+		Observation:    &runtimecontract.RuntimePrerequisiteObservation{ObservationID: "obs_A", Dependencies: []runtimecontract.RuntimeFreshnessDependency{dep}},
+	}
+	if err := validatePrerequisiteResultFreshness(reuseA, invalidations, nil); err != nil {
+		t.Fatalf("returning to obs_A after later scope switch on unchanged tree failed: %v", err)
+	}
+	reuseB := PrerequisiteResult{
+		PrerequisiteID: prereqID,
+		Observation:    &runtimecontract.RuntimePrerequisiteObservation{ObservationID: "obs_B", Dependencies: []runtimecontract.RuntimeFreshnessDependency{dep}},
+	}
+	if err := validatePrerequisiteResultFreshness(reuseB, invalidations, nil); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("immediate reuse of retired latest scope-switch obs_B was allowed: %v", err)
+	}
+	staleRetired := append(append([]runtimecontract.RuntimePrerequisiteInvalidationRecord(nil), invalidations...), runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		Signature: "stale-A", PrerequisiteIDs: []string{prereqID}, ObservationIDs: []string{"obs_A"},
+		Stale: &runtimecontract.RuntimePrerequisiteStale{Domain: dep.Domain, OwnerModuleID: dep.OwnerModuleID, SubjectRef: dep.SubjectRef, ExpectedRevision: "tree-old", ObservedRevision: "tree-1"},
+	})
+	if err := validatePrerequisiteResultFreshness(reuseA, staleRetired, nil); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("non-scope stale retirement of obs_A was bypassed: %v", err)
+	}
+	receiptRetired := []runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		{
+			Signature: "receipt-A", PrerequisiteIDs: []string{prereqID}, ObservationIDs: []string{"obs_A"},
+			OperationID: "op-1", ReceiptHash: "receipt-hash-1",
+			InvalidatedDependencies: []runtimecontract.RuntimeFreshnessDependency{dep},
+		},
+		invalidations[1],
+	}
+	if err := validatePrerequisiteResultFreshness(reuseA, receiptRetired, nil); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("receipt retirement of obs_A was bypassed by later scope switch: %v", err)
+	}
+}

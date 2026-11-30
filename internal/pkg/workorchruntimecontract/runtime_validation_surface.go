@@ -155,8 +155,8 @@ func validateAndNormalizeRuntimeValidationSurface(s RuntimeValidationSurface) (R
 		for _, u := range s.ProofRequirementUnavailabilities {
 			hasMaintenance = hasMaintenance || u.Maintenance != nil
 		}
-		if len(s.ProofRequirementPreparations) == 0 && len(s.ProofRequirementBindings) == 0 && !hasMaintenance {
-			return RuntimeValidationSurface{}, fmt.Errorf("generation context requires an exact validation preparation, binding or structural maintenance source")
+		if len(s.ProofRequirementPreparations) == 0 && len(s.ProofRequirementBindings) == 0 && !hasMaintenance && len(s.InputTargetRefs) == 0 {
+			return RuntimeValidationSurface{}, fmt.Errorf("generation context requires an exact validation preparation, binding, protected input or structural maintenance source")
 		}
 		if err := s.GenerationContext.Validate(s.GenerationContext.ObservedRevision); err != nil {
 			return RuntimeValidationSurface{}, err

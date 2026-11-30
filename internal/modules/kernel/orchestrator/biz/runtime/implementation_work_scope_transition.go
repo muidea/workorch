@@ -200,6 +200,9 @@ func NextRuntimeImplementationWorkScopeRequest(a RuntimeAggregate) (*runtimecont
 	if a.Facts.Resources.Manifest == nil || runtimecontract.RuntimeImplementationWorkPrerequisitesPending(a.Facts, nil) {
 		return nil, nil
 	}
+	if _, gapFound := NextRuntimeSemanticCatalogScopeGap(a); gapFound {
+		return nil, nil
+	}
 	sources, err := implementationWorkScopeSources(a, cwi)
 	if err != nil {
 		return nil, err
