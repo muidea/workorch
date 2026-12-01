@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
@@ -677,5 +679,169 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 	changedSemGenEnds := sectionLogicalC3PrefixEnds("C3.semantic-authority", changedSemGen.PromptContext.Sections[4].Content)
 	if baseSem.PromptContext.Sections[4].Content[:semEnds[0]] == changedSemGen.PromptContext.Sections[4].Content[:changedSemGenEnds[0]] {
 		t.Fatal("validationGenerationContexts change did not update semantic authority prefix")
+	}
+}
+
+func TestResponsesLargeSharedContextDispatchesSinglePhysicalCallWithoutWarmup(t *testing.T) {
+	if strings.Contains(runtimeSemanticPlanContractCatalog(), "only a shared context section") {
+		t.Fatal("runtimeSemanticPlanContractCatalog still contains removed warmup placeholder rule")
+	}
+	if strings.Contains(runtimeCandidateContractCatalogCurrent(), "only a shared context section") {
+		t.Fatal("runtimeCandidateContractCatalogCurrent still contains removed warmup placeholder rule")
+	}
+
+	const strictSchema = `{"type":"object","additionalProperties":false,"properties":{"result":{"type":"string"}},"required":["result"]}`
+	largeFiller := strings.Repeat("S", 40*1024)
+
+	cases := []struct {
+		name          string
+		kind          string
+		schemaVersion string
+		c0ID          string
+		c0Content     string
+		sharedID      string
+		sharedContent string
+		authID        string
+		authContent   string
+		tailID        string
+	}{
+		{
+			name:          "operations",
+			kind:          "runtime_candidate",
+			schemaVersion: "workorch.runtime_candidate_prompt",
+			c0ID:          "C0.runtime-candidate-contract",
+			c0Content:     runtimeCandidateContractCatalogCurrent(),
+			sharedID:      "C3.runtime-shared-context",
+			sharedContent: `{"workspaceId":"ws-single","shared":"` + largeFiller + `"}`,
+			authID:        "C3.runtime-authority",
+			authContent:   `{"context":{"focus":"f1"},"outputContract":{"kind":"ops"}}`,
+			tailID:        "C4.execution-tail",
+		},
+		{
+			name:          "semantic_plan",
+			kind:          "runtime_semantic_plan",
+			schemaVersion: "workorch.runtime_semantic_prompt",
+			c0ID:          "C0.runtime-semantic-contract",
+			c0Content:     runtimeSemanticPlanContractCatalog(),
+			sharedID:      "C3.semantic-shared-files",
+			sharedContent: `{"workspaceId":"ws-single","runId":"run-1","sharedFiles":[{"targetRef":"a.go","content":"` + largeFiller + `"}]}`,
+			authID:        "C3.semantic-authority",
+			authContent:   `{"planStep":"coverage_order","manifest":{"schemaVersion":"v1"}}`,
+			tailID:        "C4.semantic-tail",
+		},
+	}
+
+	for _, tc := range cases {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, streaming), func(t *testing.T) {
+				var calls atomic.Int32
+				var mu sync.Mutex
+				var recorded []responsesRequest
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					var wire responsesRequest
+					if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+						t.Errorf("decode wire request: %v", err)
+						http.Error(w, "bad request", http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					recorded = append(recorded, wire)
+					mu.Unlock()
+
+					const usageJSON = `{"input_tokens":12345,"input_tokens_details":{"cached_tokens":9876},"output_tokens":42,"total_tokens":12387}`
+					const outJSON = `{"result":"ok"}`
+					if streaming {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", outJSON)
+						_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":%s}}\n\n", usageJSON)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"status":"completed","output_text":%q,"usage":%s}`, outJSON, usageJSON)
+				}))
+				defer server.Close()
+
+				cfg := testAIProxyProviderConfig(server.URL)
+				cfg.Capabilities.Streaming = streaming
+				cfg.Capabilities.JSONSchemaResponse = true
+				cfg.InferenceProfile.MaxOutputTokens = 4096
+				cfg.ContextProfile.ContextWindowTokens = 128000
+				cfg.ContextProfile.MaxInputTokens = 120000
+				cfg.ContextProfile.ReservedOutputTokens = 4096
+				cfg.ContextProfile.MaxRequestBytes = 256 * 1024
+				provider := NewHTTPProvider(cfg)
+
+				req := llmmodels.ProviderRequest{
+					WorkspaceID:     "ws-single",
+					RunID:           "run-1",
+					Kind:            tc.kind,
+					Model:           cfg.Model,
+					ReasoningEffort: "high",
+					MaxOutputTokens: 4096,
+					Schema:          strictSchema,
+					SchemaFormat:    llmmodels.ProviderSchemaFormatJSONSchema,
+					Config: llmmodels.RedactedProviderConfig{
+						ID:           cfg.ID,
+						Capabilities: cfg.Capabilities,
+					},
+					PromptContext: &llmmodels.PromptContext{
+						SchemaVersion: tc.schemaVersion,
+						MessageLayout: llmmodels.PromptMessageLayoutSectionsV1,
+						Sections: []llmmodels.PromptSection{
+							{ID: tc.c0ID, Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, Content: tc.c0Content},
+							{ID: "C1.goal-dod", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 1, Content: `{"goal":"g"}`},
+							{ID: "C2.capability-contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 2, Content: `{"cap":"c"}`},
+							{ID: tc.sharedID, Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, Content: tc.sharedContent},
+							{ID: tc.authID, Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, Content: tc.authContent},
+							{ID: tc.tailID, Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 5, Content: `{"attempt":0}`},
+						},
+					},
+				}
+
+				var res llmmodels.ProviderCompletionResult
+				var err error
+				if streaming {
+					res, err = provider.StreamComplete(context.Background(), req, func(llmmodels.ProviderStreamEvent) error { return nil })
+				} else {
+					res, err = provider.Complete(context.Background(), req)
+				}
+				if err != nil {
+					t.Fatalf("provider call failed: %v", err)
+				}
+				if got := calls.Load(); got != 1 {
+					t.Fatalf("HTTP calls = %d, want 1", got)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(recorded) != 1 {
+					t.Fatalf("recorded requests = %d, want 1", len(recorded))
+				}
+				wire := recorded[0]
+				if strings.TrimSpace(wire.Instructions) == "" {
+					t.Fatal("expected hoisted C0..C2 in top-level instructions")
+				}
+				if strings.TrimSpace(wire.PromptCacheKey) == "" {
+					t.Fatal("expected non-empty prompt_cache_key")
+				}
+				if wire.Text == nil || wire.Text.Format == nil || !wire.Text.Format.Strict {
+					t.Fatalf("expected strict text.format, got %+v", wire.Text)
+				}
+				if wire.MaxOutputTokens != 4096 {
+					t.Fatalf("max_output_tokens = %d, want 4096", wire.MaxOutputTokens)
+				}
+				var msgs []responsesInputMessage
+				if err := json.Unmarshal(wire.Input, &msgs); err != nil {
+					t.Fatalf("unmarshal input messages: %v", err)
+				}
+				if len(msgs) != 3 {
+					t.Fatalf("len(input) = %d, want 3 (shared, authority, tail)", len(msgs))
+				}
+				if res.Usage == nil || !res.Usage.CacheReadTokensKnown || res.Usage.CacheReadTokens != 9876 ||
+					res.Usage.InputTokens != 12345 || res.Usage.OutputTokens != 42 {
+					t.Fatalf("usage mismatch: %+v", res.Usage)
+				}
+			})
+		}
 	}
 }

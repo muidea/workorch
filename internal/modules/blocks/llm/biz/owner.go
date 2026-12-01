@@ -50,7 +50,6 @@ type Biz struct {
 	activeLLMConfigurationInitialized bool
 	preparationConfigurationEpoch     string
 	physicalSubmissionGuard           *runtimePhysicalSubmissionGuard
-	prefixCheckpoints                 *responsesPrefixCheckpointTracker
 	subscriptions                     []ownerSubscription
 	started                           bool
 	lifecycle                         basebiz.Lifecycle
@@ -90,7 +89,6 @@ func New(eventHub magicevent.Hub, backgroundRoutine task.BackgroundRoutine, deps
 	m := &Biz{
 		Base:                    basebiz.New(modulecommon.ModuleID, eventHub, backgroundRoutine),
 		physicalSubmissionGuard: newRuntimePhysicalSubmissionGuard(defaultRuntimePhysicalSubmissionGuardLimit),
-		prefixCheckpoints:       newResponsesPrefixCheckpointTracker(defaultResponsesPrefixCheckpointMinBytes, defaultResponsesPrefixCheckpointTTL, defaultResponsesPrefixCheckpointMaxEntries, nil),
 	}
 	if len(deps) > 0 {
 		m.catalogService = deps[0].CatalogService
@@ -311,7 +309,6 @@ func (m *Biz) Teardown(ctx context.Context) error {
 	m.activeLLMConfigurationInitialized = false
 	m.configMu.Unlock()
 	m.physicalSubmissionGuard.clear()
-	m.prefixCheckpoints.clear()
 	m.started = false
 	m.shutdownMu.Lock()
 	m.released = true
@@ -1463,9 +1460,6 @@ func (m *Biz) completeProvider(ctx context.Context, target runtimecontract.Provi
 	if provider == nil {
 		return llmmodels.ProviderCompletionResult{}, metadata, fmt.Errorf("%w: llm provider client is not configured", common.ErrInvalidArgument)
 	}
-	if httpProvider, ok := provider.(*HTTPProvider); ok {
-		httpProvider.withPrefixCheckpointTracker(m.prefixCheckpoints)
-	}
 	request.Model = target.ModelID
 	request.Config = llmproviderconfig.RedactedProviderConfig(runtime)
 	var completion llmmodels.ProviderCompletionResult
@@ -1519,9 +1513,6 @@ func (m *Biz) completeProviderWithSealedCeiling(ctx context.Context, ceiling run
 	provider := NewProviderFromConfig(runtime)
 	if provider == nil {
 		return llmmodels.ProviderCompletionResult{}, metadata, fmt.Errorf("%w: llm provider client is not configured", common.ErrInvalidArgument)
-	}
-	if httpProvider, ok := provider.(*HTTPProvider); ok {
-		httpProvider.withPrefixCheckpointTracker(m.prefixCheckpoints)
 	}
 	request.Model = ceiling.Selection.Target.ModelID
 	request.ReasoningEffort = ceiling.Selection.ReasoningEffort

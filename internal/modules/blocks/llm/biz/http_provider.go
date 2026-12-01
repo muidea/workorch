@@ -524,9 +524,8 @@ func (g *providerStreamGuard) observeDelta(delta string) error {
 }
 
 type HTTPProvider struct {
-	config            llmmodels.ProviderConfig
-	client            *http.Client
-	prefixCheckpoints *responsesPrefixCheckpointTracker
+	config llmmodels.ProviderConfig
+	client *http.Client
 }
 
 func NewHTTPProvider(config llmmodels.ProviderConfig) *HTTPProvider {
@@ -733,39 +732,6 @@ func (p *HTTPProvider) completeResponses(ctx context.Context, request llmmodels.
 	if usesSectionMessages(request) && p.config.ContextProfile.MaxRequestBytes > 0 && len(payload) > p.config.ContextProfile.MaxRequestBytes {
 		return result, fmt.Errorf("%w: section message request exceeds provider byte budget", common.ErrInvalidArgument)
 	}
-	var checkpointUsage *llmaudit.ProviderUsage
-	checkpointSubmitted := false
-	if p.prefixCheckpoints != nil {
-		cpResult, cpErr := p.ensureResponsesPrefixCheckpoint(ctx, endpoint, limits, request, requestPayload)
-		if cpErr != nil {
-			cpResult.RequestBytes = len(payload)
-			return cpResult, cpErr
-		}
-		checkpointSubmitted = cpResult.ProviderSubmitted
-		checkpointUsage = cpResult.Usage
-	}
-	result, callErr = p.dispatchResponsesNonStreaming(ctx, endpoint, payload, limits, request)
-	if checkpointSubmitted && !result.ProviderSubmitted {
-		result.ProviderSubmitted = true
-	}
-	if checkpointUsage != nil {
-		result.Usage = mergeResponsesPrefixCheckpointUsage(checkpointUsage, result.Usage)
-	}
-	return result, callErr
-}
-
-func (p *HTTPProvider) dispatchResponsesPayload(
-	ctx context.Context,
-	endpoint string,
-	payload []byte,
-	limits providerResponseLimits,
-	request llmmodels.ProviderRequest,
-	streaming bool,
-	emit func(llmmodels.ProviderStreamEvent) error,
-) (llmmodels.ProviderCompletionResult, error) {
-	if streaming {
-		return p.dispatchResponsesStreaming(ctx, endpoint, payload, limits, request, emit)
-	}
 	return p.dispatchResponsesNonStreaming(ctx, endpoint, payload, limits, request)
 }
 
@@ -935,25 +901,7 @@ func (p *HTTPProvider) streamResponses(ctx context.Context, request llmmodels.Pr
 	if usesSectionMessages(request) && p.config.ContextProfile.MaxRequestBytes > 0 && len(payload) > p.config.ContextProfile.MaxRequestBytes {
 		return result, fmt.Errorf("%w: section message request exceeds provider byte budget", common.ErrInvalidArgument)
 	}
-	var checkpointUsage *llmaudit.ProviderUsage
-	checkpointSubmitted := false
-	if p.prefixCheckpoints != nil {
-		cpResult, cpErr := p.ensureResponsesPrefixCheckpoint(ctx, endpoint, limits, request, requestPayload)
-		if cpErr != nil {
-			cpResult.RequestBytes = len(payload)
-			return cpResult, cpErr
-		}
-		checkpointSubmitted = cpResult.ProviderSubmitted
-		checkpointUsage = cpResult.Usage
-	}
-	result, callErr = p.dispatchResponsesStreaming(ctx, endpoint, payload, limits, request, emit)
-	if checkpointSubmitted && !result.ProviderSubmitted {
-		result.ProviderSubmitted = true
-	}
-	if checkpointUsage != nil {
-		result.Usage = mergeResponsesPrefixCheckpointUsage(checkpointUsage, result.Usage)
-	}
-	return result, callErr
+	return p.dispatchResponsesStreaming(ctx, endpoint, payload, limits, request, emit)
 }
 
 func (p *HTTPProvider) dispatchResponsesStreaming(
