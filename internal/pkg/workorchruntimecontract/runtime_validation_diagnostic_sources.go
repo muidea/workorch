@@ -374,7 +374,12 @@ func validateRuntimeValidationPrerequisiteFailure(observation *RuntimeValidation
 		}
 	}
 	stage := c.Stages[len(c.Stages)-1]
-	if stage.Identity.RequireBehavior || !stage.KnownFailure || stage.ExitCode == 0 || stage.FailureCode == "" ||
+	isProtectedInputBuildFailure := diagnostic.Class == ValidationDiagnosticBuildFailed &&
+		diagnostic.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationInput
+	if isProtectedInputBuildFailure && failure != nil {
+		return fmt.Errorf("protected input compile failure cannot carry structured implementation repair observation")
+	}
+	if (stage.Identity.RequireBehavior && (!isProtectedInputBuildFailure || failure != nil)) || !stage.KnownFailure || stage.ExitCode == 0 || stage.FailureCode == "" ||
 		diagnostic.Stage != stage.Identity.ID || int64(diagnostic.ExitCode) != stage.ExitCode || diagnostic.TimedOut || diagnostic.CommandPolicyViolation {
 		return fmt.Errorf("prerequisite diagnostic does not match original failed stage")
 	}

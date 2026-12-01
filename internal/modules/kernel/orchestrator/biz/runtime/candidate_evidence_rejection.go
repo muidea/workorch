@@ -72,7 +72,7 @@ func applyRejectedExecutionEvidence(aggregate *RuntimeAggregate, admission execu
 		}
 		gap := rejectedExecutionAssessmentGap(aggregate.Facts, fact, failure)
 		signature := ensureRejectedExecutionFailureSignature(aggregate, &fact, &gap)
-		ledger, err := rejectedExecutionRepairLedger(aggregate.Facts, evidence, admission.Operation, fact, failure, gap, signature)
+		ledger, err := rejectedExecutionRepairLedger(aggregate.Facts, evidence, admission.Operation, fact, failure, gap, signature, *aggregate)
 		if err != nil {
 			return err
 		}
@@ -148,13 +148,18 @@ func ensureRejectedExecutionFailureSignature(aggregate *RuntimeAggregate, fact *
 	return signature
 }
 
-func rejectedExecutionRepairLedger(facts runtimecontract.RuntimeFacts, evidence ExecutionEvidence, operation runtimecontract.RuntimeOperation, fact runtimecontract.EvidenceFact, failure runtimecontract.FailureFact, gap runtimecontract.RuntimeAssessmentGap, signature string) (runtimecontract.RuntimeRepairLedger, error) {
+func rejectedExecutionRepairLedger(facts runtimecontract.RuntimeFacts, evidence ExecutionEvidence, operation runtimecontract.RuntimeOperation, fact runtimecontract.EvidenceFact, failure runtimecontract.FailureFact, gap runtimecontract.RuntimeAssessmentGap, signature string, aggregates ...RuntimeAggregate) (runtimecontract.RuntimeRepairLedger, error) {
 	previousCount := repairFailureSignatureCount(facts.Repair, signature)
 	// Transaction signatures fence closure/dispatch identity; a new repair
 	// closure must not erase the observation that the same check still fails.
 	// Derive the comparison from immutable receipts' evidence in this same
 	// private event, without a second persisted counter or projection authority.
-	semanticPreviousCount := runtimecontract.RuntimeValidationFailureOccurrences(facts.Evidence, fact, facts.Focus.CoverageEvidenceBindings...)
+	var semanticPreviousCount int
+	if len(aggregates) > 0 && fact.Kind == runtimecontract.EvidenceKindValidation {
+		semanticPreviousCount = runtimeValidationFailureSameCauseRepeatCount(aggregates[0], fact, failure.ValidationDiagnostic)
+	} else {
+		semanticPreviousCount = runtimecontract.RuntimeValidationFailureOccurrences(facts.Evidence, fact, facts.Focus.CoverageEvidenceBindings...)
+	}
 	cycleID := runtimecontract.StableRepairCycleID(string(facts.RunID), facts.Focus.ID, signature, evidence.EventID)
 	ledger, _, err := beginRepairCycle(facts.Repair, facts.Focus.ID, facts.Focus.SliceID, cycleID, signature, facts.ConvergencePolicy)
 	if err != nil {

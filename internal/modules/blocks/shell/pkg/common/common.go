@@ -41,6 +41,7 @@ const ValidationRecipeAdapterProjectMultiFailureArtifact = "shell/project-multi-
 const (
 	ValidationDiagnosticCodeModuleManifestParseFailed = "module_manifest_parse_failed"
 	ValidationDiagnosticCodeSourceCompileFailed       = "source_compile_failed"
+	ValidationDiagnosticCodeInputCompileFailed        = "validation_input_compile_failed"
 	ValidationDiagnosticCodeTestFailed                = "test_failed"
 	ValidationDiagnosticCodeArtifactValidationFailed  = "artifact_validation_failed"
 	ValidationDiagnosticCodeModuleChecksumCreate      = "module_checksum_create_candidate"

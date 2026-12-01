@@ -1,6 +1,9 @@
 package workorchruntimecontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // RuntimeSemanticExecutionDiagnostic is a provider-safe observation of a
 // committed owner's diagnostic. It never supplies a repair target or policy.
@@ -30,6 +33,7 @@ type RuntimeValidationDiagnosticFeedback struct {
 	CommandKind      string                                    `json:"commandKind"`
 	ReportedExitCode int                                       `json:"reportedExitCode"`
 	TimedOut         bool                                      `json:"timedOut"`
+	FailureLocations []RuntimeValidationFailureLocation        `json:"failureLocations,omitempty"`
 }
 
 func (d *RuntimeSemanticExecutionDiagnostic) Clone() *RuntimeSemanticExecutionDiagnostic {
@@ -39,6 +43,7 @@ func (d *RuntimeSemanticExecutionDiagnostic) Clone() *RuntimeSemanticExecutionDi
 	ret := *d
 	if d.ValidationDiagnostic != nil {
 		value := *d.ValidationDiagnostic
+		value.FailureLocations = slices.Clone(d.ValidationDiagnostic.FailureLocations)
 		ret.ValidationDiagnostic = &value
 	}
 	return &ret
@@ -55,6 +60,9 @@ func (d RuntimeSemanticExecutionDiagnostic) Validate(owner string) error {
 		}
 		if d.ValidationDiagnostic.Unavailability != "" && (d.ValidationDiagnostic.Class != ValidationDiagnosticOutputInconclusive || d.ValidationDiagnostic.OwnerCode == "") {
 			return fmt.Errorf("unavailable diagnostic feedback requires exact inconclusive owner outcome")
+		}
+		if err := ValidateRuntimeValidationFailureLocations(d.ValidationDiagnostic.FailureLocations); err != nil {
+			return err
 		}
 		values = append(values, d.ValidationDiagnostic.Class, d.ValidationDiagnostic.OwnerCode, d.ValidationDiagnostic.CommandKind)
 	}
@@ -89,7 +97,11 @@ func ProjectRuntimeSemanticExecutionDiagnostic(feedback *RuntimeFeedback, owner 
 	}
 	if d.ValidationDiagnostic != nil {
 		v := d.ValidationDiagnostic
-		ret.ValidationDiagnostic = &RuntimeValidationDiagnosticFeedback{Unavailability: v.Unavailability, Class: v.Class, OwnerCode: v.OwnerCode, CommandKind: v.CommandKind, ReportedExitCode: v.ExitCode, TimedOut: v.TimedOut}
+		ret.ValidationDiagnostic = &RuntimeValidationDiagnosticFeedback{
+			Unavailability: v.Unavailability, Class: v.Class, OwnerCode: v.OwnerCode,
+			CommandKind: v.CommandKind, ReportedExitCode: v.ExitCode, TimedOut: v.TimedOut,
+			FailureLocations: normalizeRuntimeValidationFailureLocations(v.FailureLocations),
+		}
 	}
 	return ret, ret.Validate(owner)
 }

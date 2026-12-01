@@ -50,6 +50,11 @@ func (c RuntimeValidationExecutionConjunction) validateSourceInventory() error {
 			}
 		}
 		if !found {
+			for _, stage := range c.Stages {
+				found = found || slices.Contains(stage.FailedBuildInputRefs, file.TargetRef)
+			}
+		}
+		if !found {
 			return fmt.Errorf("failed source body is unrelated to the original failure")
 		}
 	}
@@ -67,6 +72,25 @@ func validateRuntimeExecutionSourceBinding(c *RuntimeValidationExecutionConjunct
 			for _, file := range b.InputReview.Files {
 				if source.InputTargetRef == file.TargetRef && source.InputContentHash != file.ContentHash {
 					return fmt.Errorf("execution source changed the reviewed input bytes")
+				}
+			}
+		}
+	}
+	for _, stage := range c.Stages {
+		for _, ref := range stage.FailedBuildInputRefs {
+			if !slices.Contains(scope, ref) {
+				return fmt.Errorf("execution build input is outside the sealed operation scope")
+			}
+			if b.InputReview != nil {
+				for _, file := range b.InputReview.Files {
+					if file.TargetRef != ref {
+						continue
+					}
+					for _, source := range c.NativeSources {
+						if source.InputTargetRef == ref && source.InputContentHash != file.ContentHash {
+							return fmt.Errorf("execution source changed the reviewed input bytes")
+						}
+					}
 				}
 			}
 		}
@@ -102,15 +126,15 @@ func validateRuntimeFailedSourceBodies(c *RuntimeValidationExecutionConjunction,
 	if c == nil || c.SourceInputFailure != "" {
 		return nil // The feedback producer must explicitly preserve incompleteness.
 	}
+	files := slices.Clone(c.FailedSourceInputs)
+	if b.InputReview != nil {
+		files = append(files, b.InputReview.Files...)
+	}
 	for _, stage := range c.Stages {
 		for _, ref := range stage.FailedSourceRefs {
 			for _, source := range c.NativeSources {
 				if source.SourceRef != ref {
 					continue
-				}
-				files := slices.Clone(c.FailedSourceInputs)
-				if b.InputReview != nil {
-					files = append(files, b.InputReview.Files...)
 				}
 				found := false
 				for _, file := range files {
@@ -119,6 +143,25 @@ func validateRuntimeFailedSourceBodies(c *RuntimeValidationExecutionConjunction,
 				if !found {
 					return fmt.Errorf("failed source lacks its exact applicable input body")
 				}
+			}
+		}
+		for _, ref := range stage.FailedBuildInputRefs {
+			found := false
+			for _, file := range files {
+				if file.TargetRef != ref {
+					continue
+				}
+				hashMatch := true
+				for _, source := range c.NativeSources {
+					if source.InputTargetRef == ref && source.InputContentHash != file.ContentHash {
+						hashMatch = false
+						break
+					}
+				}
+				found = found || hashMatch
+			}
+			if !found {
+				return fmt.Errorf("failed build input lacks its exact applicable input body")
 			}
 		}
 	}

@@ -43,12 +43,22 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		return
 	}
 	var targetRefs []string
+	var rawTargetRefs []string
+	var locationSourceRefs []string
+	var protectedBuildInputTargetRefs []string
+	var implementationRefs []string
+	var protectedInputRefs []string
+	var projectTestBuildRefs []string
+	var isolatedBuildProtocol bool
+	var projectTestBuildOverCapacity bool
 	var targetRejection *runtimemodel.RuntimeValidationFailureTargetRejection
 	targetCandidatesValid := true
 	workspaceBehavior := class == runtimemodel.ValidationDiagnosticTestFailed && shellRequiresWorkspaceBehavior(request)
 	artifactProject := class == runtimemodel.ValidationDiagnosticTestFailed && shellRequestUsesArtifactProjectProtocol(request)
+	projectProtocol := len(request.ValidationCheckAttestations) != 0 && shellProjectObservationProtocol(request.ValidationCheckAttestations[0].ObservationProtocolRef)
 	if shellValidationDiagnosticMayIdentifyImplementationEffect(class) && !workspaceBehavior {
-		targetRefs, targetCandidatesValid = shellValidationDiagnosticTargetCandidates(*output, request, execCommand, class)
+		rawTargetRefs, targetCandidatesValid = shellValidationDiagnosticTargetCandidates(*output, request, execCommand, class)
+		targetRefs = rawTargetRefs
 		if !targetCandidatesValid && !artifactProject {
 			targetRejection = &runtimemodel.RuntimeValidationFailureTargetRejection{Code: runtimemodel.RuntimeFailureTargetsOverCapacity, CandidateCount: len(targetRefs), Limit: runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs}
 			targetRefs = nil
@@ -84,8 +94,14 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		targetRefs = normalizeShellStrings(output.workspaceBehaviorTargetRefs)
 		targetCandidatesValid = len(targetRefs) <= runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs
 		if !targetCandidatesValid {
-			targetRejection = &runtimemodel.RuntimeValidationFailureTargetRejection{Code: runtimemodel.RuntimeFailureTargetsOverCapacity, CandidateCount: len(targetRefs), Limit: runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs}
-			targetRefs = nil
+			if projectProtocol && !output.OutputTruncated {
+				targetRejection = nil
+				targetCandidatesValid = true
+				targetRefs = nil
+			} else {
+				targetRejection = &runtimemodel.RuntimeValidationFailureTargetRejection{Code: runtimemodel.RuntimeFailureTargetsOverCapacity, CandidateCount: len(targetRefs), Limit: runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs}
+				targetRefs = nil
+			}
 		}
 		// A failing check is a tool fact, not attribution to the deliverable.
 		// Do not publish the ordinary implementation-repair route identity when
@@ -98,15 +114,48 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		}
 	}
 	if class == runtimemodel.ValidationDiagnosticBuildFailed && len(request.ValidationCheckAttestations) != 0 && (request.ValidationCheckAttestations[0].ObservationProtocolRef == shellGoSupplementObservationProtocolRef || shellEntrypointObservationProtocol(request.ValidationCheckAttestations[0].ObservationProtocolRef)) {
-		// A newly added input that does not compile cannot authorize rewriting
-		// original acceptance inputs through the ordinary implementation route.
-		implementationRefs := make([]string, 0, len(targetRefs))
-		for _, ref := range targetRefs {
+		isolatedBuildProtocol = true
+		isolatedPkg, _ := shellIsolatedValidationPackage(request.ValidationCheckAttestations)
+		implementationRefs = make([]string, 0, len(rawTargetRefs))
+		protectedInputRefs = make([]string, 0, len(rawTargetRefs))
+		projectTestBuildRefs = make([]string, 0, len(rawTargetRefs))
+		for _, ref := range rawTargetRefs {
 			if !strings.HasSuffix(ref, "_test.go") && !strings.HasPrefix(ref, "workorch_validation/") {
 				implementationRefs = append(implementationRefs, ref)
+			} else if (!strings.HasPrefix(ref, "workorch_validation/") && strings.HasSuffix(ref, "_test.go")) || (isolatedPkg != "" && strings.HasPrefix(ref, isolatedPkg+"/")) {
+				protectedInputRefs = append(protectedInputRefs, ref)
+				if !strings.HasPrefix(ref, "workorch_validation/") && strings.HasSuffix(ref, "_test.go") {
+					projectTestBuildRefs = append(projectTestBuildRefs, ref)
+				}
 			}
 		}
-		targetRefs = implementationRefs
+		// Deliverable implementation defects take repair priority, while
+		// protected-input compile/vet failures route exclusively to independent
+		// input review without bypassing target exclusions.
+		switch {
+		case len(implementationRefs) > 0 && len(implementationRefs) <= runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs:
+			targetRefs = implementationRefs
+			targetRejection = nil
+			targetCandidatesValid = true
+		case len(implementationRefs) > runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs && !output.OutputTruncated:
+			targetRefs = nil
+			targetRejection = nil
+			targetCandidatesValid = true
+			targetType = runtimemodel.ValidationEvidenceTargetValidationOutput
+			locationSourceRefs = implementationRefs
+		default:
+			targetRefs = nil
+			if len(protectedInputRefs) > 0 && !output.OutputTruncated {
+				targetRejection = nil
+				targetCandidatesValid = true
+				locationSourceRefs = protectedInputRefs
+				if len(projectTestBuildRefs) > runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs {
+					projectTestBuildOverCapacity = true
+				} else if len(projectTestBuildRefs) > 0 {
+					protectedBuildInputTargetRefs = projectTestBuildRefs
+				}
+			}
+		}
 	}
 	output.validationFailureTargetCandidatesInvalid = !targetCandidatesValid
 	diagnostic := &runtimemodel.ValidationFailureDiagnostic{
@@ -138,17 +187,39 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 			}
 		}
 	}
+	output.protectedBuildInputTargetRefs = nil
 	if class == runtimemodel.ValidationDiagnosticBuildFailed {
 		diagnostic.InputLocations, diagnostic.InputRepair = shellValidationInputCompileFact(*output, request, execCommand)
 		if len(diagnostic.InputLocations) != 0 {
 			diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationInput
-			diagnostic.OwnerCode = "validation_input_compile_failed"
+			diagnostic.OwnerCode = shellcommon.ValidationDiagnosticCodeInputCompileFailed
 			diagnostic.TargetRefs = nil
 			location := diagnostic.InputLocations[0]
 			diagnostic.Reason = fmt.Sprintf("validation input %s:%d:%d: %s %s", location.TargetRef, location.Line, location.Column, location.Code, location.Symbol)
 			if diagnostic.InputRepair != nil {
 				diagnostic.OwnerCode = shellInputSymbolRepairCode
 				diagnostic.TargetRefs = []string{diagnostic.InputRepair.TargetRef}
+			} else if !output.OutputTruncated {
+				locRefs := make([]string, 0, len(diagnostic.InputLocations)+len(locationSourceRefs))
+				for _, item := range diagnostic.InputLocations {
+					locRefs = append(locRefs, item.TargetRef)
+				}
+				locRefs = append(locRefs, locationSourceRefs...)
+				locationSourceRefs = normalizeShellStrings(locRefs)
+				if isolatedBuildProtocol && len(implementationRefs) == 0 && projectTestBuildOverCapacity {
+					markProtectedBuildInputOverCapacity(diagnostic)
+				} else if isolatedBuildProtocol && len(implementationRefs) == 0 && len(protectedBuildInputTargetRefs) > 0 {
+					output.protectedBuildInputTargetRefs = protectedBuildInputTargetRefs
+				}
+			}
+		} else if isolatedBuildProtocol && !output.OutputTruncated && len(implementationRefs) == 0 && len(protectedInputRefs) > 0 {
+			if projectTestBuildOverCapacity {
+				markProtectedBuildInputOverCapacity(diagnostic)
+			} else {
+				diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationInput
+				diagnostic.OwnerCode = shellcommon.ValidationDiagnosticCodeInputCompileFailed
+				diagnostic.TargetRefs = nil
+				output.protectedBuildInputTargetRefs = protectedBuildInputTargetRefs
 			}
 		}
 	}
@@ -164,8 +235,12 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 			diagnostic.TargetRefs = []string{"go.sum"}
 		}
 	}
-	if class == runtimemodel.ValidationDiagnosticBuildFailed && targetCandidatesValid && len(diagnostic.TargetRefs) > 0 && len(diagnostic.InputLocations) == 0 {
-		diagnostic.FailureLocations = shellValidationFailureLocations(*output, request, execCommand, class, diagnostic.TargetRefs)
+	if class == runtimemodel.ValidationDiagnosticBuildFailed && targetCandidatesValid {
+		if len(diagnostic.InputLocations) == 0 && len(diagnostic.TargetRefs) > 0 {
+			diagnostic.FailureLocations = shellValidationFailureLocations(*output, request, execCommand, class, diagnostic.TargetRefs)
+		} else if diagnostic.InputRepair == nil && len(locationSourceRefs) > 0 {
+			diagnostic.FailureLocations = shellValidationFailureLocations(*output, request, execCommand, class, locationSourceRefs)
+		}
 	} else if class == runtimemodel.ValidationDiagnosticTestFailed && targetCandidatesValid && len(diagnostic.InputLocations) == 0 && output.ValidationObservation != nil && len(output.ValidationObservation.CheckFailures) > 0 {
 		diagnostic.FailureLocations = shellValidationTestFailureLocations(output.ValidationObservation.CheckFailures)
 	}
@@ -176,6 +251,18 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		output.RuntimeDiagnostics.Operation = "shell/command"
 		output.RuntimeDiagnostics.CommandPolicyViolation = true
 	}
+}
+
+func markProtectedBuildInputOverCapacity(diagnostic *runtimemodel.ValidationFailureDiagnostic) {
+	if diagnostic == nil {
+		return
+	}
+	diagnostic.Class = runtimemodel.ValidationDiagnosticOutputInconclusive
+	diagnostic.Unavailability = runtimemodel.ValidationDiagnosticCapacityExceeded
+	diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
+	diagnostic.OwnerCode = "validation_failure_sources_over_capacity"
+	diagnostic.TargetRefs = nil
+	diagnostic.Reason = "protected validation input build failures exceed bounded input review capacity: " + diagnostic.Reason
 }
 
 func shellValidationDiagnosticClassAndTarget(output RuntimeCommandResult, validationEvidence runtimemodel.RuntimeValidationEvidence, execCommand string, timedOut bool, policyViolation bool, err error) (string, string, string) {

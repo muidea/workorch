@@ -238,3 +238,18 @@ func sameValidationFailureDiagnostic(left, right *ValidationFailureDiagnostic) b
 func SameValidationFailureDiagnostic(left, right *ValidationFailureDiagnostic) bool {
 	return sameValidationFailureDiagnostic(left, right)
 }
+
+// RuntimeValidationDiagnosticIsProtectedInputCompileFailure reports whether d
+// is a complete, bounded build diagnostic attributed solely to protected
+// validation input(s) without an attested deterministic input patch.
+func RuntimeValidationDiagnosticIsProtectedInputCompileFailure(d *ValidationFailureDiagnostic) bool {
+	if d == nil {
+		return false
+	}
+	normalized := d.Normalized()
+	return normalized.Class == ValidationDiagnosticBuildFailed &&
+		normalized.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationInput &&
+		normalized.InputRepair == nil &&
+		len(normalized.FailureLocations) > 0 &&
+		!normalized.TimedOut
+}

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
+	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -220,10 +222,17 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 				attachShellValidationFailureDiagnostic(&diagnostic, request, "go", stage.ExitCode, false, false, stageErr)
 				if diagnostic.ValidationFailureDiagnostic != nil &&
 					(diagnostic.ValidationFailureDiagnostic.Class == runtimecontract.ValidationDiagnosticBuildFailed ||
-						diagnostic.ValidationFailureDiagnostic.Class == runtimecontract.ValidationDiagnosticDependencyMismatch) {
+						diagnostic.ValidationFailureDiagnostic.Class == runtimecontract.ValidationDiagnosticDependencyMismatch ||
+						(diagnostic.ValidationFailureDiagnostic.Class == runtimecontract.ValidationDiagnosticOutputInconclusive &&
+							diagnostic.ValidationFailureDiagnostic.Unavailability == runtimecontract.ValidationDiagnosticCapacityExceeded)) {
 					output.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
 					output.RuntimeDiagnostics.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
 					output.validationFailureTargetCandidatesInvalid = diagnostic.validationFailureTargetCandidatesInvalid
+					output.protectedBuildInputTargetRefs = diagnostic.protectedBuildInputTargetRefs
+					if diagnostic.ValidationFailureDiagnostic.OwnerCode == modulecommon.ValidationDiagnosticCodeInputCompileFailed &&
+						len(diagnostic.protectedBuildInputTargetRefs) > 0 {
+						stages[len(stages)-1].FailedBuildInputRefs = slices.Clone(diagnostic.protectedBuildInputTargetRefs)
+					}
 				}
 			}
 			if index == len(specs)-1 {
@@ -231,10 +240,16 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 				// native failure (including missing behavior) for the existing
 				// typed diagnostic routes; project-stage history stays unchanged.
 				diagnostic := output
-				diagnostic.FailureCode = output.FailureReason
+				diagnostic.Args, diagnostic.FailureCode = spec.Args, output.FailureReason
 				attachShellValidationFailureDiagnostic(&diagnostic, request, "go", stage.ExitCode, stage.TimedOut, false, stageErr)
 				output.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
 				output.RuntimeDiagnostics.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
+				output.protectedBuildInputTargetRefs = diagnostic.protectedBuildInputTargetRefs
+				if diagnostic.ValidationFailureDiagnostic != nil &&
+					diagnostic.ValidationFailureDiagnostic.OwnerCode == modulecommon.ValidationDiagnosticCodeInputCompileFailed &&
+					len(diagnostic.protectedBuildInputTargetRefs) > 0 {
+					stages[len(stages)-1].FailedBuildInputRefs = slices.Clone(diagnostic.protectedBuildInputTargetRefs)
+				}
 			}
 			if output.ValidationFailureDiagnostic == nil && protocol == shellProjectFailureDiagnosticProtocolRef && (spec.ID == "project-test" || spec.ID == "project-race") {
 				diagnosticEnv := shellProcessBehaviorEnvironment(shellBehaviorEnvironment(env), processPath, behaviorArgs)

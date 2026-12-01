@@ -82,6 +82,28 @@ func shellProjectFailedSourceInputs(directory string, sources []rc.RuntimeValida
 				refs = append(refs, source.InputTargetRef)
 			}
 		}
+		for _, ref := range stage.FailedBuildInputRefs {
+			if slices.Contains(refs, ref) {
+				continue
+			}
+			included := false
+			for _, file := range reviewed {
+				if file.TargetRef != ref {
+					continue
+				}
+				included = true
+				for _, source := range sources {
+					if source.InputTargetRef == ref && source.InputContentHash != file.ContentHash {
+						included = false
+						break
+					}
+				}
+				break
+			}
+			if !included {
+				refs = append(refs, ref)
+			}
+		}
 	}
 	slices.Sort(refs)
 	var inputs []rc.RuntimeValidationInputReviewFile

@@ -1,0 +1,347 @@
+package workorchruntimecontract
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/muidea/workorch/internal/pkg/common"
+)
+
+func TestRuntimeValidationExecutionConjunctionFailedBuildInputRefsAndBodies(t *testing.T) {
+	binding, _ := diagnosticSourceReviewFixture(t)
+	helperBody := "package delivery\nfunc helperForTest() int { return 4 }\n"
+	helperFile := RuntimeValidationInputReviewFile{
+		TargetRef:   "delivery/helper_test.go",
+		Content:     helperBody,
+		ContentHash: RuntimeValidationInputContentHash(helperBody),
+	}
+	original := diagnosticExecutionFixture()
+	original.ExecutionConjunction.Stages = original.ExecutionConjunction.Stages[:1]
+	original.ExecutionConjunction.Stages[0].Identity.ID = "project-test"
+	original.ExecutionConjunction.Stages[0].Identity.RequireBehavior = false
+	original.ExecutionConjunction.Stages[0].FailedSourceRefs = nil
+	original.ExecutionConjunction.Stages[0].FailedBuildInputRefs = []string{helperFile.TargetRef}
+	original.ExecutionConjunction.FailedSourceInputs = []RuntimeValidationInputReviewFile{helperFile}
+	original.ExecutionConjunction.RequiredStagesHash = StableRuntimeValidationExecutionStagesHash([]RuntimeValidationExecutionStageIdentity{original.ExecutionConjunction.Stages[0].Identity})
+	original.RecipeID = binding.ValidationRecipeID
+	for i := range binding.CheckAttestations {
+		binding.CheckAttestations[i].ObservationProtocolRef = original.ObservationProtocolRef
+		binding.CheckAttestations[i].ExecutionStagesHash = original.ExecutionConjunction.RequiredStagesHash
+	}
+	binding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+
+	if err := original.ExecutionConjunction.Validate(); err != nil {
+		t.Fatalf("helper-only FailedBuildInputRefs rejected: %v", err)
+	}
+	scope := []string{binding.InputReview.Files[0].TargetRef, helperFile.TargetRef}
+	if err := ValidateRuntimeValidationDiagnosticExecution(original, binding, scope); err != nil {
+		t.Fatalf("valid FailedBuildInputRefs body provenance rejected: %v", err)
+	}
+
+	cloned := original.Clone()
+	cloned.ExecutionConjunction.Stages[0].FailedBuildInputRefs[0] = "changed_test.go"
+	if original.ExecutionConjunction.Stages[0].FailedBuildInputRefs[0] != helperFile.TargetRef {
+		t.Fatal("ValidationObservation clone aliased FailedBuildInputRefs")
+	}
+
+	raw, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reloaded RuntimeValidationObservation
+	if err := json.Unmarshal(raw, &reloaded); err != nil || !reflect.DeepEqual(reloaded, original) {
+		t.Fatalf("FailedBuildInputRefs roundtrip mismatch: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*RuntimeValidationObservation){
+		"complete_stage": func(o *RuntimeValidationObservation) {
+			o.ExecutionConjunction.Complete = true
+		},
+		"unsorted_refs": func(o *RuntimeValidationObservation) {
+			o.ExecutionConjunction.Stages[0].FailedBuildInputRefs = []string{"z_test.go", "a_test.go"}
+		},
+		"missing_body": func(o *RuntimeValidationObservation) {
+			o.ExecutionConjunction.FailedSourceInputs = nil
+		},
+		"hash_mismatch_against_native_source": func(o *RuntimeValidationObservation) {
+			o.ExecutionConjunction.NativeSources = []RuntimeValidationDiagnosticSource{{
+				SourceRef:        "source-helper",
+				NativeCaseRef:    "fixture/delivery/TestHelper",
+				InputTargetRef:   helperFile.TargetRef,
+				InputContentHash: strings.Repeat("f", 64),
+			}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := original.Clone()
+			mutate(&bad)
+			if bad.ExecutionConjunction.Validate() == nil && ValidateRuntimeValidationDiagnosticExecution(bad, binding, scope) == nil {
+				t.Fatalf("invalid FailedBuildInputRefs case %q unexpectedly accepted", name)
+			}
+		})
+	}
+
+	if err := ValidateRuntimeValidationDiagnosticExecution(original, binding, []string{binding.InputReview.Files[0].TargetRef}); err == nil {
+		t.Fatal("out-of-scope FailedBuildInputRefs accepted")
+	}
+}
+
+func TestRuntimeValidationDiagnosticFeedbackFailureLocationsProjection(t *testing.T) {
+	locations := []RuntimeValidationFailureLocation{
+		{TargetRef: " internal/proxy/proxy_test.go ", Line: 213, Column: 19, Message: " conversion from untyped int to string "},
+	}
+	f := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainOperation,
+		StableCategory: RuntimeFeedbackCategorySemanticRejection,
+		WorkspaceID:    "ws",
+		RunID:          "run",
+		DispatchID:     "dispatch",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:   RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:   RuntimeModuleShell,
+			OriginalClass:   "execution_failure",
+			OriginalCode:    "validation_project_stage_failed",
+			OriginalMessage: "stage failed",
+			Signature:       "sig-1",
+			ValidationDiagnostic: &ValidationFailureDiagnostic{
+				Class:                         ValidationDiagnosticBuildFailed,
+				OwnerCode:                     "validation_input_compile_failed",
+				RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationInput,
+				CommandKind:                   "go",
+				ExitCode:                      1,
+				FailureLocations:              locations,
+			},
+		},
+	}
+	d, err := ProjectRuntimeSemanticExecutionDiagnostic(&f, RuntimeModuleShell)
+	if err != nil {
+		t.Fatalf("projection failed: %v", err)
+	}
+	if len(d.ValidationDiagnostic.FailureLocations) != 1 ||
+		d.ValidationDiagnostic.FailureLocations[0].TargetRef != "internal/proxy/proxy_test.go" ||
+		d.ValidationDiagnostic.FailureLocations[0].Line != 213 ||
+		d.ValidationDiagnostic.FailureLocations[0].Message != "conversion from untyped int to string" {
+		t.Fatalf("unexpected projected FailureLocations: %+v", d.ValidationDiagnostic.FailureLocations)
+	}
+
+	clone := d.Clone()
+	clone.ValidationDiagnostic.FailureLocations[0].Line = 999
+	if d.ValidationDiagnostic.FailureLocations[0].Line != 213 {
+		t.Fatal("Clone aliased ValidationDiagnostic.FailureLocations")
+	}
+
+	invalid := d.Clone()
+	invalid.ValidationDiagnostic.FailureLocations[0].Line = 0
+	if invalid.Validate(RuntimeModuleShell) == nil {
+		t.Fatal("invalid FailureLocation Line=0 accepted")
+	}
+
+	tooLong := d.Clone()
+	tooLong.ValidationDiagnostic.FailureLocations[0].Message = strings.Repeat("x", RuntimeValidationFailureLocationMessageMax+1)
+	if tooLong.Validate(RuntimeModuleShell) == nil {
+		t.Fatal("over-length FailureLocation message accepted")
+	}
+
+	other := f.CloneOriginal()
+	other.OriginalDiagnostic.ValidationDiagnostic.FailureLocations[0].Line = 220
+	otherDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&other, RuntimeModuleShell)
+	if err != nil || otherDiag.FeedbackHash == d.FeedbackHash {
+		t.Fatal("FailureLocations change did not alter FeedbackHash")
+	}
+}
+
+func TestRuntimeValidationFailureFingerprintAndInputReviewForBuildInputs(t *testing.T) {
+	diagnostic := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticBuildFailed,
+		OwnerCode:                     "validation_input_compile_failed",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationInput,
+		Stage:                         "project-test",
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      1,
+		FailureLocations: []RuntimeValidationFailureLocation{
+			{TargetRef: "internal/proxy/proxy_test.go", Line: 213, Column: 19, Message: "conversion from untyped int to string"},
+		},
+	}
+	if !RuntimeValidationDiagnosticIsProtectedInputCompileFailure(&diagnostic) {
+		t.Fatal("expected build input diagnostic helper to return true")
+	}
+	withRepair := diagnostic.Clone()
+	withRepair.InputRepair = &RuntimeValidationInputRepair{}
+	if RuntimeValidationDiagnosticIsProtectedInputCompileFailure(&withRepair) {
+		t.Fatal("attested symbol-case auto-repair must stay outside protected input review")
+	}
+
+	binding := CoverageEvidenceBinding{ID: "binding-1", CoverageWorkItemID: "cwi-1"}
+	fact := EvidenceFact{
+		ID:           "ev-1",
+		Kind:         EvidenceKindValidation,
+		BindingRefs:  []string{"binding-1"},
+		FailureClass: FailureClassExecutionFailure,
+		FailureCode:  "validation_project_stage_failed",
+		Validation:   &RuntimeValidationObservation{RecipeID: "recipe-1", ObservationProtocolRef: "shell/go-test-json/project-multi-failure-behavior"},
+	}
+	fp1 := RuntimeValidationFailureFingerprintForDiagnostic(fact, &diagnostic, binding)
+	if fp1 == "" {
+		t.Fatal("expected non-empty build input fingerprint")
+	}
+	shifted := diagnostic.Clone()
+	shifted.FailureLocations[0].Line = 250
+	shifted.FailureLocations[0].Column = 4
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &shifted, binding) != fp1 {
+		t.Fatal("line/column shift alone forged a distinct failure fingerprint")
+	}
+	changedMsg := diagnostic.Clone()
+	changedMsg.FailureLocations[0].Message = "undefined: MissingSymbol"
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedMsg, binding) == fp1 {
+		t.Fatal("message change did not alter build input fingerprint")
+	}
+
+	// Verify RuntimeValidationFailureInputReview.Validate allows build-input diagnostic with empty FailedChecks.
+	_, document, _, reviewBinding := semanticInputReviewFixture(t)
+	fb := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainOperation,
+		StableCategory: RuntimeFeedbackCategorySemanticRejection,
+		WorkspaceID:    "ws",
+		RunID:          "run",
+		DispatchID:     "dispatch",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:        RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:        RuntimeModuleShell,
+			OriginalClass:        "execution_failure",
+			OriginalCode:         "validation_project_stage_failed",
+			OriginalMessage:      "stage failed",
+			Signature:            "sig-build-input",
+			ValidationDiagnostic: &diagnostic,
+		},
+	}
+	projectedDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&fb, RuntimeModuleShell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevReport := document.Proposals[1].ValidationInputReview.Clone()
+	prevReport.SubjectHash = reviewBinding.InputReview.Hash
+	prevFeedback, err := ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-1", reviewBinding, prevReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedback := RuntimeSemanticExecutionFeedback{
+		PreviousInputReview: &prevFeedback,
+		WorkspaceID:         "ws",
+		RunID:               "run",
+		DefinitionRevision:  "def-rev",
+		StartupInputHash:    "startup-hash",
+		ManifestHash:        "manifest-hash",
+		CoverageWorkItemID:  reviewBinding.CoverageWorkItemID,
+		FailedFocusID:       "focus-1",
+		FailureSignature:    "sig-build-input",
+		OwnerModuleID:       RuntimeModuleShell,
+		OperationKind:       RuntimeBlockKindManagedValidationSession,
+		EvidenceID:          "ev-1",
+		EvidenceRevision:    "runtime-evidence-1",
+		DispatchID:          "dispatch",
+		OperationID:         "op-1",
+		ReceiptRef:          "receipt-1",
+		ReceiptHash:         "receipt-hash",
+		Validation:          ProjectRuntimeValidationExecutionFeedback(fact.Validation),
+		Diagnostic:          projectedDiag,
+	}
+	feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(feedback)
+	review := RuntimeValidationFailureInputReview{
+		BindingRef:         RuntimeCWIBindingRef{BindingID: "b1", BindingHash: "bh1", FocusID: "f1", SemanticManifestHash: "manifest-hash"},
+		SubjectHash:        reviewBinding.InputReview.Hash,
+		FailureFingerprint: fp1,
+		EvidenceHash:       strings.Repeat("a", 64),
+		Feedback:           feedback,
+	}
+	if err := review.Validate(); err != nil {
+		t.Fatalf("valid build-input FailureInputReview rejected: %v", err)
+	}
+
+	truncated := review.Clone()
+	truncated.Feedback.Validation.FailureDetailsIncomplete = true
+	truncated.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(truncated.Feedback)
+	if truncated.Validate() == nil {
+		t.Fatal("incomplete validation feedback accepted for build-input review")
+	}
+
+	noLocations := review.Clone()
+	noLocations.Feedback.Diagnostic.ValidationDiagnostic.FailureLocations = nil
+	noLocations.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(noLocations.Feedback)
+	if noLocations.Validate() == nil {
+		t.Fatal("empty FailedChecks without FailureLocations accepted for FailureInputReview")
+	}
+}
+
+func TestValidateRuntimeValidationPrerequisiteFailureAllowsStage3BuildInputWithoutRepairSurface(t *testing.T) {
+	binding, _ := diagnosticSourceReviewFixture(t)
+	original := diagnosticExecutionFixture()
+	c := original.ExecutionConjunction
+	for i := range c.Stages {
+		c.Stages[i].Stdout.Storage = &RuntimeValidationOutputStorage{Reference: "owner-stdout"}
+		c.Stages[i].Stderr.Storage = &RuntimeValidationOutputStorage{Reference: "owner-stderr"}
+	}
+	c.Stages[0].FailedSourceRefs = nil
+	c.Stages[0].ExitCode = 0
+	c.Stages[0].KnownFailure = false
+	c.Stages[0].TerminalComplete = true
+	c.Stages[1].Identity.RequireBehavior = true
+	c.Stages[1].KnownFailure = true
+	c.Stages[1].ExitCode = 1
+	c.Stages[1].FailureCode = "validation_project_stage_failed"
+	c.Stages[1].DiagnosticSourceRef = ""
+	c.Stages[1].DiagnosticOriginStageID = ""
+	c.Stages[1].DiagnosticIsolationRef = ""
+	c.Stages[1].DiagnosticReproduction = ""
+	c.Stages[1].BehaviorTargetRefs = nil
+	c.BehaviorTargetRefs = nil
+	c.RequiredStagesHash = StableRuntimeValidationExecutionStagesHash([]RuntimeValidationExecutionStageIdentity{
+		c.Stages[0].Identity, c.Stages[1].Identity,
+	})
+	original.RecipeID = binding.ValidationRecipeID
+	for i := range binding.CheckAttestations {
+		binding.CheckAttestations[i].ObservationProtocolRef = c.ProtocolRef
+		binding.CheckAttestations[i].ExecutionStagesHash = c.RequiredStagesHash
+	}
+	binding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+
+	diag := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticBuildFailed,
+		OwnerCode:                     "validation_input_compile_failed",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationInput,
+		Stage:                         c.Stages[1].Identity.ID,
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      1,
+		FailureLocations: []RuntimeValidationFailureLocation{
+			{TargetRef: binding.InputReview.Files[0].TargetRef, Line: 3, Column: 1, Message: "undefined: Missing"},
+		},
+	}
+	scope := []string{binding.InputReview.Files[0].TargetRef, "deliverable.go"}
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, scope, nil, &diag); err != nil {
+		t.Fatalf("Stage 3 protected-input compile failure rejected: %v", err)
+	}
+
+	borrowed := RuntimeValidationFailureObservation{
+		DiagnosticClass:     diag.Class,
+		CandidateTargetRefs: []string{binding.InputReview.Files[0].TargetRef},
+		DiagnosticHash:      StableRuntimeValidationFailureObservationDiagnosticHash(diag, scope),
+	}
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, scope, &borrowed, &diag); err == nil {
+		t.Fatal("protected-input compile failure accepted non-nil structured repair observation")
+	}
+
+	deliverableDiag := diag.Clone()
+	deliverableDiag.RecommendedEvidenceTargetType = ValidationEvidenceTargetFailureSurface
+	deliverableDiag.OwnerCode = "source_compile_failed"
+	if err := ValidateRuntimeValidationDiagnosticFailureObservation(&original, binding, scope, nil, &deliverableDiag); err == nil {
+		t.Fatal("Stage 3 RequireBehavior stage accepted non-input failure_surface build diagnostic")
+	}
+}
+
+// Keep unused import check happy if needed
+var _ = common.CoverageWorkItemID("")

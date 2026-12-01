@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,6 +23,9 @@ const (
 	RuntimeCWIBindingLineageLimit           = 256
 	RuntimeCWIBindingRetirementLineageLimit = 128
 	RuntimeCWIReopenLineageLimit            = 128
+
+	RuntimeCWIBindingRetirementValidationFailureInputConflict              = "validation_failure_input_conflict"
+	RuntimeCWIBindingRetirementValidationFailureImplementationWorkReopened = "validation_failure_implementation_work_reopened"
 )
 
 // RuntimeCWIConvergenceState records the SM-2 authority state for one CWI.
@@ -280,16 +284,32 @@ func ValidateRuntimeStateCWILedger(facts RuntimeFacts, ledger RuntimeCWIReconcil
 // the persisted aggregate and does not select a transition or recovery path.
 func ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts RuntimeFacts, active *RuntimeDispatchRecord, completed []RuntimeDispatchRecord, receipts []RuntimeOperationReceipt) error {
 	retired := make(map[string]common.CoverageWorkItemID)
+	retiredLineages := make(map[string]RuntimeCWIBindingRetirementLineage)
 	retiredByFocus := make(map[string]string)
 	for _, raw := range facts.Coverage {
 		item := normalizeRuntimeCoverageItemFact(raw)
 		for _, lineage := range item.BindingRetirementLineage {
 			retired[lineage.RetiredBindingRef.BindingID] = item.ID
+			retiredLineages[lineage.RetiredBindingRef.BindingID] = lineage
 			retiredByFocus[lineage.RetiredBindingRef.FocusID] = lineage.RetiredBindingRef.BindingID
 		}
 	}
 	if len(retired) == 0 {
 		return nil
+	}
+	acceptedStateChangeByOp := make(map[string]EvidenceFact)
+	for _, evidence := range facts.Evidence.Accepted {
+		if evidence.Kind == EvidenceKindStateChange && len(evidence.CoverageWorkItemIDs) == 0 && evidence.DispatchID != "" && evidence.OperationID != "" {
+			key := string(evidence.DispatchID) + "\x00" + evidence.OperationID
+			if existing, exists := acceptedStateChangeByOp[key]; !exists || EvidenceRevisionAfter(evidence.Revision, existing.Revision) {
+				acceptedStateChangeByOp[key] = evidence
+			}
+		}
+	}
+	allowedConfirmedRepairOps := make(map[string]bool)
+	type dispatchOperationEntry struct {
+		operation     RuntimeOperation
+		isStateChange bool
 	}
 	dispatches := make([]RuntimeDispatchRecord, 0, len(completed)+1)
 	if active != nil {
@@ -297,15 +317,19 @@ func ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts RuntimeFacts, ac
 	}
 	dispatches = append(dispatches, completed...)
 	for _, dispatch := range dispatches {
-		operations := make([]RuntimeOperation, 0)
+		entries := make([]dispatchOperationEntry, 0)
 		if dispatch.Candidate.StateChange != nil {
-			operations = append(operations, stateChangingRuntimeOperations(dispatch.Candidate.StateChange.Operations)...)
+			for _, op := range stateChangingRuntimeOperations(dispatch.Candidate.StateChange.Operations) {
+				entries = append(entries, dispatchOperationEntry{operation: op, isStateChange: true})
+			}
 		}
 		if dispatch.Candidate.Validation != nil {
-			operations = append(operations, validationRuntimeOperations(dispatch.Candidate.Validation.Operations)...)
+			for _, op := range validationRuntimeOperations(dispatch.Candidate.Validation.Operations) {
+				entries = append(entries, dispatchOperationEntry{operation: op})
+			}
 		}
-		for _, operation := range operations {
-			operation = operation.Normalized()
+		for _, entry := range entries {
+			operation := entry.operation.Normalized()
 			retiredCoverageID := common.CoverageWorkItemID("")
 			retiredBindingID := ""
 			for _, bindingID := range operation.BindingRefs {
@@ -333,11 +357,24 @@ func ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts RuntimeFacts, ac
 				continue
 			}
 			if RuntimeEffectIsDurable(receipt.ObservedEffectScope) || receipt.Changed {
+				key := string(dispatch.ID) + "\x00" + operation.ID
+				if entry.isStateChange && isConfirmedValidationRepairCausationOperation(dispatch, operation) {
+					if rejection, ok := postRepairValidationRejectionFact(facts, retiredLineages[retiredBindingID]); ok {
+						repairFact, hasRepairFact := acceptedStateChangeByOp[key]
+						if hasRepairFact && EvidenceRevisionAfter(rejection.Revision, repairFact.Revision) {
+							allowedConfirmedRepairOps[key] = true
+							continue
+						}
+					}
+				}
 				return fmt.Errorf("runtime CWI %q binding %q was retired after accepted durable execution %q", retiredCoverageID, retiredBindingID, execution.ExecutionKey)
 			}
 		}
 	}
 	for _, evidence := range facts.Evidence.Accepted {
+		if evidence.Kind == EvidenceKindStateChange && len(evidence.CoverageWorkItemIDs) == 0 && allowedConfirmedRepairOps[string(evidence.DispatchID)+"\x00"+evidence.OperationID] {
+			continue
+		}
 		for _, bindingID := range evidence.BindingRefs {
 			if coverageID, found := retired[bindingID]; found {
 				return fmt.Errorf("runtime CWI %q binding %q was retired after accepted evidence %q", coverageID, bindingID, evidence.ID)
@@ -345,6 +382,44 @@ func ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts RuntimeFacts, ac
 		}
 	}
 	return nil
+}
+
+func postRepairValidationRejectionFact(facts RuntimeFacts, lineage RuntimeCWIBindingRetirementLineage) (EvidenceFact, bool) {
+	lineage = lineage.Normalized()
+	switch lineage.Reason {
+	case RuntimeCWIBindingRetirementValidationFailureInputConflict,
+		RuntimeCWIBindingRetirementValidationFailureImplementationWorkReopened:
+	default:
+		return EvidenceFact{}, false
+	}
+	for _, fact := range facts.Evidence.Rejected {
+		if string(fact.ID) == lineage.CausationRef &&
+			fact.Kind == EvidenceKindValidation &&
+			slices.Contains(fact.BindingRefs, lineage.RetiredBindingRef.BindingID) {
+			return fact, true
+		}
+	}
+	return EvidenceFact{}, false
+}
+
+func isConfirmedValidationRepairCausationOperation(dispatch RuntimeDispatchRecord, operation RuntimeOperation) bool {
+	if dispatch.RepairCommitment == nil {
+		return false
+	}
+	commitment := dispatch.RepairCommitment.Normalized()
+	if commitment.Purpose != RuntimeDispatchRepairPurposeConfirmedValidation {
+		return false
+	}
+	operation = operation.Normalized()
+	if len(operation.BindingRefs) != 1 {
+		return false
+	}
+	binding, found := CoverageEvidenceBindingForRef(dispatch.CoverageBindings, operation.BindingRefs[0])
+	if !found || !slices.Contains(commitment.Closure.CoverageWorkItemIDs, binding.CoverageWorkItemID) {
+		return false
+	}
+	_, grantsStateChangeCredit := CoverageEvidenceProofForKind(binding, EvidenceKindStateChange)
+	return !grantsStateChangeCredit
 }
 
 func runtimeOperationExecutionForID(values []RuntimeOperationExecutionRecord, operationID string) (RuntimeOperationExecutionRecord, bool) {

@@ -66,6 +66,7 @@ type RuntimeValidationExecutionStage struct {
 	// complete source-bound behavior can nominate a repair surface. Never PASS credit.
 	DiagnosticReproduction RuntimeValidationDiagnosticReproduction `json:",omitempty"`
 	FailedSourceRefs       []string                                `json:",omitempty"`
+	FailedBuildInputRefs   []string                                `json:",omitempty"`
 	BehaviorTargetRefs     []string                                `json:",omitempty"`
 	NativeExecutions       []RuntimeValidationNativeExecution      `json:",omitempty"`
 	NativeSourceFailure    string                                  `json:",omitempty"`
@@ -174,6 +175,7 @@ func (c RuntimeValidationExecutionConjunction) Clone() RuntimeValidationExecutio
 		c.Stages = append(make([]RuntimeValidationExecutionStage, 0, len(c.Stages)), c.Stages...)
 		for index := range c.Stages {
 			c.Stages[index].FailedSourceRefs = slices.Clone(c.Stages[index].FailedSourceRefs)
+			c.Stages[index].FailedBuildInputRefs = slices.Clone(c.Stages[index].FailedBuildInputRefs)
 			c.Stages[index].NativeExecutions = slices.Clone(c.Stages[index].NativeExecutions)
 			for child := range c.Stages[index].NativeExecutions {
 				c.Stages[index].NativeExecutions[child] = c.Stages[index].NativeExecutions[child].Clone()
@@ -247,6 +249,14 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 		for _, ref := range stage.FailedSourceRefs {
 			if !boundedValidationExecutionRef(ref, 512) {
 				return fmt.Errorf("invalid failed source")
+			}
+		}
+		if len(stage.FailedBuildInputRefs) > RuntimeFailureTargetObservationMaxTargetRefs || !reflect.DeepEqual(stage.FailedBuildInputRefs, normalizeStrings(stage.FailedBuildInputRefs)) || len(stage.FailedBuildInputRefs) > 0 && (!stage.KnownFailure || stage.ExitCode == 0 || stage.DiagnosticOriginStageID != "" || c.Complete) {
+			return fmt.Errorf("failed build inputs require the original failed stage")
+		}
+		for _, ref := range stage.FailedBuildInputRefs {
+			if !boundedValidationExecutionRef(ref, 1024) {
+				return fmt.Errorf("invalid failed build input")
 			}
 		}
 		if stage.DiagnosticReproduction != "" {

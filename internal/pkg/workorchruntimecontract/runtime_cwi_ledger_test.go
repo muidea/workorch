@@ -503,3 +503,115 @@ func runtimeCWILedgerDifferentContract(t *testing.T, current RuntimeCWIReconcili
 	}
 	return value
 }
+
+func TestValidateRuntimeCWIBindingRetirementConfirmedRepairCausationRules(t *testing.T) {
+	baseFacts := func(reason, rejectionRev string) (RuntimeFacts, RuntimeCWIBindingRef, RuntimeDispatchRecord, RuntimeOperationReceipt) {
+		facts := runtimeCWILedgerFacts(t)
+		valBinding := facts.Focus.CoverageEvidenceBindings[0].Clone()
+		valBinding.Proofs = []CoverageEvidenceProof{{
+			EvidenceKind:      EvidenceKindValidation,
+			RequiredCheckRefs: []string{"check/test"},
+			ValidationCheckAttestations: []RuntimeValidationCheckAttestationBinding{{
+				RequiredCheckRef:       "check/test",
+				ObservationProtocolRef: "shell/test/v1",
+				NativeCheckRef:         "TestDelivered",
+			}},
+		}}
+		valBinding.Hash = StableCoverageEvidenceBindingHash(valBinding)
+		facts.Focus.CoverageEvidenceBindings = []CoverageEvidenceBinding{valBinding}
+		ref := RuntimeCWIBindingRefForCoverageBinding(valBinding, "semantic-manifest-1")
+		facts.Coverage[0].CurrentBindingRef = nil
+		facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStatePlanning
+		facts.Focus.ID = "semantic-pending/cwi-1"
+		facts.Focus.CoverageEvidenceBindings = nil
+		facts.Coverage[0].FocusID = facts.Focus.ID
+		facts.ReconciliationContract = RuntimeCWIReconciliationContract{}
+		facts.Coverage[0].BindingRetirementLineage = []RuntimeCWIBindingRetirementLineage{{
+			RetiredBindingRef: ref,
+			CausationRef:      "ev-rejected-fresh",
+			Reason:            reason,
+		}}
+		facts.Evidence.Rejected = []EvidenceFact{{
+			ID: "ev-rejected-fresh", Kind: EvidenceKindValidation, Revision: rejectionRev, BindingRefs: []string{ref.BindingID},
+		}}
+		facts.Evidence.Accepted = []EvidenceFact{{
+			ID: "ev-repair-1", Kind: EvidenceKindStateChange, DispatchID: "dispatch-repair", OperationID: "op-repair",
+			Revision: "runtime-evidence-00000000000000000002", BindingRefs: []string{ref.BindingID}, CoverageWorkItemIDs: nil,
+		}}
+		executionKey := StableRuntimeOperationExecutionKey(facts.WorkspaceID, facts.RunID, "dispatch-repair", "op-repair")
+		dispatch := RuntimeDispatchRecord{
+			ID:               "dispatch-repair",
+			CoverageBindings: []CoverageEvidenceBinding{valBinding},
+			RepairCommitment: &RuntimeDispatchRepairCommitment{
+				Purpose: RuntimeDispatchRepairPurposeConfirmedValidation,
+				Closure: RuntimeRepairClosure{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}},
+			},
+			Candidate: RuntimeCandidate{StateChange: &StateChangeCandidate{Operations: []StateChangingOperation{{Operation: RuntimeOperation{
+				ID: "op-repair", Kind: StepKindFileEdit, BindingRefs: []string{valBinding.ID}, TargetRefs: []string{"main.go"},
+			}}}}},
+			OperationExecutions: []RuntimeOperationExecutionRecord{{
+				OperationID: "op-repair", ExecutionKey: executionKey, ExpectedEffectScope: RuntimeEffectWorkspaceDurable,
+				State: OperationExecutionOwnerCommitted, Fence: 1, OwnerReceiptRef: "receipt-repair", OwnerReceiptHash: "receipt-hash-repair",
+			}},
+		}
+		receipt := RuntimeOperationReceipt{
+			ExecutionKey: executionKey, Fence: 1, OperationID: "op-repair", Outcome: RuntimeOperationOutcomeAccepted,
+			ObservedEffectScope: RuntimeEffectWorkspaceDurable, Changed: true, TargetRefs: []string{"main.go"},
+		}
+		return facts, ref, dispatch, receipt
+	}
+
+	for _, reason := range []string{
+		RuntimeCWIBindingRetirementValidationFailureInputConflict,
+		RuntimeCWIBindingRetirementValidationFailureImplementationWorkReopened,
+	} {
+		facts, _, dispatch, receipt := baseFacts(reason, "runtime-evidence-00000000000000000003")
+		if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts, nil, []RuntimeDispatchRecord{dispatch}, []RuntimeOperationReceipt{receipt}); err != nil {
+			t.Fatalf("post-repair validation retirement (%s) rejected: %v", reason, err)
+		}
+	}
+
+	// Catalog-refresh and read-only probe retirements must still be rejected even after a repair + fresh rejection.
+	for _, reason := range []string{"binding depends on retired semantic catalog generation", "read-only execution lock probe"} {
+		facts, _, dispatch, receipt := baseFacts(reason, "runtime-evidence-00000000000000000003")
+		if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(facts, nil, []RuntimeDispatchRecord{dispatch}, []RuntimeOperationReceipt{receipt}); err == nil {
+			t.Fatalf("expected retirement with reason %q to remain rejected", reason)
+		}
+	}
+
+	// Pre-repair (older revision) rejection must not authorize retiring a binding after confirmed repair.
+	factsOld, _, dispatchOld, receiptOld := baseFacts(RuntimeCWIBindingRetirementValidationFailureInputConflict, "runtime-evidence-00000000000000000001")
+	if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(factsOld, nil, []RuntimeDispatchRecord{dispatchOld}, []RuntimeOperationReceipt{receiptOld}); err == nil {
+		t.Fatal("expected pre-repair rejection revision to remain rejected")
+	}
+
+	// Credited state_change evidence must never be exempted.
+	factsCredited, _, dispatchCredited, receiptCredited := baseFacts(RuntimeCWIBindingRetirementValidationFailureInputConflict, "runtime-evidence-00000000000000000003")
+	factsCredited.Evidence.Accepted[0].CoverageWorkItemIDs = []common.CoverageWorkItemID{"cwi-1"}
+	if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(factsCredited, nil, []RuntimeDispatchRecord{dispatchCredited}, []RuntimeOperationReceipt{receiptCredited}); err == nil {
+		t.Fatal("expected credited evidence to remain rejected")
+	}
+
+	// Accepted validation evidence under the binding must still block retirement.
+	factsValAccepted, refVal, dispatchVal, receiptVal := baseFacts(RuntimeCWIBindingRetirementValidationFailureInputConflict, "runtime-evidence-00000000000000000003")
+	factsValAccepted.Evidence.Accepted = append(factsValAccepted.Evidence.Accepted, EvidenceFact{
+		ID: "ev-val-accepted", Kind: EvidenceKindValidation, Revision: "runtime-evidence-00000000000000000003", BindingRefs: []string{refVal.BindingID},
+	})
+	if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(factsValAccepted, nil, []RuntimeDispatchRecord{dispatchVal}, []RuntimeOperationReceipt{receiptVal}); err == nil {
+		t.Fatal("expected accepted validation evidence to block retirement")
+	}
+
+	// Ordinary non-repair StateChange CWI binding must remain blocked even if a rejection exists.
+	factsOrdinary, _, dispatchOrdinary, receiptOrdinary := baseFacts(RuntimeCWIBindingRetirementValidationFailureInputConflict, "runtime-evidence-00000000000000000003")
+	dispatchOrdinary.RepairCommitment = nil
+	if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(factsOrdinary, nil, []RuntimeDispatchRecord{dispatchOrdinary}, []RuntimeOperationReceipt{receiptOrdinary}); err == nil {
+		t.Fatal("expected non-repair execution under retired binding to remain blocked")
+	}
+
+	// Missing committed zero-credit state_change evidence for the confirmed repair must remain rejected.
+	factsMissingRepairFact, _, dispatchMissing, receiptMissing := baseFacts(RuntimeCWIBindingRetirementValidationFailureInputConflict, "runtime-evidence-00000000000000000003")
+	factsMissingRepairFact.Evidence.Accepted = nil
+	if err := ValidateRuntimeCWIBindingRetirementsAgainstExecution(factsMissingRepairFact, nil, []RuntimeDispatchRecord{dispatchMissing}, []RuntimeOperationReceipt{receiptMissing}); err == nil {
+		t.Fatal("expected missing repair acceptance evidence to block retirement")
+	}
+}

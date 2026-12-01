@@ -269,6 +269,40 @@ func RuntimeValidationFailureFingerprint(fact EvidenceFact, bindings ...Coverage
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// RuntimeValidationFailureFingerprintForDiagnostic returns a comparison
+// fingerprint for either native check failures or a complete bounded build
+// failure on protected validation inputs.
+func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
+	if fingerprint := RuntimeValidationFailureFingerprint(fact, bindings...); fingerprint != "" {
+		return fingerprint
+	}
+	if fact.Kind != EvidenceKindValidation || fact.Validation == nil || !RuntimeValidationDiagnosticIsProtectedInputCompileFailure(diagnostic) {
+		return ""
+	}
+	o := fact.Validation.Normalized()
+	if o.RecipeID == "" || o.ObservationProtocolRef == "" || o.OutputTruncated {
+		return ""
+	}
+	coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
+	if len(coverageIDs) == 0 {
+		return ""
+	}
+	d := diagnostic.Normalized()
+	h := sha256.New()
+	writeHashString(h, "validation-input-compile-failure-comparison/v1")
+	for _, id := range coverageIDs {
+		writeHashString(h, string(id))
+	}
+	writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+	locations := make([]string, 0, len(d.FailureLocations))
+	for _, loc := range d.FailureLocations {
+		locations = append(locations, loc.TargetRef+"\x00"+loc.Message)
+	}
+	writeHashStrings(h, normalizeStrings(locations))
+	writeHashStrings(h, o.IncompleteChecks)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // Rejected evidence deliberately has no CWI credit. Resolve its diagnostic
 // attribution only through the supplied sealed bindings, never by filling in
 // CoverageWorkItemIDs or guessing from the current focus. An unknown binding

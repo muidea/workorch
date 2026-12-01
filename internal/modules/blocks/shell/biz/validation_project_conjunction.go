@@ -56,6 +56,7 @@ type shellProjectStageFact struct {
 	DiagnosticIsolationRef       string                                                  `json:",omitempty"`
 	DiagnosticReproduction       runtimecontract.RuntimeValidationDiagnosticReproduction `json:",omitempty"`
 	FailedSourceRefs             []string                                                `json:",omitempty"`
+	FailedBuildInputRefs         []string                                                `json:",omitempty"`
 	BehaviorTargetRefs           []string                                                `json:",omitempty"`
 	NativeExecutions             []shellNativeExecutionFact                              `json:",omitempty"`
 	NativeSourceFailure          string                                                  `json:",omitempty"`

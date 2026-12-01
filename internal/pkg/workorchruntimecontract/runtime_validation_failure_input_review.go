@@ -43,11 +43,18 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 		return err
 	}
 	descriptor, ok := RuntimeOperationDescriptorForKind(f.OperationKind)
-	if !ok || descriptor.OwnerModuleID != f.OwnerModuleID || f.Validation == nil || f.Validation.Validate() != nil || f.Validation.FailureDetailsIncomplete || f.Validation.ChecksTruncated || len(f.Validation.FailedChecks) == 0 {
+	if !ok || descriptor.OwnerModuleID != f.OwnerModuleID || f.Validation == nil || f.Validation.Validate() != nil || f.Validation.FailureDetailsIncomplete || f.Validation.ChecksTruncated {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	if f.Diagnostic == nil || f.Diagnostic.Validate(f.OwnerModuleID) != nil {
 		return fmt.Errorf("failure input review requires exact owner diagnostic")
+	}
+	isBuildInputDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
+		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticBuildFailed &&
+		len(f.Diagnostic.ValidationDiagnostic.FailureLocations) > 0 &&
+		!f.Diagnostic.ValidationDiagnostic.TimedOut
+	if len(f.Validation.FailedChecks) == 0 && !isBuildInputDiagnostic {
+		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	for _, check := range f.Validation.FailedChecks {
 		found := false

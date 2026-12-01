@@ -109,14 +109,17 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 		return false, fmt.Errorf("failure input review requires unique exact original subject")
 	}
 	// Structural/build diagnostics without native failed checks retain their
-	// existing typed repair route. They are not missing native assertions.
-	if fact.Validation == nil || len(fact.Validation.FailedChecks) == 0 {
+	// existing typed repair route, except protected-input build/vet failures
+	// which must review input vs delivery without bypassing write protection.
+	isBuildInputReview := trigger.failure.ValidationDiagnostic != nil &&
+		runtimecontract.RuntimeValidationDiagnosticIsProtectedInputCompileFailure(trigger.failure.ValidationDiagnostic)
+	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview) {
 		return false, nil
 	}
-	if a.Facts.Repair.Exhausted || a.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts {
+	if validationFailureRepairBudgetExhaustedForEvidence(*a, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
 		return true, markRuntimeValidationFailureRepairExhausted(&a.Facts, trigger.failure, trigger.convergence)
 	}
-	fingerprint := runtimecontract.RuntimeValidationFailureFingerprint(fact, binding)
+	fingerprint := runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, trigger.failure.ValidationDiagnostic, binding)
 	if fingerprint == "" {
 		return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_assertions_unavailable", "native failure has no complete exact assertion identity")
 	}
@@ -170,6 +173,13 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 		// diagnostic gap. Never spend repair attempts guessing from hashes.
 		var capacity *runtimecontract.RuntimeExecutionFeedbackCapacityError
 		if errors.As(err, &capacity) {
+			if feedback.Validation != nil && feedback.Validation.SourceInputFailure == "" &&
+				!feedback.Validation.FailureDetailsIncomplete && !feedback.Validation.ChecksTruncated {
+				reopenFallback, fallbackErr := runtimeValidationFailureHasImplementationReopenFallback(*a, fact, op)
+				if fallbackErr == nil && reopenFallback {
+					return false, nil
+				}
+			}
 			return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_feedback_capacity_exceeded", err.Error())
 		}
 		return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_assertions_unavailable", err.Error())
@@ -277,7 +287,7 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 	}
 	if conclusion == runtimecontract.RuntimeValidationInputConflict {
 		carriedRepair := a.Facts.Repair.Normalized()
-		if err := retireRuntimeValidationRepairBinding(&a, s.Feedback.CoverageWorkItemID, s.BindingRef, string(fact.ID), "validation_failure_input_conflict"); err != nil {
+		if err := retireRuntimeValidationRepairBinding(&a, s.Feedback.CoverageWorkItemID, s.BindingRef, string(fact.ID), runtimecontract.RuntimeCWIBindingRetirementValidationFailureInputConflict); err != nil {
 			return a, false, err
 		}
 		carriedRepair.FocusID, carriedRepair.SliceID = a.Facts.Focus.ID, a.Facts.Focus.SliceID
@@ -299,12 +309,18 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 	if err != nil {
 		return a, false, err
 	}
-	// A consistent input review cannot invent missing implementation behavior.
-	if unavailable, err := markValidationFailureDiagnosticUnavailable(&a, fact); err != nil {
-		return a, false, err
-	} else if unavailable {
-		a.Facts, a.Decision, err = reduceRuntimeAggregateWithDirective(a, a.Facts, nil)
-		return a, true, err
+	reopenFallback, fallbackErr := runtimeValidationFailureHasImplementationReopenFallback(a, fact, op)
+	if fallbackErr != nil {
+		return a, false, fallbackErr
+	}
+	if !reopenFallback {
+		// A consistent input review cannot invent missing implementation behavior.
+		if unavailable, err := markValidationFailureDiagnosticUnavailable(&a, fact); err != nil {
+			return a, false, err
+		} else if unavailable {
+			a.Facts, a.Decision, err = reduceRuntimeAggregateWithDirective(a, a.Facts, nil)
+			return a, true, err
+		}
 	}
 	// The unchanged original repair route still owns target acquisition, fence,
 	// attempt limits and effect authority. A review does not reserve a new budget.
@@ -312,7 +328,7 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 	if err != nil {
 		return a, false, err
 	}
-	if !opened {
+	if !opened && !a.Facts.Repair.Exhausted {
 		// Review does not supply a missing resource-owner repair surface.
 		if _, err := markRuntimeValidationFailureRepairSurfaceUnavailable(&a, fact, op); err != nil {
 			return a, false, err
@@ -349,8 +365,12 @@ func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.Runti
 	if fact.Kind != runtimecontract.EvidenceKindValidation || fact.Revision != f.EvidenceRevision || !slices.Contains(op.BindingRefs, s.BindingRef.BindingID) {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
+	var validationDiag *runtimecontract.ValidationFailureDiagnostic
+	if receipt.Feedback != nil && receipt.Feedback.OriginalDiagnostic != nil {
+		validationDiag = receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic
+	}
 	binding, bound := runtimecontract.CoverageEvidenceBindingForRef(dispatch.CoverageBindings, s.BindingRef.BindingID)
-	if !bound || binding.Hash != s.BindingRef.BindingHash || binding.FocusID != s.BindingRef.FocusID || binding.CoverageWorkItemID != f.CoverageWorkItemID || runtimecontract.RuntimeValidationFailureFingerprint(fact, binding) != s.FailureFingerprint {
+	if !bound || binding.Hash != s.BindingRef.BindingHash || binding.FocusID != s.BindingRef.FocusID || binding.CoverageWorkItemID != f.CoverageWorkItemID || runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, validationDiag, binding) != s.FailureFingerprint {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
 	diagnostic, err := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(receipt.Feedback, f.OwnerModuleID)

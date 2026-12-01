@@ -145,9 +145,15 @@ func completeEvidenceDispatch(
 		}
 	}
 	if !invalidated && !reviewPending && !diagnosticUnavailable && admission.Evidence.Status == ExecutionEvidenceStatusRejected {
-		diagnosticUnavailable, err = markValidationFailureDiagnosticUnavailable(aggregate, fact)
-		if err != nil {
-			return err
+		reopenFallback, fallbackErr := runtimeValidationFailureHasImplementationReopenFallback(*aggregate, fact, admission.Operation)
+		if fallbackErr != nil {
+			return fallbackErr
+		}
+		if !reopenFallback {
+			diagnosticUnavailable, err = markValidationFailureDiagnosticUnavailable(aggregate, fact)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	repairSurfaceConfirmationPending := reviewPending
@@ -181,7 +187,7 @@ func completeEvidenceDispatch(
 				return matchErr
 			}
 			repairSurfaceConfirmationPending = matched
-			if matched && (aggregate.Facts.Repair.Exhausted || aggregate.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts) {
+			if matched && validationFailureRepairBudgetExhaustedForEvidence(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
 				// Existing-owner confirmation uses the same sealed Profile budget
 				// as prospective repair. The rejected receipt closes it in this CAS.
 				if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {

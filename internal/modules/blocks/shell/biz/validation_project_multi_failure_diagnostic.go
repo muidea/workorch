@@ -134,11 +134,16 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 			code, reason = "validation_failure_execution_unavailable", "independent diagnostic was cancelled: "+ctx.Err().Error()
 		}
 		baseline.workspaceBehaviorTargetRefs = nil
+		var locations []runtimecontract.RuntimeValidationFailureLocation
+		if baseline.ValidationObservation != nil && len(baseline.ValidationObservation.CheckFailures) > 0 {
+			locations = shellValidationTestFailureLocations(baseline.ValidationObservation.CheckFailures)
+		}
 		baseline.ValidationFailureDiagnostic = &runtimecontract.ValidationFailureDiagnostic{
 			SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion,
 			Class:         runtimecontract.ValidationDiagnosticOutputInconclusive, Unavailability: unavailability,
 			OwnerCode: code, Reason: reason, RecommendedEvidenceTargetType: runtimecontract.ValidationEvidenceTargetValidationOutput,
 			Stage: original.ID, Operation: shellDiagnosticOperationKind(request), CommandKind: "go", ExitCode: original.ExitCode,
+			FailureLocations: locations,
 		}
 		baseline.RuntimeDiagnostics.ValidationFailureDiagnostic = baseline.ValidationFailureDiagnostic
 		return stages, specs, &baseline

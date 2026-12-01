@@ -88,6 +88,7 @@ type RuntimeCommandResult struct {
 	workspaceBehaviorTargetRefs        []string
 	workspaceProcessBehaviorTargetRefs []string
 	workspaceProcessBehaviorError      error
+	protectedBuildInputTargetRefs      []string
 	validationSourcesUnchanged         bool
 	validationCopiedInputs             []shellValidationCopiedInput
 	// 新合取 runner 在实际执行前编译的 owner-local 精确阶段规格，不跨 owner。

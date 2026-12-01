@@ -973,11 +973,11 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 					if !ok {
 						t.Fatalf("dodItem validationFailureRepairConvergence = %+v, want object", item["validationFailureRepairConvergence"])
 					}
-					if repair["requireFreshValidation"] != true || repair["maxAttempts"] != float64(2) {
+					if repair["requireFreshValidation"] != true || repair["maxAttempts"] != float64(10) {
 						t.Fatalf("dodItem validation failure repair convergence = %+v", repair)
 					}
 					routes, ok := repair["routes"].([]any)
-					if !ok || len(routes) != 9 {
+					if !ok || len(routes) != 15 {
 						t.Fatalf("dodItem validation failure repair routes = %+v", repair["routes"])
 					}
 					routesByID := make(map[string]map[string]any, len(routes))
@@ -1032,21 +1032,36 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						}
 						assertStringListContains(t, operationKinds, "file/edit")
 					}
-					reopen := routesByID["artifact-validation-failure-to-implementation-work"]
-					reopenKinds, _ := reopen["repairOperationKinds"].([]any)
-					if reopen["triggerOwnerModuleId"] != "blocks/shell" || reopen["triggerOperationKind"] != "validation/managed_session" ||
-						reopen["triggerDiagnosticClass"] != "validation_test_failed" || reopen["triggerEvidenceTargetType"] != "validation_output" ||
-						reopen["triggerOwnerDiagnosticCode"] != "artifact_validation_failed" || reopen["repairEvidenceKind"] != "state_change" ||
-						reopen["repairOwnerModuleId"] != "blocks/file" || reopen["repairTargetPolicy"] != "existing_owner_scope" ||
-						reopen["repairTargetRole"] != "deliverable_implementation" || reopen["repairDeclarationTargetSelectorRef"] != "file/workspace_deliverable" ||
-						reopen["repairDeclarationTargetSelectorOwnerRef"] != "software-dev" || reopen["repairDeclarationTargetSelectorSubjectRef"] != "dodItem_implementation" ||
-						reopen["repairOperationTargetSelectorRef"] != "workspace-relative-existing-file-target" ||
-						reopen["reopenImplementationWork"] != true || reopen["requireInputAddition"] == true || reopen["requireInputRepair"] == true ||
-						len(reopenKinds) != 2 {
-						t.Fatalf("dodItem artifact reopen route = %+v", reopen)
+					for _, expected := range []struct {
+						id              string
+						diagnosticClass string
+						targetType      string
+						ownerCode       string
+					}{
+						{"artifact-validation-failure-to-implementation-work", "validation_test_failed", "validation_output", "artifact_validation_failed"},
+						{"validation-input-compile-failure-to-implementation-work", "validation_build_failed", "validation_input", "validation_input_compile_failed"},
+						{"source-compile-over-capacity-to-implementation-work", "validation_build_failed", "validation_output", "source_compile_failed"},
+						{"test-failure-unattributed-to-implementation-work", "validation_test_failed", "validation_output", "validation_test_failure_unattributed"},
+						{"behavior-unobserved-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_behavior_unobserved"},
+						{"reproduction-unavailable-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_reproduction_unavailable"},
+						{"sources-over-capacity-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_sources_over_capacity"},
+					} {
+						reopen := routesByID[expected.id]
+						reopenKinds, _ := reopen["repairOperationKinds"].([]any)
+						if reopen["triggerOwnerModuleId"] != "blocks/shell" || reopen["triggerOperationKind"] != "validation/managed_session" ||
+							reopen["triggerDiagnosticClass"] != expected.diagnosticClass || reopen["triggerEvidenceTargetType"] != expected.targetType ||
+							reopen["triggerOwnerDiagnosticCode"] != expected.ownerCode || reopen["repairEvidenceKind"] != "state_change" ||
+							reopen["repairOwnerModuleId"] != "blocks/file" || reopen["repairTargetPolicy"] != "existing_owner_scope" ||
+							reopen["repairTargetRole"] != "deliverable_implementation" || reopen["repairDeclarationTargetSelectorRef"] != "file/workspace_deliverable" ||
+							reopen["repairDeclarationTargetSelectorOwnerRef"] != "software-dev" || reopen["repairDeclarationTargetSelectorSubjectRef"] != "dodItem_implementation" ||
+							reopen["repairOperationTargetSelectorRef"] != "workspace-relative-existing-file-target" ||
+							reopen["reopenImplementationWork"] != true || reopen["requireInputAddition"] == true || reopen["requireInputRepair"] == true ||
+							len(reopenKinds) != 2 {
+							t.Fatalf("dodItem reopen route %q = %+v", expected.id, reopen)
+						}
+						assertStringListContains(t, reopenKinds, "file/edit")
+						assertStringListContains(t, reopenKinds, "file/write")
 					}
-					assertStringListContains(t, reopenKinds, "file/edit")
-					assertStringListContains(t, reopenKinds, "file/write")
 					for _, spec := range []struct{ id, code, policy, selector, operation string }{
 						{"module-checksum-missing-to-file-write", "module_checksum_create_candidate", "prospective_owner_target", "workspace-relative-new-file-target", "file/write"},
 						{"module-checksum-incomplete-to-file-edit", "module_checksum_update_required", "existing_owner_scope", "workspace-relative-existing-file-target", "file/edit"},

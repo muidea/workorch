@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -11,10 +12,174 @@ import (
 const (
 	runtimeCWIReopenReasonValidationFailureRepairRequired             = "validation_failure_repair_required"
 	runtimeCWIReopenReasonValidationFailureRepairSettled              = "validation_failure_repair_settled"
-	runtimeCWIReopenReasonValidationFailureImplementationWorkReopened = "validation_failure_implementation_work_reopened"
+	runtimeCWIReopenReasonValidationFailureImplementationWorkReopened = runtimecontract.RuntimeCWIBindingRetirementValidationFailureImplementationWorkReopened
 	runtimeValidationFailureRepairSealRepair                          = "repair"
 	runtimeValidationFailureRepairSealFreshValidation                 = "fresh_validation"
+	runtimeValidationRepairNoProgressLimit                            = 3
 )
+
+func validationRepairExceedsBudget(facts runtimecontract.RuntimeFacts, maxAttempts int) bool {
+	return facts.Repair.Exhausted ||
+		facts.Repair.RepairAttempts > maxAttempts ||
+		(maxAttempts > 2 && facts.Repair.NoProgressCount >= runtimeValidationRepairNoProgressLimit)
+}
+
+func validationFailureRepairBudgetExhausted(facts runtimecontract.RuntimeFacts, convergence runtimecontract.RuntimeValidationFailureRepairConvergence) bool {
+	return validationRepairExceedsBudget(facts, convergence.MaxAttempts)
+}
+
+func validationFailureRepairBudgetExhaustedForEvidence(
+	aggregate RuntimeAggregate,
+	fact runtimecontract.EvidenceFact,
+	diagnostic *runtimecontract.ValidationFailureDiagnostic,
+	convergence runtimecontract.RuntimeValidationFailureRepairConvergence,
+) bool {
+	if validationFailureRepairBudgetExhausted(aggregate.Facts, convergence) {
+		return true
+	}
+	return convergence.MaxAttempts > 2 && runtimeValidationFailureSameCauseRepeatCount(aggregate, fact, diagnostic) >= runtimeValidationRepairNoProgressLimit
+}
+
+func runtimeAllSealedCoverageBindings(aggregate RuntimeAggregate) []runtimecontract.CoverageEvidenceBinding {
+	seen := make(map[string]struct{})
+	out := make([]runtimecontract.CoverageEvidenceBinding, 0, len(aggregate.Facts.Focus.CoverageEvidenceBindings))
+	appendBindings := func(bindings []runtimecontract.CoverageEvidenceBinding) {
+		for _, raw := range bindings {
+			binding := raw.Clone()
+			if binding.ID == "" {
+				continue
+			}
+			key := binding.ID + "\x00" + binding.Hash
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, binding)
+		}
+	}
+	appendBindings(aggregate.Facts.Focus.CoverageEvidenceBindings)
+	for i := len(aggregate.CompletedDispatches) - 1; i >= 0; i-- {
+		appendBindings(aggregate.CompletedDispatches[i].CoverageBindings)
+	}
+	if aggregate.ActiveDispatch != nil {
+		appendBindings(aggregate.ActiveDispatch.CoverageBindings)
+	}
+	return out
+}
+
+func runtimeValidationFailureReceiptDiagnostic(aggregate RuntimeAggregate, fact runtimecontract.EvidenceFact) *runtimecontract.ValidationFailureDiagnostic {
+	dispatch, _, found := operationReceiptDispatch(aggregate, fact.DispatchID)
+	if !found {
+		return nil
+	}
+	execution, executed := operationExecutionRecord(dispatch.OperationExecutions, fact.OperationID)
+	if !executed {
+		return nil
+	}
+	receipt, received := runtimecontract.RuntimeOperationReceiptForExecutionKeyFence(aggregate.OperationReceipts, execution.ExecutionKey, execution.Fence)
+	if !received || receipt.Feedback == nil || receipt.Feedback.OriginalDiagnostic == nil {
+		return nil
+	}
+	return receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic
+}
+
+func runtimeEvidenceFactCoverageIDs(fact runtimecontract.EvidenceFact, bindings []runtimecontract.CoverageEvidenceBinding) []common.CoverageWorkItemID {
+	if len(fact.CoverageWorkItemIDs) != 0 {
+		return normalizeCoverageIDs(fact.CoverageWorkItemIDs)
+	}
+	ids := make([]common.CoverageWorkItemID, 0, len(fact.BindingRefs))
+	for _, ref := range normalizeRuntimeTargetRefs(fact.BindingRefs) {
+		id := common.CoverageWorkItemID("")
+		for _, binding := range bindings {
+			if binding.ID != ref {
+				continue
+			}
+			if id != "" && id != binding.CoverageWorkItemID {
+				return nil
+			}
+			id = binding.CoverageWorkItemID
+		}
+		if id == "" {
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	return normalizeCoverageIDs(ids)
+}
+
+func runtimeValidationFailureSameCauseRepeatCount(
+	aggregate RuntimeAggregate,
+	currentFact runtimecontract.EvidenceFact,
+	currentDiagnostic *runtimecontract.ValidationFailureDiagnostic,
+) int {
+	if currentFact.Kind != runtimecontract.EvidenceKindValidation || currentFact.Validation == nil {
+		return 0
+	}
+	bindings := runtimeAllSealedCoverageBindings(aggregate)
+	if currentDiagnostic == nil {
+		currentDiagnostic = runtimeValidationFailureReceiptDiagnostic(aggregate, currentFact)
+	}
+	currentFP := runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(currentFact, currentDiagnostic, bindings...)
+	if currentFP == "" {
+		return 0
+	}
+	coverageIDs := runtimeEvidenceFactCoverageIDs(currentFact, bindings)
+	if len(coverageIDs) == 0 {
+		return 0
+	}
+	curObs := currentFact.Validation.Normalized()
+	resolvedAt := ""
+	for _, fact := range aggregate.Facts.Evidence.Accepted {
+		if fact.Kind != runtimecontract.EvidenceKindValidation || fact.Validation == nil || fact.Revision == "" ||
+			len(fact.CoverageWorkItemIDs) == 0 || !slices.Equal(normalizeCoverageIDs(fact.CoverageWorkItemIDs), coverageIDs) {
+			continue
+		}
+		obs := fact.Validation.Normalized()
+		if obs.RecipeID != curObs.RecipeID || obs.ObservationProtocolRef != curObs.ObservationProtocolRef {
+			continue
+		}
+		passed := true
+		for _, check := range curObs.FailedChecks {
+			passed = passed && runtimecontract.RuntimeValidationCheckPassed(obs, check)
+		}
+		if passed && runtimecontract.EvidenceRevisionAfter(fact.Revision, resolvedAt) {
+			resolvedAt = fact.Revision
+		}
+	}
+	seen := make(map[string]struct{})
+	for _, fact := range aggregate.Facts.Evidence.Rejected {
+		if fact.ID == "" || fact.ID == currentFact.ID {
+			continue
+		}
+		if resolvedAt != "" && !runtimecontract.EvidenceRevisionAfter(fact.Revision, resolvedAt) {
+			continue
+		}
+		if runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, runtimeValidationFailureReceiptDiagnostic(aggregate, fact), bindings...) == currentFP {
+			seen[string(fact.ID)] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
+func validationDiagnosticAllowsImplementationReopenFallback(diagnostic runtimecontract.ValidationFailureDiagnostic) bool {
+	switch diagnostic.Normalized().Unavailability {
+	case "",
+		runtimecontract.ValidationDiagnosticBehaviorUnobserved,
+		runtimecontract.ValidationDiagnosticReproductionUnavailable,
+		runtimecontract.ValidationDiagnosticCapacityExceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+func runtimeValidationFailureHasImplementationReopenFallback(aggregate RuntimeAggregate, fact runtimecontract.EvidenceFact, operation runtimecontract.RuntimeOperation) (bool, error) {
+	trigger, matched, err := matchRuntimeValidationFailureRepairTrigger(aggregate, fact, operation)
+	if err != nil || !matched || !trigger.route.ReopenImplementationWork || trigger.failure.ValidationDiagnostic == nil {
+		return false, err
+	}
+	return validationDiagnosticAllowsImplementationReopenFallback(*trigger.failure.ValidationDiagnostic), nil
+}
 
 // Both pre-dispatch infeasibility and a rejected repair receipt retire the same
 // intermediate SM-2 binding. This helper is private to the owner's atomic event
@@ -134,7 +299,7 @@ func openRuntimeValidationFailureRepairGeneration(aggregate *RuntimeAggregate, f
 	if trigger.route.ReopenImplementationWork {
 		return reopenImplementationWorkFromValidationFailure(aggregate, trigger)
 	}
-	if aggregate.Facts.Repair.Exhausted || aggregate.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts {
+	if validationFailureRepairBudgetExhaustedForEvidence(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
 		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
 			return false, err
 		}
@@ -616,7 +781,7 @@ func CurrentRuntimeValidationFailureRepairGenerationInput(aggregate RuntimeAggre
 	if err := trigger.validate(); err != nil {
 		return runtimecontract.RuntimeValidationFailureRepairGenerationInput{}, false, fmt.Errorf("%w: persisted validation failure repair trigger is invalid: %v", common.ErrConflict, err)
 	}
-	if facts.Repair.Exhausted || facts.Repair.RepairAttempts < 1 || facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts ||
+	if validationFailureRepairBudgetExhausted(facts, trigger.convergence) || facts.Repair.RepairAttempts < 1 ||
 		facts.RepairDirective.SupersedesEvidenceRevision != rejected.Revision ||
 		!sameRuntimeStringSet(facts.RepairDirective.AllowedOperationKinds, trigger.route.RepairOperationKinds) {
 		return runtimecontract.RuntimeValidationFailureRepairGenerationInput{}, false, fmt.Errorf("%w: validation failure repair generation exceeds or conflicts with its sealed budget", common.ErrConflict)
@@ -756,7 +921,7 @@ func applyRuntimeValidationFailureRepairSemanticSeal(facts runtimecontract.Runti
 		if !routeMatched {
 			return runtimecontract.RuntimeFacts{}, fmt.Errorf("%w: validation failure repair semantic seal route drifted from Definition", common.ErrConflict)
 		}
-		if facts.Repair.Exhausted || facts.Repair.RepairAttempts < 1 || facts.Repair.RepairAttempts > repair.MaxAttempts ||
+		if validationRepairExceedsBudget(facts, repair.MaxAttempts) || facts.Repair.RepairAttempts < 1 ||
 			len(binding.ProspectiveTargetRefs) == 0 {
 			return runtimecontract.RuntimeFacts{}, fmt.Errorf("%w: validation failure repair binding exceeds budget or lacks exact prospective targets", common.ErrConflict)
 		}
@@ -1120,7 +1285,7 @@ func reopenImplementationWorkFromValidationFailure(aggregate *RuntimeAggregate, 
 			reopenCount++
 		}
 	}
-	if aggregate.Facts.Repair.Exhausted || aggregate.Facts.Repair.RepairAttempts > trigger.convergence.MaxAttempts || reopenCount >= trigger.convergence.MaxAttempts {
+	if validationFailureRepairBudgetExhaustedForEvidence(*aggregate, trigger.fact, trigger.failure.ValidationDiagnostic, trigger.convergence) || reopenCount >= trigger.convergence.MaxAttempts {
 		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
 			return false, err
 		}
