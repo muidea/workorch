@@ -187,6 +187,12 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 			}
 		}
 	}
+	if ownerCode == "validation_workspace_behavior_supplement_unobserved" && class == runtimemodel.ValidationDiagnosticOutputInconclusive {
+		diagnostic.Unavailability = runtimemodel.ValidationDiagnosticBehaviorUnobserved
+		diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
+		diagnostic.TargetRefs = nil
+		diagnostic.TargetRejection = nil
+	}
 	output.protectedBuildInputTargetRefs = nil
 	if class == runtimemodel.ValidationDiagnosticBuildFailed {
 		diagnostic.InputLocations, diagnostic.InputRepair = shellValidationInputCompileFact(*output, request, execCommand)

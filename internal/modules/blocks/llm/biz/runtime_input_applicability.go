@@ -1,13 +1,84 @@
 package llm
 
 import (
+	"cmp"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const runtimeCorpusObservationInstruction = "Use this complete owner corpus only to understand the current bound implementation, dependencies and proof requirements against the entire original C1 Goal/DoD. This is source observation, not an instruction to generate validation inputs, execute validation or claim coverage. Only the current sealed task authorizes proposals; source presence and work effects grant no acceptance credit."
+
+func runtimeCandidateInputAdditionSiblingInputs(c rc.RuntimeCandidateContext) (map[string][]rc.RuntimeValidationInputReviewFile, map[string]bool) {
+	if c.RequiredState != rc.ConvergenceStateNeedStateChange || c.Failure == nil || c.Failure.ValidationDiagnostic == nil {
+		return nil, nil
+	}
+	addition := c.Failure.ValidationDiagnostic.InputAddition.Normalized()
+	if addition == (rc.RuntimeValidationInputAddition{}) || !slices.Contains(c.Focus.ProspectiveTargetRefs, addition.TargetRef) {
+		return nil, nil
+	}
+	targetDir := path.Dir(addition.TargetRef)
+	var (
+		siblingFiles  = make(map[string][]rc.RuntimeValidationInputReviewFile)
+		activeRecipes = make(map[string]bool)
+		seenFiles     = make(map[string]map[rc.RuntimeValidationInputReviewFile]struct{})
+	)
+	for _, catalog := range rc.NormalizeRuntimeOperationAdmissibilities(c.Resources.OperationAdmissibilities) {
+		for _, surface := range catalog.ValidationSurfaces {
+			key := catalog.OwnerModuleID + "\x00" + surface.ID
+			for _, binding := range surface.ProofRequirementBindings {
+				if !slices.Contains(c.Focus.CoverageWorkItemIDs, binding.CoverageWorkItemID) {
+					continue
+				}
+				matchesAddition := false
+				for _, check := range binding.CheckAttestations {
+					if check.RequiredCheckRef == addition.RequiredCheckRef && check.NativeCheckRef == addition.OriginalNativeCheckRef {
+						matchesAddition = true
+						break
+					}
+				}
+				if !matchesAddition {
+					continue
+				}
+				activeRecipes[key] = true
+				if binding.InputReview == nil || targetDir == "" || targetDir == "." {
+					continue
+				}
+				for _, raw := range binding.InputReview.Files {
+					f := raw
+					f.TargetRef = strings.TrimSpace(f.TargetRef)
+					f.ContentHash = strings.TrimSpace(f.ContentHash)
+					if f.TargetRef == "" || f.Content == "" || f.TargetRef == addition.TargetRef || path.Dir(f.TargetRef) != targetDir {
+						continue
+					}
+					if seenFiles[key] == nil {
+						seenFiles[key] = make(map[rc.RuntimeValidationInputReviewFile]struct{})
+					}
+					if _, dup := seenFiles[key][f]; !dup {
+						seenFiles[key][f] = struct{}{}
+						siblingFiles[key] = append(siblingFiles[key], f)
+					}
+				}
+			}
+		}
+	}
+	for key, files := range siblingFiles {
+		slices.SortFunc(files, func(a, b rc.RuntimeValidationInputReviewFile) int {
+			if d := cmp.Compare(a.TargetRef, b.TargetRef); d != 0 {
+				return d
+			}
+			if d := cmp.Compare(a.ContentHash, b.ContentHash); d != 0 {
+				return d
+			}
+			return cmp.Compare(a.Content, b.Content)
+		})
+		siblingFiles[key] = files
+	}
+	return siblingFiles, activeRecipes
+}
 
 // The full typed candidate context is still validated before these pure provider
 // projections. A matching CWI alone does not make a generation corpus applicable:
@@ -20,8 +91,10 @@ func runtimeCandidateApplicableGenerationContexts(c rc.RuntimeCandidateContext, 
 	}
 	values := runtimeValidationGenerationContexts(c.Focus.CoverageWorkItemIDs, c.Focus.ProspectiveTargetRefs, c.Resources.OperationAdmissibilities)
 	preparations := runtimeCandidateApplicablePreparations(c)
+	siblingInputs, additionRecipes := runtimeCandidateInputAdditionSiblingInputs(c)
 	for i := range values {
-		generate := false
+		key := values[i].OwnerModuleID + "\x00" + values[i].ValidationRecipeID
+		generate := additionRecipes[key]
 		for _, p := range preparations {
 			if p.ValidationRecipeID == values[i].ValidationRecipeID {
 				generate = true
@@ -29,6 +102,9 @@ func runtimeCandidateApplicableGenerationContexts(c rc.RuntimeCandidateContext, 
 		}
 		if b := m.ImplementationWorkingBinding; b != nil && b.InputRevision != nil && b.InputRevision.Binding.ValidationRecipeID == values[i].ValidationRecipeID {
 			generate = true
+		}
+		if files := siblingInputs[key]; len(files) > 0 {
+			values[i].ExistingInputFiles = files
 		}
 		if !generate {
 			values[i].CoverageInstruction = runtimeCorpusObservationInstruction

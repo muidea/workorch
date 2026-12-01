@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -41,14 +42,22 @@ func semanticRepairFreshValidationEvidenceRevision(aggregate RuntimeAggregate) (
 	if triggers != 1 {
 		return invalid("handoff has no unique final repair evidence")
 	}
-	// An exact fresh validation consumes this handoff whether it passed or
-	// failed. A failure may open another bounded repair, but cannot revive the
-	// old semantic continuation or reuse its target authority.
-	if item.CurrentBindingRef != nil {
+	// An exact post-settlement fresh validation consumes this handoff whether it
+	// passed or failed. Once consumed on a post-settlement binding, later
+	// binding retirements (such as input-review conflict or implementation-work
+	// reopen) and subsequent revised bindings must never resurrect the old
+	// handoff, while pre-settlement bindings remain excluded.
+	postBindings := semanticRepairPostSettlementBindingIDs(item, lineage.PreviousBindingRef)
+	if len(postBindings) > 0 {
 		observed := append(append([]runtimecontract.EvidenceFact(nil), facts.Evidence.Accepted...), facts.Evidence.Rejected...)
 		for _, fact := range observed {
-			if fact.Kind == runtimecontract.EvidenceKindValidation && runtimecontract.EvidenceRevisionAfter(fact.Revision, trigger.Revision) &&
-				containsString(fact.BindingRefs, item.CurrentBindingRef.BindingID) {
+			if fact.Kind != runtimecontract.EvidenceKindValidation || !runtimecontract.EvidenceRevisionAfter(fact.Revision, trigger.Revision) {
+				continue
+			}
+			for _, ref := range fact.BindingRefs {
+				if !slices.Contains(postBindings, ref) {
+					continue
+				}
 				if facts.RepairDirective != nil && strings.HasPrefix(facts.RepairDirective.ID, "validation-failure-repair/") && facts.RepairDirective.SupersedesEvidenceRevision == trigger.Revision {
 					return invalid("consumed handoff retained its old directive")
 				}
@@ -154,4 +163,37 @@ func semanticRepairFreshValidationEvidenceRevision(aggregate RuntimeAggregate) (
 		return invalid("handoff lacks the complete same-dispatch all-of repair receipt set")
 	}
 	return finalRevision, nil
+}
+
+// semanticRepairPostSettlementBindingIDs returns distinct binding IDs sealed
+// after a repair settlement's PreviousBindingRef. Pre-settlement bindings and
+// unrooted histories are excluded so historical validations never consume a new
+// fresh-validation handoff.
+func semanticRepairPostSettlementBindingIDs(item runtimecontract.RuntimeCoverageItemFact, previous runtimecontract.RuntimeCWIBindingRef) []string {
+	previous = previous.Normalized()
+	prevIdx := -1
+	for i := len(item.BindingLineage) - 1; i >= 0; i-- {
+		if runtimecontract.SameRuntimeCWIBindingRef(item.BindingLineage[i], previous) {
+			prevIdx = i
+			break
+		}
+	}
+	var ids []string
+	appendUnique := func(bindingID string) {
+		bindingID = strings.TrimSpace(bindingID)
+		if bindingID == "" || bindingID == previous.BindingID || slices.Contains(ids, bindingID) {
+			return
+		}
+		ids = append(ids, bindingID)
+	}
+	if prevIdx >= 0 {
+		for i := prevIdx + 1; i < len(item.BindingLineage); i++ {
+			appendUnique(item.BindingLineage[i].BindingID)
+		}
+	}
+	if item.CurrentBindingRef != nil && (prevIdx >= 0 || len(item.BindingLineage) == 0) &&
+		!runtimecontract.SameRuntimeCWIBindingRef(*item.CurrentBindingRef, previous) {
+		appendUnique(item.CurrentBindingRef.BindingID)
+	}
+	return ids
 }

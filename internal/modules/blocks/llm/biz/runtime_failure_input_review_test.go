@@ -79,10 +79,12 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 		}
 	}
 	instruction := runtimeSemanticBaseOutputInstruction(request.SemanticContext, request.SemanticManifest)
-	if !strings.Contains(instruction, "incompatible with the owner's declared execution environment") || !strings.Contains(instruction, "behavior_unobserved") {
-		t.Fatalf("failure input review instruction lost setup-incompatibility conflict guidance: %s", instruction)
+	if !strings.Contains(instruction, "incompatible with the owner's declared execution environment") ||
+		!strings.Contains(instruction, "behavior_unobserved") ||
+		!strings.Contains(instruction, "unavailability=behavior_unobserved with incompleteChecks and empty failedChecks") {
+		t.Fatalf("failure input review instruction lost setup-incompatibility or unobserved-supplement conflict guidance: %s", instruction)
 	}
-	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "runtime.Caller", "os.Getwd", "dod-005"} {
+	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "runtime.Caller", "os.Getwd", "dod-005", "gofmt", "go build"} {
 		if strings.Contains(instruction, domainToken) {
 			t.Fatalf("LLM instruction violated core domain neutrality with %q", domainToken)
 		}

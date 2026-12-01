@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -210,5 +211,284 @@ func TestCandidateStageGateRejectsInapplicableCorpusAndUnrelatedEvidence(t *test
 		if (err == nil) != (change == "none") {
 			t.Fatal("stage gate did not enforce exact selection", change, err)
 		}
+	}
+}
+
+func TestCandidateInputAdditionGenerationContextIncludesSiblingFilesAndCompactsCleanly(t *testing.T) {
+	t.Parallel()
+	baseRevReq := runtimeInputReviewProviderFixture(t)
+	sameDirInput := makeTestReviewFile("workorch_validation/project/pkg1/input_test.go", "package pkg1\nfunc helperForCheck() {}\n"+strings.Repeat("// sibling padding\n", 80))
+	sameDirHelper := makeTestReviewFile("workorch_validation/project/pkg1/helper_test.go", "package pkg1\nfunc anotherHelper() {}\n"+strings.Repeat("// helper padding\n", 80))
+	unrelatedRootDoc := makeTestReviewFile("PRD.md", "# Unrelated root doc\n")
+	otherDirFile := makeTestReviewFile("workorch_validation/project/other/other_test.go", "package other\n")
+	otherCWIFile := makeTestReviewFile("workorch_validation/project/pkg1/other_cwi_test.go", "package pkg1\nfunc foreignCWI() {}\n")
+	genCorpusFile := makeTestReviewFile("pkg/deliverable/app.go", "package deliverable\nfunc Run() int { return 4 }\n")
+
+	shellAdmissibility := baseRevReq.SemanticManifest.OwnerCatalogs[0].Clone()
+	binding := shellAdmissibility.ValidationSurfaces[0].ProofRequirementBindings[0].Clone()
+	cwiID := binding.CoverageWorkItemID
+	checkAttestation := binding.CheckAttestations[0]
+	targetRef := "workorch_validation/project/pkg1/behavior_check_test.go"
+	addition := rc.RuntimeValidationInputAddition{
+		RequiredCheckRef:       checkAttestation.RequiredCheckRef,
+		OriginalNativeCheckRef: checkAttestation.NativeCheckRef,
+		NativeCheckRef:         checkAttestation.NativeCheckRef + "_Behavior",
+		TargetRef:              targetRef,
+		ContentContractRef:     "shell/go-test-input/supplement/v1",
+		ContentRequirements:    "execute workspace Go behavior directly",
+	}
+	binding.CheckAttestations[0].SupplementalNativeCheckRef = addition.NativeCheckRef
+	binding.InputReview = &rc.RuntimeValidationInputReviewSubject{
+		ProtocolRef:     rc.RuntimeValidationInputReviewProtocol,
+		EvaluationScope: rc.RuntimeValidationInputSemantics,
+		Files:           []rc.RuntimeValidationInputReviewFile{unrelatedRootDoc, otherDirFile, sameDirHelper, sameDirInput},
+	}
+	binding.InputReview.Hash = rc.StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+
+	otherReq := runtimeValidationProofRequirementForLLMTest(
+		t,
+		baseRevReq.SemanticManifest.DefinitionRevision,
+		"cwi-other",
+		"dod-other",
+		"other criterion",
+		rc.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-other"),
+		shellAdmissibility.ValidationSurfaces[0].ID,
+	)
+	otherBinding, err := rc.RuntimeValidationProofRequirementBindingForRecipe(
+		otherReq,
+		shellAdmissibility.ValidationSurfaces[0].ID,
+		rc.RuntimeValidationCheckAttestationBinding{
+			RequiredCheckRef:       otherReq.RequiredCheckRefs[0],
+			ObservationProtocolRef: checkAttestation.ObservationProtocolRef,
+			NativeCheckRef:         "TestOtherNative",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBinding.InputReview = &rc.RuntimeValidationInputReviewSubject{
+		ProtocolRef:     rc.RuntimeValidationInputReviewProtocol,
+		EvaluationScope: rc.RuntimeValidationInputSemantics,
+		Files:           []rc.RuntimeValidationInputReviewFile{otherCWIFile},
+	}
+	otherBinding.InputReview.Hash = rc.StableRuntimeValidationInputReviewSubjectHash(*otherBinding.InputReview, otherBinding)
+
+	shellAdmissibility.ValidationSurfaces[0].CheckRefs = append(append([]string(nil), binding.RequiredCheckRefs...), otherBinding.RequiredCheckRefs...)
+	shellAdmissibility.ValidationSurfaces[0].GenerationContext = &rc.RuntimeValidationGenerationContext{
+		Version:          rc.RuntimeValidationGenerationContextVersion,
+		ContractRef:      "owner/generation-corpus",
+		ObservedRevision: shellAdmissibility.ObservedRevision,
+		Outcome:          rc.RuntimeValidationGenerationContextComplete,
+		Files:            []rc.RuntimeValidationInputReviewFile{genCorpusFile},
+	}
+	shellAdmissibility.ValidationSurfaces[0].ProofRequirementBindings = []rc.RuntimeValidationProofRequirementBinding{binding, otherBinding}
+	shellAdmissibility.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(shellAdmissibility)
+
+	candCtx := rc.RuntimeCandidateContext{
+		WorkspaceID:        baseRevReq.SemanticContext.WorkspaceID,
+		RunID:              baseRevReq.SemanticContext.RunID,
+		DefinitionRevision: baseRevReq.SemanticContext.Definition.Revision,
+		RequiredState:      rc.ConvergenceStateNeedStateChange,
+		Focus: rc.CoverageFocus{
+			ID:                    "focus-1",
+			CoverageWorkItemIDs:   []common.CoverageWorkItemID{cwiID},
+			ProspectiveTargetRefs: []string{targetRef},
+		},
+		Failure: &rc.FailureFact{
+			Signature: "behavior-unobserved",
+			ValidationDiagnostic: &rc.ValidationFailureDiagnostic{
+				SchemaVersion:                 rc.ValidationFailureDiagnosticSchemaVersion,
+				Class:                         rc.ValidationDiagnosticOutputInconclusive,
+				OwnerCode:                     "validation_workspace_behavior_unobserved",
+				RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				InputAddition:                 addition,
+			},
+		},
+	}
+	candCtx.Resources.ProviderCeiling = baseRevReq.SemanticContext.ProviderCeiling
+	candCtx.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{shellAdmissibility}
+
+	// 1. Unit projection checks: generate=true + sorted same-dir sibling files + CWI isolation.
+	contexts := runtimeCandidateApplicableGenerationContexts(candCtx, rc.RuntimeCandidateContractManifest{})
+	if len(contexts) != 1 {
+		t.Fatalf("expected 1 generation context, got %d", len(contexts))
+	}
+	if !strings.HasPrefix(contexts[0].CoverageInstruction, "Prepare actual assertions") || contexts[0].CoverageInstruction == runtimeCorpusObservationInstruction {
+		t.Fatalf("inputAddition did not switch CoverageInstruction to generation instruction: %q", contexts[0].CoverageInstruction)
+	}
+	wantExisting := []rc.RuntimeValidationInputReviewFile{sameDirHelper, sameDirInput}
+	if !reflect.DeepEqual(contexts[0].ExistingInputFiles, wantExisting) {
+		t.Fatalf("ExistingInputFiles mismatch: got=%+v want=%+v", contexts[0].ExistingInputFiles, wantExisting)
+	}
+
+	// 2. Non-inputAddition checks must omit ExistingInputFiles and keep observation instruction.
+	for _, tweak := range []func(*rc.RuntimeCandidateContext){
+		func(c *rc.RuntimeCandidateContext) { c.Failure = nil },
+		func(c *rc.RuntimeCandidateContext) {
+			c.Focus.ProspectiveTargetRefs = []string{"other/dir/file_test.go"}
+		},
+	} {
+		nonAdd := candCtx
+		tweak(&nonAdd)
+		otherCtxs := runtimeCandidateApplicableGenerationContexts(nonAdd, rc.RuntimeCandidateContractManifest{})
+		if len(otherCtxs) != 1 || len(otherCtxs[0].ExistingInputFiles) != 0 || otherCtxs[0].CoverageInstruction != runtimeCorpusObservationInstruction {
+			t.Fatalf("non-inputAddition request kept ExistingInputFiles or generation instruction: %+v", otherCtxs)
+		}
+	}
+
+	// 3. Full runtimeProviderRequest + C3 compaction + C0~C2 stability + metrics + lossless expansion/integrity.
+	renderAdditionRequest := func(withAddition bool) (models.RuntimeCandidateRequest, models.ProviderRequest) {
+		targetRole := "validation_input_supplement"
+		selection := rc.RuntimeTargetSelection{
+			PrerequisiteID:        "target-selection-1",
+			OwnerModuleID:         rc.RuntimeModuleFile,
+			TargetRole:            targetRole,
+			SelectorRef:           "workspace-relative-new-file-target",
+			SelectorOwnerRef:      rc.RuntimeModuleFile,
+			SelectorSubjectRef:    targetRole,
+			SelectorCandidateRefs: []string{targetRef},
+			Disposition:           rc.RuntimeTargetSelectionCreate,
+			ProspectiveTargetRef:  targetRef,
+			ObservedRevision:      "tree-1",
+		}
+		selection.SnapshotID = rc.StableRuntimeTargetSelectionSnapshotID(selection)
+		fileInventory := rc.RuntimeOperationAdmissibility{
+			PrerequisiteID: "file-adm",
+			OwnerModuleID:  rc.RuntimeModuleFile,
+			OperationKinds: []string{rc.StepKindFileWrite},
+			OperationVariants: []rc.RuntimeOperationAdmissibilityVariant{{
+				Kind:                  rc.StepKindFileWrite,
+				AllowedTargetPolicies: []rc.RuntimeOperationTargetPolicy{rc.RuntimeOperationTargetPolicyProspectiveOwnerTarget},
+				SelectorRefs:          []string{"workspace-relative-new-file-target"},
+				ConstraintRefs:        []string{"workspace-relative-path"},
+			}},
+			SelectorRefs:     []string{"workspace-relative-new-file-target"},
+			ConstraintRefs:   []string{"workspace-relative-path"},
+			ObservedRevision: "file-rev-1",
+		}
+		fileInventory.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(fileInventory)
+
+		definition := baseRevReq.SemanticContext.Definition
+		definition.CapabilityContract = []string{rc.StepKindFileWrite}
+		execution := rc.RuntimeExecutionContract{StateChangePolicy: rc.RuntimeStateChangeAllowedButNotRequired}
+		prefix := rc.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, execution)
+
+		facts := rc.RuntimeFacts{
+			WorkspaceID:        baseRevReq.SemanticContext.WorkspaceID,
+			RunID:              baseRevReq.SemanticContext.RunID,
+			DefinitionRevision: definition.Revision,
+			EvidenceRevision:   rc.InitialRuntimeEvidenceRevision,
+			Focus: rc.CoverageFocus{
+				ID:                    "focus-1",
+				CoverageWorkItemIDs:   []common.CoverageWorkItemID{cwiID},
+				ProspectiveTargetRefs: []string{targetRef},
+				TargetRole:            targetRole,
+			},
+			Coverage:     []rc.RuntimeCoverageItemFact{{ID: cwiID, State: rc.RuntimeCoverageItemStateOpen}},
+			Capabilities: rc.RuntimeCapabilities{StateChangeKinds: []string{rc.StepKindFileWrite}},
+			Resources: rc.RuntimeResourceFacts{
+				ProviderCeiling:          baseRevReq.SemanticContext.ProviderCeiling,
+				TargetSelection:          &selection,
+				OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{shellAdmissibility, fileInventory},
+			},
+			Activation: rc.RuntimeActivationContext{
+				ProviderSelection: rc.ProviderInferenceSelection{Target: baseRevReq.SemanticContext.ProviderCeiling.Selection.Target},
+				ExecutionContract: execution,
+			},
+		}
+		if withAddition {
+			failureCopy := candCtx.Failure.Clone()
+			facts.Failure = &failureCopy
+		}
+		sealRuntimeProviderTestPolicies(&facts)
+		bindRuntimeCandidateTestSelection(&facts, selection)
+		bindRuntimeCandidateTestFocus(t, &facts, rc.ConvergenceStateNeedStateChange, []string{rc.StepKindFileWrite})
+		decision, err := rc.SealRuntimeDecision(facts, rc.RuntimeDecision{
+			State: rc.ConvergenceStateNeedStateChange,
+			Focus: facts.Focus,
+			RequiredOutput: rc.RequiredOutputContract{
+				AcceptedKinds:        []string{rc.StepKindFileWrite},
+				AcceptedEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+				RequiredEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+				CoverageWorkItemIDs:  facts.Focus.CoverageWorkItemIDs,
+			},
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := rc.RuntimeCandidateContextForDecision(facts, decision, nil)
+		manifest := runtimeCandidateManifestForRequest(t, decision, c)
+		wire, err := rc.BuildRuntimeCandidateWireContract(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := rc.RuntimeExpectedDocumentContract{
+			SchemaVersion:             rc.RuntimeExpectedDocumentSchemaCurrent,
+			DocumentKind:              rc.RuntimeProviderDocumentOperations,
+			OperationsContextEncoding: rc.RuntimeOperationsContextEncoding,
+			ManifestHash:              manifest.Hash,
+			WireContractHash:          wire.Hash,
+			LogicalRequestID:          "nsc-addition-test",
+			StablePrefixHash:          prefix,
+			MaxOutputTokens:           c.Resources.ProviderCeiling.EffectiveMaxOutputTokens,
+			MaxRecoveryAttempts:       1,
+		}
+		expected.Hash = rc.StableRuntimeExpectedDocumentHash(expected)
+		req := models.RuntimeCandidateRequest{
+			DocumentKind:      rc.RuntimeProviderDocumentOperations,
+			RequestIdentity:   rc.RuntimeCandidateRequestIdentity{LogicalRequestID: expected.LogicalRequestID},
+			Decision:          decision,
+			Transaction:       decision.AuthorityTransaction(),
+			StablePrefixHash:  prefix,
+			ExpectedDocument:  &expected,
+			CandidateManifest: manifest,
+			DefinitionContext: definition,
+			CandidateContext:  c,
+		}
+		providerReq, err := runtimeProviderRequest(req)
+		if err != nil {
+			t.Fatalf("runtimeProviderRequest(withAddition=%t): %v", withAddition, err)
+		}
+		return req, providerReq
+	}
+
+	reqWithout, pWithout := renderAdditionRequest(false)
+	reqWith, pWith := renderAdditionRequest(true)
+	if reqWithout.StablePrefixHash != reqWith.StablePrefixHash {
+		t.Fatalf("ExistingInputFiles caused StablePrefixHash drift: %q vs %q", reqWithout.StablePrefixHash, reqWith.StablePrefixHash)
+	}
+	for i := 0; i < 3; i++ {
+		if pWithout.PromptContext.Sections[i].Content != pWith.PromptContext.Sections[i].Content {
+			t.Fatalf("ExistingInputFiles changed C%d prefix section", i)
+		}
+	}
+
+	var shared runtimeCandidateSharedContextProjection
+	if err := json.Unmarshal([]byte(pWith.PromptContext.Sections[3].Content), &shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 3 {
+		t.Fatalf("unexpected sharedFiles count/rule for ExistingInputFiles: rule=%q count=%d", shared.SharedFileReferenceRule, len(shared.SharedFiles))
+	}
+	gen := shared.ValidationGenerationContexts[0]
+	if len(gen.ExistingInputFileRefs) != 2 || len(gen.ExistingInputFiles) != 2 ||
+		gen.ExistingInputFiles[0].Content != "" || gen.ExistingInputFiles[1].Content != "" {
+		t.Fatalf("ExistingInputFiles were not compacted into ExistingInputFileRefs: %+v", gen)
+	}
+	if err := validateRuntimeCandidateContextIntegrity(reqWith.DefinitionContext, reqWith.CandidateContext, reqWith.CandidateManifest, 0, nil, pWith.ContextBudget, pWith.PromptContext); err != nil {
+		t.Fatalf("candidate context integrity rejected compacted ExistingInputFiles: %v", err)
+	}
+	metrics := runtimeProviderContextSectionMetrics(pWith.PromptContext.Sections[3], pWith.PromptContext)
+	if metrics.LocalReferences != len(gen.FileRefs)+len(gen.ExistingInputFileRefs) || metrics.ExpandedBytes <= metrics.BodyBytes {
+		t.Fatalf("metrics did not account for ExistingInputFileRefs expansion: %+v", metrics)
+	}
+
+	// Tampering an ExistingInputFileRef hash must be rejected cleanly by expandRuntimeCandidateGenerationFileRefs.
+	sources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
+	tampered := slices.Clone(shared.ValidationGenerationContexts)
+	tampered[0].ExistingInputFiles = slices.Clone(gen.ExistingInputFiles)
+	tampered[0].ExistingInputFiles[0].ContentHash = strings.Repeat("e", 64)
+	if err := expandRuntimeCandidateGenerationFileRefs(tampered, sources, nil); err == nil {
+		t.Fatal("tampered ExistingInputFiles ContentHash passed expansion")
 	}
 }

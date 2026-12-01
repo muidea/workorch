@@ -345,3 +345,174 @@ func TestValidateRuntimeValidationPrerequisiteFailureAllowsStage3BuildInputWitho
 
 // Keep unused import check happy if needed
 var _ = common.CoverageWorkItemID("")
+
+func TestRuntimeValidationFailureFingerprintAndInputReviewForUnobservedSupplement(t *testing.T) {
+	diag := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticOutputInconclusive,
+		Unavailability:                ValidationDiagnosticBehaviorUnobserved,
+		OwnerCode:                     "validation_workspace_behavior_supplement_unobserved",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationOutput,
+		Stage:                         "reviewed-cwi-behavior",
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      1,
+	}
+	obs := &RuntimeValidationObservation{
+		RecipeID:               "recipe-1",
+		ObservationProtocolRef: "shell/go-test-json/project-multi-failure-behavior",
+		IncompleteChecks:       []string{"check-1"},
+	}
+	if !RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, obs) {
+		t.Fatal("expected valid unobserved supplement predicate to return true")
+	}
+	for name, checkFn := range map[string]func() bool{
+		"nil_diag": func() bool { return RuntimeValidationDiagnosticIsUnobservedSupplementInput(nil, obs) },
+		"nil_obs":  func() bool { return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, nil) },
+		"timed_out": func() bool {
+			d := diag.Clone()
+			d.TimedOut = true
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&d, obs)
+		},
+		"with_addition": func() bool {
+			d := diag.Clone()
+			d.InputAddition = RuntimeValidationInputAddition{RequiredCheckRef: "c", NativeCheckRef: "TestC", TargetRef: "x_test.go", ContentContractRef: "ref", ContentRequirements: "req"}
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&d, obs)
+		},
+		"with_failed_checks": func() bool {
+			o := obs.Clone()
+			o.FailedChecks = []string{"check-1"}
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, &o)
+		},
+		"no_incomplete": func() bool {
+			o := obs.Clone()
+			o.IncompleteChecks = nil
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, &o)
+		},
+		"output_truncated": func() bool {
+			o := obs.Clone()
+			o.OutputTruncated = true
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, &o)
+		},
+		"details_truncated": func() bool {
+			o := obs.Clone()
+			o.FailureDetailsTruncated = true
+			return RuntimeValidationDiagnosticIsUnobservedSupplementInput(&diag, &o)
+		},
+	} {
+		if checkFn() {
+			t.Fatalf("predicate case %q unexpectedly returned true", name)
+		}
+	}
+
+	binding := CoverageEvidenceBinding{ID: "binding-1", CoverageWorkItemID: "cwi-1"}
+	fact := EvidenceFact{
+		ID:               "ev-supp-1",
+		Kind:             EvidenceKindValidation,
+		BindingRefs:      []string{"binding-1"},
+		FailureClass:     FailureClassExecutionFailure,
+		FailureCode:      "validation_project_stage_failed",
+		FailureSignature: "sig-unobserved-supp",
+		Validation:       obs,
+	}
+	fp1 := RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding)
+	if fp1 == "" {
+		t.Fatal("expected non-empty unobserved supplement fingerprint")
+	}
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding) != fp1 {
+		t.Fatal("unobserved supplement fingerprint is not deterministic")
+	}
+	changedObs := obs.Clone()
+	changedObs.IncompleteChecks = []string{"check-2"}
+	changedIncomplete := fact
+	changedIncomplete.Validation = &changedObs
+	if RuntimeValidationFailureFingerprintForDiagnostic(changedIncomplete, &diag, binding) == fp1 {
+		t.Fatal("changing IncompleteChecks did not alter unobserved supplement fingerprint")
+	}
+	changedCode := diag.Clone()
+	changedCode.OwnerCode = "other_unobserved_code"
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedCode, binding) == fp1 {
+		t.Fatal("changing OwnerCode did not alter unobserved supplement fingerprint")
+	}
+
+	_, document, _, reviewBinding := semanticInputReviewFixture(t)
+	fb := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainOperation,
+		StableCategory: RuntimeFeedbackCategorySemanticRejection,
+		WorkspaceID:    "ws",
+		RunID:          "run",
+		DispatchID:     "dispatch",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:        RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:        RuntimeModuleShell,
+			OriginalClass:        "execution_failure",
+			OriginalCode:         "validation_project_stage_failed",
+			OriginalMessage:      "stage failed",
+			Signature:            "sig-unobserved-supp",
+			ValidationDiagnostic: &diag,
+		},
+	}
+	projectedDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&fb, RuntimeModuleShell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevReport := document.Proposals[1].ValidationInputReview.Clone()
+	prevReport.SubjectHash = reviewBinding.InputReview.Hash
+	prevFeedback, err := ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-1", reviewBinding, prevReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedback := RuntimeSemanticExecutionFeedback{
+		PreviousInputReview: &prevFeedback,
+		WorkspaceID:         "ws",
+		RunID:               "run",
+		DefinitionRevision:  "def-rev",
+		StartupInputHash:    "startup-hash",
+		ManifestHash:        "manifest-hash",
+		CoverageWorkItemID:  reviewBinding.CoverageWorkItemID,
+		FailedFocusID:       "focus-1",
+		FailureSignature:    "sig-unobserved-supp",
+		OwnerModuleID:       RuntimeModuleShell,
+		OperationKind:       RuntimeBlockKindManagedValidationSession,
+		EvidenceID:          "ev-supp-1",
+		EvidenceRevision:    "runtime-evidence-1",
+		DispatchID:          "dispatch",
+		OperationID:         "op-1",
+		ReceiptRef:          "receipt-1",
+		ReceiptHash:         "receipt-hash",
+		Validation:          ProjectRuntimeValidationExecutionFeedback(obs),
+		Diagnostic:          projectedDiag,
+	}
+	feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(feedback)
+	review := RuntimeValidationFailureInputReview{
+		BindingRef:         RuntimeCWIBindingRef{BindingID: "b1", BindingHash: "bh1", FocusID: "f1", SemanticManifestHash: "manifest-hash"},
+		SubjectHash:        reviewBinding.InputReview.Hash,
+		FailureFingerprint: fp1,
+		EvidenceHash:       strings.Repeat("b", 64),
+		Feedback:           feedback,
+	}
+	if err := review.Validate(); err != nil {
+		t.Fatalf("valid unobserved-supplement FailureInputReview rejected: %v", err)
+	}
+
+	emptyIncomplete := review.Clone()
+	emptyIncomplete.Feedback.Validation.IncompleteChecks = nil
+	emptyIncomplete.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyIncomplete.Feedback)
+	if emptyIncomplete.Validate() == nil {
+		t.Fatal("empty IncompleteChecks accepted for unobserved-supplement review")
+	}
+
+	timedOutReview := review.Clone()
+	timedOutReview.Feedback.Diagnostic.ValidationDiagnostic.TimedOut = true
+	timedOutReview.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(timedOutReview.Feedback)
+	if timedOutReview.Validate() == nil {
+		t.Fatal("timed-out diagnostic accepted as unobserved-supplement review")
+	}
+
+	incompleteDetailsReview := review.Clone()
+	incompleteDetailsReview.Feedback.Validation.FailureDetailsIncomplete = true
+	incompleteDetailsReview.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(incompleteDetailsReview.Feedback)
+	if incompleteDetailsReview.Validate() == nil {
+		t.Fatal("incomplete validation feedback details accepted for unobserved-supplement review")
+	}
+}

@@ -156,7 +156,7 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		if json.Unmarshal([]byte(s.Content), &shared) == nil {
 			recomputeExpanded := false
 			for _, g := range shared.ValidationGenerationContexts {
-				m.LocalReferences += len(g.FileRefs)
+				m.LocalReferences += len(g.FileRefs) + len(g.ExistingInputFileRefs)
 			}
 			if len(shared.SharedFiles) > 0 && expandRuntimeCandidateGenerationFileRefs(shared.ValidationGenerationContexts, runtimeCandidateSharedFileBodySources(shared.SharedFiles), nil) == nil {
 				recomputeExpanded = true

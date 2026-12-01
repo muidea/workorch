@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -60,6 +61,85 @@ func testSemanticRepairReceiptConsumption(t *testing.T, original RuntimeAggregat
 		if err := consumeSemanticRepairFreshValidationReceipt(&a, d, fact); err != nil || !reflect.DeepEqual(a, want) {
 			t.Fatalf("duplicate consumption changed facts: %v", err)
 		}
+		t.Run("post-settlement-retirement-and-revised-binding-keep-handoff-consumed", func(t *testing.T) {
+			cwi := a.Facts.Focus.CoverageWorkItemIDs[0]
+			currentRef := a.Facts.Coverage[0].CurrentBindingRef
+			if currentRef == nil {
+				t.Fatal("fixture lost post-settlement CurrentBindingRef")
+			}
+			for _, reason := range []string{
+				runtimecontract.RuntimeCWIBindingRetirementValidationFailureInputConflict,
+				runtimecontract.RuntimeCWIBindingRetirementValidationFailureImplementationWorkReopened,
+			} {
+				retired := a.CloneRaw()
+				if err := retireRuntimeValidationRepairBinding(&retired, cwi, *currentRef, string(fact.ID), reason); err != nil {
+					t.Fatalf("retire binding (%s): %v", reason, err)
+				}
+				if err := runtimecontract.ValidateRuntimeCWILedger(retired.Facts); err != nil {
+					t.Fatalf("retired CWI ledger invalid (%s): %v", reason, err)
+				}
+				rev, err := semanticRepairFreshValidationEvidenceRevision(retired)
+				if err != nil || rev != "" {
+					t.Fatalf("post-settlement retirement %q resurrected handoff: rev=%q err=%v", reason, rev, err)
+				}
+			}
+
+			// Sealing a subsequent revised binding (with no new validation yet) must
+			// also keep the prior fresh-validation handoff consumed via BindingLineage.
+			retired := a.CloneRaw()
+			if err := retireRuntimeValidationRepairBinding(&retired, cwi, *currentRef, string(fact.ID), runtimecontract.RuntimeCWIBindingRetirementValidationFailureInputConflict); err != nil {
+				t.Fatalf("retire binding before revised seal: %v", err)
+			}
+			revised := retired.CloneRaw()
+			revisedRef := *currentRef
+			revisedRef.BindingID = currentRef.BindingID + "-revised"
+			revisedRef.BindingHash = currentRef.BindingHash + "-revised"
+			revisedRef.FocusID = "focus-revised"
+			revisedRef.SemanticManifestHash = "manifest-revised"
+			revised.Facts.Coverage[0].CurrentBindingRef = &revisedRef
+			revised.Facts.Coverage[0].BindingLineage = append(revised.Facts.Coverage[0].BindingLineage, revisedRef)
+			revised.Facts.Coverage[0].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+			rev, err := semanticRepairFreshValidationEvidenceRevision(revised)
+			if err != nil || rev != "" {
+				t.Fatalf("subsequent revised binding resurrected old handoff: rev=%q err=%v", rev, err)
+			}
+
+			// A retired consumed handoff that illegally retains its old directive must fail.
+			stale := retired.CloneRaw()
+			dirCopy := before.Facts.RepairDirective.Clone()
+			stale.Facts.RepairDirective = &dirCopy
+			if _, err := semanticRepairFreshValidationEvidenceRevision(stale); err == nil || !strings.Contains(err.Error(), "consumed handoff retained its old directive") {
+				t.Fatalf("consumed+retired handoff retaining old directive was not rejected: %v", err)
+			}
+
+			// An unconsumed handoff missing its directive must still fail invariant check.
+			unconsumed := before.CloneRaw()
+			unconsumed.Facts.Evidence.Rejected = unconsumed.Facts.Evidence.Rejected[:len(unconsumed.Facts.Evidence.Rejected)-1]
+			unconsumed.Facts.RepairDirective = nil
+			if _, err := semanticRepairFreshValidationEvidenceRevision(unconsumed); err == nil || !strings.Contains(err.Error(), "outstanding handoff has no directive") {
+				t.Fatalf("unconsumed handoff without directive was not rejected: %v", err)
+			}
+
+			// Pre-settlement bindings (even the retired repair binding P itself) must not consume the new handoff.
+			preSettlement := before.CloneRaw()
+			item := preSettlement.Facts.Coverage[0]
+			prevRef := item.ReopenLineage[len(item.ReopenLineage)-1].PreviousBindingRef
+			preRefs := []string{prevRef.BindingID}
+			if len(item.BindingLineage) > 0 && item.BindingLineage[0].BindingID != prevRef.BindingID && item.BindingLineage[0].BindingID != currentRef.BindingID {
+				preRefs = append(preRefs, item.BindingLineage[0].BindingID)
+			}
+			for _, preBindingID := range preRefs {
+				for idx := range preSettlement.Facts.Evidence.Rejected {
+					if preSettlement.Facts.Evidence.Rejected[idx].ID == fact.ID {
+						preSettlement.Facts.Evidence.Rejected[idx].BindingRefs = []string{preBindingID}
+					}
+				}
+				preSettlement.Facts.RepairDirective = nil
+				if _, err := semanticRepairFreshValidationEvidenceRevision(preSettlement); err == nil || !strings.Contains(err.Error(), "outstanding handoff has no directive") {
+					t.Fatalf("pre-settlement binding %q falsely consumed handoff: %v", preBindingID, err)
+				}
+			}
+		})
 		for name, mutate := range map[string]func(*RuntimeAggregate){
 			"missing original receipt": func(v *RuntimeAggregate) { v.OperationReceipts = nil },
 			"missing preseal manifest": func(v *RuntimeAggregate) { v.CandidateRequestSessions = nil },

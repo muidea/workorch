@@ -49,6 +49,7 @@ func validationMatrixFixture(
 	diag *rc.ValidationFailureDiagnostic,
 	withFailureObservation bool,
 	withFailedChecks bool,
+	withIncompleteChecks bool,
 	withInputAddition bool,
 	withInputRepair bool,
 	oversizeFeedback bool,
@@ -191,6 +192,10 @@ func validationMatrixFixture(
 	attachRuntimeTestOwnerReceipt(t, &repo.aggregate, &evidence)
 	obs := evidence.Receipt.Evidence.Validation
 	check := obs.ExecutedChecks[0]
+	if withIncompleteChecks {
+		obs.PassedChecks = nil
+		obs.IncompleteChecks = []string{check}
+	}
 	if withFailedChecks {
 		obs.PassedChecks = nil
 		obs.FailedChecks = []string{check}
@@ -260,22 +265,23 @@ func TestValidationFailureConvergenceMatrixAgainstDefaultProfile(t *testing.T) {
 	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
 
 	type matrixCase struct {
-		name              string
-		diag              rc.ValidationFailureDiagnostic
-		withObs           bool
-		withFailedChecks  bool
-		withAddition      bool
-		withInputRepair   bool
-		oversizeFeedback  bool
-		incompleteDetails bool
-		submitConsistent  bool
-		submitConflict    bool
-		wantTerminalCode  string
-		wantAwaitConfirm  bool
-		wantPendingWork   bool
-		wantInputReview   bool
-		wantInputRevision bool
-		wantReopenRoute   string
+		name                 string
+		diag                 rc.ValidationFailureDiagnostic
+		withObs              bool
+		withFailedChecks     bool
+		withIncompleteChecks bool
+		withAddition         bool
+		withInputRepair      bool
+		oversizeFeedback     bool
+		incompleteDetails    bool
+		submitConsistent     bool
+		submitConflict       bool
+		wantTerminalCode     string
+		wantAwaitConfirm     bool
+		wantPendingWork      bool
+		wantInputReview      bool
+		wantInputRevision    bool
+		wantReopenRoute      string
 	}
 
 	cases := []matrixCase{
@@ -464,6 +470,30 @@ func TestValidationFailureConvergenceMatrixAgainstDefaultProfile(t *testing.T) {
 			wantPendingWork: true,
 		},
 		{
+			name: "supplement_behavior_unobserved_reviews_then_input_revision_on_conflict",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				Unavailability: rc.ValidationDiagnosticBehaviorUnobserved,
+				OwnerCode:      "validation_workspace_behavior_supplement_unobserved", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "reviewed-cwi-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			},
+			withIncompleteChecks: true,
+			submitConflict:       true,
+			wantInputRevision:    true,
+		},
+		{
+			name: "supplement_behavior_unobserved_consistent_stays_fail_closed",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				Unavailability: rc.ValidationDiagnosticBehaviorUnobserved,
+				OwnerCode:      "validation_workspace_behavior_supplement_unobserved", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "reviewed-cwi-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			},
+			withIncompleteChecks: true,
+			submitConsistent:     true,
+			wantTerminalCode:     runtimeValidationFailureDiagnosticUnavailable,
+		},
+		{
 			name: "checksum_create_candidate_prospective",
 			diag: rc.ValidationFailureDiagnostic{
 				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticDependencyMismatch,
@@ -518,7 +548,7 @@ func TestValidationFailureConvergenceMatrixAgainstDefaultProfile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, coordinator, evidence := validationMatrixFixture(
 				t, convergence, implPolicy, &tc.diag,
-				tc.withObs, tc.withFailedChecks, tc.withAddition, tc.withInputRepair, tc.oversizeFeedback,
+				tc.withObs, tc.withFailedChecks, tc.withIncompleteChecks, tc.withAddition, tc.withInputRepair, tc.oversizeFeedback,
 			)
 			if tc.incompleteDetails {
 				evidence.Receipt.Evidence.Validation.FailureDetailsTruncated = true
@@ -635,7 +665,7 @@ func TestValidationNoProgressLimitStopsRepeatedSameCauseAcrossReopenAndBuildInpu
 			Message:   "undefined: Delivered",
 		}},
 	}
-	repo, _, firstEvidence := validationMatrixFixture(t, convergence, implPolicy, &buildDiag, false, false, false, false, false)
+	repo, _, firstEvidence := validationMatrixFixture(t, convergence, implPolicy, &buildDiag, false, false, false, false, false, false)
 
 	// Record 3 historical occurrences across bindings (preserving original receipts & dispatches)
 	// as occurs when ReopenImplementationWork seals fresh bindings cleanly.
@@ -750,5 +780,114 @@ func TestValidationNoProgressLimitStopsRepeatedSameCauseAcrossReopenAndBuildInpu
 	}}
 	if validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, fourthFact, &distinctDiag, convergence) {
 		t.Fatal("distinct build failure cause falsely exhausted")
+	}
+}
+
+func TestValidationNoProgressLimitStopsRepeatedUnobservedSupplementAcrossRevisions(t *testing.T) {
+	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
+	suppDiag := rc.ValidationFailureDiagnostic{
+		SchemaVersion:                 rc.ValidationFailureDiagnosticSchemaVersion,
+		Class:                         rc.ValidationDiagnosticOutputInconclusive,
+		Unavailability:                rc.ValidationDiagnosticBehaviorUnobserved,
+		OwnerCode:                     "validation_workspace_behavior_supplement_unobserved",
+		RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+		Stage:                         "reviewed-cwi-behavior",
+		Operation:                     rc.RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      1,
+	}
+	repo, _, firstEvidence := validationMatrixFixture(t, convergence, implPolicy, &suppDiag, false, false, true, false, false, false)
+
+	bindingID := repo.aggregate.Facts.Focus.CoverageEvidenceBindings[0].ID
+	baseDispatch := repo.aggregate.ActiveDispatch.Clone()
+	baseReceipt := firstEvidence.Receipt.Clone()
+	if baseReceipt.Feedback == nil {
+		baseReceipt.Feedback = &rc.RuntimeFeedback{
+			Domain:         rc.RuntimeFeedbackDomainOperation,
+			StableCategory: rc.RuntimeFeedbackCategorySemanticRejection,
+			WorkspaceID:    repo.aggregate.Facts.WorkspaceID,
+			RunID:          repo.aggregate.Facts.RunID,
+			DispatchID:     baseDispatch.ID,
+		}
+	}
+	if baseReceipt.Feedback.OriginalDiagnostic == nil {
+		baseReceipt.Feedback.OriginalDiagnostic = &rc.RuntimeOriginalDiagnostic{
+			SchemaVersion: rc.RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID: rc.RuntimeModuleShell,
+			OperationID:   firstEvidence.OperationID,
+			OriginalClass: string(firstEvidence.Failure.Class),
+			OriginalCode:  firstEvidence.Failure.Code,
+			Signature:     firstEvidence.Failure.Signature,
+		}
+	}
+	diagCopy := suppDiag.Clone()
+	baseReceipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &diagCopy
+	repo.aggregate.Facts.Evidence.Rejected = nil
+	repo.aggregate.OperationReceipts = nil
+	repo.aggregate.CompletedDispatches = nil
+	for i := 1; i <= runtimeValidationRepairNoProgressLimit; i++ {
+		dispatchID := fmt.Sprintf("hist-supp-dispatch-%d", i)
+		evID := common.EvidenceRecordID(fmt.Sprintf("hist-supp-ev-%d", i))
+		rev := fmt.Sprintf("runtime-evidence-%020d", i)
+		d := baseDispatch.Clone()
+		d.ID = dispatchID
+		r := baseReceipt.Clone()
+		r.ExecutionKey = rc.StableRuntimeOperationExecutionKey(repo.aggregate.Facts.WorkspaceID, repo.aggregate.Facts.RunID, dispatchID, firstEvidence.OperationID)
+		if r.Feedback != nil {
+			r.Feedback.DispatchID = dispatchID
+		}
+		d.OperationExecutions[0].ExecutionKey = r.ExecutionKey
+		d.OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(r)
+		valObs := firstEvidence.Receipt.Evidence.Validation.Clone()
+		repo.aggregate.CompletedDispatches = append(repo.aggregate.CompletedDispatches, d)
+		repo.aggregate.OperationReceipts = append(repo.aggregate.OperationReceipts, r)
+		repo.aggregate.Facts.Evidence.Rejected = append(repo.aggregate.Facts.Evidence.Rejected, rc.EvidenceFact{
+			ID:               evID,
+			Kind:             rc.EvidenceKindValidation,
+			FocusID:          fmt.Sprintf("semantic-focus-revision-%d", i),
+			DispatchID:       dispatchID,
+			OperationID:      firstEvidence.OperationID,
+			Revision:         rev,
+			BindingRefs:      []string{bindingID},
+			FailureClass:     firstEvidence.Failure.Class,
+			FailureCode:      firstEvidence.Failure.Code,
+			FailureSignature: firstEvidence.Failure.Signature,
+			Validation:       &valObs,
+		})
+	}
+
+	repo.aggregate.Facts.Repair = rc.RuntimeRepairLedger{
+		FocusID:         "semantic-focus-revision-next",
+		SliceID:         repo.aggregate.Facts.Focus.SliceID,
+		RepairAttempts:  0,
+		NoProgressCount: 0,
+	}
+	repo.aggregate.Facts.Focus.ID = "semantic-focus-revision-next"
+	repo.aggregate.ActiveDispatch.Transaction.FocusID = "semantic-focus-revision-next"
+
+	fourthObs := firstEvidence.Receipt.Evidence.Validation.Clone()
+	fourthFact := rc.EvidenceFact{
+		ID:               "ev-supp-4",
+		Kind:             rc.EvidenceKindValidation,
+		FocusID:          repo.aggregate.Facts.Focus.ID,
+		DispatchID:       repo.aggregate.ActiveDispatch.ID,
+		OperationID:      firstEvidence.OperationID,
+		Revision:         fmt.Sprintf("runtime-evidence-%020d", runtimeValidationRepairNoProgressLimit+1),
+		BindingRefs:      []string{bindingID},
+		FailureClass:     firstEvidence.Failure.Class,
+		FailureCode:      firstEvidence.Failure.Code,
+		FailureSignature: firstEvidence.Failure.Signature,
+		Validation:       &fourthObs,
+	}
+	if !validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, fourthFact, &suppDiag, convergence) {
+		t.Fatal("expected repeated unobserved supplement across revisions to exhaust after 3 identical repeats")
+	}
+
+	distinctObs := fourthObs.Clone()
+	distinctObs.IncompleteChecks = []string{"other-incomplete-check"}
+	distinctFact := fourthFact
+	distinctFact.Validation = &distinctObs
+	if validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, distinctFact, &suppDiag, convergence) {
+		t.Fatal("distinct IncompleteChecks set falsely exhausted")
 	}
 }

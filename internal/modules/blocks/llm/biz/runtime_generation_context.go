@@ -16,14 +16,16 @@ type runtimeValidationGenerationCoverage struct {
 }
 
 type runtimeValidationGenerationContextProjection struct {
-	RequiredCoverage    []runtimeValidationGenerationCoverage               `json:"requiredCoverage"`
-	CoverageInstruction string                                              `json:"coverageInstruction"`
-	OwnerModuleID       string                                              `json:"ownerModuleId"`
-	CatalogSnapshotID   string                                              `json:"catalogSnapshotId"`
-	ValidationRecipeID  string                                              `json:"validationRecipeId"`
-	RequirementHashes   []string                                            `json:"requirementHashes"`
-	Context             *runtimecontract.RuntimeValidationGenerationContext `json:"context"`
-	FileRefs            []runtimeInputRevisionFileRef                       `json:"fileRefs,omitempty"`
+	RequiredCoverage      []runtimeValidationGenerationCoverage               `json:"requiredCoverage"`
+	CoverageInstruction   string                                              `json:"coverageInstruction"`
+	OwnerModuleID         string                                              `json:"ownerModuleId"`
+	CatalogSnapshotID     string                                              `json:"catalogSnapshotId"`
+	ValidationRecipeID    string                                              `json:"validationRecipeId"`
+	RequirementHashes     []string                                            `json:"requirementHashes"`
+	Context               *runtimecontract.RuntimeValidationGenerationContext `json:"context"`
+	ExistingInputFiles    []runtimecontract.RuntimeValidationInputReviewFile  `json:"existingInputFiles,omitempty"`
+	FileRefs              []runtimeInputRevisionFileRef                       `json:"fileRefs,omitempty"`
+	ExistingInputFileRefs []runtimeInputRevisionFileRef                       `json:"existingInputFileRefs,omitempty"`
 }
 
 func runtimePreparationSourceObligation(p runtimecontract.RuntimeValidationProofPreparation, check string) *runtimeSemanticSourceObligationCheckProjection {

@@ -109,11 +109,14 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 		return false, fmt.Errorf("failure input review requires unique exact original subject")
 	}
 	// Structural/build diagnostics without native failed checks retain their
-	// existing typed repair route, except protected-input build/vet failures
-	// which must review input vs delivery without bypassing write protection.
+	// existing typed repair route, except protected-input build/vet failures and
+	// already-supplemented unobserved behavior failures which must review input vs
+	// delivery without bypassing write protection.
 	isBuildInputReview := trigger.failure.ValidationDiagnostic != nil &&
 		runtimecontract.RuntimeValidationDiagnosticIsProtectedInputCompileFailure(trigger.failure.ValidationDiagnostic)
-	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview) {
+	isUnobservedSupplementReview := fact.Validation != nil &&
+		runtimecontract.RuntimeValidationDiagnosticIsUnobservedSupplementInput(trigger.failure.ValidationDiagnostic, fact.Validation)
+	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview && !isUnobservedSupplementReview) {
 		return false, nil
 	}
 	if validationFailureRepairBudgetExhaustedForEvidence(*a, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {

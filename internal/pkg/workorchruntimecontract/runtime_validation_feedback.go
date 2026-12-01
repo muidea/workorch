@@ -269,14 +269,37 @@ func RuntimeValidationFailureFingerprint(fact EvidenceFact, bindings ...Coverage
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// RuntimeValidationDiagnosticIsUnobservedSupplementInput reports an unambiguous
+// incomplete behavioral validation where existing supplemented inputs ran
+// without failed checks or truncation, no further addition was proposed, and
+// required checks still observed no delivery behavior. It is business-neutral
+// and authorizes neither input addition nor proof relaxation.
+func RuntimeValidationDiagnosticIsUnobservedSupplementInput(diagnostic *ValidationFailureDiagnostic, observation *RuntimeValidationObservation) bool {
+	if diagnostic == nil || observation == nil {
+		return false
+	}
+	d := diagnostic.Normalized()
+	o := observation.Normalized()
+	return d.Class == ValidationDiagnosticOutputInconclusive &&
+		d.Unavailability == ValidationDiagnosticBehaviorUnobserved &&
+		d.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationOutput &&
+		d.InputAddition == (RuntimeValidationInputAddition{}) &&
+		!d.TimedOut &&
+		len(o.FailedChecks) == 0 &&
+		len(o.IncompleteChecks) > 0 &&
+		!o.OutputTruncated &&
+		!o.FailureDetailsTruncated
+}
+
 // RuntimeValidationFailureFingerprintForDiagnostic returns a comparison
-// fingerprint for either native check failures or a complete bounded build
-// failure on protected validation inputs.
+// fingerprint for native check failures, complete bounded build failures on
+// protected validation inputs, or incomplete behavior observations on already
+// supplemented validation inputs.
 func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
 	if fingerprint := RuntimeValidationFailureFingerprint(fact, bindings...); fingerprint != "" {
 		return fingerprint
 	}
-	if fact.Kind != EvidenceKindValidation || fact.Validation == nil || !RuntimeValidationDiagnosticIsProtectedInputCompileFailure(diagnostic) {
+	if fact.Kind != EvidenceKindValidation || fact.Validation == nil {
 		return ""
 	}
 	o := fact.Validation.Normalized()
@@ -287,20 +310,34 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 	if len(coverageIDs) == 0 {
 		return ""
 	}
-	d := diagnostic.Normalized()
-	h := sha256.New()
-	writeHashString(h, "validation-input-compile-failure-comparison/v1")
-	for _, id := range coverageIDs {
-		writeHashString(h, string(id))
+	if RuntimeValidationDiagnosticIsProtectedInputCompileFailure(diagnostic) {
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-input-compile-failure-comparison/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		locations := make([]string, 0, len(d.FailureLocations))
+		for _, loc := range d.FailureLocations {
+			locations = append(locations, loc.TargetRef+"\x00"+loc.Message)
+		}
+		writeHashStrings(h, normalizeStrings(locations))
+		writeHashStrings(h, o.IncompleteChecks)
+		return hex.EncodeToString(h.Sum(nil))
 	}
-	writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
-	locations := make([]string, 0, len(d.FailureLocations))
-	for _, loc := range d.FailureLocations {
-		locations = append(locations, loc.TargetRef+"\x00"+loc.Message)
+	if RuntimeValidationDiagnosticIsUnobservedSupplementInput(diagnostic, fact.Validation) {
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-supplement-behavior-unobserved-comparison/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		writeHashStrings(h, o.IncompleteChecks)
+		return hex.EncodeToString(h.Sum(nil))
 	}
-	writeHashStrings(h, normalizeStrings(locations))
-	writeHashStrings(h, o.IncompleteChecks)
-	return hex.EncodeToString(h.Sum(nil))
+	return ""
 }
 
 // Rejected evidence deliberately has no CWI credit. Resolve its diagnostic

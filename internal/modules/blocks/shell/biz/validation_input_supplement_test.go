@@ -212,8 +212,34 @@ func TestMultiCheckProjectSupplementSelectionExecutionAndSecondRoundTermination(
 	if err == nil || secondFail.Result.ValidationFailureDiagnostic == nil || secondFail.Result.ValidationFailureDiagnostic.OwnerCode != "validation_workspace_behavior_supplement_unobserved" {
 		t.Fatalf("expected supplement_unobserved on second unobserved run, got err=%v diag=%+v", err, secondFail.Result.ValidationFailureDiagnostic)
 	}
-	if secondFail.Result.ValidationFailureDiagnostic.InputAddition != (runtimecontract.RuntimeValidationInputAddition{}) {
-		t.Fatalf("second unobserved run must not offer another InputAddition: %+v", secondFail.Result.ValidationFailureDiagnostic.InputAddition)
+	secondDiag := secondFail.Result.ValidationFailureDiagnostic
+	if secondDiag.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
+		secondDiag.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved ||
+		secondDiag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput ||
+		len(secondDiag.TargetRefs) != 0 || secondDiag.TargetRejection != nil {
+		t.Fatalf("unexpected supplement_unobserved diagnostic contract: %+v", secondDiag)
+	}
+	fb, fbErr := runtimecontract.RuntimeFeedbackFromFailureFact(
+		runtimecontract.RuntimeFeedbackScope{WorkspaceID: "ws", RunID: "run", AuthoritySnapshotID: "auth-1", DispatchID: "dispatch"},
+		runtimecontract.RuntimeFeedbackDomainOperation,
+		runtimecontract.RuntimeFeedbackCategorySemanticRejection,
+		runtimecontract.RuntimeModuleShell,
+		runtimecontract.FailureFact{
+			Class:                runtimecontract.FailureClassExecutionFailure,
+			Code:                 secondDiag.OwnerCode,
+			Message:              "supplement behavior unobserved",
+			Signature:            "sig-supplement-unobserved",
+			ValidationDiagnostic: secondDiag,
+		},
+	)
+	if fbErr != nil {
+		t.Fatalf("supplement_unobserved diagnostic rejected by feedback contract: %v", fbErr)
+	}
+	if _, err := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(&fb, runtimecontract.RuntimeModuleShell); err != nil {
+		t.Fatalf("supplement_unobserved diagnostic rejected by semantic diagnostic contract: %v", err)
+	}
+	if secondDiag.InputAddition != (runtimecontract.RuntimeValidationInputAddition{}) {
+		t.Fatalf("second unobserved run must not offer another InputAddition: %+v", secondDiag.InputAddition)
 	}
 
 	// Real delivery behavior in supplement closes all 4 project stages conjunctively.

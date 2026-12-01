@@ -462,9 +462,9 @@ C3 内部分层与分消息布局按变化频率排序：7-section 布局先将�
 actual/expanded bytes 和引用数进入现有审计，不充当 token 或缓存收益。
 恢复继续使用原冻结请求，不读取新正文来改写旧输入。
 
-`need_state_change` 的闭合正文来源包括 `C3.runtime-shared-context.validationGenerationContexts` 和本次
-`C3.runtime-authority` `outputContract.operationContracts[].inputRevision` 的适用输入文件（semantic review 的
-`Binding.InputReview.Files`、`failedSourceInputs` 或 structural maintenance 的 `ownerObservation.Files`）。两者全部非空文件统一去重并按 `(targetRef, contentHash, content)` 严格排序写入 `C3.runtime-shared-context.sharedFiles`（配 `sharedFileReferenceRule`），各自仅通过 `fileRefs`（`inputRevision` 配 `fileReferenceRule`）引用 `C3.runtime-shared-context.sharedFiles[i].content` 并清空内联正文；完整报告与原 recipe
+`need_state_change` 的闭合正文来源包括 `C3.runtime-shared-context.validationGenerationContexts`（含激活 `inputAddition` 任务时同目录已有受保护验证文件 `existingInputFiles` / `existingInputFileRefs`）和本次
+`C3.runtime-authority` `outputContract.operationContracts[].inputRevision` 的适用输入文件（对无额外修改权限的同目录验证文件仅提供给 `inputAddition` 避免与已有 helper/符号冲突，`C0~C2` 前缀与多 CWI 隔离不变；semantic review 的
+`Binding.InputReview.Files`、`failedSourceInputs` 或 structural maintenance 的 `ownerObservation.Files`）。两者全部非空文件统一去重并按 `(targetRef, contentHash, content)` 严格排序写入 `C3.runtime-shared-context.sharedFiles`（配 `sharedFileReferenceRule`），各自仅通过 `fileRefs` / `existingInputFileRefs`（`inputRevision` 配 `fileReferenceRule`）引用 `C3.runtime-shared-context.sharedFiles[i].content` 并清空内联正文；完整报告与原 recipe
 仍 inline；`workFileRefs` 与 `targetSnapshotRefs` 同样精准复用 `C3.runtime-shared-context.sharedFiles[i].content`，不接受外部 JSON 路径查询；`need_assessment` 的 `C4.changeReviewRef` 必须严格指向 `C3.runtime-shared-context.changeReview`，展开 `changeReviewBaselineRefs`/`changeReviewValueRefs` 时按 change/parameter 顺序校验。只有 target/hash/正文逐值相等才复用，不把历史前像与新 revision 合并。
 同一解码实现供完整性门禁、actual/expanded bytes 审计和 correction 原 C3/新 C4 组合使用；原 report、recipe、文件与
 来源身份须逐值等于 sealed manifest 的 provider 投影，此检查不重新裁决已提交的语义报告。

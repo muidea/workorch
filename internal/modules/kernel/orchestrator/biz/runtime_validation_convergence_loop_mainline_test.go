@@ -108,6 +108,7 @@ func TestDriveRuntimeMultiStageOutputValidateConvergeRegressLoop(t *testing.T) {
 		"multi_stage_output_validate_converge_regress_loop",
 		"protected_input_compile_failed_consistent_reopens_implementation_work",
 		"sources_over_capacity_reopens_implementation_work",
+		"input_addition_supplement_compile_and_unobserved_revision_loop",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			runConvergenceLoopMainlineScenario(t, scenario)
@@ -178,6 +179,15 @@ func assertDelivery(t *testing.T) {
 			name := fmt.Sprintf("extra%d_test.go", i)
 			initialFiles[name] = fmt.Sprintf("package fixture\nimport \"testing\"\nfunc TestOverCapacity%d(t *testing.T) {\n\tif DeliveredValue() != 4 {\n\t\tt.Fatalf(\"mismatch=%%d\", DeliveredValue())\n\t}\n}\n", i)
 		}
+	case "input_addition_supplement_compile_and_unobserved_revision_loop":
+		initialFiles["docs/spec.md"] = "# Delivery spec\nReturns 4.\n"
+		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int { return 4 }\n"
+		var helperBuilder strings.Builder
+		helperBuilder.WriteString("package workorch_validation\nimport (\"os\"; \"testing\")\nfunc helperSpecPath() string { return \"../../../docs/spec.md\" }\nfunc helperForCheck(t *testing.T) {\n\tt.Helper()\n\tif _, err := os.Stat(helperSpecPath()); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
+		for _, check := range preparation.CheckAttestations {
+			fmt.Fprintf(&helperBuilder, "func %s(t *testing.T) { helperForCheck(t) }\n", check.NativeCheckRef)
+		}
+		initialFiles[ownInputTarget] = helperBuilder.String()
 	}
 	for ref, body := range initialFiles {
 		full := filepath.Join(directory, filepath.FromSlash(ref))
@@ -256,11 +266,16 @@ func assertDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = decisionOwner.Stop(ctx) })
 
 	var (
-		providerCalls            atomic.Int64
-		sawProtectedInputReview  bool
-		sawInputConflictRevision bool
-		sawReopenEffect          bool
-		sawPostReopenExclusions  bool
+		providerCalls                 atomic.Int64
+		sawProtectedInputReview       bool
+		sawInputConflictRevision      bool
+		sawReopenEffect               bool
+		sawPostReopenExclusions       bool
+		sawInputAddition              bool
+		sawUnobservedSupplementReview bool
+		inputRevisionCount            int
+		supplementTargetRef           string
+		additionNativeCheckRef        string
 	)
 
 	provider := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
@@ -280,13 +295,23 @@ func assertDelivery(t *testing.T) {
 					switch {
 					case w.Scope.Request.InputRevision != nil:
 						rev := w.Scope.Request.InputRevision
-						if len(rev.FailedSourceInputs) != 1 || rev.FailedSourceInputs[0].TargetRef != "proxy_test.go" || !slices.Contains(rev.InputTargetRefs, "proxy_test.go") {
-							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing proxy_test.go FailedSourceInputs: %+v", rev)))
-							return
+						if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+							if supplementTargetRef == "" || !slices.Contains(rev.InputTargetRefs, supplementTargetRef) {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing supplement %q in InputTargetRefs: %+v", supplementTargetRef, rev)))
+								return
+							}
+							sawInputConflictRevision = true
+							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
+							document.ImplementationIntent.DependencyTargetRefs = nil
+						} else {
+							if len(rev.FailedSourceInputs) != 1 || rev.FailedSourceInputs[0].TargetRef != "proxy_test.go" || !slices.Contains(rev.InputTargetRefs, "proxy_test.go") {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing proxy_test.go FailedSourceInputs: %+v", rev)))
+								return
+							}
+							sawInputConflictRevision = true
+							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
+							document.ImplementationIntent.DependencyTargetRefs = []string{"proxy_test.go"}
 						}
-						sawInputConflictRevision = true
-						document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
-						document.ImplementationIntent.DependencyTargetRefs = []string{"proxy_test.go"}
 					case w.PreviousRound != nil && w.Scope.Request.InputRevision == nil:
 						// Already ran a work round; if reopen triggered a follow-up work round, check whether subject.go still needs fixing.
 						subjectBytes, _ := os.ReadFile(filepath.Join(directory, "subject.go"))
@@ -352,7 +377,11 @@ func assertDelivery(t *testing.T) {
 				if document.PlanStep == runtimecontract.RuntimeSemanticPlanStepProofBatch && !w.PurposeChoiceOnly {
 					target := "subject.go"
 					if w.Scope.Request.InputRevision != nil {
-						target = "proxy_test.go"
+						if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+							target = supplementTargetRef
+						} else {
+							target = "proxy_test.go"
+						}
 					}
 					document.Proposals = []runtimecontract.RuntimeSemanticProofProposal{{
 						CoverageWorkItemID:    o.CoverageWorkItemID,
@@ -375,11 +404,15 @@ func assertDelivery(t *testing.T) {
 						if repair := obligation.ValidationFailureRepair; repair != nil && obligation.CoverageWorkItemID == document.Proposals[i].CoverageWorkItemID {
 							p := &document.Proposals[i]
 							p.OperationKind = repair.RepairOperationKinds[0]
+							prospectiveTargets := append([]string(nil), repair.RepairDeclarationTargetSelectorCandidateRefs...)
+							if repair.InputAddition.TargetRef != "" {
+								prospectiveTargets = []string{repair.InputAddition.TargetRef}
+							}
 							p.Target = runtimecontract.RuntimeOperationTargetAuthorization{
 								Policy:                    repair.RepairTargetPolicy,
 								OwnerSelectorRefs:         []string{repair.RepairOperationTargetSelectorRef},
 								ProspectiveConstraintRefs: repair.RepairConstraintRefs,
-								ProspectiveTargetRefs:     append([]string(nil), repair.RepairDeclarationTargetSelectorCandidateRefs...),
+								ProspectiveTargetRefs:     prospectiveTargets,
 							}
 						}
 					}
@@ -394,24 +427,56 @@ func assertDelivery(t *testing.T) {
 					continue
 				}
 				conclusion := runtimecontract.RuntimeValidationInputConsistent
+				reviewTargets := []string{ownInputTarget}
 				depTargets := []string(nil)
 				reason := "The input accurately asserts the declared delivery criterion."
 				finding := runtimecontract.RuntimeValidationInputCovered
 				if failureReview != nil && failureReview.Feedback.Diagnostic != nil &&
-					failureReview.Feedback.Diagnostic.ValidationDiagnostic != nil &&
-					failureReview.Feedback.Diagnostic.ValidationDiagnostic.OwnerCode == shellcommon.ValidationDiagnosticCodeInputCompileFailed {
-					sawProtectedInputReview = true
+					failureReview.Feedback.Diagnostic.ValidationDiagnostic != nil {
 					diag := failureReview.Feedback.Diagnostic.ValidationDiagnostic
-					if len(diag.FailureLocations) == 0 || failureReview.Feedback.Validation == nil || len(failureReview.Feedback.Validation.FailedSourceInputs) == 0 {
-						result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("build input review missing FailureLocations or FailedSourceInputs: %+v", failureReview.Feedback)))
-						return
-					}
-					for _, src := range failureReview.Feedback.Validation.FailedSourceInputs {
-						if src.TargetRef == "proxy_test.go" && strings.Contains(src.Content, "string(10)") {
+					if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+						if supplementTargetRef == "" {
+							result.Set(nil, cd.NewError(cd.Unexpected, "FailureInputReview arrived before supplementTargetRef was created"))
+							return
+						}
+						switch diag.OwnerCode {
+						case shellcommon.ValidationDiagnosticCodeInputCompileFailed:
+							if len(diag.FailureLocations) == 0 {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("supplement compile FailureInputReview missing FailureLocations: %+v", failureReview.Feedback)))
+								return
+							}
+							sawProtectedInputReview = true
 							conclusion = runtimecontract.RuntimeValidationInputConflict
-							depTargets = []string{"proxy_test.go"}
 							finding = runtimecontract.RuntimeValidationInputConflicting
-							reason = "proxy_test.go fails go vet on string(10); revise the test input cleanly while preserving assertions."
+							reviewTargets = []string{supplementTargetRef}
+							reason = "supplement test input redeclares helperForCheck from sibling input; revise supplement in place"
+						case "validation_workspace_behavior_supplement_unobserved":
+							if diag.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved ||
+								failureReview.Feedback.Validation == nil ||
+								len(failureReview.Feedback.Validation.IncompleteChecks) == 0 ||
+								len(failureReview.Feedback.Validation.FailedChecks) != 0 {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("unexpected unobserved-supplement FailureInputReview feedback: diag=%+v val=%+v", diag, failureReview.Feedback.Validation)))
+								return
+							}
+							sawUnobservedSupplementReview = true
+							conclusion = runtimecontract.RuntimeValidationInputConflict
+							finding = runtimecontract.RuntimeValidationInputConflicting
+							reviewTargets = []string{supplementTargetRef}
+							reason = "supplement test input only inspects docs without exercising workspace delivery behavior; revise supplement in place"
+						}
+					} else if diag.OwnerCode == shellcommon.ValidationDiagnosticCodeInputCompileFailed {
+						sawProtectedInputReview = true
+						if len(diag.FailureLocations) == 0 || failureReview.Feedback.Validation == nil || len(failureReview.Feedback.Validation.FailedSourceInputs) == 0 {
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("build input review missing FailureLocations or FailedSourceInputs: %+v", failureReview.Feedback)))
+							return
+						}
+						for _, src := range failureReview.Feedback.Validation.FailedSourceInputs {
+							if src.TargetRef == "proxy_test.go" && strings.Contains(src.Content, "string(10)") {
+								conclusion = runtimecontract.RuntimeValidationInputConflict
+								depTargets = []string{"proxy_test.go"}
+								finding = runtimecontract.RuntimeValidationInputConflicting
+								reason = "proxy_test.go fails go vet on string(10); revise the test input cleanly while preserving assertions."
+							}
 						}
 					}
 				}
@@ -421,7 +486,7 @@ func assertDelivery(t *testing.T) {
 						RequiredCheckRef:     check,
 						Conclusion:           conclusion,
 						Reason:               reason,
-						InputTargetRefs:      []string{ownInputTarget},
+						InputTargetRefs:      reviewTargets,
 						DependencyTargetRefs: depTargets,
 					}
 					for _, coverage := range command.SemanticManifest.CoverageItems {
@@ -436,7 +501,7 @@ func assertDelivery(t *testing.T) {
 								CriterionText:   criterion,
 								Finding:         finding,
 								Reason:          reason,
-								InputTargetRefs: []string{ownInputTarget},
+								InputTargetRefs: reviewTargets,
 							}}
 						}
 					}
@@ -444,7 +509,11 @@ func assertDelivery(t *testing.T) {
 				}
 				for _, source := range binding.InputReview.DiagnosticSources {
 					sourceConclusion := runtimecontract.RuntimeValidationInputConsistent
-					if source.InputTargetRef == "proxy_test.go" {
+					if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+						if source.InputTargetRef == supplementTargetRef && conclusion == runtimecontract.RuntimeValidationInputConflict {
+							sourceConclusion = runtimecontract.RuntimeValidationInputConflict
+						}
+					} else if source.InputTargetRef == "proxy_test.go" {
 						proxyBody, _ := os.ReadFile(filepath.Join(directory, "proxy_test.go"))
 						if strings.Contains(string(proxyBody), "string(10)") {
 							sourceConclusion = runtimecontract.RuntimeValidationInputConflict
@@ -475,12 +544,75 @@ func assertDelivery(t *testing.T) {
 		var candidate runtimecontract.RuntimeCandidate
 		switch command.Decision.State {
 		case runtimecontract.ConvergenceStateNeedStateChange:
+			if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" &&
+				len(command.CandidateManifest.Operations) == 1 &&
+				command.CandidateManifest.Operations[0].Kind == runtimecontract.StepKindFileWrite {
+				if command.CandidateContext.Failure == nil || command.CandidateContext.Failure.ValidationDiagnostic == nil ||
+					command.CandidateContext.Failure.ValidationDiagnostic.InputAddition.TargetRef == "" {
+					result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("inputAddition NeedStateChange missing diagnostic InputAddition: %+v", command.CandidateContext.Failure)))
+					return
+				}
+				foundSiblingHelper := false
+				for _, cat := range command.CandidateContext.Resources.OperationAdmissibilities {
+					for _, surf := range cat.ValidationSurfaces {
+						for _, b := range surf.ProofRequirementBindings {
+							if b.InputReview == nil {
+								continue
+							}
+							for _, f := range b.InputReview.Files {
+								if f.TargetRef == ownInputTarget && strings.Contains(f.Content, "func helperSpecPath") {
+									foundSiblingHelper = true
+								}
+							}
+						}
+					}
+				}
+				if !foundSiblingHelper {
+					result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("inputAddition context missing sibling InputReview file %q with helperSpecPath", ownInputTarget)))
+					return
+				}
+				addition := command.CandidateContext.Failure.ValidationDiagnostic.InputAddition
+				sawInputAddition = true
+				supplementTargetRef = addition.TargetRef
+				additionNativeCheckRef = addition.NativeCheckRef
+				content := fmt.Sprintf("package workorch_validation\nimport (\"os\"; \"testing\")\nfunc helperSpecPath() string { return \"../../../docs/spec.md\" }\nfunc %s(t *testing.T) {\n\tif _, err := os.Stat(helperSpecPath()); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n", additionNativeCheckRef)
+				candidate.StateChange = &runtimecontract.StateChangeCandidate{
+					Operations: []runtimecontract.StateChangingOperation{{
+						Operation: runtimecontract.RuntimeOperation{
+							ID:                  "create-input-addition",
+							Kind:                runtimecontract.StepKindFileWrite,
+							TargetRefs:          []string{addition.TargetRef},
+							CoverageWorkItemIDs: command.Decision.Focus.CoverageWorkItemIDs,
+							Parameters: []runtimecontract.OperationParameter{
+								{Name: "content", String: &content},
+							},
+						},
+					}},
+				}
+				break
+			}
 			var target, oldText, newText string
 			switch {
 			case command.CandidateManifest.ImplementationWorkingBinding != nil && command.CandidateManifest.ImplementationWorkingBinding.InputRevision != nil:
-				target = "proxy_test.go"
-				oldText = "\t_ = string(10)\n"
-				newText = ""
+				if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+					inputRevisionCount++
+					target = supplementTargetRef
+					curBytes, readErr := os.ReadFile(filepath.Join(directory, filepath.FromSlash(target)))
+					if readErr != nil {
+						result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("read supplement before revision: %v", readErr)))
+						return
+					}
+					oldText = string(curBytes)
+					if inputRevisionCount == 1 {
+						newText = fmt.Sprintf("package workorch_validation\nimport (\"os\"; \"testing\")\nfunc %s(t *testing.T) {\n\tif _, err := os.Stat(\"../../../docs/spec.md\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n", additionNativeCheckRef)
+					} else {
+						newText = fmt.Sprintf("package workorch_validation\nimport (\"testing\"; subject \"example.com/workorch-runtime-native-fixture\")\nfunc %s(t *testing.T) {\n\tif subject.DeliveredValue() != 4 {\n\t\tt.Fatalf(\"expected=4 actual=%%d\", subject.DeliveredValue())\n\t}\n}\n", additionNativeCheckRef)
+					}
+				} else {
+					target = "proxy_test.go"
+					oldText = "\t_ = string(10)\n"
+					newText = ""
+				}
 			case command.CandidateManifest.ImplementationWorkingBinding != nil:
 				target = "subject.go"
 				if scenario == "protected_input_compile_failed_consistent_reopens_implementation_work" {
@@ -607,6 +739,14 @@ func assertDelivery(t *testing.T) {
 		}
 		if len(state.ImplementationWork.Reopens) != 1 || state.ImplementationWork.Reopens[0].RouteID != "sources-over-capacity-to-implementation-work" {
 			t.Fatalf("expected reopen route sources-over-capacity-to-implementation-work, got %+v", state.ImplementationWork.Reopens)
+		}
+	case "input_addition_supplement_compile_and_unobserved_revision_loop":
+		if !sawInputAddition || !sawProtectedInputReview || !sawUnobservedSupplementReview || !sawInputConflictRevision || inputRevisionCount != 2 {
+			t.Fatalf("expected full inputAddition -> compile review -> revision(1) -> unobserved supplement review -> revision(2) loop: addition=%t compileReview=%t suppReview=%t conflictRevision=%t revisions=%d",
+				sawInputAddition, sawProtectedInputReview, sawUnobservedSupplementReview, sawInputConflictRevision, inputRevisionCount)
+		}
+		if len(state.ImplementationWork.Reopens) != 0 {
+			t.Fatalf("expected conflict-driven in-place revisions without ReopenImplementationWork, got %+v", state.ImplementationWork.Reopens)
 		}
 	}
 

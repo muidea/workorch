@@ -1232,6 +1232,13 @@ This also applies while another prerequisite remains pending. SM-3 preserves the
 SM-4 reload cannot resurrect the consumed handoff. A historical consumption does not settle fresh sampling debt,
 restore stale CWI credit, clear a different directive or forgive missing/tampered observations.
 
+Similarly, once a `validation_failure_repair_settled` semantic handoff is consumed by fresh validation on a
+post-settlement binding (`BindingLineage` entries strictly after `ReopenLineage`'s `PreviousBindingRef`, or a distinct
+`CurrentBindingRef`), later SM-2 binding retirements (`validation_failure_input_conflict` or
+`validation_failure_implementation_work_reopened`) and subsequent revised bindings keep that handoff irreversibly
+consumed. Missing `RepairDirective` before consumption, pre-settlement validation facts, or retaining the consumed
+`validation-failure-repair/.../fresh-validation` directive after consumption still fail closed.
+
 SM-3 request context may carry the optional `runtime/validation-generation-context/v1` capability-owner observation and
 exact source-check mapping. The catalog snapshot covers all observed bytes, identity and completeness outcome; LLM C3 projects
 only current preparation/batch members, once per surface. Core does not select project languages or files. This is

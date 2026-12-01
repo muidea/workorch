@@ -16,7 +16,7 @@ type runtimeCandidateWorkFileRef struct {
 	Source   string `json:"source"`
 }
 
-const runtimeCandidateSharedFileReferenceRule = "C3.runtime-shared-context.sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for C3 validationGenerationContexts and outputContract.operationContracts[].inputRevision files already included in this request. Compacted file slots clear inline content and bind via fileRefs to C3.runtime-shared-context.sharedFiles[i].content. Target, contentHash and complete bytes must match."
+const runtimeCandidateSharedFileReferenceRule = "C3.runtime-shared-context.sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for C3 validationGenerationContexts (including existingInputFiles) and outputContract.operationContracts[].inputRevision files already included in this request. Compacted file slots clear inline content and bind via fileRefs/existingInputFileRefs to C3.runtime-shared-context.sharedFiles[i].content. Target, contentHash and complete bytes must match."
 
 const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.implementationWorkContent.snapshots[snapshot].Content with the exact source path in this request's C3.runtime-shared-context.sharedFiles. Target, hash and complete bytes must match. No external lookup or cycles are allowed. Restore all original inputs and operations before proposing changes; references grant no execution or validation credit."
 
@@ -46,7 +46,9 @@ func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextPro
 		cloned := make([]runtimeValidationGenerationContextProjection, len(shared.ValidationGenerationContexts))
 		for i, g := range shared.ValidationGenerationContexts {
 			g.Context = g.Context.Clone()
+			g.ExistingInputFiles = slices.Clone(g.ExistingInputFiles)
 			g.FileRefs = nil
+			g.ExistingInputFileRefs = nil
 			cloned[i] = g
 		}
 		shared.ValidationGenerationContexts = cloned
@@ -88,10 +90,12 @@ func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextPro
 		}
 	}
 	for _, g := range shared.ValidationGenerationContexts {
-		if g.Context == nil {
-			continue
+		if g.Context != nil {
+			for _, f := range g.Context.Files {
+				collectFile(f)
+			}
 		}
-		for _, f := range g.Context.Files {
+		for _, f := range g.ExistingInputFiles {
 			collectFile(f)
 		}
 	}
@@ -129,22 +133,27 @@ func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextPro
 
 	for gi := range shared.ValidationGenerationContexts {
 		g := &shared.ValidationGenerationContexts[gi]
-		if g.Context == nil {
-			continue
-		}
-		for fi := range g.Context.Files {
-			f := &g.Context.Files[fi]
-			if f.TargetRef == "" || f.Content == "" {
-				continue
+		compactFiles := func(target []rc.RuntimeValidationInputReviewFile) []runtimeInputRevisionFileRef {
+			var refs []runtimeInputRevisionFileRef
+			for fi := range target {
+				f := &target[fi]
+				if f.TargetRef == "" || f.Content == "" {
+					continue
+				}
+				key := runtimeSemanticSharedFile{TargetRef: f.TargetRef, Content: f.Content, ContentHash: f.ContentHash}
+				idx := indexByFile[key]
+				refs = append(refs, runtimeInputRevisionFileRef{
+					Slot:   fi,
+					Source: fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", idx),
+				})
+				f.Content = ""
 			}
-			key := runtimeSemanticSharedFile{TargetRef: f.TargetRef, Content: f.Content, ContentHash: f.ContentHash}
-			idx := indexByFile[key]
-			g.FileRefs = append(g.FileRefs, runtimeInputRevisionFileRef{
-				Slot:   fi,
-				Source: fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", idx),
-			})
-			f.Content = ""
+			return refs
 		}
+		if g.Context != nil {
+			g.FileRefs = compactFiles(g.Context.Files)
+		}
+		g.ExistingInputFileRefs = compactFiles(g.ExistingInputFiles)
 	}
 	if output != nil {
 		for oi := range output.OperationContracts {
@@ -189,21 +198,20 @@ func validateCandidateSharedFilesSortedUnique(files []runtimeSemanticSharedFile)
 }
 
 func expandRuntimeCandidateGenerationFileRefs(contexts []runtimeValidationGenerationContextProjection, sources []runtimeChangeReviewBodySource, markUsed func(string)) error {
-	for gi := range contexts {
-		g := &contexts[gi]
-		if len(g.FileRefs) == 0 {
-			continue
+	expandList := func(target []rc.RuntimeValidationInputReviewFile, refs []runtimeInputRevisionFileRef) error {
+		if len(refs) == 0 {
+			return nil
 		}
-		if g.Context == nil || len(sources) == 0 {
+		if len(sources) == 0 {
 			return fmt.Errorf("generation file references missing shared files or context")
 		}
 		seen := map[int]bool{}
-		for _, ref := range g.FileRefs {
-			if ref.Slot < 0 || ref.Slot >= len(g.Context.Files) || seen[ref.Slot] {
+		for _, ref := range refs {
+			if ref.Slot < 0 || ref.Slot >= len(target) || seen[ref.Slot] {
 				return fmt.Errorf("generation file reference duplicate or outside request")
 			}
 			seen[ref.Slot] = true
-			slot := &g.Context.Files[ref.Slot]
+			slot := &target[ref.Slot]
 			f, err := runtimeFileReferenceSource(ref.Source, sources)
 			if err != nil {
 				return err
@@ -216,7 +224,25 @@ func expandRuntimeCandidateGenerationFileRefs(contexts []runtimeValidationGenera
 				markUsed(ref.Source)
 			}
 		}
-		g.FileRefs = nil
+		return nil
+	}
+	for gi := range contexts {
+		g := &contexts[gi]
+		if len(g.FileRefs) != 0 {
+			if g.Context == nil {
+				return fmt.Errorf("generation file references missing shared files or context")
+			}
+			if err := expandList(g.Context.Files, g.FileRefs); err != nil {
+				return err
+			}
+			g.FileRefs = nil
+		}
+		if len(g.ExistingInputFileRefs) != 0 {
+			if err := expandList(g.ExistingInputFiles, g.ExistingInputFileRefs); err != nil {
+				return err
+			}
+			g.ExistingInputFileRefs = nil
+		}
 	}
 	return nil
 }
