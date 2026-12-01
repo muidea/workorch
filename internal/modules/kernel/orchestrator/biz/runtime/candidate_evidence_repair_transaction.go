@@ -1359,17 +1359,33 @@ func validateConfirmedRepairPartialFreshness(
 		}
 		invalidationDispatchByOperation[operationID] = fact.DispatchID
 	}
+	admissionLineage, err := confirmedRepairAdmissionLineage(aggregate, dispatch)
+	if err != nil {
+		return err
+	}
+	lineageDispatchIDs := make(map[string]bool, len(admissionLineage.dispatches)+len(invalidationDispatchByOperation))
+	for _, lineageDispatch := range admissionLineage.dispatches {
+		if id := strings.TrimSpace(lineageDispatch.ID); id != "" {
+			lineageDispatchIDs[id] = true
+		}
+	}
+	for _, dispatchID := range invalidationDispatchByOperation {
+		if id := strings.TrimSpace(dispatchID); id != "" {
+			lineageDispatchIDs[id] = true
+		}
+	}
 	invalidatedPrerequisites := []string{}
 	invalidatedObservations := []string{}
 	relevantConfirmationRevision := false
 	invalidationByOperation := map[string]bool{}
 	for _, rawInvalidation := range aggregate.PrerequisiteInvalidations {
 		invalidation := rawInvalidation.Normalized()
-		if invalidation.DispatchID != invalidationDispatchByOperation[invalidation.OperationID] {
+		if invalidation.DispatchID == "" || !lineageDispatchIDs[invalidation.DispatchID] {
 			continue
 		}
+		expectedDispatchID, expectedOp := invalidationDispatchByOperation[invalidation.OperationID]
 		receipt, found := receipts[invalidation.OperationID]
-		if !found || invalidationByOperation[invalidation.OperationID] {
+		if !expectedOp || !found || expectedDispatchID != invalidation.DispatchID || invalidationByOperation[invalidation.OperationID] {
 			return fmt.Errorf("runtime aggregate pending confirmed owner repair transaction has an invalidation outside its unique completed receipt chain")
 		}
 		invalidationByOperation[invalidation.OperationID] = true

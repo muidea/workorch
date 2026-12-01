@@ -1595,6 +1595,127 @@ func TestPendingConfirmedRepairTransactionRejectsMutableAuthorityAndFreshnessDri
 	}
 }
 
+func TestPendingConfirmedRepairTransactionIgnoresNonDispatchAndUnrelatedInvalidationsAndRejectsLineageTampering(t *testing.T) {
+	fixture := newConfirmedRepairMultiOperationFixture(t)
+	coordinator, err := NewDispatchCoordinator(fixture.repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := fixture.acceptedEvidence(t, 0, "tree-v1", "tree-v2")
+	attachConfirmedRepairReceiptForTest(t, &fixture.repository.aggregate, &first, "tree-v1", "tree-v2")
+	partial, err := coordinator.commitEvidence(context.Background(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate valid non-dispatch invalidations recorded earlier in the Run
+	// (for example semantic-catalog-validation-scope stale invalidations whose
+	// DispatchID and OperationID are both "") as well as unrelated historical
+	// dispatch invalidations.
+	nonDispatchInvalidation := runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		Signature:       "semantic-catalog-validation-scope/focus-prev/blocks/shell/op-adm/snap-prev/cwi-prev",
+		PrerequisiteIDs: []string{"operation_admissibility:prev::blocks/shell"},
+		ObservationIDs:  []string{"prerequisite-observation-prev"},
+		Stale: &runtimecontract.RuntimePrerequisiteStale{
+			PrerequisiteID:   "operation_admissibility:prev::blocks/shell",
+			ObservationID:    "prerequisite-observation-prev",
+			Domain:           runtimecontract.RuntimeResourceOwnerCatalog,
+			OwnerModuleID:    runtimecontract.RuntimeModuleShell,
+			SubjectRef:       "shell_validation_scope",
+			ExpectedRevision: "rev-prev",
+			ObservedRevision: "rev-next",
+			Reason:           "validation scope advanced before repair",
+		},
+	}
+	unrelatedChange := []runtimecontract.RuntimeResourceChange{{
+		Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+		SubjectRef: "workspace_deliverable", BeforeRevision: "tree-v0", AfterRevision: "tree-v1",
+	}}
+	unrelatedReceiptHash := "unrelated-receipt-hash"
+	unrelatedDispatchInvalidation := runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		Signature:               runtimecontract.StableRuntimeResourceChangeInvalidationSignature(unrelatedReceiptHash, unrelatedChange),
+		PrerequisiteIDs:         []string{"operation_admissibility:unrelated::blocks/file"},
+		ObservationIDs:          []string{"prerequisite-observation-unrelated"},
+		DispatchID:              "dispatch-unrelated",
+		OperationID:             "op-unrelated",
+		ReceiptHash:             unrelatedReceiptHash,
+		ResourceChanges:         unrelatedChange,
+		InvalidatedDependencies: []runtimecontract.RuntimeFreshnessDependency{{Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree-v0"}},
+	}
+
+	withHistorical := cloneRuntimeAggregateForMCPProvenanceTest(t, partial.Aggregate)
+	withHistorical.PrerequisiteInvalidations = append(
+		[]runtimecontract.RuntimePrerequisiteInvalidationRecord{nonDispatchInvalidation, unrelatedDispatchInvalidation},
+		withHistorical.PrerequisiteInvalidations...,
+	)
+	if err := validatePendingConfirmedRepairTransaction(withHistorical); err != nil {
+		t.Fatalf("pending confirmed repair failed with non-dispatch/unrelated invalidations: %v", err)
+	}
+	reloaded := governanceResumeAggregateJSONRoundTrip(t, withHistorical)
+	if err := reloaded.Validate(); err != nil {
+		t.Fatalf("reloaded aggregate with non-dispatch invalidation failed Validate: %v", err)
+	}
+
+	// Governance continuation reduction and fresh-load invariant must also tolerate
+	// non-dispatch/unrelated invalidations while retaining multi-hop lineage checks.
+	fixture.repository.aggregate = withHistorical
+	governance := advanceConfirmedRepairOperationGovernanceForTest(
+		t, fixture.repository, 1, "non-dispatch-lineage", runtimecontract.RuntimeGovernanceResolutionOutcomeContinue,
+	)
+	if governance.Aggregate.ActiveDispatch == nil {
+		t.Fatal("expected active resume dispatch after governance continuation")
+	}
+	if err := validatePendingConfirmedRepairTransaction(governance.Aggregate); err != nil {
+		t.Fatalf("resumed governance repair failed with non-dispatch invalidations: %v", err)
+	}
+
+	operations, err := orderedCandidateOperations(partial.Aggregate.ActiveDispatch.Candidate)
+	if err != nil || len(operations) < 2 {
+		t.Fatalf("unexpected fixture operations: %+v err=%v", operations, err)
+	}
+	secondOpID := operations[1].ID
+
+	for name, buildRogue := range map[string]func(RuntimeAggregate) runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		"uncompleted_operation_on_active_dispatch": func(a RuntimeAggregate) runtimecontract.RuntimePrerequisiteInvalidationRecord {
+			rec := a.PrerequisiteInvalidations[len(a.PrerequisiteInvalidations)-1]
+			rec.OperationID = secondOpID
+			rec.Signature += "/rogue-uncompleted"
+			return rec
+		},
+		"empty_operation_on_active_dispatch": func(a RuntimeAggregate) runtimecontract.RuntimePrerequisiteInvalidationRecord {
+			rec := a.PrerequisiteInvalidations[len(a.PrerequisiteInvalidations)-1]
+			rec.OperationID = ""
+			rec.Signature += "/rogue-empty-op"
+			return rec
+		},
+		"duplicate_completed_operation_invalidation": func(a RuntimeAggregate) runtimecontract.RuntimePrerequisiteInvalidationRecord {
+			return a.PrerequisiteInvalidations[len(a.PrerequisiteInvalidations)-1]
+		},
+	} {
+		t.Run("reject_"+name, func(t *testing.T) {
+			tampered := cloneRuntimeAggregateForMCPProvenanceTest(t, partial.Aggregate)
+			tampered.PrerequisiteInvalidations = append(tampered.PrerequisiteInvalidations, buildRogue(tampered))
+			err := validatePendingConfirmedRepairTransaction(tampered)
+			if err == nil || !strings.Contains(err.Error(), "outside its unique completed receipt chain") {
+				t.Fatalf("%s unexpectedly accepted or wrong error: %v", name, err)
+			}
+		})
+	}
+
+	t.Run("reject_wrong_lineage_dispatch_on_governance_resume", func(t *testing.T) {
+		tampered := cloneRuntimeAggregateForMCPProvenanceTest(t, governance.Aggregate)
+		rogue := unrelatedDispatchInvalidation
+		rogue.DispatchID = tampered.ActiveDispatch.ID
+		rogue.OperationID = secondOpID
+		rogue.Signature += "/rogue-resume-op"
+		tampered.PrerequisiteInvalidations = append(tampered.PrerequisiteInvalidations, rogue)
+		err := validatePendingConfirmedRepairTransaction(tampered)
+		if err == nil || !strings.Contains(err.Error(), "outside its unique completed receipt chain") {
+			t.Fatalf("rogue invalidation on governance resume dispatch accepted: %v", err)
+		}
+	})
+}
+
 type confirmedRepairMultiOperationFixture struct {
 	repository *durableRuntimeStateRepository
 	closureID  string
