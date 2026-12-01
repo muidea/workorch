@@ -51,6 +51,8 @@ type patchExecutionRequest struct {
 
 type patchExecutionResult struct {
 	postimage        string
+	preimage         string
+	beforeExists     bool
 	Status           string
 	Stage            string
 	Operation        string
@@ -338,8 +340,10 @@ func ensurePatchParentDirectory(root string, target string, targetRef string, op
 
 func patchSuccessResult(req patchExecutionRequest, before []byte, after []byte, beforeExists bool, contentHash string, diffHash string, addedLines int, deletedLines int) patchExecutionResult {
 	beforeHash := ""
+	preimage := ""
 	if beforeExists {
 		beforeHash = sha256Hex(before)
+		preimage = string(before)
 	}
 	afterHash := sha256Hex(after)
 	approvalRequired := editApprovalRequired(req.TargetRef)
@@ -350,7 +354,7 @@ func patchSuccessResult(req patchExecutionRequest, before []byte, after []byte, 
 		riskReasons = append(riskReasons, "approval_required")
 	}
 	return patchExecutionResult{
-		postimage: string(after), Status: "completed", Stage: patchStage(req.Operation), Operation: req.Operation,
+		postimage: string(after), preimage: preimage, beforeExists: beforeExists, Status: "completed", Stage: patchStage(req.Operation), Operation: req.Operation,
 		PatchType: req.PatchType, TargetRef: req.TargetRef, AffectedFiles: []string{req.TargetRef},
 		BeforeHash: beforeHash, AfterHash: afterHash, ContentHash: contentHash, DiffHash: diffHash,
 		AddedLines: int64(addedLines), DeletedLines: int64(deletedLines), ApprovalRequired: approvalRequired,

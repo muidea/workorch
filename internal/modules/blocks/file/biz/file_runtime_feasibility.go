@@ -1,10 +1,13 @@
 package file
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
+	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -25,31 +28,60 @@ func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithReplayProof(workspa
 }
 
 func (a *RuntimeAdapter) probeRuntimeOperationFeasibilityWithReplayProof(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation, reviewedEdit bool) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale, *runtimemodel.RuntimeOperationReplayProof) {
-	failure, stale := a.ProbeRuntimeOperationFeasibilityWithObservation(workspaceDirectory, inventory, operation, observation)
-	if failure != nil || stale != nil || (operation.Normalized().Kind != runtimemodel.RuntimeBlockKindPatchApply && (!reviewedEdit || operation.Normalized().Kind != runtimemodel.StepKindFileEdit)) {
-		return failure, stale, nil
+	failure, stale, proof, _, _ := a.probeRuntimeOperationFeasibility(workspaceDirectory, inventory, operation, observation, reviewedEdit)
+	return failure, stale, proof
+}
+
+func (a *RuntimeAdapter) probeRuntimeOperationFeasibility(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation, reviewedEdit bool) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale, *runtimemodel.RuntimeOperationReplayProof, *runtimemodel.RuntimeValidationInputReviewFile, *PatchPreviewResult) {
+	failure, stale, preview := a.probeRuntimeOperationFeasibilityCore(workspaceDirectory, inventory, operation, observation)
+	if failure != nil || stale != nil {
+		return failure, stale, nil, nil, nil
 	}
-	request, ok := patchApplyRequestFromRuntimeOperation(workspaceDirectory, operation)
-	if !ok {
-		return fileOperationInfeasible(operation, "operation_replay_proof_invalid", "runtime patch operation cannot form an owner replay proof", operation.TargetRefs), nil, nil
+	normalized := operation.Normalized()
+	if normalized.Kind != runtimemodel.RuntimeBlockKindPatchApply && normalized.Kind != runtimemodel.StepKindFileEdit {
+		return nil, nil, nil, nil, nil
 	}
-	preview, err := a.PreviewPatch(request)
-	if err != nil || preview.BeforeHash == preview.AfterHash || strings.TrimSpace(preview.AfterHash) == "" {
-		message := "runtime patch operation cannot prove a durable postcondition"
-		if err != nil {
-			message = err.Error()
+	if preview == nil {
+		if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || reviewedEdit {
+			return fileOperationInfeasible(operation, "operation_replay_proof_invalid", "runtime patch operation cannot form an owner replay proof", operation.TargetRefs), nil, nil, nil, nil
 		}
-		return fileOperationInfeasible(operation, "operation_replay_proof_unavailable", message, operation.TargetRefs), nil, nil
+		return fileOperationInfeasible(operation, "operation_preimage_unavailable", "runtime file edit cannot form an owner preimage", operation.TargetRefs), nil, nil, nil, nil
 	}
-	proof := runtimemodel.RuntimeOperationReplayProof{
-		OwnerModuleID: ModuleID, OperationID: operation.Normalized().ID,
-		TargetRefs: []string{strings.TrimSpace(preview.TargetRef)}, BeforeHash: preview.BeforeHash, AfterHash: preview.AfterHash,
-		AdmissibilitySnapshotID: inventory.Normalized().SnapshotID, AcquisitionBinding: inventory.Normalized().AcquisitionBinding,
-	}.Normalized()
-	if err := proof.Validate(); err != nil {
-		return fileOperationInfeasible(operation, "operation_replay_proof_invalid", err.Error(), operation.TargetRefs), nil, nil
+
+	var proof *runtimemodel.RuntimeOperationReplayProof
+	if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || reviewedEdit {
+		if preview.BeforeHash == preview.AfterHash || strings.TrimSpace(preview.AfterHash) == "" {
+			return fileOperationInfeasible(operation, "operation_replay_proof_unavailable", "runtime patch operation cannot prove a durable postcondition", operation.TargetRefs), nil, nil, nil, nil
+		}
+		candidate := runtimemodel.RuntimeOperationReplayProof{
+			OwnerModuleID: ModuleID, OperationID: normalized.ID,
+			TargetRefs: []string{strings.TrimSpace(preview.TargetRef)}, BeforeHash: preview.BeforeHash, AfterHash: preview.AfterHash,
+			AdmissibilitySnapshotID: inventory.Normalized().SnapshotID, AcquisitionBinding: inventory.Normalized().AcquisitionBinding,
+		}.Normalized()
+		if err := candidate.Validate(); err != nil {
+			return fileOperationInfeasible(operation, "operation_replay_proof_invalid", err.Error(), operation.TargetRefs), nil, nil, nil, nil
+		}
+		proof = &candidate
 	}
-	return nil, nil, &proof
+
+	var preimage *runtimemodel.RuntimeValidationInputReviewFile
+	if preview.beforeExists {
+		if !utf8.ValidString(preview.preimage) {
+			return fileOperationInfeasible(operation, "operation_preimage_not_utf8", "runtime file operation preimage must be valid UTF-8", operation.TargetRefs), nil, nil, nil, nil
+		}
+		if len(preview.preimage) > fileevents.DefaultTargetSnapshotBytes {
+			return fileOperationInfeasible(operation, "operation_preimage_too_large", fmt.Sprintf("runtime file operation preimage exceeds %d bytes", fileevents.DefaultTargetSnapshotBytes), operation.TargetRefs), nil, nil, nil, nil
+		}
+		if strings.TrimSpace(preview.BeforeHash) == "" || strings.TrimSpace(preview.TargetRef) == "" {
+			return fileOperationInfeasible(operation, "operation_preimage_unavailable", "runtime file operation preimage lacks canonical hash or target", operation.TargetRefs), nil, nil, nil, nil
+		}
+		preimage = &runtimemodel.RuntimeValidationInputReviewFile{
+			TargetRef:   strings.TrimSpace(preview.TargetRef),
+			ContentHash: preview.BeforeHash,
+			Content:     preview.preimage,
+		}
+	}
+	return nil, nil, proof, preimage, preview
 }
 
 // ProbeRuntimeOperationFeasibilityWithObservation is the owner read-only
@@ -57,11 +89,16 @@ func (a *RuntimeAdapter) probeRuntimeOperationFeasibilityWithReplayProof(workspa
 // a candidate-contract failure, when Orchestrator supplied the persisted
 // observation bound to that inventory.
 func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithObservation(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale) {
+	failure, stale, _ := a.probeRuntimeOperationFeasibilityCore(workspaceDirectory, inventory, operation, observation)
+	return failure, stale
+}
+
+func (a *RuntimeAdapter) probeRuntimeOperationFeasibilityCore(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale, *PatchPreviewResult) {
 	operation = operation.Normalized()
 	inventory = inventory.Normalized()
 	manifest, manifestErr := a.AcquireWorkspaceManifest(workspaceDirectory)
 	if manifestErr != nil {
-		return fileOperationInfeasible(operation, "operation_admissibility_unavailable", manifestErr.Error(), nil), nil
+		return fileOperationInfeasible(operation, "operation_admissibility_unavailable", manifestErr.Error(), nil), nil, nil
 	}
 	if inventory.ObservedRevision != manifest.Revision {
 		if observation != nil {
@@ -73,19 +110,19 @@ func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithObservation(workspa
 						Domain: dependency.Domain, OwnerModuleID: dependency.OwnerModuleID, SubjectRef: dependency.SubjectRef,
 						ExpectedRevision: dependency.Revision, ObservedRevision: manifest.Revision,
 						Reason: "runtime file operation admissibility snapshot is stale",
-					}
+					}, nil
 				}
 			}
 		}
-		return fileOperationInfeasible(operation, "operation_admissibility_stale", "runtime file operation admissibility snapshot is stale", nil), nil
+		return fileOperationInfeasible(operation, "operation_admissibility_stale", "runtime file operation admissibility snapshot is stale", nil), nil, nil
 	}
 	targetRef := fileOperationTargetRef(operation)
 	if targetRef == "" {
-		return fileOperationInfeasible(operation, "operation_target_missing", "runtime file operation requires a concrete workspace-relative target", nil), nil
+		return fileOperationInfeasible(operation, "operation_target_missing", "runtime file operation requires a concrete workspace-relative target", nil), nil, nil
 	}
 	_, target, rel, err := guardedWorkspacePath(workspaceDirectory, targetRef, false)
 	if err != nil {
-		return fileOperationInfeasible(operation, "operation_target_invalid", err.Error(), []string{targetRef}), nil
+		return fileOperationInfeasible(operation, "operation_target_invalid", err.Error(), []string{targetRef}), nil, nil
 	}
 	info, statErr := os.Lstat(target)
 	requiresRegular := fileOperationRequiresRegularTarget(operation)
@@ -95,42 +132,44 @@ func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithObservation(workspa
 			TargetPolicy: runtimemodel.RuntimeOperationTargetPolicyExactTarget, TargetRef: filepath.ToSlash(rel), TargetPath: target,
 		})
 		if !policy.Feasible() {
-			return fileOperationInfeasible(operation, policy.Code, policy.Message, policy.TargetRefs), nil
+			return fileOperationInfeasible(operation, policy.Code, policy.Message, policy.TargetRefs), nil, nil
 		}
 		if !fileInventoryContainsTarget(inventory, targetRef) {
-			return fileOperationInfeasible(operation, "operation_target_not_admissible", "runtime file operation target is absent from the owner admissibility inventory", []string{targetRef}), nil
+			return fileOperationInfeasible(operation, "operation_target_not_admissible", "runtime file operation target is absent from the owner admissibility inventory", []string{targetRef}), nil, nil
 		}
 		if requiresRegular && !info.Mode().IsRegular() {
-			return fileOperationInfeasible(operation, "operation_target_not_regular", "runtime file operation target is not a regular file", []string{filepath.ToSlash(rel)}), nil
+			return fileOperationInfeasible(operation, "operation_target_not_regular", "runtime file operation target is not a regular file", []string{filepath.ToSlash(rel)}), nil, nil
 		}
 		if failure := verifyFileWriteReplayPrecondition(target, operation, filepath.ToSlash(rel)); failure != nil {
-			return failure, nil
+			return failure, nil, nil
 		}
-		if failure := a.probePatchFeasibility(workspaceDirectory, operation, filepath.ToSlash(rel)); failure != nil {
-			return failure, nil
+		preview, failure := a.probePatchFeasibility(workspaceDirectory, operation, filepath.ToSlash(rel))
+		if failure != nil {
+			return failure, nil, nil
 		}
-		return nil, nil
+		return nil, nil, preview
 	}
 	if statErr != nil && !os.IsNotExist(statErr) {
-		return fileOperationInfeasible(operation, "operation_target_unreadable", statErr.Error(), []string{filepath.ToSlash(rel)}), nil
+		return fileOperationInfeasible(operation, "operation_target_unreadable", statErr.Error(), []string{filepath.ToSlash(rel)}), nil, nil
 	}
 	if fileOperationRequiresExistingTarget(operation) {
-		return fileOperationInfeasible(operation, "operation_target_missing", "runtime file operation requires an existing regular file", []string{filepath.ToSlash(rel)}), nil
+		return fileOperationInfeasible(operation, "operation_target_missing", "runtime file operation requires an existing regular file", []string{filepath.ToSlash(rel)}), nil, nil
 	}
 	policy := evaluateFileOwnerFeasibilityPolicy(fileOwnerFeasibilityPolicyInput{
 		OperationKind: operation.Kind, VariantID: runtimeOperationParameterString(operation, "patchType"),
 		TargetPolicy: runtimemodel.RuntimeOperationTargetPolicyProspectiveOwnerTarget, TargetRef: filepath.ToSlash(rel), TargetPath: target,
 	})
 	if !policy.Feasible() {
-		return fileOperationInfeasible(operation, policy.Code, policy.Message, policy.TargetRefs), nil
+		return fileOperationInfeasible(operation, policy.Code, policy.Message, policy.TargetRefs), nil, nil
 	}
 	if !fileInventoryContainsTarget(inventory, targetRef) && !fileInventoryAllowsNewTargetForOperation(inventory, operation) {
-		return fileOperationInfeasible(operation, "operation_target_not_admissible", "runtime file operation target is absent from the owner admissibility inventory", []string{targetRef}), nil
+		return fileOperationInfeasible(operation, "operation_target_not_admissible", "runtime file operation target is absent from the owner admissibility inventory", []string{targetRef}), nil, nil
 	}
-	if failure := a.probePatchFeasibility(workspaceDirectory, operation, filepath.ToSlash(rel)); failure != nil {
-		return failure, nil
+	preview, failure := a.probePatchFeasibility(workspaceDirectory, operation, filepath.ToSlash(rel))
+	if failure != nil {
+		return failure, nil, nil
 	}
-	return nil, nil
+	return nil, nil, preview
 }
 
 // verifyFileWriteReplayPrecondition binds an optional file_write baseHash to
@@ -161,14 +200,14 @@ func verifyFileWriteReplayPrecondition(target string, operation runtimemodel.Run
 // probePatchFeasibility uses the same patch parser and in-memory apply path as
 // execution for every File edit/patch form, but never writes or creates a
 // receipt. Candidate applicability and resource failure remain separate facts.
-func (a *RuntimeAdapter) probePatchFeasibility(workspaceDirectory string, operation runtimemodel.RuntimeOperation, targetRef string) *runtimemodel.FailureFact {
+func (a *RuntimeAdapter) probePatchFeasibility(workspaceDirectory string, operation runtimemodel.RuntimeOperation, targetRef string) (*PatchPreviewResult, *runtimemodel.FailureFact) {
 	request, ok := patchApplyRequestFromRuntimeOperation(workspaceDirectory, operation)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	preview, err := a.PreviewPatch(request)
 	if err == nil {
-		return nil
+		return &preview, nil
 	}
 	code := strings.TrimSpace(preview.FailureCode)
 	if code == "" {
@@ -178,7 +217,7 @@ func (a *RuntimeAdapter) probePatchFeasibility(workspaceDirectory string, operat
 	if message == "" {
 		message = err.Error()
 	}
-	return fileOperationInfeasible(operation, code, message, []string{targetRef})
+	return nil, fileOperationInfeasible(operation, code, message, []string{targetRef})
 }
 
 // fileOperationCandidateApplicabilityViolation translates only the File-

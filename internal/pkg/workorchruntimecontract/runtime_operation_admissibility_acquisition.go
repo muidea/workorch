@@ -328,6 +328,7 @@ type RuntimeOperationFeasibilityObservation struct {
 	CandidateConstraintViolation *RuntimeOperationCandidateConstraintViolation
 	Feedback                     *RuntimeFeedback
 	ReplayProof                  *RuntimeOperationReplayProof
+	Preimage                     *RuntimeValidationInputReviewFile `json:",omitempty"`
 	Stale                        *RuntimePrerequisiteStale
 	PrerequisiteRequest          *RuntimeOperationPrerequisiteRequest
 }
@@ -430,6 +431,10 @@ func NormalizeRuntimeOperationFeasibilityObservation(result RuntimeOperationFeas
 		if result.PrerequisiteRequest != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility feasible result cannot carry a prerequisite request")
 		}
+		if err := validateCanonicalRuntimeOperationPreimage(result.Preimage, result.ReplayProof); err != nil {
+			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility preimage: %w", err)
+		}
+		result.Preimage = cloneRuntimeValidationInputReviewFile(result.Preimage)
 		return result, nil
 	case RuntimeOwnerFeasibilityStale:
 		if result.Stale == nil {
@@ -438,7 +443,7 @@ func NormalizeRuntimeOperationFeasibilityObservation(result RuntimeOperationFeas
 		if result.CandidateConstraintViolation != nil || result.Feedback != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility stale result cannot also carry failure")
 		}
-		if result.PrerequisiteRequest != nil || result.ReplayProof != nil {
+		if result.PrerequisiteRequest != nil || result.ReplayProof != nil || result.Preimage != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility stale result cannot carry prerequisite or replay detail")
 		}
 		if err := result.Stale.Validate(); err != nil {
@@ -446,11 +451,11 @@ func NormalizeRuntimeOperationFeasibilityObservation(result RuntimeOperationFeas
 		}
 		return result, nil
 	case RuntimeOwnerFeasibilityPrerequisiteRequired:
-		if result.PrerequisiteRequest == nil || result.CandidateConstraintViolation != nil || result.Feedback == nil || result.Stale != nil || result.ReplayProof != nil {
+		if result.PrerequisiteRequest == nil || result.CandidateConstraintViolation != nil || result.Feedback == nil || result.Stale != nil || result.ReplayProof != nil || result.Preimage != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility prerequisite outcome requires feedback and prerequisite detail")
 		}
 	case RuntimeOwnerFeasibilityCandidateConstraintViolated:
-		if result.CandidateConstraintViolation == nil || result.Feedback != nil || result.Stale != nil || result.PrerequisiteRequest != nil || result.ReplayProof != nil {
+		if result.CandidateConstraintViolation == nil || result.Feedback != nil || result.Stale != nil || result.PrerequisiteRequest != nil || result.ReplayProof != nil || result.Preimage != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility candidate-constraint outcome requires only a bounded violation")
 		}
 		if err := result.CandidateConstraintViolation.Validate(); err != nil {
@@ -458,7 +463,7 @@ func NormalizeRuntimeOperationFeasibilityObservation(result RuntimeOperationFeas
 		}
 		return result, nil
 	case RuntimeOwnerFeasibilityInfeasible, RuntimeOwnerFeasibilityContractDefect:
-		if result.CandidateConstraintViolation != nil || result.Feedback == nil || result.Stale != nil || result.PrerequisiteRequest != nil || result.ReplayProof != nil {
+		if result.CandidateConstraintViolation != nil || result.Feedback == nil || result.Stale != nil || result.PrerequisiteRequest != nil || result.ReplayProof != nil || result.Preimage != nil {
 			return RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility infeasible outcome requires only feedback detail")
 		}
 	default:

@@ -126,6 +126,10 @@ type RuntimeCandidateFeasibilityRecord struct {
 	// into the execution record for same-key/fence receipt recovery; it is never
 	// execution evidence and cannot authorize a dispatch by itself.
 	ReplayProof *RuntimeOperationReplayProof
+	// Preimage is optional owner-verified UTF-8 pre-mutation target content for
+	// existing-file mutations. When present it is sealed alongside ReplayProof into
+	// the execution record for downstream change-review attribution.
+	Preimage *RuntimeValidationInputReviewFile `json:",omitempty"`
 }
 
 type RuntimeCandidateAttemptRecord struct {
@@ -1369,10 +1373,16 @@ func ValidateRuntimeCandidateFeasibilityRecords(values []RuntimeCandidateFeasibi
 					return fmt.Errorf("feasible runtime candidate operation %q replay proof identity mismatch", operationID)
 				}
 			}
+			if err := validateCanonicalRuntimeOperationPreimage(value.Preimage, value.ReplayProof); err != nil {
+				return fmt.Errorf("feasible runtime candidate operation %q preimage: %w", operationID, err)
+			}
 			continue
 		}
 		if value.ReplayProof != nil {
 			return fmt.Errorf("infeasible runtime candidate operation %q cannot carry replay proof", operationID)
+		}
+		if value.Preimage != nil {
+			return fmt.Errorf("infeasible runtime candidate operation %q cannot carry preimage", operationID)
 		}
 	}
 	return nil
@@ -1493,6 +1503,7 @@ func cloneRuntimeCandidateFeasibilities(values []RuntimeCandidateFeasibilityReco
 			proof := value.ReplayProof.Clone()
 			ret[idx].ReplayProof = &proof
 		}
+		ret[idx].Preimage = cloneRuntimeValidationInputReviewFile(value.Preimage)
 	}
 	return ret
 }

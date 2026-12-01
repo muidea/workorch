@@ -317,6 +317,9 @@ func normalizeRuntimeOperationFeasibilityResponse(command runtimecontract.Runtim
 	if response.InputStructure != nil || (response.Postimage != nil && (!structureRequired || response.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || response.ReplayProof == nil)) {
 		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("owner returned unbound input structure data")
 	}
+	if response.Preimage != nil && response.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible {
+		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("infeasible runtime operation probe cannot return preimage")
+	}
 	if response.OperationID != operation.ID || response.AdmissibilitySnapshotID != inventory.SnapshotID || response.CapabilityStateBinding != inventory.AcquisitionBinding {
 		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility probe returned an invalid result")
 	}
@@ -345,6 +348,16 @@ func validateRuntimeOperationFeasibilityFeedback(command runtimecontract.Runtime
 func normalizeFeasibleRuntimeOperationObservation(command runtimecontract.RuntimeOperationFeasibilityRequest, descriptor runtimecontract.RuntimeOperationDescriptor, response runtimecontract.RuntimeOperationFeasibilityObservation) (runtimecontract.RuntimeOperationFeasibilityObservation, error) {
 	if response.Stale != nil || response.PrerequisiteRequest != nil {
 		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("feasible runtime operation probe returned failure facts")
+	}
+	if response.Preimage != nil {
+		op := command.Operation.Normalized()
+		if descriptor.OwnerModuleID != runtimecontract.RuntimeModuleFile ||
+			(op.Kind != runtimecontract.StepKindFileEdit && op.Kind != runtimecontract.RuntimeBlockKindPatchApply) ||
+			len(op.TargetRefs) != 1 || response.Preimage.TargetRef != op.TargetRefs[0] {
+			return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("runtime operation feasibility probe returned mismatched preimage")
+		}
+		copyValue := *response.Preimage
+		response.Preimage = &copyValue
 	}
 	if response.ReplayProof == nil {
 		return response, nil
@@ -381,6 +394,9 @@ func normalizeCandidateConstraintRuntimeOperationObservation(command runtimecont
 func normalizeInfeasibleRuntimeOperationObservation(command runtimecontract.RuntimeOperationFeasibilityRequest, descriptor runtimecontract.RuntimeOperationDescriptor, response runtimecontract.RuntimeOperationFeasibilityObservation) (runtimecontract.RuntimeOperationFeasibilityObservation, error) {
 	if response.ReplayProof != nil {
 		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("infeasible runtime operation probe cannot return replay proof")
+	}
+	if response.Preimage != nil {
+		return runtimecontract.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("infeasible runtime operation probe cannot return preimage")
 	}
 	if response.Stale != nil {
 		return normalizeStaleRuntimeOperationObservation(command, response)

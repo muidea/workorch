@@ -147,12 +147,16 @@ func TestChangeReviewNewCurrentFactDoesNotRewriteHistoricalReceipt(t *testing.T)
 }
 
 func TestChangeReviewExistingTargetUsesSealedPreimageAndRejectsMissingSource(t *testing.T) {
-	a, files := changeReviewFixture()
 	body := "original existing resource\r\n"
 	before := rc.RuntimeValidationInputContentHash(body)
-	a.OperationReceipts[0].BeforeHash = before
-	a.CompletedDispatches[0].OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(a.OperationReceipts[0])
-	a.CompletedDispatches[0].ImplementationWorkCommitment = &rc.RuntimeImplementationWorkRound{ScopeObservation: &rc.RuntimeImplementationWorkScopeObservation{Content: &rc.RuntimeImplementationWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: files[0].TargetRef, Content: body, ContentHash: before}}}}}
+	newFixture := func() (RuntimeAggregate, []rc.RuntimeValidationInputReviewFile) {
+		a, files := changeReviewFixture()
+		a.OperationReceipts[0].BeforeHash = before
+		a.CompletedDispatches[0].OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(a.OperationReceipts[0])
+		a.CompletedDispatches[0].OperationExecutions[0].Preimage = &rc.RuntimeValidationInputReviewFile{TargetRef: files[0].TargetRef, ContentHash: before, Content: body}
+		return a, files
+	}
+	a, files := newFixture()
 	c, err := ChangeReviewContext(a, files)
 	if err != nil || c.Changes[0].Baseline == nil || c.Changes[0].Baseline.Content != body {
 		t.Fatal("original sealed preimage missing", err)
@@ -162,9 +166,31 @@ func TestChangeReviewExistingTargetUsesSealedPreimageAndRejectsMissingSource(t *
 	if c.Changes[0].Baseline.Content != body || clone.Validate("ws", "run", "definition") == nil {
 		t.Fatal("baseline alias or corruption accepted")
 	}
-	a.CompletedDispatches[0].ImplementationWorkCommitment = nil
-	if _, err = ChangeReviewContext(a, files); err == nil {
-		t.Fatal("test reconstructed an unavailable baseline")
+	for name, mutate := range map[string]func(*RuntimeAggregate, []rc.RuntimeValidationInputReviewFile){
+		"missing": func(a *RuntimeAggregate, _ []rc.RuntimeValidationInputReviewFile) {
+			a.CompletedDispatches[0].OperationExecutions[0].Preimage = nil
+		},
+		"altered_content": func(a *RuntimeAggregate, _ []rc.RuntimeValidationInputReviewFile) {
+			a.CompletedDispatches[0].OperationExecutions[0].Preimage.Content += "tampered"
+		},
+		"wrong_target": func(a *RuntimeAggregate, _ []rc.RuntimeValidationInputReviewFile) {
+			a.CompletedDispatches[0].OperationExecutions[0].Preimage.TargetRef = "other-target"
+		},
+		"invalid_utf8": func(a *RuntimeAggregate, _ []rc.RuntimeValidationInputReviewFile) {
+			bad := "bad\xff\xfe"
+			badHash := rc.RuntimeValidationInputContentHash(bad)
+			a.OperationReceipts[0].BeforeHash = badHash
+			a.CompletedDispatches[0].OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(a.OperationReceipts[0])
+			a.CompletedDispatches[0].OperationExecutions[0].Preimage = &rc.RuntimeValidationInputReviewFile{TargetRef: files[0].TargetRef, ContentHash: badHash, Content: bad}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			badAgg, badFiles := newFixture()
+			mutate(&badAgg, badFiles)
+			if _, err := ChangeReviewContext(badAgg, badFiles); err == nil {
+				t.Fatalf("expected %s preimage defect to fail closed", name)
+			}
+		})
 	}
 }
 
@@ -275,14 +301,8 @@ func TestSemanticChangeReviewContextIncludesPreviousRoundReviewSnapshots(t *test
 			State:            rc.OperationExecutionEvidenceCommitted,
 			OwnerReceiptRef:  "runtime-receipt/" + receipt.ExecutionKey,
 			OwnerReceiptHash: rc.StableRuntimeOperationReceiptHash(receipt),
+			Preimage:         &rc.RuntimeValidationInputReviewFile{TargetRef: target, ContentHash: beforeHash, Content: beforeBody},
 		}},
-		ImplementationWorkCommitment: &rc.RuntimeImplementationWorkRound{
-			ScopeObservation: &rc.RuntimeImplementationWorkScopeObservation{
-				Content: &rc.RuntimeImplementationWorkContent{
-					Snapshots: []rc.TargetSnapshot{{TargetRef: target, Content: beforeBody, ContentHash: beforeHash, ContentState: rc.SnapshotContentStateComplete, Size: int64(len(beforeBody))}},
-				},
-			},
-		},
 	}}
 
 	ordinaryBody := "package main\n"

@@ -778,10 +778,15 @@ func (m *Biz) probeRuntimeCandidateFeasibility(ctx context.Context, aggregate ru
 		if observationErr != nil {
 			return aggregate, false, observationErr
 		}
+		var preimage *runtimecontract.RuntimeValidationInputReviewFile
+		if response.Preimage != nil {
+			copyValue := *response.Preimage
+			preimage = &copyValue
+		}
 		wave = append(wave, runtimecontract.RuntimeCandidateFeasibilityRecord{
 			OperationID: operation.ID, AdmissibilitySnapshotID: inventory.SnapshotID, AcquisitionBinding: inventory.AcquisitionBinding,
 			CandidateManifestHash: response.CandidateManifestHash,
-			Observation:           &ownerObservation, ReplayProof: response.ReplayProof, InputStructure: response.InputStructure.Clone(),
+			Observation:           &ownerObservation, ReplayProof: response.ReplayProof, Preimage: preimage, InputStructure: response.InputStructure.Clone(),
 		})
 		if response.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible {
 			closed = true

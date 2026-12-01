@@ -561,6 +561,10 @@ func governanceResumeAuthorityFeasibilities(source runtimecontract.RuntimeDispat
 			proof := execution.ReplayProof.Clone()
 			value.ReplayProof = &proof
 		}
+		if execution.Preimage != nil {
+			copyValue := *execution.Preimage
+			value.Preimage = &copyValue
+		}
 		ret = append(ret, value)
 	}
 	return ret

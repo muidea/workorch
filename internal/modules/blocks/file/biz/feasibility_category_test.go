@@ -10,7 +10,7 @@ func TestOwnerFeasibilityCategoriesAreTotal(t *testing.T) {
 	wantCodes := []string{
 		"operation_target_missing", "patch_target_missing", "operation_target_not_regular", "patch_parent_conflict", "patch_binary_target",
 		"operation_admissibility_unavailable", "operation_target_unreadable", "operation_base_hash_unavailable", "patch_read_failed", "patch_write_failed",
-		"operation_admissibility_stale", "operation_replay_proof_invalid", "operation_replay_proof_unavailable", "operation_base_hash_mismatch",
+		"operation_admissibility_stale", "operation_replay_proof_invalid", "operation_replay_proof_unavailable", "operation_preimage_not_utf8", "operation_preimage_too_large", "operation_preimage_unavailable", "operation_base_hash_mismatch",
 		"operation_base_hash_required", "patch_basehash_mismatch", "patch_text_replace_conflict", "patch_unified_diff_conflict", "unified_diff_apply_conflict", "unified_diff_infeasible",
 		"operation_target_invalid", "operation_target_not_admissible", "patch_invalid_path", "patch_type_unsupported", "patch_target_exists",
 		"operation_target_exists", "patch_invalid_input", "validation_input_postimage_mismatch", "validation_input_revision_preimage_mismatch",

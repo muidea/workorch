@@ -794,14 +794,18 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 	}
 	operation := command.Operation.Normalized()
 	revisesInput := command.OperationAuthorization.InputRevision.TargetsInput(operation.TargetRefs)
-	failure, stale, replayProof := m.runtimeAdapter.probeRuntimeOperationFeasibilityWithReplayProof(command.WorkspaceDeliverableDirectory, command.Admissibility, operation, command.Observation, revisesInput)
+	failure, stale, replayProof, preimage, preview := m.runtimeAdapter.probeRuntimeOperationFeasibility(command.WorkspaceDeliverableDirectory, command.Admissibility, operation, command.Observation, revisesInput)
 	if repair := command.OperationAuthorization.InputRepair; repair != nil && failure == nil && stale == nil && !repair.MatchesReplayProof(replayProof) {
 		failure = fileOperationInfeasible(operation, "validation_input_postimage_mismatch", "candidate does not preserve the sealed validation input delta", operation.TargetRefs)
 		replayProof = nil
+		preimage = nil
+		preview = nil
 	}
 	if revision := command.OperationAuthorization.InputRevision; revisesInput && failure == nil && stale == nil && !revision.MatchesReplayProof(replayProof) {
 		failure = fileOperationInfeasible(operation, "validation_input_revision_preimage_mismatch", "candidate does not change the exact reviewed input", operation.TargetRefs)
 		replayProof = nil
+		preimage = nil
+		preview = nil
 	}
 	var postimage *runtimecontract.RuntimeValidationInputReviewFile
 	_, structureRequired, structureErr := runtimecontract.RuntimeInputStructureConstraintForOperation(operation, command.OperationAuthorization)
@@ -810,13 +814,7 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 		return
 	}
 	if structureRequired && failure == nil && stale == nil && replayProof != nil {
-		request, valid := patchApplyRequestFromRuntimeOperation(command.WorkspaceDeliverableDirectory, operation)
-		if !valid {
-			setPrerequisiteError(result, common.ErrInvalidArgument)
-			return
-		}
-		preview, previewErr := m.runtimeAdapter.PreviewPatch(request)
-		if previewErr != nil || preview.BeforeHash != replayProof.BeforeHash || preview.AfterHash != replayProof.AfterHash {
+		if preview == nil || preview.BeforeHash != replayProof.BeforeHash || preview.AfterHash != replayProof.AfterHash {
 			setPrerequisiteError(result, common.ErrConflict)
 			return
 		}
@@ -844,6 +842,7 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 		return
 	}
 	value := runtimecontract.RuntimeOperationFeasibilityObservation(observation)
+	value.Preimage = preimage
 	value.Postimage = postimage
 	value.OwnerPolicy = runtimecontract.RuntimeOwnerPolicyIdentity{OwnerModuleID: ModuleID, PolicyRevision: fileOwnerFeasibilityPolicyRevision, CatalogSnapshotID: command.Admissibility.SnapshotID}
 	value.ConstraintImpact = constraintImpact

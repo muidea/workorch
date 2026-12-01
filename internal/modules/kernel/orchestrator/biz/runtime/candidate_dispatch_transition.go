@@ -488,7 +488,7 @@ func (c *candidateDispatchComponent) recordCandidateFeasibilities(ctx context.Co
 			if strings.TrimSpace(persisted.OperationID) != strings.TrimSpace(record.OperationID) {
 				continue
 			}
-			if persisted.AdmissibilitySnapshotID != record.AdmissibilitySnapshotID || persisted.AcquisitionBinding != record.AcquisitionBinding || !reflect.DeepEqual(persisted.ReplayProof, record.ReplayProof) || !reflect.DeepEqual(persisted.Observation, record.Observation) {
+			if persisted.AdmissibilitySnapshotID != record.AdmissibilitySnapshotID || persisted.AcquisitionBinding != record.AcquisitionBinding || !reflect.DeepEqual(persisted.ReplayProof, record.ReplayProof) || !reflect.DeepEqual(persisted.Preimage, record.Preimage) || !reflect.DeepEqual(persisted.Observation, record.Observation) {
 				return RuntimeAggregate{}, fmt.Errorf("%w: candidate feasibility result for operation %q changed", common.ErrConflict, record.OperationID)
 			}
 			alreadyPersisted = true
@@ -505,6 +505,10 @@ func (c *candidateDispatchComponent) recordCandidateFeasibilities(ctx context.Co
 		if record.ReplayProof != nil {
 			proof := record.ReplayProof.Clone()
 			copyRecord.ReplayProof = &proof
+		}
+		if record.Preimage != nil {
+			copyValue := *record.Preimage
+			copyRecord.Preimage = &copyValue
 		}
 		aggregate.CandidateAttempts[idx].Feasibilities = append(aggregate.CandidateAttempts[idx].Feasibilities, copyRecord)
 		changed = true

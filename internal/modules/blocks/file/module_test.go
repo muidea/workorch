@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
@@ -801,5 +802,242 @@ func registerFileModuleReceiptOwner(t *testing.T, hub magicevent.Hub) {
 	t.Cleanup(func() {
 		observer.Unsubscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt)
 		observer.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt)
+	})
+}
+
+func TestFileModuleFeasibilitySealsPreimageForExistingMutations(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	module := New()
+	if err := module.Configure(filebiz.Dependencies{EventHub: hub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := module.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = module.Stop(ctx) })
+
+	workspace := t.TempDir()
+	existingRef := "existing.txt"
+	existingContent := "  alpha line\n\tbeta line \n"
+	existingHash := runtimecontract.RuntimeValidationInputContentHash(existingContent)
+	if err := os.WriteFile(filepath.Join(workspace, existingRef), []byte(existingContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	largeRef := "large.txt"
+	largeContent := "unique_old\n" + strings.Repeat("a", fileevents.DefaultTargetSnapshotBytes)
+	largeHash := runtimecontract.RuntimeValidationInputContentHash(largeContent)
+	if err := os.WriteFile(filepath.Join(workspace, largeRef), []byte(largeContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nonUTF8Ref := "invalid_utf8.txt"
+	nonUTF8Bytes := []byte("ok\xff\xfe\n")
+	nonUTF8Hash := runtimecontract.RuntimeValidationInputContentHash(string(nonUTF8Bytes))
+	if err := os.WriteFile(filepath.Join(workspace, nonUTF8Ref), nonUTF8Bytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inventory, err := filebiz.NewRuntimeAdapter().AcquireRuntimeOperationAdmissibility(
+		workspace,
+		"operation-admissibility:file",
+		[]string{runtimecontract.StepKindFileEdit, runtimecontract.StepKindFileWrite, runtimecontract.RuntimeBlockKindPatchApply},
+		[]string{existingRef, largeRef, nonUTF8Ref},
+		8,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	probe := func(t *testing.T, authorization runtimecontract.RuntimeCandidateOperationManifest, operation runtimecontract.RuntimeOperation) runtimecontract.RuntimeOperationFeasibilityObservation {
+		t.Helper()
+		res := hub.Send(magicevent.NewEventWithContext(
+			fileevents.TopicProbeRuntimeOperationFeasibility, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx,
+			fileevents.ProbeRuntimeOperationFeasibilityCommand(runtimecontract.RuntimeOperationFeasibilityRequest{
+				WorkspaceID: "ws-1", RunID: "run-1",
+				Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1", DefinitionRevision: "definition-1"},
+				WorkspaceDeliverableDirectory: workspace, Admissibility: inventory, CandidateManifestHash: "candidate-manifest-1",
+				OperationAuthorization: authorization, Operation: operation,
+			}),
+		))
+		data, probeErr := res.Get()
+		if probeErr != nil {
+			t.Fatalf("probe %s failed: %v", operation.ID, probeErr)
+		}
+		return runtimecontract.RuntimeOperationFeasibilityObservation(data.(fileevents.ProbeRuntimeOperationFeasibilityResult))
+	}
+
+	existingAuth := func(t *testing.T, kind string, ref string) runtimecontract.RuntimeCandidateOperationManifest {
+		t.Helper()
+		contract, ok := runtimecontract.RuntimeOperationContractForKind(kind)
+		if !ok {
+			t.Fatalf("missing contract for %s", kind)
+		}
+		var targetBindings []runtimecontract.RuntimeTargetParameterBinding
+		for _, source := range inventory.TargetParameterBindings {
+			if source.Kind != kind {
+				continue
+			}
+			binding := runtimecontract.RuntimeTargetParameterBinding{Kind: source.Kind, Name: source.Name}
+			for _, value := range source.Values {
+				if value.TargetRef == ref {
+					binding.Values = append(binding.Values, value)
+				}
+			}
+			if len(binding.Values) != 0 {
+				targetBindings = append(targetBindings, binding)
+			}
+		}
+		return runtimecontract.RuntimeCandidateOperationManifest{
+			Kind: contract.Kind, OwnerModuleID: runtimecontract.RuntimeModuleFile, Parameters: contract.Parameters, Variants: contract.Variants,
+			AdmissibilitySnapshotRefs: []string{inventory.SnapshotID},
+			RequireTargetRefs:         true,
+			TargetCardinality:         runtimecontract.RuntimeOperationTargetCardinalityOne,
+			TargetParameterBindings:   targetBindings,
+			Target:                    runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{ref}},
+			OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		}.Normalized()
+	}
+	newAuth := func(t *testing.T, kind string, ref string) runtimecontract.RuntimeCandidateOperationManifest {
+		t.Helper()
+		contract, ok := runtimecontract.RuntimeOperationContractForKind(kind)
+		if !ok {
+			t.Fatalf("missing contract for %s", kind)
+		}
+		var targetBindings []runtimecontract.RuntimeTargetParameterBinding
+		for _, source := range inventory.TargetParameterBindings {
+			if source.Kind == kind {
+				targetBindings = append(targetBindings, runtimecontract.RuntimeTargetParameterBinding{Kind: source.Kind, Name: source.Name})
+			}
+		}
+		return runtimecontract.RuntimeCandidateOperationManifest{
+			Kind: contract.Kind, OwnerModuleID: runtimecontract.RuntimeModuleFile, Parameters: contract.Parameters, Variants: contract.Variants,
+			AdmissibilitySnapshotRefs: []string{inventory.SnapshotID},
+			RequireTargetRefs:         true,
+			TargetCardinality:         runtimecontract.RuntimeOperationTargetCardinalityOne,
+			TargetParameterBindings:   targetBindings,
+			Target: runtimecontract.RuntimeOperationTargetAuthorization{
+				Policy:                runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+				OwnerSelectorRefs:     []string{"workspace-relative-new-file-target"},
+				ProspectiveTargetRefs: []string{ref},
+			},
+			OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		}.Normalized()
+	}
+
+	t.Run("file_edit_existing_seals_preimage_without_replay_proof", func(t *testing.T) {
+		obs := probe(t, existingAuth(t, runtimecontract.StepKindFileEdit, existingRef), runtimecontract.RuntimeOperation{
+			ID: "edit-existing", Kind: runtimecontract.StepKindFileEdit, TargetRefs: []string{existingRef},
+			Parameters: []runtimecontract.OperationParameter{
+				fileStringParameter("oldText", "\tbeta line \n"),
+				fileStringParameter("newText", "\tgamma line \n"),
+				fileStringParameter("baseHash", existingHash),
+			},
+		})
+		if obs.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || obs.ReplayProof != nil {
+			t.Fatalf("unexpected edit feasibility outcome/proof: %+v", obs)
+		}
+		if obs.Preimage == nil || obs.Preimage.TargetRef != existingRef || obs.Preimage.ContentHash != existingHash || obs.Preimage.Content != existingContent {
+			t.Fatalf("unexpected edit Preimage: %+v", obs.Preimage)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		params []runtimecontract.OperationParameter
+	}{
+		{
+			name:   "patch_apply_text_replace",
+			params: []runtimecontract.OperationParameter{fileStringParameter("patchType", "text_replace"), fileStringParameter("oldText", "alpha line"), fileStringParameter("newText", "omega line"), fileStringParameter("baseHash", existingHash)},
+		},
+		{
+			name:   "patch_apply_unified_diff",
+			params: []runtimecontract.OperationParameter{fileStringParameter("patchType", "unified_diff"), fileStringParameter("diff", "--- a/existing.txt\n+++ b/existing.txt\n@@ -1,2 +1,2 @@\n   alpha line\n-\tbeta line \n+\tgamma line \n"), fileStringParameter("baseHash", existingHash)},
+		},
+		{
+			name:   "patch_apply_file_write",
+			params: []runtimecontract.OperationParameter{fileStringParameter("patchType", "file_write"), fileStringParameter("baseHash", existingHash), fileStringParameter("content", "replaced\n")},
+		},
+	} {
+		t.Run(tc.name+"_existing_seals_preimage", func(t *testing.T) {
+			obs := probe(t, existingAuth(t, runtimecontract.RuntimeBlockKindPatchApply, existingRef), runtimecontract.RuntimeOperation{
+				ID: "patch-existing", Kind: runtimecontract.RuntimeBlockKindPatchApply, TargetRefs: []string{existingRef}, Parameters: tc.params,
+			})
+			if obs.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || obs.ReplayProof == nil || obs.ReplayProof.BeforeHash != existingHash {
+				t.Fatalf("unexpected patch feasibility outcome/proof: %+v", obs)
+			}
+			if obs.Preimage == nil || obs.Preimage.TargetRef != existingRef || obs.Preimage.ContentHash != existingHash || obs.Preimage.Content != existingContent {
+				t.Fatalf("unexpected patch Preimage: %+v", obs.Preimage)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		target string
+		params []runtimecontract.OperationParameter
+	}{
+		{
+			name:   "file_write_new",
+			kind:   runtimecontract.StepKindFileWrite,
+			target: "created_write.txt",
+			params: []runtimecontract.OperationParameter{fileStringParameter("content", "fresh\n")},
+		},
+		{
+			name:   "patch_apply_file_write_new",
+			kind:   runtimecontract.RuntimeBlockKindPatchApply,
+			target: "created_patch_write.txt",
+			params: []runtimecontract.OperationParameter{fileStringParameter("patchType", "file_write"), fileStringParameter("content", "fresh\n")},
+		},
+		{
+			name:   "patch_apply_unified_diff_new",
+			kind:   runtimecontract.RuntimeBlockKindPatchApply,
+			target: "created_patch_diff.txt",
+			params: []runtimecontract.OperationParameter{fileStringParameter("patchType", "unified_diff"), fileStringParameter("diff", "--- /dev/null\n+++ b/created_patch_diff.txt\n@@ -0,0 +1 @@\n+fresh\n")},
+		},
+	} {
+		t.Run(tc.name+"_leaves_preimage_nil", func(t *testing.T) {
+			obs := probe(t, newAuth(t, tc.kind, tc.target), runtimecontract.RuntimeOperation{
+				ID: tc.name, Kind: tc.kind, TargetRefs: []string{tc.target}, Parameters: tc.params,
+			})
+			if obs.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || obs.Preimage != nil {
+				t.Fatalf("new file mutation unexpectedly carried non-nil Preimage or failed: %+v", obs)
+			}
+		})
+	}
+
+	t.Run("oversized_existing_preimage_fails_closed", func(t *testing.T) {
+		obs := probe(t, existingAuth(t, runtimecontract.StepKindFileEdit, largeRef), runtimecontract.RuntimeOperation{
+			ID: "edit-large", Kind: runtimecontract.StepKindFileEdit, TargetRefs: []string{largeRef},
+			Parameters: []runtimecontract.OperationParameter{
+				fileStringParameter("oldText", "unique_old\n"),
+				fileStringParameter("newText", "unique_new\n"),
+				fileStringParameter("baseHash", largeHash),
+			},
+		})
+		if obs.Outcome != runtimecontract.RuntimeOwnerFeasibilityInfeasible || obs.Preimage != nil || obs.ReplayProof != nil ||
+			obs.Feedback == nil || obs.Feedback.OriginalDiagnostic == nil ||
+			obs.Feedback.OriginalDiagnostic.OriginalCode != "operation_preimage_too_large" ||
+			obs.Feedback.StableCategory != runtimecontract.RuntimeFeedbackCategory(runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed) {
+			t.Fatalf("oversized target feasibility mismatch: %+v", obs)
+		}
+	})
+
+	t.Run("invalid_utf8_existing_preimage_fails_closed", func(t *testing.T) {
+		obs := probe(t, existingAuth(t, runtimecontract.StepKindFileEdit, nonUTF8Ref), runtimecontract.RuntimeOperation{
+			ID: "edit-non-utf8", Kind: runtimecontract.StepKindFileEdit, TargetRefs: []string{nonUTF8Ref},
+			Parameters: []runtimecontract.OperationParameter{
+				fileStringParameter("oldText", "ok"),
+				fileStringParameter("newText", "fixed"),
+				fileStringParameter("baseHash", nonUTF8Hash),
+			},
+		})
+		if obs.Outcome != runtimecontract.RuntimeOwnerFeasibilityInfeasible || obs.Preimage != nil || obs.ReplayProof != nil ||
+			obs.Feedback == nil || obs.Feedback.OriginalDiagnostic == nil ||
+			obs.Feedback.OriginalDiagnostic.OriginalCode != "patch_binary_target" ||
+			obs.Feedback.StableCategory != runtimecontract.RuntimeFeedbackCategory(runtimecontract.RuntimeOwnerFeasibilityCategoryTargetNotRegular) {
+			t.Fatalf("invalid UTF-8 target feasibility mismatch: %+v", obs)
+		}
 	})
 }

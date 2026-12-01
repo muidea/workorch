@@ -594,6 +594,12 @@ func validateRuntimeCandidateAttemptFeasibilityBindings(a RuntimeAggregate, atte
 				return fmt.Errorf("runtime candidate feasibility operation %q replay proof does not match sealed owner facts", operation.ID)
 			}
 		}
+		if feasibility.Preimage != nil {
+			normalizedOp := operation.Normalized()
+			if len(normalizedOp.TargetRefs) != 1 || feasibility.Preimage.TargetRef != normalizedOp.TargetRefs[0] {
+				return fmt.Errorf("runtime candidate feasibility operation %q preimage does not match sealed owner facts", operation.ID)
+			}
+		}
 	}
 	return nil
 }

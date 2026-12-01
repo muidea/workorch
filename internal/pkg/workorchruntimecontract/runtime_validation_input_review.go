@@ -212,6 +212,43 @@ func RuntimeValidationInputContentHash(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func cloneRuntimeValidationInputReviewFile(value *RuntimeValidationInputReviewFile) *RuntimeValidationInputReviewFile {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
+func validateCanonicalRuntimeOperationPreimage(preimage *RuntimeValidationInputReviewFile, proof *RuntimeOperationReplayProof) error {
+	if preimage == nil {
+		return nil
+	}
+	if preimage.TargetRef == "" || strings.TrimSpace(preimage.TargetRef) != preimage.TargetRef {
+		return fmt.Errorf("operation preimage requires canonical targetRef")
+	}
+	if preimage.ContentHash == "" || strings.TrimSpace(preimage.ContentHash) != preimage.ContentHash {
+		return fmt.Errorf("operation preimage requires canonical contentHash")
+	}
+	if !utf8.ValidString(preimage.Content) {
+		return fmt.Errorf("operation preimage %q content must be valid UTF-8", preimage.TargetRef)
+	}
+	if RuntimeValidationInputContentHash(preimage.Content) != preimage.ContentHash {
+		return fmt.Errorf("operation preimage %q content hash mismatch", preimage.TargetRef)
+	}
+	if proof == nil {
+		return nil
+	}
+	normalized := proof.Normalized()
+	if len(normalized.TargetRefs) != 1 || normalized.TargetRefs[0] != preimage.TargetRef {
+		return fmt.Errorf("operation preimage %q does not match replay proof target", preimage.TargetRef)
+	}
+	if normalized.BeforeHash == "" || normalized.BeforeHash != preimage.ContentHash {
+		return fmt.Errorf("operation preimage %q does not match replay proof beforeHash", preimage.TargetRef)
+	}
+	return nil
+}
+
 // StableRuntimeValidationInputReviewSubjectHash also binds the complete native
 // mapping. Changing a required check, supplement, recipe or criterion identity
 // invalidates a report even if every input byte stayed unchanged.

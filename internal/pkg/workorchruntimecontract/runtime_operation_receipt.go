@@ -75,7 +75,16 @@ type RuntimeOperationExecutionRecord struct {
 	// the operation is claimed. It is optional and can authorize recovery when
 	// the sealed idempotency class alone does not; both authorities are immutable
 	// after dispatch seal.
-	ReplayProof      *RuntimeOperationReplayProof
+	ReplayProof *RuntimeOperationReplayProof
+	// Preimage is optional owner-verified UTF-8 pre-mutation target content
+	// sealed at feasibility time for existing-file mutations so change review
+	// always receives an exact immutable baseline. It deliberately stays outside
+	// AuthorityHash (like EvidenceFactID/EvidenceFactHash) because capability
+	// owners verify AuthorityHash from RuntimeOperationExecutionEnvelope without
+	// carrying full preimage bytes; Preimage integrity is enforced against
+	// ContentHash == sha256(Content), ReplayProof.BeforeHash (when present), and
+	// committed RuntimeOperationReceipt.BeforeHash.
+	Preimage         *RuntimeValidationInputReviewFile `json:",omitempty"`
 	State            RuntimeOperationExecutionState
 	Fence            uint64
 	OwnerReceiptRef  string
@@ -296,6 +305,7 @@ func (r RuntimeOperationExecutionRecord) Normalized() RuntimeOperationExecutionR
 		proof := r.ReplayProof.Normalized()
 		r.ReplayProof = &proof
 	}
+	r.Preimage = cloneRuntimeValidationInputReviewFile(r.Preimage)
 	r.State = r.State.Normalized()
 	r.OwnerReceiptRef = strings.TrimSpace(r.OwnerReceiptRef)
 	r.OwnerReceiptHash = strings.TrimSpace(r.OwnerReceiptHash)
@@ -350,6 +360,9 @@ func (r RuntimeOperationExecutionRecord) Validate() error {
 		if r.ReplayProof.AdmissibilitySnapshotID != r.AdmissibilitySnapshotID || r.ReplayProof.AcquisitionBinding != r.AcquisitionBinding {
 			return fmt.Errorf("operation execution replay proof owner authority mismatch")
 		}
+	}
+	if err := validateCanonicalRuntimeOperationPreimage(raw.Preimage, r.ReplayProof); err != nil {
+		return fmt.Errorf("operation execution preimage: %w", err)
 	}
 	switch r.State {
 	case OperationExecutionSealed:
@@ -461,6 +474,7 @@ func (r RuntimeOperationExecutionRecord) Clone() RuntimeOperationExecutionRecord
 		proof.TargetRefs = append([]string(nil), r.ReplayProof.TargetRefs...)
 		ret.ReplayProof = &proof
 	}
+	ret.Preimage = cloneRuntimeValidationInputReviewFile(r.Preimage)
 	return ret
 }
 

@@ -2257,14 +2257,8 @@ SM-2/SM-3 的 candidate manifest、complete admission、pre-seal 与 owner-fact 
 按 owner 已选择的完整当前目标正文收集全部适用 accepted changed durable effects，保留原 sealed operation 完整参数及 hash，包含辅助 effect，
 不使用 recent-N 或本 CWI priorRounds 代替证明集合，不重新执行 effect 或历史业务判定。
 阶段适用性由合同闭合限定：`operations` 仅 `need_assessment`（`RuntimeCandidateChangeReviewApplicable`）携带 `ChangeReviewContext`，`need_state_change`、`need_validation`、`need_governance` 等非评估阶段不携带并 fail-closed 拒绝；`semantic` 仅带 `WorkContext != nil` 且 `PurposeChoiceOnly` 的 `coverage_order` 工作审查阶段（`RuntimeSemanticChangeReviewApplicable`）携带，普通 `coverage_order` 与所有 `proof_batch` 均返回 `nil` 并由契约校验拒绝混入。
-现有目标的首个前像及合法中途变化的前像按原操作来源消费：实施轮取原 sealed ImplementationWorkCommitment；
-没有实施轮的辅助操作沿原 dispatch → 唯一 accepted attempt → 原 logical request/session → 原 manifest 的
-MutationInputCatalogs 读取原 owner 正文（generation corpus、input-review subject 或结构不可用时的原 maintenance files）。
-结构维护来源同时保留所需 production generation corpus，不把这些原件当作结构通过或输入审查结论。精确 transaction、
-candidate/manifest/request 身份必须一致；不得从 mutable current catalog、任意历史相同 hash 或当前文件倒推前像。
-既有治理续接沿正式 grant 的 resume/source dispatch 链回到原接纳事务，保持 candidate/manifest 与 Workspace/Run
-一致；只消费已提交的交接，缺来源、重复或循环明确拒绝，不重新决策治理或执行操作。
-仅投影所选目标及 receipt.BeforeHash；缺失/损坏/歧义明确拒绝，不重新接纳完整历史 candidate 或其业务判断。
+现有目标的首个前像及合法中途变化的前像沿单一当前合同消费：对 existing target 产生持久变更的操作在 File owner 只读 feasibility 阶段生成 owner 校验的 UTF-8 `Preimage`（受 `DefaultTargetSnapshotBytes` 约束且与原文 SHA-256 及适用 `ReplayProof.BeforeHash` 一致），经 `RuntimeCandidateFeasibilityRecord` 封存进 `RuntimeOperationExecutionRecord.Preimage`（并通过治理续接 `governanceResumeAuthorityFeasibilities` 保留至续接执行记录）。`ChangeReviewContext` 直接校验并消费提交来源对应的 `execution.Preimage`，不再从 `ImplementationWorkCommitment`、`CandidateRequestSessions.MutationInputCatalogs`、mutable current catalog 或历史文件兜底反查前像。
+仅投影所选目标及 receipt.BeforeHash；缺失/非 UTF-8/目标或 hash 不匹配/篡改明确拒绝，禁止从当前文件或任意历史相同 hash 伪造 baseline。
 当前观察可不同于历史 after-image；它是新事实，不改写旧结果或追补旧 credit。
 
 完整性只覆盖确切的当前目标集合；不将它宣称为整个 Workspace 或已删除资源的完整历史。

@@ -787,6 +787,7 @@ func cloneRuntimeCandidateFeasibilityRecordRaw(in RuntimeCandidateFeasibilityRec
 	out.ReplayProof = cloneRuntimeStateRawPointer(in.ReplayProof, func(item RuntimeOperationReplayProof) RuntimeOperationReplayProof {
 		return cloneRuntimeOperationReplayProofRaw(item)
 	})
+	out.Preimage = cloneRuntimeValidationInputReviewFile(in.Preimage)
 	return out
 }
 
@@ -1395,6 +1396,7 @@ func cloneRuntimeOperationExecutionRecordRaw(in RuntimeOperationExecutionRecord)
 	out.ReplayProof = cloneRuntimeStateRawPointer(in.ReplayProof, func(item RuntimeOperationReplayProof) RuntimeOperationReplayProof {
 		return cloneRuntimeOperationReplayProofRaw(item)
 	})
+	out.Preimage = cloneRuntimeValidationInputReviewFile(in.Preimage)
 	return out
 }
 

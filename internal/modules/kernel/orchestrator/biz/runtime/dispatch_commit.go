@@ -597,6 +597,10 @@ func sealOperationExecutionRecords(
 				proof := feasibility.ReplayProof.Clone()
 				execution.ReplayProof = &proof
 			}
+			if feasibility.Preimage != nil {
+				copyValue := *feasibility.Preimage
+				execution.Preimage = &copyValue
+			}
 			break
 		}
 		execution.AuthorityHash = runtimecontract.StableRuntimeOperationExecutionAuthorityHash(execution)

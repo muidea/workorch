@@ -214,8 +214,7 @@ lost-receipt recovery 若确认 sealed 后像，只保留本次实际读取的 `
   计入 `MaxItems`，`SelectorRefs` 与 `ConstraintRefs` 作为解释词汇不消耗 target 预算；`RequiredTargetRefs`
   去重后 100% 优先保全（含匹配的 `baseHash` 等 `TargetParameterBindings`）且绝不截断，当
   `len(unique(RequiredTargetRefs)) > MaxItems` 时在采集前 fail-closed 返回 `RuntimeOwnerInventoryBudgetExceededError`。
-- state-changing effect 返回 exact before/after revision 和 bounded evidence。execution key 已有 committed receipt 时返回 replay
-  fact，不执行第二次写；effect 成功但 receipt commit 丢失时只允许 sealed effect-aware recovery。
+- state-changing effect 返回 exact before/after revision 和 bounded evidence。对 existing target 产生持久变更的 `file/edit` 与 `patch/apply` 在只读 feasibility 阶段由 File owner 统一返回 UTF-8、字节边界受 `fileevents.DefaultTargetSnapshotBytes`（256 KiB）约束且与原文 SHA-256（及适用 `ReplayProof.BeforeHash`）一致的 `Preimage`；新建目标（`file/write`、`patch/apply` 新文件）`Preimage` 为空，非 UTF-8 或超限 preimage 在 feasibility fail closed；`file/edit` 仍保持 `at_most_once` 语义且普通修改不返回 `ReplayProof`。execution key 已有 committed receipt 时返回 replay fact，不执行第二次写；effect 成功但 receipt commit 丢失时只允许 sealed effect-aware recovery。
 - File 不保存 Runtime continuation、FailureTarget、CWI 或 decision；Orchestrator receipt commit 成功后才向 caller 返回 committed receipt。
 
 ## 能力验收
