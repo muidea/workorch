@@ -819,109 +819,116 @@ func TestValidationNoProgressLimitStopsRepeatedSameCauseAcrossReopenAndBuildInpu
 
 func TestValidationNoProgressLimitStopsRepeatedUnobservedSupplementAcrossRevisions(t *testing.T) {
 	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
-	suppDiag := rc.ValidationFailureDiagnostic{
-		SchemaVersion:                 rc.ValidationFailureDiagnosticSchemaVersion,
-		Class:                         rc.ValidationDiagnosticOutputInconclusive,
-		Unavailability:                rc.ValidationDiagnosticBehaviorUnobserved,
-		OwnerCode:                     "validation_workspace_behavior_supplement_unobserved",
-		RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
-		Stage:                         "reviewed-cwi-behavior",
-		Operation:                     rc.RuntimeBlockKindManagedValidationSession,
-		CommandKind:                   "go",
-		ExitCode:                      1,
-	}
-	repo, _, firstEvidence := validationMatrixFixture(t, convergence, implPolicy, &suppDiag, false, false, true, false, false, false)
+	for _, ownerCode := range []string{
+		"validation_workspace_behavior_supplement_unobserved",
+		"validation_workspace_behavior_unverifiable",
+	} {
+		t.Run(ownerCode, func(t *testing.T) {
+			suppDiag := rc.ValidationFailureDiagnostic{
+				SchemaVersion:                 rc.ValidationFailureDiagnosticSchemaVersion,
+				Class:                         rc.ValidationDiagnosticOutputInconclusive,
+				Unavailability:                rc.ValidationDiagnosticBehaviorUnobserved,
+				OwnerCode:                     ownerCode,
+				RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage:                         "reviewed-cwi-behavior",
+				Operation:                     rc.RuntimeBlockKindManagedValidationSession,
+				CommandKind:                   "go",
+				ExitCode:                      1,
+			}
+			repo, _, firstEvidence := validationMatrixFixture(t, convergence, implPolicy, &suppDiag, false, false, true, false, false, false)
 
-	bindingID := repo.aggregate.Facts.Focus.CoverageEvidenceBindings[0].ID
-	baseDispatch := repo.aggregate.ActiveDispatch.Clone()
-	baseReceipt := firstEvidence.Receipt.Clone()
-	if baseReceipt.Feedback == nil {
-		baseReceipt.Feedback = &rc.RuntimeFeedback{
-			Domain:         rc.RuntimeFeedbackDomainOperation,
-			StableCategory: rc.RuntimeFeedbackCategorySemanticRejection,
-			WorkspaceID:    repo.aggregate.Facts.WorkspaceID,
-			RunID:          repo.aggregate.Facts.RunID,
-			DispatchID:     baseDispatch.ID,
-		}
-	}
-	if baseReceipt.Feedback.OriginalDiagnostic == nil {
-		baseReceipt.Feedback.OriginalDiagnostic = &rc.RuntimeOriginalDiagnostic{
-			SchemaVersion: rc.RuntimeOriginalDiagnosticSchemaCurrent,
-			OwnerModuleID: rc.RuntimeModuleShell,
-			OperationID:   firstEvidence.OperationID,
-			OriginalClass: string(firstEvidence.Failure.Class),
-			OriginalCode:  firstEvidence.Failure.Code,
-			Signature:     firstEvidence.Failure.Signature,
-		}
-	}
-	diagCopy := suppDiag.Clone()
-	baseReceipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &diagCopy
-	repo.aggregate.Facts.Evidence.Rejected = nil
-	repo.aggregate.OperationReceipts = nil
-	repo.aggregate.CompletedDispatches = nil
-	for i := 1; i <= runtimeValidationRepairNoProgressLimit; i++ {
-		dispatchID := fmt.Sprintf("hist-supp-dispatch-%d", i)
-		evID := common.EvidenceRecordID(fmt.Sprintf("hist-supp-ev-%d", i))
-		rev := fmt.Sprintf("runtime-evidence-%020d", i)
-		d := baseDispatch.Clone()
-		d.ID = dispatchID
-		r := baseReceipt.Clone()
-		r.ExecutionKey = rc.StableRuntimeOperationExecutionKey(repo.aggregate.Facts.WorkspaceID, repo.aggregate.Facts.RunID, dispatchID, firstEvidence.OperationID)
-		if r.Feedback != nil {
-			r.Feedback.DispatchID = dispatchID
-		}
-		d.OperationExecutions[0].ExecutionKey = r.ExecutionKey
-		d.OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(r)
-		valObs := firstEvidence.Receipt.Evidence.Validation.Clone()
-		repo.aggregate.CompletedDispatches = append(repo.aggregate.CompletedDispatches, d)
-		repo.aggregate.OperationReceipts = append(repo.aggregate.OperationReceipts, r)
-		repo.aggregate.Facts.Evidence.Rejected = append(repo.aggregate.Facts.Evidence.Rejected, rc.EvidenceFact{
-			ID:               evID,
-			Kind:             rc.EvidenceKindValidation,
-			FocusID:          fmt.Sprintf("semantic-focus-revision-%d", i),
-			DispatchID:       dispatchID,
-			OperationID:      firstEvidence.OperationID,
-			Revision:         rev,
-			BindingRefs:      []string{bindingID},
-			FailureClass:     firstEvidence.Failure.Class,
-			FailureCode:      firstEvidence.Failure.Code,
-			FailureSignature: firstEvidence.Failure.Signature,
-			Validation:       &valObs,
+			bindingID := repo.aggregate.Facts.Focus.CoverageEvidenceBindings[0].ID
+			baseDispatch := repo.aggregate.ActiveDispatch.Clone()
+			baseReceipt := firstEvidence.Receipt.Clone()
+			if baseReceipt.Feedback == nil {
+				baseReceipt.Feedback = &rc.RuntimeFeedback{
+					Domain:         rc.RuntimeFeedbackDomainOperation,
+					StableCategory: rc.RuntimeFeedbackCategorySemanticRejection,
+					WorkspaceID:    repo.aggregate.Facts.WorkspaceID,
+					RunID:          repo.aggregate.Facts.RunID,
+					DispatchID:     baseDispatch.ID,
+				}
+			}
+			if baseReceipt.Feedback.OriginalDiagnostic == nil {
+				baseReceipt.Feedback.OriginalDiagnostic = &rc.RuntimeOriginalDiagnostic{
+					SchemaVersion: rc.RuntimeOriginalDiagnosticSchemaCurrent,
+					OwnerModuleID: rc.RuntimeModuleShell,
+					OperationID:   firstEvidence.OperationID,
+					OriginalClass: string(firstEvidence.Failure.Class),
+					OriginalCode:  firstEvidence.Failure.Code,
+					Signature:     firstEvidence.Failure.Signature,
+				}
+			}
+			diagCopy := suppDiag.Clone()
+			baseReceipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &diagCopy
+			repo.aggregate.Facts.Evidence.Rejected = nil
+			repo.aggregate.OperationReceipts = nil
+			repo.aggregate.CompletedDispatches = nil
+			for i := 1; i <= runtimeValidationRepairNoProgressLimit; i++ {
+				dispatchID := fmt.Sprintf("hist-supp-dispatch-%d", i)
+				evID := common.EvidenceRecordID(fmt.Sprintf("hist-supp-ev-%d", i))
+				rev := fmt.Sprintf("runtime-evidence-%020d", i)
+				d := baseDispatch.Clone()
+				d.ID = dispatchID
+				r := baseReceipt.Clone()
+				r.ExecutionKey = rc.StableRuntimeOperationExecutionKey(repo.aggregate.Facts.WorkspaceID, repo.aggregate.Facts.RunID, dispatchID, firstEvidence.OperationID)
+				if r.Feedback != nil {
+					r.Feedback.DispatchID = dispatchID
+				}
+				d.OperationExecutions[0].ExecutionKey = r.ExecutionKey
+				d.OperationExecutions[0].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(r)
+				valObs := firstEvidence.Receipt.Evidence.Validation.Clone()
+				repo.aggregate.CompletedDispatches = append(repo.aggregate.CompletedDispatches, d)
+				repo.aggregate.OperationReceipts = append(repo.aggregate.OperationReceipts, r)
+				repo.aggregate.Facts.Evidence.Rejected = append(repo.aggregate.Facts.Evidence.Rejected, rc.EvidenceFact{
+					ID:               evID,
+					Kind:             rc.EvidenceKindValidation,
+					FocusID:          fmt.Sprintf("semantic-focus-revision-%d", i),
+					DispatchID:       dispatchID,
+					OperationID:      firstEvidence.OperationID,
+					Revision:         rev,
+					BindingRefs:      []string{bindingID},
+					FailureClass:     firstEvidence.Failure.Class,
+					FailureCode:      firstEvidence.Failure.Code,
+					FailureSignature: firstEvidence.Failure.Signature,
+					Validation:       &valObs,
+				})
+			}
+
+			repo.aggregate.Facts.Repair = rc.RuntimeRepairLedger{
+				FocusID:         "semantic-focus-revision-next",
+				SliceID:         repo.aggregate.Facts.Focus.SliceID,
+				RepairAttempts:  0,
+				NoProgressCount: 0,
+			}
+			repo.aggregate.Facts.Focus.ID = "semantic-focus-revision-next"
+			repo.aggregate.ActiveDispatch.Transaction.FocusID = "semantic-focus-revision-next"
+
+			fourthObs := firstEvidence.Receipt.Evidence.Validation.Clone()
+			fourthFact := rc.EvidenceFact{
+				ID:               "ev-supp-4",
+				Kind:             rc.EvidenceKindValidation,
+				FocusID:          repo.aggregate.Facts.Focus.ID,
+				DispatchID:       repo.aggregate.ActiveDispatch.ID,
+				OperationID:      firstEvidence.OperationID,
+				Revision:         fmt.Sprintf("runtime-evidence-%020d", runtimeValidationRepairNoProgressLimit+1),
+				BindingRefs:      []string{bindingID},
+				FailureClass:     firstEvidence.Failure.Class,
+				FailureCode:      firstEvidence.Failure.Code,
+				FailureSignature: firstEvidence.Failure.Signature,
+				Validation:       &fourthObs,
+			}
+			if !validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, fourthFact, &suppDiag, convergence) {
+				t.Fatalf("expected repeated %s across revisions to exhaust after 3 identical repeats", ownerCode)
+			}
+
+			distinctObs := fourthObs.Clone()
+			distinctObs.IncompleteChecks = []string{"other-incomplete-check"}
+			distinctFact := fourthFact
+			distinctFact.Validation = &distinctObs
+			if validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, distinctFact, &suppDiag, convergence) {
+				t.Fatalf("distinct IncompleteChecks set falsely exhausted for %s", ownerCode)
+			}
 		})
-	}
-
-	repo.aggregate.Facts.Repair = rc.RuntimeRepairLedger{
-		FocusID:         "semantic-focus-revision-next",
-		SliceID:         repo.aggregate.Facts.Focus.SliceID,
-		RepairAttempts:  0,
-		NoProgressCount: 0,
-	}
-	repo.aggregate.Facts.Focus.ID = "semantic-focus-revision-next"
-	repo.aggregate.ActiveDispatch.Transaction.FocusID = "semantic-focus-revision-next"
-
-	fourthObs := firstEvidence.Receipt.Evidence.Validation.Clone()
-	fourthFact := rc.EvidenceFact{
-		ID:               "ev-supp-4",
-		Kind:             rc.EvidenceKindValidation,
-		FocusID:          repo.aggregate.Facts.Focus.ID,
-		DispatchID:       repo.aggregate.ActiveDispatch.ID,
-		OperationID:      firstEvidence.OperationID,
-		Revision:         fmt.Sprintf("runtime-evidence-%020d", runtimeValidationRepairNoProgressLimit+1),
-		BindingRefs:      []string{bindingID},
-		FailureClass:     firstEvidence.Failure.Class,
-		FailureCode:      firstEvidence.Failure.Code,
-		FailureSignature: firstEvidence.Failure.Signature,
-		Validation:       &fourthObs,
-	}
-	if !validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, fourthFact, &suppDiag, convergence) {
-		t.Fatal("expected repeated unobserved supplement across revisions to exhaust after 3 identical repeats")
-	}
-
-	distinctObs := fourthObs.Clone()
-	distinctObs.IncompleteChecks = []string{"other-incomplete-check"}
-	distinctFact := fourthFact
-	distinctFact.Validation = &distinctObs
-	if validationFailureRepairBudgetExhaustedForEvidence(repo.aggregate, distinctFact, &suppDiag, convergence) {
-		t.Fatal("distinct IncompleteChecks set falsely exhausted")
 	}
 }

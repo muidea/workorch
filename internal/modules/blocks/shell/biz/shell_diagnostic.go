@@ -199,7 +199,8 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 			diagnostic.Reason = output.EvidenceReason
 		}
 		if !timedOut && !output.OutputTruncated && !output.StdoutTruncated && !output.StderrTruncated &&
-			output.validationSourcesUnchanged && output.workspaceProcessBehaviorError != nil &&
+			output.validationSourcesUnchanged &&
+			errors.Is(output.workspaceProcessBehaviorError, errShellProcessBehaviorInstrumentationDefect) &&
 			!errors.Is(output.workspaceProcessBehaviorError, context.DeadlineExceeded) &&
 			!errors.Is(output.workspaceProcessBehaviorError, context.Canceled) {
 			diagnostic.Unavailability = runtimemodel.ValidationDiagnosticBehaviorUnobserved

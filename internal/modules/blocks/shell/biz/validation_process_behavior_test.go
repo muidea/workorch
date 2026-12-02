@@ -2,12 +2,14 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -342,6 +344,89 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 		}
 		if out.ValidationFailureDiagnostic.Reason != out.EvidenceReason {
 			t.Fatalf("expected truncated reason preserved, got %q", out.ValidationFailureDiagnostic.Reason)
+		}
+	})
+
+	t.Run("covdata_timeout_and_cancel_stay_fail_closed", func(t *testing.T) {
+		wsDir := t.TempDir()
+		writeNativeStructureSource(t, wsDir, "go.mod", "module fixture\ngo 1.26\n")
+		covDir := t.TempDir()
+		writeNativeStructureSource(t, covDir, "covmeta.1", "dummy-meta")
+		writeNativeStructureSource(t, covDir, "covcounters.1", "dummy-counters")
+
+		expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelExpired()
+		if _, err := shellProcessBehaviorTargets(expiredCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
+			t.Fatalf("expected wrapped DeadlineExceeded without instrumentation sentinel, got %v", err)
+		}
+
+		canceledCtx, cancelFn := context.WithCancel(context.Background())
+		cancelFn()
+		if _, err := shellProcessBehaviorTargets(canceledCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.Canceled) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
+			t.Fatalf("expected wrapped Canceled without instrumentation sentinel, got %v", err)
+		}
+
+		req := RuntimeCommandRequest{
+			Command: "go", Args: []string{"test", "./..."},
+			ValidationCheckAttestations: checks,
+			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
+		}
+		for _, ctxErr := range []error{context.DeadlineExceeded, context.Canceled} {
+			out := RuntimeCommandResult{
+				ExitCode:                      0,
+				FailureCode:                   "validation_workspace_behavior_unverifiable",
+				FailureReason:                 "validation_workspace_behavior_unverifiable",
+				EvidenceQuality:               string(common.EvidenceQualityInconclusive),
+				EvidenceReason:                fmt.Sprintf("workspace deliverable behavior observation could not be verified (process behavior coverage conversion failed: %v)", ctxErr),
+				validationSourcesUnchanged:    true,
+				workspaceProcessBehaviorError: fmt.Errorf("process behavior coverage conversion failed: %w", ctxErr),
+			}
+			attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
+			if out.ValidationFailureDiagnostic == nil || out.ValidationFailureDiagnostic.Unavailability != "" {
+				t.Fatalf("covdata %v must stay fail-closed without Unavailability, got %+v", ctxErr, out.ValidationFailureDiagnostic)
+			}
+		}
+	})
+
+	t.Run("capacity_and_host_io_errors_stay_fail_closed", func(t *testing.T) {
+		req := RuntimeCommandRequest{
+			Command: "go", Args: []string{"test", "./..."},
+			ValidationCheckAttestations: checks,
+			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
+		}
+		for _, errCause := range []error{
+			fmt.Errorf("process behavior observation exceeds file bound"),
+			os.ErrPermission,
+			fmt.Errorf("process behavior coverage conversion cleanup failed"),
+			fmt.Errorf("workspace module identity is unavailable"),
+		} {
+			out := RuntimeCommandResult{
+				ExitCode:                      0,
+				FailureCode:                   "validation_workspace_behavior_unverifiable",
+				FailureReason:                 "validation_workspace_behavior_unverifiable",
+				EvidenceQuality:               string(common.EvidenceQualityInconclusive),
+				EvidenceReason:                fmt.Sprintf("workspace deliverable behavior observation could not be verified (%v)", errCause),
+				validationSourcesUnchanged:    true,
+				workspaceProcessBehaviorError: errCause,
+			}
+			attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
+			if out.ValidationFailureDiagnostic == nil || out.ValidationFailureDiagnostic.Unavailability != "" {
+				t.Fatalf("non-instrumentation error %v must stay fail-closed without Unavailability, got %+v", errCause, out.ValidationFailureDiagnostic)
+			}
+		}
+
+		reviewable := RuntimeCommandResult{
+			ExitCode:                      0,
+			FailureCode:                   "validation_workspace_behavior_unverifiable",
+			FailureReason:                 "validation_workspace_behavior_unverifiable",
+			EvidenceQuality:               string(common.EvidenceQualityInconclusive),
+			EvidenceReason:                "workspace deliverable behavior observation could not be verified (mode: set)",
+			validationSourcesUnchanged:    true,
+			workspaceProcessBehaviorError: fmt.Errorf("%w: workspace behavior coverage header is \"mode: set\"", errShellProcessBehaviorInstrumentationDefect),
+		}
+		attachShellValidationFailureDiagnostic(&reviewable, req, "go", 0, false, false, fmt.Errorf("%s", reviewable.EvidenceReason))
+		if reviewable.ValidationFailureDiagnostic == nil || reviewable.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
+			t.Fatalf("expected instrumentation sentinel error to expose behavior_unobserved, got %+v", reviewable.ValidationFailureDiagnostic)
 		}
 	})
 }

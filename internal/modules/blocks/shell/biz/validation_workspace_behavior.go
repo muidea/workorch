@@ -215,14 +215,14 @@ func shellWorkspaceBehaviorTargets(directory, coveragePath string, refs []string
 		if scanErr := scanner.Err(); scanErr != nil {
 			return nil, fmt.Errorf("workspace behavior coverage header unreadable: %w", scanErr)
 		}
-		return nil, fmt.Errorf("workspace behavior coverage is missing its tool header")
+		return nil, fmt.Errorf("%w: workspace behavior coverage is missing its tool header", errShellProcessBehaviorInstrumentationDefect)
 	}
 	header := scanner.Text()
 	if header != "mode: count" && header != "mode: atomic" {
 		if header == "mode: set" {
-			return nil, fmt.Errorf("workspace behavior coverage header is %q (need mode: count or mode: atomic; do not overwrite GOFLAGS or pass bare -cover)", header)
+			return nil, fmt.Errorf("%w: workspace behavior coverage header is %q (need mode: count or mode: atomic; do not overwrite GOFLAGS or pass bare -cover)", errShellProcessBehaviorInstrumentationDefect, header)
 		}
-		return nil, fmt.Errorf("workspace behavior coverage has unsupported header %q (expected mode: count or mode: atomic)", header)
+		return nil, fmt.Errorf("%w: workspace behavior coverage has unsupported header %q (expected mode: count or mode: atomic)", errShellProcessBehaviorInstrumentationDefect, header)
 	}
 	var observed []string
 	lines := 0

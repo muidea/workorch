@@ -192,7 +192,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 						if sourceErr != nil {
 							output.workspaceProcessBehaviorError = sourceErr
 						} else {
-							output.workspaceProcessBehaviorError = fmt.Errorf("复合验证行为观察后 source 身份发生变化")
+							output.workspaceProcessBehaviorError = fmt.Errorf("复合验证执行或行为观察期间 source 身份发生变化")
 						}
 					}
 				}

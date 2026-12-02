@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 )
 
 const maxShellProcessCoverageFiles = 128
+
+var errShellProcessBehaviorInstrumentationDefect = errors.New("process behavior instrumentation defect")
 
 func shellRequiresEntrypointBehavior(request RuntimeCommandRequest) bool {
 	return len(request.ValidationCheckAttestations) != 0 && shellEntrypointObservationProtocol(request.ValidationCheckAttestations[0].ObservationProtocolRef)
@@ -128,7 +131,7 @@ func shellProcessBehaviorTargets(ctx context.Context, command, workspace, direct
 		}
 	}
 	if !metadata || !counters {
-		return nil, fmt.Errorf("process behavior observation is incomplete")
+		return nil, fmt.Errorf("%w: process behavior observation is incomplete", errShellProcessBehaviorInstrumentationDefect)
 	}
 	// Conversion is a bounded Shell-private substep of the same operation,
 	// sharing its deadline, process cleanup and scratch lifetime. It is not a
@@ -159,12 +162,28 @@ func shellProcessBehaviorTargets(ctx context.Context, command, workspace, direct
 		if cmd.Process != nil {
 			_ = terminateShellProcessGroup(cmd.Process.Pid)
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("process behavior coverage conversion failed: %w", ctxErr)
+		}
+		if convErr := convertCtx.Err(); convErr != nil {
+			return nil, fmt.Errorf("process behavior coverage conversion failed: %w", convErr)
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("%w: process behavior coverage conversion failed", errShellProcessBehaviorInstrumentationDefect)
+		}
 		return nil, fmt.Errorf("process behavior coverage conversion failed")
 	}
-	if err := terminateShellProcessGroup(cmd.Process.Pid); err != nil || output.Truncated() || strings.TrimSpace(output.String()) != "" {
+	if err := terminateShellProcessGroup(cmd.Process.Pid); err != nil {
+		return nil, fmt.Errorf("process behavior coverage conversion cleanup failed")
+	}
+	if output.Truncated() {
+		return nil, fmt.Errorf("process behavior coverage conversion output truncated")
+	}
+	if strings.TrimSpace(output.String()) != "" {
 		// covdata can report an incomplete/mismatched input as a warning with
 		// exit zero. Do not silently accept a partial conversion.
-		return nil, fmt.Errorf("process behavior coverage conversion is incomplete")
+		return nil, fmt.Errorf("%w: process behavior coverage conversion is incomplete", errShellProcessBehaviorInstrumentationDefect)
 	}
 	targets, err := shellWorkspaceBehaviorTargets(workspace, profile, refs)
 	return canonicalShellBehaviorTargets(targets), err
