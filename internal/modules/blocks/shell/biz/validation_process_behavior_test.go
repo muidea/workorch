@@ -194,3 +194,154 @@ func TestEntrypointInputContractRejectsRunnerAndInitializerEffects(t *testing.T)
 		})
 	}
 }
+
+func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBoundaries(t *testing.T) {
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	checks, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok || len(checks) == 0 {
+		t.Fatalf("expected project check attestations, got ok=%v len=%d", ok, len(checks))
+	}
+	target := shellValidationNativeCheckTargetRef(requirement, checks...)
+
+	runConjunction := func(t *testing.T, testBody string) (RuntimeCommandRequest, RuntimeCommandResult, error) {
+		t.Helper()
+		root, internal := t.TempDir(), t.TempDir()
+		var src strings.Builder
+		src.WriteString("package checks\nimport (\"os\"; \"os/exec\"; \"path/filepath\"; \"strings\"; \"testing\"; delivery \"fixture/delivery\")\n")
+		fmt.Fprintf(&src, "func checkEntry(t *testing.T) {\n%s\n}\n", testBody)
+		for _, c := range checks {
+			fmt.Fprintf(&src, "func %s(t *testing.T) { checkEntry(t) }\n", c.NativeCheckRef)
+		}
+		files := map[string]string{
+			"go.mod":            "module fixture\ngo 1.26\n",
+			"delivery/value.go": "package delivery\nfunc Compute(v int) int { return v + 7 }\n",
+			"cmd/app/main.go":   "package main\nimport (\"fmt\"; \"fixture/delivery\")\nfunc main() { fmt.Print(delivery.Compute(4)) }\n",
+			target:              src.String(),
+		}
+		var refs []string
+		for ref, body := range files {
+			writeNativeStructureSource(t, root, ref, body)
+			refs = append(refs, ref)
+		}
+		manifest := shellTestWorkspaceManifestBinding("unverifiable-manifest", refs)
+		surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+		if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+			t.Fatalf("missing project binding: %+v", surfaces)
+		}
+		req := RuntimeCommandRequest{
+			WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+			ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
+			Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
+			TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+			validationProofBinding: surfaces[0].ProofRequirementBindings[0],
+			ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+		}
+		if err := resolveManagedValidationRecipe(&req); err != nil {
+			t.Fatal(err)
+		}
+		execution := runtimecontract.RuntimeOperationExecutionContext{
+			WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
+			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+			Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+				ExecutionKey: runtimecontract.StableRuntimeOperationExecutionKey("ws", "run", "dispatch", "op"),
+				Fence:        1, OperationHash: "op-hash", AuthorityHash: "auth-hash",
+				ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+			},
+		}
+		res, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), req, execution)
+		return req, res.Result, err
+	}
+
+	t.Run("goflags_override_marks_reviewable_behavior_unobserved", func(t *testing.T) {
+		_, res, err := runConjunction(t, `
+	_ = delivery.Compute(4)
+	bin := filepath.Join(t.TempDir(), "app")
+	build := exec.Command("go", "build", "-buildvcs=false", "-cover", "-o", bin, "./cmd/app")
+	build.Dir = "../../.."
+	build.Env = append(os.Environ(), "GOFLAGS=-trimpath")
+	if out, bErr := build.CombinedOutput(); bErr != nil {
+		t.Fatalf("build: %v %s", bErr, out)
+	}
+	if out, rErr := exec.Command(bin).Output(); rErr != nil || strings.TrimSpace(string(out)) != "11" {
+		t.Fatalf("run: err=%v out=%s", rErr, out)
+	}`)
+		if err == nil || res.ValidationFailureDiagnostic == nil {
+			t.Fatalf("expected failure diagnostic, got err=%v res=%+v", err, res)
+		}
+		diag := res.ValidationFailureDiagnostic
+		if diag.OwnerCode != "validation_workspace_behavior_unverifiable" ||
+			diag.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
+			diag.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved ||
+			diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput ||
+			len(diag.TargetRefs) != 0 || diag.TargetRejection != nil {
+			t.Fatalf("unexpected unverifiable diagnostic: %+v", diag)
+		}
+		if diag.Reason == "validation_workspace_behavior_unverifiable" || (!strings.Contains(diag.Reason, "mode: set") && !strings.Contains(diag.Reason, "covdata")) {
+			t.Fatalf("expected diagnostic Reason to surface coverage/mode cause, got %q", diag.Reason)
+		}
+		fb, fbErr := runtimecontract.RuntimeFeedbackFromFailureFact(
+			runtimecontract.RuntimeFeedbackScope{WorkspaceID: "ws", RunID: "run", AuthoritySnapshotID: "auth-1", DispatchID: "dispatch"},
+			runtimecontract.RuntimeFeedbackDomainOperation,
+			runtimecontract.RuntimeFeedbackCategorySemanticRejection,
+			runtimecontract.RuntimeModuleShell,
+			runtimecontract.FailureFact{
+				Class:                runtimecontract.FailureClassExecutionFailure,
+				Code:                 diag.OwnerCode,
+				Message:              diag.Reason,
+				Signature:            "sig-unverifiable",
+				ValidationDiagnostic: diag,
+			},
+		)
+		if fbErr != nil {
+			t.Fatalf("RuntimeFeedbackFromFailureFact: %v", fbErr)
+		}
+		projected, projErr := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(&fb, runtimecontract.RuntimeModuleShell)
+		if projErr != nil || projected == nil || projected.ValidationDiagnostic == nil || projected.ValidationDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
+			t.Fatalf("expected FailureInputReview diagnostic projection to keep behavior_unobserved, got projected=%+v err=%v", projected, projErr)
+		}
+	})
+
+	t.Run("sandbox_source_mutation_stays_fail_closed", func(t *testing.T) {
+		_, res, err := runConjunction(t, `
+	_ = delivery.Compute(4)
+	if wErr := os.WriteFile("../../../delivery/value.go", []byte("package delivery\nfunc Compute(v int) int { return v + 8 }\n"), 0o644); wErr != nil {
+		t.Fatal(wErr)
+	}`)
+		if err == nil || res.ValidationFailureDiagnostic == nil {
+			t.Fatalf("expected fail-closed diagnostic on source mutation, got err=%v", err)
+		}
+		if res.ValidationFailureDiagnostic.Unavailability != "" {
+			t.Fatalf("source mutation must stay fail-closed without Unavailability, got %+v", res.ValidationFailureDiagnostic)
+		}
+	})
+
+	t.Run("output_truncated_stays_fail_closed", func(t *testing.T) {
+		req := RuntimeCommandRequest{
+			Command: "go", Args: []string{"test", "./..."},
+			ValidationCheckAttestations: checks,
+			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
+		}
+		out := RuntimeCommandResult{
+			ExitCode:                      0,
+			OutputTruncated:               true,
+			FailureCode:                   "validation_workspace_behavior_unverifiable",
+			FailureReason:                 "validation_workspace_behavior_unverifiable",
+			EvidenceQuality:               string(common.EvidenceQualityInconclusive),
+			EvidenceReason:                "workspace deliverable behavior observation could not be verified because validation output was truncated",
+			validationSourcesUnchanged:    true,
+			workspaceProcessBehaviorError: fmt.Errorf("workspace behavior coverage header is \"mode: set\""),
+		}
+		attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
+		if out.ValidationFailureDiagnostic == nil {
+			t.Fatal("expected ValidationFailureDiagnostic")
+		}
+		if out.ValidationFailureDiagnostic.Unavailability != "" {
+			t.Fatalf("truncated output must stay fail-closed without Unavailability, got %+v", out.ValidationFailureDiagnostic)
+		}
+		if out.ValidationFailureDiagnostic.Reason != out.EvidenceReason {
+			t.Fatalf("expected truncated reason preserved, got %q", out.ValidationFailureDiagnostic.Reason)
+		}
+	})
+}

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -177,11 +178,27 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		if index == len(specs)-1 {
 			if requireBehavior {
 				output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.ValidationScopeTargetRefs)
+			} else if output.ValidationObservation != nil {
+				output.ValidationObservation.ObservationProtocolRef = protocol
+			}
+			// coverage 转换仍属于同一次 operation；其后的 source 和总期限也须
+			// 复核，不能只验证最后一个 go test 的进程退出时刻。
+			after, sourceErr := shellProjectSourceSetHash(directory)
+			output.validationSourcesUnchanged = sourceErr == nil && stage.SourceBefore != "" && stage.SourceBefore == stage.SourceAfter && after == stage.SourceAfter
+			if requireBehavior {
+				if !output.validationSourcesUnchanged {
+					output.workspaceProcessBehaviorTargetRefs = nil
+					if output.workspaceProcessBehaviorError == nil {
+						if sourceErr != nil {
+							output.workspaceProcessBehaviorError = sourceErr
+						} else {
+							output.workspaceProcessBehaviorError = fmt.Errorf("复合验证行为观察后 source 身份发生变化")
+						}
+					}
+				}
 				if behaviorErr := attachShellWorkspaceBehavior(&output, request, directory, coveragePath); stageErr == nil && behaviorErr != nil {
 					stageErr = behaviorErr
 				}
-			} else if output.ValidationObservation != nil {
-				output.ValidationObservation.ObservationProtocolRef = protocol
 			}
 			for _, check := range request.ValidationCheckAttestations {
 				for _, native := range check.NativeCheckRefs() {
@@ -192,9 +209,6 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 					}
 				}
 			}
-			// coverage 转换仍属于同一次 operation；其后的 source 和总期限也须
-			// 复核，不能只验证最后一个 go test 的进程退出时刻。
-			after, sourceErr := shellProjectSourceSetHash(directory)
 			if stageErr == nil && (sourceErr != nil || after != stage.SourceAfter) {
 				stageErr = fmt.Errorf("复合验证行为观察后 source 身份发生变化")
 			}
@@ -241,7 +255,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 				// typed diagnostic routes; project-stage history stays unchanged.
 				diagnostic := output
 				diagnostic.Args, diagnostic.FailureCode = spec.Args, output.FailureReason
-				attachShellValidationFailureDiagnostic(&diagnostic, request, "go", stage.ExitCode, stage.TimedOut, false, stageErr)
+				attachShellValidationFailureDiagnostic(&diagnostic, request, "go", stage.ExitCode, stage.TimedOut || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(output.workspaceProcessBehaviorError, context.DeadlineExceeded), false, stageErr)
 				output.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
 				output.RuntimeDiagnostics.ValidationFailureDiagnostic = diagnostic.ValidationFailureDiagnostic
 				output.protectedBuildInputTargetRefs = diagnostic.protectedBuildInputTargetRefs

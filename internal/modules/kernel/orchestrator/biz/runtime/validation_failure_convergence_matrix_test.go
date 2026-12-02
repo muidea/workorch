@@ -494,6 +494,40 @@ func TestValidationFailureConvergenceMatrixAgainstDefaultProfile(t *testing.T) {
 			wantTerminalCode:     runtimeValidationFailureDiagnosticUnavailable,
 		},
 		{
+			name: "behavior_unverifiable_reviews_then_input_revision_on_conflict",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				Unavailability: rc.ValidationDiagnosticBehaviorUnobserved,
+				OwnerCode:      "validation_workspace_behavior_unverifiable", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "project-test-race", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			},
+			withIncompleteChecks: true,
+			submitConflict:       true,
+			wantInputRevision:    true,
+		},
+		{
+			name: "behavior_unverifiable_consistent_stays_fail_closed",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				Unavailability: rc.ValidationDiagnosticBehaviorUnobserved,
+				OwnerCode:      "validation_workspace_behavior_unverifiable", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "project-test-race", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			},
+			withIncompleteChecks: true,
+			submitConsistent:     true,
+			wantTerminalCode:     runtimeValidationFailureDiagnosticUnavailable,
+		},
+		{
+			name: "behavior_unverifiable_without_unavailability_stays_fail_closed",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				OwnerCode: "validation_workspace_behavior_unverifiable", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "project-test-race", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			},
+			withIncompleteChecks: true,
+			wantTerminalCode:     "validation_failure_repair_route_unavailable",
+		},
+		{
 			name: "checksum_create_candidate_prospective",
 			diag: rc.ValidationFailureDiagnostic{
 				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticDependencyMismatch,

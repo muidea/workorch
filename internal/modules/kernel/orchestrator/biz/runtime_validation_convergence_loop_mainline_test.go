@@ -109,6 +109,7 @@ func TestDriveRuntimeMultiStageOutputValidateConvergeRegressLoop(t *testing.T) {
 		"protected_input_compile_failed_consistent_reopens_implementation_work",
 		"sources_over_capacity_reopens_implementation_work",
 		"input_addition_supplement_compile_and_unobserved_revision_loop",
+		"behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			runConvergenceLoopMainlineScenario(t, scenario)
@@ -188,6 +189,29 @@ func assertDelivery(t *testing.T) {
 			fmt.Fprintf(&helperBuilder, "func %s(t *testing.T) { helperForCheck(t) }\n", check.NativeCheckRef)
 		}
 		initialFiles[ownInputTarget] = helperBuilder.String()
+	case "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass":
+		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int { return 4 }\n"
+		var overrideBuilder strings.Builder
+		overrideBuilder.WriteString(`package workorch_validation
+import ("os"; "os/exec"; "path/filepath"; "strings"; "testing")
+func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "delivery")
+	build := exec.Command("go", "build", "-buildvcs=false", "-cover", "-o", bin, "./cmd/delivery")
+	build.Dir = "../../.."
+	build.Env = append(os.Environ(), "GOFLAGS=-trimpath")
+	if out, bErr := build.CombinedOutput(); bErr != nil {
+		t.Fatalf("build: %v %s", bErr, out)
+	}
+	if out, rErr := exec.Command(bin).Output(); rErr != nil || strings.TrimSpace(string(out)) != "4" {
+		t.Fatalf("unexpected binary output: err=%v out=%s", rErr, out)
+	}
+}
+`)
+		for _, check := range preparation.CheckAttestations {
+			fmt.Fprintf(&overrideBuilder, "func %s(t *testing.T) { assertDeliveryWithGOFLAGSOverride(t) }\n", check.NativeCheckRef)
+		}
+		initialFiles[ownInputTarget] = overrideBuilder.String()
 	}
 	for ref, body := range initialFiles {
 		full := filepath.Join(directory, filepath.FromSlash(ref))
@@ -303,6 +327,14 @@ func assertDelivery(t *testing.T) {
 							sawInputConflictRevision = true
 							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
 							document.ImplementationIntent.DependencyTargetRefs = nil
+						} else if scenario == "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass" {
+							if !slices.Contains(rev.InputTargetRefs, ownInputTarget) {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing %q in InputTargetRefs: %+v", ownInputTarget, rev)))
+								return
+							}
+							sawInputConflictRevision = true
+							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
+							document.ImplementationIntent.DependencyTargetRefs = nil
 						} else {
 							if len(rev.FailedSourceInputs) != 1 || rev.FailedSourceInputs[0].TargetRef != "proxy_test.go" || !slices.Contains(rev.InputTargetRefs, "proxy_test.go") {
 								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing proxy_test.go FailedSourceInputs: %+v", rev)))
@@ -377,9 +409,12 @@ func assertDelivery(t *testing.T) {
 				if document.PlanStep == runtimecontract.RuntimeSemanticPlanStepProofBatch && !w.PurposeChoiceOnly {
 					target := "subject.go"
 					if w.Scope.Request.InputRevision != nil {
-						if scenario == "input_addition_supplement_compile_and_unobserved_revision_loop" {
+						switch scenario {
+						case "input_addition_supplement_compile_and_unobserved_revision_loop":
 							target = supplementTargetRef
-						} else {
+						case "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass":
+							target = ownInputTarget
+						default:
 							target = "proxy_test.go"
 						}
 					}
@@ -464,6 +499,21 @@ func assertDelivery(t *testing.T) {
 							reviewTargets = []string{supplementTargetRef}
 							reason = "supplement test input only inspects docs without exercising workspace delivery behavior; revise supplement in place"
 						}
+					} else if scenario == "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass" && diag.OwnerCode == "validation_workspace_behavior_unverifiable" {
+						if diag.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
+							diag.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved ||
+							diag.TimedOut ||
+							failureReview.Feedback.Validation == nil ||
+							len(failureReview.Feedback.Validation.IncompleteChecks) == 0 ||
+							len(failureReview.Feedback.Validation.FailedChecks) != 0 {
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("unexpected unverifiable-behavior FailureInputReview feedback: diag=%+v val=%+v", diag, failureReview.Feedback.Validation)))
+							return
+						}
+						sawProtectedInputReview = true
+						conclusion = runtimecontract.RuntimeValidationInputConflict
+						finding = runtimecontract.RuntimeValidationInputConflicting
+						reviewTargets = []string{ownInputTarget}
+						reason = "validation test overrides GOFLAGS and passes bare -cover producing mode: set; revise in place to inherit owner GOFLAGS and GOCOVERDIR cleanly"
 					} else if diag.OwnerCode == shellcommon.ValidationDiagnosticCodeInputCompileFailed {
 						sawProtectedInputReview = true
 						if len(diag.FailureLocations) == 0 || failureReview.Feedback.Validation == nil || len(failureReview.Feedback.Validation.FailedSourceInputs) == 0 {
@@ -608,6 +658,11 @@ func assertDelivery(t *testing.T) {
 					} else {
 						newText = fmt.Sprintf("package workorch_validation\nimport (\"testing\"; subject \"example.com/workorch-runtime-native-fixture\")\nfunc %s(t *testing.T) {\n\tif subject.DeliveredValue() != 4 {\n\t\tt.Fatalf(\"expected=4 actual=%%d\", subject.DeliveredValue())\n\t}\n}\n", additionNativeCheckRef)
 					}
+				} else if scenario == "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass" {
+					inputRevisionCount++
+					target = ownInputTarget
+					oldText = "import (\"os\"; \"os/exec\"; \"path/filepath\"; \"strings\"; \"testing\")\nfunc assertDeliveryWithGOFLAGSOverride(t *testing.T) {\n\tt.Helper()\n\tbin := filepath.Join(t.TempDir(), \"delivery\")\n\tbuild := exec.Command(\"go\", \"build\", \"-buildvcs=false\", \"-cover\", \"-o\", bin, \"./cmd/delivery\")\n\tbuild.Dir = \"../../..\"\n\tbuild.Env = append(os.Environ(), \"GOFLAGS=-trimpath\")"
+					newText = "import (\"os/exec\"; \"path/filepath\"; \"strings\"; \"testing\")\nfunc assertDeliveryWithGOFLAGSOverride(t *testing.T) {\n\tt.Helper()\n\tbin := filepath.Join(t.TempDir(), \"delivery\")\n\tbuild := exec.Command(\"go\", \"build\", \"-buildvcs=false\", \"-o\", bin, \"./cmd/delivery\")\n\tbuild.Dir = \"../../..\""
 				} else {
 					target = "proxy_test.go"
 					oldText = "\t_ = string(10)\n"
@@ -747,6 +802,14 @@ func assertDelivery(t *testing.T) {
 		}
 		if len(state.ImplementationWork.Reopens) != 0 {
 			t.Fatalf("expected conflict-driven in-place revisions without ReopenImplementationWork, got %+v", state.ImplementationWork.Reopens)
+		}
+	case "behavior_unverifiable_goflags_override_revises_in_place_to_behavioral_pass":
+		if !sawProtectedInputReview || !sawInputConflictRevision || inputRevisionCount != 1 {
+			t.Fatalf("expected unverifiable behavior review -> single in-place revision loop: review=%t conflictRevision=%t revisions=%d",
+				sawProtectedInputReview, sawInputConflictRevision, inputRevisionCount)
+		}
+		if len(state.ImplementationWork.Reopens) != 0 {
+			t.Fatalf("expected conflict-driven in-place revision without ReopenImplementationWork, got %+v", state.ImplementationWork.Reopens)
 		}
 	}
 

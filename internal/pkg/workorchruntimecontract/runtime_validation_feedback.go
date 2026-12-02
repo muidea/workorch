@@ -270,10 +270,11 @@ func RuntimeValidationFailureFingerprint(fact EvidenceFact, bindings ...Coverage
 }
 
 // RuntimeValidationDiagnosticIsUnobservedSupplementInput reports an unambiguous
-// incomplete behavioral validation where existing supplemented inputs ran
-// without failed checks or truncation, no further addition was proposed, and
-// required checks still observed no delivery behavior. It is business-neutral
-// and authorizes neither input addition nor proof relaxation.
+// incomplete behavioral validation where existing validation or supplemented
+// inputs ran without failed checks or truncation, no further addition was
+// proposed, and required checks still could not observe or verify delivery
+// behavior. It is business-neutral and authorizes neither input addition nor
+// proof relaxation.
 func RuntimeValidationDiagnosticIsUnobservedSupplementInput(diagnostic *ValidationFailureDiagnostic, observation *RuntimeValidationObservation) bool {
 	if diagnostic == nil || observation == nil {
 		return false
@@ -293,8 +294,8 @@ func RuntimeValidationDiagnosticIsUnobservedSupplementInput(diagnostic *Validati
 
 // RuntimeValidationFailureFingerprintForDiagnostic returns a comparison
 // fingerprint for native check failures, complete bounded build failures on
-// protected validation inputs, or incomplete behavior observations on already
-// supplemented validation inputs.
+// protected validation inputs, or incomplete/unverifiable behavior observations
+// on existing or supplemented validation inputs.
 func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
 	if fingerprint := RuntimeValidationFailureFingerprint(fact, bindings...); fingerprint != "" {
 		return fingerprint

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -192,6 +193,20 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
 		diagnostic.TargetRefs = nil
 		diagnostic.TargetRejection = nil
+	}
+	if ownerCode == "validation_workspace_behavior_unverifiable" && class == runtimemodel.ValidationDiagnosticOutputInconclusive {
+		if output.EvidenceReason != "" {
+			diagnostic.Reason = output.EvidenceReason
+		}
+		if !timedOut && !output.OutputTruncated && !output.StdoutTruncated && !output.StderrTruncated &&
+			output.validationSourcesUnchanged && output.workspaceProcessBehaviorError != nil &&
+			!errors.Is(output.workspaceProcessBehaviorError, context.DeadlineExceeded) &&
+			!errors.Is(output.workspaceProcessBehaviorError, context.Canceled) {
+			diagnostic.Unavailability = runtimemodel.ValidationDiagnosticBehaviorUnobserved
+			diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
+			diagnostic.TargetRefs = nil
+			diagnostic.TargetRejection = nil
+		}
 	}
 	output.protectedBuildInputTargetRefs = nil
 	if class == runtimemodel.ValidationDiagnosticBuildFailed {

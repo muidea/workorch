@@ -211,8 +211,18 @@ func shellWorkspaceBehaviorTargets(directory, coveragePath string, refs []string
 	defer coverage.Close()
 	reader := &io.LimitedReader{R: coverage, N: maxNativeCheckSourceBytes + 1}
 	scanner := bufio.NewScanner(reader)
-	if !scanner.Scan() || (scanner.Text() != "mode: count" && scanner.Text() != "mode: atomic") {
+	if !scanner.Scan() {
+		if scanErr := scanner.Err(); scanErr != nil {
+			return nil, fmt.Errorf("workspace behavior coverage header unreadable: %w", scanErr)
+		}
 		return nil, fmt.Errorf("workspace behavior coverage is missing its tool header")
+	}
+	header := scanner.Text()
+	if header != "mode: count" && header != "mode: atomic" {
+		if header == "mode: set" {
+			return nil, fmt.Errorf("workspace behavior coverage header is %q (need mode: count or mode: atomic; do not overwrite GOFLAGS or pass bare -cover)", header)
+		}
+		return nil, fmt.Errorf("workspace behavior coverage has unsupported header %q (expected mode: count or mode: atomic)", header)
 	}
 	var observed []string
 	lines := 0
@@ -278,6 +288,16 @@ func attachShellWorkspaceBehavior(output *RuntimeCommandResult, request RuntimeC
 	}
 	output.EvidenceQuality = string(common.EvidenceQualityInconclusive)
 	output.EvidenceReason = "native check did not provide complete observed execution of the workspace implementation; source-text assertions and dependency-only tests are not delivery behavior proof"
+	if code == "validation_workspace_behavior_unverifiable" {
+		switch {
+		case observationErr != nil && output.OutputTruncated:
+			output.EvidenceReason = fmt.Sprintf("workspace deliverable behavior observation could not be verified (%v; validation output was truncated)", observationErr)
+		case observationErr != nil:
+			output.EvidenceReason = fmt.Sprintf("workspace deliverable behavior observation could not be verified (%v)", observationErr)
+		case output.OutputTruncated:
+			output.EvidenceReason = "workspace deliverable behavior observation could not be verified because validation output was truncated"
+		}
+	}
 	if (observation.ObservationProtocolRef == shellGoSupplementObservationProtocolRef || shellEntrypointHasSupplement(request)) && code == "validation_workspace_behavior_unobserved" {
 		code = "validation_workspace_behavior_supplement_unobserved"
 	}
