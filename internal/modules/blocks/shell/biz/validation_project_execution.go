@@ -63,6 +63,7 @@ func (a *RuntimeAdapter) executeShellProjectScope(ctx context.Context, request R
 	result.Deadline, _ = runCtx.Deadline()
 	request.TimeoutMillis = timeout.Milliseconds()
 	request.validationCopiedInputs = nil
+	request.validationProjectClosure = nil
 	defer func() {
 		output := result.Result
 		if output.Command == "" {
@@ -93,6 +94,15 @@ func (a *RuntimeAdapter) executeShellProjectScope(ctx context.Context, request R
 			executeErr = err
 		}
 	}()
+	if _, err := ensureManagedValidationScratch(&request, request.WorkspaceDeliverableDirectory); err != nil {
+		return result, err
+	}
+	env := managedValidationEnvironment(a.filteredEnv(), request.ValidationScratchDirectory)
+	if pkg, pkgErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations); pkgErr == nil && pkg != "" {
+		if closure, _ := resolveShellProjectValidationClosure(runCtx, request.WorkspaceDeliverableDirectory, pkg, env, request); closure != nil {
+			request.validationProjectClosure = closure
+		}
+	}
 	directory, err := prepareManagedValidationSandbox(&request, request.WorkspaceDeliverableDirectory)
 	if err != nil {
 		return result, err
@@ -100,7 +110,6 @@ func (a *RuntimeAdapter) executeShellProjectScope(ctx context.Context, request R
 	if err := runCtx.Err(); err != nil {
 		return result, err
 	}
-	env := managedValidationEnvironment(a.filteredEnv(), request.ValidationScratchDirectory)
 	output, fact, err := runShellProjectConjunction(runCtx, directory, env, request)
 	result.Result, executeErr = output, err
 	if len(fact.Stages) == 0 {

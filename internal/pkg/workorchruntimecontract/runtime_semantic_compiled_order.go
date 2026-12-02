@@ -3,6 +3,8 @@ package workorchruntimecontract
 import (
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -10,12 +12,31 @@ import (
 // RuntimeSemanticCompiledOrder records code origin, never provider provenance,
 // review approval, proof feasibility or execution/validation credit.
 type RuntimeSemanticCompiledOrder struct {
-	Rule         string
-	ManifestHash string
-	DocumentHash string
+	Rule                string
+	ManifestHash        string
+	DocumentHash        string
+	SourceOrderHash     string                      `json:",omitempty"`
+	SourceCoverageOrder []common.CoverageWorkItemID `json:",omitempty"`
 }
 
-const runtimeSingletonOrderRule = "singleton_ordinary_order"
+const (
+	runtimeSingletonOrderRule = "singleton_ordinary_order"
+	runtimeRetainedOrderRule  = "retained_ordinary_order"
+)
+
+func (o RuntimeSemanticCompiledOrder) Normalized() RuntimeSemanticCompiledOrder {
+	o.Rule = strings.TrimSpace(o.Rule)
+	o.ManifestHash = strings.TrimSpace(o.ManifestHash)
+	o.DocumentHash = strings.TrimSpace(o.DocumentHash)
+	o.SourceOrderHash = strings.TrimSpace(o.SourceOrderHash)
+	o.SourceCoverageOrder = normalizeOrderedCoverageWorkItemIDs(o.SourceCoverageOrder)
+	return o
+}
+
+func (o RuntimeSemanticCompiledOrder) Clone() RuntimeSemanticCompiledOrder {
+	o.SourceCoverageOrder = slices.Clone(o.SourceCoverageOrder)
+	return o
+}
 
 func CompileRuntimeSingletonCoverageOrder(m RuntimeSemanticPlanManifest) (RuntimeSemanticPlanDocument, bool) {
 	if len(m.CoverageItems) != 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) {
@@ -25,9 +46,77 @@ func CompileRuntimeSingletonCoverageOrder(m RuntimeSemanticPlanManifest) (Runtim
 		ManifestHash: m.Hash, DefinitionSeedHash: m.DefinitionSeedHash, PlanStep: RuntimeSemanticPlanStepCoverageOrder,
 		CoverageOrder: []common.CoverageWorkItemID{m.CoverageItems[0].ID}}, true
 }
+
+func CompileRuntimeRetainedCoverageOrder(m RuntimeSemanticPlanManifest, history []RuntimeSemanticPlanningGeneration) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledOrder, bool) {
+	if len(m.CoverageItems) <= 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) || m.FailureInputReview != nil {
+		return RuntimeSemanticPlanDocument{}, nil, false
+	}
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		priorDoc := history[idx].Snapshot.CoverageOrderDocument
+		if priorDoc == nil || priorDoc.ImplementationPurpose != "" || len(priorDoc.CoverageOrder) == 0 {
+			continue
+		}
+		doc, ok := compileRuntimeRetainedCoverageOrderFromSource(m, priorDoc.CoverageOrder)
+		if !ok {
+			continue
+		}
+		return doc, &RuntimeSemanticCompiledOrder{
+			Rule:                runtimeRetainedOrderRule,
+			ManifestHash:        strings.TrimSpace(m.Hash),
+			DocumentHash:        StableRuntimeSemanticPlanDocumentHash(doc),
+			SourceOrderHash:     StableRuntimeSemanticPlanCoverageOrderHash(*priorDoc),
+			SourceCoverageOrder: slices.Clone(priorDoc.CoverageOrder),
+		}, true
+	}
+	return RuntimeSemanticPlanDocument{}, nil, false
+}
+
+func compileRuntimeRetainedCoverageOrderFromSource(m RuntimeSemanticPlanManifest, sourceOrder []common.CoverageWorkItemID) (RuntimeSemanticPlanDocument, bool) {
+	if len(m.CoverageItems) <= 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) || m.FailureInputReview != nil || len(sourceOrder) == 0 {
+		return RuntimeSemanticPlanDocument{}, false
+	}
+	wanted := make(map[common.CoverageWorkItemID]struct{}, len(m.CoverageItems))
+	for _, item := range m.CoverageItems {
+		id := common.CoverageWorkItemID(strings.TrimSpace(string(item.ID)))
+		if id == "" {
+			return RuntimeSemanticPlanDocument{}, false
+		}
+		if _, dup := wanted[id]; dup {
+			return RuntimeSemanticPlanDocument{}, false
+		}
+		wanted[id] = struct{}{}
+	}
+	projected := make([]common.CoverageWorkItemID, 0, len(wanted))
+	seenInSource := make(map[common.CoverageWorkItemID]struct{}, len(sourceOrder))
+	for _, id := range sourceOrder {
+		id = common.CoverageWorkItemID(strings.TrimSpace(string(id)))
+		if id == "" {
+			return RuntimeSemanticPlanDocument{}, false
+		}
+		if _, dup := seenInSource[id]; dup {
+			return RuntimeSemanticPlanDocument{}, false
+		}
+		seenInSource[id] = struct{}{}
+		if _, ok := wanted[id]; ok {
+			projected = append(projected, id)
+		}
+	}
+	if len(projected) != len(wanted) {
+		return RuntimeSemanticPlanDocument{}, false
+	}
+	return RuntimeSemanticPlanDocument{
+		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       strings.TrimSpace(m.Hash),
+		DefinitionSeedHash: strings.TrimSpace(m.DefinitionSeedHash),
+		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      projected,
+	}, true
+}
+
 func NewRuntimeSemanticCompiledOrder(m RuntimeSemanticPlanManifest, d RuntimeSemanticPlanDocument) *RuntimeSemanticCompiledOrder {
 	return &RuntimeSemanticCompiledOrder{Rule: runtimeSingletonOrderRule, ManifestHash: m.Hash, DocumentHash: StableRuntimeSemanticPlanDocumentHash(d)}
 }
+
 func (o *RuntimeSemanticCompiledOrder) Validate(m *RuntimeSemanticPlanManifest, d *RuntimeSemanticPlanDocument) error {
 	if o == nil {
 		return nil
@@ -35,9 +124,47 @@ func (o *RuntimeSemanticCompiledOrder) Validate(m *RuntimeSemanticPlanManifest, 
 	if m == nil || d == nil {
 		return fmt.Errorf("compiled semantic order requires original manifest/order")
 	}
-	expected, ok := CompileRuntimeSingletonCoverageOrder(*m)
-	if !ok || o.Rule != runtimeSingletonOrderRule || o.ManifestHash != m.Hash || o.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) || !reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
-		return fmt.Errorf("compiled semantic order differs from exact singleton rule")
+	normalized := o.Normalized()
+	switch normalized.Rule {
+	case runtimeSingletonOrderRule:
+		expected, ok := CompileRuntimeSingletonCoverageOrder(*m)
+		if !ok || normalized.ManifestHash != m.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
+			normalized.SourceOrderHash != "" || len(normalized.SourceCoverageOrder) != 0 || !reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
+			return fmt.Errorf("compiled semantic order differs from exact singleton rule")
+		}
+		return nil
+	case runtimeRetainedOrderRule:
+		if normalized.SourceOrderHash == "" || len(normalized.SourceCoverageOrder) == 0 {
+			return fmt.Errorf("retained compiled semantic order requires source order lineage")
+		}
+		expected, ok := compileRuntimeRetainedCoverageOrderFromSource(*m, normalized.SourceCoverageOrder)
+		if !ok || normalized.ManifestHash != m.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
+			!reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
+			return fmt.Errorf("compiled semantic order differs from exact retained order rule")
+		}
+		return nil
+	default:
+		return fmt.Errorf("compiled semantic order uses unsupported rule %q", o.Rule)
 	}
-	return nil
+}
+
+func ValidateCompiledOrderProvenance(o *RuntimeSemanticCompiledOrder, history []RuntimeSemanticPlanningGeneration) error {
+	if o == nil {
+		return nil
+	}
+	normalized := o.Normalized()
+	if normalized.Rule != runtimeRetainedOrderRule {
+		return nil
+	}
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		priorDoc := history[idx].Snapshot.CoverageOrderDocument
+		if priorDoc == nil || priorDoc.ImplementationPurpose != "" {
+			continue
+		}
+		if StableRuntimeSemanticPlanCoverageOrderHash(*priorDoc) == normalized.SourceOrderHash &&
+			slices.Equal(priorDoc.CoverageOrder, normalized.SourceCoverageOrder) {
+			return nil
+		}
+	}
+	return fmt.Errorf("retained compiled semantic order source lineage does not match prior accepted ordinary order")
 }

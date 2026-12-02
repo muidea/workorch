@@ -121,7 +121,7 @@ func newRuntimeSemanticProviderRequest(request llmmodels.RuntimeCandidateRequest
 		WorkspaceID:     string(context.WorkspaceID),
 		RunID:           string(context.RunID),
 		Kind:            "runtime_semantic_plan",
-		ReasoningEffort: ceiling.Selection.ReasoningEffort,
+		ReasoningEffort: resolveRuntimeStageReasoningEffort(*ceiling, request),
 		Schema:          prepared.schema,
 		PromptContext: &llmmodels.PromptContext{
 			SchemaVersion: "workorch.runtime_semantic_plan_prompt",

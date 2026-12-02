@@ -118,7 +118,20 @@ func resolveAIProxyTarget(cfg workorchconfig.LLMConfig, catalog *llmmodels.Provi
 				Target:  target,
 			}
 		}
-		return deriveBudgetProfile(target, operation, llmcommon.ProviderSurfaceOpenAICompatibleHTTP, model.ContextWindowTokens, model.MaxOutputTokens, cfg.Budget, llmmodels.CapabilitySourceAIProxyCatalog, configRevision, model.CapabilityRevision)
+		profile, budgetErr := deriveBudgetProfile(target, operation, llmcommon.ProviderSurfaceOpenAICompatibleHTTP, model.ContextWindowTokens, model.MaxOutputTokens, cfg.Budget, llmmodels.CapabilitySourceAIProxyCatalog, configRevision, model.CapabilityRevision)
+		if budgetErr != nil {
+			return llmmodels.ResolvedProviderModelProfile{}, budgetErr
+		}
+		if model.Reasoning.Supported && model.Reasoning.Valid {
+			profile.ReasoningDefaultEffort = strings.TrimSpace(model.Reasoning.DefaultEffort)
+			for _, effort := range model.Reasoning.Efforts {
+				effort = strings.TrimSpace(effort)
+				if effort != "" {
+					profile.ReasoningEfforts = append(profile.ReasoningEfforts, effort)
+				}
+			}
+		}
+		return profile, nil
 	}
 	return llmmodels.ResolvedProviderModelProfile{}, llmmodels.ProviderModelFailure{
 		Code:    llmmodels.ProviderModelFailureModelNotFound,
@@ -252,6 +265,8 @@ func deriveBudgetProfile(
 func ProfileToProviderCeiling(profile llmmodels.ResolvedProviderModelProfile) runtimecontract.ProviderCeiling {
 	return runtimecontract.ProviderCeiling{
 		Selection:                runtimecontract.ProviderInferenceSelection{Target: profile.Target},
+		ReasoningDefaultEffort:   strings.TrimSpace(profile.ReasoningDefaultEffort),
+		ReasoningEfforts:         append([]string(nil), profile.ReasoningEfforts...),
 		ContextWindowTokens:      profile.ContextWindowTokens,
 		ProviderMaxOutputTokens:  profile.ProviderMaxOutputTokens,
 		EffectiveMaxOutputTokens: profile.EffectiveMaxOutputTokens,
@@ -259,7 +274,7 @@ func ProfileToProviderCeiling(profile llmmodels.ResolvedProviderModelProfile) ru
 		MaxBytes:                 profile.MaxRequestBytes,
 		CapabilityRevision:       profile.CapabilityRevision,
 		ConfigurationRevision:    profile.ConfigurationRevision,
-	}
+	}.Normalized()
 }
 
 // ResolveProviderClient builds a concrete provider client config from an explicit target.

@@ -36,8 +36,20 @@ type RuntimeCommandRequest struct {
 	ValidationCheckAttestations []runtimecontract.RuntimeValidationCheckAttestationBinding
 	validationProofBinding      runtimecontract.RuntimeValidationProofRequirementBinding
 	// 本次复制到执行 scratch 的原始字节事实，不从 catalog 或 TargetRefs 重建。
-	validationCopiedInputs []shellValidationCopiedInput
-	projectRawBudget       *shellProjectRawBudget
+	validationCopiedInputs   []shellValidationCopiedInput
+	validationProjectClosure *shellProjectValidationClosure
+	projectRawBudget         *shellProjectRawBudget
+}
+
+func (r RuntimeCommandRequest) effectiveValidationTargetRefs() []string {
+	if r.validationProjectClosure != nil && len(r.validationCopiedInputs) != 0 {
+		refs := make([]string, 0, len(r.validationCopiedInputs))
+		for _, input := range r.validationCopiedInputs {
+			refs = append(refs, input.TargetRef)
+		}
+		return refs
+	}
+	return r.ValidationScopeTargetRefs
 }
 
 type RuntimeCommandResult struct {

@@ -88,7 +88,7 @@ func projectImplementationPurpose(a *RuntimeAggregate) (bool, error) {
 	a.ImplementationWork.ScopePreview = nil
 	snapshot := ledger.WithoutHistory().CloneRaw()
 	history := runtimecontract.RuntimeSemanticPlanningGeneration{RetiredAtStateRevision: a.StateRevision + 1, Reason: runtimecontract.RuntimeSemanticPlanningRetirementImplementationPurpose, Snapshot: snapshot}
-	if err := history.Validate(); err != nil {
+	if err := history.ValidateWithHistory(runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger)); err != nil {
 		return false, err
 	}
 	if err := retireSemanticPlanningRequestSessions(a, ledger, "implementation_purpose_selected"); err != nil {

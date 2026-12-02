@@ -146,6 +146,8 @@ type ResolvedProviderModelProfile struct {
 	CapabilitySource         string
 	CapabilityRevision       string
 	ConfigurationRevision    string
+	ReasoningDefaultEffort   string
+	ReasoningEfforts         []string
 }
 
 // ProviderModelFailureCode classifies target/catalog/capability failures.

@@ -297,7 +297,7 @@ func retireRuntimeInputReviewForInformation(a *RuntimeAggregate, resolution runt
 	snapshot := ledger.WithoutHistory().CloneRaw()
 	history := runtimecontract.RuntimeSemanticPlanningGeneration{RetiredAtStateRevision: a.StateRevision + 1,
 		Reason: runtimecontract.RuntimeSemanticPlanningRetirementInputReviewInformation, InputReviewResolutionID: resolution.ResolutionID, Snapshot: snapshot}
-	if err := history.Validate(); err != nil {
+	if err := history.ValidateWithHistory(runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger)); err != nil {
 		return err
 	}
 	if err := retireSemanticPlanningRequestSessions(a, ledger, "input_review_information_supplied"); err != nil {

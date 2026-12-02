@@ -1729,6 +1729,8 @@ type ValidationScratch struct {
 // Budget derivation remains owned by blocks/llm.
 type ProviderCeiling struct {
 	Selection                ProviderInferenceSelection
+	ReasoningDefaultEffort   string   `json:"reasoningDefaultEffort,omitempty"`
+	ReasoningEfforts         []string `json:"reasoningEfforts,omitempty"`
 	ContextWindowTokens      int
 	ProviderMaxOutputTokens  int
 	EffectiveMaxOutputTokens int
@@ -1740,6 +1742,27 @@ type ProviderCeiling struct {
 
 func (c ProviderCeiling) Normalized() ProviderCeiling {
 	c.Selection = c.Selection.Normalized()
+	c.ReasoningDefaultEffort = strings.TrimSpace(c.ReasoningDefaultEffort)
+	if len(c.ReasoningEfforts) > 0 {
+		seen := make(map[string]struct{}, len(c.ReasoningEfforts))
+		normalized := make([]string, 0, len(c.ReasoningEfforts))
+		for _, effort := range c.ReasoningEfforts {
+			effort = strings.TrimSpace(effort)
+			if effort == "" {
+				continue
+			}
+			if _, exists := seen[effort]; exists {
+				continue
+			}
+			seen[effort] = struct{}{}
+			normalized = append(normalized, effort)
+		}
+		if len(normalized) == 0 {
+			c.ReasoningEfforts = nil
+		} else {
+			c.ReasoningEfforts = normalized
+		}
+	}
 	c.CapabilityRevision = strings.TrimSpace(c.CapabilityRevision)
 	c.ConfigurationRevision = strings.TrimSpace(c.ConfigurationRevision)
 	return c
@@ -1749,6 +1772,14 @@ func (c ProviderCeiling) Validate() error {
 	c = c.Normalized()
 	if err := c.Selection.Validate(); err != nil {
 		return fmt.Errorf("provider ceiling selection: %w", err)
+	}
+	if err := validateProviderReasoningEffortValue("provider ceiling default reasoning effort", c.ReasoningDefaultEffort); err != nil {
+		return err
+	}
+	for _, effort := range c.ReasoningEfforts {
+		if err := validateProviderReasoningEffortValue("provider ceiling reasoning effort", effort); err != nil {
+			return err
+		}
 	}
 	if c.ContextWindowTokens <= 0 || c.ProviderMaxOutputTokens <= 0 || c.EffectiveMaxOutputTokens <= 0 || c.MaxInputTokens <= 0 || c.MaxBytes <= 0 {
 		return fmt.Errorf("provider ceiling requires positive token and byte ceilings")
@@ -1769,6 +1800,8 @@ func SameProviderCeiling(left *ProviderCeiling, right *ProviderCeiling) bool {
 	l := left.Normalized()
 	r := right.Normalized()
 	return l.Selection.Same(r.Selection) &&
+		l.ReasoningDefaultEffort == r.ReasoningDefaultEffort &&
+		reflect.DeepEqual(l.ReasoningEfforts, r.ReasoningEfforts) &&
 		l.ContextWindowTokens == r.ContextWindowTokens &&
 		l.ProviderMaxOutputTokens == r.ProviderMaxOutputTokens &&
 		l.EffectiveMaxOutputTokens == r.EffectiveMaxOutputTokens &&

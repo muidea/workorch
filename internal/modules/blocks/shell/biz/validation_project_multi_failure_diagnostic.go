@@ -179,7 +179,7 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	var coveragePackages string
 	if requireBehavior {
 		var err error
-		coveragePackages, err = shellIsolatedCoveragePackages(directory, request.ValidationScopeTargetRefs, "")
+		coveragePackages, err = shellIsolatedCoveragePackages(directory, request.effectiveValidationTargetRefs(), "")
 		if err != nil {
 			return reject(runtimecontract.ValidationDiagnosticSourcesUnavailable, "validation_failure_scope_unavailable", "independent coverage scope could not be compiled")
 		}
@@ -380,7 +380,7 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 	}
 	result.stage = &stage
 	if requireBehavior {
-		output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.ValidationScopeTargetRefs)
+		output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.effectiveValidationTargetRefs())
 		_ = attachShellWorkspaceBehavior(&output, request, directory, coveragePath)
 		after, sourceErr := shellProjectSourceSetHash(directory)
 		if sourceErr != nil || after != original.SourceAfter || len(output.workspaceBehaviorTargetRefs) == 0 || output.workspaceProcessBehaviorError != nil || ctx.Err() != nil {

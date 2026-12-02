@@ -203,7 +203,9 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 		return m.failRuntimeSemanticContract(ctx, aggregate, "semantic_expected_document_invalid", expectedErr.Error(), nil)
 	}
 	if expected.PlanStep == runtimecontract.RuntimeSemanticPlanStepCoverageOrder && ledger.Attempt == 0 {
-		if _, compiled := runtimecontract.CompileRuntimeSingletonCoverageOrder(manifest); compiled {
+		_, singleton := runtimecontract.CompileRuntimeSingletonCoverageOrder(manifest)
+		_, _, retained := runtimecontract.CompileRuntimeRetainedCoverageOrder(manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger))
+		if singleton || retained {
 			if _, hasSession := runtimeCandidateRequestSession(aggregate, ledger.LogicalRequestID); !hasSession {
 				result, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{Kind: runtime.RuntimeInternalEventSemanticSingletonOrderCompiled, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Transaction: &runtime.RuntimeInternalTransactionPayload{LogicalRequestID: ledger.LogicalRequestID}})
 				return result.Aggregate, err

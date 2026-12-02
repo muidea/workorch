@@ -128,7 +128,7 @@ func retireRuntimeImplementationWorkForInformation(a *RuntimeAggregate, resoluti
 		ImplementationWorkResolutionID: resolution.ResolutionID,
 		Snapshot:                       snapshot,
 	}
-	if err := history.Validate(); err != nil {
+	if err := history.ValidateWithHistory(runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger)); err != nil {
 		return err
 	}
 	if err := retireSemanticPlanningRequestSessions(a, ledger, "implementation_work_information_supplied"); err != nil {

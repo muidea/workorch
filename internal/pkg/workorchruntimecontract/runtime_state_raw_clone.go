@@ -260,6 +260,7 @@ func clonePrerequisiteStateRaw(in PrerequisiteState) PrerequisiteState {
 func cloneProviderCeilingRaw(in ProviderCeiling) ProviderCeiling {
 	out := in
 	out.Selection = cloneProviderInferenceSelectionRaw(in.Selection)
+	out.ReasoningEfforts = cloneRuntimeStateRawSlice(in.ReasoningEfforts, func(item string) string { return item })
 	return out
 }
 
@@ -1909,7 +1910,7 @@ func cloneRuntimeSemanticPlanningGenerationRaw(in RuntimeSemanticPlanningGenerat
 func cloneRuntimeSemanticPlanningLedgerRaw(in RuntimeSemanticPlanningLedger) RuntimeSemanticPlanningLedger {
 	out := in
 	out.FailureInputReview = in.FailureInputReview.Clone()
-	out.CompiledOrder = cloneRuntimeStateRawPointer(in.CompiledOrder, func(v RuntimeSemanticCompiledOrder) RuntimeSemanticCompiledOrder { return v })
+	out.CompiledOrder = cloneRuntimeStateRawPointer(in.CompiledOrder, func(v RuntimeSemanticCompiledOrder) RuntimeSemanticCompiledOrder { return v.Clone() })
 	out.CompiledProofBatches = cloneRuntimeStateRawSlice(in.CompiledProofBatches, func(v RuntimeSemanticCompiledProofBatch) RuntimeSemanticCompiledProofBatch { return v })
 	out.Manifest = cloneRuntimeStateRawPointer(in.Manifest, func(item RuntimeSemanticPlanManifest) RuntimeSemanticPlanManifest {
 		return cloneRuntimeSemanticPlanManifestRaw(item)
@@ -2348,7 +2349,7 @@ func clipRuntimeStateRawSliceCap[T any](items []T) []T {
 func SnapshotSemanticPlanningLedgerWithSharedHistory(in RuntimeSemanticPlanningLedger) RuntimeSemanticPlanningLedger {
 	out := in
 	out.FailureInputReview = in.FailureInputReview.Clone()
-	out.CompiledOrder = cloneRuntimeStateRawPointer(in.CompiledOrder, func(v RuntimeSemanticCompiledOrder) RuntimeSemanticCompiledOrder { return v })
+	out.CompiledOrder = cloneRuntimeStateRawPointer(in.CompiledOrder, func(v RuntimeSemanticCompiledOrder) RuntimeSemanticCompiledOrder { return v.Clone() })
 	out.CompiledProofBatches = clipRuntimeStateRawSliceCap(in.CompiledProofBatches)
 	if in.Manifest != nil {
 		manifestCopy := *in.Manifest

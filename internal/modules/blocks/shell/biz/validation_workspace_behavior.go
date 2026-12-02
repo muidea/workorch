@@ -115,7 +115,7 @@ func validateShellExactNativeCheckArgs(request RuntimeCommandRequest, args []str
 		if len(executionDirectories) != 0 {
 			directory = executionDirectories[0]
 		}
-		if inspection := inspectShellNativeValidationChecks(directory, request.ValidationScopeTargetRefs, request.ValidationCheckAttestations); inspection.Code != "" {
+		if inspection := inspectShellNativeValidationChecks(directory, request.effectiveValidationTargetRefs(), request.ValidationCheckAttestations); inspection.Code != "" {
 			return "", fmt.Errorf("isolated validation input precondition failed: %s", inspection.Code)
 		}
 	}
@@ -136,7 +136,7 @@ func prepareShellBehaviorObservation(request RuntimeCommandRequest, args []strin
 		if len(executionDirectories) != 0 {
 			directory = executionDirectories[0]
 		}
-		coveragePackages, err = shellIsolatedCoveragePackages(directory, request.ValidationScopeTargetRefs, pkg)
+		coveragePackages, err = shellIsolatedCoveragePackages(directory, request.effectiveValidationTargetRefs(), pkg)
 		if err != nil {
 			return nil, "", err
 		}
@@ -259,7 +259,7 @@ func attachShellWorkspaceBehavior(output *RuntimeCommandResult, request RuntimeC
 	}
 	observation := output.ValidationObservation
 	observation.ObservationProtocolRef = request.ValidationCheckAttestations[0].ObservationProtocolRef
-	targets, observationErr := shellWorkspaceBehaviorTargets(executionDirectory, coveragePath, request.ValidationScopeTargetRefs)
+	targets, observationErr := shellWorkspaceBehaviorTargets(executionDirectory, coveragePath, request.effectiveValidationTargetRefs())
 	if shellRequiresEntrypointBehavior(request) {
 		targets = canonicalShellBehaviorTargets(append(targets, output.workspaceProcessBehaviorTargetRefs...))
 		if output.workspaceProcessBehaviorError != nil {

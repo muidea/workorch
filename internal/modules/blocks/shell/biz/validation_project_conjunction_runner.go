@@ -92,7 +92,8 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		result, err := finalizeShellResult(output, err)
 		return result, sealShellProjectConjunctionWithProtocol(protocol, nil, nil, nil), err
 	}
-	specs, err := shellProjectExecutionStages(behaviorArgs, pkg, request.ValidationScopeTargetRefs, requireBehavior)
+	effectiveTargets := request.effectiveValidationTargetRefs()
+	specs, err := shellProjectExecutionStages(behaviorArgs, pkg, effectiveTargets, requireBehavior)
 	if err != nil {
 		output.Status, output.FailureCode = "failed", "validation_project_binding_invalid"
 		result, err := finalizeShellResult(output, err)
@@ -105,7 +106,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		if err != nil {
 			code = "validation_execution_sources_unavailable"
 		} else {
-			request.validationNativeSources, request.validationNativeInputs, code = shellProjectExecutionSources(directory, request.ValidationScopeTargetRefs, pkg)
+			request.validationNativeSources, request.validationNativeInputs, code = shellProjectExecutionSources(directory, effectiveTargets, pkg)
 			current, sourceErr := shellProjectSourceSetHash(directory)
 			if code == "" && (sourceErr != nil || current != executionSourceRevision) {
 				code = "validation_execution_sources_changed"
@@ -177,7 +178,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		}
 		if index == len(specs)-1 {
 			if requireBehavior {
-				output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, request.ValidationScopeTargetRefs)
+				output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, effectiveTargets)
 			} else if output.ValidationObservation != nil {
 				output.ValidationObservation.ObservationProtocolRef = protocol
 			}

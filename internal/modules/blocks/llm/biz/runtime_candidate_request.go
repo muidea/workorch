@@ -11,6 +11,75 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+func runtimeReasoningEffortRank(effort string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none":
+		return 0, true
+	case "minimal":
+		return 1, true
+	case "low":
+		return 2, true
+	case "medium":
+		return 3, true
+	case "high":
+		return 4, true
+	case "xhigh":
+		return 5, true
+	case "max":
+		return 6, true
+	case "ultra":
+		return 7, true
+	default:
+		return 0, false
+	}
+}
+
+// resolveRuntimeStageReasoningEffort picks the bounded reasoning effort for a
+// Runtime candidate request strictly within the sealed ProviderCeiling and
+// catalog-allowed efforts. High-complexity code generation, FailureInputReview,
+// and PurposeChoiceOnly preserve the sealed explicit/default selection; low-freedom
+// ordering, validation, assessment, and ordinary proof-batch routing step down to
+// the lowest supported non-"none" tier no higher than the sealed cap.
+func resolveRuntimeStageReasoningEffort(ceiling runtimecontract.ProviderCeiling, request llmmodels.RuntimeCandidateRequest) string {
+	ceiling = ceiling.Normalized()
+	explicit := ceiling.Selection.ReasoningEffort
+	if len(ceiling.ReasoningEfforts) == 0 {
+		return explicit
+	}
+	capEffort := explicit
+	if capEffort == "" {
+		capEffort = ceiling.ReasoningDefaultEffort
+	}
+	capRank, capKnown := runtimeReasoningEffortRank(capEffort)
+	if capEffort == "" || capEffort == "none" || !capKnown {
+		return explicit
+	}
+	highComplexity := (request.DocumentKind == runtimecontract.RuntimeProviderDocumentOperations &&
+		request.CandidateContext.RequiredState == runtimecontract.ConvergenceStateNeedStateChange) ||
+		(request.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan &&
+			(request.SemanticManifest.FailureInputReview != nil ||
+				runtimecontract.RuntimeSemanticPurposeChoice(request.SemanticManifest, request.SemanticContext.PlanStep)))
+	if highComplexity {
+		return explicit
+	}
+	bestEffort := ""
+	bestRank := capRank + 1
+	for _, candidate := range ceiling.ReasoningEfforts {
+		rank, ok := runtimeReasoningEffortRank(candidate)
+		if !ok || rank <= 0 || rank > capRank {
+			continue
+		}
+		if bestEffort == "" || rank < bestRank {
+			bestEffort = candidate
+			bestRank = rank
+		}
+	}
+	if bestEffort != "" {
+		return bestEffort
+	}
+	return explicit
+}
+
 func runtimeProviderRequest(request llmmodels.RuntimeCandidateRequest) (llmmodels.ProviderRequest, error) {
 	switch request.DocumentKind {
 	case runtimecontract.RuntimeProviderDocumentOperations:
@@ -162,7 +231,7 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	providerRequest := llmmodels.ProviderRequest{
 		WorkspaceID: string(candidateContext.WorkspaceID), RunID: string(candidateContext.RunID),
 		StepID: request.Transaction.AuthoritySnapshotID, Kind: "runtime_candidate",
-		ReasoningEffort: ceiling.Selection.ReasoningEffort,
+		ReasoningEffort: resolveRuntimeStageReasoningEffort(*ceiling, request),
 		Schema:          strictSchema,
 		PromptContext: &llmmodels.PromptContext{SchemaVersion: promptVersion, MessageLayout: llmmodels.PromptMessageLayoutSectionsV1, Sections: []llmmodels.PromptSection{
 			{ID: "C0.runtime-candidate-contract", Name: "Runtime candidate contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, SourceRefs: []string{"runtime://candidate-contract"}, Content: catalog},

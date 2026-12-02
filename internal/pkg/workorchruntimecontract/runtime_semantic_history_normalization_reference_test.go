@@ -18,7 +18,7 @@ func referenceSemanticLedgerNormalization(l RuntimeSemanticPlanningLedger) Runti
 		l.Manifest = &value
 	}
 	if l.CompiledOrder != nil {
-		value := *l.CompiledOrder
+		value := l.CompiledOrder.Normalized()
 		l.CompiledOrder = &value
 	}
 	if len(l.CompiledProofBatches) != 0 {

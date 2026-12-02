@@ -21,9 +21,9 @@ const managedValidationSandboxDirectory = "workspace"
 // relative writes are therefore ephemeral and discarded with the session.
 // Symlinks are rejected rather than copied so a workspace link cannot redirect
 // a supposedly non-durable recipe to a host path.
-func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverableDirectory string) (string, error) {
+func ensureManagedValidationScratch(request *RuntimeCommandRequest, deliverableDirectory string) (string, error) {
 	if request == nil || !shellInputHasManagedValidation(*request) {
-		return deliverableDirectory, nil
+		return "", nil
 	}
 	scratch := strings.TrimSpace(request.ValidationScratchDirectory)
 	if scratch == "" {
@@ -41,6 +41,22 @@ func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverable
 	if err := validateManagedValidationScratchPath(deliverableDirectory, scratch); err != nil {
 		return "", err
 	}
+	for _, directory := range []string{filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp"), filepath.Join(scratch, "cache")} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return scratch, nil
+}
+
+func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverableDirectory string) (string, error) {
+	if request == nil || !shellInputHasManagedValidation(*request) {
+		return deliverableDirectory, nil
+	}
+	scratch, err := ensureManagedValidationScratch(request, deliverableDirectory)
+	if err != nil {
+		return "", err
+	}
 	root := filepath.Join(scratch, managedValidationSandboxDirectory)
 	if err := os.RemoveAll(root); err != nil {
 		return "", err
@@ -52,16 +68,16 @@ func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverable
 	if pkg, pkgErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations); pkgErr == nil {
 		isolatedPackage = pkg
 	}
-	inputs, err := copyManagedValidationWorkspaceForPackage(deliverableDirectory, root, isolatedPackage)
+	var inputs []shellValidationCopiedInput
+	if request.validationProjectClosure != nil {
+		inputs, err = copyManagedValidationWorkspaceForClosure(deliverableDirectory, root, *request.validationProjectClosure)
+	} else {
+		inputs, err = copyManagedValidationWorkspaceForPackage(deliverableDirectory, root, isolatedPackage)
+	}
 	if err != nil {
 		return "", err
 	}
 	request.validationCopiedInputs = inputs
-	for _, directory := range []string{filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp"), filepath.Join(scratch, "cache")} {
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			return "", err
-		}
-	}
 	return root, nil
 }
 
@@ -141,47 +157,232 @@ func copyManagedValidationWorkspaceForPackage(source, destination, isolatedPacka
 		if err != nil {
 			return err
 		}
-		fileCount++
-		if fileCount > maxObservedWorkspaceFiles || info.Size() > maxObservedWorkspaceBytes-totalBytes {
-			return fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit")
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: managed validation sandbox rejects workspace symlink or special entry %q", common.ErrInvalidArgument, clean)
 		}
-		target := filepath.Join(destination, rel)
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		input, err := os.Open(path)
+		input, err := copySingleManagedValidationFile(source, destination, clean, info, &fileCount, &totalBytes)
 		if err != nil {
 			return err
 		}
-		output, createErr := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm()&0o777)
-		if createErr != nil {
-			_ = input.Close()
-			return createErr
-		}
-		digest := sha256.New()
-		remaining := maxObservedWorkspaceBytes - totalBytes
-		copied, copyErr := io.Copy(io.MultiWriter(output, digest), io.LimitReader(input, remaining+1))
-		closeOutputErr := output.Close()
-		closeInputErr := input.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if copied > remaining {
-			return fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit during copy")
-		}
-		if closeOutputErr != nil {
-			return closeOutputErr
-		}
-		if closeInputErr != nil {
-			return closeInputErr
-		}
-		totalBytes += copied
-		inputs = append(inputs, shellValidationCopiedInput{TargetRef: clean, ContentHash: hex.EncodeToString(digest.Sum(nil)), Size: copied, Mode: uint32(info.Mode().Perm() & 0o777)})
+		inputs = append(inputs, input)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	return inputs, nil
+}
+
+func copySingleManagedValidationFile(source, destination, clean string, info os.FileInfo, fileCount *int, totalBytes *int64) (shellValidationCopiedInput, error) {
+	*fileCount++
+	if *fileCount > maxObservedWorkspaceFiles || info.Size() > maxObservedWorkspaceBytes-*totalBytes {
+		return shellValidationCopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit")
+	}
+	rel := filepath.FromSlash(clean)
+	target := filepath.Join(destination, rel)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return shellValidationCopiedInput{}, err
+	}
+	input, err := os.Open(filepath.Join(source, rel))
+	if err != nil {
+		return shellValidationCopiedInput{}, err
+	}
+	output, createErr := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm()&0o777)
+	if createErr != nil {
+		_ = input.Close()
+		return shellValidationCopiedInput{}, createErr
+	}
+	digest := sha256.New()
+	remaining := maxObservedWorkspaceBytes - *totalBytes
+	copied, copyErr := io.Copy(io.MultiWriter(output, digest), io.LimitReader(input, remaining+1))
+	closeOutputErr := output.Close()
+	closeInputErr := input.Close()
+	if copyErr != nil {
+		return shellValidationCopiedInput{}, copyErr
+	}
+	if copied > remaining {
+		return shellValidationCopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit during copy")
+	}
+	if closeOutputErr != nil {
+		return shellValidationCopiedInput{}, closeOutputErr
+	}
+	if closeInputErr != nil {
+		return shellValidationCopiedInput{}, closeInputErr
+	}
+	*totalBytes += copied
+	return shellValidationCopiedInput{
+		TargetRef:   clean,
+		ContentHash: hex.EncodeToString(digest.Sum(nil)),
+		Size:        copied,
+		Mode:        uint32(info.Mode().Perm() & 0o777),
+	}, nil
+}
+
+func copyManagedValidationWorkspaceForClosure(source, destination string, closure shellProjectValidationClosure) ([]shellValidationCopiedInput, error) {
+	source, err := filepath.Abs(strings.TrimSpace(source))
+	if err != nil || source == "" {
+		return nil, common.ErrInvalidArgument
+	}
+	inputs := make([]shellValidationCopiedInput, 0)
+	seen := make(map[string]struct{})
+	var fileCount int
+	var totalBytes int64
+
+	copyExactRef := func(clean string) error {
+		clean = filepath.ToSlash(filepath.Clean(clean))
+		if clean == "" || clean == "." || !filepath.IsLocal(clean) || managedValidationSandboxPathExcluded(clean) {
+			return nil
+		}
+		if _, dup := seen[clean]; dup {
+			return nil
+		}
+		parts := strings.Split(clean, "/")
+		cur := source
+		for idx, part := range parts {
+			cur = filepath.Join(cur, part)
+			info, statErr := os.Lstat(cur)
+			if statErr != nil {
+				return statErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("%w: managed validation sandbox rejects workspace symlink %q", common.ErrInvalidArgument, clean)
+			}
+			if idx < len(parts)-1 {
+				if !info.IsDir() {
+					return fmt.Errorf("%w: managed validation sandbox rejects special workspace entry %q", common.ErrInvalidArgument, clean)
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%w: managed validation sandbox rejects special workspace entry %q", common.ErrInvalidArgument, clean)
+			}
+			input, copyErr := copySingleManagedValidationFile(source, destination, clean, info, &fileCount, &totalBytes)
+			if copyErr != nil {
+				return copyErr
+			}
+			seen[clean] = struct{}{}
+			inputs = append(inputs, input)
+		}
+		return nil
+	}
+
+	copyTree := func(relDir string) error {
+		targetDir := filepath.Join(source, filepath.FromSlash(relDir))
+		return filepath.WalkDir(targetDir, func(current string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			rel, relErr := filepath.Rel(source, current)
+			if relErr != nil || rel == "." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return common.ErrInvalidArgument
+			}
+			clean := filepath.ToSlash(filepath.Clean(rel))
+			if entry.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("%w: managed validation sandbox rejects workspace symlink %q", common.ErrInvalidArgument, clean)
+			}
+			if entry.IsDir() {
+				if managedValidationSandboxPathExcluded(clean) {
+					return filepath.SkipDir
+				}
+				return os.MkdirAll(filepath.Join(destination, rel), 0o755)
+			}
+			if managedValidationSandboxPathExcluded(clean) {
+				return nil
+			}
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("%w: managed validation sandbox rejects special workspace entry %q", common.ErrInvalidArgument, clean)
+			}
+			if _, dup := seen[clean]; dup {
+				return nil
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				return infoErr
+			}
+			input, copyErr := copySingleManagedValidationFile(source, destination, clean, info, &fileCount, &totalBytes)
+			if copyErr != nil {
+				return copyErr
+			}
+			seen[clean] = struct{}{}
+			inputs = append(inputs, input)
+			return nil
+		})
+	}
+
+	if err := copyExactRef("go.mod"); err != nil {
+		return nil, err
+	}
+	if _, sumErr := os.Lstat(filepath.Join(source, "go.sum")); sumErr == nil || !os.IsNotExist(sumErr) {
+		if err := copyExactRef("go.sum"); err != nil {
+			return nil, err
+		}
+	}
+	if err := copyTree(closure.IsolatedPackage); err != nil {
+		return nil, err
+	}
+	for _, pkgDir := range closure.PackageDirs {
+		if managedValidationSandboxPathExcluded(pkgDir) {
+			return nil, fmt.Errorf("%w: closure package directory %q is excluded", common.ErrInvalidArgument, pkgDir)
+		}
+		absDir := source
+		if pkgDir != "." {
+			absDir = filepath.Join(source, filepath.FromSlash(pkgDir))
+			if info, statErr := os.Lstat(absDir); statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("%w: closure package directory unavailable %q", common.ErrInvalidArgument, pkgDir)
+			}
+			if mkErr := os.MkdirAll(filepath.Join(destination, filepath.FromSlash(pkgDir)), 0o755); mkErr != nil {
+				return nil, mkErr
+			}
+		}
+		entries, readErr := os.ReadDir(absDir)
+		if readErr != nil {
+			return nil, readErr
+		}
+		for _, entry := range entries {
+			clean := entry.Name()
+			if pkgDir != "." {
+				clean = pkgDir + "/" + clean
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("%w: managed validation sandbox rejects workspace symlink %q", common.ErrInvalidArgument, clean)
+			}
+			if entry.IsDir() {
+				if entry.Name() == "testdata" {
+					if err := copyTree(clean); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+			if managedValidationSandboxPathExcluded(clean) {
+				continue
+			}
+			if !entry.Type().IsRegular() {
+				return nil, fmt.Errorf("%w: managed validation sandbox rejects special workspace entry %q", common.ErrInvalidArgument, clean)
+			}
+			if _, dup := seen[clean]; dup {
+				continue
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				return nil, infoErr
+			}
+			input, copyErr := copySingleManagedValidationFile(source, destination, clean, info, &fileCount, &totalBytes)
+			if copyErr != nil {
+				return nil, copyErr
+			}
+			seen[clean] = struct{}{}
+			inputs = append(inputs, input)
+		}
+	}
+	for _, extraRef := range closure.ExtraFiles {
+		if err := copyExactRef(extraRef); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(inputs, func(i, j int) bool {
+		return inputs[i].TargetRef < inputs[j].TargetRef
+	})
 	return inputs, nil
 }
 

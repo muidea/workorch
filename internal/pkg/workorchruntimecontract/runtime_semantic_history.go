@@ -150,7 +150,7 @@ func (l RuntimeSemanticPlanningLedger) AppendHistory(g RuntimeSemanticPlanningGe
 	if err := l.ValidateHistoryStorage(); err != nil {
 		return RuntimeSemanticPlanningLedger{}, err
 	}
-	if err := g.Validate(); err != nil {
+	if err := g.ValidateWithHistory(CollectRuntimeSemanticPlanningHistory(l)); err != nil {
 		return RuntimeSemanticPlanningLedger{}, err
 	}
 	if len(l.History) == RuntimeSemanticPlanningHistoryLimit {

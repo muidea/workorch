@@ -20,20 +20,24 @@ func (s ProviderInferenceSelection) Normalized() ProviderInferenceSelection {
 	return s
 }
 
+func validateProviderReasoningEffortValue(label, effort string) error {
+	if len(effort) > 64 {
+		return fmt.Errorf("%s exceeds 64 bytes", label)
+	}
+	for _, value := range effort {
+		if unicode.IsSpace(value) || unicode.IsControl(value) {
+			return fmt.Errorf("%s contains whitespace or control characters", label)
+		}
+	}
+	return nil
+}
+
 func (s ProviderInferenceSelection) Validate() error {
 	s = s.Normalized()
 	if err := s.Target.Validate(); err != nil {
 		return fmt.Errorf("provider inference selection target: %w", err)
 	}
-	if len(s.ReasoningEffort) > 64 {
-		return fmt.Errorf("provider inference selection reasoning effort exceeds 64 bytes")
-	}
-	for _, value := range s.ReasoningEffort {
-		if unicode.IsSpace(value) || unicode.IsControl(value) {
-			return fmt.Errorf("provider inference selection reasoning effort contains whitespace or control characters")
-		}
-	}
-	return nil
+	return validateProviderReasoningEffortValue("provider inference selection reasoning effort", s.ReasoningEffort)
 }
 
 func (s ProviderInferenceSelection) Same(other ProviderInferenceSelection) bool {

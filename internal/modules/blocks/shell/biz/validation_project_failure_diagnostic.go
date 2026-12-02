@@ -90,7 +90,7 @@ func runShellProjectFailureDiagnostic(ctx context.Context, directory string, env
 	attachShellValidationObservation(&output, "go", spec.Args, request.ValidationRecipeID, true)
 	attachShellNativeExecutionFacts(&output, stage)
 	attachShellValidationCheckFailures(&output, request)
-	output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, env, request.ValidationScopeTargetRefs)
+	output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, env, request.effectiveValidationTargetRefs())
 	_ = attachShellWorkspaceBehavior(&output, request, directory, coveragePath)
 	if output.ValidationObservation == nil || output.ValidationObservation.ValidateFailureDetails() != nil || len(output.ValidationObservation.CheckFailures) == 0 || output.ValidationObservation.FailureDetailsTruncated || len(output.workspaceBehaviorTargetRefs) == 0 || ctx.Err() != nil {
 		return stage, nil

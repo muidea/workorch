@@ -42,7 +42,7 @@ func prepareShellProcessBehavior(request RuntimeCommandRequest, directory string
 	if !shellRequiresEntrypointBehavior(request) || !shellRequiresWorkspaceBehavior(request) {
 		return "", nil
 	}
-	if inspection := inspectShellNativeValidationChecks(directory, request.ValidationScopeTargetRefs, request.ValidationCheckAttestations); inspection.Code != "" {
+	if inspection := inspectShellNativeValidationChecks(directory, request.effectiveValidationTargetRefs(), request.ValidationCheckAttestations); inspection.Code != "" {
 		return "", fmt.Errorf("native entrypoint input is not ready: %s", inspection.Code)
 	}
 	directory, err := os.MkdirTemp(request.ValidationScratchDirectory, "process-behavior-")

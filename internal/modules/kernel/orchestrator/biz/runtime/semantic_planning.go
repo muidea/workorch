@@ -1055,8 +1055,18 @@ func (c *planningTransactionComponent) compileSingletonSemanticOrder(ctx context
 	if ledger.Manifest == nil || ledger.LogicalRequestID != logical {
 		return RuntimeAggregate{}, common.ErrConflict
 	}
-	order, ok := runtimecontract.CompileRuntimeSingletonCoverageOrder(*ledger.Manifest)
-	if !ok || ledger.Attempt != 0 {
+	order, singleton := runtimecontract.CompileRuntimeSingletonCoverageOrder(*ledger.Manifest)
+	var compiledOrder *runtimecontract.RuntimeSemanticCompiledOrder
+	if singleton {
+		compiledOrder = runtimecontract.NewRuntimeSemanticCompiledOrder(*ledger.Manifest, order)
+	} else {
+		var retained bool
+		order, compiledOrder, retained = runtimecontract.CompileRuntimeRetainedCoverageOrder(*ledger.Manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger))
+		if !retained {
+			return RuntimeAggregate{}, common.ErrConflict
+		}
+	}
+	if ledger.Attempt != 0 {
 		return RuntimeAggregate{}, common.ErrConflict
 	}
 	if ledger.CompiledOrder != nil {
@@ -1071,7 +1081,7 @@ func (c *planningTransactionComponent) compileSingletonSemanticOrder(ctx context
 	if err != nil {
 		return RuntimeAggregate{}, err
 	}
-	ledger.CompiledOrder = runtimecontract.NewRuntimeSemanticCompiledOrder(*ledger.Manifest, order)
+	ledger.CompiledOrder = compiledOrder
 	return c.commitSemanticPlanningMutation(ctx, transaction, changed)
 }
 

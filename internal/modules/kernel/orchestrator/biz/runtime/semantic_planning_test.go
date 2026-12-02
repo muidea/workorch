@@ -2717,6 +2717,197 @@ func TestRuntimeSemanticSingletonOrderCompilesWithoutProviderCredit(t *testing.T
 	}
 }
 
+func TestRuntimeSemanticRetainedOrderCompilesWithoutProviderCredit(t *testing.T) {
+	repository := &controllerRepository{}
+	controller, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := controllerFacts()
+	items := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-a", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-a", TargetText: "alpha", Order: 1},
+		{ID: "cwi-b", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-b", TargetText: "beta", Order: 2},
+		{ID: "cwi-c", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-c", TargetText: "gamma", Order: 3},
+	}
+	facts.Slices = []runtimecontract.RuntimeAcceptanceSlice{{
+		ID: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-a", "cwi-b", "cwi-c"},
+	}}
+	facts.DefinitionSeed.CoverageItems = items
+	facts.DefinitionSeed.Slices = facts.Slices
+	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+	facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{
+		{ID: "cwi-a", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-a", TargetText: "alpha", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning, FocusID: "focus-cwi-a"},
+		{ID: "cwi-b", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-b", TargetText: "beta", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning, FocusID: "focus-cwi-b"},
+		{ID: "cwi-c", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-c", TargetText: "gamma", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning, FocusID: "focus-cwi-c"},
+	}
+	facts.Focus = runtimecontract.CoverageFocus{
+		ID: "focus-cwi-a", SliceID: "slice-1", AssessmentScope: "dodItem", AssessmentID: "dod-a", AssessmentText: "alpha",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-a"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, RequireAssessment: true,
+		AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"},
+		EvidenceDeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-a"),
+	}
+	focusB := runtimecontract.CoverageFocus{
+		ID: "focus-cwi-b", SliceID: "slice-1", AssessmentScope: "dodItem", AssessmentID: "dod-b", AssessmentText: "beta",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-b"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, RequireAssessment: true,
+		AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"},
+		EvidenceDeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-b"),
+	}
+	focusC := runtimecontract.CoverageFocus{
+		ID: "focus-cwi-c", SliceID: "slice-1", AssessmentScope: "dodItem", AssessmentID: "dod-c", AssessmentText: "gamma",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-c"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, RequireAssessment: true,
+		AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"},
+		EvidenceDeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-c"),
+	}
+	facts.RemainingFocuses = []runtimecontract.CoverageFocus{focusB, focusC}
+	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
+	catalog, prerequisite, observation := semanticPlanningCatalogFixture()
+	facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{catalog}
+	facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{observation}
+	facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{prerequisite}
+	a, err := controller.initialize(context.Background(), facts, controllerDefinition(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestAll, err := CompileRuntimeSemanticManifest(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorOrder := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion:      runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       manifestAll.Hash,
+		DefinitionSeedHash: manifestAll.DefinitionSeedHash,
+		PlanStep:           runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{"cwi-c", "cwi-a", "cwi-b"},
+	}
+	ctx := context.Background()
+	scope := RuntimeInternalEventScope{WorkspaceID: a.Facts.WorkspaceID, RunID: a.Facts.RunID}
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticPlanRequestStarted, Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{SemanticManifest: &manifestAll, StablePrefixHash: "prefix-prior", LogicalRequestID: "req-prior"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evalRes, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticPlanEvaluated, Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{SemanticDocument: &priorOrder, LogicalRequestID: "req-prior"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retire gen-0 via catalog invalidation; retained_ordinary_order compiles next generation with 0 provider sessions.
+	retired := evalRes.Aggregate
+	expectedRev := retired.StateRevision
+	if err := retireSemanticPlanningGeneration(&retired, runtimecontract.RuntimeSemanticPlanningRetirementCatalogRefresh, []RuntimeSemanticCatalogFreshnessGap{{PrerequisiteID: prerequisite.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	retired.SemanticPlanning.Phase = runtimecontract.RuntimeSemanticPlanningRequired
+	retired.StateRevision++
+	if err := repository.Save(ctx, retired, expectedRev); err != nil {
+		t.Fatal(err)
+	}
+	retainedManifest, err := CompileRuntimeSemanticManifest(retired)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(retired): %v", err)
+	}
+
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticPlanRequestStarted, Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{SemanticManifest: &retainedManifest, StablePrefixHash: "prefix-retained", LogicalRequestID: "req-retained"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	compiledRes, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticSingletonOrderCompiled, Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{LogicalRequestID: "req-retained"},
+	})
+	if err != nil {
+		t.Fatalf("retained order compilation failed: %v", err)
+	}
+	compiled := compiledRes.Aggregate
+	if compiled.SemanticPlanning.CompiledOrder == nil || compiled.SemanticPlanning.CompiledOrder.Rule != "retained_ordinary_order" {
+		t.Fatalf("unexpected CompiledOrder: %+v", compiled.SemanticPlanning.CompiledOrder)
+	}
+	if !reflect.DeepEqual(compiled.SemanticPlanning.CoverageOrderDocument.CoverageOrder, []common.CoverageWorkItemID{"cwi-c", "cwi-a", "cwi-b"}) {
+		t.Fatalf("projected CoverageOrder = %v, want [cwi-c cwi-a cwi-b]", compiled.SemanticPlanning.CoverageOrderDocument.CoverageOrder)
+	}
+	if len(compiled.CandidateRequestSessions) != 0 || !reflect.DeepEqual(compiled.ExecutionBudget, retired.ExecutionBudget) || len(compiled.OperationReceipts) != 0 {
+		t.Fatal("retained order compilation fabricated provider/budget/receipt credit")
+	}
+	saves := repository.saves
+	replay, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticSingletonOrderCompiled, Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{LogicalRequestID: "req-retained"},
+	})
+	if err != nil || replay.Aggregate.StateRevision != compiled.StateRevision || repository.saves != saves {
+		t.Fatalf("retained order replay mutated state: saves %d->%d err=%v", saves, repository.saves, err)
+	}
+
+	// Prior order missing an open CWI in current manifest must reject compiler compilation and require fresh LLM coverage_order.
+	incompleteRepo := &controllerRepository{}
+	incompleteController, err := NewRuntimeController(incompleteRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incompleteAgg, err := incompleteController.initialize(ctx, facts, controllerDefinition(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialManifest := manifestAll.Clone()
+	partialManifest.CoverageItems = manifestAll.CoverageItems[:2]
+	partialManifest.ProofObligations = manifestAll.ProofObligations[:2]
+	partialManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(partialManifest)
+	partialOrder := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion:      runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       partialManifest.Hash,
+		DefinitionSeedHash: partialManifest.DefinitionSeedHash,
+		PlanStep:           runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{"cwi-b", "cwi-a"},
+	}
+	incompleteAgg.SemanticPlanning.History = []runtimecontract.RuntimeSemanticPlanningGeneration{{
+		RetiredAtStateRevision: 1,
+		Reason:                 runtimecontract.RuntimeSemanticPlanningRetirementCatalogRefresh,
+		InvalidationSignatures: []string{"sig-partial"},
+		PrerequisiteIDs:        []string{prerequisite.ID},
+		Snapshot: runtimecontract.RuntimeSemanticPlanningLedger{
+			SchemaVersion:         runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:                 runtimecontract.RuntimeSemanticPlanningOrderAccepted,
+			DefinitionSeedHash:    partialManifest.DefinitionSeedHash,
+			Manifest:              &partialManifest,
+			StablePrefixHash:      "prefix-partial",
+			LogicalRequestID:      "req-partial",
+			CoverageOrderDocument: &partialOrder,
+			Document:              &partialOrder,
+			DocumentHash:          runtimecontract.StableRuntimeSemanticPlanDocumentHash(partialOrder),
+			PendingCoverageIDs:    []common.CoverageWorkItemID{"cwi-b", "cwi-a"},
+		},
+	}}
+	incRev := incompleteAgg.StateRevision
+	incompleteAgg.StateRevision++
+	if err := incompleteRepo.Save(ctx, incompleteAgg, incRev); err != nil {
+		t.Fatal(err)
+	}
+	incManifest, err := CompileRuntimeSemanticManifest(incompleteAgg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incScope := RuntimeInternalEventScope{WorkspaceID: incompleteAgg.Facts.WorkspaceID, RunID: incompleteAgg.Facts.RunID}
+	if _, err := incompleteController.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticPlanRequestStarted, Scope: incScope,
+		Transaction: &RuntimeInternalTransactionPayload{SemanticManifest: &incManifest, StablePrefixHash: "prefix-unseen", LogicalRequestID: "req-unseen"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := incompleteController.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticSingletonOrderCompiled, Scope: incScope,
+		Transaction: &RuntimeInternalTransactionPayload{LogicalRequestID: "req-unseen"},
+	}); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("expected ErrConflict when unseen CWI requires fresh semantic ordering, got %v", err)
+	}
+}
+
 func TestRuntimeSemanticSingletonProofBatchCompilesInOneCASWithoutProviderCredit(t *testing.T) {
 	repo := &controllerRepository{}
 	controller, err := NewRuntimeController(repo)

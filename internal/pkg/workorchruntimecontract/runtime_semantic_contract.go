@@ -3009,7 +3009,7 @@ func (l RuntimeSemanticPlanningLedger) normalizedForValidationWithPreimage(sessi
 		l.Manifest = &value
 	}
 	if l.CompiledOrder != nil {
-		value := *l.CompiledOrder
+		value := l.CompiledOrder.Normalized()
 		l.CompiledOrder = &value
 	}
 	if len(l.CompiledProofBatches) != 0 && (prev == nil || !runtimeRawEqual(l.CompiledProofBatches, prev.CompiledProofBatches)) {
@@ -3310,7 +3310,17 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 		}
 	}
 	sameManifest := prev != nil && l.Manifest != nil && prev.Manifest != nil && runtimeRawEqual(l.Manifest, prev.Manifest)
+	if raw.CompiledOrder != nil && l.CompiledOrder != nil && len(raw.CompiledOrder.SourceCoverageOrder) != len(l.CompiledOrder.SourceCoverageOrder) {
+		return fmt.Errorf("compiled semantic order contains duplicate or empty source coverage order")
+	}
 	if err := l.CompiledOrder.Validate(l.Manifest, l.CoverageOrderDocument); err != nil {
+		return err
+	}
+	compiledOrderHistory := precedingHistory
+	if len(allHistory) > 0 {
+		compiledOrderHistory = allHistory
+	}
+	if err := ValidateCompiledOrderProvenance(l.CompiledOrder, compiledOrderHistory); err != nil {
 		return err
 	}
 	var orderHash string
