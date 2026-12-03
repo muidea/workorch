@@ -456,3 +456,49 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 		}
 	}
 }
+
+func TestPostTerminalDeliveryConflictGuidancePreservesStablePrefixHash(t *testing.T) {
+	baseReq := runtimeInputReviewProviderFixture(t)
+	baseRendered, err := runtimeProviderRequest(baseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deferredReq := runtimeInputReviewProviderFixture(t)
+	m := &deferredReq.SemanticManifest
+	obligation := &m.ProofObligations[0]
+	rule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref: "template-final-result-summary", Kind: runtimecontract.RuntimeLineageTerminalResultIndex,
+		ConsumptionPoint: runtimecontract.RuntimeProofPhasePostTerminalDelivery, TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+	}
+	obligation.LineageAssertions = []runtimecontract.RuntimeLineageAssertionRule{rule}
+	assertions, err := runtimecontract.CompileRuntimeLineageAssertions(obligation.LineageAssertions, obligation.DeclarationRef, m.CoverageItems[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirement := obligation.ValidationProofRequirement
+	requirement.LineageAssertions = assertions
+	requirement.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(*requirement)
+	catalog := &m.OwnerCatalogs[0]
+	binding := &catalog.ValidationSurfaces[0].ProofRequirementBindings[0]
+	binding.RequirementHash = requirement.Hash
+	binding.InputReview.ProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	binding.InputReview.LineageAssertions = append([]runtimecontract.RuntimeLineageAssertion(nil), assertions...)
+	binding.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, *binding)
+	catalog.ValidationRecipes = []runtimecontract.RuntimeValidationRecipe{{ID: binding.ValidationRecipeID, AdapterRef: "owner/composite-review", Command: "check", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}}
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*catalog)
+	m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(*m)
+	refreshSemanticProgressForTest(t, &deferredReq)
+
+	deferredRendered, err := runtimeProviderRequest(deferredReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseRendered.ContextBudget.CachePlan.StablePrefixHash != deferredRendered.ContextBudget.CachePlan.StablePrefixHash {
+		t.Fatalf("post_terminal_delivery binding changed StablePrefixHash: base=%s deferred=%s",
+			baseRendered.ContextBudget.CachePlan.StablePrefixHash, deferredRendered.ContextBudget.CachePlan.StablePrefixHash)
+	}
+	authority := mustParseSemanticC3(t, deferredRendered.PromptContext)
+	if !strings.Contains(authority.OutputInstruction, "MUST be judged conflict (never consistent)") {
+		t.Fatalf("missing bidirectional post_terminal_delivery conflict instruction: %s", authority.OutputInstruction)
+	}
+}

@@ -1664,6 +1664,7 @@ func cloneRuntimeProspectiveTargetSatisfactionConstraintRaw(in RuntimeProspectiv
 func cloneRuntimeValidationProofPreparationRaw(in RuntimeValidationProofPreparation) RuntimeValidationProofPreparation {
 	out := in
 	out.SourceObligationChecks = CloneRuntimeSourceObligationChecks(in.SourceObligationChecks)
+	out.LineageAssertions = cloneRuntimeStateRawSlice(in.LineageAssertions, func(assertion RuntimeLineageAssertion) RuntimeLineageAssertion { return assertion })
 	out.OriginalDiagnostic = in.OriginalDiagnostic.CloneOriginal()
 	out.CheckAttestations = cloneRuntimeStateRawSlice(in.CheckAttestations, func(value RuntimeValidationCheckAttestationBinding) RuntimeValidationCheckAttestationBinding {
 		return value

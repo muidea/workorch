@@ -2,6 +2,7 @@ package bootstrapcompiler
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -239,9 +240,19 @@ func runtimeCoverageHasBootstrapArtifact(items []resolvedCoverageItem) bool {
 }
 
 func assignRuntimeCoverageBuckets(resolved []resolvedCoverageItem, groups []runtimecontract.RuntimeAcceptanceSliceGroupPolicy) ([]coverageSliceBucket, error) {
+	matchOrder := make([]int, len(groups))
+	for i := range groups {
+		matchOrder[i] = i
+	}
+	// Match narrower selectors (requirement IDs, evidence roles) before broad
+	// scopes/kinds, then emit non-empty buckets in ascending group.Priority order.
+	sort.SliceStable(matchOrder, func(i, j int) bool {
+		return acceptanceSliceGroupSpecificityRank(groups[matchOrder[i]]) < acceptanceSliceGroupSpecificityRank(groups[matchOrder[j]])
+	})
 	assigned := make([]bool, len(resolved))
-	buckets := make([]coverageSliceBucket, 0, len(groups))
-	for _, group := range groups {
+	matched := make([]coverageSliceBucket, len(groups))
+	for _, groupIdx := range matchOrder {
+		group := groups[groupIdx]
 		bucket := coverageSliceBucket{group: group}
 		for idx, item := range resolved {
 			if !assigned[idx] && matchAcceptanceSliceGroup(group, item.unit.sourceScope, item.unit.sourceID, item.policy) {
@@ -249,16 +260,33 @@ func assignRuntimeCoverageBuckets(resolved []resolvedCoverageItem, groups []runt
 				bucket.items = append(bucket.items, item)
 			}
 		}
-		if len(bucket.items) != 0 {
-			buckets = append(buckets, bucket)
-		}
+		matched[groupIdx] = bucket
 	}
 	for idx, ok := range assigned {
 		if !ok {
 			return nil, fmt.Errorf("coverage item %s/%s matched no acceptance slice group", resolved[idx].unit.sourceScope, resolved[idx].unit.sourceID)
 		}
 	}
+	buckets := make([]coverageSliceBucket, 0, len(groups))
+	for _, bucket := range matched {
+		if len(bucket.items) != 0 {
+			buckets = append(buckets, bucket)
+		}
+	}
 	return buckets, nil
+}
+
+func acceptanceSliceGroupSpecificityRank(group runtimecontract.RuntimeAcceptanceSliceGroupPolicy) int {
+	if group.Match.All {
+		return 3
+	}
+	if len(group.Match.SourceRequirementIDs) > 0 {
+		return 0
+	}
+	if len(group.Match.EvidenceRoles) > 0 {
+		return 1
+	}
+	return 2
 }
 
 func compileRuntimeCoverageBuckets(buckets []coverageSliceBucket, policy runtimecontract.RuntimeAcceptanceSlicePolicy) (CoverageCompilation, error) {

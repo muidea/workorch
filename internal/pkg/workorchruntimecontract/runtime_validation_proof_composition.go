@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 const RuntimeDefinitionAssessmentConsumer = "definition_assessment"
@@ -29,11 +31,14 @@ func RuntimeValidationProofConsumerRefs(subject RuntimeValidationInputReviewSubj
 }
 
 func validateRuntimeValidationCompositionSubject(subject RuntimeValidationInputReviewSubject, binding RuntimeValidationProofRequirementBinding) error {
+	return validateRuntimeCompositionLineageAssertions(subject.LineageAssertions, binding.CoverageWorkItemID, binding.DeclarationRef)
+}
 
-	if err := ValidateRuntimeLineageAssertions(subject.LineageAssertions, binding.CoverageWorkItemID, binding.DeclarationRef); err != nil {
+func validateRuntimeCompositionLineageAssertions(assertions []RuntimeLineageAssertion, coverageID common.CoverageWorkItemID, declarationRef string) error {
+	if err := ValidateRuntimeLineageAssertions(assertions, coverageID, declarationRef); err != nil {
 		return err
 	}
-	for _, assertion := range subject.LineageAssertions {
+	for _, assertion := range assertions {
 		if !boundedValidationExecutionRef(assertion.Rule.Ref, 512) {
 			return fmt.Errorf("composition requires bounded provider-safe consumer references")
 		}

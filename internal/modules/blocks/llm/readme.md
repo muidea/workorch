@@ -502,3 +502,4 @@ input 由 frozen diagnosticSources 中的 sourceIndex 解析到原 sourceRef 后
 在 C3 语义输出指令（`PurposeChoiceOnly` 与 `ProofBatch` 的 `inputRevision` 路径，不改动 C0 合同段以保持 `C0～C2`
 `stablePrefixHash` 固定）中，明确要求模型在同一 `inputRevision` 针对同一输入目标报告多项 `conflict` 或结构诊断时，
 在 `MaxPostimageBytes` 约束内一次性整合修正全部已报告问题，不逐条拆分成多轮碎片化微修。
+`validationProofPreparations` 通过统一 `runtimePreparationProofProjection` helper 同步把 `ProofRequirementPreparation.LineageAssertions` 与 `ProofResponsibilities` 投影到易变 C3（`C0～C2` 与零 assertion 旧请求完全不变），且 `runtimeSemanticInputObligationsInstruction` 与 `FailureInputReview` 指令共同维护双向 `post_terminal_delivery` 规则：普通测试不得提前断言尚未产生的 `post_terminal_delivery` 终态产物必须当前已存在，出现此类越权断言时评审必须判为 `conflict` 以触发输入修正（`runtime_preparation_content_test.go`、`runtime_input_review_projection_test.go`、`runtime_failure_input_review_test.go`）。

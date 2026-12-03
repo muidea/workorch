@@ -2407,3 +2407,8 @@ refreshed catalog satisfies the current focus. Superseded
 `semantic_catalog_focus_scope_mismatch` invalidations do not permanently retire
 an observation on an unchanged workspace tree when focus returns to an earlier
 scope, while real stale and receipt invalidations remain strictly enforced.
+
+### 规范队列推进与 `输出 → 验证 → 收口 → 回归` 闭环
+
+- `handoffHistoricalBehaviorFocus`（SM-2）在历史行为前驱退出执行队列时，仅解锁 `AcceptanceCoverageWorkItemID` 资格并按 `RemainingFocuses` 原规范队列顺序选取第一个就绪焦点（避免跨过更早的叶子验证切片直接跳到尾部模板收口切片）；仅当双 CWI 等无更早就绪焦点时才直接接续 `consumer`（`historical_behavior_transition_test.go`）。
+- 与 `bootstrapcompiler.assignRuntimeCoverageBuckets` 的 specificity 优先匹配 + `group.Priority` 升序输出配合，形成 `primary_state_change(10) → direct_validation(20) → template_closeout(25) → supplemental_evidence(30) → version_control_snapshot(40) → SM-4 post_terminal_delivery` 有序闭环；`RuntimeValidationProofPreparation.LineageAssertions` 纳入 `RuntimeOperationAdmissibility` 校验与 snapshot identity（空集保持旧 JSON/hash），打通测试生成到输入/失败重审的唯一 `post_terminal_delivery` 阶段合同。

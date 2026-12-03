@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -294,5 +295,232 @@ func TestHistoricalAcceptanceRevocationLeavesBehaviorOutsideExecutionQueue(t *te
 	}
 	if got := runtimecontract.RuntimeCWIsEligibleForPlanning(aggregate.Facts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"acceptance"}) {
 		t.Fatalf("revoked history reentered planning instead of exact acceptance source: %v", got)
+	}
+}
+
+func TestHistoricalBehaviorHandoffAdvancesToEarlierReadyLeafBeforeConsumer(t *testing.T) {
+	aggregate := historicalBehaviorProjectionFixture(t)
+	inventory := aggregate.Facts.DefinitionSeed.SourceObligations.Clone()
+	inventory.Sources = append(inventory.Sources, runtimecontract.RuntimeDefinitionSource{CandidateItemRef: "leaf", ItemRef: "formal-leaf", SourceScope: "dodItem", SourceID: "leaf", Text: "先验证业务叶子"})
+	inventory.Obligations = append(inventory.Obligations, runtimecontract.RuntimeSourceObligation{ID: "leaf-obligation", RequirementID: "requirement", DoDItemRefs: []string{"leaf"}, Text: "叶子业务准则"})
+	inventory.Verifications = append(inventory.Verifications, runtimecontract.RuntimeSourceVerification{ID: "leaf-check", ObligationID: "leaf-obligation", Declaration: "叶子业务验证", ProfileID: "profile", EvidenceRequirementID: "leaf", Scope: "dodItem"})
+	inventory = inventory.WithHash()
+	items := runtimecontract.NormalizeRuntimeCoverageItems(aggregate.Facts.DefinitionSeed.CoverageItems)
+	items = append(items, runtimecontract.RuntimeCoverageItem{ID: "leaf", SourceScope: "dodItem", SourceID: "leaf", TargetText: "先验证业务叶子"})
+	items, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(inventory, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range items {
+		items[index].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(inventory, items[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	aggregate.Facts.DefinitionSeed.CoverageItems = items
+	aggregate.Facts.DefinitionSeed.SourceObligations = &inventory
+	rows := runtimecontract.InitialRuntimeCoverageFacts(items)
+	for index := range rows {
+		switch rows[index].ID {
+		case "history":
+			original := runtimeCoverageByID(aggregate.Facts.Coverage)["history"]
+			rows[index].FocusID, rows[index].CurrentBindingRef, rows[index].BindingLineage = original.FocusID, original.CurrentBindingRef, original.BindingLineage
+			rows[index].CWIConvergenceState, rows[index].HistoricalBehavior = original.CWIConvergenceState, original.HistoricalBehavior
+			for _, item := range items {
+				if item.ID == "history" {
+					rows[index].HistoricalBehavior.Source = *item.HistoricalAcceptance
+				}
+			}
+		case "leaf":
+			rows[index].FocusID, rows[index].CWIConvergenceState = "leaf-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+		case "acceptance":
+			rows[index].FocusID, rows[index].CWIConvergenceState = "acceptance-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+		}
+	}
+	aggregate.Facts.Coverage = rows
+	// Place leaf ahead of consumer in canonical RemainingFocuses, mirroring user -> template order.
+	aggregate.Facts.RemainingFocuses = []runtimecontract.CoverageFocus{
+		{ID: "leaf-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"leaf"}},
+		{ID: "acceptance-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"acceptance"}},
+	}
+
+	changed, err := handoffHistoricalBehaviorFocus(&aggregate)
+	if err != nil || !changed {
+		t.Fatalf("handoff failed: changed=%v err=%v", changed, err)
+	}
+	if aggregate.Facts.Focus.ID != "leaf-focus" {
+		t.Fatalf("focus = %q, want leaf-focus before consumer", aggregate.Facts.Focus.ID)
+	}
+	if len(aggregate.Facts.RemainingFocuses) != 1 || aggregate.Facts.RemainingFocuses[0].ID != "acceptance-focus" {
+		t.Fatalf("remaining focuses = %+v, want [acceptance-focus]", aggregate.Facts.RemainingFocuses)
+	}
+	if !slices.Contains(runtimecontract.RuntimeCWIsEligibleForPlanning(aggregate.Facts), "acceptance") {
+		t.Fatal("advancing to earlier leaf dropped unlocked consumer eligibility")
+	}
+}
+
+func TestHistoricalBehaviorHandoffRejectsMissingOrDuplicateConsumerWhenEarlierLeafReady(t *testing.T) {
+	newAggregate := func() RuntimeAggregate {
+		aggregate := historicalBehaviorProjectionFixture(t)
+		inventory := aggregate.Facts.DefinitionSeed.SourceObligations.Clone()
+		inventory.Sources = append(inventory.Sources, runtimecontract.RuntimeDefinitionSource{CandidateItemRef: "leaf", ItemRef: "formal-leaf", SourceScope: "dodItem", SourceID: "leaf", Text: "先验证业务叶子"})
+		inventory.Obligations = append(inventory.Obligations, runtimecontract.RuntimeSourceObligation{ID: "leaf-obligation", RequirementID: "requirement", DoDItemRefs: []string{"leaf"}, Text: "叶子业务准则"})
+		inventory.Verifications = append(inventory.Verifications, runtimecontract.RuntimeSourceVerification{ID: "leaf-check", ObligationID: "leaf-obligation", Declaration: "叶子业务验证", ProfileID: "profile", EvidenceRequirementID: "leaf", Scope: "dodItem"})
+		inventory = inventory.WithHash()
+		items := append(runtimecontract.NormalizeRuntimeCoverageItems(aggregate.Facts.DefinitionSeed.CoverageItems),
+			runtimecontract.RuntimeCoverageItem{ID: "leaf", SourceScope: "dodItem", SourceID: "leaf", TargetText: "先验证业务叶子"})
+		items, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(inventory, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index := range items {
+			items[index].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(inventory, items[index])
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		aggregate.Facts.DefinitionSeed.CoverageItems = items
+		aggregate.Facts.DefinitionSeed.SourceObligations = &inventory
+		rows := runtimecontract.InitialRuntimeCoverageFacts(items)
+		for index := range rows {
+			switch rows[index].ID {
+			case "history":
+				original := runtimeCoverageByID(aggregate.Facts.Coverage)["history"]
+				rows[index].FocusID, rows[index].CurrentBindingRef, rows[index].BindingLineage = original.FocusID, original.CurrentBindingRef, original.BindingLineage
+				rows[index].CWIConvergenceState, rows[index].HistoricalBehavior = original.CWIConvergenceState, original.HistoricalBehavior
+				for _, item := range items {
+					if item.ID == "history" {
+						rows[index].HistoricalBehavior.Source = *item.HistoricalAcceptance
+					}
+				}
+			case "leaf":
+				rows[index].FocusID, rows[index].CWIConvergenceState = "leaf-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+			case "acceptance":
+				rows[index].FocusID, rows[index].CWIConvergenceState = "acceptance-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+			}
+		}
+		aggregate.Facts.Coverage = rows
+		return aggregate
+	}
+
+	for _, tc := range []struct {
+		name      string
+		remaining []runtimecontract.CoverageFocus
+	}{
+		{
+			name: "missing_consumer_even_with_ready_leaf",
+			remaining: []runtimecontract.CoverageFocus{
+				{ID: "leaf-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"leaf"}},
+			},
+		},
+		{
+			name: "duplicate_consumer_even_with_ready_leaf",
+			remaining: []runtimecontract.CoverageFocus{
+				{ID: "leaf-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"leaf"}},
+				{ID: "acceptance-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"acceptance"}},
+				{ID: "acceptance-focus-dup", CoverageWorkItemIDs: []common.CoverageWorkItemID{"acceptance"}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aggregate := newAggregate()
+			aggregate.Facts.RemainingFocuses = tc.remaining
+			before := aggregate.CloneRaw()
+			changed, err := handoffHistoricalBehaviorFocus(&aggregate)
+			if err == nil || changed {
+				t.Fatalf("expected conflict for %s, got changed=%v err=%v", tc.name, changed, err)
+			}
+			if !reflect.DeepEqual(aggregate, before) {
+				t.Fatalf("failed handoff mutated aggregate")
+			}
+		})
+	}
+}
+
+func TestHistoricalBehaviorHandoffAdvancesToEarlierLeafWithSealedSemanticPlanning(t *testing.T) {
+	aggregate := historicalBehaviorProjectionFixture(t)
+	inventory := aggregate.Facts.DefinitionSeed.SourceObligations.Clone()
+	inventory.Sources = append(inventory.Sources, runtimecontract.RuntimeDefinitionSource{CandidateItemRef: "leaf", ItemRef: "formal-leaf", SourceScope: "dodItem", SourceID: "leaf", Text: "先验证业务叶子"})
+	inventory.Obligations = append(inventory.Obligations, runtimecontract.RuntimeSourceObligation{ID: "leaf-obligation", RequirementID: "requirement", DoDItemRefs: []string{"leaf"}, Text: "叶子业务准则"})
+	inventory.Verifications = append(inventory.Verifications, runtimecontract.RuntimeSourceVerification{ID: "leaf-check", ObligationID: "leaf-obligation", Declaration: "叶子业务验证", ProfileID: "profile", EvidenceRequirementID: "leaf", Scope: "dodItem"})
+	inventory = inventory.WithHash()
+	items := append(runtimecontract.NormalizeRuntimeCoverageItems(aggregate.Facts.DefinitionSeed.CoverageItems),
+		runtimecontract.RuntimeCoverageItem{ID: "leaf", SourceScope: "dodItem", SourceID: "leaf", TargetText: "先验证业务叶子"})
+	items, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(inventory, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range items {
+		items[index].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(inventory, items[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	aggregate.Facts.DefinitionSeed.CoverageItems = items
+	aggregate.Facts.DefinitionSeed.SourceObligations = &inventory
+	rows := runtimecontract.InitialRuntimeCoverageFacts(items)
+	for index := range rows {
+		switch rows[index].ID {
+		case "history":
+			original := runtimeCoverageByID(aggregate.Facts.Coverage)["history"]
+			rows[index].FocusID, rows[index].CurrentBindingRef, rows[index].BindingLineage = original.FocusID, original.CurrentBindingRef, original.BindingLineage
+			rows[index].CWIConvergenceState, rows[index].HistoricalBehavior = original.CWIConvergenceState, original.HistoricalBehavior
+			for _, item := range items {
+				if item.ID == "history" {
+					rows[index].HistoricalBehavior.Source = *item.HistoricalAcceptance
+				}
+			}
+		case "leaf":
+			rows[index].FocusID, rows[index].CWIConvergenceState = "leaf-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+		case "acceptance":
+			rows[index].FocusID, rows[index].CWIConvergenceState = "acceptance-focus", runtimecontract.RuntimeCWIConvergenceStateUnbound
+		}
+	}
+	aggregate.Facts.Coverage = rows
+	aggregate.Facts.RemainingFocuses = []runtimecontract.CoverageFocus{
+		{ID: "leaf-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"leaf"}},
+		{ID: "acceptance-focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"acceptance"}},
+	}
+	manifest := runtimecontract.RuntimeSemanticPlanManifest{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanManifestSchemaCurrent,
+		WorkspaceID:   aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID,
+		DefinitionRevision:    aggregate.Facts.DefinitionRevision,
+		CoverageItems:         []runtimecontract.RuntimeCoverageItem{items[0], items[2]},
+		AllowedOwnerModuleIDs: []string{runtimecontract.RuntimeModuleShell},
+		AllowedOperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+	}
+	manifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(manifest)
+	for index := range aggregate.Facts.Coverage {
+		if aggregate.Facts.Coverage[index].ID == "history" && aggregate.Facts.Coverage[index].CurrentBindingRef != nil {
+			ref := *aggregate.Facts.Coverage[index].CurrentBindingRef
+			ref.SemanticManifestHash = manifest.Hash
+			aggregate.Facts.Coverage[index].CurrentBindingRef = &ref
+			aggregate.Facts.Coverage[index].BindingLineage = []runtimecontract.RuntimeCWIBindingRef{ref}
+			if aggregate.Facts.Coverage[index].HistoricalBehavior != nil {
+				aggregate.Facts.Coverage[index].HistoricalBehavior.BindingRef = ref
+			}
+		}
+	}
+	aggregate.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:         runtimecontract.RuntimeSemanticPlanningSealed,
+		Manifest:      &manifest,
+		CoverageOrderDocument: &runtimecontract.RuntimeSemanticPlanDocument{
+			PlanStep:      runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder: []common.CoverageWorkItemID{"history", "leaf"},
+		},
+		PendingCoverageIDs: []common.CoverageWorkItemID{"leaf"},
+	}
+
+	changed, err := handoffHistoricalBehaviorFocus(&aggregate)
+	if err != nil || !changed {
+		t.Fatalf("handoff with sealed semantic planning failed: changed=%v err=%v", changed, err)
+	}
+	if aggregate.Facts.Focus.ID != "leaf-focus" {
+		t.Fatalf("focus = %q, want leaf-focus", aggregate.Facts.Focus.ID)
+	}
+	if aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningSealed {
+		t.Fatalf("sealed semantic generation was not retired or reopened on focus handoff")
 	}
 }

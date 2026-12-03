@@ -129,7 +129,7 @@ func runtimeSemanticInputObligationsInstruction(context runtimecontract.RuntimeS
 		}
 	}
 	if hasDeferred {
-		base += " Every post_terminal_delivery consumer is reviewed only for its exact declared responsibility and source mapping. The absence of a future receipt, Result or ACK at input review time is not a coverage omission or unavailable input fact. Its actual satisfaction is checked by the declared consumer later; it cannot discharge ordinary behavioral assertions or certify the latest implementation bytes."
+		base += " Every post_terminal_delivery consumer is reviewed only for its exact declared responsibility and source mapping. The absence of a future receipt, Result or ACK at input review time is not a coverage omission or unavailable input fact. Conversely, if a supplied test asserts that uncreated post_terminal_delivery artifacts (such as a terminal_owner_snapshot snapshot identity/citation, final Result summary, or full DoD evidence index) must already exist during ordinary validation, that test contradicts the declared proof phase and MUST be judged conflict (never consistent). Its actual satisfaction is checked by the declared consumer later; it cannot discharge ordinary behavioral assertions or certify the latest implementation bytes."
 	}
 	if kinds[runtimecontract.RuntimeLineageDeliveryAcknowledgements] {
 		base += " post_terminal_delivery rules describe future ordered ACK consumption, NOT existing ACKs, execution evidence or terminal credit."

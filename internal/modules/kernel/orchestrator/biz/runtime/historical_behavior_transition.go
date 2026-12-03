@@ -60,17 +60,27 @@ func handoffHistoricalBehaviorFocus(aggregate *RuntimeAggregate) (bool, error) {
 		return aggregate.SemanticPlanning.Manifest != nil &&
 			runtimeCWIBoundBySemanticLineage(aggregate.Facts, rows[id], aggregate.SemanticPlanning.Manifest.Hash, rows)
 	}
-	nextID := consumer
-	if !ready(consumer) {
-		// In particular, two independent historical sources may share one
-		// ordinary consumer. The first real receipt must persist while the
-		// second prerequisite executes under its own original admission.
-		for _, focus := range aggregate.Facts.RemainingFocuses {
-			if len(focus.CoverageWorkItemIDs) == 1 && ready(focus.CoverageWorkItemIDs[0]) {
-				nextID = focus.CoverageWorkItemIDs[0]
-				break
-			}
+	consumerMatches := 0
+	var nextID common.CoverageWorkItemID
+	for _, focus := range aggregate.Facts.RemainingFocuses {
+		if len(focus.CoverageWorkItemIDs) != 1 {
+			continue
 		}
+		id := focus.CoverageWorkItemIDs[0]
+		if id == consumer {
+			consumerMatches++
+		}
+		if nextID == "" && ready(id) {
+			nextID = id
+		}
+	}
+	if consumerMatches != 1 {
+		return false, fmt.Errorf("%w: historical behavior has no unique original acceptance cursor", common.ErrConflict)
+	}
+	if nextID == "" {
+		// Fallback to consumer when no ready focus remains in canonical queue order
+		// (e.g., two-item history -> acceptance or error reporting via matches != 1).
+		nextID = consumer
 	}
 	var next runtimecontract.CoverageFocus
 	remaining := make([]runtimecontract.CoverageFocus, 0, len(aggregate.Facts.RemainingFocuses))

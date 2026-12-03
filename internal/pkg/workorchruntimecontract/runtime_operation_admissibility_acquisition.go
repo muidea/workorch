@@ -221,6 +221,9 @@ func validateRuntimeValidationProofRequirementCatalogApplicability(requirements 
 				if len(preparation.SourceObligationChecks) != 0 && !reflect.DeepEqual(preparation.SourceObligationChecks, requirement.SourceObligationChecks) {
 					return fmt.Errorf("validation preparation source checks drifted from original requirement")
 				}
+				if len(preparation.LineageAssertions) != 0 && !reflect.DeepEqual(preparation.LineageAssertions, requirement.LineageAssertions) {
+					return fmt.Errorf("validation preparation lineage assertions drifted from original requirement")
+				}
 				attestedChecks := make([]string, 0, len(preparation.CheckAttestations))
 				for _, attestation := range preparation.CheckAttestations {
 					attestedChecks = append(attestedChecks, attestation.RequiredCheckRef)

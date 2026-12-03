@@ -1178,6 +1178,7 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 	want := map[string]bool{
 		"slice-primary-state-change":     false,
 		"slice-direct-validation":        false,
+		"slice-template-closeout":        false,
 		"slice-version-control-snapshot": false,
 		"slice-supplemental-evidence":    false,
 		"slice-remaining-acceptance":     false,
@@ -1185,6 +1186,7 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 	wantMaxWorkItems := map[string]int{
 		"slice-primary-state-change":     2,
 		"slice-direct-validation":        16,
+		"slice-template-closeout":        16,
 		"slice-version-control-snapshot": 2,
 		"slice-supplemental-evidence":    12,
 		"slice-remaining-acceptance":     16,
@@ -1212,6 +1214,8 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 			assertStringListContains(t, match["evidenceRoles"].([]any), "primary_state_change")
 		case "slice-direct-validation":
 			assertStringListContains(t, match["missingEvidenceKinds"].([]any), "validation")
+		case "slice-template-closeout":
+			assertStringListContains(t, match["evidenceRoles"].([]any), "template_closeout")
 		case "slice-version-control-snapshot":
 			assertStringListContains(t, match["sourceRequirementIds"].([]any), "version_control_snapshot")
 		case "slice-supplemental-evidence":
@@ -1227,9 +1231,40 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 			t.Fatalf("acceptanceSlicePolicy missing group %q in %+v", id, groups)
 		}
 	}
-	if !(priorities["slice-version-control-snapshot"] < priorities["slice-direct-validation"] &&
-		priorities["slice-direct-validation"] < priorities["slice-supplemental-evidence"]) {
-		t.Fatalf("acceptanceSlicePolicy priorities = %+v, want version snapshot before direct validation and generic supplemental", priorities)
+	if !(priorities["slice-primary-state-change"] < priorities["slice-direct-validation"] &&
+		priorities["slice-direct-validation"] < priorities["slice-template-closeout"] &&
+		priorities["slice-template-closeout"] < priorities["slice-supplemental-evidence"] &&
+		priorities["slice-supplemental-evidence"] < priorities["slice-version-control-snapshot"] &&
+		priorities["slice-version-control-snapshot"] < priorities["slice-remaining-acceptance"]) {
+		t.Fatalf("acceptanceSlicePolicy priorities = %+v, want monotonic primary -> direct -> template_closeout -> supplemental -> snapshot -> remaining", priorities)
+	}
+	templateBindings, ok := hints["templateProofBindings"].(map[string]any)
+	if !ok {
+		t.Fatalf("software-dev templateProofBindings missing: %+v", hints["templateProofBindings"])
+	}
+	bindingEntries, ok := templateBindings["bindings"].([]any)
+	if !ok || len(bindingEntries) != 13 {
+		t.Fatalf("software-dev templateProofBindings len = %d, want all 13 template DoD bindings", len(bindingEntries))
+	}
+	foundSummaryConsumer := false
+	for idx, raw := range bindingEntries {
+		entry := raw.(map[string]any)
+		if role := testStringFromAny(entry["evidenceRole"]); role != "template_closeout" {
+			t.Fatalf("templateProofBindings[%d] evidenceRole = %q, want template_closeout", idx, role)
+		}
+		if testStringFromAny(entry["candidateItemRef"]) == "derived-dod:template:000012" {
+			for _, rawRule := range entry["lineageAssertions"].([]any) {
+				rule := rawRule.(map[string]any)
+				if testStringFromAny(rule["ref"]) == "template-final-result-summary" &&
+					testStringFromAny(rule["kind"]) == "terminal_result_evidence_index" &&
+					testStringFromAny(rule["consumptionPoint"]) == "post_terminal_delivery" {
+					foundSummaryConsumer = true
+				}
+			}
+		}
+	}
+	if !foundSummaryConsumer {
+		t.Fatal("derived-dod:template:000012 missing post_terminal_delivery template-final-result-summary binding")
 	}
 }
 

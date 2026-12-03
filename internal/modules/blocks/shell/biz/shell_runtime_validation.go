@@ -484,6 +484,10 @@ func shellValidationProofPreparationFromInspection(inspection shellNativeCheckIn
 	if !ok {
 		return runtimemodel.RuntimeValidationProofPreparation{}, "", false, false
 	}
+	var lineageAssertions []runtimemodel.RuntimeLineageAssertion
+	if recipe.InputReviewProtocolRef == runtimemodel.RuntimeValidationInputReviewProtocol && len(requirement.LineageAssertions) != 0 {
+		lineageAssertions = append([]runtimemodel.RuntimeLineageAssertion(nil), requirement.LineageAssertions...)
+	}
 	preparation := runtimemodel.RuntimeValidationProofPreparation{
 		RequirementHash: requirement.Hash, DefinitionRevision: requirement.DefinitionRevision,
 		CoverageWorkItemID: requirement.CoverageWorkItemID, DeclarationRef: requirement.DeclarationRef,
@@ -491,6 +495,7 @@ func shellValidationProofPreparationFromInspection(inspection shellNativeCheckIn
 		OriginalDiagnostic:                      shellNativeCheckReadinessDiagnostic(inspection, requirement, manifest, catalogObservedRevision, targetRef),
 		CheckAttestations:                       runtimemodel.CloneRuntimeValidationCheckAttestationBindings(attestations),
 		SourceObligationChecks:                  runtimemodel.CloneRuntimeSourceObligationChecks(requirement.SourceObligationChecks),
+		LineageAssertions:                       lineageAssertions,
 		ProspectiveTargetSatisfactionConstraint: constraint,
 	}.Normalized()
 	contentRequirements := ""

@@ -339,3 +339,45 @@ func TestProjectAdapterExecutionProducesPersistableExactObservation(t *testing.T
 		t.Fatal("missing stage supplied project proof")
 	}
 }
+
+func TestProjectArtifactContentContractPropagatesLineageAndStaysWithinBounds(t *testing.T) {
+	combined := strings.TrimSpace(
+		shellProjectContentRequirements(modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact) +
+			shellValidationDeclaredDeadlineRequirement(300000) +
+			shellAssertionFeedbackRequirements,
+	)
+	if len(combined) > 4096 {
+		t.Fatalf("artifact content contract bytes = %d, exceed max 4096", len(combined))
+	}
+	if err := (runtimecontract.RuntimeValidationContentContract{Ref: shellProjectMultiFailureArtifactContentContractRef, Requirements: combined}).Validate(); err != nil {
+		t.Fatalf("combined artifact content contract invalid: %v", err)
+	}
+	if !strings.Contains(combined, "post_terminal_delivery") {
+		t.Fatal("artifact content contract missing post_terminal_delivery precondition rule")
+	}
+
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact
+	rule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref: "template-final-result-summary", Kind: runtimecontract.RuntimeLineageTerminalResultIndex,
+		ConsumptionPoint: runtimecontract.RuntimeProofPhasePostTerminalDelivery, TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+	}
+	assertions, err := runtimecontract.CompileRuntimeLineageAssertions([]runtimecontract.RuntimeLineageAssertionRule{rule}, requirement.DeclarationRef, runtimecontract.RuntimeCoverageItem{
+		ID: requirement.CoverageWorkItemID, SourceScope: requirement.SourceScope, SourceID: requirement.SourceID, TargetText: "original criterion",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirement.LineageAssertions = assertions
+	requirement.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(requirement)
+	root := t.TempDir()
+	writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
+	manifest := shellTestWorkspaceManifestBinding("artifact-prep-lineage", []string{"go.mod"})
+	surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, nil, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 1 {
+		t.Fatalf("artifact preparation missing: %+v", surfaces)
+	}
+	if !reflect.DeepEqual(surfaces[0].ProofRequirementPreparations[0].LineageAssertions, assertions) {
+		t.Fatalf("preparation LineageAssertions = %+v, want %+v", surfaces[0].ProofRequirementPreparations[0].LineageAssertions, assertions)
+	}
+}

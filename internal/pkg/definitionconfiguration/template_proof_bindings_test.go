@@ -59,7 +59,7 @@ func TestTemplateProofSourcesResolveExactOriginalItemsAcrossUserOffsets(t *testi
 					if !reflect.DeepEqual(r.RequiredEvidenceKinds, []string{"validation"}) {
 						t.Fatal("guard replaced ordinary validation")
 					}
-					if r.ID != fmt.Sprintf("dod-%03d", users+2) && r.ID != fmt.Sprintf("dod-%03d", users+4) && r.ID != fmt.Sprintf("dod-%03d", users+5) && r.ID != fmt.Sprintf("dod-%03d", users+14) {
+					if r.ID != fmt.Sprintf("dod-%03d", users+2) && r.ID != fmt.Sprintf("dod-%03d", users+4) && r.ID != fmt.Sprintf("dod-%03d", users+5) && r.ID != fmt.Sprintf("dod-%03d", users+13) && r.ID != fmt.Sprintf("dod-%03d", users+14) {
 						t.Fatal("guard attached to unrelated item", r.ID)
 					}
 					if r.LineageAssertions[0].ConsumptionPoint != runtimecontract.RuntimeProofPhasePostTerminalDelivery {
@@ -73,7 +73,7 @@ func TestTemplateProofSourcesResolveExactOriginalItemsAcrossUserOffsets(t *testi
 					artifactRecipeBound[r.ID] = true
 				}
 			}
-			if guardCount != 4 {
+			if guardCount != 5 {
 				t.Fatalf("guards=%d", guardCount)
 			}
 			wantArtifactIDs := map[string]bool{
@@ -141,6 +141,7 @@ func TestTemplateProofSourcesRejectMissingAmbiguousTextScopeAndRuleDrift(t *test
 			b := h["templateProofBindings"].(map[string]any)["bindings"].([]any)[1].(map[string]any)
 			delete(b, "validationRecipeId")
 			delete(b, "lineageAssertions")
+			delete(b, "evidenceRole")
 			tpl.ContextHints = payload(t, h)
 		},
 		"unknown field": func(tpl *workspace.WorkspaceTemplate, i *[]workspace.DefinitionCandidateItem) {

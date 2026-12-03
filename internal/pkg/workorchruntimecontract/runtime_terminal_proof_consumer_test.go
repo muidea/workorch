@@ -194,3 +194,22 @@ func TestRuntimeTerminalProofSelectorsRequireOriginalInventoryBeforeExecution(t 
 		}
 	}
 }
+
+func TestRuntimeTerminalProofSupportsMultipleDistinctResultIndexConsumers(t *testing.T) {
+	source, material := terminalIndexProofFixture(t)
+	summaryRule := RuntimeLineageAssertionRule{Ref: "template-final-result-summary", Kind: RuntimeLineageTerminalResultIndex, ConsumptionPoint: RuntimeProofPhasePostTerminalDelivery, TerminalContractRef: RuntimeTerminalReceiptProofContract}
+	indexRule := RuntimeLineageAssertionRule{Ref: "template-final-result-evidence-index", Kind: RuntimeLineageTerminalResultIndex, ConsumptionPoint: RuntimeProofPhasePostTerminalDelivery, TerminalContractRef: RuntimeTerminalReceiptProofContract}
+	item := source.Facts.DefinitionSeed.CoverageItems[0]
+	source.Facts.Activation.ExecutionContract.ProfileContracts = []RuntimeProfileContract{{
+		ID: "original-profile",
+		EvidenceRequirements: []RuntimeProfileEvidenceRequirement{
+			{ID: item.SourceID, Scope: item.SourceScope, RequiredEvidenceKinds: []string{EvidenceKindValidation}, LineageAssertions: []RuntimeLineageAssertionRule{summaryRule, indexRule}},
+		},
+	}}
+	if err := ValidateRuntimeTerminalProofDeclarationSources([]RuntimeCoverageItem{item}, source.Facts.Activation.ExecutionContract.ProfileContracts); err != nil {
+		t.Fatalf("declaration validation failed: %v", err)
+	}
+	if err := ValidateRuntimeTerminalProofMaterial(source, material); err != nil {
+		t.Fatalf("SM-4 material validation failed with two terminal_result_evidence_index rules: %v", err)
+	}
+}

@@ -158,17 +158,30 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 				missing = append(missing, "P4.validation_generation_context")
 			}
 			for _, obligation := range projection.ProofObligations {
-				if obligation.ValidationProofRequirement == nil || (len(obligation.ValidationProofRequirement.InputReviews) == 0 && len(obligation.ValidationProofRequirement.SourceObligationChecks) == 0) {
-					continue
-				}
-				found := false
-				for _, rendered := range authority.Manifest.ProofObligations {
-					if rendered.CoverageWorkItemID == obligation.CoverageWorkItemID && reflect.DeepEqual(rendered.ValidationProofRequirement, obligation.ValidationProofRequirement) {
-						found = true
+				if obligation.ValidationProofRequirement != nil &&
+					(len(obligation.ValidationProofRequirement.InputReviews) != 0 ||
+						len(obligation.ValidationProofRequirement.SourceObligationChecks) != 0 ||
+						len(obligation.ValidationProofRequirement.OwnerNativeCheckAttestations) != 0) {
+					found := false
+					for _, rendered := range authority.Manifest.ProofObligations {
+						if rendered.CoverageWorkItemID == obligation.CoverageWorkItemID && reflect.DeepEqual(rendered.ValidationProofRequirement, obligation.ValidationProofRequirement) {
+							found = true
+						}
+					}
+					if !found {
+						missing = append(missing, "P0.validation_input_review_preimage")
 					}
 				}
-				if !found {
-					missing = append(missing, "P0.validation_input_review_preimage")
+				if obligation.OwnerFactAcquisition != nil {
+					found := false
+					for _, rendered := range authority.Manifest.ProofObligations {
+						if rendered.CoverageWorkItemID == obligation.CoverageWorkItemID && reflect.DeepEqual(rendered.OwnerFactAcquisition, obligation.OwnerFactAcquisition) {
+							found = true
+						}
+					}
+					if !found {
+						missing = append(missing, "P0.owner_fact_acquisition_preimage")
+					}
 				}
 			}
 		}

@@ -257,6 +257,7 @@ type RuntimeValidationProofPreparation struct {
 	TargetRef              string
 	CheckAttestations      []RuntimeValidationCheckAttestationBinding
 	SourceObligationChecks []RuntimeSourceObligationCheck `json:",omitempty"`
+	LineageAssertions      []RuntimeLineageAssertion      `json:",omitempty"`
 	// Optional owner-authored content contract reference resolved against
 	// RuntimeValidationSurface.PreparationContentContracts. Core preserves it
 	// in the catalog and provider projection; it is neither mutation nor
@@ -281,6 +282,7 @@ func (p RuntimeValidationProofPreparation) Normalized() RuntimeValidationProofPr
 	p.TargetRef = strings.TrimSpace(p.TargetRef)
 	p.CheckAttestations = NormalizeRuntimeValidationCheckAttestationBindings(p.CheckAttestations)
 	p.SourceObligationChecks = CloneRuntimeSourceObligationChecks(p.SourceObligationChecks)
+	p.LineageAssertions = nilIfEmpty(slices.Clone(p.LineageAssertions))
 	p.ContentContractRef = strings.TrimSpace(p.ContentContractRef)
 	p.OriginalDiagnostic = p.OriginalDiagnostic.CloneOriginal()
 	p.ProspectiveTargetSatisfactionConstraint = p.ProspectiveTargetSatisfactionConstraint.Normalized()
@@ -329,6 +331,11 @@ func validateAndNormalizeRuntimeValidationProofPreparation(p RuntimeValidationPr
 	}
 	if err := ValidateRuntimeSourceObligationChecks(p.DefinitionRevision, p.CoverageWorkItemID, p.SourceObligationChecks); err != nil {
 		return RuntimeValidationProofPreparation{}, err
+	}
+	if len(p.LineageAssertions) != 0 {
+		if err := validateRuntimeCompositionLineageAssertions(p.LineageAssertions, p.CoverageWorkItemID, p.DeclarationRef); err != nil {
+			return RuntimeValidationProofPreparation{}, err
+		}
 	}
 	for _, source := range p.SourceObligationChecks {
 		if !slices.Contains(required, source.CheckRef) {

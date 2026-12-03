@@ -88,12 +88,12 @@ func compileTemplateProofProfiles(t *WorkspaceTemplate, workspaceHints, profiles
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		b, ok := entry.(map[string]any)
-		if !ok || len(b) < 4 || len(b) > 5 {
+		if !ok || len(b) < 4 || len(b) > 6 {
 			return nil, fmt.Errorf("invalid exact template proof binding")
 		}
 		for key := range b {
 			switch key {
-			case "candidateItemRef", "text", "profileId", "lineageAssertions", "validationRecipeId":
+			case "candidateItemRef", "text", "profileId", "lineageAssertions", "validationRecipeId", "evidenceRole":
 			default:
 				return nil, fmt.Errorf("unknown template proof binding field %s", key)
 			}
@@ -195,10 +195,24 @@ func compileTemplateProofProfiles(t *WorkspaceTemplate, workspaceHints, profiles
 				return nil, fmt.Errorf("template proof references undeclared validationRecipeId %q", recipeID)
 			}
 		}
-		if len(ruleRaw) == 0 && recipeID == "" {
+		evidenceRole := ""
+		if rawRole, hasRole := b["evidenceRole"]; hasRole {
+			value, ok := rawRole.(string)
+			if !ok {
+				return nil, fmt.Errorf("template proof evidenceRole must be a string")
+			}
+			evidenceRole = strings.TrimSpace(value)
+			if evidenceRole == "" || len(evidenceRole) > 512 || strings.IndexFunc(evidenceRole, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+				return nil, fmt.Errorf("template proof evidenceRole is invalid")
+			}
+		}
+		if len(ruleRaw) == 0 && recipeID == "" && evidenceRole == "" {
 			return nil, fmt.Errorf("template proof lacks consumers")
 		}
 		duplicate := map[string]any{"id": id, "scope": "dodItem", "requiredEvidenceKinds": []any{"validation"}, "acceptedStepKinds": ordinary["acceptedStepKinds"]}
+		if evidenceRole != "" {
+			duplicate["evidenceRole"] = evidenceRole
+		}
 		if len(ruleRaw) > 0 {
 			duplicate["lineageAssertions"] = ruleRaw
 		}

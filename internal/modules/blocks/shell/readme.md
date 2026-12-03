@@ -785,3 +785,5 @@ unscoped one in `SnapshotID`, `ValidateForRequest`, and applicability checks),
 while project adapters retain all `workorch_validation/` and `*_test.go`
 protected `InputTargetRefs` on the validation surface regardless of how few CWIs
 the current catalog prepares.
+
+`shellValidationProofPreparationFromInspection` 在 recipe 声明 `validation/input-consistency` 时同步把原 `requirement.LineageAssertions` 透传到 `RuntimeValidationProofPreparation`，且 `shellProjectMultiFailureArtifactInputContentRequirements` / `shellProjectReviewScopeRequirements`（拼接总字节保持 `<= 4096`）明确 `post_terminal_delivery` 前置断言边界：普通测试只断言当前阶段可执行前置条件，不要求未来 commit SHA、最终 Result 报告或全量 DoD 索引当前已存在（`validation_project_adapter_test.go`）。

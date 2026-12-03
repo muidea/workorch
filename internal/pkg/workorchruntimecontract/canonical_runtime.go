@@ -1397,6 +1397,20 @@ func stableRuntimeOperationAdmissibilitySnapshotIDCanonical(value RuntimeOperati
 					writeHashStrings(h, []string{source.InventoryHash, source.ObligationID, source.RequirementID, source.VerificationID, source.Criterion, source.Declaration, source.CheckRef})
 				}
 			}
+			if len(preparation.LineageAssertions) != 0 {
+				writeHashString(h, "proof-preparation-lineage-assertions/v1")
+				for _, assertion := range preparation.LineageAssertions {
+					writeHashStrings(h, []string{
+						assertion.RuleHash,
+						StableRuntimeLineageAssertionRuleHash(assertion.Rule),
+						assertion.DeclarationRef,
+						string(assertion.CoverageWorkItemID),
+						assertion.SourceScope,
+						assertion.SourceID,
+						assertion.SourceTextHash,
+					})
+				}
+			}
 			writeHashString(h, preparation.RequirementHash)
 			writeHashString(h, preparation.DefinitionRevision)
 			writeHashString(h, string(preparation.CoverageWorkItemID))

@@ -55,3 +55,54 @@ func TestShellCurrentCompositionPublishesOriginalDeclarationsWithoutExecution(t 
 		}
 	}
 }
+
+func TestShellPreparationPublishesLineageAssertionsForInputReviewRecipe(t *testing.T) {
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectConjunction
+	recipe.InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	item := runtimecontract.RuntimeCoverageItem{ID: requirement.CoverageWorkItemID, SourceScope: requirement.SourceScope, SourceID: requirement.SourceID, TargetText: "original criterion"}
+	rules := []runtimecontract.RuntimeLineageAssertionRule{{
+		Ref:                 "template-final-result-summary",
+		Kind:                runtimecontract.RuntimeLineageTerminalResultIndex,
+		ConsumptionPoint:    runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+		TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+	}}
+	var err error
+	requirement.LineageAssertions, err = runtimecontract.CompileRuntimeLineageAssertions(rules, requirement.DeclarationRef, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirement.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(requirement)
+
+	// Omit the target test file so Shell publishes ProofRequirementPreparations instead of ProofRequirementBindings.
+	directory := t.TempDir()
+	writeNativeStructureSource(t, directory, "go.mod", "module fixture\ngo 1.26\n")
+	manifest := shellTestWorkspaceManifestBinding("composition-prep", []string{"go.mod"})
+
+	surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", directory)
+	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 1 {
+		t.Fatalf("missing preparation surface: %+v", surfaces)
+	}
+	prep := surfaces[0].ProofRequirementPreparations[0]
+	if err := prep.Validate(); err != nil {
+		t.Fatalf("preparation.Validate: %v", err)
+	}
+	if !reflect.DeepEqual(prep.LineageAssertions, requirement.LineageAssertions) {
+		t.Fatalf("preparation LineageAssertions = %+v, want %+v", prep.LineageAssertions, requirement.LineageAssertions)
+	}
+	prep.LineageAssertions[0].SourceTextHash = "changed"
+	if requirement.LineageAssertions[0].SourceTextHash == "changed" {
+		t.Fatal("preparation leaked caller LineageAssertions slice")
+	}
+
+	plainRecipe := recipe
+	plainRecipe.AdapterRef = ""
+	plainRecipe.InputReviewProtocolRef = ""
+	plainSurfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{plainRecipe}, []runtimecontract.RuntimeValidationRecipe{plainRecipe}, []runtimecontract.RuntimeValidationRecipe{plainRecipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", directory)
+	if len(plainSurfaces) != 1 || len(plainSurfaces[0].ProofRequirementPreparations) != 1 {
+		t.Fatalf("missing non-review preparation surface: %+v", plainSurfaces)
+	}
+	if len(plainSurfaces[0].ProofRequirementPreparations[0].LineageAssertions) != 0 {
+		t.Fatalf("non-input-review recipe unexpectedly published preparation LineageAssertions: %+v", plainSurfaces[0].ProofRequirementPreparations[0].LineageAssertions)
+	}
+}
