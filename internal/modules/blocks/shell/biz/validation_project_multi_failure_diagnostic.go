@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -21,6 +23,22 @@ func shellProjectDiagnosticInputCurrent(directory string, request RuntimeCommand
 	binding := request.validationProofBinding
 	if binding.InputReview == nil || binding.InputReview.DiagnosticSourceContractRef != runtimecontract.RuntimeValidationDiagnosticSourceReviewV1 || binding.Validate() != nil || !slices.Equal(binding.CheckAttestations, request.ValidationCheckAttestations) {
 		return false
+	}
+	if request.validationProjectClosure != nil {
+		if strings.TrimSpace(request.WorkspaceDeliverableDirectory) == "" {
+			return false
+		}
+		fullSubject, code := shellInputReview(request.WorkspaceDeliverableDirectory, request.ValidationScopeTargetRefs, binding)
+		if code != "" {
+			return false
+		}
+		fullSubject.LineageAssertions = slices.Clone(binding.InputReview.LineageAssertions)
+		fullSubject.ScopeContractRef, fullSubject.ScopeRequirements = binding.InputReview.ScopeContractRef, binding.InputReview.ScopeRequirements
+		fullSubject.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*fullSubject, binding)
+		if !reflect.DeepEqual(fullSubject, binding.InputReview) {
+			return false
+		}
+		return shellClosureDirectoryMatchesInputReview(directory, request.effectiveValidationTargetRefs(), binding)
 	}
 	current, code := shellInputReview(directory, request.ValidationScopeTargetRefs, binding)
 	if code != "" {
@@ -33,6 +51,58 @@ func shellProjectDiagnosticInputCurrent(directory string, request RuntimeCommand
 	current.ScopeContractRef, current.ScopeRequirements = binding.InputReview.ScopeContractRef, binding.InputReview.ScopeRequirements
 	current.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*current, binding)
 	return reflect.DeepEqual(current, binding.InputReview)
+}
+
+func shellClosureDirectoryMatchesInputReview(
+	directory string,
+	effectiveTargets []string,
+	binding runtimecontract.RuntimeValidationProofRequirementBinding,
+) bool {
+	pkg, scopeErr := shellIsolatedValidationPackage(binding.CheckAttestations)
+	if scopeErr != nil || pkg == "" {
+		return false
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	if code := shellIsolatedInputSourceSetCode(root, effectiveTargets, pkg); code != "" {
+		return false
+	}
+	inClosure := make(map[string]struct{}, len(effectiveTargets))
+	for _, ref := range effectiveTargets {
+		inClosure[ref] = struct{}{}
+	}
+	remaining := int64(runtimecontract.RuntimeValidationDiagnosticSourceMaxBytes)
+	for _, expectedFile := range binding.InputReview.Files {
+		if _, ok := inClosure[expectedFile.TargetRef]; !ok {
+			if strings.HasPrefix(expectedFile.TargetRef, pkg+"/") ||
+				expectedFile.TargetRef == "go.mod" || expectedFile.TargetRef == "go.sum" ||
+				expectedFile.TargetRef == "go.work" || expectedFile.TargetRef == "go.work.sum" {
+				return false
+			}
+			continue
+		}
+		info, lstatErr := root.Lstat(filepath.FromSlash(expectedFile.TargetRef))
+		if lstatErr != nil || !info.Mode().IsRegular() || info.Size() > remaining {
+			return false
+		}
+		f, openErr := root.Open(filepath.FromSlash(expectedFile.TargetRef))
+		if openErr != nil {
+			return false
+		}
+		content, readErr := io.ReadAll(io.LimitReader(f, remaining+1))
+		f.Close()
+		if readErr != nil || int64(len(content)) > remaining || !utf8.Valid(content) {
+			return false
+		}
+		remaining -= int64(len(content))
+		if runtimecontract.RuntimeValidationInputContentHash(string(content)) != expectedFile.ContentHash {
+			return false
+		}
+	}
+	return true
 }
 
 // Every failing case must resolve uniquely against the previously sealed owner

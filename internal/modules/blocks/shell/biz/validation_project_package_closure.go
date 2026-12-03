@@ -188,18 +188,6 @@ func resolveShellProjectValidationClosure(
 	}
 	sort.Strings(selectors)
 
-	// Retain shared non-Go project inputs already bound in the sealed InputReview
-	// subject so failure diagnostics preserve identical InputReview hashing.
-	for _, ref := range normalizeShellStrings(request.ValidationScopeTargetRefs) {
-		if ref == "" || !filepath.IsLocal(ref) || strings.HasSuffix(ref, ".go") ||
-			strings.HasPrefix(ref, "workorch_validation/") || managedValidationSandboxPathExcluded(ref) {
-			continue
-		}
-		if ref == "go.mod" || ref == "go.sum" || ref == "go.work" || ref == "go.work.sum" {
-			continue
-		}
-		extraSet[ref] = struct{}{}
-	}
 	extraFiles := make([]string, 0, len(extraSet))
 	for ref := range extraSet {
 		extraFiles = append(extraFiles, ref)

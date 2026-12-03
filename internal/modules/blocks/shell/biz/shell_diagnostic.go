@@ -207,6 +207,11 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 			diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
 			diagnostic.TargetRefs = nil
 			diagnostic.TargetRejection = nil
+			diagnostic.FailureLocations = shellProcessBehaviorInstrumentationDefectLocations(
+				request.WorkspaceDeliverableDirectory,
+				request.ValidationCheckAttestations,
+				output.workspaceProcessBehaviorError,
+			)
 		}
 	}
 	output.protectedBuildInputTargetRefs = nil

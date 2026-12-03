@@ -283,6 +283,24 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 		if diag.Reason == "validation_workspace_behavior_unverifiable" || (!strings.Contains(diag.Reason, "mode: set") && !strings.Contains(diag.Reason, "covdata")) {
 			t.Fatalf("expected diagnostic Reason to surface coverage/mode cause, got %q", diag.Reason)
 		}
+		if len(diag.FailureLocations) < 2 {
+			t.Fatalf("expected at least 2 AST-located instrumentation FailureLocations (GOFLAGS + -cover), got %+v", diag.FailureLocations)
+		}
+		var sawGOFLAGS, sawBareCover bool
+		for _, loc := range diag.FailureLocations {
+			if loc.TargetRef != target || loc.Line < 1 {
+				t.Fatalf("unexpected FailureLocation target/line: %+v", loc)
+			}
+			if strings.Contains(loc.Message, "GOFLAGS") {
+				sawGOFLAGS = true
+			}
+			if strings.Contains(loc.Message, "-cover") {
+				sawBareCover = true
+			}
+		}
+		if !sawGOFLAGS || !sawBareCover {
+			t.Fatalf("expected FailureLocations for both GOFLAGS overwrite and bare -cover, got %+v", diag.FailureLocations)
+		}
 		fb, fbErr := runtimecontract.RuntimeFeedbackFromFailureFact(
 			runtimecontract.RuntimeFeedbackScope{WorkspaceID: "ws", RunID: "run", AuthoritySnapshotID: "auth-1", DispatchID: "dispatch"},
 			runtimecontract.RuntimeFeedbackDomainOperation,
@@ -300,8 +318,40 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 			t.Fatalf("RuntimeFeedbackFromFailureFact: %v", fbErr)
 		}
 		projected, projErr := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(&fb, runtimecontract.RuntimeModuleShell)
-		if projErr != nil || projected == nil || projected.ValidationDiagnostic == nil || projected.ValidationDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
-			t.Fatalf("expected FailureInputReview diagnostic projection to keep behavior_unobserved, got projected=%+v err=%v", projected, projErr)
+		if projErr != nil || projected == nil || projected.ValidationDiagnostic == nil ||
+			projected.ValidationDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved ||
+			len(projected.ValidationDiagnostic.FailureLocations) != len(diag.FailureLocations) {
+			t.Fatalf("expected FailureInputReview diagnostic projection to keep behavior_unobserved and FailureLocations, got projected=%+v err=%v", projected, projErr)
+		}
+	})
+
+	t.Run("instrumentation_defect_ast_scanner_ignores_getenv_and_locates_overwrites", func(t *testing.T) {
+		scanDir := t.TempDir()
+		writeNativeStructureSource(t, scanDir, target, fmt.Sprintf(`package checks
+import (
+	"os"
+	"testing"
+)
+func %s(t *testing.T) {
+	if os.Getenv("GOCOVERDIR") != "" {
+		_ = os.Getenv("GOFLAGS")
+	}
+	_ = os.Setenv("GOFLAGS", "-trimpath")
+	_ = map[string]string{"GOFLAGS": "-trimpath"}
+	_ = append(os.Environ(), "GOFLAGS=-trimpath")
+	_ = []string{"build", "-cover", "./cmd/app"}
+	_ = os.Setenv("GOCOVERDIR", t.TempDir())
+}
+`, checks[0].NativeCheckRef))
+		locs := shellProcessBehaviorInstrumentationDefectLocations(scanDir, checks, fmt.Errorf("mode: set"))
+		if len(locs) != 5 {
+			t.Fatalf("expected 5 exact defect locations (and zero false positive for Getenv), got %+v", locs)
+		}
+		wantLines := []int{10, 11, 12, 13, 14}
+		for i, loc := range locs {
+			if loc.TargetRef != target || loc.Line != wantLines[i] {
+				t.Fatalf("loc[%d] = %+v, want TargetRef=%q Line=%d", i, loc, target, wantLines[i])
+			}
 		}
 	})
 

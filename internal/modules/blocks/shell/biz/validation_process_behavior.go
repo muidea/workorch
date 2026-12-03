@@ -4,14 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const maxShellProcessCoverageFiles = 128
@@ -207,4 +214,168 @@ func shellEntrypointSourceSnapshot(directory string) (map[string]string, error) 
 		}
 	}
 	return observed, nil
+}
+
+const (
+	shellDefectMsgGOFLAGSOverwrite    = "instrumentation defect: validation input overwrites GOFLAGS (inherit owner GOFLAGS/GOCOVERDIR unmodified)"
+	shellDefectMsgBareCoverFlag       = "instrumentation defect: validation input passes bare -cover/mode:set (inherit owner GOFLAGS without passing -cover)"
+	shellDefectMsgGOCOVERDIROverwrite = "instrumentation defect: validation input overwrites GOCOVERDIR (inherit owner GOCOVERDIR unmodified)"
+)
+
+func shellProcessBehaviorInstrumentationDefectLocations(
+	directory string,
+	checks []runtimecontract.RuntimeValidationCheckAttestationBinding,
+	observationErr error,
+) []runtimecontract.RuntimeValidationFailureLocation {
+	isolatedPkg, _ := shellIsolatedValidationPackage(checks)
+	primaryTarget := ""
+	if len(checks) > 0 {
+		primaryTarget = shellReviewedNativeCheckTarget(checks[0].NativeCheckRef)
+	}
+	var locations []runtimecontract.RuntimeValidationFailureLocation
+	seen := map[string]struct{}{}
+	addLocation := func(targetRef string, line int, message string) {
+		if targetRef == "" || line < 1 || message == "" {
+			return
+		}
+		key := fmt.Sprintf("%s\x00%d\x00%s", targetRef, line, message)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		locations = append(locations, runtimecontract.RuntimeValidationFailureLocation{
+			TargetRef: targetRef,
+			Line:      line,
+			Message:   message,
+		})
+	}
+
+	if strings.TrimSpace(directory) != "" && isolatedPkg != "" {
+		if root, err := os.OpenRoot(directory); err == nil {
+			defer root.Close()
+			if dirFile, openErr := root.Open(filepath.FromSlash(isolatedPkg)); openErr == nil {
+				entries, readErr := dirFile.ReadDir(-1)
+				dirFile.Close()
+				if readErr == nil {
+					fset := token.NewFileSet()
+					remaining := int64(maxNativeCheckSourceBytes)
+					for _, entry := range entries {
+						if !strings.HasSuffix(entry.Name(), ".go") {
+							continue
+						}
+						rel := filepath.Join(filepath.FromSlash(isolatedPkg), entry.Name())
+						info, lstatErr := root.Lstat(rel)
+						if lstatErr != nil || !info.Mode().IsRegular() || info.Size() > remaining {
+							continue
+						}
+						f, fileErr := root.Open(rel)
+						if fileErr != nil {
+							continue
+						}
+						src, srcErr := io.ReadAll(io.LimitReader(f, remaining+1))
+						f.Close()
+						if srcErr != nil || int64(len(src)) > remaining {
+							continue
+						}
+						remaining -= int64(len(src))
+						relSlash := filepath.ToSlash(rel)
+						scanShellInstrumentationDefectFile(fset, relSlash, src, addLocation)
+					}
+				}
+			}
+		}
+	}
+
+	if len(locations) > 0 {
+		sort.Slice(locations, func(i, j int) bool {
+			if locations[i].TargetRef != locations[j].TargetRef {
+				return locations[i].TargetRef < locations[j].TargetRef
+			}
+			if locations[i].Line != locations[j].Line {
+				return locations[i].Line < locations[j].Line
+			}
+			return locations[i].Message < locations[j].Message
+		})
+		if len(locations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
+			locations = locations[:runtimecontract.RuntimeValidationFailureLocationMaxCount]
+		}
+		return locations
+	}
+	if primaryTarget == "" {
+		return nil
+	}
+	fallbackMessage := "process behavior instrumentation defect: child process coverage observation failed (inherit owner GOFLAGS/GOCOVERDIR without overriding instrumentation)"
+	if observationErr != nil && strings.Contains(observationErr.Error(), "mode: set") {
+		fallbackMessage = "process behavior instrumentation defect: coverage header is mode: set (do not overwrite GOFLAGS or pass bare -cover; inherit owner GOFLAGS/GOCOVERDIR)"
+	}
+	return []runtimecontract.RuntimeValidationFailureLocation{{
+		TargetRef: primaryTarget,
+		Line:      1,
+		Message:   fallbackMessage,
+	}}
+}
+
+func scanShellInstrumentationDefectFile(
+	fset *token.FileSet,
+	relSlash string,
+	src []byte,
+	addLocation func(targetRef string, line int, message string),
+) {
+	file, err := parser.ParseFile(fset, relSlash, src, 0)
+	if err != nil || file == nil {
+		return
+	}
+	unquoteLit := func(expr ast.Expr) (string, token.Pos, bool) {
+		lit, ok := expr.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return "", token.NoPos, false
+		}
+		val, uErr := strconv.Unquote(lit.Value)
+		if uErr != nil {
+			return "", token.NoPos, false
+		}
+		return val, lit.Pos(), true
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.BasicLit:
+			if val, pos, ok := unquoteLit(node); ok {
+				line := fset.Position(pos).Line
+				switch {
+				case strings.HasPrefix(val, "GOFLAGS="):
+					addLocation(relSlash, line, shellDefectMsgGOFLAGSOverwrite)
+				case strings.HasPrefix(val, "GOCOVERDIR="):
+					addLocation(relSlash, line, shellDefectMsgGOCOVERDIROverwrite)
+				case val == "-cover" || val == "-covermode=set":
+					addLocation(relSlash, line, shellDefectMsgBareCoverFlag)
+				}
+			}
+		case *ast.KeyValueExpr:
+			if val, pos, ok := unquoteLit(node.Key); ok {
+				line := fset.Position(pos).Line
+				if val == "GOFLAGS" {
+					addLocation(relSlash, line, shellDefectMsgGOFLAGSOverwrite)
+				} else if val == "GOCOVERDIR" {
+					addLocation(relSlash, line, shellDefectMsgGOCOVERDIROverwrite)
+				}
+			}
+		case *ast.CallExpr:
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Setenv" && sel.Sel.Name != "Unsetenv") || len(node.Args) == 0 {
+				return true
+			}
+			if val, pos, ok := unquoteLit(node.Args[0]); ok {
+				line := fset.Position(pos).Line
+				if val == "GOFLAGS" {
+					addLocation(relSlash, line, shellDefectMsgGOFLAGSOverwrite)
+				} else if val == "GOCOVERDIR" {
+					addLocation(relSlash, line, shellDefectMsgGOCOVERDIROverwrite)
+				}
+			}
+		}
+		return true
+	})
 }
