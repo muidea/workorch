@@ -516,3 +516,203 @@ func TestRuntimeValidationFailureFingerprintAndInputReviewForUnobservedSupplemen
 		t.Fatal("incomplete validation feedback details accepted for unobserved-supplement review")
 	}
 }
+
+func TestRuntimeValidationFailureFingerprintAndInputReviewForProtectedInputContractViolation(t *testing.T) {
+	diag := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticContractViolation,
+		OwnerCode:                     "validation_project_source_changed",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationInput,
+		Stage:                         "reviewed-cwi-behavior",
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      0,
+		FailureLocations: []RuntimeValidationFailureLocation{{
+			TargetRef: "workorch_validation/project/abc/input_test.go",
+			Line:      42,
+			Message:   "workspace snapshot mutated during validation (added:bin/app)",
+		}},
+	}
+	obs := &RuntimeValidationObservation{
+		RecipeID:               "recipe-1",
+		ObservationProtocolRef: "shell/go-test-json/project-multi-failure-behavior",
+		IncompleteChecks:       []string{"check-1"},
+	}
+	if !RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, obs) {
+		t.Fatal("expected valid protected-input contract violation predicate to return true")
+	}
+	for name, checkFn := range map[string]func() bool{
+		"nil_diag": func() bool { return RuntimeValidationDiagnosticIsProtectedInputContractViolation(nil, obs) },
+		"nil_obs":  func() bool { return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, nil) },
+		"wrong_class": func() bool {
+			d := diag.Clone()
+			d.Class = ValidationDiagnosticOutputInconclusive
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"wrong_target_type": func() bool {
+			d := diag.Clone()
+			d.RecommendedEvidenceTargetType = ValidationEvidenceTargetValidationOutput
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"no_locations": func() bool {
+			d := diag.Clone()
+			d.FailureLocations = nil
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"timed_out": func() bool {
+			d := diag.Clone()
+			d.TimedOut = true
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"with_unavailability": func() bool {
+			d := diag.Clone()
+			d.Unavailability = ValidationDiagnosticBehaviorUnobserved
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"empty_owner_code": func() bool {
+			d := diag.Clone()
+			d.OwnerCode = ""
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"with_repair": func() bool {
+			d := diag.Clone()
+			d.InputRepair = &RuntimeValidationInputRepair{ContractRef: "ref", TargetRef: "x_test.go"}
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"with_addition": func() bool {
+			d := diag.Clone()
+			d.InputAddition = RuntimeValidationInputAddition{RequiredCheckRef: "c", NativeCheckRef: "TestC", TargetRef: "x_test.go", ContentContractRef: "ref", ContentRequirements: "req"}
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&d, obs)
+		},
+		"with_failed_checks": func() bool {
+			o := obs.Clone()
+			o.FailedChecks = []string{"check-1"}
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
+		},
+		"no_incomplete": func() bool {
+			o := obs.Clone()
+			o.IncompleteChecks = nil
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
+		},
+		"output_truncated": func() bool {
+			o := obs.Clone()
+			o.OutputTruncated = true
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
+		},
+		"details_truncated": func() bool {
+			o := obs.Clone()
+			o.FailureDetailsTruncated = true
+			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
+		},
+	} {
+		if checkFn() {
+			t.Fatalf("predicate case %q unexpectedly returned true", name)
+		}
+	}
+
+	binding := CoverageEvidenceBinding{ID: "binding-1", CoverageWorkItemID: "cwi-1"}
+	fact := EvidenceFact{
+		ID:               "ev-contract-1",
+		Kind:             EvidenceKindValidation,
+		BindingRefs:      []string{"binding-1"},
+		FailureClass:     FailureClassExecutionFailure,
+		FailureCode:      "validation_project_source_changed",
+		FailureSignature: "sig-contract-1",
+		Validation:       obs,
+	}
+	fp1 := RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding)
+	if fp1 == "" {
+		t.Fatal("expected non-empty contract-violation fingerprint")
+	}
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding) != fp1 {
+		t.Fatal("contract-violation fingerprint is not deterministic")
+	}
+	changedCode := diag.Clone()
+	changedCode.OwnerCode = "validation_project_test_skipped"
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedCode, binding) == fp1 {
+		t.Fatal("changing OwnerCode did not alter contract-violation fingerprint")
+	}
+	changedLoc := diag.Clone()
+	changedLoc.FailureLocations[0].Line = 99
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedLoc, binding) == fp1 {
+		t.Fatal("changing FailureLocations line did not alter contract-violation fingerprint")
+	}
+
+	_, document, _, reviewBinding := semanticInputReviewFixture(t)
+	fb := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainOperation,
+		StableCategory: RuntimeFeedbackCategorySemanticRejection,
+		WorkspaceID:    "ws",
+		RunID:          "run",
+		DispatchID:     "dispatch",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:        RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:        RuntimeModuleShell,
+			OriginalClass:        "execution_failure",
+			OriginalCode:         "validation_project_source_changed",
+			OriginalMessage:      "source changed",
+			Signature:            "sig-contract-1",
+			ValidationDiagnostic: &diag,
+		},
+	}
+	projectedDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&fb, RuntimeModuleShell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevReport := document.Proposals[1].ValidationInputReview.Clone()
+	prevReport.SubjectHash = reviewBinding.InputReview.Hash
+	prevFeedback, err := ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-1", reviewBinding, prevReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedback := RuntimeSemanticExecutionFeedback{
+		PreviousInputReview: &prevFeedback,
+		WorkspaceID:         "ws",
+		RunID:               "run",
+		DefinitionRevision:  "def-rev",
+		StartupInputHash:    "startup-hash",
+		ManifestHash:        "manifest-hash",
+		CoverageWorkItemID:  reviewBinding.CoverageWorkItemID,
+		FailedFocusID:       "focus-1",
+		FailureSignature:    "sig-contract-1",
+		OwnerModuleID:       RuntimeModuleShell,
+		OperationKind:       RuntimeBlockKindManagedValidationSession,
+		EvidenceID:          "ev-contract-1",
+		EvidenceRevision:    "runtime-evidence-1",
+		DispatchID:          "dispatch",
+		OperationID:         "op-1",
+		ReceiptRef:          "receipt-1",
+		ReceiptHash:         "receipt-hash",
+		Validation:          ProjectRuntimeValidationExecutionFeedback(obs),
+		Diagnostic:          projectedDiag,
+	}
+	feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(feedback)
+	review := RuntimeValidationFailureInputReview{
+		BindingRef:         RuntimeCWIBindingRef{BindingID: "b1", BindingHash: "bh1", FocusID: "f1", SemanticManifestHash: "manifest-hash"},
+		SubjectHash:        reviewBinding.InputReview.Hash,
+		FailureFingerprint: fp1,
+		EvidenceHash:       strings.Repeat("b", 64),
+		Feedback:           feedback,
+	}
+	if err := review.Validate(); err != nil {
+		t.Fatalf("valid contract-violation FailureInputReview rejected: %v", err)
+	}
+	emptyLoc := review.Clone()
+	emptyLoc.Feedback.Diagnostic.ValidationDiagnostic.FailureLocations = nil
+	emptyLoc.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyLoc.Feedback)
+	if emptyLoc.Validate() == nil {
+		t.Fatal("empty FailureLocations accepted for contract-violation review")
+	}
+	withUnavailability := review.Clone()
+	withUnavailability.Feedback.Diagnostic.ValidationDiagnostic.Unavailability = ValidationDiagnosticBehaviorUnobserved
+	withUnavailability.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(withUnavailability.Feedback)
+	if withUnavailability.Validate() == nil {
+		t.Fatal("non-empty Unavailability accepted for contract-violation review")
+	}
+	emptyOwnerCode := review.Clone()
+	emptyOwnerCode.Feedback.Diagnostic.ValidationDiagnostic.OwnerCode = ""
+	emptyOwnerCode.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyOwnerCode.Feedback)
+	if emptyOwnerCode.Validate() == nil {
+		t.Fatal("empty OwnerCode accepted for contract-violation review")
+	}
+}

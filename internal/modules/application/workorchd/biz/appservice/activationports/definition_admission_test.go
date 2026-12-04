@@ -89,7 +89,7 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 			}
 		}
 	}
-	if parsedRepair == nil || len(parsedRepair.Routes) != 15 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 10 {
+	if parsedRepair == nil || len(parsedRepair.Routes) != 16 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 10 {
 		t.Fatalf("builtin software-dev repair convergence was not parsed into the admission candidate: %+v", parsedRepair)
 	}
 	addition, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticOutputInconclusive, runtimecontract.ValidationEvidenceTargetValidationOutput, "validation_workspace_behavior_unobserved")
@@ -138,6 +138,11 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 	} else if reopen, _ := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetValidationOutput, "artifact_validation_failed"); !reopen.ReopenImplementationWork || reopen.RequireInputAddition || reopen.RequireInputRepair || reopen.RequiresStructuredObservation() || reopen.RepairOwnerModuleID != runtimecontract.RuntimeModuleFile || reopen.RepairTargetPolicy != runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope || len(reopen.RepairOperationKinds) != 2 {
 		t.Fatalf("artifact reopen route invalid during admission: %+v", reopen)
 	}
+	if reopen, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticOutputInconclusive, runtimecontract.ValidationEvidenceTargetValidationOutput, "validation_deliverable_test_hygiene_violation"); !found {
+		t.Fatal("deliverable test hygiene reopen route missing during admission")
+	} else if reopen.ID != "deliverable-test-hygiene-to-implementation-work" || !reopen.ReopenImplementationWork || reopen.RequireInputAddition || reopen.RequireInputRepair || reopen.RequiresStructuredObservation() || reopen.RepairOwnerModuleID != runtimecontract.RuntimeModuleFile || reopen.RepairTargetPolicy != runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope || len(reopen.RepairOperationKinds) != 2 {
+		t.Fatalf("deliverable test hygiene reopen route invalid during admission: %+v", reopen)
+	}
 	_, dependencyMisrouted := parsedRepair.RouteForTrigger(
 		runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession,
 		runtimecontract.ValidationDiagnosticDependencyMismatch, runtimecontract.ValidationEvidenceTargetDependencyContract,
@@ -151,7 +156,11 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 		runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession,
 		runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationEvidenceTargetBehaviorEvidence, "shell_exit_nonzero",
 	)
-	if dependencyMisrouted || genericBuildMisrouted || genericTestMisrouted {
+	_, contractViolationMisrouted := parsedRepair.RouteForTrigger(
+		runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession,
+		runtimecontract.ValidationDiagnosticContractViolation, runtimecontract.ValidationEvidenceTargetValidationInput, "validation_project_source_changed",
+	)
+	if dependencyMisrouted || genericBuildMisrouted || genericTestMisrouted || contractViolationMisrouted {
 		t.Fatalf("builtin software-dev repair convergence did not preserve exact owner routes: %+v", parsedRepair)
 	}
 	result, err := definitionadmission.Compile(candidate)

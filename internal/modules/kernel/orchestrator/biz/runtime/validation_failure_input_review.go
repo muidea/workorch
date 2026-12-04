@@ -36,7 +36,9 @@ func matchRuntimeFailureInputReviewTrigger(a RuntimeAggregate, fact runtimecontr
 	case runtimecontract.ValidationDiagnosticReproductionUnavailable, runtimecontract.ValidationDiagnosticBehaviorUnobserved,
 		runtimecontract.ValidationDiagnosticExecutionUnavailable, runtimecontract.ValidationDiagnosticDeadlineExceeded:
 	default:
-		return empty, false, nil
+		if !runtimecontract.RuntimeValidationDiagnosticIsProtectedInputContractViolation(f.Failure.ValidationDiagnostic, fact.Validation) {
+			return empty, false, nil
+		}
 	}
 	coverageID := f.Focus.CoverageWorkItemIDs[0]
 	binding, found := coverageEvidenceBindingForCoverage(f.Focus, coverageID)
@@ -116,7 +118,9 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 		runtimecontract.RuntimeValidationDiagnosticIsProtectedInputCompileFailure(trigger.failure.ValidationDiagnostic)
 	isUnobservedSupplementReview := fact.Validation != nil &&
 		runtimecontract.RuntimeValidationDiagnosticIsUnobservedSupplementInput(trigger.failure.ValidationDiagnostic, fact.Validation)
-	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview && !isUnobservedSupplementReview) {
+	isContractViolationReview := fact.Validation != nil &&
+		runtimecontract.RuntimeValidationDiagnosticIsProtectedInputContractViolation(trigger.failure.ValidationDiagnostic, fact.Validation)
+	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview && !isUnobservedSupplementReview && !isContractViolationReview) {
 		return false, nil
 	}
 	if validationFailureRepairBudgetExhaustedForEvidence(*a, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
@@ -333,8 +337,14 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 	}
 	if !opened && !a.Facts.Repair.Exhausted {
 		// Review does not supply a missing resource-owner repair surface.
-		if _, err := markRuntimeValidationFailureRepairSurfaceUnavailable(&a, fact, op); err != nil {
+		terminated, err := markRuntimeValidationFailureRepairSurfaceUnavailable(&a, fact, op)
+		if err != nil {
 			return a, false, err
+		}
+		if !terminated {
+			if _, err := markRuntimeValidationFailureRepairRouteUnavailable(&a, fact, op); err != nil {
+				return a, false, err
+			}
 		}
 	}
 	a.Facts, a.Decision, err = reduceRuntimeAggregateWithDirective(a, a.Facts, nil)

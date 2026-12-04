@@ -60,6 +60,8 @@ type shellProjectStageFact struct {
 	BehaviorTargetRefs           []string                                                `json:",omitempty"`
 	NativeExecutions             []shellNativeExecutionFact                              `json:",omitempty"`
 	NativeSourceFailure          string                                                  `json:",omitempty"`
+	ChangedSourcePaths           []string                                                `json:"-"`
+	SkippedTests                 []string                                                `json:"-"`
 }
 
 type shellProjectRawFact struct {
@@ -405,7 +407,7 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		fact.FailureCode = "validation_project_context_expired"
 		return fact, err
 	}
-	before, sourceErr := shellProjectSourceSetHash(directory)
+	before, beforeMembers, sourceErr := shellProjectSourceSnapshot(directory)
 	if sourceErr != nil {
 		fact.FailureCode = "validation_project_source_unavailable"
 		return fact, sourceErr
@@ -451,7 +453,8 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		fact.ExitCode = cmd.ProcessState.ExitCode()
 	}
 	fact.Stdout, fact.Stderr = stdout.fact(), stderr.fact()
-	fact.SourceAfter, sourceErr = shellProjectSourceSetHash(directory)
+	var afterMembers map[string]string
+	fact.SourceAfter, afterMembers, sourceErr = shellProjectSourceSnapshot(directory)
 	fact.TimedOut = ctx.Err() == context.DeadlineExceeded
 	fact.KnownFailure = fact.Started && fact.ExitCode != 0
 	if spec.JSON {
@@ -459,6 +462,9 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		fact.Packages, fact.Tests, fact.PassedTests, fact.TerminalComplete, jsonFailed, fact.FailureCode = shellProjectJSONCompletion(fact.Stdout.Raw, fact.Stdout.Complete)
 		if !spec.RequireTests && fact.FailureCode == "validation_project_test_empty" && fact.Tests == 0 && fact.PassedTests == 0 {
 			fact.FailureCode = ""
+		}
+		if fact.FailureCode == "validation_project_test_skipped" {
+			fact.SkippedTests = shellProjectJSONSkippedTests(fact.Stdout.Raw, 16)
 		}
 		fact.KnownFailure = fact.KnownFailure || jsonFailed
 	} else {
@@ -479,6 +485,9 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		fact.FailureCode = "validation_project_output_incomplete"
 	case sourceErr != nil || fact.SourceBefore != fact.SourceAfter:
 		fact.FailureCode = "validation_project_source_changed"
+		if sourceErr == nil {
+			fact.ChangedSourcePaths = shellProjectChangedSourcePaths(beforeMembers, afterMembers, 16)
+		}
 	}
 	if err == nil && fact.FailureCode != "" {
 		err = fmt.Errorf("复合验证阶段 %s 拒绝：%s", fact.ID, fact.FailureCode)
@@ -546,9 +555,14 @@ func shellProjectRawFactValid(fact shellProjectRawFact) bool {
 // 非 Go source，避免只核对当前 CWI 或漏掉 go.work.sum。沿用现 owner 上界，
 // 不读其它 owner、不跳过现副本中参与执行的普通文件。
 func shellProjectSourceSetHash(directory string) (string, error) {
+	hashValue, _, err := shellProjectSourceSnapshot(directory)
+	return hashValue, err
+}
+
+func shellProjectSourceSnapshot(directory string) (string, map[string]string, error) {
 	members, err := shellWorkspaceFileRevisions(directory, true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	refs := make([]string, 0, len(members))
 	for ref := range members {
@@ -560,5 +574,71 @@ func shellProjectSourceSetHash(directory string) (string, error) {
 	for _, ref := range refs {
 		_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(ref), ref, len(members[ref]), members[ref])
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), members, nil
+}
+
+func shellProjectChangedSourcePaths(before, after map[string]string, limit int) []string {
+	seen := make(map[string]struct{}, len(before)+len(after))
+	paths := make([]string, 0, len(before)+len(after))
+	for k := range before {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			paths = append(paths, k)
+		}
+	}
+	for k := range after {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			paths = append(paths, k)
+		}
+	}
+	sort.Strings(paths)
+	changed := make([]string, 0, min(len(paths), max(limit, 1)))
+	for _, ref := range paths {
+		bVal, bOK := before[ref]
+		aVal, aOK := after[ref]
+		var entry string
+		switch {
+		case !bOK && aOK:
+			entry = "added:" + ref
+		case bOK && !aOK:
+			entry = "removed:" + ref
+		case bVal != aVal:
+			entry = "modified:" + ref
+		default:
+			continue
+		}
+		changed = append(changed, entry)
+		if limit > 0 && len(changed) >= limit {
+			break
+		}
+	}
+	return changed
+}
+
+func shellProjectJSONSkippedTests(stdout []byte, limit int) []string {
+	seen := map[string]struct{}{}
+	var skipped []string
+	scanner := bufio.NewScanner(bytes.NewReader(stdout))
+	scanner.Buffer(make([]byte, 4096), shellProjectRawOutputMaxBytes+1)
+	for scanner.Scan() {
+		if len(bytes.TrimSpace(scanner.Bytes())) == 0 {
+			continue
+		}
+		var event shellGoTestJSONEvent
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Test == "" || event.Action != "skip" {
+			continue
+		}
+		ref := strings.TrimSpace(event.Package + "/" + event.Test)
+		if _, ok := seen[ref]; ok {
+			continue
+		}
+		seen[ref] = struct{}{}
+		skipped = append(skipped, ref)
+	}
+	sort.Strings(skipped)
+	if limit > 0 && len(skipped) > limit {
+		skipped = skipped[:limit]
+	}
+	return skipped
 }

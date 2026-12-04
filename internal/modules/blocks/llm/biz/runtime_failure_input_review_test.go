@@ -82,12 +82,13 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 	if !strings.Contains(instruction, "incompatible with the owner's declared execution environment") ||
 		!strings.Contains(instruction, "behavior_unobserved") ||
 		!strings.Contains(instruction, "unavailability=behavior_unobserved with incompleteChecks and empty failedChecks") ||
+		!strings.Contains(instruction, "class=validation_contract_violation with failureLocations") ||
 		!strings.Contains(instruction, "child-process invocation or instrumentation setup prevented the owner from verifying deliverable behavior") ||
 		!strings.Contains(instruction, "lineageAssertions/proofResponsibilities") ||
 		!strings.Contains(instruction, "asserts uncreated post_terminal_delivery future artifacts") {
-		t.Fatalf("failure input review instruction lost setup-incompatibility, post_terminal_delivery, or unobserved/unverifiable conflict guidance: %s", instruction)
+		t.Fatalf("failure input review instruction lost setup-incompatibility, post_terminal_delivery, or unobserved/contract-violation conflict guidance: %s", instruction)
 	}
-	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "GOCOVERDIR", "-cover", "mode: set", "runtime.Caller", "os.Getwd", "dod-005", "gofmt", "go build"} {
+	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "GOCOVERDIR", "-cover", "mode: set", "runtime.Caller", "os.Getwd", "dod-005", "gofmt", "go build", "make build", "t.TempDir", "t.Skip"} {
 		if strings.Contains(instruction, domainToken) {
 			t.Fatalf("LLM instruction violated core domain neutrality with %q", domainToken)
 		}

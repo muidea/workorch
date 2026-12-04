@@ -528,6 +528,41 @@ func TestValidationFailureConvergenceMatrixAgainstDefaultProfile(t *testing.T) {
 			wantTerminalCode:     "validation_failure_repair_route_unavailable",
 		},
 		{
+			name: "protected_input_contract_violation_reviews_then_input_revision_on_conflict",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticContractViolation,
+				OwnerCode: "validation_project_source_changed", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationInput,
+				Stage: "project-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 0,
+				FailureLocations: []rc.RuntimeValidationFailureLocation{{TargetRef: "input.go", Line: 12, Message: "validation test modified workspace file"}},
+			},
+			withIncompleteChecks: true,
+			submitConflict:       true,
+			wantInputRevision:    true,
+		},
+		{
+			name: "protected_input_contract_violation_consistent_stays_fail_closed",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticContractViolation,
+				OwnerCode: "validation_project_source_changed", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationInput,
+				Stage: "project-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 0,
+				FailureLocations: []rc.RuntimeValidationFailureLocation{{TargetRef: "input.go", Line: 12, Message: "validation test modified workspace file"}},
+			},
+			withIncompleteChecks: true,
+			submitConsistent:     true,
+			wantTerminalCode:     "validation_failure_repair_route_unavailable",
+		},
+		{
+			name: "deliverable_test_hygiene_violation_reopens_implementation_work",
+			diag: rc.ValidationFailureDiagnostic{
+				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticOutputInconclusive,
+				OwnerCode: "validation_deliverable_test_hygiene_violation", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationOutput,
+				Stage: "project-test", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 0,
+				FailureLocations: []rc.RuntimeValidationFailureLocation{{TargetRef: "deliverable_test.go", Line: 8, Message: "deliverable test called t.Skip"}},
+			},
+			withIncompleteChecks: true,
+			wantReopenRoute:      "deliverable-test-hygiene-to-implementation-work",
+		},
+		{
 			name: "checksum_create_candidate_prospective",
 			diag: rc.ValidationFailureDiagnostic{
 				SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticDependencyMismatch,

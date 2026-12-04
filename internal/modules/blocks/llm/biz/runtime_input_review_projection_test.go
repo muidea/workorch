@@ -502,3 +502,44 @@ func TestPostTerminalDeliveryConflictGuidancePreservesStablePrefixHash(t *testin
 		t.Fatalf("missing bidirectional post_terminal_delivery conflict instruction: %s", authority.OutputInstruction)
 	}
 }
+
+func TestScopeContractReviewGuidanceIncludesExecutionHygieneAndPreservesStablePrefixHash(t *testing.T) {
+	baseReq := runtimeInputReviewProviderFixture(t)
+	baseRendered, err := runtimeProviderRequest(baseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedReq := runtimeInputReviewProviderFixture(t)
+	m := &scopedReq.SemanticManifest
+	catalog := &m.OwnerCatalogs[0]
+	binding := &catalog.ValidationSurfaces[0].ProofRequirementBindings[0]
+	binding.InputReview.ProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	binding.InputReview.ScopeContractRef = "owner/scope/v1"
+	binding.InputReview.ScopeRequirements = "Only the supplied inputs are observed."
+	binding.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, *binding)
+	catalog.ValidationRecipes = []runtimecontract.RuntimeValidationRecipe{{ID: binding.ValidationRecipeID, AdapterRef: "owner/review", Command: "check", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol}}
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*catalog)
+	m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(*m)
+	refreshSemanticProgressForTest(t, &scopedReq)
+
+	scopedRendered, err := runtimeProviderRequest(scopedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= 2; i++ {
+		if baseRendered.PromptContext.Sections[i].Content != scopedRendered.PromptContext.Sections[i].Content {
+			t.Fatalf("scope contract drifted C%d", i)
+		}
+	}
+	if baseRendered.ContextBudget.CachePlan.StablePrefixHash != scopedRendered.ContextBudget.CachePlan.StablePrefixHash {
+		t.Fatalf("scopeContractRef changed StablePrefixHash: base=%s scoped=%s",
+			baseRendered.ContextBudget.CachePlan.StablePrefixHash, scopedRendered.ContextBudget.CachePlan.StablePrefixHash)
+	}
+	authority := mustParseSemanticC3(t, scopedRendered.PromptContext)
+	lower := strings.ToLower(authority.OutputInstruction)
+	for _, want := range []string{"scopeContractRef/scopeRequirements", "ephemeral", "skip", "conflict"} {
+		if !strings.Contains(lower, strings.ToLower(want)) {
+			t.Fatalf("scope contract outputInstruction missing %q: %s", want, authority.OutputInstruction)
+		}
+	}
+}

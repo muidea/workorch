@@ -7,6 +7,7 @@ import (
 	"hash"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -335,6 +336,22 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 			writeHashString(h, string(id))
 		}
 		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		writeHashStrings(h, o.IncompleteChecks)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	if RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic, fact.Validation) {
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-input-contract-violation-comparison/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		locations := make([]string, 0, len(d.FailureLocations))
+		for _, loc := range d.FailureLocations {
+			locations = append(locations, loc.TargetRef+"\x00"+strconv.Itoa(loc.Line)+"\x00"+loc.Message)
+		}
+		writeHashStrings(h, normalizeStrings(locations))
 		writeHashStrings(h, o.IncompleteChecks)
 		return hex.EncodeToString(h.Sum(nil))
 	}

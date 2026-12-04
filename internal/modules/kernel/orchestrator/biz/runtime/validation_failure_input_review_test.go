@@ -716,3 +716,59 @@ func TestFailureInputReviewOpensAfterResourceInvalidatedRepairFreshValidation(t 
 		t.Fatalf("prematurely fell through to diagnostic unavailable: %+v", a.Facts.Failure)
 	}
 }
+
+func TestFailureInputReviewProtectedContractViolationDuplicateFingerprintDoesNotReopen(t *testing.T) {
+	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
+	diag := rc.ValidationFailureDiagnostic{
+		SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticContractViolation,
+		OwnerCode: "validation_project_source_changed", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationInput,
+		Stage: "project-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 0,
+		FailureLocations: []rc.RuntimeValidationFailureLocation{{TargetRef: "input.go", Line: 12, Message: "validation test modified workspace file"}},
+	}
+	repo, coordinator, e := validationMatrixFixture(t, convergence, implPolicy, &diag, false, false, true, false, false, false)
+	op := repo.aggregate.ActiveDispatch.Candidate.Validation.Operations[0].Operation
+	got, err := coordinator.commitEvidence(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got.Aggregate
+	if a.SemanticPlanning.Phase != rc.RuntimeSemanticPlanningRequired || a.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FailureInputReview to open for protected input contract violation, got phase=%s review=%v failure=%+v", a.SemanticPlanning.Phase, a.SemanticPlanning.FailureInputReview != nil, a.Facts.Failure)
+	}
+	fingerprint := a.SemanticPlanning.FailureInputReview.FailureFingerprint
+	subjectHash := a.SemanticPlanning.FailureInputReview.SubjectHash
+	if fingerprint == "" || subjectHash == "" {
+		t.Fatalf("expected non-empty FailureFingerprint (%q) and SubjectHash (%q)", fingerprint, subjectHash)
+	}
+
+	rev := a.StateRevision
+	dup, err := coordinator.commitEvidence(context.Background(), e)
+	if err != nil || dup.Aggregate.StateRevision != rev {
+		t.Fatalf("duplicate contract-violation evidence modified state: err=%v gotRev=%d wantRev=%d", err, dup.Aggregate.StateRevision, rev)
+	}
+
+	_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+	if settled.SemanticPlanning.FailureInputReview != nil {
+		t.Fatal("expected FailureInputReview to retire after consistent submission")
+	}
+
+	if len(a.Facts.Evidence.Rejected) != 1 {
+		t.Fatalf("expected 1 rejected evidence fact, got %d", len(a.Facts.Evidence.Rejected))
+	}
+	recheck := settled.CloneRaw()
+	// Simulate an arriving identical failure diagnostic with remaining repair budget so
+	// we exercise the History fingerprint guard rather than repair-budget exhaustion.
+	recheck.Decision.Terminal = nil
+	clonedFailure := a.Facts.Failure.Clone()
+	recheck.Facts.Failure = &clonedFailure
+	recheck.Facts.Repair.RepairAttempts = 0
+	recheck.Facts.Repair.NoProgressCount = 0
+	recheck.Facts.Repair.Exhausted = false
+	opened, openErr := openRuntimeFailureInputReview(&recheck, a.Facts.Evidence.Rejected[0], op)
+	if openErr != nil {
+		t.Fatalf("openRuntimeFailureInputReview unexpected error: %v", openErr)
+	}
+	if opened || recheck.SemanticPlanning.FailureInputReview != nil {
+		t.Fatalf("duplicate fingerprint contract violation reopened review: opened=%v review=%+v failure=%+v terminal=%+v", opened, recheck.SemanticPlanning.FailureInputReview, recheck.Facts.Failure, recheck.Decision.Terminal)
+	}
+}

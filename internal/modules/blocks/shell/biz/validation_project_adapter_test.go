@@ -341,18 +341,28 @@ func TestProjectAdapterExecutionProducesPersistableExactObservation(t *testing.T
 }
 
 func TestProjectArtifactContentContractPropagatesLineageAndStaysWithinBounds(t *testing.T) {
-	combined := strings.TrimSpace(
+	for _, adapter := range []string{
+		modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+		modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact,
+	} {
+		combined := strings.TrimSpace(
+			shellProjectContentRequirements(adapter) +
+				shellValidationDeclaredDeadlineRequirement(300000) +
+				shellAssertionFeedbackRequirements,
+		)
+		if len(combined) > 4096 {
+			t.Fatalf("%s content contract bytes = %d, exceed max 4096", adapter, len(combined))
+		}
+		if err := (runtimecontract.RuntimeValidationContentContract{Ref: shellProjectContentContractRef(adapter), Requirements: combined}).Validate(); err != nil {
+			t.Fatalf("%s combined content contract invalid: %v", adapter, err)
+		}
+	}
+	artifactCombined := strings.TrimSpace(
 		shellProjectContentRequirements(modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact) +
 			shellValidationDeclaredDeadlineRequirement(300000) +
 			shellAssertionFeedbackRequirements,
 	)
-	if len(combined) > 4096 {
-		t.Fatalf("artifact content contract bytes = %d, exceed max 4096", len(combined))
-	}
-	if err := (runtimecontract.RuntimeValidationContentContract{Ref: shellProjectMultiFailureArtifactContentContractRef, Requirements: combined}).Validate(); err != nil {
-		t.Fatalf("combined artifact content contract invalid: %v", err)
-	}
-	if !strings.Contains(combined, "post_terminal_delivery") {
+	if !strings.Contains(artifactCombined, "post_terminal_delivery") {
 		t.Fatal("artifact content contract missing post_terminal_delivery precondition rule")
 	}
 

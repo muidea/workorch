@@ -82,23 +82,33 @@ func TestProjectFailureDiagnosticRealOwnerNeverCreditsFailedProject(t *testing.T
 			if err == nil || result.Conjunction == nil || result.Conjunction.Complete || result.Result.Evidence.Quality == common.EvidenceQualityValid || (result.Result.ExitCode == 0 && scenario != "skip") || result.Conjunction.Validate() != nil {
 				t.Fatalf("failed project was credited: err=%v result=%+v", err, result)
 			}
-			wantDiagnostic := scenario == "exact"
+			wantDiagnostic := scenario == "exact" || scenario == "skip"
 			if (result.Result.ValidationFailureDiagnostic != nil) != wantDiagnostic {
 				t.Fatalf("diagnostic attribution mismatch: %s stages=%v diagnostic=%+v", scenario, result.Conjunction.Stages, result.Result.ValidationFailureDiagnostic)
 			}
-			if wantDiagnostic {
+			switch scenario {
+			case "exact":
 				if len(result.Conjunction.Stages) != 4 || result.Conjunction.Stages[3].Identity.ID != "reviewed-cwi-behavior" || !result.Conjunction.Stages[3].KnownFailure || !reflect.DeepEqual(result.Result.ValidationFailureDiagnostic.TargetRefs, []string{"delivery/value.go"}) || result.Result.ValidationFailureDiagnostic.OwnerCode != modulecommon.ValidationDiagnosticCodeTestFailed {
 					t.Fatalf("missing exact instrumented diagnostic: stages=%+v diagnostic=%+v", result.Conjunction.Stages, result.Result.ValidationFailureDiagnostic)
 				}
-			} else {
+			case "skip":
 				if len(result.Conjunction.Stages) != 2 || result.Conjunction.Stages[1].Identity.ID != "project-test" {
 					t.Fatalf("unexpected non-exact failure stage history: %s stages=%+v", scenario, result.Conjunction.Stages)
 				}
-				if scenario == "skip" {
-					if result.Conjunction.Stages[1].FailureCode != "validation_project_test_skipped" {
-						t.Fatalf("skip failure code mismatch: %+v", result.Conjunction.Stages[1])
-					}
-				} else if !result.Conjunction.Stages[1].KnownFailure {
+				if result.Conjunction.Stages[1].FailureCode != "validation_project_test_skipped" {
+					t.Fatalf("skip failure code mismatch: %+v", result.Conjunction.Stages[1])
+				}
+				if result.Result.ValidationFailureDiagnostic.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
+					result.Result.ValidationFailureDiagnostic.OwnerCode != "validation_deliverable_test_hygiene_violation" ||
+					result.Result.ValidationFailureDiagnostic.Stage != "project-test" ||
+					len(result.Result.ValidationFailureDiagnostic.TargetRefs) != 0 {
+					t.Fatalf("skip hygiene diagnostic mismatch: %+v", result.Result.ValidationFailureDiagnostic)
+				}
+			default:
+				if len(result.Conjunction.Stages) != 2 || result.Conjunction.Stages[1].Identity.ID != "project-test" {
+					t.Fatalf("unexpected non-exact failure stage history: %s stages=%+v", scenario, result.Conjunction.Stages)
+				}
+				if !result.Conjunction.Stages[1].KnownFailure {
 					t.Fatalf("original project failure erased: %+v", result.Conjunction.Stages[1])
 				}
 			}

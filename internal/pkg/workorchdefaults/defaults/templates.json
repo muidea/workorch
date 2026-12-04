@@ -1413,6 +1413,28 @@
                     "repairDeclarationTargetSelectorCandidateRefs": [],
                     "repairOperationTargetSelectorRef": "workspace-relative-existing-file-target",
                     "reopenImplementationWork": true
+                  },
+                  {
+                    "id": "deliverable-test-hygiene-to-implementation-work",
+                    "triggerOwnerModuleId": "blocks/shell",
+                    "triggerOperationKind": "validation/managed_session",
+                    "triggerDiagnosticClass": "validation_output_inconclusive",
+                    "triggerEvidenceTargetType": "validation_output",
+                    "triggerOwnerDiagnosticCode": "validation_deliverable_test_hygiene_violation",
+                    "repairEvidenceKind": "state_change",
+                    "repairOwnerModuleId": "blocks/file",
+                    "repairOperationKinds": [
+                      "file/edit",
+                      "file/write"
+                    ],
+                    "repairTargetPolicy": "existing_owner_scope",
+                    "repairTargetRole": "deliverable_implementation",
+                    "repairDeclarationTargetSelectorRef": "file/workspace_deliverable",
+                    "repairDeclarationTargetSelectorOwnerRef": "software-dev",
+                    "repairDeclarationTargetSelectorSubjectRef": "dodItem_implementation",
+                    "repairDeclarationTargetSelectorCandidateRefs": [],
+                    "repairOperationTargetSelectorRef": "workspace-relative-existing-file-target",
+                    "reopenImplementationWork": true
                   }
                 ],
                 "requireFreshValidation": true,

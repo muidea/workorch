@@ -253,3 +253,28 @@ func RuntimeValidationDiagnosticIsProtectedInputCompileFailure(d *ValidationFail
 		len(normalized.FailureLocations) > 0 &&
 		!normalized.TimedOut
 }
+
+// RuntimeValidationDiagnosticIsProtectedInputContractViolation reports whether
+// an incomplete validation execution deterministically violated the owner's
+// protected-input execution contract (e.g. mutating the read-only workspace
+// snapshot, skipping required checks, or breaking native channel protocol)
+// with bounded locations and untruncated observation output.
+func RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic *ValidationFailureDiagnostic, observation *RuntimeValidationObservation) bool {
+	if diagnostic == nil || observation == nil {
+		return false
+	}
+	d := diagnostic.Normalized()
+	o := observation.Normalized()
+	return d.Class == ValidationDiagnosticContractViolation &&
+		d.Unavailability == "" &&
+		d.OwnerCode != "" &&
+		d.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationInput &&
+		d.InputRepair == nil &&
+		d.InputAddition == (RuntimeValidationInputAddition{}) &&
+		!d.TimedOut &&
+		len(d.FailureLocations) > 0 &&
+		len(o.FailedChecks) == 0 &&
+		len(o.IncompleteChecks) > 0 &&
+		!o.OutputTruncated &&
+		!o.FailureDetailsTruncated
+}

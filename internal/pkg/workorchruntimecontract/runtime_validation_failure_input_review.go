@@ -58,7 +58,14 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 		f.Diagnostic.ValidationDiagnostic.Unavailability == ValidationDiagnosticBehaviorUnobserved &&
 		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
 		len(f.Validation.IncompleteChecks) > 0
-	if len(f.Validation.FailedChecks) == 0 && !isBuildInputDiagnostic && !isUnobservedSupplementDiagnostic {
+	isContractViolationDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
+		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticContractViolation &&
+		f.Diagnostic.ValidationDiagnostic.Unavailability == "" &&
+		f.Diagnostic.ValidationDiagnostic.OwnerCode != "" &&
+		len(f.Diagnostic.ValidationDiagnostic.FailureLocations) > 0 &&
+		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
+		len(f.Validation.IncompleteChecks) > 0
+	if len(f.Validation.FailedChecks) == 0 && !isBuildInputDiagnostic && !isUnobservedSupplementDiagnostic && !isContractViolationDiagnostic {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	for _, check := range f.Validation.FailedChecks {

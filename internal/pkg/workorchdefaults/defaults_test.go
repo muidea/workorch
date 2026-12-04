@@ -977,7 +977,7 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						t.Fatalf("dodItem validation failure repair convergence = %+v", repair)
 					}
 					routes, ok := repair["routes"].([]any)
-					if !ok || len(routes) != 15 {
+					if !ok || len(routes) != 16 {
 						t.Fatalf("dodItem validation failure repair routes = %+v", repair["routes"])
 					}
 					routesByID := make(map[string]map[string]any, len(routes))
@@ -1045,6 +1045,7 @@ func assertSoftwareDevAcceptanceDimensions(t *testing.T, hints map[string]any) {
 						{"behavior-unobserved-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_behavior_unobserved"},
 						{"reproduction-unavailable-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_reproduction_unavailable"},
 						{"sources-over-capacity-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_failure_sources_over_capacity"},
+						{"deliverable-test-hygiene-to-implementation-work", "validation_output_inconclusive", "validation_output", "validation_deliverable_test_hygiene_violation"},
 					} {
 						reopen := routesByID[expected.id]
 						reopenKinds, _ := reopen["repairOperationKinds"].([]any)
