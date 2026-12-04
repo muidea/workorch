@@ -92,7 +92,11 @@ func (v RuntimeSemanticContractViolation) Normalized() RuntimeSemanticContractVi
 	v.CoverageWorkItemID = common.CoverageWorkItemID(strings.TrimSpace(string(v.CoverageWorkItemID)))
 	v.Rule = RuntimeSemanticConstraintRule(strings.TrimSpace(string(v.Rule)))
 	v.Actual = strings.TrimSpace(v.Actual)
-	v.Required = normalizeStrings(v.Required)
+	if v.Kind == RuntimeSemanticContractViolationImplementationIntent && v.Path == "$.implementationIntent.requirementReviews" {
+		v.Required = normalizeOrderedStrings(v.Required)
+	} else {
+		v.Required = normalizeStrings(v.Required)
+	}
 	v.Allowed = normalizeStrings(v.Allowed)
 	return v
 }
@@ -121,27 +125,38 @@ func (v RuntimeSemanticContractViolation) Validate() error {
 			return fmt.Errorf("runtime semantic proof-batch violation requires a field path and exact batch coverage")
 		}
 	case RuntimeSemanticContractViolationImplementationIntent:
-		if !strings.HasPrefix(v.Path, "$.implementationIntent.") || v.CoverageWorkItemID == "" || v.RequiredBeforeID != "" || v.RequiredAfterID != "" || len(v.RequiredCoverageWorkItemIDs) != 0 || v.Rule != RuntimeSemanticConstraintRelational || len(v.Required) == 0 {
-			return fmt.Errorf("implementation intent violation requires exact purpose scope, field and relational constraint")
+		if (v.Path != "$.implementationPurpose" && v.Path != "$.implementationIntent" && !strings.HasPrefix(v.Path, "$.implementationIntent.")) ||
+			v.CoverageWorkItemID == "" || v.RequiredBeforeID != "" || v.RequiredAfterID != "" || len(v.RequiredCoverageWorkItemIDs) != 0 {
+			return fmt.Errorf("implementation intent violation requires exact purpose scope and field path")
+		}
+		if err := validateSemanticConstraintRuleValues("implementation intent violation", v); err != nil {
+			return err
 		}
 	case RuntimeSemanticContractViolationProposalConstraint:
 		if !strings.HasPrefix(v.Path, "$.proposals[") || v.CoverageWorkItemID == "" || v.ProposalIndex < 0 ||
 			v.RequiredBeforeID != "" || v.RequiredAfterID != "" || len(v.RequiredCoverageWorkItemIDs) != 0 {
 			return fmt.Errorf("runtime semantic proposal violation requires proposal identity and field path")
 		}
-		switch v.Rule {
-		case RuntimeSemanticConstraintRequired, RuntimeSemanticConstraintNonEmpty, RuntimeSemanticConstraintAllowedValue, RuntimeSemanticConstraintRelational:
-		default:
-			return fmt.Errorf("runtime semantic proposal violation requires a supported rule")
-		}
-		if (v.Rule == RuntimeSemanticConstraintRequired || v.Rule == RuntimeSemanticConstraintNonEmpty || v.Rule == RuntimeSemanticConstraintRelational) && len(v.Required) == 0 {
-			return fmt.Errorf("runtime semantic proposal violation requires exact required values")
+		if err := validateSemanticConstraintRuleValues("runtime semantic proposal violation", v); err != nil {
+			return err
 		}
 		// An empty allowed set is meaningful: the sealed owner catalog permits
 		// no value for this field. It remains a factual, provider-safe
 		// correction, not an internal contract defect.
 	default:
 		return fmt.Errorf("runtime semantic violation requires a supported kind")
+	}
+	return nil
+}
+
+func validateSemanticConstraintRuleValues(scope string, v RuntimeSemanticContractViolation) error {
+	switch v.Rule {
+	case RuntimeSemanticConstraintRequired, RuntimeSemanticConstraintNonEmpty, RuntimeSemanticConstraintAllowedValue, RuntimeSemanticConstraintRelational:
+	default:
+		return fmt.Errorf("%s requires a supported rule", scope)
+	}
+	if (v.Rule == RuntimeSemanticConstraintRequired || v.Rule == RuntimeSemanticConstraintNonEmpty || v.Rule == RuntimeSemanticConstraintRelational) && len(v.Required) == 0 {
+		return fmt.Errorf("%s requires exact required values", scope)
 	}
 	return nil
 }

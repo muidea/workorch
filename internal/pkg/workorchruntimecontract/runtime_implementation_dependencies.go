@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Dependencies are semantic nominations, not existence, feasibility or permission
@@ -126,32 +127,33 @@ func (w RuntimeSemanticImplementationWork) DependencyTasks() []RuntimeImplementa
 }
 func validateImplementationResourceClaims(d RuntimeSemanticPlanDocument, w *RuntimeSemanticImplementationWork) error {
 	i := d.ImplementationIntent
+	cwiID := w.Scope.Request.CoverageWorkItemID
 	if err := validateImplementationDependencyRefs(i.DependencyTargetRefs); err != nil {
-		return err
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.dependencyTargetRefs", RuntimeSemanticConstraintRelational, "invalid_dependency_target_ref", []string{"unique canonical workspace-relative target refs"}, nil, err)
 	}
 	if len(i.DependencyTargetRefs) != 0 && d.ImplementationPurpose != RuntimeImplementationWorkPurposeEffect {
-		return fmt.Errorf("only effect purpose can select dependency targets")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.dependencyTargetRefs", RuntimeSemanticConstraintAllowedValue, strings.Join(i.DependencyTargetRefs, ","), nil, nil, fmt.Errorf("only effect purpose can select dependency targets"))
 	}
 	if len(i.DependencyTargetRefs) > w.Scope.Request.Policy.MaxTargetsPerRound {
-		return fmt.Errorf("selected dependencies exceed round limit")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.dependencyTargetRefs", RuntimeSemanticConstraintRelational, fmt.Sprintf("count_%d", len(i.DependencyTargetRefs)), []string{fmt.Sprintf("at most %d targets", w.Scope.Request.Policy.MaxTargetsPerRound)}, nil, fmt.Errorf("selected dependencies exceed round limit"))
 	}
 	for _, ref := range i.DependencyTargetRefs {
 		if len(implementationTargetPolicies(w.Scope, w.ExcludedTargetRefs, ref)) == 0 {
-			return fmt.Errorf("selected dependency is outside current work policy")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.dependencyTargetRefs", RuntimeSemanticConstraintRelational, ref, []string{"target within current work policy and exclusions"}, nil, fmt.Errorf("selected dependency is outside current work policy"))
 		}
 	}
 	u := i.Uncertainty
 	if d.ImplementationPurpose != RuntimeImplementationWorkPurposeInconclusive {
 		if u != nil {
-			return fmt.Errorf("uncertainty requires inconclusive purpose")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty", RuntimeSemanticConstraintAllowedValue, u.Kind, nil, nil, fmt.Errorf("uncertainty requires inconclusive purpose"))
 		}
 		return nil
 	}
 	if u == nil {
-		return fmt.Errorf("inconclusive purpose requires typed uncertainty")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty", RuntimeSemanticConstraintRequired, "missing", []string{"kind"}, nil, fmt.Errorf("inconclusive purpose requires typed uncertainty"))
 	}
 	if err := validateImplementationDependencyRefs(u.TargetRefs); err != nil {
-		return err
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty.targetRefs", RuntimeSemanticConstraintRelational, "invalid_target_ref", []string{"unique canonical workspace-relative target refs"}, nil, err)
 	}
 	switch u.Kind {
 	case RuntimeImplementationSemanticInformationMissing:
@@ -159,18 +161,18 @@ func validateImplementationResourceClaims(d RuntimeSemanticPlanDocument, w *Runt
 		return nil
 	case RuntimeImplementationTargetScopeUnavailable:
 		if len(u.TargetRefs) == 0 {
-			return fmt.Errorf("scope uncertainty requires exact affected targets")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty.targetRefs", RuntimeSemanticConstraintRequired, "empty", []string{"exact affected target refs"}, nil, fmt.Errorf("scope uncertainty requires exact affected targets"))
 		}
 		if w.EffectAvailable {
 			for _, ref := range u.TargetRefs {
 				if len(implementationTargetPolicies(w.Scope, w.ExcludedTargetRefs, ref)) != 0 {
-					return &RuntimeSemanticProposalViolationError{ViolationFact: RuntimeSemanticContractViolation{Kind: RuntimeSemanticContractViolationImplementationIntent, CoverageWorkItemID: w.Scope.Request.CoverageWorkItemID, Path: "$.implementationIntent.uncertainty.targetRefs", Rule: RuntimeSemanticConstraintRelational, Actual: "owner_eligible_target_reported_unavailable", Required: []string{ref, "propose bounded dependency work under the current owner policy"}}, Cause: fmt.Errorf("scope uncertainty contradicts owner candidate eligibility for %q", ref)}
+					return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty.targetRefs", RuntimeSemanticConstraintRelational, "owner_eligible_target_reported_unavailable", []string{ref, "propose bounded dependency work under the current owner policy"}, nil, fmt.Errorf("scope uncertainty contradicts owner candidate eligibility for %q", ref))
 				}
 			}
 		}
 		return nil
 	default:
-		return fmt.Errorf("unknown implementation uncertainty kind")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.uncertainty.kind", RuntimeSemanticConstraintAllowedValue, u.Kind, nil, []string{RuntimeImplementationSemanticInformationMissing, RuntimeImplementationTargetScopeUnavailable}, fmt.Errorf("unknown implementation uncertainty kind"))
 	}
 }
 func validateSelectedDependencyProposals(intent *RuntimeImplementationIntent, proposals []RuntimeSemanticProofProposal) error {
@@ -183,6 +185,9 @@ func validateSelectedDependencyProposals(intent *RuntimeImplementationIntent, pr
 			found = found || slices.Contains(RuntimeSemanticProposalTargetRefs(p), ref)
 		}
 		if !found {
+			if len(proposals) != 0 && proposals[0].CoverageWorkItemID != "" {
+				return runtimeSemanticProposalViolation(proposals[0], 0, "target", RuntimeSemanticConstraintRequired, "missing_selected_dependency", []string{ref}, nil, fmt.Errorf("implementation proof omits selected dependency %q", ref))
+			}
 			return fmt.Errorf("implementation proof omits selected dependency %q", ref)
 		}
 	}

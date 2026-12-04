@@ -143,6 +143,10 @@ func DecodeRuntimeSemanticPlanPayloadWithManifest(manifest RuntimeSemanticPlanMa
 	}
 	intent, err := wire.ImplementationIntent.compile(manifest)
 	if err != nil {
+		var semanticViolation *RuntimeSemanticProposalViolationError
+		if errors.As(err, &semanticViolation) {
+			return RuntimeSemanticPlanDocument{}, runtimeSemanticPayloadAdmissionDiagnostic(err, document.PlanStep)
+		}
 		return RuntimeSemanticPlanDocument{}, &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent", Actual: "unbound_work_source", Cause: err}
 	}
 	document.ImplementationIntent = intent
@@ -164,23 +168,23 @@ func DecodeRuntimeSemanticPlanPayloadWithManifest(manifest RuntimeSemanticPlanMa
 		}
 		review, err := value.ValidationInputReview.compile(proposal, manifest.OwnerCatalogs)
 		if err != nil {
-			return RuntimeSemanticPlanDocument{}, runtimeSemanticPayloadAdmissionDiagnostic(runtimeSemanticInputReviewViolation(proposal, index, err))
+			return RuntimeSemanticPlanDocument{}, runtimeSemanticPayloadAdmissionDiagnostic(runtimeSemanticInputReviewViolation(proposal, index, err), document.PlanStep)
 		}
 		proposal.ValidationInputReview = review
 		document.Proposals = append(document.Proposals, proposal)
 	}
 	if err := document.ValidateAgainstManifest(manifest); err != nil {
-		return RuntimeSemanticPlanDocument{}, runtimeSemanticPayloadAdmissionDiagnostic(err)
+		return RuntimeSemanticPlanDocument{}, runtimeSemanticPayloadAdmissionDiagnostic(err, document.PlanStep)
 	}
 	return document, nil
 }
 
-func runtimeSemanticPayloadAdmissionDiagnostic(err error) error {
+func runtimeSemanticPayloadAdmissionDiagnostic(err error, planStep ...RuntimeSemanticPlanStep) error {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var facts []RuntimeSemanticContractViolation
 		var first *RuntimeCandidatePayloadDiagnostic
 		for _, item := range joined.Unwrap() {
-			diagnostic := runtimeSemanticPayloadAdmissionDiagnostic(item)
+			diagnostic := runtimeSemanticPayloadAdmissionDiagnostic(item, planStep...)
 			var value *RuntimeCandidatePayloadDiagnostic
 			if !errors.As(diagnostic, &value) || len(value.SemanticViolations) == 0 {
 				return diagnostic
@@ -198,6 +202,10 @@ func runtimeSemanticPayloadAdmissionDiagnostic(err error) error {
 			first.Cause = err
 			return first
 		}
+	}
+	var existing *RuntimeCandidatePayloadDiagnostic
+	if errors.As(err, &existing) {
+		return existing
 	}
 	var dependencyOrder *RuntimeSemanticDependencyOrderError
 	if errors.As(err, &dependencyOrder) {
@@ -219,6 +227,14 @@ func runtimeSemanticPayloadAdmissionDiagnostic(err error) error {
 		return &RuntimeCandidatePayloadDiagnostic{
 			Path: violation.Path, Actual: violation.Actual, Allowed: append([]string(nil), violation.Allowed...),
 			Required: append([]string(nil), violation.Required...), SemanticViolations: []RuntimeSemanticContractViolation{violation}, Cause: err,
+		}
+	}
+	if len(planStep) > 0 && planStep[0] == RuntimeSemanticPlanStepCoverageOrder {
+		return &RuntimeCandidatePayloadDiagnostic{
+			Path:    "$",
+			Actual:  "contract_violation",
+			Allowed: []string{"coverageOrder", "definitionSeedHash", "documentKind", "implementationIntent", "implementationPurpose", "manifestHash", "planStep", "proposals", "schemaVersion"},
+			Cause:   err,
 		}
 	}
 	return &RuntimeCandidatePayloadDiagnostic{Path: "$.proposals", Actual: "contract_violation", Allowed: runtimeSemanticProposalFields, Cause: err}
@@ -418,11 +434,16 @@ func validateRuntimeSemanticObjectFieldsWithNullOnly(path string, object map[str
 		nullOnlySet[field] = struct{}{}
 	}
 	unknown := make([]string, 0)
+	nullOnlyViolations := make([]string, 0)
 	for field, raw := range object {
 		if _, found := allowedSet[field]; found {
 			continue
 		}
-		if _, nullableBranch := nullOnlySet[field]; nullableBranch && isRawJSONNull(raw) {
+		if _, nullableBranch := nullOnlySet[field]; nullableBranch {
+			if isRawJSONNull(raw) {
+				continue
+			}
+			nullOnlyViolations = append(nullOnlyViolations, field)
 			continue
 		}
 		unknown = append(unknown, field)
@@ -430,6 +451,10 @@ func validateRuntimeSemanticObjectFieldsWithNullOnly(path string, object map[str
 	if len(unknown) != 0 {
 		sort.Strings(unknown)
 		return &RuntimeCandidatePayloadDiagnostic{Path: path + "." + unknown[0], Actual: "unknown_field", Allowed: append([]string(nil), allowed...), Cause: fmt.Errorf("runtime semantic document contains unknown field %q", unknown[0])}
+	}
+	if len(nullOnlyViolations) != 0 {
+		sort.Strings(nullOnlyViolations)
+		return &RuntimeCandidatePayloadDiagnostic{Path: path + "." + nullOnlyViolations[0], Actual: "must_be_null_for_plan_step", Required: []string{"null"}, Allowed: []string{"null"}, Cause: fmt.Errorf("runtime semantic document field %q must be null for this plan step", nullOnlyViolations[0])}
 	}
 	missing := make([]string, 0)
 	for _, field := range required {

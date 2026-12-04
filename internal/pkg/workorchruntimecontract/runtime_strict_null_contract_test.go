@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -63,16 +64,29 @@ func TestRuntimeStrictNullContractSemanticPlanAndGap(t *testing.T) {
 			t.Fatalf("coverage_order required field %q=null was accepted", field)
 		}
 	}
-	for name, mutate := range map[string]func(map[string]any){
-		"cross-branch batchId":    func(m map[string]any) { m["batchId"] = "batch-1" },
-		"cross-branch gapKind":    func(m map[string]any) { m["gapKind"] = string(RuntimeDefinitionGapSemanticAmbiguity) },
-		"unknown field even null": func(m map[string]any) { m["extraField"] = nil },
-		"non-empty wrong branch":  func(m map[string]any) { m["offendingItemRefs"] = []string{"cwi-001"} },
+	for name, tc := range map[string]struct {
+		mutate     func(map[string]any)
+		wantActual string
+	}{
+		"cross-branch batchId":       {mutate: func(m map[string]any) { m["batchId"] = "batch-1" }, wantActual: "must_be_null_for_plan_step"},
+		"cross-branch gapKind":       {mutate: func(m map[string]any) { m["gapKind"] = string(RuntimeDefinitionGapSemanticAmbiguity) }, wantActual: "must_be_null_for_plan_step"},
+		"non-null diagnosticMessage": {mutate: func(m map[string]any) { m["diagnosticMessage"] = "invalid explanation" }, wantActual: "must_be_null_for_plan_step"},
+		"unknown field even null":    {mutate: func(m map[string]any) { m["extraField"] = nil }, wantActual: "unknown_field"},
+		"non-empty wrong branch":     {mutate: func(m map[string]any) { m["offendingItemRefs"] = []string{"cwi-001"} }, wantActual: "must_be_null_for_plan_step"},
 	} {
 		mutated := cloneJSONMap(t, orderWire)
-		mutate(mutated)
-		if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, mustJSONBytes(t, mutated)); err == nil {
+		tc.mutate(mutated)
+		_, err := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, mustJSONBytes(t, mutated))
+		if err == nil {
 			t.Fatalf("coverage_order invalid case %q was accepted", name)
+		}
+		var diag *RuntimeCandidatePayloadDiagnostic
+		if !errors.As(err, &diag) || diag.Actual != tc.wantActual {
+			t.Fatalf("coverage_order case %q got diagnostic %+v (err=%v), want actual=%q", name, diag, err, tc.wantActual)
+		}
+		if tc.wantActual == "must_be_null_for_plan_step" &&
+			(!reflect.DeepEqual(diag.Required, []string{"null"}) || !reflect.DeepEqual(diag.Allowed, []string{"null"})) {
+			t.Fatalf("coverage_order case %q expected Required=[\"null\"] Allowed=[\"null\"]: %+v", name, diag)
 		}
 	}
 

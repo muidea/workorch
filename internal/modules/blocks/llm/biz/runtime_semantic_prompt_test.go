@@ -632,3 +632,129 @@ func TestRuntimeSemanticProofBatchNarrowsC3OwnerCatalogsWhilePreservingCorpusAnd
 		t.Fatalf("implementation work batch scope did not narrow to work policy: %+v", workScope)
 	}
 }
+
+func TestRuntimeSemanticImplementationPurposeC3RequiredRequirementRefsAndC4IntentCorrection(t *testing.T) {
+	req := runtimeSemanticWorkProviderRequestForTest(t, true)
+	check := runtimecontract.RuntimeSourceObligationCheck{
+		InventoryHash: "inv-c3", ObligationID: "obl-015", RequirementID: "req-015", VerificationID: "ver-015",
+		Criterion: "bounded memory RSS <= 30MB", Declaration: "DoD-015",
+	}
+	check.CheckRef = runtimecontract.StableRuntimeSourceObligationCheckRef(req.SemanticManifest.DefinitionRevision, req.SemanticManifest.CoverageItems[0].ID, check)
+	req.SemanticManifest.CoverageItems[0].SourceObligationChecks = []runtimecontract.RuntimeSourceObligationCheck{check}
+	item := req.SemanticManifest.CoverageItems[0]
+	compiledReqs, err := runtimecontract.CompileRuntimeValidationProofRequirements(
+		req.SemanticManifest.DefinitionRevision,
+		[]runtimecontract.RuntimeCoverageItem{item},
+		[]runtimecontract.RuntimeDefinitionFocus{{
+			ID:                     "focus-work",
+			SliceID:                item.SliceID,
+			AssessmentScope:        item.SourceScope,
+			AssessmentID:           item.SourceID,
+			AssessmentText:         item.TargetText,
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{item.ID},
+			EvidenceDeclarationRef: req.SemanticManifest.ProofObligations[0].DeclarationRef,
+			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		}},
+	)
+	if err != nil || len(compiledReqs) != 1 {
+		t.Fatalf("compile validation requirement: %v (%+v)", err, compiledReqs)
+	}
+	req.SemanticManifest.ProofObligations[0].ValidationProofRequirement = &compiledReqs[0]
+	req.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(req.SemanticManifest)
+	if err := req.SemanticManifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	refreshSemanticProgressForTest(t, &req)
+
+	attempt0, err := runtimeSemanticPlanProviderRequest(req)
+	if err != nil {
+		t.Fatalf("attempt 0 render failed: %v", err)
+	}
+	if err := validateRuntimeSemanticContextIntegrity(req.SemanticContext, req.SemanticManifest, 0, nil, nil, attempt0.ContextBudget, attempt0.PromptContext); err != nil {
+		t.Fatalf("attempt 0 integrity failed: %v", err)
+	}
+	c3 := mustParseSemanticC3(t, attempt0.PromptContext)
+	if c3.Manifest.ImplementationPurpose == nil || !reflect.DeepEqual(c3.Manifest.ImplementationPurpose.RequiredRequirementRefs, []string{check.CheckRef}) {
+		t.Fatalf("C3.implementationPurpose.RequiredRequirementRefs = %+v, want [%s]", c3.Manifest.ImplementationPurpose, check.CheckRef)
+	}
+	if len(c3.Manifest.ProofObligations) != 0 {
+		t.Fatalf("coverage_order C3 unexpectedly carried proofObligations: %+v", c3.Manifest.ProofObligations)
+	}
+
+	// Simulate Attempt 1 correction with typed implementation_intent violation.
+	obs := runtimecontract.RuntimeSemanticCorrectionObservation{
+		SchemaVersion: runtimecontract.RuntimeSemanticCorrectionObservationSchemaCurrent,
+		OwnerModuleID: runtimecontract.RuntimeModuleOrchestrator,
+		Class:         "semantic_plan_rejection",
+		Code:          "semantic_plan_invalid",
+		Signature:     "semantic-plan/invalid-document",
+		SemanticViolations: []runtimecontract.RuntimeSemanticContractViolation{{
+			Kind:               runtimecontract.RuntimeSemanticContractViolationImplementationIntent,
+			CoverageWorkItemID: req.SemanticManifest.CoverageItems[0].ID,
+			Path:               "$.implementationIntent.requirementReviews",
+			Rule:               runtimecontract.RuntimeSemanticConstraintRequired,
+			Actual:             req.SemanticManifest.ProofObligations[0].DeclarationRef,
+			Required:           []string{check.CheckRef},
+		}},
+	}
+	expected := runtimecontract.RuntimeExpectedDocumentContract{
+		SchemaVersion: runtimecontract.RuntimeExpectedDocumentSchemaCurrent, SemanticContextEncoding: runtimecontract.RuntimeSemanticContextEncoding,
+		DocumentKind: runtimecontract.RuntimeProviderDocumentSemanticPlan, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		ManifestHash: req.SemanticManifest.Hash, DefinitionSeedHash: req.SemanticManifest.DefinitionSeedHash,
+		LogicalRequestID: "req-attempt-1", StablePrefixHash: attempt0.ContextBudget.CachePlan.StablePrefixHash,
+		CorrectionAttempt: 1, MaxOutputTokens: 4096, MaxRecoveryAttempts: 1,
+	}
+	expected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expected)
+	directive, err := runtimecontract.DeriveRuntimeSemanticCorrectionDirective(req.SemanticManifest, expected, attempt0.ContextBudget.CachePlan.StablePrefixHash, obs)
+	if err != nil {
+		t.Fatalf("DeriveRuntimeSemanticCorrectionDirective failed: %v", err)
+	}
+	retryReq := req
+	retryReq.CandidateAttempt = 1
+	retryReq.SemanticCorrectionObservation = &obs
+	retryReq.SemanticCorrectionDirective = &directive
+	attempt1, err := runtimeSemanticPlanProviderRequest(retryReq)
+	if err != nil {
+		t.Fatalf("attempt 1 render failed: %v", err)
+	}
+	if err := validateRuntimeSemanticContextIntegrity(retryReq.SemanticContext, retryReq.SemanticManifest, 1, &obs, &directive, attempt1.ContextBudget, attempt1.PromptContext); err != nil {
+		t.Fatalf("attempt 1 integrity failed: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if attempt1.PromptContext.Sections[i].Content != attempt0.PromptContext.Sections[i].Content {
+			t.Fatalf("stable C%d drifted across implementation_intent correction", i)
+		}
+	}
+	if attempt1.ContextBudget.CachePlan.StablePrefixHash != attempt0.ContextBudget.CachePlan.StablePrefixHash ||
+		attempt1.ContextBudget.CachePlan.RenderedStablePrefixHash != attempt0.ContextBudget.CachePlan.RenderedStablePrefixHash {
+		t.Fatal("stablePrefixHash drifted across implementation_intent correction")
+	}
+	c4Content := ""
+	for _, s := range attempt1.PromptContext.Sections {
+		if s.ID == "C4.semantic-tail" {
+			c4Content = s.Content
+			break
+		}
+	}
+	if c4Content == "" {
+		t.Fatalf("missing C4.semantic-tail section in %+v", attempt1.PromptContext.Sections)
+	}
+	var tail map[string]any
+	if err := json.Unmarshal([]byte(c4Content), &tail); err != nil {
+		t.Fatal(err)
+	}
+	cd, ok := tail["correctionDirective"].(map[string]any)
+	if !ok {
+		t.Fatalf("C4 missing correctionDirective: %+v", tail)
+	}
+	violations, _ := cd["violations"].([]any)
+	if len(violations) != 1 {
+		t.Fatalf("C4 correctionDirective violations = %+v", cd)
+	}
+	firstV := violations[0].(map[string]any)
+	if firstV["kind"] != string(runtimecontract.RuntimeSemanticContractViolationImplementationIntent) ||
+		firstV["path"] != "$.implementationIntent.requirementReviews" {
+		t.Fatalf("unexpected C4 correction violation: %+v", firstV)
+	}
+}

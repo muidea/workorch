@@ -131,12 +131,22 @@ func (i *RuntimeImplementationIntent) Clone() *RuntimeImplementationIntent {
 func validateRuntimeImplementationIntent(i *RuntimeImplementationIntent, w *RuntimeSemanticImplementationWork, declaration string) error {
 	if w == nil || !w.PurposeChoiceOnly || w.Scope.Content == nil {
 		if i != nil {
-			return fmt.Errorf("implementation intent outside content-bound purpose request")
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent", Actual: "unexpected_implementation_intent", Cause: fmt.Errorf("implementation intent outside content-bound purpose request")}
 		}
 		return nil
 	}
-	if i == nil || i.DeclarationRef != declaration || i.ContentHash != w.Scope.Content.Hash() || strings.TrimSpace(i.RemainingWork) == "" || strings.TrimSpace(i.Reason) == "" || len(i.RemainingWork) > 2048 || len(i.Reason) > 2048 {
-		return fmt.Errorf("implementation purpose requires exact obligation/content and bounded remaining-work explanation")
+	cwiID := w.Scope.Request.CoverageWorkItemID
+	if i == nil {
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent", RuntimeSemanticConstraintRequired, "missing", []string{"remainingWork", "reason", "requirementReviews"}, nil, fmt.Errorf("implementation purpose requires exact obligation/content and bounded remaining-work explanation"))
+	}
+	if i.DeclarationRef != declaration || i.ContentHash != w.Scope.Content.Hash() {
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent", RuntimeSemanticConstraintRelational, "mismatched_declaration_or_content", []string{declaration}, nil, fmt.Errorf("implementation purpose requires exact obligation/content and bounded remaining-work explanation"))
+	}
+	if strings.TrimSpace(i.RemainingWork) == "" || len(i.RemainingWork) > 2048 {
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.remainingWork", RuntimeSemanticConstraintNonEmpty, "empty_or_oversized", []string{"1..2048 chars"}, nil, fmt.Errorf("implementation purpose requires exact obligation/content and bounded remaining-work explanation"))
+	}
+	if strings.TrimSpace(i.Reason) == "" || len(i.Reason) > 2048 {
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.reason", RuntimeSemanticConstraintNonEmpty, "empty_or_oversized", []string{"1..2048 chars"}, nil, fmt.Errorf("implementation purpose requires exact obligation/content and bounded remaining-work explanation"))
 	}
 	return validateImplementationRoundReview(i, w)
 }

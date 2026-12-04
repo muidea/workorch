@@ -1,6 +1,50 @@
 package workorchruntimecontract
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/muidea/workorch/internal/pkg/common"
+)
+
+func runtimeImplementationIntentViolation(
+	cwiID common.CoverageWorkItemID,
+	path string,
+	rule RuntimeSemanticConstraintRule,
+	actual string,
+	required, allowed []string,
+	cause error,
+) error {
+	return &RuntimeSemanticProposalViolationError{
+		ViolationFact: RuntimeSemanticContractViolation{
+			Kind:               RuntimeSemanticContractViolationImplementationIntent,
+			CoverageWorkItemID: cwiID,
+			Path:               path,
+			Rule:               rule,
+			Actual:             actual,
+			Required:           append([]string(nil), required...),
+			Allowed:            append([]string(nil), allowed...),
+		},
+		Cause: cause,
+	}
+}
+
+func allowedImplementationPurposes(w *RuntimeSemanticImplementationWork) []string {
+	if w == nil {
+		return nil
+	}
+	allowed := make([]string, 0, 3)
+	if w.EffectAvailable {
+		allowed = append(allowed, string(RuntimeImplementationWorkPurposeEffect))
+	} else {
+		allowed = append(allowed, string(RuntimeImplementationWorkPurposeStalled))
+	}
+	if w.Scope.Request.InputRevision == nil {
+		allowed = append(allowed, string(RuntimeImplementationWorkPurposeTerminal))
+	}
+	allowed = append(allowed, string(RuntimeImplementationWorkPurposeInconclusive))
+	return allowed
+}
 
 // A review is a model proposal against an original source, never readiness or
 // completion credit. Owners verify exact set coverage and purpose consistency.
@@ -31,31 +75,34 @@ func validateRuntimeImplementationProgress(d RuntimeSemanticPlanDocument, m Runt
 	i := d.ImplementationIntent
 	if w == nil {
 		if i != nil && (len(i.RequirementReviews) != 0 || len(i.SelectedRequirementRefs) != 0) {
-			return fmt.Errorf("implementation progress requires an implementation work scope")
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent", Actual: "unexpected_implementation_intent", Cause: fmt.Errorf("implementation progress requires an implementation work scope")}
 		}
 		return nil
 	}
+	cwiID := w.Scope.Request.CoverageWorkItemID
 	if w.Scope.Content == nil || i == nil {
-		return fmt.Errorf("implementation progress requires exact current content")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent", RuntimeSemanticConstraintRequired, "missing_implementation_intent", []string{"remainingWork", "reason", "requirementReviews"}, nil, fmt.Errorf("implementation progress requires exact current content"))
 	}
 	if err := validateImplementationResourceClaims(d, w); err != nil {
 		return err
 	}
 	refs := RuntimeImplementationRequirementRefs(m, *w, declaration)
 	if len(i.RequirementReviews) != len(refs) {
-		return fmt.Errorf("implementation progress requires every original requirement exactly once")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.requirementReviews", RuntimeSemanticConstraintRequired, fmt.Sprintf("count_%d", len(i.RequirementReviews)), refs, nil, fmt.Errorf("implementation progress requires every original requirement exactly once"))
 	}
 	gaps := make(map[string]bool, len(refs))
+	gapRefs := make([]string, 0, len(refs))
 	for n, review := range i.RequirementReviews {
 		if review.RequirementRef != refs[n] {
-			return fmt.Errorf("implementation progress has missing, reordered or foreign original requirement")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.requirementReviews", RuntimeSemanticConstraintRequired, review.RequirementRef, refs, nil, fmt.Errorf("implementation progress has missing, reordered or foreign original requirement"))
 		}
 		if review.WorkRequired {
 			gaps[review.RequirementRef] = true
+			gapRefs = append(gapRefs, review.RequirementRef)
 		}
 	}
 	if i.PreviousRoundReview != nil && i.PreviousRoundReview.Outcome == "inconclusive" && d.ImplementationPurpose != RuntimeImplementationWorkPurposeInconclusive {
-		return fmt.Errorf("inconclusive previous work requires an explicit inconclusive observation")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, string(d.ImplementationPurpose), nil, []string{string(RuntimeImplementationWorkPurposeInconclusive)}, fmt.Errorf("inconclusive previous work requires an explicit inconclusive observation"))
 	}
 	if d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal {
 		// Requesting the original independent proof is not a claim of readiness.
@@ -63,30 +110,47 @@ func validateRuntimeImplementationProgress(d RuntimeSemanticPlanDocument, m Runt
 		// have disappeared. The original all-of checks, assessment and repair
 		// still decide credit; no partial or easier proof is introduced here.
 		if len(i.SelectedRequirementRefs) != 0 {
-			return fmt.Errorf("independent proof purpose cannot select implementation effects")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.selectedRequirementRefs", RuntimeSemanticConstraintAllowedValue, strings.Join(i.SelectedRequirementRefs, ","), nil, nil, fmt.Errorf("independent proof purpose cannot select implementation effects"))
 		}
 		return nil
 	}
 	if d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled {
-		if w.EffectAvailable || len(gaps) == 0 || len(i.SelectedRequirementRefs) != 0 {
-			return fmt.Errorf("stalled observation requires repeated resource state and original gaps without effect selection")
+		if w.EffectAvailable {
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, string(d.ImplementationPurpose), nil, allowedImplementationPurposes(w), fmt.Errorf("stalled observation requires repeated resource state and original gaps without effect selection"))
+		}
+		if len(gaps) == 0 {
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.requirementReviews", RuntimeSemanticConstraintRelational, "no_work_required", []string{"at least one workRequired=true"}, nil, fmt.Errorf("stalled observation requires repeated resource state and original gaps without effect selection"))
+		}
+		if len(i.SelectedRequirementRefs) != 0 {
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.selectedRequirementRefs", RuntimeSemanticConstraintAllowedValue, strings.Join(i.SelectedRequirementRefs, ","), nil, nil, fmt.Errorf("stalled observation requires repeated resource state and original gaps without effect selection"))
 		}
 		return nil
 	}
 	if d.ImplementationPurpose == RuntimeImplementationWorkPurposeInconclusive {
 		if len(i.SelectedRequirementRefs) != 0 {
-			return fmt.Errorf("inconclusive observation cannot select implementation effects")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.selectedRequirementRefs", RuntimeSemanticConstraintAllowedValue, strings.Join(i.SelectedRequirementRefs, ","), nil, nil, fmt.Errorf("inconclusive observation cannot select implementation effects"))
 		}
 		return nil
 	}
 
-	if d.ImplementationPurpose != RuntimeImplementationWorkPurposeEffect || len(i.SelectedRequirementRefs) == 0 {
-		return fmt.Errorf("implementation effect requires a selected original implementation gap")
+	if d.ImplementationPurpose != RuntimeImplementationWorkPurposeEffect {
+		actualPurpose := string(d.ImplementationPurpose)
+		if actualPurpose == "" {
+			actualPurpose = "missing"
+		}
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, actualPurpose, nil, allowedImplementationPurposes(w), fmt.Errorf("implementation effect requires an explicit effect purpose"))
+	}
+	if len(i.SelectedRequirementRefs) == 0 {
+		required := gapRefs
+		if len(required) == 0 {
+			required = refs
+		}
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.selectedRequirementRefs", RuntimeSemanticConstraintRequired, "empty", required, nil, fmt.Errorf("implementation effect requires a selected original implementation gap"))
 	}
 	seen := make(map[string]bool, len(i.SelectedRequirementRefs))
 	for _, ref := range i.SelectedRequirementRefs {
 		if !gaps[ref] || seen[ref] {
-			return fmt.Errorf("implementation selection must uniquely reference proposed original gaps")
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.selectedRequirementRefs", RuntimeSemanticConstraintAllowedValue, ref, nil, gapRefs, fmt.Errorf("implementation selection must uniquely reference proposed original gaps"))
 		}
 		seen[ref] = true
 	}

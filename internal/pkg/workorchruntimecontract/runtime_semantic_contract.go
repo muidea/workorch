@@ -2053,27 +2053,39 @@ func validateRuntimeSemanticPlanDocumentAgainstValidatedManifestUncached(d Runti
 			}
 		}
 	}
+	if purposeWork != nil {
+		cwiID := purposeWork.Scope.Request.CoverageWorkItemID
+		allowedPurposes := allowedImplementationPurposes(purposeWork)
+		if purposeWork.Scope.Request.InputRevision != nil && d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal {
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, string(d.ImplementationPurpose), nil, allowedPurposes, fmt.Errorf("rejected input requires a real bounded revision before fresh review"))
+		}
+		allowed := d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal || d.ImplementationPurpose == RuntimeImplementationWorkPurposeInconclusive || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled && !purposeWork.EffectAvailable) || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeEffect && purposeWork.EffectAvailable)
+		if d.PlanStep != RuntimeSemanticPlanStepCoverageOrder || !allowed {
+			if d.PlanStep != RuntimeSemanticPlanStepCoverageOrder {
+				return &RuntimeCandidatePayloadDiagnostic{Path: "$.planStep", Actual: string(d.PlanStep), Allowed: []string{string(RuntimeSemanticPlanStepCoverageOrder)}, Cause: fmt.Errorf("implementation purpose document exceeds sealed purpose vocabulary")}
+			}
+			actualPurpose := string(d.ImplementationPurpose)
+			if actualPurpose == "" {
+				actualPurpose = "missing"
+			}
+			return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, actualPurpose, nil, allowedPurposes, fmt.Errorf("implementation purpose document exceeds sealed purpose vocabulary"))
+		}
+	} else if d.ImplementationPurpose != "" {
+		return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationPurpose", Actual: string(d.ImplementationPurpose), Allowed: []string{"null"}, Cause: fmt.Errorf("non-choice semantic document cannot inject implementation purpose")}
+	}
 	if err := validateRuntimeImplementationIntent(d.ImplementationIntent, purposeWork, declaration); err != nil {
 		return err
 	}
 	if err := validateRuntimeImplementationProgress(d, manifest, purposeWork, declaration); err != nil {
 		return err
 	}
-	if purposeWork != nil {
-		if purposeWork.Scope.Request.InputRevision != nil && d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal {
-			return fmt.Errorf("rejected input requires a real bounded revision before fresh review")
-		}
-		allowed := d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal || d.ImplementationPurpose == RuntimeImplementationWorkPurposeInconclusive || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled && !purposeWork.EffectAvailable) || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeEffect && purposeWork.EffectAvailable)
-		if d.PlanStep != RuntimeSemanticPlanStepCoverageOrder || !allowed {
-			return fmt.Errorf("implementation purpose document exceeds sealed purpose vocabulary")
-		}
-	} else if d.ImplementationPurpose != "" {
-		return fmt.Errorf("non-choice semantic document cannot inject implementation purpose")
-	}
 	switch d.PlanStep {
 	case RuntimeSemanticPlanStepCoverageOrder:
-		if len(d.CoverageOrder) != len(manifest.CoverageItems) || len(d.Proposals) != 0 || d.BatchID != "" || len(d.BatchCoverageWorkItemIDs) != 0 || d.BatchSequence != 0 {
-			return fmt.Errorf("coverage-order semantic plan requires full order and no proposals")
+		if len(d.Proposals) != 0 {
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.proposals", Actual: "must_be_empty_for_coverage_order", Allowed: []string{"[]"}, Cause: fmt.Errorf("coverage-order semantic plan requires full order and no proposals")}
+		}
+		if len(d.CoverageOrder) != len(manifest.CoverageItems) || d.BatchID != "" || len(d.BatchCoverageWorkItemIDs) != 0 || d.BatchSequence != 0 {
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.coverageOrder", Actual: fmt.Sprintf("count_%d", len(d.CoverageOrder)), Allowed: []string{"complete manifest coverageOrder without batch fields"}, Cause: fmt.Errorf("coverage-order semantic plan requires full order and no proposals")}
 		}
 	case RuntimeSemanticPlanStepProofBatch:
 		if d.BatchID == "" || len(d.BatchCoverageWorkItemIDs) == 0 || d.BatchSequence < 0 || len(d.CoverageOrder) != 0 {

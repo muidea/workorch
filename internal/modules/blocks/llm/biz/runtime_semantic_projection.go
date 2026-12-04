@@ -63,6 +63,7 @@ type runtimeSemanticImplementationWorkProjection struct {
 	InputCoverageRevisionTasks   []runtimeInputCoverageRevisionTask                      `json:"inputCoverageRevisionTasks,omitempty"`
 	PreviousRound                *runtimecontract.RuntimeImplementationRoundReviewSource `json:"previousRound,omitempty"`
 	InputRevision                *runtimeInputRevisionProjection                         `json:"inputRevision,omitempty"`
+	RequiredRequirementRefs      []string                                                `json:"requiredRequirementRefs,omitempty"`
 	CoverageWorkItemID           common.CoverageWorkItemID                               `json:"coverageWorkItemId"`
 	PurposeChoiceOnly            bool                                                    `json:"purposeChoiceOnly"`
 	RepeatedWorkStates           int                                                     `json:"repeatedWorkStates"`
@@ -376,6 +377,7 @@ func runtimeSemanticManifestForProvider(manifest runtimecontract.RuntimeSemantic
 			if err != nil {
 				return runtimeSemanticManifestProjection{}, err
 			}
+			projection.ImplementationPurpose.RequiredRequirementRefs = runtimecontract.RuntimeImplementationRequirementRefs(manifest, *obligation.ImplementationWork, obligation.DeclarationRef)
 			for _, information := range manifest.ImplementationWorkInformation {
 				if information.CoverageWorkItemID == projection.ImplementationPurpose.CoverageWorkItemID {
 					projection.ImplementationPurpose.Information = append(projection.ImplementationPurpose.Information, information)

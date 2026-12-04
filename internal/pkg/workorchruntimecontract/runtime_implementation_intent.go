@@ -169,16 +169,21 @@ func validateImplementationRoundReview(i *RuntimeImplementationIntent, w *Runtim
 	}
 	if w == nil || w.PreviousRound == nil {
 		if i.PreviousRoundReview != nil {
-			return fmt.Errorf("unexpected previous implementation review")
+			if w != nil && w.PurposeChoiceOnly {
+				return runtimeImplementationIntentViolation(w.Scope.Request.CoverageWorkItemID, "$.implementationIntent.previousRoundReview", RuntimeSemanticConstraintAllowedValue, "unexpected", nil, nil, fmt.Errorf("unexpected previous implementation review"))
+			}
+			return &RuntimeCandidatePayloadDiagnostic{Path: "$.implementationIntent.previousRoundReview", Actual: "unexpected", Cause: fmt.Errorf("unexpected previous implementation review")}
 		}
 		return nil
 	}
+	cwiID := w.Scope.Request.CoverageWorkItemID
 	r, source := i.PreviousRoundReview, w.PreviousRound
 	if r == nil || r.DispatchID != source.DispatchID || r.ReceiptSetHash != source.ReceiptSetHash || strings.TrimSpace(r.Reason) == "" || len(r.Reason) > 2048 {
-		return fmt.Errorf("implementation purpose requires review of exact preceding intent and receipts")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.previousRoundReview", RuntimeSemanticConstraintRequired, "missing_or_invalid", []string{"outcome", "reason"}, nil, fmt.Errorf("implementation purpose requires review of exact preceding intent and receipts"))
 	}
+	allowedOutcomes := []string{string(RuntimeImplementationRoundAddressed), string(RuntimeImplementationRoundPartial), string(RuntimeImplementationRoundDiverged), string(RuntimeImplementationRoundInconclusive)}
 	if !slices.Contains([]RuntimeImplementationRoundReviewOutcome{RuntimeImplementationRoundAddressed, RuntimeImplementationRoundPartial, RuntimeImplementationRoundDiverged, RuntimeImplementationRoundInconclusive}, r.Outcome) {
-		return fmt.Errorf("unknown implementation intent review outcome")
+		return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.previousRoundReview.outcome", RuntimeSemanticConstraintAllowedValue, string(r.Outcome), nil, allowedOutcomes, fmt.Errorf("unknown implementation intent review outcome"))
 	}
 	if r.Outcome == "partial" || r.Outcome == "diverged" {
 		for _, ref := range source.IntentBinding.Intent.SelectedRequirementRefs {
@@ -189,7 +194,7 @@ func validateImplementationRoundReview(i *RuntimeImplementationIntent, w *Runtim
 				}
 			}
 			if !found {
-				return fmt.Errorf("unfulfilled previous intent cannot disappear from original requirement gaps")
+				return runtimeImplementationIntentViolation(cwiID, "$.implementationIntent.requirementReviews", RuntimeSemanticConstraintRelational, ref, []string{ref}, nil, fmt.Errorf("unfulfilled previous intent cannot disappear from original requirement gaps"))
 			}
 		}
 	}

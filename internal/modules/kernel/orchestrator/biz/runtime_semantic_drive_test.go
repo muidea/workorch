@@ -1995,3 +1995,339 @@ func TestRuntimeSemanticDriveBatchesMultiProposalFeasibilityInOneCASAndStopsEarl
 		}
 	})
 }
+
+func TestRuntimeSemanticImplementationIntentCorrectionConvergesAttempt1(t *testing.T) {
+	runLoop := func(t *testing.T, failAttempt1 bool) {
+		t.Helper()
+		ctx := context.Background()
+		hub := magicevent.NewHub(32)
+		t.Cleanup(func() { hub.Terminate(ctx) })
+
+		bootstrap := runtimeBootstrap()
+		policy := runtimecontract.RuntimeImplementationWorkPolicy{
+			ProtocolRef:              runtimecontract.RuntimeImplementationWorkProtocolV1,
+			OwnerModuleID:            runtimecontract.RuntimeModuleFile,
+			AllowedOperations:        []runtimecontract.RuntimeOperationVariantRef{{Kind: runtimecontract.StepKindFileEdit}},
+			AllowedTargetPolicies:    []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope},
+			TargetSelectorRef:        runtimecontract.RuntimeImplementationWorkFileWorkspaceDeliverableSelectorRef,
+			TargetSelectorOwnerRef:   "profile/work",
+			TargetSelectorSubjectRef: "implementation",
+			MaxRepeatedWorkStates:    2,
+			MaxTargetsPerRound:       1,
+			RequireFreshObservation:  true,
+			RequireFreshValidation:   true,
+			ProtectValidationInputs:  true,
+		}
+		bootstrap.Definition.CapabilityContract = append(bootstrap.Definition.CapabilityContract, runtimecontract.StepKindFileEdit, runtimecontract.RuntimeBlockKindManagedValidationSession)
+		bootstrap.Slices[0].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+		bootstrap.CoverageItems[0].SourceScope = "dodItem"
+		bootstrap.CoverageItems[0].SourceID = "dod/015"
+		bootstrap.CoverageItems[0].TargetText = "RSS <= 30MB"
+		item := bootstrap.CoverageItems[0]
+		inventory := (runtimecontract.RuntimeSourceObligationInventory{
+			SchemaVersion:      runtimecontract.RuntimeSourceObligationInventorySchemaCurrent,
+			CandidateHash:      "candidate-015",
+			SpecificationHash:  "spec-015",
+			DefinitionRevision: bootstrap.Definition.Revision,
+			StartupInputHash:   bootstrap.Definition.StartupInputHash,
+			Sources: []runtimecontract.RuntimeDefinitionSource{
+				{CandidateItemRef: "goal-source", ItemRef: "formal-goal", SourceScope: "goal", SourceID: "goal", Text: bootstrap.Definition.GoalDefinition},
+				{CandidateItemRef: "dod-source", ItemRef: "formal-dod", SourceScope: item.SourceScope, SourceID: item.SourceID, Text: item.TargetText},
+			},
+			Requirements: []runtimecontract.RuntimeSourceRequirement{{
+				ID: "req-015", DimensionID: "dim-015", Required: true, SourceKind: "USER_EXPLICIT", SourceItemRefs: []string{"dod-source"}, Text: "RSS <= 30MB",
+			}},
+			Obligations: []runtimecontract.RuntimeSourceObligation{{
+				ID: "obl-015", RequirementID: "req-015", DoDItemRefs: []string{"dod-source"}, Text: "RSS <= 30MB",
+			}},
+			Verifications: []runtimecontract.RuntimeSourceVerification{{
+				ID: "ver-015", ObligationID: "obl-015", Declaration: "DoD-015", ProfileID: "work", EvidenceRequirementID: "*", Scope: item.SourceScope,
+			}},
+		}).WithHash()
+		checks, err := runtimecontract.CompileRuntimeSourceObligationChecks(inventory, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(checks) != 1 {
+			t.Fatalf("expected 1 compiled source obligation check, got %d", len(checks))
+		}
+		check := checks[0]
+		bootstrap.Definition.SourceObligations = &inventory
+		bootstrap.CoverageItems[0].SourceObligationChecks = checks
+		bootstrap.Activation.ExecutionContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{{
+			ID: "work",
+			EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{{
+				ID:                       "*",
+				Scope:                    "dodItem",
+				RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindValidation},
+				AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+				ImplementationWorkPolicy: &policy,
+			}},
+		}}
+		bootstrap.DefinitionFocuses[0].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+		bootstrap.DefinitionFocuses[0].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+		bootstrap.DefinitionFocuses[0].ValidationRecipeID = "recipe/015"
+		bootstrap.DefinitionFocuses[0].ImplementationWorkPolicy = &policy
+		bootstrap.Requirements = append(bootstrap.Requirements,
+			runtimecontract.RuntimeRequirement{
+				Kind: runtimecontract.PrerequisiteKindManifest, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			},
+			runtimecontract.RuntimeRequirement{
+				Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+				RequiredCapabilities: []string{runtimecontract.StepKindFileEdit},
+			},
+			runtimecontract.RuntimeRequirement{
+				Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleShell,
+				RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			},
+		)
+		bootstrap = runtimeTestBootstrapWithReboundBindings(bootstrap)
+		if err := bootstrap.Validate(); err != nil {
+			t.Fatal(err)
+		}
+
+		facts, err := bootstrap.InitialFacts("ws-v2", "run-v2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		repository := &runtimeDriveRepository{}
+		controller, err := runtime.NewRuntimeController(repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aggregate, err := runtimeTestControllerInitialize(controller, ctx, facts, bootstrap.Definition, bootstrap.Requirements)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var filePrereqID, shellPrereqID string
+		manifestPrereqID := "manifest-work"
+		for _, p := range aggregate.Facts.Prerequisites.Pending {
+			aggregate.Facts.Prerequisites.Satisfied = append(aggregate.Facts.Prerequisites.Satisfied, p)
+			if p.Kind == runtimecontract.PrerequisiteKindOperationAdmissibility && p.OwnerModuleID == runtimecontract.RuntimeModuleFile {
+				filePrereqID = p.ID
+			}
+			if p.Kind == runtimecontract.PrerequisiteKindOperationAdmissibility && p.OwnerModuleID == runtimecontract.RuntimeModuleShell {
+				shellPrereqID = p.ID
+			}
+			if p.Kind == runtimecontract.PrerequisiteKindManifest && p.OwnerModuleID == runtimecontract.RuntimeModuleFile {
+				manifestPrereqID = p.ID
+			}
+		}
+		aggregate.Facts.Prerequisites.Pending = nil
+		aggregate.Facts.Capabilities.StateChangeKinds = []string{runtimecontract.StepKindFileEdit}
+		aggregate.Facts.Capabilities.ValidationKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+		aggregate.Facts.Resources.ProviderCeiling = &runtimecontract.ProviderCeiling{
+			Selection:           runtimecontract.ProviderInferenceSelection{Target: aggregate.Facts.Activation.ProviderSelection.Target},
+			ContextWindowTokens: 8192, ProviderMaxOutputTokens: 4096, EffectiveMaxOutputTokens: 2048,
+			MaxInputTokens: 4096, MaxBytes: 65536, CapabilityRevision: "cap-1", ConfigurationRevision: "config-1",
+		}
+		fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: filePrereqID, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			OperationKinds: []string{runtimecontract.StepKindFileEdit}, TargetRefs: []string{"target.txt"},
+			SelectorRefs: []string{runtimecontract.RuntimeImplementationWorkFileWorkspaceDeliverableSelectorRef}, ObservedRevision: "file-catalog-v1",
+		}
+		fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+		shellCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: shellPrereqID, OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, TargetRefs: []string{"target.txt"},
+			ObservedRevision: "shell-catalog-v1",
+		}
+		shellCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(shellCatalog)
+		fileCatObs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: filePrereqID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleFile, ContentHash: fileCatalog.SnapshotID,
+			Dependencies: []runtimecontract.RuntimeFreshnessDependency{{OwnerModuleID: runtimecontract.RuntimeModuleFile, Domain: runtimecontract.RuntimeResourceWorkspaceTree, SubjectRef: "workspace_deliverable", Revision: "file-catalog-v1"}},
+		}
+		fileCatObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(fileCatObs)
+		shellCatObs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: shellPrereqID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleShell, ContentHash: shellCatalog.SnapshotID,
+			Dependencies: []runtimecontract.RuntimeFreshnessDependency{{OwnerModuleID: runtimecontract.RuntimeModuleShell, Domain: runtimecontract.RuntimeResourceOwnerCatalog, SubjectRef: "managed_validation_session", Revision: "shell-catalog-v1"}},
+		}
+		shellCatObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(shellCatObs)
+		manifestObs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: manifestPrereqID, Kind: runtimecontract.PrerequisiteKindManifest, OwnerModuleID: runtimecontract.RuntimeModuleFile, ContentHash: "file-catalog-v1",
+			Dependencies: []runtimecontract.RuntimeFreshnessDependency{{OwnerModuleID: runtimecontract.RuntimeModuleFile, Domain: runtimecontract.RuntimeResourceWorkspaceTree, SubjectRef: "workspace_deliverable", Revision: "file-catalog-v1"}},
+		}
+		manifestObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(manifestObs)
+		aggregate.Facts.Resources.Manifest = &runtimecontract.WorkspaceManifest{Revision: "file-catalog-v1", TargetRefs: []string{"target.txt"}}
+		aggregate.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalog, shellCatalog}
+		aggregate.Facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{manifestObs, fileCatObs, shellCatObs}
+		aggregate.Facts, aggregate.Decision, err = runtime.ReduceRuntimeStateWithDirective(aggregate.Facts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopeRequest, err := runtimecontract.CompileRuntimeImplementationWorkScopeRequest(
+			facts.WorkspaceID, facts.RunID, aggregate.Decision.AuthoritySnapshot.ID,
+			bootstrap.DefinitionSeed, []runtimecontract.RuntimeDefinitionFocus{bootstrap.DefinitionFocuses[0]},
+			bootstrap.Activation.ExecutionContract.ProfileContracts, bootstrap.DefinitionSeed.CoverageItems[0].ID,
+			runtimecontract.RuntimeWorkspaceManifestBinding{Manifest: runtimecontract.WorkspaceManifest{Revision: "file-catalog-v1", TargetRefs: []string{"target.txt"}}, Observation: manifestObs},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection := runtimecontract.RuntimeTargetSelection{
+			PrerequisiteID: scopeRequest.RequestID, OwnerModuleID: policy.OwnerModuleID, TargetRole: "implementation_work",
+			SelectorRef: policy.TargetSelectorRef, SelectorOwnerRef: policy.TargetSelectorOwnerRef, SelectorSubjectRef: policy.TargetSelectorSubjectRef,
+			SelectorCandidateRefs: policy.TargetSelectorCandidateRefs, Disposition: runtimecontract.RuntimeTargetSelectionSelected,
+			TargetRefs: []string{"target.txt"}, CandidateTargetRefs: []string{"target.txt"}, CandidateCount: 1, ObservedRevision: "file-catalog-v1",
+		}
+		selection.SnapshotID = runtimecontract.StableRuntimeTargetSelectionSnapshotID(selection)
+		selObs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: scopeRequest.RequestID, Kind: runtimecontract.PrerequisiteKindTargetSelection, OwnerModuleID: policy.OwnerModuleID, ContentHash: selection.SnapshotID,
+			Dependencies: []runtimecontract.RuntimeFreshnessDependency{{OwnerModuleID: runtimecontract.RuntimeModuleFile, Domain: runtimecontract.RuntimeResourceWorkspaceTree, SubjectRef: "workspace_deliverable", Revision: "file-catalog-v1"}},
+		}
+		selObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(selObs)
+		if err := runtimecontract.ValidateRuntimeImplementationWorkInputCatalogs(aggregate.Facts, aggregate.Definition.CapabilityContract); err != nil {
+			t.Fatal(err)
+		}
+		scopeObs := runtimecontract.RuntimeImplementationWorkScopeObservation{
+			Request: scopeRequest, Selection: selection, Observation: selObs,
+			Content: &runtimecontract.RuntimeImplementationWorkContent{
+				ProtocolRef: runtimecontract.RuntimeImplementationWorkContentV1, ManifestRevision: "file-catalog-v1",
+				Snapshots: []runtimecontract.TargetSnapshot{{TargetRef: "target.txt", Content: "package main\n", ContentHash: runtimecontract.RuntimeValidationInputContentHash("package main\n"), ContentState: runtimecontract.SnapshotContentStateComplete, Size: 13}},
+			},
+		}
+		manifest, err := runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(
+			facts.WorkspaceID, facts.RunID, bootstrap.Definition, bootstrap.DefinitionSeed,
+			[]runtimecontract.RuntimeDefinitionFocus{bootstrap.DefinitionFocuses[0]}, bootstrap.Activation.ExecutionContract,
+			[]runtimecontract.RuntimeOperationAdmissibility{fileCatalog, shellCatalog},
+			runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scopeObs}, nil,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repository.aggregate = aggregate
+
+		providerCalls := 0
+		var seenDirective *runtimecontract.RuntimeSemanticCorrectionDirective
+		llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		llmObserver.Subscribe(llmevents.TopicPreflightRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			command := event.Data().(llmevents.PreflightRuntimeCandidateCommand)
+			result.Set(withRuntimePreflightSnapshotForTest(command, llmevents.PreflightRuntimeCandidateResult{
+				Transaction: command.Transaction, DocumentKind: command.DocumentKind,
+				Feedback: runtimePreflightFeedbackForTest(t, command, ""),
+			}), nil)
+		})
+		llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			providerCalls++
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			order := []common.CoverageWorkItemID{command.SemanticManifest.CoverageItems[0].ID}
+			var ref string
+			var diagMsg any
+			if command.CandidateAttempt == 0 {
+				// Simulate cwi-015 defect: provider uses declarationRef instead of check.CheckRef.
+				ref = command.SemanticManifest.ProofObligations[0].DeclarationRef
+			} else {
+				if command.SemanticCorrectionDirective == nil || len(command.SemanticCorrectionDirective.Violations) == 0 {
+					t.Errorf("attempt 1 missing SemanticCorrectionDirective: %+v", command)
+					return
+				}
+				cloned := command.SemanticCorrectionDirective.Clone()
+				seenDirective = &cloned
+				if failAttempt1 {
+					ref = command.SemanticManifest.ProofObligations[0].DeclarationRef
+					diagMsg = "invalid non-null message"
+				} else {
+					ref = command.SemanticCorrectionDirective.Violations[0].Required[0]
+				}
+			}
+			raw, mErr := json.Marshal(map[string]any{
+				"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+				"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+				"manifestHash":             command.SemanticManifest.Hash,
+				"definitionSeedHash":       command.SemanticManifest.DefinitionSeedHash,
+				"planStep":                 runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+				"coverageOrder":            order,
+				"proposals":                []any{},
+				"batchId":                  nil,
+				"batchSequence":            nil,
+				"batchCoverageWorkItemIds": nil,
+				"implementationPurpose":    string(runtimecontract.RuntimeImplementationWorkPurposeEffect),
+				"implementationIntent": map[string]any{
+					"remainingWork":           "implement bounded RSS goal",
+					"reason":                  "original criterion pending",
+					"requirementReviews":      []map[string]any{{"requirementRef": ref, "workRequired": true}},
+					"selectedRequirementRefs": []string{ref},
+				},
+				"diagnosticMessage": diagMsg,
+			})
+			if mErr != nil {
+				t.Errorf("marshal provider doc: %v", mErr)
+				return
+			}
+			result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+				DocumentKind:         command.DocumentKind,
+				RequestIdentity:      command.RequestIdentity,
+				ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+				DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, raw),
+			}), nil)
+		})
+		t.Cleanup(func() {
+			llmObserver.Unsubscribe(llmevents.TopicPreflightRuntimeCandidate)
+			llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+		})
+
+		module := newRuntimeGroundedTargetSequenceModule(t, hub, repository)
+		agg := repository.aggregate.CloneRaw()
+		agg.ImplementationWork.ScopePreview = &runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scopeObs}
+		stablePrefixHash := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(agg.Definition, agg.Facts.Activation.ExecutionContract)
+		agg.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+			SchemaVersion:      runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+			DefinitionSeedHash: bootstrap.DefinitionSeed.Hash,
+			Manifest:           &manifest,
+			Phase:              runtimecontract.RuntimeSemanticPlanningRequestOpen,
+			Attempt:            0,
+			StablePrefixHash:   stablePrefixHash,
+		}
+		reqHash, reqErr := runtime.SemanticRequestIdentityHash(agg.SemanticPlanning)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		agg.SemanticPlanning.LogicalRequestID = runtimeSemanticLogicalRequestID(agg, stablePrefixHash, manifest.Hash, reqHash)
+		if err := agg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		repository.aggregate = agg
+
+		after0, err := module.driveRuntimeSemanticPlanning(ctx, repository.aggregate.CloneRaw())
+		if err != nil {
+			t.Fatalf("attempt 0 drive error: %v", err)
+		}
+		if providerCalls != 1 || after0.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningCorrectionRequired || after0.SemanticPlanning.Attempt != 1 {
+			t.Fatalf("expected attempt 0 rejection to persist correction_required Attempt=1, got calls=%d phase=%s attempt=%d failure=%+v", providerCalls, after0.SemanticPlanning.Phase, after0.SemanticPlanning.Attempt, after0.Facts.Failure)
+		}
+		if after0.SemanticPlanning.CorrectionDirective == nil || len(after0.SemanticPlanning.CorrectionDirective.Violations) != 1 ||
+			after0.SemanticPlanning.CorrectionDirective.Violations[0].Kind != runtimecontract.RuntimeSemanticContractViolationImplementationIntent ||
+			after0.SemanticPlanning.CorrectionDirective.Violations[0].Path != "$.implementationIntent.requirementReviews" ||
+			!reflect.DeepEqual(after0.SemanticPlanning.CorrectionDirective.Violations[0].Required, []string{check.CheckRef}) {
+			t.Fatalf("expected exact implementation_intent CorrectionDirective, got %+v", after0.SemanticPlanning.CorrectionDirective)
+		}
+
+		after1, err := module.driveRuntimeSemanticPlanning(ctx, after0)
+		if err != nil {
+			t.Fatalf("attempt 1 drive error: %v", err)
+		}
+		if seenDirective == nil || len(seenDirective.Violations) != 1 || seenDirective.Violations[0].Required[0] != check.CheckRef {
+			t.Fatalf("attempt 1 provider did not receive exact CheckRef correction: %+v", seenDirective)
+		}
+		if failAttempt1 {
+			if after1.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed || after1.Facts.Failure == nil ||
+				after1.Facts.Failure.Code != "semantic_contract_failed" ||
+				after1.Facts.Failure.Class != runtimecontract.FailureClassCandidateExhausted ||
+				after1.Facts.Failure.OriginalDiagnostic == nil ||
+				!strings.Contains(after1.Facts.Failure.OriginalDiagnostic.OriginalMessage, "must_be_null_for_plan_step") {
+				t.Fatalf("expected fail-closed semantic_contract_failed (candidate_exhausted / must_be_null_for_plan_step) on second rejection, got phase=%s failure=%+v", after1.SemanticPlanning.Phase, after1.Facts.Failure)
+			}
+			return
+		}
+		if providerCalls != 2 || after1.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningOrderAccepted || after1.Facts.Failure != nil {
+			t.Fatalf("attempt 1 correction did not converge: calls=%d phase=%s failure=%+v", providerCalls, after1.SemanticPlanning.Phase, after1.Facts.Failure)
+		}
+		if after1.SemanticPlanning.CoverageOrderDocument == nil || after1.SemanticPlanning.CoverageOrderDocument.ImplementationIntent == nil ||
+			after1.SemanticPlanning.CoverageOrderDocument.ImplementationIntent.RequirementReviews[0].RequirementRef != check.CheckRef {
+			t.Fatalf("converged CoverageOrderDocument did not record exact checkRef: %+v", after1.SemanticPlanning.CoverageOrderDocument)
+		}
+	}
+
+	t.Run("converges_after_implementation_intent_correction", func(t *testing.T) { runLoop(t, false) })
+	t.Run("attempt1_still_invalid_fails_closed", func(t *testing.T) { runLoop(t, true) })
+}

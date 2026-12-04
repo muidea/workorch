@@ -65,7 +65,7 @@ func (w *runtimeImplementationIntentPayload) compile(m RuntimeSemanticPlanManife
 	}
 	if p := w.PreviousRoundReview; p != nil {
 		if work.PreviousRound == nil {
-			return nil, fmt.Errorf("previous review has no frozen preceding round")
+			return nil, runtimeImplementationIntentViolation(work.Scope.Request.CoverageWorkItemID, "$.implementationIntent.previousRoundReview", RuntimeSemanticConstraintAllowedValue, "unexpected", nil, nil, fmt.Errorf("previous review has no frozen preceding round"))
 		}
 		i.PreviousRoundReview = &RuntimeImplementationRoundReview{DispatchID: work.PreviousRound.DispatchID, ReceiptSetHash: work.PreviousRound.ReceiptSetHash, Outcome: p.Outcome, Reason: p.Reason}
 	}

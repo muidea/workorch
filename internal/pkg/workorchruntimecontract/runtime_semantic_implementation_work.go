@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -270,18 +271,27 @@ func validateRuntimeSemanticImplementationWorkProofSetAgainstValidatedWork(set R
 	if work == nil {
 		return nil
 	}
-	if set.CoverageWorkItemID != work.Scope.Request.CoverageWorkItemID || len(set.Proposals) == 0 || len(set.Proposals) > work.Scope.Request.Policy.MaxTargetsPerRound {
+	if set.CoverageWorkItemID != work.Scope.Request.CoverageWorkItemID {
+		if len(set.Proposals) > 0 && set.Proposals[0].CoverageWorkItemID != "" {
+			return runtimeSemanticProposalViolation(set.Proposals[0], 0, "coverageWorkItemId", RuntimeSemanticConstraintAllowedValue, string(set.Proposals[0].CoverageWorkItemID), nil, []string{string(work.Scope.Request.CoverageWorkItemID)}, fmt.Errorf("semantic work requires bounded proposals for its exact CWI"))
+		}
 		return fmt.Errorf("semantic work requires bounded proposals for its exact CWI")
 	}
+	if len(set.Proposals) == 0 {
+		return fmt.Errorf("semantic work requires bounded proposals for its exact CWI")
+	}
+	if len(set.Proposals) > work.Scope.Request.Policy.MaxTargetsPerRound {
+		return runtimeSemanticProposalViolation(set.Proposals[0], 0, "target", RuntimeSemanticConstraintRelational, fmt.Sprintf("proposal_count_%d", len(set.Proposals)), []string{fmt.Sprintf("at most %d proposals", work.Scope.Request.Policy.MaxTargetsPerRound)}, nil, fmt.Errorf("semantic work requires bounded proposals for its exact CWI"))
+	}
 	seen := map[string]bool{}
-	for _, proposal := range set.Proposals {
-		targets, err := validateRuntimeSemanticWorkProposalTargets(proposal, work)
+	for proposalIndex, proposal := range set.Proposals {
+		targets, err := validateRuntimeSemanticWorkProposalTargetsAt(proposalIndex, proposal, work)
 		if err != nil {
 			return err
 		}
 		for _, target := range targets {
 			if seen[target] {
-				return fmt.Errorf("semantic work target is duplicate")
+				return runtimeSemanticProposalViolation(proposal, proposalIndex, "target", RuntimeSemanticConstraintRelational, target, []string{"unique target across work proposals"}, nil, fmt.Errorf("semantic work target is duplicate"))
 			}
 			seen[target] = true
 		}
@@ -290,7 +300,7 @@ func validateRuntimeSemanticImplementationWorkProofSetAgainstValidatedWork(set R
 		return err
 	}
 	if len(seen) > work.Scope.Request.Policy.MaxTargetsPerRound {
-		return fmt.Errorf("semantic work collective targets exceed round limit")
+		return runtimeSemanticProposalViolation(set.Proposals[0], 0, "target", RuntimeSemanticConstraintRelational, fmt.Sprintf("count_%d", len(seen)), []string{fmt.Sprintf("at most %d unique collective targets", work.Scope.Request.Policy.MaxTargetsPerRound)}, nil, fmt.Errorf("semantic work collective targets exceed round limit"))
 	}
 	return nil
 }
@@ -299,26 +309,70 @@ func validateRuntimeSemanticImplementationWorkProofSetAgainstValidatedWork(set R
 // It checks that proposal's applicable work constraints with the same rule;
 // collective dependency coverage remains on complete-document admission.
 func validateRuntimeSemanticWorkProposalTargets(proposal RuntimeSemanticProofProposal, work *RuntimeSemanticImplementationWork) ([]string, error) {
+	return validateRuntimeSemanticWorkProposalTargetsAt(0, proposal, work)
+}
+
+func validateRuntimeSemanticWorkProposalTargetsAt(proposalIndex int, proposal RuntimeSemanticProofProposal, work *RuntimeSemanticImplementationWork) ([]string, error) {
 	policy := work.Scope.Request.Policy
-	if proposal.CoverageWorkItemID != work.Scope.Request.CoverageWorkItemID || proposal.OwnerModuleID != policy.OwnerModuleID || !slices.Contains(policy.AllowedOperations, RuntimeOperationVariantRef{Kind: proposal.OperationKind, VariantID: proposal.OperationVariantID}) || !slices.Contains(policy.AllowedTargetPolicies, proposal.Target.Policy) || !slices.Equal(proposal.RequiredEvidenceKinds, []string{EvidenceKindStateChange}) || !slices.Equal(proposal.RequiredEffectScopes, []RuntimeEffectScope{RuntimeEffectWorkspaceDurable}) || proposal.ValidationRecipeID != "" || len(proposal.RequiredCheckRefs) != 0 || proposal.ValidationInputReview != nil {
-		return nil, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof")
+	if proposal.CoverageWorkItemID != work.Scope.Request.CoverageWorkItemID {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "coverageWorkItemId", RuntimeSemanticConstraintAllowedValue, string(proposal.CoverageWorkItemID), nil, []string{string(work.Scope.Request.CoverageWorkItemID)}, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if proposal.OwnerModuleID != policy.OwnerModuleID {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "ownerModuleId", RuntimeSemanticConstraintAllowedValue, proposal.OwnerModuleID, nil, []string{policy.OwnerModuleID}, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if !slices.Contains(policy.AllowedOperations, RuntimeOperationVariantRef{Kind: proposal.OperationKind, VariantID: proposal.OperationVariantID}) {
+		allowedKinds := make([]string, 0, len(policy.AllowedOperations))
+		for _, op := range policy.AllowedOperations {
+			if op.VariantID != "" {
+				allowedKinds = append(allowedKinds, op.Kind+"/"+op.VariantID)
+			} else {
+				allowedKinds = append(allowedKinds, op.Kind)
+			}
+		}
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "operationKind", RuntimeSemanticConstraintAllowedValue, proposal.OperationKind, nil, allowedKinds, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if !slices.Contains(policy.AllowedTargetPolicies, proposal.Target.Policy) {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "target.policy", RuntimeSemanticConstraintAllowedValue, string(proposal.Target.Policy), nil, runtimeSemanticTargetPoliciesAsStrings(policy.AllowedTargetPolicies), fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if !slices.Equal(proposal.RequiredEvidenceKinds, []string{EvidenceKindStateChange}) {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "requiredEvidenceKinds", RuntimeSemanticConstraintAllowedValue, strings.Join(proposal.RequiredEvidenceKinds, ","), nil, []string{EvidenceKindStateChange}, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if !slices.Equal(proposal.RequiredEffectScopes, []RuntimeEffectScope{RuntimeEffectWorkspaceDurable}) {
+		scopes := make([]string, 0, len(proposal.RequiredEffectScopes))
+		for _, scope := range proposal.RequiredEffectScopes {
+			scopes = append(scopes, string(scope))
+		}
+		actualScope := strings.Join(scopes, ",")
+		if actualScope == "" {
+			actualScope = "empty"
+		}
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "requiredEffectScopes", RuntimeSemanticConstraintAllowedValue, actualScope, nil, []string{string(RuntimeEffectWorkspaceDurable)}, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if proposal.ValidationRecipeID != "" {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "validationRecipeId", RuntimeSemanticConstraintAllowedValue, proposal.ValidationRecipeID, nil, nil, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if len(proposal.RequiredCheckRefs) != 0 {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "requiredCheckRefs", RuntimeSemanticConstraintAllowedValue, strings.Join(proposal.RequiredCheckRefs, ","), nil, nil, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
+	}
+	if proposal.ValidationInputReview != nil {
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "validationInputReview", RuntimeSemanticConstraintAllowedValue, "unexpected", nil, nil, fmt.Errorf("semantic work proposal exceeds immutable work policy or borrows terminal/input-review proof"))
 	}
 	targets := RuntimeSemanticProposalTargetRefs(proposal)
 	if err := validateRuntimeInputRevisionTargets(work.Scope.Request.InputRevision, proposal); err != nil {
-		return nil, err
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "target", RuntimeSemanticConstraintRelational, strings.Join(targets, ","), []string{"existing reviewed input target or valid dependency"}, nil, err)
 	}
 	if len(targets) == 0 || len(targets) > policy.MaxTargetsPerRound {
-		return nil, fmt.Errorf("semantic work requires bounded exact targets; selector alone cannot authorize effects")
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "target", RuntimeSemanticConstraintRelational, fmt.Sprintf("count_%d", len(targets)), []string{fmt.Sprintf("1..%d eligible targets", policy.MaxTargetsPerRound)}, nil, fmt.Errorf("semantic work requires bounded exact targets; selector alone cannot authorize effects"))
 	}
 	seen := map[string]bool{}
 	for _, target := range targets {
 		if seen[target] || !implementationTargetEligible(work.Scope, work.ExcludedTargetRefs, target, proposal.Target.Policy) {
-			return nil, fmt.Errorf("semantic work target is duplicate, protected or outside original scope")
+			return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "target", RuntimeSemanticConstraintRelational, target, []string{"unique unexcluded target within current work policy"}, nil, fmt.Errorf("semantic work target is duplicate, protected or outside original scope"))
 		}
 		seen[target] = true
 	}
 	if proposal.Target.Policy == RuntimeOperationTargetPolicyProspectiveOwnerTarget && !SameRuntimeProspectiveTargetAllOfConstraintRefs(proposal.Target.ProspectiveConstraintRefs, policy.ProspectiveTargetAllOfConstraintRefs) {
-		return nil, fmt.Errorf("semantic work prospective constraints differ from sealed policy")
+		return nil, runtimeSemanticProposalViolation(proposal, proposalIndex, "target.prospectiveConstraintRefs", RuntimeSemanticConstraintRequired, strings.Join(proposal.Target.ProspectiveConstraintRefs, ","), policy.ProspectiveTargetAllOfConstraintRefs, nil, fmt.Errorf("semantic work prospective constraints differ from sealed policy"))
 	}
 	return targets, nil
 }
