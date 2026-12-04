@@ -32,8 +32,9 @@ func shellPostimageFixture(t *testing.T, corpusBytes ...int) (string, rc.Runtime
 	refs := []string{"go.mod", target}
 	if len(corpusBytes) != 0 {
 		padding := corpusBytes[0] - len(bad) - len("module fixture\ngo 1.26\n")
-		writeNativeStructureSource(t, root, "notes.txt", strings.Repeat("x", padding))
-		refs = append(refs, "notes.txt")
+		fixtureRef := filepath.ToSlash(filepath.Join(filepath.Dir(target), "notes.txt"))
+		writeNativeStructureSource(t, root, fixtureRef, strings.Repeat("x", padding))
+		refs = append(refs, fixtureRef)
 	}
 	manifest := shellTestWorkspaceManifestBinding("postimage", refs)
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, manifest, "tree", root)

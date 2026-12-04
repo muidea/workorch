@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -310,6 +311,16 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		}
 		t.Fatalf("expected 1 published validation surface, diag=%+v surfaces=%+v", diag, surfaces)
 	}
+	binding := surfaces[0].ProofRequirementBindings[0]
+	var reviewedTargets []string
+	for _, f := range binding.InputReview.Files {
+		reviewedTargets = append(reviewedTargets, f.TargetRef)
+	}
+	if !slices.Contains(reviewedTargets, "go.mod") || !slices.Contains(reviewedTargets, target) ||
+		slices.Contains(reviewedTargets, "README.md") || slices.Contains(reviewedTargets, "config.example.yaml") ||
+		slices.Contains(reviewedTargets, "pkg/b/b.go") {
+		t.Fatalf("pure Go package_closure InputReview.Files unexpected: %v", reviewedTargets)
+	}
 	request := RuntimeCommandRequest{
 		WorkspaceID:                   "ws",
 		RunID:                         "run",
@@ -324,7 +335,7 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		TargetRefs:                    []string{target},
 		ValidationScopeTargetRefs:     refs,
 		ValidationCheckAttestations:   checks,
-		validationProofBinding:        surfaces[0].ProofRequirementBindings[0],
+		validationProofBinding:        binding,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
 			RuntimeManaged: true,
 			Kind:           runtimecontract.RuntimeBlockKindManagedValidationSession,
@@ -372,35 +383,212 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		t.Fatalf("expected attributed failure target pkg/a/a.go in diagnostic TargetRefs, got %v", diag.TargetRefs)
 	}
 
-	// Negative checks for shellClosureDirectoryMatchesInputReview:
-	// 1) Omitting mandatory root module file or isolated check file must fail closed.
+	reqForDeps := RuntimeCommandRequest{
+		WorkspaceID:       request.WorkspaceID,
+		ManagedValidation: request.ManagedValidation,
+	}
+	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.validationCopiedInputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertInputReviewSubsetOfOwnerSet(t, binding, ownerSet)
+
+	// Reconstruct the closure sandbox and verify unrelated root doc/config edits in
+	// deliverable root neither alter ownerSet nor invalidate shellProjectDiagnosticInputCurrent.
+	writeNativeStructureSource(t, root, "README.md", "# Updated README\nmore docs\n")
+	writeNativeStructureSource(t, root, "config.example.yaml", "port: 9090\n")
+	observedAfterDocEdit, missing, err := observeShellValidationCopiedInputs(context.Background(), root, ownerSet)
+	if err != nil || missing {
+		t.Fatalf("observeShellValidationCopiedInputs after doc edit: missing=%v err=%v", missing, err)
+	}
+	afterDocEdit, err := shellValidationOwnerDependencies("definition", reqForDeps, observedAfterDocEdit)
+	if err != nil || afterDocEdit.SetHash != ownerSet.SetHash {
+		t.Fatalf("unrelated doc/config edit changed package_closure OwnerRevisionSet: err=%v before=%s after=%s", err, ownerSet.SetHash, afterDocEdit.SetHash)
+	}
+
 	effective := make([]string, 0, len(copied))
 	for ref := range copied {
 		effective = append(effective, ref)
 	}
 	slices.Sort(effective)
-	if !shellClosureDirectoryMatchesInputReview(root, effective, request.validationProofBinding) {
-		t.Fatal("expected shellClosureDirectoryMatchesInputReview to match intact sealed inputs")
+	sandboxCopy := t.TempDir()
+	for _, ref := range effective {
+		srcBytes, rErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(ref)))
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		writeNativeStructureSource(t, sandboxCopy, ref, string(srcBytes))
 	}
-	withoutGoMod := slices.DeleteFunc(slices.Clone(effective), func(ref string) bool { return ref == "go.mod" })
-	if shellClosureDirectoryMatchesInputReview(root, withoutGoMod, request.validationProofBinding) {
-		t.Fatal("expected shellClosureDirectoryMatchesInputReview to fail closed when go.mod is omitted")
+	reqCheck := request
+	reqCheck.validationProjectClosure = &shellProjectValidationClosure{IsolatedPackage: path.Dir(target)}
+	reqCheck.validationCopiedInputs = append([]shellValidationCopiedInput(nil), completed.Result.validationCopiedInputs...)
+	if !shellProjectDiagnosticInputCurrent(sandboxCopy, reqCheck) {
+		t.Fatal("expected shellProjectDiagnosticInputCurrent to match intact closure sandbox even after root README/config edit")
 	}
-	withoutTarget := slices.DeleteFunc(slices.Clone(effective), func(ref string) bool { return ref == target })
-	if shellClosureDirectoryMatchesInputReview(root, withoutTarget, request.validationProofBinding) {
-		t.Fatal("expected shellClosureDirectoryMatchesInputReview to fail closed when isolated check file is omitted")
+
+	// Negative fail-closed checks for shellProjectDiagnosticInputCurrent:
+	// 1) Missing mandatory go.mod or isolated check file must fail closed.
+	withoutGoMod := slices.DeleteFunc(slices.Clone(reqCheck.validationCopiedInputs), func(in shellValidationCopiedInput) bool { return in.TargetRef == "go.mod" })
+	reqNoGoMod := reqCheck
+	reqNoGoMod.validationCopiedInputs = withoutGoMod
+	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoGoMod) {
+		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when go.mod is omitted")
+	}
+	withoutTarget := slices.DeleteFunc(slices.Clone(reqCheck.validationCopiedInputs), func(in shellValidationCopiedInput) bool { return in.TargetRef == target })
+	reqNoTarget := reqCheck
+	reqNoTarget.validationCopiedInputs = withoutTarget
+	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoTarget) {
+		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when isolated check file is omitted")
 	}
 	// 2) Mutating a copied input inside the closure sandbox must fail hash verification.
 	tamperDir := t.TempDir()
 	for _, ref := range effective {
-		srcBytes, rErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(ref)))
+		srcBytes, rErr := os.ReadFile(filepath.Join(sandboxCopy, filepath.FromSlash(ref)))
 		if rErr != nil {
 			t.Fatal(rErr)
 		}
 		writeNativeStructureSource(t, tamperDir, ref, string(srcBytes))
 	}
 	writeNativeStructureSource(t, tamperDir, target, testBody.String()+"\n// tampered\n")
-	if shellClosureDirectoryMatchesInputReview(tamperDir, effective, request.validationProofBinding) {
-		t.Fatal("expected shellClosureDirectoryMatchesInputReview to fail when closure sandbox input_test.go is tampered")
+	if shellProjectDiagnosticInputCurrent(tamperDir, reqCheck) {
+		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail when closure sandbox input_test.go is tampered")
 	}
+}
+
+func assertInputReviewSubsetOfOwnerSet(
+	t *testing.T,
+	binding runtimecontract.RuntimeValidationProofRequirementBinding,
+	ownerSet runtimecontract.RuntimeOwnerRevisionSet,
+) {
+	t.Helper()
+	revByRef := make(map[string]string, len(ownerSet.Entries))
+	for _, entry := range ownerSet.Entries {
+		revByRef[entry.ResourceID] = entry.Revision
+	}
+	for _, file := range binding.InputReview.Files {
+		gotRev, ok := revByRef[file.TargetRef]
+		if !ok || gotRev != file.ContentHash {
+			t.Fatalf("InputReview.Files entry %q (%s) missing or mismatched in OwnerRevisionSet (got=%q, ok=%v)", file.TargetRef, file.ContentHash, gotRev, ok)
+		}
+	}
+}
+
+func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevisionSet(t *testing.T) {
+	runScenario := func(t *testing.T, name string, adapter string, extra map[string]string, isolatedTestBody func([]runtimecontract.RuntimeValidationCheckAttestationBinding) string, wantDocInReview, wantPkgBInCopied bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			root, internal := t.TempDir(), t.TempDir()
+			recipe := isolatedInputRecipe()
+			recipe.AdapterRef = adapter
+			recipe.InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+			requirement := shellValidationProofRequirementForTest(t, recipe.ID, "parity-cwi")
+			if adapter == modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact {
+				_, multiReq, _ := conjunctiveSourceRequirement(t)
+				requirement = multiReq
+				requirement.ValidationRecipeID = recipe.ID
+			}
+			requirement.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(requirement)
+			checks, ok := shellValidationCheckAttestations(recipe, requirement)
+			if !ok {
+				t.Fatal("missing check attestations")
+			}
+			target := shellValidationNativeCheckTargetRef(requirement, checks...)
+			files := map[string]string{
+				"go.mod":              "module fixture\ngo 1.26\n",
+				"README.md":           "# Project README\n",
+				"config.example.yaml": "port: 8080\n",
+				"pkg/a/a.go":          "package a\nfunc Value() int { return 7 }\n",
+				"pkg/a/a_test.go":     "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ if Value()!=7 { t.Fatal(\"a\") } }\n",
+				"pkg/b/b.go":          "package b\nfunc Other() int { return 99 }\n",
+				"pkg/b/b_test.go":     "package b\nimport \"testing\"\nfunc TestB(t *testing.T){ if Other()!=99 { t.Fatal(\"b\") } }\n",
+				target:                isolatedTestBody(checks),
+			}
+			for k, v := range extra {
+				files[k] = v
+			}
+			var refs []string
+			for ref, body := range files {
+				writeNativeStructureSource(t, root, ref, body)
+				refs = append(refs, ref)
+			}
+			slices.Sort(refs)
+			manifest := shellTestWorkspaceManifestBinding("parity-"+name, refs)
+			surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+				t.Fatalf("expected 1 validation binding, got surfaces=%+v", surfaces)
+			}
+			binding := surfaces[0].ProofRequirementBindings[0]
+			var reviewed []string
+			for _, f := range binding.InputReview.Files {
+				reviewed = append(reviewed, f.TargetRef)
+			}
+			if slices.Contains(reviewed, "README.md") != wantDocInReview {
+				t.Fatalf("README.md in InputReview.Files = %v, want %v (reviewed=%v)", slices.Contains(reviewed, "README.md"), wantDocInReview, reviewed)
+			}
+
+			request := RuntimeCommandRequest{
+				WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
+				Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 120000,
+				TargetRefs: []string{target}, ValidationScopeTargetRefs: refs,
+				ValidationCheckAttestations: checks, validationProofBinding: binding,
+				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+			}
+			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
+				t.Fatal(err)
+			}
+			execution := runtimecontract.RuntimeOperationExecutionContext{
+				WorkspaceID: request.WorkspaceID, RunID: request.RunID, DispatchID: "dispatch", OperationID: "op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+					ExecutionKey:        runtimecontract.StableRuntimeOperationExecutionKey(request.WorkspaceID, request.RunID, "dispatch", "op"),
+					Fence:               1,
+					OperationHash:       "parity-op-hash",
+					AuthorityHash:       "parity-auth-hash",
+					ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession,
+					IdempotencyClass:    runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+				},
+			}
+			completed, execErr := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+			if execErr == nil {
+				t.Fatal("expected controlled test failure")
+			}
+			copied := copiedTargetSet(completed.Result)
+			if copied["pkg/b/b.go"] != wantPkgBInCopied {
+				t.Fatalf("pkg/b/b.go copied = %v, want %v", copied["pkg/b/b.go"], wantPkgBInCopied)
+			}
+			ownerSet, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.validationCopiedInputs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertInputReviewSubsetOfOwnerSet(t, binding, ownerSet)
+			if completed.Result.ValidationFailureDiagnostic == nil || completed.Result.ValidationFailureDiagnostic.OwnerCode == "validation_failure_input_changed" {
+				t.Fatalf("unexpected input_changed diagnostic: %+v", completed.Result.ValidationFailureDiagnostic)
+			}
+		})
+	}
+
+	failBody := func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
+		return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ if a.Value()==7 { t.Fatal(\"fail\") } }\n", checks[0].NativeCheckRef)
+	}
+	runScenario(t, "deliverable_os_exec_fallback", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+		map[string]string{"pkg/a/a_test.go": "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command; if Value()!=7 { t.Fatal(\"a\") } }\n"},
+		failBody, false, true)
+	runScenario(t, "isolated_os_exec_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil,
+		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
+			return fmt.Sprintf("package checks\nimport (\"os/exec\"; \"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ _ = exec.Command; if a.Value()==7 { t.Fatal(\"fail\") } }\n", checks[0].NativeCheckRef)
+		}, true, true)
+	runScenario(t, "go_work_sum_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
+		map[string]string{"go.work.sum": ""},
+		failBody, true, true)
+	runScenario(t, "artifact_protocol_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact, nil,
+		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
+			var b strings.Builder
+			b.WriteString("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\n")
+			for _, c := range checks {
+				fmt.Fprintf(&b, "func %s(t *testing.T){ if a.Value()==7 { t.Fatal(\"fail\") } }\n", c.NativeCheckRef)
+			}
+			return b.String()
+		}, true, true)
 }

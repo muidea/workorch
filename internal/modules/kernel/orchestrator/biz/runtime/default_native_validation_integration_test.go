@@ -1294,3 +1294,389 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 		t.Fatalf("after out-of-subject neighbor repair cleared, dod-005 still blocked by currentImplementationInputReview: need=%v err=%v", need, err)
 	}
 }
+
+// TestPackageClosureFailureOpensInputReviewAndConvergesWithRootNonGoFiles verifies
+// end-to-end across real File and Shell owners and Orchestrator SM-2 that:
+//  1. A pure Go behavioral validation package under project-multi-failure-behavior
+//     excludes unreferenced root docs/configs from InputReview.Files, matching package_closure.
+//  2. When that validation rejects (test_failed), the rejected receipt's OwnerRevisionSet
+//     satisfies validateRuntimeReviewedInputReads and opens FailureInputReview instead of
+//     terminating with validation_failure_input_snapshot_unavailable, and settles non-terminally
+//     into the test-failure repair route.
+//  3. Re-validating after fixing the deliverable passes validateRuntimeReviewedInputReads, and
+//     unrelated root README edits leave InputReview.Hash and CheckEvidenceApplicability intact.
+func TestPackageClosureFailureOpensInputReviewAndConvergesWithRootNonGoFiles(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not available")
+	}
+	ctx := context.Background()
+	hub := magicevent.NewHub(32)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	registerDefaultNativeProofReceiptOwner(t, hub)
+
+	fileOwner, err := filebiz.New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fileOwner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fileOwner.Teardown(ctx) })
+	shellOwner, err := shellbiz.New(hub, nil, shellbiz.Dependencies{RuntimeAdapter: shellbiz.NewRuntimeAdapter()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shellOwner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { shellOwner.Teardown(ctx) })
+
+	bootstrap := builtinSoftwareDevNativeProofBootstrap(t)
+	workspaceID := common.WorkspaceID("workspace-closure-review-parity")
+	runID := common.RunID("run-closure-review-parity")
+	facts, err := bootstrap.InitialFacts(workspaceID, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirements, err := runtimecontract.CompileRuntimeValidationProofRequirements(
+		bootstrap.Definition.Revision,
+		bootstrap.DefinitionSeed.CoverageItems,
+		bootstrap.DefinitionFocuses,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requirement runtimecontract.RuntimeValidationProofRequirement
+	for _, r := range requirements {
+		if r.ValidationRecipeID == "" {
+			requirement = r
+			break
+		}
+	}
+	if requirement.Hash == "" {
+		t.Fatal("missing unpinned behavioral proof requirement")
+	}
+	singleReq := []runtimecontract.RuntimeValidationProofRequirement{requirement}
+
+	aggregate := RuntimeAggregate{
+		ResultFeedbackVersion: runtimecontract.RuntimeResultFeedbackVersionCurrent,
+		Definition:            bootstrap.Definition,
+		Facts:                 facts,
+		Decision: runtimecontract.RuntimeDecision{AuthoritySnapshot: runtimecontract.AuthoritySnapshot{
+			ID: "authority-closure-review-parity",
+		}},
+	}
+	workspaceDirectory := t.TempDir()
+	workspaceInternalDirectory := t.TempDir()
+	manifestPrerequisite := runtimecontract.RuntimePrerequisite{
+		ID: "manifest:closure-parity", Kind: runtimecontract.PrerequisiteKindManifest,
+		OwnerModuleID: runtimecontract.RuntimeModuleFile,
+	}
+	shellPrerequisite := runtimecontract.RuntimePrerequisite{
+		ID: "operation_admissibility:closure-parity", Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+		OwnerModuleID:        runtimecontract.RuntimeModuleShell,
+		RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+	}
+
+	executeFileWrite := func(opID, targetRef, content, dispatchID string) runtimecontract.RuntimeOperationReceipt {
+		op := runtimecontract.RuntimeOperation{
+			ID: opID, Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{targetRef},
+			Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &content}},
+		}
+		sealed, err := fileevents.SealRuntimeOperation(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := sendDefaultNativeProofFileWrite(t, ctx, hub, fileevents.ExecuteFileWriteOperationCommand{
+			RuntimeOperationExecutionContext: runtimecontract.RuntimeOperationExecutionContext{
+				Execution:   defaultNativeProofExecutionEnvelope(workspaceID, runID, dispatchID, op, nil),
+				WorkspaceID: workspaceID, RunID: runID, DispatchID: dispatchID,
+				Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: aggregate.Decision.AuthoritySnapshot.ID, DefinitionRevision: aggregate.Facts.DefinitionRevision, RequiredOutputHash: "required-output-closure-parity"},
+				OperationID: op.ID, TargetRefs: []string{targetRef},
+				EvidenceKind:                  runtimecontract.EvidenceKindStateChange,
+				WorkspaceDeliverableDirectory: workspaceDirectory,
+			},
+			SealedOperation: sealed,
+		})
+		if res.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted {
+			t.Fatalf("File write %s failed: %+v", targetRef, res.Receipt)
+		}
+		return res.Receipt
+	}
+	executeFileUpdate := func(opID, targetRef, oldContent, newContent, dispatchID string) runtimecontract.RuntimeOperationReceipt {
+		patchType := "file_write"
+		baseHash := runtimecontract.RuntimeValidationInputContentHash(oldContent)
+		op := runtimecontract.RuntimeOperation{
+			ID: opID, Kind: runtimecontract.RuntimeBlockKindPatchApply, TargetRefs: []string{targetRef},
+			Parameters: []runtimecontract.OperationParameter{
+				{Name: "patchType", String: &patchType},
+				{Name: "content", String: &newContent},
+				{Name: "baseHash", String: &baseHash},
+			},
+		}
+		sealed, err := fileevents.SealRuntimeOperation(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resAny, sendErr := hub.Send(magicevent.NewEventWithContext(
+			fileevents.TopicExecutePatchApplyOperation,
+			runtimecontract.RuntimeModuleOrchestrator,
+			runtimecontract.RuntimeModuleFile,
+			magicevent.NewHeader(), ctx,
+			fileevents.ExecutePatchApplyOperationCommand{
+				RuntimeOperationExecutionContext: runtimecontract.RuntimeOperationExecutionContext{
+					Execution:                     defaultNativeProofExecutionEnvelope(workspaceID, runID, dispatchID, op, nil),
+					WorkspaceID:                   workspaceID,
+					RunID:                         runID,
+					DispatchID:                    dispatchID,
+					Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: aggregate.Decision.AuthoritySnapshot.ID, DefinitionRevision: aggregate.Facts.DefinitionRevision, RequiredOutputHash: "required-output-closure-parity"},
+					OperationID:                   op.ID,
+					TargetRefs:                    []string{targetRef},
+					EvidenceKind:                  runtimecontract.EvidenceKindStateChange,
+					WorkspaceDeliverableDirectory: workspaceDirectory,
+				},
+				SealedOperation: sealed,
+			},
+		)).Get()
+		if sendErr != nil {
+			t.Fatal(sendErr)
+		}
+		receipt := resAny.(fileevents.ExecuteOperationResult).Receipt
+		if receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted {
+			t.Fatalf("File patch/apply %s failed: %+v", targetRef, receipt)
+		}
+		return receipt
+	}
+
+	initialManifest := sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
+	initialShell := acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, initialManifest, nil, singleReq)
+	prep := defaultNativeProofPreparations(t, initialShell.Acquisition.Admissibility, singleReq)[requirement.Hash]
+
+	executeFileWrite("write-gomod", "go.mod", "module example.com/workorch-default-native-proof\ngo 1.26\n", "dispatch-closure-gomod")
+	executeFileWrite("write-fixture-fail", "internal/subject/fixture.go", "package subject\nfunc DeliveredValue() int { return 3 }\n", "dispatch-closure-fix-1")
+	rootDocs := map[string]string{
+		"Makefile":                  "all:\n\tgo test ./...\n",
+		"PRD.md":                    "# Product Requirements\n",
+		"README.md":                 "# Service README\n",
+		"config.example.yaml":       "port: 8080\n",
+		"docs/acceptance-report.md": "# Acceptance Report\n",
+	}
+	for rel, body := range rootDocs {
+		safeID := strings.NewReplacer("/", "-", ".", "-").Replace(rel)
+		executeFileWrite("write-"+safeID, rel, body, "dispatch-closure-doc-"+safeID)
+	}
+	var tb strings.Builder
+	tb.WriteString("package workorch_validation\nimport (\"testing\"; subject \"example.com/workorch-default-native-proof/internal/subject\")\n")
+	for _, check := range prep.CheckAttestations {
+		fmt.Fprintf(&tb, "func %s(t *testing.T) { if subject.DeliveredValue() != 4 { t.Fatalf(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=%%d\", subject.DeliveredValue()) } }\n", check.NativeCheckRef)
+	}
+	executeFileWrite("write-input", prep.TargetRef, tb.String(), "dispatch-closure-input")
+
+	observedManifest := sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
+	reobserved := acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, observedManifest, observedManifest.Manifest.TargetRefs, singleReq)
+	catalog := reobserved.Acquisition.Admissibility.Normalized()
+	_, ownerBinding, found := runtimecontract.RuntimeValidationSurfaceForProofRequirement(catalog.ValidationSurfaces, requirement)
+	if !found || ownerBinding.InputReview == nil {
+		t.Fatalf("missing ready binding for closure parity test: found=%v surfaces=%+v", found, catalog.ValidationSurfaces)
+	}
+	if ownerBinding.CheckAttestations[0].ObservationProtocolRef != "shell/go-test-json/project-multi-failure-behavior" {
+		t.Fatalf("unexpected protocol %q", ownerBinding.CheckAttestations[0].ObservationProtocolRef)
+	}
+	for _, f := range ownerBinding.InputReview.Files {
+		if _, isRootDoc := rootDocs[f.TargetRef]; isRootDoc {
+			t.Fatalf("pure Go package_closure InputReview.Files leaked unrelated root non-.go file %q", f.TargetRef)
+		}
+	}
+
+	var focus runtimecontract.RuntimeDefinitionFocus
+	for _, df := range bootstrap.DefinitionFocuses {
+		if len(df.CoverageWorkItemIDs) == 1 && df.CoverageWorkItemIDs[0] == requirement.CoverageWorkItemID &&
+			containsDefaultNativeProofString(df.AcceptedStepKinds, runtimecontract.RuntimeBlockKindManagedValidationSession) {
+			focus = df
+			break
+		}
+	}
+	if focus.ID == "" {
+		t.Fatalf("missing managed validation definition focus for %s", requirement.CoverageWorkItemID)
+	}
+	coverageBinding, semanticFocus := defaultNativeProofCoverageBinding(t, focus, requirement, ownerBinding, prep.TargetRef)
+	recipeID := ownerBinding.ValidationRecipeID
+	operation := runtimecontract.RuntimeOperation{
+		ID:                  "validate-closure-parity",
+		Kind:                runtimecontract.RuntimeBlockKindManagedValidationSession,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{requirement.CoverageWorkItemID},
+		BindingRefs:         []string{coverageBinding.ID},
+		TargetRefs:          []string{prep.TargetRef},
+		Parameters:          []runtimecontract.OperationParameter{{Name: "recipeId", String: &recipeID}},
+	}
+	sealedFail, err := shellevents.SealRuntimeOperation(operation, catalog, shellevents.RuntimeExecutionSealInput{
+		CatalogObservation: reobserved.Acquisition.Observation, TargetRole: semanticFocus.TargetRole,
+		ValidationScopeTargetRefs: append([]string(nil), catalog.TargetRefs...), EvidencePolicies: bootstrap.Activation.EvidencePolicies,
+		ValidationProofBinding: ownerBinding,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct real Shell execution + exact validateRuntimeReviewedInputReads check.
+	failDispatchID := "dispatch-closure-fail"
+	failEnvelope := defaultNativeProofExecutionEnvelope(workspaceID, runID, failDispatchID, operation, &catalog)
+	failRes := sendObservedShellExecution(t, ctx, hub, shellevents.ExecuteOperationCommand{
+		RuntimeOperationExecutionContext: runtimecontract.RuntimeOperationExecutionContext{
+			Execution: failEnvelope, WorkspaceID: workspaceID, RunID: runID, DispatchID: failDispatchID,
+			Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: aggregate.Decision.AuthoritySnapshot.ID, DefinitionRevision: aggregate.Facts.DefinitionRevision, RequiredOutputHash: "required-output-closure-fail"},
+			OperationID:                   operation.ID,
+			CoverageWorkItemIDs:           append([]common.CoverageWorkItemID(nil), operation.CoverageWorkItemIDs...),
+			TargetRefs:                    append([]string(nil), operation.TargetRefs...),
+			EvidenceKind:                  runtimecontract.EvidenceKindValidation,
+			WorkspaceDeliverableDirectory: workspaceDirectory, WorkspaceInternalDirectory: workspaceInternalDirectory,
+		},
+		SealedOperation: sealedFail,
+	})
+	if failRes.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || failRes.Receipt.Evidence.OwnerRevisionSet == nil {
+		t.Fatalf("expected rejected receipt with OwnerRevisionSet, got %+v", failRes.Receipt)
+	}
+	if failRes.Receipt.Evidence.Validation == nil || len(failRes.Receipt.Evidence.Validation.CheckFailures) == 0 {
+		t.Fatalf("expected rejected validation CheckFailures, got %+v", failRes.Receipt.Evidence.Validation)
+	}
+	if failRes.Receipt.Feedback == nil || failRes.Receipt.Feedback.OriginalDiagnostic == nil || failRes.Receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic == nil ||
+		failRes.Receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic.Class != runtimecontract.ValidationDiagnosticTestFailed {
+		t.Fatalf("expected ValidationDiagnosticTestFailed, got %+v", failRes.Receipt.Feedback)
+	}
+	for _, entry := range failRes.Receipt.Evidence.OwnerRevisionSet.Entries {
+		if _, isRootDoc := rootDocs[entry.ResourceID]; isRootDoc {
+			t.Fatalf("package_closure OwnerRevisionSet leaked unrelated root non-.go file %q", entry.ResourceID)
+		}
+	}
+	if err := validateRuntimeReviewedInputReads(ownerBinding, *failRes.Receipt.Evidence.OwnerRevisionSet, runtimecontract.RuntimeModuleShell+"/"+string(workspaceID)); err != nil {
+		t.Fatalf("validateRuntimeReviewedInputReads failed on closure rejected receipt: %v", err)
+	}
+
+	// 2. Full Orchestrator SM-2 commitEvidence -> openRuntimeFailureInputReview -> settleRuntimeFailureInputReview
+	// using the real ownerBinding.InputReview.Files and real Shell failRes.Receipt.Evidence.OwnerRevisionSet.Entries.
+	convergence := runtimeValidationFailureRepairConvergenceForTest(2)
+	a := runtimeValidationFailureRepairAggregateForTest(t, convergence, func(a *RuntimeAggregate) {
+		a.Facts.Resources.ProviderCeiling = semanticRequestTestCeiling(a.Facts)
+		a.Facts.Capabilities.GovernanceKinds = []string{runtimecontract.RuntimeBlockKindDecisionRequest}
+	})
+	a.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{}
+	runtimeTestEnsureSemanticPlanningLedger(t, &a, func(a *RuntimeAggregate) {
+		for i := range a.Facts.Resources.OperationAdmissibilities {
+			c := &a.Facts.Resources.OperationAdmissibilities[i]
+			if c.OwnerModuleID != runtimecontract.RuntimeModuleShell {
+				continue
+			}
+			for j := range c.ValidationSurfaces {
+				c.ValidationSurfaces[j].InputTargetRefs = []string{prep.TargetRef}
+				c.ValidationSurfaces[j].InputTargetOwnerModuleID = runtimecontract.RuntimeModuleFile
+				for k := range c.ValidationSurfaces[j].ProofRequirementBindings {
+					b := &c.ValidationSurfaces[j].ProofRequirementBindings[k]
+					b.InputReview = &runtimecontract.RuntimeValidationInputReviewSubject{
+						ProtocolRef:     ownerBinding.InputReview.ProtocolRef,
+						EvaluationScope: ownerBinding.InputReview.EvaluationScope,
+						Files:           append([]runtimecontract.RuntimeValidationInputReviewFile(nil), ownerBinding.InputReview.Files...),
+					}
+					b.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*b.InputReview, *b)
+				}
+			}
+			c.ValidationRecipes[0].InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+			c.ValidationRecipes[0].AdapterRef = "owner/review"
+			c.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*c)
+		}
+	})
+	runtimeTestProjectSemanticBindingPreimages(t, &a)
+	runtimeTestSealCanonicalCWILedger(t, &a)
+	a.Decision = mustReduceRuntimeState(t, a.Facts)
+	if err := a.Validate(); err != nil {
+		t.Fatal("closure SM-2 review baseline", err)
+	}
+	repo := &durableRuntimeStateRepository{aggregate: a}
+	coordinator, err := NewDispatchCoordinator(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := sealCandidateForTest(t, repo, validationCandidate())
+	evidence := runtimeRejectedValidationEvidenceForTest(t, sealed, "closure-parity-rejection", runtimecontract.ValidationDiagnosticTestFailed)
+	attachRuntimeTestOwnerReceipt(t, &repo.aggregate, &evidence)
+	o := evidence.Receipt.Evidence.Validation
+	check := o.ExecutedChecks[0]
+	o.PassedChecks = nil
+	o.FailedChecks = []string{check}
+	o.FailureDetailProtocolRef = runtimecontract.RuntimeValidationFailureDetailProtocol
+	realFail := failRes.Receipt.Evidence.Validation.CheckFailures[0]
+	o.CheckFailures = []runtimecontract.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: realFail.TargetRef, Line: realFail.Line,
+		DiagnosticHash: realFail.DiagnosticHash, ComparisonHash: realFail.ComparisonHash, AssertionText: realFail.AssertionText,
+	}}
+	realDeps := runtimecontract.CloneRuntimeOwnerRevisionSet(failRes.Receipt.Evidence.OwnerRevisionSet)
+	realDeps.DefinitionRevision = a.Definition.Revision
+	for i := range realDeps.Entries {
+		if realDeps.Entries[i].OwnerInstanceID == runtimecontract.RuntimeModuleShell+"/"+string(workspaceID) {
+			realDeps.Entries[i].OwnerInstanceID = runtimecontract.RuntimeModuleShell + "/" + string(a.Facts.WorkspaceID)
+		}
+	}
+	*realDeps = realDeps.WithHash()
+	evidence.Receipt.Evidence.OwnerRevisionSet = realDeps
+	for i := range repo.aggregate.OperationReceipts {
+		if repo.aggregate.OperationReceipts[i].ExecutionKey == evidence.Receipt.ExecutionKey {
+			repo.aggregate.OperationReceipts[i] = evidence.Receipt.Clone()
+		}
+	}
+	for i := range repo.aggregate.ActiveDispatch.OperationExecutions {
+		repo.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(*evidence.Receipt)
+	}
+	committed, err := coordinator.commitEvidence(ctx, evidence)
+	if err != nil {
+		t.Fatalf("commitEvidence failed on closure rejected receipt: %v", err)
+	}
+	if committed.Aggregate.Facts.Failure != nil && committed.Aggregate.Facts.Failure.Code == "validation_failure_input_snapshot_unavailable" {
+		t.Fatalf("closure mismatch triggered validation_failure_input_snapshot_unavailable: %+v", committed.Aggregate.Facts.Failure)
+	}
+	if committed.Aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired || committed.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FailureInputReview to open, got phase=%s review=%v terminal=%+v", committed.Aggregate.SemanticPlanning.Phase, committed.Aggregate.SemanticPlanning.FailureInputReview != nil, committed.Aggregate.Decision.Terminal)
+	}
+	_, settled := runtimeSubmitFailureInputReportForTest(t, repo, runtimecontract.RuntimeValidationInputConsistent)
+	if settled.Decision.Terminal != nil {
+		t.Fatalf("consistent test_failed review unexpectedly terminated: terminal=%+v failure=%+v", settled.Decision.Terminal, settled.Facts.Failure)
+	}
+
+	// Fixing internal/subject/fixture.go should produce an accepted behavioral receipt passing validateRuntimeReviewedInputReads.
+	executeFileUpdate("write-fixture-pass", "internal/subject/fixture.go", "package subject\nfunc DeliveredValue() int { return 3 }\n", "package subject\nfunc DeliveredValue() int { return 4 }\n", "dispatch-closure-fix-2")
+	sealedPass, err := shellevents.SealRuntimeOperation(operation, catalog, shellevents.RuntimeExecutionSealInput{
+		CatalogObservation: reobserved.Acquisition.Observation, TargetRole: semanticFocus.TargetRole,
+		ValidationScopeTargetRefs: append([]string(nil), catalog.TargetRefs...), EvidencePolicies: bootstrap.Activation.EvidencePolicies,
+		ValidationProofBinding: ownerBinding,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	passRes := sendObservedShellExecution(t, ctx, hub, shellevents.ExecuteOperationCommand{
+		RuntimeOperationExecutionContext: runtimecontract.RuntimeOperationExecutionContext{
+			Execution:   defaultNativeProofExecutionEnvelope(workspaceID, runID, "dispatch-closure-pass", operation, &catalog),
+			WorkspaceID: workspaceID, RunID: runID, DispatchID: "dispatch-closure-pass",
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: aggregate.Decision.AuthoritySnapshot.ID, DefinitionRevision: aggregate.Facts.DefinitionRevision, RequiredOutputHash: "required-output-closure-pass"},
+			OperationID: operation.ID, CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), operation.CoverageWorkItemIDs...), TargetRefs: append([]string(nil), operation.TargetRefs...), EvidenceKind: runtimecontract.EvidenceKindValidation,
+			WorkspaceDeliverableDirectory: workspaceDirectory, WorkspaceInternalDirectory: workspaceInternalDirectory,
+		},
+		SealedOperation: sealedPass,
+	})
+	if passRes.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted || passRes.Receipt.Evidence.OwnerRevisionSet == nil {
+		t.Fatalf("expected accepted closure receipt, got %+v", passRes.Receipt)
+	}
+	if err := validateRuntimeReviewedInputReads(ownerBinding, *passRes.Receipt.Evidence.OwnerRevisionSet, runtimecontract.RuntimeModuleShell+"/"+string(workspaceID)); err != nil {
+		t.Fatalf("validateRuntimeReviewedInputReads failed on closure accepted receipt: %v", err)
+	}
+
+	// Unrelated root README.md edit must not change pure Go package_closure InputReview.Hash.
+	executeFileUpdate("edit-readme", "README.md", "# Service README\n", "# Service README\nupdated docs only\n", "dispatch-closure-readme-edit")
+	afterDocManifest := sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
+	afterDocShell := acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, afterDocManifest, afterDocManifest.Manifest.TargetRefs, singleReq)
+	afterDocCatalog := afterDocShell.Acquisition.Admissibility.Normalized()
+	_, afterDocBinding, found := runtimecontract.RuntimeValidationSurfaceForProofRequirement(afterDocCatalog.ValidationSurfaces, requirement)
+	if !found || afterDocBinding.InputReview == nil {
+		t.Fatalf("missing binding after README edit")
+	}
+	if afterDocBinding.InputReview.Hash != ownerBinding.InputReview.Hash {
+		t.Fatalf("unrelated README.md edit drifted pure Go closure InputReview.Hash: before=%s after=%s", ownerBinding.InputReview.Hash, afterDocBinding.InputReview.Hash)
+	}
+}

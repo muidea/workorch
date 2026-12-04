@@ -59,6 +59,36 @@ type goListClosurePackage struct {
 	XTestEmbedFiles []string             `json:"XTestEmbedFiles"`
 }
 
+// shellIsolatedPackageAllowsClosureInputScope reports whether a managed Go
+// project behavior validation's isolated review package can legally use a pure
+// Go closure scope (go.mod/go.sum + isolatedPackage, excluding unreferenced root
+// non-.go files) both for input review and for closure sandbox resolution.
+// Artifact protocols, go.work/go.work.sum workspaces, invalid root go.mod
+// declarations, and isolated packages with external/cwd/escape constructs fail
+// closed (false), keeping full_project input review and sandbox parity.
+func shellIsolatedPackageAllowsClosureInputScope(deliverableDirectory, protocol, isolatedPackage string) bool {
+	isolatedPackage = path.Clean(strings.TrimSpace(filepath.ToSlash(isolatedPackage)))
+	if !shellProjectMultiFailureProtocol(protocol) || !shellProjectRequiresBehavior(protocol) ||
+		isolatedPackage == "" || isolatedPackage == "." || !filepath.IsLocal(isolatedPackage) {
+		return false
+	}
+	absDeliverable, err := filepath.Abs(strings.TrimSpace(deliverableDirectory))
+	if err != nil || absDeliverable == "" {
+		return false
+	}
+	// Workspaces with go.work or go.work.sum stay on full_project to avoid multi-module closure ambiguity.
+	for _, workFile := range []string{"go.work", "go.work.sum"} {
+		if _, statErr := os.Lstat(filepath.Join(absDeliverable, workFile)); statErr == nil || !os.IsNotExist(statErr) {
+			return false
+		}
+	}
+	if _, ok := parseClosureRootModule(filepath.Join(absDeliverable, "go.mod")); !ok {
+		return false
+	}
+	pure, err := shellDirAllowsClosureScope(absDeliverable, isolatedPackage, false)
+	return err == nil && pure
+}
+
 // resolveShellProjectValidationClosure determines whether a managed multi-failure
 // Go project validation can safely narrow its sandbox and deliverable stages to
 // the exact local package closure imported by isolatedPackage. Any ambiguity,
@@ -78,24 +108,15 @@ func resolveShellProjectValidationClosure(
 		protocol = request.ValidationCheckAttestations[0].ObservationProtocolRef
 	}
 	isolatedPackage = path.Clean(strings.TrimSpace(filepath.ToSlash(isolatedPackage)))
-	if !shellProjectMultiFailureProtocol(protocol) || !shellProjectRequiresBehavior(protocol) ||
-		isolatedPackage == "" || isolatedPackage == "." || !filepath.IsLocal(isolatedPackage) {
+	if !shellIsolatedPackageAllowsClosureInputScope(deliverableDirectory, protocol, isolatedPackage) {
 		return nil, nil
 	}
 	absDeliverable, err := filepath.Abs(strings.TrimSpace(deliverableDirectory))
 	if err != nil || absDeliverable == "" {
 		return nil, nil
 	}
-	// Workspaces with go.work stay on full_project to avoid multi-module closure ambiguity.
-	if _, err := os.Lstat(filepath.Join(absDeliverable, "go.work")); err == nil || !os.IsNotExist(err) {
-		return nil, nil
-	}
 	modulePath, ok := parseClosureRootModule(filepath.Join(absDeliverable, "go.mod"))
 	if !ok {
-		return nil, nil
-	}
-	pure, err := shellDirAllowsClosureScope(absDeliverable, isolatedPackage, false)
-	if err != nil || !pure {
 		return nil, nil
 	}
 

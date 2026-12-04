@@ -41,18 +41,26 @@ func shellReadValidationInputSubject(directory string, targets []string, binding
 			return nil, code
 		}
 	}
+	protocol := ""
+	if len(binding.CheckAttestations) != 0 {
+		protocol = binding.CheckAttestations[0].ObservationProtocolRef
+	}
+	closureInputScope := pkg != "" && shellIsolatedPackageAllowsClosureInputScope(directory, protocol, pkg)
 	var refs []string
 	for _, target := range normalizeShellStrings(targets) {
+		if managedValidationSandboxPathExcluded(target) {
+			continue
+		}
 		// Other packages' tests remain mandatory execution inputs, but are not
 		// semantic inputs to this requirement's independent review. Helpers and
 		// fixtures belonging to another isolated harness cannot be borrowed.
-		projectInput := shellProjectMultiFailureProtocol(binding.CheckAttestations[0].ObservationProtocolRef) && !strings.HasSuffix(target, ".go") && !strings.HasPrefix(target, "workorch_validation/")
+		projectInput := shellProjectMultiFailureProtocol(protocol) && !closureInputScope && !strings.HasSuffix(target, ".go") && !strings.HasPrefix(target, "workorch_validation/")
 		if (!review && slices.Contains(maintenanceTargets, target)) || projectInput || strings.HasPrefix(target, prefix) || target == "go.mod" || target == "go.sum" || target == "go.work" || target == "go.work.sum" {
 			refs = append(refs, target)
 		}
 	}
 	maxFiles, maxBytes := runtimecontract.RuntimeValidationInputReviewMaxFiles, runtimecontract.RuntimeValidationInputReviewMaxBytes
-	if shellProjectMultiFailureProtocol(binding.CheckAttestations[0].ObservationProtocolRef) {
+	if shellProjectMultiFailureProtocol(protocol) {
 		maxFiles, maxBytes = runtimecontract.RuntimeValidationDiagnosticSourceMaxFiles, runtimecontract.RuntimeValidationDiagnosticSourceMaxBytes
 	}
 	if len(refs) == 0 || len(refs) > maxFiles {
