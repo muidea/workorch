@@ -3051,7 +3051,10 @@ func (l RuntimeSemanticPlanningLedger) normalizedForValidationWithPreimage(sessi
 		l.PendingCoverageIDs = normalizeOrderedCoverageWorkItemIDs(l.PendingCoverageIDs)
 	}
 	if prev == nil || !runtimeRawEqual(l.CompletedBatchIDs, prev.CompletedBatchIDs) {
-		l.CompletedBatchIDs = normalizeStrings(l.CompletedBatchIDs)
+		// CompletedBatchIDs is a contiguous positional prefix of Batches
+		// (ordered by integer Sequence), so preserve sequence order instead of
+		// lexicographical sorting where batch-10 would precede batch-2.
+		l.CompletedBatchIDs = normalizeOrderedStrings(l.CompletedBatchIDs)
 	}
 	if prev == nil || !runtimeRawEqual(l.BatchFeasibilityResults, prev.BatchFeasibilityResults) {
 		l.BatchFeasibilityResults = normalizeRuntimeSemanticPlanBatchFeasibilityResults(l.BatchFeasibilityResults)

@@ -43,7 +43,7 @@ func referenceSemanticLedgerNormalization(l RuntimeSemanticPlanningLedger) Runti
 		l.NextBatchSequence = 0
 	}
 	l.PendingCoverageIDs = normalizeOrderedCoverageWorkItemIDs(l.PendingCoverageIDs)
-	l.CompletedBatchIDs = normalizeStrings(l.CompletedBatchIDs)
+	l.CompletedBatchIDs = normalizeOrderedStrings(l.CompletedBatchIDs)
 	l.BatchFeasibilityResults = normalizeRuntimeSemanticPlanBatchFeasibilityResults(l.BatchFeasibilityResults)
 	l.BatchDocuments = normalizeRuntimeSemanticPlanDocuments(l.BatchDocuments)
 	if l.MergedDocument != nil {

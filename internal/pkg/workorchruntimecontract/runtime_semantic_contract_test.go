@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1177,5 +1178,138 @@ func TestRuntimeSemanticManifestDeduplicatesSelectableDependencyCatalog(t *testi
 	duplicated.Hash = StableRuntimeSemanticPlanManifestHash(duplicated)
 	if err := duplicated.Validate(); err == nil || !strings.Contains(err.Error(), "duplicates selectable owner catalog") {
 		t.Fatalf("manifest duplicating selectable owner catalog in OwnerFactDependencyCatalogs was accepted: %v", err)
+	}
+}
+
+func TestRuntimeSemanticPlanningLedgerCompletedBatchIDsPreserveNumericPrefixOrderPastTen(t *testing.T) {
+	base := semanticContractTestManifest(t)
+	catalog := base.OwnerCatalogs[0]
+	const total = 12
+	coverageItems := make([]RuntimeCoverageItem, 0, total)
+	obligations := make([]RuntimeSemanticProofObligation, 0, total)
+	coverageOrder := make([]common.CoverageWorkItemID, 0, total)
+	for i := 1; i <= total; i++ {
+		id := common.CoverageWorkItemID(fmt.Sprintf("cwi-%03d", i))
+		coverageItems = append(coverageItems, RuntimeCoverageItem{
+			ID: id, SliceID: "slice-1", SourceScope: "dodItem", SourceID: fmt.Sprintf("dod-%03d", i), TargetText: fmt.Sprintf("criterion %d", i), Order: i,
+		})
+		obligations = append(obligations, RuntimeSemanticProofObligation{
+			CoverageWorkItemID: id, DeclarationRef: semanticTestDeclarationRef(id),
+			RequiredEvidenceKinds: []string{EvidenceKindStateChange},
+		})
+		coverageOrder = append(coverageOrder, id)
+	}
+	manifest := base
+	manifest.CoverageItems = coverageItems
+	manifest.ProofObligations = obligations
+	manifest.Hash = StableRuntimeSemanticPlanManifestHash(manifest)
+	if err := manifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	order := RuntimeSemanticPlanDocument{
+		SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: manifest.Hash,
+		DefinitionSeedHash: manifest.DefinitionSeedHash, PlanStep: RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder: coverageOrder,
+	}
+	if err := order.ValidateAgainstManifest(manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	batches := make([]RuntimeSemanticPlanBatch, 0, total)
+	batchDocs := make([]RuntimeSemanticPlanDocument, 0, total)
+	completedIDs := make([]string, 0, total)
+	feasibilities := make([]RuntimeSemanticProofFeasibility, 0, total)
+	for seq := 0; seq < total; seq++ {
+		id := coverageOrder[seq]
+		batch := semanticContractTestPendingBatch(t, manifest, order, seq, fmt.Sprintf("request-%02d", seq), []common.CoverageWorkItemID{id}, coverageOrder[seq:])
+		var err error
+		for _, next := range []RuntimeSemanticPlanBatchState{
+			RuntimeSemanticPlanBatchRequesting,
+			RuntimeSemanticPlanBatchDocumentComplete,
+		} {
+			batch, err = advanceRuntimeSemanticPlanBatchFixtureState(batch, next)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		proposal := semanticContractTestProposal(id)
+		doc := RuntimeSemanticPlanDocument{
+			SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: manifest.Hash,
+			DefinitionSeedHash: manifest.DefinitionSeedHash, PlanStep: RuntimeSemanticPlanStepProofBatch,
+			BatchID: batch.BatchID, BatchSequence: batch.Sequence,
+			BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{id},
+			Proposals:                []RuntimeSemanticProofProposal{proposal},
+		}
+		if err := doc.ValidateAgainstManifest(manifest); err != nil {
+			t.Fatalf("seq %d doc validate: %v", seq, err)
+		}
+		batch.DocumentHash = StableRuntimeSemanticPlanDocumentHash(doc)
+		batch.Hash = StableRuntimeSemanticPlanBatchHash(batch)
+		for _, next := range []RuntimeSemanticPlanBatchState{
+			RuntimeSemanticPlanBatchFeasibilityPending,
+			RuntimeSemanticPlanBatchFeasibilityComplete,
+			RuntimeSemanticPlanBatchAccepted,
+		} {
+			batch, err = advanceRuntimeSemanticPlanBatchFixtureState(batch, next)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		batches = append(batches, batch)
+		batchDocs = append(batchDocs, doc)
+		completedIDs = append(completedIDs, batch.BatchID)
+		feasibilities = append(feasibilities, RuntimeSemanticProofFeasibility{
+			SchemaVersion: RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: manifest.Hash,
+			DefinitionSeedHash: manifest.DefinitionSeedHash, CoverageWorkItemID: id,
+			ProposalHash: StableRuntimeSemanticProofProposalHash(proposal), OwnerModuleID: proposal.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID,
+			Status: RuntimeSemanticFeasibilityFeasible, ObservedRevision: "workspace-1", TargetRefs: RuntimeSemanticProposalTargetRefs(proposal),
+		})
+	}
+	if !(completedIDs[10] < completedIDs[2]) {
+		t.Fatalf("expected lexicographical hazard batch-10 < batch-2, got %q vs %q", completedIDs[10], completedIDs[2])
+	}
+
+	merged := batchDocs[total-1].Clone()
+	lastFeasibilities := []RuntimeSemanticProofFeasibility{feasibilities[total-1]}
+	documentHash := StableRuntimeSemanticPlanDocumentHash(merged)
+	feasibilityBatchID := StableRuntimeSemanticFeasibilityBatchID(manifest, merged)
+	feasibilityHash := StableRuntimeSemanticFeasibilitySetHash(lastFeasibilities)
+	orderHash := StableRuntimeSemanticPlanCoverageOrderHash(order)
+
+	ledger := RuntimeSemanticPlanningLedger{
+		SchemaVersion: RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: RuntimeSemanticPlanningSealed,
+		DefinitionSeedHash: manifest.DefinitionSeedHash, Manifest: &manifest, Attempt: 0, StablePrefixHash: "prefix-1", LogicalRequestID: "request-1",
+		CoverageOrderDocument: &order, Document: &merged, DocumentHash: documentHash, FeasibilityBatchID: feasibilityBatchID,
+		Batches: batches, BatchDocuments: batchDocs,
+		CompletedBatchIDs: slices.Clone(completedIDs), NextBatchSequence: total, MergedDocument: &merged, MergedDocumentHash: documentHash,
+		Feasibilities: lastFeasibilities, FeasibilitySetHash: feasibilityHash,
+		SealedBindingSetHash: "binding-set-12", SealedLineageRefs: []string{manifest.Hash, orderHash, documentHash, feasibilityBatchID, feasibilityHash, "binding-set-12"},
+	}
+
+	norm := ledger.Normalized()
+	if !slices.Equal(norm.CompletedBatchIDs, completedIDs) {
+		t.Fatalf("Normalized() reordered CompletedBatchIDs:\ngot:  %v\nwant: %v", norm.CompletedBatchIDs, completedIDs)
+	}
+	if err := ledger.Validate(); err != nil {
+		t.Fatalf("12-batch ledger Validate() failed: %v", err)
+	}
+
+	lexSorted := ledger.Clone()
+	lexSorted.CompletedBatchIDs[2], lexSorted.CompletedBatchIDs[10] = lexSorted.CompletedBatchIDs[10], lexSorted.CompletedBatchIDs[2]
+	if err := lexSorted.Validate(); err == nil || !strings.Contains(err.Error(), "completed batches are not a contiguous prefix") {
+		t.Fatalf("permuted CompletedBatchIDs was not rejected as non-contiguous prefix: %v", err)
+	}
+
+	dup := ledger.Clone()
+	dup.CompletedBatchIDs = append(dup.CompletedBatchIDs, dup.CompletedBatchIDs[0])
+	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "duplicates completed batch") {
+		t.Fatalf("duplicate CompletedBatchIDs was accepted: %v", err)
+	}
+
+	withEmpty := ledger.Clone()
+	withEmpty.CompletedBatchIDs = append(withEmpty.CompletedBatchIDs, "")
+	if err := withEmpty.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate or empty") {
+		t.Fatalf("empty CompletedBatchIDs entry was accepted: %v", err)
 	}
 }
