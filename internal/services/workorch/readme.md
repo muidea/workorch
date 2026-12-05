@@ -4,7 +4,7 @@ Status: active
 
 Type: process-service-contract
 
-Last Verified: 2026-09-11
+Last Verified: 2026-12-05
 
 ## 功能说明
 
@@ -18,7 +18,7 @@ stopped data 映射为进程退出结果；channel、HTTP server、repository、
 error object 都不得进入 EventHub command/data/result。Shutdown 先取消 observer，再
 释放 local wait state。
 
-magicCommon v1.5.17 的订阅/取消订阅结果必须检查；失败不得发布 observer 或报告 projection `live`。
+magicCommon v1.5.18 的订阅/取消订阅结果必须检查；失败不得发布 observer 或报告 projection `live`。
 组合事件订阅后半段失败时须撤销前半段，返回原错误及必要的清理错误。无错误返回值的端侧取消回调仍须
 记录失败或发布 degraded 观察，不能伪造取消成功。资源 owner 的必需订阅沿共享 Base Biz fail-fast，
 由 framework lifecycle guard 处理；端侧可恢复订阅直接消费 checked Hub/SimpleObserver 结果。

@@ -1,7 +1,7 @@
 # EventHub dependency regression
 
 The original opt-in diagnostic reproduced the v1.5.15 silent rejection defect.
-After upgrading to v1.5.17, it is a normal regression in
+After upgrading to v1.5.17+ (currently v1.5.18), it is a normal regression in
 `internal/pkg/events/eventhub_subscription_test.go` (no build tag). It injects
 infrastructure faults, does not access deployed Workspaces, and does not modify
 the module cache. A red result is not a successful regression or release gate.
