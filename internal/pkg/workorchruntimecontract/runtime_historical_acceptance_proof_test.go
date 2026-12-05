@@ -145,7 +145,7 @@ func historicalAcceptanceProofFixture(t *testing.T) RuntimeLineageAssertionSourc
 		Transaction: AuthorityTransaction{State: ConvergenceStateNeedAssessment, FocusID: ordinary.ID, DefinitionRevision: sources.Definition.Revision, EvidenceRevision: cutoff, AuthorityInputID: StableRuntimeEquivalentAuthorityInputID(identity)},
 		Candidate:   RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: ordinary.ID, CoverageWorkItemIDs: []common.CoverageWorkItemID{current.ID}}}, CoverageBindings: ordinary.CoverageEvidenceBindings,
 		AssessmentAuthorityInput: &RuntimeAssessmentAuthorityInput{AuthorityInput: identity, Purpose: RuntimeAssessmentPurposeDefinitionProof, SourceSliceID: current.SliceID, SourceScope: current.SourceScope, SourceID: current.SourceID, SourceText: current.TargetText,
-			Focus: ordinary, ApplicabilityObservations: CloneRuntimeEvidenceApplicabilityObservations(sources.Facts.EvidenceApplicabilityObservations)}}
+			Focus: ordinary, ApplicabilityObservationCount: len(sources.Facts.EvidenceApplicabilityObservations), ApplicabilityObservationPrefixHash: StableRuntimeEvidenceApplicabilityPrefixHash(sources.Facts.EvidenceApplicabilityObservations)}}
 	adjudication, err := DeriveRuntimeAssessmentAdjudication(assessment, sources.Facts, sources.Completed, nil, sources)
 	if err != nil || adjudication.Disposition != AssessmentDispositionSatisfied {
 		t.Fatalf("original ordinary adjudication: %v %+v", err, adjudication)
@@ -202,7 +202,8 @@ func TestHistoricalAcceptanceProofRejectsClaimsStaleWeakAndFutureSources(t *test
 			s.Facts.Evidence.Accepted[0].Revision = runtimeEvidenceRevisionForSequence(3)
 		},
 		"missing original observation": func(s *RuntimeLineageAssertionSources) {
-			s.Completed[2].AssessmentAuthorityInput.ApplicabilityObservations = nil
+			s.Completed[2].AssessmentAuthorityInput.ApplicabilityObservationCount = 0
+			s.Completed[2].AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = ""
 		},
 		"unconfirmed": func(s *RuntimeLineageAssertionSources) { s.Definition.SourceObligations = nil },
 		"wrong consumer": func(s *RuntimeLineageAssertionSources) {
@@ -303,18 +304,25 @@ func TestHistoricalAcceptanceRejectsLocallyConsistentObservationWithoutOriginalS
 			switch name {
 			case "missing SM-2 prefix":
 				sources.Facts.EvidenceApplicabilityObservations = nil
+				if _, err := DeriveRuntimeAssessmentAdjudication(*dispatch, sources.Facts, sources.Completed[:2], nil, sources); err == nil {
+					t.Fatal("missing SM-2 prefix did not fail derivation")
+				}
+				if _, err := CompileRuntimeHistoricalAcceptanceProof(sources, "history", dispatch.ID); err == nil {
+					t.Fatal("missing SM-2 prefix supplied deferred acceptance")
+				}
+				return
 			case "wrong original receipt":
-				observation := &authority.ApplicabilityObservations[0]
+				observation := &sources.Facts.EvidenceApplicabilityObservations[0]
 				observation.Request.SourceReceiptHash = "another-owner-receipt"
 				observation.Request = observation.Request.WithID()
-				sources.Facts.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(authority.ApplicabilityObservations)
 			case "unretained generation":
 				authority.ApplicabilityReconciliationRequestHash = "unretained-generation"
-				authority.ApplicabilityObservations[0].Request.ReconciliationRequestHash = "unretained-generation"
-				authority.ApplicabilityObservations[0].Request = authority.ApplicabilityObservations[0].Request.WithID()
-				sources.Facts.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(authority.ApplicabilityObservations)
+				sources.Facts.EvidenceApplicabilityObservations[0].Request.ReconciliationRequestHash = "unretained-generation"
+				sources.Facts.EvidenceApplicabilityObservations[0].Request = sources.Facts.EvidenceApplicabilityObservations[0].Request.WithID()
 			}
-			authority.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(authority.ApplicabilityObservations)
+			prefix := sources.Facts.EvidenceApplicabilityObservations[:authority.ApplicabilityObservationCount]
+			authority.ApplicabilityObservationPrefixHash = StableRuntimeEvidenceApplicabilityPrefixHash(prefix)
+			authority.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(prefix)
 			dispatch.Transaction.AuthorityInputID = StableRuntimeEquivalentAuthorityInputID(authority.AuthorityInput)
 			// Recompute both adjudication ledgers: local hashes are consistent,
 			// but cannot manufacture the original receipt/prefix/generation.

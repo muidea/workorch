@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -80,29 +82,45 @@ func TestAssessmentApplicabilityHistoricalPrefixExcludesFutureSameEvidenceRevisi
 	dispatch := RuntimeDispatchRecord{ID: "invalidated-assessment", State: RuntimeDispatchStateInvalidated, Transaction: AuthorityTransaction{FocusID: "focus", EvidenceRevision: "1"}, Candidate: RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}}}, AssessmentAuthorityInput: &RuntimeAssessmentAuthorityInput{SourceSliceID: item.SliceID, SourceScope: item.SourceScope, SourceID: item.SourceID, SourceText: item.TargetText}}
 	for _, withOriginalObservation := range []bool{false, true} {
 		original := dispatch.Clone()
+		var prefix []RuntimeEvidenceApplicabilityObservation
 		if withOriginalObservation {
-			original.AssessmentAuthorityInput.ApplicabilityObservations = []RuntimeEvidenceApplicabilityObservation{first.CloneRaw()}
+			prefix = []RuntimeEvidenceApplicabilityObservation{first.CloneRaw()}
+			original.AssessmentAuthorityInput.ApplicabilityObservationCount = len(prefix)
+			original.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = StableRuntimeEvidenceApplicabilityPrefixHash(prefix)
 		}
-		original.AssessmentAuthorityInput.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(original.AssessmentAuthorityInput.ApplicabilityObservations)
-		facts.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(original.AssessmentAuthorityInput.ApplicabilityObservations)
+		original.AssessmentAuthorityInput.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(prefix)
+		facts.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(prefix)
 		facts.EvidenceApplicabilityObservations = append(facts.EvidenceApplicabilityObservations, future)
 		if err := ValidateRuntimeAssessmentAuthoritySources(facts, nil, []RuntimeDispatchRecord{original}); err != nil {
 			t.Fatalf("future observation rewrote historical assessment cutoff: %v", err)
 		}
-		for _, name := range []string{"include_future", "omit_original", "replace_original"} {
+		for _, name := range []string{"include_future", "omit_original", "replace_original", "tamper_prefix_hash"} {
 			changed := original.Clone()
+			changedFacts := facts
+			changedFacts.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(facts.EvidenceApplicabilityObservations)
 			switch name {
 			case "include_future":
-				changed.AssessmentAuthorityInput.ApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(facts.EvidenceApplicabilityObservations)
+				changed.AssessmentAuthorityInput.ApplicabilityObservationCount = len(changedFacts.EvidenceApplicabilityObservations)
+				changed.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = StableRuntimeEvidenceApplicabilityPrefixHash(changedFacts.EvidenceApplicabilityObservations)
 			case "omit_original":
 				if !withOriginalObservation {
 					continue
 				}
-				changed.AssessmentAuthorityInput.ApplicabilityObservations = nil
+				changed.AssessmentAuthorityInput.ApplicabilityObservationCount = 0
+				changed.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = ""
 			case "replace_original":
-				changed.AssessmentAuthorityInput.ApplicabilityObservations = []RuntimeEvidenceApplicabilityObservation{future.CloneRaw()}
+				if !withOriginalObservation {
+					continue
+				}
+				changedFacts.EvidenceApplicabilityObservations[0] = future.CloneRaw()
+			case "tamper_prefix_hash":
+				if !withOriginalObservation {
+					changed.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = "unexpected"
+				} else {
+					changed.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = "forged"
+				}
 			}
-			if err := ValidateRuntimeAssessmentAuthoritySources(facts, nil, []RuntimeDispatchRecord{changed}); err == nil {
+			if err := ValidateRuntimeAssessmentAuthoritySources(changedFacts, nil, []RuntimeDispatchRecord{changed}); err == nil {
 				t.Fatalf("%s bypassed original sealed authority", name)
 			}
 		}
@@ -189,5 +207,155 @@ func TestStableRuntimeEvidenceApplicabilitySemanticHashMatchesJSONMarshal(t *tes
 	}
 	if hNil, hEmpty := StableRuntimeEvidenceApplicabilitySemanticHash([]RuntimeEvidenceApplicabilityObservation{nilEntriesObs}), StableRuntimeEvidenceApplicabilitySemanticHash([]RuntimeEvidenceApplicabilityObservation{emptyEntriesObs}); hNil == hEmpty {
 		t.Fatal("nil vs empty Entries collapsed")
+	}
+}
+
+func TestStableRuntimeEvidenceApplicabilityPrefixHashDeterminismAndSensitivity(t *testing.T) {
+	if StableRuntimeEvidenceApplicabilityPrefixHash(nil) != "" || StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{}) != "" {
+		t.Fatal("empty observation prefix must hash to empty string")
+	}
+	base := applicabilityIdentityObservation(10, "v1")
+	second := applicabilityIdentityObservation(20, "v1")
+	baseHash := StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{base})
+	if baseHash == "" || baseHash != StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{base.CloneRaw()}) {
+		t.Fatal("prefix hash is not deterministic")
+	}
+	pairHash := StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{base, second})
+	if pairHash == baseHash || pairHash == StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{second, base}) {
+		t.Fatal("prefix hash ignored count or order")
+	}
+	nilEntries := RuntimeEvidenceApplicabilityObservation{
+		Request:             base.Request,
+		CurrentDependencies: &RuntimeOwnerRevisionSet{DefinitionRevision: "d", Entries: nil, SetHash: "s"},
+	}
+	emptyEntries := RuntimeEvidenceApplicabilityObservation{
+		Request:             base.Request,
+		CurrentDependencies: &RuntimeOwnerRevisionSet{DefinitionRevision: "d", Entries: []RuntimeOwnerRevisionRef{}, SetHash: "s"},
+	}
+	missingObs := RuntimeEvidenceApplicabilityObservation{Request: base.Request, Missing: true}
+	if StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{nilEntries}) ==
+		StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{emptyEntries}) {
+		t.Fatal("prefix hash collapsed nil vs empty dependency entries")
+	}
+	if StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{missingObs}) ==
+		StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{nilEntries}) {
+		t.Fatal("prefix hash collapsed missing vs non-nil CurrentDependencies")
+	}
+	mutations := []func(*RuntimeEvidenceApplicabilityObservation){
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.Request.IssuedAtStateRevision++ },
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.Request.ReconciliationRequestHash = "gen-2" },
+		func(o *RuntimeEvidenceApplicabilityObservation) {
+			o.Request.PurposeRef = RuntimeHistoricalEffectProofV1
+		},
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.RecordedAtStateRevision++ },
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.CurrentDependencies.Entries[0].Fence++ },
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.CurrentDependencies.Entries[0].Revision = "v2" },
+		func(o *RuntimeEvidenceApplicabilityObservation) { o.CurrentDependencies.SetHash = "other-set" },
+	}
+	for i, mutate := range mutations {
+		mutated := base.CloneRaw()
+		mutate(&mutated)
+		if StableRuntimeEvidenceApplicabilityPrefixHash([]RuntimeEvidenceApplicabilityObservation{mutated}) == baseHash {
+			t.Fatalf("mutation %d did not alter applicability prefix hash", i)
+		}
+	}
+	hist := base.CloneRaw()
+	hist.Request.PurposeRef = RuntimeHistoricalEffectProofV1
+	hist.Request = hist.Request.WithID()
+	obsSeq := []RuntimeEvidenceApplicabilityObservation{base, hist, second, base}
+	needed := map[int]struct{}{1: {}, 2: {}, 3: {}, 4: {}}
+	checkpoints := computeRuntimeEvidenceApplicabilityPrefixCheckpoints(obsSeq, needed)
+	if checkpoints.firstInvalidErr != nil {
+		t.Fatalf("checkpoint computation unexpected error: %v", checkpoints.firstInvalidErr)
+	}
+	for k := 1; k <= len(obsSeq); k++ {
+		if got, want := checkpoints.prefixHashes[k], StableRuntimeEvidenceApplicabilityPrefixHash(obsSeq[:k]); got != want {
+			t.Fatalf("checkpoint k=%d prefixHash mismatch: got %q want %q", k, got, want)
+		}
+		if got, want := checkpoints.semanticHashes[k], StableRuntimeEvidenceApplicabilitySemanticHash(obsSeq[:k]); got != want {
+			t.Fatalf("checkpoint k=%d semanticHash mismatch: got %q want %q", k, got, want)
+		}
+	}
+}
+
+func TestAssessmentAuthorityPrefixScaleIsCompactAndDetectsMidPrefixTampering(t *testing.T) {
+	item := RuntimeCoverageItem{ID: "cwi", SliceID: "slice", SourceScope: "dodItem", SourceID: "dod", TargetText: "original criterion"}
+	entries := make([]RuntimeOwnerRevisionRef, 12)
+	for i := range entries {
+		entries[i] = RuntimeOwnerRevisionRef{
+			OwnerKind: "capability", OwnerInstanceID: "blocks/shell/ws", ResourceKind: "workspace_target",
+			ResourceID: fmt.Sprintf("pkg/file-%02d.go", i), Revision: "rev", DependencyHash: "dep-hash",
+		}
+	}
+	set := (RuntimeOwnerRevisionSet{DefinitionRevision: "definition", Entries: entries}).WithHash()
+	observations := make([]RuntimeEvidenceApplicabilityObservation, 0, 2000)
+	for i := 0; i < 2000; i++ {
+		rev := uint64(10 + i*2)
+		req := (RuntimeEvidenceApplicabilityRequest{
+			ProtocolRef: RuntimeEvidenceApplicabilityObservationV1, IssuedAtStateRevision: rev,
+			EvidenceRevision: "1", SourceEvidenceID: "evidence", SourceEvidenceHash: "fact-hash",
+			SourceReceiptHash: "receipt-hash", DispatchID: "dispatch", OperationID: "operation",
+		}).WithID()
+		observations = append(observations, RuntimeEvidenceApplicabilityObservation{
+			Request: req, RecordedAtStateRevision: rev + 1, CurrentDependencies: CloneRuntimeOwnerRevisionSet(&set),
+		})
+	}
+	focus := CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}}.Normalized()
+	facts := RuntimeFacts{
+		DefinitionSeed:                    RuntimeDefinitionSeed{CoverageItems: []RuntimeCoverageItem{item}},
+		DefinitionFocuses:                 []RuntimeDefinitionFocus{{ID: "definition-focus", SliceID: item.SliceID, AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText, CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}, RequiredEvidenceKinds: []string{EvidenceKindValidation}, EvidenceDeclarationRef: CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID)}},
+		EvidenceApplicabilityObservations: observations,
+	}
+	completed := make([]RuntimeDispatchRecord, 0, 40)
+	for i := 1; i <= 40; i++ {
+		count := i * 50
+		prefix := observations[:count]
+		identity := RuntimeEquivalentAuthorityInputIdentity{
+			DefinitionRevision:           "definition",
+			FocusHash:                    StableRuntimeAuthorityFocusHash(focus),
+			EvidenceRevision:             "1",
+			CapabilityStateHash:          "cap",
+			CatalogRevisionHash:          StableRuntimeOperationAdmissibilityCatalogRevisionHash(nil),
+			ApplicabilityObservationHash: StableRuntimeEvidenceApplicabilitySemanticHash(prefix),
+		}.Normalized()
+		completed = append(completed, RuntimeDispatchRecord{
+			ID:          "assess-" + string(rune('a'+i/26)) + string(rune('a'+i%26)),
+			State:       RuntimeDispatchStateInvalidated,
+			Transaction: AuthorityTransaction{FocusID: focus.ID, State: ConvergenceStateNeedAssessment, EvidenceRevision: "1", AuthorityInputID: StableRuntimeEquivalentAuthorityInputID(identity)},
+			Candidate:   RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: focus.ID, CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}}},
+			AssessmentAuthorityInput: &RuntimeAssessmentAuthorityInput{
+				AuthorityInput:                     identity,
+				Purpose:                            RuntimeAssessmentPurposeDefinitionProof,
+				SourceSliceID:                      item.SliceID,
+				SourceScope:                        item.SourceScope,
+				SourceID:                           item.SourceID,
+				SourceText:                         item.TargetText,
+				Focus:                              focus,
+				ApplicabilityObservationCount:      count,
+				ApplicabilityObservationPrefixHash: StableRuntimeEvidenceApplicabilityPrefixHash(prefix),
+			},
+		})
+	}
+	encoded, err := json.Marshal(completed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) >= 512*1024 {
+		t.Fatalf("CompletedDispatches bloated to %d bytes; expected compact prefix references (< 512 KiB)", len(encoded))
+	}
+	start := time.Now()
+	if err := ValidateRuntimeAssessmentAuthoritySources(facts, nil, completed); err != nil {
+		t.Fatalf("cold prefix authority validation failed: %v", err)
+	}
+	session := newRuntimeSemanticValidationSession()
+	if err := validateRuntimeAssessmentAuthoritySourcesInSession(facts, nil, completed, session); err != nil {
+		t.Fatalf("session prefix authority validation failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("validating 40 dispatches x 2000 observations took too long: %s", elapsed)
+	}
+	facts.EvidenceApplicabilityObservations[1000].Request.IssuedAtStateRevision++
+	if err := ValidateRuntimeAssessmentAuthoritySources(facts, nil, completed); err == nil {
+		t.Fatal("mid-prefix tampering was not detected")
 	}
 }

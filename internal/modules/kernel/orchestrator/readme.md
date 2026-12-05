@@ -4,7 +4,7 @@ Status: active
 
 Type: kernel-module-implementation-contract
 
-Last Verified: 2026-09-11
+Last Verified: 2026-12-05
 
 ## 功能范围与边界
 
@@ -588,8 +588,15 @@ query 错误零 observation，missing 是 owner 事实。writer 重验原 fact/r
 fence，在单 CAS 追加观察；stale 精确 reopen 原 CWI，退休相应 semantic/reconciliation authority，不改原 effect/预算。
 相同结果重复 query 不漂移 equivalent-authority identity，已 stale 的 source 不因 bytes 恢复而复活。
 新 evidence revision 或 Resume/reconciliation request generation 要求 fresh query；versioned proof 未观察不得用于
-assessment、无 assessment credit 或消费 fresh-validation continuation。历史 assessment 仅反查其 sealed observation
-append-only 原 prefix，同 EvidenceRevision 的未来观察不能污染旧前像。
+assessment、无 assessment credit 或消费 fresh-validation continuation。历史 assessment 与
+`RuntimeAssessmentAuthorityInput` 通过紧凑前缀栅栏（`ApplicabilityObservationCount` + 链式
+`ApplicabilityObservationPrefixHash` + `ApplicabilityObservationHash`）绑定其 append-only 原观察 prefix，
+在单遍 $O(M)$ checkpoint 中完成完整反查而不随每次 dispatch 复制观察切片（单 Run 观察账本上限 `65536`），
+同 EvidenceRevision 的未来观察不能污染旧前像。
+SM-4 在 `!semanticPending && Phase != Failed && ActiveDispatch == nil` 时于 `driveRuntimeEvidenceApplicability`
+之前前置执行 Tick-1（仅经 `driveOneRuntimeReconciliationTransition` 封存 `Reconciliation.Request`），消除空
+`ReconciliationRequestHash` 前哨波次，同时保持 Tick-2（`ReconciliationBatchObserved`）在 applicability 与
+semantic 之后的原有序（回归 `TestDriveOneRuntimeTransitionReconcilesBeforeApplicabilityObservation`）。
 仍适用的 current/remaining/completed focus 原 source 都参与采样 fence，最后 CWI 先采样不能关闭整个 Run。
 未完成读取以 decision-only `evidence_applicability/v1` 投影为既有 `need_prerequisite`，不进入普通 acquisition
 `Pending/Satisfied` ledger；identity 绑定原 fact/hash、revision/generation，fresh-load 反查原来源，不赋予 operation

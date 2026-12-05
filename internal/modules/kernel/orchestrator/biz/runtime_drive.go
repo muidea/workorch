@@ -429,17 +429,34 @@ func (m *Biz) driveOneRuntimeTransition(ctx context.Context, run *runmodel.Run, 
 		}
 		return runtimeDriveTransitionOutcome{aggregate: updated}, nil
 	}
-	if updated, changed, err := m.driveRuntimeEvidenceApplicability(ctx, aggregate); err != nil {
-		return runtimeDriveTransitionOutcome{}, err
-	} else if changed {
-		return runtimeDriveTransitionOutcome{aggregate: updated}, nil
-	}
 	// Only a new semantic task needs the operation-authority readiness query.
 	// Terminal delivery, waits, submitted calls and clarification above resume
 	// their original transactions without rebuilding that unrelated decision.
 	// A retired catalog's binding-free target-grounding terminal remains behind
 	// runtimeTerminalDeliveryReady's exact semantic re-drive fence.
-	if aggregate.Decision.State != runtimecontract.ConvergenceStateNeedGovernance && runtimeSemanticAuthorityPending(aggregate) {
+	semanticPending := aggregate.Decision.State != runtimecontract.ConvergenceStateNeedGovernance && runtimeSemanticAuthorityPending(aggregate)
+	if !semanticPending && aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed &&
+		run != nil && aggregate.Facts.ReconciliationContract.SchemaVersion != "" &&
+		aggregate.ActiveDispatch == nil && !runtimeConvergenceTerminal(aggregate.Decision.State) &&
+		reconciliationRequestNeedsRefresh(run, aggregate, command) {
+		updated, changed, err := m.reconcileRuntimeWorkspaceWithCommand(ctx, run, aggregate, command)
+		if err != nil {
+			return runtimeDriveTransitionOutcome{}, err
+		}
+		if changed {
+			if updated.StateRevision <= previousRevision {
+				return runtimeDriveTransitionOutcome{}, &runtimeInvariantError{Message: fmt.Sprintf("Runtime reconciliation request seal made no persisted progress at revision %d", previousRevision)}
+			}
+			return runtimeDriveTransitionOutcome{aggregate: updated}, nil
+		}
+		aggregate = updated
+	}
+	if updated, changed, err := m.driveRuntimeEvidenceApplicability(ctx, aggregate); err != nil {
+		return runtimeDriveTransitionOutcome{}, err
+	} else if changed {
+		return runtimeDriveTransitionOutcome{aggregate: updated}, nil
+	}
+	if semanticPending {
 		return m.driveOneRuntimeSemanticTransition(ctx, aggregate, previousRevision, previousAggregate)
 	}
 	if aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningFailed {

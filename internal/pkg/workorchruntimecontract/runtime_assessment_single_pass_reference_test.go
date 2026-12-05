@@ -34,16 +34,18 @@ func referenceAssessmentAuthorityBeforeSinglePass(a RuntimeAssessmentAuthorityIn
 	if !RuntimeCoverageEvidenceBindingProjectionsEqual(a.Focus.CoverageEvidenceBindings, bindings) {
 		return fmt.Errorf("runtime assessment authority input binding preimage mismatch")
 	}
-	for _, observation := range a.ApplicabilityObservations {
-		if err := observation.ValidateRaw(); err != nil {
-			return err
-		}
-		if observation.Request.EvidenceRevision > transaction.EvidenceRevision {
-			return fmt.Errorf("assessment contains future applicability observation")
-		}
+	if a.ApplicabilityObservationCount < 0 {
+		return fmt.Errorf("runtime assessment authority input has negative applicability observation count")
 	}
-	if StableRuntimeEvidenceApplicabilitySemanticHash(a.ApplicabilityObservations) != a.AuthorityInput.ApplicabilityObservationHash {
-		return fmt.Errorf("assessment applicability observations do not match sealed authority identity")
+	if a.ApplicabilityObservationCount == 0 {
+		if a.ApplicabilityObservationPrefixHash != "" {
+			return fmt.Errorf("runtime assessment authority input has unexpected applicability prefix hash")
+		}
+		if a.AuthorityInput.ApplicabilityObservationHash != "" {
+			return fmt.Errorf("assessment applicability observations do not match sealed authority identity")
+		}
+	} else if a.ApplicabilityObservationPrefixHash == "" {
+		return fmt.Errorf("runtime assessment authority input requires applicability prefix hash")
 	}
 	return nil
 }

@@ -37,9 +37,6 @@ func compareAssessmentAuthoritySinglePass(t testing.TB, a RuntimeAssessmentAutho
 	if len(got.OperationAdmissibilities) != 0 {
 		got.OperationAdmissibilities[0].OwnerModuleID = "changed"
 	}
-	if len(got.ApplicabilityObservations) != 0 && got.ApplicabilityObservations[0].CurrentDependencies != nil {
-		got.ApplicabilityObservations[0].CurrentDependencies.SetHash = "changed"
-	}
 	if !reflect.DeepEqual(before, a) {
 		t.Fatal("authority product aliases original")
 	}
@@ -124,10 +121,39 @@ func TestAssessmentSinglePassOriginalErrorsAndProducts(t *testing.T) {
 		},
 		func(a *RuntimeAssessmentAuthorityInput) { a.AuthorityInput.FocusHash = "other-focus" },
 		func(a *RuntimeAssessmentAuthorityInput) { a.Purpose = "unsupported"; a.SourceText = "" },
+		func(a *RuntimeAssessmentAuthorityInput) { a.ApplicabilityObservationCount = -1 },
+		func(a *RuntimeAssessmentAuthorityInput) { a.ApplicabilityObservationPrefixHash = "unexpected" },
+		func(a *RuntimeAssessmentAuthorityInput) { a.ApplicabilityObservationCount = 1 },
+		func(a *RuntimeAssessmentAuthorityInput) {
+			a.ApplicabilityObservationCount = 1
+			a.ApplicabilityObservationPrefixHash = "prefix-hash"
+		},
+		func(a *RuntimeAssessmentAuthorityInput) {
+			a.ApplicabilityObservationCount = 1
+			a.ApplicabilityObservationPrefixHash = " prefix-hash "
+		},
+		func(a *RuntimeAssessmentAuthorityInput) {
+			a.AuthorityInput.ApplicabilityObservationHash = "non-empty-semantic"
+			a.AuthorityInput.CatalogRevisionHash = StableRuntimeOperationAdmissibilityCatalogRevisionHash(nil)
+		},
 	} {
 		a := cloneRuntimeAssessmentAuthorityInputRaw(authority)
 		mutate(&a)
 		compareAssessmentAuthoritySinglePass(t, a, transaction, nil)
+	}
+	historicalOnlyIdentity := identity
+	historicalOnlyIdentity.ApplicabilityObservationHash = ""
+	historicalOnlyTx := AuthorityTransaction{FocusID: focus.ID, State: ConvergenceStateNeedAssessment, AuthorityInputID: StableRuntimeEquivalentAuthorityInputID(historicalOnlyIdentity)}
+	historicalOnlyAuthority := RuntimeAssessmentAuthorityInput{
+		AuthorityInput: historicalOnlyIdentity,
+		Purpose:        RuntimeAssessmentPurposeDefinitionProof,
+		SourceSliceID:  "slice-1", SourceScope: "dodItem", SourceID: "dod-1", SourceText: "behavior is verified", Focus: focus,
+		ApplicabilityObservationCount:      1,
+		ApplicabilityObservationPrefixHash: "historical-only-prefix-hash",
+	}.Normalized()
+	compareAssessmentAuthoritySinglePass(t, historicalOnlyAuthority, historicalOnlyTx, nil)
+	if err := historicalOnlyAuthority.Validate(historicalOnlyTx, nil); err != nil {
+		t.Fatalf("historical-only prefix with empty semantic hash must validate: %v", err)
 	}
 	for _, mutate := range []func(*RuntimeAssessmentAdjudication){
 		func(a *RuntimeAssessmentAdjudication) { a.Proofs = append(a.Proofs, a.Proofs[0]) },

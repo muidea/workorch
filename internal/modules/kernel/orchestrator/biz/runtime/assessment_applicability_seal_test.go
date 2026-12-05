@@ -21,15 +21,18 @@ func TestAssessmentApplicabilitySealUsesIndependentObservationPrefix(t *testing.
 	if err := validateAssessmentApplicabilitySealTransition(previous, sealed); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"omit_prefix", "replace_prefix", "replace_generation", "prior_generation"} {
+	for _, name := range []string{"omit_prefix", "replace_prefix", "tamper_observation", "replace_generation", "prior_generation"} {
 		t.Run(name, func(t *testing.T) {
 			after := sealed.CloneRaw()
 			before := previous.CloneRaw()
 			switch name {
 			case "omit_prefix":
-				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityObservations = nil
+				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityObservationCount = 0
+				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = ""
 			case "replace_prefix":
-				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityObservations[0].Request.IssuedAtStateRevision++
+				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityObservationPrefixHash = "forged-prefix"
+			case "tamper_observation":
+				before.Facts.EvidenceApplicabilityObservations[0].Request.IssuedAtStateRevision++
 			case "replace_generation":
 				after.ActiveDispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash = "forged"
 			case "prior_generation":

@@ -102,7 +102,11 @@ func compileRuntimeHistoricalAcceptanceInSession(sources RuntimeLineageAssertion
 	if err := ValidateRuntimeAssessmentApplicabilityGenerations(sources.Reconciliation, nil, []RuntimeDispatchRecord{dispatch}); err != nil {
 		return RuntimeHistoricalAcceptanceProof{}, err
 	}
-	for _, observation := range dispatch.AssessmentAuthorityInput.ApplicabilityObservations {
+	var observations []RuntimeEvidenceApplicabilityObservation
+	if count := dispatch.AssessmentAuthorityInput.ApplicabilityObservationCount; count > 0 {
+		observations = sources.Facts.EvidenceApplicabilityObservations[:count]
+	}
+	for _, observation := range observations {
 		if err := ValidateRuntimeEvidenceApplicabilityObservationSource(observation, sources.Facts, sources.Receipts); err != nil {
 			return RuntimeHistoricalAcceptanceProof{}, fmt.Errorf("historical acceptance original observation receipt: %w", err)
 		}
@@ -171,7 +175,7 @@ func compileRuntimeHistoricalAcceptanceInSession(sources RuntimeLineageAssertion
 		}
 		if matches != 1 || fact.Validation == nil || fact.OwnerRevisionSet == nil || fact.ApplicabilityDependencies == nil || RuntimeEvidenceIsHistoricalEffect(fact) || assessmentEvidenceWeak(fact) ||
 			!RuntimeValidationObservationSatisfiesCoverageProof(proof, *fact.Validation) ||
-			!RuntimeEvidenceHasFreshProofApplicability(fact, dispatch.AssessmentAuthorityInput.ApplicabilityObservations, dispatch.Transaction.EvidenceRevision, dispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) {
+			!RuntimeEvidenceHasFreshProofApplicability(fact, observations, dispatch.Transaction.EvidenceRevision, dispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) {
 			return invalid()
 		}
 		var operationDispatch RuntimeDispatchRecord

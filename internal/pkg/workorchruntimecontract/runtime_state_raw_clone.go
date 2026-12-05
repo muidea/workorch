@@ -370,7 +370,6 @@ func cloneRuntimeAssessmentFactRaw(in RuntimeAssessmentFact) RuntimeAssessmentFa
 
 func cloneRuntimeAssessmentAuthorityInputRaw(in RuntimeAssessmentAuthorityInput) RuntimeAssessmentAuthorityInput {
 	out := in
-	out.ApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(in.ApplicabilityObservations)
 	out.Focus = cloneCoverageFocusRaw(in.Focus)
 	out.CatalogIdentities = cloneRuntimeStateRawSlice(in.CatalogIdentities, func(item RuntimeOperationAdmissibilityCatalogIdentity) RuntimeOperationAdmissibilityCatalogIdentity {
 		return item

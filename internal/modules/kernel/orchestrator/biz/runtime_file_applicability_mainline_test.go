@@ -13,6 +13,7 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -276,4 +277,123 @@ func (r *runtimeApplicabilityFaultRepository) Save(ctx context.Context, aggregat
 		return fmt.Errorf("test lost response after actual File applicability CAS")
 	}
 	return nil
+}
+
+// Regression test: when ReconciliationContract is present and Reconciliation.Request
+// is cleared (e.g. after semantic seal or reopen supersede), SM-4 must seal the new
+// reconciliation generation BEFORE observing evidence applicability so it does not
+// emit a wasted wave of ReconciliationRequestHash == "" observations first.
+func TestDriveOneRuntimeTransitionReconcilesBeforeApplicabilityObservation(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	directory := t.TempDir()
+	beforeBytes, afterBytes := "old\n", "new\n"
+	path := filepath.Join(directory, "target.txt")
+	if err := os.WriteFile(path, []byte(beforeBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := magicevent.NewSimpleObserver(workspaceevents.CommandDestination, hub)
+	if err := workspace.Subscribe(workspaceevents.TopicWorkspaceCommandGet, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(workspaceevents.GetWorkspaceCommand)
+		result.Set(workspaceevents.WorkspaceResult{Workspace: &workspaceevents.Workspace{ID: command.WorkspaceID, DeliverableDirectory: directory}}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = workspace.Unsubscribe(workspaceevents.TopicWorkspaceCommandGet) })
+	file, err := filebiz.New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Teardown(ctx) })
+
+	aggregate := runtimeAggregate(t, 1)
+	aggregate.Facts = runtimeCandidateSealExactFileEditFacts(t, "target.txt")
+	digest := sha256.Sum256([]byte(beforeBytes))
+	aggregate.Facts.Resources.TargetSnapshots = []runtimecontract.TargetSnapshot{{TargetRef: "target.txt", Content: beforeBytes, ContentHash: hex.EncodeToString(digest[:]), ContentState: runtimecontract.SnapshotContentStateComplete}}
+	repository := &runtimeReceiptSourceGuardRepository{aggregate: aggregate}
+	controller, err := runtime.NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := newTestBiz(newRuntimeTestOwner(), hub, nil)
+	owner.runtimeController = controller
+	receipts := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	for _, topic := range []string{orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt} {
+		if err := receipts.Subscribe(topic, owner.handleRuntimeOperationReceipt); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = receipts.Unsubscribe(topic) })
+	}
+
+	aggregate = runtimeTestPersistSealedSemanticAuthority(t, ctx, repository, aggregate)
+	if _, err := beginRuntimeCandidateAttemptForTest(ctx, controller, "ws-v2", "run-v2", 0, "applicability-prefix"); err != nil {
+		t.Fatal(err)
+	}
+	candidate := runtimecontract.RuntimeCandidate{StateChange: &runtimecontract.StateChangeCandidate{Operations: []runtimecontract.StateChangingOperation{{Operation: runtimecontract.RuntimeOperation{ID: "edit", Kind: runtimecontract.StepKindFileEdit, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-v2"}, TargetRefs: []string{"target.txt"}, Parameters: []runtimecontract.OperationParameter{{Name: "oldText", String: &beforeBytes}, {Name: "newText", String: &afterBytes}}}}}}}
+	proposal, err := admitRuntimeCandidateProposalForTest(ctx, controller, "ws-v2", "run-v2", 0, candidate)
+	if err != nil || !proposal.Admission.Accepted() {
+		t.Fatalf("proposal: %v %+v", err, proposal.Admission)
+	}
+	operation := proposal.Aggregate.CandidateAttempts[len(proposal.Aggregate.CandidateAttempts)-1].Proposal.StateChange.Operations[0].Operation
+	catalog := aggregate.Facts.Resources.OperationAdmissibilities[0]
+	if _, err := runtimeTestControllerRecordCandidateFeasibility(controller, ctx, "ws-v2", "run-v2", 0, runtimecontract.RuntimeCandidateFeasibilityRecord{OperationID: operation.ID, AdmissibilitySnapshotID: catalog.SnapshotID, AcquisitionBinding: catalog.AcquisitionBinding, CandidateManifestHash: runtimePendingCandidateManifestHashForBizTest(t, ctx, controller, "ws-v2", "run-v2", 0), Observation: &runtimecontract.RuntimeOwnerFeasibilityObservation{Outcome: runtimecontract.RuntimeOwnerFeasibilityFeasible}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitAndSealRuntimeCandidateAttemptForTest(ctx, controller, "ws-v2", "run-v2", 0, candidate); err != nil {
+		t.Fatal(err)
+	}
+	aggregate, err = runtimeTestControllerExecuteDispatch(controller, ctx, "ws-v2", "run-v2", eventRuntimeOperationExecutor{hub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Facts.ReconciliationContract.SchemaVersion == "" {
+		t.Fatal("expected sealed reconciliation contract")
+	}
+	if aggregate.Reconciliation.Request != nil {
+		t.Fatalf("expected active reconciliation request nil before drive, got %+v", aggregate.Reconciliation.Request)
+	}
+	run := &runmodel.Run{
+		ID:                      aggregate.Facts.RunID,
+		WorkspaceID:             aggregate.Facts.WorkspaceID,
+		ReconciliationRequestID: "drive-order-regression",
+		ReconciliationScope:     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+	}
+	cmd := orchestratorevents.DriveRuntimeCommand{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}
+	// Step 1: SM-4 must seal Reconciliation.Request first, without adding an empty-generation applicability observation.
+	step1, err := owner.driveOneRuntimeTransition(ctx, run, aggregate, cmd, "")
+	if err != nil {
+		t.Fatalf("step 1 driveOneRuntimeTransition failed: %v", err)
+	}
+	if step1.aggregate.Reconciliation.Request == nil || step1.aggregate.Reconciliation.RequestHash == "" {
+		t.Fatalf("expected step 1 to seal Reconciliation.Request before applicability observation, got=%+v", step1.aggregate.Reconciliation)
+	}
+	if len(step1.aggregate.Facts.EvidenceApplicabilityObservations) != 0 {
+		t.Fatalf("step 1 emitted %d empty-generation applicability observations before sealing reconciliation", len(step1.aggregate.Facts.EvidenceApplicabilityObservations))
+	}
+	// Step 2: SM-4 observes applicability once, tagged with the active ReconciliationRequestHash.
+	step2, err := owner.driveOneRuntimeTransition(ctx, run, step1.aggregate, cmd, "")
+	if err != nil {
+		t.Fatalf("step 2 driveOneRuntimeTransition failed: %v", err)
+	}
+	if len(step2.aggregate.Facts.EvidenceApplicabilityObservations) != 1 {
+		t.Fatalf("expected exactly 1 applicability observation after request seal, got %d", len(step2.aggregate.Facts.EvidenceApplicabilityObservations))
+	}
+	if got := step2.aggregate.Facts.EvidenceApplicabilityObservations[0].Request.ReconciliationRequestHash; got != step2.aggregate.Reconciliation.RequestHash || got == "" {
+		t.Fatalf("observation ReconciliationRequestHash=%q want %q", got, step2.aggregate.Reconciliation.RequestHash)
+	}
+	// Step 3: SM-4 observes reconciliation batch without triggering a second applicability wave.
+	step3, err := owner.driveOneRuntimeTransition(ctx, run, step2.aggregate, cmd, "")
+	if err != nil {
+		t.Fatalf("step 3 driveOneRuntimeTransition failed: %v", err)
+	}
+	if step3.aggregate.Reconciliation.Batch == nil {
+		t.Fatalf("expected step 3 to observe reconciliation batch")
+	}
+	if len(step3.aggregate.Facts.EvidenceApplicabilityObservations) != 1 {
+		t.Fatalf("expected applicability observation count to stay 1 after reconciliation batch, got %d", len(step3.aggregate.Facts.EvidenceApplicabilityObservations))
+	}
 }

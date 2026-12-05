@@ -2305,7 +2305,7 @@ func (r *RunRepository) encodeRuntimeStateWrite(key string, item *run.Run) (stri
 	var prevSpans *runtimecontract.RuntimeStateJSONSpans
 	var buf bytes.Buffer
 	s := item.RuntimeState
-	estimatedSize := len(s.CompletedDispatches)*420_000 +
+	estimatedSize := len(s.CompletedDispatches)*32_000 +
 		s.SemanticPlanning.HistoryCount()*1_100_000 +
 		len(s.CandidateRequestSessions)*45_000 +
 		len(s.Facts.EvidenceApplicabilityObservations)*6_000 +

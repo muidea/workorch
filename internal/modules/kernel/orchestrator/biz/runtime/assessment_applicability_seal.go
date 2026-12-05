@@ -23,8 +23,12 @@ func validateAssessmentApplicabilitySealTransition(previous, next RuntimeAggrega
 			return nil
 		}
 		authority := dispatch.AssessmentAuthorityInput
-		if authority == nil || authority.ApplicabilityReconciliationRequestHash != previous.Reconciliation.RequestHash ||
-			!runtimecontract.RuntimeRawEqual(authority.ApplicabilityObservations, previous.Facts.EvidenceApplicabilityObservations) {
+		expectedCount := len(previous.Facts.EvidenceApplicabilityObservations)
+		expectedPrefixHash := runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(previous.Facts.EvidenceApplicabilityObservations)
+		if authority == nil ||
+			authority.ApplicabilityReconciliationRequestHash != previous.Reconciliation.RequestHash ||
+			authority.ApplicabilityObservationCount != expectedCount ||
+			authority.ApplicabilityObservationPrefixHash != expectedPrefixHash {
 			return fmt.Errorf("%w: assessment applicability seal differs from independent current-generation preimage", common.ErrConflict)
 		}
 		if _, required, err := nextRuntimeEvidenceApplicabilityRequest(previous); err != nil || required {

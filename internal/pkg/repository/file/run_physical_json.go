@@ -31,7 +31,7 @@ func estimateRunPhysicalJSONSize(written *run.Run) int {
 		return 4096
 	}
 	s := written.RuntimeState
-	return len(s.CompletedDispatches)*420_000 +
+	return len(s.CompletedDispatches)*32_000 +
 		s.SemanticPlanning.HistoryCount()*1_100_000 +
 		len(s.CandidateRequestSessions)*45_000 +
 		len(s.Facts.EvidenceApplicabilityObservations)*6_000 +

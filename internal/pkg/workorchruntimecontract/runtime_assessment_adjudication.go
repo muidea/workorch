@@ -26,9 +26,12 @@ type RuntimeAssessmentAuthorityInput struct {
 	Focus                    CoverageFocus
 	CatalogIdentities        []RuntimeOperationAdmissibilityCatalogIdentity `json:",omitempty"`
 	OperationAdmissibilities []RuntimeOperationAdmissibility
-	// Immutable SM-2 observation prefix at admission. Later
-	// observations cannot change a historical assessment's classification.
-	ApplicabilityObservations []RuntimeEvidenceApplicabilityObservation `json:",omitempty"`
+	// Immutable SM-2 observation prefix fence at admission. Bound by exact count
+	// and prefix hash to append-only Facts.EvidenceApplicabilityObservations so
+	// later observations cannot change a historical assessment's classification
+	// and prefix elements cannot be replaced without breaking dispatch authority.
+	ApplicabilityObservationCount      int    `json:",omitempty"`
+	ApplicabilityObservationPrefixHash string `json:",omitempty"`
 	// Original generation at assessment admission; later Resume cannot upgrade
 	// old observations, while historical classification retains this fence.
 	ApplicabilityReconciliationRequestHash string `json:",omitempty"`
@@ -90,7 +93,7 @@ func (a RuntimeAssessmentAuthorityInput) Normalized() RuntimeAssessmentAuthority
 	a.Focus = a.Focus.Normalized()
 	a.CatalogIdentities = NormalizeRuntimeOperationAdmissibilityCatalogIdentities(a.CatalogIdentities)
 	a.OperationAdmissibilities = NormalizeRuntimeOperationAdmissibilities(a.OperationAdmissibilities)
-	a.ApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(a.ApplicabilityObservations)
+	a.ApplicabilityObservationPrefixHash = strings.TrimSpace(a.ApplicabilityObservationPrefixHash)
 	a.ApplicabilityReconciliationRequestHash = strings.TrimSpace(a.ApplicabilityReconciliationRequestHash)
 	return a
 }
@@ -134,18 +137,51 @@ func validateAndNormalizeRuntimeAssessmentAuthorityInput(a RuntimeAssessmentAuth
 	if !RuntimeCoverageEvidenceBindingProjectionsEqual(a.Focus.CoverageEvidenceBindings, bindings) {
 		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input binding preimage mismatch")
 	}
-	for _, observation := range a.ApplicabilityObservations {
-		if err := observation.ValidateRaw(); err != nil {
-			return RuntimeAssessmentAuthorityInput{}, err
-		}
-		if observation.Request.EvidenceRevision > transaction.EvidenceRevision {
-			return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("assessment contains future applicability observation")
-		}
+	if a.ApplicabilityObservationCount < 0 {
+		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input has negative applicability observation count")
 	}
-	if StableRuntimeEvidenceApplicabilitySemanticHash(a.ApplicabilityObservations) != a.AuthorityInput.ApplicabilityObservationHash {
-		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("assessment applicability observations do not match sealed authority identity")
+	if a.ApplicabilityObservationCount == 0 {
+		if a.ApplicabilityObservationPrefixHash != "" {
+			return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input has unexpected applicability prefix hash")
+		}
+		if a.AuthorityInput.ApplicabilityObservationHash != "" {
+			return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("assessment applicability observations do not match sealed authority identity")
+		}
+	} else if a.ApplicabilityObservationPrefixHash == "" {
+		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input requires applicability prefix hash")
 	}
 	return a, nil
+}
+
+func resolveRuntimeAssessmentApplicabilityObservations(
+	facts RuntimeFacts,
+	authority RuntimeAssessmentAuthorityInput,
+	transaction AuthorityTransaction,
+	dispatchID string,
+) ([]RuntimeEvidenceApplicabilityObservation, error) {
+	count := authority.ApplicabilityObservationCount
+	if count < 0 || count > len(facts.EvidenceApplicabilityObservations) {
+		return nil, fmt.Errorf("runtime assessment dispatch %q applicability prefix is missing", dispatchID)
+	}
+	var original []RuntimeEvidenceApplicabilityObservation
+	if count > 0 {
+		original = facts.EvidenceApplicabilityObservations[:count]
+	}
+	for _, observation := range original {
+		if err := observation.ValidateRaw(); err != nil {
+			return nil, err
+		}
+		if observation.Request.EvidenceRevision > transaction.EvidenceRevision {
+			return nil, fmt.Errorf("assessment contains future applicability observation")
+		}
+	}
+	if StableRuntimeEvidenceApplicabilityPrefixHash(original) != authority.ApplicabilityObservationPrefixHash {
+		return nil, fmt.Errorf("runtime assessment dispatch %q applicability prefix does not match original SM-2 observations", dispatchID)
+	}
+	if StableRuntimeEvidenceApplicabilitySemanticHash(original) != authority.AuthorityInput.ApplicabilityObservationHash {
+		return nil, fmt.Errorf("runtime assessment dispatch %q applicability authority identity mismatch", dispatchID)
+	}
+	return original, nil
 }
 
 func validateRuntimeAssessmentCatalogScoping(
@@ -371,6 +407,10 @@ func compileRuntimeAssessmentEvaluationInSession(dispatch RuntimeDispatchRecord,
 	if err != nil {
 		return RuntimeAssessmentEvaluation{}, err
 	}
+	observations, err := resolveRuntimeAssessmentApplicabilityObservations(facts, authority, dispatch.Transaction, dispatch.ID)
+	if err != nil {
+		return RuntimeAssessmentEvaluation{}, err
+	}
 	candidate := dispatch.Candidate.Assessment.Normalized()
 	ownerFactSources, err := deriveRuntimeAssessmentOwnerFactSourcesInSession(facts.DefinitionRevision, string(facts.WorkspaceID), *dispatch.AssessmentAuthorityInput, session.semanticSession())
 	if err != nil {
@@ -398,7 +438,7 @@ func compileRuntimeAssessmentEvaluationInSession(dispatch RuntimeDispatchRecord,
 			evaluation.Coverage = append(evaluation.Coverage, RuntimeAssessmentCoverageEvaluation{CoverageWorkItemID: coverageID})
 			continue
 		}
-		coverageProofs, complete := deriveAssessmentCoverageProofs(dispatch, authority.Purpose, authority.Focus, binding, facts.Evidence.Accepted, completed, lineage)
+		coverageProofs, complete := deriveAssessmentCoverageProofs(dispatch, authority.Purpose, authority.Focus, binding, facts.Evidence.Accepted, observations, completed, lineage)
 		if authority.Purpose == RuntimeAssessmentPurposeDefinitionProof {
 			if !reflect.DeepEqual(lineageSources.Facts, facts) {
 				return RuntimeAssessmentEvaluation{}, fmt.Errorf("lineage assertion facts differ from assessment source")
@@ -624,13 +664,41 @@ func validateRuntimeCommittedAssessmentResults(facts RuntimeFacts, completed []R
 // mutable DefinitionFocus projection to manufacture different assessment
 // authority across restart.
 func ValidateRuntimeAssessmentAuthoritySources(facts RuntimeFacts, active *RuntimeDispatchRecord, completed []RuntimeDispatchRecord) error {
+	total := len(completed)
 	if active != nil {
-		if err := validateRuntimeAssessmentAuthorityDispatch(facts, *active); err != nil {
-			return err
+		total++
+	}
+	if total == 0 {
+		return nil
+	}
+	dispatches := make([]RuntimeDispatchRecord, 0, total)
+	if active != nil {
+		dispatches = append(dispatches, *active)
+	}
+	dispatches = append(dispatches, completed...)
+	return validateRuntimeAssessmentAuthorityDispatchBatch(facts, dispatches)
+}
+
+func validateRuntimeAssessmentAuthorityDispatchBatch(facts RuntimeFacts, dispatches []RuntimeDispatchRecord) error {
+	if len(dispatches) == 0 {
+		return nil
+	}
+	if len(dispatches) == 1 {
+		return validateRuntimeAssessmentAuthorityDispatch(facts, dispatches[0])
+	}
+	neededCounts := make(map[int]struct{}, len(dispatches))
+	for _, dispatch := range dispatches {
+		if dispatch.Candidate.Assessment == nil || dispatch.AssessmentAuthorityInput == nil {
+			continue
+		}
+		count := dispatch.AssessmentAuthorityInput.ApplicabilityObservationCount
+		if count > 0 && count <= len(facts.EvidenceApplicabilityObservations) {
+			neededCounts[count] = struct{}{}
 		}
 	}
-	for _, dispatch := range completed {
-		if err := validateRuntimeAssessmentAuthorityDispatch(facts, dispatch); err != nil {
+	checkpoints := computeRuntimeEvidenceApplicabilityPrefixCheckpoints(facts.EvidenceApplicabilityObservations, neededCounts)
+	for _, dispatch := range dispatches {
+		if err := validateRuntimeAssessmentAuthorityDispatchWithCheckpoints(facts, dispatch, &checkpoints); err != nil {
 			return err
 		}
 	}
@@ -648,19 +716,54 @@ func validateRuntimeAssessmentAuthoritySourcesInSession(facts RuntimeFacts, acti
 		!runtimeRawEqual(facts.EvidenceApplicabilityObservations[:len(previous.Facts.EvidenceApplicabilityObservations)], previous.Facts.EvidenceApplicabilityObservations) {
 		return ValidateRuntimeAssessmentAuthoritySources(facts, active, completed)
 	}
-	if active != nil && (!runtimeRawEqual(active, previous.ActiveDispatch) || active.AssessmentAuthorityInput == nil || len(active.AssessmentAuthorityInput.ApplicabilityObservations) > len(previous.Facts.EvidenceApplicabilityObservations)) {
-		if err := validateRuntimeAssessmentAuthorityDispatch(facts, *active); err != nil {
-			return err
-		}
+	var changed []RuntimeDispatchRecord
+	if active != nil && (!runtimeRawEqual(active, previous.ActiveDispatch) || active.AssessmentAuthorityInput == nil || active.AssessmentAuthorityInput.ApplicabilityObservationCount > len(previous.Facts.EvidenceApplicabilityObservations)) {
+		changed = append(changed, *active)
 	}
 	for i, dispatch := range completed {
 		if i < len(previous.CompletedDispatches) && runtimeRawEqual(dispatch, previous.CompletedDispatches[i]) &&
-			(dispatch.Candidate.Assessment == nil || (dispatch.AssessmentAuthorityInput != nil && len(dispatch.AssessmentAuthorityInput.ApplicabilityObservations) <= len(previous.Facts.EvidenceApplicabilityObservations))) {
+			(dispatch.Candidate.Assessment == nil || (dispatch.AssessmentAuthorityInput != nil && dispatch.AssessmentAuthorityInput.ApplicabilityObservationCount <= len(previous.Facts.EvidenceApplicabilityObservations))) {
 			continue
 		}
-		if err := validateRuntimeAssessmentAuthorityDispatch(facts, dispatch); err != nil {
-			return err
+		changed = append(changed, dispatch)
+	}
+	return validateRuntimeAssessmentAuthorityDispatchBatch(facts, changed)
+}
+
+func validateRuntimeAssessmentAuthorityDispatchWithCheckpoints(facts RuntimeFacts, dispatch RuntimeDispatchRecord, checkpoints *runtimeApplicabilityPrefixCheckpoints) error {
+	if dispatch.Candidate.Assessment == nil {
+		return nil
+	}
+	if dispatch.AssessmentAuthorityInput == nil {
+		return fmt.Errorf("runtime assessment dispatch %q has no authority source", dispatch.ID)
+	}
+	candidate := dispatch.Candidate.Assessment.Normalized()
+	source, err := RuntimeAssessmentSourceProjection(facts, dispatch.Transaction.FocusID, candidate.CoverageWorkItemIDs)
+	if err != nil {
+		return err
+	}
+	authority := dispatch.AssessmentAuthorityInput.Normalized()
+	count := authority.ApplicabilityObservationCount
+	if count < 0 || count > len(facts.EvidenceApplicabilityObservations) {
+		return fmt.Errorf("runtime assessment dispatch %q applicability prefix is missing", dispatch.ID)
+	}
+	if count > 0 {
+		if checkpoints.firstInvalidIdx >= 0 && count > checkpoints.firstInvalidIdx {
+			return checkpoints.firstInvalidErr
 		}
+		if checkpoints.maxEvidenceRevs[count] > dispatch.Transaction.EvidenceRevision {
+			return fmt.Errorf("assessment contains future applicability observation")
+		}
+	}
+	if checkpoints.prefixHashes[count] != authority.ApplicabilityObservationPrefixHash {
+		return fmt.Errorf("runtime assessment dispatch %q applicability prefix does not match original SM-2 observations", dispatch.ID)
+	}
+	if checkpoints.semanticHashes[count] != authority.AuthorityInput.ApplicabilityObservationHash {
+		return fmt.Errorf("runtime assessment dispatch %q applicability authority identity mismatch", dispatch.ID)
+	}
+	if authority.SourceSliceID != source.SliceID || authority.SourceScope != source.AssessmentScope ||
+		authority.SourceID != source.AssessmentID || authority.SourceText != source.AssessmentText {
+		return fmt.Errorf("runtime assessment dispatch %q authority source does not match definition seed", dispatch.ID)
 	}
 	return nil
 }
@@ -682,19 +785,8 @@ func validateRuntimeAssessmentAuthorityDispatch(facts RuntimeFacts, dispatch Run
 	// can be followed by new observations without a new evidence fact. Match
 	// the original append-only prefix and its independently sealed semantic
 	// authority instead of pulling future observations into historical proof.
-	count := len(authority.ApplicabilityObservations)
-	if count > len(facts.EvidenceApplicabilityObservations) {
-		return fmt.Errorf("runtime assessment dispatch %q applicability prefix is missing", dispatch.ID)
-	}
-	var originalObservations []RuntimeEvidenceApplicabilityObservation
-	if count > 0 {
-		originalObservations = facts.EvidenceApplicabilityObservations[:count]
-	}
-	if !runtimeRawEqual(authority.ApplicabilityObservations, originalObservations) {
-		return fmt.Errorf("runtime assessment dispatch %q applicability prefix does not match original SM-2 observations", dispatch.ID)
-	}
-	if StableRuntimeEvidenceApplicabilitySemanticHash(originalObservations) != authority.AuthorityInput.ApplicabilityObservationHash {
-		return fmt.Errorf("runtime assessment dispatch %q applicability authority identity mismatch", dispatch.ID)
+	if _, err := resolveRuntimeAssessmentApplicabilityObservations(facts, authority, dispatch.Transaction, dispatch.ID); err != nil {
+		return err
 	}
 	if authority.SourceSliceID != source.SliceID || authority.SourceScope != source.AssessmentScope ||
 		authority.SourceID != source.AssessmentID || authority.SourceText != source.AssessmentText {
@@ -750,13 +842,14 @@ func deriveAssessmentCoverageProofs(
 	focus CoverageFocus,
 	binding CoverageEvidenceBinding,
 	accepted []EvidenceFact,
+	observations []RuntimeEvidenceApplicabilityObservation,
 	completed []RuntimeDispatchRecord,
 	lineage []RuntimeCoverageProofLineage,
 ) ([]RuntimeAssessmentAdjudicationProof, bool) {
 	byKind := make(map[string][]EvidenceFact)
 	for _, fact := range normalizeEvidenceFacts(accepted) {
 		if fact.Revision > assessmentDispatch.Transaction.EvidenceRevision || assessmentEvidenceWeak(fact) ||
-			!RuntimeEvidenceHasFreshProofApplicability(fact, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityObservations, assessmentDispatch.Transaction.EvidenceRevision, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) ||
+			!RuntimeEvidenceHasFreshProofApplicability(fact, observations, assessmentDispatch.Transaction.EvidenceRevision, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) ||
 			!coverageWorkItemIDInAssessment(fact.CoverageWorkItemIDs, binding.CoverageWorkItemID) {
 			continue
 		}

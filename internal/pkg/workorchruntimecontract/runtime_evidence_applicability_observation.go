@@ -13,7 +13,7 @@ import (
 )
 
 const RuntimeEvidenceApplicabilityObservationV1 = "evidence-applicability-observation/v1"
-const RuntimeEvidenceApplicabilityObservationLimit = 4096
+const RuntimeEvidenceApplicabilityObservationLimit = 65536
 
 // Decision-only projection of an existing SM-2 current-read obligation. It is
 // not an ordinary acquisition requirement and cannot enter Pending/Satisfied
@@ -76,6 +76,192 @@ func StableRuntimeEvidenceApplicabilitySemanticHash(values []RuntimeEvidenceAppl
 		writeHashString(h, key)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// StableRuntimeEvidenceApplicabilityPrefixHash hashes the exact ordered raw SM-2
+// observation prefix as a running hash chain so SM-3 assessment authority can seal
+// and verify prefix membership against append-only
+// Facts.EvidenceApplicabilityObservations in a single linear pass across all dispatches.
+func StableRuntimeEvidenceApplicabilityPrefixHash(values []RuntimeEvidenceApplicabilityObservation) string {
+	if len(values) == 0 {
+		return ""
+	}
+	h := newRuntimeHashWriter()
+	var prev string
+	for i := range values {
+		prev = extendRuntimeEvidenceApplicabilityPrefixHash(h, prev, &values[i])
+	}
+	return prev
+}
+
+func extendRuntimeEvidenceApplicabilityPrefixHash(h *runtimeHashWriter, prev string, obs *RuntimeEvidenceApplicabilityObservation) string {
+	h.Reset()
+	h.writeString("evidence-applicability-prefix-step/v1")
+	h.writeString(prev)
+	req := &obs.Request
+	h.writeString(req.ProtocolRef)
+	h.writeString(req.RequestID)
+	h.writeCount(req.IssuedAtStateRevision)
+	h.writeString(req.EvidenceRevision)
+	h.writeString(string(req.SourceEvidenceID))
+	h.writeString(req.SourceEvidenceHash)
+	h.writeString(req.SourceReceiptHash)
+	h.writeString(req.DispatchID)
+	h.writeString(req.OperationID)
+	h.writeString(req.ReconciliationRequestHash)
+	h.writeString(req.PurposeRef)
+	h.writeCount(obs.RecordedAtStateRevision)
+	if obs.Missing {
+		h.writeCount(1)
+	} else {
+		h.writeCount(0)
+	}
+	if obs.CurrentDependencies == nil {
+		h.writeCount(0)
+	} else {
+		deps := obs.CurrentDependencies
+		h.writeCount(1)
+		h.writeString(deps.DefinitionRevision)
+		h.writeString(deps.SetHash)
+		if deps.Entries == nil {
+			h.writeCount(0)
+		} else {
+			h.writeCount(1)
+			h.writeCount(uint64(len(deps.Entries)))
+			for j := range deps.Entries {
+				entry := &deps.Entries[j]
+				h.writeString(entry.OwnerKind)
+				h.writeString(entry.OwnerInstanceID)
+				h.writeString(entry.ResourceKind)
+				h.writeString(entry.ResourceID)
+				h.writeString(entry.SnapshotID)
+				h.writeString(entry.Revision)
+				h.writeCount(entry.Fence)
+				h.writeString(entry.DependencyHash)
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+type runtimeApplicabilityPrefixCheckpoints struct {
+	prefixHashes    map[int]string
+	semanticHashes  map[int]string
+	maxEvidenceRevs map[int]string
+	firstInvalidIdx int
+	firstInvalidErr error
+}
+
+func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
+	values []RuntimeEvidenceApplicabilityObservation,
+	neededCounts map[int]struct{},
+) runtimeApplicabilityPrefixCheckpoints {
+	checkpoints := runtimeApplicabilityPrefixCheckpoints{
+		firstInvalidIdx: -1,
+	}
+	maxNeeded := 0
+	for count := range neededCounts {
+		if count > maxNeeded {
+			maxNeeded = count
+		}
+	}
+	if maxNeeded == 0 {
+		return checkpoints
+	}
+	if maxNeeded > len(values) {
+		maxNeeded = len(values)
+	}
+	checkpoints.prefixHashes = make(map[int]string, len(neededCounts))
+	checkpoints.semanticHashes = make(map[int]string, len(neededCounts))
+	checkpoints.maxEvidenceRevs = make(map[int]string, len(neededCounts))
+
+	type result struct {
+		EvidenceID          common.EvidenceRecordID
+		EvidenceHash        string
+		ReceiptHash         string
+		Missing             bool
+		CurrentDependencies *RuntimeOwnerRevisionSet
+	}
+	prefixWriter := newRuntimeHashWriter()
+	var prevPrefix, maxRev, lastSemanticHash string
+	unique := make(map[string]struct{}, maxNeeded)
+	lastBySource := make(map[common.EvidenceRecordID]int, 32)
+	buf := make([]byte, 0, 512)
+	semanticDirty := false
+
+	for i := 0; i < maxNeeded; i++ {
+		observation := &values[i]
+		if err := observation.ValidateRaw(); err != nil {
+			checkpoints.firstInvalidIdx = i
+			checkpoints.firstInvalidErr = err
+			break
+		}
+		if observation.Request.EvidenceRevision > maxRev {
+			maxRev = observation.Request.EvidenceRevision
+		}
+		prevPrefix = extendRuntimeEvidenceApplicabilityPrefixHash(prefixWriter, prevPrefix, observation)
+
+		if observation.Request.PurposeRef != RuntimeHistoricalEffectProofV1 {
+			skip := false
+			if prevIdx, ok := lastBySource[observation.Request.SourceEvidenceID]; ok {
+				prev := &values[prevIdx]
+				if prev.Request.SourceEvidenceHash == observation.Request.SourceEvidenceHash &&
+					prev.Request.SourceReceiptHash == observation.Request.SourceReceiptHash &&
+					prev.Missing == observation.Missing &&
+					equalRuntimeOwnerRevisionSetPtr(prev.CurrentDependencies, observation.CurrentDependencies) {
+					skip = true
+				}
+			}
+			if !skip {
+				lastBySource[observation.Request.SourceEvidenceID] = i
+				var key string
+				if encoded, ok := appendEvidenceApplicabilitySemanticResultJSON(buf[:0], *observation); ok {
+					buf = encoded[:0]
+					key = string(encoded)
+				} else {
+					body, _ := json.Marshal(result{
+						observation.Request.SourceEvidenceID,
+						observation.Request.SourceEvidenceHash,
+						observation.Request.SourceReceiptHash,
+						observation.Missing,
+						observation.CurrentDependencies,
+					})
+					key = string(body)
+				}
+				if _, exists := unique[key]; !exists {
+					unique[key] = struct{}{}
+					semanticDirty = true
+				}
+			}
+		}
+
+		count := i + 1
+		if _, needed := neededCounts[count]; !needed {
+			continue
+		}
+		checkpoints.prefixHashes[count] = prevPrefix
+		checkpoints.maxEvidenceRevs[count] = maxRev
+		if len(unique) == 0 {
+			checkpoints.semanticHashes[count] = ""
+			continue
+		}
+		if semanticDirty {
+			keys := make([]string, 0, len(unique))
+			for key := range unique {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			sh := sha256.New()
+			writeHashString(sh, "evidence-applicability-semantic/v1")
+			for _, key := range keys {
+				writeHashString(sh, key)
+			}
+			lastSemanticHash = hex.EncodeToString(sh.Sum(nil))
+			semanticDirty = false
+		}
+		checkpoints.semanticHashes[count] = lastSemanticHash
+	}
+	return checkpoints
 }
 
 func isSafeJSONASCII(s string) bool {
