@@ -1,7 +1,7 @@
 # WorkOrch 架构与逻辑简化下一阶段深度收口设计说明书
 
 - **文档版本**：v3.1（Post-`ac727088` 评审修订版，下一阶段收口实施规划）
-- **状态与权威标识**：`draft`（规划/设计说明，**不作为现行系统规范权威**；现行规范以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md) 与各组件 `readme.md` 为准）
+- **状态与权威标识**：`archived`（已于 `8679153a` 完成全部 Slice C0~C3 代码收口；规划/设计说明，**不作为现行系统规范权威**；现行规范以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md) 与各组件 `readme.md` 为准）
 - **适用仓库**：`github.com/muidea/workorch`（Go `1.26.7` / `magicCommon v1.5.18` / `magicEngine v1.5.3`）
 - **核验代码基线**：`master` 分支 `HEAD = ac727088`（第 `1,472` 次提交，`16` 个框架单元，`248` 个生产 EventHub Topics，`4` 个整合契约包）
 - **前置设计基线**：[workorch_architecture_simplification_design.md](../workorch_architecture_simplification_design.md)（`v2.1`）与 [current-status-and-remaining-items-20261205.md](current-status-and-remaining-items-20261205.md)

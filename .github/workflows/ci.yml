@@ -17,16 +17,16 @@ jobs:
           - '1.26.7'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: ${{ matrix.go-version }}
           cache: true
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22.23.1'
           cache: npm
@@ -64,7 +64,7 @@ jobs:
         # Diagnostics are useful but must not turn a completed verification
         # into a CI failure when the repository artifact quota is exhausted.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: workorch-managed-verify-artifacts-go${{ matrix.go-version }}
           path: .ci-artifacts/managed-workorch
