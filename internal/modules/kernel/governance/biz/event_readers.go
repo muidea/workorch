@@ -21,23 +21,7 @@ type eventRunReader struct {
 }
 
 func (r eventRunReader) Get(ctx context.Context, id common.RunID) (*runmodel.Run, error) {
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	if r.send == nil || workspaceID == "" || id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandGet, governancecommon.ModuleID, runevents.CommandDestination, magicevent.NewHeader(), ctx, runevents.GetRunCommand{WorkspaceID: workspaceID, RunID: id})
-	bindOwnerLane(event, runevents.Contracts(), runevents.TopicRunCommandGet, "run", string(id), workspaceID, id, "")
-	response, err := runResponse[runevents.GetRunResult](r.send(event), runevents.TopicRunCommandGet)
-	if err != nil {
-		return nil, err
-	}
-	if response.Run == nil {
-		return nil, common.ErrNotFound
-	}
-	if response.Run.ID != id || response.Run.WorkspaceID != workspaceID {
-		return nil, ownerResultIdentityError(runevents.TopicRunCommandGet, fmt.Sprintf("run %s/%s", response.Run.WorkspaceID, response.Run.ID))
-	}
-	return runmodel.CloneRun(response.Run), nil
+	return r.GetByWorkspaceID(ctx, common.RuntimeWorkspaceIDFromContext(ctx), id)
 }
 
 func (r eventRunReader) GetByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (*runmodel.Run, error) {

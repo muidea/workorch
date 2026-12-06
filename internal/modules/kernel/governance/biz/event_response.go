@@ -3,6 +3,7 @@ package governance
 import (
 	"fmt"
 
+	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -22,7 +23,7 @@ func bindOwnerLane(event magicevent.Event, ownerContracts []eventcontract.Contra
 	}))
 }
 
-func runResponse[Result any](response magicevent.Result, topic string) (Result, error) {
+func decodeOwnerEventResponse[Result any](response magicevent.Result, topic string) (Result, error) {
 	var zero Result
 	if response == nil {
 		return zero, common.ErrInvalidArgument
@@ -41,40 +42,47 @@ func runResponse[Result any](response magicevent.Result, topic string) (Result, 
 	return result, nil
 }
 
-func workspaceResponse[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
+func unwrapOwnerEventResult[Result any](response magicevent.Result, nilErr error) (Result, any, bool, error) {
+	var zero Result
 	if response == nil {
-		return zero, common.ErrInvalidArgument
+		return zero, nil, false, nilErr
 	}
-	if err := response.Error(); err != nil {
-		return zero, err
+	if resultErr := response.Error(); resultErr != nil {
+		if resultErr.Cause != nil {
+			return zero, nil, false, resultErr.Cause
+		}
+		return zero, nil, false, resultErr
 	}
 	data, resultErr := response.Get()
 	if resultErr != nil {
-		return zero, resultErr
+		if resultErr.Cause != nil {
+			return zero, nil, false, resultErr.Cause
+		}
+		return zero, nil, false, resultErr
 	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
+	result, ok := data.(Result)
+	return result, data, ok, nil
+}
+
+func setGovernanceMagicResult[Result any](result magicevent.Result, data Result, err error) {
+	if result == nil {
+		return
 	}
-	return result, nil
+	if err != nil {
+		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})
+		return
+	}
+	result.Set(data, nil)
+}
+
+func runResponse[Result any](response magicevent.Result, topic string) (Result, error) {
+	return decodeOwnerEventResponse[Result](response, topic)
+}
+
+func workspaceResponse[Response any](response magicevent.Result, topic string) (Response, error) {
+	return decodeOwnerEventResponse[Response](response, topic)
 }
 
 func memoryResponse[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return decodeOwnerEventResponse[Response](response, topic)
 }

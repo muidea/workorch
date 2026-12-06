@@ -53,8 +53,7 @@ type MemoryItemRepository struct {
 }
 
 type MemoryRecallTraceRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileMapTable[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace, catalogmodel.MemoryRecallTrace]
 }
 
 type SkillRepository struct {
@@ -70,8 +69,7 @@ type MCPCapabilityRepository struct {
 }
 
 type ResultRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileDirTable[common.ResultID, resultmodel.Result, resultPersistenceWire]
 }
 
 type resultPersistenceValue resultmodel.Result
@@ -108,6 +106,10 @@ func decodeResultPersistence(data []byte) (resultmodel.Result, error) {
 	if err := decodeCurrentJSON(data, &wire); err != nil {
 		return resultmodel.Result{}, err
 	}
+	return resultPersistenceFromWire(wire)
+}
+
+func resultPersistenceFromWire(wire resultPersistenceWire) (resultmodel.Result, error) {
 	item := resultmodel.Result(wire.resultPersistenceValue)
 	summary, err := decodeResultSummaryPersistence(wire.SummaryDetail)
 	if err != nil {
@@ -115,6 +117,17 @@ func decodeResultPersistence(data []byte) (resultmodel.Result, error) {
 	}
 	item.SummaryDetail = summary
 	return item, nil
+}
+
+func resultPersistenceToWire(item resultmodel.Result) (resultPersistenceWire, error) {
+	summaryBytes, err := json.Marshal(item.SummaryDetail)
+	if err != nil {
+		return resultPersistenceWire{}, err
+	}
+	return resultPersistenceWire{
+		resultPersistenceValue: resultPersistenceValue(item),
+		SummaryDetail:          json.RawMessage(summaryBytes),
+	}, nil
 }
 
 type ArtifactRepository struct {
@@ -459,80 +472,64 @@ func (r *MemoryItemRepository) Delete(_ context.Context, id common.MemoryID) err
 }
 
 func NewMemoryRecallTraceRepository(path string) *MemoryRecallTraceRepository {
-	return &MemoryRecallTraceRepository{path: path}
+	return &MemoryRecallTraceRepository{
+		table: NewFileMapTable(path, repository.IdentityEntityCodec(
+			func(item catalogmodel.MemoryRecallTrace) common.MemoryRecallTraceID { return item.ID },
+			func(item catalogmodel.MemoryRecallTrace) catalogmodel.MemoryRecallTrace {
+				return *cloneMemoryRecallTrace(&item)
+			},
+			0o644,
+		)),
+	}
 }
 
 func (r *MemoryRecallTraceRepository) Create(_ context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace](r.path)
-	if err != nil {
-		return err
-	}
-	if _, ok := items[item.ID]; ok {
-		return common.ErrConflict
-	}
-	items[item.ID] = *cloneMemoryRecallTrace(item)
-	return saveMap(r.path, items)
+	return r.table.Create(*item)
 }
 
 func (r *MemoryRecallTraceRepository) Upsert(_ context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace](r.path)
-	if err != nil {
-		return err
-	}
-	items[item.ID] = *cloneMemoryRecallTrace(item)
-	return saveMap(r.path, items)
+	return r.table.Mutate(func(items map[common.MemoryRecallTraceID]catalogmodel.MemoryRecallTrace) error {
+		items[item.ID] = *cloneMemoryRecallTrace(item)
+		return nil
+	})
 }
 
 func (r *MemoryRecallTraceRepository) Get(_ context.Context, id common.MemoryRecallTraceID) (*catalogmodel.MemoryRecallTrace, error) {
 	if id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace](r.path)
+	item, ok, err := r.table.Get(id)
 	if err != nil {
 		return nil, err
 	}
-	item, ok := items[id]
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneMemoryRecallTrace(&item), nil
+	return &item, nil
 }
 
 func (r *MemoryRecallTraceRepository) List(_ context.Context, query workorchprojectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace](r.path)
+	items, err := r.table.List(func(item catalogmodel.MemoryRecallTrace) bool {
+		return memoryRecallTraceMatches(&item, query)
+	})
 	if err != nil {
 		return nil, err
 	}
 	ret := make([]*catalogmodel.MemoryRecallTrace, 0, len(items))
-	for _, item := range items {
-		if !memoryRecallTraceMatches(&item, query) {
-			continue
-		}
-		ret = append(ret, cloneMemoryRecallTrace(&item))
+	for i := range items {
+		item := items[i]
+		ret = append(ret, &item)
 	}
 	sortMemoryRecallTraces(ret)
-	var pageErr error
-	ret, pageErr = pageMemoryRecallTraces(ret, query.CursorAfterID)
-	if pageErr != nil {
-		return nil, pageErr
+	ret, err = pageMemoryRecallTraces(ret, query.CursorAfterID)
+	if err != nil {
+		return nil, err
 	}
 	if query.Limit > 0 && len(ret) > query.Limit {
 		ret = ret[:query.Limit]
@@ -547,9 +544,7 @@ func (r *MemoryRecallTraceRepository) Delete(_ context.Context, id common.Memory
 	if id == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return deleteMapItem[common.MemoryRecallTraceID, catalogmodel.MemoryRecallTrace](r.path, id)
+	return r.table.Delete(id)
 }
 
 func NewSkillRepository(path string) *SkillRepository {
@@ -697,55 +692,41 @@ func (r *MCPCapabilityRepository) Update(_ context.Context, item *catalogmodel.C
 }
 
 func NewResultRepository(path string) *ResultRepository {
-	return &ResultRepository{path: path}
+	return &ResultRepository{
+		table: NewFileDirTable(path, repository.EntityCodec[common.ResultID, resultmodel.Result, resultPersistenceWire]{
+			ExtractID: func(item resultmodel.Result) common.ResultID { return item.ID },
+			Clone:     func(item resultmodel.Result) resultmodel.Result { return *cloneResult(&item) },
+			ToWire:    resultPersistenceToWire,
+			FromWire:  resultPersistenceFromWire,
+			FilePerm:  0o644,
+		}),
+	}
 }
 
 func (r *ResultRepository) Create(_ context.Context, item *resultmodel.Result) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
-	}
-	path := r.resultPath(item.ID)
-	if _, err := os.Stat(path); err == nil {
-		return common.ErrConflict
-	} else if err != nil && !os.IsNotExist(err) {
-		return err
 	}
 	if item.Revision == 0 {
 		item.Revision = 1
 	}
-	return writeJSONFileAtomic(path, cloneResult(item))
+	return r.table.Create(*item)
 }
 
 func (r *ResultRepository) Get(_ context.Context, id common.ResultID) (*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	item, err := readResultPersistenceFile(r.resultPath(id))
-	if err != nil {
-		return nil, err
-	}
-	return cloneResult(&item), nil
+	return dirTableGetPtr(r.table, id)
 }
 
 func (r *ResultRepository) ListByWorkspace(_ context.Context, workspaceID common.WorkspaceID) ([]*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(func(item resultmodel.Result) bool {
+	return dirTableListPtrs(r.table, func(item resultmodel.Result) bool {
 		return item.WorkspaceID == workspaceID
-	})
+	}, true)
 }
 
 func (r *ResultRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := r.list(func(item resultmodel.Result) bool {
+	items, err := dirTableListPtrs(r.table, func(item resultmodel.Result) bool {
 		return item.RunID == runID && itemMatchesRuntimeWorkspace(ctx, item.WorkspaceID)
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -763,9 +744,7 @@ func (r *ResultRepository) ListForRecovery(_ context.Context, cursor string, lim
 	if limit < 1 {
 		return nil, "", common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	items, err := r.list(nil)
+	items, err := dirTableListPtrs(r.table, nil, true)
 	if err != nil {
 		return nil, "", err
 	}
@@ -796,81 +775,36 @@ func resultRecoveryKey(item *resultmodel.Result) string {
 }
 
 func (r *ResultRepository) Update(_ context.Context, item *resultmodel.Result) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.resultPath(item.ID)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	return writeJSONFileAtomic(path, cloneResult(item))
+	return r.table.Update(*item)
 }
 
 func (r *ResultRepository) CompareAndSwap(_ context.Context, item *resultmodel.Result, expectedRevision uint64) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.resultPath(item.ID)
-	current, err := readResultPersistenceFile(path)
-	if err != nil {
-		return err
-	}
-	if current.Revision != expectedRevision {
-		return common.ErrConflict
-	}
-	item.Revision = expectedRevision + 1
-	return writeJSONFileAtomic(path, cloneResult(item))
+	return r.table.MutateItem(item.ID, func(existing *resultmodel.Result, exists bool) (resultmodel.Result, bool, error) {
+		if !exists {
+			return resultmodel.Result{}, false, common.ErrNotFound
+		}
+		if existing.Revision != expectedRevision {
+			return resultmodel.Result{}, false, common.ErrConflict
+		}
+		next := *cloneResult(item)
+		next.Revision = expectedRevision + 1
+		item.Revision = next.Revision
+		return next, true, nil
+	})
 }
 
 func (r *ResultRepository) Delete(_ context.Context, id common.ResultID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	path := r.resultPath(id)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	return os.Remove(path)
-}
-
-func (r *ResultRepository) resultRoot() string {
-	return repositoryItemRoot(r.path)
+	return r.table.Delete(id)
 }
 
 func (r *ResultRepository) resultPath(id common.ResultID) string {
-	return repositoryItemPath(r.resultRoot(), string(id))
-}
-
-func (r *ResultRepository) list(matches func(resultmodel.Result) bool) ([]*resultmodel.Result, error) {
-	paths, err := repositoryItemPaths(r.resultRoot())
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*resultmodel.Result, 0, len(paths))
-	for _, path := range paths {
-		item, err := readResultPersistenceFile(path)
-		if err != nil {
-			return nil, err
-		}
-		if matches == nil || matches(item) {
-			ret = append(ret, cloneResult(&item))
-		}
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil, nil
-	}
-	return ret, nil
+	return r.table.itemPath(id)
 }
 
 func NewArtifactRepository(path string) *ArtifactRepository {
@@ -2271,8 +2205,7 @@ func (r *WorkspaceTemplateRepository) Delete(_ context.Context, id string) error
 }
 
 type GoalRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileMapTable[string, workspace.Goal, workspace.Goal]
 }
 
 func workspaceScopedMapKey(workspaceID common.WorkspaceID, id string) string {
@@ -2311,288 +2244,111 @@ func findWorkspaceScopedMapKey[T any](ctx context.Context, items map[string]T, i
 }
 
 func NewGoalRepository(path string) *GoalRepository {
-	return &GoalRepository{path: path}
+	return &GoalRepository{
+		table: NewFileMapTable[string, workspace.Goal, workspace.Goal](path, repository.IdentityEntityCodec[string, workspace.Goal](
+			func(item workspace.Goal) string { return string(item.ID) },
+			func(item workspace.Goal) workspace.Goal { return *cloneGoal(&item) },
+			0o644,
+		)),
+	}
 }
 
 func (r *GoalRepository) Create(ctx context.Context, item *workspace.Goal) error {
-	if item == nil || item.ID == "" || item.WorkspaceID == "" {
-		return common.ErrInvalidArgument
-	}
-	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[string, workspace.Goal](r.path)
-	if err != nil {
-		return err
-	}
-	lookupCtx := common.ContextWithRuntimeWorkspaceID(context.Background(), item.WorkspaceID)
-	if _, err := findWorkspaceScopedMapKey(lookupCtx, items, string(item.ID), func(current workspace.Goal) string {
-		return string(current.ID)
-	}, func(current workspace.Goal) common.WorkspaceID {
-		return current.WorkspaceID
-	}); err == nil || err == common.ErrConflict {
-		return common.ErrConflict
-	} else if err != common.ErrNotFound {
-		return err
-	}
-	key := workspaceScopedMapKey(item.WorkspaceID, string(item.ID))
-	if _, ok := items[key]; ok {
-		return common.ErrConflict
-	}
-	items[key] = *cloneGoal(item)
-	return saveMap(r.path, items)
+	return scopedFileMapCreate(ctx, r.table, item, func(cur workspace.Goal) string {
+		return string(cur.ID)
+	}, func(cur workspace.Goal) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneGoal)
 }
 
 func (r *GoalRepository) Get(ctx context.Context, id common.GoalID) (*workspace.Goal, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[string, workspace.Goal](r.path)
-	if err != nil {
-		return nil, err
-	}
-	key, err := findWorkspaceScopedMapKey(ctx, items, string(id), func(current workspace.Goal) string {
-		return string(current.ID)
-	}, func(current workspace.Goal) common.WorkspaceID {
-		return current.WorkspaceID
-	})
-	if err != nil {
-		return nil, err
-	}
-	item := items[key]
-	return cloneGoal(&item), nil
+	return scopedFileMapGet(ctx, r.table, string(id), func(cur workspace.Goal) string {
+		return string(cur.ID)
+	}, func(cur workspace.Goal) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneGoal)
 }
 
 func (r *GoalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspace.Goal, error) {
-	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
-		return nil, err
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[string, workspace.Goal](r.path)
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*workspace.Goal, 0, len(items))
-	for _, item := range items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		ret = append(ret, cloneGoal(&item))
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil, nil
-	}
-	return ret, nil
+	return scopedFileMapListByWorkspace(ctx, r.table, workspaceID, func(cur workspace.Goal) string {
+		return string(cur.ID)
+	}, func(cur workspace.Goal) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneGoal)
 }
 
 func (r *GoalRepository) Update(ctx context.Context, item *workspace.Goal) error {
-	if item == nil || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[string, workspace.Goal](r.path)
-	if err != nil {
-		return err
-	}
-	lookupCtx := ctx
-	if item.WorkspaceID != "" {
-		lookupCtx = common.ContextWithRuntimeWorkspaceID(context.Background(), item.WorkspaceID)
-	}
-	key, err := findWorkspaceScopedMapKey(lookupCtx, items, string(item.ID), func(current workspace.Goal) string {
-		return string(current.ID)
-	}, func(current workspace.Goal) common.WorkspaceID {
-		return current.WorkspaceID
-	})
-	if err != nil {
-		return err
-	}
-	current := items[key]
-	next := cloneGoal(item)
-	if next.WorkspaceID == "" {
-		next.WorkspaceID = current.WorkspaceID
-	}
-	if current.WorkspaceID != "" && next.WorkspaceID != current.WorkspaceID {
-		return common.ErrConflict
-	}
-	items[key] = *next
-	return saveMap(r.path, items)
+	return scopedFileMapUpdate(ctx, r.table, item, func(cur workspace.Goal) string {
+		return string(cur.ID)
+	}, func(cur workspace.Goal) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, func(cur *workspace.Goal, workspaceID common.WorkspaceID) {
+		cur.WorkspaceID = workspaceID
+	}, cloneGoal)
 }
 
 func (r *GoalRepository) Delete(ctx context.Context, id common.GoalID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	items, err := loadMap[string, workspace.Goal](r.path)
-	if err != nil {
-		return err
-	}
-	key, err := findWorkspaceScopedMapKey(ctx, items, string(id), func(current workspace.Goal) string {
-		return string(current.ID)
-	}, func(current workspace.Goal) common.WorkspaceID {
-		return current.WorkspaceID
+	return scopedFileMapDelete(ctx, r.table, string(id), func(cur workspace.Goal) string {
+		return string(cur.ID)
+	}, func(cur workspace.Goal) common.WorkspaceID {
+		return cur.WorkspaceID
 	})
-	if err != nil {
-		return err
-	}
-	delete(items, key)
-	return saveMap(r.path, items)
 }
 
 type DoDRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileMapTable[string, workspace.DoD, workspace.DoD]
 }
 
 func NewDoDRepository(path string) *DoDRepository {
-	return &DoDRepository{path: path}
+	return &DoDRepository{
+		table: NewFileMapTable[string, workspace.DoD, workspace.DoD](path, repository.IdentityEntityCodec[string, workspace.DoD](
+			func(item workspace.DoD) string { return string(item.ID) },
+			func(item workspace.DoD) workspace.DoD { return *cloneDoD(&item) },
+			0o644,
+		)),
+	}
 }
 
 func (r *DoDRepository) Create(ctx context.Context, item *workspace.DoD) error {
-	if item == nil || item.ID == "" || item.WorkspaceID == "" {
-		return common.ErrInvalidArgument
-	}
-	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[string, workspace.DoD](r.path)
-	if err != nil {
-		return err
-	}
-	lookupCtx := common.ContextWithRuntimeWorkspaceID(context.Background(), item.WorkspaceID)
-	if _, err := findWorkspaceScopedMapKey(lookupCtx, items, string(item.ID), func(current workspace.DoD) string {
-		return string(current.ID)
-	}, func(current workspace.DoD) common.WorkspaceID {
-		return current.WorkspaceID
-	}); err == nil || err == common.ErrConflict {
-		return common.ErrConflict
-	} else if err != common.ErrNotFound {
-		return err
-	}
-	key := workspaceScopedMapKey(item.WorkspaceID, string(item.ID))
-	if _, ok := items[key]; ok {
-		return common.ErrConflict
-	}
-	items[key] = *cloneDoD(item)
-	return saveMap(r.path, items)
+	return scopedFileMapCreate(ctx, r.table, item, func(cur workspace.DoD) string {
+		return string(cur.ID)
+	}, func(cur workspace.DoD) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneDoD)
 }
 
 func (r *DoDRepository) Get(ctx context.Context, id common.DoDID) (*workspace.DoD, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[string, workspace.DoD](r.path)
-	if err != nil {
-		return nil, err
-	}
-	key, err := findWorkspaceScopedMapKey(ctx, items, string(id), func(current workspace.DoD) string {
-		return string(current.ID)
-	}, func(current workspace.DoD) common.WorkspaceID {
-		return current.WorkspaceID
-	})
-	if err != nil {
-		return nil, err
-	}
-	item := items[key]
-	return cloneDoD(&item), nil
+	return scopedFileMapGet(ctx, r.table, string(id), func(cur workspace.DoD) string {
+		return string(cur.ID)
+	}, func(cur workspace.DoD) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneDoD)
 }
 
 func (r *DoDRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspace.DoD, error) {
-	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
-		return nil, err
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items, err := loadMap[string, workspace.DoD](r.path)
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*workspace.DoD, 0, len(items))
-	for _, item := range items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		ret = append(ret, cloneDoD(&item))
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil, nil
-	}
-	return ret, nil
+	return scopedFileMapListByWorkspace(ctx, r.table, workspaceID, func(cur workspace.DoD) string {
+		return string(cur.ID)
+	}, func(cur workspace.DoD) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, cloneDoD)
 }
 
 func (r *DoDRepository) Update(ctx context.Context, item *workspace.DoD) error {
-	if item == nil || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	items, err := loadMap[string, workspace.DoD](r.path)
-	if err != nil {
-		return err
-	}
-	lookupCtx := ctx
-	if item.WorkspaceID != "" {
-		lookupCtx = common.ContextWithRuntimeWorkspaceID(context.Background(), item.WorkspaceID)
-	}
-	key, err := findWorkspaceScopedMapKey(lookupCtx, items, string(item.ID), func(current workspace.DoD) string {
-		return string(current.ID)
-	}, func(current workspace.DoD) common.WorkspaceID {
-		return current.WorkspaceID
-	})
-	if err != nil {
-		return err
-	}
-	current := items[key]
-	next := cloneDoD(item)
-	if next.WorkspaceID == "" {
-		next.WorkspaceID = current.WorkspaceID
-	}
-	if current.WorkspaceID != "" && next.WorkspaceID != current.WorkspaceID {
-		return common.ErrConflict
-	}
-	items[key] = *next
-	return saveMap(r.path, items)
+	return scopedFileMapUpdate(ctx, r.table, item, func(cur workspace.DoD) string {
+		return string(cur.ID)
+	}, func(cur workspace.DoD) common.WorkspaceID {
+		return cur.WorkspaceID
+	}, func(cur *workspace.DoD, workspaceID common.WorkspaceID) {
+		cur.WorkspaceID = workspaceID
+	}, cloneDoD)
 }
 
 func (r *DoDRepository) Delete(ctx context.Context, id common.DoDID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	items, err := loadMap[string, workspace.DoD](r.path)
-	if err != nil {
-		return err
-	}
-	key, err := findWorkspaceScopedMapKey(ctx, items, string(id), func(current workspace.DoD) string {
-		return string(current.ID)
-	}, func(current workspace.DoD) common.WorkspaceID {
-		return current.WorkspaceID
+	return scopedFileMapDelete(ctx, r.table, string(id), func(cur workspace.DoD) string {
+		return string(cur.ID)
+	}, func(cur workspace.DoD) common.WorkspaceID {
+		return cur.WorkspaceID
 	})
-	if err != nil {
-		return err
-	}
-	delete(items, key)
-	return saveMap(r.path, items)
 }
 
 type RunRepository struct {
@@ -4080,8 +3836,7 @@ func (r *RuntimeCheckpointRepository) Delete(_ context.Context, id common.Checkp
 }
 
 type DecisionTicketRepository struct {
-	mu   *sync.RWMutex
-	path string
+	table *FileDirTable[common.TicketID, governancemodel.Ticket, governancemodel.Ticket]
 }
 
 var decisionTicketFileLocks sync.Map
@@ -4092,275 +3847,195 @@ func NewDecisionTicketRepository(path string) *DecisionTicketRepository {
 		key = filepath.Clean(path)
 	}
 	lock, _ := decisionTicketFileLocks.LoadOrStore(key, &sync.RWMutex{})
-	return &DecisionTicketRepository{path: path, mu: lock.(*sync.RWMutex)}
+	return &DecisionTicketRepository{
+		table: NewFileDirTableWithLock(path, lock.(*sync.RWMutex), repository.EntityCodec[common.TicketID, governancemodel.Ticket, governancemodel.Ticket]{
+			ExtractID: func(item governancemodel.Ticket) common.TicketID { return item.ID },
+			Clone:     func(item governancemodel.Ticket) governancemodel.Ticket { return *cloneDecisionTicket(&item) },
+			ToWire:    func(item governancemodel.Ticket) (governancemodel.Ticket, error) { return item, nil },
+			FromWire: func(item governancemodel.Ticket) (governancemodel.Ticket, error) {
+				if err := validateDecisionTicketPersistence(&item); err != nil {
+					return governancemodel.Ticket{}, err
+				}
+				return item, nil
+			},
+			FilePerm: 0o644,
+		}),
+	}
 }
 
 func (r *DecisionTicketRepository) Create(_ context.Context, item *governancemodel.Ticket) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.ticketPath(item.ID)
-	if _, err := os.Stat(path); err == nil {
-		return common.ErrConflict
-	} else if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = now
-	}
-	if strings.TrimSpace(item.UpdatedAt) == "" {
-		item.UpdatedAt = item.CreatedAt
-	}
-	if item.IsContractChange() && (item.ValidateContractChange() != nil || len(item.ContractChangeRevisions) != 1) {
-		return common.ErrInvalidArgument
-	}
-	return writeJSONFileAtomic(path, cloneDecisionTicket(item))
+	var zero governancemodel.Ticket
+	return r.table.MutateItem(item.ID, func(_ *governancemodel.Ticket, exists bool) (governancemodel.Ticket, bool, error) {
+		if exists {
+			return zero, false, common.ErrConflict
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = now
+		}
+		if strings.TrimSpace(item.UpdatedAt) == "" {
+			item.UpdatedAt = item.CreatedAt
+		}
+		if item.IsContractChange() && (item.ValidateContractChange() != nil || len(item.ContractChangeRevisions) != 1) {
+			return zero, false, common.ErrInvalidArgument
+		}
+		return *item, true, nil
+	})
 }
 
 func (r *DecisionTicketRepository) Get(_ context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	item, err := readJSONItemFile[governancemodel.Ticket](r.ticketPath(id))
-	if err != nil {
-		return nil, err
-	}
-	if err := validateDecisionTicketPersistence(&item); err != nil {
-		return nil, err
-	}
-	return cloneDecisionTicket(&item), nil
+	return dirTableGetPtr(r.table, id)
 }
 
 func (r *DecisionTicketRepository) List(_ context.Context) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(nil)
+	return dirTableListPtrs(r.table, nil, false)
 }
 
 func (r *DecisionTicketRepository) ListByRunID(_ context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(func(item governancemodel.Ticket) bool { return item.RunID == runID })
+	return dirTableListPtrs(r.table, func(item governancemodel.Ticket) bool { return item.RunID == runID }, false)
 }
 
 func (r *DecisionTicketRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(func(item governancemodel.Ticket) bool { return item.WorkspaceID == workspaceID })
+	return dirTableListPtrs(r.table, func(item governancemodel.Ticket) bool { return item.WorkspaceID == workspaceID }, false)
 }
 
 func (r *DecisionTicketRepository) Update(_ context.Context, item *governancemodel.Ticket) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.ticketPath(item.ID)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	existing, err := readJSONItemFile[governancemodel.Ticket](path)
-	if err != nil {
-		return err
-	}
-	if err := validateDecisionTicketPersistence(&existing); err != nil {
-		return err
-	}
-	if existing.IsContractChange() || item.IsContractChange() {
-		if err := governancemodel.ValidateContractChangeAppend(&existing, item); err != nil {
-			return err
+	var zero governancemodel.Ticket
+	return r.table.MutateItem(item.ID, func(existing *governancemodel.Ticket, exists bool) (governancemodel.Ticket, bool, error) {
+		if !exists {
+			return zero, false, common.ErrNotFound
 		}
-	}
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = existing.CreatedAt
-	}
-	item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	return writeJSONFileAtomic(path, cloneDecisionTicket(item))
+		if existing.IsContractChange() || item.IsContractChange() {
+			if err := governancemodel.ValidateContractChangeAppend(existing, item); err != nil {
+				return zero, false, err
+			}
+		}
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = existing.CreatedAt
+		}
+		item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return *item, true, nil
+	})
 }
 
 func (r *DecisionTicketRepository) Delete(_ context.Context, id common.TicketID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	path := r.ticketPath(id)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	return os.Remove(path)
-}
-
-func (r *DecisionTicketRepository) ticketRoot() string {
-	return repositoryItemRoot(r.path)
-}
-
-func (r *DecisionTicketRepository) ticketPath(id common.TicketID) string {
-	return repositoryItemPath(r.ticketRoot(), string(id))
-}
-
-func (r *DecisionTicketRepository) list(matches func(governancemodel.Ticket) bool) ([]*governancemodel.Ticket, error) {
-	paths, err := repositoryItemPaths(r.ticketRoot())
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*governancemodel.Ticket, 0, len(paths))
-	for _, path := range paths {
-		item, err := readJSONItemFile[governancemodel.Ticket](path)
-		if err != nil {
-			return nil, err
-		}
-		if err := validateDecisionTicketPersistence(&item); err != nil {
-			return nil, err
-		}
-		if matches == nil || matches(item) {
-			ret = append(ret, cloneDecisionTicket(&item))
-		}
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	return ret, nil
+	return r.table.Delete(id)
 }
 
 type DecisionResolutionRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileDirTable[common.ResolutionID, governancemodel.Resolution, governancemodel.Resolution]
 }
 
 func NewDecisionResolutionRepository(path string) *DecisionResolutionRepository {
-	return &DecisionResolutionRepository{path: path}
+	return &DecisionResolutionRepository{
+		table: NewFileDirTable[common.ResolutionID, governancemodel.Resolution, governancemodel.Resolution](
+			path,
+			repository.IdentityEntityCodec[common.ResolutionID, governancemodel.Resolution](
+				func(item governancemodel.Resolution) common.ResolutionID { return item.ID },
+				func(item governancemodel.Resolution) governancemodel.Resolution {
+					return *cloneDecisionResolution(&item)
+				},
+				0o644,
+			),
+		),
+	}
 }
 
 func (r *DecisionResolutionRepository) Create(_ context.Context, item *governancemodel.Resolution) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" || item.TicketID == "" {
 		return common.ErrInvalidArgument
 	}
-	if _, err := r.findByTicketID(item.TicketID); err == nil {
-		return common.ErrConflict
-	} else if err != common.ErrNotFound {
-		return err
-	}
-	path := r.resolutionPath(item.ID)
-	if _, err := os.Stat(path); err == nil {
-		return common.ErrConflict
-	} else if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return writeJSONFileAtomic(path, cloneDecisionResolution(item))
+	return r.table.CreateChecked(*item, func(existing []governancemodel.Resolution) error {
+		for _, cur := range existing {
+			if cur.TicketID == item.TicketID {
+				return common.ErrConflict
+			}
+		}
+		return nil
+	})
 }
 
 func (r *DecisionResolutionRepository) GetByTicketID(_ context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	item, err := r.findByTicketID(ticketID)
+	if ticketID == "" {
+		return nil, common.ErrInvalidArgument
+	}
+	items, err := r.table.List(func(item governancemodel.Resolution) bool { return item.TicketID == ticketID })
 	if err != nil {
 		return nil, err
 	}
-	return cloneDecisionResolution(&item), nil
+	if len(items) == 0 {
+		return nil, common.ErrNotFound
+	}
+	item := items[0]
+	return &item, nil
 }
 
 func (r *DecisionResolutionRepository) DeleteByTicketID(_ context.Context, ticketID common.TicketID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, path, err := r.findPathByTicketID(ticketID)
+	if ticketID == "" {
+		return common.ErrInvalidArgument
+	}
+	deleted, err := r.table.DeleteMatching(func(item governancemodel.Resolution) bool { return item.TicketID == ticketID })
 	if err != nil {
 		return err
 	}
-	return os.Remove(path)
-}
-
-func (r *DecisionResolutionRepository) resolutionRoot() string {
-	return repositoryItemRoot(r.path)
-}
-
-func (r *DecisionResolutionRepository) resolutionPath(id common.ResolutionID) string {
-	return repositoryItemPath(r.resolutionRoot(), string(id))
-}
-
-func (r *DecisionResolutionRepository) findByTicketID(ticketID common.TicketID) (governancemodel.Resolution, error) {
-	item, _, err := r.findPathByTicketID(ticketID)
-	return item, err
-}
-
-func (r *DecisionResolutionRepository) findPathByTicketID(ticketID common.TicketID) (governancemodel.Resolution, string, error) {
-	var zero governancemodel.Resolution
-	if ticketID == "" {
-		return zero, "", common.ErrInvalidArgument
+	if deleted == 0 {
+		return common.ErrNotFound
 	}
-	paths, err := repositoryItemPaths(r.resolutionRoot())
-	if err != nil {
-		return zero, "", err
-	}
-	for _, path := range paths {
-		item, err := readJSONItemFile[governancemodel.Resolution](path)
-		if err != nil {
-			return zero, "", err
-		}
-		if item.TicketID == ticketID {
-			return item, path, nil
-		}
-	}
-	return zero, "", common.ErrNotFound
+	return nil
 }
 
 type ApprovalRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileDirTable[common.ApprovalID, governancemodel.Approval, governancemodel.Approval]
 }
 
 func NewApprovalRepository(path string) *ApprovalRepository {
-	return &ApprovalRepository{path: path}
+	return &ApprovalRepository{
+		table: NewFileDirTable[common.ApprovalID, governancemodel.Approval, governancemodel.Approval](
+			path,
+			repository.EntityCodec[common.ApprovalID, governancemodel.Approval, governancemodel.Approval]{
+				ExtractID: func(item governancemodel.Approval) common.ApprovalID { return item.ID },
+				Clone:     func(item governancemodel.Approval) governancemodel.Approval { return *cloneApproval(&item) },
+				ToWire:    func(item governancemodel.Approval) (governancemodel.Approval, error) { return item, nil },
+				FromWire: func(item governancemodel.Approval) (governancemodel.Approval, error) {
+					if err := validateApprovalPersistence(&item); err != nil {
+						return governancemodel.Approval{}, err
+					}
+					return item, nil
+				},
+				FilePerm: 0o644,
+			},
+		),
+	}
 }
 
 func (r *ApprovalRepository) Create(_ context.Context, item *governancemodel.Approval) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.approvalPath(item.ID)
-	if _, err := os.Stat(path); err == nil {
-		return common.ErrConflict
-	} else if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = now
-	}
-	if strings.TrimSpace(item.UpdatedAt) == "" {
-		item.UpdatedAt = item.CreatedAt
-	}
-	return writeJSONFileAtomic(path, cloneApproval(item))
+	var zero governancemodel.Approval
+	return r.table.MutateItem(item.ID, func(_ *governancemodel.Approval, exists bool) (governancemodel.Approval, bool, error) {
+		if exists {
+			return zero, false, common.ErrConflict
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = now
+		}
+		if strings.TrimSpace(item.UpdatedAt) == "" {
+			item.UpdatedAt = item.CreatedAt
+		}
+		return *item, true, nil
+	})
 }
 
 func (r *ApprovalRepository) Get(_ context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	item, err := readJSONItemFile[governancemodel.Approval](r.approvalPath(id))
-	if err != nil {
-		return nil, err
-	}
-	if err := validateApprovalPersistence(&item); err != nil {
-		return nil, err
-	}
-	return cloneApproval(&item), nil
+	return dirTableGetPtr(r.table, id)
 }
 
 func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*governancemodel.Approval, error) {
@@ -4378,74 +4053,45 @@ func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.W
 }
 
 func (r *ApprovalRepository) List(_ context.Context) ([]*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(nil)
+	return dirTableListPtrs(r.table, nil, false)
 }
 
 func (r *ApprovalRepository) ListByRunID(_ context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(func(item governancemodel.Approval) bool { return item.RunID == runID })
+	return dirTableListPtrs(r.table, func(item governancemodel.Approval) bool { return item.RunID == runID }, false)
 }
 
 func (r *ApprovalRepository) ListByRunScope(_ context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*governancemodel.Approval, error) {
 	if workspaceID == "" || runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.list(func(item governancemodel.Approval) bool {
+	return dirTableListPtrs(r.table, func(item governancemodel.Approval) bool {
 		return item.WorkspaceID == workspaceID && item.RunID == runID
-	})
+	}, false)
 }
 
 func (r *ApprovalRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return r.list(func(item governancemodel.Approval) bool { return item.WorkspaceID == workspaceID })
+	return dirTableListPtrs(r.table, func(item governancemodel.Approval) bool { return item.WorkspaceID == workspaceID }, false)
 }
 
 func (r *ApprovalRepository) Update(_ context.Context, item *governancemodel.Approval) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	path := r.approvalPath(item.ID)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	existing, err := readJSONItemFile[governancemodel.Approval](path)
-	if err != nil {
-		return err
-	}
-	if err := validateApprovalPersistence(&existing); err != nil {
-		return err
-	}
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = existing.CreatedAt
-	}
-	item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	return writeJSONFileAtomic(path, cloneApproval(item))
+	var zero governancemodel.Approval
+	return r.table.MutateItem(item.ID, func(existing *governancemodel.Approval, exists bool) (governancemodel.Approval, bool, error) {
+		if !exists {
+			return zero, false, common.ErrNotFound
+		}
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = existing.CreatedAt
+		}
+		item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return *item, true, nil
+	})
 }
 
 func (r *ApprovalRepository) Delete(_ context.Context, id common.ApprovalID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	path := r.approvalPath(id)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return common.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	return os.Remove(path)
+	return r.table.Delete(id)
 }
 
 func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) error {
@@ -4453,38 +4099,6 @@ func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID commo
 		return err
 	}
 	return r.Delete(ctx, id)
-}
-
-func (r *ApprovalRepository) approvalRoot() string {
-	return repositoryItemRoot(r.path)
-}
-
-func (r *ApprovalRepository) approvalPath(id common.ApprovalID) string {
-	return repositoryItemPath(r.approvalRoot(), string(id))
-}
-
-func (r *ApprovalRepository) list(matches func(governancemodel.Approval) bool) ([]*governancemodel.Approval, error) {
-	paths, err := repositoryItemPaths(r.approvalRoot())
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*governancemodel.Approval, 0, len(paths))
-	for _, path := range paths {
-		item, err := readJSONItemFile[governancemodel.Approval](path)
-		if err != nil {
-			return nil, err
-		}
-		if err := validateApprovalPersistence(&item); err != nil {
-			return nil, err
-		}
-		if matches == nil || matches(item) {
-			ret = append(ret, cloneApproval(&item))
-		}
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	return ret, nil
 }
 
 func loadMap[K comparable, V any](path string) (map[K]V, error) {

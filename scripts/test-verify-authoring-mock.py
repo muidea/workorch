@@ -54,7 +54,7 @@ class AuthoringMockTest(unittest.TestCase):
         return {**value, 'kind': 'verifier_feasibility', 'proposalHash': 'exact', 'specification': spec}
 
     def test_current_wire_returns_only_semantic_fields(self):
-        self.assertEqual(authoring_response(prompt({'outputShape': {'AdditionalItems': []}}, 'C3.derivation-input')), {'AdditionalItems': []})
+        self.assertEqual(authoring_response(prompt({'outputShape': {'AdditionalItems': []}}, 'C1.derivation-input')), {'AdditionalItems': []})
         mapping = authoring_response(prompt(self.candidate()))['mapping']
         for field in ('Protocol', 'InputHash', 'TemplateSnapshotHash', 'ResourceSnapshotHash'):
             self.assertNotIn(field, mapping)
@@ -79,11 +79,31 @@ class AuthoringMockTest(unittest.TestCase):
 
     def test_non_authoring_is_not_intercepted(self):
         self.assertIsNone(authoring_response('### C3.semantic-authority\n{}'))
+        self.assertIsNone(authoring_response('### C3.derivation-input\n' + json.dumps({'outputShape': {'AdditionalItems': []}})))
 
     def test_derivation_does_not_return_owner_identity(self):
-        self.assertEqual(authoring_response(prompt({'outputShape': {'AdditionalItems': []}}, 'C3.derivation-input')), {'AdditionalItems': []})
+        self.assertEqual(authoring_response(prompt({'outputShape': {'AdditionalItems': []}}, 'C1.derivation-input')), {'AdditionalItems': []})
         with self.assertRaises(AuthoringMockError):
-            authoring_response(prompt({'outputShape': {'AuthoringInputHash': 'input', 'TemplateSnapshotHash': 'template'}}, 'C3.derivation-input'))
+            authoring_response(prompt({'outputShape': {'AuthoringInputHash': 'input', 'TemplateSnapshotHash': 'template'}}, 'C1.derivation-input'))
+        with self.assertRaises(AuthoringMockError):
+            authoring_response('### C1.derivation-input\n{"outputShape":{"AdditionalItems":[]}}\n### C3.specification-request\n{}')
+
+    def test_sectioned_proposal_and_revision_sections(self):
+        value = self.candidate()
+        value['profiles'] = [self.profile()]
+        source_part = {k: value[k] for k in ('goal', 'candidateAcceptance', 'inputHash', 'templateHash', 'resourceSnapshotHash', 'expectedResources')}
+        profiles_part = {'profiles': value['profiles']}
+        request_part = {'wireContractRef': 'wire-ref', 'wireContractHash': 'wire-hash'}
+        feedback_part = {'previous': {}, 'feedback': {}, 'feedbackHash': 'fb-hash', 'issueRefs': []}
+        sections = [
+            ('C0.specification-contract', '合同'),
+            ('C1.specification-source', json.dumps(source_part, ensure_ascii=False)),
+            ('C2.specification-profiles', json.dumps(profiles_part, ensure_ascii=False)),
+            ('C3.specification-request', json.dumps(request_part, ensure_ascii=False)),
+            ('C4.authoring-feedback', json.dumps(feedback_part, ensure_ascii=False)),
+        ]
+        partitioned = '\n'.join(f'### {name}\n{body}' for name, body in sections)
+        self.assertEqual(authoring_response(partitioned), authoring_response(prompt(value)))
 
     def test_proposal_only_maps_sealed_sources(self):
         value = self.candidate()

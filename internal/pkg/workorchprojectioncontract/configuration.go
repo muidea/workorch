@@ -8,7 +8,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ServiceConfiguration struct {
 	Server     workorchconfig.ServerConfig     `json:"server"`
 	Repository workorchconfig.RepositoryConfig `json:"repository"`

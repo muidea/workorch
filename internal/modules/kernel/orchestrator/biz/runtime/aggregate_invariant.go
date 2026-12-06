@@ -711,12 +711,86 @@ type runtimeEvidenceCommitFactProjection struct {
 // execution must point to one exact Orchestrator-owned fact and processed-event
 // fence. Governance clones may repeat that projection, so the fact's own
 // DispatchID resolves the dispatch that originally committed it.
+type runtimeReceiptKeyFence struct {
+	executionKey string
+	fence        uint64
+}
+
+type evidenceCommitLedgerIndex struct {
+	dispatchesByID      map[string]runtimecontract.RuntimeDispatchRecord
+	dispatchCounts      map[string]int
+	acceptedByID        map[common.EvidenceRecordID]runtimecontract.EvidenceFact
+	acceptedCounts      map[common.EvidenceRecordID]int
+	rejectedByID        map[common.EvidenceRecordID]runtimecontract.EvidenceFact
+	rejectedCounts      map[common.EvidenceRecordID]int
+	processedEventCount map[string]int
+	receiptsByKeyFence  map[runtimeReceiptKeyFence]runtimecontract.RuntimeOperationReceipt
+}
+
+func newEvidenceCommitLedgerIndex(a RuntimeAggregate, dispatches []runtimecontract.RuntimeDispatchRecord) evidenceCommitLedgerIndex {
+	idx := evidenceCommitLedgerIndex{
+		dispatchesByID:      make(map[string]runtimecontract.RuntimeDispatchRecord, len(dispatches)),
+		dispatchCounts:      make(map[string]int, len(dispatches)),
+		acceptedByID:        make(map[common.EvidenceRecordID]runtimecontract.EvidenceFact, len(a.Facts.Evidence.Accepted)),
+		acceptedCounts:      make(map[common.EvidenceRecordID]int, len(a.Facts.Evidence.Accepted)),
+		rejectedByID:        make(map[common.EvidenceRecordID]runtimecontract.EvidenceFact, len(a.Facts.Evidence.Rejected)),
+		rejectedCounts:      make(map[common.EvidenceRecordID]int, len(a.Facts.Evidence.Rejected)),
+		processedEventCount: make(map[string]int, len(a.ProcessedEventIDs)),
+		receiptsByKeyFence:  make(map[runtimeReceiptKeyFence]runtimecontract.RuntimeOperationReceipt, len(a.OperationReceipts)),
+	}
+	for _, d := range dispatches {
+		idx.dispatchCounts[d.ID]++
+		if idx.dispatchCounts[d.ID] == 1 {
+			idx.dispatchesByID[d.ID] = d
+		}
+	}
+	for _, fact := range a.Facts.Evidence.Accepted {
+		idx.acceptedCounts[fact.ID]++
+		idx.acceptedByID[fact.ID] = fact
+	}
+	for _, fact := range a.Facts.Evidence.Rejected {
+		idx.rejectedCounts[fact.ID]++
+		idx.rejectedByID[fact.ID] = fact
+	}
+	for _, eventID := range a.ProcessedEventIDs {
+		idx.processedEventCount[eventID]++
+	}
+	for _, rawReceipt := range a.OperationReceipts {
+		receipt := rawReceipt.Normalized()
+		kf := runtimeReceiptKeyFence{executionKey: receipt.ExecutionKey, fence: receipt.Fence}
+		if _, exists := idx.receiptsByKeyFence[kf]; !exists {
+			idx.receiptsByKeyFence[kf] = receipt.Clone()
+		}
+	}
+	return idx
+}
+
+func (idx *evidenceCommitLedgerIndex) dispatchByID(id string) (runtimecontract.RuntimeDispatchRecord, bool) {
+	if idx.dispatchCounts[id] != 1 {
+		return runtimecontract.RuntimeDispatchRecord{}, false
+	}
+	d, ok := idx.dispatchesByID[id]
+	return d, ok
+}
+
+func (idx *evidenceCommitLedgerIndex) receiptForKeyFence(executionKey string, fence uint64) (runtimecontract.RuntimeOperationReceipt, bool) {
+	receipt, ok := idx.receiptsByKeyFence[runtimeReceiptKeyFence{
+		executionKey: strings.TrimSpace(executionKey),
+		fence:        fence,
+	}]
+	if !ok {
+		return runtimecontract.RuntimeOperationReceipt{}, false
+	}
+	return receipt, true
+}
+
 func validateRuntimeAggregateEvidenceCommitLedger(a RuntimeAggregate) error {
 	dispatches := make([]runtimecontract.RuntimeDispatchRecord, 0, len(a.CompletedDispatches)+1)
 	if a.ActiveDispatch != nil {
 		dispatches = append(dispatches, *a.ActiveDispatch)
 	}
 	dispatches = append(dispatches, a.CompletedDispatches...)
+	index := newEvidenceCommitLedgerIndex(a, dispatches)
 	factsByDispatch := map[string][]runtimecontract.EvidenceFact{}
 	seenFacts := map[string]struct{}{}
 	referencedFacts := map[common.EvidenceRecordID]int{}
@@ -726,14 +800,14 @@ func validateRuntimeAggregateEvidenceCommitLedger(a RuntimeAggregate) error {
 			if execution.State != runtimecontract.OperationExecutionEvidenceCommitted {
 				continue
 			}
-			projection, err := runtimeEvidenceCommitFactProjectionForID(a, execution.EvidenceFactID)
+			projection, err := runtimeEvidenceCommitFactProjectionForIDIndexed(&index, execution.EvidenceFactID)
 			if err != nil {
 				return fmt.Errorf("evidence-committed operation %q: %w", execution.OperationID, err)
 			}
 			if execution.EvidenceFactHash != runtimecontract.StableRuntimeEvidenceFactHash(projection.fact) {
 				return fmt.Errorf("evidence-committed operation %q evidence fact hash mismatch", execution.OperationID)
 			}
-			if err := validateRuntimeAggregateEvidenceCommitFact(a, dispatches, execution, projection); err != nil {
+			if err := validateRuntimeAggregateEvidenceCommitFactIndexed(a, &index, execution, projection); err != nil {
 				return fmt.Errorf("evidence-committed operation %q: %w", execution.OperationID, err)
 			}
 			referencedFacts[projection.fact.ID]++
@@ -749,7 +823,7 @@ func validateRuntimeAggregateEvidenceCommitLedger(a RuntimeAggregate) error {
 		return err
 	}
 	for dispatchID, facts := range factsByDispatch {
-		dispatch, found := sealedDispatchByID(dispatches, dispatchID)
+		dispatch, found := index.dispatchByID(dispatchID)
 		if !found {
 			return fmt.Errorf("evidence commit fact dispatch %q is not persisted", dispatchID)
 		}
@@ -763,6 +837,30 @@ func validateRuntimeAggregateEvidenceCommitLedger(a RuntimeAggregate) error {
 		}
 	}
 	return nil
+}
+
+func runtimeEvidenceCommitFactProjectionForIDIndexed(idx *evidenceCommitLedgerIndex, id common.EvidenceRecordID) (runtimeEvidenceCommitFactProjection, error) {
+	if id == "" {
+		return runtimeEvidenceCommitFactProjection{}, fmt.Errorf("evidence fact id is empty")
+	}
+	acceptedRaw := idx.acceptedCounts[id]
+	rejectedRaw := idx.rejectedCounts[id]
+	if acceptedRaw+rejectedRaw != 1 {
+		return runtimeEvidenceCommitFactProjection{}, fmt.Errorf("evidence fact %q must exist exactly once across accepted/rejected ledgers", id)
+	}
+	var selected runtimecontract.EvidenceFact
+	if acceptedRaw == 1 {
+		selected = idx.acceptedByID[id]
+	} else {
+		selected = idx.rejectedByID[id]
+	}
+	// 原始 cardinality 已反证，只规范化本条证据；不复制无关的 authority、catalog 或 prerequisite。
+	facts := runtimecontract.NormalizeEvidenceFacts([]runtimecontract.EvidenceFact{selected})
+	projection := runtimeEvidenceCommitFactProjection{fact: facts[0], rejected: rejectedRaw == 1}
+	if projection.fact.ID == "" || idx.processedEventCount[string(id)] != 1 {
+		return runtimeEvidenceCommitFactProjection{}, fmt.Errorf("evidence fact %q requires one processed-event fence", id)
+	}
+	return projection, nil
 }
 
 // validateRuntimeAggregateOperationEvidenceFactsReferenced closes the other
@@ -835,8 +933,18 @@ func validateRuntimeAggregateEvidenceCommitFact(
 	execution runtimecontract.RuntimeOperationExecutionRecord,
 	projection runtimeEvidenceCommitFactProjection,
 ) error {
+	index := newEvidenceCommitLedgerIndex(a, dispatches)
+	return validateRuntimeAggregateEvidenceCommitFactIndexed(a, &index, execution, projection)
+}
+
+func validateRuntimeAggregateEvidenceCommitFactIndexed(
+	a RuntimeAggregate,
+	index *evidenceCommitLedgerIndex,
+	execution runtimecontract.RuntimeOperationExecutionRecord,
+	projection runtimeEvidenceCommitFactProjection,
+) error {
 	fact := projection.fact
-	dispatch, found := sealedDispatchByID(dispatches, fact.DispatchID)
+	dispatch, found := index.dispatchByID(fact.DispatchID)
 	if !found {
 		return fmt.Errorf("evidence fact dispatch %q is not persisted", fact.DispatchID)
 	}
@@ -852,7 +960,7 @@ func validateRuntimeAggregateEvidenceCommitFact(
 		ownerExecution.OwnerReceiptRef != execution.OwnerReceiptRef || ownerExecution.OwnerReceiptHash != execution.OwnerReceiptHash {
 		return fmt.Errorf("evidence fact has no exact evidence-committed execution in its owning dispatch")
 	}
-	receipt, found := runtimecontract.RuntimeOperationReceiptForExecutionKeyFence(a.OperationReceipts, ownerExecution.ExecutionKey, ownerExecution.Fence)
+	receipt, found := index.receiptForKeyFence(ownerExecution.ExecutionKey, ownerExecution.Fence)
 	if !found || receipt.OperationID != operation.ID || ownerExecution.OwnerReceiptRef != "runtime-receipt/"+receipt.ExecutionKey ||
 		ownerExecution.OwnerReceiptHash != runtimecontract.StableRuntimeOperationReceiptHash(receipt) {
 		return fmt.Errorf("evidence fact has no exact owner receipt")

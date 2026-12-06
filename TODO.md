@@ -2,23 +2,25 @@
 
 Status: active
 
-Last Verified: 2026-12-05
+Last Verified: 2026-12-06
 
 本文件只记录后续工作和启动条件，不是现行设计合同或已支持能力清单。
 现行设计仍以 [设计入口](docs/00-core/overview.md) 和各组件合同为准。
 
 ## P0 / RT-001：Go 83-CWI 实盘交付闭环与运行期吞吐观察
 
-> 说明：原 `RT-001`（`CL-00`～`CL-12` 主链核心能力）与 `RT-002`（`magicCommon v1.5.17+` EventHub 订阅可靠性及整仓基线回归）已合入主干代码；当前 P0 聚焦实盘闭环验证与大项目运行期持久化观察。
+> 说明：原 `RT-001`（`CL-00`～`CL-12` 主链核心能力）、`RT-002`（`magicCommon v1.5.17+` EventHub 订阅可靠性及整仓基线回归）与 `P0-2`（`Facts.EvidenceApplicabilityDependencyPool` 池化去重及 `writeSliceFieldSpan` 快路径）已合入主干代码；当前 P0 聚焦实盘闭环验证与大项目运行期端到端交付确认。
 
-- [ ] 提交并部署已通过全量 `make ci` 的 `CompletedDispatches` 副本膨胀消解与 `SM-4` Tick-1 前置封存改动，在真实部署实例上完成 83-CWI Go 项目的完整端到端闭环（Goal/DoD → 实现 → 独立验证 → 失败修复 → 逐项验收 → 正式 Result）。
-- [ ] 在真实长程 83-CWI 运行期持续观察 `Facts.EvidenceApplicabilityObservations` 单体规模（去重空 generation 后若仍达数千/上万条量级），评估在 SM-2 内用内容寻址/共享快照引用进一步压缩重复不变的 `CurrentDependencies` 条目。
+- [ ] 部署当前收口后的主干版本，在真实部署实例上完成 83-CWI Go 项目的完整端到端闭环（Goal/DoD → 实现 → 独立验证 → 失败修复 → 逐项验收 → 正式 Result）。
+- [x] 在 `workorchruntimecontract` 与 `SM-2` 中落地 `Facts.EvidenceApplicabilityDependencyPool` 内容寻址快照池及 `writeSliceFieldSpan` 快路径（`P0-2` 已归档）。
 - 约束：不热升级旧 Run，不回填历史 payload，不向 Runtime core 注入领域专属步骤；继续保持一个状态机一个 owner、只由 owner 内部事件触发转换，且不设累计轮数封顶。
 
-## P1：核心域复杂度与结构瘦身重构评估
+## P1：核心域复杂度与结构瘦身重构收口（已完成归档）
 
-- [ ] 围绕占核心体量 61% 的 `workorchruntimecontract` / `workorchd` / `orchestrator` / `workspace`、巨型仓储文件（`file.go` / `memory.go` / `workspace_scoped_repositories.go`）、单进程内多单元/EventHub 样板及 `-race` 测试总耗时，基于 [当前现状与遗留项基线](docs/plans/current-status-and-remaining-items-20261205.md) 完成架构拍板并形成可执行重构方案。
-- [ ] 任何重构方案须严格等价承接既有实盘不变量（`C0–C5` 缓存稳定前缀、`providerSubmitted`/unknown 崩溃防重入结算、`OwnerRevisionSet` 跨 CWI 失效重开、`input_semantics` 审查/修订、`run.replacement` 代际替换及三 ACK 停机一致性）。
+> 已按 [架构与逻辑简化详细设计说明书（v2.1）](docs/workorch_architecture_simplification_design.md) 与 [下一阶段深度收口设计说明书（v3.1）](docs/plans/workorch_simplification_next_stage_closure_design.md) 完成结构与代码收口（`16` 框架单元、`<= 250` EventHub Topic、Track B `*ReadView`、生成器跨包委托、`CodecStore` 平面与作用域表切流、`governance` 内部样板收敛、`orchestrator/biz` 职责拆分、热点分配优化、分级并行测试与全仓文档对齐）。
+
+- [x] 完成外部单元收敛与双轨制落地（`22 -> 16` 单元、`335 -> 248` Topics、4 大领域契约包与 AST `*ReadView` 边界门禁）。
+- [x] 完成 `Slice C0 ~ C3` 深度代码收口（严格等价承接 `C0–C5` 缓存稳定前缀、`providerSubmitted`/unknown 崩溃防重入结算、`OwnerRevisionSet` 跨 CWI 失效重开、`input_semantics` 审查/修订、`run.replacement` 代际替换及三 ACK / 两段静默删除停机一致性）。
 
 ## P2 / SD-001：软件开发 template 多语言能力扩展（延期）
 

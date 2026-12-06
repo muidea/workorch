@@ -96,7 +96,11 @@ func runtimeTerminalSourceObligationOutcomes(source RuntimeStateRecord, coverage
 			value.AssessmentState = RuntimeRequirementUnsatisfied
 			value.AssessmentReasonCode = outcome.AssessmentReasonCode
 		}
-		if outcome.CoverageState == RuntimeRequirementCovered && outcome.AssessmentState == RuntimeRequirementSatisfied && mapped && hasProof && containsString(proof.RequiredCheckRefs, consumerCheck.CheckRef) {
+		proofMatchesCheck := containsString(proof.RequiredCheckRefs, consumerCheck.CheckRef) ||
+			(proof.ValidationProofRequirementHash == "" && len(checks) == 1 &&
+				runtimeOperationKindsContain(proof.AllowedOperationKinds, StepKindMCPToolCall) &&
+				len(proof.RequiredCheckRefs) != 0)
+		if outcome.CoverageState == RuntimeRequirementCovered && outcome.AssessmentState == RuntimeRequirementSatisfied && mapped && hasProof && proofMatchesCheck {
 			for _, evidence := range source.Facts.Evidence.Accepted {
 				if evidence.Kind != EvidenceKindValidation || evidence.Validation == nil || assessmentEvidenceWeak(evidence) || !containsString(outcome.AcceptedEvidenceRefs, string(evidence.ID)) || !runtimeTerminalEvidenceMatchesCoverageProof(source, evidence, coverage, binding) {
 					continue

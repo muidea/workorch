@@ -142,11 +142,10 @@ func NormalizeRuntimeOwnerFactConvergences(values []RuntimeOwnerFactConvergence)
 }
 
 func CloneRuntimeOwnerFactConvergences(values []RuntimeOwnerFactConvergence) []RuntimeOwnerFactConvergence {
-	ret := append([]RuntimeOwnerFactConvergence(nil), values...)
-	for idx := range ret {
-		ret[idx].DependsOnRequirementRefs = append([]string(nil), values[idx].DependsOnRequirementRefs...)
+	if len(values) == 0 {
+		return nil
 	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeOwnerFactConvergence.Clone)
 }
 
 func ValidateRuntimeOwnerFactConvergences(requirements []RuntimeOwnerFactRequirement, values []RuntimeOwnerFactConvergence) error {

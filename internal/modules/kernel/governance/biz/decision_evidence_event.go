@@ -10,8 +10,6 @@ import (
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/eventcontract"
-	workorchevents "github.com/muidea/workorch/internal/pkg/events"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -51,33 +49,16 @@ func (m *Biz) recordDecisionResolutionEvidence(ctx context.Context, ticket *gove
 		ctx,
 		command,
 	)
-	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(orchestratorevents.Contracts(), ev.ID(), eventcontract.LaneScope{
-		SubjectType: "decision_ticket",
-		SubjectID:   string(ticket.ID),
-		WorkspaceID: string(ticket.WorkspaceID),
-		RunID:       string(ticket.RunID),
-		StepID:      string(ticket.StepID),
-	}))
-	result := m.SendEvent(ev)
-	if result == nil {
-		return fmt.Errorf("decision evidence command returned no result")
+	bindOwnerLane(ev, orchestratorevents.Contracts(), ev.ID(), "decision_ticket", string(ticket.ID), ticket.WorkspaceID, ticket.RunID, ticket.StepID)
+	response, raw, ok, err := unwrapOwnerEventResult[orchestratorevents.RecordDecisionEvidenceResult](
+		m.SendEvent(ev),
+		fmt.Errorf("decision evidence command returned no result"),
+	)
+	if err != nil {
+		return err
 	}
-	if resultErr := result.Error(); resultErr != nil {
-		if resultErr.Cause != nil {
-			return resultErr.Cause
-		}
-		return resultErr
-	}
-	data, resultErr := result.Get()
-	if resultErr != nil {
-		if resultErr.Cause != nil {
-			return resultErr.Cause
-		}
-		return resultErr
-	}
-	response, ok := data.(orchestratorevents.RecordDecisionEvidenceResult)
 	if !ok || response.EvidenceRecordID != command.EvidenceRecordID {
-		return fmt.Errorf("%w: decision evidence result type %T", common.ErrInvalidArgument, data)
+		return fmt.Errorf("%w: decision evidence result type %T", common.ErrInvalidArgument, raw)
 	}
 	return nil
 }

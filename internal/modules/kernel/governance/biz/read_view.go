@@ -49,7 +49,7 @@ func (r readView) GetTicket(ctx context.Context, workspaceID common.WorkspaceID,
 	if err != nil {
 		return workorchprojectioncontract.GovernanceTicketRecord{}, err
 	}
-	if !ticketMatchesDecisionScope(item, decisionCommandScope{WorkspaceID: workspaceID}) {
+	if !ticketMatchesDecisionScope(item, governanceCommandScope{WorkspaceID: workspaceID}) {
 		return workorchprojectioncontract.GovernanceTicketRecord{}, common.ErrNotFound
 	}
 	return ticketRecordFromModel(item), nil
@@ -102,7 +102,7 @@ func (r readView) ListTicketsByRun(ctx context.Context, workspaceID common.Works
 	if err != nil {
 		return nil, err
 	}
-	filtered := filterTicketsByDecisionScope(items, decisionCommandScope{WorkspaceID: workspaceID, RunID: runID})
+	filtered := filterTicketsByDecisionScope(items, governanceCommandScope{WorkspaceID: workspaceID, RunID: runID})
 	return ticketRecordsFromModels(sortedDecisionTickets(filtered)), nil
 }
 
@@ -158,7 +158,7 @@ func (r readView) GetResolution(ctx context.Context, workspaceID common.Workspac
 		unlock := r.biz.lockDecisionWorkspaceMutation(workspaceID)
 		defer unlock()
 	}
-	resolutionCtx, err := r.biz.resolveResolutionTicketContextForCommand(commandCtx, ticketID, decisionCommandScope{WorkspaceID: workspaceID})
+	resolutionCtx, err := r.biz.resolveResolutionTicketContextForCommand(commandCtx, ticketID, governanceCommandScope{WorkspaceID: workspaceID})
 	if err != nil {
 		return workorchprojectioncontract.GovernanceResolutionRecord{}, err
 	}

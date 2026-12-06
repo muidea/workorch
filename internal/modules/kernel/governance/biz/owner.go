@@ -80,27 +80,25 @@ type servicePorts struct {
 type Biz struct {
 	basebiz.Base
 
-	decisionService            *decisionMutationService
-	tickets                    repository.DecisionTicketRepository
-	resolutions                repository.DecisionResolutionRepository
-	decisionReconcileMu        sync.Mutex
-	decisionReconcileCancel    context.CancelFunc
-	decisionReconcileDone      chan struct{}
-	decisionReconcileBackoffMu sync.Mutex
-	decisionReconcileBackoff   map[string]decisionReconcileBackoffEntry
-	decisionWorkspaceLocksMu   sync.Mutex
-	decisionWorkspaceLocks     map[common.WorkspaceID]*sync.Mutex
+	decisionService          *decisionMutationService
+	tickets                  repository.DecisionTicketRepository
+	resolutions              repository.DecisionResolutionRepository
+	decisionReconcileMu      sync.Mutex
+	decisionReconcileCancel  context.CancelFunc
+	decisionReconcileDone    chan struct{}
+	decisionReconcileBackoff reconcileBackoffTracker
+	decisionWorkspaceLocksMu sync.Mutex
+	decisionWorkspaceLocks   map[common.WorkspaceID]*sync.Mutex
 
-	approvalService            *approvalMutationService
-	approvals                  repository.ApprovalRepository
-	approvalLifecycleMu        sync.Mutex
-	approvalReconcileMu        sync.Mutex
-	approvalReconcileCancel    context.CancelFunc
-	approvalReconcileDone      chan struct{}
-	approvalReconcileBackoffMu sync.Mutex
-	approvalReconcileBackoff   map[string]approvalReconcileBackoffEntry
-	approvalWorkspaceLocksMu   sync.Mutex
-	approvalWorkspaceLocks     map[common.WorkspaceID]*sync.Mutex
+	approvalService          *approvalMutationService
+	approvals                repository.ApprovalRepository
+	approvalLifecycleMu      sync.Mutex
+	approvalReconcileMu      sync.Mutex
+	approvalReconcileCancel  context.CancelFunc
+	approvalReconcileDone    chan struct{}
+	approvalReconcileBackoff reconcileBackoffTracker
+	approvalWorkspaceLocksMu sync.Mutex
+	approvalWorkspaceLocks   map[common.WorkspaceID]*sync.Mutex
 
 	ticketReader    TicketReader
 	approvalReader  ApprovalReader

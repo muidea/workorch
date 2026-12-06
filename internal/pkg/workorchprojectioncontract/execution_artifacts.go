@@ -1,6 +1,6 @@
 package workorchprojectioncontract
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ToolCall struct {
 	ID          string         `json:"id"`
 	WorkspaceID string         `json:"workspaceId"`
@@ -16,7 +16,7 @@ type ToolCall struct {
 	Error       string         `json:"error,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Patch struct {
 	ID               string           `json:"id"`
 	WorkspaceID      string           `json:"workspaceId"`
@@ -42,7 +42,7 @@ type Patch struct {
 	RevertedAt       string           `json:"revertedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ValidationResult struct {
 	ID              string   `json:"id"`
 	WorkspaceID     string   `json:"workspaceId"`
@@ -61,7 +61,7 @@ type ValidationResult struct {
 	EndedAt         string   `json:"endedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Artifact struct {
 	ID                 string         `json:"id"`
 	WorkspaceID        string         `json:"workspaceId"`
@@ -84,7 +84,7 @@ type Artifact struct {
 	UpdatedAt          string         `json:"updatedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ArtifactContinuation struct {
 	ID                string         `json:"id"`
 	WorkspaceID       string         `json:"workspaceId"`
@@ -204,7 +204,7 @@ func cloneJSONValue(value any) any {
 	}
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RuntimeCheckpoint struct {
 	ID                 string         `json:"id"`
 	WorkspaceID        string         `json:"workspaceId"`

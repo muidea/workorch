@@ -49,6 +49,7 @@ func genHashString(h hash.Hash, v string) {
 		_, _ = h.Write([]byte(v))
 	}
 }
+
 func genCloneAny(v any) any {
 	switch x := v.(type) {
 	case nil:

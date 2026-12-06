@@ -4,14 +4,7 @@ import "fmt"
 
 // CloneRuntimeOwnerRevisionSet 保全原值（包括非规范表示），仅隔离可变 entries。
 func CloneRuntimeOwnerRevisionSet(value *RuntimeOwnerRevisionSet) *RuntimeOwnerRevisionSet {
-	if value == nil {
-		return nil
-	}
-	cloned := *value
-	if value.Entries != nil {
-		cloned.Entries = append(make([]RuntimeOwnerRevisionRef, 0, len(value.Entries)), value.Entries...)
-	}
-	return &cloned
+	return cloneRuntimeStateRawPointer(value, RuntimeOwnerRevisionSet.Clone)
 }
 
 func validateRuntimeOwnerRevisionSetRaw(value *RuntimeOwnerRevisionSet) error {

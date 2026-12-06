@@ -25,6 +25,7 @@ VERIFY_TARGET="${WORKORCH_MANAGED_VERIFY_TARGET:-runtime-managed}"
 LLM_CONFIG_JSON="${WORKORCH_MANAGED_LLM_CONFIG_JSON:-}"
 PRECREATE_WORKSPACE_COUNT="${WORKORCH_MANAGED_PRECREATE_WORKSPACE_COUNT:-0}"
 SKIP_PREFLIGHT="${WORKORCH_MANAGED_SKIP_PREFLIGHT:-0}"
+STEP04_FIXTURE="${WORKORCH_MANAGED_STEP04_FIXTURE:-auto}"
 # The managed verifier owns this TOML value before WorkOrch starts. Child
 # verification scripts may select catalog models, but never rewrite this
 # endpoint through the configuration HTTP API.
@@ -245,9 +246,58 @@ modelID = "verify-model"
 EOF
 }
 
+use_step04_fixture() {
+  case "$STEP04_FIXTURE" in
+    1|true)
+      return 0
+      ;;
+    0|false)
+      return 1
+      ;;
+    auto)
+      case "$VERIFY_TARGET" in
+        verify-ci-mvp|verify-ci-mvp-file|verify-llm|verify-llm-file|verify-mcp-stdio|verify-mcp-stdio-file|verify-workspace-template-soul|verify-workspace-template-soul-file|runtime-managed)
+          return 0
+          ;;
+        *)
+          return 1
+          ;;
+      esac
+      ;;
+    *)
+      echo "unsupported WORKORCH_MANAGED_STEP04_FIXTURE: $STEP04_FIXTURE" >&2
+      return 1
+      ;;
+  esac
+}
+
 start_server() {
   write_config
-  "$BINARY" --server -config-dir "$CONFIG_DIR" >"$SERVER_LOG" 2>&1 &
+  if use_step04_fixture; then
+    local fixture_root fixture_dir
+    fixture_root="$(cd "$TMP_DIR" && pwd -P)"
+    fixture_dir="$fixture_root/step04-fixture"
+    mkdir -p "$fixture_dir/bin" "$fixture_dir/home" "$fixture_dir/installed"
+    chmod 0700 "$fixture_dir" "$fixture_dir/bin" "$fixture_dir/home" "$fixture_dir/installed"
+    cp "$ROOT_DIR/scripts/fixtures/step04-skill-hub.py" "$fixture_dir/bin/skill-hub"
+    chmod 0700 "$fixture_dir/bin/skill-hub"
+    (
+      cd "$fixture_root"
+      exec env \
+        PATH="$fixture_dir/bin:$PATH" \
+        WORKORCH_STEP04_FIXTURE_ROOT="$fixture_root" \
+        WORKORCH_STEP04_FIXTURE_TOOLS='["repo.summary"]' \
+        SKILL_HUB_HOME="$fixture_dir/home" \
+        SKILL_HUB_DISABLE_SERVICE_BRIDGE=true \
+        CODEX_SKILLS_DIR="$fixture_dir/installed" \
+        CLAUDE_SKILLS_DIR="$fixture_dir/installed" \
+        OPENCODE_SKILLS_DIR="$fixture_dir/installed" \
+        WORKORCH_STEP04_DROP_REGISTRATION_REPLY=0 \
+        "$BINARY" --server -config-dir "$CONFIG_DIR"
+    ) >"$SERVER_LOG" 2>&1 &
+  else
+    "$BINARY" --server -config-dir "$CONFIG_DIR" >"$SERVER_LOG" 2>&1 &
+  fi
   SERVER_PID=$!
   write_runtime_state "starting"
   local deadline=$((SECONDS + 60))

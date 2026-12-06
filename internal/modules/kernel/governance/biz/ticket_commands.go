@@ -19,7 +19,7 @@ func (m *Biz) executeGetTicketCommand(ctx context.Context, data any) (governance
 	if err != nil {
 		return governanceevents.GetTicketResult{}, err
 	}
-	if !ticketMatchesDecisionScope(item, decisionCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, StepID: cmd.StepID}) {
+	if !ticketMatchesDecisionScope(item, governanceCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, StepID: cmd.StepID}) {
 		return governanceevents.GetTicketResult{}, common.ErrNotFound
 	}
 	return governanceevents.GetTicketResult{Ticket: governancemodel.CloneTicket(item)}, nil
@@ -47,7 +47,7 @@ func (m *Biz) executeListTicketsByRunCommand(ctx context.Context, data any) (gov
 	if err != nil {
 		return governanceevents.ListTicketsByRunResult{}, err
 	}
-	items = filterTicketsByDecisionScope(items, decisionCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
+	items = filterTicketsByDecisionScope(items, governanceCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
 	page, next, err := paginateDecisionTickets(items, cmd.Cursor, cmd.Limit)
 	return governanceevents.ListTicketsByRunResult{Tickets: page, NextCursor: next}, err
 }

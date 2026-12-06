@@ -165,11 +165,7 @@ func CloneRuntimeGovernanceResolutionRecords(values []RuntimeGovernanceResolutio
 	if len(values) == 0 {
 		return nil
 	}
-	ret := make([]RuntimeGovernanceResolutionRecord, len(values))
-	for idx := range values {
-		ret[idx] = values[idx].Clone()
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeGovernanceResolutionRecord.Clone)
 }
 
 func SameRuntimeGovernanceResolutionRecord(left, right RuntimeGovernanceResolutionRecord) bool {

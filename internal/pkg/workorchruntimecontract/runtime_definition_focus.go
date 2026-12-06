@@ -304,10 +304,14 @@ func ValidateRuntimeDefinitionFocuses(seed RuntimeDefinitionSeed, focuses []Runt
 		// A confirmed mapped historical endpoint retains its original checks
 		// as provenance only. The independently validated consumer seed owns
 		// their ordinary all-of execution; no local validation is fabricated.
-		if len(item.SourceObligationChecks) != 0 && item.HistoricalAcceptance == nil &&
-			(!containsString(focus.RequiredEvidenceKinds, EvidenceKindValidation) ||
-				!runtimeOperationKindsContain(focus.AcceptedStepKinds, RuntimeBlockKindManagedValidationSession)) {
-			return fmt.Errorf("runtime definition focus %q source obligations require exact owner-attested validation checks", focus.ID)
+		if len(item.SourceObligationChecks) != 0 && item.HistoricalAcceptance == nil {
+			hasManagedValidation := runtimeOperationKindsContain(focus.AcceptedStepKinds, RuntimeBlockKindManagedValidationSession)
+			hasSingleMCPDirectValidation := len(item.SourceObligationChecks) == 1 &&
+				runtimeOperationKindsContain(focus.AcceptedStepKinds, StepKindMCPToolCall)
+			if !containsString(focus.RequiredEvidenceKinds, EvidenceKindValidation) ||
+				(!hasManagedValidation && !hasSingleMCPDirectValidation) {
+				return fmt.Errorf("runtime definition focus %q source obligations require exact owner-attested validation checks", focus.ID)
+			}
 		}
 		if _, duplicate := seenCoverage[coverageID]; duplicate {
 			return fmt.Errorf("runtime definition focuses duplicate coverage %q", coverageID)

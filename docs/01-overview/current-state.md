@@ -4,7 +4,7 @@ Status: normative
 
 Type: design-baseline
 
-Last Verified: 2026-12-05
+Last Verified: 2026-12-06
 
 ## Purpose
 
@@ -151,12 +151,14 @@ See [Request And Cache](../00-core/runtime-request-cache-note.md) and
 
 ## Repository Shape
 
-The repository has **1 Initiator + 5 Modules + 16 Blocks = 22 framework units**, plus the non-framework
+The repository has **1 Initiator + 4 Modules + 11 Blocks = 16 framework units**, plus the non-framework
 `internal/services/workorch` process shell. The canonical directory/contract mapping is
 [Component Contract Inventory](component-documentation-alignment.md).
 
 The default binary mode starts TUI; `--server` starts HTTP/Web. Workorchd owns typed bootstrap, application use cases and
-derived projections, but not Runtime drive or another owner's state. Formal resources are written only by their owner repository.
+derived projections (including Track B display-only detached-clone `*ReadView` lookups via `internal/pkg/workorchdeps`, while
+Track A EventHub typed contracts remain mandatory for all mutations, authority ingress, STEP04 queries and Kernel/Block I/O),
+but not Runtime drive or another owner's state. Formal resources are written only by their owner repository.
 
 MCP Registry将Server、Capability和binding保存在一个revisioned aggregate中，以whole-snapshot CAS提交；Capability的
 `enabled`是唯一availability字段，`source/sourceRef/revision`为owner-issued provenance。Eventstream仍只拥有bounded audit，

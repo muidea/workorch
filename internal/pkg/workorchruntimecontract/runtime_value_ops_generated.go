@@ -49,6 +49,7 @@ func genHashString(h hash.Hash, v string) {
 		_, _ = h.Write([]byte(v))
 	}
 }
+
 func genCloneAssessmentCandidate(in AssessmentCandidate) AssessmentCandidate {
 	out := in
 	if in.CoverageWorkItemIDs != nil {
@@ -2110,7 +2111,7 @@ func (v EvidenceLedger) Equal(other EvidenceLedger) bool    { return v.EqualRaw(
 
 func genCloneExternalDependency(in ExternalDependency) ExternalDependency {
 	out := in
-	out.AuthorizationContext = genCloneExt_workorcheventpayload_Payload(in.AuthorizationContext)
+	out.AuthorizationContext = in.AuthorizationContext.Clone()
 	return out
 }
 
@@ -2130,7 +2131,7 @@ func genEqualExternalDependency(a, b ExternalDependency) bool {
 	if !(a.RiskLevel == b.RiskLevel) {
 		return false
 	}
-	if !(genEqualExt_workorcheventpayload_Payload(a.AuthorizationContext, b.AuthorizationContext)) {
+	if !(a.AuthorizationContext.Equal(b.AuthorizationContext)) {
 		return false
 	}
 	return true
@@ -2934,7 +2935,7 @@ func genCloneResultSummary(in ResultSummary) ResultSummary {
 		copy(s0, in.NextActions)
 		out.NextActions = s0
 	}
-	out.Diagnostics = genCloneExt_workorcheventpayload_Payload(in.Diagnostics)
+	out.Diagnostics = in.Diagnostics.Clone()
 	return out
 }
 
@@ -2979,7 +2980,7 @@ func genEqualResultSummary(a, b ResultSummary) bool {
 	if !(genEqualComparableSlice[string](a.NextActions, b.NextActions)) {
 		return false
 	}
-	if !(genEqualExt_workorcheventpayload_Payload(a.Diagnostics, b.Diagnostics)) {
+	if !(a.Diagnostics.Equal(b.Diagnostics)) {
 		return false
 	}
 	return true
@@ -14946,7 +14947,7 @@ func (v RuntimeGovernanceRequestRecord) Equal(other RuntimeGovernanceRequestReco
 
 func genCloneRuntimeGovernanceRequirement(in RuntimeGovernanceRequirement) RuntimeGovernanceRequirement {
 	out := in
-	out.AuthorizationContext = genCloneExt_workorcheventpayload_Payload(in.AuthorizationContext)
+	out.AuthorizationContext = in.AuthorizationContext.Clone()
 	return out
 }
 
@@ -14966,7 +14967,7 @@ func genEqualRuntimeGovernanceRequirement(a, b RuntimeGovernanceRequirement) boo
 	if !(a.RiskLevel == b.RiskLevel) {
 		return false
 	}
-	if !(genEqualExt_workorcheventpayload_Payload(a.AuthorizationContext, b.AuthorizationContext)) {
+	if !(a.AuthorizationContext.Equal(b.AuthorizationContext)) {
 		return false
 	}
 	return true
@@ -35510,6 +35511,146 @@ func (v WorkspaceManifest) WriteCanonicalHash(h hash.Hash)     { genWriteHashWor
 func (v WorkspaceManifest) Clone() WorkspaceManifest           { return v.CloneRaw() }
 func (v WorkspaceManifest) Equal(other WorkspaceManifest) bool { return v.EqualRaw(other) }
 
+func genHashExt_workorcheventpayload_Field(h hash.Hash, v workorcheventpayload.Field) {
+	genHashString(h, string(v.Name))
+	genHashExt_workorcheventpayload_Value(h, v.Value)
+}
+
+func genHashExt_workorcheventpayload_Payload(h hash.Hash, v workorcheventpayload.Payload) {
+	if v.Fields == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.Fields)))
+		for i0 := range v.Fields {
+			genHashExt_workorcheventpayload_Field(h, v.Fields[i0])
+		}
+	}
+}
+
+func genHashExt_workorcheventpayload_Value(h hash.Hash, v workorcheventpayload.Value) {
+	genHashString(h, string(v.Kind))
+	genHashString(h, string(v.String))
+	if v.Bool {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+	genHashInt64(h, int64(v.Int))
+	genHashUint64(h, uint64(v.Uint))
+	genHashUint64(h, math.Float64bits(float64(v.Float)))
+	if v.Object == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.Object)))
+		for i0 := range v.Object {
+			genHashExt_workorcheventpayload_Field(h, v.Object[i0])
+		}
+	}
+	if v.Array == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.Array)))
+		for i0 := range v.Array {
+			genHashExt_workorcheventpayload_Value(h, v.Array[i0])
+		}
+	}
+}
+
+func genCloneExt_workorchgovernancecontract_Provenance(in workorchgovernancecontract.Provenance) workorchgovernancecontract.Provenance {
+	out := in
+	return out
+}
+
+func genEqualExt_workorchgovernancecontract_Provenance(a, b workorchgovernancecontract.Provenance) bool {
+	if !(a.Source == b.Source) {
+		return false
+	}
+	if !(a.Scope == b.Scope) {
+		return false
+	}
+	if !(a.WorkspaceID == b.WorkspaceID) {
+		return false
+	}
+	if !(a.ContentHash == b.ContentHash) {
+		return false
+	}
+	return true
+}
+
+func genHashExt_workorchgovernancecontract_Provenance(h hash.Hash, v workorchgovernancecontract.Provenance) {
+	genHashString(h, string(v.Source))
+	genHashString(h, string(v.Scope))
+	genHashString(h, string(v.WorkspaceID))
+	genHashString(h, string(v.ContentHash))
+}
+
+func genCloneExt_workorchgovernancecontract_RecallContextBudget(in workorchgovernancecontract.RecallContextBudget) workorchgovernancecontract.RecallContextBudget {
+	out := in
+	return out
+}
+
+func genEqualExt_workorchgovernancecontract_RecallContextBudget(a, b workorchgovernancecontract.RecallContextBudget) bool {
+	if !(a.MaxItems == b.MaxItems) {
+		return false
+	}
+	if !(a.MaxBytes == b.MaxBytes) {
+		return false
+	}
+	if !(a.MaxEstimatedTokens == b.MaxEstimatedTokens) {
+		return false
+	}
+	if !(a.UsedItems == b.UsedItems) {
+		return false
+	}
+	if !(a.UsedBytes == b.UsedBytes) {
+		return false
+	}
+	if !(a.EstimatedTokens == b.EstimatedTokens) {
+		return false
+	}
+	return true
+}
+
+func genHashExt_workorchgovernancecontract_RecallContextBudget(h hash.Hash, v workorchgovernancecontract.RecallContextBudget) {
+	genHashInt64(h, int64(v.MaxItems))
+	genHashInt64(h, int64(v.MaxBytes))
+	genHashInt64(h, int64(v.MaxEstimatedTokens))
+	genHashInt64(h, int64(v.UsedItems))
+	genHashInt64(h, int64(v.UsedBytes))
+	genHashInt64(h, int64(v.EstimatedTokens))
+}
+
+func genCloneExt_workorchgovernancecontract_RecallHit(in workorchgovernancecontract.RecallHit) workorchgovernancecontract.RecallHit {
+	out := in
+	return out
+}
+
+func genEqualExt_workorchgovernancecontract_RecallHit(a, b workorchgovernancecontract.RecallHit) bool {
+	if !(a.ID == b.ID) {
+		return false
+	}
+	if !(a.Summary == b.Summary) {
+		return false
+	}
+	if !(a.VectorScore == b.VectorScore) {
+		return false
+	}
+	if !(a.VectorDimension == b.VectorDimension) {
+		return false
+	}
+	return true
+}
+
+func genHashExt_workorchgovernancecontract_RecallHit(h hash.Hash, v workorchgovernancecontract.RecallHit) {
+	genHashString(h, string(v.ID))
+	genHashString(h, string(v.Summary))
+	genHashUint64(h, math.Float64bits(float64(v.VectorScore)))
+	genHashInt64(h, int64(v.VectorDimension))
+}
+
 func genCloneExt_workorchgovernancecontract_RecallSelectionEvidence(in workorchgovernancecontract.RecallSelectionEvidence) workorchgovernancecontract.RecallSelectionEvidence {
 	out := in
 	if in.CandidateMemoryIDs != nil {
@@ -35758,98 +35899,6 @@ func genHashExt_workorchgovernancecontract_RecallSelectionEvidence(h hash.Hash, 
 	genHashString(h, string(v.FallbackFrom))
 }
 
-func genCloneExt_workorcheventpayload_Payload(in workorcheventpayload.Payload) workorcheventpayload.Payload {
-	out := in
-	if in.Fields != nil {
-		s0 := make([]workorcheventpayload.Field, len(in.Fields))
-		for i0 := range in.Fields {
-			s0[i0] = genCloneExt_workorcheventpayload_Field(in.Fields[i0])
-		}
-		out.Fields = s0
-	}
-	return out
-}
-
-func genEqualExt_workorcheventpayload_Payload(a, b workorcheventpayload.Payload) bool {
-	if !(func() bool {
-		if len(a.Fields) != len(b.Fields) || (a.Fields == nil) != (b.Fields == nil) {
-			return false
-		}
-		if len(a.Fields) == 0 || &a.Fields[0] == &b.Fields[0] {
-			return true
-		}
-		for i0 := range a.Fields {
-			if !(genEqualExt_workorcheventpayload_Field(a.Fields[i0], b.Fields[i0])) {
-				return false
-			}
-		}
-		return true
-	}()) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorcheventpayload_Payload(h hash.Hash, v workorcheventpayload.Payload) {
-	if v.Fields == nil {
-		_, _ = h.Write([]byte{0})
-	} else {
-		_, _ = h.Write([]byte{1})
-		genHashUint64(h, uint64(len(v.Fields)))
-		for i0 := range v.Fields {
-			genHashExt_workorcheventpayload_Field(h, v.Fields[i0])
-		}
-	}
-}
-
-func genCloneExt_workorchgovernancecontract_Provenance(in workorchgovernancecontract.Provenance) workorchgovernancecontract.Provenance {
-	out := in
-	return out
-}
-
-func genEqualExt_workorchgovernancecontract_Provenance(a, b workorchgovernancecontract.Provenance) bool {
-	if !(a.Source == b.Source) {
-		return false
-	}
-	if !(a.Scope == b.Scope) {
-		return false
-	}
-	if !(a.WorkspaceID == b.WorkspaceID) {
-		return false
-	}
-	if !(a.ContentHash == b.ContentHash) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorchgovernancecontract_Provenance(h hash.Hash, v workorchgovernancecontract.Provenance) {
-	genHashString(h, string(v.Source))
-	genHashString(h, string(v.Scope))
-	genHashString(h, string(v.WorkspaceID))
-	genHashString(h, string(v.ContentHash))
-}
-
-func genCloneExt_workorchgovernancecontract_TypeQuotaEntry(in workorchgovernancecontract.TypeQuotaEntry) workorchgovernancecontract.TypeQuotaEntry {
-	out := in
-	return out
-}
-
-func genEqualExt_workorchgovernancecontract_TypeQuotaEntry(a, b workorchgovernancecontract.TypeQuotaEntry) bool {
-	if !(a.Type == b.Type) {
-		return false
-	}
-	if !(a.Quota == b.Quota) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorchgovernancecontract_TypeQuotaEntry(h hash.Hash, v workorchgovernancecontract.TypeQuotaEntry) {
-	genHashString(h, string(v.Type))
-	genHashInt64(h, int64(v.Quota))
-}
-
 func genCloneExt_workorchgovernancecontract_RecallSelectionScore(in workorchgovernancecontract.RecallSelectionScore) workorchgovernancecontract.RecallSelectionScore {
 	out := in
 	return out
@@ -35874,191 +35923,22 @@ func genHashExt_workorchgovernancecontract_RecallSelectionScore(h hash.Hash, v w
 	genHashString(h, string(v.Reason))
 }
 
-func genCloneExt_workorchgovernancecontract_RecallHit(in workorchgovernancecontract.RecallHit) workorchgovernancecontract.RecallHit {
+func genCloneExt_workorchgovernancecontract_TypeQuotaEntry(in workorchgovernancecontract.TypeQuotaEntry) workorchgovernancecontract.TypeQuotaEntry {
 	out := in
 	return out
 }
 
-func genEqualExt_workorchgovernancecontract_RecallHit(a, b workorchgovernancecontract.RecallHit) bool {
-	if !(a.ID == b.ID) {
+func genEqualExt_workorchgovernancecontract_TypeQuotaEntry(a, b workorchgovernancecontract.TypeQuotaEntry) bool {
+	if !(a.Type == b.Type) {
 		return false
 	}
-	if !(a.Summary == b.Summary) {
-		return false
-	}
-	if !(a.VectorScore == b.VectorScore) {
-		return false
-	}
-	if !(a.VectorDimension == b.VectorDimension) {
+	if !(a.Quota == b.Quota) {
 		return false
 	}
 	return true
 }
 
-func genHashExt_workorchgovernancecontract_RecallHit(h hash.Hash, v workorchgovernancecontract.RecallHit) {
-	genHashString(h, string(v.ID))
-	genHashString(h, string(v.Summary))
-	genHashUint64(h, math.Float64bits(float64(v.VectorScore)))
-	genHashInt64(h, int64(v.VectorDimension))
-}
-
-func genCloneExt_workorchgovernancecontract_RecallContextBudget(in workorchgovernancecontract.RecallContextBudget) workorchgovernancecontract.RecallContextBudget {
-	out := in
-	return out
-}
-
-func genEqualExt_workorchgovernancecontract_RecallContextBudget(a, b workorchgovernancecontract.RecallContextBudget) bool {
-	if !(a.MaxItems == b.MaxItems) {
-		return false
-	}
-	if !(a.MaxBytes == b.MaxBytes) {
-		return false
-	}
-	if !(a.MaxEstimatedTokens == b.MaxEstimatedTokens) {
-		return false
-	}
-	if !(a.UsedItems == b.UsedItems) {
-		return false
-	}
-	if !(a.UsedBytes == b.UsedBytes) {
-		return false
-	}
-	if !(a.EstimatedTokens == b.EstimatedTokens) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorchgovernancecontract_RecallContextBudget(h hash.Hash, v workorchgovernancecontract.RecallContextBudget) {
-	genHashInt64(h, int64(v.MaxItems))
-	genHashInt64(h, int64(v.MaxBytes))
-	genHashInt64(h, int64(v.MaxEstimatedTokens))
-	genHashInt64(h, int64(v.UsedItems))
-	genHashInt64(h, int64(v.UsedBytes))
-	genHashInt64(h, int64(v.EstimatedTokens))
-}
-
-func genCloneExt_workorcheventpayload_Field(in workorcheventpayload.Field) workorcheventpayload.Field {
-	out := in
-	out.Value = genCloneExt_workorcheventpayload_Value(in.Value)
-	return out
-}
-
-func genEqualExt_workorcheventpayload_Field(a, b workorcheventpayload.Field) bool {
-	if !(a.Name == b.Name) {
-		return false
-	}
-	if !(genEqualExt_workorcheventpayload_Value(a.Value, b.Value)) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorcheventpayload_Field(h hash.Hash, v workorcheventpayload.Field) {
-	genHashString(h, string(v.Name))
-	genHashExt_workorcheventpayload_Value(h, v.Value)
-}
-
-func genCloneExt_workorcheventpayload_Value(in workorcheventpayload.Value) workorcheventpayload.Value {
-	out := in
-	if in.Object != nil {
-		s0 := make([]workorcheventpayload.Field, len(in.Object))
-		for i0 := range in.Object {
-			s0[i0] = genCloneExt_workorcheventpayload_Field(in.Object[i0])
-		}
-		out.Object = s0
-	}
-	if in.Array != nil {
-		s0 := make([]workorcheventpayload.Value, len(in.Array))
-		for i0 := range in.Array {
-			s0[i0] = genCloneExt_workorcheventpayload_Value(in.Array[i0])
-		}
-		out.Array = s0
-	}
-	return out
-}
-
-func genEqualExt_workorcheventpayload_Value(a, b workorcheventpayload.Value) bool {
-	if !(a.Kind == b.Kind) {
-		return false
-	}
-	if !(a.String == b.String) {
-		return false
-	}
-	if !(a.Bool == b.Bool) {
-		return false
-	}
-	if !(a.Int == b.Int) {
-		return false
-	}
-	if !(a.Uint == b.Uint) {
-		return false
-	}
-	if !(a.Float == b.Float) {
-		return false
-	}
-	if !(func() bool {
-		if len(a.Object) != len(b.Object) || (a.Object == nil) != (b.Object == nil) {
-			return false
-		}
-		if len(a.Object) == 0 || &a.Object[0] == &b.Object[0] {
-			return true
-		}
-		for i0 := range a.Object {
-			if !(genEqualExt_workorcheventpayload_Field(a.Object[i0], b.Object[i0])) {
-				return false
-			}
-		}
-		return true
-	}()) {
-		return false
-	}
-	if !(func() bool {
-		if len(a.Array) != len(b.Array) || (a.Array == nil) != (b.Array == nil) {
-			return false
-		}
-		if len(a.Array) == 0 || &a.Array[0] == &b.Array[0] {
-			return true
-		}
-		for i0 := range a.Array {
-			if !(genEqualExt_workorcheventpayload_Value(a.Array[i0], b.Array[i0])) {
-				return false
-			}
-		}
-		return true
-	}()) {
-		return false
-	}
-	return true
-}
-
-func genHashExt_workorcheventpayload_Value(h hash.Hash, v workorcheventpayload.Value) {
-	genHashString(h, string(v.Kind))
-	genHashString(h, string(v.String))
-	if v.Bool {
-		_, _ = h.Write([]byte{1})
-	} else {
-		_, _ = h.Write([]byte{0})
-	}
-	genHashInt64(h, int64(v.Int))
-	genHashUint64(h, uint64(v.Uint))
-	genHashUint64(h, math.Float64bits(float64(v.Float)))
-	if v.Object == nil {
-		_, _ = h.Write([]byte{0})
-	} else {
-		_, _ = h.Write([]byte{1})
-		genHashUint64(h, uint64(len(v.Object)))
-		for i0 := range v.Object {
-			genHashExt_workorcheventpayload_Field(h, v.Object[i0])
-		}
-	}
-	if v.Array == nil {
-		_, _ = h.Write([]byte{0})
-	} else {
-		_, _ = h.Write([]byte{1})
-		genHashUint64(h, uint64(len(v.Array)))
-		for i0 := range v.Array {
-			genHashExt_workorcheventpayload_Value(h, v.Array[i0])
-		}
-	}
+func genHashExt_workorchgovernancecontract_TypeQuotaEntry(h hash.Hash, v workorchgovernancecontract.TypeQuotaEntry) {
+	genHashString(h, string(v.Type))
+	genHashInt64(h, int64(v.Quota))
 }

@@ -179,5 +179,6 @@ func runtimeScaleBenchmarkFacts(count int) runtimecontract.RuntimeFacts {
 		Slices:             seedSlices,
 	}
 	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
 	return facts
 }

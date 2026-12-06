@@ -121,15 +121,29 @@ func runtimeProspectiveCoverageKindComplete(aggregate RuntimeAggregate, binding 
 // satisfied/settled multi-target prospective CWI is invalid unless one sealed
 // dispatch proves the complete all-of set for every required evidence kind.
 func validateRuntimeProspectiveCoverageCollectiveCredit(aggregate RuntimeAggregate) error {
-	focuses := append([]runtimecontract.CoverageFocus{aggregate.Facts.Focus}, aggregate.Facts.RemainingFocuses...)
-	focuses = append(focuses, aggregate.Facts.CompletedFocuses...)
-	bindings := make(map[common.CoverageWorkItemID]runtimecontract.CoverageEvidenceBinding)
-	for _, focus := range focuses {
+	var bindings map[common.CoverageWorkItemID]runtimecontract.CoverageEvidenceBinding
+	collectBindings := func(focus *runtimecontract.CoverageFocus) {
+		if len(focus.CoverageEvidenceBindings) == 0 {
+			return
+		}
 		for _, binding := range focus.Normalized().CoverageEvidenceBindings {
 			if len(binding.ProspectiveTargetRefs) > 1 {
+				if bindings == nil {
+					bindings = make(map[common.CoverageWorkItemID]runtimecontract.CoverageEvidenceBinding)
+				}
 				bindings[binding.CoverageWorkItemID] = binding
 			}
 		}
+	}
+	collectBindings(&aggregate.Facts.Focus)
+	for i := range aggregate.Facts.RemainingFocuses {
+		collectBindings(&aggregate.Facts.RemainingFocuses[i])
+	}
+	for i := range aggregate.Facts.CompletedFocuses {
+		collectBindings(&aggregate.Facts.CompletedFocuses[i])
+	}
+	if len(bindings) == 0 {
+		return nil
 	}
 	for _, item := range aggregate.Facts.Coverage {
 		if item.State != runtimecontract.RuntimeCoverageItemStateSatisfied && item.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled {

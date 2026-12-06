@@ -30,7 +30,7 @@ func CanonicalOccurredAt(value string) (string, error) {
 // Protocol projections select contract metadata without rewriting original
 // business values and must not post it back as authority.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Record struct {
 	ID           common.EventRecordID
 	Version      string

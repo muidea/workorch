@@ -12,6 +12,7 @@ if [[ $# -gt 0 ]]; then
 fi
 BASE_URL="${WORKORCH_MCP_STDIO_VERIFY_BASE_URL:-${WORKORCH_BASE_URL:-}}"
 source "$ROOT_DIR/scripts/lib/verify-isolated-runtime.sh"
+source "$ROOT_DIR/scripts/lib/verify-activation-preparation.sh"
 workorch_verify_require_isolated_runtime "$BASE_URL" "verify-mcp-stdio-workspace-execution"
 if [[ -n "${WORKORCH_VERIFY_TMP_ROOT:-}" ]]; then
   mkdir -p "$WORKORCH_VERIFY_TMP_ROOT"
@@ -504,11 +505,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         size = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(size))
-        user_content = str(payload.get("input", ""))
+        raw_input = payload.get("input", "")
         try:
             server_id = os.environ.get("WORKORCH_MCP_STDIO_VERIFY_SERVER_ID", "mcp-stdio-verify")
-            from verify_authoring_mock import AuthoringMockError, authoring_response
-            decision = authoring_response(user_content)
+            from verify_authoring_mock import AuthoringMockError, authoring_response, responses_prompt_text
+            user_content = responses_prompt_text(raw_input) if raw_input else ""
+            decision = authoring_response(raw_input)
             if decision is None:
                 if "### C3.semantic-authority" in user_content:
                     decision = semantic_plan_payload(user_content, server_id)
@@ -590,12 +592,36 @@ for line in sys.stdin:
             "id": request_id,
             "result": {
                 "protocolVersion": request.get("params", {}).get("protocolVersion", "2025-11-25"),
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "workorch-mcp-stdio-verify", "version": "test"}
             }
         }), flush=True)
     elif method == "notifications/initialized":
         continue
+    elif method == "tools/list":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "tools": [{"name": "repo.summary", "description": "stdio verification tool", "inputSchema": {"type": "object"}}]
+            }
+        }), flush=True)
+    elif method == "resources/list":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "resources": [{"uri": "workspace://verification-context", "name": "verification-context"}]
+            }
+        }), flush=True)
+    elif method == "prompts/list":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "prompts": [{"name": "workorch.verification-context"}]
+            }
+        }), flush=True)
     elif method == "tools/call":
         params = request.get("params", {})
         print(json.dumps({
@@ -686,7 +712,7 @@ with open(original_path, "w", encoding="utf-8") as handle:
 
 update = {
     "defaultChatModelId": "verify-model",
-    "defaultEmbeddingModelId": "verify-model",
+    "clearDefaultEmbedding": True,
     "budget": original["budget"],
 }
 with open(update_path, "w", encoding="utf-8") as handle:
@@ -799,7 +825,7 @@ get_json "$BASE_URL/api/v1/workorch/mcp/capabilities?category=%E4%BB%A3%E7%A0%81
 grep "\"id\": \"$MCP_CAPABILITY_ID\"" "$TMP_DIR/mcp-capabilities-filtered.json" >/dev/null
 
 post_json "$BASE_URL/api/v1/workorch/workspace-templates" \
-  '{"id":"'"$MCP_TEMPLATE_ID"'","name":"MCP stdio verification","description":"Runtime MCP stdio validation profile","goalText":"Plan and execute one MCP stdio repo.summary tool call, then assess the DoD from the tool evidence.","doDItems":["stdio MCP tool call completes"],"defaultSoulId":"soul-generic-governed-execution","soulBindings":{"planning":"soul-generic-governed-planning","execution":"soul-generic-governed-execution","validation":"soul-generic-governed-validation","decision":"soul-generic-governed-decision","approval":"soul-generic-governed-approval","artifact":"soul-generic-governed-artifact"},"contextHints":{"semanticCodeNavigation":{"defaultMCPServerIds":["'"$MCP_SERVER_ID"'"],"defaultCapabilityIds":["'"$MCP_CAPABILITY_ID"'"]},"acceptanceSlicePolicy":{"schemaVersion":"workorch.acceptance_slice_policy","maxWorkItems":1,"maxFocuses":2,"maxCandidateContextItems":16,"completionPolicy":"all_required_items_accepted","resultPolicy":"slice_result_allowed","groups":[{"id":"mcp-stdio-e2e","title":"MCP stdio acceptance","scope":"mcp_stdio","priority":10,"maxWorkItems":1,"match":{"all":true}}]},"profileContracts":{"mcp-stdio-e2e":{"evidenceRequirements":[{"id":"*","scope":"dodItem","evidenceRole":"supplemental_evidence","targetRole":"mcp_capability","targetSelectorRef":"mcp-capability-selector","targetSelectorOwnerRef":"blocks/mcp","targetSelectorSubjectRef":"'"$MCP_CAPABILITY_ID"'","targetDiscoverySources":["available_capabilities"],"requireTargetGrounding":false,"requiredEvidenceKinds":["validation"],"requireDirectEvidence":true,"requireExecutableBehaviorEvidence":true,"acceptedStepKinds":["mcp/tool_call"],"validationRecipeId":"mcp/tool_call/'"$MCP_SERVER_ID"'/repo.summary","requiredCheckRefs":["mcp/tool_call/'"$MCP_SERVER_ID"'/repo.summary"]}]}}}}' \
+  '{"id":"'"$MCP_TEMPLATE_ID"'","name":"MCP stdio verification","description":"Runtime MCP stdio validation profile","goalText":"Plan and execute one MCP stdio repo.summary tool call, then assess the DoD from the tool evidence.","doDItems":["stdio MCP tool call completes"],"defaultSoulId":"soul-generic-governed-execution","soulBindings":{"planning":"soul-generic-governed-planning","execution":"soul-generic-governed-execution","validation":"soul-generic-governed-validation","decision":"soul-generic-governed-decision","approval":"soul-generic-governed-approval","artifact":"soul-generic-governed-artifact"},"contextHints":{"semanticCodeNavigation":{"defaultMCPServerIds":["'"$MCP_SERVER_ID"'"],"defaultCapabilityIds":["'"$MCP_CAPABILITY_ID"'"]},"acceptanceSlicePolicy":{"schemaVersion":"workorch.acceptance_slice_policy","maxWorkItems":1,"maxFocuses":2,"maxCandidateContextItems":16,"completionPolicy":"all_required_items_accepted","resultPolicy":"slice_result_allowed","groups":[{"id":"mcp-stdio-e2e","title":"MCP stdio acceptance","scope":"mcp_stdio","priority":10,"maxWorkItems":1,"match":{"all":true}}]},"profileContracts":{"mcp-stdio-e2e":{"evidenceRequirements":[{"id":"*","scope":"dodItem","evidenceRole":"supplemental_evidence","targetRole":"mcp_capability","targetSelectorRef":"mcp-capability-selector","targetSelectorOwnerRef":"blocks/mcp","targetSelectorSubjectRef":"'"$MCP_CAPABILITY_ID"'","targetDiscoverySources":["available_capabilities"],"requireTargetGrounding":false,"requiredEvidenceKinds":["validation"],"requireDirectEvidence":true,"requireExecutableBehaviorEvidence":true,"acceptedStepKinds":["mcp/tool_call"]}]}}}}' \
   "$TMP_DIR/mcp-template.json"
 
 python3 - "$MCP_TEMPLATE_ID" >"$TMP_DIR/authoring-input.json" <<'PY'
@@ -821,6 +847,7 @@ goal_id="$(json_path "$TMP_DIR/goal.json" "goal.id")"
 dod_id="$(json_path "$TMP_DIR/dod.json" "dod.id")"
 [[ -n "$workspace_id" && -n "$goal_id" && -n "$dod_id" ]]
 
+workorch_verify_prepare_workspace_activation "$BASE_URL" "$workspace_id" "mcp-stdio-e2e-$VERIFY_SUFFIX" "$TMP_DIR"
 get_json "$BASE_URL/api/v1/workorch/workspaces/$workspace_id/runs" "$TMP_DIR/activation-before-runs.json"
 post_activation_json "$BASE_URL/api/v1/workorch/workspaces/$workspace_id/execution-activations" \
   '{"intent":"restart","requestId":"mcp-stdio-e2e-'"$VERIFY_SUFFIX"'","reason":"e2e_restart","source":"e2e"}' \

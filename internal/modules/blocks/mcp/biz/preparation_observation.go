@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	workspacecommon "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/common"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ import (
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/protocol"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 )
 
 type preparationObservationCache struct {
@@ -32,15 +34,16 @@ type preparationObservationCache struct {
 }
 
 func (m *Biz) handlePreparationObservation(ev magicevent.Event, result magicevent.Result) {
-	if result == nil {
+	c, ok := eventcontract.UnpackCommand[mcpevents.ObservePreparationCommand](ev, result, func(source string) error {
+		if source != workspacecommon.ModuleID {
+			return fmt.Errorf("invalid preparation observation")
+		}
+		return nil
+	})
+	if !ok {
 		return
 	}
-	if ev == nil || ev.Source() != workspacecommon.ModuleID {
-		result.Set(nil, cd.WrapError(cd.IllegalParam, common.ErrInvalidArgument, "invalid preparation observation"))
-		return
-	}
-	c, ok := ev.Data().(mcpevents.ObservePreparationCommand)
-	if !ok || c.Version != mcpevents.PreparationObservationVersion || c.Validate() != nil || !filepath.IsAbs(c.InternalDirectory) || !filepath.IsAbs(c.DeliverableDirectory) {
+	if c.Version != mcpevents.PreparationObservationVersion || c.Validate() != nil || !filepath.IsAbs(c.InternalDirectory) || !filepath.IsAbs(c.DeliverableDirectory) {
 		result.Set(nil, cd.WrapError(cd.IllegalParam, common.ErrInvalidArgument, "invalid preparation observation"))
 		return
 	}
@@ -307,15 +310,16 @@ func observePreparationStdio(ctx context.Context, c mcpevents.ObservePreparation
 // A process-local original receipt query never launches a process. After owner
 // recreation an absent original is unknown, not a failed/executed/empty result.
 func (m *Biz) handlePreparationQuery(ev magicevent.Event, result magicevent.Result) {
-	if result == nil {
+	c, ok := eventcontract.UnpackCommand[mcpevents.QueryPreparationCommand](ev, result, func(source string) error {
+		if source != workspacecommon.ModuleID {
+			return fmt.Errorf("invalid preparation query source")
+		}
+		return nil
+	})
+	if !ok {
 		return
 	}
-	if ev == nil || ev.Source() != workspacecommon.ModuleID {
-		result.Set(nil, cd.WrapError(cd.IllegalParam, common.ErrInvalidArgument, "invalid preparation query source"))
-		return
-	}
-	c, ok := ev.Data().(mcpevents.QueryPreparationCommand)
-	if !ok || c.WorkspaceID == "" || c.RequestID == "" || c.PayloadHash == "" {
+	if c.WorkspaceID == "" || c.RequestID == "" || c.PayloadHash == "" {
 		result.Set(nil, cd.WrapError(cd.IllegalParam, common.ErrInvalidArgument, "invalid preparation query"))
 		return
 	}

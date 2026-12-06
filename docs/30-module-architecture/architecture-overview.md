@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-08-26
+Last Verified: 2026-12-06
 
 ## Stable Layers
 
@@ -12,14 +12,14 @@ Last Verified: 2026-08-26
 | --- | --- | --- |
 | Entry/process | `application/workorch`, `internal/services/workorch` | select TUI/server/remote mode and own process lifecycle |
 | Initiator | `internal/initiators/workorchruntime` | create owner-scoped repository groups |
-| Application module | `internal/modules/application/workorchd` | typed bootstrap, HTTP/SSE, admission, projection |
-| Kernel modules | `orchestrator`, `governance`, `system` | Runtime convergence, governance policy, startup coordination |
-| Stateful blocks | Workspace, Run, Result, Decision, Approval, Memory, Soul, Skill, MCP Registry, Eventstream | own formal aggregates or audit records |
-| Capability blocks | LLM, File, Git, Shell, SSH, Web, MCP | own concrete capability calls and factual results |
-| Shared packages | typed contracts, owner-neutral primitives, repository/config/ports | compile-time contracts and infrastructure only |
+| Application module | `internal/modules/application/workorchd` | typed bootstrap, startup-default ensure coordination, HTTP/SSE, admission, Track B `*ReadView` display projection |
+| Kernel modules | `orchestrator`, `governance`, `workspace` | Runtime convergence, governance policy (`Decision`/`Approval`/`AutoGovernanceTrace`), Workspace definition/admission/deletion coordination |
+| Stateful blocks | `run`, `result`, `catalog` (`Memory`/`Soul`/`Skill`/`MCP Registry`), `eventstream` | own formal aggregates or audit records |
+| Capability blocks | `llm`, `file`, `git`, `shell`, `ssh`, `web`, `mcp` | own concrete capability calls and factual results |
+| Shared packages | typed contracts, `workorchprojectioncontract`, `workorchdeps`, owner-neutral primitives, repository/config/ports | compile-time contracts and infrastructure only |
 | Product clients | TUI and Web console | invoke stable interfaces and render projections |
 
-The exact 1+4+17 framework inventory and physical paths are maintained by
+The exact `1+4+11` (16-unit) framework inventory and physical paths are maintained by
 [Repository Structure](repository-structure.md) and the
 [Component Contract Inventory](../01-overview/component-documentation-alignment.md).
 

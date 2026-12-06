@@ -105,19 +105,16 @@ func (r *DoDRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBindi
 }
 
 type SoulRepository struct {
-	mu    sync.RWMutex
-	items map[common.SoulID]*catalogmodel.Soul
+	table *repository.MemTable[common.SoulID, *catalogmodel.Soul]
 }
 
 type MemoryItemRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*catalogmodel.MemoryItem
+	table        *repository.MemTable[string, *catalogmodel.MemoryItem]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type MemoryRecallTraceRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*catalogmodel.MemoryRecallTrace
+	table        *repository.MemTable[string, *catalogmodel.MemoryRecallTrace]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
@@ -134,14 +131,12 @@ type MCPCapabilityRepository struct {
 }
 
 type ResultRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*resultmodel.Result
+	table        *repository.MemTable[string, *resultmodel.Result]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type ArtifactRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*resultmodel.Artifact
+	table        *repository.MemTable[string, *resultmodel.Artifact]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
@@ -154,8 +149,8 @@ type MemoryOwnerRepositorySet struct {
 func NewMemoryOwnerRepositorySet() MemoryOwnerRepositorySet {
 	binding := repository.NewMemoryOwnerRepositoryBinding()
 	return MemoryOwnerRepositorySet{
-		Items:        &MemoryItemRepository{items: map[string]*catalogmodel.MemoryItem{}, ownerBinding: binding},
-		RecallTraces: &MemoryRecallTraceRepository{items: map[string]*catalogmodel.MemoryRecallTrace{}, ownerBinding: binding},
+		Items:        newMemoryItemRepository(binding),
+		RecallTraces: newMemoryRecallTraceRepository(binding),
 		binding:      binding,
 	}
 }
@@ -184,8 +179,8 @@ type ResultOwnerRepositorySet struct {
 func NewResultOwnerRepositorySet() ResultOwnerRepositorySet {
 	binding := repository.NewResultOwnerRepositoryBinding()
 	return ResultOwnerRepositorySet{
-		Results:   &ResultRepository{items: map[string]*resultmodel.Result{}, ownerBinding: binding},
-		Artifacts: &ArtifactRepository{items: map[string]*resultmodel.Artifact{}, ownerBinding: binding},
+		Results:   newResultRepository(binding),
+		Artifacts: newArtifactRepository(binding),
 		binding:   binding,
 	}
 }
@@ -338,64 +333,35 @@ func stepScopedListHasConflict[T any](ctx context.Context, items map[string]T, s
 }
 
 func NewSoulRepository() *SoulRepository {
-	return &SoulRepository{items: map[common.SoulID]*catalogmodel.Soul{}}
+	return &SoulRepository{
+		table: newDirectMemTable(func(item *catalogmodel.Soul) common.SoulID { return item.ID }, cloneSoul),
+	}
 }
 
 func (r *SoulRepository) Create(_ context.Context, item *catalogmodel.Soul) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; ok {
-		return common.ErrConflict
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneSoul(item)
-	return nil
+	return r.table.Create(item)
 }
 
 func (r *SoulRepository) Get(_ context.Context, id common.SoulID) (*catalogmodel.Soul, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[id]
-	if !ok {
-		return nil, common.ErrNotFound
-	}
-	return cloneSoul(item), nil
+	return directMemGet(r.table, id)
 }
 
 func (r *SoulRepository) List(_ context.Context) ([]*catalogmodel.Soul, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for id := range r.items {
-		ids = append(ids, string(id))
-	}
-	sort.Strings(ids)
-
-	ret := make([]*catalogmodel.Soul, 0, len(ids))
-	for _, id := range ids {
-		ret = append(ret, cloneSoul(r.items[common.SoulID(id)]))
-	}
-	return ret, nil
+	return r.table.List(nil)
 }
 
 func (r *SoulRepository) Update(_ context.Context, item *catalogmodel.Soul) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; !ok {
-		return common.ErrNotFound
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneSoul(item)
-	return nil
+	return r.table.Update(item)
 }
 
 func (r *SoulRepository) Delete(_ context.Context, id common.SoulID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[id]; !ok {
-		return common.ErrNotFound
-	}
-	delete(r.items, id)
-	return nil
+	return r.table.Delete(id)
 }
 
 func NewWorkspaceTemplateRepository() *WorkspaceTemplateRepository {
@@ -457,69 +423,53 @@ func (r *WorkspaceTemplateRepository) Delete(_ context.Context, id string) error
 }
 
 func NewMemoryItemRepository() *MemoryItemRepository {
-	return &MemoryItemRepository{items: map[string]*catalogmodel.MemoryItem{}}
+	return newMemoryItemRepository(repository.OwnerRepositoryBinding{})
 }
 
-func (r *MemoryItemRepository) Create(ctx context.Context, item *catalogmodel.MemoryItem) error {
+func newMemoryItemRepository(binding repository.OwnerRepositoryBinding) *MemoryItemRepository {
+	return &MemoryItemRepository{
+		table:        newScopedMemTable(cloneMemoryItem),
+		ownerBinding: binding,
+	}
+}
+
+func (r *MemoryItemRepository) Create(_ context.Context, item *catalogmodel.MemoryItem) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneMemoryItem(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneMemoryItem)
 }
 
 func (r *MemoryItemRepository) Get(ctx context.Context, id common.MemoryID) (*catalogmodel.MemoryItem, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryItem) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneMemoryItem(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *catalogmodel.MemoryItem) string { return string(item.ID) }, cloneMemoryItem)
 }
 
 func (r *MemoryItemRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*catalogmodel.MemoryItem, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ret := make([]*catalogmodel.MemoryItem, 0)
-	for _, item := range r.items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		ret = append(ret, cloneMemoryItem(item))
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil, nil
-	}
-	return ret, nil
+	return scopedMemListByWorkspace(
+		r.table,
+		workspaceID,
+		func(item *catalogmodel.MemoryItem) string { return string(item.ID) },
+		func(item *catalogmodel.MemoryItem) common.WorkspaceID { return item.WorkspaceID },
+		cloneMemoryItem,
+	)
 }
 
 func (r *MemoryItemRepository) Search(_ context.Context, query workorchprojectioncontract.MemorySearchQuery) ([]*catalogmodel.MemoryItem, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
 	ret := make([]*catalogmodel.MemoryItem, 0)
-	for _, item := range r.items {
-		if !memoryItemMatches(item, query) {
-			continue
+	if err := r.table.Read(func(items map[string]*catalogmodel.MemoryItem) error {
+		for _, item := range items {
+			if !memoryItemMatches(item, query) {
+				continue
+			}
+			cloned := cloneMemoryItem(item)
+			if len(query.Vector) > 0 {
+				cloned.VectorScore = repository.CosineSimilarity(query.Vector, item.Vector)
+			}
+			ret = append(ret, cloned)
 		}
-		cloned := cloneMemoryItem(item)
-		if len(query.Vector) > 0 {
-			cloned.VectorScore = repository.CosineSimilarity(query.Vector, item.Vector)
-		}
-		ret = append(ret, cloned)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	sort.Slice(ret, func(i, j int) bool {
 		if len(query.Vector) > 0 && ret[i].VectorScore != ret[j].VectorScore {
@@ -543,102 +493,66 @@ func (r *MemoryItemRepository) Update(ctx context.Context, item *catalogmodel.Me
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	if item.WorkspaceID == "" {
-		r.mu.RLock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *catalogmodel.MemoryItem) string { return string(current.ID) })
-		if err == nil {
-			item.WorkspaceID = r.items[key].WorkspaceID
-		}
-		r.mu.RUnlock()
-		if err != nil {
-			return err
-		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *catalogmodel.MemoryItem) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneMemoryItem(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *catalogmodel.MemoryItem, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *catalogmodel.MemoryItem) string { return string(current.ID) },
+		func(current *catalogmodel.MemoryItem) common.WorkspaceID { return current.WorkspaceID },
+		cloneMemoryItem,
+	)
 }
 
 func (r *MemoryItemRepository) Delete(ctx context.Context, id common.MemoryID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryItem) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *catalogmodel.MemoryItem) string { return string(item.ID) })
 }
 
 func NewMemoryRecallTraceRepository() *MemoryRecallTraceRepository {
-	return &MemoryRecallTraceRepository{items: map[string]*catalogmodel.MemoryRecallTrace{}}
+	return newMemoryRecallTraceRepository(repository.OwnerRepositoryBinding{})
 }
 
-func (r *MemoryRecallTraceRepository) Create(ctx context.Context, item *catalogmodel.MemoryRecallTrace) error {
+func newMemoryRecallTraceRepository(binding repository.OwnerRepositoryBinding) *MemoryRecallTraceRepository {
+	return &MemoryRecallTraceRepository{
+		table:        newScopedMemTable(cloneMemoryRecallTrace),
+		ownerBinding: binding,
+	}
+}
+
+func (r *MemoryRecallTraceRepository) Create(_ context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneMemoryRecallTrace(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneMemoryRecallTrace)
 }
 
-func (r *MemoryRecallTraceRepository) Upsert(ctx context.Context, item *catalogmodel.MemoryRecallTrace) error {
+func (r *MemoryRecallTraceRepository) Upsert(_ context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.items[workspaceScopedKey(item.WorkspaceID, string(item.ID))] = cloneMemoryRecallTrace(item)
-	return nil
+	return r.table.Mutate(func(items map[string]*catalogmodel.MemoryRecallTrace) error {
+		items[workspaceScopedKey(item.WorkspaceID, string(item.ID))] = cloneMemoryRecallTrace(item)
+		return nil
+	})
 }
 
 func (r *MemoryRecallTraceRepository) Get(ctx context.Context, id common.MemoryRecallTraceID) (*catalogmodel.MemoryRecallTrace, error) {
 	if id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryRecallTrace) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneMemoryRecallTrace(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *catalogmodel.MemoryRecallTrace) string { return string(item.ID) }, cloneMemoryRecallTrace)
 }
 
 func (r *MemoryRecallTraceRepository) List(_ context.Context, query workorchprojectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	ret := make([]*catalogmodel.MemoryRecallTrace, 0)
-	for _, item := range r.items {
-		if !memoryRecallTraceMatches(item, query) {
-			continue
+	if err := r.table.Read(func(items map[string]*catalogmodel.MemoryRecallTrace) error {
+		for _, item := range items {
+			if memoryRecallTraceMatches(item, query) {
+				ret = append(ret, cloneMemoryRecallTrace(item))
+			}
 		}
-		ret = append(ret, cloneMemoryRecallTrace(item))
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	sortMemoryRecallTraces(ret)
 	var pageErr error
@@ -659,16 +573,7 @@ func (r *MemoryRecallTraceRepository) Delete(ctx context.Context, id common.Memo
 	if id == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryRecallTrace) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *catalogmodel.MemoryRecallTrace) string { return string(item.ID) })
 }
 
 func NewSkillRepository() *SkillRepository {
@@ -809,95 +714,70 @@ func (r *MCPCapabilityRepository) Update(_ context.Context, item *catalogmodel.C
 }
 
 func NewResultRepository() *ResultRepository {
-	return &ResultRepository{items: map[string]*resultmodel.Result{}}
+	return newResultRepository(repository.OwnerRepositoryBinding{})
 }
 
-func (r *ResultRepository) Create(ctx context.Context, item *resultmodel.Result) error {
+func newResultRepository(binding repository.OwnerRepositoryBinding) *ResultRepository {
+	return &ResultRepository{table: newScopedMemTable(cloneResult), ownerBinding: binding}
+}
+
+func (r *ResultRepository) Create(_ context.Context, item *resultmodel.Result) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	if item.Revision == 0 {
-		item.Revision = 1
-	}
-	r.items[key] = cloneResult(item)
-	return nil
+	return r.table.Mutate(func(items map[string]*resultmodel.Result) error {
+		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+		if _, ok := items[key]; ok {
+			return common.ErrConflict
+		}
+		if item.Revision == 0 {
+			item.Revision = 1
+		}
+		items[key] = cloneResult(item)
+		return nil
+	})
 }
 
 func (r *ResultRepository) Get(ctx context.Context, id common.ResultID) (*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Result) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneResult(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *resultmodel.Result) string { return string(item.ID) }, cloneResult)
 }
 
 func (r *ResultRepository) ListByWorkspace(_ context.Context, workspaceID common.WorkspaceID) ([]*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	items := make([]*resultmodel.Result, 0)
-	for _, item := range r.items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		items = append(items, cloneResult(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByWorkspace(
+		r.table,
+		workspaceID,
+		func(item *resultmodel.Result) string { return string(item.ID) },
+		func(item *resultmodel.Result) common.WorkspaceID { return item.WorkspaceID },
+		cloneResult,
+	)
 }
 
 func (r *ResultRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*resultmodel.Result, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *resultmodel.Result) common.RunID {
-		return item.RunID
-	}, func(item *resultmodel.Result) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*resultmodel.Result, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneResult(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *resultmodel.Result) bool { return item.RunID == runID },
+		func(item *resultmodel.Result) string { return string(item.ID) },
+		func(_ string, item *resultmodel.Result) common.WorkspaceID { return item.WorkspaceID },
+		cloneResult,
+	)
 }
 
 func (r *ResultRepository) ListForRecovery(_ context.Context, cursor string, limit int) ([]*resultmodel.Result, string, error) {
 	if limit < 1 {
 		return nil, "", common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	items := make([]*resultmodel.Result, 0, len(r.items))
-	for _, item := range r.items {
-		if item == nil || resultRecoveryKey(item) <= cursor {
-			continue
+	var items []*resultmodel.Result
+	if err := r.table.Read(func(stored map[string]*resultmodel.Result) error {
+		items = make([]*resultmodel.Result, 0, len(stored))
+		for _, item := range stored {
+			if item == nil || resultRecoveryKey(item) <= cursor {
+				continue
+			}
+			items = append(items, cloneResult(item))
 		}
-		items = append(items, cloneResult(item))
+		return nil
+	}); err != nil {
+		return nil, "", err
 	}
 	sort.Slice(items, func(i, j int) bool { return resultRecoveryKey(items[i]) < resultRecoveryKey(items[j]) })
 	next := ""
@@ -922,208 +802,112 @@ func (r *ResultRepository) Update(ctx context.Context, item *resultmodel.Result)
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	if item.WorkspaceID == "" {
-		r.mu.RLock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Result) string { return string(current.ID) })
-		if err == nil {
-			item.WorkspaceID = r.items[key].WorkspaceID
-		}
-		r.mu.RUnlock()
-		if err != nil {
-			return err
-		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Result) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneResult(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *resultmodel.Result, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *resultmodel.Result) string { return string(current.ID) },
+		func(current *resultmodel.Result) common.WorkspaceID { return current.WorkspaceID },
+		cloneResult,
+	)
 }
 
 func (r *ResultRepository) CompareAndSwap(ctx context.Context, item *resultmodel.Result, expectedRevision uint64) error {
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	if item.WorkspaceID == "" {
-		r.mu.RLock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Result) string { return string(current.ID) })
-		if err == nil {
-			item.WorkspaceID = r.items[key].WorkspaceID
+	return r.table.Mutate(func(items map[string]*resultmodel.Result) error {
+		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+		if item.WorkspaceID == "" {
+			found, err := findScopedMemoryKey(ctx, items, string(item.ID), func(current *resultmodel.Result) string { return string(current.ID) })
+			if err != nil {
+				return err
+			}
+			key = found
+			item.WorkspaceID = items[key].WorkspaceID
 		}
-		r.mu.RUnlock()
-		if err != nil {
-			return err
+		current, ok := items[key]
+		if !ok {
+			return common.ErrNotFound
 		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Result) string { return string(current.ID) })
-		if err != nil {
-			return err
+		if current.Revision != expectedRevision {
+			return common.ErrConflict
 		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	current, ok := r.items[key]
-	if !ok {
-		return common.ErrNotFound
-	}
-	if current.Revision != expectedRevision {
-		return common.ErrConflict
-	}
-	item.Revision = expectedRevision + 1
-	r.items[key] = cloneResult(item)
-	return nil
+		item.Revision = expectedRevision + 1
+		items[key] = cloneResult(item)
+		return nil
+	})
 }
 
 func (r *ResultRepository) Delete(ctx context.Context, id common.ResultID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Result) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *resultmodel.Result) string { return string(item.ID) })
 }
 
 func NewArtifactRepository() *ArtifactRepository {
-	return &ArtifactRepository{items: map[string]*resultmodel.Artifact{}}
+	return newArtifactRepository(repository.OwnerRepositoryBinding{})
 }
 
-func (r *ArtifactRepository) Create(ctx context.Context, item *resultmodel.Artifact) error {
+func newArtifactRepository(binding repository.OwnerRepositoryBinding) *ArtifactRepository {
+	return &ArtifactRepository{table: newScopedMemTable(cloneArtifact), ownerBinding: binding}
+}
+
+func (r *ArtifactRepository) Create(_ context.Context, item *resultmodel.Artifact) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneArtifact(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneArtifact)
 }
 
 func (r *ArtifactRepository) Get(ctx context.Context, id common.ArtifactID) (*resultmodel.Artifact, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Artifact) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneArtifact(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *resultmodel.Artifact) string { return string(item.ID) }, cloneArtifact)
 }
 
 func (r *ArtifactRepository) ListByWorkspace(_ context.Context, workspaceID common.WorkspaceID) ([]*resultmodel.Artifact, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return listArtifacts(r.items, func(item *resultmodel.Artifact) bool {
-		return item.WorkspaceID == workspaceID
-	}), nil
+	return scopedMemListByWorkspace(
+		r.table,
+		workspaceID,
+		func(item *resultmodel.Artifact) string { return string(item.ID) },
+		func(item *resultmodel.Artifact) common.WorkspaceID { return item.WorkspaceID },
+		cloneArtifact,
+	)
 }
 
 func (r *ArtifactRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*resultmodel.Artifact, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *resultmodel.Artifact) common.RunID {
-		return item.RunID
-	}, func(item *resultmodel.Artifact) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	return listArtifactSlice(matches), nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *resultmodel.Artifact) bool { return item.RunID == runID },
+		func(item *resultmodel.Artifact) string { return string(item.ID) },
+		func(_ string, item *resultmodel.Artifact) common.WorkspaceID { return item.WorkspaceID },
+		cloneArtifact,
+	)
 }
 
 func (r *ArtifactRepository) ListByResult(ctx context.Context, resultID common.ResultID) ([]*resultmodel.Artifact, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-	ret := make([]*resultmodel.Artifact, 0)
-	for _, item := range r.items {
-		if item.ResultID != resultID {
-			continue
-		}
-		if workspaceID != "" && item.WorkspaceID != workspaceID {
-			continue
-		}
-		matchedWorkspaces[item.WorkspaceID] = struct{}{}
-		ret = append(ret, item)
-	}
-	if workspaceID == "" && len(matchedWorkspaces) > 1 {
-		return nil, common.ErrConflict
-	}
-	return listArtifactSlice(ret), nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *resultmodel.Artifact) bool { return item.ResultID == resultID },
+		func(item *resultmodel.Artifact) string { return string(item.ID) },
+		func(_ string, item *resultmodel.Artifact) common.WorkspaceID { return item.WorkspaceID },
+		cloneArtifact,
+	)
 }
 
 func (r *ArtifactRepository) Update(ctx context.Context, item *resultmodel.Artifact) error {
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	if item.WorkspaceID == "" {
-		r.mu.RLock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Artifact) string { return string(current.ID) })
-		if err == nil {
-			item.WorkspaceID = r.items[key].WorkspaceID
-		}
-		r.mu.RUnlock()
-		if err != nil {
-			return err
-		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *resultmodel.Artifact) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneArtifact(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *resultmodel.Artifact, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *resultmodel.Artifact) string { return string(current.ID) },
+		func(current *resultmodel.Artifact) common.WorkspaceID { return current.WorkspaceID },
+		cloneArtifact,
+	)
 }
 
 func (r *ArtifactRepository) Delete(ctx context.Context, id common.ArtifactID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Artifact) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *resultmodel.Artifact) string { return string(item.ID) })
 }
 
 type EventStreamOwnerRepositorySet struct {
@@ -1460,8 +1244,7 @@ func cloneWorkspace(item *workspace.Workspace) *workspace.Workspace {
 }
 
 type GoalRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*workspace.Goal
+	table        *repository.MemTable[string, *workspace.Goal]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
@@ -1470,7 +1253,7 @@ func NewGoalRepository() *GoalRepository {
 }
 
 func newGoalRepository(binding repository.OwnerRepositoryBinding) *GoalRepository {
-	return &GoalRepository{items: map[string]*workspace.Goal{}, ownerBinding: binding}
+	return &GoalRepository{table: newScopedMemTable(cloneGoal), ownerBinding: binding}
 }
 
 func (r *GoalRepository) Create(ctx context.Context, item *workspace.Goal) error {
@@ -1480,51 +1263,24 @@ func (r *GoalRepository) Create(ctx context.Context, item *workspace.Goal) error
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneGoal(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneGoal)
 }
 
 func (r *GoalRepository) Get(ctx context.Context, id common.GoalID) (*workspace.Goal, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *workspace.Goal) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	cloned := *r.items[key]
-	return &cloned, nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *workspace.Goal) string { return string(item.ID) }, cloneGoal)
 }
 
 func (r *GoalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspace.Goal, error) {
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var items []*workspace.Goal
-	for _, item := range r.items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		cloned := *item
-		items = append(items, &cloned)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByWorkspace(
+		r.table,
+		workspaceID,
+		func(item *workspace.Goal) string { return string(item.ID) },
+		func(item *workspace.Goal) common.WorkspaceID { return item.WorkspaceID },
+		cloneGoal,
+	)
 }
 
 func (r *GoalRepository) Update(ctx context.Context, item *workspace.Goal) error {
@@ -1534,42 +1290,22 @@ func (r *GoalRepository) Update(ctx context.Context, item *workspace.Goal) error
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *workspace.Goal) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneGoal(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *workspace.Goal, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *workspace.Goal) string { return string(current.ID) },
+		func(current *workspace.Goal) common.WorkspaceID { return current.WorkspaceID },
+		cloneGoal,
+	)
 }
 
 func (r *GoalRepository) Delete(ctx context.Context, id common.GoalID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *workspace.Goal) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *workspace.Goal) string { return string(item.ID) })
 }
 
 type DoDRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*workspace.DoD
+	table        *repository.MemTable[string, *workspace.DoD]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
@@ -1578,7 +1314,7 @@ func NewDoDRepository() *DoDRepository {
 }
 
 func newDoDRepository(binding repository.OwnerRepositoryBinding) *DoDRepository {
-	return &DoDRepository{items: map[string]*workspace.DoD{}, ownerBinding: binding}
+	return &DoDRepository{table: newScopedMemTable(cloneDoD), ownerBinding: binding}
 }
 
 func (r *DoDRepository) Create(ctx context.Context, item *workspace.DoD) error {
@@ -1588,49 +1324,24 @@ func (r *DoDRepository) Create(ctx context.Context, item *workspace.DoD) error {
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneDoD(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneDoD)
 }
 
 func (r *DoDRepository) Get(ctx context.Context, id common.DoDID) (*workspace.DoD, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *workspace.DoD) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneDoD(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *workspace.DoD) string { return string(item.ID) }, cloneDoD)
 }
 
 func (r *DoDRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspace.DoD, error) {
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var items []*workspace.DoD
-	for _, item := range r.items {
-		if item.WorkspaceID != workspaceID {
-			continue
-		}
-		items = append(items, cloneDoD(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByWorkspace(
+		r.table,
+		workspaceID,
+		func(item *workspace.DoD) string { return string(item.ID) },
+		func(item *workspace.DoD) common.WorkspaceID { return item.WorkspaceID },
+		cloneDoD,
+	)
 }
 
 func (r *DoDRepository) Update(ctx context.Context, item *workspace.DoD) error {
@@ -1640,37 +1351,18 @@ func (r *DoDRepository) Update(ctx context.Context, item *workspace.DoD) error {
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *workspace.DoD) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneDoD(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *workspace.DoD, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *workspace.DoD) string { return string(current.ID) },
+		func(current *workspace.DoD) common.WorkspaceID { return current.WorkspaceID },
+		cloneDoD,
+	)
 }
 
 func (r *DoDRepository) Delete(ctx context.Context, id common.DoDID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *workspace.DoD) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *workspace.DoD) string { return string(item.ID) })
 }
 
 type memoryRunStatePreimage struct {
@@ -2293,21 +1985,20 @@ func (r *RunRepository) withRunResourceMutation(ctx context.Context, runID commo
 }
 
 type StepRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*run.Step
+	table        *repository.MemTable[string, *run.Step]
 	runs         *RunRepository
 	ownerBinding repository.RunOwnerRepositoryBinding
 }
 
 func NewStepRepository() *StepRepository {
-	return &StepRepository{items: map[string]*run.Step{}, ownerBinding: repository.NewRunOwnerRepositoryBinding()}
+	return &StepRepository{table: newScopedMemTable(cloneStep), ownerBinding: repository.NewRunOwnerRepositoryBinding()}
 }
 
 func NewRunGuardedStepRepository(runs *RunRepository) *StepRepository {
 	if runs == nil {
-		return &StepRepository{items: map[string]*run.Step{}}
+		return &StepRepository{table: newScopedMemTable(cloneStep)}
 	}
-	return &StepRepository{items: map[string]*run.Step{}, runs: runs, ownerBinding: runs.ownerBinding}
+	return &StepRepository{table: newScopedMemTable(cloneStep), runs: runs, ownerBinding: runs.ownerBinding}
 }
 
 func (r *StepRepository) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
@@ -2322,14 +2013,7 @@ func (r *StepRepository) Create(ctx context.Context, item *run.Step) error {
 		return common.ErrInvalidArgument
 	}
 	mutate := func(workspaceID common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key := workspaceScopedKey(workspaceID, string(item.ID))
-		if _, ok := r.items[key]; ok {
-			return common.ErrConflict
-		}
-		r.items[key] = cloneStep(item)
-		return nil
+		return scopedMemCreate(r.table, workspaceScopedKey(workspaceID, string(item.ID)), item, cloneStep)
 	}
 	if r.runs == nil {
 		return mutate(common.RuntimeWorkspaceIDFromContext(ctx))
@@ -2338,75 +2022,25 @@ func (r *StepRepository) Create(ctx context.Context, item *run.Step) error {
 }
 
 func (r *StepRepository) Get(ctx context.Context, id common.StepID) (*run.Step, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *run.Step) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneStep(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *run.Step) string { return string(item.ID) }, cloneStep)
 }
 
 func (r *StepRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*run.Step, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var items []*run.Step
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-	for key, item := range r.items {
-		if item.RunID != runID {
-			continue
-		}
-		itemWorkspaceID := workspaceFromScopedKey(key)
-		if workspaceID != "" && itemWorkspaceID != "" && itemWorkspaceID != workspaceID {
-			continue
-		}
-		matchedWorkspaces[itemWorkspaceID] = struct{}{}
-		items = append(items, cloneStep(item))
-	}
-	if workspaceID == "" && len(matchedWorkspaces) > 1 {
-		return nil, common.ErrConflict
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return r.listByRunWithClone(ctx, runID, cloneStep)
 }
 
 func (r *StepRepository) ListByRunSummary(ctx context.Context, runID common.RunID) ([]*run.Step, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	return r.listByRunWithClone(ctx, runID, compactStepSummary)
+}
 
-	var items []*run.Step
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-	for key, item := range r.items {
-		if item.RunID != runID {
-			continue
-		}
-		itemWorkspaceID := workspaceFromScopedKey(key)
-		if workspaceID != "" && itemWorkspaceID != "" && itemWorkspaceID != workspaceID {
-			continue
-		}
-		matchedWorkspaces[itemWorkspaceID] = struct{}{}
-		items = append(items, compactStepSummary(item))
-	}
-	if workspaceID == "" && len(matchedWorkspaces) > 1 {
-		return nil, common.ErrConflict
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+func (r *StepRepository) listByRunWithClone(ctx context.Context, runID common.RunID, clone func(*run.Step) *run.Step) ([]*run.Step, error) {
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *run.Step) bool { return item.RunID == runID },
+		func(item *run.Step) string { return string(item.ID) },
+		func(key string, _ *run.Step) common.WorkspaceID { return workspaceFromScopedKey(key) },
+		clone,
+	)
 }
 
 func (r *StepRepository) Update(ctx context.Context, item *run.Step) error {
@@ -2414,26 +2048,23 @@ func (r *StepRepository) Update(ctx context.Context, item *run.Step) error {
 		return common.ErrInvalidArgument
 	}
 	if item.RunID == "" {
-		r.mu.RLock()
-		_, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *run.Step) string { return string(current.ID) })
-		r.mu.RUnlock()
-		if err != nil {
+		if _, err := scopedMemGet(ctx, r.table, string(item.ID), func(current *run.Step) string { return string(current.ID) }, cloneStep); err != nil {
 			return err
 		}
 		return common.ErrInvalidArgument
 	}
 	mutate := func(_ common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *run.Step) string { return string(current.ID) })
-		if err != nil {
-			return err
-		}
-		if r.items[key].RunID != item.RunID {
-			return common.ErrConflict
-		}
-		r.items[key] = cloneStep(item)
-		return nil
+		return r.table.Mutate(func(items map[string]*run.Step) error {
+			key, err := findScopedMemoryKey(ctx, items, string(item.ID), func(current *run.Step) string { return string(current.ID) })
+			if err != nil {
+				return err
+			}
+			if items[key].RunID != item.RunID {
+				return common.ErrConflict
+			}
+			items[key] = cloneStep(item)
+			return nil
+		})
 	}
 	if r.runs == nil {
 		return mutate("")
@@ -2450,17 +2081,17 @@ func (r *StepRepository) Delete(ctx context.Context, id common.StepID) error {
 		return err
 	}
 	mutate := func(_ common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *run.Step) string { return string(item.ID) })
-		if err != nil {
-			return err
-		}
-		if r.items[key].RunID != current.RunID {
-			return common.ErrConflict
-		}
-		delete(r.items, key)
-		return nil
+		return r.table.Mutate(func(items map[string]*run.Step) error {
+			key, findErr := findScopedMemoryKey(ctx, items, string(id), func(item *run.Step) string { return string(item.ID) })
+			if findErr != nil {
+				return findErr
+			}
+			if items[key].RunID != current.RunID {
+				return common.ErrConflict
+			}
+			delete(items, key)
+			return nil
+		})
 	}
 	if r.runs == nil {
 		return mutate("")
@@ -2469,374 +2100,181 @@ func (r *StepRepository) Delete(ctx context.Context, id common.StepID) error {
 }
 
 type ToolCallRepository struct {
-	mu    sync.RWMutex
-	items map[string]*runtimeevidencemodel.ToolCall
+	table *repository.MemTable[string, *runtimeevidencemodel.ToolCall]
 }
 
 func NewToolCallRepository() *ToolCallRepository {
-	return &ToolCallRepository{items: map[string]*runtimeevidencemodel.ToolCall{}}
+	return &ToolCallRepository{table: newScopedMemTable(cloneToolCall)}
 }
 
 func (r *ToolCallRepository) Create(_ context.Context, item *runtimeevidencemodel.ToolCall) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneToolCall(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneToolCall)
 }
 
 func (r *ToolCallRepository) Get(ctx context.Context, id common.ToolCallID) (*runtimeevidencemodel.ToolCall, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.ToolCall) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneToolCall(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *runtimeevidencemodel.ToolCall) string { return string(item.ID) }, cloneToolCall)
 }
 
 func (r *ToolCallRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.ToolCall, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *runtimeevidencemodel.ToolCall) common.RunID {
-		return item.RunID
-	}, func(item *runtimeevidencemodel.ToolCall) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.ToolCall, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneToolCall(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.ToolCall) bool { return item.RunID == runID },
+		func(item *runtimeevidencemodel.ToolCall) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.ToolCall) common.WorkspaceID { return item.WorkspaceID },
+		cloneToolCall,
+	)
 }
 
 func (r *ToolCallRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.ToolCall, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := stepScopedListHasConflict(ctx, r.items, stepID, func(item *runtimeevidencemodel.ToolCall) common.StepID {
-		return item.StepID
-	}, func(item *runtimeevidencemodel.ToolCall) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.ToolCall, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneToolCall(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.ToolCall) bool { return item.StepID == stepID },
+		func(item *runtimeevidencemodel.ToolCall) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.ToolCall) common.WorkspaceID { return item.WorkspaceID },
+		cloneToolCall,
+	)
 }
 
 func (r *ToolCallRepository) Update(ctx context.Context, item *runtimeevidencemodel.ToolCall) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *runtimeevidencemodel.ToolCall) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneToolCall(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *runtimeevidencemodel.ToolCall, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *runtimeevidencemodel.ToolCall) string { return string(current.ID) },
+		func(current *runtimeevidencemodel.ToolCall) common.WorkspaceID { return current.WorkspaceID },
+		cloneToolCall,
+	)
 }
 
 func (r *ToolCallRepository) Delete(ctx context.Context, id common.ToolCallID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.ToolCall) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *runtimeevidencemodel.ToolCall) string { return string(item.ID) })
 }
 
 type PatchRepository struct {
-	mu    sync.RWMutex
-	items map[string]*runtimeevidencemodel.Patch
+	table *repository.MemTable[string, *runtimeevidencemodel.Patch]
+}
+
+func clonePatchPtr(item *runtimeevidencemodel.Patch) *runtimeevidencemodel.Patch {
+	return repository.ClonePatch(item)
 }
 
 func NewPatchRepository() *PatchRepository {
-	return &PatchRepository{items: map[string]*runtimeevidencemodel.Patch{}}
+	return &PatchRepository{table: newScopedMemTable(clonePatchPtr)}
 }
 
 func (r *PatchRepository) Create(_ context.Context, item *runtimeevidencemodel.Patch) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	cloned := clonePatch(item)
-	r.items[key] = &cloned
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, clonePatchPtr)
 }
 
 func (r *PatchRepository) Get(ctx context.Context, id common.PatchID) (*runtimeevidencemodel.Patch, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.Patch) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	cloned := clonePatch(r.items[key])
-	return &cloned, nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *runtimeevidencemodel.Patch) string { return string(item.ID) }, clonePatchPtr)
 }
 
 func (r *PatchRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.Patch, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *runtimeevidencemodel.Patch) common.RunID {
-		return item.RunID
-	}, func(item *runtimeevidencemodel.Patch) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.Patch, 0, len(matches))
-	for _, item := range matches {
-		cloned := clonePatch(item)
-		items = append(items, &cloned)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.Patch) bool { return item.RunID == runID },
+		func(item *runtimeevidencemodel.Patch) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.Patch) common.WorkspaceID { return item.WorkspaceID },
+		clonePatchPtr,
+	)
 }
 
 func (r *PatchRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.Patch, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := stepScopedListHasConflict(ctx, r.items, stepID, func(item *runtimeevidencemodel.Patch) common.StepID {
-		return item.StepID
-	}, func(item *runtimeevidencemodel.Patch) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.Patch, 0, len(matches))
-	for _, item := range matches {
-		cloned := clonePatch(item)
-		items = append(items, &cloned)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.Patch) bool { return item.StepID == stepID },
+		func(item *runtimeevidencemodel.Patch) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.Patch) common.WorkspaceID { return item.WorkspaceID },
+		clonePatchPtr,
+	)
 }
 
 func (r *PatchRepository) Update(ctx context.Context, item *runtimeevidencemodel.Patch) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *runtimeevidencemodel.Patch) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	cloned := clonePatch(item)
-	r.items[key] = &cloned
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *runtimeevidencemodel.Patch, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *runtimeevidencemodel.Patch) string { return string(current.ID) },
+		func(current *runtimeevidencemodel.Patch) common.WorkspaceID { return current.WorkspaceID },
+		clonePatchPtr,
+	)
 }
 
 func (r *PatchRepository) Delete(ctx context.Context, id common.PatchID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.Patch) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *runtimeevidencemodel.Patch) string { return string(item.ID) })
 }
 
 type ValidationResultRepository struct {
-	mu    sync.RWMutex
-	items map[string]*runtimeevidencemodel.ValidationResult
+	table *repository.MemTable[string, *runtimeevidencemodel.ValidationResult]
 }
 
 func NewValidationResultRepository() *ValidationResultRepository {
-	return &ValidationResultRepository{items: map[string]*runtimeevidencemodel.ValidationResult{}}
+	return &ValidationResultRepository{table: newScopedMemTable(cloneValidationResult)}
 }
 
 func (r *ValidationResultRepository) Create(_ context.Context, item *runtimeevidencemodel.ValidationResult) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	r.items[key] = cloneValidationResult(item)
-	return nil
+	return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneValidationResult)
 }
 
 func (r *ValidationResultRepository) Get(ctx context.Context, id common.ValidationResultID) (*runtimeevidencemodel.ValidationResult, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.ValidationResult) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneValidationResult(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *runtimeevidencemodel.ValidationResult) string { return string(item.ID) }, cloneValidationResult)
 }
 
 func (r *ValidationResultRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.ValidationResult, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *runtimeevidencemodel.ValidationResult) common.RunID {
-		return item.RunID
-	}, func(item *runtimeevidencemodel.ValidationResult) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.ValidationResult, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneValidationResult(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.ValidationResult) bool { return item.RunID == runID },
+		func(item *runtimeevidencemodel.ValidationResult) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.ValidationResult) common.WorkspaceID {
+			return item.WorkspaceID
+		},
+		cloneValidationResult,
+	)
 }
 
 func (r *ValidationResultRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.ValidationResult, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := stepScopedListHasConflict(ctx, r.items, stepID, func(item *runtimeevidencemodel.ValidationResult) common.StepID {
-		return item.StepID
-	}, func(item *runtimeevidencemodel.ValidationResult) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*runtimeevidencemodel.ValidationResult, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneValidationResult(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *runtimeevidencemodel.ValidationResult) bool { return item.StepID == stepID },
+		func(item *runtimeevidencemodel.ValidationResult) string { return string(item.ID) },
+		func(_ string, item *runtimeevidencemodel.ValidationResult) common.WorkspaceID {
+			return item.WorkspaceID
+		},
+		cloneValidationResult,
+	)
 }
 
 func (r *ValidationResultRepository) Update(ctx context.Context, item *runtimeevidencemodel.ValidationResult) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *runtimeevidencemodel.ValidationResult) string {
-			return string(current.ID)
-		})
-		if err != nil {
-			return err
-		}
-		key = found
-		item.WorkspaceID = r.items[key].WorkspaceID
-	}
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	r.items[key] = cloneValidationResult(item)
-	return nil
+	return scopedMemUpdate(
+		ctx, r.table, string(item.ID), item.WorkspaceID,
+		func(target *runtimeevidencemodel.ValidationResult, ws common.WorkspaceID) { target.WorkspaceID = ws },
+		item,
+		func(current *runtimeevidencemodel.ValidationResult) string { return string(current.ID) },
+		func(current *runtimeevidencemodel.ValidationResult) common.WorkspaceID { return current.WorkspaceID },
+		cloneValidationResult,
+	)
 }
 
 func (r *ValidationResultRepository) Delete(ctx context.Context, id common.ValidationResultID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *runtimeevidencemodel.ValidationResult) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.items, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *runtimeevidencemodel.ValidationResult) string { return string(item.ID) })
 }
 
 type RuntimeCheckpointRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*run.RuntimeCheckpoint
+	table        *repository.MemTable[string, *run.RuntimeCheckpoint]
 	runs         *RunRepository
 	ownerBinding repository.RunOwnerRepositoryBinding
 }
 
 func NewRuntimeCheckpointRepository() *RuntimeCheckpointRepository {
-	return &RuntimeCheckpointRepository{items: map[string]*run.RuntimeCheckpoint{}, ownerBinding: repository.NewRunOwnerRepositoryBinding()}
+	return &RuntimeCheckpointRepository{table: newScopedMemTable(cloneRuntimeCheckpoint), ownerBinding: repository.NewRunOwnerRepositoryBinding()}
 }
 
 func NewRunGuardedRuntimeCheckpointRepository(runs *RunRepository) *RuntimeCheckpointRepository {
 	if runs == nil {
-		return &RuntimeCheckpointRepository{items: map[string]*run.RuntimeCheckpoint{}}
+		return &RuntimeCheckpointRepository{table: newScopedMemTable(cloneRuntimeCheckpoint)}
 	}
-	return &RuntimeCheckpointRepository{items: map[string]*run.RuntimeCheckpoint{}, runs: runs, ownerBinding: runs.ownerBinding}
+	return &RuntimeCheckpointRepository{table: newScopedMemTable(cloneRuntimeCheckpoint), runs: runs, ownerBinding: runs.ownerBinding}
 }
 
 func (r *RuntimeCheckpointRepository) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
@@ -2851,17 +2289,10 @@ func (r *RuntimeCheckpointRepository) Create(ctx context.Context, item *run.Runt
 		return common.ErrInvalidArgument
 	}
 	mutate := func(workspaceID common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
 		if item.WorkspaceID != workspaceID {
 			return common.ErrConflict
 		}
-		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-		if _, ok := r.items[key]; ok {
-			return common.ErrConflict
-		}
-		r.items[key] = cloneRuntimeCheckpoint(item)
-		return nil
+		return scopedMemCreate(r.table, workspaceScopedKey(item.WorkspaceID, string(item.ID)), item, cloneRuntimeCheckpoint)
 	}
 	if r.runs == nil {
 		return mutate(item.WorkspaceID)
@@ -2870,40 +2301,17 @@ func (r *RuntimeCheckpointRepository) Create(ctx context.Context, item *run.Runt
 }
 
 func (r *RuntimeCheckpointRepository) Get(ctx context.Context, id common.CheckpointID) (*run.RuntimeCheckpoint, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *run.RuntimeCheckpoint) string {
-		return string(item.ID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cloneRuntimeCheckpoint(r.items[key]), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *run.RuntimeCheckpoint) string { return string(item.ID) }, cloneRuntimeCheckpoint)
 }
 
 func (r *RuntimeCheckpointRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*run.RuntimeCheckpoint, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	matches, conflict := runScopedListHasConflict(ctx, r.items, runID, func(item *run.RuntimeCheckpoint) common.RunID {
-		return item.RunID
-	}, func(item *run.RuntimeCheckpoint) common.WorkspaceID {
-		return item.WorkspaceID
-	})
-	if conflict {
-		return nil, common.ErrConflict
-	}
-	items := make([]*run.RuntimeCheckpoint, 0, len(matches))
-	for _, item := range matches {
-		items = append(items, cloneRuntimeCheckpoint(item))
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return string(items[i].ID) < string(items[j].ID)
-	})
-	if len(items) == 0 {
-		return nil, nil
-	}
-	return items, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *run.RuntimeCheckpoint) bool { return item.RunID == runID },
+		func(item *run.RuntimeCheckpoint) string { return string(item.ID) },
+		func(_ string, item *run.RuntimeCheckpoint) common.WorkspaceID { return item.WorkspaceID },
+		cloneRuntimeCheckpoint,
+	)
 }
 
 func (r *RuntimeCheckpointRepository) Update(ctx context.Context, item *run.RuntimeCheckpoint) error {
@@ -2911,38 +2319,35 @@ func (r *RuntimeCheckpointRepository) Update(ctx context.Context, item *run.Runt
 		return common.ErrInvalidArgument
 	}
 	if item.RunID == "" {
-		r.mu.RLock()
-		_, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *run.RuntimeCheckpoint) string { return string(current.ID) })
-		r.mu.RUnlock()
-		if err != nil {
+		if _, err := scopedMemGet(ctx, r.table, string(item.ID), func(current *run.RuntimeCheckpoint) string { return string(current.ID) }, cloneRuntimeCheckpoint); err != nil {
 			return err
 		}
 		return common.ErrInvalidArgument
 	}
 	mutate := func(workspaceID common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-		if item.WorkspaceID == "" {
-			found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *run.RuntimeCheckpoint) string { return string(current.ID) })
-			if err != nil {
-				return err
+		return r.table.Mutate(func(items map[string]*run.RuntimeCheckpoint) error {
+			key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+			if item.WorkspaceID == "" {
+				found, err := findScopedMemoryKey(ctx, items, string(item.ID), func(current *run.RuntimeCheckpoint) string { return string(current.ID) })
+				if err != nil {
+					return err
+				}
+				key = found
+				item.WorkspaceID = items[key].WorkspaceID
 			}
-			key = found
-			item.WorkspaceID = r.items[key].WorkspaceID
-		}
-		current, ok := r.items[key]
-		if !ok {
-			return common.ErrNotFound
-		}
-		if current.RunID != item.RunID {
-			return common.ErrConflict
-		}
-		if item.WorkspaceID != "" && item.WorkspaceID != workspaceID {
-			return common.ErrConflict
-		}
-		r.items[key] = cloneRuntimeCheckpoint(item)
-		return nil
+			current, ok := items[key]
+			if !ok {
+				return common.ErrNotFound
+			}
+			if current.RunID != item.RunID {
+				return common.ErrConflict
+			}
+			if item.WorkspaceID != "" && item.WorkspaceID != workspaceID {
+				return common.ErrConflict
+			}
+			items[key] = cloneRuntimeCheckpoint(item)
+			return nil
+		})
 	}
 	if r.runs == nil {
 		return mutate(item.WorkspaceID)
@@ -2959,17 +2364,17 @@ func (r *RuntimeCheckpointRepository) Delete(ctx context.Context, id common.Chec
 		return err
 	}
 	mutate := func(_ common.WorkspaceID) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *run.RuntimeCheckpoint) string { return string(item.ID) })
-		if err != nil {
-			return err
-		}
-		if r.items[key].RunID != current.RunID {
-			return common.ErrConflict
-		}
-		delete(r.items, key)
-		return nil
+		return r.table.Mutate(func(items map[string]*run.RuntimeCheckpoint) error {
+			key, findErr := findScopedMemoryKey(ctx, items, string(id), func(item *run.RuntimeCheckpoint) string { return string(item.ID) })
+			if findErr != nil {
+				return findErr
+			}
+			if items[key].RunID != current.RunID {
+				return common.ErrConflict
+			}
+			delete(items, key)
+			return nil
+		})
 	}
 	if r.runs == nil {
 		return mutate("")
@@ -2978,255 +2383,154 @@ func (r *RuntimeCheckpointRepository) Delete(ctx context.Context, id common.Chec
 }
 
 type DecisionTicketRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*governancemodel.Ticket
+	table        *repository.MemTable[string, *governancemodel.Ticket]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
 func NewDecisionTicketRepository() *DecisionTicketRepository {
-	return &DecisionTicketRepository{items: map[string]*governancemodel.Ticket{}}
+	return newDecisionTicketRepository(repository.OwnerRepositoryBinding{})
+}
+
+func newDecisionTicketRepository(binding repository.OwnerRepositoryBinding) *DecisionTicketRepository {
+	return &DecisionTicketRepository{table: newScopedMemTable(cloneDecisionTicket), ownerBinding: binding}
 }
 
 func (r *DecisionTicketRepository) Create(_ context.Context, item *governancemodel.Ticket) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = now
-	}
-	if strings.TrimSpace(item.UpdatedAt) == "" {
-		item.UpdatedAt = item.CreatedAt
-	}
-	if item.IsContractChange() && (item.ValidateContractChange() != nil || len(item.ContractChangeRevisions) != 1) {
-		return common.ErrInvalidArgument
-	}
-	r.items[key] = cloneDecisionTicket(item)
-	return nil
+	return r.table.Mutate(func(items map[string]*governancemodel.Ticket) error {
+		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+		if _, ok := items[key]; ok {
+			return common.ErrConflict
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = now
+		}
+		if strings.TrimSpace(item.UpdatedAt) == "" {
+			item.UpdatedAt = item.CreatedAt
+		}
+		if item.IsContractChange() && (item.ValidateContractChange() != nil || len(item.ContractChangeRevisions) != 1) {
+			return common.ErrInvalidArgument
+		}
+		items[key] = cloneDecisionTicket(item)
+		return nil
+	})
 }
 
 func (r *DecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if key, scoped := runtimeWorkspaceScopedKey(ctx, string(id)); scoped {
-		item, ok := r.items[key]
-		if !ok {
-			return nil, common.ErrNotFound
-		}
-		return cloneDecisionTicket(item), nil
-	}
-	var ret *governancemodel.Ticket
-	for _, item := range r.items {
-		if item.ID != id {
-			continue
-		}
-		if ret != nil {
-			return nil, common.ErrConflict
-		}
-		ret = item
-	}
-	if ret == nil {
-		return nil, common.ErrNotFound
-	}
-	return cloneDecisionTicket(ret), nil
+	return scopedMemGet(ctx, r.table, string(id), func(item *governancemodel.Ticket) string { return string(item.ID) }, cloneDecisionTicket)
 }
 
 func (r *DecisionTicketRepository) List(_ context.Context) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for key := range r.items {
-		ids = append(ids, key)
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Ticket, 0, len(ids))
-	for _, key := range ids {
-		ret = append(ret, cloneDecisionTicket(r.items[key]))
-	}
-	return ret, nil
+	return scopedMemListSortedByKey(r.table, nil, false, "", cloneDecisionTicket)
 }
 
 func (r *DecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-	for key, item := range r.items {
-		if item.RunID == runID {
-			if workspaceID != "" && item.WorkspaceID != workspaceID {
-				continue
+	return scopedMemListSortedByKey(
+		r.table,
+		func(_ string, item *governancemodel.Ticket) (common.WorkspaceID, bool) {
+			if item.RunID != runID || (workspaceID != "" && item.WorkspaceID != workspaceID) {
+				return "", false
 			}
-			matchedWorkspaces[item.WorkspaceID] = struct{}{}
-			ids = append(ids, key)
-		}
-	}
-	if workspaceID == "" && len(matchedWorkspaces) > 1 {
-		return nil, common.ErrConflict
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Ticket, 0, len(ids))
-	for _, key := range ids {
-		ret = append(ret, cloneDecisionTicket(r.items[key]))
-	}
-	return ret, nil
+			return item.WorkspaceID, true
+		},
+		workspaceID == "",
+		workspaceID,
+		cloneDecisionTicket,
+	)
 }
 
 func (r *DecisionTicketRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for key, item := range r.items {
-		if item.WorkspaceID == workspaceID {
-			ids = append(ids, key)
-		}
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Ticket, 0, len(ids))
-	for _, key := range ids {
-		ret = append(ret, cloneDecisionTicket(r.items[key]))
-	}
-	return ret, nil
+	return scopedMemListSortedByKey(
+		r.table,
+		func(_ string, item *governancemodel.Ticket) (common.WorkspaceID, bool) {
+			return item.WorkspaceID, item.WorkspaceID == workspaceID
+		},
+		false,
+		"",
+		cloneDecisionTicket,
+	)
 }
 
 func (r *DecisionTicketRepository) Update(ctx context.Context, item *governancemodel.Ticket) error {
-	if item.WorkspaceID == "" {
-		current, err := r.Get(ctx, item.ID)
-		if err != nil {
-			return err
-		}
-		item.WorkspaceID = current.WorkspaceID
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-	if item.WorkspaceID == "" {
-		if scopedKey, scoped := runtimeWorkspaceScopedKey(ctx, string(item.ID)); scoped {
-			key = scopedKey
-		} else {
-			var found string
-			for currentKey, current := range r.items {
-				if current.ID != item.ID {
-					continue
-				}
-				if found != "" {
-					return common.ErrConflict
-				}
-				found = currentKey
-			}
-			if found == "" {
-				return common.ErrNotFound
+	return r.table.Mutate(func(items map[string]*governancemodel.Ticket) error {
+		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+		if item.WorkspaceID == "" {
+			found, err := findScopedMemoryKey(ctx, items, string(item.ID), func(current *governancemodel.Ticket) string { return string(current.ID) })
+			if err != nil {
+				return err
 			}
 			key = found
-			item.WorkspaceID = r.items[key].WorkspaceID
+			item.WorkspaceID = items[key].WorkspaceID
 		}
-	}
-	if current, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	} else if current.IsContractChange() || item.IsContractChange() {
-		if err := governancemodel.ValidateContractChangeAppend(current, item); err != nil {
-			return err
+		current, ok := items[key]
+		if !ok {
+			return common.ErrNotFound
 		}
-	}
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = r.items[key].CreatedAt
-	}
-	item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	r.items[key] = cloneDecisionTicket(item)
-	return nil
+		if current.IsContractChange() || item.IsContractChange() {
+			if err := governancemodel.ValidateContractChangeAppend(current, item); err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = current.CreatedAt
+		}
+		item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		items[key] = cloneDecisionTicket(item)
+		return nil
+	})
 }
 
 func (r *DecisionTicketRepository) Delete(ctx context.Context, id common.TicketID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if key, scoped := runtimeWorkspaceScopedKey(ctx, string(id)); scoped {
-		if _, ok := r.items[key]; !ok {
-			return common.ErrNotFound
-		}
-		delete(r.items, key)
-		return nil
-	}
-	var found string
-	for key, item := range r.items {
-		if item.ID != id {
-			continue
-		}
-		if found != "" {
-			return common.ErrConflict
-		}
-		found = key
-	}
-	if found == "" {
-		return common.ErrNotFound
-	}
-	delete(r.items, found)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(id), func(item *governancemodel.Ticket) string { return string(item.ID) })
 }
 
 type DecisionResolutionRepository struct {
-	mu           sync.RWMutex
-	byTicket     map[string]*governancemodel.Resolution
+	table        *repository.MemTable[string, *governancemodel.Resolution]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
-func NewDecisionResolutionRepository() *DecisionResolutionRepository {
-	return &DecisionResolutionRepository{byTicket: map[string]*governancemodel.Resolution{}}
-}
-
-func (r *DecisionResolutionRepository) Create(ctx context.Context, item *governancemodel.Resolution) error {
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workspaceScopedKey(workspaceID, string(item.TicketID))
-	if _, ok := r.byTicket[key]; ok {
-		return common.ErrConflict
+func cloneResolutionPtr(item *governancemodel.Resolution) *governancemodel.Resolution {
+	if item == nil {
+		return nil
 	}
 	cloned := *item
 	cloned.Payload = item.Payload.Clone()
-	r.byTicket[key] = &cloned
-	return nil
+	return &cloned
+}
+
+func NewDecisionResolutionRepository() *DecisionResolutionRepository {
+	return newDecisionResolutionRepository(repository.OwnerRepositoryBinding{})
+}
+
+func newDecisionResolutionRepository(binding repository.OwnerRepositoryBinding) *DecisionResolutionRepository {
+	return &DecisionResolutionRepository{table: newScopedMemTable(cloneResolutionPtr), ownerBinding: binding}
+}
+
+func (r *DecisionResolutionRepository) Create(ctx context.Context, item *governancemodel.Resolution) error {
+	key := workspaceScopedKey(common.RuntimeWorkspaceIDFromContext(ctx), string(item.TicketID))
+	return scopedMemCreate(r.table, key, item, cloneResolutionPtr)
 }
 
 func (r *DecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *governancemodel.Resolution) string {
-		return string(item.TicketID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	cloned := *r.byTicket[key]
-	cloned.Payload = cloned.Payload.Clone()
-	return &cloned, nil
+	return scopedMemGet(ctx, r.table, string(ticketID), func(item *governancemodel.Resolution) string { return string(item.TicketID) }, cloneResolutionPtr)
 }
 
 func (r *DecisionResolutionRepository) DeleteByTicketID(ctx context.Context, ticketID common.TicketID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *governancemodel.Resolution) string {
-		return string(item.TicketID)
-	})
-	if err != nil {
-		return err
-	}
-	delete(r.byTicket, key)
-	return nil
+	return scopedMemDelete(ctx, r.table, string(ticketID), func(item *governancemodel.Resolution) string { return string(item.TicketID) })
 }
 
 type ApprovalRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*governancemodel.Approval
+	table        *repository.MemTable[string, *governancemodel.Approval]
 	ownerBinding repository.OwnerRepositoryBinding
+}
+
+func cloneApprovalPtr(item *governancemodel.Approval) *governancemodel.Approval {
+	if item == nil {
+		return nil
+	}
+	cloned := cloneApproval(item)
+	return &cloned
 }
 
 type DecisionOwnerRepositorySet struct {
@@ -3238,8 +2542,8 @@ type DecisionOwnerRepositorySet struct {
 func NewDecisionOwnerRepositorySet() DecisionOwnerRepositorySet {
 	binding := repository.NewDecisionOwnerRepositoryBinding()
 	return DecisionOwnerRepositorySet{
-		Tickets:     &DecisionTicketRepository{items: map[string]*governancemodel.Ticket{}, ownerBinding: binding},
-		Resolutions: &DecisionResolutionRepository{byTicket: map[string]*governancemodel.Resolution{}, ownerBinding: binding},
+		Tickets:     newDecisionTicketRepository(binding),
+		Resolutions: newDecisionResolutionRepository(binding),
 		binding:     binding,
 	}
 }
@@ -3269,7 +2573,7 @@ type ApprovalOwnerRepositorySet struct {
 func NewApprovalOwnerRepositorySet() ApprovalOwnerRepositorySet {
 	binding := repository.NewApprovalOwnerRepositoryBinding()
 	return ApprovalOwnerRepositorySet{
-		Approvals: &ApprovalRepository{items: map[string]*governancemodel.Approval{}, ownerBinding: binding},
+		Approvals: newApprovalRepository(binding),
 		binding:   binding,
 	}
 }
@@ -3310,7 +2614,11 @@ func (r *ApprovalRepository) OwnerRepositoryBinding() repository.OwnerRepository
 }
 
 func NewApprovalRepository() *ApprovalRepository {
-	return &ApprovalRepository{items: map[string]*governancemodel.Approval{}}
+	return newApprovalRepository(repository.OwnerRepositoryBinding{})
+}
+
+func newApprovalRepository(binding repository.OwnerRepositoryBinding) *ApprovalRepository {
+	return &ApprovalRepository{table: newScopedMemTable(cloneApprovalPtr), ownerBinding: binding}
 }
 
 func approvalScopedKey(workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) string {
@@ -3324,43 +2632,47 @@ func (r *ApprovalRepository) Create(ctx context.Context, item *governancemodel.A
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := approvalScopedKey(item.WorkspaceID, item.RunID, item.ID)
-	if _, ok := r.items[key]; ok {
-		return common.ErrConflict
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = now
-	}
-	if strings.TrimSpace(item.UpdatedAt) == "" {
-		item.UpdatedAt = item.CreatedAt
-	}
-	cloned := cloneApproval(item)
-	r.items[key] = &cloned
-	return nil
+	return r.table.Mutate(func(items map[string]*governancemodel.Approval) error {
+		key := approvalScopedKey(item.WorkspaceID, item.RunID, item.ID)
+		if _, ok := items[key]; ok {
+			return common.ErrConflict
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = now
+		}
+		if strings.TrimSpace(item.UpdatedAt) == "" {
+			item.UpdatedAt = item.CreatedAt
+		}
+		items[key] = cloneApprovalPtr(item)
+		return nil
+	})
 }
 
 func (r *ApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
 	var ret *governancemodel.Approval
-	for _, item := range r.items {
-		if item.ID != id || (workspaceID != "" && item.WorkspaceID != workspaceID) {
-			continue
+	err := r.table.Read(func(items map[string]*governancemodel.Approval) error {
+		var matched *governancemodel.Approval
+		for _, item := range items {
+			if item.ID != id || (workspaceID != "" && item.WorkspaceID != workspaceID) {
+				continue
+			}
+			if matched != nil {
+				return common.ErrConflict
+			}
+			matched = item
 		}
-		if ret != nil {
-			return nil, common.ErrConflict
+		if matched == nil {
+			return common.ErrNotFound
 		}
-		ret = item
+		ret = cloneApprovalPtr(matched)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if ret == nil {
-		return nil, common.ErrNotFound
-	}
-	cloned := cloneApproval(ret)
-	return &cloned, nil
+	return ret, nil
 }
 
 func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*governancemodel.Approval, error) {
@@ -3370,61 +2682,39 @@ func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.W
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[approvalScopedKey(workspaceID, runID, id)]
-	if !ok {
-		return nil, common.ErrNotFound
+	var ret *governancemodel.Approval
+	err := r.table.Read(func(items map[string]*governancemodel.Approval) error {
+		item, ok := items[approvalScopedKey(workspaceID, runID, id)]
+		if !ok {
+			return common.ErrNotFound
+		}
+		ret = cloneApprovalPtr(item)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	cloned := cloneApproval(item)
-	return &cloned, nil
+	return ret, nil
 }
 
 func (r *ApprovalRepository) List(_ context.Context) ([]*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for key := range r.items {
-		ids = append(ids, key)
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Approval, 0, len(ids))
-	for _, key := range ids {
-		cloned := cloneApproval(r.items[key])
-		ret = append(ret, &cloned)
-	}
-	return ret, nil
+	return scopedMemListSortedByKey(r.table, nil, false, "", cloneApprovalPtr)
 }
 
 func (r *ApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-	for key, item := range r.items {
-		if item.RunID == runID {
-			if workspaceID != "" && item.WorkspaceID != workspaceID {
-				continue
+	return scopedMemListSortedByKey(
+		r.table,
+		func(_ string, item *governancemodel.Approval) (common.WorkspaceID, bool) {
+			if item.RunID != runID || (workspaceID != "" && item.WorkspaceID != workspaceID) {
+				return "", false
 			}
-			matchedWorkspaces[item.WorkspaceID] = struct{}{}
-			ids = append(ids, key)
-		}
-	}
-	if workspaceID == "" && len(matchedWorkspaces) > 1 {
-		return nil, common.ErrConflict
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Approval, 0, len(ids))
-	for _, key := range ids {
-		cloned := cloneApproval(r.items[key])
-		ret = append(ret, &cloned)
-	}
-	return ret, nil
+			return item.WorkspaceID, true
+		},
+		workspaceID == "",
+		workspaceID,
+		cloneApprovalPtr,
+	)
 }
 
 func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*governancemodel.Approval, error) {
@@ -3434,20 +2724,15 @@ func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID com
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	ret := make([]*governancemodel.Approval, 0)
-	for _, item := range r.items {
-		if item.WorkspaceID == workspaceID && item.RunID == runID {
-			cloned := cloneApproval(item)
-			ret = append(ret, &cloned)
-		}
-	}
-	sort.Slice(ret, func(i, j int) bool { return string(ret[i].ID) < string(ret[j].ID) })
-	if len(ret) == 0 {
-		return nil, nil
-	}
-	return ret, nil
+	return scopedMemListByMatch(
+		ctx, r.table,
+		func(item *governancemodel.Approval) bool {
+			return item.WorkspaceID == workspaceID && item.RunID == runID
+		},
+		func(item *governancemodel.Approval) string { return string(item.ID) },
+		func(_ string, item *governancemodel.Approval) common.WorkspaceID { return item.WorkspaceID },
+		cloneApprovalPtr,
+	)
 }
 
 func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
@@ -3457,23 +2742,15 @@ func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID 
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for key, item := range r.items {
-		if item.WorkspaceID == workspaceID {
-			ids = append(ids, key)
-		}
-	}
-	sort.Strings(ids)
-
-	ret := make([]*governancemodel.Approval, 0, len(ids))
-	for _, key := range ids {
-		cloned := cloneApproval(r.items[key])
-		ret = append(ret, &cloned)
-	}
-	return ret, nil
+	return scopedMemListSortedByKey(
+		r.table,
+		func(_ string, item *governancemodel.Approval) (common.WorkspaceID, bool) {
+			return item.WorkspaceID, item.WorkspaceID == workspaceID
+		},
+		false,
+		"",
+		cloneApprovalPtr,
+	)
 }
 
 func (r *ApprovalRepository) Update(ctx context.Context, item *governancemodel.Approval) error {
@@ -3483,19 +2760,19 @@ func (r *ApprovalRepository) Update(ctx context.Context, item *governancemodel.A
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := approvalScopedKey(item.WorkspaceID, item.RunID, item.ID)
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	if strings.TrimSpace(item.CreatedAt) == "" {
-		item.CreatedAt = r.items[key].CreatedAt
-	}
-	item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	cloned := cloneApproval(item)
-	r.items[key] = &cloned
-	return nil
+	return r.table.Mutate(func(items map[string]*governancemodel.Approval) error {
+		key := approvalScopedKey(item.WorkspaceID, item.RunID, item.ID)
+		current, ok := items[key]
+		if !ok {
+			return common.ErrNotFound
+		}
+		if strings.TrimSpace(item.CreatedAt) == "" {
+			item.CreatedAt = current.CreatedAt
+		}
+		item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		items[key] = cloneApprovalPtr(item)
+		return nil
+	})
 }
 
 func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) error {
@@ -3505,35 +2782,35 @@ func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID commo
 	if err := validateRuntimeWorkspaceScope(ctx, workspaceID); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := approvalScopedKey(workspaceID, runID, id)
-	if _, ok := r.items[key]; !ok {
-		return common.ErrNotFound
-	}
-	delete(r.items, key)
-	return nil
+	return r.table.Mutate(func(items map[string]*governancemodel.Approval) error {
+		key := approvalScopedKey(workspaceID, runID, id)
+		if _, ok := items[key]; !ok {
+			return common.ErrNotFound
+		}
+		delete(items, key)
+		return nil
+	})
 }
 
 func (r *ApprovalRepository) Delete(ctx context.Context, id common.ApprovalID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	var found string
-	for key, item := range r.items {
-		if item.ID != id || (workspaceID != "" && item.WorkspaceID != workspaceID) {
-			continue
+	return r.table.Mutate(func(items map[string]*governancemodel.Approval) error {
+		var found string
+		for key, item := range items {
+			if item.ID != id || (workspaceID != "" && item.WorkspaceID != workspaceID) {
+				continue
+			}
+			if found != "" {
+				return common.ErrConflict
+			}
+			found = key
 		}
-		if found != "" {
-			return common.ErrConflict
+		if found == "" {
+			return common.ErrNotFound
 		}
-		found = key
-	}
-	if found == "" {
-		return common.ErrNotFound
-	}
-	delete(r.items, found)
-	return nil
+		delete(items, found)
+		return nil
+	})
 }
 
 func cloneStep(item *run.Step) *run.Step {
@@ -3616,35 +2893,6 @@ func cloneMCPServer(item *catalogmodel.Server) *catalogmodel.Server {
 
 func cloneMCPCapability(item *catalogmodel.Capability) *catalogmodel.Capability {
 	return repository.CloneMCPCapability(item)
-}
-
-func listArtifacts(items map[string]*resultmodel.Artifact, matches func(*resultmodel.Artifact) bool) []*resultmodel.Artifact {
-	ret := make([]*resultmodel.Artifact, 0)
-	for _, item := range items {
-		if !matches(item) {
-			continue
-		}
-		ret = append(ret, cloneArtifact(item))
-	}
-	return sortedArtifactList(ret)
-}
-
-func listArtifactSlice(items []*resultmodel.Artifact) []*resultmodel.Artifact {
-	ret := make([]*resultmodel.Artifact, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, cloneArtifact(item))
-	}
-	return sortedArtifactList(ret)
-}
-
-func sortedArtifactList(ret []*resultmodel.Artifact) []*resultmodel.Artifact {
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
 }
 
 func listEventRecords(items map[string]*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {

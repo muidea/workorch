@@ -242,3 +242,16 @@ func (m *MemTable[ID, DomainT]) Mutate(fn func(items map[ID]DomainT) error) erro
 	}
 	return fn(m.items)
 }
+
+// Read executes a read-only inspection callback under the table read lock.
+func (m *MemTable[ID, DomainT]) Read(fn func(items map[ID]DomainT) error) error {
+	if err := m.validateConfig(); err != nil {
+		return err
+	}
+	if fn == nil {
+		return common.ErrInvalidArgument
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return fn(m.items)
+}

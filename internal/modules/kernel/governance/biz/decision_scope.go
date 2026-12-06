@@ -7,46 +7,15 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-type decisionCommandScope struct {
-	WorkspaceID common.WorkspaceID
-	RunID       common.RunID
-	StepID      common.StepID
+func ticketMatchesDecisionScope(item *governancemodel.Ticket, scope governanceCommandScope) bool {
+	return item != nil && scope.matches(item.WorkspaceID, item.RunID, item.StepID)
 }
 
-func (s decisionCommandScope) hasScope() bool {
-	return s.WorkspaceID != "" || s.RunID != "" || s.StepID != ""
+func filterTicketsByDecisionScope(items []*governancemodel.Ticket, scope governanceCommandScope) []*governancemodel.Ticket {
+	return filterByGovernanceScope(items, scope, ticketMatchesDecisionScope)
 }
 
-func ticketMatchesDecisionScope(item *governancemodel.Ticket, scope decisionCommandScope) bool {
-	if item == nil {
-		return false
-	}
-	if scope.WorkspaceID != "" && item.WorkspaceID != scope.WorkspaceID {
-		return false
-	}
-	if scope.RunID != "" && item.RunID != scope.RunID {
-		return false
-	}
-	if scope.StepID != "" && item.StepID != scope.StepID {
-		return false
-	}
-	return true
-}
-
-func filterTicketsByDecisionScope(items []*governancemodel.Ticket, scope decisionCommandScope) []*governancemodel.Ticket {
-	if len(items) == 0 || !scope.hasScope() {
-		return items
-	}
-	ret := make([]*governancemodel.Ticket, 0, len(items))
-	for _, item := range items {
-		if ticketMatchesDecisionScope(item, scope) {
-			ret = append(ret, item)
-		}
-	}
-	return ret
-}
-
-func (m *Biz) resolveResolutionTicketContextForCommand(ctx context.Context, ticketID common.TicketID, scope decisionCommandScope) (context.Context, error) {
+func (m *Biz) resolveResolutionTicketContextForCommand(ctx context.Context, ticketID common.TicketID, scope governanceCommandScope) (context.Context, error) {
 	if ticketID == "" {
 		return ctx, common.ErrInvalidArgument
 	}
@@ -85,29 +54,10 @@ func (m *Biz) resolveResolutionTicketContextForCommand(ctx context.Context, tick
 }
 
 func (m *Biz) resolveUniqueTicketForUnscopedCommand(ctx context.Context, ticketID common.TicketID) (*governancemodel.Ticket, error) {
-	if ticketID == "" {
-		return nil, common.ErrInvalidArgument
-	}
 	if m == nil || m.tickets == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	items, err := m.tickets.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var matches []*governancemodel.Ticket
-	for _, item := range items {
-		if item == nil || item.ID != ticketID {
-			continue
-		}
-		matches = append(matches, item)
-	}
-	switch {
-	case len(matches) == 1:
-		return matches[0], nil
-	case len(matches) > 1:
-		return nil, common.ErrConflict
-	default:
-		return nil, common.ErrNotFound
-	}
+	return resolveUniqueByID(ctx, ticketID, m.tickets.List, func(item *governancemodel.Ticket) common.TicketID {
+		return item.ID
+	})
 }

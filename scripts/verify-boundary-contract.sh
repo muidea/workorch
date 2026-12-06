@@ -1967,7 +1967,7 @@ fi
 # authoritative. Startup recovery must apply the same convergence fence.
 runtime_drive_transition_shape="$(sed -n '/^func (m \*Biz) driveOneRuntimeTransition(/,/^}/p' internal/modules/kernel/orchestrator/biz/runtime_drive.go)"
 runtime_finish_transition_shape="$(sed -n '/^func finishRuntimeConvergenceTransition(/,/^}/p' internal/modules/kernel/orchestrator/biz/runtime_drive.go)"
-runtime_startup_recovery_shape="$(sed -n '/^func (m \*Biz) recoverRuntimeStartup(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_startup_recovery_shape="$(sed -n '/^func (m \*Biz) recoverRuntimeStartup(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 runtime_target_terminal_classifier="$(sed -n '/^func TargetGroundingTerminalSemanticReDrivePending(/,/^}/p' internal/modules/kernel/orchestrator/biz/runtime/cwi_ledger.go)"
 if ! grep -q -F -- 'runtimeTerminalDeliveryReady(aggregate)' <<<"$runtime_drive_transition_shape" ||
 	! grep -q -F -- 'runtimeTerminalDeliveryReady(aggregate)' <<<"$runtime_finish_transition_shape" ||
@@ -4650,12 +4650,12 @@ if grep -R -n -F --include='*.go' --exclude='*_test.go' -- \
 	echo "boundary contract violation: low-level repair-confirmation contract escaped the owner-private plan" >&2
 	exit 1
 fi
-runtime_scheduled_failure_boundary="$(sed -n '/^func (m \*Biz) handleScheduledRuntimeDriveFailure(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_scheduled_failure_boundary="$(sed -n '/^func (m \*Biz) handleScheduledRuntimeDriveFailure(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 if ! grep -q -F -- 'rebaseScheduledRuntimeDriveFailureToCurrentTerminal' <<<"$runtime_scheduled_failure_boundary"; then
 	echo "boundary contract violation: scheduled Runtime failure handling lost its current-terminal rebase" >&2
 	exit 1
 fi
-runtime_scheduled_worker="$(sed -n '/^func (m \*Biz) runScheduledRuntimeDrive(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_scheduled_worker="$(sed -n '/^func (m \*Biz) runScheduledRuntimeDrive(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'retry, handled = m.handleScheduledRuntimeDriveFailure' \
 	'if !handled {' \
@@ -4666,7 +4666,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_terminal_error_rebase="$(sed -n '/^func (m \*Biz) rebaseScheduledRuntimeDriveFailureToCurrentTerminal(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_terminal_error_rebase="$(sed -n '/^func (m \*Biz) rebaseScheduledRuntimeDriveFailureToCurrentTerminal(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'm.runtimeController.Load' \
 	'runtimeTerminalDeliveryReady(aggregate)' \
@@ -4677,7 +4677,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_terminal_delivery_retry="$(sed -n '/^func (m \*Biz) handleRuntimeTerminalDeliveryRetry(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_terminal_delivery_retry="$(sed -n '/^func (m \*Biz) handleRuntimeTerminalDeliveryRetry(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'm.runtimeController.Load' \
 	'runtimeTerminalDeliveryFullyAcknowledged(aggregate)' \
@@ -4687,7 +4687,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_terminal_delivery_budget="$(sed -n '/^func (m \*Biz) consumeRuntimeDeliveryRetryBudget(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_terminal_delivery_budget="$(sed -n '/^func (m \*Biz) consumeRuntimeDeliveryRetryBudget(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'runtimeTerminalDeliveryCASRebaseLimit' \
 	'runtimeTerminalDeliveryRecoveryRequestFromAggregate' \
@@ -4717,7 +4717,7 @@ if ! grep -q -F -- 'kind == runtimecontract.RuntimeRecoveryBudgetTerminalDeliver
 	echo "boundary contract violation: terminal-delivery budget lost final-ack fresh-load no-op" >&2
 	exit 1
 fi
-runtime_drive_finish="$(sed -n '/^func (m \*Biz) finishScheduledRuntimeDrive(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_drive_finish="$(sed -n '/^func (m \*Biz) finishScheduledRuntimeDrive(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'AwaitingNonTerminalRecovery' \
 	'AwaitingTerminalDeliveryBudget' \
@@ -4729,7 +4729,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_recovery_lease_disposition="$(sed -n '/^func (m \*Biz) scheduleRuntimeRecoveryLeaseDisposition(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_recovery_lease_disposition="$(sed -n '/^func (m \*Biz) scheduleRuntimeRecoveryLeaseDisposition(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'runtimeTerminalDeliveryCASRebaseLimit' \
 	'm.runtimeController.Load' \
@@ -4769,7 +4769,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_scheduled_drive_admission="$(sed -n '/^func (m \*Biz) scheduleRuntimeDriveWithLeaseAndReconciliation(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_scheduled_drive_admission="$(sed -n '/^func (m \*Biz) scheduleRuntimeDriveWithLeaseAndReconciliation(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'm.validateWorkspaceRetirementDriveAdmission' \
 	'driveKey := runtimeDriveKey(workspaceID, runID)' \
@@ -4811,7 +4811,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_nonterminal_outer="$(sed -n '/^func (m \*Biz) handleRuntimeNonTerminalRetry(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_nonterminal_outer="$(sed -n '/^func (m \*Biz) handleRuntimeNonTerminalRetry(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'runtime.NewRuntimeNonTerminalRecoveryRequest' \
 	'RuntimeInternalEventNonTerminalRecoveryScheduled' \
@@ -4898,17 +4898,17 @@ fi
 # Process-local settlement is a lifecycle-fenced wake only. It uses a one-shot
 # timer to submit short framework work, exact-rearms rejection, and linearizes
 # dormant handoff activation with the final gate release.
-runtime_gate_settlement_merge="$(sed -n '/^func mergeRuntimeDriveGateSettlementRequest(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_gate_settlement_merge="$(sed -n '/^func mergeRuntimeDriveGateSettlementRequest(/,/^}/p' internal/modules/kernel/orchestrator/biz/run_drive_gate.go)"
 if ! grep -q -F -- 'merged.AwaitGateOwnerExit = current.AwaitGateOwnerExit && next.AwaitGateOwnerExit' <<<"$runtime_gate_settlement_merge"; then
 	echo "boundary contract violation: active Runtime gate settlement can become dormant again" >&2
 	exit 1
 fi
-runtime_gate_settlement_wake="$(sed -n '/^func (m \*Biz) armRuntimeDriveGateSettlementWakeLocked(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_gate_settlement_wake="$(sed -n '/^func (m \*Biz) armRuntimeDriveGateSettlementWakeLocked(/,/^}/p' internal/modules/kernel/orchestrator/biz/run_drive_gate.go)"
 if ! grep -q -F -- 'time.AfterFunc' <<<"$runtime_gate_settlement_wake"; then
 	echo "boundary contract violation: Runtime gate settlement lost lifecycle one-shot wake" >&2
 	exit 1
 fi
-runtime_gate_settlement_submit="$(sed -n '/^func (m \*Biz) submitRuntimeDriveGateSettlementWake(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_gate_settlement_submit="$(sed -n '/^func (m \*Biz) submitRuntimeDriveGateSettlementWake(/,/^}/p' internal/modules/kernel/orchestrator/biz/run_drive_gate.go)"
 for marker in \
 	'background.AsyncTask(&runtimeDriveGateSettlementTask' \
 	'm.armRuntimeDriveGateSettlementWakeLocked(runtimeDriveGateSettlementWakeDelay)'; do
@@ -4917,7 +4917,7 @@ for marker in \
 		exit 1
 	fi
 done
-runtime_gate_release="$(sed -n '/^func (m \*Biz) takePersistedRuntimeDriveLeaseMountExact(/,/^}/p' internal/modules/kernel/orchestrator/biz/owner.go)"
+runtime_gate_release="$(sed -n '/^func (m \*Biz) takePersistedRuntimeDriveLeaseMountExact(/,/^}/p' internal/modules/kernel/orchestrator/biz/lease_recovery_manager.go)"
 for marker in \
 	'm.runtimeDriveGateSettlements[key]' \
 	'settlement.Request.AwaitGateOwnerExit = false' \

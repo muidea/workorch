@@ -272,21 +272,30 @@ func (t *FileMapTable[ID, DomainT, WireT]) Mutate(fn func(items map[ID]DomainT) 
 // FileDirTable provides a CodecStore storing one sanitized JSON file per item
 // inside a directory root, preserving DisallowUnknownFields and 0o600 tightening.
 type FileDirTable[ID ~string, DomainT any, WireT any] struct {
-	mu    sync.RWMutex
+	mu    *sync.RWMutex
 	path  string
 	codec repository.EntityCodec[ID, DomainT, WireT]
 }
 
 // NewFileDirTable constructs a FileDirTable under root directory path.
 func NewFileDirTable[ID ~string, DomainT any, WireT any](path string, codec repository.EntityCodec[ID, DomainT, WireT]) *FileDirTable[ID, DomainT, WireT] {
+	return NewFileDirTableWithLock(path, nil, codec)
+}
+
+// NewFileDirTableWithLock constructs a FileDirTable synchronized by the caller-provided lock.
+func NewFileDirTableWithLock[ID ~string, DomainT any, WireT any](path string, lock *sync.RWMutex, codec repository.EntityCodec[ID, DomainT, WireT]) *FileDirTable[ID, DomainT, WireT] {
+	if lock == nil {
+		lock = &sync.RWMutex{}
+	}
 	return &FileDirTable[ID, DomainT, WireT]{
+		mu:    lock,
 		path:  path,
 		codec: codec,
 	}
 }
 
 func (t *FileDirTable[ID, DomainT, WireT]) validate() error {
-	if t == nil || t.path == "" {
+	if t == nil || t.mu == nil || t.path == "" {
 		return common.ErrInvalidArgument
 	}
 	return t.codec.Validate()
@@ -504,4 +513,86 @@ func (t *FileDirTable[ID, DomainT, WireT]) DeleteMatching(filter func(DomainT) b
 		}
 	}
 	return deleted, nil
+}
+
+// CreateChecked atomically checks existing entries under the write lock before inserting item.
+func (t *FileDirTable[ID, DomainT, WireT]) CreateChecked(item DomainT, check func([]DomainT) error) error {
+	if err := t.validate(); err != nil {
+		return err
+	}
+	id := t.codec.ExtractID(item)
+	if id == "" {
+		return common.ErrInvalidArgument
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if check != nil {
+		paths, err := repositoryItemPaths(t.itemRoot())
+		if err != nil {
+			return err
+		}
+		existing := make([]DomainT, 0, len(paths))
+		for _, path := range paths {
+			wireVal, readErr := readJSONItemFile[WireT](path)
+			if readErr != nil {
+				return readErr
+			}
+			domainVal, convErr := t.codec.FromWire(wireVal)
+			if convErr != nil {
+				return convErr
+			}
+			existing = append(existing, domainVal)
+		}
+		if err := check(existing); err != nil {
+			return err
+		}
+	}
+	itemPath := t.itemPath(id)
+	if _, err := os.Stat(itemPath); err == nil {
+		return common.ErrConflict
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	wireVal, err := t.codec.ToWire(t.codec.Clone(item))
+	if err != nil {
+		return err
+	}
+	return t.writeWireAtomic(itemPath, wireVal)
+}
+
+// MutateItem performs a locked read-check-modify-write cycle on one item file.
+func (t *FileDirTable[ID, DomainT, WireT]) MutateItem(id ID, fn func(existing *DomainT, exists bool) (DomainT, bool, error)) error {
+	if err := t.validate(); err != nil {
+		return err
+	}
+	if id == "" || fn == nil {
+		return common.ErrInvalidArgument
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	itemPath := t.itemPath(id)
+	var existingPtr *DomainT
+	existingWire, err := readJSONItemFile[WireT](itemPath)
+	if err == nil {
+		existingDomain, convErr := t.codec.FromWire(existingWire)
+		if convErr != nil {
+			return convErr
+		}
+		cloned := t.codec.Clone(existingDomain)
+		existingPtr = &cloned
+	} else if err != common.ErrNotFound {
+		return err
+	}
+	next, write, err := fn(existingPtr, existingPtr != nil)
+	if err != nil || !write {
+		return err
+	}
+	if t.codec.ExtractID(next) != id {
+		return common.ErrInvalidArgument
+	}
+	wireVal, err := t.codec.ToWire(t.codec.Clone(next))
+	if err != nil {
+		return err
+	}
+	return t.writeWireAtomic(itemPath, wireVal)
 }

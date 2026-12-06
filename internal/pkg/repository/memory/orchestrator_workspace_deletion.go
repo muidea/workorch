@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
+	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -91,92 +92,92 @@ func (p *orchestratorWorkspaceEvidencePurger) PurgeWorkspaceEvidence(ctx context
 	}
 	var receipt repository.OrchestratorWorkspaceEvidencePurgeReceipt
 	err := p.deletions.WithWorkspacePurgeFence(ctx, scope, func(context.Context) error {
-		p.toolCalls.mu.Lock()
-		defer p.toolCalls.mu.Unlock()
-		p.patches.mu.Lock()
-		defer p.patches.mu.Unlock()
-		p.validationResults.mu.Lock()
-		defer p.validationResults.mu.Unlock()
-		p.evidenceRecords.mu.Lock()
-		defer p.evidenceRecords.mu.Unlock()
-		p.coverageWorkItems.mu.Lock()
-		defer p.coverageWorkItems.mu.Unlock()
-		p.artifactContinuations.mu.Lock()
-		defer p.artifactContinuations.mu.Unlock()
-		if existing, ok := p.purgeReceipts[scope.WorkspaceID]; ok {
-			if existing.ValidateFor(scope) != nil || !orchestratorWorkspaceEvidenceCountsEmpty(p.observeWorkspaceEvidenceLocked(scope.WorkspaceID)) {
-				return common.ErrConflict
-			}
-			receipt = existing.Clone()
-			return nil
-		}
+		return p.toolCalls.table.Mutate(func(toolCalls map[string]*runtimeevidencemodel.ToolCall) error {
+			return p.patches.table.Mutate(func(patches map[string]*runtimeevidencemodel.Patch) error {
+				return p.validationResults.table.Mutate(func(validationResults map[string]*runtimeevidencemodel.ValidationResult) error {
+					p.evidenceRecords.mu.Lock()
+					defer p.evidenceRecords.mu.Unlock()
+					p.coverageWorkItems.mu.Lock()
+					defer p.coverageWorkItems.mu.Unlock()
+					p.artifactContinuations.mu.Lock()
+					defer p.artifactContinuations.mu.Unlock()
+					if existing, ok := p.purgeReceipts[scope.WorkspaceID]; ok {
+						if existing.ValidateFor(scope) != nil || !orchestratorWorkspaceEvidenceCountsEmpty(p.observeWorkspaceEvidenceLocked(scope.WorkspaceID, toolCalls, patches, validationResults)) {
+							return common.ErrConflict
+						}
+						receipt = existing.Clone()
+						return nil
+					}
 
-		before := p.observeWorkspaceEvidenceLocked(scope.WorkspaceID)
+					before := p.observeWorkspaceEvidenceLocked(scope.WorkspaceID, toolCalls, patches, validationResults)
 
-		for key, item := range p.toolCalls.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				delete(p.toolCalls.items, key)
-			}
-		}
-		for key, item := range p.patches.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				delete(p.patches.items, key)
-			}
-		}
-		for key, item := range p.validationResults.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				delete(p.validationResults.items, key)
-			}
-		}
-		for key, item := range p.evidenceRecords.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				delete(p.evidenceRecords.items, key)
-			}
-		}
-		for key, item := range p.coverageWorkItems.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				delete(p.coverageWorkItems.items, key)
-			}
-		}
-		targetContinuationIDSet := make(map[common.ArtifactContinuationID]struct{})
-		for id, workspaceID := range p.artifactContinuations.workspaceScopes {
-			if workspaceID == scope.WorkspaceID {
-				targetContinuationIDSet[id] = struct{}{}
-			}
-		}
-		for key, item := range p.artifactContinuations.items {
-			if item != nil && item.WorkspaceID == scope.WorkspaceID {
-				targetContinuationIDSet[key] = struct{}{}
-				delete(p.artifactContinuations.items, key)
-			}
-		}
-		for id := range targetContinuationIDSet {
-			delete(p.artifactContinuations.items, id)
-			delete(p.artifactContinuations.chunks, id)
-			delete(p.artifactContinuations.chunkContent, id)
-			delete(p.artifactContinuations.assembledMeta, id)
-			delete(p.artifactContinuations.assembledContent, id)
-			delete(p.artifactContinuations.workspaceScopes, id)
-		}
+					for key, item := range toolCalls {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							delete(toolCalls, key)
+						}
+					}
+					for key, item := range patches {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							delete(patches, key)
+						}
+					}
+					for key, item := range validationResults {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							delete(validationResults, key)
+						}
+					}
+					for key, item := range p.evidenceRecords.items {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							delete(p.evidenceRecords.items, key)
+						}
+					}
+					for key, item := range p.coverageWorkItems.items {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							delete(p.coverageWorkItems.items, key)
+						}
+					}
+					targetContinuationIDSet := make(map[common.ArtifactContinuationID]struct{})
+					for id, workspaceID := range p.artifactContinuations.workspaceScopes {
+						if workspaceID == scope.WorkspaceID {
+							targetContinuationIDSet[id] = struct{}{}
+						}
+					}
+					for key, item := range p.artifactContinuations.items {
+						if item != nil && item.WorkspaceID == scope.WorkspaceID {
+							targetContinuationIDSet[key] = struct{}{}
+							delete(p.artifactContinuations.items, key)
+						}
+					}
+					for id := range targetContinuationIDSet {
+						delete(p.artifactContinuations.items, id)
+						delete(p.artifactContinuations.chunks, id)
+						delete(p.artifactContinuations.chunkContent, id)
+						delete(p.artifactContinuations.assembledMeta, id)
+						delete(p.artifactContinuations.assembledContent, id)
+						delete(p.artifactContinuations.workspaceScopes, id)
+					}
 
-		after := p.observeWorkspaceEvidenceLocked(scope.WorkspaceID)
-		observations := repository.EmptyOrchestratorWorkspaceEvidencePurgeObservations()
-		for idx := range observations {
-			observedBefore := before[observations[idx].Surface]
-			remaining := after[observations[idx].Surface]
-			if remaining > observedBefore {
-				return common.ErrConflict
-			}
-			observations[idx].ObservedBefore = observedBefore
-			observations[idx].Deleted = observedBefore - remaining
-			observations[idx].Remaining = remaining
-		}
-		var err error
-		receipt, err = repository.NewOrchestratorWorkspaceEvidencePurgeReceipt(scope, observations)
-		if err == nil {
-			p.purgeReceipts[scope.WorkspaceID] = receipt.Clone()
-		}
-		return err
+					after := p.observeWorkspaceEvidenceLocked(scope.WorkspaceID, toolCalls, patches, validationResults)
+					observations := repository.EmptyOrchestratorWorkspaceEvidencePurgeObservations()
+					for idx := range observations {
+						observedBefore := before[observations[idx].Surface]
+						remaining := after[observations[idx].Surface]
+						if remaining > observedBefore {
+							return common.ErrConflict
+						}
+						observations[idx].ObservedBefore = observedBefore
+						observations[idx].Deleted = observedBefore - remaining
+						observations[idx].Remaining = remaining
+					}
+					var err error
+					receipt, err = repository.NewOrchestratorWorkspaceEvidencePurgeReceipt(scope, observations)
+					if err == nil {
+						p.purgeReceipts[scope.WorkspaceID] = receipt.Clone()
+					}
+					return err
+				})
+			})
+		})
 	})
 	if err != nil {
 		return repository.OrchestratorWorkspaceEvidencePurgeReceipt{}, err
@@ -193,19 +194,24 @@ func orchestratorWorkspaceEvidenceCountsEmpty(counts map[string]uint64) bool {
 	return true
 }
 
-func (p *orchestratorWorkspaceEvidencePurger) observeWorkspaceEvidenceLocked(workspaceID common.WorkspaceID) map[string]uint64 {
+func (p *orchestratorWorkspaceEvidencePurger) observeWorkspaceEvidenceLocked(
+	workspaceID common.WorkspaceID,
+	toolCalls map[string]*runtimeevidencemodel.ToolCall,
+	patches map[string]*runtimeevidencemodel.Patch,
+	validationResults map[string]*runtimeevidencemodel.ValidationResult,
+) map[string]uint64 {
 	counts := map[string]uint64{}
-	for _, item := range p.toolCalls.items {
+	for _, item := range toolCalls {
 		if item != nil && item.WorkspaceID == workspaceID {
 			counts[repository.OrchestratorPurgeSurfaceToolCalls]++
 		}
 	}
-	for _, item := range p.patches.items {
+	for _, item := range patches {
 		if item != nil && item.WorkspaceID == workspaceID {
 			counts[repository.OrchestratorPurgeSurfacePatches]++
 		}
 	}
-	for _, item := range p.validationResults.items {
+	for _, item := range validationResults {
 		if item != nil && item.WorkspaceID == workspaceID {
 			counts[repository.OrchestratorPurgeSurfaceValidationResults]++
 		}

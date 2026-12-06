@@ -2,7 +2,7 @@ package workorchprojectioncontract
 
 import "github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MemoryRecallTrace struct {
 	ID                     string                                              `json:"id"`
 	WorkspaceID            string                                              `json:"workspaceId"`

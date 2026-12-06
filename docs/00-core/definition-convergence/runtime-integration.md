@@ -4,7 +4,7 @@ Status: normative
 
 Type: core-contract-part
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-06
 
 ## State-Machine Binding
 
@@ -103,7 +103,7 @@ the Definition, and provider diagnostics do not become compiler facts or capabil
 | Component | Owns in this contract | Must not |
 | --- | --- | --- |
 | `blocks/workspace` | candidate ledger/hash, all-of promotion, exact Goal/DoD, Template/Profile binding, resolved directory, activation admission and retired lineage | Runtime focus/schedule or assisted-draft authority |
-| `blocks/decision` | distinct candidate-scoped and run-scoped clarification ticket commands/results with deterministic identity | mix scopes, use ordinary continue/fail, read Workspace/Run repository or start a Run |
+| `kernel/governance` (stable owner ID `blocks/decision`) | distinct candidate-scoped and run-scoped clarification ticket commands/results with deterministic identity | mix scopes, use ordinary continue/fail, read Workspace/Run repository or start a Run |
 | `workorchd/setupdraft` | optional bounded authoring draft adopted only through Workspace candidate command | force LLM authoring, offer legal one-of, write canonical Definition or imply Runtime zero-LLM |
 | `workorchd/activationcore` | pure admission plus deterministic mapping/graph/gate/partition compilation from owner-sealed inputs | infer free-text prerequisites, read live capability repository, create tickets or choose focus |
 | `workorchd` use case | orchestrate candidate/admission/promotion, pre-Run ticket and execution intent | own Definition/ticket state or continue after unresolved admission |
@@ -114,4 +114,4 @@ the Definition, and provider diagnostics do not become compiler facts or capabil
 | `blocks/run` | opaque aggregate persistence and ticket/startup-bound replacement transaction | decode schedule, choose focus, terminate predecessor before acknowledgement or continue old Run |
 | projection/Web/TUI | typed startup/ticket/rank/context explanation | offer one-of, parse display text into action or drive Runtime |
 
-No new framework unit is introduced; all responsibilities remain within the existing 1 Initiator, 5 Modules and 16 Blocks.
+No new framework unit is introduced; all responsibilities remain within the existing 1 Initiator, 4 Modules and 11 Blocks.

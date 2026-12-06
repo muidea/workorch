@@ -1510,12 +1510,10 @@ type RuntimeRequiredOperationVariant struct {
 // CloneRequiredOperationVariants detaches the nested dependency slices while
 // preserving the canonical Runtime value used by read projections.
 func CloneRequiredOperationVariants(values []RuntimeRequiredOperationVariant) []RuntimeRequiredOperationVariant {
-	ret := make([]RuntimeRequiredOperationVariant, len(values))
-	for idx := range values {
-		ret[idx] = values[idx]
-		ret[idx].DependsOnRequirementIDs = append([]string(nil), values[idx].DependsOnRequirementIDs...)
+	if values == nil {
+		return []RuntimeRequiredOperationVariant{}
 	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeRequiredOperationVariant.Clone)
 }
 
 type RuntimeCapabilityStateSnapshot struct {
@@ -2036,19 +2034,15 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 			return err
 		}
 	}
-	rawFocuses := make([]CoverageFocus, 0, 1+len(raw.RemainingFocuses)+len(raw.CompletedFocuses))
-	rawFocuses = append(rawFocuses, raw.Focus)
-	rawFocuses = append(rawFocuses, raw.RemainingFocuses...)
-	rawFocuses = append(rawFocuses, raw.CompletedFocuses...)
 	sameDefRev := previous != nil && raw.DefinitionRevision == previous.Facts.DefinitionRevision
 	var prevFocusByID map[string]*CoverageFocus
-	for i, focus := range rawFocuses {
+	checkFocus := func(isPrimary bool, focus *CoverageFocus) error {
 		if len(focus.CoverageEvidenceBindings) == 0 {
-			continue
+			return nil
 		}
 		if sameDefRev {
-			if i == 0 && runtimeRawEqual(focus, previous.Facts.Focus) {
-				continue
+			if isPrimary && runtimeRawEqual(*focus, previous.Facts.Focus) {
+				return nil
 			}
 			if prevFocusByID == nil {
 				prevFocusByID = make(map[string]*CoverageFocus, 1+len(previous.Facts.RemainingFocuses)+len(previous.Facts.CompletedFocuses))
@@ -2062,12 +2056,26 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 					prevFocusByID[pf.ID] = pf
 				}
 			}
-			if pf, ok := prevFocusByID[focus.ID]; ok && runtimeRawEqual(focus, *pf) {
-				continue
+			if pf, ok := prevFocusByID[focus.ID]; ok && runtimeRawEqual(*focus, *pf) {
+				return nil
 			}
 		}
-		if err := ValidateCoverageEvidenceBindingsForFocus(focus, raw.DefinitionRevision); err != nil {
+		if err := ValidateCoverageEvidenceBindingsForFocus(*focus, raw.DefinitionRevision); err != nil {
 			return fmt.Errorf("runtime facts focus %s: %w", strings.TrimSpace(focus.ID), err)
+		}
+		return nil
+	}
+	if err := checkFocus(true, &raw.Focus); err != nil {
+		return err
+	}
+	for i := range raw.RemainingFocuses {
+		if err := checkFocus(false, &raw.RemainingFocuses[i]); err != nil {
+			return err
+		}
+	}
+	for i := range raw.CompletedFocuses {
+		if err := checkFocus(false, &raw.CompletedFocuses[i]); err != nil {
+			return err
 		}
 	}
 	for _, snapshot := range raw.Resources.CapabilityStates {

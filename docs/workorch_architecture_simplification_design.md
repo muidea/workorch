@@ -91,7 +91,7 @@ WorkOrch 是一个 **Local-first 的 Workspace 编排服务**，生产执行严�
 
 | 评估维度 | 现行基线（`4a03971`） | 收口后目标基线 | 核心简化收益与核实口径 |
 | :--- | :--- | :--- | :--- |
-| 框架单元总数 | `22` 单元（`1` Initiator + `5` Modules + `16` Blocks） | `15` 单元（`1` Initiator + `4` Modules + `10` Blocks） | 撤销 `kernel/system`，静态目录 4 合 1 为 `catalog`，治理域 3 合 1 为 `governance` |
+| 框架单元总数 | `22` 单元（`1` Initiator + `5` Modules + `16` Blocks） | `16` 单元（`1` Initiator + `4` Modules + `11` Blocks，含 `4` 个资源 Owner Blocks 与 `7` 个能力 Blocks） | 撤销 `kernel/system`，静态目录 4 合 1 为 `catalog`，治理域 3 合 1 为 `governance` |
 | 生产 EventHub Topics | `335` 个 | `~210 ~ 245` 个（硬门禁 `<= 250` 个） | 迁移 `~70 ~ 85` 个纯显示查询、裁撤 `~15` 个 Tombstone 握手并适度归并治理/目录内部命令；完整保留能力块运行期事实查询与 `workorchd` `/cli/*` 命令 |
 | 契约包与可核验代码净减 | `12` 个契约包 + 多层 DTO / 仓储重复 | `4` 个领域契约包 + AST 值生成 + `CodecStore` + 共享展示 DTO | 代码生成接管 `~7,150` 行克隆/判等/哈希/规范化免手写维护；仓储泛型化净减 `~10,000+` 行；`workorchd` 展示胶水净减 `~10,000 ~ 15,000` 行（全仓预计真实净减 **`20,000 ~ 28,000` 行**，不虚标不变量逻辑删减） |
 | `orchestrator` 核心收敛 | `owner.go` `3,811` 行 / `aggregate_invariant.go` `2,208` 行 | 四组件单文件 `<= 500` 行 + 单遍 $O(M)$ 算法降阶全量校验 | 职责正交解耦、消除多锁交织与校验内部冗余 `Clone()`，保持 **100% fail-closed 跨子树不变量语义** |
@@ -189,7 +189,7 @@ workorch/
     ├── initiators/workorchruntime/                # 进程 .lock 排他锁 + CodecStore 双后端与 Run 快路径装配
     ├── services/workorch/                         # 进程生命周期、CLI/TUI 与本地/远程后端适配（非框架单元）
     ├── modules/
-    │   ├── contract_inventory_test.go             # 15 单元契约完整性、ReadView 禁写与 Topic 规模 AST 守卫
+    │   ├── contract_inventory_test.go             # 16 单元契约完整性、ReadView 禁写与 Topic 规模 AST 守卫
     │   ├── application/workorchd/                 # 启动默认初始化、HTTP/SSE、UseCase 与共享 Projection
     │   ├── kernel/
     │   │   ├── workspace/                         # 定义创作、六类审查、input_semantics 与激活准入
@@ -674,7 +674,7 @@ type CodecStore[ID comparable, DomainT any] interface {
 | 实施阶段 | 对应目标编号 | 核心改造内容 | 删除与归并清单 | 阶段准出与前置门禁 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Stage 0：83-CWI 实盘闭环与观测去重** | `P0-1`、`P0-2` | 1. 部署 `e07bec3` 跑通 83-CWI Go 实盘端到端正式 `Result` 交付并实测观测体积曲线； 2. 在 `workorchruntimecontract` 与 `SM-2` 中落地基于 8 字段 `RuntimeOwnerRevisionDependency` 的 append-only `DependencySnapshotPool`。 | 消除 `EvidenceApplicabilityObservations` 内重复 `CurrentDependencies` 切片副本，保住 `writeSliceFieldSpan` 快路径（不改 22 单元拓扑）。 | 83-CWI 实盘产出正式 `accepted` `Result`；`e07bec3` 前缀围栏、池完整性校验、`OwnerRevisionSet` 重开与 `run_physical_json` 测试全绿。 |
-| **Stage 1：仓储泛型化、9 类全局文件迁移与外围单元归并** | `P1-3`、`P1-4` | 1. 落地泛型 `CodecStore` 重构 `file.go`/`memory.go`/`workspace_scoped_repositories.go`（保留 `run_physical_json.go`）； 2. 按 §7.1 将 `.workorch-data/system/` 下 9 类真实持久化数据迁入 `meta/`、`catalog/` 与 `workspaces/<id>/`； 3. 撤销 `kernel/system`、合并 `blocks/catalog` 与 `kernel/governance`； 4. 切换为 `Run draining-retired` + `Orchestrator quiescing-purged` 后单点原子删除。 | 框架单元 `22 -> 15`；删除 `kernel/system`、`workorchdeletioncontract`、6 套 Tombstone 协议及 `~10,000+` 行重复仓储代码（安全迁空 `.workorch-data/system/`）。 | 更新 `contract_inventory_test.go` 为 15 单元基线；9 类数据迁移、`make verify-workspace-authoring-contract`、治理内联评估与断电删除恢复测试全绿。 |
+| **Stage 1：仓储泛型化、9 类全局文件迁移与外围单元归并** | `P1-3`、`P1-4` | 1. 落地泛型 `CodecStore` 重构 `file.go`/`memory.go`/`workspace_scoped_repositories.go`（保留 `run_physical_json.go`）； 2. 按 §7.1 将 `.workorch-data/system/` 下 9 类真实持久化数据迁入 `meta/`、`catalog/` 与 `workspaces/<id>/`； 3. 撤销 `kernel/system`、合并 `blocks/catalog` 与 `kernel/governance`； 4. 切换为 `Run draining-retired` + `Orchestrator quiescing-purged` 后单点原子删除。 | 框架单元 `22 -> 16`；删除 `kernel/system`、`workorchdeletioncontract`、6 套 Tombstone 协议及 `~10,000+` 行重复仓储代码（安全迁空 `.workorch-data/system/`）。 | 更新 `contract_inventory_test.go` 为 16 单元基线；9 类数据迁移、`make verify-workspace-authoring-contract`、治理内联评估与断电删除恢复测试全绿。 |
 | **Stage 2：契约生成化、`workorchd` 展示 `ReadView`（需先修宪）** | `P1-1`、`P1-2`、`P1-3` | 1. **先决门禁**：若采用展示 `ReadView`，开工前先获用户批准正式修订 `AGENTS.md` 与 `go-multi-module-dev`； 2. 落地 `generate-runtime-value-ops.go` 接管 `~7,150` 行克隆/判等/哈希/规范化并归并契约包 `12 -> 4`； 3. 落地泛型 `BindOwnerCommand`； 4. 为展示投影层导出限定于 `workorchd` 的不可变 `ReadView`，共享展示 DTO（保留全部 STEP04/能力事实 Topic）。 | 生产 EventHub Topics `335 -> ~210 ~ 245`（硬门禁 `<= 250`）；净减 `workorchd` 展示胶水与契约冗余维护合计约 **`10,000 ~ 18,000` 行**（叠加 Stage 1 累计真实净减 **`20,000 ~ 28,000` 行**）。 | `C0–C5` `stablePrefixHash` 黄金哈希测试零漂移；AST 确认无跨 Kernel `ReadView` 引用；`make cli-test`、`make console-test` 全绿。 |
 | **Stage 3：编排内核四组件解耦与测试提速** | `P1-1`、`P1-5` | 1. 将 `owner.go`（3,811 行）正交拆分为 `run_drive_gate`、`lease_recovery_manager`、`quiescence_coordinator`、`owner_event_ingress`； 2. 落地全量 fail-closed 语义下的校验内部零拷贝与单遍 $O(M)$ 算法降阶（绝不跳过跨子树规则）； 3. 基于 `go test -json` Top-20 慢测试剖析去重重叠重放，放开受控并行度 `2~4`。 | 彻底消除 3,811 行上帝文件与多锁耦合；日常 `make test-race` 耗时基于实测基线压缩 **`30% ~ 50%`**。 | 受控多核执行 `go test -race ./...`、`make verify-boundary-contract`、`make verify-ci-mvp-file` 全绿；同步刷新 `docs/00-core ~ 50-product-interface` 规范文档。 |
 
@@ -682,7 +682,7 @@ type CodecStore[ID comparable, DomainT any] interface {
 
 遵循 `docs/README.md` 与 `AGENTS.md` 的文档治理要求，严格区分“实施前修宪”与“随阶段同步更新”：
 
-1. **`AGENTS.md` 与 `go-multi-module-dev`（Stage 2 前置修宪）**：在动工 Stage 2 导出 `ReadView` 前，先行由用户确认修订两处文档的“禁止 Owner 导出直连只读接口”条款，明文限定 `ReadView` 仅限 `workorchd` 展示/投影层消费且禁止跨 Kernel/Block 互调；Stage 1 同步更新框架单元基线（`15 units`: `1 Initiator + 4 Modules + 10 Blocks`），Stage 2 更新 Topic 上限基线（`<= 250`）。
+1. **`AGENTS.md` 与 `go-multi-module-dev`（Stage 2 前置修宪）**：在动工 Stage 2 导出 `ReadView` 前，先行由用户确认修订两处文档的“禁止 Owner 导出直连只读接口”条款，明文限定 `ReadView` 仅限 `workorchd` 展示/投影层消费且禁止跨 Kernel/Block 互调；Stage 1 同步更新框架单元基线（`16 units`: `1 Initiator + 4 Modules + 11 Blocks`），Stage 2 更新 Topic 上限基线（`<= 250`）。
 2. **`README.md`、`docs/01-overview/` 与 `docs/30-module-architecture/`**：随阶段同步更新组件契约清单、`orchestrator` 四组件结构、`.workorch-data/{catalog,meta,workspaces}` 存储迁移映射与单点目录回收协议。
 3. **`docs/00-core/` 与 `docs/10-domain-model/`**：在 `Stage 0` 补充 append-only `DependencySnapshotPool` 内容寻址规范，在 `Stage 2` 同步 4 大整合契约包的路径索引。
 4. **各保留单元下的 `internal/modules/**/readme.md`**：随接口调整同步更新 `功能范围与边界`、`组件交互及合同`、`不变量与非职责`、`能力验收` 四大章节及绑定的 `Test...` 验收用例名，确保 `contract_inventory_test.go` 全程 100% 通过。

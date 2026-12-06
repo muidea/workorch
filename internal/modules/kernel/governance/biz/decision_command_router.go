@@ -3,7 +3,6 @@ package governance
 import (
 	"context"
 
-	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -36,17 +35,17 @@ func decisionCommandFamilyForTopic(topic string) (decisionCommandFamily, bool) {
 
 func (m *Biz) handleDecisionCommand(ev magicevent.Event, result magicevent.Result) {
 	if m == nil || m.tickets == nil || m.resolutions == nil || m.decisionService == nil || ev == nil {
-		setDecisionMagicResult(result, struct{}{}, common.ErrInvalidArgument)
+		setGovernanceMagicResult(result, struct{}{}, common.ErrInvalidArgument)
 		return
 	}
 	if ev.ID() == governanceevents.TopicDecisionCommandEnsureResolved && !decisionResolutionIngressSourceAllowed(ev.Source()) {
-		setDecisionMagicResult(result, governanceevents.EnsureResolvedResult{}, common.ErrInvalidArgument)
+		setGovernanceMagicResult(result, governanceevents.EnsureResolvedResult{}, common.ErrInvalidArgument)
 		return
 	}
 	data := ev.Data()
 	ctx, err := m.bindDecisionCommandScope(ev.Context(), data)
 	if err != nil {
-		setDecisionMagicResult(result, struct{}{}, err)
+		setGovernanceMagicResult(result, struct{}{}, err)
 		return
 	}
 	workspaceID := decisionCommandWorkspaceID(data)
@@ -57,23 +56,17 @@ func (m *Biz) handleDecisionCommand(ev magicevent.Event, result magicevent.Resul
 	switch ev.ID() {
 	case governanceevents.TopicDecisionCommandGetTicket:
 		response, err := m.executeGetTicketCommand(ctx, data)
-		setDecisionMagicResult(result, response, err)
+		setGovernanceMagicResult(result, response, err)
 	case governanceevents.TopicDecisionCommandEnsureResolved:
 		response, err := m.executeEnsureResolvedCommand(ctx, data)
-		setDecisionMagicResult(result, response, err)
+		setGovernanceMagicResult(result, response, err)
 	default:
-		setDecisionMagicResult(result, struct{}{}, common.ErrInvalidArgument)
+		setGovernanceMagicResult(result, struct{}{}, common.ErrInvalidArgument)
 	}
 }
 
 func (m *Biz) bindDecisionCommandScope(ctx context.Context, data any) (context.Context, error) {
-	workspaceID := common.WorkspaceID("")
-	switch cmd := data.(type) {
-	case governanceevents.EnsureResolvedCommand:
-		workspaceID = cmd.WorkspaceID
-	case governanceevents.GetTicketCommand:
-		workspaceID = cmd.WorkspaceID
-	}
+	workspaceID := decisionCommandWorkspaceID(data)
 	if workspaceID == "" {
 		return ctx, nil
 	}
@@ -88,15 +81,4 @@ func decisionCommandWorkspaceID(data any) common.WorkspaceID {
 		return cmd.WorkspaceID
 	}
 	return ""
-}
-
-func setDecisionMagicResult[Result any](result magicevent.Result, data Result, err error) {
-	if result == nil {
-		return
-	}
-	if err != nil {
-		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})
-		return
-	}
-	result.Set(data, nil)
 }

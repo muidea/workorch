@@ -924,16 +924,13 @@ func (m *Biz) authoringOrRuntimeLifecycleHandler(handler magicevent.ObserverFunc
 }
 
 func (m *Biz) handleValidationExecutionEnvironment(event magicevent.Event, result magicevent.Result) {
-	if result == nil {
-		return
-	}
-	if event == nil || (event.Source() != authoringApplicationSource && event.Source() != runtimecontract.RuntimeModuleOrchestrator) {
-		setShellRuntimeIngressInvalid(result, "validation environment query requires authoring or orchestrator source")
-		return
-	}
-	command, ok := event.Data().(shellevents.QueryValidationExecutionEnvironmentCommand)
+	command, ok := eventcontract.UnpackCommand[shellevents.QueryValidationExecutionEnvironmentCommand](event, result, func(source string) error {
+		if source != authoringApplicationSource && source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("validation environment query requires authoring or orchestrator source")
+		}
+		return nil
+	})
 	if !ok {
-		setShellRuntimeIngressInvalid(result, "validation environment query payload has an invalid concrete type")
 		return
 	}
 	if err := command.Validate(); err != nil {

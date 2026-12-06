@@ -263,3 +263,84 @@ func TestRuntimeTerminalSourceObligationsRejectMissingBAndStaleCredit(t *testing
 		})
 	}
 }
+
+func TestRuntimeTerminalSourceObligationsSingleMCPDirectValidation(t *testing.T) {
+	source := terminalSourceObligationFixture(t)
+	inventory := sourceObligationInventoryFixture()
+	inventory.Obligations = inventory.Obligations[:1]
+	inventory.Verifications = inventory.Verifications[:1]
+	inventory = inventory.WithHash()
+	source.Definition.SourceObligations = &inventory
+	item := source.Facts.DefinitionSeed.CoverageItems[0]
+	checks, err := CompileRuntimeSourceObligationChecks(inventory, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.SourceObligationChecks = checks
+	source.Facts.DefinitionSeed = RuntimeDefinitionSeed{
+		DefinitionRevision: inventory.DefinitionRevision,
+		CoverageItems:      []RuntimeCoverageItem{item},
+		SourceObligations:  &inventory,
+	}
+	recipeID := RuntimeMCPToolValidationRecipeID("mcp-verify", "repo.summary")
+	proof := CoverageEvidenceProof{
+		EvidenceKind:          EvidenceKindValidation,
+		RequiredEffectScopes:  []RuntimeEffectScope{RuntimeEffectNone},
+		AllowedOperationKinds: []string{StepKindMCPToolCall},
+		ValidationRecipeID:    recipeID,
+		RequiredCheckRefs:     []string{recipeID},
+	}
+	binding := CoverageEvidenceBinding{
+		ID:                 "binding-mcp",
+		CoverageWorkItemID: item.ID,
+		FocusID:            "focus",
+		DefinitionRevision: inventory.DefinitionRevision,
+		DeclarationRef:     CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID),
+		TargetRefs:         []string{"mcp-verify"},
+		Proofs:             []CoverageEvidenceProof{proof},
+	}
+	binding.Hash = StableCoverageEvidenceBindingHash(binding)
+	source.Facts.Focus.CoverageEvidenceBindings = []CoverageEvidenceBinding{binding}
+	source.Facts.Coverage[0].CurrentBindingRef = &RuntimeCWIBindingRef{
+		BindingID: binding.ID, BindingHash: binding.Hash, FocusID: binding.FocusID, SemanticManifestHash: "manifest",
+	}
+	source.CompletedDispatches[0].CoverageBindings = []CoverageEvidenceBinding{binding.Clone()}
+	source.Facts.Evidence.Accepted[0].BindingRefs = []string{binding.ID}
+	source.Facts.Evidence.Accepted[0].Validation = &RuntimeValidationObservation{
+		RecipeID: recipeID, ExecutedChecks: []string{recipeID}, PassedChecks: []string{recipeID},
+	}
+
+	material, err := DeriveRuntimeTerminalResultMaterialFromState(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := material.RuntimeCloseout.ValidateRaw(); err != nil {
+		t.Fatalf("valid single-obligation mcp/tool_call closeout rejected: %v", err)
+	}
+	obs := material.RuntimeCloseout.RequirementOutcomes[0].SourceObligations
+	if len(obs) != 1 || obs[0].CoverageState != RuntimeRequirementCovered || obs[0].AssessmentState != RuntimeRequirementSatisfied || !reflect.DeepEqual(obs[0].AcceptedEvidenceRefs, []string{"evidence"}) {
+		t.Fatalf("expected covered+satisfied single MCP source obligation, got: %+v", obs)
+	}
+
+	for _, name := range []string{"wrong tool", "old binding", "missing evidence"} {
+		t.Run(name, func(t *testing.T) {
+			bad := source.Clone()
+			switch name {
+			case "wrong tool":
+				bad.Facts.Evidence.Accepted[0].Validation.PassedChecks = []string{RuntimeMCPToolValidationRecipeID("mcp-verify", "other.tool")}
+			case "old binding":
+				bad.Facts.Evidence.Accepted[0].BindingRefs = []string{"stale-binding"}
+			case "missing evidence":
+				bad.Facts.Evidence.Accepted = nil
+			}
+			badMaterial, err := DeriveRuntimeTerminalResultMaterialFromState(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			badObs := badMaterial.RuntimeCloseout.RequirementOutcomes[0].SourceObligations
+			if len(badObs) != 1 || badObs[0].AssessmentState == RuntimeRequirementSatisfied || len(badObs[0].AcceptedEvidenceRefs) != 0 {
+				t.Fatalf("%s unexpectedly credited MCP source obligation: %+v", name, badObs)
+			}
+		})
+	}
+}

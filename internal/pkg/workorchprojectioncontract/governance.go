@@ -4,7 +4,7 @@ import "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 
 // Decision is the complete owner-neutral projection of a decision ticket.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Decision struct {
 	ID                      string                       `json:"id"`
 	WorkspaceID             string                       `json:"workspaceId"`
@@ -66,7 +66,7 @@ type DefinitionClarification struct {
 
 // Approval is the complete owner-neutral projection of an approval ticket.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Approval struct {
 	ID                string                       `json:"id"`
 	WorkspaceID       string                       `json:"workspaceId"`
@@ -88,7 +88,7 @@ type Approval struct {
 
 // AutoGovernanceSummary is the immutable projection of automated governance.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type AutoGovernanceSummary struct {
 	TraceID           string   `json:"traceId"`
 	Action            string   `json:"action"`

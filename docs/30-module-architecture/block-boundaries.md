@@ -4,18 +4,18 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-08-26
+Last Verified: 2026-12-06
 
 ## Purpose
 
-本文只定义 16 个 Block 的分类、共同结构和跨 owner 交互边界。每个 Block 的正式状态、topic、command/result 与
+本文只定义 11 个 Block 的分类、共同结构和跨 owner 交互边界（其中 4 个资源/状态 owner Block：`run`、`result`、`catalog`、`eventstream`；7 个能力 owner Block：`llm`、`file`、`git`、`shell`、`ssh`、`web`、`mcp`；`Decision`/`Approval` 已收口于 `kernel/governance`，`Memory`/`Skill`/`Soul`/`MCP Registry` 已收口于 `blocks/catalog`）。每个 Block 的正式状态、topic、command/result 与
 私有 lifecycle 以对应 `internal/modules/blocks/<unit>/readme.md` 和 `pkg/events` 为实现 SoT；本文不复制组件内部流程。
 
 ## Block Classification
 
 | Class | Units | Owner rule |
 | --- | --- | --- |
-| resource/state owner | `run`, `result`, `decision`, `approval`, `memory`, `skill`, `soul`, `mcpregistry`, `eventstream` | each owns one resource aggregate or audit resource |
+| resource/state owner | `run`, `result`, `catalog` (`Memory`/`Skill`/`Soul`/`MCP Registry`), `eventstream` | each owns one cohesive resource aggregate group or audit resource |
 | capability owner | `llm`, `file`, `git`, `shell`, `ssh`, `web`, `mcp` | each owns one technical capability, admissibility and factual execution result |
 
 Block 是否有 repository、调用方数量或代码规模不改变分类。需要组合多个 owner command 完成业务闭环的是 Module；
@@ -55,12 +55,9 @@ module.go
 | Workspace | admission candidate、formal Definition/startup input、activation eligibility、active Run slot、Workspace deletion coordinator aggregate | application submits typed candidate/admission/delete intent; terminal delivery and owner deletion ack facts |
 | Run | SM-1 lifecycle、opaque Runtime record CAS、same-owner replacement transaction/lineage、durable two-phase Workspace retirement fence | Workspace activation/continuation/deletion intent与 exact quiescence token；Orchestrator wait fact或 exact SM-4 terminal handoff，均先转成 Run-private event |
 | Result | already-judged formal terminal outcome/artifact index | sealed Orchestrator terminal delivery |
-| Decision | decision and Definition-clarification ticket lifecycle | concrete open/resolve request bound to persisted authority |
-| Approval | approval lifecycle | concrete approval request/resolution |
-| Memory | Memory and recall-trace resources | scoped typed remember/recall command |
-| Skill / Soul | instruction assets and owner revisions | management/select/resolve command |
-| MCP Registry | server/capability catalog resources | management/query command; MCP execution remains MCP capability owner |
-| Eventstream | immutable bounded audit events | typed notification; never replay authority |
+| Decision / Approval (`kernel/governance`) | decision/clarification ticket and approval lifecycles | concrete open/resolve request bound to persisted authority |
+| Catalog (`blocks/catalog`) | `Memory`/`RecallTrace`, `Skill`, `Soul` revisions/allowlists and single-aggregate `MCP Registry` | scoped remember/recall and catalog CRUD/selection/snapshot commands; MCP execution remains MCP capability owner |
+| Eventstream (`blocks/eventstream`) | immutable bounded audit events | typed notification; never replay authority |
 
 Resource owner只修改自己的 repository/aggregate。它可以验证 caller 提交的 intent/fact，但不能读取 sibling owner
 repository 来补全跨 owner transaction。一个多 owner 流程若需要 persisted phase/retry/partial ack，必须由

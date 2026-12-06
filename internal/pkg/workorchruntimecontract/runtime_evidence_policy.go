@@ -91,42 +91,7 @@ func CloneRuntimeEvidencePolicies(values []RuntimeEvidencePolicy) []RuntimeEvide
 	if len(values) == 0 {
 		return nil
 	}
-	ret := make([]RuntimeEvidencePolicy, 0, len(values))
-	for _, value := range values {
-		value.ArgsContain = append([]string(nil), value.ArgsContain...)
-		value.RecipeArgs = append([]string(nil), value.RecipeArgs...)
-		value.RequiredArgs = append([]string(nil), value.RequiredArgs...)
-		value.ZeroWorkMarkers = append([]string(nil), value.ZeroWorkMarkers...)
-		value.WorkEvidenceMarkers = append([]string(nil), value.WorkEvidenceMarkers...)
-		value.EvidenceTags = append([]string(nil), value.EvidenceTags...)
-		if len(value.CoverageRequirements) > 0 {
-			requirements := make([]RuntimeCoverageEvidenceRequirement, 0, len(value.CoverageRequirements))
-			for _, requirement := range value.CoverageRequirements {
-				requirement.TargetRefs = append([]string(nil), requirement.TargetRefs...)
-				requirement.TargetDiscoverySources = append([]string(nil), requirement.TargetDiscoverySources...)
-				requirement.TargetSelectorCandidateRefs = append([]string(nil), requirement.TargetSelectorCandidateRefs...)
-				requirement.ProspectiveTargetAllOfConstraintRefs = append([]string(nil), requirement.ProspectiveTargetAllOfConstraintRefs...)
-				requirement.RequiredEvidenceKinds = append([]string(nil), requirement.RequiredEvidenceKinds...)
-				requirement.AcceptedStepKinds = append([]string(nil), requirement.AcceptedStepKinds...)
-				// Preserve the exact raw nil/empty representation while detaching the
-				// slice. RuntimeOperationVariantRefs canonically represents an empty
-				// set as a non-nil empty slice, and Clone must neither corrupt a valid
-				// projection nor launder a malformed nil projection before validation.
-				if requirement.AcceptedOperationVariants != nil {
-					requirement.AcceptedOperationVariants = append([]RuntimeOperationVariantRef{}, requirement.AcceptedOperationVariants...)
-				}
-				requirement.RejectedStepKinds = append([]string(nil), requirement.RejectedStepKinds...)
-				requirement.RequiredCheckRefs = append([]string(nil), requirement.RequiredCheckRefs...)
-				requirement.MetricConstraints = append([]string(nil), requirement.MetricConstraints...)
-				requirement.ArtifactRefs = append([]string(nil), requirement.ArtifactRefs...)
-				requirement.VerificationPolicy = cloneRuntimeVerificationPolicy(requirement.VerificationPolicy)
-				requirements = append(requirements, requirement)
-			}
-			value.CoverageRequirements = requirements
-		}
-		ret = append(ret, value)
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeEvidencePolicy.Clone)
 }
 
 func (p RuntimeEvidencePolicy) Normalized() RuntimeEvidencePolicy {
@@ -482,15 +447,7 @@ func ValidateRuntimeCandidateManagedValidationRecipeSnapshot(candidate RuntimeCa
 }
 
 func CloneRuntimeValidationRecipes(values []RuntimeValidationRecipe) []RuntimeValidationRecipe {
-	if values == nil {
-		return nil
-	}
-	ret := make([]RuntimeValidationRecipe, len(values))
-	for idx := range values {
-		ret[idx] = values[idx]
-		ret[idx].Args = append([]string(nil), values[idx].Args...)
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeValidationRecipe.Clone)
 }
 
 func NormalizeRuntimeEvidencePolicies(values []RuntimeEvidencePolicy) []RuntimeEvidencePolicy {

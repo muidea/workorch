@@ -94,7 +94,7 @@ Fresh Start/Restart 在合法执行事务中解析当前 Template/Soul 声明并
 ## Verification
 
 - `go test ./internal/pkg/workorchdefaults -count=1`；
-- `go test ./internal/modules/blocks/soul/... ./internal/modules/kernel/workspace/... -count=1`；
+- `go test ./internal/modules/blocks/catalog/... ./internal/modules/kernel/workspace/... -count=1`；
 - `make verify-workspace-template-soul`；
 - `make verify-runtime-profile-software-dev`。
 

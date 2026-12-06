@@ -5,6 +5,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_URL="${WORKORCH_LLM_VERIFY_BASE_URL:-${WORKORCH_BASE_URL:-}}"
 source "$ROOT_DIR/scripts/lib/verify-isolated-runtime.sh"
+source "$ROOT_DIR/scripts/lib/verify-activation-preparation.sh"
 workorch_verify_require_isolated_runtime "$BASE_URL" "verify-llm-workspace-execution"
 TMP_DIR="${WORKORCH_LLM_VERIFY_ARTIFACT_DIR:-}"
 if [[ -n "$TMP_DIR" ]]; then
@@ -300,6 +301,10 @@ def operation_wire_rules(authority):
     output_contract = object_value(authority, "outputContract", "OutputContract")
     return object_value(output_contract, "wireRules", "WireRules") or []
 
+def operation_required_sequence(authority):
+    output_contract = object_value(authority, "outputContract", "OutputContract")
+    return object_value(output_contract, "requiredOperationSequence", "RequiredOperationSequence") or []
+
 def operation_output_instruction(authority):
     output_contract = object_value(authority, "outputContract", "OutputContract") or {}
     return object_value(output_contract, "structuredOutputInstruction", "StructuredOutputInstruction") or ""
@@ -430,8 +435,28 @@ def fixture_file_content(focus_id):
     ordinal = focus_ordinal(focus_id)
     return base + "".join("verified by llm e2e focus-%03d\n" % item for item in range(1, ordinal + 1))
 
+def responses_input_text(value):
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, list):
+        return str(value or "")
+    parts = []
+    for message in value:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+            continue
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "input_text" and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+    return "\n\n".join(parts)
+
 def provider_request_from_payload(payload):
-    content = str(payload.get("input", ""))
+    content = responses_input_text(payload.get("input", ""))
     sections = prompt_sections(content)
     authority = None
     semantic_authority = None
@@ -445,10 +470,13 @@ def provider_request_from_payload(payload):
     # test fixture can never accidentally infer authorization from surrounding
     # prompt text.
     if semantic_authority is not None:
+        semantic_shared = {}
+        if "C3.semantic-shared-files" in sections:
+            semantic_shared = leading_section_json("C3.semantic-shared-files", sections["C3.semantic-shared-files"], dict)
         manifest = object_value(semantic_authority, "manifest", "Manifest")
-        definition_seed = object_value(semantic_authority, "definitionSeed", "DefinitionSeed")
-        workspace_id = object_value(semantic_authority, "workspaceId", "WorkspaceID") or ""
-        run_id = object_value(semantic_authority, "runId", "RunID") or ""
+        definition_seed = object_value(semantic_shared, "definitionSeed", "DefinitionSeed") or object_value(semantic_authority, "definitionSeed", "DefinitionSeed")
+        workspace_id = object_value(semantic_shared, "workspaceId", "WorkspaceID") or object_value(semantic_authority, "workspaceId", "WorkspaceID") or ""
+        run_id = object_value(semantic_shared, "runId", "RunID") or object_value(semantic_authority, "runId", "RunID") or ""
         plan_step = object_value(semantic_authority, "planStep", "PlanStep") or ""
         semantic_schema = object_value(semantic_authority, "schema", "Schema")
         batch_id = object_value(semantic_authority, "batchId", "BatchID") or ""
@@ -480,15 +508,19 @@ def provider_request_from_payload(payload):
             "batchCoverageWorkItemIds": batch_coverage,
         }
     if authority is not None:
+        runtime_shared = {}
+        if "C3.runtime-shared-context" in sections:
+            runtime_shared = leading_section_json("C3.runtime-shared-context", sections["C3.runtime-shared-context"], dict)
         context = object_value(authority, "context", "Context")
         transaction = object_value(authority, "transaction", "Transaction")
         if not isinstance(context, dict):
             raise ValueError("C3.runtime-authority missing context")
-        workspace_id = object_value(context, "workspaceId", "WorkspaceID") or ""
-        run_id = object_value(context, "runId", "RunID") or ""
+        merged_context = {**runtime_shared, **context}
+        workspace_id = object_value(merged_context, "workspaceId", "WorkspaceID") or ""
+        run_id = object_value(merged_context, "runId", "RunID") or ""
         step_id = object_value(transaction, "authoritySnapshotId", "AuthoritySnapshotID") or ""
-        required_state = object_value(context, "requiredState", "RequiredState") or ""
-        focus = object_value(context, "focus", "Focus") or {}
+        required_state = object_value(merged_context, "requiredState", "RequiredState") or ""
+        focus = object_value(merged_context, "focus", "Focus") or {}
         focus_id = object_value(focus, "id", "ID") or ""
         coverage = unique_strings(string_list(object_value(focus, "coverageWorkItemIds", "CoverageWorkItemIDs")))
         if not workspace_id or not run_id or not required_state or not focus_id or not coverage:
@@ -496,12 +528,13 @@ def provider_request_from_payload(payload):
         execution_tail = None
         if "C4.execution-tail" in sections:
             execution_tail = leading_section_json("C4.execution-tail", sections["C4.execution-tail"], dict)
-        evidence_refs = current_focus_evidence_refs(context, execution_tail, coverage)
+        evidence_refs = current_focus_evidence_refs(merged_context, execution_tail, coverage)
         sealed_operation_contracts = operation_contracts(authority)
         sealed_wire_rules = operation_wire_rules(authority)
+        sealed_required_sequence = operation_required_sequence(authority)
         output_instruction = operation_output_instruction(authority)
         validation_proof_preparations = object_value(
-            context, "validationProofPreparations", "ValidationProofPreparations"
+            merged_context, "validationProofPreparations", "ValidationProofPreparations"
         ) or []
         prospective_target_refs = unique_strings(string_list(object_value(
             focus, "prospectiveTargetRefs", "ProspectiveTargetRefs"
@@ -519,6 +552,7 @@ def provider_request_from_payload(payload):
         evidence_refs = unique_strings(re.findall(r'"(workorch://[^"]+|run-[^"]+/validation/[^"]+|run-[^"]+/graph-[^"]+)"', content))
         sealed_operation_contracts = []
         sealed_wire_rules = []
+        sealed_required_sequence = []
         output_instruction = ""
         validation_proof_preparations = []
         prospective_target_refs = []
@@ -537,6 +571,7 @@ def provider_request_from_payload(payload):
         "evidenceRefs": evidence_refs[:4],
         "operationContracts": sealed_operation_contracts,
         "wireRules": sealed_wire_rules,
+        "requiredOperationSequence": sealed_required_sequence,
         "structuredOutputInstruction": output_instruction,
         "validationProofPreparations": validation_proof_preparations,
         "prospectiveTargetRefs": prospective_target_refs,
@@ -822,6 +857,13 @@ def provider_request_parser_self_test():
     ]
     if not preparation_contents[0].startswith("module workorch.fixture\n") or "func TestWorkOrchCWI_DEADBEEF(t *testing.T)" not in preparation_contents[1]:
         raise AssertionError("native proof preparation did not produce the owner-attested Go inputs: %r" % preparation_contents)
+    typed_seq_request = provider_request_from_payload({"input": [
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-context\n{"workspaceId":"ws-prep2","runId":"run-prep2","requiredState":"need_state_change"}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"transaction":{"authoritySnapshotId":"authority-prep2"},"outputContract":{"requiredOperationSequence":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","targetRef":"go.mod"},{"requiredOperationRef":"slot-2","compiledKind":"file/write","targetRef":"workorch_validation/cwi_native_test.go"}],"structuredOutputInstruction":"Apply C0","wireRules":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]},{"requiredOperationRef":"slot-2","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]}],"operationContracts":[{"kind":"file/write"}]},"context":{"focus":{"id":"focus-prep2","coverageWorkItemIds":["cwi-prep2"],"prospectiveTargetRefs":["go.mod","workorch_validation/cwi_native_test.go"]},"validationProofPreparations":[{"validationRecipeId":"recipe-native","requiredCheckRef":"workorch-cwi-check-deadbeef","observationProtocolRef":"shell/go-test-json/v1","nativeCheckRef":"TestWorkOrchCWI_OBLIGATION_DEADBEEF","targetRef":"workorch_validation/cwi_native_test.go"}]}}'}]},
+    ]})
+    typed_seq_ops = state_change_ops(typed_seq_request).get("operations") or []
+    if [value.get("requiredOperationRef") for value in typed_seq_ops] != ["slot-1", "slot-2"]:
+        raise AssertionError("typed requiredOperationSequence failed: %r" % typed_seq_ops)
     semantic_order = provider_request_from_payload({"input": """### C3.semantic-authority
 {"workspaceId":"ws-semantic","runId":"run-semantic","definitionSeed":{"hash":"seed-semantic"},"manifest":{"hash":"manifest-semantic","definitionSeedHash":"seed-semantic","coverageItems":[{"id":"cwi-first"},{"id":"cwi-semantic"}]},"schema":{"properties":{"schemaVersion":{"const":"workorch.runtime_semantic_plan_document.v2"},"coverageOrder":{"items":{"enum":["cwi-first","cwi-semantic"]}}}},"planStep":"coverage_order"}
 """})
@@ -888,6 +930,19 @@ def provider_request_parser_self_test():
     probe_operation = (probe_candidate.get("operations") or [{}])[0]
     if probe_operation.get("kind") != "file/read" or "id" in probe_operation or "dependsOn" in probe_operation:
         raise AssertionError("provider probe did not use its fixed no-side-effect response")
+    sectioned_messages = provider_request_from_payload({"input": [
+        {"role": "developer", "content": [{"type": "input_text", "text": "### C0.runtime-contract\ncontract"}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-context\n{"workspaceId":"ws-msg","runId":"run-msg","requiredState":"need_assessment"}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"context":{"focus":{"id":"focus-001","coverageWorkItemIds":["cwi-msg"]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce"}]},"transaction":{"authoritySnapshotId":"snap-msg"}}'}]},
+    ]})
+    if sectioned_messages.get("requiredState") != "need_assessment" or sectioned_messages.get("workspaceId") != "ws-msg" or sectioned_messages.get("runId") != "run-msg":
+        raise AssertionError("Responses message-list runtime shared context failed: %r" % sectioned_messages)
+    sectioned_semantic = provider_request_from_payload({"input": [
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.semantic-shared-files\n{"workspaceId":"ws-sem-msg","runId":"run-sem-msg","definitionSeed":{"hash":"seed-sem-msg"}}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.semantic-authority\n{"planStep":"coverage_order","manifest":{"hash":"manifest-sem-msg","coverageItems":[{"id":"cwi-sem-msg"}]},"schema":{"properties":{"schemaVersion":{"const":"workorch.runtime_semantic_plan_document.v2"}}}}'}]},
+    ]})
+    if sectioned_semantic.get("workspaceId") != "ws-sem-msg" or sectioned_semantic.get("definitionSeed", {}).get("hash") != "seed-sem-msg":
+        raise AssertionError("Responses message-list semantic shared files failed: %r" % sectioned_semantic)
 
 def scenario_from_content(content):
     lowered = (content or "").lower()
@@ -955,27 +1010,36 @@ def required_operation_target_map(request):
     ]
     if not rules:
         raise ValueError("prospective preparation has no required-operation wire rules")
-    instruction = request.get("structuredOutputInstruction") or ""
-    marker = "Required operation sequence references: "
-    suffix = ". Select each slot only by requiredOperationRef"
-    start = instruction.find(marker)
-    if start < 0:
-        raise ValueError("candidate output contract omits the sealed required-operation sequence")
-    start += len(marker)
-    end = instruction.find(suffix, start)
-    if end < 0:
-        raise ValueError("candidate output contract has an unreadable required-operation sequence")
-    entries = instruction[start:end].split(", ")
     mapping = {}
-    for entry in entries:
-        required_ref, separator, compiled = entry.partition("=")
-        if not separator or "@" not in compiled:
-            raise ValueError("fixture required-operation sequence entry has no exact target")
-        _, target = compiled.split("@", 1)
-        target = target.split("[requires=", 1)[0]
-        if not required_ref or not target or required_ref in mapping:
-            raise ValueError("fixture required-operation sequence entry is ambiguous")
-        mapping[required_ref] = target
+    sequence = request.get("requiredOperationSequence") or []
+    if sequence:
+        for slot in sequence:
+            required_ref = object_value(slot, "requiredOperationRef", "RequiredOperationRef") or ""
+            target = object_value(slot, "targetRef", "TargetRef") or ""
+            if not required_ref or not target or required_ref in mapping:
+                raise ValueError("fixture required-operation sequence entry is incomplete or ambiguous")
+            mapping[required_ref] = target
+    else:
+        instruction = request.get("structuredOutputInstruction") or ""
+        marker = "Required operation sequence references: "
+        suffix = ". Select each slot only by requiredOperationRef"
+        start = instruction.find(marker)
+        if start < 0:
+            raise ValueError("candidate output contract omits the sealed required-operation sequence")
+        start += len(marker)
+        end = instruction.find(suffix, start)
+        if end < 0:
+            raise ValueError("candidate output contract has an unreadable required-operation sequence")
+        entries = instruction[start:end].split(", ")
+        for entry in entries:
+            required_ref, separator, compiled = entry.partition("=")
+            if not separator or "@" not in compiled:
+                raise ValueError("fixture required-operation sequence entry has no exact target")
+            _, target = compiled.split("@", 1)
+            target = target.split("[requires=", 1)[0]
+            if not required_ref or not target or required_ref in mapping:
+                raise ValueError("fixture required-operation sequence entry is ambiguous")
+            mapping[required_ref] = target
     rule_refs = [object_value(rule, "requiredOperationRef", "RequiredOperationRef") for rule in rules]
     if set(mapping) != set(rule_refs):
         raise ValueError("required-operation instruction and wire rules do not identify the same slots")
@@ -995,7 +1059,7 @@ def native_go_test_content(attestations):
         if object_value(attestation, "observationProtocolRef", "ObservationProtocolRef") != "shell/go-test-json/v1":
             raise ValueError("fixture received an unsupported native proof observation protocol")
     for native_check in native_checks:
-        if not re.fullmatch(r"TestWorkOrchCWI_[A-F0-9]+", native_check):
+        if not re.fullmatch(r"TestWorkOrchCWI_[A-Za-z0-9_]+", native_check):
             raise ValueError("fixture received an invalid owner-native Go check %r" % native_check)
     functions = []
     for native_check in native_checks:
@@ -1392,7 +1456,7 @@ with open(original_path, "w", encoding="utf-8") as handle:
 
 update = {
     "defaultChatModelId": "verify-model",
-    "defaultEmbeddingModelId": "verify-model",
+    "clearDefaultEmbedding": True,
     "budget": original["budget"],
 }
 with open(update_path, "w", encoding="utf-8") as handle:
@@ -1404,6 +1468,7 @@ activate_workspace_execution() {
   local output_file="$1"
   local activation_dod_id="${2:-$dod_id}"
   local request_id="llm-e2e-$(basename "${output_file%.json}")"
+  workorch_verify_prepare_workspace_activation "$BASE_URL" "$workspace_id" "$request_id" "$TMP_DIR"
 	capture_runs_before_activation "$output_file"
   curl -fsS -X POST "$BASE_URL/api/v1/workorch/workspaces/$workspace_id/execution-activations" \
     -H 'Content-Type: application/json' \
@@ -1414,6 +1479,7 @@ activate_workspace_execution_without_memory() {
   local output_file="$1"
   local activation_dod_id="${2:-$dod_id}"
   local request_id="llm-e2e-$(basename "${output_file%.json}")"
+  workorch_verify_prepare_workspace_activation "$BASE_URL" "$workspace_id" "$request_id" "$TMP_DIR"
   capture_runs_before_activation "$output_file"
   curl -fsS -X POST "$BASE_URL/api/v1/workorch/workspaces/$workspace_id/execution-activations" \
     -H 'Content-Type: application/json' \
@@ -1424,6 +1490,7 @@ activate_workspace_execution_with_auto_memory() {
   local output_file="$1"
   local activation_dod_id="${2:-$dod_id}"
   local request_id="llm-e2e-$(basename "${output_file%.json}")"
+  workorch_verify_prepare_workspace_activation "$BASE_URL" "$workspace_id" "$request_id" "$TMP_DIR"
   capture_runs_before_activation "$output_file"
   curl -fsS -X POST "$BASE_URL/api/v1/workorch/workspaces/$workspace_id/execution-activations" \
     -H 'Content-Type: application/json' \
@@ -1960,7 +2027,7 @@ curl -fsS -X PUT "$BASE_URL/api/v1/workorch/configuration/llm" -H 'Content-Type:
 run_runtime_c7_fixture
 
 curl -fsS -X POST "$BASE_URL/api/v1/workorch/mcp/servers" -H 'Content-Type: application/json' \
-  -d '{"id":"'"$MCP_SERVER_ID"'","name":"MCP Context Verify","transport":"stdio","endpoint":"context-helper","enabled":true,"allowedTools":["repo.summary"],"allowedResources":["workspace://acceptance"],"allowedPrompts":["workorch.acceptance"],"defaultApprovalPolicy":"operator","sessionPolicy":"long_lived","timeoutMillis":60000}' >"$TMP_DIR/mcp-server.json"
+  -d '{"id":"'"$MCP_SERVER_ID"'","name":"MCP Context Verify","transport":"stdio","command":"python3","args":["'"$ROOT_DIR"'/scripts/fixtures/step04-mcp-protocol.py"],"enabled":true,"allowedTools":["repo.summary"],"allowedResources":["workspace://acceptance"],"allowedPrompts":["workorch.acceptance"],"defaultApprovalPolicy":"operator","sessionPolicy":"long_lived","timeoutMillis":60000}' >"$TMP_DIR/mcp-server.json"
 json_grep_string_value id "$MCP_SERVER_ID" "$TMP_DIR/mcp-server.json" >/dev/null
 curl -fsS "$BASE_URL/api/v1/workorch/mcp/servers" | json_grep_string_value id "$MCP_SERVER_ID" >/dev/null
 curl -fsS "$BASE_URL/api/v1/workorch/mcp/servers/$MCP_SERVER_ID" | json_grep_string_value sessionPolicy long_lived >/dev/null

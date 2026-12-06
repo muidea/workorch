@@ -10,8 +10,6 @@ import (
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/eventcontract"
-	workorchevents "github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
@@ -75,27 +73,11 @@ func (m *Biz) recordApprovalResolution(ctx context.Context, data governanceevent
 		PrincipalKind: string(data.Principal.Kind), PrincipalSubjectID: data.Principal.SubjectID, State: data.State,
 	}}
 	event := magicevent.NewEventWithContext(topic, governancecommon.ModuleID, eventstreamevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(eventstreamevents.Contracts(), topic, eventcontract.LaneScope{
-		SubjectType: "approval", SubjectID: string(data.ApprovalID), WorkspaceID: string(data.WorkspaceID), RunID: string(data.RunID), StepID: string(data.StepID),
-	}))
-	result := m.SendEvent(event)
-	if result == nil {
-		return common.ErrInvalidArgument
+	bindOwnerLane(event, eventstreamevents.Contracts(), topic, "approval", string(data.ApprovalID), data.WorkspaceID, data.RunID, data.StepID)
+	response, _, ok, err := unwrapOwnerEventResult[eventstreamevents.RecordApprovalResolutionResult](m.SendEvent(event), common.ErrInvalidArgument)
+	if err != nil {
+		return err
 	}
-	if resultErr := result.Error(); resultErr != nil {
-		if resultErr.Cause != nil {
-			return resultErr.Cause
-		}
-		return resultErr
-	}
-	value, resultErr := result.Get()
-	if resultErr != nil {
-		if resultErr.Cause != nil {
-			return resultErr.Cause
-		}
-		return resultErr
-	}
-	response, ok := value.(eventstreamevents.RecordApprovalResolutionResult)
 	if !ok || response.NotificationID != data.NotificationID || response.ResolutionID != data.ResolutionID || response.ApprovalID != data.ApprovalID ||
 		response.WorkspaceID != data.WorkspaceID || response.RunID != data.RunID {
 		return common.ErrInvalidArgument
@@ -108,9 +90,7 @@ func (m *Biz) publishApprovalChanged(ctx context.Context, topic string, data gov
 		return common.ErrInvalidArgument
 	}
 	event := magicevent.NewEventWithContext(topic, governancecommon.ModuleID, governanceevents.ApprovalNotificationDestination, magicevent.NewHeader(), ctx, data)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), topic, eventcontract.LaneScope{
-		SubjectType: "approval", SubjectID: string(data.ApprovalID), WorkspaceID: string(data.WorkspaceID), RunID: string(data.RunID), StepID: string(data.StepID),
-	}))
+	bindOwnerLane(event, governanceevents.Contracts(), topic, "approval", string(data.ApprovalID), data.WorkspaceID, data.RunID, data.StepID)
 	m.PostEvent(event)
 	return nil
 }

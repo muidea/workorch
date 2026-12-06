@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from verify_mcp_stdio_mock import MockContractError, self_test, semantic_plan_payload
+from verify_mcp_stdio_mock import MockContractError, decision_payload, self_test, semantic_plan_payload
 
 
 class SemanticProofContractTest(unittest.TestCase):
@@ -76,6 +76,26 @@ class SemanticProofContractTest(unittest.TestCase):
             for item in obligations
         ]
         self.test_current_declarations_match_each_cwi_in_batch_order()
+
+    def test_seven_section_shared_context_and_files(self):
+        authority = copy.deepcopy(self.authority)
+        seed = authority.pop("definitionSeed")
+        semantic_prompt = (
+            "### C3.semantic-shared-files\n" + json.dumps({"definitionSeed": seed}) +
+            "\n### C3.semantic-authority\n" + json.dumps(authority)
+        )
+        self.assertEqual(
+            semantic_plan_payload(semantic_prompt, "mcp-test")["definitionSeedHash"],
+            "seed",
+        )
+        runtime_prompt = (
+            '### C3.runtime-shared-context\n{"requiredState":"need_assessment"}\n'
+            '### C3.runtime-authority\n{"context":{"focus":{"id":"f1","coverageWorkItemIds":["cwi-001"],"coverageEvidenceBindings":[]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce","allowedOperationFields":["kind","parameters"]}]}}\n'
+            '### C4.execution-tail\n{"latestAcceptedEvidence":[{"coverageWorkItemIds":["cwi-001"],"evidenceRefs":["workorch://mcp"]}]}'
+        )
+        assessment = decision_payload(runtime_prompt, "mcp-test")
+        self.assertEqual(assessment["disposition"], "satisfied")
+        self.assertEqual(assessment["focusId"], "f1")
 
     def test_existing_candidate_wire_contract(self):
         self_test()

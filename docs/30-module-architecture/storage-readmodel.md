@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-08-26
+Last Verified: 2026-12-06
 
 ## Purpose
 
@@ -19,8 +19,13 @@ owner implementation detail；HTTP pagination、wait、raw-content 由 [Service 
 | Run lifecycle/lineage/replacement and opaque Runtime record | Run Block | SM-1 authority plus SM-2/3/4 opaque CAS storage |
 | Runtime semantic facts/authority/candidate/evidence/delivery | Orchestrator | serialized inside opaque Runtime record; semantically Orchestrator-owned |
 | Result/Artifact formal outcome | Result Block | already-judged terminal material |
-| Decision/Approval/Memory/Soul/Skill/MCP Registry | corresponding Block | each owner resource |
+| Decision/Approval/AutoGovernanceTrace | Governance Module | decision/clarification, approval and auto-governance coordination |
+| Memory/Soul/Skill/MCP Registry | Catalog Block | catalog resources and workspace memory/recall trace |
 | EventRecord | Eventstream Block | immutable audit record, never replay authority |
+
+### Current Physical File Layout
+
+File-backed repositories rooted at configured `DataDir`（默认 `.workorch-data`）保持单层受控目录划分：`catalog/` 保存全局 `WorkspaceTemplate` 与目录静态资源；`meta/` 保存 `workspace_index.json`、`eventstream` 与 `workspace-deletions` 全局协调账本；`system/` 保存受管运行期配置/端点元数据（如 `mcp-endpoints`）；`internal/workspaces/<ws_id>/` 保存单个 Workspace 的 `workspace.json`、`config/`、`goals.json`、`dods.json`、`memory_item.json`、`memory_recall_trace.json`、`runs/<run_id>/...`（含 `run.json` 快照、`events/events-*.jsonl` 与运行产物）及 `.trash/` 原子迁移待回收目录。Workspace 删除在完成 `Run draining -> retired` 与 `Orchestrator quiescing -> purged` 围栏后由单次原子 `os.Rename` 移入 `.trash/` 并在启动扫描时清理。
 
 Initiator provides repository factories/groups only；it does not expose EventHub、bootstrap、Runtime policy or a cross-owner
 repository container。Owner Biz receives only its repository group；sibling Module/Block cannot query it directly。
@@ -49,7 +54,7 @@ port。Missing/delayed EventRecord does not roll back the producer owner transit
 ## Workorchd Projection
 
 ```text
-owner fact / owner read
+owner fact / owner read / Track B detached-clone *ReadView (workorchdeps)
   -> workorchd projection mapper
   -> detached bounded view model
   -> HTTP/SSE/TUI/Web

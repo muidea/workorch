@@ -103,7 +103,7 @@ type RunCommandStatus struct {
 	Revision        int64                                         `json:"revision"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceRuntimeView struct {
 	WorkspaceID           string                   `json:"workspaceId"`
 	ActiveRunID           string                   `json:"activeRunId,omitempty"`

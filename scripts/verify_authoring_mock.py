@@ -190,16 +190,27 @@ def responses_prompt_text(value):
 
 def authoring_prompt_payloads(prompt):
     sections = dict(re.findall(r'(?ms)^###\s+([^\n]+)\n(.*?)(?=^###\s+|\Z)', responses_prompt_text(prompt)))
-    keys = [key for key in ('C1.specification-snapshot', 'C2.specification-profiles', 'C3.derivation-input', 'C3.specification-request') if key in sections]
+    keys = [key for key in (
+        'C1.derivation-input',
+        'C1.specification-source',
+        'C1.specification-snapshot',
+        'C2.specification-profiles',
+        'C3.specification-request',
+        'C4.authoring-feedback',
+    ) if key in sections]
     if not keys:
         return None, None
+    if 'C1.derivation-input' in keys and len(keys) > 1:
+        raise AuthoringMockError('派生输入不得与规格请求混用')
+    if 'C1.specification-source' in keys and 'C1.specification-snapshot' in keys:
+        raise AuthoringMockError('规格来源与待审快照不得混用')
     request = {}
     for key in keys:
         value, _ = json.JSONDecoder().raw_decode(sections[key].lstrip())
         if not isinstance(value, dict) or request.keys() & value.keys():
             raise AuthoringMockError('创作输入必须为无重复字段对象')
         request.update(value)
-    return request, 'C3.derivation-input' if 'C3.derivation-input' in keys else 'C3.specification-request'
+    return request, 'C1.derivation-input' if 'C1.derivation-input' in keys else 'C3.specification-request'
 
 
 def authoring_response(prompt):
@@ -208,7 +219,7 @@ def authoring_response(prompt):
         request, section = authoring_prompt_payloads(prompt)
         if section is None:
             return None
-        if section == 'C3.derivation-input':
+        if section == 'C1.derivation-input':
             if request['outputShape'] != {'AdditionalItems': []}:
                 raise AuthoringMockError('派生请求必须使用当前语义输出合同')
             return {'AdditionalItems': []}

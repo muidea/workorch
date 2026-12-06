@@ -22,12 +22,7 @@ type RuntimeEvidenceApplicabilityDependencies struct {
 }
 
 func CloneRuntimeEvidenceApplicabilityDependencies(value *RuntimeEvidenceApplicabilityDependencies) *RuntimeEvidenceApplicabilityDependencies {
-	if value == nil {
-		return nil
-	}
-	ret := *value
-	ret.OwnerRevisionSet = *CloneRuntimeOwnerRevisionSet(&value.OwnerRevisionSet)
-	return &ret
+	return cloneRuntimeStateRawPointer(value, RuntimeEvidenceApplicabilityDependencies.Clone)
 }
 
 // ValidateRuntimeEvidenceDependencyPair does not normalize observations, query

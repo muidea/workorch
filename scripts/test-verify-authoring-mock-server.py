@@ -48,7 +48,7 @@ class EncodingTest(unittest.TestCase):
                 }]})])
 
     def test_nonstream_and_stream_preserve_same_derivation_identity(self):
-        prompt = '### C3.derivation-input\n' + json.dumps({'outputShape': {'AdditionalItems': []}})
+        prompt = '### C1.derivation-input\n' + json.dumps({'outputShape': {'AdditionalItems': []}})
         statuses, _, body = self.call({'input': prompt})
         self.assertEqual(statuses, [200])
         expected = json.loads(json.loads(body)['output_text'])

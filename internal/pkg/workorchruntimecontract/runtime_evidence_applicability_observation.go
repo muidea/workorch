@@ -65,22 +65,11 @@ func StableRuntimeOwnerRevisionSetPoolDigest(value RuntimeOwnerRevisionSet) stri
 }
 
 func CloneRuntimeOwnerRevisionSetPoolEntry(entry RuntimeOwnerRevisionSetPoolEntry) RuntimeOwnerRevisionSetPoolEntry {
-	cloned := entry
-	if copied := CloneRuntimeOwnerRevisionSet(&entry.RevisionSet); copied != nil {
-		cloned.RevisionSet = *copied
-	}
-	return cloned
+	return entry.Clone()
 }
 
 func CloneRuntimeOwnerRevisionSetPool(values []RuntimeOwnerRevisionSetPoolEntry) []RuntimeOwnerRevisionSetPoolEntry {
-	if values == nil {
-		return nil
-	}
-	ret := make([]RuntimeOwnerRevisionSetPoolEntry, len(values))
-	for index, entry := range values {
-		ret[index] = CloneRuntimeOwnerRevisionSetPoolEntry(entry)
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeOwnerRevisionSetPoolEntry.Clone)
 }
 
 func validateRuntimeOwnerRevisionSetPoolEntry(entry RuntimeOwnerRevisionSetPoolEntry) error {
@@ -690,14 +679,7 @@ func (o RuntimeEvidenceApplicabilityObservation) CloneRaw() RuntimeEvidenceAppli
 }
 
 func CloneRuntimeEvidenceApplicabilityObservations(values []RuntimeEvidenceApplicabilityObservation) []RuntimeEvidenceApplicabilityObservation {
-	if values == nil {
-		return nil
-	}
-	ret := make([]RuntimeEvidenceApplicabilityObservation, len(values))
-	for index, value := range values {
-		ret[index] = value.CloneRaw()
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeEvidenceApplicabilityObservation.Clone)
 }
 
 func (o RuntimeEvidenceApplicabilityObservation) ValidateRaw() error {

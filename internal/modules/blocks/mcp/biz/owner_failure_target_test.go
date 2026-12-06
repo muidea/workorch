@@ -179,7 +179,7 @@ func TestMCPOwnerEmitsStructuredFailureTargetObservationThroughTypedReceipt(t *t
 				AcquisitionBinding: sealed.Authorization.AcquisitionBinding,
 			}, sealed.Authorization.Policy),
 			WorkspaceID: "ws-v2", RunID: "run-v2", DispatchID: "dispatch-1",
-			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1"},
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1", DefinitionRevision: "definition-mcp"},
 			OperationID: "validate-entry", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-v2"}, TargetRefs: []string{"validation-entry.go"},
 			EvidenceKind: runtimecontract.EvidenceKindValidation, WorkspaceDeliverableDirectory: t.TempDir(), WorkspaceInternalDirectory: t.TempDir(),
 		},
@@ -343,7 +343,7 @@ func TestMCPOwnerEvidencePersistenceFailureEmitsNoDirectTargetObservation(t *tes
 				AcquisitionBinding: sealed.Authorization.AcquisitionBinding,
 			}, sealed.Authorization.Policy),
 			WorkspaceID: "ws-v2", RunID: "run-v2", DispatchID: "dispatch-1",
-			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1"},
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1", DefinitionRevision: "definition-mcp"},
 			OperationID: "validate-entry", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-v2"}, TargetRefs: []string{"validation-entry.go"},
 			EvidenceKind: runtimecontract.EvidenceKindValidation, WorkspaceDeliverableDirectory: t.TempDir(), WorkspaceInternalDirectory: internalDirectory,
 		},
@@ -434,7 +434,7 @@ func TestMCPOwnerEmitsExactToolValidationObservationThroughTypedReceipt(t *testi
 				AcquisitionBinding: sealed.Authorization.AcquisitionBinding,
 			}, sealed.Authorization.Policy),
 			WorkspaceID: "ws-v2", RunID: "run-v2", DispatchID: "dispatch-1",
-			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1"},
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-1", DefinitionRevision: "definition-mcp"},
 			OperationID: "mcp-summary", EvidenceKind: runtimecontract.EvidenceKindValidation, WorkspaceDeliverableDirectory: t.TempDir(), WorkspaceInternalDirectory: t.TempDir(),
 		},
 		SealedOperation: sealed,
@@ -491,6 +491,28 @@ func assertMCPToolValidationObservation(t *testing.T, receipt runtimecontract.Ru
 		observation.RecipeID != recipeID || !reflect.DeepEqual(observation.ExecutedChecks, []string{recipeID}) ||
 		!reflect.DeepEqual(observation.PassedChecks, []string{recipeID}) {
 		t.Fatalf("MCP validation receipt = %+v, want exact owner observation", receipt)
+	}
+	if receipt.Evidence.OwnerRevisionSet == nil || len(receipt.Evidence.OwnerRevisionSet.Entries) != 1 ||
+		receipt.Evidence.OwnerRevisionSet.Validate() != nil {
+		t.Fatalf("MCP validation receipt missing valid OwnerRevisionSet: %+v", receipt.Evidence.OwnerRevisionSet)
+	}
+}
+
+func TestMCPOperationOwnerDependenciesRequiresDefinitionRevision(t *testing.T) {
+	auth := mcpevents.RuntimeExecutionAuthorization{
+		RegistryRevision: "mcp-rev-1",
+		Capability: runtimecontract.RuntimeMCPCapabilityContext{
+			ID: "mcp-1:tool:repo.summary", ServerID: "mcp-1", Name: "repo.summary",
+		},
+	}
+	set, err := mcpOperationOwnerDependencies("def-1", "ws-1", runtimecontract.StepKindMCPToolCall, auth)
+	if err != nil || set == nil || len(set.Entries) != 1 || set.DefinitionRevision != "def-1" ||
+		set.Entries[0].ResourceKind != string(runtimecontract.RuntimeResourceOwnerCatalog) ||
+		set.Entries[0].ResourceID != "mcp-1:tool:repo.summary" || set.Entries[0].Revision != "mcp-rev-1" {
+		t.Fatalf("mcpOperationOwnerDependencies() = %+v, err=%v", set, err)
+	}
+	if _, err := mcpOperationOwnerDependencies("", "ws-1", runtimecontract.StepKindMCPToolCall, auth); err == nil {
+		t.Fatal("mcpOperationOwnerDependencies accepted missing DefinitionRevision")
 	}
 }
 

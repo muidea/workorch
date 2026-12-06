@@ -14,7 +14,7 @@ type WorkspaceAuthoringSummary struct {
 // Workspace is the public, owner-neutral workspace projection. Owner-private
 // storage paths are deliberately excluded.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Workspace struct {
 	Revision                     uint64                                      `json:"revision"`
 	ID                           string                                      `json:"id"`
@@ -104,7 +104,7 @@ func ProjectionStatusFromWorkspaceViewModel(item WorkspaceViewModel) ProjectionS
 // Run is the public, owner-neutral run projection. The opaque Runtime aggregate
 // is intentionally absent from both this DTO and application projection caches.
 //
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Run struct {
 	ID                 string                                      `json:"id"`
 	WorkspaceID        string                                      `json:"workspaceId"`

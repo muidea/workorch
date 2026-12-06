@@ -479,14 +479,7 @@ func (r RuntimeOperationExecutionRecord) Clone() RuntimeOperationExecutionRecord
 }
 
 func CloneRuntimeOperationExecutionRecords(values []RuntimeOperationExecutionRecord) []RuntimeOperationExecutionRecord {
-	if values == nil {
-		return nil
-	}
-	ret := make([]RuntimeOperationExecutionRecord, len(values))
-	for idx := range values {
-		ret[idx] = values[idx].Clone()
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeOperationExecutionRecord.Clone)
 }
 
 func NormalizeRuntimeOperationExecutionRecords(values []RuntimeOperationExecutionRecord) []RuntimeOperationExecutionRecord {

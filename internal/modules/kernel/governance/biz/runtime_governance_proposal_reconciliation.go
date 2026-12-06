@@ -18,64 +18,26 @@ const (
 	runtimeGovernanceReconcileMaxBackoff            = 60 * time.Second
 )
 
-type decisionReconcileBackoffEntry struct {
-	failures    int
-	nextAttempt time.Time
-}
-
 func decisionReconcileBackoffKey(workspaceID common.WorkspaceID, runID common.RunID, ticketID common.TicketID) string {
 	return string(workspaceID) + "\x00" + string(runID) + "\x00" + string(ticketID)
 }
 
 func decisionReconcileBackoffDuration(failures int) time.Duration {
-	if failures <= 0 {
-		return 0
-	}
-	delay := runtimeGovernanceProposalReconciliationInterval
-	for i := 1; i < failures && delay < runtimeGovernanceReconcileMaxBackoff; i++ {
-		delay *= 2
-	}
-	if delay > runtimeGovernanceReconcileMaxBackoff {
-		return runtimeGovernanceReconcileMaxBackoff
-	}
-	return delay
+	return reconcileBackoffDuration(failures, runtimeGovernanceProposalReconciliationInterval, runtimeGovernanceReconcileMaxBackoff)
 }
 
 func (m *Biz) decisionReconcileBackoffDue(key string, now time.Time) bool {
-	if m == nil || key == "" {
+	if m == nil {
 		return true
 	}
-	m.decisionReconcileBackoffMu.Lock()
-	defer m.decisionReconcileBackoffMu.Unlock()
-	entry, ok := m.decisionReconcileBackoff[key]
-	if !ok || entry.failures <= 0 {
-		return true
-	}
-	return !now.Before(entry.nextAttempt)
-}
-
-func (m *Biz) recordDecisionReconcileFailure(key string, now time.Time) {
-	if m == nil || key == "" {
-		return
-	}
-	m.decisionReconcileBackoffMu.Lock()
-	defer m.decisionReconcileBackoffMu.Unlock()
-	if m.decisionReconcileBackoff == nil {
-		m.decisionReconcileBackoff = map[string]decisionReconcileBackoffEntry{}
-	}
-	entry := m.decisionReconcileBackoff[key]
-	entry.failures++
-	entry.nextAttempt = now.Add(decisionReconcileBackoffDuration(entry.failures))
-	m.decisionReconcileBackoff[key] = entry
+	return m.decisionReconcileBackoff.due(key, now)
 }
 
 func (m *Biz) clearDecisionReconcileBackoff(key string) {
-	if m == nil || key == "" {
+	if m == nil {
 		return
 	}
-	m.decisionReconcileBackoffMu.Lock()
-	delete(m.decisionReconcileBackoff, key)
-	m.decisionReconcileBackoffMu.Unlock()
+	m.decisionReconcileBackoff.clear(key)
 }
 
 // ReconcileRuntimeGovernanceProposals performs one owner-local recovery pass.
@@ -94,70 +56,25 @@ func (m *Biz) ReconcileRuntimeGovernanceProposals(ctx context.Context) error {
 }
 
 func (m *Biz) startRuntimeGovernanceProposalReconciliation() error {
-	if m == nil || m.BackgroundRoutine() == nil {
+	if m == nil {
 		return nil
 	}
-	m.decisionReconcileMu.Lock()
-	if m.decisionReconcileCancel != nil {
-		m.decisionReconcileMu.Unlock()
-		return nil
-	}
-	leave, err := m.enterOwner(false)
-	if err != nil {
-		m.decisionReconcileMu.Unlock()
-		return err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	m.decisionReconcileCancel, m.decisionReconcileDone = cancel, done
-	m.decisionReconcileMu.Unlock()
-	m.mu.Lock()
-	closing := m.closing
-	m.mu.Unlock()
-	if closing {
-		cancel()
-	}
-	if err := m.AsyncTask(func() {
-		defer close(done)
-		defer leave()
-		reconcile := func() {
-			reconcileLeave, enterErr := m.enterOwner(true)
-			if enterErr != nil {
-				return
-			}
-			defer reconcileLeave()
+	return m.startReconciliationLoop(
+		&m.decisionReconcileMu,
+		&m.decisionReconcileCancel,
+		&m.decisionReconcileDone,
+		runtimeGovernanceProposalReconciliationInterval,
+		func(ctx context.Context) {
 			m.logRuntimeGovernanceReconciliationError(m.reconcileRuntimeGovernanceProposalsWithBackoff(ctx, true))
-		}
-		reconcile()
-		ticker := time.NewTicker(runtimeGovernanceProposalReconciliationInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				reconcile()
-			}
-		}
-	}); err != nil {
-		cancel()
-		leave()
-		close(done)
-		return err
-	}
-	return nil
+		},
+	)
 }
 
 func (m *Biz) stopRuntimeGovernanceProposalReconciliation() {
 	if m == nil {
 		return
 	}
-	m.decisionReconcileMu.Lock()
-	cancel := m.decisionReconcileCancel
-	m.decisionReconcileMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	stopReconciliationLoop(&m.decisionReconcileMu, &m.decisionReconcileCancel)
 }
 
 func (m *Biz) logRuntimeGovernanceReconciliationError(err error) {
@@ -174,29 +91,18 @@ func (m *Biz) reconcileRuntimeGovernanceProposalsWithBackoff(ctx context.Context
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	var reconcileErrs []error
-	for _, ticket := range tickets {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if ticket == nil {
-			continue
-		}
-		key := decisionReconcileBackoffKey(ticket.WorkspaceID, ticket.RunID, ticket.ID)
-		if useBackoff && !m.decisionReconcileBackoffDue(key, now) {
-			continue
-		}
-		if err := m.reconcileDecisionTicket(ctx, ticket); err != nil {
-			if useBackoff {
-				m.recordDecisionReconcileFailure(key, time.Now())
-			}
-			reconcileErrs = append(reconcileErrs, err)
-			continue
-		}
-		m.clearDecisionReconcileBackoff(key)
-	}
-	return errors.Join(reconcileErrs...)
+	return runReconciliationPass(
+		ctx,
+		&m.decisionReconcileBackoff,
+		useBackoff,
+		runtimeGovernanceProposalReconciliationInterval,
+		runtimeGovernanceReconcileMaxBackoff,
+		tickets,
+		func(ticket *governancemodel.Ticket) string {
+			return decisionReconcileBackoffKey(ticket.WorkspaceID, ticket.RunID, ticket.ID)
+		},
+		m.reconcileDecisionTicket,
+	)
 }
 
 func (m *Biz) reconcileDecisionTicket(ctx context.Context, observed *governancemodel.Ticket) error {

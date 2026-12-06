@@ -375,6 +375,14 @@ func (m *Biz) handleMCPOperation(event magicevent.Event, result magicevent.Resul
 			observation.ResourceChanges = resourceChanges
 		}
 	}
+	if status == runtimecontract.RuntimeOperationExecutionStatusAccepted {
+		dependencies, depErr := mcpOperationOwnerDependencies(command.Transaction.DefinitionRevision, command.WorkspaceID, operation.Kind, sealedAuthorization)
+		if depErr != nil {
+			setCapabilityError(result, depErr)
+			return
+		}
+		evidence.OwnerRevisionSet = dependencies
+	}
 	attachMCPToolValidationObservation(&evidence, status, operation.Kind, command.EvidenceKind, data.ServerID, data.Tool, sealedAuthorization.ValidationSurface)
 	receipt := m.newRuntimeOperationReceipt(command.Execution, command.OperationID, status, operationResult.TargetRefs, evidence, failure, nil, observation)
 	committed, err := m.commitRuntimeOperationReceipt(event.Context(), command.WorkspaceID, command.RunID, command.Transaction.AuthoritySnapshotID, command.DispatchID, command.Execution, receipt)

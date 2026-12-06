@@ -49,7 +49,7 @@ func (m *Biz) executeGetResolutionCommand(ctx context.Context, data any) (govern
 	if !ok || cmd.TicketID == "" {
 		return governanceevents.GetResolutionResult{}, common.ErrInvalidArgument
 	}
-	resolutionCtx, err := m.resolveResolutionTicketContextForCommand(ctx, cmd.TicketID, decisionCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
+	resolutionCtx, err := m.resolveResolutionTicketContextForCommand(ctx, cmd.TicketID, governanceCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
 	if err != nil {
 		return governanceevents.GetResolutionResult{}, err
 	}

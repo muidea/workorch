@@ -214,8 +214,16 @@ func validateRuntimeSemanticBindingPreimagesInGate(a RuntimeAggregate, gate *run
 }
 
 func runtimeFactsCarrySemanticBindingProjection(facts runtimecontract.RuntimeFacts) bool {
-	for _, focus := range append(append([]runtimecontract.CoverageFocus{facts.Focus}, facts.RemainingFocuses...), facts.CompletedFocuses...) {
-		if len(focus.CoverageEvidenceBindings) != 0 {
+	if len(facts.Focus.CoverageEvidenceBindings) != 0 {
+		return true
+	}
+	for i := range facts.RemainingFocuses {
+		if len(facts.RemainingFocuses[i].CoverageEvidenceBindings) != 0 {
+			return true
+		}
+	}
+	for i := range facts.CompletedFocuses {
+		if len(facts.CompletedFocuses[i].CoverageEvidenceBindings) != 0 {
 			return true
 		}
 	}
@@ -356,14 +364,13 @@ func runtimeSemanticBatchPreimageFeasibilities(
 }
 
 func validateRuntimeSemanticFocusPreimages(facts runtimecontract.RuntimeFacts, inventory runtimeSemanticBindingPreimageInventory) error {
-	focuses := append(append([]runtimecontract.CoverageFocus{facts.Focus}, facts.RemainingFocuses...), facts.CompletedFocuses...)
-	for _, pause := range facts.CWISuspensions {
-		focuses = append(focuses, pause.FrozenFocus)
-	}
-	for index, rawFocus := range focuses {
+	checkFocus := func(index int, rawFocus *runtimecontract.CoverageFocus) error {
+		if len(rawFocus.CoverageEvidenceBindings) == 0 {
+			return nil
+		}
 		focus := rawFocus.Normalized()
 		if len(focus.CoverageEvidenceBindings) == 0 {
-			continue
+			return nil
 		}
 		if len(focus.CoverageEvidenceBindings) != 1 {
 			return fmt.Errorf("runtime aggregate semantic focus projection %d does not match one compiled CWI preimage", index)
@@ -384,6 +391,30 @@ func validateRuntimeSemanticFocusPreimages(facts runtimecontract.RuntimeFacts, i
 		if !reflect.DeepEqual(preimage.focus, focus) {
 			return fmt.Errorf("runtime aggregate semantic focus %q differs from binding %q provider/owner preimage", focus.ID, binding.ID)
 		}
+		return nil
+	}
+	index := 0
+	if err := checkFocus(index, &facts.Focus); err != nil {
+		return err
+	}
+	index++
+	for i := range facts.RemainingFocuses {
+		if err := checkFocus(index, &facts.RemainingFocuses[i]); err != nil {
+			return err
+		}
+		index++
+	}
+	for i := range facts.CompletedFocuses {
+		if err := checkFocus(index, &facts.CompletedFocuses[i]); err != nil {
+			return err
+		}
+		index++
+	}
+	for i := range facts.CWISuspensions {
+		if err := checkFocus(index, &facts.CWISuspensions[i].FrozenFocus); err != nil {
+			return err
+		}
+		index++
 	}
 
 	currentFocuses := make([]runtimecontract.CoverageFocus, 0)

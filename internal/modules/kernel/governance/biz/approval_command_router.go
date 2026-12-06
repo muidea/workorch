@@ -3,7 +3,6 @@ package governance
 import (
 	"context"
 
-	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
@@ -40,12 +39,12 @@ func approvalCommandFamilyForTopic(topic string) (approvalCommandFamily, bool) {
 
 func (m *Biz) handleApprovalCommand(ev magicevent.Event, result magicevent.Result) {
 	if m == nil || m.approvals == nil || m.approvalService == nil || ev == nil {
-		setApprovalMagicResult(result, struct{}{}, common.ErrInvalidArgument)
+		setGovernanceMagicResult(result, struct{}{}, common.ErrInvalidArgument)
 		return
 	}
 	ctx, err := bindApprovalCommandScope(ev.Context(), ev.Data())
 	if err != nil {
-		setApprovalMagicResult(result, struct{}{}, err)
+		setGovernanceMagicResult(result, struct{}{}, err)
 		return
 	}
 	workspaceID := approvalCommandWorkspaceID(ev.Data())
@@ -61,12 +60,12 @@ func (m *Biz) handleApprovalCommand(ev magicevent.Event, result magicevent.Resul
 	switch ev.ID() {
 	case governanceevents.TopicApprovalCommandEnsureApproved:
 		response, err := m.executeEnsureApprovedCommand(ctx, ev)
-		setApprovalMagicResult(result, response, err)
+		setGovernanceMagicResult(result, response, err)
 	case governanceevents.TopicApprovalCommandEnsureRejected:
 		response, err := m.executeEnsureRejectedCommand(ctx, ev)
-		setApprovalMagicResult(result, response, err)
+		setGovernanceMagicResult(result, response, err)
 	default:
-		setApprovalMagicResult(result, struct{}{}, common.ErrInvalidArgument)
+		setGovernanceMagicResult(result, struct{}{}, common.ErrInvalidArgument)
 	}
 }
 
@@ -81,13 +80,7 @@ func approvalCommandMutatesLifecycle(topic string) bool {
 }
 
 func bindApprovalCommandScope(ctx context.Context, data any) (context.Context, error) {
-	var workspaceID common.WorkspaceID
-	switch cmd := data.(type) {
-	case governanceevents.EnsureApprovedCommand:
-		workspaceID = cmd.WorkspaceID
-	case governanceevents.EnsureRejectedCommand:
-		workspaceID = cmd.WorkspaceID
-	}
+	workspaceID := approvalCommandWorkspaceID(data)
 	if workspaceID == "" {
 		return ctx, nil
 	}
@@ -122,15 +115,4 @@ func validateApprovalResolutionSource(ev magicevent.Event, principal governancem
 		return common.ErrInvalidArgument
 	}
 	return nil
-}
-
-func setApprovalMagicResult[Result any](result magicevent.Result, data Result, err error) {
-	if result == nil {
-		return
-	}
-	if err != nil {
-		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})
-		return
-	}
-	result.Set(data, nil)
 }

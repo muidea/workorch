@@ -206,13 +206,16 @@ func InitializeRuntimeCWILedgerForActivation(facts RuntimeFacts) (RuntimeFacts, 
 	if facts.CWILedgerSchemaVersion != "" && facts.CWILedgerSchemaVersion != RuntimeCWILedgerSchemaCurrent {
 		return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger has unsupported schema %q", facts.CWILedgerSchemaVersion)
 	}
-	for _, focus := range runtimeCWIFocusQueue(facts) {
+	if err := forEachRuntimeCWIFocus(&facts, func(focus *CoverageFocus) error {
 		if len(focus.CoverageEvidenceBindings) != 0 {
-			return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger activation focus %q must not contain sealed coverage evidence bindings", focus.ID)
+			return fmt.Errorf("runtime CWI ledger activation focus %q must not contain sealed coverage evidence bindings", focus.ID)
 		}
 		if len(focus.CoverageWorkItemIDs) != 1 {
-			return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger activation focus %q must contain exactly one coverage item", focus.ID)
+			return fmt.Errorf("runtime CWI ledger activation focus %q must contain exactly one coverage item", focus.ID)
 		}
+		return nil
+	}); err != nil {
+		return RuntimeFacts{}, err
 	}
 	coverage := make(map[common.CoverageWorkItemID]struct{}, len(facts.Coverage))
 	for _, item := range facts.Coverage {
@@ -225,19 +228,22 @@ func InitializeRuntimeCWILedgerForActivation(facts RuntimeFacts) (RuntimeFacts, 
 		coverage[item.ID] = struct{}{}
 	}
 	focusByCoverage := make(map[common.CoverageWorkItemID]string, len(coverage))
-	for _, focus := range runtimeCWIFocusQueue(facts) {
+	if err := forEachRuntimeCWIFocus(&facts, func(focus *CoverageFocus) error {
 		if focus.ID == "" {
-			return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger activation has empty focus")
+			return fmt.Errorf("runtime CWI ledger activation has empty focus")
 		}
 		for _, id := range focus.CoverageWorkItemIDs {
 			if _, found := coverage[id]; !found {
-				return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger focus %q references unknown coverage item %q", focus.ID, id)
+				return fmt.Errorf("runtime CWI ledger focus %q references unknown coverage item %q", focus.ID, id)
 			}
 			if prior, duplicate := focusByCoverage[id]; duplicate {
-				return RuntimeFacts{}, fmt.Errorf("runtime CWI ledger activation places coverage item %q in both focus %q and %q", id, prior, focus.ID)
+				return fmt.Errorf("runtime CWI ledger activation places coverage item %q in both focus %q and %q", id, prior, focus.ID)
 			}
 			focusByCoverage[id] = focus.ID
 		}
+		return nil
+	}); err != nil {
+		return RuntimeFacts{}, err
 	}
 	for index := range facts.Coverage {
 		item := &facts.Coverage[index]
@@ -458,7 +464,7 @@ func ValidateRuntimeCWILedger(facts RuntimeFacts) error {
 	focusByCoverage := make(map[common.CoverageWorkItemID]CoverageFocus, len(coverage))
 	bindingByID := make(map[string]CoverageEvidenceBinding, len(coverage))
 	seenFocusIDs := make(map[string]struct{}, 1+len(facts.RemainingFocuses)+len(facts.CompletedFocuses))
-	for _, rawFocus := range runtimeCWIFocusQueue(facts) {
+	if err := forEachRuntimeCWIFocus(&facts, func(rawFocus *CoverageFocus) error {
 		focus := rawFocus.Normalized()
 		if focus.ID == "" {
 			return fmt.Errorf("runtime CWI ledger has empty focus")
@@ -494,6 +500,9 @@ func ValidateRuntimeCWILedger(facts RuntimeFacts) error {
 			}
 			bindingByID[binding.ID] = binding
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if len(focusByCoverage) != len(coverage) {
 		return fmt.Errorf("runtime CWI ledger focus projection does not cover every coverage item")
@@ -544,17 +553,34 @@ func ValidateRuntimeCWILedger(facts RuntimeFacts) error {
 func ValidateRuntimeCWIFocusBindings(facts RuntimeFacts) error {
 	// 此纯校验只消费 focus queue 和 Definition revision，不复制无关 resources/evidence/recovery。
 	// 保持原 queue 过滤与逐 focus 规范化次序，完整 binding validator 每次仍执行。
-	facts.DefinitionRevision = strings.TrimSpace(facts.DefinitionRevision)
-	facts.Focus = facts.Focus.Normalized()
-	facts.RemainingFocuses = normalizeCoverageFocusQueue(facts.RemainingFocuses)
-	facts.CompletedFocuses = normalizeCoverageFocusQueue(facts.CompletedFocuses)
-	for _, focus := range runtimeCWIFocusQueue(facts) {
-		focus = focus.Normalized()
-		if len(focus.CoverageEvidenceBindings) == 0 {
-			continue
+	defRev := strings.TrimSpace(facts.DefinitionRevision)
+	check := func(rawFocus *CoverageFocus, skipBlankID bool) error {
+		if len(rawFocus.CoverageEvidenceBindings) == 0 {
+			return nil
 		}
-		if err := ValidateCoverageEvidenceBindingsForFocus(focus, facts.DefinitionRevision); err != nil {
+		if skipBlankID && strings.TrimSpace(rawFocus.ID) == "" {
+			return nil
+		}
+		focus := rawFocus.Normalized()
+		if len(focus.CoverageEvidenceBindings) == 0 {
+			return nil
+		}
+		if err := ValidateCoverageEvidenceBindingsForFocus(focus, defRev); err != nil {
 			return fmt.Errorf("runtime CWI focus %s: %w", focus.ID, err)
+		}
+		return nil
+	}
+	if err := check(&facts.Focus, false); err != nil {
+		return err
+	}
+	for i := range facts.RemainingFocuses {
+		if err := check(&facts.RemainingFocuses[i], true); err != nil {
+			return err
+		}
+	}
+	for i := range facts.CompletedFocuses {
+		if err := check(&facts.CompletedFocuses[i], true); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -697,6 +723,23 @@ func bindingByIDForCoverage(focus CoverageFocus, coverageID common.CoverageWorkI
 		}
 	}
 	return CoverageEvidenceBinding{}, false
+}
+
+func forEachRuntimeCWIFocus(facts *RuntimeFacts, fn func(*CoverageFocus) error) error {
+	if err := fn(&facts.Focus); err != nil {
+		return err
+	}
+	for i := range facts.RemainingFocuses {
+		if err := fn(&facts.RemainingFocuses[i]); err != nil {
+			return err
+		}
+	}
+	for i := range facts.CompletedFocuses {
+		if err := fn(&facts.CompletedFocuses[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func runtimeCWIFocusQueue(facts RuntimeFacts) []CoverageFocus {
@@ -855,7 +898,7 @@ func ProjectRuntimeCWIEligibility(facts RuntimeFacts, acceptedOrder []common.Cov
 			fenced = append(fenced, id)
 		}
 	}
-	for _, focus := range runtimeCWIFocusQueue(facts) {
+	_ = forEachRuntimeCWIFocus(&facts, func(focus *CoverageFocus) error {
 		for _, raw := range focus.Normalized().CoverageWorkItemIDs {
 			id := common.CoverageWorkItemID(strings.TrimSpace(string(raw)))
 			if id == "" {
@@ -865,7 +908,8 @@ func ProjectRuntimeCWIEligibility(facts RuntimeFacts, acceptedOrder []common.Cov
 				blocked = append(blocked, id)
 			}
 		}
-	}
+		return nil
+	})
 	return RuntimeCWIEligibilityProjection{
 		EligibleCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), eligible...),
 		OrderedEligibleCoverageIDs:  append([]common.CoverageWorkItemID(nil), ordered...),

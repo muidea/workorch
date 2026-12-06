@@ -25,11 +25,7 @@ type RuntimeSourceObligationCheck struct {
 }
 
 func CloneRuntimeSourceObligationChecks(values []RuntimeSourceObligationCheck) []RuntimeSourceObligationCheck {
-	out := slices.Clone(values)
-	for i := range out {
-		out[i].ProjectDesigns = slices.Clone(out[i].ProjectDesigns)
-	}
-	return out
+	return cloneRuntimeStateRawSlice(values, RuntimeSourceObligationCheck.Clone)
 }
 
 func StableRuntimeSourceObligationCheckRef(definitionRevision string, coverageID common.CoverageWorkItemID, value RuntimeSourceObligationCheck) string {

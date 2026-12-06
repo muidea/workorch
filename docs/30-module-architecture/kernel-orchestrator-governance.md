@@ -4,25 +4,27 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-08-26
+Last Verified: 2026-12-06
 
 ## Purpose
 
-本文定义 `kernel/orchestrator`、`kernel/governance` 与 `kernel/system` 三个 Module 的闭环职责和跨 owner
-边界。Runtime 状态语义由 [Runtime Stage Contract](../00-core/runtime-stage-contract.md) 定义；组件内部结构、topic、
+本文定义 `kernel/orchestrator` 与 `kernel/governance` 等 Kernel Module 的闭环职责和跨 owner
+边界（原 `kernel/system` 启动默认资源确保职责已并入 `application/workorchd` 启动引导）。Runtime 状态语义由 [Runtime Stage Contract](../00-core/runtime-stage-contract.md) 定义；组件内部结构、topic、
 Command/Result 与私有 mutation route 由各组件 `readme.md` 和源码定义。
 
 | Module | Closed responsibility | Must not |
 | --- | --- | --- |
 | Orchestrator | SM-2/SM-3/SM-4 Runtime convergence | own SM-1 or another resource lifecycle |
-| Governance | governance policy and auto-governance coordination | mutate Decision/Approval/Run/Result state |
-| System | startup-default coordination across resource owners | become Template/Soul/MCP Registry owner |
+| Governance | Decision/Approval lifecycles, governance policy and AutoGovernanceTrace coordination | own Run/Result/Runtime state or dispatch Run drive |
+| Workspace | candidate admission, Goal/DoD/Template, active slot and Workspace deletion coordination | choose SM-2/3/4 transitions or drive Runtime |
 
-三个 Module 使用同一 EventHub 与 owner-defined concrete contracts。使用 Hub 的逻辑留在各自 `biz/`；`module.go`
+Kernel Module 使用同一 EventHub 与 owner-defined concrete contracts。使用 Hub 的逻辑留在各自 `biz/`；`module.go`
 只做 framework lifecycle 接线，protocol adapter 不持有 Hub。Module 不取得 sibling owner repository、service、adapter
-或可变资源句柄。
+或可变资源句柄。Track B `*ReadView` 只向 `application/workorchd` 展示/投影层开放，严禁在 Kernel 与 Block 之间横向调用。
 
 ## Orchestrator Boundary
+
+`internal/modules/kernel/orchestrator/biz/` 按并发与静默边界内聚组织：`owner.go` 仅保留轻量生命周期与 EventHub 订阅/读视图接线入口，`run_drive_gate.go` 隔离单飞驱逐槽，`lease_recovery_manager.go` 负责租约调度恢复，`workspace_deletion.go` 隔离两段静默围栏协调。
 
 Orchestrator 是 SM-2、SM-3、SM-4 的唯一语义 owner，负责：
 
@@ -56,26 +58,14 @@ File/Shell 不选择 correction/terminal，也不修改兄弟 owner 状态。
 
 ## Governance Boundary
 
-Governance Module 组合 Decision、Approval、Run、Workspace、Memory 与 Orchestrator 的 typed facts，执行治理策略评估、
-自动解决、升级和阻塞，并只维护自身 `AutoGovernanceTrace` 协调状态。
+Governance Module 直接拥有 `Decision`（Ticket、Resolution、Clarification、ContractChange）、`Approval`（Approval、ResolutionProposal）与自身 `AutoGovernanceTrace` 协调状态，并组合 Run、Workspace、Catalog（Memory）与 Orchestrator 的 typed facts 执行治理策略评估、自动解决、升级和阻塞。
 
-- Decision owner 独占 DecisionTicket/Resolution；Approval owner 独占 authorization lifecycle。
-- Governance 只能向相应 owner 提交具体 resolve command，不能直接修改 ticket、Approval、Run、Result 或 Runtime aggregate。
-- Runtime continuation/terminal 仍由 Orchestrator 消费 owner resolution fact 后裁决；application 和 Governance 都不发送
-  隐式 Resume。
-- Runtime Definition clarification不接受Governance auto-resolution、普通continue/fail或replan policy；Orchestrator只负责
-  dedicated open dispatch，ticket只能由Run owner已持久化的replacement intent经Decision owner专用合同收口。
+- Decision、Approval 与 AutoGovernanceTrace 在同一 Governance owner 内分别维持独立的私有内部事件与状态机归约，互不越权修改对方模型。
+- 策略评估与自动解决在 Governance 内部经由 owner-private scope/workspace 锁与独立状态机完成，不通过 EventHub 自发自收；Run、Workspace 与 Memory 跨 owner 读取仍通过 EventHub。
+- Runtime continuation/terminal 仍由 Orchestrator 消费 owner resolution fact 后裁决；application 和 Governance 都不发送隐式 Resume。
+- Runtime Definition clarification 不接受 Governance auto-resolution、普通 continue/fail 或 replan policy；Orchestrator 只负责 dedicated open dispatch，ticket 只能由 Run owner 已持久化的 replacement intent 经 Decision 专用合同收口。
 - 无法满足策略或权限时必须升级或阻塞，不能用 process-local policy state 覆盖 persisted owner facts。
-
-## System Boundary
-
-System Module 在 framework dependencies 就绪后，按确定顺序向 Soul、Workspace Template 与 MCP Registry owner 发送各自
-定义的同步 ensure command。它只协调启动，不拥有默认资源内容或 repository。
-
-- 默认资源的 schema、校验、去重和持久化由接收 owner 负责。
-- missing/wrong result 或任一 owner failure 必须使启动失败，不能静默跳过或建立 System-owned defaults store。
-- ensure 必须 owner-idempotent；重放同一 concrete command 不能覆盖有效用户资源。
-- System 不参与运行期治理、Run 调度、Runtime drive 或状态修复。
+- 启动默认资源 ensure 由 `application/workorchd` 启动引导向 `blocks/catalog`、`kernel/workspace` 等 owner 发送同步 idempotent ensure 命令完成，不设置独立 `kernel/system` Module。
 
 ## Cross-Owner Handoffs
 
@@ -98,6 +88,6 @@ candidate attempt、side effect、evidence、Result、successor 或默认资源�
 
 - [Orchestrator implementation contract](../../internal/modules/kernel/orchestrator/readme.md)
 - [Governance implementation contract](../../internal/modules/kernel/governance/readme.md)
-- [System implementation contract](../../internal/modules/kernel/system/readme.md)
+- [Workspace implementation contract](../../internal/modules/kernel/workspace/readme.md)
 - [Block Boundaries](block-boundaries.md)
 - [Core Runtime Verification](../00-core/runtime/verification.md)

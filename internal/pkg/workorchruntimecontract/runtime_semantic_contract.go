@@ -1051,9 +1051,16 @@ func validateRuntimeSemanticPlanManifestInSession(m RuntimeSemanticPlanManifest,
 				return runtimeValidatedSemanticManifest{}, fmt.Errorf("validation composition differs from original semantic obligation %q", item.ID)
 			}
 		}
-		if len(item.SourceObligationChecks) != 0 && obligation.HistoricalAcceptance == nil && (obligation.ValidationProofRequirement == nil ||
-			!sameRuntimeSourceObligationChecks(item.SourceObligationChecks, obligation.ValidationProofRequirement.SourceObligationChecks)) {
-			return runtimeValidatedSemanticManifest{}, fmt.Errorf("runtime semantic obligation coverage %q omits exact source obligations", item.ID)
+		if len(item.SourceObligationChecks) != 0 && obligation.HistoricalAcceptance == nil {
+			singleMCPDirectValidation := len(item.SourceObligationChecks) == 1 &&
+				!runtimeOperationKindsContain(obligation.DeclarationAcceptedStepKinds, RuntimeBlockKindManagedValidationSession) &&
+				runtimeOperationKindsContain(obligation.DeclarationAcceptedStepKinds, StepKindMCPToolCall) &&
+				containsString(obligation.RequiredEvidenceKinds, EvidenceKindValidation) &&
+				obligation.ValidationProofRequirement == nil
+			if !singleMCPDirectValidation && (obligation.ValidationProofRequirement == nil ||
+				!sameRuntimeSourceObligationChecks(item.SourceObligationChecks, obligation.ValidationProofRequirement.SourceObligationChecks)) {
+				return runtimeValidatedSemanticManifest{}, fmt.Errorf("runtime semantic obligation coverage %q omits exact source obligations", item.ID)
+			}
 		}
 		if obligation.ImplementationWork != nil {
 			work := obligation.ImplementationWork

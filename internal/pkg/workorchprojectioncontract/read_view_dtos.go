@@ -11,13 +11,13 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceHighWatermark struct {
 	WorkspaceID common.WorkspaceID `json:"workspaceId"`
 	Revision    int64              `json:"revision"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ResultRecord struct {
 	Revision             uint64                                           `json:"revision"`
 	ID                   common.ResultID                                  `json:"id"`
@@ -44,7 +44,7 @@ type ResultRecord struct {
 	TerminalDelivery     *runtimecontract.RuntimeTerminalDeliveryIdentity `json:"terminalDelivery,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ArtifactRecord struct {
 	ID                 common.ArtifactID            `json:"id"`
 	WorkspaceID        common.WorkspaceID           `json:"workspaceId"`
@@ -70,7 +70,7 @@ type ArtifactRecord struct {
 	UpdatedAt          string                       `json:"updatedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ArtifactContentRead struct {
 	ArtifactID    common.ArtifactID  `json:"artifactId"`
 	WorkspaceID   common.WorkspaceID `json:"workspaceId"`
@@ -82,7 +82,7 @@ type ArtifactContentRead struct {
 	ContentSHA256 string             `json:"contentSha256"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RunExecutionIntentReceipt struct {
 	Version     string                                          `json:"version"`
 	PayloadHash string                                          `json:"payloadHash"`
@@ -90,7 +90,7 @@ type RunExecutionIntentReceipt struct {
 	Admission   runtimecontract.RuntimeExecutionIntentAdmission `json:"admission"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RunRecord struct {
 	ExecutionIntentReceipts []RunExecutionIntentReceipt                      `json:"executionIntentReceipts,omitempty"`
 	Revision                uint64                                           `json:"revision"`
@@ -121,7 +121,7 @@ type RunRecord struct {
 	TerminalResultID        common.ResultID                                  `json:"terminalResultId,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RunLineageRecord struct {
 	PredecessorRunID    common.RunID    `json:"predecessorRunId,omitempty"`
 	PredecessorResultID common.ResultID `json:"predecessorResultId,omitempty"`
@@ -129,7 +129,7 @@ type RunLineageRecord struct {
 	LineageState        string          `json:"lineageState,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type StepRecord struct {
 	ID     common.StepID                `json:"id"`
 	RunID  common.RunID                 `json:"runId"`
@@ -139,7 +139,7 @@ type StepRecord struct {
 	Output workorcheventpayload.Payload `json:"output,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RuntimeCheckpointRecord struct {
 	ID                 common.CheckpointID          `json:"id"`
 	WorkspaceID        common.WorkspaceID           `json:"workspaceId"`
@@ -155,7 +155,7 @@ type RuntimeCheckpointRecord struct {
 	Data               workorcheventpayload.Payload `json:"data,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type DefinitionClarificationRecord struct {
 	Class                       string              `json:"class"`
 	SchemaVersion               uint32              `json:"schemaVersion"`
@@ -188,13 +188,13 @@ type DefinitionClarificationRecord struct {
 	SuccessorStartupInputHash   string              `json:"successorStartupInputHash,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceApprovalPrincipalRecord struct {
 	Kind      string `json:"kind"`
 	SubjectID string `json:"subjectId"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RuntimeGovernanceBindingRecord struct {
 	AuthoritySnapshotID string `json:"authoritySnapshotId"`
 	DispatchID          string `json:"dispatchId"`
@@ -205,7 +205,7 @@ type RuntimeGovernanceBindingRecord struct {
 	AuthorizationHash   string `json:"authorizationHash"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceResolutionProposalRecord struct {
 	ResolutionID                      common.ResolutionID               `json:"resolutionId"`
 	TargetState                       common.ApprovalState              `json:"targetState"`
@@ -220,7 +220,7 @@ type GovernanceResolutionProposalRecord struct {
 	ResolutionNotificationPublishedAt string                            `json:"resolutionNotificationPublishedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RuntimeGovernanceResolutionProposalRecord struct {
 	ResolutionID                      common.ResolutionID          `json:"resolutionId"`
 	ResolutionType                    string                       `json:"resolutionType"`
@@ -238,14 +238,14 @@ type RuntimeGovernanceResolutionProposalRecord struct {
 	ResolutionNotificationPublishedAt string                       `json:"resolutionNotificationPublishedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceContractChangeCandidateRef struct {
 	ID       string `json:"id"`
 	Revision uint64 `json:"revision"`
 	Hash     string `json:"hash"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceContractChangeDifference struct {
 	ItemID         string `json:"itemId"`
 	Kind           string `json:"kind"`
@@ -255,7 +255,7 @@ type GovernanceContractChangeDifference struct {
 	SemanticChange string `json:"semanticChange"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceContractChangeImpact struct {
 	SubjectID        string `json:"subjectId"`
 	Kind             string `json:"kind"`
@@ -263,7 +263,7 @@ type GovernanceContractChangeImpact struct {
 	Reason           string `json:"reason"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceContractChangeProposalRecord struct {
 	SchemaVersion                    int                                   `json:"schemaVersion"`
 	WorkspaceID                      common.WorkspaceID                    `json:"workspaceId"`
@@ -295,7 +295,7 @@ type GovernanceContractChangeProposalRecord struct {
 	FinalCandidate                   *GovernanceContractChangeCandidateRef `json:"finalCandidate,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceContractChangeRevisionRecord struct {
 	RequestID    string                                 `json:"requestId"`
 	Revision     uint64                                 `json:"revision"`
@@ -304,7 +304,7 @@ type GovernanceContractChangeRevisionRecord struct {
 	Proposal     GovernanceContractChangeProposalRecord `json:"proposal"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceTicketRecord struct {
 	ID                                common.TicketID                            `json:"id"`
 	WorkspaceID                       common.WorkspaceID                         `json:"workspaceId"`
@@ -330,7 +330,7 @@ type GovernanceTicketRecord struct {
 	ResolutionNotificationPublishedAt string                                     `json:"resolutionNotificationPublishedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GovernanceResolutionRecord struct {
 	ID                 common.ResolutionID          `json:"id"`
 	TicketID           common.TicketID              `json:"ticketId"`
@@ -342,7 +342,7 @@ type GovernanceResolutionRecord struct {
 	SuccessorRunID     common.RunID                 `json:"successorRunId,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ApprovalRecord struct {
 	ID                                common.ApprovalID                   `json:"id"`
 	WorkspaceID                       common.WorkspaceID                  `json:"workspaceId"`
@@ -366,7 +366,7 @@ type ApprovalRecord struct {
 	UpdatedAt                         string                              `json:"updatedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type AutoGovernanceTraceRecord struct {
 	ID                 common.AutoGovernanceTraceID `json:"id"`
 	WorkspaceID        common.WorkspaceID           `json:"workspaceId"`
@@ -391,7 +391,7 @@ type AutoGovernanceTraceRecord struct {
 	OccurredAt         string                       `json:"occurredAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ToolCallRecord struct {
 	ID          common.ToolCallID            `json:"id"`
 	WorkspaceID common.WorkspaceID           `json:"workspaceId"`
@@ -407,13 +407,13 @@ type ToolCallRecord struct {
 	Error       string                       `json:"error,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type PatchCoverageTargetRecord struct {
 	GoalRequirementID string `json:"goalRequirementId,omitempty"`
 	TargetText        string `json:"targetText,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type PatchRecord struct {
 	ID               common.PatchID                 `json:"id"`
 	WorkspaceID      common.WorkspaceID             `json:"workspaceId"`
@@ -445,7 +445,7 @@ type PatchRecord struct {
 	AppliedAt        string                         `json:"appliedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type ValidationResultRecord struct {
 	ID              common.ValidationResultID    `json:"id"`
 	WorkspaceID     common.WorkspaceID           `json:"workspaceId"`
@@ -464,7 +464,7 @@ type ValidationResultRecord struct {
 	EndedAt         string                       `json:"endedAt,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type RuntimeValidationOutputRecord struct {
 	Offset            int64                                           `json:"offset"`
 	ChunkSHA256       string                                          `json:"chunkSha256"`
@@ -476,7 +476,7 @@ type RuntimeValidationOutputRecord struct {
 	Raw               []byte                                          `json:"raw"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type SoulRecord struct {
 	ID                          common.SoulID `json:"id"`
 	Revision                    uint64        `json:"revision"`
@@ -493,7 +493,7 @@ type SoulRecord struct {
 	AllowedToolKinds            []string      `json:"allowedToolKinds,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type SkillRecord struct {
 	ID                     common.SkillID                        `json:"id"`
 	Name                   string                                `json:"name"`
@@ -509,7 +509,7 @@ type SkillRecord struct {
 	Provenance             workorchgovernancecontract.Provenance `json:"provenance"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MCPServerRecord struct {
 	ID                    common.MCPServerID `json:"id"`
 	Name                  string             `json:"name"`
@@ -527,7 +527,7 @@ type MCPServerRecord struct {
 	TimeoutMillis         int                `json:"timeoutMillis,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MCPCapabilityRecord struct {
 	ID                           common.MCPCapabilityID       `json:"id"`
 	ServerID                     common.MCPServerID           `json:"serverId"`
@@ -554,14 +554,14 @@ type MCPCapabilityRecord struct {
 	Revision                     uint64                       `json:"revision"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MCPSelectionSnapshot struct {
 	Servers      []MCPServerRecord     `json:"servers,omitempty"`
 	Capabilities []MCPCapabilityRecord `json:"capabilities,omitempty"`
 	SnapshotHash string                `json:"snapshotHash,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MemoryItemRecord struct {
 	ID                  common.MemoryID    `json:"id"`
 	WorkspaceID         common.WorkspaceID `json:"workspaceId"`
@@ -582,13 +582,13 @@ type MemoryItemRecord struct {
 	VectorScore         float64            `json:"vectorScore,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MemoryListPage struct {
 	Items      []MemoryItemRecord `json:"items,omitempty"`
 	NextCursor common.MemoryID    `json:"nextCursor,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type MemoryRecallTraceRecord struct {
 	ID                     common.MemoryRecallTraceID                          `json:"id"`
 	WorkspaceID            common.WorkspaceID                                  `json:"workspaceId"`
@@ -625,13 +625,13 @@ type MemoryRecallTraceRecord struct {
 	EvidenceRef            string                                              `json:"evidenceRef,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceStartupInputMappingRecord struct {
 	CandidateItemRef string `json:"candidateItemRef"`
 	ItemRef          string `json:"itemRef"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceStartupInputRecord struct {
 	WorkspaceID                       common.WorkspaceID                   `json:"workspaceId"`
 	DefinitionRevision                string                               `json:"definitionRevision"`
@@ -650,7 +650,7 @@ type WorkspaceStartupInputRecord struct {
 	StartupInputHash                  string                               `json:"startupInputHash"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceActivationAdmissionRecord struct {
 	WorkspaceID                        common.WorkspaceID  `json:"workspaceId"`
 	CandidateID                        string              `json:"candidateId"`
@@ -664,7 +664,7 @@ type WorkspaceActivationAdmissionRecord struct {
 	ClarificationResolutionBindingHash string              `json:"clarificationResolutionBindingHash,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceRecord struct {
 	Revision             uint64                                           `json:"revision"`
 	ID                   common.WorkspaceID                               `json:"id"`
@@ -688,7 +688,7 @@ type WorkspaceRecord struct {
 	AuthoringSummary     *WorkspaceAuthoringSummary                       `json:"authoringSummary,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type GoalRecord struct {
 	ID                     common.GoalID      `json:"id"`
 	WorkspaceID            common.WorkspaceID `json:"workspaceId"`
@@ -699,7 +699,7 @@ type GoalRecord struct {
 	LineageState           string             `json:"lineageState,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type DoDRecord struct {
 	ID                     common.DoDID       `json:"id"`
 	WorkspaceID            common.WorkspaceID `json:"workspaceId"`
@@ -711,7 +711,7 @@ type DoDRecord struct {
 	LineageState           string             `json:"lineageState,omitempty"`
 }
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type WorkspaceTemplateRecord struct {
 	Builtin           bool                                        `json:"builtin,omitempty"`
 	ID                string                                      `json:"id"`

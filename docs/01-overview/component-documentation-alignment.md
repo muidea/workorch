@@ -4,11 +4,11 @@ Status: normative
 
 Type: component-contract-index
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-06
 
 ## Purpose
 
-本文是 registered framework units 与各自 component contract 的唯一规范目录。它陈述 1 Initiator、5 Modules、16
+本文是 registered framework units 与各自 component contract 的唯一规范目录。它陈述 1 Initiator、4 Modules、11
 Blocks 的 owner 边界，不保存历史偏差、重构过程或 closure 记录。Runtime 语义仍以
 [Runtime Core](../00-core/runtime-stage-contract.md)、[Orchestrator Contract](../../internal/modules/kernel/orchestrator/readme.md)
 和 `internal/pkg/workorchruntimecontract` 为准。
@@ -23,10 +23,9 @@ Blocks 的 owner 边界，不保存历史偏差、重构过程或 closure 记录
 
 | Unit | Current responsibility | Component contract |
 | --- | --- | --- |
-| `application/workorchd` | typed bootstrap, HTTP/SSE, application use cases and projection; no Runtime drive | [contract](../../internal/modules/application/workorchd/readme.md) |
+| `application/workorchd` | typed bootstrap, startup-default ensure coordination, HTTP/SSE, application use cases and projection; no Runtime drive | [contract](../../internal/modules/application/workorchd/readme.md) |
 | `kernel/orchestrator` | sole SM-2/SM-3/SM-4 reducer, drive, evidence, governance resolution and delivery authority | [contract](../../internal/modules/kernel/orchestrator/readme.md) |
-| `kernel/governance` | policy/risk evaluation, immutable governance facts and owner-local AutoGovernanceTrace coordination/recovery | [contract](../../internal/modules/kernel/governance/readme.md) |
-| `kernel/system` | startup coordination for owner-defined default-resource ensure commands | [contract](../../internal/modules/kernel/system/readme.md) |
+| `kernel/governance` | DecisionTicket/Resolution, Definition clarification binding, Approval lifecycle, policy evaluation and owner-local AutoGovernanceTrace coordination/recovery | [contract](../../internal/modules/kernel/governance/readme.md) |
 | `kernel/workspace` | Workspace/Goal/DoD/Template、定义与准入、active slot 及跨 owner 删除协调；稳定 owner ID 为 `blocks/workspace` | [contract](../../internal/modules/kernel/workspace/readme.md) |
 
 ## Resource Owner Blocks
@@ -34,13 +33,8 @@ Blocks 的 owner 边界，不保存历史偏差、重构过程或 closure 记录
 | Unit | Owned state | Component contract |
 | --- | --- | --- |
 | `run` | SM-1 lifecycle、lineage/replacement、Step/Checkpoint、Workspace retirement fence and opaque Runtime aggregate persistence | [contract](../../internal/modules/blocks/run/readme.md) |
-| `result` | formal Result/Artifact、sealed terminal material and deletion tombstone | [contract](../../internal/modules/blocks/result/readme.md) |
-| `decision` | DecisionTicket/Resolution、Definition clarification binding、Runtime governance proposal/delivery checkpoint and deletion tombstone | [contract](../../internal/modules/blocks/decision/readme.md) |
-| `approval` | Approval aggregate/authorization context/lifecycle、Runtime resolution proposal/checkpoints and deletion tombstone | [contract](../../internal/modules/blocks/approval/readme.md) |
-| `memory` | MemoryItem、RecallTrace and deletion tombstone | [contract](../../internal/modules/blocks/memory/readme.md) |
-| `skill` | WorkOrch Registry Skill content、binding与typed provenance；不拥有SkillHub Catalog | [contract](../../internal/modules/blocks/skill/readme.md) |
-| `soul` | Soul definition/revision, five typed allowlists and default resources | [contract](../../internal/modules/blocks/soul/readme.md) |
-| `mcpregistry` | MCP server/capability catalog and selection metadata | [contract](../../internal/modules/blocks/mcpregistry/readme.md) |
+| `result` | formal Result/Artifact、sealed terminal material and deletion settlement | [contract](../../internal/modules/blocks/result/readme.md) |
+| `catalog` | `MemoryItem`/`MemoryRecallTrace`, WorkOrch Registry `Skill` definition/provenance, `Soul` definition/revision/allowlists and single-aggregate CAS `MCP Registry` | [contract](../../internal/modules/blocks/catalog/readme.md) |
 | `eventstream` | immutable audit records, global/workspace ordering, high-watermark query and deletion tombstone | [contract](../../internal/modules/blocks/eventstream/readme.md) |
 
 ## Capability Blocks
@@ -102,7 +96,8 @@ README 只保留当前有效事实和稳定验收入口，不保存历史迁移�
   transition/effect gates; each privileged owner sink has exactly one owner-root call in the declared private dispatcher, while
   any other production reference must be an explicitly inventoried repository storage delegation; the inventory must never
   become a production dispatcher or shared reducer registry;
-- cross-owner I/O is EventHub plus receiver-defined concrete typed command/data/result;
+- Track A（EventHub）：all cross-owner mutations, authority ingress, STEP04/authoring admission queries, and Kernel/Block-to-Kernel/Block reads use EventHub plus receiver-defined concrete typed command/data/result;
+- Track B（`*ReadView`）：read-only UI/CLI/HTTP display reads from `internal/modules/application/workorchd` may resolve Hub-scoped detached-clone `*ReadView` interfaces via `internal/pkg/workorchdeps`（and `internal/services/workorch` may resolve `ApplicationReadView` via `workorchdeps`）；`*ReadView` is strictly forbidden between Kernel and Block owners;
 - no owner exposes a sibling service or repository facade;
 - repository-family access is resolved only through `internal/pkg/workorchdeps`; other production packages cannot call the
   Initiator `RepositoryProvider()` directly;

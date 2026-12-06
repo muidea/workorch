@@ -8,6 +8,8 @@ GOFMT ?= gofmt
 GOTEST_FLAGS ?=
 # 真实 owner/file 恢复矩阵按包串行，避免跨包争用；每包原测试期限不变。
 GOTEST_PACKAGE_PARALLELISM ?= 1
+# 纯内存/契约/工具包分层并行度；重型 file/SIGKILL 恢复包继续使用 GOTEST_PACKAGE_PARALLELISM。
+GOTEST_FAST_PARALLELISM ?= 4
 # Per-package test deadline for the combined file-backed recovery matrices.
 # This is harness configuration, never a workspace Runtime/repair budget.
 GOTEST_TIMEOUT ?= 15m
@@ -23,7 +25,7 @@ CONSOLE_DEPS_STAMP := $(CONSOLE_NODE_MODULES)/.workorch-deps-stamp
 NPM_CI_FLAGS ?=
 NPM_INSTALL_FLAGS ?=
 
-.PHONY: help deps go-deps console-deps fmt fmt-check test test-race vet console-test console-build build clean run run-file verify-boundary-contract verify-runtime-positive-convergence-file verify-runtime-positive-convergence-live verify-runtime-restart-recovery-live verify-runtime-p6-scripted verify-runtime-c7-scripted verify-runtime-c7-fixture verify-runtime-bounded-terminal-live observe-runtime-liveness verify-service verify-service-file verify-workspace-template-soul verify-workspace-template-soul-file verify-llm verify-llm-file verify-contract-violation-recovery-e2e verify-service-restart-recoverable-e2e verify-runtime-profile-software-dev verify-software-dev-code-agent verify-software-dev-goal-dod-e2e verify-software-requirement-orchestration verify-software-requirement-orchestration-deployed verify-skillhub verify-skillhub-file verify-mcp-stdio verify-mcp-stdio-file verify-auto-governance-ticket-approval verify-workspace-file-diff-patch verify-workspace-web-search verify-workspace-web-search-e2e verify-workspace-projection-switch verify-run-resume-gap-confirmation-e2e verify-dual-workspace-resume-replan-e2e verify-approval-decision-resolution-e2e observe-runtime-closure verify-convergence-authority-dispatch-live verify-authority-live-e2e-closure verify-runtime-idle-baseline verify-cpu-io-observation-e2e verify-web-console-projection-visual verify-tui-web-projection-visual verify-tui-terminal-render verify-tui-long-output verify-runtime-implementation-work-readiness verify-e2e-template-contract verify-ci-mvp verify-ci-mvp-file verify-mvp verify-mvp-file verify-real-llm verify-real-runtime-closure verify-real-mcp-stdio verify-real-vector-memory verify-real-weather verify-weather-ticket-approval verify-weather-ticket-approval-mock verify-real-mvp verify-deployed-convergence-manifest-tests verify-deployed-convergence-ci-safe verify-deployed-convergence-release verify-deployed-full verify-deployed-full-file verify-e2e-full verify-managed-full verify-managed-service-smoke loadtest-governed loadtest-governed-real docker-build docker-run docker-run-file docker-verify docker-verify-file cli-build cli-test cli-clean verify-tui-agent verify-tui-workspace-switch-visual verify-tui-runtime-refresh-history-live verify-tui-terminal-render verify-tui-long-output release release-check install-latest ci
+.PHONY: help deps go-deps console-deps fmt fmt-check test test-race test-tiered test-race-tiered vet console-test console-build build clean run run-file verify-boundary-contract verify-runtime-positive-convergence-file verify-runtime-positive-convergence-live verify-runtime-restart-recovery-live verify-runtime-p6-scripted verify-runtime-c7-scripted verify-runtime-c7-fixture verify-runtime-bounded-terminal-live observe-runtime-liveness verify-service verify-service-file verify-workspace-template-soul verify-workspace-template-soul-file verify-llm verify-llm-file verify-contract-violation-recovery-e2e verify-service-restart-recoverable-e2e verify-runtime-profile-software-dev verify-software-dev-code-agent verify-software-dev-goal-dod-e2e verify-software-requirement-orchestration verify-software-requirement-orchestration-deployed verify-skillhub verify-skillhub-file verify-mcp-stdio verify-mcp-stdio-file verify-auto-governance-ticket-approval verify-workspace-file-diff-patch verify-workspace-web-search verify-workspace-web-search-e2e verify-workspace-projection-switch verify-run-resume-gap-confirmation-e2e verify-dual-workspace-resume-replan-e2e verify-approval-decision-resolution-e2e observe-runtime-closure verify-convergence-authority-dispatch-live verify-authority-live-e2e-closure verify-runtime-idle-baseline verify-cpu-io-observation-e2e verify-web-console-projection-visual verify-tui-web-projection-visual verify-tui-terminal-render verify-tui-long-output verify-runtime-implementation-work-readiness verify-e2e-template-contract verify-ci-mvp verify-ci-mvp-file verify-mvp verify-mvp-file verify-real-llm verify-real-runtime-closure verify-real-mcp-stdio verify-real-vector-memory verify-real-weather verify-weather-ticket-approval verify-weather-ticket-approval-mock verify-real-mvp verify-deployed-convergence-manifest-tests verify-deployed-convergence-ci-safe verify-deployed-convergence-release verify-deployed-full verify-deployed-full-file verify-e2e-full verify-managed-full verify-managed-service-smoke loadtest-governed loadtest-governed-real docker-build docker-run docker-run-file docker-verify docker-verify-file cli-build cli-test cli-clean verify-tui-agent verify-tui-workspace-switch-visual verify-tui-runtime-refresh-history-live verify-tui-terminal-render verify-tui-long-output release release-check install-latest ci
 
 help:
 	@echo "Targets:"
@@ -34,6 +36,8 @@ help:
 	@echo "  console-deps - install Web console dependencies from package-lock.json"
 	@echo "  test       - go test $(PKGS)"
 	@echo "  test-race  - go test -race $(PKGS)"
+	@echo "  test-tiered      - run lightweight unit/contract packages at -p=$(GOTEST_FAST_PARALLELISM) and heavy file/SIGKILL recovery packages at -p=$(GOTEST_PACKAGE_PARALLELISM)"
+	@echo "  test-race-tiered - run test-tiered with -race"
 	@echo "  vet        - go vet $(PKGS)"
 	@echo "  console-test - run Web console contract tests"
 	@echo "  console-build - build the embedded workorch management console assets"
@@ -169,6 +173,35 @@ test: go-deps
 
 test-race: go-deps
 	$(GO) test -p=$(GOTEST_PACKAGE_PARALLELISM) -race -timeout=$(GOTEST_TIMEOUT) $(GOTEST_FLAGS) $(PKGS)
+
+define RUN_TIERED_TESTS
+	@set -e; \
+	all_pkgs=($$($(GO) list $(PKGS))); \
+	fast_pkgs=(); serial_pkgs=(); \
+	for p in "$${all_pkgs[@]}"; do \
+		case "$$p" in \
+			*/application/*|*/internal/integration|*/internal/integration/*|*/internal/modules/application/*|*/internal/modules/blocks/run|*/internal/modules/blocks/run/*|*/internal/modules/blocks/shell|*/internal/modules/blocks/shell/*|*/internal/modules/kernel/orchestrator|*/internal/modules/kernel/orchestrator/*) \
+				serial_pkgs+=("$$p") ;; \
+			*) \
+				fast_pkgs+=("$$p") ;; \
+		esac; \
+	done; \
+	if (( $${#fast_pkgs[@]} + $${#serial_pkgs[@]} != $${#all_pkgs[@]} )); then \
+		echo "tiered test partition mismatch"; exit 1; \
+	fi; \
+	if (( $${#fast_pkgs[@]} > 0 )); then \
+		$(GO) test -p=$(GOTEST_FAST_PARALLELISM) $(1) -timeout=$(GOTEST_TIMEOUT) $(GOTEST_FLAGS) "$${fast_pkgs[@]}"; \
+	fi; \
+	if (( $${#serial_pkgs[@]} > 0 )); then \
+		$(GO) test -p=$(GOTEST_PACKAGE_PARALLELISM) $(1) -timeout=$(GOTEST_TIMEOUT) $(GOTEST_FLAGS) "$${serial_pkgs[@]}"; \
+	fi
+endef
+
+test-tiered: go-deps
+	$(call RUN_TIERED_TESTS,)
+
+test-race-tiered: go-deps
+	$(call RUN_TIERED_TESTS,-race)
 
 vet: go-deps
 	$(GO) vet $(PKGS)

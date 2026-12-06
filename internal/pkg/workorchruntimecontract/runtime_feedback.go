@@ -150,14 +150,7 @@ func CloneRuntimeFieldViolations(values []RuntimeFieldViolation) []RuntimeFieldV
 	if len(values) == 0 {
 		return nil
 	}
-	ret := make([]RuntimeFieldViolation, 0, len(values))
-	for _, value := range values {
-		value.Allowed = append([]string(nil), value.Allowed...)
-		value.Required = append([]string(nil), value.Required...)
-		value.Forbidden = append([]string(nil), value.Forbidden...)
-		ret = append(ret, value)
-	}
-	return ret
+	return cloneRuntimeStateRawSlice(values, RuntimeFieldViolation.Clone)
 }
 
 // CloneOriginal returns an independent exact copy. It deliberately does not

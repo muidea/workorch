@@ -72,16 +72,21 @@ def _current_authority(content: str) -> tuple[dict[str, Any], dict[str, Any], st
     context = _object(authority, "context", "Context")
     if not isinstance(context, dict):
         raise MockContractError("C3.runtime-authority has no context")
+    if "C3.runtime-shared-context" in sections:
+        shared = _leading_json_object(sections["C3.runtime-shared-context"], "C3.runtime-shared-context")
+        context = {**shared, **context}
     return authority, context, sections.get("C4.execution-tail", "")
 
 
 def _semantic_authority(content: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    body = _prompt_sections(content).get("C3.semantic-authority")
+    sections = _prompt_sections(content)
+    body = sections.get("C3.semantic-authority")
     if not body:
         raise MockContractError("missing C3.semantic-authority")
     authority = _leading_json_object(body, "C3.semantic-authority")
     manifest = _object(authority, "manifest", "Manifest")
-    seed = _object(authority, "definitionSeed", "DefinitionSeed")
+    shared = _leading_json_object(sections["C3.semantic-shared-files"], "C3.semantic-shared-files") if "C3.semantic-shared-files" in sections else {}
+    seed = _object(shared, "definitionSeed", "DefinitionSeed") or _object(authority, "definitionSeed", "DefinitionSeed")
     if not isinstance(manifest, dict) or not isinstance(seed, dict):
         raise MockContractError("C3 semantic authority has no manifest or definition seed")
     return authority, manifest, seed

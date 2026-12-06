@@ -506,7 +506,7 @@ func testMCPExecutionCommand(t *testing.T, operation runtimecontract.RuntimeOper
 				GovernanceGrant: grant,
 			}, sealed.Authorization.Policy),
 			WorkspaceID: "ws-mcp", RunID: "run-mcp", DispatchID: dispatchID,
-			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-mcp"},
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-mcp", DefinitionRevision: "definition-mcp"},
 			OperationID: operation.ID, CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), operation.CoverageWorkItemIDs...),
 			TargetRefs: append([]string(nil), operation.TargetRefs...), EvidenceKind: evidenceKind,
 			WorkspaceDeliverableDirectory: t.TempDir(), WorkspaceInternalDirectory: internalDirectory,

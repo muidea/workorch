@@ -4,7 +4,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-//workorch:gen value_ops
+//workorch:gen value_ops=clone
 type Result struct {
 	OriginalDiagnostic *runtimecontract.RuntimeOriginalDiagnostic `json:"originalDiagnostic,omitempty"`
 	RuntimeCloseout    *runtimecontract.RuntimeResultCloseout     `json:"runtimeCloseout,omitempty"`
