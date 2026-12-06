@@ -3,7 +3,10 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP_DIR="${WORKORCH_MANAGED_VERIFY_ARTIFACT_DIR:-$(mktemp -d)}"
+RAW_TMP_DIR="${WORKORCH_MANAGED_VERIFY_ARTIFACT_DIR:-$(mktemp -d)}"
+mkdir -p "$RAW_TMP_DIR"
+# Canonicalize before any child subshell cds into $fixture_root (e.g. CI passes a relative artifact dir).
+TMP_DIR="$(cd "$RAW_TMP_DIR" && pwd -P)"
 KEEP_ARTIFACTS="${WORKORCH_MANAGED_VERIFY_KEEP_ARTIFACTS:-0}"
 VERBOSE_LOGS="${WORKORCH_MANAGED_VERIFY_VERBOSE_LOGS:-0}"
 FAILURE_LOG_HEAD_LINES="${WORKORCH_MANAGED_VERIFY_FAILURE_LOG_HEAD_LINES:-80}"
@@ -14,7 +17,12 @@ STEP_LOG_DIR="$TMP_DIR/step-logs"
 STEP_LOG_INDEX=0
 CONFIG_DIR="$TMP_DIR/config"
 DATA_DIR="$TMP_DIR/.workorch-data"
-BINARY="${WORKORCH_MANAGED_VERIFY_BINARY:-$ROOT_DIR/bin/workorch}"
+RAW_BINARY="${WORKORCH_MANAGED_VERIFY_BINARY:-$ROOT_DIR/bin/workorch}"
+if [[ "$RAW_BINARY" != /* ]]; then
+  BINARY="$(pwd -P)/$RAW_BINARY"
+else
+  BINARY="$RAW_BINARY"
+fi
 GO_TEST_PACKAGES="${WORKORCH_MANAGED_GO_TEST_PACKAGES:-./...}"
 GO_TEST_FLAGS="${WORKORCH_MANAGED_GO_TEST_FLAGS:--count=1}"
 # The default managed gate is the Runtime M1 -> M3 queue. The historical
