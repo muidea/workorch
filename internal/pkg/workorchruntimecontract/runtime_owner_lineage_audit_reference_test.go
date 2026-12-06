@@ -52,7 +52,7 @@ func (c *runtimeOwnerLineageIndex) dispatch(d RuntimeDispatchRecord) error {
 	if c.dispatches == nil {
 		c.dispatches = make(map[string][]RuntimeDispatchRecord)
 	}
-	c.dispatches[d.ID] = append(c.dispatches[d.ID], cloneRuntimeDispatchRecordRaw(d))
+	c.dispatches[d.ID] = append(c.dispatches[d.ID], genCloneRuntimeDispatchRecord(d))
 	return nil
 }
 
@@ -71,7 +71,7 @@ func (c *runtimeOwnerLineageIndex) catalog(a RuntimeOperationAdmissibility) erro
 	if c.catalogs == nil {
 		c.catalogs = make(map[string][]RuntimeOperationAdmissibility)
 	}
-	c.catalogs[a.SnapshotID] = append(c.catalogs[a.SnapshotID], cloneRuntimeOperationAdmissibilityRaw(a))
+	c.catalogs[a.SnapshotID] = append(c.catalogs[a.SnapshotID], genCloneRuntimeOperationAdmissibility(a))
 	return nil
 }
 
@@ -90,7 +90,7 @@ func (c *runtimeOwnerLineageIndex) receipt(r RuntimeOperationReceipt) error {
 	if c.receipts == nil {
 		c.receipts = make(map[string][]runtimeOwnerLineageReceipt)
 	}
-	c.receipts[r.ExecutionKey] = append(c.receipts[r.ExecutionKey], runtimeOwnerLineageReceipt{raw: cloneRuntimeOperationReceiptRaw(r)})
+	c.receipts[r.ExecutionKey] = append(c.receipts[r.ExecutionKey], runtimeOwnerLineageReceipt{raw: genCloneRuntimeOperationReceipt(r)})
 	return nil
 }
 
@@ -127,6 +127,6 @@ func (c *runtimeOwnerLineageIndex) confirmation(r RuntimeRepairSurfaceConfirmati
 	if c.confirmations == nil {
 		c.confirmations = make(map[string][]RuntimeRepairSurfaceConfirmationRecord)
 	}
-	c.confirmations[r.Signature] = append(c.confirmations[r.Signature], cloneRuntimeRepairSurfaceConfirmationRecordRaw(r))
+	c.confirmations[r.Signature] = append(c.confirmations[r.Signature], genCloneRuntimeRepairSurfaceConfirmationRecord(r))
 	return nil
 }

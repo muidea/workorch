@@ -1,6 +1,6 @@
 package setupdraft
 
-import soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+import soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 
 func SoulFromRepository(item *soulmodel.Soul) Soul {
 	if item == nil {

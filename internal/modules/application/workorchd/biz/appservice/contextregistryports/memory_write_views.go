@@ -7,15 +7,15 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func CreateMemoryItemForWorkspace(ctx context.Context, commandHub magicevent.Hub, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
+func CreateMemoryItemForWorkspace(ctx context.Context, commandHub magicevent.Hub, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
 	if commandHub == nil {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	if err := EnsureWorkspaceExists(ctx, commandHub, workspaceID); err != nil {
-		return workorchmanagementcontract.MemoryItem{}, err
+		return workorchdefinitioncontract.MemoryItem{}, err
 	}
 	memoryID := cmd.MemoryID
 	if memoryID == "" {
@@ -23,30 +23,30 @@ func CreateMemoryItemForWorkspace(ctx context.Context, commandHub magicevent.Hub
 	}
 	item, err := CreateMemoryItem(ctx, commandHub, contextregistrycore.MemoryItemFromCommand(memoryID, workspaceID, cmd))
 	if err != nil {
-		return workorchmanagementcontract.MemoryItem{}, err
+		return workorchdefinitioncontract.MemoryItem{}, err
 	}
 	return contextregistrycore.MapMemoryItem(item), nil
 }
 
-func UpdateMemoryItemView(ctx context.Context, commandHub magicevent.Hub, memoryID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
+func UpdateMemoryItemView(ctx context.Context, commandHub magicevent.Hub, memoryID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
 	if commandHub == nil {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	memoryID = strings.TrimSpace(memoryID)
 	if memoryID == "" {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	if strings.TrimSpace(cmd.MemoryID) != "" && strings.TrimSpace(cmd.MemoryID) != memoryID {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	existing, err := ReadMemoryItem(ctx, commandHub, memoryID)
 	if err != nil {
-		return workorchmanagementcontract.MemoryItem{}, err
+		return workorchdefinitioncontract.MemoryItem{}, err
 	}
 	merged := contextregistrycore.MergeMemoryUpdateCommand(existing, cmd)
 	item, err := UpdateMemoryItem(ctx, commandHub, contextregistrycore.MemoryItemFromMergedCommand(memoryID, existing.WorkspaceID, merged))
 	if err != nil {
-		return workorchmanagementcontract.MemoryItem{}, err
+		return workorchdefinitioncontract.MemoryItem{}, err
 	}
 	return contextregistrycore.MapMemoryItem(item), nil
 }

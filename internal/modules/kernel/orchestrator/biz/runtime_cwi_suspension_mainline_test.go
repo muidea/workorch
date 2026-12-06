@@ -187,7 +187,7 @@ func runRuntimeCWISuspensionMainline(t *testing.T, cut string, historical ...boo
 	startRuntimeManagedValidationTestOwner(t, hub)
 	startRuntimeProviderCeilingTestOwner(t, hub)
 	resultOwner := resultmodule.New()
-	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := resultOwner.Start(); err != nil {
@@ -723,7 +723,7 @@ func runRuntimeUnboundImplementationWorkYieldMainline(t *testing.T, cut string) 
 	startRuntimeProviderCeilingTestOwner(t, hub)
 	resultOwner := resultmodule.New()
 	if err := resultOwner.Configure(resultbiz.Dependencies{
-		OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()),
+		OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()),
 		EventHub:          hub,
 	}); err != nil {
 		t.Fatal(err)

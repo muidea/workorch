@@ -119,7 +119,7 @@ func TestWorkspaceExecutionRestartRetainsBarrierAfterTerminalHandoff(t *testing.
 			t.Fatal(err)
 		}
 		resultOwner := resultmodule.New()
-		if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+		if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 			t.Fatal(err)
 		}
 		if err := resultOwner.Start(); err != nil {

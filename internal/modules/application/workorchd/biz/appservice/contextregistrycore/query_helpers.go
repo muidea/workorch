@@ -5,10 +5,10 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func FindSkillByRef(items []workorchmanagementcontract.Skill, id string, sourceSkillID string) (workorchmanagementcontract.Skill, error) {
+func FindSkillByRef(items []workorchdefinitioncontract.Skill, id string, sourceSkillID string) (workorchdefinitioncontract.Skill, error) {
 	id = strings.TrimSpace(id)
 	sourceSkillID = strings.TrimSpace(sourceSkillID)
 	for _, item := range items {
@@ -16,7 +16,7 @@ func FindSkillByRef(items []workorchmanagementcontract.Skill, id string, sourceS
 			return item, nil
 		}
 	}
-	return workorchmanagementcontract.Skill{}, common.ErrNotFound
+	return workorchdefinitioncontract.Skill{}, common.ErrNotFound
 }
 
 func MCPCapabilityQueryPayload(query MCPCapabilityQuery) map[string]any {

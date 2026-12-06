@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/memoryselection"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"

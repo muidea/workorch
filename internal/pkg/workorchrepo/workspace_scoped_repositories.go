@@ -5,6 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
+	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
+	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
+	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
+	fileRepo "github.com/muidea/workorch/internal/pkg/repository/file"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
+	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"io"
 	"maps"
 	"os"
@@ -14,21 +27,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
-	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
-	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/repository"
-	fileRepo "github.com/muidea/workorch/internal/pkg/repository/file"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func decodeCurrentJSON(data []byte, target any) error {
@@ -57,7 +55,7 @@ const (
 	workspaceScopedMemoryRecallTraceFile   = "memory_recall_trace.json"
 	workspaceScopedRunFile                 = "run.json"
 	workspaceScopedRunBlobsDir             = "blobs"
-	workspaceScopedRunGenerationDir        = "run-generations"
+	workspaceScopedRunGenerationFile       = "run_generation.json"
 	workspaceScopedStepFile                = "steps"
 	workspaceScopedToolCallFile            = "tool-calls"
 	workspaceScopedPatchFile               = "patches"
@@ -145,7 +143,6 @@ func workspaceIndexLock(path string) *sync.Mutex {
 type WorkspaceScopedFileRepositorySet struct {
 	MemoryItems           repository.MemoryItemRepository
 	MemoryRecallTraces    repository.MemoryRecallTraceRepository
-	MemoryDeletions       repository.MemoryWorkspaceDeletionRepository
 	MemoryOwner           repository.MemoryOwnerRepositories
 	Workspaces            repository.WorkspaceRepository
 	WorkspaceCleaner      repository.WorkspaceDeletionMaterialCleaner
@@ -155,11 +152,8 @@ type WorkspaceScopedFileRepositorySet struct {
 	WorkspaceOwner        repository.WorkspaceOwnerRepositories
 	Results               repository.ResultRepository
 	Artifacts             repository.ArtifactRepository
-	ResultDeletions       repository.ResultWorkspaceDeletionRepository
 	ResultOwner           repository.ResultOwnerRepositories
 	EventRecords          repository.EventRecordRepository
-	EventStreamDeletions  repository.EventStreamWorkspaceDeletionRepository
-	EventStreamPurger     repository.EventStreamWorkspacePurger
 	EventStreamOwner      repository.EventStreamOwnerRepositories
 	Runs                  repository.RunRepository
 	Steps                 repository.StepRepository
@@ -177,8 +171,6 @@ type WorkspaceScopedFileRepositorySet struct {
 	Tickets               repository.DecisionTicketRepository
 	Resolutions           repository.DecisionResolutionRepository
 	Approvals             repository.ApprovalRepository
-	DecisionDeletions     repository.DecisionWorkspaceDeletionRepository
-	ApprovalDeletions     repository.ApprovalWorkspaceDeletionRepository
 	DecisionOwner         repository.DecisionOwnerRepositories
 	ApprovalOwner         repository.ApprovalOwnerRepositories
 }
@@ -203,17 +195,17 @@ type workspaceSoulBindingsFile struct {
 }
 
 func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRepositorySet {
+	sweepTrashDir(dataRoot)
 	store := newWorkspaceScopedFileStore(dataRoot)
 	workspaces := newWorkspaceScopedWorkspaceRepository(store)
 	workspaceTemplates := &boundWorkspaceTemplateRepository{
-		WorkspaceTemplateRepository: fileRepo.NewWorkspaceTemplateRepository(filepath.Join(dataRoot, "system", "workspace_templates.json")),
+		WorkspaceTemplateRepository: fileRepo.NewWorkspaceTemplateRepository(filepath.Join(dataRoot, "catalog", "workspace_templates.json")),
 		binding:                     store.workspaceOwnerBinding,
 	}
 	runs := newWorkspaceScopedRunRepository(store)
 	steps := newWorkspaceScopedStepRepository(store, runs)
 	checkpoints := newWorkspaceScopedRuntimeCheckpointRepository(store, runs)
-	runPurger := &workspaceScopedRunWorkspaceResourcePurger{store: store, runs: runs}
-	runOwner, runOwnerErr := repository.NewRunOwnerRepositories(runs, steps, checkpoints, runPurger)
+	runOwner, runOwnerErr := repository.NewRunOwnerRepositories(runs, steps, checkpoints)
 	if runOwnerErr != nil {
 		panic(runOwnerErr)
 	}
@@ -221,22 +213,16 @@ func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRep
 	artifacts := NewArtifactStorageRepository(newWorkspaceScopedArtifactRepository(store), dataRoot)
 	memoryItems := newWorkspaceScopedMemoryItemRepository(store)
 	memoryRecallTraces := newWorkspaceScopedMemoryRecallTraceRepository(store)
-	memoryDeletions := newMemoryWorkspaceDeletionRepository(dataRoot, store.memoryOwnerBinding)
 	results := newWorkspaceScopedResultRepository(store)
-	resultDeletions := newResultWorkspaceDeletionRepository(dataRoot, store.resultOwnerBinding)
 	decisionResolutions := newWorkspaceScopedDecisionResolutionRepository(store, tickets)
-	decisionDeletions := newDecisionWorkspaceDeletionRepository(dataRoot, store.decisionOwnerBinding)
 	approvals := newWorkspaceScopedApprovalRepository(store)
-	approvalDeletions := newApprovalWorkspaceDeletionRepository(dataRoot, store.approvalOwnerBinding)
-	eventStreamDeletions := newEventStreamWorkspaceDeletionRepository(dataRoot, store.eventStreamOwnerBinding)
-	eventRecords := newWorkspaceScopedEventRecordRepository(store, eventStreamDeletions)
+	eventRecords := newWorkspaceScopedEventRecordRepository(store)
 	orchestratorDeletions := newOrchestratorWorkspaceDeletionRepository(dataRoot)
 	orchestratorPurger := &workspaceScopedOrchestratorEvidencePurger{store: store, deletions: orchestratorDeletions}
 	orchestratorEvidence, _ := repository.NewOrchestratorEvidenceOwnerRepositories(orchestratorPurger)
 	ret := WorkspaceScopedFileRepositorySet{
 		MemoryItems:           memoryItems,
 		MemoryRecallTraces:    memoryRecallTraces,
-		MemoryDeletions:       memoryDeletions,
 		Workspaces:            workspaces,
 		WorkspaceCleaner:      workspaces,
 		Goals:                 newWorkspaceScopedGoalRepository(store),
@@ -244,10 +230,7 @@ func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRep
 		WorkspaceTemplates:    workspaceTemplates,
 		Results:               results,
 		Artifacts:             artifacts,
-		ResultDeletions:       resultDeletions,
 		EventRecords:          eventRecords,
-		EventStreamDeletions:  eventStreamDeletions,
-		EventStreamPurger:     eventRecords,
 		Runs:                  runs,
 		Steps:                 steps,
 		RunOwner:              runOwner,
@@ -264,8 +247,6 @@ func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRep
 		Tickets:               tickets,
 		Resolutions:           decisionResolutions,
 		Approvals:             approvals,
-		DecisionDeletions:     decisionDeletions,
-		ApprovalDeletions:     approvalDeletions,
 	}
 	var err error
 	if ret.WorkspaceOwner, err = repository.NewWorkspaceOwnerRepositories(ret); err != nil {
@@ -325,9 +306,6 @@ func (r WorkspaceScopedFileRepositorySet) MemoryOwnerItems() repository.MemoryIt
 func (r WorkspaceScopedFileRepositorySet) MemoryOwnerRecallTraces() repository.MemoryRecallTraceRepository {
 	return r.MemoryRecallTraces
 }
-func (r WorkspaceScopedFileRepositorySet) MemoryOwnerWorkspaceDeletions() repository.MemoryWorkspaceDeletionRepository {
-	return r.MemoryDeletions
-}
 func (r WorkspaceScopedFileRepositorySet) ResultOwnerBinding() repository.OwnerRepositoryBinding {
 	bound, _ := r.Results.(repository.OwnerRepositoryBound)
 	if bound == nil {
@@ -340,9 +318,6 @@ func (r WorkspaceScopedFileRepositorySet) ResultOwnerResults() repository.Result
 }
 func (r WorkspaceScopedFileRepositorySet) ResultOwnerArtifacts() repository.ArtifactRepository {
 	return r.Artifacts
-}
-func (r WorkspaceScopedFileRepositorySet) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return r.ResultDeletions
 }
 func (r WorkspaceScopedFileRepositorySet) DecisionOwnerBinding() repository.OwnerRepositoryBinding {
 	bound, _ := r.Tickets.(repository.OwnerRepositoryBound)
@@ -357,9 +332,6 @@ func (r WorkspaceScopedFileRepositorySet) DecisionOwnerTickets() repository.Deci
 func (r WorkspaceScopedFileRepositorySet) DecisionOwnerResolutions() repository.DecisionResolutionRepository {
 	return r.Resolutions
 }
-func (r WorkspaceScopedFileRepositorySet) DecisionOwnerWorkspaceDeletions() repository.DecisionWorkspaceDeletionRepository {
-	return r.DecisionDeletions
-}
 func (r WorkspaceScopedFileRepositorySet) ApprovalOwnerBinding() repository.OwnerRepositoryBinding {
 	bound, _ := r.Approvals.(repository.OwnerRepositoryBound)
 	if bound == nil {
@@ -370,9 +342,6 @@ func (r WorkspaceScopedFileRepositorySet) ApprovalOwnerBinding() repository.Owne
 func (r WorkspaceScopedFileRepositorySet) ApprovalOwnerApprovals() repository.ApprovalRepository {
 	return r.Approvals
 }
-func (r WorkspaceScopedFileRepositorySet) ApprovalOwnerWorkspaceDeletions() repository.ApprovalWorkspaceDeletionRepository {
-	return r.ApprovalDeletions
-}
 func (r WorkspaceScopedFileRepositorySet) EventStreamOwnerBinding() repository.OwnerRepositoryBinding {
 	bound, _ := r.EventRecords.(repository.OwnerRepositoryBound)
 	if bound == nil {
@@ -382,12 +351,6 @@ func (r WorkspaceScopedFileRepositorySet) EventStreamOwnerBinding() repository.O
 }
 func (r WorkspaceScopedFileRepositorySet) EventStreamOwnerEventRecords() repository.EventRecordRepository {
 	return r.EventRecords
-}
-func (r WorkspaceScopedFileRepositorySet) EventStreamOwnerWorkspaceDeletions() repository.EventStreamWorkspaceDeletionRepository {
-	return r.EventStreamDeletions
-}
-func (r WorkspaceScopedFileRepositorySet) EventStreamOwnerWorkspacePurger() repository.EventStreamWorkspacePurger {
-	return r.EventStreamPurger
 }
 
 type workspaceScopedOrchestratorEvidencePurger struct {
@@ -440,8 +403,8 @@ func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorWorkspacePurger(
 	return p
 }
 
-func (p *workspaceScopedOrchestratorEvidencePurger) PurgeWorkspaceEvidence(ctx context.Context, scope deletioncontract.Scope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
-	if p == nil || p.store == nil || p.deletions == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge {
+func (p *workspaceScopedOrchestratorEvidencePurger) PurgeWorkspaceEvidence(ctx context.Context, scope orchestratormodel.WorkspaceDeletionScope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
+	if p == nil || p.store == nil || p.deletions == nil || scope.Validate() != nil || scope.Mode != orchestratormodel.WorkspaceDeletionModePurge {
 		return repository.OrchestratorWorkspaceEvidencePurgeReceipt{}, common.ErrInvalidArgument
 	}
 	var receipt repository.OrchestratorWorkspaceEvidencePurgeReceipt
@@ -530,7 +493,7 @@ func (p *workspaceScopedOrchestratorEvidencePurger) purgeJournalPath(workspaceID
 	return workspaceDeletionFilePath(p.store.dataRoot, "orchestrator-evidence-purge", workspaceID)
 }
 
-func (p *workspaceScopedOrchestratorEvidencePurger) loadPurgeJournal(scope deletioncontract.Scope) (orchestratorEvidencePurgeJournal, error) {
+func (p *workspaceScopedOrchestratorEvidencePurger) loadPurgeJournal(scope orchestratormodel.WorkspaceDeletionScope) (orchestratorEvidencePurgeJournal, error) {
 	path, err := p.purgeJournalPath(scope.WorkspaceID)
 	if err != nil {
 		return orchestratorEvidencePurgeJournal{}, err
@@ -546,7 +509,7 @@ func (p *workspaceScopedOrchestratorEvidencePurger) loadPurgeJournal(scope delet
 	return *journal, nil
 }
 
-func (p *workspaceScopedOrchestratorEvidencePurger) savePurgeJournal(scope deletioncontract.Scope, journal orchestratorEvidencePurgeJournal) error {
+func (p *workspaceScopedOrchestratorEvidencePurger) savePurgeJournal(scope orchestratormodel.WorkspaceDeletionScope, journal orchestratorEvidencePurgeJournal) error {
 	if (journal.Phase != orchestratorEvidencePurgeJournalPending && journal.Phase != orchestratorEvidencePurgeJournalCompleted) || journal.Receipt.ValidateFor(scope) != nil {
 		return common.ErrInvalidArgument
 	}
@@ -702,6 +665,69 @@ func countWorkspaceScopedArtifactEvidence(root string) (map[string]uint64, error
 	return counts, err
 }
 
+func sweepTrashDir(dataRoot string) {
+	if strings.TrimSpace(dataRoot) == "" {
+		return
+	}
+	trashDir := filepath.Join(dataRoot, ".trash")
+	entries, err := os.ReadDir(trashDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		_ = os.RemoveAll(filepath.Join(trashDir, entry.Name()))
+	}
+}
+
+func fsyncDir(dir string) error {
+	handle, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	return handle.Sync()
+}
+
+func deletePrefixedRepoEntries[V any](items map[string]V, cleanRoot, prefix string) {
+	for path := range items {
+		cleaned := filepath.Clean(path)
+		if cleaned == cleanRoot || strings.HasPrefix(cleaned, prefix) {
+			fileRepo.EvictMapFileCache(path)
+			delete(items, path)
+		}
+	}
+}
+
+func (s *workspaceScopedFileStore) evictWorkspaceRepos(srcDir string) {
+	if s == nil || strings.TrimSpace(srcDir) == "" {
+		return
+	}
+	cleanRoot := filepath.Clean(srcDir)
+	prefix := cleanRoot + string(filepath.Separator)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deletePrefixedRepoEntries(s.workspaces, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.goals, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.dods, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.memoryItems, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.memoryRecallTraces, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.runs, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.steps, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.toolCalls, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.patches, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.validationResults, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.runtimeCheckpoints, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.evidenceRecords, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.coverageWorkItems, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.artifactContinuations, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.results, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.artifacts, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.eventRecords, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.tickets, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.resolutions, cleanRoot, prefix)
+	deletePrefixedRepoEntries(s.approvals, cleanRoot, prefix)
+}
+
 func newWorkspaceScopedFileStore(dataRoot string) *workspaceScopedFileStore {
 	return &workspaceScopedFileStore{
 		dataRoot:                dataRoot,
@@ -748,28 +774,12 @@ func (s *workspaceScopedFileStore) runRoot(workspaceID common.WorkspaceID, runID
 }
 
 func (s *workspaceScopedFileStore) workspaceRunGenerationPath(workspaceID common.WorkspaceID) string {
-	return filepath.Join(s.dataRoot, "system", workspaceScopedRunGenerationDir, string(workspaceID)+".json")
+	return filepath.Join(s.workspaceRoot(workspaceID), workspaceScopedRunGenerationFile)
 }
 
 type workspaceRunGenerationHead struct {
-	Generation uint64                                  `json:"generation"`
-	Retirement *runmodel.WorkspaceRetirementFence      `json:"retirement,omitempty"`
-	Purge      *workspaceRunResourcePurgeJournalRecord `json:"purge,omitempty"`
-}
-
-const (
-	workspaceRunResourcePurgePhasePending   workspaceRunResourcePurgePhase = "pending"
-	workspaceRunResourcePurgePhaseCompleted workspaceRunResourcePurgePhase = "completed"
-)
-
-type workspaceRunResourcePurgePhase string
-
-// workspaceRunResourcePurgeJournalRecord lives in the Run generation head.
-// Pending is written before physical removal, so a crash after partial or
-// complete removal still replays the original observations and proof.
-type workspaceRunResourcePurgeJournalRecord struct {
-	Phase   workspaceRunResourcePurgePhase              `json:"phase"`
-	Receipt repository.RunWorkspaceResourcePurgeReceipt `json:"receipt"`
+	Generation uint64                             `json:"generation"`
+	Retirement *runmodel.WorkspaceRetirementFence `json:"retirement,omitempty"`
 }
 
 func (s *workspaceScopedFileStore) loadWorkspaceRunGenerationHead(workspaceID common.WorkspaceID) (workspaceRunGenerationHead, error) {
@@ -794,14 +804,6 @@ func (s *workspaceScopedFileStore) loadWorkspaceRunGenerationHead(workspaceID co
 		}
 		value.Retirement = &fence
 	}
-	if value.Purge != nil {
-		if value.Retirement == nil || !value.Retirement.IsRetired() || value.Retirement.DataDispositionIntent != "purge" ||
-			(value.Purge.Phase != workspaceRunResourcePurgePhasePending && value.Purge.Phase != workspaceRunResourcePurgePhaseCompleted) ||
-			value.Purge.Receipt.ValidateFor(*value.Retirement) != nil {
-			return workspaceRunGenerationHead{}, common.ErrConflict
-		}
-		value.Purge.Receipt = value.Purge.Receipt.Clone()
-	}
 	return value, nil
 }
 
@@ -816,14 +818,6 @@ func (s *workspaceScopedFileStore) saveWorkspaceRunGenerationHead(workspaceID co
 		}
 		value.Retirement = &fence
 	}
-	if value.Purge != nil {
-		if value.Retirement == nil || !value.Retirement.IsRetired() || value.Retirement.DataDispositionIntent != "purge" ||
-			(value.Purge.Phase != workspaceRunResourcePurgePhasePending && value.Purge.Phase != workspaceRunResourcePurgePhaseCompleted) ||
-			value.Purge.Receipt.ValidateFor(*value.Retirement) != nil {
-			return common.ErrInvalidArgument
-		}
-		value.Purge.Receipt = value.Purge.Receipt.Clone()
-	}
 	path := s.workspaceRunGenerationPath(workspaceID)
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -832,12 +826,20 @@ func (s *workspaceScopedFileStore) saveWorkspaceRunGenerationHead(workspaceID co
 	return publishRepositoryFile(path, data, 0o644)
 }
 
-func (s *workspaceScopedFileStore) systemPath(name string) string {
-	return filepath.Join(s.dataRoot, "system", name)
+func (s *workspaceScopedFileStore) metaPath(name string) string {
+	return filepath.Join(s.dataRoot, "meta", name)
+}
+
+func (s *workspaceScopedFileStore) metaEventStreamRoot() string {
+	return s.metaPath("eventstream")
+}
+
+func (s *workspaceScopedFileStore) metaEventStreamPositionPath() string {
+	return filepath.Join(s.metaEventStreamRoot(), workspaceScopedEventPositionFile)
 }
 
 func (s *workspaceScopedFileStore) workspaceIndexPath() string {
-	return s.systemPath(workspaceScopedWorkspaceIndexFile)
+	return s.metaPath(workspaceScopedWorkspaceIndexFile)
 }
 
 func (s *workspaceScopedFileStore) workspaceRootRef(workspaceID common.WorkspaceID) string {
@@ -1337,62 +1339,6 @@ func cloneWorkspaceIndex(idx workspaceIndex) workspaceIndex {
 	}
 }
 
-func (s *workspaceScopedFileStore) cleanupWorkspaceIndexDeletionMaterial(current *workspacemodel.Workspace) error {
-	if current == nil || current.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	shared := workspaceIndexLock(s.workspaceIndexPath())
-	shared.Lock()
-	defer shared.Unlock()
-	s.indexMu.Lock()
-	defer s.indexMu.Unlock()
-
-	idx, err := s.loadWorkspaceIndexLocked()
-	if err != nil {
-		return err
-	}
-	position := -1
-	for pos, entry := range idx.Workspaces {
-		if entry.WorkspaceID != current.ID {
-			continue
-		}
-		if position >= 0 || entry.InternalRoot != s.workspaceRootRef(current.ID) {
-			return common.ErrConflict
-		}
-		position = pos
-	}
-	if position < 0 {
-		return common.ErrConflict
-	}
-	idx.Workspaces[position].DeliverableDirectory = ""
-	idx.Workspaces[position].InternalDirectory = ""
-	idx.Workspaces[position].State = current.State
-	idx.Workspaces[position].ActiveRunID = ""
-	idx.Workspaces[position].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.saveWorkspaceIndexLocked(idx); err != nil {
-		return err
-	}
-
-	proof, err := s.loadWorkspaceIndexLocked()
-	if err != nil {
-		return err
-	}
-	matches := 0
-	for _, entry := range proof.Workspaces {
-		if entry.WorkspaceID != current.ID {
-			continue
-		}
-		matches++
-		if entry.InternalRoot != s.workspaceRootRef(current.ID) || entry.DeliverableDirectory != "" || entry.InternalDirectory != "" || entry.ActiveRunID != "" || entry.State != current.State {
-			return common.ErrConflict
-		}
-	}
-	if matches != 1 {
-		return common.ErrConflict
-	}
-	return nil
-}
-
 type workspaceScopedWorkspaceRepository struct {
 	store *workspaceScopedFileStore
 }
@@ -1749,17 +1695,25 @@ func (r *workspaceScopedWorkspaceRepository) CleanupDeletionMaterial(ctx context
 	if err := repository.ValidateWorkspaceDeletionMaterialCleanupCurrent(current, scope); err != nil {
 		return err
 	}
-	if err := r.store.saveWorkspaceSoulBindings(&workspacemodel.Workspace{ID: scope.WorkspaceID}); err != nil {
+	srcDir := r.store.workspaceRoot(scope.WorkspaceID)
+	trashDir := filepath.Join(r.store.dataRoot, ".trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
 		return err
 	}
-	bindings, err := r.store.loadWorkspaceSoulBindings(scope.WorkspaceID)
-	if err != nil {
+	dstDir := filepath.Join(trashDir, fmt.Sprintf("%s_%d", scope.WorkspaceID, time.Now().UTC().UnixNano()))
+	if err := os.Rename(srcDir, dstDir); err != nil {
 		return err
 	}
-	if bindings.DefaultSoulID != "" || len(bindings.Bindings) != 0 {
-		return common.ErrConflict
+	_ = fsyncDir(filepath.Dir(srcDir))
+	_ = fsyncDir(trashDir)
+	r.store.evictWorkspaceRepos(srcDir)
+	if err := r.store.deleteWorkspaceIndexEntry(scope.WorkspaceID); err != nil && !errors.Is(err, common.ErrNotFound) {
+		return err
 	}
-	return r.store.cleanupWorkspaceIndexDeletionMaterial(current)
+	go func(target string) {
+		_ = os.RemoveAll(target)
+	}(dstDir)
+	return nil
 }
 
 func (r *workspaceScopedWorkspaceRepository) Delete(ctx context.Context, id common.WorkspaceID) error {
@@ -2016,9 +1970,7 @@ func (r *workspaceScopedMemoryItemRepository) Create(ctx context.Context, item *
 	if item == nil || item.WorkspaceID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Create(guarded, item)
-	})
+	return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Create(ctx, item)
 }
 
 func (r *workspaceScopedMemoryItemRepository) Get(ctx context.Context, id common.MemoryID) (*memorymodel.MemoryItem, error) {
@@ -2037,7 +1989,7 @@ func (r *workspaceScopedMemoryItemRepository) ListByWorkspaceID(ctx context.Cont
 	return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(workspaceID), workspaceScopedMemoryItemFile)).ListByWorkspaceID(ctx, workspaceID)
 }
 
-func (r *workspaceScopedMemoryItemRepository) Search(ctx context.Context, query workorchquerycontract.MemorySearchQuery) ([]*memorymodel.MemoryItem, error) {
+func (r *workspaceScopedMemoryItemRepository) Search(ctx context.Context, query workorchprojectioncontract.MemorySearchQuery) ([]*memorymodel.MemoryItem, error) {
 	if query.WorkspaceID != "" {
 		return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(query.WorkspaceID), workspaceScopedMemoryItemFile)).Search(ctx, query)
 	}
@@ -2063,17 +2015,9 @@ func (r *workspaceScopedMemoryItemRepository) Update(ctx context.Context, item *
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Update(guarded, item)
-		})
+		err := r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Update(ctx, item)
 		if err == nil || err != common.ErrNotFound {
 			return err
-		}
-		if fenced, fenceErr := workspaceDeletionExists(r.store.dataRoot, "memory", item.WorkspaceID); fenceErr != nil || fenced {
-			if fenceErr != nil {
-				return fenceErr
-			}
-			return common.ErrNotFound
 		}
 	}
 	current, err := r.Get(ctx, item.ID)
@@ -2081,9 +2025,7 @@ func (r *workspaceScopedMemoryItemRepository) Update(ctx context.Context, item *
 		return err
 	}
 	item.WorkspaceID = current.WorkspaceID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Update(guarded, item)
-	})
+	return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryItemFile)).Update(ctx, item)
 }
 
 func (r *workspaceScopedMemoryItemRepository) Delete(ctx context.Context, id common.MemoryID) error {
@@ -2094,9 +2036,7 @@ func (r *workspaceScopedMemoryItemRepository) Delete(ctx context.Context, id com
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(current.WorkspaceID), workspaceScopedMemoryItemFile)).Delete(guarded, id)
-	})
+	return r.store.memoryItemRepo(filepath.Join(r.store.workspaceRoot(current.WorkspaceID), workspaceScopedMemoryItemFile)).Delete(ctx, id)
 }
 
 type workspaceScopedMemoryRecallTraceRepository struct {
@@ -2118,18 +2058,14 @@ func (r *workspaceScopedMemoryRecallTraceRepository) Create(ctx context.Context,
 	if item == nil || item.WorkspaceID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Create(guarded, item)
-	})
+	return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Create(ctx, item)
 }
 
 func (r *workspaceScopedMemoryRecallTraceRepository) Upsert(ctx context.Context, item *memorymodel.MemoryRecallTrace) error {
 	if item == nil || item.WorkspaceID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Upsert(guarded, item)
-	})
+	return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(item.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Upsert(ctx, item)
 }
 
 func (r *workspaceScopedMemoryRecallTraceRepository) Get(ctx context.Context, id common.MemoryRecallTraceID) (*memorymodel.MemoryRecallTrace, error) {
@@ -2141,7 +2077,7 @@ func (r *workspaceScopedMemoryRecallTraceRepository) Get(ctx context.Context, id
 	})
 }
 
-func (r *workspaceScopedMemoryRecallTraceRepository) List(ctx context.Context, query workorchquerycontract.MemoryRecallTraceQuery) ([]*memorymodel.MemoryRecallTrace, error) {
+func (r *workspaceScopedMemoryRecallTraceRepository) List(ctx context.Context, query workorchprojectioncontract.MemoryRecallTraceQuery) ([]*memorymodel.MemoryRecallTrace, error) {
 	if query.WorkspaceID != "" {
 		return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(query.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).List(ctx, query)
 	}
@@ -2184,9 +2120,7 @@ func (r *workspaceScopedMemoryRecallTraceRepository) Delete(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "memory", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(current.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Delete(guarded, id)
-	})
+	return r.store.memoryRecallTraceRepo(filepath.Join(r.store.workspaceRoot(current.WorkspaceID), workspaceScopedMemoryRecallTraceFile)).Delete(ctx, id)
 }
 
 type workspaceScopedRunRepository struct {
@@ -2584,7 +2518,7 @@ func (r *workspaceScopedRunRepository) PrepareWorkspaceRetirement(ctx context.Co
 	return &ret, nil
 }
 
-func (r *workspaceScopedRunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token deletioncontract.WorkspaceRuntimeQuiescenceToken) (*runmodel.WorkspaceRetirementFence, error) {
+func (r *workspaceScopedRunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token orchestratormodel.WorkspaceRuntimeQuiescenceToken) (*runmodel.WorkspaceRetirementFence, error) {
 	token = token.Normalized()
 	if r == nil || token.Validate() != nil {
 		return nil, common.ErrInvalidArgument
@@ -2653,14 +2587,14 @@ func (r *workspaceScopedRunRepository) GetWorkspaceRetirement(ctx context.Contex
 }
 
 func (r *workspaceScopedRunRepository) ListWorkspaceRetirements(_ context.Context) ([]runmodel.WorkspaceRetirementFence, error) {
-	matches, err := filepath.Glob(filepath.Join(r.store.dataRoot, "system", workspaceScopedRunGenerationDir, "*.json"))
+	matches, err := filepath.Glob(filepath.Join(r.store.dataRoot, "internal", "workspaces", "*", workspaceScopedRunGenerationFile))
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(matches)
 	ret := make([]runmodel.WorkspaceRetirementFence, 0, len(matches))
 	for _, path := range matches {
-		workspaceID := common.WorkspaceID(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+		workspaceID := common.WorkspaceID(filepath.Base(filepath.Dir(path)))
 		if workspaceID == "" {
 			return nil, common.ErrConflict
 		}
@@ -3579,9 +3513,7 @@ func (r *workspaceScopedResultRepository) Create(ctx context.Context, item *resu
 	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Create(guarded, item)
-	})
+	return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Create(ctx, item)
 }
 
 func (r *workspaceScopedResultRepository) Get(ctx context.Context, id common.ResultID) (*resultmodel.Result, error) {
@@ -3641,13 +3573,6 @@ func (r *workspaceScopedResultRepository) ListForRecovery(ctx context.Context, c
 				if item == nil || workspaceScopedResultRecoveryKey(root, item) <= cursor {
 					continue
 				}
-				fenced, fenceErr := workspaceDeletionExists(r.store.dataRoot, "result", item.WorkspaceID)
-				if fenceErr != nil {
-					return nil, "", fenceErr
-				}
-				if fenced {
-					continue
-				}
 				ret = append(ret, item)
 				if len(ret) > limit {
 					break
@@ -3690,17 +3615,9 @@ func (r *workspaceScopedResultRepository) Update(ctx context.Context, item *resu
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID != "" && item.RunID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Update(guarded, item)
-		})
+		err := r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Update(ctx, item)
 		if err == nil || err != common.ErrNotFound {
 			return err
-		}
-		if fenced, fenceErr := workspaceDeletionExists(r.store.dataRoot, "result", item.WorkspaceID); fenceErr != nil || fenced {
-			if fenceErr != nil {
-				return fenceErr
-			}
-			return common.ErrNotFound
 		}
 	}
 	current, err := r.Get(ctx, item.ID)
@@ -3709,9 +3626,7 @@ func (r *workspaceScopedResultRepository) Update(ctx context.Context, item *resu
 	}
 	item.WorkspaceID = current.WorkspaceID
 	item.RunID = current.RunID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Update(guarded, item)
-	})
+	return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).Update(ctx, item)
 }
 
 func (r *workspaceScopedResultRepository) CompareAndSwap(ctx context.Context, item *resultmodel.Result, expectedRevision uint64) error {
@@ -3719,17 +3634,9 @@ func (r *workspaceScopedResultRepository) CompareAndSwap(ctx context.Context, it
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID != "" && item.RunID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).CompareAndSwap(guarded, item, expectedRevision)
-		})
+		err := r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).CompareAndSwap(ctx, item, expectedRevision)
 		if err == nil || err != common.ErrNotFound {
 			return err
-		}
-		if fenced, fenceErr := workspaceDeletionExists(r.store.dataRoot, "result", item.WorkspaceID); fenceErr != nil || fenced {
-			if fenceErr != nil {
-				return fenceErr
-			}
-			return common.ErrNotFound
 		}
 	}
 	current, err := r.Get(ctx, item.ID)
@@ -3741,9 +3648,7 @@ func (r *workspaceScopedResultRepository) CompareAndSwap(ctx context.Context, it
 	}
 	item.WorkspaceID = current.WorkspaceID
 	item.RunID = current.RunID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).CompareAndSwap(guarded, item, expectedRevision)
-	})
+	return r.store.resultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedResultFile)).CompareAndSwap(ctx, item, expectedRevision)
 }
 
 func (r *workspaceScopedResultRepository) Delete(ctx context.Context, id common.ResultID) error {
@@ -3754,9 +3659,7 @@ func (r *workspaceScopedResultRepository) Delete(ctx context.Context, id common.
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.resultRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedResultFile)).Delete(guarded, id)
-	})
+	return r.store.resultRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedResultFile)).Delete(ctx, id)
 }
 
 type workspaceScopedArtifactRepository struct {
@@ -3778,9 +3681,7 @@ func (r *workspaceScopedArtifactRepository) Create(ctx context.Context, item *re
 	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Create(guarded, item)
-	})
+	return r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Create(ctx, item)
 }
 
 func (r *workspaceScopedArtifactRepository) Get(ctx context.Context, id common.ArtifactID) (*resultmodel.Artifact, error) {
@@ -3857,17 +3758,9 @@ func (r *workspaceScopedArtifactRepository) Update(ctx context.Context, item *re
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID != "" && item.RunID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Update(guarded, item)
-		})
+		err := r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Update(ctx, item)
 		if err == nil || err != common.ErrNotFound {
 			return err
-		}
-		if fenced, fenceErr := workspaceDeletionExists(r.store.dataRoot, "result", item.WorkspaceID); fenceErr != nil || fenced {
-			if fenceErr != nil {
-				return fenceErr
-			}
-			return common.ErrNotFound
 		}
 	}
 	current, err := r.Get(ctx, item.ID)
@@ -3876,9 +3769,7 @@ func (r *workspaceScopedArtifactRepository) Update(ctx context.Context, item *re
 	}
 	item.WorkspaceID = current.WorkspaceID
 	item.RunID = current.RunID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Update(guarded, item)
-	})
+	return r.store.artifactRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedArtifactFile)).Update(ctx, item)
 }
 
 func (r *workspaceScopedArtifactRepository) Delete(ctx context.Context, id common.ArtifactID) error {
@@ -3889,18 +3780,15 @@ func (r *workspaceScopedArtifactRepository) Delete(ctx context.Context, id commo
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "result", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.artifactRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedArtifactFile)).Delete(guarded, id)
-	})
+	return r.store.artifactRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedArtifactFile)).Delete(ctx, id)
 }
 
 type workspaceScopedEventRecordRepository struct {
-	store     *workspaceScopedFileStore
-	deletions *eventStreamWorkspaceDeletionRepository
+	store *workspaceScopedFileStore
 }
 
-func newWorkspaceScopedEventRecordRepository(store *workspaceScopedFileStore, deletions *eventStreamWorkspaceDeletionRepository) *workspaceScopedEventRecordRepository {
-	return &workspaceScopedEventRecordRepository{store: store, deletions: deletions}
+func newWorkspaceScopedEventRecordRepository(store *workspaceScopedFileStore) *workspaceScopedEventRecordRepository {
+	return &workspaceScopedEventRecordRepository{store: store}
 }
 
 func (r *workspaceScopedEventRecordRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
@@ -3914,7 +3802,10 @@ func (r *workspaceScopedEventRecordRepository) eventRecordStoragePath(workspaceI
 	if workspaceID != "" && runID != "" {
 		return r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedEventRecordFile)
 	}
-	return r.store.systemPath(workspaceScopedEventRecordFile)
+	if workspaceID != "" {
+		return filepath.Join(r.store.workspaceRoot(workspaceID), workspaceScopedEventRecordFile)
+	}
+	return r.store.metaEventStreamRoot()
 }
 
 func (r *workspaceScopedEventRecordRepository) HasEventRecord(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.EventRecordID) (bool, error) {
@@ -3929,37 +3820,31 @@ func (r *workspaceScopedEventRecordRepository) HasEventRecord(ctx context.Contex
 }
 
 func (r *workspaceScopedEventRecordRepository) Append(ctx context.Context, item *eventstreammodel.EventRecord) error {
-	if r == nil || r.store == nil || r.deletions == nil || item == nil || item.ID == "" {
+	if r == nil || r.store == nil || item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	appendRecord := func(guarded context.Context) error {
-		storagePath := r.eventRecordStoragePath(item.WorkspaceID, item.RunID)
-		storageLock := workspaceDeletionFileLock(storagePath)
-		storageLock.Lock()
-		exists, existsErr := r.store.eventRecordRepo(storagePath).HasEventRecord(guarded, item.ID)
-		storageLock.Unlock()
-		if existsErr != nil {
-			return existsErr
-		}
-		if exists {
-			return common.ErrConflict
-		}
-		positionPath := r.store.systemPath(workspaceScopedEventPositionFile)
-		positionLock := workspaceDeletionFileLock(positionPath)
-		positionLock.Lock()
-		err := r.store.eventRecordRepo(positionPath).ObserveEventRecordStreamPosition(item.StreamPosition)
-		positionLock.Unlock()
-		if err != nil {
-			return err
-		}
-		storageLock.Lock()
-		defer storageLock.Unlock()
-		return r.store.eventRecordRepo(storagePath).Append(guarded, item)
+	storagePath := r.eventRecordStoragePath(item.WorkspaceID, item.RunID)
+	storageLock := workspaceDeletionFileLock(storagePath)
+	storageLock.Lock()
+	exists, existsErr := r.store.eventRecordRepo(storagePath).HasEventRecord(ctx, item.ID)
+	storageLock.Unlock()
+	if existsErr != nil {
+		return existsErr
 	}
-	if item.WorkspaceID == "" {
-		return appendRecord(ctx)
+	if exists {
+		return common.ErrConflict
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "eventstream", item.WorkspaceID, appendRecord)
+	positionPath := r.store.metaEventStreamPositionPath()
+	positionLock := workspaceDeletionFileLock(positionPath)
+	positionLock.Lock()
+	err := r.store.eventRecordRepo(positionPath).ObserveEventRecordStreamPosition(item.StreamPosition)
+	positionLock.Unlock()
+	if err != nil {
+		return err
+	}
+	storageLock.Lock()
+	defer storageLock.Unlock()
+	return r.store.eventRecordRepo(storagePath).Append(ctx, item)
 }
 
 func (r *workspaceScopedEventRecordRepository) ReserveEventRecordStreamPosition(ctx context.Context) (int64, error) {
@@ -3968,7 +3853,7 @@ func (r *workspaceScopedEventRecordRepository) ReserveEventRecordStreamPosition(
 	}
 	// Records are physically partitioned by run. Reserve their global cursor
 	// positions from one system-scoped durable counter.
-	positionPath := r.store.systemPath(workspaceScopedEventPositionFile)
+	positionPath := r.store.metaEventStreamPositionPath()
 	lock := workspaceDeletionFileLock(positionPath)
 	lock.Lock()
 	defer lock.Unlock()
@@ -3976,32 +3861,19 @@ func (r *workspaceScopedEventRecordRepository) ReserveEventRecordStreamPosition(
 }
 
 func (r *workspaceScopedEventRecordRepository) Get(ctx context.Context, id common.EventRecordID) (*eventstreammodel.EventRecord, error) {
-	if r == nil || r.store == nil || r.deletions == nil || id == "" {
+	if r == nil || r.store == nil || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	if workspaceID := common.RuntimeWorkspaceIDFromContext(ctx); workspaceID != "" {
-		hidden, err := workspaceDeletionExists(r.store.dataRoot, "eventstream", workspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			return nil, common.ErrNotFound
-		}
+	paths := []string{r.store.metaEventStreamRoot()}
+	for _, root := range r.store.workspaceRootsForContext(ctx) {
+		paths = append(paths, r.store.runPath(root, workspaceScopedEventRecordFile))
 	}
-	paths := []string{r.store.systemPath(workspaceScopedEventRecordFile)}
 	for _, root := range r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)) {
 		paths = append(paths, r.store.runPath(root, workspaceScopedEventRecordFile))
 	}
 	visible := make([]*eventstreammodel.EventRecord, 0, 1)
 	for _, path := range paths {
 		item, err := r.getEventRecordFromPath(ctx, path, id)
-		if err == common.ErrNotFound {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		item, err = r.visibleEventRecord(item)
 		if err == common.ErrNotFound {
 			continue
 		}
@@ -4019,21 +3891,12 @@ func (r *workspaceScopedEventRecordRepository) Get(ctx context.Context, id commo
 	return visible[0], nil
 }
 
-func (r *workspaceScopedEventRecordRepository) List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
-	if r == nil || r.store == nil || r.deletions == nil {
+func (r *workspaceScopedEventRecordRepository) List(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+	if r == nil || r.store == nil {
 		return nil, common.ErrInvalidArgument
 	}
 	if query.WorkspaceID == "" {
 		query.WorkspaceID = common.RuntimeWorkspaceIDFromContext(ctx)
-	}
-	if query.WorkspaceID != "" {
-		hidden, err := workspaceDeletionExists(r.store.dataRoot, "eventstream", query.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			return nil, nil
-		}
 	}
 	listQuery := query
 	if query.WorkspaceID == "" {
@@ -4047,11 +3910,26 @@ func (r *workspaceScopedEventRecordRepository) List(ctx context.Context, query w
 	}
 	ret := []*eventstreammodel.EventRecord{}
 	if query.RunID == "" {
-		systemItems, err := r.listEventRecordsFromPath(ctx, r.store.systemPath(workspaceScopedEventRecordFile), listQuery)
-		if err != nil {
-			return nil, err
+		if query.WorkspaceID == "" {
+			systemItems, err := r.listEventRecordsFromPath(ctx, r.store.metaEventStreamRoot(), listQuery)
+			if err != nil {
+				return nil, err
+			}
+			ret = append(ret, systemItems...)
+			for _, root := range r.store.allWorkspaceRoots() {
+				wsItems, err := r.listEventRecordsFromPath(ctx, r.store.runPath(root, workspaceScopedEventRecordFile), listQuery)
+				if err != nil {
+					return nil, err
+				}
+				ret = append(ret, wsItems...)
+			}
+		} else {
+			wsItems, err := r.listEventRecordsFromPath(ctx, r.store.runPath(r.store.workspaceRoot(query.WorkspaceID), workspaceScopedEventRecordFile), listQuery)
+			if err != nil {
+				return nil, err
+			}
+			ret = append(ret, wsItems...)
 		}
-		ret = append(ret, systemItems...)
 	}
 	runRoots := r.store.workspaceRunRoots(query.WorkspaceID)
 	if query.RunID != "" && query.WorkspaceID != "" {
@@ -4075,46 +3953,15 @@ func (r *workspaceScopedEventRecordRepository) List(ctx context.Context, query w
 		}
 		ret = append(ret, items...)
 	}
-	if query.WorkspaceID == "" {
-		visible := ret[:0]
-		visibility := map[common.WorkspaceID]bool{}
+	if query.WorkspaceID == "" && query.RunID != "" {
+		matchedWorkspaces := map[common.WorkspaceID]struct{}{}
 		for _, item := range ret {
-			if item == nil || item.WorkspaceID == "" {
-				visible = append(visible, item)
-				continue
-			}
-			hidden, known := visibility[item.WorkspaceID]
-			if !known {
-				var err error
-				hidden, err = workspaceDeletionExists(r.store.dataRoot, "eventstream", item.WorkspaceID)
-				if err != nil {
-					return nil, err
-				}
-				visibility[item.WorkspaceID] = hidden
-			}
-			if !hidden {
-				visible = append(visible, item)
+			if item != nil {
+				matchedWorkspaces[item.WorkspaceID] = struct{}{}
 			}
 		}
-		ret = visible
-		if query.RunID != "" {
-			matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-			for _, item := range ret {
-				if item != nil {
-					matchedWorkspaces[item.WorkspaceID] = struct{}{}
-				}
-			}
-			if len(matchedWorkspaces) > 1 {
-				return nil, common.ErrConflict
-			}
-		}
-	} else {
-		hidden, err := workspaceDeletionExists(r.store.dataRoot, "eventstream", query.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			return nil, nil
+		if len(matchedWorkspaces) > 1 {
+			return nil, common.ErrConflict
 		}
 	}
 	repository.SortEventRecords(ret, query)
@@ -4132,59 +3979,11 @@ func (r *workspaceScopedEventRecordRepository) Delete(ctx context.Context, id co
 	if err != nil {
 		return err
 	}
-	deleteRecord := func(guarded context.Context) error {
-		storagePath := r.store.systemPath(workspaceScopedEventRecordFile)
-		if current.WorkspaceID != "" && current.RunID != "" {
-			storagePath = r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedEventRecordFile)
-		}
-		lock := workspaceDeletionFileLock(storagePath)
-		lock.Lock()
-		defer lock.Unlock()
-		return r.store.eventRecordRepo(storagePath).Delete(guarded, id)
-	}
-	if current.WorkspaceID == "" {
-		return deleteRecord(ctx)
-	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "eventstream", current.WorkspaceID, deleteRecord)
-}
-
-func (r *workspaceScopedEventRecordRepository) PurgeWorkspaceEventRecords(ctx context.Context, expected eventstreammodel.WorkspaceDeletion) (int, error) {
-	if r == nil || r.store == nil || r.deletions == nil || expected.Validate() != nil ||
-		expected.Phase != eventstreammodel.WorkspaceDeletionPhaseFenced || expected.Mode != deletioncontract.ModePurge {
-		return 0, common.ErrInvalidArgument
-	}
-	return r.purgeWorkspaceEventRecordsPhysical(ctx, expected)
-}
-
-func (r *workspaceScopedEventRecordRepository) purgeWorkspaceEventRecordsPhysical(ctx context.Context, expected eventstreammodel.WorkspaceDeletion) (int, error) {
-	deleted := 0
-	paths := []string{r.store.systemPath(workspaceScopedEventRecordFile)}
-	for _, root := range r.store.workspaceRunRoots(expected.WorkspaceID) {
-		paths = append(paths, r.store.runPath(root, workspaceScopedEventRecordFile))
-	}
-	for _, path := range paths {
-		purger := fileRepo.NewEventStreamWorkspacePurger(r.store.eventRecordRepo(path), r.deletions, workspaceDeletionFileLock(path))
-		count, err := purger.PurgeWorkspaceEventRecords(ctx, expected)
-		if err != nil {
-			return deleted, err
-		}
-		deleted += count
-	}
-	return deleted, nil
-}
-
-func (r *workspaceScopedEventRecordRepository) visibleEventRecord(item *eventstreammodel.EventRecord) (*eventstreammodel.EventRecord, error) {
-	if item == nil || item.WorkspaceID == "" {
-		return item, nil
-	}
-	hidden, err := workspaceDeletionExists(r.store.dataRoot, "eventstream", item.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if hidden {
-		return nil, common.ErrNotFound
-	}
-	return item, nil
+	storagePath := r.eventRecordStoragePath(current.WorkspaceID, current.RunID)
+	lock := workspaceDeletionFileLock(storagePath)
+	lock.Lock()
+	defer lock.Unlock()
+	return r.store.eventRecordRepo(storagePath).Delete(ctx, id)
 }
 
 func (r *workspaceScopedEventRecordRepository) getEventRecordFromPath(ctx context.Context, path string, id common.EventRecordID) (*eventstreammodel.EventRecord, error) {
@@ -4194,7 +3993,7 @@ func (r *workspaceScopedEventRecordRepository) getEventRecordFromPath(ctx contex
 	return r.store.eventRecordRepo(path).Get(ctx, id)
 }
 
-func (r *workspaceScopedEventRecordRepository) listEventRecordsFromPath(ctx context.Context, path string, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (r *workspaceScopedEventRecordRepository) listEventRecordsFromPath(ctx context.Context, path string, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	lock := workspaceDeletionFileLock(path)
 	lock.Lock()
 	defer lock.Unlock()
@@ -4216,30 +4015,28 @@ func (r *workspaceScopedDecisionTicketRepository) OwnerRepositoryBinding() repos
 	return r.store.decisionOwnerBinding
 }
 
-func (r *workspaceScopedDecisionTicketRepository) Create(ctx context.Context, item *decisionmodel.Ticket) error {
+func (r *workspaceScopedDecisionTicketRepository) Create(ctx context.Context, item *governancemodel.Ticket) error {
 	if item != nil && item.IsContractChange() && item.ValidateContractChange() != nil {
 		return common.ErrInvalidArgument
 	}
 	if item == nil || item.WorkspaceID == "" || item.ID == "" ||
-		(item.RunID == "" && !item.IsContractChange() && (item.DefinitionClarification == nil || item.DefinitionClarification.Class != decisionmodel.DefinitionClarificationWorkspacePreSeal)) {
+		(item.RunID == "" && !item.IsContractChange() && (item.DefinitionClarification == nil || item.DefinitionClarification.Class != governancemodel.DefinitionClarificationWorkspacePreSeal)) {
 		return common.ErrInvalidArgument
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Create(guarded, item)
-	})
+	return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Create(ctx, item)
 }
 
-func (r *workspaceScopedDecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*decisionmodel.Ticket, error) {
+func (r *workspaceScopedDecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
 	if id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	return findUniqueInPaths(r.store.workspaceDecisionRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*decisionmodel.Ticket, error) {
+	return findUniqueInPaths(r.store.workspaceDecisionRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*governancemodel.Ticket, error) {
 		return r.store.ticketRepo(r.store.runPath(root, workspaceScopedTicketFile)).Get(ctx, id)
 	})
 }
 
-func (r *workspaceScopedDecisionTicketRepository) List(ctx context.Context) ([]*decisionmodel.Ticket, error) {
-	ret := []*decisionmodel.Ticket{}
+func (r *workspaceScopedDecisionTicketRepository) List(ctx context.Context) ([]*governancemodel.Ticket, error) {
+	ret := []*governancemodel.Ticket{}
 	for _, root := range r.store.workspaceDecisionRoots("") {
 		items, err := r.store.ticketRepo(r.store.runPath(root, workspaceScopedTicketFile)).List(ctx)
 		if err != nil {
@@ -4251,7 +4048,7 @@ func (r *workspaceScopedDecisionTicketRepository) List(ctx context.Context) ([]*
 	return ret, nil
 }
 
-func (r *workspaceScopedDecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*decisionmodel.Ticket, error) {
+func (r *workspaceScopedDecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
 	if runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4275,8 +4072,8 @@ func (r *workspaceScopedDecisionTicketRepository) ListByRunID(ctx context.Contex
 	return nil, nil
 }
 
-func (r *workspaceScopedDecisionTicketRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*decisionmodel.Ticket, error) {
-	ret := []*decisionmodel.Ticket{}
+func (r *workspaceScopedDecisionTicketRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
+	ret := []*governancemodel.Ticket{}
 	for _, root := range r.store.workspaceDecisionRoots(workspaceID) {
 		items, err := r.store.ticketRepo(r.store.runPath(root, workspaceScopedTicketFile)).ListByWorkspaceID(ctx, workspaceID)
 		if err != nil {
@@ -4288,14 +4085,12 @@ func (r *workspaceScopedDecisionTicketRepository) ListByWorkspaceID(ctx context.
 	return ret, nil
 }
 
-func (r *workspaceScopedDecisionTicketRepository) Update(ctx context.Context, item *decisionmodel.Ticket) error {
+func (r *workspaceScopedDecisionTicketRepository) Update(ctx context.Context, item *governancemodel.Ticket) error {
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Update(guarded, item)
-		})
+		err := r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Update(ctx, item)
 		if err == nil || err != common.ErrNotFound {
 			return err
 		}
@@ -4306,9 +4101,7 @@ func (r *workspaceScopedDecisionTicketRepository) Update(ctx context.Context, it
 	}
 	item.WorkspaceID = current.WorkspaceID
 	item.RunID = current.RunID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Update(guarded, item)
-	})
+	return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(item.WorkspaceID, item.RunID), workspaceScopedTicketFile)).Update(ctx, item)
 }
 
 func (r *workspaceScopedDecisionTicketRepository) Delete(ctx context.Context, id common.TicketID) error {
@@ -4319,9 +4112,7 @@ func (r *workspaceScopedDecisionTicketRepository) Delete(ctx context.Context, id
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(current.WorkspaceID, current.RunID), workspaceScopedTicketFile)).Delete(guarded, id)
-	})
+	return r.store.ticketRepo(r.store.runPath(r.store.decisionRoot(current.WorkspaceID, current.RunID), workspaceScopedTicketFile)).Delete(ctx, id)
 }
 
 type workspaceScopedDecisionResolutionRepository struct {
@@ -4340,7 +4131,7 @@ func (r *workspaceScopedDecisionResolutionRepository) OwnerRepositoryBinding() r
 	return r.store.decisionOwnerBinding
 }
 
-func (r *workspaceScopedDecisionResolutionRepository) Create(ctx context.Context, item *decisionmodel.Resolution) error {
+func (r *workspaceScopedDecisionResolutionRepository) Create(ctx context.Context, item *governancemodel.Resolution) error {
 	if item == nil || item.TicketID == "" {
 		return common.ErrInvalidArgument
 	}
@@ -4348,12 +4139,10 @@ func (r *workspaceScopedDecisionResolutionRepository) Create(ctx context.Context
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", ticket.WorkspaceID, func(guarded context.Context) error {
-		return r.store.resolutionRepo(r.store.runPath(r.store.decisionRoot(ticket.WorkspaceID, ticket.RunID), workspaceScopedResolutionFile)).Create(guarded, item)
-	})
+	return r.store.resolutionRepo(r.store.runPath(r.store.decisionRoot(ticket.WorkspaceID, ticket.RunID), workspaceScopedResolutionFile)).Create(ctx, item)
 }
 
-func (r *workspaceScopedDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func (r *workspaceScopedDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	if ticketID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4365,7 +4154,7 @@ func (r *workspaceScopedDecisionResolutionRepository) GetByTicketID(ctx context.
 	} else if err != common.ErrNotFound {
 		return nil, err
 	}
-	return findUniqueInPaths(r.store.workspaceDecisionRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*decisionmodel.Resolution, error) {
+	return findUniqueInPaths(r.store.workspaceDecisionRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*governancemodel.Resolution, error) {
 		return r.store.resolutionRepo(r.store.runPath(root, workspaceScopedResolutionFile)).GetByTicketID(ctx, ticketID)
 	})
 }
@@ -4375,9 +4164,7 @@ func (r *workspaceScopedDecisionResolutionRepository) DeleteByTicketID(ctx conte
 		return common.ErrInvalidArgument
 	}
 	if ticket, err := r.tickets.Get(ctx, ticketID); err == nil {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", ticket.WorkspaceID, func(guarded context.Context) error {
-			return r.store.resolutionRepo(r.store.runPath(r.store.decisionRoot(ticket.WorkspaceID, ticket.RunID), workspaceScopedResolutionFile)).DeleteByTicketID(guarded, ticketID)
-		})
+		err := r.store.resolutionRepo(r.store.runPath(r.store.decisionRoot(ticket.WorkspaceID, ticket.RunID), workspaceScopedResolutionFile)).DeleteByTicketID(ctx, ticketID)
 		if err == nil || err != common.ErrNotFound {
 			return err
 		}
@@ -4393,13 +4180,7 @@ func (r *workspaceScopedDecisionResolutionRepository) DeleteByTicketID(ctx conte
 	if err != nil {
 		return err
 	}
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	if workspaceID == "" {
-		return common.ErrConflict
-	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "decision", workspaceID, func(guarded context.Context) error {
-		return r.store.resolutionRepo(r.store.runPath(root, workspaceScopedResolutionFile)).DeleteByTicketID(guarded, ticketID)
-	})
+	return r.store.resolutionRepo(r.store.runPath(root, workspaceScopedResolutionFile)).DeleteByTicketID(ctx, ticketID)
 }
 
 type workspaceScopedApprovalRepository struct {
@@ -4417,28 +4198,26 @@ func (r *workspaceScopedApprovalRepository) OwnerRepositoryBinding() repository.
 	return r.store.approvalOwnerBinding
 }
 
-func (r *workspaceScopedApprovalRepository) Create(ctx context.Context, item *approvalmodel.Approval) error {
+func (r *workspaceScopedApprovalRepository) Create(ctx context.Context, item *governancemodel.Approval) error {
 	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
 	if scoped := common.RuntimeWorkspaceIDFromContext(ctx); scoped != "" && scoped != item.WorkspaceID {
 		return common.ErrConflict
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "approval", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Create(guarded, item)
-	})
+	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Create(ctx, item)
 }
 
-func (r *workspaceScopedApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*approvalmodel.Approval, error) {
+func (r *workspaceScopedApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
 	if id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*approvalmodel.Approval, error) {
+	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*governancemodel.Approval, error) {
 		return r.store.approvalRepo(r.store.runPath(root, workspaceScopedApprovalFile)).Get(ctx, id)
 	})
 }
 
-func (r *workspaceScopedApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*approvalmodel.Approval, error) {
+func (r *workspaceScopedApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*governancemodel.Approval, error) {
 	if workspaceID == "" || runID == "" || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4448,8 +4227,8 @@ func (r *workspaceScopedApprovalRepository) GetScoped(ctx context.Context, works
 	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedApprovalFile)).GetScoped(ctx, workspaceID, runID, id)
 }
 
-func (r *workspaceScopedApprovalRepository) List(ctx context.Context) ([]*approvalmodel.Approval, error) {
-	ret := []*approvalmodel.Approval{}
+func (r *workspaceScopedApprovalRepository) List(ctx context.Context) ([]*governancemodel.Approval, error) {
+	ret := []*governancemodel.Approval{}
 	for _, root := range r.store.allRunRoots() {
 		items, err := r.store.approvalRepo(r.store.runPath(root, workspaceScopedApprovalFile)).List(ctx)
 		if err != nil {
@@ -4461,7 +4240,7 @@ func (r *workspaceScopedApprovalRepository) List(ctx context.Context) ([]*approv
 	return ret, nil
 }
 
-func (r *workspaceScopedApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*approvalmodel.Approval, error) {
+func (r *workspaceScopedApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
 	if runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4485,7 +4264,7 @@ func (r *workspaceScopedApprovalRepository) ListByRunID(ctx context.Context, run
 	return nil, nil
 }
 
-func (r *workspaceScopedApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*approvalmodel.Approval, error) {
+func (r *workspaceScopedApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*governancemodel.Approval, error) {
 	if workspaceID == "" || runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4495,14 +4274,14 @@ func (r *workspaceScopedApprovalRepository) ListByRunScope(ctx context.Context, 
 	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedApprovalFile)).ListByRunScope(ctx, workspaceID, runID)
 }
 
-func (r *workspaceScopedApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*approvalmodel.Approval, error) {
+func (r *workspaceScopedApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
 	if workspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	if scoped := common.RuntimeWorkspaceIDFromContext(ctx); scoped != "" && scoped != workspaceID {
 		return nil, common.ErrConflict
 	}
-	ret := []*approvalmodel.Approval{}
+	ret := []*governancemodel.Approval{}
 	for _, root := range r.store.workspaceRunRoots(workspaceID) {
 		items, err := r.store.approvalRepo(r.store.runPath(root, workspaceScopedApprovalFile)).ListByWorkspaceID(ctx, workspaceID)
 		if err != nil {
@@ -4514,7 +4293,7 @@ func (r *workspaceScopedApprovalRepository) ListByWorkspaceID(ctx context.Contex
 	return ret, nil
 }
 
-func (r *workspaceScopedApprovalRepository) Update(ctx context.Context, item *approvalmodel.Approval) error {
+func (r *workspaceScopedApprovalRepository) Update(ctx context.Context, item *governancemodel.Approval) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
@@ -4522,9 +4301,7 @@ func (r *workspaceScopedApprovalRepository) Update(ctx context.Context, item *ap
 		return common.ErrConflict
 	}
 	if item.WorkspaceID != "" && item.RunID != "" {
-		err := withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "approval", item.WorkspaceID, func(guarded context.Context) error {
-			return r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Update(guarded, item)
-		})
+		err := r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Update(ctx, item)
 		if err == nil || err != common.ErrNotFound {
 			return err
 		}
@@ -4535,9 +4312,7 @@ func (r *workspaceScopedApprovalRepository) Update(ctx context.Context, item *ap
 	}
 	item.WorkspaceID = current.WorkspaceID
 	item.RunID = current.RunID
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "approval", item.WorkspaceID, func(guarded context.Context) error {
-		return r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Update(guarded, item)
-	})
+	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedApprovalFile)).Update(ctx, item)
 }
 
 func (r *workspaceScopedApprovalRepository) Delete(ctx context.Context, id common.ApprovalID) error {
@@ -4548,9 +4323,7 @@ func (r *workspaceScopedApprovalRepository) Delete(ctx context.Context, id commo
 	if err != nil {
 		return err
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "approval", current.WorkspaceID, func(guarded context.Context) error {
-		return r.store.approvalRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedApprovalFile)).Delete(guarded, id)
-	})
+	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(current.WorkspaceID, current.RunID), workspaceScopedApprovalFile)).Delete(ctx, id)
 }
 
 func (r *workspaceScopedApprovalRepository) DeleteScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) error {
@@ -4560,9 +4333,7 @@ func (r *workspaceScopedApprovalRepository) DeleteScoped(ctx context.Context, wo
 	if scoped := common.RuntimeWorkspaceIDFromContext(ctx); scoped != "" && scoped != workspaceID {
 		return common.ErrConflict
 	}
-	return withWorkspaceDeletionMutation(ctx, r.store.dataRoot, "approval", workspaceID, func(guarded context.Context) error {
-		return r.store.approvalRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedApprovalFile)).DeleteScoped(guarded, workspaceID, runID, id)
-	})
+	return r.store.approvalRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedApprovalFile)).DeleteScoped(ctx, workspaceID, runID, id)
 }
 
 func nilIfEmpty[T any](items []T) []T {
@@ -4587,7 +4358,7 @@ func sortWorkspaces(items []*workspacemodel.Workspace) {
 	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
 }
 
-func sortMemoryItems(items []*memorymodel.MemoryItem, query workorchquerycontract.MemorySearchQuery) {
+func sortMemoryItems(items []*memorymodel.MemoryItem, query workorchprojectioncontract.MemorySearchQuery) {
 	sort.Slice(items, func(i, j int) bool {
 		if len(query.Vector) > 0 && items[i].VectorScore != items[j].VectorScore {
 			return items[i].VectorScore > items[j].VectorScore
@@ -4675,15 +4446,15 @@ func sortArtifacts(items []*resultmodel.Artifact) {
 	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
 }
 
-func sortTickets(items []*decisionmodel.Ticket) {
+func sortTickets(items []*governancemodel.Ticket) {
 	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
 }
 
-func sortApprovals(items []*approvalmodel.Approval) {
+func sortApprovals(items []*governancemodel.Approval) {
 	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
 }
 
-func applyEventRecordCursorAndLimit(items []*eventstreammodel.EventRecord, query workorchquerycontract.EventRecordQuery) []*eventstreammodel.EventRecord {
+func applyEventRecordCursorAndLimit(items []*eventstreammodel.EventRecord, query workorchprojectioncontract.EventRecordQuery) []*eventstreammodel.EventRecord {
 	if query.CursorAfterID != "" {
 		cursorMatched := false
 		filtered := items[:0]

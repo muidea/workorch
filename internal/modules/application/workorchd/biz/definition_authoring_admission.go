@@ -8,7 +8,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governanceports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -121,15 +121,15 @@ func (b *Biz) AdmitConfirmedDefinitionAuthoring(ctx context.Context, current *wo
 			if oldErr != nil {
 				return workspaceevents.AdmitDefinitionAuthoringResult{}, common.ErrConflict
 			}
-			if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(old)); err != nil {
+			if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(old)); err != nil {
 				return workspaceevents.AdmitDefinitionAuthoringResult{}, err
 			}
-			if _, err := governanceports.ReconcileWorkspaceDefinitionClarificationCandidate(ctx, b.EventHub(), decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{
-				OldRequest: decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(old), NewRequest: decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity),
+			if _, err := governanceports.ReconcileWorkspaceDefinitionClarificationCandidate(ctx, b.EventHub(), governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{
+				OldRequest: governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(old), NewRequest: governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity),
 			}); err != nil {
 				return workspaceevents.AdmitDefinitionAuthoringResult{}, err
 			}
-		} else if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity)); err != nil {
+		} else if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity)); err != nil {
 			return workspaceevents.AdmitDefinitionAuthoringResult{}, err
 		}
 		admitted.BlockingTicketID = identity.TicketID
@@ -149,7 +149,7 @@ func (b *Biz) AdmitConfirmedDefinitionAuthoring(ctx context.Context, current *wo
 		if identityErr != nil {
 			return workspaceevents.AdmitDefinitionAuthoringResult{}, common.ErrConflict
 		}
-		opened, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
+		opened, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, b.EventHub(), governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
 		if openErr != nil {
 			return workspaceevents.AdmitDefinitionAuthoringResult{}, openErr
 		}
@@ -169,7 +169,7 @@ func (b *Biz) AdmitConfirmedDefinitionAuthoring(ctx context.Context, current *wo
 		if admitted.ActivationAdmission == nil || opened.TicketID != admitted.ActivationAdmission.BlockingTicketID || admitted.ActivationAdmission.State != workspace.WorkspaceActivationPendingClarificationResolution && admitted.ActivationAdmission.State != workspace.WorkspaceActivationEligible {
 			return workspaceevents.AdmitDefinitionAuthoringResult{}, common.ErrConflict
 		}
-		resolve := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
+		resolve := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
 			TicketID: opened.TicketID, WorkspaceID: candidate.WorkspaceID,
 			OldCandidateID: admitted.PriorClarification.Candidate.CandidateID, OldCandidateRevision: admitted.PriorClarification.Candidate.CandidateRevision, OldCandidateHash: admitted.PriorClarification.Candidate.CandidateHash,
 			NewCandidateID: admitted.Candidate.CandidateID, NewCandidateRevision: admitted.Candidate.CandidateRevision, NewCandidateHash: admitted.Candidate.CandidateHash,

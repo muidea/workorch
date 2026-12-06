@@ -14,15 +14,15 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/testkit"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	workspacetestkit "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/testkit"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/definitionconfiguration"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type definitionChangeReviewProviderHub struct {
@@ -35,7 +35,7 @@ type definitionChangeReviewProviderHub struct {
 
 func (h *definitionChangeReviewProviderHub) Send(ev magicevent.Event) magicevent.Result {
 	response := h.fullSizeAuthoringProviderHub.Send(ev)
-	if h.loseCompletion && (ev.ID() == workspaceevents.TopicWorkspaceDerivationComplete || ev.ID() == workspaceevents.TopicWorkspaceAuthoringSpecificationComplete) || h.loseReserve && ev.ID() == workspaceevents.TopicWorkspaceDerivationReserve || h.loseRegistration && ev.ID() == decisionevents.TopicRegisterContractChangeProposal {
+	if h.loseCompletion && (ev.ID() == workspaceevents.TopicWorkspaceDerivationComplete || ev.ID() == workspaceevents.TopicWorkspaceAuthoringSpecificationComplete) || h.loseReserve && ev.ID() == workspaceevents.TopicWorkspaceDerivationReserve || h.loseRegistration && ev.ID() == governanceevents.TopicRegisterContractChangeProposal {
 		h.lostCompletions++
 		lost := magicevent.NewResult(ev.ID(), ev.Source(), ev.Destination())
 		lost.Set(nil, &cd.Error{Code: cd.Unexpected, Message: "实际 completion 持久写后响应丢失"})
@@ -161,7 +161,7 @@ func testDefinitionChangeCandidateReview(t *testing.T, scenario string) {
 		calls++
 		return authoringTestDocumentResult(t, command, encoded)
 	}
-	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, management.DefinitionAuthoringCreate{RequestID: "create", Title: "独立候选审查", TemplateID: "software-dev", DeliverableDirectory: directory, Input: management.DefinitionAuthoringInput{GoalText: "原合同目标", ResourceRefs: []string{"requirements.txt"}, AcceptanceRequirements: []string{"原用户验收"}}})
+	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "create", Title: "独立候选审查", TemplateID: "software-dev", DeliverableDirectory: directory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "原合同目标", ResourceRefs: []string{"requirements.txt"}, AcceptanceRequirements: []string{"原用户验收"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func testDefinitionChangeCandidateReview(t *testing.T, scenario string) {
 	if err != nil || ready.Proposal == nil || calls != 8 {
 		t.Fatalf("原定义审查=%v calls=%d", err, calls)
 	}
-	sealed, err := app.ConfirmDefinitionAuthoringView(ctx, id, management.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision})
+	sealed, err := app.ConfirmDefinitionAuthoringView(ctx, id, workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision})
 	if err != nil || sealed.ActivationState != "eligible" {
 		t.Fatalf("原定义封存=%v", err)
 	}
@@ -181,8 +181,8 @@ func testDefinitionChangeCandidateReview(t *testing.T, scenario string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal := decisionmodel.ContractChangeProposal{SchemaVersion: 1, WorkspaceID: id, BaseInputRevision: before.DefinitionAuthoring.Input.Revision, BaseInputHash: before.DefinitionAuthoring.InputHash, BaseDefinitionRevision: before.StartupInput.DefinitionRevision, BaseStartupInputHash: before.StartupInput.StartupInputHash, ProposedBy: "test-user", TriggerFacts: "事实", Discovery: "发现", RootCauseOrUnknown: "未知", WhyChange: "完整原因", EvidenceGaps: "候选须重审", Differences: []decisionmodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: before.DefinitionAuthoring.Input.GoalText, ProposedText: "新候选目标", SemanticChange: "待批准"}}, Alternatives: "原合同", NoChangeConsequences: "原合同继续", UnaffectedContinuationConditions: "原范围", Impacts: []decisionmodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "recheck", Reason: "重审"}}, EffectsAndReceipts: "保留", OutstandingCosts: "保留", ReservedBudget: "保留", AdditionalCostDurationRisk: "未知", RequiredAuthorization: "未批准", DecisionScope: "合同", ApplicationConditions: "exact approve", RecoveryRestrictions: "不能回滚"}
-	registration, err := app.RegisterContractChangeProposal(ctx, decisionevents.RegisterContractChangeProposalCommand{TicketID: "change", RequestID: "register", Proposal: proposal})
+	proposal := governancemodel.ContractChangeProposal{SchemaVersion: 1, WorkspaceID: id, BaseInputRevision: before.DefinitionAuthoring.Input.Revision, BaseInputHash: before.DefinitionAuthoring.InputHash, BaseDefinitionRevision: before.StartupInput.DefinitionRevision, BaseStartupInputHash: before.StartupInput.StartupInputHash, ProposedBy: "test-user", TriggerFacts: "事实", Discovery: "发现", RootCauseOrUnknown: "未知", WhyChange: "完整原因", EvidenceGaps: "候选须重审", Differences: []governancemodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: before.DefinitionAuthoring.Input.GoalText, ProposedText: "新候选目标", SemanticChange: "待批准"}}, Alternatives: "原合同", NoChangeConsequences: "原合同继续", UnaffectedContinuationConditions: "原范围", Impacts: []governancemodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "recheck", Reason: "重审"}}, EffectsAndReceipts: "保留", OutstandingCosts: "保留", ReservedBudget: "保留", AdditionalCostDurationRisk: "未知", RequiredAuthorization: "未批准", DecisionScope: "合同", ApplicationConditions: "exact approve", RecoveryRestrictions: "不能回滚"}
+	registration, err := app.RegisterContractChangeProposal(ctx, governanceevents.RegisterContractChangeProposalCommand{TicketID: "change", RequestID: "register", Proposal: proposal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func testDefinitionChangeCandidateReview(t *testing.T, scenario string) {
 		if scenario == "reserve_lost" {
 			hub.loseReserve = true
 		} else {
-			revision := decisionevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "revise", ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: proposal.Clone()}
+			revision := governanceevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "revise", ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: proposal.Clone()}
 			revision.Proposal.WhyChange = "持久提案漂移"
 			if _, err := app.RegisterContractChangeProposal(ctx, revision); err != nil {
 				t.Fatal(err)
@@ -316,17 +316,17 @@ func testDefinitionChangeCandidateReview(t *testing.T, scenario string) {
 		if view.ValidateFor(workspaceevents.QueryDefinitionChangeCommand{WorkspaceID: id}) == nil {
 			t.Fatal("detached reviewed hash 未反证")
 		}
-		for name, mutate := range map[string]func(*decisionmodel.ContractChangeProposal){
-			"self_hash":          func(p *decisionmodel.ContractChangeProposal) { p.FinalCandidate.Hash = "self-declared" },
-			"wrong_id":           func(p *decisionmodel.ContractChangeProposal) { p.FinalCandidate.ID = "other-candidate" },
-			"wrong_revision":     func(p *decisionmodel.ContractChangeProposal) { p.FinalCandidate.Revision++ },
-			"changed_reason":     func(p *decisionmodel.ContractChangeProposal) { p.WhyChange = "未重新审查的新原因" },
-			"changed_difference": func(p *decisionmodel.ContractChangeProposal) { p.Differences[0].ProposedText = "未审新目标" },
+		for name, mutate := range map[string]func(*governancemodel.ContractChangeProposal){
+			"self_hash":          func(p *governancemodel.ContractChangeProposal) { p.FinalCandidate.Hash = "self-declared" },
+			"wrong_id":           func(p *governancemodel.ContractChangeProposal) { p.FinalCandidate.ID = "other-candidate" },
+			"wrong_revision":     func(p *governancemodel.ContractChangeProposal) { p.FinalCandidate.Revision++ },
+			"changed_reason":     func(p *governancemodel.ContractChangeProposal) { p.WhyChange = "未重新审查的新原因" },
+			"changed_difference": func(p *governancemodel.ContractChangeProposal) { p.Differences[0].ProposedText = "未审新目标" },
 		} {
 			forged := proposal.Clone()
-			forged.FinalCandidate = &decisionmodel.ContractChangeCandidate{ID: identity.ID, Revision: identity.Revision, Hash: identity.Hash}
+			forged.FinalCandidate = &governancemodel.ContractChangeCandidate{ID: identity.ID, Revision: identity.Revision, Hash: identity.Hash}
 			mutate(&forged)
-			if _, err := app.RegisterContractChangeProposal(ctx, decisionevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "forged-final-" + name, ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: forged}); err == nil {
+			if _, err := app.RegisterContractChangeProposal(ctx, governanceevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "forged-final-" + name, ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: forged}); err == nil {
 				t.Fatalf("错误最终材料登记=%s", name)
 			}
 		}

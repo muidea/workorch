@@ -19,9 +19,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/repository"
 	fileRepository "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	payload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	"github.com/muidea/workorch/internal/pkg/workorchmanagedconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
 func TestPreparationInitializationPreservesNestedEmptyHistoryAcrossCASAndReopen(t *testing.T) {
@@ -67,7 +67,7 @@ func TestPreparationInitializationPreservesNestedEmptyHistoryAcrossCASAndReopen(
 		return cfg, nil
 	})
 	application := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-	_, err := application.CheckStartupPreparation(ctx, w.ID, management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}, false)
+	_, err := application.CheckStartupPreparation(ctx, w.ID, workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPreparationInitializationProductionCreatesMissingPreservesExistingAndRe
 			}
 			w, _ = owners.repositories.Workspaces.Get(ctx, w.ID)
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "initialize-original", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "initialize-original", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.InitializeStartupPreparationResources(ctx, w.ID, request, false)
 			if err != nil {
 				x, _ := owners.repositories.Workspaces.Get(ctx, w.ID)

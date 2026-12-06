@@ -4,24 +4,31 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
-func ReadDecisionTicketByOwnerCommand(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*decisionmodel.Ticket, error) {
+func ReadDecisionTicketByOwnerCommand(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*governancemodel.Ticket, error) {
 	if hub == nil || ticketID == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	event := magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandGetTicket, sourceModule, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, decisionevents.GetTicketCommand{
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Governance != nil {
+		record, readErr := views.Governance.GetTicket(ctx, workspaceID, ticketID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return decisionTicketModelFromRecord(record), nil
+	}
+	event := magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandGetTicket, sourceModule, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, governanceevents.GetTicketCommand{
 		WorkspaceID: workspaceID,
 		TicketID:    ticketID,
 	})
-	ownerevent.BindLane(event, decisionevents.Contracts(), decisionevents.TopicDecisionCommandGetTicket, "decision_ticket", string(ticketID), workspaceID, "", "")
-	response, err := ownerevent.Decision[decisionevents.GetTicketResult](hub.Send(event), decisionevents.TopicDecisionCommandGetTicket)
+	ownerevent.BindLane(event, governanceevents.Contracts(), governanceevents.TopicDecisionCommandGetTicket, "decision_ticket", string(ticketID), workspaceID, "", "")
+	response, err := ownerevent.Decision[governanceevents.GetTicketResult](hub.Send(event), governanceevents.TopicDecisionCommandGetTicket)
 	if err != nil {
 		return nil, err
 	}

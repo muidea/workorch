@@ -6,7 +6,7 @@ import (
 	appbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governanceports"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"os"
 	"os/exec"
@@ -195,7 +195,7 @@ func TestAuthoringProcessDecisionAdmissionRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
+			opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -204,7 +204,7 @@ func TestAuthoringProcessDecisionAdmissionRecovery(t *testing.T) {
 			if err != nil || pending.ActivationAdmission == nil || pending.ActivationAdmission.State != workspace.WorkspaceActivationPendingClarificationResolution {
 				t.Fatalf("pending seal: %v", err)
 			}
-			resolve := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{TicketID: opened.TicketID, WorkspaceID: candidate.WorkspaceID, OldCandidateID: pending.PriorClarification.Candidate.CandidateID, OldCandidateRevision: pending.PriorClarification.Candidate.CandidateRevision, OldCandidateHash: pending.PriorClarification.Candidate.CandidateHash, NewCandidateID: pending.Candidate.CandidateID, NewCandidateRevision: pending.Candidate.CandidateRevision, NewCandidateHash: pending.Candidate.CandidateHash, AdmissionResultHash: pending.AdmissionResult.AdmissionResultHash, DefinitionRevision: pending.StartupInput.DefinitionRevision, StartupInputHash: pending.StartupInput.StartupInputHash}
+			resolve := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{TicketID: opened.TicketID, WorkspaceID: candidate.WorkspaceID, OldCandidateID: pending.PriorClarification.Candidate.CandidateID, OldCandidateRevision: pending.PriorClarification.Candidate.CandidateRevision, OldCandidateHash: pending.PriorClarification.Candidate.CandidateHash, NewCandidateID: pending.Candidate.CandidateID, NewCandidateRevision: pending.Candidate.CandidateRevision, NewCandidateHash: pending.Candidate.CandidateHash, AdmissionResultHash: pending.AdmissionResult.AdmissionResultHash, DefinitionRevision: pending.StartupInput.DefinitionRevision, StartupInputHash: pending.StartupInput.StartupInputHash}
 			if _, err := governanceports.ResolveWorkspaceDefinitionClarificationByAdmission(ctx, owners.hub, resolve); err != nil {
 				t.Fatal(err)
 			}

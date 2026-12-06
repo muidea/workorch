@@ -170,7 +170,7 @@ run_pkg ./internal/modules/kernel/orchestrator/biz \
 
 # RVC-R17/R18: Decision durable proposal saga and aggregate-owned governance
 # recovery. No HTTP/CLI Resume path may reconstruct the continuation.
-run_pkg ./internal/modules/blocks/decision/... \
+run_pkg ./internal/modules/kernel/governance/... \
   -run 'TestService_RuntimeGovernanceProposalStaysOpenUntilFinalize|TestService_RuntimeGovernanceRejectsUnallowedActionBeforeProposal|TestRuntimeGovernanceResolutionDoesNotResolveTicketBeforeAggregateCommit'
 
 run_pkg ./internal/modules/kernel/orchestrator/biz \

@@ -22,44 +22,6 @@ func bindOwnerLane(event magicevent.Event, ownerContracts []eventcontract.Contra
 	}))
 }
 
-func decisionResponse[Result any](response magicevent.Result, topic string) (Result, error) {
-	var zero Result
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Result)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
-}
-
-func approvalResponse[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
-}
-
 func runResponse[Result any](response magicevent.Result, topic string) (Result, error) {
 	var zero Result
 	if response == nil {

@@ -20,7 +20,6 @@ func TestWorkspaceCommandTopicsHaveOneSemanticFamily(t *testing.T) {
 	expected := map[string]workspaceCommandFamily{
 		workspaceevents.TopicWorkspaceCommandCreate:             workspaceCommandFamilyDefinition,
 		workspaceevents.TopicWorkspaceCommandGet:                workspaceCommandFamilyDefinition,
-		workspaceevents.TopicWorkspaceCommandList:               workspaceCommandFamilyDefinition,
 		workspaceevents.TopicWorkspaceCommandUpdate:             workspaceCommandFamilyDefinition,
 		workspaceevents.TopicWorkspaceCommandUpdateLLMSelection: workspaceCommandFamilyDefinition,
 		workspaceevents.TopicWorkspaceCommandDelete:             workspaceCommandFamilyDefinition,
@@ -28,15 +27,11 @@ func TestWorkspaceCommandTopicsHaveOneSemanticFamily(t *testing.T) {
 		workspaceevents.TopicWorkspaceCommandUpdateGoal:         workspaceCommandFamilyGoal,
 		workspaceevents.TopicWorkspaceCommandDeleteGoal:         workspaceCommandFamilyGoal,
 		workspaceevents.TopicWorkspaceCommandGetGoal:            workspaceCommandFamilyGoal,
-		workspaceevents.TopicWorkspaceCommandListGoalsByWS:      workspaceCommandFamilyGoal,
 		workspaceevents.TopicWorkspaceCommandDefineDoD:          workspaceCommandFamilyDoD,
 		workspaceevents.TopicWorkspaceCommandUpdateDoD:          workspaceCommandFamilyDoD,
 		workspaceevents.TopicWorkspaceCommandDeleteDoD:          workspaceCommandFamilyDoD,
 		workspaceevents.TopicWorkspaceCommandGetDoD:             workspaceCommandFamilyDoD,
-		workspaceevents.TopicWorkspaceCommandListDoDsByWS:       workspaceCommandFamilyDoD,
 		workspaceevents.TopicWorkspaceTemplateCommandCreate:     workspaceCommandFamilyTemplate,
-		workspaceevents.TopicWorkspaceTemplateCommandGet:        workspaceCommandFamilyTemplate,
-		workspaceevents.TopicWorkspaceTemplateCommandList:       workspaceCommandFamilyTemplate,
 		workspaceevents.TopicWorkspaceTemplateCommandUpdate:     workspaceCommandFamilyTemplate,
 		workspaceevents.TopicWorkspaceTemplateCommandDelete:     workspaceCommandFamilyTemplate,
 	}
@@ -76,16 +71,11 @@ func TestWorkspaceCommandResultsAreNarrowPerTopic(t *testing.T) {
 		want    any
 	}{
 		{workspaceevents.TopicWorkspaceCommandGet, workspaceevents.GetWorkspaceCommand{WorkspaceID: workspaceID}, workspaceCommandResponse{Workspace: workspace}, workspaceevents.WorkspaceResult{}},
-		{workspaceevents.TopicWorkspaceCommandList, workspaceevents.ListWorkspacesCommand{}, workspaceCommandResponse{Workspaces: []*workspaceevents.Workspace{workspace}}, workspaceevents.WorkspaceListResult{}},
 		{workspaceevents.TopicWorkspaceCommandUpdateLLMSelection, workspaceevents.UpdateWorkspaceLLMSelectionCommand{WorkspaceID: workspaceID, ExpectedRevision: 1}, workspaceCommandResponse{Workspace: workspace, Changed: true}, workspaceevents.WorkspaceLLMSelectionResult{}},
 		{workspaceevents.TopicWorkspaceCommandGetGoal, workspaceevents.GetGoalCommand{WorkspaceID: workspaceID, GoalID: goal.ID}, workspaceCommandResponse{Goal: goal}, workspaceevents.GoalResult{}},
-		{workspaceevents.TopicWorkspaceCommandListGoalsByWS, workspaceevents.ListGoalsByWorkspaceCommand{WorkspaceID: workspaceID}, workspaceCommandResponse{Goals: []*workspacemodel.Goal{goal}}, workspaceevents.GoalListResult{}},
 		{workspaceevents.TopicWorkspaceCommandDeleteGoal, workspaceevents.DeleteGoalCommand{WorkspaceID: workspaceID, GoalID: goal.ID}, workspaceCommandResponse{}, workspaceevents.DeleteGoalResult{}},
 		{workspaceevents.TopicWorkspaceCommandGetDoD, workspaceevents.GetDoDCommand{WorkspaceID: workspaceID, DoDID: dod.ID}, workspaceCommandResponse{DoD: dod}, workspaceevents.DoDResult{}},
-		{workspaceevents.TopicWorkspaceCommandListDoDsByWS, workspaceevents.ListDoDsByWorkspaceCommand{WorkspaceID: workspaceID}, workspaceCommandResponse{DoDs: []*workspacemodel.DoD{dod}}, workspaceevents.DoDListResult{}},
 		{workspaceevents.TopicWorkspaceCommandDeleteDoD, workspaceevents.DeleteDoDCommand{WorkspaceID: workspaceID, DoDID: dod.ID}, workspaceCommandResponse{}, workspaceevents.DeleteDoDResult{}},
-		{workspaceevents.TopicWorkspaceTemplateCommandGet, workspaceevents.GetWorkspaceTemplateCommand{TemplateID: template.ID}, workspaceCommandResponse{Template: template}, workspaceevents.WorkspaceTemplateResult{}},
-		{workspaceevents.TopicWorkspaceTemplateCommandList, workspaceevents.ListWorkspaceTemplatesCommand{}, workspaceCommandResponse{Templates: []*workspaceevents.WorkspaceTemplate{template}}, workspaceevents.WorkspaceTemplateListResult{}},
 		{workspaceevents.TopicWorkspaceTemplateCommandDelete, workspaceevents.DeleteWorkspaceTemplateCommand{TemplateID: template.ID}, workspaceCommandResponse{}, workspaceevents.DeleteWorkspaceTemplateResult{}},
 	}
 	for _, test := range tests {
@@ -145,24 +135,16 @@ func TestWorkspacePublicManagementCRUDPositivePaths(t *testing.T) {
 		switch response := data.(type) {
 		case workspaceevents.WorkspaceResult:
 			return workspaceCommandResponse{Workspace: response.Workspace}
-		case workspaceevents.WorkspaceListResult:
-			return workspaceCommandResponse{Workspaces: response.Workspaces}
 		case workspaceevents.GoalResult:
 			return workspaceCommandResponse{Goal: response.Goal}
-		case workspaceevents.GoalListResult:
-			return workspaceCommandResponse{Goals: response.Goals}
 		case workspaceevents.DeleteGoalResult:
 			return workspaceCommandResponse{}
 		case workspaceevents.DoDResult:
 			return workspaceCommandResponse{DoD: response.DoD}
-		case workspaceevents.DoDListResult:
-			return workspaceCommandResponse{DoDs: response.DoDs}
 		case workspaceevents.DeleteDoDResult:
 			return workspaceCommandResponse{}
 		case workspaceevents.WorkspaceTemplateResult:
 			return workspaceCommandResponse{Template: response.Template}
-		case workspaceevents.WorkspaceTemplateListResult:
-			return workspaceCommandResponse{Templates: response.Templates}
 		case workspaceevents.DeleteWorkspaceTemplateResult:
 			return workspaceCommandResponse{}
 		default:
@@ -187,9 +169,9 @@ func TestWorkspacePublicManagementCRUDPositivePaths(t *testing.T) {
 	if updated.Workspace == nil || updated.Workspace.Title != "updated" || updated.Workspace.Revision <= created.Workspace.Revision {
 		t.Fatalf("updated workspace = %+v", updated.Workspace)
 	}
-	listed := execute(workspaceevents.TopicWorkspaceCommandList, workspaceevents.ListWorkspacesCommand{})
-	if len(listed.Workspaces) != 1 || listed.Workspaces[0].ID != workspaceID || listed.Workspaces[0].Title != "updated" {
-		t.Fatalf("listed workspaces = %+v", listed.Workspaces)
+	listedWorkspaces, listErr := owner.ReadView().ListWorkspaces(ctx, false)
+	if listErr != nil || len(listedWorkspaces) != 1 || listedWorkspaces[0].ID != workspaceID || listedWorkspaces[0].Title != "updated" {
+		t.Fatalf("listed workspaces = %+v err=%v", listedWorkspaces, listErr)
 	}
 
 	goalID := common.GoalID("goal-public-crud")
@@ -206,9 +188,9 @@ func TestWorkspacePublicManagementCRUDPositivePaths(t *testing.T) {
 	execute(workspaceevents.TopicWorkspaceCommandDefineGoal, workspaceevents.DefineGoalCommand{
 		WorkspaceID: workspaceID, GoalID: successorGoalID, Text: "successor goal",
 	})
-	goalList := execute(workspaceevents.TopicWorkspaceCommandListGoalsByWS, workspaceevents.ListGoalsByWorkspaceCommand{WorkspaceID: workspaceID})
-	if len(goalList.Goals) != 2 {
-		t.Fatalf("listed goals = %+v", goalList.Goals)
+	goalList, goalListErr := owner.ReadView().ListGoalsByWorkspace(ctx, workspaceID)
+	if goalListErr != nil || len(goalList) != 2 {
+		t.Fatalf("listed goals = %+v err=%v", goalList, goalListErr)
 	}
 	execute(workspaceevents.TopicWorkspaceCommandDeleteGoal, workspaceevents.DeleteGoalCommand{WorkspaceID: workspaceID, GoalID: goalID})
 	if _, err := goals.Get(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), goalID); !errors.Is(err, common.ErrNotFound) {
@@ -229,9 +211,9 @@ func TestWorkspacePublicManagementCRUDPositivePaths(t *testing.T) {
 	execute(workspaceevents.TopicWorkspaceCommandDefineDoD, workspaceevents.DefineDoDCommand{
 		WorkspaceID: workspaceID, DoDID: successorDoDID, Items: []string{"successor item"},
 	})
-	dodList := execute(workspaceevents.TopicWorkspaceCommandListDoDsByWS, workspaceevents.ListDoDsByWorkspaceCommand{WorkspaceID: workspaceID})
-	if len(dodList.DoDs) != 2 {
-		t.Fatalf("listed DoDs = %+v", dodList.DoDs)
+	dodList, dodListErr := owner.ReadView().ListDoDsByWorkspace(ctx, workspaceID)
+	if dodListErr != nil || len(dodList) != 2 {
+		t.Fatalf("listed DoDs = %+v err=%v", dodList, dodListErr)
 	}
 	execute(workspaceevents.TopicWorkspaceCommandDeleteDoD, workspaceevents.DeleteDoDCommand{WorkspaceID: workspaceID, DoDID: dodID})
 	if _, err := dods.Get(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), dodID); !errors.Is(err, common.ErrNotFound) {
@@ -252,10 +234,13 @@ func TestWorkspacePublicManagementCRUDPositivePaths(t *testing.T) {
 	if updatedTemplate.Template == nil || updatedTemplate.Template.Name != "updated template" {
 		t.Fatalf("updated template = %+v", updatedTemplate.Template)
 	}
-	templateList := execute(workspaceevents.TopicWorkspaceTemplateCommandList, workspaceevents.ListWorkspaceTemplatesCommand{})
+	templateList, templateListErr := owner.ReadView().ListTemplates(ctx)
+	if templateListErr != nil {
+		t.Fatalf("listed templates err = %v", templateListErr)
+	}
 	foundCustom := false
 	builtinCount := 0
-	for _, item := range templateList.Templates {
+	for _, item := range templateList {
 		if item.Builtin {
 			builtinCount++
 			continue

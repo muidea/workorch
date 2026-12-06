@@ -5,16 +5,16 @@ import (
 	"reflect"
 	"testing"
 
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestSelectionInputProjectionCopiesModels(t *testing.T) {
 	goal := &workspacemodel.Goal{Text: "use repo summary"}
 	dod := &workspacemodel.DoD{Items: []string{"tool completes"}}
 	soul := &soulmodel.Soul{AllowedSkillRefs: []string{" skill-a ", "", "skill-b"}}
-	skills := []workorchmanagementcontract.Skill{{
+	skills := []workorchdefinitioncontract.Skill{{
 		ID:            "skill-a",
 		Name:          "Repo Summary",
 		TriggerRules:  []string{"repo summary"},
@@ -42,7 +42,7 @@ func TestSelectionInputProjectionCopiesModels(t *testing.T) {
 }
 
 func TestSkillsBySelectedCandidatesPreservesSelectionOrder(t *testing.T) {
-	source := []workorchmanagementcontract.Skill{
+	source := []workorchdefinitioncontract.Skill{
 		{ID: "skill-a", Name: "A"},
 		{ID: "skill-b", Name: "B"},
 		{ID: "skill-c", Name: "C"},

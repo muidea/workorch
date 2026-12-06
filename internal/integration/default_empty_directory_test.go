@@ -24,10 +24,8 @@ import (
 	"github.com/muidea/magicCommon/task"
 	application "github.com/muidea/workorch/internal/modules/application/workorchd"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
+	catalogmodule "github.com/muidea/workorch/internal/modules/blocks/catalog"
+	catalogbiz "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
 	eventstreammodule "github.com/muidea/workorch/internal/modules/blocks/eventstream"
 	eventstreambiz "github.com/muidea/workorch/internal/modules/blocks/eventstream/biz"
 	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
@@ -41,10 +39,6 @@ import (
 	mcpblockmodule "github.com/muidea/workorch/internal/modules/blocks/mcp"
 	mcpblockbiz "github.com/muidea/workorch/internal/modules/blocks/mcp/biz"
 	mcpblockevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpmodule "github.com/muidea/workorch/internal/modules/blocks/mcpregistry"
-	mcpbiz "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/biz"
-	memorymodule "github.com/muidea/workorch/internal/modules/blocks/memory"
-	memorybiz "github.com/muidea/workorch/internal/modules/blocks/memory/biz"
 	resultmodule "github.com/muidea/workorch/internal/modules/blocks/result"
 	resultbiz "github.com/muidea/workorch/internal/modules/blocks/result/biz"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
@@ -53,10 +47,6 @@ import (
 	shellmodule "github.com/muidea/workorch/internal/modules/blocks/shell"
 	shellbiz "github.com/muidea/workorch/internal/modules/blocks/shell/biz"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
-	skillmodule "github.com/muidea/workorch/internal/modules/blocks/skill"
-	skillbiz "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	soulmodule "github.com/muidea/workorch/internal/modules/blocks/soul"
-	soulbiz "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
 	sshmodule "github.com/muidea/workorch/internal/modules/blocks/ssh"
 	sshbiz "github.com/muidea/workorch/internal/modules/blocks/ssh/biz"
 	sshevents "github.com/muidea/workorch/internal/modules/blocks/ssh/pkg/events"
@@ -67,8 +57,6 @@ import (
 	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
 	orchestratormodule "github.com/muidea/workorch/internal/modules/kernel/orchestrator"
 	orchestratorbiz "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz"
-	systemmodule "github.com/muidea/workorch/internal/modules/kernel/system"
-	systembiz "github.com/muidea/workorch/internal/modules/kernel/system/biz"
 	workspacemodule "github.com/muidea/workorch/internal/modules/kernel/workspace"
 	workspacebiz "github.com/muidea/workorch/internal/modules/kernel/workspace/biz"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/definitionadmission"
@@ -79,8 +67,8 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	fileRepo "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -284,7 +272,7 @@ operations = ["responses"]
 		if err != nil {
 			t.Fatal(err)
 		}
-		var request management.WorkspaceTemplate
+		var request workorchdefinitioncontract.WorkspaceTemplate
 		if err := json.Unmarshal(raw, &request); err != nil {
 			t.Fatal(err)
 		}
@@ -296,11 +284,11 @@ operations = ["responses"]
 		}
 	}
 	created := struct {
-		Authoring management.DefinitionAuthoringView `json:"authoring"`
+		Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 	}{}
-	productionJSON(t, client, http.MethodPost, baseURL+"/api/v1/workorch/workspace-authoring", management.DefinitionAuthoringCreate{
+	productionJSON(t, client, http.MethodPost, baseURL+"/api/v1/workorch/workspace-authoring", workorchdefinitioncontract.DefinitionAuthoringCreate{
 		RequestID: "empty-directory-production", Title: "空目录工程组合", TemplateID: template.ID, DeliverableDirectory: directory,
-		Input: management.DefinitionAuthoringInput{GoalText: "创建一个小型通用多文件 Go 工程，先实现行为，再通过至少两轮独立实现修订完成验收，交付完整构建与测试证据。", AcceptanceRequirements: []string{"至少两轮合法 durable 实现变更，完整 build/test/race 与 Git 交付"}},
+		Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "创建一个小型通用多文件 Go 工程，先实现行为，再通过至少两轮独立实现修订完成验收，交付完整构建与测试证据。", AcceptanceRequirements: []string{"至少两轮合法 durable 实现变更，完整 build/test/race 与 Git 交付"}},
 	}, &created)
 	if created.Authoring.WorkspaceID == "" {
 		t.Fatal("production 创建未返回 Workspace 身份")
@@ -310,12 +298,12 @@ operations = ["responses"]
 	assertNoRun(t, repos)
 	assertEmptyDeliverable(t, directory)
 	path := baseURL + "/api/v1/workorch/workspaces/" + created.Authoring.WorkspaceID
-	productionJSON(t, client, http.MethodPost, path+"/authoring/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}, nil)
-	var reviewed management.DefinitionAuthoringView
+	productionJSON(t, client, http.MethodPost, path+"/authoring/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}, nil)
+	var reviewed workorchdefinitioncontract.DefinitionAuthoringView
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
 		var envelope struct {
-			Authoring management.DefinitionAuthoringView `json:"authoring"`
+			Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 		}
 		productionJSON(t, client, http.MethodGet, path+"/authoring", nil, &envelope)
 		reviewed = envelope.Authoring
@@ -355,7 +343,7 @@ operations = ["responses"]
 		}
 	}
 	assertNoRun(t, repos)
-	confirmation := management.DefinitionAuthoringConfirm{InputHash: reviewed.InputHash, DerivationPermitID: reviewed.Proposal.DerivationPermitID, ProposalHash: reviewed.Proposal.ProposalHash, SpecificationHash: reviewed.Proposal.SpecificationHash, ExpectedWorkspaceRevision: reviewed.WorkspaceRevision}
+	confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: reviewed.InputHash, DerivationPermitID: reviewed.Proposal.DerivationPermitID, ProposalHash: reviewed.Proposal.ProposalHash, SpecificationHash: reviewed.Proposal.SpecificationHash, ExpectedWorkspaceRevision: reviewed.WorkspaceRevision}
 	if requireImplementationWork {
 		// 只提交一次公开确认；独立 ticket 交付可能超时，持久 owner 事实仍须可查。
 		wire, err := json.Marshal(confirmation)
@@ -374,11 +362,11 @@ operations = ["responses"]
 				t.Fatal(readErr)
 			}
 		}
-		var blocked management.DefinitionAuthoringView
+		var blocked workorchdefinitioncontract.DefinitionAuthoringView
 		deadline = time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			var envelope struct {
-				Authoring management.DefinitionAuthoringView `json:"authoring"`
+				Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 			}
 			productionJSON(t, client, http.MethodGet, path+"/authoring", nil, &envelope)
 			blocked = envelope.Authoring
@@ -476,7 +464,7 @@ operations = ["responses"]
 	}
 	implementationWorkFullflowPrepare(t, ctx, client, path, repos, workspaceID)
 	preparedFiles := productionDirectoryBytes(t, directory)
-	productionJSON(t, client, http.MethodPost, path+"/execution-activations", management.WorkspaceExecutionCommandRequest{Intent: "restart", RequestID: "explicit-first-execution"}, nil)
+	productionJSON(t, client, http.MethodPost, path+"/execution-activations", workorchdefinitioncontract.WorkspaceExecutionCommandRequest{Intent: "restart", RequestID: "explicit-first-execution"}, nil)
 
 	var first *runmodel.Run
 	deadline = time.Now().Add(45 * time.Second)
@@ -637,22 +625,18 @@ func startProductionOwners(t *testing.T, ctx context.Context, hub magicevent.Hub
 	start(llm, llm.Configure(llmbiz.Dependencies{EventHub: hub, LoadLLMConfig: func() (workorchconfig.LLMConfig, error) { return cfg.LLM, nil }}))
 	mcpBlock := mcpblockmodule.New()
 	start(mcpBlock, mcpBlock.Configure(mcpblockbiz.Dependencies{EventHub: hub}))
-	soul := soulmodule.New()
-	start(soul, soul.Configure(soulbiz.Dependencies{EventHub: hub, Souls: fileRepo.NewSoulRepository(filepath.Join(storage, "system", "souls"))}))
-	memory := memorymodule.New()
-	start(memory, memory.Configure(memorybiz.Dependencies{EventHub: hub, OwnerRepositories: repos.MemoryOwner}))
-	skill := skillmodule.New()
-	start(skill, skill.Configure(skillbiz.Dependencies{EventHub: hub, Skills: fileRepo.NewSkillRepository(filepath.Join(storage, "system", "skills.json"))}))
-	mcp := mcpmodule.New()
-	start(mcp, mcp.Configure(mcpbiz.Dependencies{EventHub: hub, Registry: fileRepo.NewMCPRegistryRepository(filepath.Join(storage, "system", "mcp.json"))}))
+	cat := catalogmodule.New()
+	start(cat, cat.Configure(catalogbiz.Dependencies{
+		EventHub:    hub,
+		Souls:       fileRepo.NewSoulRepository(filepath.Join(storage, "catalog", "souls")),
+		Skills:      fileRepo.NewSkillRepository(filepath.Join(storage, "catalog", "skills.json")),
+		MCPRegistry: fileRepo.NewMCPRegistryRepository(filepath.Join(storage, "catalog", "mcp_registry.json")),
+		MemoryOwner: repos.MemoryOwner,
+	}))
 	events := eventstreammodule.New()
 	start(events, events.Configure(eventstreambiz.Dependencies{EventHub: hub, OwnerRepositories: repos.EventStreamOwner}))
 	workspaceOwner := workspacemodule.New()
 	start(workspaceOwner, workspaceOwner.Configure(workspacebiz.Dependencies{EventHub: hub, OwnerRepositories: repos.WorkspaceOwner}))
-	decision := decisionmodule.New()
-	start(decision, decision.Configure(decisionbiz.Dependencies{EventHub: hub, OwnerRepositories: repos.DecisionOwner}))
-	approval := approvalmodule.New()
-	start(approval, approval.Configure(approvalbiz.Dependencies{EventHub: hub, OwnerRepositories: repos.ApprovalOwner}))
 	result := resultmodule.New()
 	start(result, result.Configure(resultbiz.Dependencies{EventHub: hub, OwnerRepositories: repos.ResultOwner}))
 	run := runmodule.New()
@@ -660,15 +644,7 @@ func startProductionOwners(t *testing.T, ctx context.Context, hub magicevent.Hub
 	orchestrator := orchestratormodule.New()
 	start(orchestrator, orchestrator.Configure(orchestratorbiz.Dependencies{CommandHub: hub, BackgroundRoutine: background, Evidence: repos.OrchestratorEvidence}))
 	governance := governancemodule.New()
-	start(governance, governance.Configure(governancebiz.EventDependencies{EventHub: hub, BackgroundRoutine: background, AutoGovernanceTraces: fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(storage, "system", "governance.json")), LoadConfig: func() (workorchconfig.Config, error) { return cfg, nil }}))
-	system := systemmodule.New()
-	if err := system.Configure(systembiz.Dependencies{EventHub: hub}); err != nil {
-		t.Fatal(err)
-	}
-	if err := system.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = system.Stop(ctx) })
+	start(governance, governance.Configure(governancebiz.Dependencies{DecisionOwner: repos.DecisionOwner, ApprovalOwner: repos.ApprovalOwner, EventHub: hub, BackgroundRoutine: background, AutoGovernanceTraces: fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(storage, "meta", "auto_governance_trace.json")), LoadConfig: func() (workorchconfig.Config, error) { return cfg, nil }}))
 }
 
 type emptyDirectoryProvider struct {

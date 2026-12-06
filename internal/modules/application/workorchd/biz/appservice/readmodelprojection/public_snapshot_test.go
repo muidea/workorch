@@ -6,7 +6,7 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -59,7 +59,7 @@ func TestPublicSnapshotsExcludePrivateStateAndDetachCollections(t *testing.T) {
 func TestPublicWorkspaceSnapshotAndObservabilityPreserveNilAndRunCollections(t *testing.T) {
 	workspaceState := readmodelcore.WorkspaceSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "workspace-1"},
-		DoDs:      []workorchmanagementcontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
+		DoDs:      []workorchdefinitioncontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
 		Runs: []appmodelcore.Run{
 			{ID: "run-1", WorkspaceID: "workspace-1"},
 		},

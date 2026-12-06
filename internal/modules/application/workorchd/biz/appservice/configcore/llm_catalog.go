@@ -13,14 +13,14 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func GetLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.ProviderCatalogSummary, error) {
+func GetLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.ProviderCatalogSummary, error) {
 	if hub == nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, common.ErrInvalidArgument
 	}
 	providerID := runtimecontract.BuiltinAIProxyProviderID
 	ev := magicevent.NewEventWithContext(
@@ -37,33 +37,33 @@ func GetLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchmanage
 	}))
 	response, err := sendLLMCommand[llmevents.GetProviderModelCatalogResult](hub, ev)
 	if err != nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, err
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 	}
 	return catalogSummaryFromModel(response.Catalog), nil
 }
 
-func RefreshLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.ProviderCatalogSummary, error) {
+func RefreshLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.ProviderCatalogSummary, error) {
 	if hub == nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, common.ErrInvalidArgument
 	}
 	persisted, err := workorchconfig.Persisted()
 	if err != nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, err
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 	}
 	persistedRevision, err := workorchconfig.LLMConfigurationRevision(persisted.LLM)
 	if err != nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, err
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 	}
 	active, err := GetActiveLLMConfiguration(ctx, hub)
 	if err != nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, err
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 	}
 	if active.ConfigurationRevision != persistedRevision {
 		if err := workorchconfig.Reload(); err != nil {
-			return workorchmanagementcontract.ProviderCatalogSummary{}, err
+			return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 		}
 		if _, err := ReloadLLMConfiguration(ctx, hub); err != nil {
-			return workorchmanagementcontract.ProviderCatalogSummary{}, err
+			return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 		}
 	}
 	providerID := runtimecontract.BuiltinAIProxyProviderID
@@ -81,7 +81,7 @@ func RefreshLLMModelCatalog(ctx context.Context, hub magicevent.Hub) (workorchma
 	}))
 	response, err := sendLLMCommand[llmevents.RefreshProviderModelCatalogResult](hub, ev)
 	if err != nil {
-		return workorchmanagementcontract.ProviderCatalogSummary{}, err
+		return workorchdefinitioncontract.ProviderCatalogSummary{}, err
 	}
 	return catalogSummaryFromModel(response.Catalog), nil
 }
@@ -176,11 +176,11 @@ func sendLLMCommand[Response any](hub magicevent.Hub, ev magicevent.Event) (Resp
 	return response, nil
 }
 
-func catalogSummaryFromModel(catalog llmmodels.ProviderModelCatalog) workorchmanagementcontract.ProviderCatalogSummary {
-	models := make([]workorchmanagementcontract.ProviderModelDescriptorView, 0, len(catalog.Models))
+func catalogSummaryFromModel(catalog llmmodels.ProviderModelCatalog) workorchdefinitioncontract.ProviderCatalogSummary {
+	models := make([]workorchdefinitioncontract.ProviderModelDescriptorView, 0, len(catalog.Models))
 	for _, model := range catalog.Models {
 		reasoning := model.Reasoning.Normalized()
-		models = append(models, workorchmanagementcontract.ProviderModelDescriptorView{
+		models = append(models, workorchdefinitioncontract.ProviderModelDescriptorView{
 			ProviderID:          model.Target.ProviderID,
 			ModelID:             model.Target.ModelID,
 			RouteOwner:          model.RouteOwner,
@@ -188,7 +188,7 @@ func catalogSummaryFromModel(catalog llmmodels.ProviderModelCatalog) workorchman
 			MaxOutputTokens:     model.MaxOutputTokens,
 			SupportedEndpoints:  append([]string(nil), model.SupportedEndpoints...),
 			Operations:          append([]string(nil), model.Operations...),
-			Reasoning: workorchmanagementcontract.ProviderReasoningCapabilityView{
+			Reasoning: workorchdefinitioncontract.ProviderReasoningCapabilityView{
 				Supported:     reasoning.Supported,
 				Valid:         reasoning.Valid,
 				DefaultEffort: reasoning.DefaultEffort,
@@ -201,7 +201,7 @@ func catalogSummaryFromModel(catalog llmmodels.ProviderModelCatalog) workorchman
 			CapabilityRevision: model.CapabilityRevision,
 		})
 	}
-	return workorchmanagementcontract.ProviderCatalogSummary{
+	return workorchdefinitioncontract.ProviderCatalogSummary{
 		ProviderID:   catalog.ProviderID,
 		State:        string(catalog.State),
 		Revision:     catalog.Revision,
@@ -223,21 +223,21 @@ func formatCatalogTime(value time.Time) string {
 }
 
 // ReadServiceConfigurationWithCatalog enriches the LLM read model with a live catalog when hub is available.
-func ReadServiceConfigurationWithCatalog(ctx context.Context, hub magicevent.Hub) (workorchconfigurationcontract.ServiceConfiguration, error) {
+func ReadServiceConfigurationWithCatalog(ctx context.Context, hub magicevent.Hub) (workorchprojectioncontract.ServiceConfiguration, error) {
 	item, err := ReadServiceConfiguration()
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	if hub == nil {
 		return item, nil
 	}
 	persisted, err := workorchconfig.Persisted()
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	persistedRevision, err := workorchconfig.LLMConfigurationRevision(persisted.LLM)
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	active, activeErr := GetActiveLLMConfiguration(ctx, hub)
 	if activeErr == nil {
@@ -248,7 +248,7 @@ func ReadServiceConfigurationWithCatalog(ctx context.Context, hub magicevent.Hub
 				}
 			}
 		}
-		item.LLM.Active = &workorchconfigurationcontract.LLMActiveConfiguration{DefaultChat: active.DefaultChat}
+		item.LLM.Active = &workorchprojectioncontract.LLMActiveConfiguration{DefaultChat: active.DefaultChat}
 		if active.DefaultEmbedding != nil {
 			embedding := *active.DefaultEmbedding
 			item.LLM.Active.DefaultEmbedding = &embedding
@@ -256,7 +256,7 @@ func ReadServiceConfigurationWithCatalog(ctx context.Context, hub magicevent.Hub
 	}
 	catalog, catalogErr := GetLLMModelCatalog(ctx, hub)
 	if catalogErr != nil {
-		item.LLM.Catalog = workorchmanagementcontract.ProviderCatalogSummary{
+		item.LLM.Catalog = workorchdefinitioncontract.ProviderCatalogSummary{
 			ProviderID:   runtimecontract.BuiltinAIProxyProviderID,
 			State:        string(llmmodels.ProviderCatalogStateUnavailable),
 			ErrorCode:    string(llmmodels.ProviderModelFailureCatalogUnavailable),

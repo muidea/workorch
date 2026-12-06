@@ -6,7 +6,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 const (
@@ -27,10 +27,10 @@ func skillHubCatalogForEventHub(hub magicevent.Hub) contextregistrycore.SkillHub
 	return contextregistryports.NewSkillHubCatalog(hub, listSkillHubGlobalSkills, listSkillHubWorkspaceSkills)
 }
 
-func listSkillHubGlobalSkills(ctx context.Context) ([]workorchmanagementcontract.Skill, error) {
+func listSkillHubGlobalSkills(ctx context.Context) ([]workorchdefinitioncontract.Skill, error) {
 	return contextregistryports.ListSkillHubGlobalSkills(ctx, skillHubRunner)
 }
 
-func listSkillHubWorkspaceSkills(ctx context.Context, workspaceID string, deliverableDirectory string) ([]workorchmanagementcontract.Skill, error) {
+func listSkillHubWorkspaceSkills(ctx context.Context, workspaceID string, deliverableDirectory string) ([]workorchdefinitioncontract.Skill, error) {
 	return contextregistryports.ListSkillHubWorkspaceSkills(ctx, skillHubRunner, workspaceID, deliverableDirectory)
 }

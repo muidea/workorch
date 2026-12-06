@@ -11,7 +11,7 @@ import (
 
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	memorycontract "github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -36,7 +36,7 @@ type runInventoryPhysicalImage struct {
 	hasReplacementIntent bool
 	replacementRequestID string
 	hasTerminalDelivery  bool
-	memorySelection      *memorycontract.RecallSelectionEvidence
+	memorySelection      *workorchgovernancecontract.RecallSelectionEvidence
 	providerSelection    *rc.ProviderInferenceSelection
 	envelope             *run.RunPreparationEnvelope
 	aggregate            *run.Run
@@ -143,7 +143,7 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 	if image.hasBootstrap {
 		var selection struct {
 			Activation struct {
-				MemorySelection   *memorycontract.RecallSelectionEvidence
+				MemorySelection   *workorchgovernancecontract.RecallSelectionEvidence
 				ProviderSelection rc.ProviderInferenceSelection
 			}
 		}
@@ -228,7 +228,7 @@ func (image runInventoryPhysicalImage) inventory() run.RunInventoryItem {
 	fact.HasReplacementIntent = image.hasReplacementIntent
 	fact.ReplacementRequestID = image.replacementRequestID
 	fact.HasTerminalDelivery = image.hasTerminalDelivery
-	fact.ActivationMemorySelection = memorycontract.CloneRecallSelectionEvidence(image.memorySelection)
+	fact.ActivationMemorySelection = workorchgovernancecontract.CloneRecallSelectionEvidence(image.memorySelection)
 	if image.providerSelection != nil {
 		s := *image.providerSelection
 		fact.SealedLLMSelection = &s

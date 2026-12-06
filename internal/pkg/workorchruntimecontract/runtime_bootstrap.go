@@ -245,13 +245,13 @@ func coverageWorkItemIDsContain(container, contained []common.CoverageWorkItemID
 
 // Clone detaches the sealed value without normalizing or re-admitting it.
 func (b RuntimeBootstrap) Clone() RuntimeBootstrap {
-	b.Definition = cloneRuntimeDefinitionContextRaw(b.Definition)
-	b.Activation = cloneRuntimeActivationContextRaw(b.Activation)
-	b.DefinitionSeed = cloneRuntimeDefinitionSeedRaw(b.DefinitionSeed)
-	b.DefinitionFocuses = cloneRuntimeStateRawSlice(b.DefinitionFocuses, cloneRuntimeDefinitionFocusRaw)
-	b.Slices = cloneRuntimeStateRawSlice(b.Slices, cloneRuntimeAcceptanceSliceRaw)
-	b.CoverageItems = cloneRuntimeStateRawSlice(b.CoverageItems, cloneRuntimeCoverageItemRaw)
-	b.Requirements = cloneRuntimeStateRawSlice(b.Requirements, cloneRuntimeRequirementRaw)
+	b.Definition = genCloneRuntimeDefinitionContext(b.Definition)
+	b.Activation = genCloneRuntimeActivationContext(b.Activation)
+	b.DefinitionSeed = genCloneRuntimeDefinitionSeed(b.DefinitionSeed)
+	b.DefinitionFocuses = cloneRuntimeStateRawSlice(b.DefinitionFocuses, genCloneRuntimeDefinitionFocus)
+	b.Slices = cloneRuntimeStateRawSlice(b.Slices, genCloneRuntimeAcceptanceSlice)
+	b.CoverageItems = cloneRuntimeStateRawSlice(b.CoverageItems, genCloneRuntimeCoverageItem)
+	b.Requirements = cloneRuntimeStateRawSlice(b.Requirements, genCloneRuntimeRequirement)
 	return b
 }
 

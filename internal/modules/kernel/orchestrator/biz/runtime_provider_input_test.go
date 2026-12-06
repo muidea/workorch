@@ -14,7 +14,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -112,7 +111,7 @@ func TestRuntimeFrozenInputScopeAndDeletionFence(t *testing.T) {
 			}
 		})
 	}
-	m.quiescingWorkspaces = map[common.WorkspaceID]deletioncontract.WorkspaceRuntimeQuiescenceIntent{a.Facts.WorkspaceID: {}}
+	m.quiescingWorkspaces = map[common.WorkspaceID]rc.WorkspaceRuntimeQuiescenceIntent{a.Facts.WorkspaceID: {}}
 	if err := m.persistRuntimeProviderInput(ctx, a, "after-deletion", raw); !errors.Is(err, common.ErrNotFound) {
 		t.Fatal("frozen input bypassed deletion fence", err)
 	}

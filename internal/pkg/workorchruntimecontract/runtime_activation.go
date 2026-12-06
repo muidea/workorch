@@ -6,8 +6,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 // RuntimeActivationContext 是一次 Runtime Run 在 application activation 阶段
@@ -28,7 +27,7 @@ type RuntimeActivationContext struct {
 	// never derives authority from MCP names, risk labels, or protocol kinds.
 	OperationPolicies []RuntimeOperationPolicyFact
 	Memories          []RuntimeMemoryContext
-	MemorySelection   *workorchmemorycontract.RecallSelectionEvidence
+	MemorySelection   *workorchgovernancecontract.RecallSelectionEvidence
 	EvidencePolicies  []RuntimeEvidencePolicy
 	ExecutionContract RuntimeExecutionContract
 	Continuation      RuntimeContinuationContext
@@ -68,7 +67,7 @@ type RuntimeSkillContext struct {
 	RequiredMCPServerRefs    []string
 	RequiredCapabilityRefs   []string
 	Constraints              []string
-	Provenance               workorchskillcontract.Provenance
+	Provenance               workorchgovernancecontract.Provenance
 	OriginalInstructionBytes int
 	InstructionTruncated     bool
 }
@@ -211,7 +210,7 @@ func (c RuntimeActivationContext) Validate() error {
 }
 
 func (c RuntimeActivationContext) Clone() RuntimeActivationContext {
-	return cloneRuntimeActivationContextRaw(c)
+	return genCloneRuntimeActivationContext(c)
 }
 
 func SameRuntimeActivationContext(left RuntimeActivationContext, right RuntimeActivationContext) bool {
@@ -425,7 +424,7 @@ func sameRuntimeSkill(left RuntimeSkillContext, right RuntimeSkillContext) bool 
 	}
 	left, right = leftValues[0], rightValues[0]
 	return left.ID == right.ID && left.Name == right.Name && left.Version == right.Version && left.Description == right.Description &&
-		left.Instruction == right.Instruction && workorchskillcontract.SameProvenance(left.Provenance, right.Provenance) &&
+		left.Instruction == right.Instruction && workorchgovernancecontract.SameProvenance(left.Provenance, right.Provenance) &&
 		left.OriginalInstructionBytes == right.OriginalInstructionBytes && left.InstructionTruncated == right.InstructionTruncated &&
 		sameStrings(left.TriggerRules, right.TriggerRules) && sameStrings(left.ReferenceRefs, right.ReferenceRefs) && sameStrings(left.RequiredToolKinds, right.RequiredToolKinds) &&
 		sameStrings(left.RequiredMCPServerRefs, right.RequiredMCPServerRefs) && sameStrings(left.RequiredCapabilityRefs, right.RequiredCapabilityRefs) && sameStrings(left.Constraints, right.Constraints)
@@ -456,11 +455,11 @@ func sameRuntimeMemory(left RuntimeMemoryContext, right RuntimeMemoryContext) bo
 		left.VectorScore == right.VectorScore && sameStrings(left.Tags, right.Tags)
 }
 
-func sameRuntimeMemorySelection(left, right *workorchmemorycontract.RecallSelectionEvidence) bool {
+func sameRuntimeMemorySelection(left, right *workorchgovernancecontract.RecallSelectionEvidence) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}
-	return workorchmemorycontract.SameRecallSelectionEvidence(*left, *right)
+	return workorchgovernancecontract.SameRecallSelectionEvidence(*left, *right)
 }
 
 // normalizeMCPRegistryKindToOperationKind maps registry wire kinds to Runtime operation kinds.

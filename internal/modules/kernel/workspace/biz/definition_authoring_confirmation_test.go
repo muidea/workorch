@@ -449,25 +449,23 @@ func TestAuthoringConfirmationHidesPartialFormalDefinitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	goalRead := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandGetGoal, "application/workorchd", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.GetGoalCommand{WorkspaceID: cmd.WorkspaceID, GoalID: journal.Goal.ID})
-	goalList := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandListGoalsByWS, "application/workorchd", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListGoalsByWorkspaceCommand{WorkspaceID: cmd.WorkspaceID})
-	dodList := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandListDoDsByWS, "application/workorchd", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListDoDsByWorkspaceCommand{WorkspaceID: cmd.WorkspaceID})
 	if _, err := owners.workspace.executeGoalCommand(ctx, goalRead); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("prepared Goal was exposed: %v", err)
 	}
-	listed, err := owners.workspace.executeGoalCommand(ctx, goalList)
-	if err != nil || len(listed.Goals) != 0 {
-		t.Fatalf("prepared Goal list exposed rows: %+v %v", listed, err)
+	listedGoals, err := owners.workspace.ReadView().ListGoalsByWorkspace(ctx, cmd.WorkspaceID)
+	if err != nil || len(listedGoals) != 0 {
+		t.Fatalf("prepared Goal list exposed rows: %+v %v", listedGoals, err)
 	}
 	if _, err := owners.workspace.submitDefinitionAuthoringConfirmationInternalEvent(ctx, definitionAuthoringConfirmationInternalEvent{Command: cmd}); err != nil {
 		t.Fatal(err)
 	}
-	listed, err = owners.workspace.executeGoalCommand(ctx, goalList)
-	if err != nil || len(listed.Goals) != 1 || !reflect.DeepEqual(*listed.Goals[0], journal.Goal) {
-		t.Fatalf("materialized Goal was not visible: %+v %v", listed, err)
+	listedGoals, err = owners.workspace.ReadView().ListGoalsByWorkspace(ctx, cmd.WorkspaceID)
+	if err != nil || len(listedGoals) != 1 || listedGoals[0].ID != journal.Goal.ID || listedGoals[0].Text != journal.Goal.Text || listedGoals[0].DefinitionRevision != journal.Goal.DefinitionRevision {
+		t.Fatalf("materialized Goal was not visible: %+v %v", listedGoals, err)
 	}
-	listed, err = owners.workspace.executeDoDCommand(ctx, dodList)
-	if err != nil || len(listed.DoDs) != 1 || !reflect.DeepEqual(*listed.DoDs[0], journal.DoD) {
-		t.Fatalf("materialized DoD was not visible: %+v %v", listed, err)
+	listedDoDs, err := owners.workspace.ReadView().ListDoDsByWorkspace(ctx, cmd.WorkspaceID)
+	if err != nil || len(listedDoDs) != 1 || listedDoDs[0].ID != journal.DoD.ID || !reflect.DeepEqual(listedDoDs[0].Items, journal.DoD.Items) || listedDoDs[0].DefinitionRevision != journal.DoD.DefinitionRevision {
+		t.Fatalf("materialized DoD was not visible: %+v %v", listedDoDs, err)
 	}
 }
 

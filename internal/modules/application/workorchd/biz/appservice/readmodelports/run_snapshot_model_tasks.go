@@ -6,7 +6,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func appendRunSnapshotObservabilityTasks(ctx context.Context, tasks []func() error, readers RunSnapshotReaders, item *runmodel.Run, loadMode runSnapshotLoadMode, models *runSnapshotModels) []func() error {
@@ -35,7 +35,7 @@ func appendRunSnapshotObservabilityTasks(ctx context.Context, tasks []func() err
 	return tasks
 }
 
-func runSnapshotEventRecordQuery(runID common.RunID, loadMode runSnapshotLoadMode) workorchquerycontract.EventRecordQuery {
+func runSnapshotEventRecordQuery(runID common.RunID, loadMode runSnapshotLoadMode) workorchprojectioncontract.EventRecordQuery {
 	switch loadMode {
 	case runSnapshotLoadObservability:
 		return readmodelcore.RunObservabilityEventRecordOwnerQuery(runID, readmodelcore.DefaultEventRecordLimit)

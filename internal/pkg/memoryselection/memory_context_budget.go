@@ -4,17 +4,17 @@ import (
 	"math"
 	"strings"
 
-	memorycommon "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/common"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorycommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const (
 	RuntimeMemoryContextMaxItems           = 8
 	RuntimeMemoryContextMaxBytes           = 16 * 1024
 	RuntimeMemoryContextMaxEstimatedTokens = 4096
-	RuntimeMemorySelectionCandidateLimit   = workorchmemorycontract.RecallSelectionMaxCandidateCount
+	RuntimeMemorySelectionCandidateLimit   = workorchgovernancecontract.RecallSelectionMaxCandidateCount
 	RuntimeMemorySelectionPolicyVersion    = "activation-memory-selection/v1"
 )
 
@@ -33,10 +33,10 @@ type RuntimeMemorySelection struct {
 	Candidates      []*memorymodel.MemoryItem
 	Selected        []*memorymodel.MemoryItem
 	Excluded        []*memorymodel.MemoryItem
-	TypeQuota       []workorchmemorycontract.TypeQuotaEntry
-	SelectionScores []workorchmemorycontract.RecallSelectionScore
-	RetrievedHits   []workorchmemorycontract.RecallHit
-	ContextBudget   workorchmemorycontract.RecallContextBudget
+	TypeQuota       []workorchgovernancecontract.TypeQuotaEntry
+	SelectionScores []workorchgovernancecontract.RecallSelectionScore
+	RetrievedHits   []workorchgovernancecontract.RecallHit
+	ContextBudget   workorchgovernancecontract.RecallContextBudget
 }
 
 func SelectRuntimeMemoryContext(candidates []*memorymodel.MemoryItem) (RuntimeMemorySelection, error) {
@@ -59,7 +59,7 @@ func SelectRuntimeMemoryContext(candidates []*memorymodel.MemoryItem) (RuntimeMe
 	ret := RuntimeMemorySelection{
 		Candidates: unique,
 		TypeQuota:  runtimeMemoryTypeQuotaEntries(),
-		ContextBudget: workorchmemorycontract.RecallContextBudget{
+		ContextBudget: workorchgovernancecontract.RecallContextBudget{
 			MaxItems: RuntimeMemoryContextMaxItems, MaxBytes: RuntimeMemoryContextMaxBytes,
 			MaxEstimatedTokens: RuntimeMemoryContextMaxEstimatedTokens,
 		},
@@ -87,7 +87,7 @@ func SelectRuntimeMemoryContext(candidates []*memorymodel.MemoryItem) (RuntimeMe
 		case ret.ContextBudget.EstimatedTokens+itemTokens > ret.ContextBudget.MaxEstimatedTokens:
 			selected, reason = false, "excluded_token_budget"
 		}
-		ret.SelectionScores = append(ret.SelectionScores, workorchmemorycontract.RecallSelectionScore{
+		ret.SelectionScores = append(ret.SelectionScores, workorchgovernancecontract.RecallSelectionScore{
 			ID: item.ID, Score: runtimeMemorySelectionScore(item), Reason: reason,
 		})
 		if !selected {
@@ -99,15 +99,15 @@ func SelectRuntimeMemoryContext(candidates []*memorymodel.MemoryItem) (RuntimeMe
 		ret.ContextBudget.UsedItems++
 		ret.ContextBudget.UsedBytes += itemBytes
 		ret.ContextBudget.EstimatedTokens += itemTokens
-		ret.RetrievedHits = append(ret.RetrievedHits, workorchmemorycontract.RecallHit{
+		ret.RetrievedHits = append(ret.RetrievedHits, workorchgovernancecontract.RecallHit{
 			ID: item.ID, Summary: item.Summary, VectorScore: item.VectorScore, VectorDimension: len(item.Vector),
 		})
 	}
 	return ret, nil
 }
 
-func runtimeMemoryTypeQuotaEntries() []workorchmemorycontract.TypeQuotaEntry {
-	return []workorchmemorycontract.TypeQuotaEntry{
+func runtimeMemoryTypeQuotaEntries() []workorchgovernancecontract.TypeQuotaEntry {
+	return []workorchgovernancecontract.TypeQuotaEntry{
 		{Type: memorycommon.MemoryTypeDecision, Quota: runtimeMemoryTypeQuotas[memorycommon.MemoryTypeDecision]},
 		{Type: memorycommon.MemoryTypeDoDFeedback, Quota: runtimeMemoryTypeQuotas[memorycommon.MemoryTypeDoDFeedback]},
 		{Type: memorycommon.MemoryTypeExecutionLesson, Quota: runtimeMemoryTypeQuotas[memorycommon.MemoryTypeExecutionLesson]},

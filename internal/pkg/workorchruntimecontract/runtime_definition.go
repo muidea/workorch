@@ -319,7 +319,7 @@ func (c RuntimeDefinitionContext) Validate() error {
 }
 
 func (c RuntimeDefinitionContext) Clone() RuntimeDefinitionContext {
-	return cloneRuntimeDefinitionContextRaw(c)
+	return genCloneRuntimeDefinitionContext(c)
 }
 
 func SameRuntimeDefinitionContext(left RuntimeDefinitionContext, right RuntimeDefinitionContext) bool {

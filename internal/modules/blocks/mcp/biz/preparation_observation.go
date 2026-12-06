@@ -19,9 +19,9 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/protocol"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 

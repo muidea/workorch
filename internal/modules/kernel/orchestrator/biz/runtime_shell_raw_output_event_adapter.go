@@ -6,49 +6,10 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
-	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-func (m *Biz) handleRuntimeValidationOutput(event magicevent.Event, result magicevent.Result) {
-	if result == nil {
-		return
-	}
-	if m == nil || event == nil || event.Source() != orchestratorevents.RuntimeValidationOutputReadSource {
-		result.Set(nil, runtimeOperationMagicFailure(common.ErrInvalidArgument))
-		return
-	}
-	command, ok := event.Data().(orchestratorevents.QueryRuntimeValidationOutputCommand)
-	if !ok || command.Validate() != nil {
-		result.Set(nil, runtimeOperationMagicFailure(common.ErrInvalidArgument))
-		return
-	}
-	ctx, err := common.BindRuntimeWorkspaceContext(event.Context(), command.WorkspaceID)
-	if err != nil {
-		result.Set(nil, runtimeOperationMagicFailure(err))
-		return
-	}
-	value, err := m.queryRuntimeValidationRawOutput(ctx, shellevents.QueryRuntimeValidationRawOutputCommand{
-		WorkspaceID: command.WorkspaceID, RunID: command.RunID, DispatchID: command.DispatchID,
-		OperationID: command.OperationID, ExecutionKey: command.ExecutionKey, Fence: command.Fence,
-		SourceReceiptHash: command.SourceReceiptHash, StageID: command.StageID, Stream: command.Stream, Offset: command.Offset,
-	})
-	if err != nil {
-		result.Set(nil, runtimeOperationMagicFailure(err))
-		return
-	}
-	output := orchestratorevents.QueryRuntimeValidationOutputResult{
-		SourceReceiptHash: value.SourceReceiptHash, StageID: value.StageID, Stream: value.Stream,
-		Identity: value.Identity.Clone(), SavedSHA256: value.SavedSHA256, Offset: value.Offset, ChunkSHA256: value.ChunkSHA256, Raw: append([]byte(nil), value.Raw...),
-	}
-	if err := output.ValidateFor(command); err != nil {
-		result.Set(nil, runtimeOperationMagicFailure(err))
-		return
-	}
-	result.Set(output, nil)
-}
 
 // queryRuntimeValidationRawOutput is the only production sender for the
 // Shell-owned restricted raw-output read. The Shell owner independently

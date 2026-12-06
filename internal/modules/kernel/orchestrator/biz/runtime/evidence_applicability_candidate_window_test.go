@@ -10,7 +10,7 @@ import (
 
 // Provider/session creation is an explicit fixture; this matrix proves the
 // private coordinated write set, not real-provider or public authoring behavior.
-func applicabilityCandidateWindowFixture(t *testing.T, window string) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityObservation) {
+func applicabilityCandidateWindowFixture(t *testing.T, window string) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityEventObservation) {
 	t.Helper()
 	before, matching := applicabilityTransitionFixture(t)
 	repository := &controllerRepository{aggregate: &before}

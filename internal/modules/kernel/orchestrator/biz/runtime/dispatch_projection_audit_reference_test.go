@@ -12,15 +12,15 @@ func sealedDispatchesToRuntimeRecords(values []runtimecontract.RuntimeDispatchRe
 	}
 	result := make([]runtimecontract.RuntimeDispatchRecord, len(values))
 	for i := range values {
-		result[i] = runtimecontract.CloneRuntimeDispatchRecordRaw(values[i])
+		result[i] = values[i].CloneRaw()
 	}
 	return result
 }
 
 func sealedDispatchToRuntimeRecord(value runtimecontract.RuntimeDispatchRecord) runtimecontract.RuntimeDispatchRecord {
-	return runtimecontract.CloneRuntimeDispatchRecordRaw(value)
+	return value.CloneRaw()
 }
 
 func sealedDispatchFromRecordRaw(record runtimecontract.RuntimeDispatchRecord) runtimecontract.RuntimeDispatchRecord {
-	return runtimecontract.CloneRuntimeDispatchRecordRaw(record)
+	return record.CloneRaw()
 }

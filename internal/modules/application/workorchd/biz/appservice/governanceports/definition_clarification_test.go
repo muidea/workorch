@@ -5,30 +5,30 @@ import (
 	"errors"
 	"testing"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-func clarificationOpenCommandForPortTest() decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand {
-	command := decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand{
-		SchemaVersion: decisionevents.DefinitionClarificationSchemaVersionCurrent,
+func clarificationOpenCommandForPortTest() governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand {
+	command := governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand{
+		SchemaVersion: governanceevents.DefinitionClarificationSchemaVersionCurrent,
 		WorkspaceID:   "workspace-1", CandidateID: "workspace-definition", CandidateRevision: 1,
 		CandidateHash: "candidate-hash-1", ViolationCode: "definition_one_of_unsupported", OffendingRefs: []string{"relation-1"},
 		CanonicalSignatureVersion: "workspace-definition-clarification-v1", CanonicalSignature: "one-of:relation-1",
-		RequiredActionKind: decisionevents.DefinitionClarificationActionRewriteAllOf,
+		RequiredActionKind: governanceevents.DefinitionClarificationActionRewriteAllOf,
 	}
-	command.CanonicalSignatureHash = decisionevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", command.CanonicalSignatureVersion, command.CanonicalSignature)
-	command.TicketID = decisionevents.StableWorkspaceDefinitionClarificationTicketID(command)
+	command.CanonicalSignatureHash = governanceevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", command.CanonicalSignatureVersion, command.CanonicalSignature)
+	command.TicketID = governanceevents.StableWorkspaceDefinitionClarificationTicketID(command)
 	return command
 }
 
 func TestDefinitionClarificationPortRejectsMismatchedDecisionOwnerResult(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	command := clarificationOpenCommandForPortTest()
-	testHub.subscribeDecision(decisionevents.TopicOpenWorkspaceDefinitionClarification, func(any) any {
-		return decisionevents.OpenWorkspaceDefinitionClarificationRequestResult{
+	testHub.subscribeDecision(governanceevents.TopicOpenWorkspaceDefinitionClarification, func(any) any {
+		return governanceevents.OpenWorkspaceDefinitionClarificationRequestResult{
 			TicketID: "unrelated-ticket", WorkspaceID: command.WorkspaceID, CandidateID: command.CandidateID, CandidateRevision: command.CandidateRevision,
-			Disposition: decisionevents.DefinitionClarificationCreated, ClarificationRequestBindingHash: command.BindingHash(),
+			Disposition: governanceevents.DefinitionClarificationCreated, ClarificationRequestBindingHash: command.BindingHash(),
 		}
 	})
 	if _, err := OpenWorkspaceDefinitionClarification(context.Background(), testHub.rawHub, command); !errors.Is(err, common.ErrConflict) {
@@ -39,18 +39,18 @@ func TestDefinitionClarificationPortRejectsMismatchedDecisionOwnerResult(t *test
 func TestDefinitionClarificationResolutionPortRejectsMismatchedDecisionOwnerResult(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	open := clarificationOpenCommandForPortTest()
-	command := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
+	command := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
 		TicketID: open.TicketID, WorkspaceID: open.WorkspaceID,
 		OldCandidateID: open.CandidateID, OldCandidateRevision: open.CandidateRevision, OldCandidateHash: open.CandidateHash,
 		NewCandidateID: open.CandidateID, NewCandidateRevision: 2, NewCandidateHash: "candidate-hash-2",
 		AdmissionResultHash: "admission-result-hash", DefinitionRevision: "definition-r2", StartupInputHash: "startup-r2",
 	}
 	seed := command.AdmissionResultHash + "\x00" + command.StartupInputHash
-	resolutionID := decisionevents.StableDefinitionClarificationResolutionID(command.TicketID, seed)
-	testHub.subscribeDecision(decisionevents.TopicResolveWorkspaceDefinitionClarificationByAdmission, func(any) any {
-		return decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{
+	resolutionID := governanceevents.StableDefinitionClarificationResolutionID(command.TicketID, seed)
+	testHub.subscribeDecision(governanceevents.TopicResolveWorkspaceDefinitionClarificationByAdmission, func(any) any {
+		return governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{
 			TicketID: command.TicketID, WorkspaceID: command.WorkspaceID, ResolutionID: resolutionID,
-			ResolutionType: decisionevents.DefinitionClarificationResolutionCandidateAdjusted, Disposition: decisionevents.DefinitionClarificationResolved,
+			ResolutionType: governanceevents.DefinitionClarificationResolutionCandidateAdjusted, Disposition: governanceevents.DefinitionClarificationResolved,
 			ResolutionBindingHash: "forged-binding",
 		}
 	})
@@ -66,14 +66,14 @@ func TestDefinitionClarificationReconciliationPortRejectsMismatchedDecisionOwner
 	newRequest.CandidateRevision = 2
 	newRequest.CandidateHash = "candidate-hash-2"
 	newRequest.CanonicalSignature = "one-of:relation-2"
-	newRequest.CanonicalSignatureHash = decisionevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", newRequest.CanonicalSignatureVersion, newRequest.CanonicalSignature)
-	newRequest.TicketID = decisionevents.StableWorkspaceDefinitionClarificationTicketID(newRequest)
-	command := decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{OldRequest: oldRequest, NewRequest: newRequest}
-	resolutionID := decisionevents.StableDefinitionClarificationResolutionID(oldRequest.TicketID, newRequest.BindingHash())
-	testHub.subscribeDecision(decisionevents.TopicReconcileWorkspaceDefinitionClarificationCandidate, func(any) any {
-		return decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{
+	newRequest.CanonicalSignatureHash = governanceevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", newRequest.CanonicalSignatureVersion, newRequest.CanonicalSignature)
+	newRequest.TicketID = governanceevents.StableWorkspaceDefinitionClarificationTicketID(newRequest)
+	command := governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{OldRequest: oldRequest, NewRequest: newRequest}
+	resolutionID := governanceevents.StableDefinitionClarificationResolutionID(oldRequest.TicketID, newRequest.BindingHash())
+	testHub.subscribeDecision(governanceevents.TopicReconcileWorkspaceDefinitionClarificationCandidate, func(any) any {
+		return governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{
 			WorkspaceID: oldRequest.WorkspaceID, OldTicketID: oldRequest.TicketID, OldResolutionID: resolutionID,
-			NewTicketID: "unrelated-ticket", NewTicketDisposition: decisionevents.DefinitionClarificationCreated,
+			NewTicketID: "unrelated-ticket", NewTicketDisposition: governanceevents.DefinitionClarificationCreated,
 			NewRequestBindingHash: newRequest.BindingHash(), ReconciliationBindingHash: command.BindingHash(resolutionID),
 		}
 	})

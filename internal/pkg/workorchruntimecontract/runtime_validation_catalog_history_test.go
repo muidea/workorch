@@ -40,9 +40,9 @@ func validationCatalogHistoryFixture(t *testing.T) ([]RuntimeValidationProofRequ
 
 func assertValidationCatalogHistory(t testing.TB, requirements []RuntimeValidationProofRequirement, current, history []RuntimeOperationAdmissibility) {
 	t.Helper()
-	rawRequirements := cloneRuntimeStateRawSlice(requirements, cloneRuntimeValidationProofRequirementRaw)
-	rawCurrent := cloneRuntimeStateRawSlice(current, cloneRuntimeOperationAdmissibilityRaw)
-	rawHistory := cloneRuntimeStateRawSlice(history, cloneRuntimeOperationAdmissibilityRaw)
+	rawRequirements := cloneRuntimeStateRawSlice(requirements, genCloneRuntimeValidationProofRequirement)
+	rawCurrent := cloneRuntimeStateRawSlice(current, genCloneRuntimeOperationAdmissibility)
+	rawHistory := cloneRuntimeStateRawSlice(history, genCloneRuntimeOperationAdmissibility)
 	original, _ := json.Marshal(struct {
 		Requirements []RuntimeValidationProofRequirement
 		Current      []RuntimeOperationAdmissibility
@@ -153,10 +153,10 @@ func TestValidationCatalogHistoryCompleteOrderAndIndependentCalls(t *testing.T) 
 func TestValidationCatalogHistoryPrivatePreimageMustBeCompleteRaw(t *testing.T) {
 	requirements, current, _ := validationCatalogHistoryFixture(t)
 	prior := runtimeValidationCatalogRequirementPreimage{
-		raw:       cloneRuntimeStateRawSlice(requirements, cloneRuntimeValidationProofRequirementRaw),
+		raw:       cloneRuntimeStateRawSlice(requirements, genCloneRuntimeValidationProofRequirement),
 		requested: NormalizeRuntimeValidationProofRequirements(requirements),
 	}
-	saved := cloneRuntimeStateRawSlice(prior.raw, cloneRuntimeValidationProofRequirementRaw)
+	saved := cloneRuntimeStateRawSlice(prior.raw, genCloneRuntimeValidationProofRequirement)
 	requirements[0].RequiredCheckRefs[0] = "raw drift with unchanged hash"
 	got := validateRuntimeValidationProofRequirementCatalogApplicability(requirements, current, &prior)
 	want := ValidateRuntimeValidationProofRequirementCatalogApplicability(requirements, current)

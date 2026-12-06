@@ -4,10 +4,10 @@ import (
 	"strings"
 
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func checkResultQualityDoDAssessmentItem(quality *projectioncontract.ResultQualityTrace, assessmentItem workorchresultcontract.DoDAssessmentItem, evidenceIndex map[string]struct{}, weakValidationRefs map[string]bool) {
+func checkResultQualityDoDAssessmentItem(quality *projectioncontract.ResultQualityTrace, assessmentItem workorchruntimecontract.DoDAssessmentItem, evidenceIndex map[string]struct{}, weakValidationRefs map[string]bool) {
 	if strings.TrimSpace(assessmentItem.State) != "satisfied" {
 		return
 	}

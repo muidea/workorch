@@ -2,11 +2,10 @@ package readmodelports
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -28,8 +27,8 @@ type workspaceSnapshotModels struct {
 	LLMUsageEventRecords  []*eventstreammodel.EventRecord
 	LLMUsageLoaded        bool
 	LLMUsageLimited       bool
-	Tickets               []*decisionmodel.Ticket
-	ApprovalsRaw          []*approvalmodel.Approval
+	Tickets               []*governancemodel.Ticket
+	ApprovalsRaw          []*governancemodel.Approval
 	Decisions             []projectioncontract.Decision
 	Approvals             []projectioncontract.Approval
 }

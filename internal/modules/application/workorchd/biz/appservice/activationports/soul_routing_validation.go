@@ -8,8 +8,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -26,7 +25,7 @@ func ValidateSoulRoutingCapabilitySelection(ctx context.Context, hub magicevent.
 	return contextregistryports.ValidateSoulCapabilitySelection(ctx, hub, soulID, skillIDs, mcpServerIDs, capabilityIDs, capabilityCategories, toolKinds)
 }
 
-func workspaceExecutionSoul(defaultSoul *soulmodel.Soul, stageSouls map[string]*soulmodel.Soul) *soulmodel.Soul {
+func workspaceExecutionSoul(defaultSoul *catalogmodel.Soul, stageSouls map[string]*catalogmodel.Soul) *catalogmodel.Soul {
 	if value := stageSouls[appmodelcore.SoulBindingStageExecution]; value != nil {
 		return value
 	}
@@ -72,7 +71,7 @@ func validateSelectedMCPCapabilityOwnership(selection WorkspaceMCPSelectionResul
 	return nil
 }
 
-func runtimeMCPCapabilityToolKinds(items []*mcpmodel.Capability) []string {
+func runtimeMCPCapabilityToolKinds(items []*catalogmodel.Capability) []string {
 	set := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		if item == nil {

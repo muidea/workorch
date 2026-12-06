@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func runtimeShellCommandTimeout(configured string) string {
@@ -15,8 +15,8 @@ func runtimeShellCommandTimeout(configured string) string {
 	return "60s"
 }
 
-func runtimeGitConfiguration(cfg workorchconfig.GitRuntimeConfig) workorchconfigurationcontract.RuntimeGitConfiguration {
-	return workorchconfigurationcontract.RuntimeGitConfiguration{
+func runtimeGitConfiguration(cfg workorchconfig.GitRuntimeConfig) workorchprojectioncontract.RuntimeGitConfiguration {
+	return workorchprojectioncontract.RuntimeGitConfiguration{
 		DefaultTimeout: strings.TrimSpace(cfg.DefaultTimeout),
 	}
 }

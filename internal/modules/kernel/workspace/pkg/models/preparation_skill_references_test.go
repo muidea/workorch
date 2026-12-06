@@ -2,20 +2,20 @@ package workspace
 
 import (
 	"bytes"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"reflect"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestPreparationSelectedSkillReferencesReproduceFullOriginalSources(t *testing.T) {
 	d, r, s, e := preparationSelectionFixture(t)
 	for _, catalog := range []*skillmodel.PreparationRegistryCatalog{&r.Facts.Catalog, &r.Facts.ReobservedCatalog} {
 		catalog.Skills[0].ReferenceRefs = []string{"references/registry"}
-		catalog.Skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(catalog.Skills[0].Content())
+		catalog.Skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(catalog.Skills[0].Content())
 		catalog.CatalogHash, _ = skillmodel.RegistryCatalogHash(catalog.Skills)
 	}
 	r.ContentHash = r.Hash()
@@ -45,7 +45,7 @@ func TestPreparationSelectedSkillReferencesReproduceFullOriginalSources(t *testi
 	}
 	var installedSelected []PreparationSelectedSkill
 	for _, item := range selected.Selected {
-		if item.Provenance.Source == workorchskillcontract.SourceSkillHub {
+		if item.Provenance.Source == workorchgovernancecontract.SourceSkillHub {
 			installedSelected = append(installedSelected, item)
 		}
 	}

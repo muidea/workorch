@@ -3,23 +3,40 @@ package contextregistryports
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-var soulManagementBenchmarkSink []workorchmanagementcontract.Soul
+var soulManagementBenchmarkSink []workorchdefinitioncontract.Soul
 
-func TestListSoulsCollectsMultipleOwnerPages(t *testing.T) {
+type stubSoulListReadView struct {
+	workorchprojectioncontract.CatalogReadView
+	items []workorchprojectioncontract.SoulRecord
+	calls *int
+}
+
+func (s stubSoulListReadView) ListSouls(context.Context) ([]workorchprojectioncontract.SoulRecord, error) {
+	if s.calls != nil {
+		*s.calls++
+	}
+	ret := make([]workorchprojectioncontract.SoulRecord, len(s.items))
+	for i := range s.items {
+		ret[i] = s.items[i].Clone()
+	}
+	return ret, nil
+}
+
+func TestListSoulsCollectsAllRecordsFromCatalogReadView(t *testing.T) {
 	hub, calls := pagedSoulBenchmarkHub(t, 250)
 	items, err := ListSouls(context.Background(), hub)
-	if err != nil || len(items) != 250 || *calls != 3 {
+	if err != nil || len(items) != 250 || *calls != 1 {
 		t.Fatalf("items=%d calls=%d err=%v", len(items), *calls, err)
 	}
 	if items[0].ID != "soul-0000" || items[len(items)-1].ID != "soul-0249" {
@@ -49,8 +66,11 @@ func pagedSoulBenchmarkHub(tb soulBenchmarkTB, count int) (magicevent.Hub, *int)
 	tb.Helper()
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)
-	tb.Cleanup(func() { hub.Terminate(ctx) })
-	items := make([]*soulmodel.Soul, count)
+	tb.Cleanup(func() {
+		workorchdeps.UnregisterCatalogReadView(hub)
+		hub.Terminate(ctx)
+	})
+	items := make([]workorchprojectioncontract.SoulRecord, count)
 	for idx := range items {
 		item := &soulmodel.Soul{
 			ID: common.SoulID(fmt.Sprintf("soul-%04d", idx)), Revision: 1, SourceProvenance: soulmodel.SoulSourceUserManaged,
@@ -60,23 +80,17 @@ func pagedSoulBenchmarkHub(tb soulBenchmarkTB, count int) (magicevent.Hub, *int)
 		if idx == 0 {
 			item.SoulMD = strings.Repeat("s", 64*1024)
 		}
-		item.ContentHash = soulmodel.StableSoulContentHash(item)
-		items[idx] = item
+		items[idx] = workorchprojectioncontract.SoulRecord{
+			ID:               item.ID,
+			Revision:         item.Revision,
+			ContentHash:      soulmodel.StableSoulContentHash(item),
+			SourceProvenance: item.SourceProvenance,
+			Name:             item.Name,
+			SoulMD:           item.SoulMD,
+			AllowedSkillRefs: item.AllowedSkillRefs,
+		}
 	}
 	calls := 0
-	observer := magicevent.NewSimpleObserver(soulevents.CommandDestination, hub)
-	observer.Subscribe(soulevents.TopicSoulCommandList, func(event magicevent.Event, result magicevent.Result) {
-		calls++
-		command := event.Data().(soulevents.ListSoulsCommand)
-		start := sort.Search(len(items), func(idx int) bool { return items[idx].ID > command.CursorAfterID })
-		end := min(start+command.Limit, len(items))
-		page := soulmodel.CloneSouls(items[start:end])
-		response := soulevents.ListSoulsResult{Souls: page}
-		if end < len(items) && len(page) > 0 {
-			response.NextCursor = page[len(page)-1].ID
-		}
-		result.Set(response, nil)
-	})
-	tb.Cleanup(func() { observer.Unsubscribe(soulevents.TopicSoulCommandList) })
+	workorchdeps.RegisterCatalogReadView(hub, stubSoulListReadView{items: items, calls: &calls})
 	return hub, &calls
 }

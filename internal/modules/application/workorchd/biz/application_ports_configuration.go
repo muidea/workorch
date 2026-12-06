@@ -7,8 +7,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func (p *runtimeApplicationPorts) configureConfigurationPorts() {
@@ -16,8 +16,8 @@ func (p *runtimeApplicationPorts) configureConfigurationPorts() {
 	ports.Configuration.ReadConfiguration = appservice.ReadServiceConfiguration
 	ports.Configuration.UpdateServerConfiguration = appservice.UpdateServerConfiguration
 	ports.Configuration.UpdateRuntimeConfiguration = appservice.UpdateRuntimeConfiguration
-	ports.Configuration.UpdateLLMConfiguration = func(ctx context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchconfigurationcontract.ServiceConfiguration, error) {
-		var ret workorchconfigurationcontract.ServiceConfiguration
+	ports.Configuration.UpdateLLMConfiguration = func(ctx context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchprojectioncontract.ServiceConfiguration, error) {
+		var ret workorchprojectioncontract.ServiceConfiguration
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.UpdateLLMConfigurationWithSession(ctx, session, cmd)
@@ -29,8 +29,8 @@ func (p *runtimeApplicationPorts) configureConfigurationPorts() {
 		return ret, err
 	}
 	ports.Configuration.UpdateWebSearchConfiguration = appservice.UpdateWebSearchConfiguration
-	ports.Configuration.GetLLMModelCatalog = func(ctx context.Context) (workorchmanagementcontract.ProviderCatalogSummary, error) {
-		var ret workorchmanagementcontract.ProviderCatalogSummary
+	ports.Configuration.GetLLMModelCatalog = func(ctx context.Context) (workorchdefinitioncontract.ProviderCatalogSummary, error) {
+		var ret workorchdefinitioncontract.ProviderCatalogSummary
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.GetLLMModelCatalogWithSession(ctx, session)
@@ -38,8 +38,8 @@ func (p *runtimeApplicationPorts) configureConfigurationPorts() {
 		})
 		return ret, err
 	}
-	ports.Configuration.RefreshLLMModelCatalog = func(ctx context.Context) (workorchmanagementcontract.ProviderCatalogSummary, error) {
-		var ret workorchmanagementcontract.ProviderCatalogSummary
+	ports.Configuration.RefreshLLMModelCatalog = func(ctx context.Context) (workorchdefinitioncontract.ProviderCatalogSummary, error) {
+		var ret workorchdefinitioncontract.ProviderCatalogSummary
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.RefreshLLMModelCatalogWithSession(ctx, session)
@@ -47,8 +47,8 @@ func (p *runtimeApplicationPorts) configureConfigurationPorts() {
 		})
 		return ret, err
 	}
-	ports.Configuration.ReadConfigurationWithCatalog = func(ctx context.Context) (workorchconfigurationcontract.ServiceConfiguration, error) {
-		var ret workorchconfigurationcontract.ServiceConfiguration
+	ports.Configuration.ReadConfigurationWithCatalog = func(ctx context.Context) (workorchprojectioncontract.ServiceConfiguration, error) {
+		var ret workorchprojectioncontract.ServiceConfiguration
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ReadServiceConfigurationWithCatalogWithSession(ctx, session)

@@ -59,30 +59,24 @@ module_class_roots=(
   "internal/modules/application/workorchd"
   "internal/modules/kernel/governance"
   "internal/modules/kernel/orchestrator"
-  "internal/modules/kernel/system"
   "internal/modules/kernel/workspace"
 )
 block_class_roots=(
   "internal/modules/blocks/eventstream"
   "internal/modules/blocks/run"
-  "internal/modules/blocks/approval"
-  "internal/modules/blocks/decision"
+  "internal/modules/blocks/catalog"
   "internal/modules/blocks/file"
   "internal/modules/blocks/git"
   "internal/modules/blocks/llm"
   "internal/modules/blocks/mcp"
-  "internal/modules/blocks/mcpregistry"
-  "internal/modules/blocks/memory"
   "internal/modules/blocks/result"
   "internal/modules/blocks/shell"
-  "internal/modules/blocks/skill"
-  "internal/modules/blocks/soul"
   "internal/modules/blocks/ssh"
   "internal/modules/blocks/web"
 )
 
-if ((${#initiator_class_roots[@]} != 1 || ${#module_class_roots[@]} != 5 || ${#block_class_roots[@]} != 16)); then
-  echo "boundary contract violation: unit inventory must remain 1 Initiator / 5 Module / 16 Block" >&2
+if ((${#initiator_class_roots[@]} != 1 || ${#module_class_roots[@]} != 4 || ${#block_class_roots[@]} != 11)); then
+  echo "boundary contract violation: unit inventory must remain 1 Initiator / 4 Module / 11 Block" >&2
   exit 1
 fi
 
@@ -120,7 +114,7 @@ mapfile -t declared_component_roots < <(printf '%s\n' "${module_class_roots[@]}"
 if [[ "$(printf '%s\n' "${component_roots[@]}")" != "$(printf '%s\n' "${declared_component_roots[@]}")" ]]; then
   cat >&2 <<EOF
 Boundary contract violation: framework component inventory differs from the
-declared 5 Module / 16 Block type baseline.
+declared 4 Module / 11 Block type baseline.
 
 Discovered:
 $(printf '%s\n' "${component_roots[@]}")
@@ -287,15 +281,14 @@ for marker in \
     exit 1
   fi
 done
-if ! grep -q -F -- 'resultevents.TopicArtifactCommandReadContent' internal/modules/application/workorchd/biz/appservice/ownerreadports/artifact_content_read.go ||
-   ! grep -q -F -- 'resultevents.TopicArtifactCommandReadContent,' internal/modules/blocks/result/biz/owner.go ||
-   ! grep -q -F -- 'runevents.TopicRunCommandGetStep' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_step_reads.go ||
-   ! grep -q -F -- 'runevents.TopicRunCommandGetRuntimeCheckpoint' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_checkpoint_reads.go ||
-   ! grep -q -F -- 'runevents.TopicRunCommandGetStep,' internal/modules/blocks/run/biz/command_router.go ||
-   ! grep -q -F -- 'runevents.TopicRunCommandGetRuntimeCheckpoint,' internal/modules/blocks/run/biz/command_router.go ||
-   ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandListToolCallsByRun' internal/modules/application/workorchd/biz/appservice/ownerreadports/orchestrator_reads.go ||
-   ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandListToolCallsByRun,' internal/modules/kernel/orchestrator/biz/owner.go; then
-  echo "boundary contract violation: Workorchd content reads are not wired to their receiving owner topics" >&2
+if ! grep -q -F -- 'views.Result.ReadArtifactContent(' internal/modules/application/workorchd/biz/appservice/ownerreadports/artifact_content_read.go ||
+   ! grep -q -F -- 'workorchdeps.RegisterResultReadView(' internal/modules/blocks/result/biz/owner.go ||
+   ! grep -q -F -- 'views.Run.GetStep(' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_step_reads.go ||
+   ! grep -q -F -- 'views.Run.GetRuntimeCheckpoint(' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_checkpoint_reads.go ||
+   ! grep -q -F -- 'workorchdeps.RegisterRunReadView(' internal/modules/blocks/run/biz/owner.go ||
+   ! grep -q -F -- 'view.ListToolCallsByRun(' internal/modules/application/workorchd/biz/appservice/ownerreadports/orchestrator_reads.go ||
+   ! grep -q -F -- 'workorchdeps.RegisterOrchestratorReadView(' internal/modules/kernel/orchestrator/biz/owner.go; then
+  echo "boundary contract violation: Workorchd content reads are not wired to their receiving owner Track B ReadViews" >&2
   exit 1
 fi
 if grep -R -q -E --include='*.go' --exclude='*_test.go' -- \
@@ -360,7 +353,6 @@ retired_application_state_surface_matches="$({
   source_matches 'workorchd\.scheduler|WatchdogDiagnostics|ContinuationReadbackDiagnostic|LatestContinuation|RecentContinuations|schedulerDiagnosticState(NotScheduled|Accepted|Running|Failed|Completed|NoActionNeeded)|recordWatchdog|recordStaleRuntimeGapRecovery|ListRecoverableRuntimeGapRunCandidates|IsRecoverableRunningRun|LatestRuntimeCheckpointModel|TerminalStepModel|PreviousStepModelID|ResolvedDecisionBlockerContext|ApprovedApprovalBlockerContext|BlockedRunResumeCompressedContext|NextAction:[[:space:]]*"resume_run"|MaxConcurrentRuns|StaleDispatchedStepMinAge|runInFlight|runCreateRequests|runStartRequests|runResumeRequests|observedRepairAttempts|convergenceRepairAttempts|worker_lifecycle|worker_lost|workorch_run_requests_in_flight|workorch_server_max_concurrent_runs|workorch_stale_dispatched_step_min_age_seconds|workorch_runtime_event_publish_failures_total|workorch_runtime_heartbeat_timer_start_failures_total|workorch_scheduler_continuation_|workorch_watchdog_' \
     internal/modules/application/workorchd \
     internal/pkg/workorchconfig \
-    internal/pkg/workorchconfigurationcontract \
     internal/pkg/workorchport \
     internal/pkg/workorchprojectioncontract \
     internal/services/workorch
@@ -497,7 +489,7 @@ fi
 # definition compilation, stale checks and definition consolidation feed SM-4
 # Runtime bootstrap or owner writes and therefore must never read EventRecord.
 eventstream_runtime_authority_matches="$({
-  source_matches 'internal/modules/blocks/eventstream|EventRecord(Reader|Lister)|workorchquerycontract\.EventRecordQuery|eventstreamevents\.EventRecordData' \
+  source_matches 'internal/modules/blocks/eventstream|EventRecord(Reader|Lister)|workorchprojectioncontract\.EventRecordQuery|eventstreamevents\.EventRecordData' \
     internal/modules/application/workorchd/biz/appservice/activationcore \
     internal/modules/application/workorchd/biz/appservice/activationports \
     internal/modules/application/workorchd/biz/appservice/definitionports \
@@ -534,9 +526,9 @@ workspace_scope_bindings=(
   "internal/modules/kernel/workspace/biz/command_router.go"
   "internal/modules/blocks/result/biz/owner.go"
   "internal/modules/blocks/result/biz/lifecycle_handler.go"
-  "internal/modules/blocks/decision/biz/command_router.go"
-  "internal/modules/blocks/approval/biz/command_router.go"
-  "internal/modules/blocks/memory/biz/command_router.go"
+  "internal/modules/kernel/governance/biz/decision_command_router.go"
+  "internal/modules/kernel/governance/biz/approval_command_router.go"
+  "internal/modules/blocks/catalog/biz/memory_command_router.go"
   "internal/modules/blocks/eventstream/biz/event_stream_service.go"
   "internal/modules/kernel/orchestrator/biz/runtime_drive.go"
   "internal/modules/kernel/orchestrator/biz/runtime_operation_executor.go"
@@ -566,10 +558,10 @@ owner_private_reducer_matches="$({
   source_matches 'applyTerminalDelivery\(' internal/modules/blocks/result/biz |
     grep -v -F -- 'internal/modules/blocks/result/biz/lifecycle_internal_event.go' |
     grep -v -E -- 'func \(m \*Biz\) applyTerminalDelivery\(' || true
-	 source_matches '(\.State[[:space:]]*=[[:space:]]*[^=]|\.RuntimeGovernanceProposal\.State[[:space:]]*=[[:space:]]*[^=]|\.Update\()' internal/modules/blocks/decision/biz |
-	   grep -v -F -- 'internal/modules/blocks/decision/biz/lifecycle_internal_event.go' || true
-	 source_matches '(\.State[[:space:]]*=[[:space:]]*[^=]|\.Update\()' internal/modules/blocks/approval/biz |
-	   grep -v -F -- 'internal/modules/blocks/approval/biz/lifecycle_internal_event.go' || true
+	 source_matches '(\.State[[:space:]]*=[[:space:]]*[^=]|\.RuntimeGovernanceProposal\.State[[:space:]]*=[[:space:]]*[^=]|\.Update\()' internal/modules/kernel/governance/biz |
+	   grep -v -F -- 'internal/modules/kernel/governance/biz/decision_lifecycle_internal_event.go' |
+	   grep -v -F -- 'internal/modules/kernel/governance/biz/approval_lifecycle_internal_event.go' |
+	   grep -v -F -- 'internal/modules/kernel/governance/biz/trace_internal_event.go' || true
 } | sed '/^[[:space:]]*$/d')"
 if [[ -n "$owner_private_reducer_matches" ]]; then
   cat >&2 <<EOF
@@ -589,22 +581,22 @@ owner_initial_state_bypass_matches="$({
     grep -v -F -- 'internal/modules/kernel/workspace/biz/creation_internal_event.go' || true
   source_matches 'State:[[:space:]]*common\.RunState' internal/modules/blocks/run/biz |
     grep -v -F -- 'internal/modules/blocks/run/biz/creation_internal_event.go' || true
-  source_matches 'State:[[:space:]]*common\.DecisionTicketState' internal/modules/blocks/decision/biz |
-    grep -v -F -- 'internal/modules/blocks/decision/biz/lifecycle_internal_event.go' || true
-  source_matches 'State:[[:space:]]*common\.ApprovalState' internal/modules/blocks/approval/biz |
-    grep -v -F -- 'internal/modules/blocks/approval/biz/lifecycle_internal_event.go' || true
-  source_matches 'State:[[:space:]]*decisionModel\.RuntimeGovernanceResolutionProposal' internal/modules/blocks/decision/biz |
-    grep -v -F -- 'internal/modules/blocks/decision/biz/lifecycle_internal_event.go' || true
-  source_matches 'State:[[:space:]]*approvalmodel\.ResolutionProposal' internal/modules/blocks/approval/biz |
-    grep -v -F -- 'internal/modules/blocks/approval/biz/lifecycle_internal_event.go' || true
+  source_matches 'State:[[:space:]]*common\.DecisionTicketState' internal/modules/kernel/governance/biz |
+    grep -v -F -- 'internal/modules/kernel/governance/biz/decision_lifecycle_internal_event.go' || true
+  source_matches 'State:[[:space:]]*common\.ApprovalState' internal/modules/kernel/governance/biz |
+    grep -v -F -- 'internal/modules/kernel/governance/biz/approval_lifecycle_internal_event.go' || true
+  source_matches 'State:[[:space:]]*governancemodel\.RuntimeGovernanceResolutionProposal' internal/modules/kernel/governance/biz |
+    grep -v -F -- 'internal/modules/kernel/governance/biz/decision_lifecycle_internal_event.go' || true
+  source_matches 'State:[[:space:]]*governancemodel\.ResolutionProposal' internal/modules/kernel/governance/biz |
+    grep -v -F -- 'internal/modules/kernel/governance/biz/approval_lifecycle_internal_event.go' || true
   source_matches 'LineageState:[[:space:]]*"active"' internal/modules/blocks/run/biz |
     grep -v -F -- 'internal/modules/blocks/run/biz/creation_internal_event.go' || true
   source_matches '(workspaces|runs|tickets|approvals)\.Create\(' \
-    internal/modules/kernel/workspace/biz internal/modules/blocks/run/biz internal/modules/blocks/decision/biz internal/modules/blocks/approval/biz |
-    grep -v -E -- '/(creation|lifecycle)_internal_event\.go:' || true
+    internal/modules/kernel/workspace/biz internal/modules/blocks/run/biz internal/modules/kernel/governance/biz |
+    grep -v -E -- '/(creation|lifecycle|decision_lifecycle|approval_lifecycle)_internal_event\.go:' || true
   source_matches '(binding|oldBinding)\.(ResolutionID|ResolutionBindingHash|DefinitionRevision|StartupInputHash|ReplacementIntentID|ReplacementIntentHash|SuccessorDefinitionRevision|SuccessorStartupInputHash)[[:space:]]*=[[:space:]]*[^=]' \
-    internal/modules/blocks/decision/biz |
-    grep -v -F -- 'internal/modules/blocks/decision/biz/lifecycle_internal_event.go' || true
+    internal/modules/kernel/governance/biz |
+    grep -v -F -- 'internal/modules/kernel/governance/biz/decision_lifecycle_internal_event.go' || true
 } | sed '/^[[:space:]]*$/d')"
 if [[ -n "$owner_initial_state_bypass_matches" ]]; then
   cat >&2 <<EOF
@@ -623,19 +615,15 @@ resource_owner_biz_roots=(
   internal/modules/kernel/workspace/biz
   internal/modules/blocks/run/biz
   internal/modules/blocks/result/biz
-  internal/modules/blocks/decision/biz
-  internal/modules/blocks/approval/biz
-  internal/modules/blocks/memory/biz
-  internal/modules/blocks/skill/biz
-  internal/modules/blocks/soul/biz
-  internal/modules/blocks/mcpregistry/biz
+  internal/modules/kernel/governance/biz
+  internal/modules/blocks/catalog/biz
   internal/modules/blocks/eventstream/biz
 )
 owner_generic_service_facade_pattern='^type ([A-Z][A-Za-z0-9]*)?Service[[:space:]]+(struct|interface)|^func New([A-Z][A-Za-z0-9]*)?Service\('
 owner_private_service_export_pattern='^func[[:space:]]+\([^)]*\*(service|[a-z][A-Za-z0-9]*Service)\)[[:space:]]+[A-Z][A-Za-z0-9_]*\('
 
-if ((${#resource_owner_biz_roots[@]} != 10)); then
-  echo "boundary contract violation: resource-owner facade scan must cover exactly 10 owner Biz roots" >&2
+if ((${#resource_owner_biz_roots[@]} != 6)); then
+  echo "boundary contract violation: resource-owner facade scan must cover exactly 6 owner Biz roots" >&2
   exit 1
 fi
 for owner_root in "${resource_owner_biz_roots[@]}"; do
@@ -645,14 +633,12 @@ for owner_root in "${resource_owner_biz_roots[@]}"; do
   fi
 done
 
-# Inline negative fixtures keep both halves of the scanner executable. The
-# labels also prove the four formerly omitted owners remain in the explicit
-# ten-owner inventory rather than relying on an incidental glob.
+# Inline negative fixtures keep both halves of the scanner executable.
 owner_facade_guard_fixtures=(
-  'memory|type Service struct {'
-  'skill|func NewService(repository any) *service {'
-  'soul|func (s *soulService) UpdateSoul() {'
-  'mcpregistry|func (s *service) RegistrySnapshot() {'
+  'catalog|type Service struct {'
+  'catalog|func NewService(repository any) *service {'
+  'catalog|func (s *soulService) UpdateSoul() {'
+  'catalog|func (s *mcpService) RegistrySnapshot() {'
 )
 for fixture in "${owner_facade_guard_fixtures[@]}"; do
   fixture_owner="${fixture%%|*}"
@@ -670,8 +656,7 @@ done
 owner_mutation_facade_matches="$({
   source_matches "$owner_generic_service_facade_pattern" "${resource_owner_biz_roots[@]}" || true
   source_matches "$owner_private_service_export_pattern" \
-    internal/modules/blocks/memory/biz internal/modules/blocks/skill/biz \
-    internal/modules/blocks/soul/biz internal/modules/blocks/mcpregistry/biz || true
+    internal/modules/blocks/catalog/biz || true
   source_matches '^[[:space:]]*\*Service$|func \([^)]*\) (CreateRun|EnsureRun)\(' \
     internal/modules/blocks/run/biz internal/modules/blocks/result/biz || true
   source_matches '^type GoalDoDManager struct|^func NewGoalDoDManager' \
@@ -681,11 +666,8 @@ owner_mutation_facade_matches="$({
   source_matches 'eventstreambiz\.Service|eventstreambiz\.New([A-Z][A-Za-z0-9]*)?Service' \
     internal/modules/blocks/eventstream/module.go || true
   grep -R -n -E --include='*.go' -- \
-    'github.com/muidea/workorch/internal/modules/blocks/approval/biz/contracts' internal \
-    | grep -v -E '^internal/modules/blocks/approval/' || true
-  grep -R -n -E --include='*.go' -- \
-    'github.com/muidea/workorch/internal/modules/blocks/decision/biz/contracts' internal \
-    | grep -v -E '^internal/modules/blocks/decision/' || true
+    'github.com/muidea/workorch/internal/modules/kernel/governance/biz/contracts' internal \
+    | grep -v -E '^internal/modules/kernel/governance/' || true
 } | sed '/^[[:space:]]*$/d')"
 if [[ -n "$owner_mutation_facade_matches" ]]; then
   cat >&2 <<EOF
@@ -699,23 +681,16 @@ EOF
   exit 1
 fi
 
-# Eventstream workspace deletion is one owner-private reducer reachable only
-# from concrete synchronous EventHub commands sent by the Workspace owner.
-# Physical cleanup uses the exact persisted fence sink; ordinary repository
-# purge/delete cannot cross a sealed tombstone.
+# Eventstream Biz may export only New, explicit lifecycle methods, and Track B ReadView;
+# ordinary repository purge/delete and application-owned deletion paths remain forbidden.
 eventstream_lifecycle_file="internal/modules/blocks/eventstream/biz/event_stream_service.go"
-eventstream_deletion_file="internal/modules/blocks/eventstream/biz/workspace_deletion_internal_event.go"
 eventstream_exported_biz_surface_matches="$({
   source_matches '^func[[:space:]]+[A-Z][A-Za-z0-9_]*([[:space:]]*\[[^]]+\])?[[:space:]]*\(' internal/modules/blocks/eventstream/biz |
     grep -v -E -- ':func[[:space:]]+New\(' || true
   source_matches '^func[[:space:]]+\([^)]*\)[[:space:]]+[A-Z][A-Za-z0-9_]*\(' internal/modules/blocks/eventstream/biz |
-    grep -v -E -- ':func[[:space:]]+\([^)]*\*?Biz\)[[:space:]]+(Start|Stop|StopChecked|BeginShutdown|Quiesce)\(' || true
+    grep -v -E -- ':func[[:space:]]+\([^)]*\*?Biz\)[[:space:]]+(Start|Stop|StopChecked|BeginShutdown|Quiesce|ReadView)\(' |
+    grep -v -E -- '^internal/modules/blocks/eventstream/biz/read_view\.go:[0-9]+:func[[:space:]]+\(r[[:space:]]+readView\)[[:space:]]+(ListEvents|GetHighWatermarks)\(' || true
 } | sed '/^[[:space:]]*$/d')"
-eventstream_deletion_ingress_implementation_matches="$(source_matches '^func[[:space:]]+\([^)]*\)[[:space:]]+executeWorkspaceDeletionCommand\(' internal/modules/blocks/eventstream/biz)"
-eventstream_deletion_ingress_call_matches="$(source_matches '\.executeWorkspaceDeletionCommand([[:space:]]|\(|$)' internal/modules/blocks/eventstream/biz)"
-eventstream_purge_implementation_matches="$(source_matches '^func[[:space:]]+\([^)]*\)[[:space:]]+purgeWorkspace\(' internal/modules/blocks/eventstream/biz)"
-eventstream_purge_call_matches="$(source_matches '\.purgeWorkspace([[:space:]]|\(|$)' internal/modules/blocks/eventstream/biz)"
-eventstream_exact_repository_purge_matches="$(source_matches '\.PurgeWorkspaceEventRecords([[:space:]]|\(|$)' internal/modules/blocks/eventstream/biz)"
 eventstream_ordinary_repository_purge_matches="$(source_matches '\.PurgeWorkspace([[:space:]]|\(|$)' internal/modules/blocks/eventstream/biz)"
 eventstream_deleted_receipt_audit_matches="$(source_matches 'workspaceevents\.TopicWorkspaceDeleted' "$eventstream_lifecycle_file")"
 eventstream_legacy_application_purge_matches="$({
@@ -726,20 +701,11 @@ if [[ -n "$eventstream_exported_biz_surface_matches" ]] ||
    ! grep -q -F -- 'func New(deps Dependencies) *Biz' "$eventstream_lifecycle_file" ||
    ! grep -q -F -- 'func (s *Biz) Start() error' "$eventstream_lifecycle_file" ||
    ! grep -q -F -- 'func (s *Biz) Stop()' "$eventstream_lifecycle_file" ||
-   [[ "$(awk 'NF { count++ } END { print count + 0 }' <<<"$eventstream_deletion_ingress_implementation_matches")" -ne 1 ]] ||
-   [[ "$(awk 'NF { count++ } END { print count + 0 }' <<<"$eventstream_deletion_ingress_call_matches")" -ne 1 ]] ||
-   [[ "$(awk 'NF { count++ } END { print count + 0 }' <<<"$eventstream_purge_implementation_matches")" -ne 1 ]] ||
-   [[ "$(awk 'NF { count++ } END { print count + 0 }' <<<"$eventstream_purge_call_matches")" -ne 1 ]] ||
-   [[ "$(awk 'NF { count++ } END { print count + 0 }' <<<"$eventstream_exact_repository_purge_matches")" -ne 1 ]] ||
+   ! grep -q -F -- 'workorchdeps.RegisterEventStreamReadView(' "$eventstream_lifecycle_file" ||
    [[ -n "$eventstream_ordinary_repository_purge_matches" ]] ||
    [[ -n "$eventstream_deleted_receipt_audit_matches" ]] ||
-   [[ -n "$eventstream_legacy_application_purge_matches" ]] ||
-   ! grep -q -F -- 'case eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion:' "$eventstream_deletion_file" ||
-   ! grep -q -F -- 'case eventstreamevents.TopicEventStreamCommandPurgeWorkspace:' "$eventstream_deletion_file" ||
-   ! grep -q -F -- 'cmd, ok := ev.Data().(eventstreamevents.SealWorkspaceEventStreamDeletionCommand)' "$eventstream_deletion_file" ||
-   ! grep -q -F -- 'cmd, ok := ev.Data().(eventstreamevents.PurgeWorkspaceCommand)' "$eventstream_deletion_file" ||
-   ! grep -q -F -- 'ev.Source() != workspaceDeletionCommandSource' "$eventstream_deletion_file"; then
-  echo "boundary contract violation: Eventstream Biz may export only New and explicit lifecycle methods; deletion must use one Workspace-owned typed ingress plus the exact fenced purge sink" >&2
+   [[ -n "$eventstream_legacy_application_purge_matches" ]]; then
+  echo "boundary contract violation: Eventstream Biz may export only New, lifecycle, and Track B ReadView; ordinary/application purge paths are forbidden" >&2
   if [[ -n "$eventstream_exported_biz_surface_matches" ]]; then
     echo "$eventstream_exported_biz_surface_matches" >&2
   fi
@@ -806,7 +772,7 @@ fi
 # Run identity while allowing independent acceptance/context/Soul priorities.
 execution_priority_contract_matches="$({
   {
-    sed -n '/^type WorkspaceExecutionCommandRequest struct {/,/^}/p' internal/pkg/workorchmanagementcontract/definition.go
+    sed -n '/^type WorkspaceExecutionCommandRequest struct {/,/^}/p' internal/pkg/workorchdefinitioncontract/definition.go
     sed -n '/^type WorkspaceRunCommand struct {/,/^}/p' internal/pkg/workorchport/run.go
     sed -n '/^type WorkspaceRunRequestedCommand struct {/,/^}/p' internal/modules/application/workorchd/pkg/events/messages.go
     sed -n '/^type WorkspaceExecutionIntentCommand struct {/,/^}/p' internal/modules/kernel/workspace/pkg/events/lifecycle_messages.go
@@ -1052,9 +1018,9 @@ owner_secondary_ingress_dispatcher_assertions=(
   "internal/modules/kernel/workspace/biz/definition_admission.go:submitDefinitionAdmissionInternalEvent"
   "internal/modules/blocks/run/biz/workspace_execution_intent.go:submitRunCreationInternalEvent"
   "internal/modules/blocks/run/biz/workspace_execution_intent.go:submitReplacementInternalEvent"
-  "internal/modules/blocks/decision/biz/decision_service.go:applyLifecycleInternalEvent"
-  "internal/modules/blocks/decision/biz/definition_clarification.go:applyLifecycleInternalEvent"
-  "internal/modules/blocks/approval/biz/approval_service.go:applyLifecycleInternalEvent"
+  "internal/modules/kernel/governance/biz/decision_service.go:applyDecisionLifecycleInternalEvent"
+  "internal/modules/kernel/governance/biz/definition_clarification.go:applyDecisionLifecycleInternalEvent"
+  "internal/modules/kernel/governance/biz/approval_service.go:applyApprovalLifecycleInternalEvent"
   "internal/modules/kernel/governance/biz/worker_reconciliation.go:persistEvaluatedGovernanceTrace"
   "internal/modules/kernel/governance/biz/worker_reconciliation.go:escalateGovernanceTrace"
   "internal/modules/kernel/governance/biz/worker_reconciliation.go:startGovernanceTraceResolution"
@@ -1131,8 +1097,8 @@ fi
 # Approval lifecycle input is an observed fact kind. A caller-selected target
 # state or direct target assignment would bypass the owner-private reducer.
 approval_target_state_matches="$({
-  source_matches 'Target[[:space:]]+common\.ApprovalState' internal/modules/blocks/approval
-  source_matches 'next\.State[[:space:]]*=[[:space:]]*(event|command|data)\.Target' internal/modules/blocks/approval
+  source_matches 'Target[[:space:]]+common\.ApprovalState' internal/modules/kernel/governance
+  source_matches 'next\.State[[:space:]]*=[[:space:]]*(event|command|data)\.Target' internal/modules/kernel/governance
 } | sed '/^[[:space:]]*$/d')"
 if [[ -n "$approval_target_state_matches" ]]; then
   cat >&2 <<EOF
@@ -1163,14 +1129,13 @@ mapfile -t event_contract_dirs < <(find internal/modules -type d -path '*/pkg/ev
 mapfile -t event_contract_component_roots < <(printf '%s\n' "${event_contract_dirs[@]}" | sed 's#/pkg/events$##' | sort)
 mapfile -t expected_event_contract_component_roots < <(
   printf '%s\n' "${module_class_roots[@]}" "${block_class_roots[@]}" |
-    grep -v -F -- 'internal/modules/kernel/system' |
     sort
 )
 if [[ "$(printf '%s\n' "${event_contract_component_roots[@]}")" != "$(printf '%s\n' "${expected_event_contract_component_roots[@]}")" ]]; then
   cat >&2 <<EOF
 Boundary contract violation: owner-local pkg/events coverage differs from the
-declared event-owning units. The Initiator and kernel/system intentionally own
-no EventHub contracts; every other Module/Block must define contracts locally.
+declared event-owning units. The Initiator intentionally owns no EventHub
+contracts; every Module/Block must define contracts locally.
 
 Discovered:
 $(printf '%s\n' "${event_contract_component_roots[@]}")
@@ -1224,10 +1189,6 @@ EOF
 	exit 1
 fi
 
-if [[ -d internal/modules/kernel/system/pkg/events ]]; then
-  echo "boundary contract violation: System sender must consume receiver-owner contracts; it must not own cross-owner pkg/events" >&2
-  exit 1
-fi
 matches=""
 if ((${#event_contract_dirs[@]} > 0)); then
   matches="$(
@@ -1266,15 +1227,15 @@ fi
 if ! grep -q -E -- 'TopicEventStreamCommandRecordApprovalResolution[[:space:]]*=[[:space:]]*"/eventstream/command/record-approval-resolution"' "$eventstream_event_topics" ||
    ! grep -q -F -- 'CommandTopic[RecordApprovalResolutionCommand, RecordApprovalResolutionResult]("eventstream"' "$eventstream_event_messages" ||
    ! grep -q -F -- 'eventstreamevents.TopicEventStreamCommandRecordApprovalResolution,' internal/modules/blocks/eventstream/biz/event_stream_service.go ||
-   ! grep -q -F -- 'ev.Source() != approvalcommon.ModuleID' internal/modules/blocks/eventstream/biz/event_stream_service.go; then
+   ! grep -q -F -- 'ev.Source() != governancecommon.ModuleID' internal/modules/blocks/eventstream/biz/event_stream_service.go; then
   echo "boundary contract violation: approval-resolution audit command is not fully owned and source-validated by Eventstream" >&2
   exit 1
 fi
 legacy_sender_owned_command_contracts="$({
   source_matches 'TopicDecisionCommandRecordEvidence|type RecordDecisionEvidence(Command|Result)|/decision/command/record-evidence' \
-    internal/modules/blocks/decision/pkg/events
+    internal/modules/kernel/governance/pkg/events
   source_matches 'TopicApprovalCommandRecord(Evidence|Resolution)|type RecordApproval(Evidence|Resolution)(Command|Result)|/(approval)/command/record-(evidence|resolution)' \
-    internal/modules/blocks/approval/pkg/events
+    internal/modules/kernel/governance/pkg/events
 } | sed '/^[[:space:]]*$/d')"
 if [[ -n "$legacy_sender_owned_command_contracts" ]]; then
   cat >&2 <<EOF
@@ -1285,9 +1246,9 @@ $legacy_sender_owned_command_contracts
 EOF
   exit 1
 fi
-if ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandRecordDecisionEvidence' internal/modules/blocks/decision/biz/evidence_event.go ||
-   ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandRecordApprovalEvidence' internal/modules/blocks/approval/biz/evidence_event.go ||
-   ! grep -q -F -- 'eventstreamevents.TopicEventStreamCommandRecordApprovalResolution' internal/modules/blocks/approval/biz/approval_notification.go ||
+if ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandRecordDecisionEvidence' internal/modules/kernel/governance/biz/decision_evidence_event.go ||
+   ! grep -q -F -- 'orchestratorevents.TopicOrchestratorCommandRecordApprovalEvidence' internal/modules/kernel/governance/biz/approval_evidence_event.go ||
+   ! grep -q -F -- 'eventstreamevents.TopicEventStreamCommandRecordApprovalResolution' internal/modules/kernel/governance/biz/approval_notification.go ||
    ! grep -q -F -- 'TestGovernanceEvidenceCommandsAreOrchestratorOwned' internal/modules/kernel/orchestrator/pkg/events/governance_evidence_messages_test.go ||
    ! grep -q -F -- 'TestApprovalResolutionRecordCommandIsEventstreamOwned' internal/modules/blocks/eventstream/pkg/events/messages_test.go; then
   echo "boundary contract violation: receiver-owned governance event wiring or regressions are incomplete" >&2
@@ -1701,10 +1662,10 @@ EOF
   exit 1
 fi
 
-if ! grep -q -F -- 'TopicOpenRuntimeGovernanceRequest' internal/modules/blocks/decision/pkg/events/topics.go ||
-   ! grep -q -F -- 'decisionevents.TopicOpenRuntimeGovernanceRequest' internal/modules/blocks/decision/biz/owner.go ||
-   ! grep -q -F -- 'func (m *Biz) handleRuntimeGovernanceRequest' internal/modules/blocks/decision/biz/runtime_governance_adapter.go ||
-   ! grep -q -F -- 'blocks/decision/pkg/events' internal/modules/kernel/orchestrator/biz/runtime_governance_request_adapter.go; then
+if ! grep -q -F -- 'TopicOpenRuntimeGovernanceRequest' internal/modules/kernel/governance/pkg/events/topics.go ||
+   ! grep -q -F -- 'governanceevents.TopicOpenRuntimeGovernanceRequest' internal/modules/kernel/governance/biz/owner.go ||
+   ! grep -q -F -- 'func (m *Biz) handleRuntimeGovernanceRequest' internal/modules/kernel/governance/biz/decision_runtime_governance_adapter.go ||
+   ! grep -q -F -- 'kernel/governance/pkg/events' internal/modules/kernel/orchestrator/biz/runtime_governance_request_adapter.go; then
   echo "boundary contract violation: Decision owner Runtime governance request contract is not registered or consumed" >&2
   exit 1
 fi
@@ -1725,16 +1686,17 @@ EOF
   exit 1
 fi
 
-for owner in decision file git llm mcp shell ssh web; do
-  owner_contract_root="internal/modules/blocks/$owner/pkg/events"
+for owner_unit in kernel/governance blocks/file blocks/git blocks/llm blocks/mcp blocks/shell blocks/ssh blocks/web; do
+  owner="${owner_unit##*/}"
+  owner_contract_root="internal/modules/$owner_unit/pkg/events"
   if [[ ! -f "$owner_contract_root/runtime_capability.go" ]] ||
      ! grep -q -F -- 'TopicAcquireRuntimeCapabilities' "$owner_contract_root/topics.go" ||
      ! grep -q -F -- 'AcquireRuntimeCapabilitiesCommand' "$owner_contract_root/runtime_capability.go" ||
-     ! grep -q -F -- "${owner}events.TopicAcquireRuntimeCapabilities" "internal/modules/blocks/$owner/biz/owner.go"; then
+     ! grep -q -F -- "${owner}events.TopicAcquireRuntimeCapabilities" "internal/modules/$owner_unit/biz/owner.go"; then
     echo "boundary contract violation: $owner Runtime capability owner contract is not defined and consumed" >&2
     exit 1
   fi
-  if ! grep -q -F -- "blocks/$owner/pkg/events" internal/modules/kernel/orchestrator/biz/prerequisite_event_adapter.go; then
+  if ! grep -q -F -- "$owner_unit/pkg/events" internal/modules/kernel/orchestrator/biz/prerequisite_event_adapter.go; then
     echo "boundary contract violation: Orchestrator prerequisite adapter does not import the $owner Runtime capability contract" >&2
     exit 1
   fi
@@ -1803,8 +1765,9 @@ fi
 # prerequisite values are outcome-specific detail. A parallel Feasible bool or
 # FailureFact would recreate ambiguous outcome/failure authority in every owner
 # adapter.
-for owner in decision file git llm mcp shell ssh web; do
-  capability_contract="internal/modules/blocks/$owner/pkg/events/runtime_capability.go"
+for owner_unit in kernel/governance blocks/file blocks/git blocks/llm blocks/mcp blocks/shell blocks/ssh blocks/web; do
+  owner="${owner_unit##*/}"
+  capability_contract="internal/modules/$owner_unit/pkg/events/runtime_capability.go"
   if ! grep -q -E -- '^type AcquireRuntimeCapabilitiesCommand runtimecontract\.RuntimeCapabilityAcquisitionRequest$' "$capability_contract"; then
     echo "boundary contract violation: $owner capability command must use the canonical owner-neutral request value" >&2
     exit 1
@@ -2673,7 +2636,7 @@ if grep -q -E -- "$forbidden_run_update_fields" <<<"$run_update_body"; then
 fi
 
 forbidden_decision_update_fields='(^|[[:space:]])(State|ResolvedAt|ResolvedBy|CreatedAt)([[:space:]]|$)'
-decision_update_body="$(struct_body internal/modules/blocks/decision/pkg/events/messages.go UpdateTicketCommand)"
+decision_update_body="$(struct_body internal/modules/kernel/governance/pkg/events/decision_messages.go UpdateTicketCommand)"
 if grep -q -E -- "$forbidden_decision_update_fields" <<<"$decision_update_body"; then
 	 echo "boundary contract violation: generic Decision update exposes lifecycle fields" >&2
 	 exit 1
@@ -2692,7 +2655,7 @@ for decision_pre_seal_regression in \
 done
 
 forbidden_approval_update_fields='(^|[[:space:]])(State|ResolvedAt|ResolvedBy|CreatedAt)([[:space:]]|$)'
-approval_update_body="$(struct_body internal/modules/blocks/approval/pkg/events/messages.go UpdateApprovalCommand)"
+approval_update_body="$(struct_body internal/modules/kernel/governance/pkg/events/approval_messages.go UpdateApprovalCommand)"
 if grep -q -E -- "$forbidden_approval_update_fields" <<<"$approval_update_body"; then
 	 echo "boundary contract violation: generic Approval update exposes lifecycle fields" >&2
 	 exit 1
@@ -3165,16 +3128,15 @@ if ! grep -q -E -- 'RuntimeTerminalDeliveryIdentity' <<<"$terminal_delivery_fact
   echo "boundary contract violation: Runtime terminal delivery fact must preserve sealed identity, source owner and causation" >&2
   exit 1
 fi
-if grep -q -E -- '^type MemorySearchQuery struct' internal/pkg/workorchmanagementcontract/definition.go ||
+if grep -q -E -- '^type MemorySearchQuery struct' internal/pkg/workorchdefinitioncontract/definition.go ||
    grep -q -E -- '^type ReadWorkspaceRuntimeViewRequest struct' internal/pkg/workorchport/workspace_runtime_view.go; then
   echo "boundary contract violation: application ports must use canonical owner-neutral query values without parallel request DTOs" >&2
   exit 1
 fi
 runtime_view_command_shape="$(sed -n '/^type ReadWorkspaceRuntimeViewCommand struct {/,/^}/p' internal/modules/application/workorchd/pkg/events/messages.go)"
-memory_search_command_shape="$(sed -n '/^type CLIMemorySearchCommand struct {/,/^}/p' internal/modules/application/workorchd/pkg/events/cli_contracts.go)"
-if ! grep -q -E -- 'Query[[:space:]]+workorchquerycontract\.WorkspaceRuntimeViewQuery' <<<"$runtime_view_command_shape" ||
-   ! grep -q -E -- 'Query[[:space:]]+workorchquerycontract\.MemorySearchQuery' <<<"$memory_search_command_shape"; then
-  echo "boundary contract violation: workorchd owner commands must wrap canonical query values" >&2
+if ! grep -q -E -- 'Query[[:space:]]+(workorch)?projectioncontract\.WorkspaceRuntimeViewQuery' <<<"$runtime_view_command_shape" ||
+   ! grep -q -E -- 'SearchMemories\(ctx context\.Context, query MemorySearchQuery\)' internal/pkg/workorchprojectioncontract/read_views.go; then
+  echo "boundary contract violation: workorchd owner commands and ReadViews must wrap canonical query values" >&2
   exit 1
 fi
 if ! grep -q -E -- 'projectioncontract\.RunSnapshotOf\[appmodelcore\.Workspace, appmodelcore\.Run\]' internal/modules/application/workorchd/biz/appservice/readmodelcore/snapshot_state.go ||
@@ -3415,7 +3377,7 @@ fi
 # isomorphic struct plus field-by-field mappers inside the same owner.
 duplicate_owner_dto_matches="$({
   grep -Hn -E '^type (Goal|DoD) struct' internal/modules/kernel/workspace/pkg/events/messages.go || true
-  grep -Hn -E '^type (MemoryRecallHit|MemoryRecallSelectionScore) struct' internal/modules/blocks/memory/pkg/events/messages.go || true
+  grep -Hn -E '^type (MemoryRecallHit|MemoryRecallSelectionScore) struct' internal/modules/blocks/catalog/pkg/events/memory_messages.go || true
   grep -Hn -E '^type ProviderUsageData struct' internal/modules/blocks/llm/pkg/events/messages.go || true
 	grep -Hn -E '^type ProviderUsage(View)? struct' \
 		internal/modules/blocks/llm/pkg/models/*.go \
@@ -3493,12 +3455,12 @@ duplicate_owner_dto_matches="$({
 	grep -Hn -E '^type (WorkspaceSnapshot|RunSnapshot|RunObservability|WorkspaceExecutionActivation) struct' \
 		internal/modules/application/workorchd/biz/appservice/readmodelcore/*.go || true
 	grep -Hn -E '^[[:space:]]+(InternalDirectory|RuntimeState)[[:space:]]' \
-		internal/pkg/workorchprojectioncontract/*.go || true
-	grep -Hn -E '^type (Workspace|Decision|Approval|EventStream|Governance|MCP|Memory|Orchestrator|Result|Run|Skill|Soul)Repositories[[:space:]]*=' \
+		internal/pkg/workorchprojectioncontract/*.go |
+		grep -v -F -- 'internal/pkg/workorchprojectioncontract/read_view_dtos.go:' || true
+	grep -Hn -E '^type (Catalog|Workspace|Decision|Approval|EventStream|Governance|Orchestrator|Result|Run)Repositories[[:space:]]*=' \
 		internal/pkg/workorchdeps/*.go || true
 	grep -Hn -E '^type (ApprovalEvidence|DecisionEvidence|Event)(ValueKind|Field|Value|Payload)[[:space:]]*=' \
-		internal/modules/blocks/approval/pkg/events/*.go \
-		internal/modules/blocks/decision/pkg/events/*.go \
+		internal/modules/kernel/governance/pkg/events/*.go \
 		internal/modules/blocks/eventstream/pkg/events/*.go || true
   grep -Hn -E '^type (WorkspaceViewModel|WorkspaceViewModelSection) struct' internal/modules/application/workorchd/biz/appservice/readmodelcore/*.go || true
   grep -Hn -E '^type Repository(Configuration|Config) struct' \
@@ -3519,7 +3481,7 @@ EOF
   exit 1
 fi
 
-if [[ -d internal/modules/blocks/approval/pkg/contracts || -d internal/modules/blocks/decision/pkg/contracts ]]; then
+if [[ -d internal/modules/kernel/governance/pkg/contracts ]]; then
 	echo "boundary contract violation: owner-local Approval/Decision use-case inputs must stay under biz, not public pkg/contracts" >&2
 	exit 1
 fi
@@ -3542,8 +3504,8 @@ for owner_messages in \
 	fi
 done
 
-mcp_create_capability_shape="$(sed -n '/^type CreateCapabilityCommand struct {/,/^}/p' internal/modules/blocks/mcpregistry/pkg/events/messages.go)"
-if grep -q -F -- 'mcpmodel.Capability' <<<"$mcp_create_capability_shape" ||
+mcp_create_capability_shape="$(sed -n '/^type CreateCapabilityCommand struct {/,/^}/p' internal/modules/blocks/catalog/pkg/events/mcp_messages.go)"
+if grep -q -F -- 'catalogmodel.Capability' <<<"$mcp_create_capability_shape" ||
 	grep -q -E -- '(^|[[:space:]])Status[[:space:]]' <<<"$mcp_create_capability_shape"; then
   echo "boundary contract violation: MCP capability commands must carry configuration intent, not the owner entity or lifecycle status" >&2
   exit 1
@@ -3555,7 +3517,7 @@ for required_field in CapabilityID ServerID Kind Name Schema Enabled; do
 	fi
 done
 
-if grep -q -E -- '^type MCPCommandResult struct' internal/modules/blocks/mcpregistry/pkg/events/messages.go; then
+if grep -q -E -- '^type MCPCommandResult struct' internal/modules/blocks/catalog/pkg/events/mcp_messages.go; then
 	echo "boundary contract violation: MCP Registry topics must use concrete result types, not MCPCommandResult" >&2
 	exit 1
 fi
@@ -3610,30 +3572,30 @@ mcp_result_shapes="$(sed -n \
 	-e '/^type GetCapabilityResult struct {/,/^}/p' \
 	-e '/^type ListCapabilitiesResult struct {/,/^}/p' \
 	-e '/^type UpdateCapabilityResult struct {/,/^}/p' \
-	internal/modules/blocks/mcpregistry/pkg/events/messages.go)"
-if ! grep -q -F -- 'mcpmodel.Capability' <<<"$mcp_result_shapes"; then
+	internal/modules/blocks/catalog/pkg/events/mcp_messages.go)"
+if ! grep -q -F -- 'catalogmodel.Capability' <<<"$mcp_result_shapes"; then
 	echo "boundary contract violation: MCP capability results must reuse the canonical owner value" >&2
 	exit 1
 fi
-if ! grep -q -F -- 'mcpmodel.CloneCapability' internal/modules/blocks/mcpregistry/biz/owner.go ||
-	! grep -q -F -- 'mcpmodel.CloneCapabilities' internal/modules/blocks/mcpregistry/biz/owner.go; then
+if ! grep -q -F -- 'catalogmodel.CloneCapability' internal/modules/blocks/catalog/biz/mcp_owner.go ||
+	! grep -q -F -- 'catalogmodel.CloneCapabilities' internal/modules/blocks/catalog/biz/mcp_owner.go; then
 	echo "boundary contract violation: MCP capability results must detach owner values in the handler" >&2
 	exit 1
 fi
 
-mcp_create_server_shape="$(sed -n '/^type CreateServerCommand struct {/,/^}/p' internal/modules/blocks/mcpregistry/pkg/events/messages.go)"
+mcp_create_server_shape="$(sed -n '/^type CreateServerCommand struct {/,/^}/p' internal/modules/blocks/catalog/pkg/events/mcp_messages.go)"
 if ! grep -q -E -- '^[[:space:]]*EnvironmentRefs[[:space:]]' <<<"$mcp_create_server_shape" ||
 	grep -q -E -- '^[[:space:]]*Env[[:space:]]' <<<"$mcp_create_server_shape"; then
 	echo "boundary contract violation: MCP Registry server commands must carry reference-only EnvironmentRefs" >&2
 	exit 1
 fi
-if ! grep -q -F -- 'repository.MCPRegistryRepository' internal/modules/blocks/mcpregistry/biz/owner.go ||
-	grep -q -E -- 'repository\.(MCPServerRepository|MCPCapabilityRepository)' internal/modules/blocks/mcpregistry/biz/owner.go; then
+if ! grep -q -F -- 'repository.MCPRegistryRepository' internal/modules/blocks/catalog/biz/mcp_owner.go ||
+	grep -q -E -- 'repository\.(MCPServerRepository|MCPCapabilityRepository)' internal/modules/blocks/catalog/biz/mcp_owner.go; then
 	echo "boundary contract violation: MCP Registry must use one aggregate CAS repository" >&2
 	exit 1
 fi
 
-management_entity_write_leaks="$(grep -RIn -E 'func .*\b(cmd|req|s|cap) \*?workorchmanagementcontract\.(Soul|Skill|MCPServer|MCPCapability)\b' \
+management_entity_write_leaks="$(grep -RIn -E 'func .*\b(cmd|req|s|cap) \*?workorchdefinitioncontract\.(Soul|Skill|MCPServer|MCPCapability)\b' \
 	internal/pkg/workorchclient \
 	internal/modules/application/workorchd/biz/appservice \
 	internal/modules/application/workorchd/service/server \
@@ -3705,24 +3667,26 @@ fi
 duplicate_query_contracts="$(
 	grep -R -Hn -E '^type (MemorySearchQuery|MemoryRecallTraceQuery|AutoGovernanceTraceQuery|EventRecordQuery) struct' \
 		internal/pkg/repository \
-		internal/modules/blocks/memory/pkg/events \
+		internal/modules/blocks/catalog/pkg/events \
 		internal/modules/blocks/eventstream/pkg/events \
 		internal/modules/kernel/governance/pkg/events \
 		internal/modules/application/workorchd/biz/appservice/readmodelcore \
 		internal/pkg/workorchclient || true
 )"
 if [[ -n "$duplicate_query_contracts" ]]; then
-	echo "boundary contract violation: owner-neutral query DTOs must use internal/pkg/workorchquerycontract" >&2
+	echo "boundary contract violation: owner-neutral query DTOs must use internal/pkg/workorchprojectioncontract" >&2
 	echo "$duplicate_query_contracts" >&2
 	exit 1
 fi
 
 query_contract_violations="$(
 	grep -Hn -E 'internal/(modules|pkg/repository)|^type [A-Za-z0-9_]*(Command|Data|Result) struct|map\[string\](any|interface\{\})' \
-		internal/pkg/workorchquerycontract/*.go || true
+		internal/pkg/workorchprojectioncontract/query.go \
+		internal/pkg/workorchprojectioncontract/configuration.go \
+		internal/pkg/workorchprojectioncontract/record.go || true
 )"
 if [[ -n "$query_contract_violations" ]]; then
-	echo "boundary contract violation: workorchquerycontract must remain an owner-neutral pure value package" >&2
+	echo "boundary contract violation: workorchprojectioncontract query/config/record files must remain owner-neutral pure values" >&2
 	echo "$query_contract_violations" >&2
 	exit 1
 fi
@@ -3757,17 +3721,18 @@ duplicate_result_values="$(
 		internal/modules internal/pkg/workorchport internal/pkg/workorchprojectioncontract || true
 )"
 if [[ -n "$duplicate_result_values" ]]; then
-	echo "boundary contract violation: already-judged Result values must use internal/pkg/workorchresultcontract" >&2
+	echo "boundary contract violation: already-judged Result values must use internal/pkg/workorchruntimecontract" >&2
 	echo "$duplicate_result_values" >&2
 	exit 1
 fi
 
 result_contract_violations="$(
 	grep -Hn -E 'internal/modules|^type [A-Za-z0-9_]*(Command|Data|Result) struct|map\[string\](any|interface\{\})' \
-		internal/pkg/workorchresultcontract/*.go || true
+		internal/pkg/workorchruntimecontract/result.go \
+		internal/pkg/workorchruntimecontract/admission.go || true
 )"
 if [[ -n "$result_contract_violations" ]]; then
-	echo "boundary contract violation: workorchresultcontract must remain an owner-neutral pure value package" >&2
+	echo "boundary contract violation: workorchruntimecontract result/admission values must remain owner-neutral pure values" >&2
 	echo "$result_contract_violations" >&2
 	exit 1
 fi
@@ -5814,7 +5779,7 @@ if [[ "$resource_owner_backend_files" != "$expected_resource_owner_bundle_files"
 	exit 1
 fi
 if grep -R -n -E --include='*.go' --exclude='*_test.go' -- '^[[:space:]]+(Results|Artifacts|Tickets|Resolutions|Approvals|MemoryItems|MemoryRecallTraces|EventRecords|WorkspaceDeletions|WorkspacePurger)[[:space:]]+repository\.' \
-	internal/modules/blocks/{result,decision,approval,memory,eventstream}/biz | grep -q .; then
+	internal/modules/blocks/{result,catalog,eventstream}/biz internal/modules/kernel/governance/biz | grep -q .; then
 	echo "boundary contract violation: resource owner Biz Dependencies accept independently supplied repositories" >&2
 	exit 1
 fi
@@ -6017,5 +5982,9 @@ for regression in \
 		exit 1
 	fi
 done
+
+go run ./scripts/generate-runtime-value-ops.go -dir ./internal/pkg/workorchruntimecontract -output runtime_value_ops_generated.go -closure -check
+go run ./scripts/generate-runtime-value-ops.go -dir ./internal/pkg/workorchdefinitioncontract -output definition_value_ops_generated.go -closure -check
+go run ./scripts/generate-runtime-value-ops.go -dir ./internal/pkg/workorchprojectioncontract -output projection_value_ops_generated.go -closure -check
 
 echo "boundary contract verification passed"

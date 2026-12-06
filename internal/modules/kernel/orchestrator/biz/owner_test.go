@@ -15,10 +15,10 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -755,7 +755,7 @@ func TestStopWaitsForQueuedDecisionEvidenceHandlerBeforeClearingDependencies(t *
 	module.evidenceRecords = blocking
 	event := magicevent.NewEventWithContext(
 		orchestratorevents.TopicOrchestratorCommandRecordDecisionEvidence,
-		decisioncommon.ModuleID,
+		governancecommon.ModuleID,
 		ModuleID,
 		magicevent.NewHeader(),
 		context.Background(),
@@ -847,7 +847,7 @@ func TestStopWaitsForQueuedRuntimeGovernanceTicketHandlerBeforeClearingDependenc
 	module := newTestBiz(owner, hub, nil)
 	event := magicevent.NewEventWithContext(
 		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceTicket,
-		decisioncommon.ModuleID,
+		governancecommon.ModuleID,
 		ModuleID,
 		magicevent.NewHeader(),
 		context.Background(),

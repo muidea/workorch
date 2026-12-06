@@ -9,8 +9,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -136,44 +135,44 @@ func (c *Client) GetWorkspaceRuntimeView(ctx context.Context, id string, activit
 }
 
 // ListGoals returns goals for a workspace.
-func (c *Client) ListGoals(ctx context.Context, workspaceID string) ([]workorchmanagementcontract.Goal, error) {
+func (c *Client) ListGoals(ctx context.Context, workspaceID string) ([]workorchdefinitioncontract.Goal, error) {
 	resp, err := c.do(ctx, "GET", fmt.Sprintf("/api/v1/workorch/workspaces/%s/goals", escapePath(workspaceID)), nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeEnvelopeSlice[workorchmanagementcontract.Goal](resp, "goals")
+	return decodeEnvelopeSlice[workorchdefinitioncontract.Goal](resp, "goals")
 }
 
 // GetGoal returns a single goal scoped to a workspace.
-func (c *Client) GetGoal(ctx context.Context, workspaceID string, goalID string) (*workorchmanagementcontract.Goal, error) {
+func (c *Client) GetGoal(ctx context.Context, workspaceID string, goalID string) (*workorchdefinitioncontract.Goal, error) {
 	resp, err := c.do(ctx, "GET", fmt.Sprintf("/api/v1/workorch/workspaces/%s/goals/%s", escapePath(workspaceID), escapePath(goalID)), nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeEnvelope[workorchmanagementcontract.Goal](resp, "goal")
+	return decodeEnvelope[workorchdefinitioncontract.Goal](resp, "goal")
 }
 
 // ListDoDs returns DoDs for a workspace.
-func (c *Client) ListDoDs(ctx context.Context, workspaceID string) ([]workorchmanagementcontract.DoD, error) {
+func (c *Client) ListDoDs(ctx context.Context, workspaceID string) ([]workorchdefinitioncontract.DoD, error) {
 	resp, err := c.do(ctx, "GET", fmt.Sprintf("/api/v1/workorch/workspaces/%s/dods", escapePath(workspaceID)), nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeEnvelopeSlice[workorchmanagementcontract.DoD](resp, "dods")
+	return decodeEnvelopeSlice[workorchdefinitioncontract.DoD](resp, "dods")
 }
 
 // GetDoD returns a single workorchmanagementcontract.DoD scoped to a workspace.
-func (c *Client) GetDoD(ctx context.Context, workspaceID string, dodID string) (*workorchmanagementcontract.DoD, error) {
+func (c *Client) GetDoD(ctx context.Context, workspaceID string, dodID string) (*workorchdefinitioncontract.DoD, error) {
 	resp, err := c.do(ctx, "GET", fmt.Sprintf("/api/v1/workorch/workspaces/%s/dods/%s", escapePath(workspaceID), escapePath(dodID)), nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeEnvelope[workorchmanagementcontract.DoD](resp, "dod")
+	return decodeEnvelope[workorchdefinitioncontract.DoD](resp, "dod")
 }
 
 // ResumeWorkspaceExecution returns the exact synchronous Workspace-owner
 // admission for either HTTP 202 acceptance or HTTP 409 owner rejection.
-func (c *Client) ResumeWorkspaceExecution(ctx context.Context, workspaceID string, req *workorchmanagementcontract.WorkspaceExecutionCommandRequest) (*runtimecontract.RuntimeExecutionIntentAdmission, error) {
+func (c *Client) ResumeWorkspaceExecution(ctx context.Context, workspaceID string, req *workorchdefinitioncontract.WorkspaceExecutionCommandRequest) (*runtimecontract.RuntimeExecutionIntentAdmission, error) {
 	path := fmt.Sprintf("/api/v1/workorch/workspaces/%s/execution-activations", escapePath(workspaceID))
 	resp, err := c.send(ctx, http.MethodPost, path, req)
 	if err != nil {
@@ -184,7 +183,7 @@ func (c *Client) ResumeWorkspaceExecution(ctx context.Context, workspaceID strin
 	}
 	defer resp.Body.Close()
 	var response struct {
-		executioncontract.WorkspaceExecutionAdmissionResponse
+		runtimecontract.WorkspaceExecutionAdmissionResponse
 		Code  string `json:"code"`
 		Stage string `json:"stage"`
 	}

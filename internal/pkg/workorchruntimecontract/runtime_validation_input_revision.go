@@ -16,7 +16,7 @@ func cloneRuntimeInputRecipe(r *RuntimeValidationRecipe) *RuntimeValidationRecip
 	if r == nil {
 		return nil
 	}
-	c := cloneRuntimeValidationRecipeRaw(*r)
+	c := genCloneRuntimeValidationRecipe(*r)
 	return &c
 }
 

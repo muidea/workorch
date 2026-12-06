@@ -8,13 +8,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspacecore"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type CreateWorkspaceViewRequest struct {
 	RepositoryBackend  string
 	RepositoryDataDir  string
-	Command            workorchmanagementcontract.WorkspaceCreateRequest
+	Command            workorchdefinitioncontract.WorkspaceCreateRequest
 	MaxConflictRetries int
 }
 

@@ -15,6 +15,7 @@ func TestRuntimeValidationOutputQueryRejectsInvalidIngressBeforeOwnerIO(t *testi
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(context.Background()) })
 	owner := newTestBiz(newRuntimeTestOwner(), hub, nil)
+	view := owner.ReadView()
 	observer := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleShell, hub)
 	calls := 0
 	if err := observer.Subscribe(shellevents.TopicQueryRuntimeValidationRawOutput, func(_ magicevent.Event, result magicevent.Result) {
@@ -33,43 +34,53 @@ func TestRuntimeValidationOutputQueryRejectsInvalidIngressBeforeOwnerIO(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrongStream := command
-	wrongStream.Stream = "combined"
-	wrongExecution := command
-	wrongExecution.DispatchID = "other-dispatch"
 	for _, test := range []struct {
-		name string
-		ctx  context.Context
-		data any
+		name              string
+		ctx               context.Context
+		dispatchID        string
+		stream            string
+		sourceReceiptHash string
 	}{
-		{"wrong DTO", context.Background(), shellevents.QueryRuntimeValidationRawOutputCommand{}},
-		{"workspace conflict", conflict, command},
-		{"unsupported stream", context.Background(), wrongStream},
-		{"execution scope drift", context.Background(), wrongExecution},
+		{"nil context", nil, command.DispatchID, command.Stream, command.SourceReceiptHash},
+		{"workspace conflict", conflict, command.DispatchID, command.Stream, command.SourceReceiptHash},
+		{"unsupported stream", context.Background(), command.DispatchID, "combined", command.SourceReceiptHash},
+		{"execution scope drift", context.Background(), "other-dispatch", command.Stream, command.SourceReceiptHash},
+		{"missing receipt hash", context.Background(), command.DispatchID, command.Stream, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			event := magicevent.NewEventWithContext(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, orchestratorevents.RuntimeValidationOutputReadSource, orchestratorevents.CommandDestination, magicevent.NewHeader(), test.ctx, test.data)
-			result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
-			owner.handleRuntimeValidationOutput(event, result)
-			if result.Error() == nil || calls != 0 {
+			if _, err := view.ReadRuntimeValidationOutput(
+				test.ctx,
+				command.WorkspaceID,
+				command.RunID,
+				test.dispatchID,
+				command.OperationID,
+				command.ExecutionKey,
+				command.Fence,
+				test.sourceReceiptHash,
+				command.StageID,
+				test.stream,
+				command.Offset,
+				0,
+			); err == nil || calls != 0 {
 				t.Fatal("invalid ingress reached capability owner")
 			}
 		})
 	}
-	for _, source := range []string{"", "workorchd", runtimecontract.RuntimeModuleFile, runtimecontract.RuntimeModuleShell, ModuleID} {
-		event := magicevent.NewEventWithContext(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, source, orchestratorevents.CommandDestination, magicevent.NewHeader(), context.Background(), command)
-		result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
-		owner.handleRuntimeValidationOutput(event, result)
-		if result.Error() == nil || calls != 0 {
-			t.Fatalf("untrusted source %q reached restricted raw-output owner", source)
-		}
-	}
-	// Post must neither dereference a missing result nor perform a read.
-	event := magicevent.NewEventWithContext(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, orchestratorevents.RuntimeValidationOutputReadSource, orchestratorevents.CommandDestination, magicevent.NewHeader(), context.Background(), command)
-	owner.handleRuntimeValidationOutput(event, nil)
-	result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
-	owner.handleRuntimeValidationOutput(nil, result)
-	if result.Error() == nil || calls != 0 {
-		t.Fatal("nil ingress performed owner I/O")
+	var nilOwner *Biz
+	if _, err := nilOwner.ReadView().ReadRuntimeValidationOutput(
+		context.Background(),
+		command.WorkspaceID,
+		command.RunID,
+		command.DispatchID,
+		command.OperationID,
+		command.ExecutionKey,
+		command.Fence,
+		command.SourceReceiptHash,
+		command.StageID,
+		command.Stream,
+		command.Offset,
+		0,
+	); err == nil || calls != 0 {
+		t.Fatal("nil owner performed owner I/O")
 	}
 }

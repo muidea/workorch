@@ -3,16 +3,16 @@ package contextregistrycore
 import (
 	"strings"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
-func MapSkillHubStatusItem(item SkillHubStatusItem, scope string, workspaceID string, status SkillHubStatus, instruction string, metadata map[string]string) workorchmanagementcontract.Skill {
+func MapSkillHubStatusItem(item SkillHubStatusItem, scope string, workspaceID string, status SkillHubStatus, instruction string, metadata map[string]string) workorchdefinitioncontract.Skill {
 	sourceSkillID := strings.TrimSpace(item.SkillID)
 	if sourceSkillID == "" {
-		return workorchmanagementcontract.Skill{}
+		return workorchdefinitioncontract.Skill{}
 	}
-	ret := workorchmanagementcontract.Skill{
+	ret := workorchdefinitioncontract.Skill{
 		ID:           SkillHubSkillRef(scope, workspaceID, sourceSkillID),
 		Name:         FirstNonEmpty(metadata["name"], sourceSkillID),
 		Version:      FirstNonEmpty(item.Version, item.LocalVersion, item.RepoVersion, metadata["version"]),
@@ -50,12 +50,12 @@ func MapSkillHubStatusItem(item SkillHubStatusItem, scope string, workspaceID st
 		ManagedBy:        SkillManagedBySkillHub,
 		SourceSkillID:    sourceSkillID,
 	}
-	ret.ContentHash = workorchskillcontract.StableContentHash(skillContent(ret))
+	ret.ContentHash = workorchgovernancecontract.StableContentHash(skillContent(ret))
 	return ret
 }
 
-func skillContent(item workorchmanagementcontract.Skill) workorchskillcontract.Content {
-	return workorchskillcontract.Content{
+func skillContent(item workorchdefinitioncontract.Skill) workorchgovernancecontract.Content {
+	return workorchgovernancecontract.Content{
 		ID: item.ID, Name: item.Name, Version: item.Version, Description: item.Description,
 		TriggerRules: append([]string(nil), item.TriggerRules...), Instruction: item.Instruction,
 		ReferenceRefs: append([]string(nil), item.ReferenceRefs...), RequiredToolKinds: append([]string(nil), item.RequiredToolKinds...),
@@ -64,7 +64,7 @@ func skillContent(item workorchmanagementcontract.Skill) workorchskillcontract.C
 	}
 }
 
-func MapSkillHubStatusItemWithLocalInstruction(item SkillHubStatusItem, scope string, workspaceID string, status SkillHubStatus) workorchmanagementcontract.Skill {
+func MapSkillHubStatusItemWithLocalInstruction(item SkillHubStatusItem, scope string, workspaceID string, status SkillHubStatus) workorchdefinitioncontract.Skill {
 	instruction, metadata := ReadSkillHubInstructionAndMetadata(item)
 	return MapSkillHubStatusItem(item, scope, workspaceID, status, instruction, metadata)
 }

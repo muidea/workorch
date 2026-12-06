@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 )
 
 // DeriveRuntimeTerminalResultMaterialFromState 是 SM-4 唯一终态材料纯 compiler。
@@ -59,12 +58,12 @@ func DeriveRuntimeTerminalResultMaterialFromState(source RuntimeStateRecord) (Ru
 	}
 	accepted := outcome.Kind == TerminalOutcomeKindCompleted
 	terminalSummary := outcome.Summary
-	assessment := workorchresultcontract.DoDAssessment{Satisfied: accepted, Summary: terminalSummary}
+	assessment := DoDAssessment{Satisfied: accepted, Summary: terminalSummary}
 	evidenceRefs := runtimeTerminalEvidenceRefs(source.Facts)
 	artifactRefs := runtimeTerminalArtifactRefs(source.Facts)
-	goalCoverage := workorchresultcontract.DoDCoverage{Satisfied: true}
-	acceptanceDimensions := workorchresultcontract.DoDCoverage{Satisfied: true}
-	deliverableCoverage := workorchresultcontract.DoDCoverage{Satisfied: true}
+	goalCoverage := DoDCoverage{Satisfied: true}
+	acceptanceDimensions := DoDCoverage{Satisfied: true}
+	deliverableCoverage := DoDCoverage{Satisfied: true}
 	for _, fact := range source.Facts.Assessments {
 		switch fact.Scope {
 		case "goalCoverage":
@@ -77,7 +76,7 @@ func DeriveRuntimeTerminalResultMaterialFromState(source RuntimeStateRecord) (Ru
 			deliverableCoverage.Items = append(deliverableCoverage.Items, runtimeCoverageItem(fact))
 			deliverableCoverage.Satisfied = deliverableCoverage.Satisfied && fact.Disposition == AssessmentDispositionSatisfied
 		default:
-			assessment.Items = append(assessment.Items, workorchresultcontract.DoDAssessmentItem{
+			assessment.Items = append(assessment.Items, DoDAssessmentItem{
 				Item: fact.RequirementText, State: runtimeAssessmentState(fact.Disposition == AssessmentDispositionSatisfied), EvidenceRefs: append([]string(nil), fact.EvidenceRefs...),
 				FailureReason: runtimeAssessmentFailureReason(fact),
 			})
@@ -98,7 +97,7 @@ func DeriveRuntimeTerminalResultMaterialFromState(source RuntimeStateRecord) (Ru
 		Title: "Runtime 验收结果", Summary: terminalSummary,
 		SourceType: RuntimeTerminalResultSourceTypeDoDAssessment, SourceRef: source.Decision.AuthoritySnapshot.ID,
 		EvidenceRefs: evidenceRefs, ArtifactRefs: artifactRefs, DoDAssessment: assessment,
-		SummaryDetail: workorchresultcontract.ResultSummary{GoalOutcome: terminalSummary, EvidenceRefs: append([]string(nil), evidenceRefs...), ArtifactRefs: append([]common.ArtifactID(nil), artifactRefs...)},
+		SummaryDetail: ResultSummary{GoalOutcome: terminalSummary, EvidenceRefs: append([]string(nil), evidenceRefs...), ArtifactRefs: append([]common.ArtifactID(nil), artifactRefs...)},
 	}
 	item.RuntimeCloseout = runtimeResultCloseout(source, outcome, accepted, evidenceRefs, ownerSet)
 	runtimeCompleteResultFeedback(&item, source)
@@ -622,8 +621,8 @@ func runtimeTerminalStringsFromSet(values map[string]struct{}) []string {
 	return ret
 }
 
-func runtimeCoverageItem(fact RuntimeAssessmentFact) workorchresultcontract.DoDCoverageItem {
-	return workorchresultcontract.DoDCoverageItem{
+func runtimeCoverageItem(fact RuntimeAssessmentFact) DoDCoverageItem {
+	return DoDCoverageItem{
 		ID: fact.RequirementID, Item: fact.RequirementText, Requirement: fact.RequirementText,
 		State: runtimeAssessmentState(fact.Disposition == AssessmentDispositionSatisfied), EvidenceRefs: append([]string(nil), fact.EvidenceRefs...),
 	}

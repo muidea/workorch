@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -88,7 +88,7 @@ func TestCLIWorkspaceMappingRoundTripClonesDefaultLLMSelection(t *testing.T) {
 }
 
 func TestCLITemplateMappingRoundTripIsStableAndDetached(t *testing.T) {
-	template := workorchmanagementcontract.WorkspaceTemplate{
+	template := workorchdefinitioncontract.WorkspaceTemplate{
 		ID: "template-a", Name: "Template A", GoalText: "goal", DoDItems: []string{"one", "two"},
 		SoulBindings:     map[string]string{"validation": "soul-v", "execution": "soul-e"},
 		ContextHints:     map[string]any{"language": "go"},
@@ -136,12 +136,12 @@ func TestCLIWorkspaceSnapshotMappingRoundTripAndNilSemantics(t *testing.T) {
 		AuthorityDiagnostics: []projectioncontract.GapDiagnostic{{Code: "authority", Message: "original"}},
 		ExecutionSections:    []projectioncontract.ExecutionSection{{ID: "section-1", ActualEvidenceRefs: []string{"evidence-1"}}},
 		Goals:                nil,
-		DoDs:                 []workorchmanagementcontract.DoD{},
+		DoDs:                 []workorchdefinitioncontract.DoD{},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{
 			ID: "memory-trace-1", TypeQuota: map[string]int{"semantic": 2, "episodic": 1},
 			CandidateMemoryIDs: []string{"memory-1"},
-			ModelID:            "embedding-model", ContextBudget: workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096},
-			SemanticRecall: &workorchmemorycontract.RecallSelectionEvidence{Policy: "semantic", Status: "degraded"}, FallbackFrom: "semantic_vector_search",
+			ModelID:            "embedding-model", ContextBudget: workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096},
+			SemanticRecall: &workorchgovernancecontract.RecallSelectionEvidence{Policy: "semantic", Status: "degraded"}, FallbackFrom: "semantic_vector_search",
 		}},
 	}
 	dto, err := SnapshotDTO(snapshot)
@@ -185,7 +185,7 @@ func TestCLIWorkspaceSnapshotMappingRoundTripAndNilSemantics(t *testing.T) {
 	if got, err := WorkspaceDTOs([]projectioncontract.Workspace{}); err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("empty workspace collection = %#v", got)
 	}
-	if got, err := TemplateDTOs([]workorchmanagementcontract.WorkspaceTemplate{}); err != nil || got == nil || len(got) != 0 {
+	if got, err := TemplateDTOs([]workorchdefinitioncontract.WorkspaceTemplate{}); err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("empty template collection = %#v", got)
 	}
 }
@@ -193,21 +193,17 @@ func TestCLIWorkspaceSnapshotMappingRoundTripAndNilSemantics(t *testing.T) {
 func TestWorkorchdCLIMapFreeMessageGraph(t *testing.T) {
 	for _, root := range []reflect.Type{
 		reflect.TypeOf(workorchdevents.CLIWorkspaceCreateCommand{}), reflect.TypeOf(workorchdevents.CLIWorkspaceCreateResult{}),
-		reflect.TypeOf(workorchdevents.CLIWorkspaceGetResult{}), reflect.TypeOf(workorchdevents.CLIWorkspaceListResult{}),
-		reflect.TypeOf(workorchdevents.CLIWorkspaceSnapshotResult{}), reflect.TypeOf(workorchdevents.ReadWorkspaceRuntimeViewResult{}),
+		reflect.TypeOf(workorchdevents.ReadWorkspaceRuntimeViewResult{}),
 		reflect.TypeOf(workorchdevents.CLIWorkspaceUpdateLLMSelectionResult{}),
 		reflect.TypeOf(workorchdevents.CLITemplateCreateCommand{}), reflect.TypeOf(workorchdevents.CLITemplateCreateResult{}),
-		reflect.TypeOf(workorchdevents.CLITemplateGetResult{}), reflect.TypeOf(workorchdevents.CLITemplateListResult{}),
 		reflect.TypeOf(workorchdevents.CLITemplateUpdateCommand{}), reflect.TypeOf(workorchdevents.CLITemplateUpdateResult{}),
 		reflect.TypeOf(workorchdevents.CLIMCPServerCreateCommand{}), reflect.TypeOf(workorchdevents.CLIMCPServerCreateResult{}),
-		reflect.TypeOf(workorchdevents.CLIMCPServerUpdateCommand{}), reflect.TypeOf(workorchdevents.CLIMCPServerListResult{}),
-		reflect.TypeOf(workorchdevents.CLIMCPCapabilityListResult{}),
+		reflect.TypeOf(workorchdevents.CLIMCPServerUpdateCommand{}), reflect.TypeOf(workorchdevents.CLIMCPServerUpdateResult{}),
 		reflect.TypeOf(workorchdevents.CLIArtifactInfo{}), reflect.TypeOf(workorchdevents.CLIArtifactContinuationInfo{}),
 		reflect.TypeOf(workorchdevents.CLIPatchInfo{}),
 		reflect.TypeOf(workorchdevents.CLITaskDecompositionInfo{}), reflect.TypeOf(workorchdevents.CLITaskPlanInfo{}),
 		reflect.TypeOf(workorchdevents.CLITaskProgressInfo{}), reflect.TypeOf(workorchdevents.CLIRepairLoopInfo{}),
 		reflect.TypeOf(workorchdevents.CLIStepViewInfo{}), reflect.TypeOf(workorchdevents.CLIGapBaselineInfo{}),
-		reflect.TypeOf(workorchdevents.CLIRunStatusResult{}),
 	} {
 		assertMapFreeMessageType(t, root, root.String(), map[reflect.Type]bool{})
 	}

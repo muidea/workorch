@@ -3,9 +3,9 @@ package events
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -71,8 +71,8 @@ type CLIWorkspaceSnapshotInfo struct {
 	TaskDecompositions      []CLITaskDecompositionInfo
 	TaskPlans               []CLITaskPlanInfo
 	ExecutionSections       []projectioncontract.ExecutionSection
-	Goals                   []workorchmanagementcontract.Goal
-	DoDs                    []workorchmanagementcontract.DoD
+	Goals                   []workorchdefinitioncontract.Goal
+	DoDs                    []workorchdefinitioncontract.DoD
 	Runs                    []projectioncontract.Run
 	Results                 []projectioncontract.Result
 	Artifacts               []CLIArtifactInfo
@@ -136,12 +136,12 @@ type CLIMemoryRecallTraceInfo struct {
 	CandidateMemoryIDs     []common.MemoryID
 	SelectedMemoryIDs      []common.MemoryID
 	ExcludedMemoryIDs      []common.MemoryID
-	TypeQuota              []workorchmemorycontract.TypeQuotaEntry
-	SelectionScores        []workorchmemorycontract.RecallSelectionScore
+	TypeQuota              []workorchgovernancecontract.TypeQuotaEntry
+	SelectionScores        []workorchgovernancecontract.RecallSelectionScore
 	RetrievedMemoryIDs     []common.MemoryID
-	RetrievedMemoryHits    []workorchmemorycontract.RecallHit
-	ContextBudget          workorchmemorycontract.RecallContextBudget
-	SemanticRecall         *workorchmemorycontract.RecallSelectionEvidence
+	RetrievedMemoryHits    []workorchgovernancecontract.RecallHit
+	ContextBudget          workorchgovernancecontract.RecallContextBudget
+	SemanticRecall         *workorchgovernancecontract.RecallSelectionEvidence
 	FallbackFrom           string
 	Reason                 string
 	OccurredAt             string

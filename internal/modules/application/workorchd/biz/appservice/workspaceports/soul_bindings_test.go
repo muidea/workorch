@@ -6,15 +6,28 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
 	workspaceeventmapping "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/eventmapping"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubCatalogSoulReadView struct {
+	workorchprojectioncontract.CatalogReadView
+	souls map[common.SoulID]workorchprojectioncontract.SoulRecord
+}
+
+func (s stubCatalogSoulReadView) GetSoul(_ context.Context, soulID common.SoulID) (workorchprojectioncontract.SoulRecord, error) {
+	item, ok := s.souls[soulID]
+	if !ok {
+		return workorchprojectioncontract.SoulRecord{}, common.ErrNotFound
+	}
+	return item.Clone(), nil
+}
 
 func TestWorkspaceSoulBindingsViewUsesOwnerPorts(t *testing.T) {
 	ctx := context.Background()
@@ -25,9 +38,9 @@ func TestWorkspaceSoulBindingsViewUsesOwnerPorts(t *testing.T) {
 		Title: "workspaceports soul bindings",
 		State: common.WorkspaceStateActive,
 	}
-	souls := map[common.SoulID]*soulmodel.Soul{}
+	souls := map[common.SoulID]workorchprojectioncontract.SoulRecord{}
 	for _, id := range []common.SoulID{"soul-default-port", "soul-execution-port"} {
-		souls[id] = &soulmodel.Soul{ID: id, Name: string(id), SoulMD: "# " + string(id)}
+		souls[id] = workorchprojectioncontract.SoulRecord{ID: id, Name: string(id), SoulMD: "# " + string(id)}
 	}
 	testHub.subscribe(workspaceevents.CommandDestination, workspaceevents.TopicWorkspaceCommandGet, func(any) (any, error) {
 		return workspaceevents.WorkspaceResult{Workspace: workspaceeventmapping.WorkspaceDTO(workspace)}, nil
@@ -38,16 +51,10 @@ func TestWorkspaceSoulBindingsViewUsesOwnerPorts(t *testing.T) {
 		workspace.SoulBindings = soulbinding.SoulIDMap(cmd.SoulBindings)
 		return workspaceevents.WorkspaceResult{Workspace: workspaceeventmapping.WorkspaceDTO(workspace)}, nil
 	})
-	testHub.subscribe(soulevents.CommandDestination, soulevents.TopicSoulCommandGet, func(data any) (any, error) {
-		cmd := data.(soulevents.GetSoulCommand)
-		item := souls[cmd.SoulID]
-		if item == nil {
-			return nil, common.ErrNotFound
-		}
-		return soulevents.GetSoulResult{Soul: item}, nil
-	})
+	workorchdeps.RegisterCatalogReadView(testHub.raw, stubCatalogSoulReadView{souls: souls})
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(testHub.raw) })
 
-	updated, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchmanagementcontract.WorkspaceSoulBindings{
+	updated, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchdefinitioncontract.WorkspaceSoulBindings{
 		DefaultSoulID: " soul-default-port ",
 		Bindings: map[string]string{
 			appmodelcore.SoulBindingStageExecution: " soul-execution-port ",
@@ -80,16 +87,15 @@ func TestUpdateWorkspaceSoulBindingsViewRejectsInvalidInput(t *testing.T) {
 	testHub.subscribe(workspaceevents.CommandDestination, workspaceevents.TopicWorkspaceCommandGet, func(any) (any, error) {
 		return workspaceevents.WorkspaceResult{Workspace: workspaceeventmapping.WorkspaceDTO(workspace)}, nil
 	})
-	testHub.subscribe(soulevents.CommandDestination, soulevents.TopicSoulCommandGet, func(any) (any, error) {
-		return nil, common.ErrNotFound
-	})
+	workorchdeps.RegisterCatalogReadView(testHub.raw, stubCatalogSoulReadView{})
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(testHub.raw) })
 
-	if _, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchmanagementcontract.WorkspaceSoulBindings{
+	if _, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchdefinitioncontract.WorkspaceSoulBindings{
 		Bindings: map[string]string{"not-a-stage": "soul-missing"},
 	}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("invalid stage err = %v, want ErrInvalidArgument", err)
 	}
-	if _, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchmanagementcontract.WorkspaceSoulBindings{
+	if _, err := UpdateWorkspaceSoulBindingsView(ctx, testHub.raw, string(workspaceID), workorchdefinitioncontract.WorkspaceSoulBindings{
 		DefaultSoulID: "soul-missing",
 	}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing soul err = %v, want ErrNotFound", err)

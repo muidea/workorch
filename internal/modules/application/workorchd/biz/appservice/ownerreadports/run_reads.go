@@ -4,11 +4,11 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
-
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
+	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 func ReadRunByOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) (*runmodel.Run, error) {
@@ -18,6 +18,13 @@ func ReadRunByOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
 	if workspaceID != "" {
 		return ReadRunByWorkspaceOwnerCommand(ctx, hub, workspaceID, runID)
+	}
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Run != nil {
+		item, readErr := views.Run.GetRun(ctx, "", runID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return runevents.RunModelFromRecord(item), nil
 	}
 	event := magicevent.NewEventWithContext(runevents.TopicRunCommandGet, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), ctx, runevents.GetRunCommand{RunID: runID})
 	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandGet, "run", string(runID), "", runID, "")
@@ -36,6 +43,13 @@ func ReadRunByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, wor
 		return nil, common.ErrInvalidArgument
 	}
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Run != nil {
+		item, readErr := views.Run.GetRun(commandCtx, workspaceID, runID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return runevents.RunModelFromRecord(item), nil
+	}
 	event := magicevent.NewEventWithContext(runevents.TopicRunCommandGet, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.GetRunCommand{WorkspaceID: workspaceID, RunID: runID})
 	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandGet, "run", string(runID), workspaceID, runID, "")
 	response, err := ownerevent.Run[runevents.GetRunResult](hub.Send(event), runevents.TopicRunCommandGet)
@@ -51,9 +65,17 @@ func ReadRunByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, wor
 func ListRunsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*runmodel.Run, error) {
 	return listRunsByOwnerCommand(ctx, hub)
 }
+
 func listRunsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*runmodel.Run, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
+	}
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Run != nil {
+		items, readErr := views.Run.ListRuns(ctx)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return runevents.RunModelsFromRecords(items), nil
 	}
 	event := magicevent.NewEventWithContext(runevents.TopicRunCommandList, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), ctx, runevents.ListRunsCommand{})
 	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandList, "run", "all", "", "", "")
@@ -73,6 +95,13 @@ func listRunsByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, wo
 		return nil, common.ErrInvalidArgument
 	}
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Run != nil {
+		items, readErr := views.Run.ListRunsByWorkspace(commandCtx, workspaceID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return runevents.RunModelsFromRecords(items), nil
+	}
 	event := magicevent.NewEventWithContext(runevents.TopicRunCommandListByWorkspace, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.ListRunsByWorkspaceCommand{WorkspaceID: workspaceID})
 	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandListByWorkspace, "workspace", string(workspaceID), workspaceID, "", "")
 	response, err := ownerevent.Run[runevents.ListRunsByWorkspaceResult](hub.Send(event), runevents.TopicRunCommandListByWorkspace)
@@ -91,6 +120,7 @@ func ListCompactRunsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]r
 	response, err := ownerevent.Run[runevents.ListRunsResult](hub.Send(event), runevents.TopicRunCommandList)
 	return response.Inventory, err
 }
+
 func ListCompactRunsByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, workspaceID common.WorkspaceID) ([]runmodel.RunInventoryItem, error) {
 	if hub == nil || workspaceID == "" {
 		return nil, common.ErrInvalidArgument

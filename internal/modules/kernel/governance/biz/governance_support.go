@@ -8,7 +8,7 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -128,7 +128,7 @@ func compactUniqueStrings(items []string) []string {
 	return ret
 }
 
-func (s *Service) loadGoalAndDoD(ctx context.Context, goalID common.GoalID, dodID common.DoDID) (*workspace.Goal, *workspace.DoD, error) {
+func (s *Biz) loadGoalAndDoD(ctx context.Context, goalID common.GoalID, dodID common.DoDID) (*workspace.Goal, *workspace.DoD, error) {
 	if s == nil || s.workspaceDefs == nil {
 		return nil, nil, common.ErrInvalidArgument
 	}
@@ -151,7 +151,7 @@ func (s *Service) loadGoalAndDoD(ctx context.Context, goalID common.GoalID, dodI
 	return goal, dod, nil
 }
 
-func (s *Service) loadMemoryItems(ctx context.Context, workspaceID common.WorkspaceID) ([]*memorymodel.MemoryItem, error) {
+func (s *Biz) loadMemoryItems(ctx context.Context, workspaceID common.WorkspaceID) ([]*memorymodel.MemoryItem, error) {
 	if s == nil || s.memoryItems == nil || workspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -162,7 +162,7 @@ func (s *Service) loadMemoryItems(ctx context.Context, workspaceID common.Worksp
 	return items, nil
 }
 
-func (s *Service) publishGovernanceEvent(ctx context.Context, topic string, trace *governancemodel.AutoGovernanceTrace, escalationReason string) error {
+func (s *Biz) publishGovernanceEvent(ctx context.Context, topic string, trace *governancemodel.AutoGovernanceTrace, escalationReason string) error {
 	if s == nil || s.EventHub() == nil || trace == nil {
 		return nil
 	}

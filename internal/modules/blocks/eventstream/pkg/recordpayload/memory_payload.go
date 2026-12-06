@@ -3,7 +3,7 @@ package recordpayload
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 type MemoryPayloadData struct {
@@ -27,7 +27,7 @@ type MemoryRecallPayloadData struct {
 	ProviderID         string
 	Operation          string
 	RetrievedMemoryIDs []common.MemoryID
-	SelectionEvidence  *workorchmemorycontract.RecallSelectionEvidence
+	SelectionEvidence  *workorchgovernancecontract.RecallSelectionEvidence
 	Reason             string
 }
 
@@ -69,7 +69,7 @@ func (data MemoryRecallPayloadData) EventPayload() workorcheventpayload.Payload 
 	return workorcheventpayload.New(fields...)
 }
 
-func recallSelectionEvidencePayload(input workorchmemorycontract.RecallSelectionEvidence) workorcheventpayload.Payload {
+func recallSelectionEvidencePayload(input workorchgovernancecontract.RecallSelectionEvidence) workorcheventpayload.Payload {
 	value := input.Normalized()
 	fields := []workorcheventpayload.Field{
 		workorcheventpayload.StringField(PayloadKeyPolicy, value.Policy),
@@ -118,7 +118,7 @@ func objectArrayField(name string, payloads []workorcheventpayload.Payload) work
 	return workorcheventpayload.Field{Name: name, Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: values}}
 }
 
-func typeQuotaPayloads(values []workorchmemorycontract.TypeQuotaEntry) []workorcheventpayload.Payload {
+func typeQuotaPayloads(values []workorchgovernancecontract.TypeQuotaEntry) []workorcheventpayload.Payload {
 	ret := make([]workorcheventpayload.Payload, 0, len(values))
 	for _, value := range values {
 		ret = append(ret, workorcheventpayload.New(workorcheventpayload.StringField("type", value.Type), workorcheventpayload.IntField("quota", int64(value.Quota))))
@@ -126,7 +126,7 @@ func typeQuotaPayloads(values []workorchmemorycontract.TypeQuotaEntry) []workorc
 	return ret
 }
 
-func selectionScorePayloads(values []workorchmemorycontract.RecallSelectionScore) []workorcheventpayload.Payload {
+func selectionScorePayloads(values []workorchgovernancecontract.RecallSelectionScore) []workorcheventpayload.Payload {
 	ret := make([]workorcheventpayload.Payload, 0, len(values))
 	for _, value := range values {
 		ret = append(ret, workorcheventpayload.New(workorcheventpayload.StringField("id", string(value.ID)), workorcheventpayload.IntField("score", int64(value.Score)), workorcheventpayload.StringField(PayloadKeyReason, value.Reason)))
@@ -134,7 +134,7 @@ func selectionScorePayloads(values []workorchmemorycontract.RecallSelectionScore
 	return ret
 }
 
-func recallHitPayloads(values []workorchmemorycontract.RecallHit) []workorcheventpayload.Payload {
+func recallHitPayloads(values []workorchgovernancecontract.RecallHit) []workorcheventpayload.Payload {
 	ret := make([]workorcheventpayload.Payload, 0, len(values))
 	for _, value := range values {
 		ret = append(ret, workorcheventpayload.New(

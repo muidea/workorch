@@ -5,22 +5,19 @@ import (
 	"errors"
 	"testing"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-type governanceTraceReaderFunc func(context.Context, workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error)
+type governanceTraceReaderFunc func(context.Context, workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error)
 
-func (fn governanceTraceReaderFunc) List(ctx context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+func (fn governanceTraceReaderFunc) List(ctx context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
 	return fn(ctx, query)
 }
 
@@ -29,40 +26,38 @@ func TestDecisionPageProjectsResolutionAndAutoGovernance(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	hub := testHub.rawHub
 	workspaceID := common.WorkspaceID("ws-governance-read")
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandListTicketsByWS, func(data any) any {
-		cmd, ok := data.(decisionevents.ListTicketsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListTicketsByWorkspaceCommand", data)
+	testHub.readView().listTicketsByWorkspace = func(_ context.Context, gotWS common.WorkspaceID) ([]workorchprojectioncontract.GovernanceTicketRecord, error) {
+		if gotWS != workspaceID {
+			t.Fatalf("workspace = %q, want %s", gotWS, workspaceID)
 		}
-		if cmd.WorkspaceID != workspaceID {
-			t.Fatalf("command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
-		}
-		item := &decisionmodel.Ticket{
-			ID:          "ticket-001",
-			WorkspaceID: workspaceID,
-			RunID:       "run-001",
-			State:       common.DecisionTicketStateResolved,
-			CreatedAt:   "2026-06-05T01:00:00Z",
-		}
-		return decisionevents.ListTicketsByWorkspaceResult{Tickets: []*decisionmodel.Ticket{item}, NextCursor: decisionevents.TicketCursor(item)}
-	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetResolution, func(data any) any {
-		cmd, ok := data.(decisionevents.GetResolutionCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want GetResolutionCommand", data)
-		}
-		if cmd.TicketID != "ticket-001" {
-			t.Fatalf("command ticket = %q, want ticket-001", cmd.TicketID)
-		}
-		return decisionevents.GetResolutionResult{
-			Resolution: &decisionmodel.Resolution{
-				ID:       "resolution-001",
-				TicketID: common.TicketID("ticket-001"),
-				Type:     "provide_missing_info",
+		return ticketRecordsForTest([]*governancemodel.Ticket{
+			{
+				ID:          "ticket-001",
+				WorkspaceID: workspaceID,
+				RunID:       "run-001",
+				State:       common.DecisionTicketStateResolved,
+				CreatedAt:   "2026-06-05T01:00:00Z",
 			},
+			{
+				ID:          "ticket-002",
+				WorkspaceID: workspaceID,
+				RunID:       "run-001",
+				State:       common.DecisionTicketStateOpen,
+				CreatedAt:   "2026-06-05T01:00:01Z",
+			},
+		}), nil
+	}
+	testHub.readView().getResolution = func(_ context.Context, _ common.WorkspaceID, ticketID common.TicketID) (workorchprojectioncontract.GovernanceResolutionRecord, error) {
+		if ticketID != "ticket-001" {
+			t.Fatalf("ticket = %q, want ticket-001", ticketID)
 		}
-	})
-	traces := governanceTraceReaderFunc(func(_ context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+		return workorchprojectioncontract.GovernanceResolutionRecord{
+			ID:       "resolution-001",
+			TicketID: common.TicketID("ticket-001"),
+			Type:     "provide_missing_info",
+		}, nil
+	}
+	traces := governanceTraceReaderFunc(func(_ context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
 		if query.ItemType != "ticket" || query.ItemID != "ticket-001" {
 			t.Fatalf("trace query = %+v, want ticket-001", query)
 		}
@@ -78,7 +73,7 @@ func TestDecisionPageProjectsResolutionAndAutoGovernance(t *testing.T) {
 		}}, nil
 	})
 
-	page, err := DecisionPage(ctx, hub, traces, workorchquerycontract.RunResourcePageQuery{WorkspaceID: workspaceID, Limit: 10})
+	page, err := DecisionPage(ctx, hub, traces, workorchprojectioncontract.RunResourcePageQuery{WorkspaceID: workspaceID, Limit: 1})
 	if err != nil {
 		t.Fatalf("DecisionPage err = %v", err)
 	}
@@ -92,8 +87,8 @@ func TestDecisionPageProjectsResolutionAndAutoGovernance(t *testing.T) {
 	if item.AutoGovernance == nil || item.AutoGovernance.TraceID != "trace-001" {
 		t.Fatalf("auto governance = %+v, want trace-001", item.AutoGovernance)
 	}
-	if page.Limit != 10 || page.NextCursorAfterID != string(workspaceID)+"\x00run-001\x00ticket-001" {
-		t.Fatalf("page = %+v, want limit 10 and scoped next cursor", page)
+	if page.Limit != 1 || page.NextCursorAfterID != string(workspaceID)+"\x00run-001\x00ticket-001" {
+		t.Fatalf("page = %+v, want limit 1 and scoped next cursor", page)
 	}
 }
 
@@ -105,16 +100,16 @@ func TestResolveDecisionViewResolvesOpenTicket(t *testing.T) {
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: workspaceID, RunID: "run-001", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-001",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd, ok := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd, ok := data.(governanceevents.GetTicketCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want GetTicketCommand", data)
 		}
 		if cmd.WorkspaceID != workspaceID || cmd.TicketID != "ticket-001" {
 			t.Fatalf("command = %+v, want scoped ticket", cmd)
 		}
-		return decisionevents.GetTicketResult{
-			Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{
+			Ticket: &governancemodel.Ticket{
 				ID:          "ticket-001",
 				WorkspaceID: workspaceID,
 				RunID:       "run-001",
@@ -122,8 +117,8 @@ func TestResolveDecisionViewResolvesOpenTicket(t *testing.T) {
 			},
 		}
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(data any) any {
-		cmd, ok := data.(decisionevents.EnsureResolvedCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(data any) any {
+		cmd, ok := data.(governanceevents.EnsureResolvedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureResolvedCommand", data)
 		}
@@ -133,14 +128,14 @@ func TestResolveDecisionViewResolvesOpenTicket(t *testing.T) {
 		if answer, _ := workorcheventpayload.New(cmd.Payload...).String("answer"); answer != "resume" {
 			t.Fatalf("payload = %#v, want answer resume", cmd.Payload)
 		}
-		return decisionevents.EnsureResolvedResult{
-			Ticket: &decisionmodel.Ticket{
+		return governanceevents.EnsureResolvedResult{
+			Ticket: &governancemodel.Ticket{
 				ID:          "ticket-001",
 				WorkspaceID: workspaceID,
 				RunID:       "run-001",
 				State:       common.DecisionTicketStateResolved,
 			},
-			Resolution: &decisionmodel.Resolution{
+			Resolution: &governancemodel.Resolution{
 				ID:       "resolution-001",
 				TicketID: "ticket-001",
 				Type:     cmd.Type,
@@ -168,49 +163,49 @@ func TestResolveDecisionViewNormalizesRuntimeReplanToAllowedContinuation(t *test
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: workspaceID, RunID: "run-runtime-replan", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-runtime-replan",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd, ok := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd, ok := data.(governanceevents.GetTicketCommand)
 		if !ok || cmd.WorkspaceID != workspaceID || cmd.TicketID != "ticket-runtime-replan" {
 			t.Fatalf("get ticket command = %#v", data)
 		}
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID:                     "ticket-runtime-replan",
 			WorkspaceID:            workspaceID,
 			RunID:                  "run-runtime-replan",
 			DecisionKind:           "runtime_governance",
 			State:                  common.DecisionTicketStateOpen,
-			AllowedRecoveryActions: []string{decisioncommon.ResolutionTypeProvideMissingInfo},
+			AllowedRecoveryActions: []string{governancecommon.ResolutionTypeProvideMissingInfo},
 		}}
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(data any) any {
-		cmd, ok := data.(decisionevents.EnsureResolvedCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(data any) any {
+		cmd, ok := data.(governanceevents.EnsureResolvedCommand)
 		if !ok {
 			t.Fatalf("resolve command payload = %T", data)
 		}
-		if cmd.Type != decisioncommon.ResolutionTypeProvideMissingInfo {
+		if cmd.Type != governancecommon.ResolutionTypeProvideMissingInfo {
 			t.Fatalf("normalized resolution type = %q, want continue resolution", cmd.Type)
 		}
 		payload := workorcheventpayload.New(cmd.Payload...)
-		if requested, _ := payload.String("requestedResolutionType"); requested != decisioncommon.ResolutionTypeReplan {
+		if requested, _ := payload.String("requestedResolutionType"); requested != governancecommon.ResolutionTypeReplan {
 			t.Fatalf("requestedResolutionType = %q, want replan", requested)
 		}
 		if intent, _ := payload.String("runtimeContinuationIntent"); intent != "resume" {
 			t.Fatalf("runtimeContinuationIntent = %q, want resume", intent)
 		}
-		return decisionevents.EnsureResolvedResult{
-			Ticket:     &decisionmodel.Ticket{ID: "ticket-runtime-replan", WorkspaceID: workspaceID, RunID: "run-runtime-replan", DecisionKind: "runtime_governance", State: common.DecisionTicketStateResolved},
-			Resolution: &decisionmodel.Resolution{ID: "resolution-runtime-replan", TicketID: "ticket-runtime-replan", Type: cmd.Type, Payload: payload},
+		return governanceevents.EnsureResolvedResult{
+			Ticket:     &governancemodel.Ticket{ID: "ticket-runtime-replan", WorkspaceID: workspaceID, RunID: "run-runtime-replan", DecisionKind: "runtime_governance", State: common.DecisionTicketStateResolved},
+			Resolution: &governancemodel.Resolution{ID: "resolution-runtime-replan", TicketID: "ticket-runtime-replan", Type: cmd.Type, Payload: payload},
 		}
 	})
 
 	item, err := ResolveDecisionView(ctx, hub, nil, "ticket-runtime-replan", appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustGovernancePayload(t, map[string]any{"answer": "please retry with the revised plan"}),
 	}, workspaceID)
 	if err != nil {
 		t.Fatalf("ResolveDecisionView err = %v", err)
 	}
-	if item.State != string(common.DecisionTicketStateResolved) || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != string(common.DecisionTicketStateResolved) || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved continuation", item)
 	}
 }
@@ -222,28 +217,28 @@ func TestResolveDecisionViewReturnsActionableConflictForUnsupportedRuntimeReplan
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: "ws-governance-runtime-replan-conflict", RunID: "run-runtime-replan-conflict", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-runtime-replan-conflict",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID:                     "ticket-runtime-replan-conflict",
 			WorkspaceID:            "ws-governance-runtime-replan-conflict",
 			RunID:                  "run-runtime-replan-conflict",
 			DecisionKind:           "runtime_governance",
 			State:                  common.DecisionTicketStateOpen,
-			AllowedRecoveryActions: []string{decisioncommon.ResolutionTypeRejectCurrentPath},
+			AllowedRecoveryActions: []string{governancecommon.ResolutionTypeRejectCurrentPath},
 		}}
 	})
 	resolved := false
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(any) any {
 		resolved = true
-		return decisionevents.EnsureResolvedResult{}
+		return governanceevents.EnsureResolvedResult{}
 	})
 
-	_, err := ResolveDecisionView(ctx, hub, nil, "ticket-runtime-replan-conflict", appmodelcore.ResolveDecisionCommand{ResolutionType: decisioncommon.ResolutionTypeReplan}, "ws-governance-runtime-replan-conflict")
+	_, err := ResolveDecisionView(ctx, hub, nil, "ticket-runtime-replan-conflict", appmodelcore.ResolveDecisionCommand{ResolutionType: governancecommon.ResolutionTypeReplan}, "ws-governance-runtime-replan-conflict")
 	if !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("ResolveDecisionView err = %v, want conflict", err)
 	}
-	var actionConflict *decisioncommon.ResolutionActionConflictError
-	if !errors.As(err, &actionConflict) || actionConflict.TicketID != "ticket-runtime-replan-conflict" || actionConflict.RequestedType != decisioncommon.ResolutionTypeReplan || len(actionConflict.AllowedActions) != 1 || actionConflict.AllowedActions[0] != decisioncommon.ResolutionTypeRejectCurrentPath {
+	var actionConflict *governancecommon.ResolutionActionConflictError
+	if !errors.As(err, &actionConflict) || actionConflict.TicketID != "ticket-runtime-replan-conflict" || actionConflict.RequestedType != governancecommon.ResolutionTypeReplan || len(actionConflict.AllowedActions) != 1 || actionConflict.AllowedActions[0] != governancecommon.ResolutionTypeRejectCurrentPath {
 		t.Fatalf("action conflict = %#v, want ticket-specific remediation", actionConflict)
 	}
 	if resolved {
@@ -271,16 +266,16 @@ func TestResolveDecisionViewRejectsNonSemanticMissingInfoPayload(t *testing.T) {
 			testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 				WorkspaceID: workspaceID, RunID: "run-invalid-missing-info", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-invalid-missing-info",
 			})
-			testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-				cmd, ok := data.(decisionevents.GetTicketCommand)
+			testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+				cmd, ok := data.(governanceevents.GetTicketCommand)
 				if !ok {
 					t.Fatalf("command payload type = %T, want GetTicketCommand", data)
 				}
 				if cmd.WorkspaceID != workspaceID || cmd.TicketID != "ticket-invalid-missing-info" {
 					t.Fatalf("command = %+v, want invalid missing info ticket", cmd)
 				}
-				return decisionevents.GetTicketResult{
-					Ticket: &decisionmodel.Ticket{
+				return governanceevents.GetTicketResult{
+					Ticket: &governancemodel.Ticket{
 						ID:          "ticket-invalid-missing-info",
 						WorkspaceID: workspaceID,
 						RunID:       "run-invalid-missing-info",
@@ -289,9 +284,9 @@ func TestResolveDecisionViewRejectsNonSemanticMissingInfoPayload(t *testing.T) {
 				}
 			})
 			resolved := false
-			testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(data any) any {
+			testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(data any) any {
 				resolved = true
-				return decisionevents.EnsureResolvedResult{}
+				return governanceevents.EnsureResolvedResult{}
 			})
 
 			_, err := ResolveDecisionView(ctx, hub, nil, "ticket-invalid-missing-info", appmodelcore.ResolveDecisionCommand{
@@ -313,16 +308,16 @@ func TestDecisionViewReadsTicketWithExplicitScope(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	hub := testHub.rawHub
 	workspaceID := common.WorkspaceID("ws-governance-detail-scope")
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd, ok := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd, ok := data.(governanceevents.GetTicketCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want GetTicketCommand", data)
 		}
 		if cmd.WorkspaceID != workspaceID {
 			t.Fatalf("get ticket command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
 		}
-		return decisionevents.GetTicketResult{
-			Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{
+			Ticket: &governancemodel.Ticket{
 				ID:          "ticket-detail-scope",
 				WorkspaceID: workspaceID,
 				RunID:       "run-001",
@@ -347,32 +342,32 @@ func TestResolveDecisionViewWithoutScopeUsesDirectOwnerLookup(t *testing.T) {
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: "ws-current", RunID: "run-002", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-unique",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd, ok := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd, ok := data.(governanceevents.GetTicketCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want GetTicketCommand", data)
 		}
 		if cmd.WorkspaceID != "" || cmd.TicketID != "ticket-unique" {
 			t.Fatalf("unscoped owner lookup = %+v", cmd)
 		}
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID:          "ticket-unique",
 			WorkspaceID: "ws-current",
 			RunID:       "run-002",
 			State:       common.DecisionTicketStateOpen,
 		}}
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(data any) any {
-		cmd, ok := data.(decisionevents.EnsureResolvedCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(data any) any {
+		cmd, ok := data.(governanceevents.EnsureResolvedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureResolvedCommand", data)
 		}
 		if cmd.WorkspaceID != "ws-current" || cmd.TicketID != "ticket-unique" {
 			t.Fatalf("command scope = workspace:%q ticket:%q, want unique owner result", cmd.WorkspaceID, cmd.TicketID)
 		}
-		ticket := &decisionmodel.Ticket{ID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, State: common.DecisionTicketStateResolved}
-		resolution := &decisionmodel.Resolution{ID: cmd.ResolutionID, TicketID: cmd.TicketID, Type: cmd.Type, Payload: workorcheventpayload.New(cmd.Payload...)}
-		return decisionevents.EnsureResolvedResult{Ticket: ticket, Resolution: resolution}
+		ticket := &governancemodel.Ticket{ID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, State: common.DecisionTicketStateResolved}
+		resolution := &governancemodel.Resolution{ID: cmd.ResolutionID, TicketID: cmd.TicketID, Type: cmd.Type, Payload: workorcheventpayload.New(cmd.Payload...)}
+		return governanceevents.EnsureResolvedResult{Ticket: ticket, Resolution: resolution}
 	})
 
 	item, err := ResolveDecisionView(ctx, hub, nil, "ticket-unique", appmodelcore.ResolveDecisionCommand{
@@ -397,8 +392,8 @@ func TestBatchResolveDecisionViewsUsesCanonicalTargetsAcrossWorkspaces(t *testin
 		"ticket-scope-002": {WorkspaceID: "ws-governance-scope-b", RunID: "run-scope-b", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-scope-002"},
 	}
 	testHub.subscribeCanonicalGovernance(fixtures["ticket-scope-001"], fixtures["ticket-scope-002"])
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd, ok := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd, ok := data.(governanceevents.GetTicketCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want GetTicketCommand", data)
 		}
@@ -409,8 +404,8 @@ func TestBatchResolveDecisionViewsUsesCanonicalTargetsAcrossWorkspaces(t *testin
 		if !ok {
 			t.Fatalf("unexpected ticket ID %q", cmd.TicketID)
 		}
-		return decisionevents.GetTicketResult{
-			Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{
+			Ticket: &governancemodel.Ticket{
 				ID:          cmd.TicketID,
 				WorkspaceID: fixture.WorkspaceID,
 				RunID:       fixture.RunID,
@@ -419,9 +414,9 @@ func TestBatchResolveDecisionViewsUsesCanonicalTargetsAcrossWorkspaces(t *testin
 		}
 	})
 	resolvedCount := 0
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(data any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(data any) any {
 		resolvedCount++
-		cmd, ok := data.(decisionevents.EnsureResolvedCommand)
+		cmd, ok := data.(governanceevents.EnsureResolvedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureResolvedCommand", data)
 		}
@@ -429,9 +424,9 @@ func TestBatchResolveDecisionViewsUsesCanonicalTargetsAcrossWorkspaces(t *testin
 		if cmd.WorkspaceID != fixture.WorkspaceID || cmd.RunID != fixture.RunID {
 			t.Fatalf("decision command scope = workspace:%q run:%q, want %s/%s", cmd.WorkspaceID, cmd.RunID, fixture.WorkspaceID, fixture.RunID)
 		}
-		ticket := &decisionmodel.Ticket{ID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, State: common.DecisionTicketStateResolved}
-		resolution := &decisionmodel.Resolution{ID: cmd.ResolutionID, TicketID: cmd.TicketID, Type: cmd.Type, Payload: workorcheventpayload.New(cmd.Payload...)}
-		return decisionevents.EnsureResolvedResult{Ticket: ticket, Resolution: resolution}
+		ticket := &governancemodel.Ticket{ID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, State: common.DecisionTicketStateResolved}
+		resolution := &governancemodel.Resolution{ID: cmd.ResolutionID, TicketID: cmd.TicketID, Type: cmd.Type, Payload: workorcheventpayload.New(cmd.Payload...)}
+		return governanceevents.EnsureResolvedResult{Ticket: ticket, Resolution: resolution}
 	})
 	items, err := BatchResolveDecisionViews(ctx, hub, nil, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         ticketIDs,
@@ -463,22 +458,22 @@ func TestBatchResolveDecisionViewsRejectsMixedAllowedActionsBeforeWrites(t *test
 		"ticket-action-b": {WorkspaceID: "ws-governance-actions-b", RunID: "run-actions-b", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-action-b"},
 	}
 	testHub.subscribeCanonicalGovernance(fixtures["ticket-action-a"], fixtures["ticket-action-b"])
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd := data.(governanceevents.GetTicketCommand)
 		fixture := fixtures[cmd.TicketID]
 		actions := []string{"provide_missing_info"}
 		if cmd.TicketID == "ticket-action-b" {
 			actions = []string{"replan"}
 		}
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID: cmd.TicketID, WorkspaceID: fixture.WorkspaceID, RunID: fixture.RunID, State: common.DecisionTicketStateOpen,
 			AllowedRecoveryActions: actions,
 		}}
 	})
 	resolvedCount := 0
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(_ any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(_ any) any {
 		resolvedCount++
-		return decisionevents.EnsureResolvedResult{}
+		return governanceevents.EnsureResolvedResult{}
 	})
 	_, err := BatchResolveDecisionViews(ctx, hub, nil, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs: []string{"ticket-action-a", "ticket-action-b"}, ResolutionType: "provide_missing_info",
@@ -487,10 +482,10 @@ func TestBatchResolveDecisionViewsRejectsMixedAllowedActionsBeforeWrites(t *test
 	if !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("mixed allowed action batch err = %v, want ticket action conflict", err)
 	}
-	var actionConflict *decisioncommon.ResolutionActionConflictError
+	var actionConflict *governancecommon.ResolutionActionConflictError
 	if !errors.As(err, &actionConflict) || actionConflict.TicketID != "ticket-action-b" ||
-		actionConflict.RequestedType != decisioncommon.ResolutionTypeProvideMissingInfo ||
-		len(actionConflict.AllowedActions) != 1 || actionConflict.AllowedActions[0] != decisioncommon.ResolutionTypeReplan {
+		actionConflict.RequestedType != governancecommon.ResolutionTypeProvideMissingInfo ||
+		len(actionConflict.AllowedActions) != 1 || actionConflict.AllowedActions[0] != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("mixed allowed action conflict = %#v, want ticket-specific remediation", actionConflict)
 	}
 	if resolvedCount != 0 {
@@ -503,26 +498,15 @@ func TestApprovalViewsForQueryProjectsAutoGovernance(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	hub := testHub.rawHub
 	workspaceID := common.WorkspaceID("ws-governance-read")
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandList, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.ListAllApprovalsCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListAllApprovalsCommand", data)
-		}
-		if cmd.Scope != approvalevents.ApprovalListScopeAll {
-			t.Fatalf("command scope = %q, want all", cmd.Scope)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{
-				{
-					ID:          "approval-001",
-					WorkspaceID: workspaceID,
-					RunID:       "run-001",
-					State:       common.ApprovalStatePending,
-				},
-			},
-		}
-	})
-	traces := governanceTraceReaderFunc(func(_ context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+	testHub.readView().listApprovals = func(context.Context) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{{
+			ID:          "approval-001",
+			WorkspaceID: workspaceID,
+			RunID:       "run-001",
+			State:       common.ApprovalStatePending,
+		}}), nil
+	}
+	traces := governanceTraceReaderFunc(func(_ context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
 		if query.ItemType != "approval" || query.ItemID != "approval-001" {
 			t.Fatalf("trace query = %+v, want approval-001", query)
 		}
@@ -555,23 +539,17 @@ func TestApprovalViewReadsApprovalWithExplicitScope(t *testing.T) {
 	testHub := newGovernanceMagicTestHub(t)
 	hub := testHub.rawHub
 	workspaceID := common.WorkspaceID("ws-governance-detail-scope")
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandListByWorkspace, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.ListApprovalsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListApprovalsByWorkspaceCommand", data)
+	testHub.readView().listApprovalsByWS = func(_ context.Context, gotWS common.WorkspaceID) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		if gotWS != workspaceID {
+			t.Fatalf("workspace = %q, want %s", gotWS, workspaceID)
 		}
-		if cmd.WorkspaceID != workspaceID {
-			t.Fatalf("get approval command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{{
-				ID:          "approval-detail-scope",
-				WorkspaceID: workspaceID,
-				RunID:       "run-001",
-				State:       common.ApprovalStatePending,
-			}},
-		}
-	})
+		return approvalRecordsForTest([]*governancemodel.Approval{{
+			ID:          "approval-detail-scope",
+			WorkspaceID: workspaceID,
+			RunID:       "run-001",
+			State:       common.ApprovalStatePending,
+		}}), nil
+	}
 
 	item, err := ApprovalView(ctx, hub, nil, "approval-detail-scope", workspaceID)
 	if err != nil {
@@ -590,25 +568,19 @@ func TestResolveApprovalViewReadsApprovalWithExplicitScope(t *testing.T) {
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: workspaceID, RunID: "run-001", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-scope-001",
 	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandListByWorkspace, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.ListApprovalsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListApprovalsByWorkspaceCommand", data)
+	testHub.readView().listApprovalsByWS = func(_ context.Context, gotWS common.WorkspaceID) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		if gotWS != workspaceID {
+			t.Fatalf("workspace = %q, want %s", gotWS, workspaceID)
 		}
-		if cmd.WorkspaceID != workspaceID {
-			t.Fatalf("get approval command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{{
-				ID:          "approval-scope-001",
-				WorkspaceID: workspaceID,
-				RunID:       "run-001",
-				State:       common.ApprovalStatePending,
-			}},
-		}
-	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.EnsureApprovedCommand)
+		return approvalRecordsForTest([]*governancemodel.Approval{{
+			ID:          "approval-scope-001",
+			WorkspaceID: workspaceID,
+			RunID:       "run-001",
+			State:       common.ApprovalStatePending,
+		}}), nil
+	}
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
+		cmd, ok := data.(governanceevents.EnsureApprovedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureApprovedCommand", data)
 		}
@@ -616,7 +588,7 @@ func TestResolveApprovalViewReadsApprovalWithExplicitScope(t *testing.T) {
 			t.Fatalf("approval command scope = workspace:%q run:%q, want %s/run-001", cmd.WorkspaceID, cmd.RunID, workspaceID)
 		}
 		return approvalTestCommandResult{
-			Approval: &approvalmodel.Approval{
+			Approval: &governancemodel.Approval{
 				ID:          cmd.ApprovalID,
 				WorkspaceID: cmd.WorkspaceID,
 				RunID:       cmd.RunID,
@@ -642,22 +614,16 @@ func TestResolveApprovalViewWithCommandPublishesGovernanceSemanticContext(t *tes
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: workspaceID, RunID: "run-approval-semantic", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-semantic-001",
 	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandListByWorkspace, func(data any) approvalTestCommandResult {
-		_, ok := data.(approvalevents.ListApprovalsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListApprovalsByWorkspaceCommand", data)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{{
-				ID:          "approval-semantic-001",
-				WorkspaceID: workspaceID,
-				RunID:       "run-approval-semantic",
-				State:       common.ApprovalStatePending,
-			}},
-		}
-	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.EnsureApprovedCommand)
+	testHub.readView().listApprovalsByWS = func(context.Context, common.WorkspaceID) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{{
+			ID:          "approval-semantic-001",
+			WorkspaceID: workspaceID,
+			RunID:       "run-approval-semantic",
+			State:       common.ApprovalStatePending,
+		}}), nil
+	}
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
+		cmd, ok := data.(governanceevents.EnsureApprovedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureApprovedCommand", data)
 		}
@@ -673,7 +639,7 @@ func TestResolveApprovalViewWithCommandPublishesGovernanceSemanticContext(t *tes
 			t.Fatalf("governanceSemantic = %#v, want approve rawInput/source", semantic)
 		}
 		return approvalTestCommandResult{
-			Approval: &approvalmodel.Approval{
+			Approval: &governancemodel.Approval{
 				ID:                cmd.ApprovalID,
 				WorkspaceID:       cmd.WorkspaceID,
 				RunID:             cmd.RunID,
@@ -708,23 +674,16 @@ func TestResolveApprovalViewWithoutScopeResolvesUniquePendingApproval(t *testing
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: workspaceID, RunID: "run-approval-unique", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-unique",
 	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandList, func(data any) approvalTestCommandResult {
-		if _, ok := data.(approvalevents.ListAllApprovalsCommand); !ok {
-			t.Fatalf("command payload type = %T, want ListAllApprovalsCommand", data)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{
-				{
-					ID:          "approval-unique",
-					WorkspaceID: workspaceID,
-					RunID:       "run-approval-unique",
-					State:       common.ApprovalStatePending,
-				},
-			},
-		}
-	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.EnsureApprovedCommand)
+	testHub.readView().listApprovals = func(context.Context) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{{
+			ID:          "approval-unique",
+			WorkspaceID: workspaceID,
+			RunID:       "run-approval-unique",
+			State:       common.ApprovalStatePending,
+		}}), nil
+	}
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
+		cmd, ok := data.(governanceevents.EnsureApprovedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureApprovedCommand", data)
 		}
@@ -732,7 +691,7 @@ func TestResolveApprovalViewWithoutScopeResolvesUniquePendingApproval(t *testing
 			t.Fatalf("approval command scope = workspace:%q run:%q, want %s/run-approval-unique", cmd.WorkspaceID, cmd.RunID, workspaceID)
 		}
 		return approvalTestCommandResult{
-			Approval: &approvalmodel.Approval{
+			Approval: &governancemodel.Approval{
 				ID:          cmd.ApprovalID,
 				WorkspaceID: cmd.WorkspaceID,
 				RunID:       cmd.RunID,
@@ -754,28 +713,23 @@ func TestResolveApprovalViewWithoutScopeConflictsOnDuplicatePendingApprovals(t *
 	ctx := context.Background()
 	testHub := newGovernanceMagicTestHub(t)
 	hub := testHub.rawHub
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandList, func(data any) approvalTestCommandResult {
-		if _, ok := data.(approvalevents.ListAllApprovalsCommand); !ok {
-			t.Fatalf("command payload type = %T, want ListAllApprovalsCommand", data)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{
-				{
-					ID:          "approval-duplicate",
-					WorkspaceID: "ws-approval-duplicate-a",
-					RunID:       "run-001",
-					State:       common.ApprovalStatePending,
-				},
-				{
-					ID:          "approval-duplicate",
-					WorkspaceID: "ws-approval-duplicate-b",
-					RunID:       "run-001",
-					State:       common.ApprovalStatePending,
-				},
+	testHub.readView().listApprovals = func(context.Context) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{
+			{
+				ID:          "approval-duplicate",
+				WorkspaceID: "ws-approval-duplicate-a",
+				RunID:       "run-001",
+				State:       common.ApprovalStatePending,
 			},
-		}
-	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
+			{
+				ID:          "approval-duplicate",
+				WorkspaceID: "ws-approval-duplicate-b",
+				RunID:       "run-001",
+				State:       common.ApprovalStatePending,
+			},
+		}), nil
+	}
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
 		t.Fatal("approval mutation should not be published for duplicate no-scope approval")
 		return approvalTestCommandResult{}
 	})
@@ -796,25 +750,16 @@ func TestBatchResolveApprovalViewsApprovesCanonicalTargetsAcrossWorkspaces(t *te
 		"approval-002": {WorkspaceID: "ws-governance-approval-b", RunID: "run-approval-b", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-002"},
 	}
 	testHub.subscribeCanonicalGovernance(fixtures["approval-001"], fixtures["approval-002"])
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandList, func(data any) approvalTestCommandResult {
-		cmd, ok := data.(approvalevents.ListAllApprovalsCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListAllApprovalsCommand", data)
-		}
-		if cmd.Scope != approvalevents.ApprovalListScopeAll {
-			t.Fatalf("approval list scope = %q, want all", cmd.Scope)
-		}
-		return approvalTestCommandResult{
-			Approvals: []*approvalmodel.Approval{
-				{ID: common.ApprovalID(approvalIDs[0]), WorkspaceID: fixtures["approval-001"].WorkspaceID, RunID: fixtures["approval-001"].RunID, State: common.ApprovalStatePending},
-				{ID: common.ApprovalID(approvalIDs[1]), WorkspaceID: fixtures["approval-002"].WorkspaceID, RunID: fixtures["approval-002"].RunID, State: common.ApprovalStatePending},
-			},
-		}
-	})
+	testHub.readView().listApprovals = func(context.Context) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{
+			{ID: common.ApprovalID(approvalIDs[0]), WorkspaceID: fixtures["approval-001"].WorkspaceID, RunID: fixtures["approval-001"].RunID, State: common.ApprovalStatePending},
+			{ID: common.ApprovalID(approvalIDs[1]), WorkspaceID: fixtures["approval-002"].WorkspaceID, RunID: fixtures["approval-002"].RunID, State: common.ApprovalStatePending},
+		}), nil
+	}
 	approvedCount := 0
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(data any) approvalTestCommandResult {
 		approvedCount++
-		cmd, ok := data.(approvalevents.EnsureApprovedCommand)
+		cmd, ok := data.(governanceevents.EnsureApprovedCommand)
 		if !ok {
 			t.Fatalf("command payload type = %T, want EnsureApprovedCommand", data)
 		}
@@ -824,7 +769,7 @@ func TestBatchResolveApprovalViewsApprovesCanonicalTargetsAcrossWorkspaces(t *te
 			t.Fatalf("approval command scope = workspace:%q run:%q, want %s/%s", cmd.WorkspaceID, cmd.RunID, fixture.WorkspaceID, fixture.RunID)
 		}
 		return approvalTestCommandResult{
-			Approval: &approvalmodel.Approval{
+			Approval: &governancemodel.Approval{
 				ID:          approvalID,
 				WorkspaceID: fixture.WorkspaceID,
 				RunID:       fixture.RunID,

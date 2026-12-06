@@ -38,7 +38,7 @@ func TestDefinitionProofCompilationRetainsOnlyExactDetachedDeclaration(t *testin
 		func(_ *RuntimeCoverageItem, f *RuntimeDefinitionFocus) { f.RequiredEvidenceKinds = []string{"foreign"} },
 		func(_ *RuntimeCoverageItem, f *RuntimeDefinitionFocus) { f.EvidenceDeclarationRef = "different source" },
 	} {
-		i, f := cloneRuntimeCoverageItemRaw(item), cloneRuntimeDefinitionFocusRaw(source)
+		i, f := genCloneRuntimeCoverageItem(item), genCloneRuntimeDefinitionFocus(source)
 		mutate(&i, &f)
 		actual, gotErr := compileRuntimeDefinitionProofInSession(revision, i, f, kept)
 		expected, wantErr := compileRuntimeSemanticDefinitionProofObligation(revision, i, f)

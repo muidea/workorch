@@ -69,7 +69,7 @@ func (s *runtimeHistoricalPreimageSession) preimages(ledger RuntimeSemanticPlann
 	if err != nil {
 		return nil, err
 	}
-	raw := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	raw := genCloneRuntimeSemanticPlanningLedger(ledger)
 	s.ledger, s.entries = &raw, entries
 	// These products depend on the complete ledger admitted above. A new raw
 	// ledger invalidates them, even if its declared hash/IDs did not change.

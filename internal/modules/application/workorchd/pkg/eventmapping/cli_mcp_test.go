@@ -4,11 +4,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestCLIMCPMappingPreservesFullContractAndDetachesCollections(t *testing.T) {
-	server := workorchmanagementcontract.MCPServer{
+	server := workorchdefinitioncontract.MCPServer{
 		ID: "mcp-a", Name: "MCP A", Transport: "stdio", Command: "mcp-a", Args: []string{"serve"},
 		EnvironmentRefs: map[string]string{"Z_KEY": "env://Z_KEY", "A_KEY": "env://A_KEY"}, Enabled: true,
 		AllowedTools: []string{"tool-a"}, DefaultApprovalPolicy: "required", TimeoutMillis: 1000,
@@ -31,7 +31,7 @@ func TestCLIMCPMappingPreservesFullContractAndDetachesCollections(t *testing.T) 
 		t.Fatalf("server round trip = %#v, want %#v", roundTrip, server)
 	}
 
-	capability := workorchmanagementcontract.MCPCapability{
+	capability := workorchdefinitioncontract.MCPCapability{
 		ID: "cap-a", ServerID: "mcp-a", Kind: "tool", Name: "tool-a", DisplayName: "Tool A",
 		Tags: []string{"safe"}, Schema: map[string]any{"type": "object", "required": []any{"input"}},
 		EffectScope: "none", IdempotencyClass: "safe_to_replay", ValidationProofApplicability: "direct",

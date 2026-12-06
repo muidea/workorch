@@ -3,17 +3,18 @@ package workorchruntimecontract
 import "testing"
 
 func TestEvidenceApplicabilityFreshConsumerSeparatesHistoryAndGeneration(t *testing.T) {
-	set := *applicabilityIdentityObservation(10, "original").CurrentDependencies
+	var pool []RuntimeOwnerRevisionSetPoolEntry
+	original := applicabilityIdentityObservation(&pool, 10, "original")
+	set := *mustResolveTestDependencies(t, pool, original)
 	fact := EvidenceFact{ID: "evidence", ApplicabilityDependencies: &RuntimeEvidenceApplicabilityDependencies{ProtocolRef: RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: set}}
-	original := applicabilityIdentityObservation(10, "original")
 	original.Request.SourceEvidenceHash = StableRuntimeEvidenceFactHash(fact)
 	original.Request.ReconciliationRequestHash = "generation-1"
 	original.Request = original.Request.WithID()
 	observations := []RuntimeEvidenceApplicabilityObservation{original}
-	if !RuntimeEvidenceHasFreshApplicability(fact, observations, "1", "generation-1") ||
-		RuntimeEvidenceHasFreshApplicability(fact, observations, "2", "generation-1") ||
-		RuntimeEvidenceHasFreshApplicability(fact, observations, "1", "generation-2") ||
-		RuntimeEvidenceHasFreshApplicability(fact, observations, "", "generation-1") {
+	if !RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "1", "generation-1") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "2", "generation-1") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "1", "generation-2") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "", "generation-1") {
 		t.Fatal("freshness gate conflated old receipt/revision/Resume generation")
 	}
 	fresh := original.CloneRaw()
@@ -22,23 +23,30 @@ func TestEvidenceApplicabilityFreshConsumerSeparatesHistoryAndGeneration(t *test
 	fresh.Request.ReconciliationRequestHash = "generation-2"
 	fresh.Request = fresh.Request.WithID()
 	observations = append(observations, fresh)
-	if !RuntimeEvidenceHasFreshApplicability(fact, observations, "1", "generation-2") || StableRuntimeEvidenceApplicabilitySemanticHash(observations) != StableRuntimeEvidenceApplicabilitySemanticHash(observations[:1]) {
+	if !RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "1", "generation-2") || StableRuntimeEvidenceApplicabilitySemanticHash(pool, observations) != StableRuntimeEvidenceApplicabilitySemanticHash(pool, observations[:1]) {
 		t.Fatal("matching fresh read changed semantics or failed new-generation fence")
+	}
+	staleSet := *CloneRuntimeOwnerRevisionSet(&set)
+	staleSet.Entries[0].Revision = "changed"
+	staleSet = staleSet.WithHash()
+	staleIdx, staleDigest, err := InternRuntimeEvidenceApplicabilityDependencies(&pool, &staleSet)
+	if err != nil {
+		t.Fatal(err)
 	}
 	stale := fresh.CloneRaw()
 	stale.Request.IssuedAtStateRevision = 30
 	stale.RecordedAtStateRevision = 31
-	stale.CurrentDependencies.Entries[0].Revision = "changed"
-	*stale.CurrentDependencies = stale.CurrentDependencies.WithHash()
+	stale.DependenciesPoolIndex = staleIdx
+	stale.DependenciesDigest = staleDigest
 	stale.Request = stale.Request.WithID()
 	observations = append(observations, stale, fresh)
-	if RuntimeEvidenceHasFreshApplicability(fact, observations, "1", "generation-2") {
+	if RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "1", "generation-2") {
 		t.Fatal("restoration revived previously stale source")
 	}
-	if !RuntimeEvidenceHasFreshApplicability(fact, observations[:1], "1", "generation-1") {
+	if !RuntimeEvidenceHasFreshApplicability(fact, pool, observations[:1], "1", "generation-1") {
 		t.Fatal("later stale result polluted original immutable assessment prefix")
 	}
-	if !RuntimeEvidenceHasFreshApplicability(EvidenceFact{}, nil, "", "") {
+	if !RuntimeEvidenceHasFreshApplicability(EvidenceFact{}, nil, nil, "", "") {
 		t.Fatal("legacy receipt was silently upgraded to new observation protocol")
 	}
 }

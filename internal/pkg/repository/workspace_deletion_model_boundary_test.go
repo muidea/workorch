@@ -42,18 +42,13 @@ func TestWorkspaceDeletionPersistenceModelsStayOwnerPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed := map[string]bool{
-		"internal/modules/blocks/memory/biz/workspace_deletion_internal_event.go":   true,
-		"internal/modules/blocks/result/biz/workspace_deletion_internal_event.go":   true,
-		"internal/modules/blocks/decision/biz/workspace_deletion_internal_event.go": true,
-		"internal/modules/blocks/approval/biz/workspace_deletion_internal_event.go": true,
-		"internal/pkg/repository/memory/memory.go":                                  true,
-		"internal/pkg/workorchrepo/workspace_deletion_repositories.go":              true,
+		"internal/modules/kernel/orchestrator/biz/workspace_deletion_internal_event.go": true,
+		"internal/pkg/repository/memory/orchestrator_workspace_deletion.go":             true,
+		"internal/pkg/workorchrepo/workspace_deletion_repositories.go":                  true,
+		"internal/pkg/workorchrepo/workspace_scoped_repositories.go":                    true,
 	}
 	modelPackages := map[string]bool{
-		"github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models":   true,
-		"github.com/muidea/workorch/internal/modules/blocks/result/pkg/models":   true,
-		"github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models": true,
-		"github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models": true,
+		"github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models": true,
 	}
 	err = filepath.WalkDir(repositoryRoot, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -112,7 +107,7 @@ func TestWorkspaceDeletionPersistenceModelsStayOwnerPrivate(t *testing.T) {
 			}
 			qualifier, ok := selector.X.(*ast.Ident)
 			if ok && aliases[qualifier.Name] {
-				t.Errorf("%s constructs owner-private %s.WorkspaceDeletion", relative, qualifier.Name)
+				t.Errorf("%s constructs owner-private %s.%s", relative, qualifier.Name, selector.Sel.Name)
 			}
 			return true
 		})

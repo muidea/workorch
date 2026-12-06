@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestRemoteTemplateCreateRemainsAvailable(t *testing.T) {
@@ -19,7 +19,7 @@ func TestRemoteTemplateCreateRemainsAvailable(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		var template workorchmanagementcontract.WorkspaceTemplate
+		var template workorchdefinitioncontract.WorkspaceTemplate
 		if err := json.NewDecoder(r.Body).Decode(&template); err != nil {
 			t.Errorf("decode template: %v", err)
 			w.WriteHeader(http.StatusBadRequest)
@@ -29,7 +29,7 @@ func TestRemoteTemplateCreateRemainsAvailable(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"workspaceTemplate": template})
 	}))
 	defer server.Close()
-	created, err := NewRemote(server.URL).Template().Create(context.Background(), &workorchmanagementcontract.WorkspaceTemplate{ID: "template-terminal", Name: "终端模板"})
+	created, err := NewRemote(server.URL).Template().Create(context.Background(), &workorchdefinitioncontract.WorkspaceTemplate{ID: "template-terminal", Name: "终端模板"})
 	if err != nil || created == nil || created.ID != "template-terminal" || created.Name != "终端模板" || requests != 1 {
 		t.Fatalf("保留模板创建失败: created=%+v requests=%d error=%v", created, requests, err)
 	}
@@ -42,11 +42,11 @@ func TestRemoteTemplateContractRoundTripPreservesContextHints(t *testing.T) {
 		},
 	}
 
-	wire, err := json.Marshal(&workorchmanagementcontract.WorkspaceTemplate{ID: "template", Name: "Template", ContextHints: hints})
+	wire, err := json.Marshal(&workorchdefinitioncontract.WorkspaceTemplate{ID: "template", Name: "Template", ContextHints: hints})
 	if err != nil {
 		t.Fatalf("marshal remote template: %v", err)
 	}
-	var decoded workorchmanagementcontract.WorkspaceTemplate
+	var decoded workorchdefinitioncontract.WorkspaceTemplate
 	if err := json.Unmarshal(wire, &decoded); err != nil {
 		t.Fatalf("unmarshal remote template: %v", err)
 	}

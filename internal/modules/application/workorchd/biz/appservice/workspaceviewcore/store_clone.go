@@ -3,7 +3,7 @@ package workspaceviewcore
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -36,8 +36,8 @@ func cloneWorkspaceSnapshot(item readmodelcore.WorkspaceSnapshotState) readmodel
 	item.Workspace = cloneWorkspace(item.Workspace)
 	item.ConsistencyDiagnostic = projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic)
 	item.ViewModel.Sections = cloneWorkspaceViewModelSections(item.ViewModel.Sections)
-	item.Goals = append([]workorchmanagementcontract.Goal(nil), item.Goals...)
-	item.DoDs = append([]workorchmanagementcontract.DoD(nil), item.DoDs...)
+	item.Goals = append([]workorchdefinitioncontract.Goal(nil), item.Goals...)
+	item.DoDs = append([]workorchdefinitioncontract.DoD(nil), item.DoDs...)
 	item.Runs = append([]appmodelcore.Run(nil), item.Runs...)
 	item.Results = append([]projectioncontract.Result(nil), item.Results...)
 	item.Artifacts = append([]projectioncontract.Artifact(nil), item.Artifacts...)

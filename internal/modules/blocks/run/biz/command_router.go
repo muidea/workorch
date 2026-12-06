@@ -14,8 +14,6 @@ type runCommandFamily uint8
 
 const (
 	runCommandFamilyRunQuery runCommandFamily = iota + 1
-	runCommandFamilyStepQuery
-	runCommandFamilyCheckpointQuery
 	runCommandFamilyRuntimeStateStore
 	runCommandFamilyWorkspaceRetirement
 )
@@ -28,16 +26,10 @@ func runCommandTopics() []string {
 		runevents.TopicRunCommandLifecycleFactInventory,
 		runevents.TopicObserveWorkspacePreparationHistory,
 		runevents.TopicQueryWorkspaceExecutionIntentReceipt,
-		runevents.TopicRunCommandGetStep,
-		runevents.TopicRunCommandListStepsByRun,
-		runevents.TopicRunCommandListStepSummariesByRun,
-		runevents.TopicRunCommandGetRuntimeCheckpoint,
-		runevents.TopicRunCommandListCheckpointsByRun,
 		runevents.TopicRunCommandStoreRuntimeStateRecord,
 		runevents.TopicRunCommandWorkspaceRetirementFact,
 		runevents.TopicRunCommandPrepareWorkspaceRetirement,
 		runevents.TopicRunCommandFinalizeWorkspaceRetirement,
-		runevents.TopicRunCommandPurgeWorkspace,
 	}
 }
 
@@ -50,19 +42,11 @@ func runCommandFamilyForTopic(topic string) (runCommandFamily, bool) {
 		runevents.TopicObserveWorkspacePreparationHistory,
 		runevents.TopicQueryWorkspaceExecutionIntentReceipt:
 		return runCommandFamilyRunQuery, true
-	case runevents.TopicRunCommandGetStep,
-		runevents.TopicRunCommandListStepsByRun,
-		runevents.TopicRunCommandListStepSummariesByRun:
-		return runCommandFamilyStepQuery, true
-	case runevents.TopicRunCommandGetRuntimeCheckpoint,
-		runevents.TopicRunCommandListCheckpointsByRun:
-		return runCommandFamilyCheckpointQuery, true
 	case runevents.TopicRunCommandStoreRuntimeStateRecord:
 		return runCommandFamilyRuntimeStateStore, true
 	case runevents.TopicRunCommandWorkspaceRetirementFact,
 		runevents.TopicRunCommandPrepareWorkspaceRetirement,
-		runevents.TopicRunCommandFinalizeWorkspaceRetirement,
-		runevents.TopicRunCommandPurgeWorkspace:
+		runevents.TopicRunCommandFinalizeWorkspaceRetirement:
 		return runCommandFamilyWorkspaceRetirement, true
 	default:
 		return 0, false
@@ -102,10 +86,6 @@ func (m *Biz) executeCommand(ev magicevent.Event) (any, error) {
 	switch family {
 	case runCommandFamilyRunQuery:
 		return m.executeRunQueryCommand(ctx, ev)
-	case runCommandFamilyStepQuery:
-		return m.executeStepQueryCommand(ctx, ev)
-	case runCommandFamilyCheckpointQuery:
-		return m.executeCheckpointQueryCommand(ctx, ev)
 	case runCommandFamilyRuntimeStateStore:
 		return m.executeRuntimeStateStoreCommand(ctx, ev)
 	case runCommandFamilyWorkspaceRetirement:
@@ -125,16 +105,6 @@ func workspaceScopeFromRunCommand(data any) common.WorkspaceID {
 		return cmd.WorkspaceID
 	case runevents.ListRunsByWorkspaceCommand:
 		return cmd.WorkspaceID
-	case runevents.GetStepCommand:
-		return cmd.WorkspaceID
-	case runevents.ListStepsByRunCommand:
-		return cmd.WorkspaceID
-	case runevents.ListStepSummariesByRunCommand:
-		return cmd.WorkspaceID
-	case runevents.GetRuntimeCheckpointCommand:
-		return cmd.WorkspaceID
-	case runevents.ListRuntimeCheckpointsByRunCommand:
-		return cmd.WorkspaceID
 	case runevents.StoreRuntimeStateRecordCommand:
 		return cmd.WorkspaceID
 	case runevents.QueryWorkspaceRetirementFactCommand:
@@ -143,8 +113,6 @@ func workspaceScopeFromRunCommand(data any) common.WorkspaceID {
 		return cmd.WorkspaceID
 	case runevents.FinalizeWorkspaceRetirementCommand:
 		return cmd.QuiescenceToken.WorkspaceID
-	case runevents.PurgeWorkspaceRunsCommand:
-		return cmd.WorkspaceID
 	default:
 		return ""
 	}
@@ -210,16 +178,6 @@ func cloneRunCommandResult(data any) (any, bool) {
 		return value.Clone(), true
 	case runevents.QueryRunLifecycleFactInventoryResult:
 		return value, true
-	case runevents.GetStepResult:
-		return value.Clone(), true
-	case runevents.ListStepsByRunResult:
-		return value.Clone(), true
-	case runevents.ListStepSummariesByRunResult:
-		return value.Clone(), true
-	case runevents.GetRuntimeCheckpointResult:
-		return value.Clone(), true
-	case runevents.ListRuntimeCheckpointsByRunResult:
-		return value.Clone(), true
 	case runevents.StoreRuntimeStateRecordResult:
 		return value.Clone(), true
 	case runevents.QueryWorkspaceRetirementFactResult:
@@ -228,8 +186,6 @@ func cloneRunCommandResult(data any) (any, bool) {
 		return value, true
 	case runevents.FinalizeWorkspaceRetirementResult:
 		return value, true
-	case runevents.PurgeWorkspaceRunsResult:
-		return value.Clone(), true
 	default:
 		return nil, false
 	}

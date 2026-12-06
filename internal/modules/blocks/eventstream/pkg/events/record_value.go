@@ -7,12 +7,12 @@ import (
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorcheventrecordcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 // EventRecordData is the Eventstream-owned EventHub value. The named type keeps
 // the owner contract explicit while sharing the immutable field definition.
-type EventRecordData workorcheventrecordcontract.Record
+type EventRecordData workorchprojectioncontract.Record
 
 func (item EventRecordData) Validate() error {
 	if item.ID == "" || strings.TrimSpace(item.Version) == "" || strings.TrimSpace(item.Topic) == "" ||
@@ -26,7 +26,7 @@ func (item EventRecordData) Validate() error {
 	if item.StreamPosition < 1 {
 		return fmt.Errorf("%w: event record requires positive stream position", common.ErrInvalidArgument)
 	}
-	canonicalOccurredAt, err := workorcheventrecordcontract.CanonicalOccurredAt(item.OccurredAt)
+	canonicalOccurredAt, err := workorchprojectioncontract.CanonicalOccurredAt(item.OccurredAt)
 	if err != nil {
 		return err
 	}

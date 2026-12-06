@@ -60,7 +60,7 @@ func TestRuntimePublicArchiveApplicabilityDebtDrainsOnUnchangedDependencies(t *t
 				t.Fatal("unchanged observation lane repeated a source or failed to drain")
 			}
 			seen[string(request.SourceEvidenceID)] = true
-			observation := runtimecontract.RuntimeEvidenceApplicabilityObservation{
+			observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
 				Request: request, RecordedAtStateRevision: current.StateRevision + 1,
 				CurrentDependencies: runtimecontract.CloneRuntimeOwnerRevisionSet(&source.ApplicabilitySource.OwnerRevisionSet),
 			}

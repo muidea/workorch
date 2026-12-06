@@ -194,6 +194,7 @@ func validateRuntimeOwnerFactAssessmentPreimage(aggregate RuntimeAggregate, asse
 		!runtimecontract.RuntimeRawEqual(preimage.OperationReceipts, aggregate.OperationReceipts) ||
 		!runtimecontract.RuntimeRawEqual(preimage.CoverageProofLineage, aggregate.CoverageProofLineage) ||
 		!runtimecontract.RuntimeRawEqual(preimage.Facts.Evidence, aggregate.Facts.Evidence) ||
+		!runtimecontract.RuntimeRawEqual(preimage.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityDependencyPool) ||
 		!runtimecontract.RuntimeRawEqual(preimage.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceApplicabilityObservations) ||
 		!runtimecontract.RuntimeRawEqual(preimage.Facts.Resources.OperationAdmissibilities, aggregate.Facts.Resources.OperationAdmissibilities) {
 		return fmt.Errorf("%w: owner-fact assessment requires exact same-CAS proof preimage", common.ErrConflict)

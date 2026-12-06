@@ -14,15 +14,12 @@ import (
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func (m *Biz) lifecycleTopics() []string {
 	return []string{
 		resultevents.TopicResultFactTerminalDelivery,
-		resultevents.TopicResultCommandSealWorkspaceDeletion,
-		resultevents.TopicResultCommandPurgeWorkspace,
 	}
 }
 
@@ -34,18 +31,8 @@ func (m *Biz) handleLifecycleCommand(ev magicevent.Event, result magicevent.Resu
 	}
 	unlock := m.lockWorkspaceMutation(workspaceID)
 	defer unlock()
-	if ev.ID() == resultevents.TopicResultCommandSealWorkspaceDeletion || ev.ID() == resultevents.TopicResultCommandPurgeWorkspace {
-		response, err := m.executeWorkspaceDeletionCommand(ev.Context(), ev)
-		setCommandResult(result, response, err)
-		return
-	}
-	var response resultevents.ResultLifecycleCommandResult
-	err := m.workspaceDeletions.WithWorkspaceActiveFence(ev.Context(), workspaceID, func(guarded context.Context) error {
-		var executeErr error
-		response, executeErr = m.executeLifecycleCommand(guarded, ev)
-		return executeErr
-	})
-	setResultLifecycleResult(result, response, resultDeliveryFailure(err, resultevents.TerminalDeliveryStageFence, ""))
+	response, err := m.executeLifecycleCommand(ev.Context(), ev)
+	setResultLifecycleResult(result, response, err)
 }
 
 func resultEventWorkspaceID(ev magicevent.Event) (common.WorkspaceID, bool) {
@@ -54,10 +41,6 @@ func resultEventWorkspaceID(ev magicevent.Event) (common.WorkspaceID, bool) {
 	}
 	switch command := ev.Data().(type) {
 	case resultevents.RuntimeTerminalDeliveryFact:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.SealWorkspaceResultDeletionCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.PurgeWorkspaceResultsCommand:
 		return command.WorkspaceID, command.WorkspaceID != ""
 	default:
 		return "", false
@@ -280,7 +263,7 @@ func canonicalizeResultArtifactRefs(item *resultmodel.Result, sourceRefs, artifa
 	// RuntimeCloseout is formal Orchestrator authority and its hash binds the
 	// sealed source references. Keep those refs byte-for-byte canonical here;
 	// canonical child IDs belong only to the Result-owner projection surfaces.
-	for _, coverage := range []*workorchresultcontract.DoDCoverage{
+	for _, coverage := range []*runtimecontract.DoDCoverage{
 		item.DoDAssessment.GoalCoverage,
 		item.DoDAssessment.AcceptanceDimensions,
 		item.DoDAssessment.DeliverableCoverage,

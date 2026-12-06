@@ -18,7 +18,7 @@ func TestRuntimeTerminalOwnerReadUnionOriginalCurrentProofAndHistory(t *testing.
 	if err != nil || !reflect.DeepEqual(material.RuntimeCloseout.OwnerRevisionSet, want) {
 		t.Fatal("material replaced actual read set with synthetic evidence references")
 	}
-	historical := cloneEvidenceFactRaw(source.Facts.Evidence.Accepted[0])
+	historical := genCloneEvidenceFact(source.Facts.Evidence.Accepted[0])
 	historical.ID, historical.BindingRefs = "historical", []string{"retired-binding"}
 	historical.OwnerRevisionSet.Entries[0].Revision = "historical-bytes"
 	*historical.OwnerRevisionSet = historical.OwnerRevisionSet.WithHash()
@@ -76,7 +76,15 @@ func TestRuntimeTerminalOwnerReadUnionUsesObservedApplicabilityNotHistoricalMuta
 	if err != nil || len(got.Entries) != 0 {
 		t.Fatal("unobserved mutation postcondition was promoted to current union")
 	}
-	observation := RuntimeEvidenceApplicabilityObservation{Request: RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(*fact), EvidenceRevision: fact.Revision}, CurrentDependencies: CloneRuntimeOwnerRevisionSet(current)}
+	idx0Ptr, digest0, err := InternRuntimeEvidenceApplicabilityDependencies(&source.Facts.EvidenceApplicabilityDependencyPool, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation := RuntimeEvidenceApplicabilityObservation{
+		Request:               RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(*fact), EvidenceRevision: fact.Revision},
+		DependenciesPoolIndex: idx0Ptr,
+		DependenciesDigest:    digest0,
+	}
 	source.Facts.EvidenceApplicabilityObservations = []RuntimeEvidenceApplicabilityObservation{observation}
 	original := source.Clone()
 	got, err = CompileRuntimeTerminalOwnerReadDependencies(source)
@@ -92,16 +100,20 @@ func TestRuntimeTerminalOwnerReadUnionUsesObservedApplicabilityNotHistoricalMuta
 	}
 	// Each individually matching source must still agree in the terminal union.
 	// Never choose a latest version to hide conflicting current proof.
-	second := cloneEvidenceFactRaw(*fact)
+	second := genCloneEvidenceFact(*fact)
 	second.ID = "second-current-source"
 	second.OwnerRevisionSet.Entries[0].Revision = "other-historical-input"
 	*second.OwnerRevisionSet = second.OwnerRevisionSet.WithHash()
 	second.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision = "different-postcondition"
 	second.ApplicabilityDependencies.OwnerRevisionSet = second.ApplicabilityDependencies.OwnerRevisionSet.WithHash()
 	source.Facts.Evidence.Accepted = append(source.Facts.Evidence.Accepted, second)
+	idx1, digest1, err := InternRuntimeEvidenceApplicabilityDependencies(&source.Facts.EvidenceApplicabilityDependencyPool, &second.ApplicabilityDependencies.OwnerRevisionSet)
+	if err != nil {
+		t.Fatal(err)
+	}
 	secondObservation := observation.CloneRaw()
 	secondObservation.Request.SourceEvidenceID, secondObservation.Request.SourceEvidenceHash = second.ID, StableRuntimeEvidenceFactHash(second)
-	secondObservation.CurrentDependencies = CloneRuntimeOwnerRevisionSet(&second.ApplicabilityDependencies.OwnerRevisionSet)
+	secondObservation.DependenciesPoolIndex, secondObservation.DependenciesDigest = idx1, digest1
 	source.Facts.EvidenceApplicabilityObservations = append(source.Facts.EvidenceApplicabilityObservations, secondObservation)
 	if _, err := CompileRuntimeTerminalOwnerReadDependencies(source); err == nil {
 		t.Fatal("conflicting current resource versions were silently selected")
@@ -109,7 +121,8 @@ func TestRuntimeTerminalOwnerReadUnionUsesObservedApplicabilityNotHistoricalMuta
 	second.ApplicabilityDependencies = CloneRuntimeEvidenceApplicabilityDependencies(fact.ApplicabilityDependencies)
 	source.Facts.Evidence.Accepted[1] = second
 	source.Facts.EvidenceApplicabilityObservations[1].Request.SourceEvidenceHash = StableRuntimeEvidenceFactHash(second)
-	source.Facts.EvidenceApplicabilityObservations[1].CurrentDependencies = CloneRuntimeOwnerRevisionSet(current)
+	source.Facts.EvidenceApplicabilityObservations[1].DependenciesPoolIndex = idx0Ptr
+	source.Facts.EvidenceApplicabilityObservations[1].DependenciesDigest = digest0
 	got, err = CompileRuntimeTerminalOwnerReadDependencies(source)
 	if err != nil || !reflect.DeepEqual(got, *current) {
 		t.Fatal("different historical versions conflicted despite equal actual current applicability")
@@ -124,18 +137,32 @@ func TestRuntimeTerminalApplicabilityRequiresExactRevisionAndResumeGeneration(t 
 			source.Facts.EvidenceRevision = fact.Revision
 			source.Reconciliation.RequestHash = "current-resume-generation"
 			fact.ApplicabilityDependencies = &RuntimeEvidenceApplicabilityDependencies{ProtocolRef: RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: *CloneRuntimeOwnerRevisionSet(fact.OwnerRevisionSet)}
-			observation := RuntimeEvidenceApplicabilityObservation{Request: RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(*fact), EvidenceRevision: fact.Revision, ReconciliationRequestHash: source.Reconciliation.RequestHash}, CurrentDependencies: CloneRuntimeOwnerRevisionSet(fact.OwnerRevisionSet)}
+			idx, digest, err := InternRuntimeEvidenceApplicabilityDependencies(&source.Facts.EvidenceApplicabilityDependencyPool, fact.OwnerRevisionSet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			observation := RuntimeEvidenceApplicabilityObservation{
+				Request:               RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(*fact), EvidenceRevision: fact.Revision, ReconciliationRequestHash: source.Reconciliation.RequestHash},
+				DependenciesPoolIndex: idx,
+				DependenciesDigest:    digest,
+			}
 			switch name {
 			case "old_revision":
 				source.Facts.EvidenceRevision = fact.Revision + "1"
 			case "old_generation":
 				observation.Request.ReconciliationRequestHash = "old-resume-generation"
 			case "missing":
-				observation.Missing, observation.CurrentDependencies = true, nil
+				observation.Missing, observation.DependenciesPoolIndex, observation.DependenciesDigest = true, nil, ""
 			case "stale_then_restored":
+				staleSet := *CloneRuntimeOwnerRevisionSet(fact.OwnerRevisionSet)
+				staleSet.Entries[0].Revision = "intervening-change"
+				staleSet = staleSet.WithHash()
+				sIdx, sDigest, err := InternRuntimeEvidenceApplicabilityDependencies(&source.Facts.EvidenceApplicabilityDependencyPool, &staleSet)
+				if err != nil {
+					t.Fatal(err)
+				}
 				stale := observation.CloneRaw()
-				stale.CurrentDependencies.Entries[0].Revision = "intervening-change"
-				*stale.CurrentDependencies = stale.CurrentDependencies.WithHash()
+				stale.DependenciesPoolIndex, stale.DependenciesDigest = sIdx, sDigest
 				source.Facts.EvidenceApplicabilityObservations = append(source.Facts.EvidenceApplicabilityObservations, stale)
 			}
 			source.Facts.EvidenceApplicabilityObservations = append(source.Facts.EvidenceApplicabilityObservations, observation)

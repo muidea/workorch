@@ -15,7 +15,7 @@ func implementationWorkingOperationManifest(operation RuntimeCandidateOperationM
 			return RuntimeCandidateOperationManifest{}, fmt.Errorf("implementation work cannot mix target policies for one operation kind")
 		}
 		if target == nil {
-			copy := cloneRuntimeOperationTargetAuthorizationRaw(proposal.Target)
+			copy := genCloneRuntimeOperationTargetAuthorization(proposal.Target)
 			target = &copy
 		} else {
 			target.ExactTargetRefs = append(target.ExactTargetRefs, proposal.Target.ExactTargetRefs...)

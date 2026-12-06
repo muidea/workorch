@@ -2,10 +2,10 @@ package workorchport
 
 import (
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func ServiceConfigFromConfiguration(item workorchconfigurationcontract.ServiceConfiguration) ServiceConfig {
+func ServiceConfigFromConfiguration(item workorchprojectioncontract.ServiceConfiguration) ServiceConfig {
 	return ServiceConfig{
 		ServerAddr: item.Server.Addr, Backend: item.Repository.Backend, DataDir: item.Repository.DataDir,
 		DefaultChat:    item.LLM.DefaultChat,
@@ -14,7 +14,7 @@ func ServiceConfigFromConfiguration(item workorchconfigurationcontract.ServiceCo
 	}
 }
 
-func ServiceConfigPtrFromConfiguration(item *workorchconfigurationcontract.ServiceConfiguration) *ServiceConfig {
+func ServiceConfigPtrFromConfiguration(item *workorchprojectioncontract.ServiceConfiguration) *ServiceConfig {
 	if item == nil {
 		return &ServiceConfig{}
 	}
@@ -22,7 +22,7 @@ func ServiceConfigPtrFromConfiguration(item *workorchconfigurationcontract.Servi
 	return &ret
 }
 
-func ChatModelTargetOptionsFromConfiguration(item *workorchconfigurationcontract.ServiceConfiguration) []ChatModelTargetOption {
+func ChatModelTargetOptionsFromConfiguration(item *workorchprojectioncontract.ServiceConfiguration) []ChatModelTargetOption {
 	if item == nil {
 		return nil
 	}

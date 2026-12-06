@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestEmbeddedSoftwareDevTemplatePresentationIsFrameworkNeutral(t *testing.T) {
@@ -406,7 +406,7 @@ func TestBuiltinDefaultsArePureDeclarations(t *testing.T) {
 	if err != nil || len(souls) == 0 {
 		t.Fatalf("BuiltinSoulDefaults = %d, err=%v", len(souls), err)
 	}
-	var planning *workorchmanagementcontract.Soul
+	var planning *workorchdefinitioncontract.Soul
 	for idx := range souls {
 		if souls[idx].ID == "soul-software-dev-planning" {
 			planning = &souls[idx]
@@ -421,7 +421,7 @@ func TestBuiltinDefaultsArePureDeclarations(t *testing.T) {
 	if err != nil || len(templates) == 0 {
 		t.Fatalf("BuiltinWorkspaceTemplateDefaults = %d, err=%v", len(templates), err)
 	}
-	var template *workorchmanagementcontract.WorkspaceTemplate
+	var template *workorchdefinitioncontract.WorkspaceTemplate
 	for idx := range templates {
 		if templates[idx].ID == "software-dev" {
 			template = &templates[idx]
@@ -528,7 +528,7 @@ func assertSoftwareDevWorkspaceDeliverableSelectors(t *testing.T, hints map[stri
 	}
 }
 
-func findEmbeddedTemplateByID(items []workorchmanagementcontract.WorkspaceTemplate, id string) *workorchmanagementcontract.WorkspaceTemplate {
+func findEmbeddedTemplateByID(items []workorchdefinitioncontract.WorkspaceTemplate, id string) *workorchdefinitioncontract.WorkspaceTemplate {
 	for i := range items {
 		if items[i].ID == id {
 			return &items[i]

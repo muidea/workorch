@@ -4,7 +4,6 @@ import (
 	"context"
 
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // SubscriptionState describes EventHub/SSE subscription health.
@@ -30,7 +29,7 @@ type SubscriptionStatus struct {
 // WorkspaceRuntimeViewReader is the stable RuntimeView read surface for TUI/CLI.
 // Implemented by WorkspaceBackend.
 type WorkspaceRuntimeViewReader interface {
-	RuntimeView(ctx context.Context, query workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error)
+	RuntimeView(ctx context.Context, query projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error)
 }
 
 // WorkspaceProjectionChangedHandler receives typed projection invalidation notices.

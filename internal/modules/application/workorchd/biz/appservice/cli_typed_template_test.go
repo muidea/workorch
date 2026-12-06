@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	workorchdeventmapping "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/eventmapping"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestCLITypedTemplateRoundTripPreservesExecutionContractHints(t *testing.T) {
-	template := workorchmanagementcontract.WorkspaceTemplate{
+	template := workorchdefinitioncontract.WorkspaceTemplate{
 		ID:   "semantic-proof-template",
 		Name: "Semantic proof template",
 		ContextHints: map[string]any{

@@ -9,7 +9,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // Run/read-model adapters are query and content concerns only. They do not
@@ -33,7 +32,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunSteps = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
+	s.listRunSteps = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
 		var ret readmodelcore.StepPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -42,7 +41,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunToolCalls = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
+	s.listRunToolCalls = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
 		var ret readmodelcore.ToolCallPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -51,7 +50,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
+	s.listRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
 		var ret readmodelcore.RuntimeCheckpointPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -60,7 +59,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunResults = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
+	s.listRunResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 		var ret readmodelcore.ResultPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -69,7 +68,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunPatches = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
+	s.listRunPatches = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
 		var ret readmodelcore.PatchPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -78,7 +77,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunValidationResults = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
+	s.listRunValidationResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
 		var ret readmodelcore.ValidationResultPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -87,7 +86,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunArtifacts = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
+	s.listRunArtifacts = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
 		var ret readmodelcore.ArtifactPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -159,7 +158,7 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listEventRecords = func(ctx context.Context, _, _ string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+	s.listEventRecords = func(ctx context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 		var ret []projectioncontract.EventRecord
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error

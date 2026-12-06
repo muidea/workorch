@@ -53,7 +53,7 @@ func TestRuntimeApplicabilityProjectionPreservesBothCollections(t *testing.T) {
 	}
 	proof := RuntimeAssessmentAdjudicationProof{CoverageWorkItemID: "cwi", EvidenceKind: fact.Kind, EvidenceFactID: fact.ID, EvidenceFactHash: StableRuntimeEvidenceFactHash(fact), OwnerRevisionSet: CloneRuntimeOwnerRevisionSet(fact.OwnerRevisionSet), ApplicabilityDependencies: CloneRuntimeEvidenceApplicabilityDependencies(fact.ApplicabilityDependencies)}
 	adjudication := RuntimeAssessmentAdjudication{DispatchID: "assessment", AuthorityInputID: "source", Disposition: AssessmentDispositionSatisfied, Proofs: []RuntimeAssessmentAdjudicationProof{proof}}
-	for _, copy := range []RuntimeAssessmentAdjudication{adjudication.Normalized(), cloneRuntimeAssessmentAdjudicationRaw(adjudication)} {
+	for _, copy := range []RuntimeAssessmentAdjudication{adjudication.Normalized(), genCloneRuntimeAssessmentAdjudication(adjudication)} {
 		copy.Proofs[0].ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision = "caller-change"
 		if proof.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision != "independent-postcondition" {
 			t.Fatal("assessment clone shares original applicability")

@@ -4,32 +4,24 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"math"
-	"sort"
-	"strings"
-	"sync"
-	"time"
-
-	approval "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decision "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstream "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soul "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/preparationcompiler"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorcheventrecordcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
 )
 
 type WorkspaceRepository struct {
@@ -39,8 +31,7 @@ type WorkspaceRepository struct {
 }
 
 type WorkspaceTemplateRepository struct {
-	mu           sync.RWMutex
-	items        map[string]*workspace.WorkspaceTemplate
+	table        *repository.MemTable[string, workspace.WorkspaceTemplate]
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
@@ -115,79 +106,57 @@ func (r *DoDRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBindi
 
 type SoulRepository struct {
 	mu    sync.RWMutex
-	items map[common.SoulID]*soul.Soul
+	items map[common.SoulID]*catalogmodel.Soul
 }
 
 type MemoryItemRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*memorymodel.MemoryItem
-	workspaceDeletions *MemoryWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
+	mu           sync.RWMutex
+	items        map[string]*catalogmodel.MemoryItem
+	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type MemoryRecallTraceRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*memorymodel.MemoryRecallTrace
-	workspaceDeletions *MemoryWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
-}
-
-type MemoryWorkspaceDeletionRepository struct {
 	mu           sync.RWMutex
-	items        map[common.WorkspaceID]*memorymodel.WorkspaceDeletion
+	items        map[string]*catalogmodel.MemoryRecallTrace
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type SkillRepository struct {
-	mu    sync.RWMutex
-	items map[common.SkillID]*skillmodel.Skill
+	table *repository.MemTable[common.SkillID, *catalogmodel.Skill]
 }
 
 type MCPServerRepository struct {
-	mu    sync.RWMutex
-	items map[common.MCPServerID]*mcpmodel.Server
+	table *repository.MemTable[common.MCPServerID, catalogmodel.Server]
 }
 
 type MCPCapabilityRepository struct {
-	mu    sync.RWMutex
-	items map[common.MCPCapabilityID]*mcpmodel.Capability
+	table *repository.MemTable[common.MCPCapabilityID, catalogmodel.Capability]
 }
 
 type ResultRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*resultmodel.Result
-	workspaceDeletions *ResultWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
+	mu           sync.RWMutex
+	items        map[string]*resultmodel.Result
+	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type ArtifactRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*resultmodel.Artifact
-	workspaceDeletions *ResultWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
-}
-
-type ResultWorkspaceDeletionRepository struct {
 	mu           sync.RWMutex
-	items        map[common.WorkspaceID]*resultmodel.WorkspaceDeletion
+	items        map[string]*resultmodel.Artifact
 	ownerBinding repository.OwnerRepositoryBinding
 }
 
 type MemoryOwnerRepositorySet struct {
-	Items              *MemoryItemRepository
-	RecallTraces       *MemoryRecallTraceRepository
-	WorkspaceDeletions *MemoryWorkspaceDeletionRepository
-	binding            repository.OwnerRepositoryBinding
+	Items        *MemoryItemRepository
+	RecallTraces *MemoryRecallTraceRepository
+	binding      repository.OwnerRepositoryBinding
 }
 
 func NewMemoryOwnerRepositorySet() MemoryOwnerRepositorySet {
 	binding := repository.NewMemoryOwnerRepositoryBinding()
-	deletions := &MemoryWorkspaceDeletionRepository{items: map[common.WorkspaceID]*memorymodel.WorkspaceDeletion{}, ownerBinding: binding}
 	return MemoryOwnerRepositorySet{
-		Items:              &MemoryItemRepository{items: map[string]*memorymodel.MemoryItem{}, workspaceDeletions: deletions, ownerBinding: binding},
-		RecallTraces:       &MemoryRecallTraceRepository{items: map[string]*memorymodel.MemoryRecallTrace{}, workspaceDeletions: deletions, ownerBinding: binding},
-		WorkspaceDeletions: deletions,
-		binding:            binding,
+		Items:        &MemoryItemRepository{items: map[string]*catalogmodel.MemoryItem{}, ownerBinding: binding},
+		RecallTraces: &MemoryRecallTraceRepository{items: map[string]*catalogmodel.MemoryRecallTrace{}, ownerBinding: binding},
+		binding:      binding,
 	}
 }
 
@@ -198,9 +167,6 @@ func (s MemoryOwnerRepositorySet) MemoryOwnerItems() repository.MemoryItemReposi
 func (s MemoryOwnerRepositorySet) MemoryOwnerRecallTraces() repository.MemoryRecallTraceRepository {
 	return s.RecallTraces
 }
-func (s MemoryOwnerRepositorySet) MemoryOwnerWorkspaceDeletions() repository.MemoryWorkspaceDeletionRepository {
-	return s.WorkspaceDeletions
-}
 func (s MemoryOwnerRepositorySet) OwnerRepositories() repository.MemoryOwnerRepositories {
 	owner, err := repository.NewMemoryOwnerRepositories(s)
 	if err != nil {
@@ -210,20 +176,17 @@ func (s MemoryOwnerRepositorySet) OwnerRepositories() repository.MemoryOwnerRepo
 }
 
 type ResultOwnerRepositorySet struct {
-	Results            *ResultRepository
-	Artifacts          *ArtifactRepository
-	WorkspaceDeletions *ResultWorkspaceDeletionRepository
-	binding            repository.OwnerRepositoryBinding
+	Results   *ResultRepository
+	Artifacts *ArtifactRepository
+	binding   repository.OwnerRepositoryBinding
 }
 
 func NewResultOwnerRepositorySet() ResultOwnerRepositorySet {
 	binding := repository.NewResultOwnerRepositoryBinding()
-	deletions := &ResultWorkspaceDeletionRepository{items: map[common.WorkspaceID]*resultmodel.WorkspaceDeletion{}, ownerBinding: binding}
 	return ResultOwnerRepositorySet{
-		Results:            &ResultRepository{items: map[string]*resultmodel.Result{}, workspaceDeletions: deletions, ownerBinding: binding},
-		Artifacts:          &ArtifactRepository{items: map[string]*resultmodel.Artifact{}, workspaceDeletions: deletions, ownerBinding: binding},
-		WorkspaceDeletions: deletions,
-		binding:            binding,
+		Results:   &ResultRepository{items: map[string]*resultmodel.Result{}, ownerBinding: binding},
+		Artifacts: &ArtifactRepository{items: map[string]*resultmodel.Artifact{}, ownerBinding: binding},
+		binding:   binding,
 	}
 }
 
@@ -235,13 +198,6 @@ func (r *MemoryItemRepository) OwnerRepositoryBinding() repository.OwnerReposito
 }
 
 func (r *MemoryRecallTraceRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	if r == nil {
-		return repository.OwnerRepositoryBinding{}
-	}
-	return r.ownerBinding
-}
-
-func (r *MemoryWorkspaceDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
 	if r == nil {
 		return repository.OwnerRepositoryBinding{}
 	}
@@ -262,22 +218,12 @@ func (r *ArtifactRepository) OwnerRepositoryBinding() repository.OwnerRepository
 	return r.ownerBinding
 }
 
-func (r *ResultWorkspaceDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	if r == nil {
-		return repository.OwnerRepositoryBinding{}
-	}
-	return r.ownerBinding
-}
-
 func (s ResultOwnerRepositorySet) ResultOwnerBinding() repository.OwnerRepositoryBinding {
 	return s.binding
 }
 func (s ResultOwnerRepositorySet) ResultOwnerResults() repository.ResultRepository { return s.Results }
 func (s ResultOwnerRepositorySet) ResultOwnerArtifacts() repository.ArtifactRepository {
 	return s.Artifacts
-}
-func (s ResultOwnerRepositorySet) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return s.WorkspaceDeletions
 }
 func (s ResultOwnerRepositorySet) OwnerRepositories() repository.ResultOwnerRepositories {
 	owner, err := repository.NewResultOwnerRepositories(s)
@@ -287,208 +233,11 @@ func (s ResultOwnerRepositorySet) OwnerRepositories() repository.ResultOwnerRepo
 	return owner
 }
 
-type workspaceDeletionGuardContextKey struct{}
-
-type workspaceDeletionGuardContext struct {
-	owner       string
-	workspaceID common.WorkspaceID
-}
-
-func deletionContextGuards(ctx context.Context, owner string, workspaceID common.WorkspaceID) bool {
-	marker, ok := ctx.Value(workspaceDeletionGuardContextKey{}).(workspaceDeletionGuardContext)
-	return ok && marker.owner == owner && marker.workspaceID == workspaceID
-}
-
-func (r *MemoryWorkspaceDeletionRepository) guardMutation(ctx context.Context, workspaceID common.WorkspaceID) (func(), error) {
-	if deletionContextGuards(ctx, "memory", workspaceID) {
-		return func() {}, nil
-	}
-	if r == nil || workspaceID == "" {
-		return func() {}, common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	item := r.items[workspaceID]
-	if item != nil {
-		r.mu.RUnlock()
-		return func() {}, common.ErrNotFound
-	}
-	return r.mu.RUnlock, nil
-}
-
-func (r *ResultWorkspaceDeletionRepository) guardMutation(ctx context.Context, workspaceID common.WorkspaceID) (func(), error) {
-	if deletionContextGuards(ctx, "result", workspaceID) {
-		return func() {}, nil
-	}
-	if r == nil || workspaceID == "" {
-		return func() {}, common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	item := r.items[workspaceID]
-	if item != nil {
-		r.mu.RUnlock()
-		return func() {}, common.ErrNotFound
-	}
-	return r.mu.RUnlock, nil
-}
-
-func NewMemoryWorkspaceDeletionRepository() *MemoryWorkspaceDeletionRepository {
-	return &MemoryWorkspaceDeletionRepository{items: map[common.WorkspaceID]*memorymodel.WorkspaceDeletion{}}
-}
-
-func (r *MemoryWorkspaceDeletionRepository) Create(_ context.Context, item *memorymodel.WorkspaceDeletion) error {
-	if r == nil || item == nil || item.Validate() != nil || item.Revision != 1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.items[item.WorkspaceID]; exists {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = memorymodel.CloneWorkspaceDeletion(item)
-	return nil
-}
-
-func (r *MemoryWorkspaceDeletionRepository) Get(_ context.Context, workspaceID common.WorkspaceID) (*memorymodel.WorkspaceDeletion, error) {
-	if r == nil || workspaceID == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, exists := r.items[workspaceID]
-	if !exists {
-		return nil, common.ErrNotFound
-	}
-	return memorymodel.CloneWorkspaceDeletion(item), nil
-}
-
-func (r *MemoryWorkspaceDeletionRepository) CompareAndSwap(_ context.Context, item *memorymodel.WorkspaceDeletion, expectedRevision uint64) error {
-	if r == nil || item == nil || item.Validate() != nil || expectedRevision == 0 || item.Revision != expectedRevision+1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	current, exists := r.items[item.WorkspaceID]
-	if !exists {
-		return common.ErrNotFound
-	}
-	if current.Revision != expectedRevision {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = memorymodel.CloneWorkspaceDeletion(item)
-	return nil
-}
-
-func (r *MemoryWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx context.Context, workspaceID common.WorkspaceID, operation func(context.Context) error) error {
-	if r == nil || workspaceID == "" || operation == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.items[workspaceID] != nil {
-		return common.ErrNotFound
-	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "memory", workspaceID: workspaceID}))
-}
-
-func (r *MemoryWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope deletioncontract.Scope, operation func(context.Context) error) error {
-	scope = scope.Normalize()
-	if r == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || operation == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[scope.WorkspaceID]
-	if item == nil {
-		return common.ErrNotFound
-	}
-	if item.Scope() != scope {
-		return common.ErrConflict
-	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "memory", workspaceID: scope.WorkspaceID}))
-}
-
-func NewResultWorkspaceDeletionRepository() *ResultWorkspaceDeletionRepository {
-	return &ResultWorkspaceDeletionRepository{items: map[common.WorkspaceID]*resultmodel.WorkspaceDeletion{}}
-}
-
-func (r *ResultWorkspaceDeletionRepository) Create(_ context.Context, item *resultmodel.WorkspaceDeletion) error {
-	if r == nil || item == nil || item.Validate() != nil || item.Revision != 1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.items[item.WorkspaceID]; exists {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = resultmodel.CloneWorkspaceDeletion(item)
-	return nil
-}
-
-func (r *ResultWorkspaceDeletionRepository) Get(_ context.Context, workspaceID common.WorkspaceID) (*resultmodel.WorkspaceDeletion, error) {
-	if r == nil || workspaceID == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, exists := r.items[workspaceID]
-	if !exists {
-		return nil, common.ErrNotFound
-	}
-	return resultmodel.CloneWorkspaceDeletion(item), nil
-}
-
-func (r *ResultWorkspaceDeletionRepository) CompareAndSwap(_ context.Context, item *resultmodel.WorkspaceDeletion, expectedRevision uint64) error {
-	if r == nil || item == nil || item.Validate() != nil || expectedRevision == 0 || item.Revision != expectedRevision+1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	current, exists := r.items[item.WorkspaceID]
-	if !exists {
-		return common.ErrNotFound
-	}
-	if current.Revision != expectedRevision {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = resultmodel.CloneWorkspaceDeletion(item)
-	return nil
-}
-
-func (r *ResultWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx context.Context, workspaceID common.WorkspaceID, operation func(context.Context) error) error {
-	if r == nil || workspaceID == "" || operation == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.items[workspaceID] != nil {
-		return common.ErrNotFound
-	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "result", workspaceID: workspaceID}))
-}
-
-func (r *ResultWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope deletioncontract.Scope, operation func(context.Context) error) error {
-	scope = scope.Normalize()
-	if r == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || operation == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[scope.WorkspaceID]
-	if item == nil {
-		return common.ErrNotFound
-	}
-	if item.Scope() != scope {
-		return common.ErrConflict
-	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "result", workspaceID: scope.WorkspaceID}))
-}
-
 type EventRecordRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*eventstream.EventRecord
-	streamPosition     int64
-	workspaceDeletions *EventStreamWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
+	mu             sync.RWMutex
+	items          map[string]*eventstream.EventRecord
+	streamPosition int64
+	ownerBinding   repository.OwnerRepositoryBinding
 }
 
 func workspaceScopedKey(workspaceID common.WorkspaceID, id string) string {
@@ -589,10 +338,10 @@ func stepScopedListHasConflict[T any](ctx context.Context, items map[string]T, s
 }
 
 func NewSoulRepository() *SoulRepository {
-	return &SoulRepository{items: map[common.SoulID]*soul.Soul{}}
+	return &SoulRepository{items: map[common.SoulID]*catalogmodel.Soul{}}
 }
 
-func (r *SoulRepository) Create(_ context.Context, item *soul.Soul) error {
+func (r *SoulRepository) Create(_ context.Context, item *catalogmodel.Soul) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.items[item.ID]; ok {
@@ -602,7 +351,7 @@ func (r *SoulRepository) Create(_ context.Context, item *soul.Soul) error {
 	return nil
 }
 
-func (r *SoulRepository) Get(_ context.Context, id common.SoulID) (*soul.Soul, error) {
+func (r *SoulRepository) Get(_ context.Context, id common.SoulID) (*catalogmodel.Soul, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	item, ok := r.items[id]
@@ -612,7 +361,7 @@ func (r *SoulRepository) Get(_ context.Context, id common.SoulID) (*soul.Soul, e
 	return cloneSoul(item), nil
 }
 
-func (r *SoulRepository) List(_ context.Context) ([]*soul.Soul, error) {
+func (r *SoulRepository) List(_ context.Context) ([]*catalogmodel.Soul, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -622,14 +371,14 @@ func (r *SoulRepository) List(_ context.Context) ([]*soul.Soul, error) {
 	}
 	sort.Strings(ids)
 
-	ret := make([]*soul.Soul, 0, len(ids))
+	ret := make([]*catalogmodel.Soul, 0, len(ids))
 	for _, id := range ids {
 		ret = append(ret, cloneSoul(r.items[common.SoulID(id)]))
 	}
 	return ret, nil
 }
 
-func (r *SoulRepository) Update(_ context.Context, item *soul.Soul) error {
+func (r *SoulRepository) Update(_ context.Context, item *catalogmodel.Soul) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.items[item.ID]; !ok {
@@ -654,80 +403,66 @@ func NewWorkspaceTemplateRepository() *WorkspaceTemplateRepository {
 }
 
 func newWorkspaceTemplateRepository(binding repository.OwnerRepositoryBinding) *WorkspaceTemplateRepository {
-	return &WorkspaceTemplateRepository{items: map[string]*workspace.WorkspaceTemplate{}, ownerBinding: binding}
+	return &WorkspaceTemplateRepository{
+		table: repository.NewMemTable(
+			func(item workspace.WorkspaceTemplate) string { return item.ID },
+			func(item workspace.WorkspaceTemplate) workspace.WorkspaceTemplate {
+				return *cloneWorkspaceTemplate(&item)
+			},
+		),
+		ownerBinding: binding,
+	}
 }
 
 func (r *WorkspaceTemplateRepository) Create(_ context.Context, item *workspace.WorkspaceTemplate) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; ok {
-		return common.ErrConflict
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneWorkspaceTemplate(item)
-	return nil
+	return r.table.Create(*item)
 }
 
 func (r *WorkspaceTemplateRepository) Get(_ context.Context, id string) (*workspace.WorkspaceTemplate, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[id]
+	item, ok, err := r.table.Get(id)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneWorkspaceTemplate(item), nil
+	return &item, nil
 }
 
 func (r *WorkspaceTemplateRepository) List(_ context.Context) ([]*workspace.WorkspaceTemplate, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for id := range r.items {
-		ids = append(ids, id)
+	items, err := r.table.List(nil)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(ids)
-
-	ret := make([]*workspace.WorkspaceTemplate, 0, len(ids))
-	for _, id := range ids {
-		ret = append(ret, cloneWorkspaceTemplate(r.items[id]))
+	ret := make([]*workspace.WorkspaceTemplate, 0, len(items))
+	for i := range items {
+		item := items[i]
+		ret = append(ret, &item)
 	}
 	return ret, nil
 }
 
 func (r *WorkspaceTemplateRepository) Update(_ context.Context, item *workspace.WorkspaceTemplate) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; !ok {
-		return common.ErrNotFound
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneWorkspaceTemplate(item)
-	return nil
+	return r.table.Update(*item)
 }
 
 func (r *WorkspaceTemplateRepository) Delete(_ context.Context, id string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[id]; !ok {
-		return common.ErrNotFound
-	}
-	delete(r.items, id)
-	return nil
+	return r.table.Delete(id)
 }
 
 func NewMemoryItemRepository() *MemoryItemRepository {
-	return &MemoryItemRepository{items: map[string]*memorymodel.MemoryItem{}}
+	return &MemoryItemRepository{items: map[string]*catalogmodel.MemoryItem{}}
 }
 
-func (r *MemoryItemRepository) Create(ctx context.Context, item *memorymodel.MemoryItem) error {
+func (r *MemoryItemRepository) Create(ctx context.Context, item *catalogmodel.MemoryItem) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -739,10 +474,10 @@ func (r *MemoryItemRepository) Create(ctx context.Context, item *memorymodel.Mem
 	return nil
 }
 
-func (r *MemoryItemRepository) Get(ctx context.Context, id common.MemoryID) (*memorymodel.MemoryItem, error) {
+func (r *MemoryItemRepository) Get(ctx context.Context, id common.MemoryID) (*catalogmodel.MemoryItem, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryItem) string {
+	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryItem) string {
 		return string(item.ID)
 	})
 	if err != nil {
@@ -751,11 +486,11 @@ func (r *MemoryItemRepository) Get(ctx context.Context, id common.MemoryID) (*me
 	return cloneMemoryItem(r.items[key]), nil
 }
 
-func (r *MemoryItemRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*memorymodel.MemoryItem, error) {
+func (r *MemoryItemRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*catalogmodel.MemoryItem, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	ret := make([]*memorymodel.MemoryItem, 0)
+	ret := make([]*catalogmodel.MemoryItem, 0)
 	for _, item := range r.items {
 		if item.WorkspaceID != workspaceID {
 			continue
@@ -771,18 +506,18 @@ func (r *MemoryItemRepository) ListByWorkspaceID(_ context.Context, workspaceID 
 	return ret, nil
 }
 
-func (r *MemoryItemRepository) Search(_ context.Context, query workorchquerycontract.MemorySearchQuery) ([]*memorymodel.MemoryItem, error) {
+func (r *MemoryItemRepository) Search(_ context.Context, query workorchprojectioncontract.MemorySearchQuery) ([]*catalogmodel.MemoryItem, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	ret := make([]*memorymodel.MemoryItem, 0)
+	ret := make([]*catalogmodel.MemoryItem, 0)
 	for _, item := range r.items {
 		if !memoryItemMatches(item, query) {
 			continue
 		}
 		cloned := cloneMemoryItem(item)
 		if len(query.Vector) > 0 {
-			cloned.VectorScore = cosineSimilarity(query.Vector, item.Vector)
+			cloned.VectorScore = repository.CosineSimilarity(query.Vector, item.Vector)
 		}
 		ret = append(ret, cloned)
 	}
@@ -804,13 +539,13 @@ func (r *MemoryItemRepository) Search(_ context.Context, query workorchquerycont
 	return ret, nil
 }
 
-func (r *MemoryItemRepository) Update(ctx context.Context, item *memorymodel.MemoryItem) error {
+func (r *MemoryItemRepository) Update(ctx context.Context, item *catalogmodel.MemoryItem) error {
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
 	if item.WorkspaceID == "" {
 		r.mu.RLock()
-		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *memorymodel.MemoryItem) string { return string(current.ID) })
+		key, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *catalogmodel.MemoryItem) string { return string(current.ID) })
 		if err == nil {
 			item.WorkspaceID = r.items[key].WorkspaceID
 		}
@@ -819,18 +554,11 @@ func (r *MemoryItemRepository) Update(ctx context.Context, item *memorymodel.Mem
 			return err
 		}
 	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
 	if item.WorkspaceID == "" {
-		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *memorymodel.MemoryItem) string {
+		found, err := findScopedMemoryKey(ctx, r.items, string(item.ID), func(current *catalogmodel.MemoryItem) string {
 			return string(current.ID)
 		})
 		if err != nil {
@@ -847,26 +575,9 @@ func (r *MemoryItemRepository) Update(ctx context.Context, item *memorymodel.Mem
 }
 
 func (r *MemoryItemRepository) Delete(ctx context.Context, id common.MemoryID) error {
-	r.mu.RLock()
-	resolved, resolveErr := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryItem) string { return string(item.ID) })
-	var workspaceID common.WorkspaceID
-	if resolveErr == nil {
-		workspaceID = r.items[resolved].WorkspaceID
-	}
-	r.mu.RUnlock()
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryItem) string {
+	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryItem) string {
 		return string(item.ID)
 	})
 	if err != nil {
@@ -877,19 +588,12 @@ func (r *MemoryItemRepository) Delete(ctx context.Context, id common.MemoryID) e
 }
 
 func NewMemoryRecallTraceRepository() *MemoryRecallTraceRepository {
-	return &MemoryRecallTraceRepository{items: map[string]*memorymodel.MemoryRecallTrace{}}
+	return &MemoryRecallTraceRepository{items: map[string]*catalogmodel.MemoryRecallTrace{}}
 }
 
-func (r *MemoryRecallTraceRepository) Create(ctx context.Context, item *memorymodel.MemoryRecallTrace) error {
+func (r *MemoryRecallTraceRepository) Create(ctx context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -901,16 +605,9 @@ func (r *MemoryRecallTraceRepository) Create(ctx context.Context, item *memorymo
 	return nil
 }
 
-func (r *MemoryRecallTraceRepository) Upsert(ctx context.Context, item *memorymodel.MemoryRecallTrace) error {
+func (r *MemoryRecallTraceRepository) Upsert(ctx context.Context, item *catalogmodel.MemoryRecallTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -918,13 +615,13 @@ func (r *MemoryRecallTraceRepository) Upsert(ctx context.Context, item *memorymo
 	return nil
 }
 
-func (r *MemoryRecallTraceRepository) Get(ctx context.Context, id common.MemoryRecallTraceID) (*memorymodel.MemoryRecallTrace, error) {
+func (r *MemoryRecallTraceRepository) Get(ctx context.Context, id common.MemoryRecallTraceID) (*catalogmodel.MemoryRecallTrace, error) {
 	if id == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryRecallTrace) string {
+	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryRecallTrace) string {
 		return string(item.ID)
 	})
 	if err != nil {
@@ -933,10 +630,10 @@ func (r *MemoryRecallTraceRepository) Get(ctx context.Context, id common.MemoryR
 	return cloneMemoryRecallTrace(r.items[key]), nil
 }
 
-func (r *MemoryRecallTraceRepository) List(_ context.Context, query workorchquerycontract.MemoryRecallTraceQuery) ([]*memorymodel.MemoryRecallTrace, error) {
+func (r *MemoryRecallTraceRepository) List(_ context.Context, query workorchprojectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	ret := make([]*memorymodel.MemoryRecallTrace, 0)
+	ret := make([]*catalogmodel.MemoryRecallTrace, 0)
 	for _, item := range r.items {
 		if !memoryRecallTraceMatches(item, query) {
 			continue
@@ -962,26 +659,9 @@ func (r *MemoryRecallTraceRepository) Delete(ctx context.Context, id common.Memo
 	if id == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.RLock()
-	resolved, resolveErr := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryRecallTrace) string { return string(item.ID) })
-	var workspaceID common.WorkspaceID
-	if resolveErr == nil {
-		workspaceID = r.items[resolved].WorkspaceID
-	}
-	r.mu.RUnlock()
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *memorymodel.MemoryRecallTrace) string {
+	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *catalogmodel.MemoryRecallTrace) string {
 		return string(item.ID)
 	})
 	if err != nil {
@@ -992,160 +672,140 @@ func (r *MemoryRecallTraceRepository) Delete(ctx context.Context, id common.Memo
 }
 
 func NewSkillRepository() *SkillRepository {
-	return &SkillRepository{items: map[common.SkillID]*skillmodel.Skill{}}
-}
-
-func (r *SkillRepository) Create(_ context.Context, item *skillmodel.Skill) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; ok {
-		return common.ErrConflict
+	return &SkillRepository{
+		table: repository.NewMemTable(
+			func(item *catalogmodel.Skill) common.SkillID {
+				if item == nil {
+					return ""
+				}
+				return item.ID
+			},
+			func(item *catalogmodel.Skill) *catalogmodel.Skill { return cloneSkill(item) },
+		),
 	}
-	r.items[item.ID] = cloneSkill(item)
-	return nil
 }
 
-func (r *SkillRepository) Get(_ context.Context, id common.SkillID) (*skillmodel.Skill, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[id]
+func (r *SkillRepository) Create(_ context.Context, item *catalogmodel.Skill) error {
+	if item == nil {
+		return common.ErrInvalidArgument
+	}
+	return r.table.Create(item)
+}
+
+func (r *SkillRepository) Get(_ context.Context, id common.SkillID) (*catalogmodel.Skill, error) {
+	item, ok, err := r.table.Get(id)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneSkill(item), nil
+	return item, nil
 }
 
-func (r *SkillRepository) List(_ context.Context) ([]*skillmodel.Skill, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for id := range r.items {
-		ids = append(ids, string(id))
-	}
-	sort.Strings(ids)
-
-	ret := make([]*skillmodel.Skill, 0, len(ids))
-	for _, id := range ids {
-		item := r.items[common.SkillID(id)]
-		if item == nil || item.ID != common.SkillID(id) {
-			return nil, common.ErrConflict
-		}
-		ret = append(ret, cloneSkill(item))
-	}
-	return ret, nil
+func (r *SkillRepository) List(_ context.Context) ([]*catalogmodel.Skill, error) {
+	return r.table.List(nil)
 }
 
-func (r *SkillRepository) Update(_ context.Context, item *skillmodel.Skill) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; !ok {
-		return common.ErrNotFound
+func (r *SkillRepository) Update(_ context.Context, item *catalogmodel.Skill) error {
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneSkill(item)
-	return nil
+	return r.table.Update(item)
 }
 
 func NewMCPServerRepository() *MCPServerRepository {
-	return &MCPServerRepository{items: map[common.MCPServerID]*mcpmodel.Server{}}
-}
-
-func (r *MCPServerRepository) Create(_ context.Context, item *mcpmodel.Server) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; ok {
-		return common.ErrConflict
+	return &MCPServerRepository{
+		table: repository.NewMemTable(
+			func(item catalogmodel.Server) common.MCPServerID { return item.ID },
+			func(item catalogmodel.Server) catalogmodel.Server { return *cloneMCPServer(&item) },
+		),
 	}
-	r.items[item.ID] = cloneMCPServer(item)
-	return nil
 }
 
-func (r *MCPServerRepository) Get(_ context.Context, id common.MCPServerID) (*mcpmodel.Server, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[id]
+func (r *MCPServerRepository) Create(_ context.Context, item *catalogmodel.Server) error {
+	if item == nil {
+		return common.ErrInvalidArgument
+	}
+	return r.table.Create(*item)
+}
+
+func (r *MCPServerRepository) Get(_ context.Context, id common.MCPServerID) (*catalogmodel.Server, error) {
+	item, ok, err := r.table.Get(id)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneMCPServer(item), nil
+	return &item, nil
 }
 
-func (r *MCPServerRepository) List(_ context.Context) ([]*mcpmodel.Server, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for id := range r.items {
-		ids = append(ids, string(id))
+func (r *MCPServerRepository) List(_ context.Context) ([]*catalogmodel.Server, error) {
+	items, err := r.table.List(nil)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(ids)
-
-	ret := make([]*mcpmodel.Server, 0, len(ids))
-	for _, id := range ids {
-		ret = append(ret, cloneMCPServer(r.items[common.MCPServerID(id)]))
+	ret := make([]*catalogmodel.Server, 0, len(items))
+	for i := range items {
+		item := items[i]
+		ret = append(ret, &item)
 	}
 	return ret, nil
 }
 
-func (r *MCPServerRepository) Update(_ context.Context, item *mcpmodel.Server) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; !ok {
-		return common.ErrNotFound
+func (r *MCPServerRepository) Update(_ context.Context, item *catalogmodel.Server) error {
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneMCPServer(item)
-	return nil
+	return r.table.Update(*item)
 }
 
 func NewMCPCapabilityRepository() *MCPCapabilityRepository {
-	return &MCPCapabilityRepository{items: map[common.MCPCapabilityID]*mcpmodel.Capability{}}
-}
-
-func (r *MCPCapabilityRepository) Create(_ context.Context, item *mcpmodel.Capability) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; ok {
-		return common.ErrConflict
+	return &MCPCapabilityRepository{
+		table: repository.NewMemTable(
+			func(item catalogmodel.Capability) common.MCPCapabilityID { return item.ID },
+			func(item catalogmodel.Capability) catalogmodel.Capability { return *cloneMCPCapability(&item) },
+		),
 	}
-	r.items[item.ID] = cloneMCPCapability(item)
-	return nil
 }
 
-func (r *MCPCapabilityRepository) Get(_ context.Context, id common.MCPCapabilityID) (*mcpmodel.Capability, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item, ok := r.items[id]
+func (r *MCPCapabilityRepository) Create(_ context.Context, item *catalogmodel.Capability) error {
+	if item == nil {
+		return common.ErrInvalidArgument
+	}
+	return r.table.Create(*item)
+}
+
+func (r *MCPCapabilityRepository) Get(_ context.Context, id common.MCPCapabilityID) (*catalogmodel.Capability, error) {
+	item, ok, err := r.table.Get(id)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneMCPCapability(item), nil
+	return &item, nil
 }
 
-func (r *MCPCapabilityRepository) List(_ context.Context) ([]*mcpmodel.Capability, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	ids := make([]string, 0, len(r.items))
-	for id := range r.items {
-		ids = append(ids, string(id))
+func (r *MCPCapabilityRepository) List(_ context.Context) ([]*catalogmodel.Capability, error) {
+	items, err := r.table.List(nil)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(ids)
-
-	ret := make([]*mcpmodel.Capability, 0, len(ids))
-	for _, id := range ids {
-		ret = append(ret, cloneMCPCapability(r.items[common.MCPCapabilityID(id)]))
+	ret := make([]*catalogmodel.Capability, 0, len(items))
+	for i := range items {
+		item := items[i]
+		ret = append(ret, &item)
 	}
 	return ret, nil
 }
 
-func (r *MCPCapabilityRepository) Update(_ context.Context, item *mcpmodel.Capability) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.items[item.ID]; !ok {
-		return common.ErrNotFound
+func (r *MCPCapabilityRepository) Update(_ context.Context, item *catalogmodel.Capability) error {
+	if item == nil {
+		return common.ErrInvalidArgument
 	}
-	r.items[item.ID] = cloneMCPCapability(item)
-	return nil
+	return r.table.Update(*item)
 }
 
 func NewResultRepository() *ResultRepository {
@@ -1155,13 +815,6 @@ func NewResultRepository() *ResultRepository {
 func (r *ResultRepository) Create(ctx context.Context, item *resultmodel.Result) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1244,14 +897,6 @@ func (r *ResultRepository) ListForRecovery(_ context.Context, cursor string, lim
 		if item == nil || resultRecoveryKey(item) <= cursor {
 			continue
 		}
-		if r.workspaceDeletions != nil {
-			r.workspaceDeletions.mu.RLock()
-			fenced := r.workspaceDeletions.items[item.WorkspaceID] != nil
-			r.workspaceDeletions.mu.RUnlock()
-			if fenced {
-				continue
-			}
-		}
 		items = append(items, cloneResult(item))
 	}
 	sort.Slice(items, func(i, j int) bool { return resultRecoveryKey(items[i]) < resultRecoveryKey(items[j]) })
@@ -1288,13 +933,6 @@ func (r *ResultRepository) Update(ctx context.Context, item *resultmodel.Result)
 			return err
 		}
 	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
@@ -1330,13 +968,6 @@ func (r *ResultRepository) CompareAndSwap(ctx context.Context, item *resultmodel
 			return err
 		}
 	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
@@ -1361,23 +992,6 @@ func (r *ResultRepository) CompareAndSwap(ctx context.Context, item *resultmodel
 }
 
 func (r *ResultRepository) Delete(ctx context.Context, id common.ResultID) error {
-	r.mu.RLock()
-	resolved, resolveErr := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Result) string { return string(item.ID) })
-	var workspaceID common.WorkspaceID
-	if resolveErr == nil {
-		workspaceID = r.items[resolved].WorkspaceID
-	}
-	r.mu.RUnlock()
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Result) string {
@@ -1397,13 +1011,6 @@ func NewArtifactRepository() *ArtifactRepository {
 func (r *ArtifactRepository) Create(ctx context.Context, item *resultmodel.Artifact) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" {
 		return common.ErrInvalidArgument
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1486,13 +1093,6 @@ func (r *ArtifactRepository) Update(ctx context.Context, item *resultmodel.Artif
 			return err
 		}
 	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
@@ -1514,23 +1114,6 @@ func (r *ArtifactRepository) Update(ctx context.Context, item *resultmodel.Artif
 }
 
 func (r *ArtifactRepository) Delete(ctx context.Context, id common.ArtifactID) error {
-	r.mu.RLock()
-	resolved, resolveErr := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Artifact) string { return string(item.ID) })
-	var workspaceID common.WorkspaceID
-	if resolveErr == nil {
-		workspaceID = r.items[resolved].WorkspaceID
-	}
-	r.mu.RUnlock()
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key, err := findScopedMemoryKey(ctx, r.items, string(id), func(item *resultmodel.Artifact) string {
@@ -1544,18 +1127,15 @@ func (r *ArtifactRepository) Delete(ctx context.Context, id common.ArtifactID) e
 }
 
 type EventStreamOwnerRepositorySet struct {
-	EventRecords       *EventRecordRepository
-	WorkspaceDeletions *EventStreamWorkspaceDeletionRepository
-	binding            repository.OwnerRepositoryBinding
+	EventRecords *EventRecordRepository
+	binding      repository.OwnerRepositoryBinding
 }
 
 func NewEventStreamOwnerRepositorySet() EventStreamOwnerRepositorySet {
 	binding := repository.NewEventStreamOwnerRepositoryBinding()
-	deletions := &EventStreamWorkspaceDeletionRepository{items: map[common.WorkspaceID]*eventstream.WorkspaceDeletion{}, ownerBinding: binding}
 	return EventStreamOwnerRepositorySet{
-		EventRecords:       &EventRecordRepository{items: map[string]*eventstream.EventRecord{}, workspaceDeletions: deletions, ownerBinding: binding},
-		WorkspaceDeletions: deletions,
-		binding:            binding,
+		EventRecords: &EventRecordRepository{items: map[string]*eventstream.EventRecord{}, ownerBinding: binding},
+		binding:      binding,
 	}
 }
 
@@ -1563,12 +1143,6 @@ func (s EventStreamOwnerRepositorySet) EventStreamOwnerBinding() repository.Owne
 	return s.binding
 }
 func (s EventStreamOwnerRepositorySet) EventStreamOwnerEventRecords() repository.EventRecordRepository {
-	return s.EventRecords
-}
-func (s EventStreamOwnerRepositorySet) EventStreamOwnerWorkspaceDeletions() repository.EventStreamWorkspaceDeletionRepository {
-	return s.WorkspaceDeletions
-}
-func (s EventStreamOwnerRepositorySet) EventStreamOwnerWorkspacePurger() repository.EventStreamWorkspacePurger {
 	return s.EventRecords
 }
 func (s EventStreamOwnerRepositorySet) OwnerRepositories() repository.EventStreamOwnerRepositories {
@@ -1590,31 +1164,25 @@ func NewEventRecordRepository() *EventRecordRepository {
 	return NewEventStreamOwnerRepositorySet().EventRecords
 }
 
-func (r *EventRecordRepository) Append(ctx context.Context, item *eventstream.EventRecord) error {
+func (r *EventRecordRepository) Append(_ context.Context, item *eventstream.EventRecord) error {
 	if r == nil || item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	canonicalOccurredAt, err := workorcheventrecordcontract.CanonicalOccurredAt(item.OccurredAt)
+	canonicalOccurredAt, err := workorchprojectioncontract.CanonicalOccurredAt(item.OccurredAt)
 	if err != nil || canonicalOccurredAt != item.OccurredAt {
 		return fmt.Errorf("%w: event record occurredAt must use canonical UTC RFC3339", common.ErrInvalidArgument)
 	}
-	appendRecord := func(context.Context) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if item.StreamPosition > r.streamPosition {
-			r.streamPosition = item.StreamPosition
-		}
-		key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
-		if _, ok := r.items[key]; ok {
-			return common.ErrConflict
-		}
-		r.items[key] = cloneEventRecord(item)
-		return nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if item.StreamPosition > r.streamPosition {
+		r.streamPosition = item.StreamPosition
 	}
-	if item.WorkspaceID == "" || r.workspaceDeletions == nil {
-		return appendRecord(ctx)
+	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
+	if _, ok := r.items[key]; ok {
+		return common.ErrConflict
 	}
-	return r.workspaceDeletions.WithWorkspaceActiveFence(ctx, item.WorkspaceID, appendRecord)
+	r.items[key] = cloneEventRecord(item)
+	return nil
 }
 
 func (r *EventRecordRepository) ReserveEventRecordStreamPosition(_ context.Context) (int64, error) {
@@ -1644,29 +1212,19 @@ func (r *EventRecordRepository) Get(ctx context.Context, id common.EventRecordID
 		candidates = append(candidates, cloneEventRecord(item))
 	}
 	r.mu.RUnlock()
-	visible := candidates[:0]
-	for _, item := range candidates {
-		hidden, err := r.workspaceDeletionHidden(ctx, item.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if !hidden {
-			visible = append(visible, item)
-		}
-	}
-	if len(visible) == 0 {
+	if len(candidates) == 0 {
 		return nil, common.ErrNotFound
 	}
-	if len(visible) != 1 {
+	if len(candidates) != 1 {
 		return nil, common.ErrConflict
 	}
-	if err := validatePersistedEventOccurredAt(visible[0]); err != nil {
+	if err := validatePersistedEventOccurredAt(candidates[0]); err != nil {
 		return nil, err
 	}
-	return visible[0], nil
+	return candidates[0], nil
 }
 
-func (r *EventRecordRepository) List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {
+func (r *EventRecordRepository) List(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {
 	if r == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -1678,15 +1236,6 @@ func (r *EventRecordRepository) List(ctx context.Context, query workorchquerycon
 	if query.WorkspaceID == "" {
 		query.WorkspaceID = common.RuntimeWorkspaceIDFromContext(ctx)
 	}
-	if query.WorkspaceID != "" {
-		hidden, err := r.workspaceDeletionHidden(ctx, query.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			return nil, nil
-		}
-	}
 	r.mu.RLock()
 	unbounded := query
 	unbounded.CursorAfterID = ""
@@ -1696,25 +1245,9 @@ func (r *EventRecordRepository) List(ctx context.Context, query workorchquerycon
 	if err != nil {
 		return nil, err
 	}
-	visible := items[:0]
-	visibility := map[common.WorkspaceID]bool{}
-	for _, item := range items {
-		hidden, known := visibility[item.WorkspaceID]
-		if !known {
-			var err error
-			hidden, err = r.workspaceDeletionHidden(ctx, item.WorkspaceID)
-			if err != nil {
-				return nil, err
-			}
-			visibility[item.WorkspaceID] = hidden
-		}
-		if !hidden {
-			visible = append(visible, item)
-		}
-	}
 	if query.WorkspaceID == "" && query.RunID != "" {
 		matchedWorkspaces := map[common.WorkspaceID]struct{}{}
-		for _, item := range visible {
+		for _, item := range items {
 			if item != nil {
 				matchedWorkspaces[item.WorkspaceID] = struct{}{}
 			}
@@ -1723,7 +1256,7 @@ func (r *EventRecordRepository) List(ctx context.Context, query workorchquerycon
 			return nil, common.ErrConflict
 		}
 	}
-	items = applyMemoryEventRecordCursorAndLimit(visible, query)
+	items = applyMemoryEventRecordCursorAndLimit(items, query)
 	if !query.IncludePayload {
 		for _, item := range items {
 			stripEventRecordPayload(item)
@@ -1737,66 +1270,18 @@ func (r *EventRecordRepository) Delete(ctx context.Context, id common.EventRecor
 	if err != nil {
 		return err
 	}
-	deleteRecord := func(context.Context) error {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		key := workspaceScopedKey(current.WorkspaceID, string(id))
-		item := r.items[key]
-		if item == nil || item.ID != id || item.WorkspaceID != current.WorkspaceID {
-			return common.ErrNotFound
-		}
-		delete(r.items, key)
-		return nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := workspaceScopedKey(current.WorkspaceID, string(id))
+	item := r.items[key]
+	if item == nil || item.ID != id || item.WorkspaceID != current.WorkspaceID {
+		return common.ErrNotFound
 	}
-	if current.WorkspaceID == "" || r.workspaceDeletions == nil {
-		return deleteRecord(ctx)
-	}
-	return r.workspaceDeletions.WithWorkspaceActiveFence(ctx, current.WorkspaceID, deleteRecord)
+	delete(r.items, key)
+	return nil
 }
 
-func (r *EventRecordRepository) PurgeWorkspaceEventRecords(ctx context.Context, expected eventstream.WorkspaceDeletion) (int, error) {
-	if r == nil || r.workspaceDeletions == nil || expected.Validate() != nil || expected.Phase != eventstream.WorkspaceDeletionPhaseFenced || expected.Mode != deletioncontract.ModePurge {
-		return 0, common.ErrInvalidArgument
-	}
-	deleted := 0
-	err := r.workspaceDeletions.WithWorkspacePurgeFence(ctx, expected, func(context.Context) error {
-		current := r.workspaceDeletions.items[expected.WorkspaceID]
-		if current == nil || current.Validate() != nil || current.Phase != eventstream.WorkspaceDeletionPhaseFenced ||
-			current.Revision != expected.Revision || current.FenceID != expected.FenceID || current.SealAckHash != expected.SealAckHash ||
-			current.RequestedAt != expected.RequestedAt || current.UpdatedAt != expected.UpdatedAt {
-			return common.ErrConflict
-		}
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for key, item := range r.items {
-			if item != nil && item.WorkspaceID == expected.WorkspaceID {
-				delete(r.items, key)
-				deleted++
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return deleted, nil
-}
-
-func (r *EventRecordRepository) workspaceDeletionHidden(ctx context.Context, workspaceID common.WorkspaceID) (bool, error) {
-	if workspaceID == "" || r.workspaceDeletions == nil {
-		return false, nil
-	}
-	_, err := r.workspaceDeletions.Get(ctx, workspaceID)
-	if err == common.ErrNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func applyMemoryEventRecordCursorAndLimit(items []*eventstream.EventRecord, query workorchquerycontract.EventRecordQuery) []*eventstream.EventRecord {
+func applyMemoryEventRecordCursorAndLimit(items []*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) []*eventstream.EventRecord {
 	if query.CursorAfterID != "" {
 		cursor := -1
 		for idx, item := range items {
@@ -1951,9 +1436,13 @@ func (r *WorkspaceRepository) CleanupDeletionMaterial(ctx context.Context, scope
 	if err := repository.ValidateWorkspaceDeletionMaterialCleanupContext(ctx, scope); err != nil {
 		return err
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return repository.ValidateWorkspaceDeletionMaterialCleanupCurrent(r.items[scope.WorkspaceID], scope)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := repository.ValidateWorkspaceDeletionMaterialCleanupCurrent(r.items[scope.WorkspaceID], scope); err != nil {
+		return err
+	}
+	delete(r.items, scope.WorkspaceID)
+	return nil
 }
 
 func (r *WorkspaceRepository) Delete(_ context.Context, id common.WorkspaceID) error {
@@ -1967,90 +1456,7 @@ func (r *WorkspaceRepository) Delete(_ context.Context, id common.WorkspaceID) e
 }
 
 func cloneWorkspace(item *workspace.Workspace) *workspace.Workspace {
-	cloned := *item
-	cloned.PreparationFence = item.PreparationFence.Clone()
-	cloned.FirstExecutionPreparationEvidence = item.FirstExecutionPreparationEvidence.Clone()
-	cloned.AuthoringSummary = nil
-	if item.DefaultLLMSelection != nil {
-		target := item.DefaultLLMSelection.Clone()
-		cloned.DefaultLLMSelection = &target
-	}
-	if item.SoulBindings != nil {
-		cloned.SoulBindings = map[string]common.SoulID{}
-		for key, value := range item.SoulBindings {
-			cloned.SoulBindings[key] = value
-		}
-	}
-	cloned.ContextHints = item.ContextHints.Clone()
-	cloned.EvidencePolicies = workorcheventpayload.CloneSlice(item.EvidencePolicies)
-	if item.DefinitionAdmissionCandidates != nil {
-		cloned.DefinitionAdmissionCandidates = make([]workspace.DefinitionAdmissionCandidate, len(item.DefinitionAdmissionCandidates))
-		for idx := range item.DefinitionAdmissionCandidates {
-			cloned.DefinitionAdmissionCandidates[idx] = item.DefinitionAdmissionCandidates[idx].Clone()
-		}
-	}
-	if item.DefinitionAdmissionResults != nil {
-		cloned.DefinitionAdmissionResults = make([]workspace.DefinitionAdmissionResult, len(item.DefinitionAdmissionResults))
-		for i := range item.DefinitionAdmissionResults {
-			cloned.DefinitionAdmissionResults[i] = item.DefinitionAdmissionResults[i].Clone()
-		}
-	}
-
-	if item.DefinitionAuthoringCreation != nil {
-		creation := item.DefinitionAuthoringCreation.Clone()
-		cloned.DefinitionAuthoringCreation = &creation
-	}
-	if item.StartupPreparation != nil {
-		record := item.StartupPreparation.Clone()
-		cloned.StartupPreparation = &record
-	}
-	cloned.PreparationDirectoryEvidence = workspace.ClonePreparationDirectoryEvidence(item.PreparationDirectoryEvidence)
-	cloned.PreparationResourceEvidence = workspace.ClonePreparationResourceEvidence(item.PreparationResourceEvidence)
-	cloned.PreparationManagedConfigEvidence = workspace.ClonePreparationManagedConfigEvidence(item.PreparationManagedConfigEvidence)
-	cloned.PreparationSoulEvidence = workspace.ClonePreparationSoulEvidence(item.PreparationSoulEvidence)
-	cloned.PreparationSkillRegistryEvidence = workspace.ClonePreparationSkillRegistryEvidence(item.PreparationSkillRegistryEvidence)
-	cloned.PreparationProviderCacheEvidence = workspace.ClonePreparationProviderCacheEvidence(item.PreparationProviderCacheEvidence)
-	cloned.PreparationRunHistoryEvidence = workspace.ClonePreparationRunHistoryEvidence(item.PreparationRunHistoryEvidence)
-	cloned.PreparationSealEvidence = workspace.ClonePreparationSealEvidence(item.PreparationSealEvidence)
-	cloned.PreparationMemoryInventoryEvidence = workspace.ClonePreparationMemoryInventoryEvidence(item.PreparationMemoryInventoryEvidence)
-	cloned.PreparationMCPRegistryEvidence = workspace.ClonePreparationMCPRegistryEvidence(item.PreparationMCPRegistryEvidence)
-	cloned.PreparationResourceInitializations = workspace.ClonePreparationInitializations(item.PreparationResourceInitializations)
-	cloned.PreparationSkillHubEffects = workspace.ClonePreparationSkillHubEffects(item.PreparationSkillHubEffects)
-	if item.DefinitionAuthoring != nil {
-		record := item.DefinitionAuthoring.Clone()
-		cloned.DefinitionAuthoring = &record
-	}
-	if item.DefinitionChangeCandidate != nil {
-		candidate := item.DefinitionChangeCandidate.Clone()
-		cloned.DefinitionChangeCandidate = &candidate
-	}
-	if item.DefinitionAuthoringConfirmation != nil {
-		confirmation := item.DefinitionAuthoringConfirmation.Clone()
-		cloned.DefinitionAuthoringConfirmation = &confirmation
-	}
-	if item.DefinitionAuthoringHistory != nil {
-		cloned.DefinitionAuthoringHistory = make([]workspace.DefinitionAuthoringConfirmedRevision, len(item.DefinitionAuthoringHistory))
-		for index, revision := range item.DefinitionAuthoringHistory {
-			cloned.DefinitionAuthoringHistory[index] = revision.Clone()
-		}
-	}
-	if item.DefinitionSpecificationLedger != nil {
-		ledger := item.DefinitionSpecificationLedger.Clone()
-		cloned.DefinitionSpecificationLedger = &ledger
-	}
-	if item.StartupInput != nil {
-		value := item.StartupInput.Clone()
-		cloned.StartupInput = &value
-	}
-	if item.ActivationAdmission != nil {
-		value := item.ActivationAdmission.Normalized()
-		cloned.ActivationAdmission = &value
-	}
-	if item.Deletion != nil {
-		value := item.Deletion.Clone()
-		cloned.Deletion = &value
-	}
-	return &cloned
+	return repository.CloneWorkspace(item)
 }
 
 type GoalRepository struct {
@@ -2275,23 +1681,21 @@ type memoryRunStatePreimage struct {
 }
 
 type RunRepository struct {
-	mu                     sync.RWMutex
-	items                  map[string]*run.Run
-	statePreimages         map[string]memoryRunStatePreimage
-	workspaceGenerations   map[common.WorkspaceID]uint64
-	workspaceRetirements   map[common.WorkspaceID]run.WorkspaceRetirementFence
-	workspacePurgeReceipts map[common.WorkspaceID]repository.RunWorkspaceResourcePurgeReceipt
-	ownerBinding           repository.RunOwnerRepositoryBinding
+	mu                   sync.RWMutex
+	items                map[string]*run.Run
+	statePreimages       map[string]memoryRunStatePreimage
+	workspaceGenerations map[common.WorkspaceID]uint64
+	workspaceRetirements map[common.WorkspaceID]run.WorkspaceRetirementFence
+	ownerBinding         repository.RunOwnerRepositoryBinding
 }
 
 func NewRunRepository() *RunRepository {
 	return &RunRepository{
-		items:                  map[string]*run.Run{},
-		statePreimages:         map[string]memoryRunStatePreimage{},
-		workspaceGenerations:   map[common.WorkspaceID]uint64{},
-		workspaceRetirements:   map[common.WorkspaceID]run.WorkspaceRetirementFence{},
-		workspacePurgeReceipts: map[common.WorkspaceID]repository.RunWorkspaceResourcePurgeReceipt{},
-		ownerBinding:           repository.NewRunOwnerRepositoryBinding(),
+		items:                map[string]*run.Run{},
+		statePreimages:       map[string]memoryRunStatePreimage{},
+		workspaceGenerations: map[common.WorkspaceID]uint64{},
+		workspaceRetirements: map[common.WorkspaceID]run.WorkspaceRetirementFence{},
+		ownerBinding:         repository.NewRunOwnerRepositoryBinding(),
 	}
 }
 
@@ -2308,7 +1712,8 @@ func (r *RunRepository) encodeRuntimeStateWrite(key string, item *run.Run) (stri
 	estimatedSize := len(s.CompletedDispatches)*32_000 +
 		s.SemanticPlanning.HistoryCount()*1_100_000 +
 		len(s.CandidateRequestSessions)*45_000 +
-		len(s.Facts.EvidenceApplicabilityObservations)*6_000 +
+		len(s.Facts.EvidenceApplicabilityDependencyPool)*12_000 +
+		len(s.Facts.EvidenceApplicabilityObservations)*400 +
 		2_097_152
 	if key != "" && r.statePreimages != nil {
 		if prev, ok := r.statePreimages[key]; ok {
@@ -2786,7 +2191,7 @@ func (r *RunRepository) PrepareWorkspaceRetirement(ctx context.Context, intent r
 	return &clone, nil
 }
 
-func (r *RunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token deletioncontract.WorkspaceRuntimeQuiescenceToken) (*run.WorkspaceRetirementFence, error) {
+func (r *RunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token runtimecontract.WorkspaceRuntimeQuiescenceToken) (*run.WorkspaceRetirementFence, error) {
 	token = token.Normalized()
 	if r == nil || token.Validate() != nil {
 		return nil, common.ErrInvalidArgument
@@ -3573,24 +2978,16 @@ func (r *RuntimeCheckpointRepository) Delete(ctx context.Context, id common.Chec
 }
 
 type DecisionTicketRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*decision.Ticket
-	workspaceDeletions *DecisionWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
+	mu           sync.RWMutex
+	items        map[string]*governancemodel.Ticket
+	ownerBinding repository.OwnerRepositoryBinding
 }
 
 func NewDecisionTicketRepository() *DecisionTicketRepository {
-	return &DecisionTicketRepository{items: map[string]*decision.Ticket{}}
+	return &DecisionTicketRepository{items: map[string]*governancemodel.Ticket{}}
 }
 
-func (r *DecisionTicketRepository) Create(ctx context.Context, item *decision.Ticket) error {
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
+func (r *DecisionTicketRepository) Create(_ context.Context, item *governancemodel.Ticket) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(item.WorkspaceID, string(item.ID))
@@ -3611,7 +3008,7 @@ func (r *DecisionTicketRepository) Create(ctx context.Context, item *decision.Ti
 	return nil
 }
 
-func (r *DecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*decision.Ticket, error) {
+func (r *DecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if key, scoped := runtimeWorkspaceScopedKey(ctx, string(id)); scoped {
@@ -3621,7 +3018,7 @@ func (r *DecisionTicketRepository) Get(ctx context.Context, id common.TicketID) 
 		}
 		return cloneDecisionTicket(item), nil
 	}
-	var ret *decision.Ticket
+	var ret *governancemodel.Ticket
 	for _, item := range r.items {
 		if item.ID != id {
 			continue
@@ -3637,7 +3034,7 @@ func (r *DecisionTicketRepository) Get(ctx context.Context, id common.TicketID) 
 	return cloneDecisionTicket(ret), nil
 }
 
-func (r *DecisionTicketRepository) List(_ context.Context) ([]*decision.Ticket, error) {
+func (r *DecisionTicketRepository) List(_ context.Context) ([]*governancemodel.Ticket, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -3647,14 +3044,14 @@ func (r *DecisionTicketRepository) List(_ context.Context) ([]*decision.Ticket, 
 	}
 	sort.Strings(ids)
 
-	ret := make([]*decision.Ticket, 0, len(ids))
+	ret := make([]*governancemodel.Ticket, 0, len(ids))
 	for _, key := range ids {
 		ret = append(ret, cloneDecisionTicket(r.items[key]))
 	}
 	return ret, nil
 }
 
-func (r *DecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*decision.Ticket, error) {
+func (r *DecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -3675,14 +3072,14 @@ func (r *DecisionTicketRepository) ListByRunID(ctx context.Context, runID common
 	}
 	sort.Strings(ids)
 
-	ret := make([]*decision.Ticket, 0, len(ids))
+	ret := make([]*governancemodel.Ticket, 0, len(ids))
 	for _, key := range ids {
 		ret = append(ret, cloneDecisionTicket(r.items[key]))
 	}
 	return ret, nil
 }
 
-func (r *DecisionTicketRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*decision.Ticket, error) {
+func (r *DecisionTicketRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -3694,27 +3091,20 @@ func (r *DecisionTicketRepository) ListByWorkspaceID(_ context.Context, workspac
 	}
 	sort.Strings(ids)
 
-	ret := make([]*decision.Ticket, 0, len(ids))
+	ret := make([]*governancemodel.Ticket, 0, len(ids))
 	for _, key := range ids {
 		ret = append(ret, cloneDecisionTicket(r.items[key]))
 	}
 	return ret, nil
 }
 
-func (r *DecisionTicketRepository) Update(ctx context.Context, item *decision.Ticket) error {
+func (r *DecisionTicketRepository) Update(ctx context.Context, item *governancemodel.Ticket) error {
 	if item.WorkspaceID == "" {
 		current, err := r.Get(ctx, item.ID)
 		if err != nil {
 			return err
 		}
 		item.WorkspaceID = current.WorkspaceID
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -3743,7 +3133,7 @@ func (r *DecisionTicketRepository) Update(ctx context.Context, item *decision.Ti
 	if current, ok := r.items[key]; !ok {
 		return common.ErrNotFound
 	} else if current.IsContractChange() || item.IsContractChange() {
-		if err := decision.ValidateContractChangeAppend(current, item); err != nil {
+		if err := governancemodel.ValidateContractChangeAppend(current, item); err != nil {
 			return err
 		}
 	}
@@ -3756,17 +3146,6 @@ func (r *DecisionTicketRepository) Update(ctx context.Context, item *decision.Ti
 }
 
 func (r *DecisionTicketRepository) Delete(ctx context.Context, id common.TicketID) error {
-	current, resolveErr := r.Get(ctx, id)
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, current.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if key, scoped := runtimeWorkspaceScopedKey(ctx, string(id)); scoped {
@@ -3794,25 +3173,17 @@ func (r *DecisionTicketRepository) Delete(ctx context.Context, id common.TicketI
 }
 
 type DecisionResolutionRepository struct {
-	mu                 sync.RWMutex
-	byTicket           map[string]*decision.Resolution
-	workspaceDeletions *DecisionWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
+	mu           sync.RWMutex
+	byTicket     map[string]*governancemodel.Resolution
+	ownerBinding repository.OwnerRepositoryBinding
 }
 
 func NewDecisionResolutionRepository() *DecisionResolutionRepository {
-	return &DecisionResolutionRepository{byTicket: map[string]*decision.Resolution{}}
+	return &DecisionResolutionRepository{byTicket: map[string]*governancemodel.Resolution{}}
 }
 
-func (r *DecisionResolutionRepository) Create(ctx context.Context, item *decision.Resolution) error {
+func (r *DecisionResolutionRepository) Create(ctx context.Context, item *governancemodel.Resolution) error {
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := workspaceScopedKey(workspaceID, string(item.TicketID))
@@ -3825,10 +3196,10 @@ func (r *DecisionResolutionRepository) Create(ctx context.Context, item *decisio
 	return nil
 }
 
-func (r *DecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*decision.Resolution, error) {
+func (r *DecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *decision.Resolution) string {
+	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *governancemodel.Resolution) string {
 		return string(item.TicketID)
 	})
 	if err != nil {
@@ -3840,17 +3211,9 @@ func (r *DecisionResolutionRepository) GetByTicketID(ctx context.Context, ticket
 }
 
 func (r *DecisionResolutionRepository) DeleteByTicketID(ctx context.Context, ticketID common.TicketID) error {
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *decision.Resolution) string {
+	key, err := findScopedMemoryKey(ctx, r.byTicket, string(ticketID), func(item *governancemodel.Resolution) string {
 		return string(item.TicketID)
 	})
 	if err != nil {
@@ -3861,202 +3224,23 @@ func (r *DecisionResolutionRepository) DeleteByTicketID(ctx context.Context, tic
 }
 
 type ApprovalRepository struct {
-	mu                 sync.RWMutex
-	items              map[string]*approval.Approval
-	workspaceDeletions *ApprovalWorkspaceDeletionRepository
-	ownerBinding       repository.OwnerRepositoryBinding
-}
-
-type DecisionWorkspaceDeletionRepository struct {
 	mu           sync.RWMutex
-	items        map[common.WorkspaceID]*decision.WorkspaceDeletion
+	items        map[string]*governancemodel.Approval
 	ownerBinding repository.OwnerRepositoryBinding
-}
-
-func NewDecisionWorkspaceDeletionRepository() *DecisionWorkspaceDeletionRepository {
-	return &DecisionWorkspaceDeletionRepository{items: map[common.WorkspaceID]*decision.WorkspaceDeletion{}}
-}
-func (r *DecisionWorkspaceDeletionRepository) Create(_ context.Context, item *decision.WorkspaceDeletion) error {
-	if r == nil || item == nil || item.Validate() != nil || item.Revision != 1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.items[item.WorkspaceID] != nil {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = decision.CloneWorkspaceDeletion(item)
-	return nil
-}
-func (r *DecisionWorkspaceDeletionRepository) Get(_ context.Context, id common.WorkspaceID) (*decision.WorkspaceDeletion, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[id]
-	if item == nil {
-		return nil, common.ErrNotFound
-	}
-	return decision.CloneWorkspaceDeletion(item), nil
-}
-func (r *DecisionWorkspaceDeletionRepository) CompareAndSwap(_ context.Context, item *decision.WorkspaceDeletion, expected uint64) error {
-	if item == nil || item.Validate() != nil || item.Revision != expected+1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	current := r.items[item.WorkspaceID]
-	if current == nil {
-		return common.ErrNotFound
-	}
-	if current.Revision != expected {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = decision.CloneWorkspaceDeletion(item)
-	return nil
-}
-func (r *DecisionWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx context.Context, id common.WorkspaceID, fn func(context.Context) error) error {
-	if r == nil || id == "" || fn == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.items[id] != nil {
-		return common.ErrNotFound
-	}
-	return fn(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "decision", workspaceID: id}))
-}
-
-func (r *DecisionWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope deletioncontract.Scope, fn func(context.Context) error) error {
-	scope = scope.Normalize()
-	if r == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || fn == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[scope.WorkspaceID]
-	if item == nil {
-		return common.ErrNotFound
-	}
-	if item.Scope() != scope {
-		return common.ErrConflict
-	}
-	return fn(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "decision", workspaceID: scope.WorkspaceID}))
-}
-
-type ApprovalWorkspaceDeletionRepository struct {
-	mu           sync.RWMutex
-	items        map[common.WorkspaceID]*approval.WorkspaceDeletion
-	ownerBinding repository.OwnerRepositoryBinding
-}
-
-func NewApprovalWorkspaceDeletionRepository() *ApprovalWorkspaceDeletionRepository {
-	return &ApprovalWorkspaceDeletionRepository{items: map[common.WorkspaceID]*approval.WorkspaceDeletion{}}
-}
-func (r *ApprovalWorkspaceDeletionRepository) Create(_ context.Context, item *approval.WorkspaceDeletion) error {
-	if r == nil || item == nil || item.Validate() != nil || item.Revision != 1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.items[item.WorkspaceID] != nil {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = approval.CloneWorkspaceDeletion(item)
-	return nil
-}
-func (r *ApprovalWorkspaceDeletionRepository) Get(_ context.Context, id common.WorkspaceID) (*approval.WorkspaceDeletion, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[id]
-	if item == nil {
-		return nil, common.ErrNotFound
-	}
-	return approval.CloneWorkspaceDeletion(item), nil
-}
-func (r *ApprovalWorkspaceDeletionRepository) CompareAndSwap(_ context.Context, item *approval.WorkspaceDeletion, expected uint64) error {
-	if item == nil || item.Validate() != nil || item.Revision != expected+1 {
-		return common.ErrInvalidArgument
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	current := r.items[item.WorkspaceID]
-	if current == nil {
-		return common.ErrNotFound
-	}
-	if current.Revision != expected {
-		return common.ErrConflict
-	}
-	r.items[item.WorkspaceID] = approval.CloneWorkspaceDeletion(item)
-	return nil
-}
-func (r *ApprovalWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx context.Context, id common.WorkspaceID, fn func(context.Context) error) error {
-	if r == nil || id == "" || fn == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.items[id] != nil {
-		return common.ErrNotFound
-	}
-	return fn(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "approval", workspaceID: id}))
-}
-
-func (r *ApprovalWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope deletioncontract.Scope, fn func(context.Context) error) error {
-	scope = scope.Normalize()
-	if r == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || fn == nil {
-		return common.ErrInvalidArgument
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	item := r.items[scope.WorkspaceID]
-	if item == nil {
-		return common.ErrNotFound
-	}
-	if item.Scope() != scope {
-		return common.ErrConflict
-	}
-	return fn(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "approval", workspaceID: scope.WorkspaceID}))
-}
-
-func (r *DecisionWorkspaceDeletionRepository) guardMutation(ctx context.Context, id common.WorkspaceID) (func(), error) {
-	if deletionContextGuards(ctx, "decision", id) {
-		return func() {}, nil
-	}
-	r.mu.RLock()
-	item := r.items[id]
-	if item != nil {
-		r.mu.RUnlock()
-		return func() {}, common.ErrNotFound
-	}
-	return r.mu.RUnlock, nil
-}
-func (r *ApprovalWorkspaceDeletionRepository) guardMutation(ctx context.Context, id common.WorkspaceID) (func(), error) {
-	if deletionContextGuards(ctx, "approval", id) {
-		return func() {}, nil
-	}
-	r.mu.RLock()
-	item := r.items[id]
-	if item != nil {
-		r.mu.RUnlock()
-		return func() {}, common.ErrNotFound
-	}
-	return r.mu.RUnlock, nil
 }
 
 type DecisionOwnerRepositorySet struct {
-	Tickets            *DecisionTicketRepository
-	Resolutions        *DecisionResolutionRepository
-	WorkspaceDeletions *DecisionWorkspaceDeletionRepository
-	binding            repository.OwnerRepositoryBinding
+	Tickets     *DecisionTicketRepository
+	Resolutions *DecisionResolutionRepository
+	binding     repository.OwnerRepositoryBinding
 }
 
 func NewDecisionOwnerRepositorySet() DecisionOwnerRepositorySet {
 	binding := repository.NewDecisionOwnerRepositoryBinding()
-	d := &DecisionWorkspaceDeletionRepository{items: map[common.WorkspaceID]*decision.WorkspaceDeletion{}, ownerBinding: binding}
 	return DecisionOwnerRepositorySet{
-		Tickets:            &DecisionTicketRepository{items: map[string]*decision.Ticket{}, workspaceDeletions: d, ownerBinding: binding},
-		Resolutions:        &DecisionResolutionRepository{byTicket: map[string]*decision.Resolution{}, workspaceDeletions: d, ownerBinding: binding},
-		WorkspaceDeletions: d,
-		binding:            binding,
+		Tickets:     &DecisionTicketRepository{items: map[string]*governancemodel.Ticket{}, ownerBinding: binding},
+		Resolutions: &DecisionResolutionRepository{byTicket: map[string]*governancemodel.Resolution{}, ownerBinding: binding},
+		binding:     binding,
 	}
 }
 
@@ -4069,9 +3253,6 @@ func (s DecisionOwnerRepositorySet) DecisionOwnerTickets() repository.DecisionTi
 func (s DecisionOwnerRepositorySet) DecisionOwnerResolutions() repository.DecisionResolutionRepository {
 	return s.Resolutions
 }
-func (s DecisionOwnerRepositorySet) DecisionOwnerWorkspaceDeletions() repository.DecisionWorkspaceDeletionRepository {
-	return s.WorkspaceDeletions
-}
 func (s DecisionOwnerRepositorySet) OwnerRepositories() repository.DecisionOwnerRepositories {
 	owner, err := repository.NewDecisionOwnerRepositories(s)
 	if err != nil {
@@ -4081,18 +3262,15 @@ func (s DecisionOwnerRepositorySet) OwnerRepositories() repository.DecisionOwner
 }
 
 type ApprovalOwnerRepositorySet struct {
-	Approvals          *ApprovalRepository
-	WorkspaceDeletions *ApprovalWorkspaceDeletionRepository
-	binding            repository.OwnerRepositoryBinding
+	Approvals *ApprovalRepository
+	binding   repository.OwnerRepositoryBinding
 }
 
 func NewApprovalOwnerRepositorySet() ApprovalOwnerRepositorySet {
 	binding := repository.NewApprovalOwnerRepositoryBinding()
-	d := &ApprovalWorkspaceDeletionRepository{items: map[common.WorkspaceID]*approval.WorkspaceDeletion{}, ownerBinding: binding}
 	return ApprovalOwnerRepositorySet{
-		Approvals:          &ApprovalRepository{items: map[string]*approval.Approval{}, workspaceDeletions: d, ownerBinding: binding},
-		WorkspaceDeletions: d,
-		binding:            binding,
+		Approvals: &ApprovalRepository{items: map[string]*governancemodel.Approval{}, ownerBinding: binding},
+		binding:   binding,
 	}
 }
 
@@ -4101,9 +3279,6 @@ func (s ApprovalOwnerRepositorySet) ApprovalOwnerBinding() repository.OwnerRepos
 }
 func (s ApprovalOwnerRepositorySet) ApprovalOwnerApprovals() repository.ApprovalRepository {
 	return s.Approvals
-}
-func (s ApprovalOwnerRepositorySet) ApprovalOwnerWorkspaceDeletions() repository.ApprovalWorkspaceDeletionRepository {
-	return s.WorkspaceDeletions
 }
 func (s ApprovalOwnerRepositorySet) OwnerRepositories() repository.ApprovalOwnerRepositories {
 	owner, err := repository.NewApprovalOwnerRepositories(s)
@@ -4127,13 +3302,6 @@ func (r *DecisionResolutionRepository) OwnerRepositoryBinding() repository.Owner
 	return r.ownerBinding
 }
 
-func (r *DecisionWorkspaceDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	if r == nil {
-		return repository.OwnerRepositoryBinding{}
-	}
-	return r.ownerBinding
-}
-
 func (r *ApprovalRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
 	if r == nil {
 		return repository.OwnerRepositoryBinding{}
@@ -4141,34 +3309,20 @@ func (r *ApprovalRepository) OwnerRepositoryBinding() repository.OwnerRepository
 	return r.ownerBinding
 }
 
-func (r *ApprovalWorkspaceDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	if r == nil {
-		return repository.OwnerRepositoryBinding{}
-	}
-	return r.ownerBinding
-}
-
 func NewApprovalRepository() *ApprovalRepository {
-	return &ApprovalRepository{items: map[string]*approval.Approval{}}
+	return &ApprovalRepository{items: map[string]*governancemodel.Approval{}}
 }
 
 func approvalScopedKey(workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) string {
 	return string(workspaceID) + "\x00" + string(runID) + "\x00" + string(id)
 }
 
-func (r *ApprovalRepository) Create(ctx context.Context, item *approval.Approval) error {
+func (r *ApprovalRepository) Create(ctx context.Context, item *governancemodel.Approval) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
 	if err := validateRuntimeWorkspaceScope(ctx, item.WorkspaceID); err != nil {
 		return err
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -4188,11 +3342,11 @@ func (r *ApprovalRepository) Create(ctx context.Context, item *approval.Approval
 	return nil
 }
 
-func (r *ApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*approval.Approval, error) {
+func (r *ApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	var ret *approval.Approval
+	var ret *governancemodel.Approval
 	for _, item := range r.items {
 		if item.ID != id || (workspaceID != "" && item.WorkspaceID != workspaceID) {
 			continue
@@ -4209,7 +3363,7 @@ func (r *ApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*ap
 	return &cloned, nil
 }
 
-func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*approval.Approval, error) {
+func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*governancemodel.Approval, error) {
 	if workspaceID == "" || runID == "" || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4226,7 +3380,7 @@ func (r *ApprovalRepository) GetScoped(ctx context.Context, workspaceID common.W
 	return &cloned, nil
 }
 
-func (r *ApprovalRepository) List(_ context.Context) ([]*approval.Approval, error) {
+func (r *ApprovalRepository) List(_ context.Context) ([]*governancemodel.Approval, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -4236,7 +3390,7 @@ func (r *ApprovalRepository) List(_ context.Context) ([]*approval.Approval, erro
 	}
 	sort.Strings(ids)
 
-	ret := make([]*approval.Approval, 0, len(ids))
+	ret := make([]*governancemodel.Approval, 0, len(ids))
 	for _, key := range ids {
 		cloned := cloneApproval(r.items[key])
 		ret = append(ret, &cloned)
@@ -4244,7 +3398,7 @@ func (r *ApprovalRepository) List(_ context.Context) ([]*approval.Approval, erro
 	return ret, nil
 }
 
-func (r *ApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*approval.Approval, error) {
+func (r *ApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -4265,7 +3419,7 @@ func (r *ApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID
 	}
 	sort.Strings(ids)
 
-	ret := make([]*approval.Approval, 0, len(ids))
+	ret := make([]*governancemodel.Approval, 0, len(ids))
 	for _, key := range ids {
 		cloned := cloneApproval(r.items[key])
 		ret = append(ret, &cloned)
@@ -4273,7 +3427,7 @@ func (r *ApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID
 	return ret, nil
 }
 
-func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*approval.Approval, error) {
+func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*governancemodel.Approval, error) {
 	if workspaceID == "" || runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4282,7 +3436,7 @@ func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID com
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	ret := make([]*approval.Approval, 0)
+	ret := make([]*governancemodel.Approval, 0)
 	for _, item := range r.items {
 		if item.WorkspaceID == workspaceID && item.RunID == runID {
 			cloned := cloneApproval(item)
@@ -4296,7 +3450,7 @@ func (r *ApprovalRepository) ListByRunScope(ctx context.Context, workspaceID com
 	return ret, nil
 }
 
-func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*approval.Approval, error) {
+func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
 	if workspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -4314,7 +3468,7 @@ func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID 
 	}
 	sort.Strings(ids)
 
-	ret := make([]*approval.Approval, 0, len(ids))
+	ret := make([]*governancemodel.Approval, 0, len(ids))
 	for _, key := range ids {
 		cloned := cloneApproval(r.items[key])
 		ret = append(ret, &cloned)
@@ -4322,14 +3476,7 @@ func (r *ApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID 
 	return ret, nil
 }
 
-func (r *ApprovalRepository) Update(ctx context.Context, item *approval.Approval) error {
-	if item != nil && r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, item.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
+func (r *ApprovalRepository) Update(ctx context.Context, item *governancemodel.Approval) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return common.ErrInvalidArgument
 	}
@@ -4352,13 +3499,6 @@ func (r *ApprovalRepository) Update(ctx context.Context, item *approval.Approval
 }
 
 func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) error {
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	if workspaceID == "" || runID == "" || id == "" {
 		return common.ErrInvalidArgument
 	}
@@ -4376,17 +3516,6 @@ func (r *ApprovalRepository) DeleteScoped(ctx context.Context, workspaceID commo
 }
 
 func (r *ApprovalRepository) Delete(ctx context.Context, id common.ApprovalID) error {
-	current, resolveErr := r.Get(ctx, id)
-	if resolveErr != nil {
-		return resolveErr
-	}
-	if r.workspaceDeletions != nil {
-		unlock, err := r.workspaceDeletions.guardMutation(ctx, current.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
@@ -4408,10 +3537,7 @@ func (r *ApprovalRepository) Delete(ctx context.Context, id common.ApprovalID) e
 }
 
 func cloneStep(item *run.Step) *run.Step {
-	cloned := *item
-	cloned.Input = item.Input.Clone()
-	cloned.Output = item.Output.Clone()
-	return &cloned
+	return repository.CloneStep(item)
 }
 
 func compactStepSummary(item *run.Step) *run.Step {
@@ -4425,187 +3551,71 @@ func compactStepSummary(item *run.Step) *run.Step {
 }
 
 func cloneRun(item *run.Run) *run.Run {
-	return run.CloneRun(item)
+	return repository.CloneRun(item)
 }
 
 func cloneToolCall(item *runtimeevidencemodel.ToolCall) *runtimeevidencemodel.ToolCall {
-	cloned := *item
-	cloned.Arguments = item.Arguments.Clone()
-	cloned.Output = item.Output.Clone()
-	return &cloned
+	return repository.CloneToolCall(item)
 }
 
 func cloneValidationResult(item *runtimeevidencemodel.ValidationResult) *runtimeevidencemodel.ValidationResult {
-	cloned := *item
-	cloned.EvidenceTags = cloneStringSlice(item.EvidenceTags)
-	return &cloned
+	return repository.CloneValidationResult(item)
 }
 
 func cloneRuntimeCheckpoint(item *run.RuntimeCheckpoint) *run.RuntimeCheckpoint {
-	cloned := *item
-	cloned.Data = item.Data.Clone()
-	return &cloned
+	return repository.CloneRuntimeCheckpoint(item)
 }
 
 func cloneResult(item *resultmodel.Result) *resultmodel.Result {
-	cloned := *item
-	cloned.EvidenceRefs = cloneStringSlice(item.EvidenceRefs)
-	if item.ArtifactRefs != nil {
-		cloned.ArtifactRefs = append([]common.ArtifactID(nil), item.ArtifactRefs...)
-	}
-	cloned.DoDAssessment = cloneResultDoDAssessment(item.DoDAssessment)
-	cloned.SummaryDetail = cloneResultSummary(item.SummaryDetail)
-	if item.RuntimeCloseout != nil {
-		closeout := item.RuntimeCloseout.CloneRaw()
-		cloned.RuntimeCloseout = &closeout
-	}
-	if item.TerminalDelivery != nil {
-		identity := *item.TerminalDelivery
-		cloned.TerminalDelivery = &identity
-	}
-	return &cloned
-}
-
-func cloneResultSummary(item workorchresultcontract.ResultSummary) workorchresultcontract.ResultSummary {
-	cloned := item
-	cloned.EvidenceRefs = cloneStringSlice(item.EvidenceRefs)
-	if item.ArtifactRefs != nil {
-		cloned.ArtifactRefs = append([]common.ArtifactID(nil), item.ArtifactRefs...)
-	}
-	cloned.KnownLimitations = cloneStringSlice(item.KnownLimitations)
-	cloned.ResidualRisks = cloneStringSlice(item.ResidualRisks)
-	cloned.NextActions = cloneStringSlice(item.NextActions)
-	if item.DoDItems != nil {
-		cloned.DoDItems = make([]workorchresultcontract.DoDAssessmentItem, 0, len(item.DoDItems))
-		for _, dodItem := range item.DoDItems {
-			dodItem.EvidenceRefs = cloneStringSlice(dodItem.EvidenceRefs)
-			cloned.DoDItems = append(cloned.DoDItems, dodItem)
-		}
-	}
-	cloned.Diagnostics = item.Diagnostics.Clone()
-	return cloned
-}
-
-func cloneResultDoDAssessment(item workorchresultcontract.DoDAssessment) workorchresultcontract.DoDAssessment {
-	cloned := item
-	if item.Items != nil {
-		cloned.Items = make([]workorchresultcontract.DoDAssessmentItem, 0, len(item.Items))
-		for _, assessmentItem := range item.Items {
-			assessmentItem.EvidenceRefs = cloneStringSlice(assessmentItem.EvidenceRefs)
-			cloned.Items = append(cloned.Items, assessmentItem)
-		}
-	}
-	cloned.GoalCoverage = cloneResultDoDCoverage(item.GoalCoverage)
-	cloned.AcceptanceDimensions = cloneResultDoDCoverage(item.AcceptanceDimensions)
-	cloned.DeliverableCoverage = cloneResultDoDCoverage(item.DeliverableCoverage)
-	return cloned
-}
-
-func cloneResultDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultcontract.DoDCoverage {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	if item.Items != nil {
-		cloned.Items = make([]workorchresultcontract.DoDCoverageItem, 0, len(item.Items))
-		for _, coverageItem := range item.Items {
-			coverageItem.EvidenceRefs = cloneStringSlice(coverageItem.EvidenceRefs)
-			if coverageItem.ArtifactRefs != nil {
-				coverageItem.ArtifactRefs = append([]common.ArtifactID(nil), coverageItem.ArtifactRefs...)
-			}
-			cloned.Items = append(cloned.Items, coverageItem)
-		}
-	}
-	return &cloned
+	return repository.CloneResult(item)
 }
 
 func cloneArtifact(item *resultmodel.Artifact) *resultmodel.Artifact {
-	cloned := *item
-	cloned.EvidenceRefs = cloneStringSlice(item.EvidenceRefs)
-	cloned.Metadata = item.Metadata.Clone()
-	return &cloned
+	return repository.CloneArtifact(item)
 }
 
 func cloneEventRecord(item *eventstream.EventRecord) *eventstream.EventRecord {
-	cloned := *item
-	cloned.Payload = item.Payload.Clone()
-	cloned.PayloadSummary = item.PayloadSummary.Clone()
-	return &cloned
+	return repository.CloneEventRecord(item)
 }
 
-func cloneDecisionTicket(item *decision.Ticket) *decision.Ticket {
-	return decision.CloneTicket(item)
+func cloneDecisionTicket(item *governancemodel.Ticket) *governancemodel.Ticket {
+	return repository.CloneDecisionTicket(item)
 }
 
 func cloneGoal(item *workspace.Goal) *workspace.Goal {
-	cloned := *item
-	return &cloned
+	return repository.CloneGoal(item)
 }
 
 func cloneDoD(item *workspace.DoD) *workspace.DoD {
-	cloned := *item
-	if item.Items != nil {
-		cloned.Items = append([]string(nil), item.Items...)
-	}
-	return &cloned
+	return repository.CloneDoD(item)
 }
 
-func cloneSoul(item *soul.Soul) *soul.Soul {
-	return soul.CloneSoul(item)
+func cloneSoul(item *catalogmodel.Soul) *catalogmodel.Soul {
+	return repository.CloneSoul(item)
 }
 
 func cloneWorkspaceTemplate(item *workspace.WorkspaceTemplate) *workspace.WorkspaceTemplate {
-	cloned := *item
-	cloned.DoDItems = cloneStringSlice(item.DoDItems)
-	if item.SoulBindings != nil {
-		cloned.SoulBindings = map[string]string{}
-		for key, value := range item.SoulBindings {
-			cloned.SoulBindings[key] = value
-		}
-	}
-	cloned.ContextHints = item.ContextHints.Clone()
-	cloned.EvidencePolicies = workorcheventpayload.CloneSlice(item.EvidencePolicies)
-	return &cloned
+	return repository.CloneWorkspaceTemplate(item)
 }
 
-func cloneMemoryItem(item *memorymodel.MemoryItem) *memorymodel.MemoryItem {
-	cloned := *item
-	cloned.Tags = cloneStringSlice(item.Tags)
-	cloned.Vector = cloneFloatSlice(item.Vector)
-	return &cloned
+func cloneMemoryItem(item *catalogmodel.MemoryItem) *catalogmodel.MemoryItem {
+	return repository.CloneMemoryItem(item)
 }
 
-func cloneMemoryRecallTrace(item *memorymodel.MemoryRecallTrace) *memorymodel.MemoryRecallTrace {
-	return memorymodel.CloneMemoryRecallTrace(item)
+func cloneMemoryRecallTrace(item *catalogmodel.MemoryRecallTrace) *catalogmodel.MemoryRecallTrace {
+	return repository.CloneMemoryRecallTrace(item)
 }
 
-func cloneSkill(item *skillmodel.Skill) *skillmodel.Skill {
-	cloned := *item
-	cloned.TriggerRules = cloneStringSlice(item.TriggerRules)
-	cloned.ReferenceRefs = cloneStringSlice(item.ReferenceRefs)
-	cloned.RequiredToolKinds = cloneStringSlice(item.RequiredToolKinds)
-	cloned.RequiredMCPServerRefs = cloneStringSlice(item.RequiredMCPServerRefs)
-	cloned.RequiredCapabilityRefs = cloneStringSlice(item.RequiredCapabilityRefs)
-	cloned.Constraints = cloneStringSlice(item.Constraints)
-	return &cloned
+func cloneSkill(item *catalogmodel.Skill) *catalogmodel.Skill {
+	return repository.CloneSkill(item)
 }
 
-func cloneMCPServer(item *mcpmodel.Server) *mcpmodel.Server {
-	cloned := *item
-	cloned.Args = cloneStringSlice(item.Args)
-	cloned.Env = cloneStringMap(item.Env)
-	cloned.AllowedTools = cloneStringSlice(item.AllowedTools)
-	cloned.AllowedResources = cloneStringSlice(item.AllowedResources)
-	cloned.AllowedPrompts = cloneStringSlice(item.AllowedPrompts)
-	return &cloned
+func cloneMCPServer(item *catalogmodel.Server) *catalogmodel.Server {
+	return repository.CloneMCPServer(item)
 }
 
-func cloneMCPCapability(item *mcpmodel.Capability) *mcpmodel.Capability {
-	cloned := *item
-	cloned.Tags = cloneStringSlice(item.Tags)
-	cloned.StageHints = cloneStringSlice(item.StageHints)
-	cloned.Schema = item.Schema.Clone()
-	return &cloned
+func cloneMCPCapability(item *catalogmodel.Capability) *catalogmodel.Capability {
+	return repository.CloneMCPCapability(item)
 }
 
 func listArtifacts(items map[string]*resultmodel.Artifact, matches func(*resultmodel.Artifact) bool) []*resultmodel.Artifact {
@@ -4637,7 +3647,7 @@ func sortedArtifactList(ret []*resultmodel.Artifact) []*resultmodel.Artifact {
 	return ret
 }
 
-func listEventRecords(items map[string]*eventstream.EventRecord, query workorchquerycontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {
+func listEventRecords(items map[string]*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {
 	ret := make([]*eventstream.EventRecord, 0)
 	cursorMatched := query.CursorAfterID == ""
 	for _, item := range items {
@@ -4687,7 +3697,7 @@ func stripEventRecordPayload(item *eventstream.EventRecord) {
 	item.Payload = workorcheventpayload.Payload{}
 }
 
-func eventRecordMatches(item *eventstream.EventRecord, query workorchquerycontract.EventRecordQuery) (bool, error) {
+func eventRecordMatches(item *eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) (bool, error) {
 	if item == nil {
 		return false, nil
 	}
@@ -4740,14 +3750,14 @@ func validatePersistedEventOccurredAt(item *eventstream.EventRecord) error {
 	if item == nil {
 		return fmt.Errorf("%w: persisted event record is nil", common.ErrConflict)
 	}
-	canonicalOccurredAt, err := workorcheventrecordcontract.CanonicalOccurredAt(item.OccurredAt)
+	canonicalOccurredAt, err := workorchprojectioncontract.CanonicalOccurredAt(item.OccurredAt)
 	if err != nil || canonicalOccurredAt != item.OccurredAt {
 		return fmt.Errorf("%w: persisted event record %q has invalid occurredAt", common.ErrConflict, item.ID)
 	}
 	return nil
 }
 
-func memoryItemMatches(item *memorymodel.MemoryItem, query workorchquerycontract.MemorySearchQuery) bool {
+func memoryItemMatches(item *catalogmodel.MemoryItem, query workorchprojectioncontract.MemorySearchQuery) bool {
 	if query.WorkspaceID != "" && item.WorkspaceID != query.WorkspaceID {
 		return false
 	}
@@ -4763,7 +3773,7 @@ func memoryItemMatches(item *memorymodel.MemoryItem, query workorchquerycontract
 		if len(item.Vector) != len(query.Vector) || len(item.Vector) == 0 {
 			return false
 		}
-		if query.MinScore > 0 && cosineSimilarity(query.Vector, item.Vector) < query.MinScore {
+		if query.MinScore > 0 && repository.CosineSimilarity(query.Vector, item.Vector) < query.MinScore {
 			return false
 		}
 	}
@@ -4777,7 +3787,7 @@ func memoryItemMatches(item *memorymodel.MemoryItem, query workorchquerycontract
 		containsTagText(item.Tags, needle)
 }
 
-func memoryRecallTraceMatches(item *memorymodel.MemoryRecallTrace, query workorchquerycontract.MemoryRecallTraceQuery) bool {
+func memoryRecallTraceMatches(item *catalogmodel.MemoryRecallTrace, query workorchprojectioncontract.MemoryRecallTraceQuery) bool {
 	if item == nil {
 		return false
 	}
@@ -4802,7 +3812,7 @@ func memoryRecallTraceMatches(item *memorymodel.MemoryRecallTrace, query workorc
 	return true
 }
 
-func sortMemoryRecallTraces(items []*memorymodel.MemoryRecallTrace) {
+func sortMemoryRecallTraces(items []*catalogmodel.MemoryRecallTrace) {
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].OccurredAt != items[j].OccurredAt {
 			return items[i].OccurredAt < items[j].OccurredAt
@@ -4811,7 +3821,7 @@ func sortMemoryRecallTraces(items []*memorymodel.MemoryRecallTrace) {
 	})
 }
 
-func pageMemoryRecallTraces(items []*memorymodel.MemoryRecallTrace, cursor common.MemoryRecallTraceID) ([]*memorymodel.MemoryRecallTrace, error) {
+func pageMemoryRecallTraces(items []*catalogmodel.MemoryRecallTrace, cursor common.MemoryRecallTraceID) ([]*catalogmodel.MemoryRecallTrace, error) {
 	if cursor == "" {
 		return items, nil
 	}
@@ -4821,29 +3831,6 @@ func pageMemoryRecallTraces(items []*memorymodel.MemoryRecallTrace, cursor commo
 		}
 	}
 	return nil, common.ErrInvalidArgument
-}
-
-func cloneFloatSlice(input []float64) []float64 {
-	if input == nil {
-		return nil
-	}
-	return append([]float64(nil), input...)
-}
-
-func cosineSimilarity(left []float64, right []float64) float64 {
-	if len(left) == 0 || len(left) != len(right) {
-		return 0
-	}
-	var dot, leftNorm, rightNorm float64
-	for idx := range left {
-		dot += left[idx] * right[idx]
-		leftNorm += left[idx] * left[idx]
-		rightNorm += right[idx] * right[idx]
-	}
-	if leftNorm == 0 || rightNorm == 0 {
-		return 0
-	}
-	return dot / (math.Sqrt(leftNorm) * math.Sqrt(rightNorm))
 }
 
 func containsTagText(tags []string, needle string) bool {
@@ -4871,39 +3858,12 @@ func cloneStringSlice(input []string) []string {
 	return append([]string(nil), input...)
 }
 
-func cloneStringMap(input map[string]string) map[string]string {
-	if input == nil {
-		return nil
-	}
-	out := make(map[string]string, len(input))
-	for key, value := range input {
-		out[key] = value
-	}
-	return out
-}
-
 func clonePatch(item *runtimeevidencemodel.Patch) runtimeevidencemodel.Patch {
-	cloned := *item
-	cloned.CoverageTargets = append([]runtimeevidencemodel.PatchCoverageTarget(nil), item.CoverageTargets...)
-	cloned.AffectedFiles = cloneStringSlice(item.AffectedFiles)
-	cloned.RiskReasons = cloneStringSlice(item.RiskReasons)
-	cloned.Diagnostics = cloneEventPayloads(item.Diagnostics)
-	return cloned
+	return *repository.ClonePatch(item)
 }
 
-func cloneEventPayloads(input []workorcheventpayload.Payload) []workorcheventpayload.Payload {
-	if len(input) == 0 {
-		return nil
-	}
-	ret := make([]workorcheventpayload.Payload, 0, len(input))
-	for _, item := range input {
-		ret = append(ret, item.Clone())
-	}
-	return ret
-}
-
-func cloneApproval(item *approval.Approval) approval.Approval {
-	return *approval.CloneApproval(item)
+func cloneApproval(item *governancemodel.Approval) governancemodel.Approval {
+	return *repository.CloneApproval(item)
 }
 
 func cloneMap(input map[string]any) map[string]any {

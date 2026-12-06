@@ -76,7 +76,7 @@ func proofPreparationDiagnosticReadFixture(t testing.TB) RuntimeValidationProofP
 
 func assertProofPreparationDiagnosticReadReference(t testing.TB, value RuntimeValidationProofPreparation) {
 	t.Helper()
-	before := cloneRuntimeValidationProofPreparationRaw(value)
+	before := genCloneRuntimeValidationProofPreparation(value)
 	want := referenceRuntimeValidationProofPreparationValidate(value)
 	for range 2 {
 		assertProofCollectionIdentityErrors(t, value.Validate(), want)

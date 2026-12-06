@@ -28,8 +28,8 @@ func validateRuntimeSemanticDefinitionSourcesInSession(seed RuntimeDefinitionSee
 		return nil, err
 	}
 	session.definitionSources = append(session.definitionSources, runtimeSemanticDefinitionSourceEntry{
-		seed:       cloneRuntimeDefinitionSeedRaw(seed),
-		focuses:    cloneRuntimeStateRawSlice(focuses, cloneRuntimeDefinitionFocusRaw),
+		seed:       genCloneRuntimeDefinitionSeed(seed),
+		focuses:    cloneRuntimeStateRawSlice(focuses, genCloneRuntimeDefinitionFocus),
 		byCoverage: index,
 	})
 	return index, nil

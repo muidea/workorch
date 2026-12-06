@@ -4,14 +4,13 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func soulCommandFromMutation(cmd workorchmanagementcontract.SoulMutation) soulevents.CreateSoulCommand {
-	return soulevents.CreateSoulCommand{
+func soulCommandFromMutation(cmd workorchdefinitioncontract.SoulMutation) catalogevents.CreateSoulCommand {
+	return catalogevents.CreateSoulCommand{
 		SoulID:                      common.SoulID(strings.TrimSpace(cmd.ID)),
 		Name:                        cmd.Name,
 		Description:                 cmd.Description,
@@ -25,8 +24,8 @@ func soulCommandFromMutation(cmd workorchmanagementcontract.SoulMutation) soulev
 	}
 }
 
-func skillCommandFromMutation(cmd workorchmanagementcontract.SkillMutation) skillevents.CreateSkillCommand {
-	return skillevents.CreateSkillCommand{
+func skillCommandFromMutation(cmd workorchdefinitioncontract.SkillMutation) catalogevents.CreateSkillCommand {
+	return catalogevents.CreateSkillCommand{
 		SkillID:                common.SkillID(strings.TrimSpace(cmd.ID)),
 		Name:                   cmd.Name,
 		Version:                cmd.Version,

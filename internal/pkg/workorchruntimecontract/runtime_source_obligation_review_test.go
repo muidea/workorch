@@ -67,7 +67,7 @@ func semanticSourceObligationReviewWithChecks(t *testing.T, compileChecks func(s
 
 func TestRuntimeSourceObligationReviewRequiresEachCheckOwnCriterion(t *testing.T) {
 	manifest, document := semanticSourceObligationReviewFixture(t)
-	before := cloneRuntimeSemanticPlanDocumentRaw(document)
+	before := genCloneRuntimeSemanticPlanDocument(document)
 	if err := document.ValidateAgainstManifest(manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestRuntimeSourceObligationReviewRequiresEachCheckOwnCriterion(t *testing.T
 		t.Fatalf("exact source review round trip: %v", err)
 	}
 	for _, replacement := range []string{manifest.CoverageItems[0].TargetText, strings.TrimSpace(manifest.CoverageItems[0].SourceObligationChecks[0].Criterion), "B 独立"} {
-		bad := cloneRuntimeSemanticPlanDocumentRaw(document)
+		bad := genCloneRuntimeSemanticPlanDocument(document)
 		for i := range bad.Proposals[1].ValidationInputReview.Checks {
 			check := &bad.Proposals[1].ValidationInputReview.Checks[i]
 			if check.RequiredCheckRef == manifest.CoverageItems[0].SourceObligationChecks[1].CheckRef {

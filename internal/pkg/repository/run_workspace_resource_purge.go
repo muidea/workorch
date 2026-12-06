@@ -1,9 +1,6 @@
 package repository
 
 import (
-	"context"
-
-	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -36,70 +33,17 @@ type RunOwnerRepositoryBound interface {
 	RunOwnerRepositoryBinding() RunOwnerRepositoryBinding
 }
 
-type RunWorkspaceResourcePurgeReceipt struct {
-	Fence        run.WorkspaceRetirementFence              `json:"fence"`
-	Observations []run.WorkspaceRetirementPurgeObservation `json:"observations"`
-	ProofHash    string                                    `json:"proofHash"`
-}
-
-func NewRunWorkspaceResourcePurgeReceipt(fence run.WorkspaceRetirementFence, observations []run.WorkspaceRetirementPurgeObservation) (RunWorkspaceResourcePurgeReceipt, error) {
-	fence = fence.Normalized()
-	if err := fence.Validate(); err != nil || !fence.IsRetired() || fence.DataDispositionIntent != "purge" {
-		return RunWorkspaceResourcePurgeReceipt{}, common.ErrInvalidArgument
-	}
-	ret := RunWorkspaceResourcePurgeReceipt{
-		Fence: fence, Observations: append([]run.WorkspaceRetirementPurgeObservation(nil), observations...),
-		ProofHash: run.StableWorkspaceRetirementPurgeProofHash(fence, observations),
-	}
-	if err := ret.ValidateFor(fence); err != nil {
-		return RunWorkspaceResourcePurgeReceipt{}, err
-	}
-	return ret, nil
-}
-
-func (r RunWorkspaceResourcePurgeReceipt) Clone() RunWorkspaceResourcePurgeReceipt {
-	r.Observations = append([]run.WorkspaceRetirementPurgeObservation(nil), r.Observations...)
-	return r
-}
-
-func (r RunWorkspaceResourcePurgeReceipt) ValidateFor(fence run.WorkspaceRetirementFence) error {
-	fence = fence.Normalized()
-	if err := fence.Validate(); err != nil || !fence.IsRetired() || fence.DataDispositionIntent != "purge" {
-		return common.ErrInvalidArgument
-	}
-	if !run.SameWorkspaceRetirementFence(r.Fence, fence) {
-		return common.ErrConflict
-	}
-	if err := run.ValidateEmptyWorkspaceRetirementPurgeObservations(r.Observations); err != nil {
-		return err
-	}
-	if r.ProofHash != run.StableWorkspaceRetirementPurgeProofHash(fence, r.Observations) {
-		return common.ErrConflict
-	}
-	return nil
-}
-
-// RunWorkspaceResourcePurger is the sole Run-owner physical purge lane. It
-// validates the exact retired fence and empties all three Run-owned surfaces
-// under one backend owner lock before returning a typed empty receipt.
-type RunWorkspaceResourcePurger interface {
-	RunOwnerRepositoryBound
-	PurgeWorkspaceResources(context.Context, run.WorkspaceRetirementFence) (RunWorkspaceResourcePurgeReceipt, error)
-}
-
-// RunOwnerRepositories is the only production construction surface for the
-// Run/Step/Checkpoint repository set. Focused tests may inject individual
-// repositories, but Workspace purge is unavailable without this exact bundle.
+// RunOwnerRepositories is the canonical construction surface for the
+// Run/Step/Checkpoint repository set.
 type RunOwnerRepositories struct {
 	runs        RunRepository
 	steps       StepRepository
 	checkpoints RuntimeCheckpointRepository
-	purger      RunWorkspaceResourcePurger
 	binding     RunOwnerRepositoryBinding
 }
 
-func NewRunOwnerRepositories(runs RunRepository, steps StepRepository, checkpoints RuntimeCheckpointRepository, purger RunWorkspaceResourcePurger) (RunOwnerRepositories, error) {
-	if runs == nil || steps == nil || checkpoints == nil || purger == nil {
+func NewRunOwnerRepositories(runs RunRepository, steps StepRepository, checkpoints RuntimeCheckpointRepository) (RunOwnerRepositories, error) {
+	if runs == nil || steps == nil || checkpoints == nil {
 		return RunOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	runBound, runOK := runs.(RunOwnerRepositoryBound)
@@ -110,18 +54,18 @@ func NewRunOwnerRepositories(runs RunRepository, steps StepRepository, checkpoin
 	}
 	binding := runBound.RunOwnerRepositoryBinding()
 	if !binding.Valid() || !binding.Same(stepBound.RunOwnerRepositoryBinding()) ||
-		!binding.Same(checkpointBound.RunOwnerRepositoryBinding()) || !binding.Same(purger.RunOwnerRepositoryBinding()) {
+		!binding.Same(checkpointBound.RunOwnerRepositoryBinding()) {
 		return RunOwnerRepositories{}, common.ErrConflict
 	}
-	return RunOwnerRepositories{runs: runs, steps: steps, checkpoints: checkpoints, purger: purger, binding: binding}, nil
+	return RunOwnerRepositories{runs: runs, steps: steps, checkpoints: checkpoints, binding: binding}, nil
 }
 
 func (r RunOwnerRepositories) Validate() error {
-	if r.runs == nil || r.steps == nil || r.checkpoints == nil || r.purger == nil || !r.binding.Valid() {
+	if r.runs == nil || r.steps == nil || r.checkpoints == nil || !r.binding.Valid() {
 		return common.ErrInvalidArgument
 	}
 	for _, bound := range []RunOwnerRepositoryBound{
-		r.runs.(RunOwnerRepositoryBound), r.steps.(RunOwnerRepositoryBound), r.checkpoints.(RunOwnerRepositoryBound), r.purger,
+		r.runs.(RunOwnerRepositoryBound), r.steps.(RunOwnerRepositoryBound), r.checkpoints.(RunOwnerRepositoryBound),
 	} {
 		if !r.binding.Same(bound.RunOwnerRepositoryBinding()) {
 			return common.ErrConflict
@@ -131,7 +75,7 @@ func (r RunOwnerRepositories) Validate() error {
 }
 
 func (r RunOwnerRepositories) Present() bool {
-	return r.runs != nil || r.steps != nil || r.checkpoints != nil || r.purger != nil || r.binding.Valid()
+	return r.runs != nil || r.steps != nil || r.checkpoints != nil || r.binding.Valid()
 }
 
 func (r RunOwnerRepositories) Runs() RunRepository { return r.runs }
@@ -139,5 +83,3 @@ func (r RunOwnerRepositories) Runs() RunRepository { return r.runs }
 func (r RunOwnerRepositories) Steps() StepRepository { return r.steps }
 
 func (r RunOwnerRepositories) Checkpoints() RuntimeCheckpointRepository { return r.checkpoints }
-
-func (r RunOwnerRepositories) WorkspacePurger() RunWorkspaceResourcePurger { return r.purger }

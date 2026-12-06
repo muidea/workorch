@@ -1,9 +1,8 @@
 package readmodelports
 
 import (
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
@@ -26,8 +25,8 @@ type runSnapshotModels struct {
 	LLMUsageEventRecords  []*eventstreammodel.EventRecord
 	LLMUsageLoaded        bool
 	LLMUsageLimited       bool
-	MemoryRecallTraces    []*memorymodel.MemoryRecallTrace
+	MemoryRecallTraces    []*catalogmodel.MemoryRecallTrace
 	Decisions             RunDecisions
 	Approvals             RunApprovals
-	MCPCapabilities       []*mcpmodel.Capability
+	MCPCapabilities       []*catalogmodel.Capability
 }

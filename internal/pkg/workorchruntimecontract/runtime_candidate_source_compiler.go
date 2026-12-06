@@ -50,7 +50,7 @@ func validateRuntimeCandidateAttemptRecordsInSession(values []RuntimeCandidateAt
 	if err := ValidateRuntimeCandidateAttemptRecords(values); err != nil {
 		return err
 	}
-	c.attempts = &runtimeCandidateAttemptSources{values: cloneRuntimeStateRawSlice(values, cloneRuntimeCandidateAttemptRecordRaw)}
+	c.attempts = &runtimeCandidateAttemptSources{values: cloneRuntimeStateRawSlice(values, genCloneRuntimeCandidateAttemptRecord)}
 	return nil
 }
 
@@ -68,7 +68,7 @@ func validateRuntimeCandidateRequestSourcesInSession(values []RuntimeCandidateRe
 	if err := ValidateRuntimeCandidateRequestSessions(values); err != nil {
 		return err
 	}
-	c.requests = &runtimeCandidateRequestSources{values: cloneRuntimeStateRawSlice(values, cloneRuntimeCandidateRequestSessionRaw)}
+	c.requests = &runtimeCandidateRequestSources{values: cloneRuntimeStateRawSlice(values, genCloneRuntimeCandidateRequestSession)}
 	return nil
 }
 
@@ -84,10 +84,10 @@ func validateRuntimeCandidateManifestSourcesInSession(active *RuntimeDispatchRec
 		return err
 	}
 	c.lineage = &runtimeCandidateManifestSources{
-		active:    cloneRuntimeStateRawPointer(active, cloneRuntimeDispatchRecordRaw),
-		completed: cloneRuntimeStateRawSlice(completed, cloneRuntimeDispatchRecordRaw),
-		attempts:  cloneRuntimeStateRawSlice(attempts, cloneRuntimeCandidateAttemptRecordRaw),
-		sessions:  cloneRuntimeStateRawSlice(sessions, cloneRuntimeCandidateRequestSessionRaw),
+		active:    cloneRuntimeStateRawPointer(active, genCloneRuntimeDispatchRecord),
+		completed: cloneRuntimeStateRawSlice(completed, genCloneRuntimeDispatchRecord),
+		attempts:  cloneRuntimeStateRawSlice(attempts, genCloneRuntimeCandidateAttemptRecord),
+		sessions:  cloneRuntimeStateRawSlice(sessions, genCloneRuntimeCandidateRequestSession),
 	}
 	return nil
 }

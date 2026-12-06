@@ -158,232 +158,202 @@ func (r WorkspaceOwnerRepositories) Templates() WorkspaceTemplateRepository { re
 
 // ResultOwnerBackend is implemented only by the memory and file backend
 // aggregates. The constructor below never accepts independently supplied
-// Result/Artifact/deletion repositories.
+// Result/Artifact repositories.
 type ResultOwnerBackend interface {
 	ResultOwnerBinding() OwnerRepositoryBinding
 	ResultOwnerResults() ResultRepository
 	ResultOwnerArtifacts() ArtifactRepository
-	ResultOwnerWorkspaceDeletions() ResultWorkspaceDeletionRepository
 }
 
 type ResultOwnerRepositories struct {
-	results            ResultRepository
-	artifacts          ArtifactRepository
-	workspaceDeletions ResultWorkspaceDeletionRepository
-	binding            OwnerRepositoryBinding
+	results   ResultRepository
+	artifacts ArtifactRepository
+	binding   OwnerRepositoryBinding
 }
 
 func NewResultOwnerRepositories(backend ResultOwnerBackend) (ResultOwnerRepositories, error) {
 	if backend == nil {
 		return ResultOwnerRepositories{}, common.ErrInvalidArgument
 	}
-	results, artifacts, deletions := backend.ResultOwnerResults(), backend.ResultOwnerArtifacts(), backend.ResultOwnerWorkspaceDeletions()
-	if results == nil || artifacts == nil || deletions == nil {
+	results, artifacts := backend.ResultOwnerResults(), backend.ResultOwnerArtifacts()
+	if results == nil || artifacts == nil {
 		return ResultOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	binding := backend.ResultOwnerBinding()
-	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyResult, binding, results, artifacts, deletions); err != nil {
+	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyResult, binding, results, artifacts); err != nil {
 		return ResultOwnerRepositories{}, err
 	}
-	return ResultOwnerRepositories{results: results, artifacts: artifacts, workspaceDeletions: deletions, binding: binding}, nil
+	return ResultOwnerRepositories{results: results, artifacts: artifacts, binding: binding}, nil
 }
 
 func (r ResultOwnerRepositories) Validate() error {
-	if r.results == nil || r.artifacts == nil || r.workspaceDeletions == nil {
+	if r.results == nil || r.artifacts == nil {
 		return common.ErrInvalidArgument
 	}
-	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyResult, r.binding, r.results, r.artifacts, r.workspaceDeletions)
+	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyResult, r.binding, r.results, r.artifacts)
 }
 
 func (r ResultOwnerRepositories) Present() bool {
-	return r.results != nil || r.artifacts != nil || r.workspaceDeletions != nil || r.binding.token != nil
+	return r.results != nil || r.artifacts != nil || r.binding.token != nil
 }
 
 func (r ResultOwnerRepositories) Results() ResultRepository     { return r.results }
 func (r ResultOwnerRepositories) Artifacts() ArtifactRepository { return r.artifacts }
-func (r ResultOwnerRepositories) WorkspaceDeletions() ResultWorkspaceDeletionRepository {
-	return r.workspaceDeletions
-}
 
 type DecisionOwnerBackend interface {
 	DecisionOwnerBinding() OwnerRepositoryBinding
 	DecisionOwnerTickets() DecisionTicketRepository
 	DecisionOwnerResolutions() DecisionResolutionRepository
-	DecisionOwnerWorkspaceDeletions() DecisionWorkspaceDeletionRepository
 }
 
 type DecisionOwnerRepositories struct {
-	tickets            DecisionTicketRepository
-	resolutions        DecisionResolutionRepository
-	workspaceDeletions DecisionWorkspaceDeletionRepository
-	binding            OwnerRepositoryBinding
+	tickets     DecisionTicketRepository
+	resolutions DecisionResolutionRepository
+	binding     OwnerRepositoryBinding
 }
 
 func NewDecisionOwnerRepositories(backend DecisionOwnerBackend) (DecisionOwnerRepositories, error) {
 	if backend == nil {
 		return DecisionOwnerRepositories{}, common.ErrInvalidArgument
 	}
-	tickets, resolutions, deletions := backend.DecisionOwnerTickets(), backend.DecisionOwnerResolutions(), backend.DecisionOwnerWorkspaceDeletions()
-	if tickets == nil || resolutions == nil || deletions == nil {
+	tickets, resolutions := backend.DecisionOwnerTickets(), backend.DecisionOwnerResolutions()
+	if tickets == nil || resolutions == nil {
 		return DecisionOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	binding := backend.DecisionOwnerBinding()
-	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyDecision, binding, tickets, resolutions, deletions); err != nil {
+	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyDecision, binding, tickets, resolutions); err != nil {
 		return DecisionOwnerRepositories{}, err
 	}
-	return DecisionOwnerRepositories{tickets: tickets, resolutions: resolutions, workspaceDeletions: deletions, binding: binding}, nil
+	return DecisionOwnerRepositories{tickets: tickets, resolutions: resolutions, binding: binding}, nil
 }
 
 func (r DecisionOwnerRepositories) Validate() error {
-	if r.tickets == nil || r.resolutions == nil || r.workspaceDeletions == nil {
+	if r.tickets == nil || r.resolutions == nil {
 		return common.ErrInvalidArgument
 	}
-	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyDecision, r.binding, r.tickets, r.resolutions, r.workspaceDeletions)
+	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyDecision, r.binding, r.tickets, r.resolutions)
 }
 
 func (r DecisionOwnerRepositories) Present() bool {
-	return r.tickets != nil || r.resolutions != nil || r.workspaceDeletions != nil || r.binding.token != nil
+	return r.tickets != nil || r.resolutions != nil || r.binding.token != nil
 }
 
 func (r DecisionOwnerRepositories) Tickets() DecisionTicketRepository         { return r.tickets }
 func (r DecisionOwnerRepositories) Resolutions() DecisionResolutionRepository { return r.resolutions }
-func (r DecisionOwnerRepositories) WorkspaceDeletions() DecisionWorkspaceDeletionRepository {
-	return r.workspaceDeletions
-}
 
 type ApprovalOwnerBackend interface {
 	ApprovalOwnerBinding() OwnerRepositoryBinding
 	ApprovalOwnerApprovals() ApprovalRepository
-	ApprovalOwnerWorkspaceDeletions() ApprovalWorkspaceDeletionRepository
 }
 
 type ApprovalOwnerRepositories struct {
-	approvals          ApprovalRepository
-	workspaceDeletions ApprovalWorkspaceDeletionRepository
-	binding            OwnerRepositoryBinding
+	approvals ApprovalRepository
+	binding   OwnerRepositoryBinding
 }
 
 func NewApprovalOwnerRepositories(backend ApprovalOwnerBackend) (ApprovalOwnerRepositories, error) {
 	if backend == nil {
 		return ApprovalOwnerRepositories{}, common.ErrInvalidArgument
 	}
-	approvals, deletions := backend.ApprovalOwnerApprovals(), backend.ApprovalOwnerWorkspaceDeletions()
-	if approvals == nil || deletions == nil {
+	approvals := backend.ApprovalOwnerApprovals()
+	if approvals == nil {
 		return ApprovalOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	binding := backend.ApprovalOwnerBinding()
-	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyApproval, binding, approvals, deletions); err != nil {
+	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyApproval, binding, approvals); err != nil {
 		return ApprovalOwnerRepositories{}, err
 	}
-	return ApprovalOwnerRepositories{approvals: approvals, workspaceDeletions: deletions, binding: binding}, nil
+	return ApprovalOwnerRepositories{approvals: approvals, binding: binding}, nil
 }
 
 func (r ApprovalOwnerRepositories) Validate() error {
-	if r.approvals == nil || r.workspaceDeletions == nil {
+	if r.approvals == nil {
 		return common.ErrInvalidArgument
 	}
-	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyApproval, r.binding, r.approvals, r.workspaceDeletions)
+	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyApproval, r.binding, r.approvals)
 }
 
 func (r ApprovalOwnerRepositories) Present() bool {
-	return r.approvals != nil || r.workspaceDeletions != nil || r.binding.token != nil
+	return r.approvals != nil || r.binding.token != nil
 }
 
 func (r ApprovalOwnerRepositories) Approvals() ApprovalRepository { return r.approvals }
-func (r ApprovalOwnerRepositories) WorkspaceDeletions() ApprovalWorkspaceDeletionRepository {
-	return r.workspaceDeletions
-}
 
 type MemoryOwnerBackend interface {
 	MemoryOwnerBinding() OwnerRepositoryBinding
 	MemoryOwnerItems() MemoryItemRepository
 	MemoryOwnerRecallTraces() MemoryRecallTraceRepository
-	MemoryOwnerWorkspaceDeletions() MemoryWorkspaceDeletionRepository
 }
 
 type MemoryOwnerRepositories struct {
-	items              MemoryItemRepository
-	recallTraces       MemoryRecallTraceRepository
-	workspaceDeletions MemoryWorkspaceDeletionRepository
-	binding            OwnerRepositoryBinding
+	items        MemoryItemRepository
+	recallTraces MemoryRecallTraceRepository
+	binding      OwnerRepositoryBinding
 }
 
 func NewMemoryOwnerRepositories(backend MemoryOwnerBackend) (MemoryOwnerRepositories, error) {
 	if backend == nil {
 		return MemoryOwnerRepositories{}, common.ErrInvalidArgument
 	}
-	items, traces, deletions := backend.MemoryOwnerItems(), backend.MemoryOwnerRecallTraces(), backend.MemoryOwnerWorkspaceDeletions()
-	if items == nil || traces == nil || deletions == nil {
+	items, traces := backend.MemoryOwnerItems(), backend.MemoryOwnerRecallTraces()
+	if items == nil || traces == nil {
 		return MemoryOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	binding := backend.MemoryOwnerBinding()
-	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyMemory, binding, items, traces, deletions); err != nil {
+	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyMemory, binding, items, traces); err != nil {
 		return MemoryOwnerRepositories{}, err
 	}
-	return MemoryOwnerRepositories{items: items, recallTraces: traces, workspaceDeletions: deletions, binding: binding}, nil
+	return MemoryOwnerRepositories{items: items, recallTraces: traces, binding: binding}, nil
 }
 
 func (r MemoryOwnerRepositories) Validate() error {
-	if r.items == nil || r.recallTraces == nil || r.workspaceDeletions == nil {
+	if r.items == nil || r.recallTraces == nil {
 		return common.ErrInvalidArgument
 	}
-	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyMemory, r.binding, r.items, r.recallTraces, r.workspaceDeletions)
+	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyMemory, r.binding, r.items, r.recallTraces)
 }
 
 func (r MemoryOwnerRepositories) Present() bool {
-	return r.items != nil || r.recallTraces != nil || r.workspaceDeletions != nil || r.binding.token != nil
+	return r.items != nil || r.recallTraces != nil || r.binding.token != nil
 }
 
 func (r MemoryOwnerRepositories) Items() MemoryItemRepository               { return r.items }
 func (r MemoryOwnerRepositories) RecallTraces() MemoryRecallTraceRepository { return r.recallTraces }
-func (r MemoryOwnerRepositories) WorkspaceDeletions() MemoryWorkspaceDeletionRepository {
-	return r.workspaceDeletions
-}
 
 type EventStreamOwnerBackend interface {
 	EventStreamOwnerBinding() OwnerRepositoryBinding
 	EventStreamOwnerEventRecords() EventRecordRepository
-	EventStreamOwnerWorkspaceDeletions() EventStreamWorkspaceDeletionRepository
-	EventStreamOwnerWorkspacePurger() EventStreamWorkspacePurger
 }
 
 type EventStreamOwnerRepositories struct {
-	eventRecords       EventRecordRepository
-	workspaceDeletions EventStreamWorkspaceDeletionRepository
-	workspacePurger    EventStreamWorkspacePurger
-	binding            OwnerRepositoryBinding
+	eventRecords EventRecordRepository
+	binding      OwnerRepositoryBinding
 }
 
 func NewEventStreamOwnerRepositories(backend EventStreamOwnerBackend) (EventStreamOwnerRepositories, error) {
 	if backend == nil {
 		return EventStreamOwnerRepositories{}, common.ErrInvalidArgument
 	}
-	records, deletions, purger := backend.EventStreamOwnerEventRecords(), backend.EventStreamOwnerWorkspaceDeletions(), backend.EventStreamOwnerWorkspacePurger()
-	if records == nil || deletions == nil || purger == nil {
+	records := backend.EventStreamOwnerEventRecords()
+	if records == nil {
 		return EventStreamOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	binding := backend.EventStreamOwnerBinding()
-	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyEventStream, binding, records, deletions, purger); err != nil {
+	if err := validateOwnerRepositorySurfaces(ownerRepositoryFamilyEventStream, binding, records); err != nil {
 		return EventStreamOwnerRepositories{}, err
 	}
-	return EventStreamOwnerRepositories{eventRecords: records, workspaceDeletions: deletions, workspacePurger: purger, binding: binding}, nil
+	return EventStreamOwnerRepositories{eventRecords: records, binding: binding}, nil
 }
 
 func (r EventStreamOwnerRepositories) Validate() error {
-	if r.eventRecords == nil || r.workspaceDeletions == nil || r.workspacePurger == nil {
+	if r.eventRecords == nil {
 		return common.ErrInvalidArgument
 	}
-	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyEventStream, r.binding, r.eventRecords, r.workspaceDeletions, r.workspacePurger)
+	return validateOwnerRepositorySurfaces(ownerRepositoryFamilyEventStream, r.binding, r.eventRecords)
 }
 
 func (r EventStreamOwnerRepositories) Present() bool {
-	return r.eventRecords != nil || r.workspaceDeletions != nil || r.workspacePurger != nil || r.binding.token != nil
+	return r.eventRecords != nil || r.binding.token != nil
 }
 
 func (r EventStreamOwnerRepositories) EventRecords() EventRecordRepository { return r.eventRecords }
-func (r EventStreamOwnerRepositories) WorkspaceDeletions() EventStreamWorkspaceDeletionRepository {
-	return r.workspaceDeletions
-}
-func (r EventStreamOwnerRepositories) WorkspacePurger() EventStreamWorkspacePurger {
-	return r.workspacePurger
-}

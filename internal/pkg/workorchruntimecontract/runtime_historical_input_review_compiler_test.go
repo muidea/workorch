@@ -84,10 +84,10 @@ func TestHistoricalInputReviewCompilerExactBindingLedgerAndDetachedResult(t *tes
 	if len(session.reviews) != 1 {
 		t.Fatal("same complete raw sources did not share the local pure projection")
 	}
-	changedBinding := cloneCoverageEvidenceBindingRaw(binding)
+	changedBinding := genCloneCoverageEvidenceBinding(binding)
 	ownerLineageFieldMutations(reflect.ValueOf(&changedBinding).Elem(), func() { compare(changedBinding, ledger) })
 	reviewCount := len(session.reviews)
-	changedLedger := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	changedLedger := genCloneRuntimeSemanticPlanningLedger(ledger)
 	changedLedger.Manifest.OwnerCatalogs[0].SnapshotID = "same hash but different complete raw source"
 	compare(binding, changedLedger)
 	compare(binding, ledger)
@@ -96,7 +96,7 @@ func TestHistoricalInputReviewCompilerExactBindingLedgerAndDetachedResult(t *tes
 	}
 	// A distinct but valid raw preimage must replace the complete per-ledger
 	// container, even when its additional field does not affect the result.
-	changedLedger = cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	changedLedger = genCloneRuntimeSemanticPlanningLedger(ledger)
 	changedLedger.StablePrefixHash = "different raw ledger"
 	compare(binding, changedLedger)
 	if session.ledger.StablePrefixHash != changedLedger.StablePrefixHash || len(session.reviews) != 1 {

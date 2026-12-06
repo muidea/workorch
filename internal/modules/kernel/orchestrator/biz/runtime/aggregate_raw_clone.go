@@ -8,5 +8,5 @@ func (a RuntimeAggregate) CloneRaw() RuntimeAggregate {
 }
 
 func cloneSealedDispatchRaw(value runtimecontract.RuntimeDispatchRecord) runtimecontract.RuntimeDispatchRecord {
-	return runtimecontract.CloneRuntimeDispatchRecordRaw(value)
+	return value.CloneRaw()
 }

@@ -124,7 +124,7 @@ func TestValidationInputRepairHashesCloneAndLegacyEmptyCompatibility(t *testing.
 	}
 	repair := testValidationInputRepair()
 	diagnostic := ValidationFailureDiagnostic{InputRepair: repair, InputLocations: []RuntimeValidationInputLocation{{TargetRef: repair.TargetRef, Line: 3, Column: 9, Code: "undefined_identifier", Symbol: "expectedvalue"}}}
-	clone := cloneValidationFailureDiagnosticRaw(diagnostic)
+	clone := genCloneValidationFailureDiagnostic(diagnostic)
 	clone.InputRepair.Corrections[0].After = "changed"
 	clone.InputLocations[0].Line++
 	if SameValidationFailureDiagnostic(&diagnostic, &clone) || diagnostic.InputRepair.Corrections[0].After != "expectedValue" || diagnostic.InputLocations[0].Line != 3 {

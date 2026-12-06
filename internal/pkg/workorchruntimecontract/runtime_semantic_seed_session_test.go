@@ -49,7 +49,7 @@ func compareSemanticLedgerSeedSession(t *testing.T, ledger RuntimeSemanticPlanni
 	t.Helper()
 	// Each path receives independent raw storage: legacy ledger normalization
 	// can use nested backing slices for comparison, never share the oracle graph.
-	left, right := cloneRuntimeSemanticPlanningLedgerRaw(ledger), cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	left, right := genCloneRuntimeSemanticPlanningLedger(ledger), genCloneRuntimeSemanticPlanningLedger(ledger)
 	before, err := json.Marshal(ledger)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestSemanticSeedSessionMatchesFullGateAndRawIsolation(t *testing.T) {
 	}
 	compareSemanticLedgerSeedSession(t, ledger)
 	for _, value := range []string{"", "changed", " " + ledger.DefinitionSeedHash} {
-		changed := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+		changed := genCloneRuntimeSemanticPlanningLedger(ledger)
 		changed.DefinitionSeedHash = value
 		compareSemanticLedgerSeedSession(t, changed)
 	}
@@ -147,7 +147,7 @@ func TestSemanticSeedSessionExplicitPublicArchiveEquivalence(t *testing.T) {
 				l.History[0].Snapshot.Manifest.OwnerCatalogs[0].SnapshotID = "drift"
 			},
 		} {
-			changed := cloneRuntimeSemanticPlanningLedgerRaw(base)
+			changed := genCloneRuntimeSemanticPlanningLedger(base)
 			mutate(&changed)
 			compareSemanticLedgerSeedSession(t, changed)
 		}

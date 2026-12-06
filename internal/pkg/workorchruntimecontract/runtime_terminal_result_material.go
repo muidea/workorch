@@ -11,7 +11,6 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 )
 
 // RuntimeTerminalResultMaterial 是 SM-4 从已裁决 aggregate 派生的 owner-neutral 终态材料。
@@ -28,8 +27,8 @@ type RuntimeTerminalResultMaterial struct {
 	SourceRef       string
 	EvidenceRefs    []string
 	ArtifactRefs    []common.ArtifactID
-	DoDAssessment   workorchresultcontract.DoDAssessment
-	SummaryDetail   workorchresultcontract.ResultSummary
+	DoDAssessment   DoDAssessment
+	SummaryDetail   ResultSummary
 	RuntimeCloseout *RuntimeResultCloseout
 }
 
@@ -45,12 +44,12 @@ func (m RuntimeTerminalResultMaterial) CloneRaw() RuntimeTerminalResultMaterial 
 	return m
 }
 
-func cloneRuntimeTerminalAssessmentItemRaw(item workorchresultcontract.DoDAssessmentItem) workorchresultcontract.DoDAssessmentItem {
+func cloneRuntimeTerminalAssessmentItemRaw(item DoDAssessmentItem) DoDAssessmentItem {
 	item.EvidenceRefs = cloneRuntimeStateRawSlice(item.EvidenceRefs, func(value string) string { return value })
 	return item
 }
 
-func cloneRuntimeTerminalAssessmentRaw(item workorchresultcontract.DoDAssessment) workorchresultcontract.DoDAssessment {
+func cloneRuntimeTerminalAssessmentRaw(item DoDAssessment) DoDAssessment {
 	item.Items = cloneRuntimeStateRawSlice(item.Items, cloneRuntimeTerminalAssessmentItemRaw)
 	item.GoalCoverage = cloneRuntimeStateRawPointer(item.GoalCoverage, cloneRuntimeTerminalCoverageRaw)
 	item.AcceptanceDimensions = cloneRuntimeStateRawPointer(item.AcceptanceDimensions, cloneRuntimeTerminalCoverageRaw)
@@ -58,8 +57,8 @@ func cloneRuntimeTerminalAssessmentRaw(item workorchresultcontract.DoDAssessment
 	return item
 }
 
-func cloneRuntimeTerminalCoverageRaw(item workorchresultcontract.DoDCoverage) workorchresultcontract.DoDCoverage {
-	item.Items = cloneRuntimeStateRawSlice(item.Items, func(value workorchresultcontract.DoDCoverageItem) workorchresultcontract.DoDCoverageItem {
+func cloneRuntimeTerminalCoverageRaw(item DoDCoverage) DoDCoverage {
+	item.Items = cloneRuntimeStateRawSlice(item.Items, func(value DoDCoverageItem) DoDCoverageItem {
 		value.EvidenceRefs = cloneRuntimeStateRawSlice(value.EvidenceRefs, func(ref string) string { return ref })
 		value.ArtifactRefs = cloneRuntimeStateRawSlice(value.ArtifactRefs, func(ref common.ArtifactID) common.ArtifactID { return ref })
 		return value
@@ -67,7 +66,7 @@ func cloneRuntimeTerminalCoverageRaw(item workorchresultcontract.DoDCoverage) wo
 	return item
 }
 
-func cloneRuntimeTerminalSummaryRaw(item workorchresultcontract.ResultSummary) workorchresultcontract.ResultSummary {
+func cloneRuntimeTerminalSummaryRaw(item ResultSummary) ResultSummary {
 	item.DoDItems = cloneRuntimeStateRawSlice(item.DoDItems, cloneRuntimeTerminalAssessmentItemRaw)
 	item.EvidenceRefs = cloneRuntimeStateRawSlice(item.EvidenceRefs, func(value string) string { return value })
 	item.ArtifactRefs = cloneRuntimeStateRawSlice(item.ArtifactRefs, func(value common.ArtifactID) common.ArtifactID { return value })
@@ -111,12 +110,12 @@ func (m RuntimeTerminalResultMaterial) Normalized() RuntimeTerminalResultMateria
 	return m
 }
 
-func normalizeRuntimeTerminalAssessment(item workorchresultcontract.DoDAssessment) workorchresultcontract.DoDAssessment {
+func normalizeRuntimeTerminalAssessment(item DoDAssessment) DoDAssessment {
 	item = item.Clone()
 	for idx := range item.Items {
 		item.Items[idx].EvidenceRefs = normalizedRuntimeTerminalStringRefs(item.Items[idx].EvidenceRefs)
 	}
-	for _, coverage := range []*workorchresultcontract.DoDCoverage{item.GoalCoverage, item.AcceptanceDimensions, item.DeliverableCoverage} {
+	for _, coverage := range []*DoDCoverage{item.GoalCoverage, item.AcceptanceDimensions, item.DeliverableCoverage} {
 		if coverage == nil {
 			continue
 		}
@@ -128,7 +127,7 @@ func normalizeRuntimeTerminalAssessment(item workorchresultcontract.DoDAssessmen
 	return item
 }
 
-func normalizeRuntimeTerminalSummary(item workorchresultcontract.ResultSummary) workorchresultcontract.ResultSummary {
+func normalizeRuntimeTerminalSummary(item ResultSummary) ResultSummary {
 	item = item.Clone()
 	item.EvidenceRefs = normalizedRuntimeTerminalStringRefs(item.EvidenceRefs)
 	item.ArtifactRefs = normalizedRuntimeTerminalArtifactRefs(item.ArtifactRefs)
@@ -196,7 +195,7 @@ func validateRuntimeTerminalArtifactReferenceClosure(material RuntimeTerminalRes
 			return err
 		}
 	}
-	for _, coverage := range []*workorchresultcontract.DoDCoverage{material.DoDAssessment.GoalCoverage, material.DoDAssessment.AcceptanceDimensions, material.DoDAssessment.DeliverableCoverage} {
+	for _, coverage := range []*DoDCoverage{material.DoDAssessment.GoalCoverage, material.DoDAssessment.AcceptanceDimensions, material.DoDAssessment.DeliverableCoverage} {
 		if coverage == nil {
 			continue
 		}

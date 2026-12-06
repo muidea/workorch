@@ -13,7 +13,6 @@ import (
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -69,7 +68,7 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 		t.Fatal(err)
 	}
 
-	scope := persistFileOrchestratorFence(t, repositories.OrchestratorEvidence, workspaceID, deletioncontract.ModePurge)
+	scope := persistFileOrchestratorFence(t, repositories.OrchestratorEvidence, workspaceID, runtimecontract.WorkspaceDeletionModePurge)
 	receipt, err := repositories.OrchestratorPurger.PurgeWorkspaceEvidence(targetCtx, scope)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +130,7 @@ func TestFileOrchestratorPendingPurgeJournalSurvivesPhysicalDeleteCrash(t *testi
 	if err := first.ToolCalls.Create(bound, &orchestratormodel.ToolCall{ID: "tool-before-crash", WorkspaceID: workspaceID, RunID: runID}); err != nil {
 		t.Fatal(err)
 	}
-	scope := persistFileOrchestratorFence(t, first.OrchestratorEvidence, workspaceID, deletioncontract.ModePurge)
+	scope := persistFileOrchestratorFence(t, first.OrchestratorEvidence, workspaceID, runtimecontract.WorkspaceDeletionModePurge)
 	injected := errors.New("injected crash after physical purge")
 	purger, ok := first.OrchestratorPurger.(*workspaceScopedOrchestratorEvidencePurger)
 	if !ok {
@@ -169,7 +168,7 @@ func TestFileOrchestratorFenceSerializesIndependentRepositorySets(t *testing.T) 
 	second := NewWorkspaceScopedFileRepositorySet(dataRoot)
 	workspaceID := common.WorkspaceID("ws-file-orchestrator-race")
 	bound := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	quiescing := fileOrchestratorQuiescingFixture(workspaceID, deletioncontract.ModeRetain)
+	quiescing := fileOrchestratorQuiescingFixture(workspaceID, runtimecontract.WorkspaceDeletionModeRetain)
 
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -196,23 +195,23 @@ func TestFileOrchestratorFenceSerializesIndependentRepositorySets(t *testing.T) 
 	}
 }
 
-func persistFileOrchestratorFence(t *testing.T, owner repository.OrchestratorEvidenceOwnerRepositories, workspaceID common.WorkspaceID, mode deletioncontract.Mode) deletioncontract.Scope {
+func persistFileOrchestratorFence(t *testing.T, owner repository.OrchestratorEvidenceOwnerRepositories, workspaceID common.WorkspaceID, mode runtimecontract.WorkspaceDeletionMode) runtimecontract.WorkspaceDeletionScope {
 	t.Helper()
 	quiescing := fileOrchestratorQuiescingFixture(workspaceID, mode)
 	if err := owner.WorkspaceDeletions().Create(context.Background(), quiescing); err != nil {
 		t.Fatal(err)
 	}
 	intent := quiescing.QuiescenceIntent()
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: workspaceID, DeletionID: intent.DeletionID, DeletionGeneration: 1, DataDispositionIntent: mode,
 		WorkspaceIntentHash: intent.WorkspaceIntentHash, RunDrainingRevision: 1, OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	quiesced := orchestratormodel.CloneWorkspaceDeletion(quiescing)
 	quiesced.Phase, quiesced.Revision = orchestratormodel.WorkspaceDeletionPhaseQuiesced, 2
 	quiesced.QuiescenceToken, quiesced.QuiescenceID = &token, token.QuiescenceID
-	quiesced.RequestHash = deletioncontract.StableRequestHash(quiesced.Scope())
+	quiesced.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(quiesced.Scope())
 	if err := owner.WorkspaceDeletions().CompareAndSwap(context.Background(), quiesced, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +225,8 @@ func persistFileOrchestratorFence(t *testing.T, owner repository.OrchestratorEvi
 	return fenced.Scope()
 }
 
-func fileOrchestratorQuiescingFixture(workspaceID common.WorkspaceID, mode deletioncontract.Mode) *orchestratormodel.WorkspaceDeletion {
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+func fileOrchestratorQuiescingFixture(workspaceID common.WorkspaceID, mode runtimecontract.WorkspaceDeletionMode) *orchestratormodel.WorkspaceDeletion {
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: workspaceID, DeletionID: "delete-" + string(workspaceID), DeletionGeneration: 1,
 		DataDispositionIntent: mode, WorkspaceIntentHash: "workspace-intent-hash", RunDrainingRevision: 1,
 	}

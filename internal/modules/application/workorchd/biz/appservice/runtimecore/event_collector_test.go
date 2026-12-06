@@ -6,11 +6,11 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
@@ -49,7 +49,7 @@ func TestEventCollectorCollectsOnlyValidRecordsAndCloses(t *testing.T) {
 		t.Fatalf("published = %+v, want one valid run record", published)
 	}
 	collector.Close()
-	publishEventCollectorRecord(t, hub, approvalevents.TopicApprovalResolved, "approval-1", map[string]any{recordpayload.PayloadKeyState: "approved"})
+	publishEventCollectorRecord(t, hub, governanceevents.TopicApprovalResolved, "approval-1", map[string]any{recordpayload.PayloadKeyState: "approved"})
 	if published := collector.PublishedEventRecords(); len(published) != 1 {
 		t.Fatalf("published after close = %d, want 1", len(published))
 	}
@@ -59,7 +59,7 @@ func TestEventCollectorReturnsDeepCopiedRecords(t *testing.T) {
 	hub := newEventCollectorTestHub(t)
 	collector := newEventCollector(hub)
 	defer collector.Close()
-	publishEventCollectorRecord(t, hub, approvalevents.TopicApprovalResolved, "approval-1", map[string]any{
+	publishEventCollectorRecord(t, hub, governanceevents.TopicApprovalResolved, "approval-1", map[string]any{
 		recordpayload.PayloadKeyReason: "approval", recordpayload.PayloadKeyAction: "approve", recordpayload.PayloadKeyState: "approved",
 		recordpayload.PayloadKeyContext: map[string]any{"nested": map[string]any{"value": "original"}},
 	})

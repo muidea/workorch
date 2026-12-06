@@ -6,35 +6,35 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func ReadMemoryItemView(ctx context.Context, hub magicevent.Hub, memoryID string) (workorchmanagementcontract.MemoryItem, error) {
+func ReadMemoryItemView(ctx context.Context, hub magicevent.Hub, memoryID string) (workorchdefinitioncontract.MemoryItem, error) {
 	if hub == nil {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	memoryID = strings.TrimSpace(memoryID)
 	if memoryID == "" {
-		return workorchmanagementcontract.MemoryItem{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.MemoryItem{}, common.ErrInvalidArgument
 	}
 	item, err := ReadMemoryItem(ctx, hub, memoryID)
 	if err != nil {
-		return workorchmanagementcontract.MemoryItem{}, err
+		return workorchdefinitioncontract.MemoryItem{}, err
 	}
 	return contextregistrycore.MapMemoryItem(item), nil
 }
 
-func ListMemoryByWorkspaceView(ctx context.Context, hub magicevent.Hub, workspaceID string, query string) ([]workorchmanagementcontract.MemoryItem, error) {
+func ListMemoryByWorkspaceView(ctx context.Context, hub magicevent.Hub, workspaceID string, query string) ([]workorchdefinitioncontract.MemoryItem, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
 	}
 	var err error
 	var items []*memorymodel.MemoryItem
 	if query != "" {
-		ownerQuery := workorchquerycontract.MemorySearchQuery{
+		ownerQuery := workorchprojectioncontract.MemorySearchQuery{
 			WorkspaceID: common.WorkspaceID(workspaceID),
 			Query:       query,
 		}
@@ -48,7 +48,7 @@ func ListMemoryByWorkspaceView(ctx context.Context, hub magicevent.Hub, workspac
 	return contextregistrycore.MapMemoryItems(items), nil
 }
 
-func SearchMemoryView(ctx context.Context, hub magicevent.Hub, query workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func SearchMemoryView(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
 	}

@@ -3,12 +3,12 @@ package readmodelprojection
 import (
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func TestMapApprovalProjectsResolutionFields(t *testing.T) {
-	item := &approvalmodel.Approval{
+	item := &governancemodel.Approval{
 		ID:          "approval-resolved",
 		WorkspaceID: "ws-approval-resolved",
 		RunID:       "run-approval-resolved",

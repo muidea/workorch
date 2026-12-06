@@ -4,16 +4,24 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func ReadMCPServerByOwnerCommand(ctx context.Context, hub magicevent.Hub, id common.MCPServerID) (*mcpmodel.Server, error) {
 	if hub == nil || id == "" {
 		return nil, common.ErrInvalidArgument
+	}
+	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Catalog != nil {
+		item, readErr := views.Catalog.GetMCPServer(ctx, id)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return mcpServerModelFromRecord(item), nil
 	}
 	event := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandGetServer, sourceModule, mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.GetServerCommand{ServerID: id})
 	ownerevent.BindLane(event, mcpevents.Contracts(), mcpevents.TopicMCPCommandGetServer, "mcp_server", string(id), "", "", "")
@@ -31,45 +39,91 @@ func ReadMCPCapabilityByOwnerCommand(ctx context.Context, hub magicevent.Hub, id
 	if hub == nil || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandGetCapability, sourceModule, mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.GetCapabilityCommand{CapabilityID: id})
-	ownerevent.BindLane(event, mcpevents.Contracts(), mcpevents.TopicMCPCommandGetCapability, "mcp_capability", string(id), "", "", "")
-	result, err := ownerevent.MCP[mcpevents.GetCapabilityResult](hub.Send(event), mcpevents.TopicMCPCommandGetCapability)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if result.Capability == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
 	}
-	return mcpmodel.CloneCapability(result.Capability), nil
+	item, err := views.Catalog.GetMCPCapability(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return mcpCapabilityModelFromRecord(item), nil
 }
 
 func ReadMCPSelectionSnapshot(ctx context.Context, hub magicevent.Hub, serverIDs []string, capabilityIDs []string) ([]*mcpmodel.Server, []*mcpmodel.Capability, string, error) {
 	if hub == nil {
 		return nil, nil, "", common.ErrInvalidArgument
 	}
-	command := mcpevents.ReadSelectionSnapshotCommand{
-		ServerIDs:     make([]common.MCPServerID, 0, len(serverIDs)),
-		CapabilityIDs: make([]common.MCPCapabilityID, 0, len(capabilityIDs)),
-	}
-	for _, id := range serverIDs {
-		command.ServerIDs = append(command.ServerIDs, common.MCPServerID(id))
-	}
-	for _, id := range capabilityIDs {
-		command.CapabilityIDs = append(command.CapabilityIDs, common.MCPCapabilityID(id))
-	}
-	event := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandReadSelectionSnapshot, sourceModule, mcpevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	ownerevent.BindLane(event, mcpevents.Contracts(), mcpevents.TopicMCPCommandReadSelectionSnapshot, "mcp_registry", "selection", "", "", "")
-	result, err := ownerevent.MCP[mcpevents.SelectionSnapshotResult](hub.Send(event), mcpevents.TopicMCPCommandReadSelectionSnapshot)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	servers := make([]*mcpmodel.Server, 0, len(result.Servers))
-	for _, item := range result.Servers {
-		server, convertErr := item.Model()
-		if convertErr != nil {
-			return nil, nil, "", convertErr
-		}
-		servers = append(servers, server)
+	if views.Catalog == nil {
+		return nil, nil, "", common.ErrNotFound
 	}
-	return servers, mcpmodel.CloneCapabilities(result.Capabilities), result.RegistryRevision, nil
+	snapshot, err := views.Catalog.ReadMCPSelectionSnapshot(ctx, serverIDs, capabilityIDs)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	servers := make([]*mcpmodel.Server, 0, len(snapshot.Servers))
+	for _, item := range snapshot.Servers {
+		servers = append(servers, mcpServerModelFromRecord(item))
+	}
+	capabilities := make([]*mcpmodel.Capability, 0, len(snapshot.Capabilities))
+	for _, item := range snapshot.Capabilities {
+		capabilities = append(capabilities, mcpCapabilityModelFromRecord(item))
+	}
+	return servers, capabilities, snapshot.SnapshotHash, nil
+}
+
+func mcpServerModelFromRecord(item workorchprojectioncontract.MCPServerRecord) *mcpmodel.Server {
+	cloned := item.Clone()
+	return &mcpmodel.Server{
+		ID:                    cloned.ID,
+		Name:                  cloned.Name,
+		Transport:             cloned.Transport,
+		Endpoint:              cloned.Endpoint,
+		Command:               cloned.Command,
+		Args:                  cloned.Args,
+		Env:                   cloned.Env,
+		Enabled:               cloned.Enabled,
+		AllowedTools:          cloned.AllowedTools,
+		AllowedResources:      cloned.AllowedResources,
+		AllowedPrompts:        cloned.AllowedPrompts,
+		DefaultApprovalPolicy: cloned.DefaultApprovalPolicy,
+		SessionPolicy:         cloned.SessionPolicy,
+		TimeoutMillis:         cloned.TimeoutMillis,
+	}
+}
+
+func mcpCapabilityModelFromRecord(item workorchprojectioncontract.MCPCapabilityRecord) *mcpmodel.Capability {
+	cloned := item.Clone()
+	return &mcpmodel.Capability{
+		ID:                           cloned.ID,
+		ServerID:                     cloned.ServerID,
+		Kind:                         cloned.Kind,
+		Name:                         cloned.Name,
+		DisplayName:                  cloned.DisplayName,
+		Description:                  cloned.Description,
+		Category:                     cloned.Category,
+		Tags:                         cloned.Tags,
+		UsageHint:                    cloned.UsageHint,
+		InputSummary:                 cloned.InputSummary,
+		OutputSummary:                cloned.OutputSummary,
+		StageHints:                   cloned.StageHints,
+		RiskLevel:                    cloned.RiskLevel,
+		EffectScope:                  cloned.EffectScope,
+		IdempotencyClass:             cloned.IdempotencyClass,
+		ValidationProofApplicability: cloned.ValidationProofApplicability,
+		Schema:                       cloned.Schema,
+		URI:                          cloned.URI,
+		Enabled:                      cloned.Enabled,
+		ApprovalPolicy:               cloned.ApprovalPolicy,
+		Source:                       cloned.Source,
+		SourceRef:                    cloned.SourceRef,
+		Revision:                     cloned.Revision,
+	}
 }

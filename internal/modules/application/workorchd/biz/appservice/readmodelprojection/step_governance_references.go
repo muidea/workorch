@@ -1,18 +1,17 @@
 package readmodelprojection
 
 import (
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 )
 
-func decisionStepID(item *decisionmodel.Ticket) string {
+func decisionStepID(item *governancemodel.Ticket) string {
 	if item == nil {
 		return ""
 	}
 	return string(item.StepID)
 }
 
-func approvalStepID(item *approvalmodel.Approval) string {
+func approvalStepID(item *governancemodel.Approval) string {
 	if item == nil {
 		return ""
 	}

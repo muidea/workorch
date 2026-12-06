@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestCloneMemoryRecallTracesDetachesCollections(t *testing.T) {
@@ -12,7 +12,7 @@ func TestCloneMemoryRecallTracesDetachesCollections(t *testing.T) {
 		CandidateMemoryIDs: []string{"memory-1"},
 		SelectedMemoryIDs:  []string{"memory-1"},
 		TypeQuota:          map[string]int{"semantic": 2},
-		SemanticRecall: &workorchmemorycontract.RecallSelectionEvidence{
+		SemanticRecall: &workorchgovernancecontract.RecallSelectionEvidence{
 			Policy: "semantic", Status: "degraded", CandidateMemoryIDs: []common.MemoryID{"memory-2"},
 		},
 	}}

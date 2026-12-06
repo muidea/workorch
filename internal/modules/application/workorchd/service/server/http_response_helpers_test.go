@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -18,7 +18,7 @@ func TestWriteBusinessErrorMarksOnlyExplicitPreDispatchCreationRejection(t *test
 	for _, marked := range []bool{false, true} {
 		var failure error = common.ErrInvalidArgument
 		if marked {
-			failure = &workorchmanagementcontract.DefinitionAuthoringCreationRejectedBeforeDispatchError{Cause: failure}
+			failure = &workorchdefinitioncontract.DefinitionAuthoringCreationRejectedBeforeDispatchError{Cause: failure}
 		}
 		recorder := httptest.NewRecorder()
 		writeBusinessError(recorder, failure)
@@ -53,7 +53,7 @@ func TestWriteBusinessErrorPreservesDeterministicSourceCauseAndKeepsOtherFailure
 		t.Fatal("source conflict classification exposed unrelated owner failure")
 	}
 	recorder = httptest.NewRecorder()
-	creation := &workorchmanagementcontract.DefinitionAuthoringCreationError{Recovery: workorchmanagementcontract.DefinitionAuthoringCreationRecovery{WorkspaceID: "ws-create", RequestID: "original-create", Persistence: "persisted", Phase: "owner_persistence", RetrySameRequest: true}, Cause: failure}
+	creation := &workorchdefinitioncontract.DefinitionAuthoringCreationError{Recovery: workorchdefinitioncontract.DefinitionAuthoringCreationRecovery{WorkspaceID: "ws-create", RequestID: "original-create", Persistence: "persisted", Phase: "owner_persistence", RetrySameRequest: true}, Cause: failure}
 	writeBusinessError(recorder, creation)
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
@@ -67,8 +67,8 @@ func TestWriteBusinessErrorPreservesCreationRecoveryWithoutPublishingCause(t *te
 	cause := errors.New("原始诊断 sk_test_do_not_publish\r\n")
 	for _, persistence := range []string{"unknown", "persisted"} {
 		t.Run(persistence, func(t *testing.T) {
-			failure := &workorchmanagementcontract.DefinitionAuthoringCreationError{
-				Recovery: workorchmanagementcontract.DefinitionAuthoringCreationRecovery{WorkspaceID: "ws-create", RequestID: "create-request", Persistence: persistence, Phase: "owner_persistence", RetrySameRequest: true}, Cause: cause,
+			failure := &workorchdefinitioncontract.DefinitionAuthoringCreationError{
+				Recovery: workorchdefinitioncontract.DefinitionAuthoringCreationRecovery{WorkspaceID: "ws-create", RequestID: "create-request", Persistence: persistence, Phase: "owner_persistence", RetrySameRequest: true}, Cause: cause,
 			}
 			if !errors.Is(failure, cause) {
 				t.Fatal("internal cause lost")
@@ -91,7 +91,7 @@ func TestWriteBusinessErrorPreservesCreationRecoveryWithoutPublishingCause(t *te
 
 func TestWriteBusinessErrorMapsTicketActionConflictToActionableHTTP409(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	writeBusinessError(recorder, decisioncommon.NewResolutionActionConflict("ticket-runtime-409", decisioncommon.ResolutionTypeReplan, []string{decisioncommon.ResolutionTypeProvideMissingInfo, decisioncommon.ResolutionTypeRejectCurrentPath}))
+	writeBusinessError(recorder, governancecommon.NewResolutionActionConflict("ticket-runtime-409", governancecommon.ResolutionTypeReplan, []string{governancecommon.ResolutionTypeProvideMissingInfo, governancecommon.ResolutionTypeRejectCurrentPath}))
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409, body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -99,7 +99,7 @@ func TestWriteBusinessErrorMapsTicketActionConflictToActionableHTTP409(t *testin
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if response.Code != "runtime_decision_action_unsupported" || response.TicketID != "ticket-runtime-409" || response.RequestedResolutionType != decisioncommon.ResolutionTypeReplan || len(response.AllowedActions) != 2 || response.AllowedActions[0] != decisioncommon.ResolutionTypeProvideMissingInfo || response.Remediation == "" {
+	if response.Code != "runtime_decision_action_unsupported" || response.TicketID != "ticket-runtime-409" || response.RequestedResolutionType != governancecommon.ResolutionTypeReplan || len(response.AllowedActions) != 2 || response.AllowedActions[0] != governancecommon.ResolutionTypeProvideMissingInfo || response.Remediation == "" {
 		t.Fatalf("response = %+v, want actionable ticket conflict", response)
 	}
 }

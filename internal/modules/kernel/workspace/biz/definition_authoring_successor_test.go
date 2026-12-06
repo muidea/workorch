@@ -9,7 +9,7 @@ import (
 	appbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governanceports"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -254,7 +254,7 @@ func TestAuthoringBlockedSuccessorPromotesOnlyAfterDecisionResolution(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
+	opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(identity))
 	if err != nil {
 		t.Fatal(err)
 	}

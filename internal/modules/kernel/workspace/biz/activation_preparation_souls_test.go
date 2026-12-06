@@ -10,22 +10,29 @@ import (
 	"testing"
 	"time"
 
-	cd "github.com/muidea/magicCommon/def"
-	magicevent "github.com/muidea/magicCommon/event"
-
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	soulowner "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubWorkspacePreparationCatalogReadView struct {
+	workorchprojectioncontract.CatalogReadView
+	getSoul func(context.Context, common.SoulID) (workorchprojectioncontract.SoulRecord, error)
+}
+
+func (s stubWorkspacePreparationCatalogReadView) GetSoul(ctx context.Context, soulID common.SoulID) (workorchprojectioncontract.SoulRecord, error) {
+	return s.getSoul(ctx, soulID)
+}
 
 type preparationSoulRepository struct {
 	repository.SoulRepository
@@ -34,7 +41,7 @@ type preparationSoulRepository struct {
 }
 
 func TestPreparationSoulsRejectsTypedReplyAndCompleteRecordDrift(t *testing.T) {
-	for _, scenario := range []string{"wrong_type", "nil_record", "wrong_id", "bad_hash", "zero_revision", "unknown_provenance", "owner_error", "same_hash_record_drift"} {
+	for _, scenario := range []string{"nil_record", "wrong_id", "bad_hash", "zero_revision", "unknown_provenance", "owner_error", "same_hash_record_drift"} {
 		t.Run(scenario, func(t *testing.T) {
 			owners := openFileDefinitionAdmissionOwners(t, t.TempDir())
 			defer owners.close()
@@ -42,50 +49,54 @@ func TestPreparationSoulsRejectsTypedReplyAndCompleteRecordDrift(t *testing.T) {
 			if err := owners.workspace.Start(); err != nil {
 				t.Fatal(err)
 			}
-			observer := magicevent.NewSimpleObserver(soulevents.CommandDestination, owners.hub)
 			calls := 0
-			if err := observer.Subscribe(soulevents.TopicSoulCommandGet, func(ev magicevent.Event, result magicevent.Result) {
-				calls++
-				cmd, ok := ev.Data().(soulevents.GetSoulCommand)
-				deadline, bounded := ev.Context().Deadline()
-				if !ok || cmd.SoulID != "system-soul" || ev.Source() != "application/workorchd/appservice" || !bounded || time.Until(deadline) > 3*time.Second {
-					t.Error("wrong source, identity or budget")
-				}
-				if scenario == "wrong_type" {
-					result.Set("wrong reply", nil)
-					return
-				}
-				if scenario == "nil_record" {
-					result.Set(soulevents.GetSoulResult{}, nil)
-					return
-				}
-				if scenario == "owner_error" {
-					result.Set(soulevents.GetSoulResult{}, cd.NewError(cd.Unexpected, "original owner error"))
-					return
-				}
-				item := &soulmodel.Soul{ID: "system-soul", Revision: 1, Name: "name", SoulMD: "Original instruction\n", SourceProvenance: soulmodel.SoulSourceUserManaged, AllowedSkillRefs: []string{"same"}}
-				switch scenario {
-				case "wrong_id":
-					item.ID = "other"
-				case "zero_revision":
-					item.Revision = 0
-				case "unknown_provenance":
-					item.SourceProvenance = "unknown"
-				case "same_hash_record_drift":
-					if calls == 2 {
-						item.AllowedSkillRefs = nil
-						item.AllowedMCPServerRefs = []string{"same"}
+			workorchdeps.RegisterCatalogReadView(owners.hub, stubWorkspacePreparationCatalogReadView{
+				getSoul: func(ctx context.Context, soulID common.SoulID) (workorchprojectioncontract.SoulRecord, error) {
+					calls++
+					deadline, bounded := ctx.Deadline()
+					if soulID != "system-soul" || !bounded || time.Until(deadline) > 3*time.Second {
+						t.Error("wrong identity or budget")
 					}
-				}
-				item.ContentHash = soulmodel.StableSoulContentHash(item)
-				if scenario == "bad_hash" {
-					item.ContentHash = "wrong"
-				}
-				result.Set(soulevents.GetSoulResult{Soul: item}, nil)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			defer observer.Unsubscribe(soulevents.TopicSoulCommandGet)
+					if scenario == "nil_record" {
+						return workorchprojectioncontract.SoulRecord{}, nil
+					}
+					if scenario == "owner_error" {
+						return workorchprojectioncontract.SoulRecord{}, errors.New("original owner error")
+					}
+					item := &soulmodel.Soul{ID: "system-soul", Revision: 1, Name: "name", SoulMD: "Original instruction\n", SourceProvenance: soulmodel.SoulSourceUserManaged, AllowedSkillRefs: []string{"same"}}
+					switch scenario {
+					case "wrong_id":
+						item.ID = "other"
+					case "zero_revision":
+						item.Revision = 0
+					case "unknown_provenance":
+						item.SourceProvenance = "unknown"
+					case "same_hash_record_drift":
+						if calls == 2 {
+							item.AllowedSkillRefs = nil
+							item.AllowedMCPServerRefs = []string{"same"}
+						}
+					}
+					item.ContentHash = soulmodel.StableSoulContentHash(item)
+					if scenario == "bad_hash" {
+						item.ContentHash = "wrong"
+					}
+					return workorchprojectioncontract.SoulRecord{
+						ID:                          item.ID,
+						Revision:                    item.Revision,
+						ContentHash:                 item.ContentHash,
+						SourceProvenance:            item.SourceProvenance,
+						Name:                        item.Name,
+						SoulMD:                      item.SoulMD,
+						AllowedSkillRefs:            item.AllowedSkillRefs,
+						AllowedMCPServerRefs:        item.AllowedMCPServerRefs,
+						AllowedCapabilityRefs:       item.AllowedCapabilityRefs,
+						AllowedCapabilityCategories: item.AllowedCapabilityCategories,
+						AllowedToolKinds:            item.AllowedToolKinds,
+					}, nil
+				},
+			})
+			defer workorchdeps.UnregisterCatalogReadView(owners.hub)
 			cfg := workorchconfig.Config{Runtime: workorchconfig.RuntimeConfig{DefaultSoulID: "system-soul"}}
 			ctx := configcore.ContextWithLoader(context.Background(), func() (workorchconfig.Config, error) { return cfg, nil })
 			application := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
@@ -142,10 +153,7 @@ func TestPreparationSoulsExactOwnerObservationAndReopen(t *testing.T) {
 	application := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
 	for round := 0; round < 2; round++ {
 		observedRepo := &preparationSoulRepository{SoulRepository: filerepository.NewSoulRepository(path), reads: map[common.SoulID]int{}}
-		owner, err := soulowner.New(owners.hub, nil, soulowner.Dependencies{Souls: observedRepo})
-		if err != nil {
-			t.Fatal(err)
-		}
+		owner := openTestCatalogOwner(t, owners.hub, func(d *soulowner.Dependencies) { d.Souls = observedRepo })
 		if err := owner.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -237,10 +245,7 @@ func TestPreparationSoulsUnboundAndRequiredReadFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			owner, err := soulowner.New(owners.hub, nil, soulowner.Dependencies{Souls: repo})
-			if err != nil {
-				t.Fatal(err)
-			}
+			owner := openTestCatalogOwner(t, owners.hub, func(d *soulowner.Dependencies) { d.Souls = repo })
 			if err := owner.Start(); err != nil {
 				t.Fatal(err)
 			}

@@ -9,23 +9,23 @@ import (
 	"testing"
 	"time"
 
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func preparationOperationHTTPFixture(id string, request management.PreparationCheckRequest, state string) management.PreparationOperationView {
+func preparationOperationHTTPFixture(id string, request workorchdefinitioncontract.PreparationCheckRequest, state string) workorchdefinitioncontract.PreparationOperationView {
 	at := time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)
 	checkState, reason := "pending", "not_observed"
 	var completed *time.Time
 	if state == "blocked" {
 		checkState, reason, completed = "blocked", "check_pipeline_incomplete", &at
 	}
-	return management.PreparationOperationView{RequestID: request.RequestID, Preparation: management.StartupPreparationView{
+	return workorchdefinitioncontract.PreparationOperationView{RequestID: request.RequestID, Preparation: workorchdefinitioncontract.StartupPreparationView{
 		WorkspaceID: id, WorkspaceRevision: request.ExpectedWorkspaceRevision + 2, OperationState: state, CurrentValidity: "not_evaluated",
-		Record: &management.PreparationRecordView{Version: "workorch-preparation-record", Attempts: []management.PreparationAttemptView{{
+		Record: &workorchdefinitioncontract.PreparationRecordView{Version: "workorch-preparation-record", Attempts: []workorchdefinitioncontract.PreparationAttemptView{{
 			RequestID: request.RequestID, PayloadHash: "payload", ExpectedWorkspaceRevision: request.ExpectedWorkspaceRevision, CommittedWorkspaceRevision: request.ExpectedWorkspaceRevision + 2,
 			StartedAt: at, CompletedAt: completed, State: state, CreationEpoch: strings.Repeat("a", 32),
-			Binding: management.PreparationBindingView{InputHash: "input", DerivationPermitID: "permit", ProposalHash: "proposal", SpecificationHash: "spec", CandidateID: "candidate", CandidateRevision: 1, CandidateHash: "candidate-hash", DefinitionRevision: "definition", StartupInputHash: "startup", AuthoringConfigurationHash: "config", SnapshotHash: "snapshot", ManifestHash: "manifest", CheckPolicyVersion: "policy", CompilerVersion: "compiler"},
-			Checks:  []management.PreparationCheckView{{ID: "exact_seal", Owner: "workspace", Required: true, State: checkState, Reason: reason}},
+			Binding: workorchdefinitioncontract.PreparationBindingView{InputHash: "input", DerivationPermitID: "permit", ProposalHash: "proposal", SpecificationHash: "spec", CandidateID: "candidate", CandidateRevision: 1, CandidateHash: "candidate-hash", DefinitionRevision: "definition", StartupInputHash: "startup", AuthoringConfigurationHash: "config", SnapshotHash: "snapshot", ManifestHash: "manifest", CheckPolicyVersion: "policy", CompilerVersion: "compiler"},
+			Checks:  []workorchdefinitioncontract.PreparationCheckView{{ID: "exact_seal", Owner: "workspace", Required: true, State: checkState, Reason: reason}},
 		}}},
 	}}
 }
@@ -37,7 +37,7 @@ func TestPreparationWorkflowHTTPCommandsStrictIdentityAndSafeResponses(t *testin
 				state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 				state.applicationOperations = applicationOperations{}
 				calls := 0
-				port := func(ctx context.Context, id string, request management.PreparationCheckRequest) (management.PreparationOperationView, error) {
+				port := func(ctx context.Context, id string, request workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationOperationView, error) {
 					calls++
 					if id != "ws" || request.RequestID != "original" || request.ExpectedWorkspaceRevision != 7 || ctx == nil {
 						t.Fatal("transport replaced scope or original revision")

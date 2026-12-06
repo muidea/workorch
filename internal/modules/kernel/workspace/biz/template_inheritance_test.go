@@ -10,6 +10,7 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestTemplateOwnerCommandsResolveAndFenceDescendants(t *testing.T) {
@@ -26,8 +27,8 @@ func TestTemplateOwnerCommandsResolveAndFenceDescendants(t *testing.T) {
 	if _, err := command(create, workspaceevents.CreateWorkspaceTemplateCommand{TemplateID: "child", ParentTemplateIDs: []string{"parent"}, DoDItems: []string{"other"}}); err != nil {
 		t.Fatal(err)
 	}
-	read, err := command(workspaceevents.TopicWorkspaceTemplateCommandGet, workspaceevents.GetWorkspaceTemplateCommand{TemplateID: "child"})
-	if err != nil || read.Template.GoalText != "goal" || len(read.Template.DoDItems) != 2 || len(read.Template.EffectiveSources) != 2 {
+	read, err := owner.ReadView().GetTemplate(ctx, "child")
+	if err != nil || read.GoalText != "goal" || len(read.DoDItems) != 2 || len(read.EffectiveSources) != 2 {
 		t.Fatalf("owner effective read: %+v %v", read, err)
 	}
 	if _, err := command(workspaceevents.TopicWorkspaceTemplateCommandUpdate, workspaceevents.UpdateWorkspaceTemplateCommand{TemplateID: "child", ParentTemplateIDs: []string{"parent"}, GoalText: "goal"}); err != nil {
@@ -42,12 +43,16 @@ func TestTemplateOwnerCommandsResolveAndFenceDescendants(t *testing.T) {
 	if _, err := command(workspaceevents.TopicWorkspaceTemplateCommandUpdate, workspaceevents.UpdateWorkspaceTemplateCommand{TemplateID: "parent", GoalText: "goal", Description: "updated"}); err != nil {
 		t.Fatal(err)
 	}
-	newRead, err := command(workspaceevents.TopicWorkspaceTemplateCommandGet, workspaceevents.GetWorkspaceTemplateCommand{TemplateID: "child"})
-	if err != nil || workspacemodel.WorkspaceTemplateSnapshotHash(templateFromEventForTest(newRead.Template)) == workspacemodel.WorkspaceTemplateSnapshotHash(templateFromEventForTest(read.Template)) {
+	newRead, err := owner.ReadView().GetTemplate(ctx, "child")
+	if err != nil || workspacemodel.WorkspaceTemplateSnapshotHash(templateFromRecordForTest(newRead)) == workspacemodel.WorkspaceTemplateSnapshotHash(templateFromRecordForTest(read)) {
 		t.Fatalf("parent edit not reflected in child read: %v", err)
 	}
 }
 
-func templateFromEventForTest(item *workspaceevents.WorkspaceTemplate) *workspacemodel.WorkspaceTemplate {
-	return &workspacemodel.WorkspaceTemplate{ID: item.ID, ParentTemplateIDs: item.ParentTemplateIDs, EffectiveSources: item.EffectiveSources, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: item.DoDItems}
+func templateFromRecordForTest(item workorchprojectioncontract.WorkspaceTemplateRecord) *workspacemodel.WorkspaceTemplate {
+	sources := make([]workspacemodel.TemplateSource, len(item.EffectiveSources))
+	for i, src := range item.EffectiveSources {
+		sources[i] = workspacemodel.TemplateSource{TemplateID: src.TemplateID, ContentHash: src.ContentHash}
+	}
+	return &workspacemodel.WorkspaceTemplate{ID: item.ID, ParentTemplateIDs: item.ParentTemplateIDs, EffectiveSources: sources, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: item.DoDItems}
 }

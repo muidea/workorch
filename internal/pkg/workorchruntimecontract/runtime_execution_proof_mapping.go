@@ -288,5 +288,5 @@ func runtimeExecutionProofSourceBindingInSession(assertion RuntimeLineageAsserti
 	}
 	// The private index may be used by another guard in this same invocation.
 	// Its backing slices must never escape through the resolver's result.
-	return cloneCoverageEvidenceBindingRaw(binding), nil
+	return genCloneCoverageEvidenceBinding(binding), nil
 }

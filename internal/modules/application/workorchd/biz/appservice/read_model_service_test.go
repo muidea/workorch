@@ -17,33 +17,29 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	gitcommon "github.com/muidea/workorch/internal/modules/blocks/git/pkg/common"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	webcommon "github.com/muidea/workorch/internal/modules/blocks/web/pkg/common"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 type countingStepRepository struct {
@@ -55,16 +51,16 @@ type eventRecordRepositoryTestReader struct {
 	repository.EventRecordRepository
 }
 
-func (r eventRecordRepositoryTestReader) List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
-	return r.EventRecordRepository.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, Topic: query.Topic, ExcludeTopics: append([]string(nil), query.ExcludeTopics...), SubjectType: query.SubjectType, SubjectID: query.SubjectID, CursorAfterID: query.CursorAfterID, OccurredAfter: query.OccurredAfter, OccurredBefore: query.OccurredBefore, Limit: query.Limit, IncludePayload: query.IncludePayload})
+func (r eventRecordRepositoryTestReader) List(ctx context.Context, query projectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+	return r.EventRecordRepository.List(ctx, projectioncontract.EventRecordQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, Topic: query.Topic, ExcludeTopics: append([]string(nil), query.ExcludeTopics...), SubjectType: query.SubjectType, SubjectID: query.SubjectID, CursorAfterID: query.CursorAfterID, OccurredAfter: query.OccurredAfter, OccurredBefore: query.OccurredBefore, Limit: query.Limit, IncludePayload: query.IncludePayload})
 }
 
 type memoryRecallTraceRepositoryTestReader struct {
 	repository.MemoryRecallTraceRepository
 }
 
-func (r memoryRecallTraceRepositoryTestReader) List(ctx context.Context, query workorchquerycontract.MemoryRecallTraceQuery) ([]*memorymodel.MemoryRecallTrace, error) {
-	return r.MemoryRecallTraceRepository.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, StepID: query.StepID, Stage: query.Stage, Source: query.Source, Status: query.Status, Limit: query.Limit})
+func (r memoryRecallTraceRepositoryTestReader) List(ctx context.Context, query projectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
+	return r.MemoryRecallTraceRepository.List(ctx, projectioncontract.MemoryRecallTraceQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, StepID: query.StepID, Stage: query.Stage, Source: query.Source, Status: query.Status, Limit: query.Limit})
 }
 
 func (r *countingStepRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
@@ -283,7 +279,7 @@ func (r *blockingRunListRepository) PrepareWorkspaceRetirement(ctx context.Conte
 	return r.base.PrepareWorkspaceRetirement(ctx, intent)
 }
 
-func (r *blockingRunListRepository) FinalizeWorkspaceRetirement(ctx context.Context, token deletioncontract.WorkspaceRuntimeQuiescenceToken) (*runmodel.WorkspaceRetirementFence, error) {
+func (r *blockingRunListRepository) FinalizeWorkspaceRetirement(ctx context.Context, token orchestratormodel.WorkspaceRuntimeQuiescenceToken) (*runmodel.WorkspaceRetirementFence, error) {
 	return r.base.FinalizeWorkspaceRetirement(ctx, token)
 }
 
@@ -335,21 +331,21 @@ type countingMCPCapabilityRepository struct {
 	listCalls int
 }
 
-func (r *countingMCPCapabilityRepository) Create(ctx context.Context, item *mcpmodel.Capability) error {
+func (r *countingMCPCapabilityRepository) Create(ctx context.Context, item *catalogmodel.Capability) error {
 	return r.base.Create(ctx, item)
 }
 
-func (r *countingMCPCapabilityRepository) Get(ctx context.Context, id common.MCPCapabilityID) (*mcpmodel.Capability, error) {
+func (r *countingMCPCapabilityRepository) Get(ctx context.Context, id common.MCPCapabilityID) (*catalogmodel.Capability, error) {
 	r.getCalls++
 	return r.base.Get(ctx, id)
 }
 
-func (r *countingMCPCapabilityRepository) List(ctx context.Context) ([]*mcpmodel.Capability, error) {
+func (r *countingMCPCapabilityRepository) List(ctx context.Context) ([]*catalogmodel.Capability, error) {
 	r.listCalls++
 	return r.base.List(ctx)
 }
 
-func (r *countingMCPCapabilityRepository) Update(ctx context.Context, item *mcpmodel.Capability) error {
+func (r *countingMCPCapabilityRepository) Update(ctx context.Context, item *catalogmodel.Capability) error {
 	return r.base.Update(ctx, item)
 }
 
@@ -364,7 +360,7 @@ type blockingDecisionResolutionRepository struct {
 	current int
 }
 
-func (r *blockingDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func (r *blockingDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	r.mu.Lock()
 	r.current++
 	current := r.current
@@ -557,11 +553,11 @@ func TestProjectRunSnapshotDetailBoundsLargeCollectionsAndOmitsRawPayloads(t *te
 			RunID:   "run-large",
 			State:   "completed",
 			Summary: "summary",
-			DoDAssessment: &workorchresultcontract.DoDAssessment{
+			DoDAssessment: &orchestratormodel.DoDAssessment{
 				Satisfied: true,
 				Summary:   strings.Repeat("d", 4096),
 			},
-			SummaryDetail: &workorchresultcontract.ResultSummary{
+			SummaryDetail: &orchestratormodel.ResultSummary{
 				ImplementationSummary: strings.Repeat("s", 4096),
 			},
 		})
@@ -696,7 +692,7 @@ func TestListRunStepsWithSessionPaginatesProjectedSteps(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunStepsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunStepsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunStepsWithSession first page: %v", err)
 	}
@@ -710,7 +706,7 @@ func TestListRunStepsWithSessionPaginatesProjectedSteps(t *testing.T) {
 		t.Fatalf("first step output = %+v, want projected output", first.Steps[0].Output)
 	}
 
-	second, err := ListRunStepsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunStepsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunStepsWithSession second page: %v", err)
 	}
@@ -748,7 +744,7 @@ func TestListRunToolCallsWithSessionPaginatesProjectedToolCalls(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunToolCallsWithSession first page: %v", err)
 	}
@@ -759,7 +755,7 @@ func TestListRunToolCallsWithSessionPaginatesProjectedToolCalls(t *testing.T) {
 		t.Fatalf("first tool call = %+v, want projected metadata without raw payloads", first.ToolCalls[0])
 	}
 
-	second, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunToolCallsWithSession second page: %v", err)
 	}
@@ -796,7 +792,7 @@ func TestListRunRuntimeCheckpointsWithSessionPaginatesProjectedCheckpoints(t *te
 		}
 	}
 
-	first, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunRuntimeCheckpointsWithSession first page: %v", err)
 	}
@@ -807,7 +803,7 @@ func TestListRunRuntimeCheckpointsWithSessionPaginatesProjectedCheckpoints(t *te
 		t.Fatalf("first checkpoint = %+v, want projected metadata without raw data", first.RuntimeCheckpoints[0])
 	}
 
-	second, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunRuntimeCheckpointsWithSession second page: %v", err)
 	}
@@ -840,11 +836,11 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 			SourceType:   "runtime",
 			SourceRef:    fmt.Sprintf("%s/step-%d", runID, idx),
 			EvidenceRefs: []string{fmt.Sprintf("evidence-%d", idx)},
-			DoDAssessment: workorchresultcontract.DoDAssessment{
+			DoDAssessment: orchestratormodel.DoDAssessment{
 				Satisfied: true,
-				Items:     []workorchresultcontract.DoDAssessmentItem{{Item: strings.Repeat("dod", 512), State: "satisfied"}},
+				Items:     []orchestratormodel.DoDAssessmentItem{{Item: strings.Repeat("dod", 512), State: "satisfied"}},
 			},
-			SummaryDetail: workorchresultcontract.ResultSummary{
+			SummaryDetail: orchestratormodel.ResultSummary{
 				GoalOutcome: strings.Repeat("goal", 512),
 			},
 		}); err != nil {
@@ -852,7 +848,7 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunResultsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunResultsWithSession first page: %v", err)
 	}
@@ -863,7 +859,7 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 		t.Fatalf("first result = %+v, want projected metadata without raw assessment detail", first.Results[0])
 	}
 
-	second, err := ListRunResultsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunResultsWithSession second page: %v", err)
 	}
@@ -901,7 +897,7 @@ func TestListRunPatchesWithSessionPaginatesProjectedPatches(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunPatchesWithSession first page: %v", err)
 	}
@@ -912,7 +908,7 @@ func TestListRunPatchesWithSessionPaginatesProjectedPatches(t *testing.T) {
 		t.Fatalf("first patch = %+v, want projected metadata and line stats", first.Patches[0])
 	}
 
-	second, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunPatchesWithSession second page: %v", err)
 	}
@@ -953,7 +949,7 @@ func TestListRunValidationResultsWithSessionPaginatesProjectedValidationResults(
 		}
 	}
 
-	first, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunValidationResultsWithSession first page: %v", err)
 	}
@@ -964,7 +960,7 @@ func TestListRunValidationResultsWithSessionPaginatesProjectedValidationResults(
 		t.Fatalf("first validation = %+v, want projected validation metadata", first.ValidationResults[0])
 	}
 
-	second, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunValidationResultsWithSession second page: %v", err)
 	}
@@ -1006,7 +1002,7 @@ func TestListRunArtifactsWithSessionPaginatesProjectedArtifacts(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunArtifactsWithSession first page: %v", err)
 	}
@@ -1017,7 +1013,7 @@ func TestListRunArtifactsWithSessionPaginatesProjectedArtifacts(t *testing.T) {
 		t.Fatalf("first artifact = %+v, want projected metadata without raw metadata map", first.Artifacts[0])
 	}
 
-	second, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, workorchquerycontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunArtifactsWithSession second page: %v", err)
 	}
@@ -1074,7 +1070,7 @@ func TestReadRunSnapshotReadsDecisionResolutionsConcurrently(t *testing.T) {
 	}
 	for i := 1; i <= 3; i++ {
 		ticketID := common.TicketID("ticket-concurrent-resolution-" + strconv.Itoa(i))
-		if err := exports.Repositories.Tickets.Create(ctx, &decisionmodel.Ticket{
+		if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 			ID:          ticketID,
 			WorkspaceID: workspaceID,
 			RunID:       runID,
@@ -1083,7 +1079,7 @@ func TestReadRunSnapshotReadsDecisionResolutionsConcurrently(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("create ticket %d: %v", i, err)
 		}
-		if err := exports.Repositories.Resolutions.Create(ctx, &decisionmodel.Resolution{
+		if err := exports.Repositories.Resolutions.Create(ctx, &governancemodel.Resolution{
 			ID:       common.ResolutionID("resolution-concurrent-" + strconv.Itoa(i)),
 			TicketID: ticketID,
 			Type:     "provide_missing_info",
@@ -1232,7 +1228,7 @@ func TestReadRunSnapshotScopesMemoryRecallTracesByWorkspace(t *testing.T) {
 	if err := runRepo.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
-	if err := memoryRecallRepo.Create(ctx, &memorymodel.MemoryRecallTrace{
+	if err := memoryRecallRepo.Create(ctx, &catalogmodel.MemoryRecallTrace{
 		ID:                 "trace-memory-snapshot-current",
 		WorkspaceID:        workspaceID,
 		RunID:              runID,
@@ -1242,7 +1238,7 @@ func TestReadRunSnapshotScopesMemoryRecallTracesByWorkspace(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create current memory recall trace: %v", err)
 	}
-	if err := memoryRecallRepo.Create(ctx, &memorymodel.MemoryRecallTrace{
+	if err := memoryRecallRepo.Create(ctx, &catalogmodel.MemoryRecallTrace{
 		ID:                 "trace-memory-snapshot-other",
 		WorkspaceID:        otherWorkspaceID,
 		RunID:              runID,
@@ -1370,10 +1366,10 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 		SourceType:   "dod_assessment",
 		SourceRef:    string(stepID),
 		EvidenceRefs: []string{string(stepID), "validation-evidence-snapshot"},
-		DoDAssessment: workorchresultcontract.DoDAssessment{
+		DoDAssessment: orchestratormodel.DoDAssessment{
 			Satisfied: true,
 			Summary:   "formal outcome",
-			Items: []workorchresultcontract.DoDAssessmentItem{
+			Items: []orchestratormodel.DoDAssessmentItem{
 				{
 					Item:         "go test passes",
 					State:        "satisfied",
@@ -1381,7 +1377,7 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 				},
 			},
 		},
-		SummaryDetail: workorchresultcontract.ResultSummary{
+		SummaryDetail: orchestratormodel.ResultSummary{
 			GoalOutcome:           "formal outcome",
 			ImplementationSummary: "implemented requested changes",
 			VerificationSummary:   "validation evidence passed",
@@ -1501,16 +1497,16 @@ func TestReadRunSnapshotWithBackendReturnsSelectedAndUsedCapabilities(t *testing
 	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "capability snapshot", State: common.WorkspaceStateActive}); err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
-	if err := exports.Repositories.MCPServers.Create(ctx, &mcpmodel.Server{
+	if err := exports.Repositories.MCPServers.Create(ctx, &catalogmodel.Server{
 		ID: "mcp-capability-read-model", Name: "read model", Transport: "stdio", Command: "read-model", Enabled: true,
 		AllowedTools: []string{"repo.summary"},
 	}); err != nil {
 		t.Fatalf("create MCP server: %v", err)
 	}
-	if err := exports.Repositories.MCPCapabilities.Create(ctx, &mcpmodel.Capability{
+	if err := exports.Repositories.MCPCapabilities.Create(ctx, &catalogmodel.Capability{
 		ID:                           capabilityID,
 		ServerID:                     common.MCPServerID("mcp-capability-read-model"),
-		Kind:                         mcpmodel.CapabilityKindTool,
+		Kind:                         catalogmodel.CapabilityKindTool,
 		Name:                         "repo.summary",
 		DisplayName:                  "仓库摘要能力",
 		Category:                     "代码仓库",
@@ -1519,8 +1515,8 @@ func TestReadRunSnapshotWithBackendReturnsSelectedAndUsedCapabilities(t *testing
 		ApprovalPolicy:               "operator",
 		EffectScope:                  "none",
 		IdempotencyClass:             "safe_to_replay",
-		ValidationProofApplicability: mcpmodel.ValidationProofApplicabilityDirect,
-		Source:                       mcpmodel.CapabilitySourceUser,
+		ValidationProofApplicability: catalogmodel.ValidationProofApplicabilityDirect,
+		Source:                       catalogmodel.CapabilitySourceUser,
 		SourceRef:                    "test",
 		Revision:                     1,
 	}); err != nil {
@@ -1531,7 +1527,7 @@ func TestReadRunSnapshotWithBackendReturnsSelectedAndUsedCapabilities(t *testing
 		WorkspaceID: workspaceID,
 		State:       common.RunStateCompleted,
 		RuntimeBootstrap: &orchestratormodel.RuntimeBootstrap{Activation: orchestratormodel.RuntimeActivationContext{MCPCapabilities: []orchestratormodel.RuntimeMCPCapabilityContext{{
-			ID: capabilityID, ServerID: "mcp-capability-read-model", Kind: mcpmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
+			ID: capabilityID, ServerID: "mcp-capability-read-model", Kind: catalogmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
 		}}}},
 	}); err != nil {
 		t.Fatalf("create run: %v", err)
@@ -1603,15 +1599,15 @@ func TestMapResultQualityFlagsWeakResult(t *testing.T) {
 				DoDID:       "dod-quality-weak",
 				State:       "accepted",
 				Summary:     "too thin",
-				DoDAssessment: &workorchresultcontract.DoDAssessment{
+				DoDAssessment: &orchestratormodel.DoDAssessment{
 					Satisfied: true,
 					Summary:   "too thin",
-					Items: []workorchresultcontract.DoDAssessmentItem{
+					Items: []orchestratormodel.DoDAssessmentItem{
 						{Item: "tests pass", State: "satisfied", EvidenceRefs: []string{"step-1"}},
 					},
 				},
-				SummaryDetail: &workorchresultcontract.ResultSummary{
-					DoDItems: []workorchresultcontract.DoDAssessmentItem{
+				SummaryDetail: &orchestratormodel.ResultSummary{
+					DoDItems: []orchestratormodel.DoDAssessmentItem{
 						{Item: "tests pass", State: "satisfied", EvidenceRefs: []string{"step-1"}},
 					},
 				},
@@ -1661,14 +1657,14 @@ func TestMapResultQualityFlagsWeakDoDItemEvidence(t *testing.T) {
 				DoDID:       "dod-quality-weak-evidence",
 				State:       "accepted",
 				Summary:     "weak evidence",
-				DoDAssessment: &workorchresultcontract.DoDAssessment{
+				DoDAssessment: &orchestratormodel.DoDAssessment{
 					Satisfied: true,
 					Summary:   "weak evidence",
-					Items: []workorchresultcontract.DoDAssessmentItem{
+					Items: []orchestratormodel.DoDAssessmentItem{
 						{Item: "validation evidence is produced by real executed work", State: "satisfied", EvidenceRefs: []string{"validation-1"}},
 					},
 				},
-				SummaryDetail: &workorchresultcontract.ResultSummary{
+				SummaryDetail: &orchestratormodel.ResultSummary{
 					GoalOutcome:         "validation completed",
 					VerificationSummary: "validation produced inconclusive evidence",
 					EvidenceRefs:        []string{"validation-1"},
@@ -1707,17 +1703,17 @@ func TestReadRunSnapshotLoadsCapabilityCatalogOnce(t *testing.T) {
 	if err := workspaceRepo.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "capability catalog", State: common.WorkspaceStateActive}); err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
-	if err := capabilityRepo.Create(ctx, &mcpmodel.Capability{
+	if err := capabilityRepo.Create(ctx, &catalogmodel.Capability{
 		ID:             capabilityID,
 		ServerID:       common.MCPServerID("mcp-capability-catalog"),
-		Kind:           mcpmodel.CapabilityKindTool,
+		Kind:           catalogmodel.CapabilityKindTool,
 		Name:           "repo.summary",
 		DisplayName:    "仓库摘要能力",
 		Category:       "代码仓库",
 		RiskLevel:      "read_only",
 		Enabled:        true,
 		ApprovalPolicy: "operator",
-		Source:         mcpmodel.CapabilitySourceUser,
+		Source:         catalogmodel.CapabilitySourceUser,
 		SourceRef:      "test",
 		Revision:       1,
 	}); err != nil {
@@ -1728,7 +1724,7 @@ func TestReadRunSnapshotLoadsCapabilityCatalogOnce(t *testing.T) {
 		WorkspaceID: workspaceID,
 		State:       common.RunStateCompleted,
 		RuntimeBootstrap: &orchestratormodel.RuntimeBootstrap{Activation: orchestratormodel.RuntimeActivationContext{MCPCapabilities: []orchestratormodel.RuntimeMCPCapabilityContext{{
-			ID: capabilityID, ServerID: "mcp-capability-catalog", Kind: mcpmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
+			ID: capabilityID, ServerID: "mcp-capability-catalog", Kind: catalogmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
 		}}}},
 	}); err != nil {
 		t.Fatalf("create run: %v", err)
@@ -2228,7 +2224,7 @@ func TestReadRunStatusPrefersBlockingDecisionStepOverStaleCheckpoint(t *testing.
 	}); err != nil {
 		t.Fatalf("create checkpoint: %v", err)
 	}
-	if err := exports.Repositories.Tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -3185,9 +3181,9 @@ func TestReadRunContextBundleWithBackendReturnsRecoveryContextAndCompressionCand
 	runID := common.RunID("run-context-bundle")
 	contextSkills, contextSkillBudget, err := orchestratormodel.SealRuntimeSkillContexts([]orchestratormodel.RuntimeSkillContext{{
 		ID: "skill-context", Name: "context", Instruction: "context",
-		Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: "skill-context", Name: "context", Instruction: "context"}),
+		Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: "skill-context", Name: "context", Instruction: "context"}),
 		},
 	}})
 	if err != nil {
@@ -3401,7 +3397,7 @@ func TestReadRunTaskDecompositionsWithBackendReturnsExecutionGraphProjection(t *
 	}); err != nil {
 		t.Fatalf("create artifact: %v", err)
 	}
-	if err := exports.Repositories.MemoryRecallTraces.Create(ctx, &memorymodel.MemoryRecallTrace{
+	if err := exports.Repositories.MemoryRecallTraces.Create(ctx, &catalogmodel.MemoryRecallTrace{
 		ID:                 common.MemoryRecallTraceID("memory-recall-task-decomposition-inspect"),
 		WorkspaceID:        workspaceID,
 		RunID:              runID,
@@ -3637,7 +3633,7 @@ func TestReadWorkspaceSnapshotWithBackendReturnsRelatedRunsAndBlockingItems(t *t
 	decisionRunID := "run-decision-workspace-snapshot"
 	decisionRun := prepareDecisionRun(t, dataRoot, workspaceID, decisionRunID)
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, decisionRun.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
@@ -4671,8 +4667,8 @@ func TestMapWorkspaceOutcomeDoesNotReuseAcceptedResultAfterDefinitionsReopenWork
 			ID:    "ws-definition-reopened",
 			State: string(common.WorkspaceStateActive),
 		},
-		Goals: []workorchmanagementcontract.Goal{{ID: "goal-current", WorkspaceID: "ws-definition-reopened"}},
-		DoDs:  []workorchmanagementcontract.DoD{{ID: "dod-current", WorkspaceID: "ws-definition-reopened"}},
+		Goals: []workorchdefinitioncontract.Goal{{ID: "goal-current", WorkspaceID: "ws-definition-reopened"}},
+		DoDs:  []workorchdefinitioncontract.DoD{{ID: "dod-current", WorkspaceID: "ws-definition-reopened"}},
 		Runs: []appmodelcore.Run{
 			{
 				ID:          "run-old-accepted",
@@ -4728,7 +4724,7 @@ func TestMapWorkspaceOutcomeIgnoresAcceptedSliceForRunningRun(t *testing.T) {
 				State:       string(common.ResultStateAccepted),
 				SourceType:  resultcommon.SourceTypeAcceptanceSlice,
 				Summary:     "slice accepted",
-				SummaryDetail: &workorchresultcontract.ResultSummary{
+				SummaryDetail: &orchestratormodel.ResultSummary{
 					Diagnostics: mustAppserviceGovernancePayload(t, map[string]any{
 						"resultScope":              resultcommon.SourceTypeAcceptanceSlice,
 						"finalCompletionGateState": "not_final_result",
@@ -4764,7 +4760,7 @@ func TestMapRunOutcomeIgnoresAcceptedSliceForRunningRun(t *testing.T) {
 				RunID:       "run-slice-running",
 				State:       string(common.ResultStateAccepted),
 				SourceType:  resultcommon.SourceTypeAcceptanceSlice,
-				SummaryDetail: &workorchresultcontract.ResultSummary{
+				SummaryDetail: &orchestratormodel.ResultSummary{
 					Diagnostics: mustAppserviceGovernancePayload(t, map[string]any{
 						"resultScope":              resultcommon.SourceTypeAcceptanceSlice,
 						"finalCompletionGateState": "not_final_result",
@@ -4799,7 +4795,7 @@ func TestResultProgressDoesNotCompleteFromAcceptedSlice(t *testing.T) {
 				RunID:       "run-progress-slice",
 				State:       string(common.ResultStateAccepted),
 				SourceType:  resultcommon.SourceTypeAcceptanceSlice,
-				SummaryDetail: &workorchresultcontract.ResultSummary{
+				SummaryDetail: &orchestratormodel.ResultSummary{
 					Diagnostics: mustAppserviceGovernancePayload(t, map[string]any{
 						"resultScope":              resultcommon.SourceTypeAcceptanceSlice,
 						"finalCompletionGateState": "not_final_result",

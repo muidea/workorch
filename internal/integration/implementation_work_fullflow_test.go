@@ -31,7 +31,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/definitionconfiguration"
 	"github.com/muidea/workorch/internal/pkg/runtimeprofiledecode"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -54,10 +54,10 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 	// Built-in templates are resolved by the System owner, not persisted in
 	// the project repository. Consume the same public catalog as authoring.
 	var catalog struct {
-		Templates []management.WorkspaceTemplate `json:"workspaceTemplates"`
+		Templates []workorchdefinitioncontract.WorkspaceTemplate `json:"workspaceTemplates"`
 	}
 	productionJSON(t, client, http.MethodGet, baseURL+"/api/v1/workorch/workspace-templates", nil, &catalog)
-	var builtIn *management.WorkspaceTemplate
+	var builtIn *workorchdefinitioncontract.WorkspaceTemplate
 	for i := range catalog.Templates {
 		if catalog.Templates[i].ID == "software-dev" {
 			builtIn = &catalog.Templates[i]
@@ -69,11 +69,11 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 	template := implementationWorkFullflowDeclareProject(t, client, baseURL, builtIn, provider.exhaustWork)
 	assertEmptyDeliverable(t, directory)
 	var created struct {
-		Authoring management.DefinitionAuthoringView `json:"authoring"`
+		Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 	}
-	productionJSON(t, client, http.MethodPost, baseURL+"/api/v1/workorch/workspace-authoring", management.DefinitionAuthoringCreate{
+	productionJSON(t, client, http.MethodPost, baseURL+"/api/v1/workorch/workspace-authoring", workorchdefinitioncontract.DefinitionAuthoringCreate{
 		RequestID: "implementation-work-public-fullflow", Title: "公开创建期到同原 CWI 两轮真实工程交付", TemplateID: template.ID, DeliverableDirectory: directory,
-		Input: management.DefinitionAuthoringInput{
+		Input: workorchdefinitioncontract.DefinitionAuthoringInput{
 			GoalText:               "创建一个多文件 Go CLI 工程。真实生产实现 internal/logic.DeliveredValue 最终返回 4，cmd/delivery 输出 4。保留原全部 DoD；在同一个原 dodItem 上先完成两轮独立 durable 实现变更，再独立审查运行时生成的验证输入。真实行为失败后仅修复实现，重新完成 all_of、build/test/race，最后由 Git owner 本地提交并完成 Result/Workspace/Run 全部交付确认。",
 			AcceptanceRequirements: []string{"同一个原 dodItem CWI 至少两轮一般工作，工作 receipt 不授予终验 credit", "最终 CLI 输出 4，真实失败后 bounded exact repair，验证输入不弱化，fresh build/test/race 全通过"},
 		},
@@ -85,11 +85,11 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 	path := baseURL + "/api/v1/workorch/workspaces/" + created.Authoring.WorkspaceID
 	assertNoRun(t, repos)
 	assertEmptyDeliverable(t, directory)
-	productionJSON(t, client, http.MethodPost, path+"/authoring/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}, nil)
-	var reviewed management.DefinitionAuthoringView
+	productionJSON(t, client, http.MethodPost, path+"/authoring/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}, nil)
+	var reviewed workorchdefinitioncontract.DefinitionAuthoringView
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); {
 		var envelope struct {
-			Authoring management.DefinitionAuthoringView `json:"authoring"`
+			Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 		}
 		productionJSON(t, client, http.MethodGet, path+"/authoring", nil, &envelope)
 		reviewed = envelope.Authoring
@@ -103,14 +103,14 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 					continue
 				}
 				var original struct {
-					Diagnostic management.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
+					Diagnostic workorchdefinitioncontract.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
 				}
 				productionJSON(t, client, http.MethodGet, path+"/authoring/diagnostics/"+request.PermitID, nil, &original)
 				t.Logf("synthetic authoring rejection: %s", original.Diagnostic.ParseError)
 			}
 			for _, diagnostic := range reviewed.PreparationDiagnostics {
 				var original struct {
-					Diagnostic management.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
+					Diagnostic workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
 				}
 				productionJSON(t, client, http.MethodGet, path+"/authoring/preparation-diagnostics/"+diagnostic.DiagnosticID, nil, &original)
 				t.Logf("synthetic preparation diagnostic: %+v", original.Diagnostic)
@@ -135,7 +135,7 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 		}
 	}
 	assertEmptyDeliverable(t, directory)
-	confirmation := management.DefinitionAuthoringConfirm{InputHash: reviewed.InputHash, DerivationPermitID: reviewed.Proposal.DerivationPermitID, ProposalHash: reviewed.Proposal.ProposalHash, SpecificationHash: reviewed.Proposal.SpecificationHash, ExpectedWorkspaceRevision: reviewed.WorkspaceRevision}
+	confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: reviewed.InputHash, DerivationPermitID: reviewed.Proposal.DerivationPermitID, ProposalHash: reviewed.Proposal.ProposalHash, SpecificationHash: reviewed.Proposal.SpecificationHash, ExpectedWorkspaceRevision: reviewed.WorkspaceRevision}
 	productionJSON(t, client, http.MethodPost, path+"/authoring/confirm", confirmation, nil)
 	current, err := repos.Workspaces.Get(ctx, workspaceID)
 	if err != nil {
@@ -151,7 +151,7 @@ func implementationWorkFullflowActivate(t *testing.T, exhaustWork ...bool) (cont
 	assertNoRun(t, repos)
 	assertEmptyDeliverable(t, directory)
 	implementationWorkFullflowPrepare(t, ctx, client, path, repos, workspaceID)
-	productionJSON(t, client, http.MethodPost, path+"/execution-activations", management.WorkspaceExecutionCommandRequest{Intent: "restart", RequestID: "implementation-work-explicit-first-execution"}, nil)
+	productionJSON(t, client, http.MethodPost, path+"/execution-activations", workorchdefinitioncontract.WorkspaceExecutionCommandRequest{Intent: "restart", RequestID: "implementation-work-explicit-first-execution"}, nil)
 
 	return ctx, repos, provider, workspaceID, current, startupBytes, directory
 }
@@ -346,7 +346,7 @@ func implementationWorkFullflowLogProgress(t *testing.T, run *runmodel.Run, star
 // synthetic Goal requires Runtime facts which engineering tests cannot prove;
 // the default must not require two rounds or an intentional failure for every
 // unrelated software project merely to satisfy this fixture.
-func implementationWorkFullflowDeclareProject(t *testing.T, client *http.Client, baseURL string, base *management.WorkspaceTemplate, exhaustWork bool) *workspace.WorkspaceTemplate {
+func implementationWorkFullflowDeclareProject(t *testing.T, client *http.Client, baseURL string, base *workorchdefinitioncontract.WorkspaceTemplate, exhaustWork bool) *workspace.WorkspaceTemplate {
 	t.Helper()
 	hints := base.ContextHints
 	profiles := hints["profileContracts"].(map[string]any)
@@ -394,7 +394,7 @@ func implementationWorkFullflowDeclareProject(t *testing.T, client *http.Client,
 	if err := runtimecontract.ValidateRuntimeProfileContracts(runtimeprofiledecode.Decode(profiles)); err != nil {
 		t.Fatal(err)
 	}
-	request := management.WorkspaceTemplate{ID: "software-dev-public-workload", Name: "公开两轮工程验收", Description: base.Description, GoalText: base.GoalText, DoDItems: slices.Clone(base.DoDItems), DefaultSoulID: base.DefaultSoulID, SoulBindings: base.SoulBindings, ContextHints: hints}
+	request := workorchdefinitioncontract.WorkspaceTemplate{ID: "software-dev-public-workload", Name: "公开两轮工程验收", Description: base.Description, GoalText: base.GoalText, DoDItems: slices.Clone(base.DoDItems), DefaultSoulID: base.DefaultSoulID, SoulBindings: base.SoulBindings, ContextHints: hints}
 	request.EvidencePolicies = base.EvidencePolicies
 	productionJSON(t, client, http.MethodPost, baseURL+"/api/v1/workorch/workspace-templates", request, nil)
 	// The next read still goes through the production owner in authoring. This

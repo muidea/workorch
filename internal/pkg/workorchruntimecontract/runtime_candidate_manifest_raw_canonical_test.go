@@ -73,7 +73,7 @@ func TestRuntimeCandidateContractManifestRawCanonicalRejectsNormalizationLaunder
 		t.Run(test.name, func(t *testing.T) {
 			mutated := manifest
 			// Detach every nested collection before introducing a raw-only drift.
-			mutated = cloneRuntimeCandidateContractManifestRaw(mutated)
+			mutated = genCloneRuntimeCandidateContractManifest(mutated)
 			test.mutate(&mutated)
 			mutated.Hash = StableRuntimeCandidateContractManifestHash(mutated)
 			if err := ValidateRuntimeCandidateContractManifestRawCanonical(mutated); err == nil {

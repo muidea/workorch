@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceDeletedDataValidatesStableCompletedReceipt(t *testing.T) {
 	data := WorkspaceDeletedData{
 		WorkspaceID:       "ws-deleted-receipt",
 		RequestID:         "request-delete",
-		Mode:              deletioncontract.ModeRetain,
+		Mode:              runtimecontract.WorkspaceDeletionModeRetain,
 		Disposition:       DeleteWorkspaceCompleted,
 		DeletionRevision:  9,
 		WorkspaceRevision: 12,
@@ -30,7 +30,7 @@ func TestWorkspaceDeletedDataValidatesStableCompletedReceipt(t *testing.T) {
 			value.Disposition = DeleteWorkspaceDuplicate
 		},
 		"missing-completed-at": func(value *WorkspaceDeletedData) { value.CompletedAt = time.Time{} },
-		"unknown-mode":         func(value *WorkspaceDeletedData) { value.Mode = deletioncontract.Mode("archive") },
+		"unknown-mode":         func(value *WorkspaceDeletedData) { value.Mode = runtimecontract.WorkspaceDeletionMode("archive") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			invalid := data

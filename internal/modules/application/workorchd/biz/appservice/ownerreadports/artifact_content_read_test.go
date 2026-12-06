@@ -8,9 +8,19 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubArtifactContentResultReadView struct {
+	workorchprojectioncontract.ResultReadView
+	readFn func(context.Context, common.WorkspaceID, common.RunID, string) (workorchprojectioncontract.ArtifactContentRead, error)
+}
+
+func (s stubArtifactContentResultReadView) ReadArtifactContent(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, uri string) (workorchprojectioncontract.ArtifactContentRead, error) {
+	return s.readFn(ctx, workspaceID, runID, uri)
+}
 
 func TestReadArtifactContentByResultOwnerCommandValidatesScopeHashAndCopy(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-artifact-content-port")
@@ -18,23 +28,24 @@ func TestReadArtifactContentByResultOwnerCommandValidatesScopeHashAndCopy(t *tes
 	uri := "workorch://workspaces/ws-artifact-content-port/artifacts/run-artifact-content-port/result.txt"
 	body := []byte("owner content\n")
 	hash := sha256.Sum256(body)
-	ownerResult := resultevents.ReadArtifactContentResult{
+	ownerResult := workorchprojectioncontract.ArtifactContentRead{
 		ArtifactID: "artifact-content-port", WorkspaceID: workspaceID, RunID: runID,
 		URI: uri, FileName: "result.txt", ContentType: "text/plain; charset=utf-8",
 		Content: body, ContentSHA256: hex.EncodeToString(hash[:]),
 	}
-	responseValue := ownerResult
+	responseValue := ownerResult.Clone()
 
 	hub := magicevent.NewHub(8)
 	t.Cleanup(func() { hub.Terminate(context.Background()) })
-	observer := magicevent.NewSimpleObserver(resultevents.CommandDestination, hub)
-	observer.Subscribe(resultevents.TopicArtifactCommandReadContent, func(ev magicevent.Event, response magicevent.Result) {
-		cmd, ok := ev.Data().(resultevents.ReadArtifactContentCommand)
-		if !ok || cmd.WorkspaceID != workspaceID || cmd.RunID != runID || cmd.URI != uri || common.RuntimeWorkspaceIDFromContext(ev.Context()) != workspaceID {
-			t.Fatalf("read content command = %#v scope=%q", ev.Data(), common.RuntimeWorkspaceIDFromContext(ev.Context()))
-		}
-		response.Set(responseValue, nil)
+	workorchdeps.RegisterResultReadView(hub, stubArtifactContentResultReadView{
+		readFn: func(readCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID, gotURI string) (workorchprojectioncontract.ArtifactContentRead, error) {
+			if gotWorkspace != workspaceID || gotRun != runID || gotURI != uri || common.RuntimeWorkspaceIDFromContext(readCtx) != workspaceID {
+				t.Fatalf("read content args = %q/%q/%q scope=%q", gotWorkspace, gotRun, gotURI, common.RuntimeWorkspaceIDFromContext(readCtx))
+			}
+			return responseValue, nil
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterResultReadView(hub) })
 
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
 	got, err := ReadArtifactContentByResultOwnerCommand(ctx, hub, workspaceID, runID, uri)

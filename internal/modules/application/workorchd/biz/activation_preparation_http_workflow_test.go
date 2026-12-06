@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"testing"
 
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func preparationHTTPWorkflowRequest(t *testing.T, baseURL, method, path string, intent management.PreparationCheckRequest) management.PreparationOperationView {
+func preparationHTTPWorkflowRequest(t *testing.T, baseURL, method, path string, intent workorchdefinitioncontract.PreparationCheckRequest) workorchdefinitioncontract.PreparationOperationView {
 	t.Helper()
 	payload, err := json.Marshal(intent)
 	if err != nil {
@@ -25,7 +25,7 @@ func preparationHTTPWorkflowRequest(t *testing.T, baseURL, method, path string, 
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	var body management.PreparationOperationView
+	var body workorchdefinitioncontract.PreparationOperationView
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil || response.StatusCode != http.StatusOK || response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("HTTP preparation: status=%d err=%v %+v", response.StatusCode, err, body)
 	}

@@ -12,8 +12,6 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
 	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
@@ -22,6 +20,7 @@ import (
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspacemodule "github.com/muidea/workorch/internal/modules/kernel/workspace"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -110,7 +109,7 @@ func TestDriveRuntimeProjectTestFailedSourceInputClosureAndOrphanIsolation(t *te
 
 	bootstrap.Definition.CapabilityContract = append(bootstrap.Definition.CapabilityContract, runtimecontract.RuntimeBlockKindDecisionRequest)
 	bootstrap.Requirements = append(bootstrap.Requirements, runtimecontract.RuntimeRequirement{
-		Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleDecision,
+		Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleGovernance,
 		CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest},
 	})
 	bootstrap = runtimeTestBootstrapWithBindings(bootstrap)
@@ -235,7 +234,7 @@ func checkSubjectFormatted(t *testing.T) {
 	resultOwner := resultmodule.New()
 	results := memory.NewResultRepository()
 	if err := resultOwner.Configure(resultbiz.Dependencies{
-		OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()),
+		OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()),
 		EventHub:          hub,
 	}); err != nil {
 		t.Fatal(err)
@@ -245,11 +244,8 @@ func checkSubjectFormatted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = resultOwner.Stop(ctx) })
 
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{
-		OwnerRepositories: testDecisionOwnerRepositories(memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository(), memory.NewDecisionWorkspaceDeletionRepository()),
-		EventHub:          hub,
-	}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository()), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {

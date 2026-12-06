@@ -133,7 +133,7 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.subscribeOwner(events.TopicOrchestratorCommandListToolCallsByRun, func(_ magicevent.Event, result magicevent.Result) { result.Set(struct{}{}, nil) }, false); err != nil {
+	if err := b.subscribeOwner(events.TopicOrchestratorQueryRuntimeOperationReceipt, func(_ magicevent.Event, result magicevent.Result) { result.Set(struct{}{}, nil) }, false); err != nil {
 		t.Fatal(err)
 	}
 	callCtx, cancel := context.WithCancel(ctx)
@@ -164,7 +164,7 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	}
 	queryCtx, queryCancel := context.WithTimeout(ctx, time.Second)
 	defer queryCancel()
-	query := hub.Send(lifecycleEvent(queryCtx, events.TopicOrchestratorCommandListToolCallsByRun, "query-lane"))
+	query := hub.Send(lifecycleEvent(queryCtx, events.TopicOrchestratorQueryRuntimeOperationReceipt, "query-lane"))
 	if err := query.Error(); err != nil {
 		t.Fatalf("drain query = %v", err)
 	}

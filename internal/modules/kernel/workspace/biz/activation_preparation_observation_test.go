@@ -19,7 +19,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationObservationWholeApplicationUsesActualResourceOwners(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPreparationObservationWholeApplicationUsesActualResourceOwners(t *testi
 	}
 	defer llm.Teardown(ctx)
 	b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-	request := management.PreparationCheckRequest{RequestID: "real-owners", ExpectedWorkspaceRevision: w.Revision}
+	request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "real-owners", ExpectedWorkspaceRevision: w.Revision}
 	operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestPreparationObservationProductionNegativeClassificationAndReadOnlyReplay
 			var calls atomic.Int32
 			installPreparationReadFixtures(t, owners, w.ID, scenario, &calls, nil)
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.CheckStartupPreparation(context.Background(), w.ID, request, false)
 			if err != nil || operation.Preparation.OperationState != "blocked" || calls.Load() != 2 {
 				t.Fatalf("actual production continuation: %v %+v calls=%d", err, operation, calls.Load())
@@ -265,7 +265,7 @@ func TestPreparationObservationDurableCutsAndDriftNeverRequeryOnRecovery(t *test
 				}
 			})
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if scenario == "drift" {
 				if err != nil || operation.Preparation.CurrentValidity != "stale" {

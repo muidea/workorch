@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -17,13 +17,13 @@ import (
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
-func definitionChangeProposalForTest(w *workspace.Workspace) decisionmodel.ContractChangeProposal {
-	proposal := decisionmodel.ContractChangeProposal{
+func definitionChangeProposalForTest(w *workspace.Workspace) governancemodel.ContractChangeProposal {
+	proposal := governancemodel.ContractChangeProposal{
 		SchemaVersion: 1, WorkspaceID: w.ID, BaseInputRevision: w.DefinitionAuthoring.Input.Revision, BaseInputHash: w.DefinitionAuthoring.InputHash,
 		ProposedBy: "test-user", TriggerFacts: "原观测\r\n", Discovery: "发现过程", RootCauseOrUnknown: "未知", WhyChange: "完整原因", EvidenceGaps: "尚缺审查证据",
-		Differences:  []decisionmodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: w.DefinitionAuthoring.Input.GoalText, ProposedText: "新的待审目标", SemanticChange: "改变承诺待精确批准"}},
+		Differences:  []governancemodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: w.DefinitionAuthoring.Input.GoalText, ProposedText: "新的待审目标", SemanticChange: "改变承诺待精确批准"}},
 		Alternatives: "原合同继续", NoChangeConsequences: "保持原约束", UnaffectedContinuationConditions: "原授权范围",
-		Impacts:            []decisionmodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "recheck", Reason: "变更需要重审"}},
+		Impacts:            []governancemodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "recheck", Reason: "变更需要重审"}},
 		EffectsAndReceipts: "未知效果保留", OutstandingCosts: "成本保留", ReservedBudget: "预留不清零", AdditionalCostDurationRisk: "未知", RequiredAuthorization: "未批准", DecisionScope: "合同持有人", ApplicationConditions: "六审与approve未完成", RecoveryRestrictions: "不能回滚现实效果",
 	}
 	if w.StartupInput != nil {
@@ -79,13 +79,13 @@ func TestDefinitionChangePreparationKeepsSealedDefinitionAndOriginalBudget(t *te
 		}
 	}()
 	proposal := definitionChangeProposalForTest(current)
-	register := decisionevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "register", Proposal: proposal}
-	response := owners.hub.Send(magicevent.NewEventWithContext(decisionevents.TopicRegisterContractChangeProposal, definitionSpecificationCommandSource, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, register))
+	register := governanceevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "register", Proposal: proposal}
+	response := owners.hub.Send(magicevent.NewEventWithContext(governanceevents.TopicRegisterContractChangeProposal, definitionSpecificationCommandSource, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, register))
 	if response == nil || response.Error() != nil {
 		t.Fatalf("登记失败=%v", response)
 	}
 	data, resultErr := response.Get()
-	registration, ok := data.(decisionevents.RegisterContractChangeProposalResult)
+	registration, ok := data.(governanceevents.RegisterContractChangeProposalResult)
 	if resultErr != nil || !ok || registration.ValidateFor(register) != nil {
 		t.Fatalf("登记回执=%v", resultErr)
 	}
@@ -228,17 +228,17 @@ func TestDefinitionChangePreparationRejectsUnsettledOriginalPermit(t *testing.T)
 
 func TestDefinitionChangeInputRejectsUnmappedOrNonexactDifferences(t *testing.T) {
 	base := workspace.DefinitionAuthoringInput{Version: 1, WorkspaceID: "ws", Revision: 1, GoalText: "目标", TemplateID: "template", AcceptanceRequirements: []string{"验收甲", "验收乙"}}
-	for _, d := range []decisionmodel.ContractChangeDifference{
+	for _, d := range []governancemodel.ContractChangeDifference{
 		{ItemID: "goal", Kind: "goal", Action: "modify", OriginalText: "目标", ProposedText: "新目标"},
 		{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: "错误原文", ProposedText: "新目标"},
 		{ItemID: "derived-dod:template:000001", Kind: "criterion", Action: "modify", OriginalText: "模板要求", ProposedText: "弱化"},
 		{ItemID: "constraint", Kind: "constraint", Action: "remove", OriginalText: "权限限制"},
 	} {
-		if _, err := definitionChangeInput(base, []decisionmodel.ContractChangeDifference{d}); !errors.Is(err, common.ErrConflict) {
+		if _, err := definitionChangeInput(base, []governancemodel.ContractChangeDifference{d}); !errors.Is(err, common.ErrConflict) {
 			t.Fatalf("未映射差异%+v=%v", d, err)
 		}
 	}
-	input, err := definitionChangeInput(base, []decisionmodel.ContractChangeDifference{
+	input, err := definitionChangeInput(base, []governancemodel.ContractChangeDifference{
 		{ItemID: "derived-dod:user:000002", Kind: "criterion", Action: "modify", OriginalText: "验收乙", ProposedText: "新验收乙\r\n"},
 		{ItemID: "derived-dod:user:000001", Kind: "criterion", Action: "remove", OriginalText: "验收甲"},
 		{ItemID: "derived-dod:user:000003", Kind: "criterion", Action: "add", ProposedText: "新增验收"},

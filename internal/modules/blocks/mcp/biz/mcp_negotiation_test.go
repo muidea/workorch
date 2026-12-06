@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	blockcommon "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/common"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/protocol"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 )
 
 // A real child process records every received request, including anything sent

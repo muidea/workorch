@@ -92,7 +92,7 @@ func TestTerminalResultWrittenButReadBackFailureHasNoACKAndCanRecover(t *testing
 	repos := memory.NewResultOwnerRepositorySet()
 	original := errors.New("exact owner read error\r\n\x00\xff")
 	results := &terminalReadBackFailureRepository{ResultRepository: repos.Results, original: original}
-	owner, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, repos.Artifacts, repos.WorkspaceDeletions), EventHub: hub})
+	owner, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, repos.Artifacts), EventHub: hub})
 	if err != nil {
 		t.Fatal(err)
 	}

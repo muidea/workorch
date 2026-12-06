@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -191,7 +190,7 @@ func (fakeWorkspace) Snapshot(context.Context, common.WorkspaceID) (*projectionc
 	return &projectioncontract.WorkspaceSnapshot{Workspace: projectioncontract.Workspace{ID: "ws-1"}}, nil
 }
 
-func (fakeWorkspace) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (fakeWorkspace) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 
@@ -203,32 +202,32 @@ func (fakeWorkspace) Delete(context.Context, common.WorkspaceID, bool) error { r
 
 type fakeGoal struct{}
 
-func (fakeGoal) Define(context.Context, common.WorkspaceID, string) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{ID: "goal-1"}, nil
+func (fakeGoal) Define(context.Context, common.WorkspaceID, string) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{ID: "goal-1"}, nil
 }
-func (fakeGoal) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
+func (fakeGoal) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
 	return nil, nil
 }
-func (fakeGoal) Get(context.Context, common.WorkspaceID, common.GoalID) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{}, nil
+func (fakeGoal) Get(context.Context, common.WorkspaceID, common.GoalID) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{}, nil
 }
-func (fakeGoal) Update(context.Context, common.WorkspaceID, common.GoalID, string) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{}, nil
+func (fakeGoal) Update(context.Context, common.WorkspaceID, common.GoalID, string) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{}, nil
 }
 
 type fakeDoD struct{}
 
-func (fakeDoD) Define(context.Context, common.WorkspaceID, []string) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{ID: "dod-1"}, nil
+func (fakeDoD) Define(context.Context, common.WorkspaceID, []string) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{ID: "dod-1"}, nil
 }
-func (fakeDoD) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
+func (fakeDoD) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
 	return nil, nil
 }
-func (fakeDoD) Get(context.Context, common.WorkspaceID, common.DoDID) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{}, nil
+func (fakeDoD) Get(context.Context, common.WorkspaceID, common.DoDID) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{}, nil
 }
-func (fakeDoD) Update(context.Context, common.WorkspaceID, common.DoDID, []string) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{}, nil
+func (fakeDoD) Update(context.Context, common.WorkspaceID, common.DoDID, []string) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{}, nil
 }
 
 type fakeRun struct{ parent *fakeBackend }
@@ -344,72 +343,72 @@ type fakeMemory struct{}
 type fakeTemplate struct{}
 type fakeConfig struct{}
 
-func (fakeSoul) Create(context.Context, *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{}, nil
+func (fakeSoul) Create(context.Context, *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{}, nil
 }
-func (fakeSoul) Get(context.Context, common.SoulID) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{}, nil
+func (fakeSoul) Get(context.Context, common.SoulID) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{}, nil
 }
-func (fakeSoul) List(context.Context) ([]workorchmanagementcontract.Soul, error) { return nil, nil }
-func (fakeSoul) Update(context.Context, common.SoulID, *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{}, nil
+func (fakeSoul) List(context.Context) ([]workorchdefinitioncontract.Soul, error) { return nil, nil }
+func (fakeSoul) Update(context.Context, common.SoulID, *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{}, nil
 }
 func (fakeSoul) Delete(context.Context, common.SoulID) error { return nil }
 
-func (fakeSkill) Create(context.Context, *workorchmanagementcontract.SkillMutation) (*workorchmanagementcontract.Skill, error) {
-	return &workorchmanagementcontract.Skill{}, nil
+func (fakeSkill) Create(context.Context, *workorchdefinitioncontract.SkillMutation) (*workorchdefinitioncontract.Skill, error) {
+	return &workorchdefinitioncontract.Skill{}, nil
 }
-func (fakeSkill) Get(context.Context, common.SkillID) (*workorchmanagementcontract.Skill, error) {
-	return &workorchmanagementcontract.Skill{}, nil
+func (fakeSkill) Get(context.Context, common.SkillID) (*workorchdefinitioncontract.Skill, error) {
+	return &workorchdefinitioncontract.Skill{}, nil
 }
-func (fakeSkill) List(context.Context) ([]workorchmanagementcontract.Skill, error) { return nil, nil }
+func (fakeSkill) List(context.Context) ([]workorchdefinitioncontract.Skill, error) { return nil, nil }
 
-func (fakeMCP) CreateServer(context.Context, *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{}, nil
+func (fakeMCP) CreateServer(context.Context, *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{}, nil
 }
-func (fakeMCP) GetServer(context.Context, common.MCPServerID) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{}, nil
+func (fakeMCP) GetServer(context.Context, common.MCPServerID) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{}, nil
 }
-func (fakeMCP) ListServers(context.Context) ([]workorchmanagementcontract.MCPServer, error) {
+func (fakeMCP) ListServers(context.Context) ([]workorchdefinitioncontract.MCPServer, error) {
 	return nil, nil
 }
-func (fakeMCP) UpdateServer(context.Context, common.MCPServerID, *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{}, nil
+func (fakeMCP) UpdateServer(context.Context, common.MCPServerID, *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{}, nil
 }
-func (fakeMCP) ListCapabilities(context.Context) ([]workorchmanagementcontract.MCPCapability, error) {
+func (fakeMCP) ListCapabilities(context.Context) ([]workorchdefinitioncontract.MCPCapability, error) {
 	return nil, nil
 }
 
-func (fakeMemory) Create(context.Context, common.WorkspaceID, *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{}, nil
+func (fakeMemory) Create(context.Context, common.WorkspaceID, *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{}, nil
 }
-func (fakeMemory) Get(context.Context, common.WorkspaceID, common.MemoryID) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{}, nil
+func (fakeMemory) Get(context.Context, common.WorkspaceID, common.MemoryID) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{}, nil
 }
-func (fakeMemory) Update(context.Context, common.WorkspaceID, common.MemoryID, *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{}, nil
+func (fakeMemory) Update(context.Context, common.WorkspaceID, common.MemoryID, *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{}, nil
 }
 func (fakeMemory) Delete(context.Context, common.WorkspaceID, common.MemoryID) error {
 	return nil
 }
-func (fakeMemory) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.MemoryItem, error) {
+func (fakeMemory) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
-func (fakeMemory) Search(context.Context, workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func (fakeMemory) Search(context.Context, projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
 
-func (fakeTemplate) Create(context.Context, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
-	return &workorchmanagementcontract.WorkspaceTemplate{}, nil
+func (fakeTemplate) Create(context.Context, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
+	return &workorchdefinitioncontract.WorkspaceTemplate{}, nil
 }
-func (fakeTemplate) Get(context.Context, string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
-	return &workorchmanagementcontract.WorkspaceTemplate{}, nil
+func (fakeTemplate) Get(context.Context, string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
+	return &workorchdefinitioncontract.WorkspaceTemplate{}, nil
 }
-func (fakeTemplate) List(context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func (fakeTemplate) List(context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, nil
 }
-func (fakeTemplate) Update(context.Context, string, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
-	return &workorchmanagementcontract.WorkspaceTemplate{}, nil
+func (fakeTemplate) Update(context.Context, string, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
+	return &workorchdefinitioncontract.WorkspaceTemplate{}, nil
 }
 func (fakeTemplate) Delete(context.Context, string) error { return nil }
 

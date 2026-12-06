@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -31,7 +31,7 @@ func TemplateDoDItemsForWorkspace(ctx context.Context, be Backend, wsID common.W
 	return nil, false
 }
 
-func workspaceMatchesTemplate(ws projectioncontract.Workspace, template workorchmanagementcontract.WorkspaceTemplate) bool {
+func workspaceMatchesTemplate(ws projectioncontract.Workspace, template workorchdefinitioncontract.WorkspaceTemplate) bool {
 	if ws.TemplateID != "" {
 		return ws.TemplateID == template.ID
 	}

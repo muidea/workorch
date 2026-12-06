@@ -6,7 +6,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -55,7 +54,7 @@ func TestCompleteProjectionContractsPreserveOriginalFieldsAndDetachStorage(t *te
 		t.Fatalf("LLM usage summary projection = %+v", breakdown)
 	}
 
-	assessment := &workorchresultcontract.DoDAssessment{Items: []workorchresultcontract.DoDAssessmentItem{{EvidenceRefs: []string{"evidence-1"}}}}
+	assessment := &runtimecontract.DoDAssessment{Items: []runtimecontract.DoDAssessmentItem{{EvidenceRefs: []string{"evidence-1"}}}}
 	results := []projectioncontract.Result{{DoDAssessment: assessment, CreatedAt: "created", UpdatedAt: "updated"}}
 	gotResults := projectioncontract.CloneResults(results)
 	assessment.Items[0].EvidenceRefs[0] = "mutated"

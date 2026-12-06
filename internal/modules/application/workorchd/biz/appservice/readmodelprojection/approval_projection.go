@@ -2,11 +2,11 @@ package readmodelprojection
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func mapApproval(item *approvalmodel.Approval, autoGovernance *projectioncontract.AutoGovernanceSummary) projectioncontract.Approval {
+func mapApproval(item *governancemodel.Approval, autoGovernance *projectioncontract.AutoGovernanceSummary) projectioncontract.Approval {
 	if item == nil {
 		return projectioncontract.Approval{}
 	}

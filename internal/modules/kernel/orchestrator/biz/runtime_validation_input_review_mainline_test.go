@@ -16,10 +16,6 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
@@ -29,6 +25,9 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspacemodule "github.com/muidea/workorch/internal/modules/kernel/workspace"
@@ -302,7 +301,7 @@ func runValidationInputReviewMainline(t *testing.T, mode, cut string, requested 
 		runtimeTestDeclareExactManagedValidationOwnerFact(&bootstrap, id, "behavior-validation", false)
 	}
 	bootstrap.Definition.CapabilityContract = append(bootstrap.Definition.CapabilityContract, runtimecontract.RuntimeBlockKindDecisionRequest)
-	bootstrap.Requirements = append(bootstrap.Requirements, runtimecontract.RuntimeRequirement{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleDecision, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}})
+	bootstrap.Requirements = append(bootstrap.Requirements, runtimecontract.RuntimeRequirement{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleGovernance, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}})
 	if mode == "input_revision_budget" {
 		limits := &runtimecontract.RuntimeExecutionLimits{ProtocolRef: runtimecontract.RuntimeExecutionLimitsV1, MaxProviderCalls: 256, MaxCapabilityOperations: 3}
 		bootstrap.Activation.ExecutionContract.ExecutionLimits = limits
@@ -652,7 +651,7 @@ func %s(t *testing.T) {
 	startRuntimeProviderCeilingTestOwner(t, hub)
 	resultOwner := resultmodule.New()
 	var results repository.ResultRepository = memory.NewResultRepository()
-	resultRepositories := testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository())
+	resultRepositories := testResultOwnerRepositories(results, memory.NewArtifactRepository())
 	var interruptedResults *failAfterResultCreateRepository
 	deliveryCut := cut == "after_result_persistence" || cut == "after_workspace_persistence" || cut == "after_run_persistence"
 	materialCut := cut == "before_material_seal" || cut == "after_material_seal"
@@ -663,7 +662,7 @@ func %s(t *testing.T) {
 			interruptedResults = &failAfterResultCreateRepository{ResultRepository: results}
 			resultRepository = interruptedResults
 		}
-		resultRepositories = testResultOwnerRepositories(resultRepository, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json")), memory.NewResultWorkspaceDeletionRepository())
+		resultRepositories = testResultOwnerRepositories(resultRepository, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json")))
 	}
 	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: resultRepositories, EventHub: hub}); err != nil {
 		t.Fatal(err)
@@ -673,8 +672,8 @@ func %s(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = resultOwner.Stop(ctx) })
 	tickets := memory.NewDecisionTicketRepository()
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(tickets, memory.NewDecisionResolutionRepository(), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(tickets, memory.NewDecisionResolutionRepository()), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -1143,7 +1142,8 @@ func %s(t *testing.T) {
 				return false
 			case "before_shell_applicability", "after_shell_applicability":
 				for _, value := range a.Facts.EvidenceApplicabilityObservations {
-					if value.CurrentDependencies != nil && len(value.CurrentDependencies.Entries) != 0 && strings.HasPrefix(value.CurrentDependencies.Entries[0].OwnerInstanceID, runtimecontract.RuntimeModuleShell+"/") {
+					deps, err := runtimecontract.ResolveRuntimeEvidenceApplicabilityDependencies(a.Facts.EvidenceApplicabilityDependencyPool, value)
+					if err == nil && deps != nil && len(deps.Entries) != 0 && strings.HasPrefix(deps.Entries[0].OwnerInstanceID, runtimecontract.RuntimeModuleShell+"/") {
 						return true
 					}
 				}
@@ -1308,16 +1308,16 @@ func %s(t *testing.T) {
 				if err != nil || ticket.FailureClass != runtimecontract.RuntimeValidationInputReviewFailureClass {
 					t.Fatalf("review ticket: %v", err)
 				}
-				resolutionType := decisioncommon.ResolutionTypeProvideMissingInfo
+				resolutionType := governancecommon.ResolutionTypeProvideMissingInfo
 				if mode == "reject" {
-					resolutionType = decisioncommon.ResolutionTypeRejectCurrentPath
+					resolutionType = governancecommon.ResolutionTypeRejectCurrentPath
 				}
-				command := decisionevents.EnsureResolvedCommand{ResolutionID: "review-information", TicketID: request.TicketID, WorkspaceID: "ws-v2", RunID: "run-v2", StepID: common.StepID("runtime/" + request.DispatchID), DecisionKind: "runtime_governance", Type: resolutionType, Payload: mustRuntimeGovernancePayload(t, map[string]any{"summary": "The input invokes the delivery binary built from the workspace source."})}
-				if resolutionType == decisioncommon.ResolutionTypeProvideMissingInfo {
+				command := governanceevents.EnsureResolvedCommand{ResolutionID: "review-information", TicketID: request.TicketID, WorkspaceID: "ws-v2", RunID: "run-v2", StepID: common.StepID("runtime/" + request.DispatchID), DecisionKind: "runtime_governance", Type: resolutionType, Payload: mustRuntimeGovernancePayload(t, map[string]any{"summary": "The input invokes the delivery binary built from the workspace source."})}
+				if resolutionType == governancecommon.ResolutionTypeProvideMissingInfo {
 					for _, summary := range []string{"", " ", strings.Repeat("x", runtimecontract.RuntimeValidationInputReviewMaxReasonBytes+1)} {
 						bad := command
 						bad.Payload = mustRuntimeGovernancePayload(t, map[string]any{"summary": summary})
-						reply := hub.Send(magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandEnsureResolved, "kernel/governance", decisionevents.CommandDestination, magicevent.NewHeader(), ctx, bad))
+						reply := hub.Send(magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandEnsureResolved, "kernel/governance", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, bad))
 						if reply == nil || reply.Error() == nil {
 							t.Fatal("incomplete ticket facts accepted")
 						}
@@ -1327,7 +1327,7 @@ func %s(t *testing.T) {
 						t.Fatal("invalid ticket facts changed Runtime")
 					}
 				}
-				response := hub.Send(magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandEnsureResolved, "kernel/governance", decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command))
+				response := hub.Send(magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandEnsureResolved, "kernel/governance", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command))
 				if response == nil || response.Error() != nil {
 					if response == nil {
 						t.Fatal("missing ticket resolution reply")
@@ -1342,10 +1342,10 @@ func %s(t *testing.T) {
 				if !reflect.DeepEqual(a.Facts.Coverage, continued.Facts.Coverage) || validationCalls != 0 {
 					t.Fatal("ticket resolution granted coverage or validation credit")
 				}
-				if resolutionType == decisioncommon.ResolutionTypeProvideMissingInfo && continued.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired {
+				if resolutionType == governancecommon.ResolutionTypeProvideMissingInfo && continued.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired {
 					t.Fatal("ticket bypassed fresh semantic request")
 				}
-				duplicate := hub.Send(magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandEnsureResolved, "kernel/governance", decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command))
+				duplicate := hub.Send(magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandEnsureResolved, "kernel/governance", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command))
 				if duplicate == nil || duplicate.Error() != nil {
 					t.Fatal("exact ticket resolution replay failed")
 				}

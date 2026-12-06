@@ -14,7 +14,7 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/preparationcompiler"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -22,7 +22,7 @@ import (
 // Runs inside the full mock-provider preparation workflow, after the real owner
 // has committed all ten checks. Only this isolated synthetic archive is edited
 // to represent a completion produced before a deployment-default change.
-func testCommittedPreparationAcrossBudgetDefaults(t *testing.T, storage string, original *workspace.Workspace, baseURL, path string, intent management.PreparationCheckRequest) {
+func testCommittedPreparationAcrossBudgetDefaults(t *testing.T, storage string, original *workspace.Workspace, baseURL, path string, intent workorchdefinitioncontract.PreparationCheckRequest) {
 	t.Helper()
 	ctx := context.Background()
 	a := original.StartupPreparation.Attempts[0]

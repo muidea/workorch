@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	payload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
 // The preparation preview canonicalizes set order, but must preserve the
@@ -41,7 +41,7 @@ func TestPreparationMCPDefaultsPreserveActivationSetSemantics(t *testing.T) {
 		if d.FailureCode != "" || !reflect.DeepEqual(d.DefaultServerIDs, canonical(DefaultMCPServerIDsFromContextHints(merged))) || !reflect.DeepEqual(d.DefaultCapabilityIDs, canonical(DefaultCapabilityIDsFromContextHints(merged))) {
 			t.Fatal("preparation changed valid activation defaults")
 		}
-		skills := []workorchmanagementcontract.Skill{{RequiredMCPServerRefs: []string{"required", "a"}, RequiredCapabilityRefs: []string{"required-cap", "cap"}}}
+		skills := []workorchdefinitioncontract.Skill{{RequiredMCPServerRefs: []string{"required", "a"}, RequiredCapabilityRefs: []string{"required-cap", "cap"}}}
 		selection := WorkspaceMCPSelectionContext(nil, d.DefaultServerIDs, nil, d.DefaultCapabilityIDs, skills)
 		wantServers := canonical(append(slices.Clone(d.DefaultServerIDs), "required", "a"))
 		wantCapabilities := canonical(append(slices.Clone(d.DefaultCapabilityIDs), "required-cap", "cap"))

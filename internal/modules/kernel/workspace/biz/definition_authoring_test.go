@@ -124,19 +124,11 @@ func TestAuthoringWorkspaceGetListAndPublicProjectionExposeOnlyCurrentSummary(t 
 	if !ok || workspaceResult.Workspace == nil || workspaceResult.Workspace.AuthoringSummary == nil || workspaceResult.Workspace.AuthoringSummary.State != "outcome_unresolved" || workspaceResult.Workspace.AuthoringSummary.InputRevision != 1 {
 		t.Fatalf("GetWorkspace summary = %#v", value)
 	}
-	listResult := hub.Send(magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandList, "application/workorchd", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListWorkspacesCommand{}))
-	if listResult == nil {
-		t.Fatal("ListWorkspaces returned nil result")
+	listed, listErr := owner.ReadView().ListWorkspaces(ctx, false)
+	if listErr != nil || len(listed) != 2 {
+		t.Fatalf("ListWorkspaces result = %#v err=%v", listed, listErr)
 	}
-	value, resultErr = listResult.Get()
-	if resultErr != nil {
-		t.Fatal(resultErr)
-	}
-	listed, ok := value.(workspaceevents.WorkspaceListResult)
-	if !ok || len(listed.Workspaces) != 2 {
-		t.Fatalf("ListWorkspaces result = %#v", value)
-	}
-	for _, item := range listed.Workspaces {
+	for _, item := range listed {
 		if item.ID == input.WorkspaceID {
 			if item.AuthoringSummary == nil || item.AuthoringSummary.State != "outcome_unresolved" {
 				t.Fatalf("list summary = %+v", item.AuthoringSummary)

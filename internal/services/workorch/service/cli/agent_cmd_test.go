@@ -8,11 +8,10 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -160,7 +159,7 @@ func (agentCommandWorkspaceBackend) Snapshot(context.Context, common.WorkspaceID
 	return nil, common.ErrNotFound
 }
 
-func (agentCommandWorkspaceBackend) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (agentCommandWorkspaceBackend) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 
@@ -174,31 +173,31 @@ func (agentCommandWorkspaceBackend) Delete(context.Context, common.WorkspaceID, 
 
 type agentCommandGoalBackend struct{ err error }
 
-func (b agentCommandGoalBackend) Define(context.Context, common.WorkspaceID, string) (*workorchmanagementcontract.Goal, error) {
+func (b agentCommandGoalBackend) Define(context.Context, common.WorkspaceID, string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, b.err
 }
-func (agentCommandGoalBackend) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
+func (agentCommandGoalBackend) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
 	return nil, nil
 }
-func (agentCommandGoalBackend) Get(context.Context, common.WorkspaceID, common.GoalID) (*workorchmanagementcontract.Goal, error) {
+func (agentCommandGoalBackend) Get(context.Context, common.WorkspaceID, common.GoalID) (*workorchdefinitioncontract.Goal, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandGoalBackend) Update(context.Context, common.WorkspaceID, common.GoalID, string) (*workorchmanagementcontract.Goal, error) {
+func (agentCommandGoalBackend) Update(context.Context, common.WorkspaceID, common.GoalID, string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, common.ErrNotFound
 }
 
 type agentCommandDoDBackend struct{}
 
-func (agentCommandDoDBackend) Define(context.Context, common.WorkspaceID, []string) (*workorchmanagementcontract.DoD, error) {
+func (agentCommandDoDBackend) Define(context.Context, common.WorkspaceID, []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandDoDBackend) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
+func (agentCommandDoDBackend) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
 	return nil, nil
 }
-func (agentCommandDoDBackend) Get(context.Context, common.WorkspaceID, common.DoDID) (*workorchmanagementcontract.DoD, error) {
+func (agentCommandDoDBackend) Get(context.Context, common.WorkspaceID, common.DoDID) (*workorchdefinitioncontract.DoD, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandDoDBackend) Update(context.Context, common.WorkspaceID, common.DoDID, []string) (*workorchmanagementcontract.DoD, error) {
+func (agentCommandDoDBackend) Update(context.Context, common.WorkspaceID, common.DoDID, []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, common.ErrNotFound
 }
 
@@ -252,83 +251,83 @@ func (agentCommandApprovalBackend) Get(context.Context, common.WorkspaceID, comm
 
 type agentCommandSoulBackend struct{}
 
-func (agentCommandSoulBackend) Create(context.Context, *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (agentCommandSoulBackend) Create(context.Context, *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandSoulBackend) Get(context.Context, common.SoulID) (*workorchmanagementcontract.Soul, error) {
+func (agentCommandSoulBackend) Get(context.Context, common.SoulID) (*workorchdefinitioncontract.Soul, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandSoulBackend) List(context.Context) ([]workorchmanagementcontract.Soul, error) {
+func (agentCommandSoulBackend) List(context.Context) ([]workorchdefinitioncontract.Soul, error) {
 	return nil, nil
 }
-func (agentCommandSoulBackend) Update(context.Context, common.SoulID, *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (agentCommandSoulBackend) Update(context.Context, common.SoulID, *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	return nil, common.ErrNotFound
 }
 func (agentCommandSoulBackend) Delete(context.Context, common.SoulID) error { return nil }
 
 type agentCommandSkillBackend struct{}
 
-func (agentCommandSkillBackend) Create(context.Context, *workorchmanagementcontract.SkillMutation) (*workorchmanagementcontract.Skill, error) {
+func (agentCommandSkillBackend) Create(context.Context, *workorchdefinitioncontract.SkillMutation) (*workorchdefinitioncontract.Skill, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandSkillBackend) Get(context.Context, common.SkillID) (*workorchmanagementcontract.Skill, error) {
+func (agentCommandSkillBackend) Get(context.Context, common.SkillID) (*workorchdefinitioncontract.Skill, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandSkillBackend) List(context.Context) ([]workorchmanagementcontract.Skill, error) {
+func (agentCommandSkillBackend) List(context.Context) ([]workorchdefinitioncontract.Skill, error) {
 	return nil, nil
 }
 
 type agentCommandMCPBackend struct{}
 
-func (agentCommandMCPBackend) CreateServer(context.Context, *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (agentCommandMCPBackend) CreateServer(context.Context, *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandMCPBackend) GetServer(context.Context, common.MCPServerID) (*workorchmanagementcontract.MCPServer, error) {
+func (agentCommandMCPBackend) GetServer(context.Context, common.MCPServerID) (*workorchdefinitioncontract.MCPServer, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandMCPBackend) ListServers(context.Context) ([]workorchmanagementcontract.MCPServer, error) {
+func (agentCommandMCPBackend) ListServers(context.Context) ([]workorchdefinitioncontract.MCPServer, error) {
 	return nil, nil
 }
-func (agentCommandMCPBackend) UpdateServer(context.Context, common.MCPServerID, *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (agentCommandMCPBackend) UpdateServer(context.Context, common.MCPServerID, *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandMCPBackend) ListCapabilities(context.Context) ([]workorchmanagementcontract.MCPCapability, error) {
+func (agentCommandMCPBackend) ListCapabilities(context.Context) ([]workorchdefinitioncontract.MCPCapability, error) {
 	return nil, nil
 }
 
 type agentCommandMemoryBackend struct{}
 
-func (agentCommandMemoryBackend) Create(context.Context, common.WorkspaceID, *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (agentCommandMemoryBackend) Create(context.Context, common.WorkspaceID, *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandMemoryBackend) Get(context.Context, common.WorkspaceID, common.MemoryID) (*workorchmanagementcontract.MemoryItem, error) {
+func (agentCommandMemoryBackend) Get(context.Context, common.WorkspaceID, common.MemoryID) (*workorchdefinitioncontract.MemoryItem, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandMemoryBackend) Update(context.Context, common.WorkspaceID, common.MemoryID, *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (agentCommandMemoryBackend) Update(context.Context, common.WorkspaceID, common.MemoryID, *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	return nil, common.ErrNotFound
 }
 func (agentCommandMemoryBackend) Delete(context.Context, common.WorkspaceID, common.MemoryID) error {
 	return nil
 }
-func (agentCommandMemoryBackend) List(context.Context, common.WorkspaceID) ([]workorchmanagementcontract.MemoryItem, error) {
+func (agentCommandMemoryBackend) List(context.Context, common.WorkspaceID) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
-func (agentCommandMemoryBackend) Search(context.Context, workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func (agentCommandMemoryBackend) Search(context.Context, projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
 
 type agentCommandTemplateBackend struct{}
 
-func (agentCommandTemplateBackend) Create(context.Context, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (agentCommandTemplateBackend) Create(context.Context, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrInvalidArgument
 }
-func (agentCommandTemplateBackend) Get(context.Context, string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (agentCommandTemplateBackend) Get(context.Context, string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrNotFound
 }
-func (agentCommandTemplateBackend) List(context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func (agentCommandTemplateBackend) List(context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, nil
 }
-func (agentCommandTemplateBackend) Update(context.Context, string, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (agentCommandTemplateBackend) Update(context.Context, string, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrNotFound
 }
 func (agentCommandTemplateBackend) Delete(context.Context, string) error { return nil }

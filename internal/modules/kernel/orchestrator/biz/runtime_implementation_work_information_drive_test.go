@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -87,11 +87,11 @@ func TestImplementationWorkInconclusiveOrderHandsOffToNeedGovernanceWithoutProof
 	t.Cleanup(func() { provider.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
 
 	governanceCalls := 0
-	decisionObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleDecision, module.EventHub())
-	decisionObserver.Subscribe(decisionevents.TopicOpenRuntimeGovernanceRequest, func(event magicevent.Event, result magicevent.Result) {
+	decisionObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleGovernance, module.EventHub())
+	decisionObserver.Subscribe(governanceevents.TopicOpenRuntimeGovernanceRequest, func(event magicevent.Event, result magicevent.Result) {
 		governanceCalls++
-		cmd := event.Data().(decisionevents.OpenRuntimeGovernanceRequestCommand)
-		result.Set(decisionevents.OpenRuntimeGovernanceRequestResult{
+		cmd := event.Data().(governanceevents.OpenRuntimeGovernanceRequestCommand)
+		result.Set(governanceevents.OpenRuntimeGovernanceRequestResult{
 			TicketID:            cmd.TicketID,
 			WorkspaceID:         cmd.WorkspaceID,
 			RunID:               cmd.RunID,
@@ -99,7 +99,7 @@ func TestImplementationWorkInconclusiveOrderHandsOffToNeedGovernanceWithoutProof
 			AuthoritySnapshotID: cmd.Transaction.AuthoritySnapshotID,
 		}, nil)
 	})
-	t.Cleanup(func() { decisionObserver.Unsubscribe(decisionevents.TopicOpenRuntimeGovernanceRequest) })
+	t.Cleanup(func() { decisionObserver.Unsubscribe(governanceevents.TopicOpenRuntimeGovernanceRequest) })
 
 	acceptedOutcome, err := drive(cur)
 	if err != nil {

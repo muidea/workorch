@@ -47,9 +47,9 @@ func TestSourceLedgerCompilerOwnerFactCompleteColdOracle(t *testing.T) {
 	}
 	// Same snapshot, arbitrary field drift, nil/empty and nested alias changes
 	// must all reach the independent complete gate, including duplicate order.
-	changed := cloneRuntimeAssessmentAuthorityInputRaw(a)
+	changed := genCloneRuntimeAssessmentAuthorityInput(a)
 	ownerLineageFieldMutations(reflect.ValueOf(&changed).Elem(), func() { compare(changed) })
-	duplicate := cloneRuntimeAssessmentAuthorityInputRaw(a)
+	duplicate := genCloneRuntimeAssessmentAuthorityInput(a)
 	duplicate.OperationAdmissibilities = append(duplicate.OperationAdmissibilities, duplicate.OperationAdmissibilities[0])
 	compare(duplicate)
 	duplicate.OperationAdmissibilities[len(duplicate.OperationAdmissibilities)-1].SnapshotID = "bad second catalog"
@@ -96,7 +96,7 @@ func TestSourceLedgerCompilerPurposeColdOracle(t *testing.T) {
 				}
 			}
 			compare(raw)
-			changed := cloneRuntimeSemanticProofObligationRaw(raw)
+			changed := genCloneRuntimeSemanticProofObligation(raw)
 			ownerLineageFieldMutations(reflect.ValueOf(&changed).Elem(), func() { compare(changed) })
 		}
 	}

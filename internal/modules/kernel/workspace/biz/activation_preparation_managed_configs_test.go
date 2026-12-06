@@ -18,9 +18,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	payload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	"github.com/muidea/workorch/internal/pkg/workorchmanagedconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
 func preparationManagedHints(merge bool) payload.Payload {
@@ -174,7 +174,7 @@ func TestPreparationManagedConfigsProductionOriginalEvidenceReopenNoReplay(t *te
 			var calls atomic.Int32
 			installPreparationReadFixtures(t, owners, w.ID, "miss", &calls, nil)
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if err != nil {
 				t.Fatal(err)
@@ -278,7 +278,7 @@ func TestPreparationManagedConfigsAtomicCutsAndBindingDrift(t *testing.T) {
 				owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 2, persistFirst: scenario == "reply_lost"}
 			}
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			_, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if scenario == "revision_drift" && err != nil || scenario != "revision_drift" && err == nil {
 				t.Fatal("unexpected CAS result", err)

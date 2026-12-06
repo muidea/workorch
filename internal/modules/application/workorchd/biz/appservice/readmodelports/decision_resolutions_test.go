@@ -6,19 +6,19 @@ import (
 	"sync"
 	"testing"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 type fakeDecisionResolutionReader struct {
 	mu          sync.Mutex
-	items       map[common.TicketID]*decisionmodel.Resolution
-	scopedItems map[string]*decisionmodel.Resolution
+	items       map[common.TicketID]*governancemodel.Resolution
+	scopedItems map[string]*governancemodel.Resolution
 	calls       []common.TicketID
 	err         error
 }
 
-func (f *fakeDecisionResolutionReader) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func (f *fakeDecisionResolutionReader) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, ticketID)
 	f.mu.Unlock()
@@ -40,11 +40,11 @@ func (f *fakeDecisionResolutionReader) GetByTicketID(ctx context.Context, ticket
 
 func TestResolutionsForTicketsReadsOnlyResolvedTickets(t *testing.T) {
 	reader := &fakeDecisionResolutionReader{
-		items: map[common.TicketID]*decisionmodel.Resolution{
+		items: map[common.TicketID]*governancemodel.Resolution{
 			"ticket-1": {ID: "resolution-1", TicketID: "ticket-1"},
 		},
 	}
-	items := []*decisionmodel.Ticket{
+	items := []*governancemodel.Ticket{
 		{ID: "ticket-1", State: common.DecisionTicketStateResolved},
 		{ID: "ticket-2", State: common.DecisionTicketStateOpen},
 		nil,
@@ -63,12 +63,12 @@ func TestResolutionsForTicketsReadsOnlyResolvedTickets(t *testing.T) {
 }
 
 func TestResolutionsForTicketsScopesDuplicateTicketIDs(t *testing.T) {
-	items := []*decisionmodel.Ticket{
+	items := []*governancemodel.Ticket{
 		{ID: "ticket-shared", WorkspaceID: "ws-a", State: common.DecisionTicketStateResolved},
 		{ID: "ticket-shared", WorkspaceID: "ws-b", State: common.DecisionTicketStateResolved},
 	}
 	reader := &fakeDecisionResolutionReader{
-		scopedItems: map[string]*decisionmodel.Resolution{
+		scopedItems: map[string]*governancemodel.Resolution{
 			"ws-a\x00ticket-shared": {ID: "resolution-a", TicketID: "ticket-shared"},
 			"ws-b\x00ticket-shared": {ID: "resolution-b", TicketID: "ticket-shared"},
 		},
@@ -86,7 +86,7 @@ func TestResolutionsForTicketsScopesDuplicateTicketIDs(t *testing.T) {
 func TestResolutionsForTicketsIgnoresMissingResolution(t *testing.T) {
 	reader := &fakeDecisionResolutionReader{}
 
-	got, err := ResolutionsForTickets(context.Background(), reader, []*decisionmodel.Ticket{
+	got, err := ResolutionsForTickets(context.Background(), reader, []*governancemodel.Ticket{
 		{ID: "ticket-missing", State: common.DecisionTicketStateResolved},
 	})
 	if err != nil {
@@ -101,7 +101,7 @@ func TestResolutionsForTicketsReturnsReaderError(t *testing.T) {
 	wantErr := errors.New("reader failed")
 	reader := &fakeDecisionResolutionReader{err: wantErr}
 
-	_, err := ResolutionsForTickets(context.Background(), reader, []*decisionmodel.Ticket{
+	_, err := ResolutionsForTickets(context.Background(), reader, []*governancemodel.Ticket{
 		{ID: "ticket-1", State: common.DecisionTicketStateResolved},
 	})
 	if !errors.Is(err, wantErr) {
@@ -110,7 +110,7 @@ func TestResolutionsForTicketsReturnsReaderError(t *testing.T) {
 }
 
 func TestResolutionsForTicketsAllowsNilReader(t *testing.T) {
-	got, err := ResolutionsForTickets(context.Background(), nil, []*decisionmodel.Ticket{
+	got, err := ResolutionsForTickets(context.Background(), nil, []*governancemodel.Ticket{
 		{ID: "ticket-1", State: common.DecisionTicketStateResolved},
 	})
 	if err != nil {

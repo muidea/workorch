@@ -5,15 +5,10 @@ import (
 	"testing"
 
 	cd "github.com/muidea/magicCommon/def"
-	approvalcommon "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/common"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
+	catalogcommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
 	eventstreamcommon "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/common"
-	mcpcommon "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/common"
-	memorycommon "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/common"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
-	skillcommon "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/common"
-	soulcommon "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/common"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	orchestratorcommon "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/common"
 	workspacecommon "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/common"
@@ -24,18 +19,13 @@ func TestRepositoryConsumerIDsMatchOwnerModuleIDs(t *testing.T) {
 		consumer RepositoryConsumerID
 		moduleID string
 	}{
+		{consumer: repositoryConsumerCatalog, moduleID: catalogcommon.ModuleID},
 		{consumer: repositoryConsumerWorkspace, moduleID: workspacecommon.ModuleID},
-		{consumer: repositoryConsumerDecision, moduleID: decisioncommon.ModuleID},
-		{consumer: repositoryConsumerApproval, moduleID: approvalcommon.ModuleID},
 		{consumer: repositoryConsumerEventStream, moduleID: eventstreamcommon.ModuleID},
 		{consumer: repositoryConsumerGovernance, moduleID: governancecommon.ModuleID},
-		{consumer: repositoryConsumerMCP, moduleID: mcpcommon.ModuleID},
-		{consumer: repositoryConsumerMemory, moduleID: memorycommon.ModuleID},
 		{consumer: repositoryConsumerOrchestrator, moduleID: orchestratorcommon.ModuleID},
 		{consumer: repositoryConsumerResult, moduleID: resultcommon.ModuleID},
 		{consumer: repositoryConsumerRun, moduleID: runcommon.ModuleID},
-		{consumer: repositoryConsumerSkill, moduleID: skillcommon.ModuleID},
-		{consumer: repositoryConsumerSoul, moduleID: soulcommon.ModuleID},
 	}
 
 	for _, test := range tests {
@@ -50,18 +40,13 @@ func TestRepositoryConsumerFamilyMatrixIsExact(t *testing.T) {
 		consumer RepositoryConsumerID
 		family   repositoryFamily
 	}{
+		{consumer: repositoryConsumerCatalog, family: repositoryFamilyCatalog},
 		{consumer: repositoryConsumerWorkspace, family: repositoryFamilyWorkspace},
-		{consumer: repositoryConsumerDecision, family: repositoryFamilyDecision},
-		{consumer: repositoryConsumerApproval, family: repositoryFamilyApproval},
 		{consumer: repositoryConsumerEventStream, family: repositoryFamilyEventStream},
 		{consumer: repositoryConsumerGovernance, family: repositoryFamilyGovernance},
-		{consumer: repositoryConsumerMCP, family: repositoryFamilyMCP},
-		{consumer: repositoryConsumerMemory, family: repositoryFamilyMemory},
 		{consumer: repositoryConsumerOrchestrator, family: repositoryFamilyOrchestrator},
 		{consumer: repositoryConsumerResult, family: repositoryFamilyResult},
 		{consumer: repositoryConsumerRun, family: repositoryFamilyRun},
-		{consumer: repositoryConsumerSkill, family: repositoryFamilySkill},
-		{consumer: repositoryConsumerSoul, family: repositoryFamilySoul},
 	}
 
 	for _, consumerBinding := range bindings {
@@ -96,29 +81,20 @@ func TestRepositoryResolversRejectSiblingConsumerBeforeProviderLookup(t *testing
 		family   repositoryFamily
 		resolve  func(RepositoryConsumerID) *cd.Error
 	}{
-		{name: "workspace", consumer: repositoryConsumerDecision, family: repositoryFamilyWorkspace, resolve: func(consumer RepositoryConsumerID) *cd.Error {
+		{name: "catalog", consumer: repositoryConsumerWorkspace, family: repositoryFamilyCatalog, resolve: func(consumer RepositoryConsumerID) *cd.Error {
+			_, err := ResolveCatalogRepositories(consumer)
+			return err
+		}},
+		{name: "workspace", consumer: repositoryConsumerGovernance, family: repositoryFamilyWorkspace, resolve: func(consumer RepositoryConsumerID) *cd.Error {
 			_, err := ResolveWorkspaceRepositories(consumer)
-			return err
-		}},
-		{name: "decision", consumer: repositoryConsumerApproval, family: repositoryFamilyDecision, resolve: func(consumer RepositoryConsumerID) *cd.Error {
-			_, err := ResolveDecisionRepositories(consumer)
-			return err
-		}},
-		{name: "approval", consumer: repositoryConsumerEventStream, family: repositoryFamilyApproval, resolve: func(consumer RepositoryConsumerID) *cd.Error {
-			_, err := ResolveApprovalRepositories(consumer)
 			return err
 		}},
 		{name: "eventstream", consumer: repositoryConsumerGovernance, family: repositoryFamilyEventStream, resolve: func(consumer RepositoryConsumerID) *cd.Error {
 			_, err := ResolveEventStreamRepositories(consumer)
 			return err
 		}},
-		{name: "governance", consumer: repositoryConsumerMCP, family: repositoryFamilyGovernance, resolve: func(consumer RepositoryConsumerID) *cd.Error {
+		{name: "governance", consumer: repositoryConsumerCatalog, family: repositoryFamilyGovernance, resolve: func(consumer RepositoryConsumerID) *cd.Error {
 			_, err := ResolveGovernanceRepositories(consumer)
-			return err
-		}},
-		{name: "mcp", consumer: repositoryConsumerMemory, family: repositoryFamilyMCP, resolve: func(consumer RepositoryConsumerID) *cd.Error { _, err := ResolveMCPRepositories(consumer); return err }},
-		{name: "memory", consumer: repositoryConsumerOrchestrator, family: repositoryFamilyMemory, resolve: func(consumer RepositoryConsumerID) *cd.Error {
-			_, err := ResolveMemoryRepositories(consumer)
 			return err
 		}},
 		{name: "orchestrator", consumer: repositoryConsumerResult, family: repositoryFamilyOrchestrator, resolve: func(consumer RepositoryConsumerID) *cd.Error {
@@ -129,12 +105,7 @@ func TestRepositoryResolversRejectSiblingConsumerBeforeProviderLookup(t *testing
 			_, err := ResolveResultRepositories(consumer)
 			return err
 		}},
-		{name: "run", consumer: repositoryConsumerSkill, family: repositoryFamilyRun, resolve: func(consumer RepositoryConsumerID) *cd.Error { _, err := ResolveRunRepositories(consumer); return err }},
-		{name: "skill", consumer: repositoryConsumerSoul, family: repositoryFamilySkill, resolve: func(consumer RepositoryConsumerID) *cd.Error {
-			_, err := ResolveSkillRepositories(consumer)
-			return err
-		}},
-		{name: "soul", consumer: repositoryConsumerWorkspace, family: repositoryFamilySoul, resolve: func(consumer RepositoryConsumerID) *cd.Error { _, err := ResolveSoulRepositories(consumer); return err }},
+		{name: "run", consumer: repositoryConsumerCatalog, family: repositoryFamilyRun, resolve: func(consumer RepositoryConsumerID) *cd.Error { _, err := ResolveRunRepositories(consumer); return err }},
 	}
 
 	for _, test := range tests {

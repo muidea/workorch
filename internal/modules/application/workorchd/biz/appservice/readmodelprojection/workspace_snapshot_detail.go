@@ -8,7 +8,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -392,13 +392,13 @@ func projectMemoryRecallTraceView(item projectioncontract.MemoryRecallTrace) pro
 	item.ExcludedMemoryIDs = compactStringSlice(item.ExcludedMemoryIDs, workspaceSnapshotTraceSliceLimit)
 	item.RetrievedMemoryIDs = compactStringSlice(item.RetrievedMemoryIDs, workspaceSnapshotTraceSliceLimit)
 	if len(item.SelectionScores) > workspaceSnapshotTraceSliceLimit {
-		item.SelectionScores = append([]workorchmemorycontract.RecallSelectionScore(nil), item.SelectionScores[:workspaceSnapshotTraceSliceLimit]...)
+		item.SelectionScores = append([]workorchgovernancecontract.RecallSelectionScore(nil), item.SelectionScores[:workspaceSnapshotTraceSliceLimit]...)
 	}
 	for idx := range item.SelectionScores {
 		item.SelectionScores[idx].Reason = trimTraceString(item.SelectionScores[idx].Reason)
 	}
 	if len(item.RetrievedMemoryHits) > workspaceSnapshotTraceSliceLimit {
-		item.RetrievedMemoryHits = append([]workorchmemorycontract.RecallHit(nil), item.RetrievedMemoryHits[:workspaceSnapshotTraceSliceLimit]...)
+		item.RetrievedMemoryHits = append([]workorchgovernancecontract.RecallHit(nil), item.RetrievedMemoryHits[:workspaceSnapshotTraceSliceLimit]...)
 	}
 	for idx := range item.RetrievedMemoryHits {
 		item.RetrievedMemoryHits[idx].Summary = trimTraceString(item.RetrievedMemoryHits[idx].Summary)

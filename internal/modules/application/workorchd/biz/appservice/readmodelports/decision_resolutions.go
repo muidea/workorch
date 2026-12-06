@@ -6,17 +6,17 @@ import (
 	"sync"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-func ResolutionsForTickets(ctx context.Context, reader readmodelcore.DecisionResolutionReader, items []*decisionmodel.Ticket) (map[string]*decisionmodel.Resolution, error) {
-	ret := make(map[string]*decisionmodel.Resolution)
+func ResolutionsForTickets(ctx context.Context, reader readmodelcore.DecisionResolutionReader, items []*governancemodel.Ticket) (map[string]*governancemodel.Resolution, error) {
+	ret := make(map[string]*governancemodel.Resolution)
 	if reader == nil || len(items) == 0 {
 		return ret, nil
 	}
 	var mu sync.Mutex
-	err := readmodelcore.RunTasks(resolvedTicketTasks(items, func(item *decisionmodel.Ticket) func() error {
+	err := readmodelcore.RunTasks(resolvedTicketTasks(items, func(item *governancemodel.Ticket) func() error {
 		return func() error {
 			resolutionCtx := common.ContextWithRuntimeWorkspaceID(ctx, item.WorkspaceID)
 			resolution, err := reader.GetByTicketID(resolutionCtx, item.ID)
@@ -38,14 +38,14 @@ func ResolutionsForTickets(ctx context.Context, reader readmodelcore.DecisionRes
 	return ret, nil
 }
 
-func decisionResolutionMapKey(item *decisionmodel.Ticket) string {
+func decisionResolutionMapKey(item *governancemodel.Ticket) string {
 	if item == nil {
 		return ""
 	}
 	return string(item.WorkspaceID) + "\x00" + string(item.ID)
 }
 
-func resolvedTicketTasks(items []*decisionmodel.Ticket, build func(*decisionmodel.Ticket) func() error) []func() error {
+func resolvedTicketTasks(items []*governancemodel.Ticket, build func(*governancemodel.Ticket) func() error) []func() error {
 	if len(items) == 0 || build == nil {
 		return nil
 	}

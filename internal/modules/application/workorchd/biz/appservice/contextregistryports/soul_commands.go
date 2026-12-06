@@ -2,60 +2,54 @@ package contextregistryports
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
+	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-const (
-	soulReadPageLimit = 100
-	soulReadMaxPages  = 1000
-	soulReadMaxItems  = 100000
-)
-
-func CreateSoul(ctx context.Context, hub magicevent.Hub, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
+func CreateSoul(ctx context.Context, hub magicevent.Hub, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
 	if hub == nil {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	event := magicevent.NewEventWithContext(soulevents.TopicSoulCommandCreate, sourceModule, soulevents.CommandDestination, magicevent.NewHeader(), ctx, soulevents.CreateSoulCommand(soulCommandFromMutation(cmd)))
 	ownerevent.BindLane(event, soulevents.Contracts(), soulevents.TopicSoulCommandCreate, "soul", cmd.ID, "", "", "")
 	result, err := ownerevent.Result[soulevents.CreateSoulResult](hub.Send(event), soulevents.TopicSoulCommandCreate)
 	if err != nil {
-		return workorchmanagementcontract.Soul{}, err
+		return workorchdefinitioncontract.Soul{}, err
 	}
 	return soulFromRecord(result.Soul)
 }
 
-func UpdateSoul(ctx context.Context, hub magicevent.Hub, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
+func UpdateSoul(ctx context.Context, hub magicevent.Hub, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
 	if hub == nil {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	event := magicevent.NewEventWithContext(soulevents.TopicSoulCommandUpdate, sourceModule, soulevents.CommandDestination, magicevent.NewHeader(), ctx, soulevents.UpdateSoulCommand(soulCommandFromMutation(cmd)))
 	ownerevent.BindLane(event, soulevents.Contracts(), soulevents.TopicSoulCommandUpdate, "soul", cmd.ID, "", "", "")
 	result, err := ownerevent.Result[soulevents.UpdateSoulResult](hub.Send(event), soulevents.TopicSoulCommandUpdate)
 	if err != nil {
-		return workorchmanagementcontract.Soul{}, err
+		return workorchdefinitioncontract.Soul{}, err
 	}
 	return soulFromRecord(result.Soul)
 }
 
-func UpdateSoulByID(ctx context.Context, hub magicevent.Hub, soulID string, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
+func UpdateSoulByID(ctx context.Context, hub magicevent.Hub, soulID string, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
 	soulID = strings.TrimSpace(soulID)
 	cmd.ID = strings.TrimSpace(cmd.ID)
 	if soulID == "" {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	if cmd.ID != "" && cmd.ID != soulID {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	cmd.ID = soulID
 	return UpdateSoul(ctx, hub, cmd)
@@ -78,66 +72,72 @@ func DeleteSoul(ctx context.Context, hub magicevent.Hub, soulID string) error {
 	return nil
 }
 
-func ReadSoul(ctx context.Context, hub magicevent.Hub, soulID string) (workorchmanagementcontract.Soul, error) {
+func ReadSoul(ctx context.Context, hub magicevent.Hub, soulID string) (workorchdefinitioncontract.Soul, error) {
 	if hub == nil {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(soulevents.TopicSoulCommandGet, sourceModule, soulevents.CommandDestination, magicevent.NewHeader(), ctx, soulevents.GetSoulCommand{SoulID: common.SoulID(soulID)})
-	ownerevent.BindLane(event, soulevents.Contracts(), soulevents.TopicSoulCommandGet, "soul", soulID, "", "", "")
-	result, err := ownerevent.Result[soulevents.GetSoulResult](hub.Send(event), soulevents.TopicSoulCommandGet)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
-		return workorchmanagementcontract.Soul{}, err
+		return workorchdefinitioncontract.Soul{}, err
 	}
-	return soulFromRecord(result.Soul)
+	if views.Catalog == nil {
+		return workorchdefinitioncontract.Soul{}, common.ErrNotFound
+	}
+	item, err := views.Catalog.GetSoul(ctx, common.SoulID(soulID))
+	if err != nil {
+		return workorchdefinitioncontract.Soul{}, err
+	}
+	return soulFromReadRecord(item), nil
 }
 
 func ReadSoulRecord(ctx context.Context, hub magicevent.Hub, soulID common.SoulID) (*soulmodel.Soul, error) {
 	return ownerreadports.ReadSoulByOwnerCommand(ctx, hub, soulID)
 }
 
-func ListSouls(ctx context.Context, hub magicevent.Hub) ([]workorchmanagementcontract.Soul, error) {
+func ListSouls(ctx context.Context, hub magicevent.Hub) ([]workorchdefinitioncontract.Soul, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	ret := make([]workorchmanagementcontract.Soul, 0)
-	var cursor common.SoulID
-	seen := make(map[common.SoulID]struct{})
-	for page := 0; page < soulReadMaxPages; page++ {
-		event := magicevent.NewEventWithContext(soulevents.TopicSoulCommandList, sourceModule, soulevents.CommandDestination, magicevent.NewHeader(), ctx, soulevents.ListSoulsCommand{CursorAfterID: cursor, Limit: soulReadPageLimit})
-		ownerevent.BindLane(event, soulevents.Contracts(), soulevents.TopicSoulCommandList, "soul", "all", "", "", "")
-		result, err := ownerevent.Result[soulevents.ListSoulsResult](hub.Send(event), soulevents.TopicSoulCommandList)
-		if err != nil {
-			return nil, err
-		}
-		if len(result.Souls) > soulReadPageLimit || len(ret)+len(result.Souls) > soulReadMaxItems {
-			return nil, common.ErrConflict
-		}
-		previous := cursor
-		for _, item := range result.Souls {
-			if item == nil || item.ID == "" || (previous != "" && item.ID <= previous) {
-				return nil, common.ErrConflict
-			}
-			ret = append(ret, contextregistrycore.MapSoul(item))
-			previous = item.ID
-		}
-		if result.NextCursor == "" {
-			return ret, nil
-		}
-		if len(result.Souls) == 0 || result.NextCursor != result.Souls[len(result.Souls)-1].ID || result.NextCursor <= cursor {
-			return nil, common.ErrConflict
-		}
-		if _, duplicate := seen[result.NextCursor]; duplicate {
-			return nil, common.ErrConflict
-		}
-		seen[result.NextCursor] = struct{}{}
-		cursor = result.NextCursor
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("%w: Soul owner pagination exceeded %d pages", common.ErrConflict, soulReadMaxPages)
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Catalog.ListSouls(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ret := make([]workorchdefinitioncontract.Soul, 0, len(items))
+	for _, item := range items {
+		ret = append(ret, soulFromReadRecord(item))
+	}
+	return ret, nil
 }
 
-func soulFromRecord(item *soulmodel.Soul) (workorchmanagementcontract.Soul, error) {
+func soulFromReadRecord(item workorchprojectioncontract.SoulRecord) workorchdefinitioncontract.Soul {
+	cloned := item.Clone()
+	return workorchdefinitioncontract.Soul{
+		ID:                          string(cloned.ID),
+		Revision:                    cloned.Revision,
+		ContentHash:                 cloned.ContentHash,
+		SourceProvenance:            cloned.SourceProvenance,
+		Name:                        cloned.Name,
+		Description:                 cloned.Description,
+		BusinessDomains:             cloned.BusinessDomains,
+		SoulMD:                      cloned.SoulMD,
+		AllowedSkillRefs:            cloned.AllowedSkillRefs,
+		AllowedMCPServerRefs:        cloned.AllowedMCPServerRefs,
+		AllowedCapabilityRefs:       cloned.AllowedCapabilityRefs,
+		AllowedCapabilityCategories: cloned.AllowedCapabilityCategories,
+		AllowedToolKinds:            cloned.AllowedToolKinds,
+	}
+}
+
+func soulFromRecord(item *soulmodel.Soul) (workorchdefinitioncontract.Soul, error) {
 	if item == nil {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	return contextregistrycore.MapSoul(item), nil
 }

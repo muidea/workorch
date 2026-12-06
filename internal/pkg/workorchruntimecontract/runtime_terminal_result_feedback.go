@@ -3,8 +3,6 @@ package workorchruntimecontract
 import (
 	"fmt"
 	"strings"
-
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 )
 
 // runtimeCompleteResultFeedback 仅描述已裁决终态事实，不重新验收、不选择后继或重试。
@@ -14,7 +12,7 @@ func runtimeCompleteResultFeedback(item *RuntimeTerminalResultMaterial, source R
 	if closeout == nil {
 		return
 	}
-	var assessmentItems []workorchresultcontract.DoDAssessmentItem
+	var assessmentItems []DoDAssessmentItem
 	for _, outcome := range closeout.RequirementOutcomes {
 		for _, coverage := range source.Facts.Coverage {
 			if coverage.ID != outcome.CoverageWorkItemID || (coverage.SourceScope != "" && coverage.SourceScope != "dodItem") {
@@ -24,7 +22,7 @@ func runtimeCompleteResultFeedback(item *RuntimeTerminalResultMaterial, source R
 			if text == "" {
 				text = outcome.RequirementRef
 			}
-			assessment := workorchresultcontract.DoDAssessmentItem{
+			assessment := DoDAssessmentItem{
 				Item: text, State: string(outcome.AssessmentState), SourceNote: outcome.RequirementRef,
 				EvidenceRefs: append([]string(nil), outcome.AcceptedEvidenceRefs...), FailureReason: outcome.AssessmentReasonCode,
 			}
@@ -33,7 +31,7 @@ func runtimeCompleteResultFeedback(item *RuntimeTerminalResultMaterial, source R
 			}
 			assessmentItems = append(assessmentItems, assessment)
 			for _, obligation := range outcome.SourceObligations {
-				assessmentItems = append(assessmentItems, workorchresultcontract.DoDAssessmentItem{
+				assessmentItems = append(assessmentItems, DoDAssessmentItem{
 					Item: obligation.Check.Criterion, State: string(obligation.AssessmentState),
 					SourceNote:   runtimeTerminalSourceObligationNote(closeout.SourceObligations, obligation.Check),
 					EvidenceRefs: append([]string(nil), obligation.AcceptedEvidenceRefs...), FailureReason: obligation.AssessmentReasonCode,

@@ -10,7 +10,6 @@ import (
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -62,7 +61,7 @@ func TestMemoryOrchestratorPurgeReceiptCountsOrphansAndPreservesSameRunOtherWork
 		t.Fatal(err)
 	}
 
-	scope := persistMemoryOrchestratorFence(t, owner, workspaceID, deletioncontract.ModePurge)
+	scope := persistMemoryOrchestratorFence(t, owner, workspaceID, runtimecontract.WorkspaceDeletionModePurge)
 	receipt, err := owner.WorkspacePurger().PurgeWorkspaceEvidence(targetCtx, scope)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +194,7 @@ func TestMemoryOrchestratorRetainFenceHidesQueriesAndRejectsScopeSpoof(t *testin
 			t.Fatalf("%s immutable Run scope spoof = %v, want conflict", name, err)
 		}
 	}
-	persistMemoryOrchestratorFence(t, owner, workspaceID, deletioncontract.ModeRetain)
+	persistMemoryOrchestratorFence(t, owner, workspaceID, runtimecontract.WorkspaceDeletionModeRetain)
 
 	if _, err := owner.ToolCalls().Get(bound, tool.ID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("retained tool query = %v, want not found", err)
@@ -241,9 +240,9 @@ func TestMemoryOrchestratorRetainFenceHidesQueriesAndRejectsScopeSpoof(t *testin
 	}
 }
 
-func persistMemoryOrchestratorFence(t *testing.T, owner repository.OrchestratorEvidenceOwnerRepositories, workspaceID common.WorkspaceID, mode deletioncontract.Mode) deletioncontract.Scope {
+func persistMemoryOrchestratorFence(t *testing.T, owner repository.OrchestratorEvidenceOwnerRepositories, workspaceID common.WorkspaceID, mode runtimecontract.WorkspaceDeletionMode) runtimecontract.WorkspaceDeletionScope {
 	t.Helper()
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: workspaceID, DeletionID: "delete-" + string(workspaceID), DeletionGeneration: 1,
 		DataDispositionIntent: mode, WorkspaceIntentHash: "workspace-intent-hash", RunDrainingRevision: 1,
 	}
@@ -257,16 +256,16 @@ func persistMemoryOrchestratorFence(t *testing.T, owner repository.OrchestratorE
 	if err := owner.WorkspaceDeletions().Create(context.Background(), quiescing); err != nil {
 		t.Fatal(err)
 	}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: workspaceID, DeletionID: intent.DeletionID, DeletionGeneration: 1, DataDispositionIntent: mode,
 		WorkspaceIntentHash: intent.WorkspaceIntentHash, RunDrainingRevision: 1, OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	quiesced := orchestratormodel.CloneWorkspaceDeletion(quiescing)
 	quiesced.Phase, quiesced.Revision = orchestratormodel.WorkspaceDeletionPhaseQuiesced, 2
 	quiesced.QuiescenceToken, quiesced.QuiescenceID = &token, token.QuiescenceID
-	quiesced.RequestHash = deletioncontract.StableRequestHash(quiesced.Scope())
+	quiesced.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(quiesced.Scope())
 	if err := owner.WorkspaceDeletions().CompareAndSwap(context.Background(), quiesced, 1); err != nil {
 		t.Fatal(err)
 	}

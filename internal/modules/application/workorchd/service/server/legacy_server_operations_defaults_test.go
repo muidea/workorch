@@ -5,7 +5,7 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 // newDefaultApplicationOperations is retained for standalone/test server
@@ -94,7 +94,7 @@ func newDefaultApplicationOperations() applicationOperations {
 	operations.readConfiguration = defaultReadConfiguration
 	operations.updateServerConfiguration = appservice.UpdateServerConfiguration
 	operations.updateRuntimeConfiguration = appservice.UpdateRuntimeConfiguration
-	operations.updateLLMConfiguration = func(_ context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchconfigurationcontract.ServiceConfiguration, error) {
+	operations.updateLLMConfiguration = func(_ context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchprojectioncontract.ServiceConfiguration, error) {
 		return appservice.UpdateLLMConfiguration(cmd)
 	}
 	operations.updateWebSearchConfiguration = appservice.UpdateWebSearchConfiguration

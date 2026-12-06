@@ -6,15 +6,15 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type RunApprovals struct {
 	Items            []projectioncontract.Approval
-	SelectedApproval *approvalmodel.Approval
+	SelectedApproval *governancemodel.Approval
 }
 
 func ApprovalsForRun(ctx context.Context, approvals readmodelcore.ApprovalReader, traces readmodelcore.AutoGovernanceTraceReader, run *runmodel.Run) (RunApprovals, error) {
@@ -47,7 +47,7 @@ func ApprovalsForRun(ctx context.Context, approvals readmodelcore.ApprovalReader
 	return ret, nil
 }
 
-func ApprovalsForWorkspaceItems(ctx context.Context, traces readmodelcore.AutoGovernanceTraceReader, workspaceID common.WorkspaceID, items []*approvalmodel.Approval) ([]projectioncontract.Approval, error) {
+func ApprovalsForWorkspaceItems(ctx context.Context, traces readmodelcore.AutoGovernanceTraceReader, workspaceID common.WorkspaceID, items []*governancemodel.Approval) ([]projectioncontract.Approval, error) {
 	ret := make([]projectioncontract.Approval, 0, len(items))
 	for _, item := range items {
 		if item == nil || item.WorkspaceID != workspaceID {

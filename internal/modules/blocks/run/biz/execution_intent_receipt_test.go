@@ -24,7 +24,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -344,7 +343,7 @@ func TestExecutionReceiptQueryIncludesRetiredHistoryWithoutChangingVisibility(t 
 	if err := repos.Runs().CompareAndSwap(ctx, item, item.Revision); err != nil {
 		t.Fatal(err)
 	}
-	fence, err := repos.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{WorkspaceID: item.WorkspaceID, DeletionID: "delete-receipt", DeletionGeneration: 1, DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "intent:receipt"})
+	fence, err := repos.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{WorkspaceID: item.WorkspaceID, DeletionID: "delete-receipt", DeletionGeneration: 1, DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "intent:receipt"})
 	if err != nil {
 		t.Fatal(err)
 	}

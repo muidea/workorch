@@ -32,7 +32,7 @@ func assertRuntimeFactsCompiler(t testing.TB, f RuntimeFacts, s *runtimeSemantic
 
 func TestFactsCatalogCompilerPreservesCollectionRulesAndRawDrift(t *testing.T) {
 	a := runtimeOwnerCatalogSurfaceReuseFixture(false)
-	b := cloneRuntimeOperationAdmissibilityRaw(a)
+	b := genCloneRuntimeOperationAdmissibility(a)
 	b.PrerequisiteID = "second-prerequisite-same-owner"
 	b.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(b)
 	s := newRuntimeSemanticValidationSession()
@@ -53,7 +53,7 @@ func TestFactsCatalogCompilerPreservesCollectionRulesAndRawDrift(t *testing.T) {
 		},
 		func(v *RuntimeOperationAdmissibility) { v.ObservedRevision = "another current revision" },
 	} {
-		changed := cloneRuntimeOperationAdmissibilityRaw(a)
+		changed := genCloneRuntimeOperationAdmissibility(a)
 		mutate(&changed)
 		_, got := compileRuntimeFactsCatalogsInSession([]RuntimeOperationAdmissibility{changed}, s)
 		want := referenceRuntimeFactsCatalogCollectionBeforeCompilation([]RuntimeOperationAdmissibility{changed})
@@ -144,7 +144,7 @@ func TestFormalCatalogConsumptionStillAdmitsChangedInputs(t *testing.T) {
 	}
 	for _, arm := range []string{"body", "rehashed", "duplicate", "scope"} {
 		t.Run(arm, func(t *testing.T) {
-			changed := cloneRuntimeOperationAdmissibilityRaw(original)
+			changed := genCloneRuntimeOperationAdmissibility(original)
 			values := []RuntimeOperationAdmissibility{changed}
 			switch arm {
 			case "body", "rehashed":

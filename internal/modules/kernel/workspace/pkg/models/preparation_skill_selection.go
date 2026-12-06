@@ -9,7 +9,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
 	"github.com/muidea/workorch/internal/pkg/skillselection"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const PreparationSkillSelectionVersion = "workorch-preparation-skill-selection-compilation/v1"
@@ -24,8 +24,8 @@ type PreparationSkillSelectionDefinition struct {
 }
 
 type PreparationSelectedSkill struct {
-	Content                       workorchskillcontract.Content
-	Provenance                    workorchskillcontract.Provenance
+	Content                       workorchgovernancecontract.Content
+	Provenance                    workorchgovernancecontract.Provenance
 	SourceSkillID, ObservedStatus string
 }
 
@@ -174,12 +174,12 @@ func CompilePreparationSkillSelection(d PreparationSkillSelectionDefinition, reg
 			if err != nil {
 				return fail("metadata_conflict")
 			}
-			id, scope, ws := "skillhub:global:"+item.SkillID, workorchskillcontract.ScopeGlobal, common.WorkspaceID("")
+			id, scope, ws := "skillhub:global:"+item.SkillID, workorchgovernancecontract.ScopeGlobal, common.WorkspaceID("")
 			if !global {
-				id, scope, ws = "skillhub:workspace:"+string(d.WorkspaceID)+":"+item.SkillID, workorchskillcontract.ScopeWorkspace, d.WorkspaceID
+				id, scope, ws = "skillhub:workspace:"+string(d.WorkspaceID)+":"+item.SkillID, workorchgovernancecontract.ScopeWorkspace, d.WorkspaceID
 			}
-			content := workorchskillcontract.Content{ID: id, Name: first(metadata.Name, item.SkillID), Version: first(metadata.Version, item.LocalVersion, item.Version), Description: first(metadata.Description, item.Message), Instruction: string(file.Raw), TriggerRules: slices.Clone(metadata.TriggerRules), ReferenceRefs: slices.Clone(metadata.ReferenceRefs), RequiredToolKinds: slices.Clone(metadata.RequiredToolKinds), RequiredMCPServerRefs: slices.Clone(metadata.RequiredMCPServerRefs), RequiredCapabilityRefs: slices.Clone(metadata.RequiredCapabilityRefs), Constraints: slices.Clone(metadata.Constraints)}
-			materials = append(materials, PreparationSelectedSkill{Content: content, Provenance: workorchskillcontract.Provenance{Source: workorchskillcontract.SourceSkillHub, Scope: scope, WorkspaceID: ws, ContentHash: workorchskillcontract.StableContentHash(content)}, SourceSkillID: item.SkillID, ObservedStatus: item.Status})
+			content := workorchgovernancecontract.Content{ID: id, Name: first(metadata.Name, item.SkillID), Version: first(metadata.Version, item.LocalVersion, item.Version), Description: first(metadata.Description, item.Message), Instruction: string(file.Raw), TriggerRules: slices.Clone(metadata.TriggerRules), ReferenceRefs: slices.Clone(metadata.ReferenceRefs), RequiredToolKinds: slices.Clone(metadata.RequiredToolKinds), RequiredMCPServerRefs: slices.Clone(metadata.RequiredMCPServerRefs), RequiredCapabilityRefs: slices.Clone(metadata.RequiredCapabilityRefs), Constraints: slices.Clone(metadata.Constraints)}
+			materials = append(materials, PreparationSelectedSkill{Content: content, Provenance: workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceSkillHub, Scope: scope, WorkspaceID: ws, ContentHash: workorchgovernancecontract.StableContentHash(content)}, SourceSkillID: item.SkillID, ObservedStatus: item.Status})
 		}
 	}
 	s.Catalog = make([]skillselection.Candidate, 0, len(materials))

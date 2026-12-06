@@ -13,6 +13,9 @@ import (
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -29,21 +32,34 @@ func (modelSelectionTransportBackend) ProjectionEvents() port.WorkspaceProjectio
 	return nil
 }
 
-func TestModelSelectionFlowMatchesEmbeddedAndRemoteBackends(t *testing.T) {
-	options := []port.ChatModelTargetOption{
-		{ProviderID: "ai-proxy", ModelID: "model-a", DisplayName: "model-a", CapabilityReady: true, Source: "catalog"},
-		{ProviderID: "ai-proxy", ModelID: "model-b", DisplayName: "model-b", CapabilityReady: true, Source: "catalog"},
-	}
+type stubTUIConfigReadView struct {
+	projectioncontract.ApplicationReadView
+	cfg projectioncontract.ServiceConfiguration
+}
 
+func (s stubTUIConfigReadView) GetConfiguration(context.Context) (projectioncontract.ServiceConfiguration, error) {
+	return s.cfg.Clone(), nil
+}
+
+func TestModelSelectionFlowMatchesEmbeddedAndRemoteBackends(t *testing.T) {
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(context.Background()) })
-	observer := magicevent.NewSimpleObserver(workorchdevents.CommandDestination, hub)
-	observer.Subscribe(workorchdevents.TopicCLIConfigurationGet, func(_ magicevent.Event, result magicevent.Result) {
-		result.Set(workorchdevents.CLIConfigurationGetResult{Configuration: port.ServiceConfig{
-			DefaultChat:      runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "model-a"},
-			ChatModelTargets: options,
-		}}, nil)
+	workorchdeps.RegisterApplicationReadView(hub, stubTUIConfigReadView{
+		cfg: projectioncontract.ServiceConfiguration{
+			LLM: projectioncontract.LLMConfiguration{
+				DefaultChat: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "model-a"},
+				Catalog: workorchdefinitioncontract.ProviderCatalogSummary{
+					Source: "catalog",
+					Models: []workorchdefinitioncontract.ProviderModelDescriptorView{
+						{ProviderID: "ai-proxy", ModelID: "model-a", Operations: []string{workorchconfig.LLMOperationResponses}, CapabilityReady: true},
+						{ProviderID: "ai-proxy", ModelID: "model-b", Operations: []string{workorchconfig.LLMOperationResponses}, CapabilityReady: true},
+					},
+				},
+			},
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterApplicationReadView(hub) })
+	observer := magicevent.NewSimpleObserver(workorchdevents.CommandDestination, hub)
 	var embeddedTarget *runtimecontract.ProviderInferenceSelection
 	observer.Subscribe(workorchdevents.TopicCLIWorkspaceUpdateLLMSelection, func(event magicevent.Event, result magicevent.Result) {
 		command := event.Data().(workorchdevents.CLIWorkspaceUpdateLLMSelectionCommand)
@@ -54,7 +70,6 @@ func TestModelSelectionFlowMatchesEmbeddedAndRemoteBackends(t *testing.T) {
 		}}, nil)
 	})
 	t.Cleanup(func() {
-		observer.Unsubscribe(workorchdevents.TopicCLIConfigurationGet)
 		observer.Unsubscribe(workorchdevents.TopicCLIWorkspaceUpdateLLMSelection)
 	})
 

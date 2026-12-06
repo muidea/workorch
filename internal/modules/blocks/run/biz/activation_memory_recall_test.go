@@ -6,18 +6,17 @@ import (
 	"testing"
 	"time"
 
-	memorybiz "github.com/muidea/workorch/internal/modules/blocks/memory/biz"
-
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	memorymodule "github.com/muidea/workorch/internal/modules/blocks/memory"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	catalogmodule "github.com/muidea/workorch/internal/modules/blocks/catalog"
+	catalogbiz "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -27,34 +26,34 @@ func TestPublishRuntimeActivationMemoryRecallUsesTypedMemoryOwnerCommand(t *test
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	biz := &Biz{Base: basebiz.New(ModuleID, hub, nil)}
 
-	received := make(chan memoryevents.UpsertMemoryRecallTraceCommand, 1)
+	received := make(chan catalogevents.UpsertMemoryRecallTraceCommand, 1)
 	observerID := "/run/consumers/activation-memory-recall-test"
 	// The production command is addressed to the memory owner.  Keep the
 	// observer's logical ID local to the test, but match the concrete owner
 	// destination so this regression exercises the same typed EventHub route
 	// as the real handoff.
-	observer := magicevent.NewSimpleObserverWithMatchID(observerID, memoryevents.CommandDestination, hub)
-	observer.Subscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert, func(event magicevent.Event, result magicevent.Result) {
-		if command, ok := event.Data().(memoryevents.UpsertMemoryRecallTraceCommand); ok {
+	observer := magicevent.NewSimpleObserverWithMatchID(observerID, catalogevents.CommandDestination, hub)
+	observer.Subscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert, func(event magicevent.Event, result magicevent.Result) {
+		if command, ok := event.Data().(catalogevents.UpsertMemoryRecallTraceCommand); ok {
 			received <- command
 		}
 		if result != nil {
-			command := event.Data().(memoryevents.UpsertMemoryRecallTraceCommand)
-			result.Set(memoryevents.UpsertMemoryRecallTraceResult{
+			command := event.Data().(catalogevents.UpsertMemoryRecallTraceCommand)
+			result.Set(catalogevents.UpsertMemoryRecallTraceResult{
 				WorkspaceID: command.WorkspaceID, RunID: command.RunID, TraceID: command.TraceID,
-				Disposition: memoryevents.MemoryRecallTraceRecorded,
+				Disposition: catalogevents.MemoryRecallTraceRecorded,
 			}, nil)
 		}
 	})
-	t.Cleanup(func() { observer.Unsubscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert) })
+	t.Cleanup(func() { observer.Unsubscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert) })
 
 	selection := testRuntimeMemorySelection("memory-activation", "selected project context", 0.91)
 	selection.CandidateMemoryIDs = append(selection.CandidateMemoryIDs, "memory-excluded")
 	selection.ExcludedMemoryIDs = []common.MemoryID{"memory-excluded"}
-	selection.SelectionScores = append(selection.SelectionScores, workorchmemorycontract.RecallSelectionScore{
+	selection.SelectionScores = append(selection.SelectionScores, workorchgovernancecontract.RecallSelectionScore{
 		ID: "memory-excluded", Score: 0, Reason: "excluded_type_quota",
 	})
-	selection.TypeQuota = []workorchmemorycontract.TypeQuotaEntry{{Type: "project_context", Quota: 1}}
+	selection.TypeQuota = []workorchgovernancecontract.TypeQuotaEntry{{Type: "project_context", Quota: 1}}
 	bootstrap := &runtimecontract.RuntimeBootstrap{Activation: runtimecontract.RuntimeActivationContext{
 		Memories:        []runtimecontract.RuntimeMemoryContext{{ID: "memory-activation", Summary: "selected project context", VectorScore: 0.91}},
 		MemorySelection: selection,
@@ -87,13 +86,13 @@ func TestRuntimeActivationMemoryRecallSkipsEmptySelection(t *testing.T) {
 	received := make(chan struct{}, 1)
 	observerID := "/run/consumers/activation-memory-recall-empty-test"
 	observer := magicevent.NewSimpleObserverWithMatchID(observerID, observerID, hub)
-	observer.Subscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert, func(_ magicevent.Event, result magicevent.Result) {
+	observer.Subscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert, func(_ magicevent.Event, result magicevent.Result) {
 		received <- struct{}{}
 		if result != nil {
-			result.Set(memoryevents.UpsertMemoryRecallTraceResult{}, nil)
+			result.Set(catalogevents.UpsertMemoryRecallTraceResult{}, nil)
 		}
 	})
-	t.Cleanup(func() { observer.Unsubscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert) })
+	t.Cleanup(func() { observer.Unsubscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert) })
 	biz.publishRuntimeActivationMemoryRecall(context.Background(), runtimeActivationMemoryRecall{
 		WorkspaceID: "ws-empty-memory", RunID: "run-empty-memory",
 		RuntimeBootstrap: &runtimecontract.RuntimeBootstrap{Activation: runtimecontract.RuntimeActivationContext{}},
@@ -110,10 +109,13 @@ func TestPublishRuntimeActivationMemoryRecallPersistsThroughMemoryOwner(t *testi
 	hub := magicevent.NewHub(16)
 	repositories := memoryrepo.NewMemoryOwnerRepositorySet()
 	traces := repositories.RecallTraces
-	memoryOwner := memorymodule.New()
-	if err := memoryOwner.Configure(memorybiz.Dependencies{
-		OwnerRepositories: repositories.OwnerRepositories(),
-		EventHub:          hub,
+	memoryOwner := catalogmodule.New()
+	if err := memoryOwner.Configure(catalogbiz.Dependencies{
+		Souls:       memoryrepo.NewSoulRepository(),
+		Skills:      memoryrepo.NewSkillRepository(),
+		MCPRegistry: memoryrepo.NewMCPRegistryRepository(),
+		MemoryOwner: repositories.OwnerRepositories(),
+		EventHub:    hub,
 	}); err != nil {
 		t.Fatalf("configure memory owner: %v", err)
 	}
@@ -149,10 +151,13 @@ func TestRuntimeActivationMemoryRecallReDrivesFromPersistedRunOnStartup(t *testi
 	hub := magicevent.NewHub(16)
 	repositories := memoryrepo.NewMemoryOwnerRepositorySet()
 	traces := repositories.RecallTraces
-	memoryOwner := memorymodule.New()
-	if err := memoryOwner.Configure(memorybiz.Dependencies{
-		OwnerRepositories: repositories.OwnerRepositories(),
-		EventHub:          hub,
+	memoryOwner := catalogmodule.New()
+	if err := memoryOwner.Configure(catalogbiz.Dependencies{
+		Souls:       memoryrepo.NewSoulRepository(),
+		Skills:      memoryrepo.NewSkillRepository(),
+		MCPRegistry: memoryrepo.NewMCPRegistryRepository(),
+		MemoryOwner: repositories.OwnerRepositories(),
+		EventHub:    hub,
 	}); err != nil {
 		t.Fatalf("configure memory owner: %v", err)
 	}
@@ -205,7 +210,7 @@ func TestRuntimeActivationMemoryRecallReDrivesFromPersistedRunOnStartup(t *testi
 	if err != nil {
 		t.Fatalf("replayed activation recall trace: %v", err)
 	}
-	if !memorymodel.SameMemoryRecallTrace(before, after) {
+	if !catalogmodel.SameMemoryRecallTrace(before, after) {
 		t.Fatalf("startup replay changed trace: before=%+v after=%+v", before, after)
 	}
 }
@@ -221,12 +226,12 @@ func TestActivationMemoryRecallObservabilityFailureDoesNotRollbackCommittedRun(t
 			installOwner: func(t *testing.T, hub magicevent.Hub) func() bool {
 				t.Helper()
 				called := make(chan struct{}, 1)
-				observer := magicevent.NewSimpleObserverWithMatchID("/run/tests/memory-owner-error", memoryevents.CommandDestination, hub)
-				observer.Subscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert, func(_ magicevent.Event, result magicevent.Result) {
+				observer := magicevent.NewSimpleObserverWithMatchID("/run/tests/memory-owner-error", catalogevents.CommandDestination, hub)
+				observer.Subscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert, func(_ magicevent.Event, result magicevent.Result) {
 					called <- struct{}{}
 					result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: "memory owner unavailable", Cause: errors.New("memory owner unavailable")})
 				})
-				t.Cleanup(func() { observer.Unsubscribe(memoryevents.TopicMemoryRecallTraceCommandUpsert) })
+				t.Cleanup(func() { observer.Unsubscribe(catalogevents.TopicMemoryRecallTraceCommandUpsert) })
 				return func() bool {
 					select {
 					case <-called:
@@ -295,13 +300,13 @@ func activationMemoryReplacementIntent(t *testing.T, workspaceID common.Workspac
 	}
 }
 
-func testRuntimeMemorySelection(id common.MemoryID, summary string, vectorScore float64) *workorchmemorycontract.RecallSelectionEvidence {
-	return &workorchmemorycontract.RecallSelectionEvidence{
+func testRuntimeMemorySelection(id common.MemoryID, summary string, vectorScore float64) *workorchgovernancecontract.RecallSelectionEvidence {
+	return &workorchgovernancecontract.RecallSelectionEvidence{
 		Policy: "test_selection", Status: "selected", SelectionPolicyVersion: "test/v1",
 		CandidateMemoryIDs: []common.MemoryID{id}, SelectedMemoryIDs: []common.MemoryID{id}, RetrievedMemoryIDs: []common.MemoryID{id},
-		SelectionScores:     []workorchmemorycontract.RecallSelectionScore{{ID: id, Score: 1, Reason: "selected_within_context_budget"}},
-		RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: id, Summary: summary, VectorScore: vectorScore}},
-		ContextBudget: workorchmemorycontract.RecallContextBudget{
+		SelectionScores:     []workorchgovernancecontract.RecallSelectionScore{{ID: id, Score: 1, Reason: "selected_within_context_budget"}},
+		RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: id, Summary: summary, VectorScore: vectorScore}},
+		ContextBudget: workorchgovernancecontract.RecallContextBudget{
 			MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: len(summary), EstimatedTokens: 1,
 		},
 	}

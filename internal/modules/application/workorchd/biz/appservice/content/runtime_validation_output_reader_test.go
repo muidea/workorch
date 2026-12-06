@@ -13,8 +13,19 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
+
+type stubValidationOutputOrchestratorReadView struct {
+	workorchprojectioncontract.OrchestratorReadView
+	read func(context.Context, common.WorkspaceID, common.RunID, string, string, string, uint64, string, string, string, int64, int) (workorchprojectioncontract.RuntimeValidationOutputRecord, error)
+}
+
+func (s stubValidationOutputOrchestratorReadView) ReadRuntimeValidationOutput(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, dispatchID, operationID, executionKey string, fence uint64, sourceReceiptHash, stageID, stream string, offset int64, maxBytes int) (workorchprojectioncontract.RuntimeValidationOutputRecord, error) {
+	return s.read(ctx, workspaceID, runID, dispatchID, operationID, executionKey, fence, sourceReceiptHash, stageID, stream, offset, maxBytes)
+}
 
 func TestRuntimeValidationOutputReaderPreservesBytesAndRejectsIdentityDrift(t *testing.T) {
 	ctx := context.Background()
@@ -32,22 +43,21 @@ func TestRuntimeValidationOutputReaderPreservesBytesAndRejectsIdentityDrift(t *t
 	raw := []byte{'\x00', '\xff', '\r', '\n', 'x'}
 	digest := sha256.Sum256(raw)
 	hash := hex.EncodeToString(digest[:])
-	output := orchestratorevents.QueryRuntimeValidationOutputResult{
+	output := workorchprojectioncontract.RuntimeValidationOutputRecord{
 		SourceReceiptHash: command.SourceReceiptHash, StageID: command.StageID, Stream: command.Stream, SavedSHA256: hash, ChunkSHA256: hash, Raw: raw,
 		Identity: runtimecontract.RuntimeValidationOutputIdentity{Bytes: int64(len(raw)), SavedBytes: int64(len(raw)), SHA256: hash, Complete: true, Storage: &runtimecontract.RuntimeValidationOutputStorage{Reference: "owner-only-reference"}},
 	}
-	observer := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
 	calls := 0
-	if err := observer.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, func(ev magicevent.Event, result magicevent.Result) {
-		calls++
-		if got := ev.Data().(orchestratorevents.QueryRuntimeValidationOutputCommand); got != command || common.RuntimeWorkspaceIDFromContext(ev.Context()) != command.WorkspaceID || ev.Source() != orchestratorevents.RuntimeValidationOutputReadSource {
-			t.Error("read selector or context scope drifted")
-		}
-		result.Set(output, nil)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { observer.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput) })
+	workorchdeps.RegisterOrchestratorReadView(hub, stubValidationOutputOrchestratorReadView{
+		read: func(_ context.Context, workspaceID common.WorkspaceID, runID common.RunID, dispatchID, operationID, executionKey string, fence uint64, sourceReceiptHash, stageID, stream string, offset int64, _ int) (workorchprojectioncontract.RuntimeValidationOutputRecord, error) {
+			calls++
+			if workspaceID != command.WorkspaceID || runID != command.RunID || dispatchID != command.DispatchID || operationID != command.OperationID || executionKey != command.ExecutionKey || fence != command.Fence || sourceReceiptHash != command.SourceReceiptHash || stageID != command.StageID || stream != command.Stream || offset != command.Offset {
+				t.Error("read selector drifted")
+			}
+			return output, nil
+		},
+	})
+	t.Cleanup(func() { workorchdeps.UnregisterOrchestratorReadView(hub) })
 	reader := NewReader(hub)
 	value, err := reader.ReadRuntimeRaw(ctx, ref)
 	if err != nil || !reflect.DeepEqual(value.Content, raw) || value.ContentSHA256 != hash || value.OutputIdentity == nil || !value.OutputIdentity.Complete {
@@ -111,34 +121,32 @@ func TestRuntimeValidationOutputReaderAssemblesChunksAndRejectsMidstreamDrift(t 
 			raw := []byte(strings.Repeat("native\x00\xff\r\n", 20000) + "late failure")
 			hash := func(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 			identity := runtimecontract.RuntimeValidationOutputIdentity{Bytes: int64(len(raw)), SavedBytes: int64(len(raw)), SHA256: hash(raw), Complete: true, Storage: &runtimecontract.RuntimeValidationOutputStorage{Reference: "owner-ref"}}
-			observer := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
-			defer observer.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput)
 			calls := 0
-			if subscribeErr := observer.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, func(ev magicevent.Event, result magicevent.Result) {
-				query := ev.Data().(orchestratorevents.QueryRuntimeValidationOutputCommand)
-				calls++
-				page := append([]byte(nil), raw[query.Offset:min(int64(len(raw)), query.Offset+runtimecontract.RuntimeValidationOutputChunkMaxBytes)]...)
-				value := orchestratorevents.QueryRuntimeValidationOutputResult{SourceReceiptHash: query.SourceReceiptHash, StageID: query.StageID, Stream: query.Stream, Offset: query.Offset, Identity: identity.Clone(), SavedSHA256: hash(raw), ChunkSHA256: hash(page), Raw: page}
-				if calls == 2 {
-					switch mode {
-					case "identity":
-						value.Identity.Storage.Reference = "other"
-					case "saved-hash":
-						value.SavedSHA256 = hash([]byte("other"))
-					case "short-page":
-						value.Raw = page[:len(page)-1]
-						value.ChunkSHA256 = hash(value.Raw)
-					case "wrong-offset":
-						value.Offset++
-					case "tampered-page":
-						value.Raw[0] ^= 1
-						value.ChunkSHA256 = hash(value.Raw)
+			workorchdeps.RegisterOrchestratorReadView(hub, stubValidationOutputOrchestratorReadView{
+				read: func(_ context.Context, _ common.WorkspaceID, _ common.RunID, _ string, _ string, _ string, _ uint64, sourceReceiptHash, stageID, stream string, offset int64, _ int) (workorchprojectioncontract.RuntimeValidationOutputRecord, error) {
+					calls++
+					page := append([]byte(nil), raw[offset:min(int64(len(raw)), offset+runtimecontract.RuntimeValidationOutputChunkMaxBytes)]...)
+					value := workorchprojectioncontract.RuntimeValidationOutputRecord{SourceReceiptHash: sourceReceiptHash, StageID: stageID, Stream: stream, Offset: offset, Identity: identity.Clone(), SavedSHA256: hash(raw), ChunkSHA256: hash(page), Raw: page}
+					if calls == 2 {
+						switch mode {
+						case "identity":
+							value.Identity.Storage.Reference = "other"
+						case "saved-hash":
+							value.SavedSHA256 = hash([]byte("other"))
+						case "short-page":
+							value.Raw = page[:len(page)-1]
+							value.ChunkSHA256 = hash(value.Raw)
+						case "wrong-offset":
+							value.Offset++
+						case "tampered-page":
+							value.Raw[0] ^= 1
+							value.ChunkSHA256 = hash(value.Raw)
+						}
 					}
-				}
-				result.Set(value, nil)
-			}); subscribeErr != nil {
-				t.Fatal(subscribeErr)
-			}
+					return value, nil
+				},
+			})
+			defer workorchdeps.UnregisterOrchestratorReadView(hub)
 
 			value, err := NewReader(hub).ReadRuntimeRaw(ctx, ref)
 			if mode == "complete" {

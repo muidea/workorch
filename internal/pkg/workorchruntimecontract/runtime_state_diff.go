@@ -39,35 +39,36 @@ type RuntimeStateTransitionDiff struct {
 	StateRevision                   bool
 	EvidenceSequence                bool
 
-	FactsScope                             bool
-	FactsDefinitionRevision                bool
-	FactsCWILedgerSchemaVersion            bool
-	FactsDefinitionSeed                    bool
-	FactsDefinitionFocuses                 bool
-	FactsActivationProfileContracts        bool
-	FactsActivationEvidencePolicies        bool
-	FactsActivationOther                   bool
-	FactsPolicies                          bool
-	FactsSlices                            bool
-	FactsFocusQueues                       bool
-	FactsAssessments                       bool
-	FactsEvidenceAccepted                  bool
-	FactsEvidenceRejected                  bool
-	FactsEvidenceApplicabilityObservations bool
-	FactsCapabilities                      bool
-	FactsReconciliationContract            bool
-	FactsCoverage                          bool
-	FactsCWISuspensions                    bool
-	FactsResourcesOperationAdmissibilities bool
-	FactsResourcesOther                    bool
-	FactsPrerequisites                     bool
-	FactsEvidenceRevision                  bool
-	FactsFeasibility                       bool
-	FactsFailure                           bool
-	FactsRepair                            bool
-	FactsRepairDirective                   bool
-	FactsRecovery                          bool
-	FactsStateChange                       bool
+	FactsScope                               bool
+	FactsDefinitionRevision                  bool
+	FactsCWILedgerSchemaVersion              bool
+	FactsDefinitionSeed                      bool
+	FactsDefinitionFocuses                   bool
+	FactsActivationProfileContracts          bool
+	FactsActivationEvidencePolicies          bool
+	FactsActivationOther                     bool
+	FactsPolicies                            bool
+	FactsSlices                              bool
+	FactsFocusQueues                         bool
+	FactsAssessments                         bool
+	FactsEvidenceAccepted                    bool
+	FactsEvidenceRejected                    bool
+	FactsEvidenceApplicabilityDependencyPool bool
+	FactsEvidenceApplicabilityObservations   bool
+	FactsCapabilities                        bool
+	FactsReconciliationContract              bool
+	FactsCoverage                            bool
+	FactsCWISuspensions                      bool
+	FactsResourcesOperationAdmissibilities   bool
+	FactsResourcesOther                      bool
+	FactsPrerequisites                       bool
+	FactsEvidenceRevision                    bool
+	FactsFeasibility                         bool
+	FactsFailure                             bool
+	FactsRepair                              bool
+	FactsRepairDirective                     bool
+	FactsRecovery                            bool
+	FactsStateChange                         bool
 }
 
 func (d RuntimeStateTransitionDiff) FactsActivation() bool {
@@ -93,7 +94,7 @@ func (d RuntimeStateTransitionDiff) FactsCore() bool {
 }
 
 func (d RuntimeStateTransitionDiff) FactsAny() bool {
-	return d.FactsCore() || d.FactsSlices || d.FactsEvidenceApplicabilityObservations || d.FactsCWISuspensions
+	return d.FactsCore() || d.FactsSlices || d.FactsEvidenceApplicabilityDependencyPool || d.FactsEvidenceApplicabilityObservations || d.FactsCWISuspensions
 }
 
 // FullRuntimeStateTransitionDiff returns a diff with every change flag enabled
@@ -133,35 +134,36 @@ func FullRuntimeStateTransitionDiff() RuntimeStateTransitionDiff {
 		StateRevision:                   true,
 		EvidenceSequence:                true,
 
-		FactsScope:                             true,
-		FactsDefinitionRevision:                true,
-		FactsCWILedgerSchemaVersion:            true,
-		FactsDefinitionSeed:                    true,
-		FactsDefinitionFocuses:                 true,
-		FactsActivationProfileContracts:        true,
-		FactsActivationEvidencePolicies:        true,
-		FactsActivationOther:                   true,
-		FactsPolicies:                          true,
-		FactsSlices:                            true,
-		FactsFocusQueues:                       true,
-		FactsAssessments:                       true,
-		FactsEvidenceAccepted:                  true,
-		FactsEvidenceRejected:                  true,
-		FactsEvidenceApplicabilityObservations: true,
-		FactsCapabilities:                      true,
-		FactsReconciliationContract:            true,
-		FactsCoverage:                          true,
-		FactsCWISuspensions:                    true,
-		FactsResourcesOperationAdmissibilities: true,
-		FactsResourcesOther:                    true,
-		FactsPrerequisites:                     true,
-		FactsEvidenceRevision:                  true,
-		FactsFeasibility:                       true,
-		FactsFailure:                           true,
-		FactsRepair:                            true,
-		FactsRepairDirective:                   true,
-		FactsRecovery:                          true,
-		FactsStateChange:                       true,
+		FactsScope:                               true,
+		FactsDefinitionRevision:                  true,
+		FactsCWILedgerSchemaVersion:              true,
+		FactsDefinitionSeed:                      true,
+		FactsDefinitionFocuses:                   true,
+		FactsActivationProfileContracts:          true,
+		FactsActivationEvidencePolicies:          true,
+		FactsActivationOther:                     true,
+		FactsPolicies:                            true,
+		FactsSlices:                              true,
+		FactsFocusQueues:                         true,
+		FactsAssessments:                         true,
+		FactsEvidenceAccepted:                    true,
+		FactsEvidenceRejected:                    true,
+		FactsEvidenceApplicabilityDependencyPool: true,
+		FactsEvidenceApplicabilityObservations:   true,
+		FactsCapabilities:                        true,
+		FactsReconciliationContract:              true,
+		FactsCoverage:                            true,
+		FactsCWISuspensions:                      true,
+		FactsResourcesOperationAdmissibilities:   true,
+		FactsResourcesOther:                      true,
+		FactsPrerequisites:                       true,
+		FactsEvidenceRevision:                    true,
+		FactsFeasibility:                         true,
+		FactsFailure:                             true,
+		FactsRepair:                              true,
+		FactsRepairDirective:                     true,
+		FactsRecovery:                            true,
+		FactsStateChange:                         true,
 	}
 }
 
@@ -222,21 +224,22 @@ func ComputeRuntimeStateTransitionDiff(previous, next RuntimeStateRecord) Runtim
 		FactsFocusQueues: !runtimeRawEqual(previous.Facts.Focus, next.Facts.Focus) ||
 			!runtimeRawEqual(previous.Facts.RemainingFocuses, next.Facts.RemainingFocuses) ||
 			!runtimeRawEqual(previous.Facts.CompletedFocuses, next.Facts.CompletedFocuses),
-		FactsAssessments:                       !runtimeRawEqual(previous.Facts.Assessments, next.Facts.Assessments),
-		FactsEvidenceAccepted:                  !runtimeRawEqual(previous.Facts.Evidence.Accepted, next.Facts.Evidence.Accepted),
-		FactsEvidenceRejected:                  !runtimeRawEqual(previous.Facts.Evidence.Rejected, next.Facts.Evidence.Rejected),
-		FactsEvidenceApplicabilityObservations: !runtimeRawEqual(previous.Facts.EvidenceApplicabilityObservations, next.Facts.EvidenceApplicabilityObservations),
-		FactsReconciliationContract:            !runtimeRawEqual(previous.Facts.ReconciliationContract, next.Facts.ReconciliationContract),
-		FactsCoverage:                          !runtimeRawEqual(previous.Facts.Coverage, next.Facts.Coverage),
-		FactsCWISuspensions:                    !runtimeRawEqual(previous.Facts.CWISuspensions, next.Facts.CWISuspensions),
-		FactsResourcesOperationAdmissibilities: !runtimeRawEqual(previous.Facts.Resources.OperationAdmissibilities, next.Facts.Resources.OperationAdmissibilities),
-		FactsPrerequisites:                     !runtimeRawEqual(previous.Facts.Prerequisites, next.Facts.Prerequisites),
-		FactsFeasibility:                       !runtimeRawEqual(previous.Facts.Feasibility, next.Facts.Feasibility),
-		FactsFailure:                           !runtimeRawEqual(previous.Facts.Failure, next.Facts.Failure),
-		FactsRepair:                            !runtimeRawEqual(previous.Facts.Repair, next.Facts.Repair),
-		FactsRepairDirective:                   !runtimeRawEqual(previous.Facts.RepairDirective, next.Facts.RepairDirective),
-		FactsRecovery:                          !runtimeRawEqual(previous.Facts.Recovery, next.Facts.Recovery),
-		FactsStateChange:                       !runtimeRawEqual(previous.Facts.StateChange, next.Facts.StateChange),
+		FactsAssessments:                         !runtimeRawEqual(previous.Facts.Assessments, next.Facts.Assessments),
+		FactsEvidenceAccepted:                    !runtimeRawEqual(previous.Facts.Evidence.Accepted, next.Facts.Evidence.Accepted),
+		FactsEvidenceRejected:                    !runtimeRawEqual(previous.Facts.Evidence.Rejected, next.Facts.Evidence.Rejected),
+		FactsEvidenceApplicabilityDependencyPool: !runtimeRawEqual(previous.Facts.EvidenceApplicabilityDependencyPool, next.Facts.EvidenceApplicabilityDependencyPool),
+		FactsEvidenceApplicabilityObservations:   !runtimeRawEqual(previous.Facts.EvidenceApplicabilityObservations, next.Facts.EvidenceApplicabilityObservations),
+		FactsReconciliationContract:              !runtimeRawEqual(previous.Facts.ReconciliationContract, next.Facts.ReconciliationContract),
+		FactsCoverage:                            !runtimeRawEqual(previous.Facts.Coverage, next.Facts.Coverage),
+		FactsCWISuspensions:                      !runtimeRawEqual(previous.Facts.CWISuspensions, next.Facts.CWISuspensions),
+		FactsResourcesOperationAdmissibilities:   !runtimeRawEqual(previous.Facts.Resources.OperationAdmissibilities, next.Facts.Resources.OperationAdmissibilities),
+		FactsPrerequisites:                       !runtimeRawEqual(previous.Facts.Prerequisites, next.Facts.Prerequisites),
+		FactsFeasibility:                         !runtimeRawEqual(previous.Facts.Feasibility, next.Facts.Feasibility),
+		FactsFailure:                             !runtimeRawEqual(previous.Facts.Failure, next.Facts.Failure),
+		FactsRepair:                              !runtimeRawEqual(previous.Facts.Repair, next.Facts.Repair),
+		FactsRepairDirective:                     !runtimeRawEqual(previous.Facts.RepairDirective, next.Facts.RepairDirective),
+		FactsRecovery:                            !runtimeRawEqual(previous.Facts.Recovery, next.Facts.Recovery),
+		FactsStateChange:                         !runtimeRawEqual(previous.Facts.StateChange, next.Facts.StateChange),
 	}
 	if diff.DecisionTerminal {
 		diff.Decision = true

@@ -1,10 +1,10 @@
 package contextregistrycore
 
-import "github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+import "github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 
 const (
-	SkillSourceWorkOrchRegistry = workorchskillcontract.SourceWorkOrchRegistry
-	SkillScopeWorkOrchRegistry  = workorchskillcontract.ScopeGlobal
+	SkillSourceWorkOrchRegistry = workorchgovernancecontract.SourceWorkOrchRegistry
+	SkillScopeWorkOrchRegistry  = workorchgovernancecontract.ScopeGlobal
 	SkillManagedBy              = "workorch"
 )
 

@@ -500,7 +500,7 @@ def main():
         step03.validate_sealed_activation(admitted, exact, record["DefinitionAdmissionCandidates"][0], record["StartupInput"], record["ActivationAdmission"])
         internal = Path(record["InternalDirectory"])
         require(internal.is_relative_to(verification.data), "fixture escaped isolated repository")
-        config_paths = [internal / "mcp/config.json", verification.data / "system/managed-configs/mcp/config.json"]
+        config_paths = [internal / "mcp/config.json", verification.data / "meta/managed-configs/mcp/config.json"]
         path = f"/api/v1/workorch/workspaces/{workspace_id}/activation-preparation"
         require(all(not file.exists() for file in config_paths) and not (project / ".agents/skills").exists(),
                 "fresh fixture already contains preparation infrastructure")

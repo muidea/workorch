@@ -9,11 +9,11 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/testkit"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestContractChangeApplicationUsesActualOwnerInputBaselineWithoutRun(t *testing.T) {
@@ -27,7 +27,7 @@ func TestContractChangeApplicationUsesActualOwnerInputBaselineWithoutRun(t *test
 		}
 	})
 	app := &Biz{Base: basebiz.New(ModuleID, hub, nil)}
-	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, management.DefinitionAuthoringCreate{RequestID: "change-authoring", Title: "变更登记", TemplateID: "software-dev", DeliverableDirectory: t.TempDir(), Input: management.DefinitionAuthoringInput{GoalText: "原目标"}})
+	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "change-authoring", Title: "变更登记", TemplateID: "software-dev", DeliverableDirectory: t.TempDir(), Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "原目标"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +36,12 @@ func TestContractChangeApplicationUsesActualOwnerInputBaselineWithoutRun(t *test
 	if err != nil || before.Record == nil {
 		t.Fatalf("原输入=%v", err)
 	}
-	cmd := decisionevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "change-register", Proposal: decisionmodel.ContractChangeProposal{
+	cmd := governanceevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "change-register", Proposal: governancemodel.ContractChangeProposal{
 		SchemaVersion: 1, WorkspaceID: workspaceID, BaseInputRevision: before.Record.Input.Revision, BaseInputHash: before.Record.InputHash,
 		ProposedBy: "test-user", TriggerFacts: "需要澄清", Discovery: "测试观测", RootCauseOrUnknown: "未知", WhyChange: "完整调整原因\r\n原文",
-		EvidenceGaps: "未提供证据", Differences: []decisionmodel.ContractChangeDifference{{ItemID: "goal", Kind: "goal", Action: "modify", OriginalText: "原目标", ProposedText: "拟议目标", SemanticChange: "拟改变承诺"}},
+		EvidenceGaps: "未提供证据", Differences: []governancemodel.ContractChangeDifference{{ItemID: "goal", Kind: "goal", Action: "modify", OriginalText: "原目标", ProposedText: "拟议目标", SemanticChange: "拟改变承诺"}},
 		Alternatives: "保留原合同", NoChangeConsequences: "保持原约束", UnaffectedContinuationConditions: "仍按原合同",
-		Impacts:            []decisionmodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "unknown", Reason: "尚未审查"}},
+		Impacts:            []governancemodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "unknown", Reason: "尚未审查"}},
 		EffectsAndReceipts: "无已知效果，未知不清零", OutstandingCosts: "原账保留", ReservedBudget: "原预算保留", AdditionalCostDurationRisk: "未知", RequiredAuthorization: "未授权", DecisionScope: "用户合同", ApplicationConditions: "尚未approve", RecoveryRestrictions: "不回滚效果",
 	}}
 	bad := cmd

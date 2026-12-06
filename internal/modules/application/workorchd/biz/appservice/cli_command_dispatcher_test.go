@@ -10,10 +10,10 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	workorchport "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -30,34 +30,32 @@ func TestCLICommandDispatcherRunIsIdempotent(t *testing.T) {
 	if err := dispatcher.Run(); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
-	if result := sendCLIWorkspaceList(t, hub); len(result.Workspaces) != 1 || reader.listCalls != 1 {
-		t.Fatalf("first result = %+v list calls = %d, want one handler", result, reader.listCalls)
+	if items := readCLIWorkspaceList(t, hub); len(items) != 1 || reader.listCalls != 1 {
+		t.Fatalf("first result = %+v list calls = %d, want one handler", items, reader.listCalls)
 	}
 	dispatcher.Close()
+	if _, err := workorchdeps.ResolveApplicationReadView(hub, workorchdeps.ConsumerWorkorchService); err == nil {
+		t.Fatal("expected ApplicationReadView to be unregistered on Close")
+	}
 	if err := dispatcher.Run(); err != nil {
 		t.Fatalf("appmodelcore.Run after Close: %v", err)
 	}
-	if result := sendCLIWorkspaceList(t, hub); len(result.Workspaces) != 1 || reader.listCalls != 2 {
-		t.Fatalf("second result = %+v list calls = %d, want one handler per command", result, reader.listCalls)
+	if items := readCLIWorkspaceList(t, hub); len(items) != 1 || reader.listCalls != 2 {
+		t.Fatalf("second result = %+v list calls = %d, want one handler per command", items, reader.listCalls)
 	}
 }
 
-func sendCLIWorkspaceList(t *testing.T, hub magicevent.Hub) workorchdevents.CLIWorkspaceListResult {
+func readCLIWorkspaceList(t *testing.T, hub magicevent.Hub) []projectioncontract.Workspace {
 	t.Helper()
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceList, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), workorchdevents.CLIWorkspaceListCommand{})
-	response := hub.Send(event)
-	if response == nil || response.Error() != nil {
-		t.Fatalf("send workspace list response = %+v", response)
-	}
-	data, err := response.Get()
+	view, err := workorchdeps.ResolveApplicationReadView(hub, workorchdeps.ConsumerWorkorchService)
 	if err != nil {
-		t.Fatalf("get workspace list result: %v", err)
+		t.Fatalf("resolve application read view: %v", err)
 	}
-	result, ok := data.(workorchdevents.CLIWorkspaceListResult)
-	if !ok {
-		t.Fatalf("workspace list result = %T", data)
+	items, err := view.ListWorkspaces(context.Background())
+	if err != nil {
+		t.Fatalf("list workspaces via read view: %v", err)
 	}
-	return result
+	return items
 }
 
 func TestCLIWorkspaceSnapshotCommandProjectsDetailView(t *testing.T) {
@@ -73,23 +71,18 @@ func TestCLIWorkspaceSnapshotCommandProjectsDetailView(t *testing.T) {
 	}
 	t.Cleanup(dispatcher.Close)
 
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceSnapshot, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), workorchdevents.CLIWorkspaceSnapshotCommand{WorkspaceID: "ws-cli-detail"})
-	response := hub.Send(event)
-	if response == nil || response.Error() != nil {
-		t.Fatalf("snapshot response = %+v", response)
+	view, err := workorchdeps.ResolveApplicationReadView(hub, workorchdeps.ConsumerWorkorchService)
+	if err != nil {
+		t.Fatalf("resolve application read view: %v", err)
 	}
-	data, err := response.Get()
+	snapshot, err := view.GetWorkspaceSnapshot(context.Background(), "ws-cli-detail")
 	if err != nil {
 		t.Fatalf("snapshot result: %v", err)
 	}
-	result, ok := data.(workorchdevents.CLIWorkspaceSnapshotResult)
-	if !ok {
-		t.Fatalf("snapshot result = %T", data)
+	if len(snapshot.Runs) != 1 {
+		t.Fatalf("runs = %+v", snapshot.Runs)
 	}
-	if len(result.Snapshot.Runs) != 1 {
-		t.Fatalf("runs = %+v", result.Snapshot.Runs)
-	}
-	signature, _ := result.Snapshot.LLMUsageTraces[0].ContextBudget.String("failureSignature")
+	signature, _ := snapshot.LLMUsageTraces[0].ContextBudget.String("failureSignature")
 	if len(signature) > workspaceSnapshotTraceProjectionStringLimitForTest() {
 		t.Fatalf("failureSignature length = %d", len(signature))
 	}
@@ -100,7 +93,7 @@ func TestCLIDecisionResolveDoesNotPublishExecutionAdmission(t *testing.T) {
 	const workspaceID = common.WorkspaceID("ws-cli-governance-owner")
 	const runID = common.RunID("run-cli-governance-owner")
 	const ticketID = common.TicketID("ticket-cli-governance-owner")
-	if err := tickets.Create(context.Background(), &decisionmodel.Ticket{ID: ticketID, WorkspaceID: workspaceID, RunID: runID, State: common.DecisionTicketStateOpen, Reason: "need replan"}); err != nil {
+	if err := tickets.Create(context.Background(), &governancemodel.Ticket{ID: ticketID, WorkspaceID: workspaceID, RunID: runID, State: common.DecisionTicketStateOpen, Reason: "need replan"}); err != nil {
 		t.Fatalf("create ticket: %v", err)
 	}
 	commandHub, err := session.RequiredCommandHub()
@@ -120,7 +113,7 @@ func TestCLIDecisionResolveDoesNotPublishExecutionAdmission(t *testing.T) {
 		t.Fatalf("run dispatcher: %v", err)
 	}
 	t.Cleanup(dispatcher.Close)
-	command := workorchdevents.CLIDecisionResolveCommand{RequestID: "cmd-cli-replan", Request: workorchport.ResolveDecisionRequest{WorkspaceID: workspaceID, TicketID: ticketID, ResolutionType: decisioncommon.ResolutionTypeReplan, Payload: workorcheventpayload.New(workorcheventpayload.StringField("operator", "tester"))}}
+	command := workorchdevents.CLIDecisionResolveCommand{RequestID: "cmd-cli-replan", Request: workorchport.ResolveDecisionRequest{WorkspaceID: workspaceID, TicketID: ticketID, ResolutionType: governancecommon.ResolutionTypeReplan, Payload: workorcheventpayload.New(workorcheventpayload.StringField("operator", "tester"))}}
 	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIDecisionResolve, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), command)
 	response := commandHub.Send(event)
 	if response == nil || response.Error() != nil {
@@ -149,7 +142,7 @@ func TestCLIApprovalResolveDoesNotPublishExecutionAdmission(t *testing.T) {
 	const workspaceID = common.WorkspaceID("ws-cli-approval-owner")
 	const runID = common.RunID("run-cli-approval-owner")
 	const approvalID = common.ApprovalID("approval-cli-owner")
-	if err := repository.Create(ctx, &approvalmodel.Approval{
+	if err := repository.Create(ctx, &governancemodel.Approval{
 		ID: approvalID, WorkspaceID: workspaceID, RunID: runID, StepID: "step-cli-approval-owner",
 		Reason: "need operator approval", State: common.ApprovalStatePending,
 	}); err != nil {
@@ -203,19 +196,20 @@ func TestCLIWorkspaceCommandsRejectMissingScope(t *testing.T) {
 		t.Fatalf("run dispatcher: %v", err)
 	}
 	t.Cleanup(dispatcher.Close)
-	for _, command := range []struct {
-		topic string
-		value any
-	}{
-		{workorchdevents.TopicCLIWorkspaceGet, workorchdevents.CLIWorkspaceGetCommand{}},
-		{workorchdevents.TopicCLIWorkspaceSnapshot, workorchdevents.CLIWorkspaceSnapshotCommand{}},
-		{workorchdevents.TopicCLIWorkspaceDelete, workorchdevents.CLIWorkspaceDeleteCommand{}},
-	} {
-		event := magicevent.NewEventWithContext(command.topic, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), command.value)
-		response := hub.Send(event)
-		if response == nil || response.Error() == nil {
-			t.Fatalf("topic %s response = %+v, want error", command.topic, response)
-		}
+	view, err := workorchdeps.ResolveApplicationReadView(hub, workorchdeps.ConsumerWorkorchService)
+	if err != nil {
+		t.Fatalf("resolve application read view: %v", err)
+	}
+	if _, err := view.GetWorkspace(context.Background(), ""); err == nil {
+		t.Fatal("GetWorkspace with empty workspaceID = nil, want error")
+	}
+	if _, err := view.GetWorkspaceSnapshot(context.Background(), ""); err == nil {
+		t.Fatal("GetWorkspaceSnapshot with empty workspaceID = nil, want error")
+	}
+	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceDelete, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), workorchdevents.CLIWorkspaceDeleteCommand{})
+	response := hub.Send(event)
+	if response == nil || response.Error() == nil {
+		t.Fatalf("topic %s response = %+v, want error", workorchdevents.TopicCLIWorkspaceDelete, response)
 	}
 }
 
@@ -228,9 +222,9 @@ func TestCLIWorkspaceListCommandUsesWorkspaceViewReader(t *testing.T) {
 		t.Fatalf("run dispatcher: %v", err)
 	}
 	t.Cleanup(dispatcher.Close)
-	result := sendCLIWorkspaceList(t, hub)
-	if reader.listCalls != 1 || len(result.Workspaces) != 1 || result.Workspaces[0].ID != "ws-projection-list" {
-		t.Fatalf("result = %+v calls = %d", result, reader.listCalls)
+	items := readCLIWorkspaceList(t, hub)
+	if reader.listCalls != 1 || len(items) != 1 || items[0].ID != "ws-projection-list" {
+		t.Fatalf("result = %+v calls = %d", items, reader.listCalls)
 	}
 }
 
@@ -243,25 +237,23 @@ func TestCLIWorkspaceSnapshotCommandUsesProjectionViewReaderAndOmitsEventPayload
 		t.Fatalf("run dispatcher: %v", err)
 	}
 	t.Cleanup(dispatcher.Close)
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceSnapshot, "test", workorchdevents.CommandDestination, magicevent.NewHeader(), context.Background(), workorchdevents.CLIWorkspaceSnapshotCommand{WorkspaceID: "ws-projection-snapshot"})
-	response := hub.Send(event)
-	if response == nil || response.Error() != nil {
-		t.Fatalf("snapshot response = %+v", response)
+	view, err := workorchdeps.ResolveApplicationReadView(hub, workorchdeps.ConsumerWorkorchService)
+	if err != nil {
+		t.Fatalf("resolve application read view: %v", err)
 	}
-	data, err := response.Get()
+	snapshot, err := view.GetWorkspaceSnapshot(context.Background(), "ws-projection-snapshot")
 	if err != nil {
 		t.Fatalf("snapshot result: %v", err)
 	}
-	result := data.(workorchdevents.CLIWorkspaceSnapshotResult)
 	if reader.snapshotCalls != 1 || reader.lastSnapshotWorkspaceID != "ws-projection-snapshot" {
 		t.Fatalf("snapshot calls = %d workspace = %q", reader.snapshotCalls, reader.lastSnapshotWorkspaceID)
 	}
-	if len(result.Snapshot.EventRecords) != 1 {
-		t.Fatalf("eventRecords = %+v", result.Snapshot.EventRecords)
+	if len(snapshot.EventRecords) != 1 {
+		t.Fatalf("eventRecords = %+v", snapshot.EventRecords)
 	}
-	state, _ := result.Snapshot.EventRecords[0].Payload.String("state")
-	if state != string(common.RunStateActive) || result.Snapshot.EventRecords[0].PayloadRef != "event://payload/event-large-payload" || workorchport.CompactEventRecordPayloadSummary(result.Snapshot.EventRecords[0].Topic, result.Snapshot.EventRecords[0].Payload) != "provider unavailable" {
-		t.Fatalf("event record = %+v", result.Snapshot.EventRecords[0])
+	state, _ := snapshot.EventRecords[0].Payload.String("state")
+	if state != string(common.RunStateActive) || snapshot.EventRecords[0].PayloadRef != "event://payload/event-large-payload" || workorchport.CompactEventRecordPayloadSummary(snapshot.EventRecords[0].Topic, snapshot.EventRecords[0].Payload) != "provider unavailable" {
+		t.Fatalf("event record = %+v", snapshot.EventRecords[0])
 	}
 }
 

@@ -9,10 +9,9 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
-func ApprovalPage(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
+func ApprovalPage(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, query workorchprojectioncontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
 	filtered, err := ApprovalsForQuery(ctx, hub, string(query.WorkspaceID), string(query.RunID))
 	if err != nil {
 		return appmodelcore.ApprovalPage{}, err

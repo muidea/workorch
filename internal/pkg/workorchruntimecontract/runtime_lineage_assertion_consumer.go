@@ -11,6 +11,8 @@ import (
 )
 
 // RuntimeLineageAssertionSources 是原 aggregate 的只读 typed 投影，不是成功凭证。
+//
+//workorch:gen value_ops
 type RuntimeLineageAssertionSources struct {
 	Definition        RuntimeDefinitionContext
 	Facts             RuntimeFacts

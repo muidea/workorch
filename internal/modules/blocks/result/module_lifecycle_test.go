@@ -23,7 +23,7 @@ type stagedOwnerFailureHub struct {
 
 func (h *stagedOwnerFailureHub) Subscribe(topic string, observer magicevent.Observer) *cd.Error {
 	h.calls++
-	if h.failSubscribe && h.calls == 2 {
+	if h.failSubscribe && h.calls == 1 {
 		return h.cause
 	}
 	return h.Hub.Subscribe(topic, observer)
@@ -52,6 +52,10 @@ func TestModuleStagedLifecycleRetainsOwnerAndErrorCause(t *testing.T) {
 	}
 	if m.bizPtr != owner {
 		t.Fatal("partial Run lost owner")
+	}
+	hub.failSubscribe = false
+	if err := m.Run(ctx); err != nil {
+		t.Fatalf("Run retry failed: %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()

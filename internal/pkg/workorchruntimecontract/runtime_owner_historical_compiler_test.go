@@ -17,7 +17,7 @@ func TestOwnerHistoricalCompilerRetiredGenerationAndPurposeOracle(t *testing.T) 
 			if _, err := runtimeAssessmentPurposePreimagesFromSemanticLedgerInSession(base, false, s); err != nil {
 				t.Fatal(err)
 			}
-			changed := cloneRuntimeSemanticPlanningLedgerRaw(base)
+			changed := genCloneRuntimeSemanticPlanningLedger(base)
 			switch arm {
 			case "raw manifest":
 				changed.History[0].Snapshot.Manifest.OwnerCatalogs[0].ObservedRevision = "same hash different raw"
@@ -62,7 +62,7 @@ func TestOwnerHistoricalCompilerGenerationChecksBothOriginalParameters(t *testin
 		t.Fatal(err)
 	}
 	for parameter := range 2 {
-		raw, normalized := cloneRuntimeSemanticPlanningGenerationRaw(g), g.Normalized()
+		raw, normalized := genCloneRuntimeSemanticPlanningGeneration(g), g.Normalized()
 		if parameter == 0 {
 			raw.PrerequisiteIDs = append(raw.PrerequisiteIDs, raw.PrerequisiteIDs[0])
 		} else {
@@ -92,7 +92,7 @@ func FuzzOwnerHistoricalCompilerFullGate(f *testing.F) {
 		if _, err := runtimeAssessmentPurposePreimagesFromSemanticLedgerInSession(base, false, s); err != nil {
 			t.Fatal(err)
 		}
-		r := RuntimeStateRecord{SemanticPlanning: cloneRuntimeSemanticPlanningLedgerRaw(base)}
+		r := RuntimeStateRecord{SemanticPlanning: genCloneRuntimeSemanticPlanningLedger(base)}
 		mutateRuntimeStateConsumerSession(&r, arm, raw)
 		got := validateRuntimeSemanticPlanningLedgerInSession(r.SemanticPlanning, s)
 		want := referenceSemanticLedgerBeforeSeedSession(r.SemanticPlanning, r.SemanticPlanning.Normalized(), newRuntimeSemanticValidationSession())

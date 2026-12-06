@@ -4,29 +4,36 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
-func ReadDecisionResolutionByTicketOwnerCommand(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func ReadDecisionResolutionByTicketOwnerCommand(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	if hub == nil || ticketID == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
-	event := magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandGetResolution, sourceModule, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, decisionevents.GetResolutionCommand{
-		WorkspaceID: workspaceID,
-		TicketID:    ticketID,
-	})
-	ownerevent.BindLane(event, decisionevents.Contracts(), decisionevents.TopicDecisionCommandGetResolution, "ticket", string(ticketID), workspaceID, "", "")
-	response, err := ownerevent.Decision[decisionevents.GetResolutionResult](hub.Send(event), decisionevents.TopicDecisionCommandGetResolution)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if response.Resolution == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Governance == nil {
+		return nil, common.ErrNotFound
 	}
-	return response.Resolution, nil
+	record, err := views.Governance.GetResolution(ctx, workspaceID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	cloned := record.Clone()
+	return &governancemodel.Resolution{
+		ID:                 cloned.ID,
+		TicketID:           cloned.TicketID,
+		ResolvedAt:         cloned.ResolvedAt,
+		Type:               cloned.Type,
+		Payload:            cloned.Payload,
+		ContinuationAction: cloned.ContinuationAction,
+		ResumeRunID:        cloned.ResumeRunID,
+		SuccessorRunID:     cloned.SuccessorRunID,
+	}, nil
 }

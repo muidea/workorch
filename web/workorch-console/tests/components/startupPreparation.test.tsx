@@ -23,7 +23,7 @@ describe('STEP04 准备主体流程', () => {
   it.each(['observed', 'stale'] as const)('完成结算与当前 %s、历史 M3 及后续 Run 独立展示，读取不提交', async validity => {
     // Actual encoding of the Go DTO, shared with its serialization and HTTP tests.
     // Do not insert defaults: an omitted zero caused the production failure.
-    const view = JSON.parse(readFileSync('../../internal/pkg/workorchmanagementcontract/testdata/startup_preparation_completed.json', 'utf8')) as StartupPreparationView;
+    const view = JSON.parse(readFileSync('../../internal/pkg/workorchdefinitioncontract/testdata/startup_preparation_completed.json', 'utf8')) as StartupPreparationView;
     expect(Object.hasOwn(view.record!.attempts[0], 'preparationEpoch')).toBe(true);
     expect(view.record!.attempts[0].preparationEpoch).toBe(0);
     view.operationState = 'completed'; view.currentValidity = validity;
@@ -1058,7 +1058,7 @@ describe('准备资源显式初始化', () => {
 
 describe('STEP04 最终复核失败独立展示', () => {
   it('单项全部通过时仍展示最终 MCP 失败、无回执，并保持只读', async () => {
-    const view = JSON.parse(readFileSync('../../internal/pkg/workorchmanagementcontract/testdata/startup_preparation_completed.json', 'utf8')) as StartupPreparationView;
+    const view = JSON.parse(readFileSync('../../internal/pkg/workorchdefinitioncontract/testdata/startup_preparation_completed.json', 'utf8')) as StartupPreparationView;
     const a = view.record!.attempts[0];
     view.record!.completions = [];
     view.operationState = 'blocked'; view.currentValidity = 'stale'; view.currentValidityReason = 'owner_observation_stale';

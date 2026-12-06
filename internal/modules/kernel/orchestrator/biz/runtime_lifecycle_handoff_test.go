@@ -10,11 +10,11 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -2956,7 +2956,7 @@ func TestRuntimeGovernanceContinuationSuccessHandoffRetainsDurableSingleSuccesso
 	if err := owner.ConfigureRuntimeRepository(responseLossRepository); err != nil {
 		t.Fatal(err)
 	}
-	result := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, resolution)
+	result := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, resolution)
 	data, magicErr := result.Get()
 	if magicErr != nil {
 		t.Fatalf("commit exact governance continuation: %v", magicErr)
@@ -2991,7 +2991,7 @@ func TestRuntimeGovernanceContinuationSuccessHandoffRetainsDurableSingleSuccesso
 
 	// Response-loss duplicate proves the exact Run-owned resolution and joins
 	// the same persisted generation without rewriting either owner.
-	duplicateResult := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, resolution)
+	duplicateResult := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, resolution)
 	duplicateData, duplicateMagicErr := duplicateResult.Get()
 	duplicateResponse, duplicateOK := duplicateData.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	if duplicateMagicErr != nil || !duplicateOK || duplicateResponse.Disposition != orchestratorevents.RuntimeGovernanceResolutionDispositionDuplicate {
@@ -3009,7 +3009,7 @@ func TestRuntimeGovernanceContinuationSuccessHandoffRetainsDurableSingleSuccesso
 	// successor after the governed dispatch has already committed.
 	wrong := resolution
 	wrong.ResolutionID = "resolution-wrong-handoff"
-	wrongResult := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, wrong)
+	wrongResult := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, wrong)
 	wrongData, wrongErr := wrongResult.Get()
 	wrongResponse, wrongOK := wrongData.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	if wrongErr != nil || !wrongOK || wrongResponse.Disposition != orchestratorevents.RuntimeGovernanceResolutionDispositionStale {
@@ -3223,7 +3223,7 @@ func TestRuntimeGovernanceContinuationHistoricalDuplicateDoesNotReplayAcrossLate
 		t.Fatal(err)
 	}
 
-	result := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, historicalResolution)
+	result := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, historicalResolution)
 	data, magicErr := result.Get()
 	response, ok := data.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	if magicErr != nil || !ok || response.Disposition != orchestratorevents.RuntimeGovernanceResolutionDispositionDuplicate {
@@ -3362,7 +3362,7 @@ func TestRuntimeGovernanceFailureUsesAtomicTerminalSuccessorAcrossPartialAckAndR
 		DependencyKind: request.DependencyKind, SubjectRef: request.SubjectRef,
 		Outcome: runtimecontract.RuntimeGovernanceResolutionOutcomeFail, Summary: "governance rejected",
 	}
-	result := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, resolution)
+	result := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, resolution)
 	data, magicErr := result.Get()
 	response, ok := data.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	if magicErr != nil || !ok || response.Disposition != orchestratorevents.RuntimeGovernanceResolutionDispositionCommitted || response.Terminal == nil {
@@ -3382,7 +3382,7 @@ func TestRuntimeGovernanceFailureUsesAtomicTerminalSuccessorAcrossPartialAckAndR
 		t.Fatalf("terminal resolution wrote Run lifecycle directly: run=%+v err=%v", blocked, err)
 	}
 
-	duplicate := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, resolution)
+	duplicate := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, resolution)
 	duplicateData, duplicateErr := duplicate.Get()
 	duplicateResponse, duplicateOK := duplicateData.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	if duplicateErr != nil || !duplicateOK || duplicateResponse.Disposition != orchestratorevents.RuntimeGovernanceResolutionDispositionDuplicate || background.asyncFunctionCalls != 0 {
@@ -3412,7 +3412,7 @@ func TestRuntimeGovernanceFailureUsesAtomicTerminalSuccessorAcrossPartialAckAndR
 		t.Fatalf("partial terminal delivery=%+v lease=%+v recovery=%+v resultCalls=%d timers=%d err=%v", partial.DeliveryAcknowledgements, partial.DriveLease, partial.Facts.Recovery, resultCalls, background.asyncFunctionCalls, err)
 	}
 	partialRevision := partial.StateRevision
-	partialDuplicate := commitRuntimeGovernanceResolutionForTest(module, ctx, decisioncommon.ModuleID, resolution)
+	partialDuplicate := commitRuntimeGovernanceResolutionForTest(module, ctx, governancecommon.ModuleID, resolution)
 	partialDuplicateData, partialDuplicateErr := partialDuplicate.Get()
 	partialDuplicateResponse, partialDuplicateOK := partialDuplicateData.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	afterPartialDuplicate, loadErr := owner.runtimeController.Load(ctx, facts.WorkspaceID, facts.RunID)
@@ -3476,7 +3476,7 @@ func TestRuntimeGovernanceFailureUsesAtomicTerminalSuccessorAcrossPartialAckAndR
 	}
 	fullyAcknowledgedRevision := terminalRun.Revision
 	fullyAcknowledgedTimerCalls := restartedBackground.asyncFunctionCalls
-	fullyAcknowledgedDuplicate := commitRuntimeGovernanceResolutionForTest(restartedModule, ctx, decisioncommon.ModuleID, resolution)
+	fullyAcknowledgedDuplicate := commitRuntimeGovernanceResolutionForTest(restartedModule, ctx, governancecommon.ModuleID, resolution)
 	fullyAcknowledgedData, fullyAcknowledgedErr := fullyAcknowledgedDuplicate.Get()
 	fullyAcknowledgedResponse, fullyAcknowledgedOK := fullyAcknowledgedData.(orchestratorevents.CommitRuntimeGovernanceResolutionResult)
 	afterFullyAcknowledgedDuplicate, runErr := baseRuns.GetByWorkspaceID(ctx, facts.WorkspaceID, facts.RunID)

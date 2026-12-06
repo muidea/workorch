@@ -2,7 +2,7 @@ package tui
 
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -29,8 +29,8 @@ type WorkspaceContextMsg struct {
 	ActiveRun         *projectioncontract.Run
 	DisplayRun        *projectioncontract.Run
 	Status            *projectioncontract.RunStatus
-	Goal              *workorchmanagementcontract.Goal
-	DoD               *workorchmanagementcontract.DoD
+	Goal              *workorchdefinitioncontract.Goal
+	DoD               *workorchdefinitioncontract.DoD
 	Decisions         []projectioncontract.Decision
 	Approvals         []projectioncontract.Approval
 	WorkspaceHasLive  bool
@@ -94,7 +94,7 @@ type RunStartedMsg struct {
 }
 
 type DoDUpdatedMsg struct {
-	DoD   *workorchmanagementcontract.DoD
+	DoD   *workorchdefinitioncontract.DoD
 	Error error
 }
 

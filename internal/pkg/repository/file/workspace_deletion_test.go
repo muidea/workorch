@@ -8,7 +8,7 @@ import (
 
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceDeletionJournalSurvivesFreshFileRepository(t *testing.T) {
@@ -18,7 +18,7 @@ func TestWorkspaceDeletionJournalSurvivesFreshFileRepository(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-deletion-recovery")
 	now := time.Now().UTC()
 	record := workspacemodel.WorkspaceDeletionRecord{
-		DeletionID: "deletion-recovery", DeletionGeneration: 1, RequestID: "request-recovery", Mode: deletioncontract.ModePurge,
+		DeletionID: "deletion-recovery", DeletionGeneration: 1, RequestID: "request-recovery", Mode: runtimecontract.WorkspaceDeletionModePurge,
 		Phase: workspacemodel.WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now,
 		SealedDeliverableDirectory: "/tmp/workorch/ws-deletion-recovery", SealedInternalDirectory: "/tmp/workorch-data/ws-deletion-recovery",
 	}

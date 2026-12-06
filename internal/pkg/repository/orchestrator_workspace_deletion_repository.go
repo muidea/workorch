@@ -8,7 +8,7 @@ import (
 
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 // OrchestratorWorkspaceDeletionRepository owns the permanent evidence fence.
@@ -20,11 +20,11 @@ type OrchestratorWorkspaceDeletionRepository interface {
 	List(context.Context) ([]*orchestratormodel.WorkspaceDeletion, error)
 	CompareAndSwap(context.Context, *orchestratormodel.WorkspaceDeletion, uint64) error
 	WithWorkspaceActiveFence(context.Context, common.WorkspaceID, func(context.Context) error) error
-	WithWorkspacePurgeFence(context.Context, deletioncontract.Scope, func(context.Context) error) error
+	WithWorkspacePurgeFence(context.Context, runtimecontract.WorkspaceDeletionScope, func(context.Context) error) error
 }
 
 type OrchestratorWorkspaceEvidencePurger interface {
-	PurgeWorkspaceEvidence(context.Context, deletioncontract.Scope) (OrchestratorWorkspaceEvidencePurgeReceipt, error)
+	PurgeWorkspaceEvidence(context.Context, runtimecontract.WorkspaceDeletionScope) (OrchestratorWorkspaceEvidencePurgeReceipt, error)
 }
 
 const (
@@ -61,7 +61,7 @@ type OrchestratorWorkspaceEvidencePurgeObservation struct {
 }
 
 type OrchestratorWorkspaceEvidencePurgeReceipt struct {
-	Scope        deletioncontract.Scope
+	Scope        runtimecontract.WorkspaceDeletionScope
 	Observations []OrchestratorWorkspaceEvidencePurgeObservation
 	ProofHash    string
 }
@@ -80,9 +80,9 @@ func EmptyOrchestratorWorkspaceEvidencePurgeObservations() []OrchestratorWorkspa
 	return ret
 }
 
-func (r OrchestratorWorkspaceEvidencePurgeReceipt) ValidateFor(scope deletioncontract.Scope) error {
+func (r OrchestratorWorkspaceEvidencePurgeReceipt) ValidateFor(scope runtimecontract.WorkspaceDeletionScope) error {
 	scope = scope.Normalize()
-	if scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || r.Scope.Normalize() != scope || len(r.Observations) != len(orchestratorWorkspaceEvidencePurgeSurfaces) {
+	if scope.Validate() != nil || scope.Mode != runtimecontract.WorkspaceDeletionModePurge || r.Scope.Normalize() != scope || len(r.Observations) != len(orchestratorWorkspaceEvidencePurgeSurfaces) {
 		return common.ErrInvalidArgument
 	}
 	for idx, observation := range r.Observations {
@@ -96,9 +96,9 @@ func (r OrchestratorWorkspaceEvidencePurgeReceipt) ValidateFor(scope deletioncon
 	return nil
 }
 
-func NewOrchestratorWorkspaceEvidencePurgeReceipt(scope deletioncontract.Scope, observations []OrchestratorWorkspaceEvidencePurgeObservation) (OrchestratorWorkspaceEvidencePurgeReceipt, error) {
+func NewOrchestratorWorkspaceEvidencePurgeReceipt(scope runtimecontract.WorkspaceDeletionScope, observations []OrchestratorWorkspaceEvidencePurgeObservation) (OrchestratorWorkspaceEvidencePurgeReceipt, error) {
 	scope = scope.Normalize()
-	if scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || len(observations) != len(orchestratorWorkspaceEvidencePurgeSurfaces) {
+	if scope.Validate() != nil || scope.Mode != runtimecontract.WorkspaceDeletionModePurge || len(observations) != len(orchestratorWorkspaceEvidencePurgeSurfaces) {
 		return OrchestratorWorkspaceEvidencePurgeReceipt{}, common.ErrInvalidArgument
 	}
 	observations = append([]OrchestratorWorkspaceEvidencePurgeObservation(nil), observations...)
@@ -109,7 +109,7 @@ func NewOrchestratorWorkspaceEvidencePurgeReceipt(scope deletioncontract.Scope, 
 	return receipt, receipt.ValidateFor(scope)
 }
 
-func StableOrchestratorWorkspaceEvidencePurgeProofHash(scope deletioncontract.Scope, observations []OrchestratorWorkspaceEvidencePurgeObservation) string {
+func StableOrchestratorWorkspaceEvidencePurgeProofHash(scope runtimecontract.WorkspaceDeletionScope, observations []OrchestratorWorkspaceEvidencePurgeObservation) string {
 	scope = scope.Normalize()
 	material := fmt.Sprintf("orchestrator-workspace-evidence-purge\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s", scope.WorkspaceID, scope.DeletionID, scope.DeletionGeneration, scope.Mode, scope.QuiescenceID, scope.RequestHash)
 	for _, observation := range observations {

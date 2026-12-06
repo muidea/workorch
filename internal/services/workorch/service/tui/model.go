@@ -18,8 +18,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/doditems"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -1586,7 +1585,7 @@ func renderMemoryRecallSummary(items []projectioncontract.MemoryRecallTrace) str
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func memoryRecallHitSummary(items []workorchmemorycontract.RecallHit, memoryID common.MemoryID) string {
+func memoryRecallHitSummary(items []workorchgovernancecontract.RecallHit, memoryID common.MemoryID) string {
 	for _, item := range items {
 		if item.ID == memoryID {
 			return item.Summary
@@ -2585,7 +2584,7 @@ func (m *AppModel) applyRunCommandAdmission(admission *backend.RunCommandResult,
 		m.activeRunID = string(admission.RunID)
 	}
 	m.running = false
-	presentation, err := executioncontract.PresentAdmission(runtimecontract.RuntimeExecutionIntentAdmission(*admission))
+	presentation, err := runtimecontract.PresentAdmission(runtimecontract.RuntimeExecutionIntentAdmission(*admission))
 	if err != nil {
 		m.progress = progressFailed
 		m.progressText = err.Error()

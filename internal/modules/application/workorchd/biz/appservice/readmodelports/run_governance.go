@@ -6,16 +6,16 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type RunDecisions struct {
 	Items              []projectioncontract.Decision
-	SelectedTicket     *decisionmodel.Ticket
-	SelectedResolution *decisionmodel.Resolution
+	SelectedTicket     *governancemodel.Ticket
+	SelectedResolution *governancemodel.Resolution
 }
 
 func DecisionsForRun(ctx context.Context, tickets readmodelcore.DecisionTicketReader, resolutions readmodelcore.DecisionResolutionReader, traces readmodelcore.AutoGovernanceTraceReader, run *runmodel.Run) (RunDecisions, error) {
@@ -55,7 +55,7 @@ func DecisionsForRun(ctx context.Context, tickets readmodelcore.DecisionTicketRe
 	return ret, nil
 }
 
-func DecisionsForWorkspaceItems(ctx context.Context, resolutions readmodelcore.DecisionResolutionReader, traces readmodelcore.AutoGovernanceTraceReader, workspaceID common.WorkspaceID, items []*decisionmodel.Ticket) ([]projectioncontract.Decision, error) {
+func DecisionsForWorkspaceItems(ctx context.Context, resolutions readmodelcore.DecisionResolutionReader, traces readmodelcore.AutoGovernanceTraceReader, workspaceID common.WorkspaceID, items []*governancemodel.Ticket) ([]projectioncontract.Decision, error) {
 	resolved, err := ResolutionsForTickets(ctx, resolutions, items)
 	if err != nil {
 		return nil, err

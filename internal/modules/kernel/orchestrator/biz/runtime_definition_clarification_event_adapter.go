@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -16,44 +16,44 @@ import (
 // observation/dispatch remains an Orchestrator reducer responsibility; this
 // adapter only performs the concrete typed owner exchange and validates the
 // exact binding returned by Decision.
-func OpenRuntimeDefinitionClarification(ctx context.Context, hub magicevent.Hub, command decisionevents.OpenRuntimeDefinitionClarificationRequestCommand) (decisionevents.OpenRuntimeDefinitionClarificationRequestResult, error) {
+func OpenRuntimeDefinitionClarification(ctx context.Context, hub magicevent.Hub, command governanceevents.OpenRuntimeDefinitionClarificationRequestCommand) (governanceevents.OpenRuntimeDefinitionClarificationRequestResult, error) {
 	command = command.Normalized()
 	if hub == nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
 	}
 	if err := command.Validate(); err != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	result := hub.Send(magicevent.NewEventWithContext(
-		decisionevents.TopicOpenRuntimeDefinitionClarification,
+		governanceevents.TopicOpenRuntimeDefinitionClarification,
 		ModuleID,
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
 		command,
 	))
 	if result == nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
 	}
 	if err := prerequisiteResultError(result); err != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, err
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, err
 	}
 	data, magicErr := result.Get()
 	if magicErr != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, prerequisiteMagicError(magicErr)
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, prerequisiteMagicError(magicErr)
 	}
-	response, ok := data.(decisionevents.OpenRuntimeDefinitionClarificationRequestResult)
+	response, ok := data.(governanceevents.OpenRuntimeDefinitionClarificationRequestResult)
 	if !ok {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, fmt.Errorf("Decision owner returned an invalid runtime Definition clarification result")
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, fmt.Errorf("Decision owner returned an invalid runtime Definition clarification result")
 	}
 	if response.TicketID != command.TicketID || response.WorkspaceID != command.WorkspaceID || response.RunID != command.RunID ||
 		response.AuthoritySnapshotID != command.AuthoritySnapshotID || response.ClarificationDispatchID != command.ClarificationDispatchID ||
 		response.ClarificationRequestBindingHash != command.BindingHash() ||
-		(response.Disposition != decisionevents.DefinitionClarificationCreated && response.Disposition != decisionevents.DefinitionClarificationDuplicate) {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrConflict
+		(response.Disposition != governanceevents.DefinitionClarificationCreated && response.Disposition != governanceevents.DefinitionClarificationDuplicate) {
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestResult{}, common.ErrConflict
 	}
 	return response, nil
 }
@@ -89,20 +89,20 @@ func (m *Biz) prepareRuntimeDefinitionClarificationRequest(ctx context.Context, 
 	return updated.Aggregate, err
 }
 
-func runtimeDefinitionClarificationCommand(dispatch runtimecontract.RuntimeDefinitionClarificationDispatch) (decisionevents.OpenRuntimeDefinitionClarificationRequestCommand, error) {
+func runtimeDefinitionClarificationCommand(dispatch runtimecontract.RuntimeDefinitionClarificationDispatch) (governanceevents.OpenRuntimeDefinitionClarificationRequestCommand, error) {
 	dispatch = dispatch.Clone()
 	if err := dispatch.Validate(); err != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
 	}
 	gapKind, err := decisionDefinitionGapKind(dispatch.GapKind)
 	if err != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
 	}
 	if dispatch.SchemaVersion != runtimecontract.RuntimeDefinitionClarificationSchemaCurrent || dispatch.DispatchID == "" || dispatch.AuthoritySnapshotID == "" {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{}, common.ErrInvalidArgument
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{}, common.ErrInvalidArgument
 	}
-	command := decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{
-		SchemaVersion: decisionevents.DefinitionClarificationSchemaVersionCurrent,
+	command := governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{
+		SchemaVersion: governanceevents.DefinitionClarificationSchemaVersionCurrent,
 		WorkspaceID:   dispatch.WorkspaceID, RunID: dispatch.RunID,
 		DefinitionRevision: dispatch.DefinitionRevision, StartupInputHash: dispatch.StartupInputHash,
 		AuthoritySnapshotID: dispatch.AuthoritySnapshotID, ClarificationDispatchID: dispatch.DispatchID,
@@ -110,26 +110,26 @@ func runtimeDefinitionClarificationCommand(dispatch runtimecontract.RuntimeDefin
 		GapKind: gapKind, OffendingItemRefs: append([]string(nil), dispatch.OffendingItemRefs...),
 		CanonicalGapSignatureVersion: dispatch.CanonicalGapSignatureVersion,
 		CanonicalGapSignature:        dispatch.CanonicalGapSignature, CanonicalGapSignatureHash: dispatch.CanonicalGapSignatureHash,
-		RequiredActionKind: decisionevents.DefinitionClarificationActionReviseAndRestart,
+		RequiredActionKind: governanceevents.DefinitionClarificationActionReviseAndRestart,
 	}
-	if decisionevents.CanonicalDefinitionClarificationSignatureHash("runtime-signature", command.CanonicalGapSignatureVersion, command.CanonicalGapSignature) != command.CanonicalGapSignatureHash {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{}, fmt.Errorf("runtime Definition clarification signature algorithm mismatch")
+	if governanceevents.CanonicalDefinitionClarificationSignatureHash("runtime-signature", command.CanonicalGapSignatureVersion, command.CanonicalGapSignature) != command.CanonicalGapSignatureHash {
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{}, fmt.Errorf("runtime Definition clarification signature algorithm mismatch")
 	}
-	command.TicketID = decisionevents.StableRuntimeDefinitionClarificationTicketID(command)
+	command.TicketID = governanceevents.StableRuntimeDefinitionClarificationTicketID(command)
 	if err := command.Validate(); err != nil {
-		return decisionevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
+		return governanceevents.OpenRuntimeDefinitionClarificationRequestCommand{}, err
 	}
 	return command, nil
 }
 
-func decisionDefinitionGapKind(kind runtimecontract.RuntimeDefinitionGapKind) (decisionevents.RuntimeDefinitionGapKind, error) {
+func decisionDefinitionGapKind(kind runtimecontract.RuntimeDefinitionGapKind) (governanceevents.RuntimeDefinitionGapKind, error) {
 	switch kind {
 	case runtimecontract.RuntimeDefinitionGapImplicitOneOf:
-		return decisionevents.RuntimeDefinitionGapImplicitOneOf, nil
+		return governanceevents.RuntimeDefinitionGapImplicitOneOf, nil
 	case runtimecontract.RuntimeDefinitionGapUndeclaredPrerequisite:
-		return decisionevents.RuntimeDefinitionGapUndeclaredPrerequisite, nil
+		return governanceevents.RuntimeDefinitionGapUndeclaredPrerequisite, nil
 	case runtimecontract.RuntimeDefinitionGapSemanticAmbiguity:
-		return decisionevents.RuntimeDefinitionGapSemanticAmbiguity, nil
+		return governanceevents.RuntimeDefinitionGapSemanticAmbiguity, nil
 	default:
 		return "", common.ErrInvalidArgument
 	}

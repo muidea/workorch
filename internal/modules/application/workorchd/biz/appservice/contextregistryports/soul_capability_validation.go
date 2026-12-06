@@ -5,7 +5,7 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
+	soulevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/pkg/common"

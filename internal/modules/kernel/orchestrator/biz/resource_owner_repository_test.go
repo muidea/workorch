@@ -20,20 +20,10 @@ func (r testOwnerBoundArtifactRepository) OwnerRepositoryBinding() repository.Ow
 	return r.binding
 }
 
-type testOwnerBoundResultDeletionRepository struct {
-	repository.ResultWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r testOwnerBoundResultDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type testResultOwnerBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	results   repository.ResultRepository
 	artifacts repository.ArtifactRepository
-	deletions repository.ResultWorkspaceDeletionRepository
 }
 
 func (b testResultOwnerBackend) ResultOwnerBinding() repository.OwnerRepositoryBinding {
@@ -43,16 +33,12 @@ func (b testResultOwnerBackend) ResultOwnerResults() repository.ResultRepository
 func (b testResultOwnerBackend) ResultOwnerArtifacts() repository.ArtifactRepository {
 	return b.artifacts
 }
-func (b testResultOwnerBackend) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return b.deletions
-}
-func testResultOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository, deletions repository.ResultWorkspaceDeletionRepository) repository.ResultOwnerRepositories {
+func testResultOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository) repository.ResultOwnerRepositories {
 	binding := repository.NewResultOwnerRepositoryBinding()
 	owner, err := repository.NewResultOwnerRepositories(testResultOwnerBackend{
 		binding:   binding,
 		results:   testOwnerBoundResultRepository{ResultRepository: results, binding: binding},
 		artifacts: testOwnerBoundArtifactRepository{ArtifactRepository: artifacts, binding: binding},
-		deletions: testOwnerBoundResultDeletionRepository{ResultWorkspaceDeletionRepository: deletions, binding: binding},
 	})
 	if err != nil {
 		panic(err)
@@ -78,20 +64,10 @@ func (r testOwnerBoundDecisionResolutionRepository) OwnerRepositoryBinding() rep
 	return r.binding
 }
 
-type testOwnerBoundDecisionDeletionRepository struct {
-	repository.DecisionWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r testOwnerBoundDecisionDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type testDecisionOwnerBackend struct {
 	binding     repository.OwnerRepositoryBinding
 	tickets     repository.DecisionTicketRepository
 	resolutions repository.DecisionResolutionRepository
-	deletions   repository.DecisionWorkspaceDeletionRepository
 }
 
 func (b testDecisionOwnerBackend) DecisionOwnerBinding() repository.OwnerRepositoryBinding {
@@ -103,16 +79,12 @@ func (b testDecisionOwnerBackend) DecisionOwnerTickets() repository.DecisionTick
 func (b testDecisionOwnerBackend) DecisionOwnerResolutions() repository.DecisionResolutionRepository {
 	return b.resolutions
 }
-func (b testDecisionOwnerBackend) DecisionOwnerWorkspaceDeletions() repository.DecisionWorkspaceDeletionRepository {
-	return b.deletions
-}
-func testDecisionOwnerRepositories(tickets repository.DecisionTicketRepository, resolutions repository.DecisionResolutionRepository, deletions repository.DecisionWorkspaceDeletionRepository) repository.DecisionOwnerRepositories {
+func testDecisionOwnerRepositories(tickets repository.DecisionTicketRepository, resolutions repository.DecisionResolutionRepository) repository.DecisionOwnerRepositories {
 	binding := repository.NewDecisionOwnerRepositoryBinding()
 	owner, err := repository.NewDecisionOwnerRepositories(testDecisionOwnerBackend{
 		binding:     binding,
 		tickets:     testOwnerBoundDecisionTicketRepository{DecisionTicketRepository: tickets, binding: binding},
 		resolutions: testOwnerBoundDecisionResolutionRepository{DecisionResolutionRepository: resolutions, binding: binding},
-		deletions:   testOwnerBoundDecisionDeletionRepository{DecisionWorkspaceDeletionRepository: deletions, binding: binding},
 	})
 	if err != nil {
 		panic(err)
@@ -129,19 +101,9 @@ func (r testOwnerBoundApprovalRepository) OwnerRepositoryBinding() repository.Ow
 	return r.binding
 }
 
-type testOwnerBoundApprovalDeletionRepository struct {
-	repository.ApprovalWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r testOwnerBoundApprovalDeletionRepository) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type testApprovalOwnerBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	approvals repository.ApprovalRepository
-	deletions repository.ApprovalWorkspaceDeletionRepository
 }
 
 func (b testApprovalOwnerBackend) ApprovalOwnerBinding() repository.OwnerRepositoryBinding {
@@ -150,15 +112,11 @@ func (b testApprovalOwnerBackend) ApprovalOwnerBinding() repository.OwnerReposit
 func (b testApprovalOwnerBackend) ApprovalOwnerApprovals() repository.ApprovalRepository {
 	return b.approvals
 }
-func (b testApprovalOwnerBackend) ApprovalOwnerWorkspaceDeletions() repository.ApprovalWorkspaceDeletionRepository {
-	return b.deletions
-}
-func testApprovalOwnerRepositories(approvals repository.ApprovalRepository, deletions repository.ApprovalWorkspaceDeletionRepository) repository.ApprovalOwnerRepositories {
+func testApprovalOwnerRepositories(approvals repository.ApprovalRepository) repository.ApprovalOwnerRepositories {
 	binding := repository.NewApprovalOwnerRepositoryBinding()
 	owner, err := repository.NewApprovalOwnerRepositories(testApprovalOwnerBackend{
 		binding:   binding,
 		approvals: testOwnerBoundApprovalRepository{ApprovalRepository: approvals, binding: binding},
-		deletions: testOwnerBoundApprovalDeletionRepository{ApprovalWorkspaceDeletionRepository: deletions, binding: binding},
 	})
 	if err != nil {
 		panic(err)

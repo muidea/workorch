@@ -3,13 +3,12 @@ package readmodelprojection
 import (
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func TestSelectDecisionPageWindowUsesWorkspaceScopedCursor(t *testing.T) {
-	items := []*decisionmodel.Ticket{
+	items := []*governancemodel.Ticket{
 		{ID: "ticket-shared", WorkspaceID: "ws-a"},
 		{ID: "ticket-shared", WorkspaceID: "ws-b"},
 		{ID: "ticket-next", WorkspaceID: "ws-b"},
@@ -37,7 +36,7 @@ func TestSelectDecisionPageWindowUsesWorkspaceScopedCursor(t *testing.T) {
 }
 
 func TestSelectApprovalPageWindowUsesWorkspaceScopedCursor(t *testing.T) {
-	items := []*approvalmodel.Approval{
+	items := []*governancemodel.Approval{
 		{ID: "approval-shared", WorkspaceID: common.WorkspaceID("ws-a")},
 		{ID: "approval-shared", WorkspaceID: common.WorkspaceID("ws-b")},
 		{ID: "approval-next", WorkspaceID: common.WorkspaceID("ws-b")},

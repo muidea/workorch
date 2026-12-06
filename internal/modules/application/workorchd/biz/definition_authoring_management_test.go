@@ -11,7 +11,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestDefinitionAuthoringViewSelectsCompletedRequestAfterFailedAttempt(t *testing.T) {
@@ -142,7 +142,7 @@ func TestSaveDefinitionAuthoringViewReplaysLostResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &Biz{Base: basebiz.New(ModuleID, hub, nil)}
-	request := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "original-save", TemplateID: "t", Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "目标"}, ExpectedWorkspaceRevision: 2, ExpectedInputHash: record.InputHash}
+	request := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "original-save", TemplateID: "t", Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "目标"}, ExpectedWorkspaceRevision: 2, ExpectedInputHash: record.InputHash}
 	view, err := b.SaveDefinitionAuthoringView(ctx, "ws", request)
 	if err != nil || view.InputHash != record.InputHash || calls != 1 {
 		t.Fatalf("lost response retry changed owner state: %+v %v calls=%d", view, err, calls)
@@ -193,7 +193,7 @@ func TestSaveDefinitionAuthoringViewFencesPostSaveObservation(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := &Biz{Base: basebiz.New(ModuleID, hub, nil)}
-			request := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "save", TemplateID: "t", Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "目标"}, ExpectedWorkspaceRevision: 1, ExpectedInputHash: record.InputHash}
+			request := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "save", TemplateID: "t", Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "目标"}, ExpectedWorkspaceRevision: 1, ExpectedInputHash: record.InputHash}
 			missing := request
 			missing.TemplateID = " "
 			if _, err := b.SaveDefinitionAuthoringView(ctx, "ws", missing); !errors.Is(err, common.ErrInvalidArgument) || queries != 0 {

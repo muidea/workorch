@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
@@ -31,7 +31,7 @@ type ticketEvaluation struct {
 	resolutionPayload workorcheventpayload.Payload
 }
 
-func (s *Service) evaluateTicket(ctx context.Context, ticket *decisionmodel.Ticket, run *runmodel.Run, goal *workspace.Goal, dod *workspace.DoD, memoryItems []*memorymodel.MemoryItem) ticketEvaluation {
+func (s *Biz) evaluateTicket(ctx context.Context, ticket *governancemodel.Ticket, run *runmodel.Run, goal *workspace.Goal, dod *workspace.DoD, memoryItems []*memorymodel.MemoryItem) ticketEvaluation {
 	ret := ticketEvaluation{
 		canAutoResolve: false,
 		confidence:     0.0,
@@ -55,7 +55,7 @@ func (s *Service) evaluateTicket(ctx context.Context, ticket *decisionmodel.Tick
 		return ret
 	}
 	decisionKind := strings.TrimSpace(ticket.DecisionKind)
-	if !decisioncommon.IsSupportedResolutionType(decisionKind) {
+	if !governancecommon.IsSupportedResolutionType(decisionKind) {
 		ret.policyBlocked = "unsupported_decision_kind"
 		return ret
 	}
@@ -108,7 +108,7 @@ func (s *Service) evaluateTicket(ctx context.Context, ticket *decisionmodel.Tick
 		return recoveryEval
 	}
 	switch decisionKind {
-	case decisioncommon.ResolutionTypeProvideMissingInfo:
+	case governancecommon.ResolutionTypeProvideMissingInfo:
 		if requiresHumanByQuestion(question, reason) {
 			ret.policyBlocked = "human_confirmation_required"
 			ret.reason = "ticket requires explicit human confirmation"
@@ -141,7 +141,7 @@ func (s *Service) evaluateTicket(ctx context.Context, ticket *decisionmodel.Tick
 		}
 		ret.evidenceRefs = append(ret.evidenceRefs, evidenceRefs...)
 		return ret
-	case decisioncommon.ResolutionTypeReplan:
+	case governancecommon.ResolutionTypeReplan:
 		if hasManualRequiredMarker(ticket.Context) {
 			ret.policyBlocked = "manual_replan_required"
 			ret.reason = "replan requires explicit human decision fields"
@@ -183,7 +183,7 @@ func (s *Service) evaluateTicket(ctx context.Context, ticket *decisionmodel.Tick
 	}
 }
 
-func (s *Service) evaluateRuntimeRepairExhaustionTicket(ctx context.Context, ticket *decisionmodel.Ticket, run *runmodel.Run, base ticketEvaluation) (bool, ticketEvaluation) {
+func (s *Biz) evaluateRuntimeRepairExhaustionTicket(ctx context.Context, ticket *governancemodel.Ticket, run *runmodel.Run, base ticketEvaluation) (bool, ticketEvaluation) {
 	if ticket == nil || strings.TrimSpace(stringFromMap(ticket.Context, "recoveryPolicy")) != recoveryPolicyRuntimeRepairExhausted {
 		return false, base
 	}

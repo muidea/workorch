@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestSealRuntimeSkillContextsBoundsUTF8InstructionsAndRecordsBudget(t *testing.T) {
@@ -14,9 +14,9 @@ func TestSealRuntimeSkillContextsBoundsUTF8InstructionsAndRecordsBudget(t *testi
 		instruction := strings.Repeat("界", RuntimeSkillInstructionMaxBytesPerSkill)
 		values = append(values, RuntimeSkillContext{
 			ID: id, Instruction: instruction,
-			Provenance: workorchskillcontract.Provenance{
-				Source: workorchskillcontract.SourceSkillHub, Scope: workorchskillcontract.ScopeGlobal,
-				ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: id, Instruction: instruction}),
+			Provenance: workorchgovernancecontract.Provenance{
+				Source: workorchgovernancecontract.SourceSkillHub, Scope: workorchgovernancecontract.ScopeGlobal,
+				ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: id, Instruction: instruction}),
 			},
 		})
 	}
@@ -50,9 +50,9 @@ func TestSealRuntimeSkillContextsRejectsMissingProvenanceAndExcessCount(t *testi
 	for idx := 0; idx <= RuntimeSkillContextMaxSkills; idx++ {
 		id := "skill-count-" + string(rune('a'+idx))
 		instruction := "instruction"
-		values = append(values, RuntimeSkillContext{ID: id, Instruction: instruction, Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: id, Instruction: instruction}),
+		values = append(values, RuntimeSkillContext{ID: id, Instruction: instruction, Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: id, Instruction: instruction}),
 		}})
 	}
 	if _, _, err := SealRuntimeSkillContexts(values); err == nil {
@@ -64,12 +64,12 @@ func TestSealRuntimeSkillContextsRejectsOversizedMetadata(t *testing.T) {
 	id := "skill-large-metadata"
 	instruction := "instruction"
 	description := strings.Repeat("x", RuntimeSkillContextMetadataMaxTotalBytes+1)
-	content := workorchskillcontract.Content{ID: id, Instruction: instruction, Description: description}
+	content := workorchgovernancecontract.Content{ID: id, Instruction: instruction, Description: description}
 	_, _, err := SealRuntimeSkillContexts([]RuntimeSkillContext{{
 		ID: id, Instruction: instruction, Description: description,
-		Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceSkillHub, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(content),
+		Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceSkillHub, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(content),
 		},
 	}})
 	if err == nil {
@@ -82,9 +82,9 @@ func TestSealRuntimeSkillContextsRejectsProvenanceContentDrift(t *testing.T) {
 	instruction := "sealed instruction"
 	_, _, err := SealRuntimeSkillContexts([]RuntimeSkillContext{{
 		ID: id, Instruction: instruction,
-		Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceSkillHub, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: id, Instruction: "different instruction"}),
+		Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceSkillHub, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: id, Instruction: "different instruction"}),
 		},
 	}})
 	if err == nil {

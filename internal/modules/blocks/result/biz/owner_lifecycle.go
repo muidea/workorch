@@ -40,13 +40,7 @@ func (m *Biz) enterOwner(drain bool) (func(), error) {
 	return m.lifecycle.Enter()
 }
 func (m *Biz) subscribeOwner(topic string, handler magicevent.ObserverFunc) error {
-	drain := false
-	switch topic {
-	case resultevents.TopicResultCommandGet, resultevents.TopicResultCommandListByWorkspace, resultevents.TopicResultCommandListByRun,
-		resultevents.TopicArtifactCommandListByWorkspace, resultevents.TopicArtifactCommandListByRun, resultevents.TopicArtifactCommandListByResult,
-		resultevents.TopicArtifactCommandReadContent, resultevents.TopicResultFactTerminalDelivery:
-		drain = true
-	}
+	drain := topic == resultevents.TopicResultFactTerminalDelivery
 	// 原 terminal handler 继续校验 exact Orchestrator source 与 sealed material。
 	err := m.SubscribeFuncChecked(topic, func(ev magicevent.Event, result magicevent.Result) {
 		if ev == nil || result == nil {

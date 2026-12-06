@@ -1,11 +1,10 @@
 package observed
 
 import (
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
@@ -23,13 +22,13 @@ func ValidWorkorchEventRecord(item eventstreamevents.EventRecordData) bool {
 	case runevents.TopicRunCreated, runevents.TopicRunStateChanged:
 		_, ok := recordpayload.DecodeRunEventPayload(item.Payload)
 		return ok
-	case decisionevents.TopicTicketResolved:
+	case governanceevents.TopicTicketResolved:
 		_, ok := recordpayload.DecodeDecisionResolutionEventPayload(item.Payload)
 		return ok
-	case decisionevents.TopicTicketCreated:
+	case governanceevents.TopicTicketCreated:
 		_, ok := recordpayload.DecodeDecisionTicketEventPayload(item.Payload)
 		return ok
-	case approvalevents.TopicApprovalResolved:
+	case governanceevents.TopicApprovalResolved:
 		_, ok := recordpayload.DecodeApprovalEventPayload(item.Payload)
 		return ok
 	default:

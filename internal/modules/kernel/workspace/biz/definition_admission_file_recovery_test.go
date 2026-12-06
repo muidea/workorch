@@ -2,25 +2,25 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governanceports"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	definitioncontract "github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
 type fileDefinitionAdmissionOwners struct {
 	hub          magicevent.Hub
 	workspace    *Biz
-	decision     *decisionbiz.Biz
+	decision     *governancebiz.Biz
 	repositories workorchrepo.WorkspaceScopedFileRepositorySet
 }
 
@@ -33,7 +33,19 @@ func openFileDefinitionAdmissionOwners(t *testing.T, root string) *fileDefinitio
 		hub.Terminate(context.Background())
 		t.Fatalf("open Workspace owner: %v", err)
 	}
-	decisionOwner, err := decisionbiz.New(hub, nil, decisionbiz.Dependencies{OwnerRepositories: repositories.DecisionOwner, EventHub: hub})
+	decisionOwner, err := governancebiz.New(governancebiz.Dependencies{
+		DecisionOwner:        repositories.DecisionOwner,
+		ApprovalOwner:        repositories.ApprovalOwner,
+		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
+		EventHub:             hub,
+		LoadConfig: func() (workorchconfig.Config, error) {
+			cfg := workorchconfig.Config{}
+			disabled := false
+			cfg.Governance.AutoTicket.Enabled = &disabled
+			cfg.Governance.AutoApproval.Enabled = &disabled
+			return cfg, nil
+		},
+	})
 	if err != nil {
 		workspaceOwner.Teardown(context.Background())
 		hub.Terminate(context.Background())
@@ -74,7 +86,7 @@ func sendFileDefinitionDecisionCommand[Result any](
 	eventResult := hub.Send(magicevent.NewEventWithContext(
 		topic,
 		"blocks/workspace",
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
 		command,
@@ -143,7 +155,7 @@ func TestDefinitionAdmissionFileBackedCutpointsRecoverThroughClarificationPromot
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(requestIdentity))
+	opened, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, owners.hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(requestIdentity))
 	if err != nil {
 		t.Fatalf("persist Decision ticket: %v", err)
 	}
@@ -177,7 +189,7 @@ func TestDefinitionAdmissionFileBackedCutpointsRecoverThroughClarificationPromot
 		t.Fatalf("recover pending promotion: result=%+v err=%v", result, err)
 	}
 
-	resolveCommand := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
+	resolveCommand := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
 		TicketID: pending.ActivationAdmission.BlockingTicketID, WorkspaceID: corrected.WorkspaceID,
 		OldCandidateID: pending.PriorClarification.Candidate.CandidateID, OldCandidateRevision: pending.PriorClarification.Candidate.CandidateRevision, OldCandidateHash: pending.PriorClarification.Candidate.CandidateHash,
 		NewCandidateID: corrected.CandidateID, NewCandidateRevision: corrected.CandidateRevision, NewCandidateHash: corrected.CandidateHash,
@@ -233,60 +245,5 @@ func TestDefinitionAdmissionFileBackedCutpointsRecoverThroughClarificationPromot
 	reopenedBeforePurge := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
 	if reopenedTickets, listErr := reopenedBeforePurge.Tickets.ListByWorkspaceID(decisionCtx, workspaceID); listErr != nil || len(reopenedTickets) != 1 || reopenedTickets[0].State != common.DecisionTicketStateResolved {
 		t.Fatalf("reopened workspace-scoped clarification tickets = %+v err=%v", reopenedTickets, listErr)
-	}
-
-	deletionScope := deletioncontract.Scope{
-		WorkspaceID:        workspaceID,
-		DeletionID:         "delete-workspace-1-decisions",
-		DeletionGeneration: 1,
-		Mode:               deletioncontract.ModePurge,
-		QuiescenceID:       "quiescence-workspace-1-decisions",
-	}
-	deletionScope.RequestHash = deletioncontract.StableRequestHash(deletionScope)
-	sealCommand := decisionevents.SealWorkspaceDecisionDeletionCommand{
-		WorkspaceID:           deletionScope.WorkspaceID,
-		DeletionID:            deletionScope.DeletionID,
-		DeletionGeneration:    deletionScope.DeletionGeneration,
-		DataDispositionIntent: deletionScope.Mode,
-		QuiescenceID:          deletionScope.QuiescenceID,
-		RequestHash:           deletionScope.RequestHash,
-	}
-	sealed := sendFileDefinitionDecisionCommand[decisionevents.SealWorkspaceDecisionDeletionResult](
-		t, ctx, owners.hub, decisionevents.TopicDecisionCommandSealWorkspaceDeletion, sealCommand,
-	)
-	if err := sealed.ValidateFor(sealCommand); err != nil {
-		t.Fatalf("validate Decision deletion seal: %v", err)
-	}
-	purgeCommand := decisionevents.PurgeWorkspaceDecisionsCommand{
-		WorkspaceID:        deletionScope.WorkspaceID,
-		DeletionID:         deletionScope.DeletionID,
-		DeletionGeneration: deletionScope.DeletionGeneration,
-		QuiescenceID:       deletionScope.QuiescenceID,
-		RequestHash:        deletionScope.RequestHash,
-	}
-	purged := sendFileDefinitionDecisionCommand[decisionevents.PurgeWorkspaceDecisionsResult](
-		t, ctx, owners.hub, decisionevents.TopicDecisionCommandPurgeWorkspace, purgeCommand,
-	)
-	if err := purged.ValidateFor(purgeCommand); err != nil {
-		t.Fatalf("validate Decision workspace purge: %v", err)
-	}
-	if remaining, listErr := owners.repositories.Tickets.ListByWorkspaceID(decisionCtx, workspaceID); listErr != nil || len(remaining) != 0 {
-		t.Fatalf("tickets after Decision workspace purge = %+v err=%v", remaining, listErr)
-	}
-	if _, loadErr := owners.repositories.Tickets.Get(decisionCtx, resolveCommand.TicketID); !errors.Is(loadErr, common.ErrNotFound) {
-		t.Fatalf("ticket after Decision workspace purge err=%v, want not found", loadErr)
-	}
-	if _, loadErr := owners.repositories.Resolutions.GetByTicketID(decisionCtx, resolveCommand.TicketID); !errors.Is(loadErr, common.ErrNotFound) {
-		t.Fatalf("resolution after Decision workspace purge err=%v, want not found", loadErr)
-	}
-
-	owners.close()
-	owners = nil
-	reopenedAfterPurge := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	if remaining, listErr := reopenedAfterPurge.Tickets.ListByWorkspaceID(decisionCtx, workspaceID); listErr != nil || len(remaining) != 0 {
-		t.Fatalf("reopened tickets after Decision workspace purge = %+v err=%v", remaining, listErr)
-	}
-	if deletion, loadErr := reopenedAfterPurge.DecisionDeletions.Get(ctx, workspaceID); loadErr != nil || deletion.Phase != "purged" || deletion.Revision != 2 {
-		t.Fatalf("reopened Decision deletion = %+v err=%v", deletion, loadErr)
 	}
 }

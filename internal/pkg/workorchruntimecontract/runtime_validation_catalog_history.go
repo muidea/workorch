@@ -9,13 +9,6 @@ type runtimeValidationCatalogRequirementPreimage struct {
 	requested []RuntimeValidationProofRequirement
 }
 
-func cloneRuntimeValidationProofRequirementRaw(in RuntimeValidationProofRequirement) RuntimeValidationProofRequirement {
-	in.RequiredCheckRefs = cloneRuntimeStateRawSlice(in.RequiredCheckRefs, func(value string) string { return value })
-	in.SourceObligationChecks = CloneRuntimeSourceObligationChecks(in.SourceObligationChecks)
-	in.LineageAssertions = cloneRuntimeStateRawSlice(in.LineageAssertions, func(value RuntimeLineageAssertion) RuntimeLineageAssertion { return value })
-	return in
-}
-
 // ValidateRuntimeValidationProofRequirementCatalogHistory preserves the
 // original current-then-individual-history checks and error labels. Only the
 // unchanged Definition requirements, fully checked by the current gate, are
@@ -25,7 +18,7 @@ func ValidateRuntimeValidationProofRequirementCatalogHistory(requirements []Runt
 		return fmt.Errorf("runtime aggregate current validation proof applicability: %w", err)
 	}
 	prior := runtimeValidationCatalogRequirementPreimage{
-		raw:       cloneRuntimeStateRawSlice(requirements, cloneRuntimeValidationProofRequirementRaw),
+		raw:       cloneRuntimeStateRawSlice(requirements, genCloneRuntimeValidationProofRequirement),
 		requested: NormalizeRuntimeValidationProofRequirements(requirements),
 	}
 	for index, catalog := range history {

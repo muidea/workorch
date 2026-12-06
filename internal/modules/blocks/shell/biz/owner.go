@@ -15,6 +15,7 @@ import (
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -856,20 +857,12 @@ func (m *Biz) setRuntimeSemanticProofFeasibility(result magicevent.Result, comma
 // only the exact Orchestrator source may reach process, receipt, or workspace
 // observation paths.
 func shellRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.Result) (T, bool) {
-	var zero T
-	if result == nil {
-		return zero, false
-	}
-	if event == nil || event.Source() != runtimecontract.RuntimeModuleOrchestrator {
-		setShellRuntimeIngressInvalid(result, "runtime Shell ingress requires exact Orchestrator source")
-		return zero, false
-	}
-	command, ok := event.Data().(T)
-	if !ok {
-		setShellRuntimeIngressInvalid(result, "runtime Shell ingress payload has an invalid concrete type")
-		return zero, false
-	}
-	return command, true
+	return eventcontract.UnpackCommand[T](event, result, func(source string) error {
+		if source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("runtime Shell ingress requires exact Orchestrator source")
+		}
+		return nil
+	})
 }
 
 func setShellRuntimeIngressInvalid(result magicevent.Result, message string) {

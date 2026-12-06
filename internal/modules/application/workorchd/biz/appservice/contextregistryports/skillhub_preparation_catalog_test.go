@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestPreparationSkillHubCatalogPreservesRawMetadataAndOpaqueStatus(t *testing.T) {
@@ -21,7 +21,7 @@ func TestPreparationSkillHubCatalogPreservesRawMetadataAndOpaqueStatus(t *testin
 		item := value.Skills[0]
 		if item.Name != "原始 名称" || item.Version != "v1" || item.Instruction != string(raw) || !bytes.Equal(value.Observation.Instructions[0].Raw, raw) ||
 			!reflect.DeepEqual(item.RequiredCapabilityRefs, []string{"cap-a"}) || !reflect.DeepEqual(item.RequiredToolKinds, []string{"shell"}) || !reflect.DeepEqual(item.ReferenceRefs, []string{"refs/a.md"}) ||
-			item.ContentHash != workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: item.ID, Name: item.Name, Version: item.Version, Instruction: string(raw), TriggerRules: []string{"go"}, RequiredToolKinds: []string{"shell"}, RequiredCapabilityRefs: []string{"cap-a"}, ReferenceRefs: []string{"refs/a.md"}}) {
+			item.ContentHash != workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: item.ID, Name: item.Name, Version: item.Version, Instruction: string(raw), TriggerRules: []string{"go"}, RequiredToolKinds: []string{"shell"}, RequiredCapabilityRefs: []string{"cap-a"}, ReferenceRefs: []string{"refs/a.md"}}) {
 			t.Fatal("projection discarded or invented material")
 		}
 		if global && (item.Scope != contextregistrycore.SkillScopeGlobal || item.WorkspaceID != "" || item.Agent != "codex") || !global && (item.Scope != contextregistrycore.SkillScopeWorkspace || item.WorkspaceID != "ws") {

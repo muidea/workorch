@@ -64,7 +64,7 @@ func TestVerificationPolicyVersionHashCloneAndSourceFence(t *testing.T) {
 	if err := ValidateRuntimeDefinitionVerificationPolicies([]RuntimeDefinitionFocus{missing}, []RuntimeProfileContract{base}); err == nil {
 		t.Fatal("fresh load accepted downgraded definition focus")
 	}
-	cloned := cloneRuntimeDefinitionFocusRaw(focus)
+	cloned := genCloneRuntimeDefinitionFocus(focus)
 	cloned.VerificationPolicy.MinimumEvidenceLevel = 0
 	if focus.VerificationPolicy.MinimumEvidenceLevel != 2 {
 		t.Fatal("raw clone shared policy pointer")

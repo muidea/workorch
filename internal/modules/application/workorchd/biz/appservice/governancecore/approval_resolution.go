@@ -3,7 +3,7 @@ package governancecore
 import (
 	"strings"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -42,7 +42,7 @@ func CloneApprovalPayload(input workorcheventpayload.Payload) workorcheventpaylo
 	return input.Clone()
 }
 
-func EnsureApprovalWorkspaceScope(runtimeWorkspaceID common.WorkspaceID, item *approvalmodel.Approval) error {
+func EnsureApprovalWorkspaceScope(runtimeWorkspaceID common.WorkspaceID, item *governancemodel.Approval) error {
 	if item == nil {
 		return common.ErrNotFound
 	}

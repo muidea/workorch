@@ -12,11 +12,10 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	client "github.com/muidea/workorch/internal/pkg/workorchclient"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -147,7 +146,7 @@ func (b *remoteWorkspaceBackend) Snapshot(ctx context.Context, id common.Workspa
 	return &snapshot, nil
 }
 
-func (b *remoteWorkspaceBackend) RuntimeView(ctx context.Context, req workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (b *remoteWorkspaceBackend) RuntimeView(ctx context.Context, req projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	if b == nil || b.cl == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -222,16 +221,16 @@ func (b *remoteWorkspaceBackend) Delete(ctx context.Context, id common.Workspace
 
 type remoteGoalBackend struct{ cl *client.Client }
 
-func (b *remoteGoalBackend) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchmanagementcontract.Goal, error) {
+func (b *remoteGoalBackend) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, fmt.Errorf("%w: 旧创建／定义写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
-func (b *remoteGoalBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
+func (b *remoteGoalBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
 	return b.cl.ListGoals(ctx, string(wsID))
 }
-func (b *remoteGoalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchmanagementcontract.Goal, error) {
+func (b *remoteGoalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchdefinitioncontract.Goal, error) {
 	return b.cl.GetGoal(ctx, string(wsID), string(id))
 }
-func (b *remoteGoalBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchmanagementcontract.Goal, error) {
+func (b *remoteGoalBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, fmt.Errorf("%w: 旧创建／定义写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
 
@@ -239,16 +238,16 @@ func (b *remoteGoalBackend) Update(ctx context.Context, wsID common.WorkspaceID,
 
 type remoteDoDBackend struct{ cl *client.Client }
 
-func (b *remoteDoDBackend) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (b *remoteDoDBackend) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, fmt.Errorf("%w: 旧创建／定义写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
-func (b *remoteDoDBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
+func (b *remoteDoDBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
 	return b.cl.ListDoDs(ctx, string(wsID))
 }
-func (b *remoteDoDBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchmanagementcontract.DoD, error) {
+func (b *remoteDoDBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchdefinitioncontract.DoD, error) {
 	return b.cl.GetDoD(ctx, string(wsID), string(id))
 }
-func (b *remoteDoDBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (b *remoteDoDBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, fmt.Errorf("%w: 旧创建／定义写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
 
@@ -272,7 +271,7 @@ func (b *remoteRunBackend) Command(ctx context.Context, req port.WorkspaceRunCom
 }
 
 func (b *remoteRunBackend) runCommandViaActivation(ctx context.Context, req port.WorkspaceRunCommand, intent port.RunCommandIntent) (*port.RunCommandResult, error) {
-	payload := &workorchmanagementcontract.WorkspaceExecutionCommandRequest{
+	payload := &workorchdefinitioncontract.WorkspaceExecutionCommandRequest{
 		Intent:    string(intent),
 		RequestID: req.RequestID,
 		Reason:    req.Reason,
@@ -424,16 +423,16 @@ func (b *remoteApprovalBackend) Get(ctx context.Context, wsID common.WorkspaceID
 
 type remoteSoulBackend struct{ cl *client.Client }
 
-func (b *remoteSoulBackend) Create(ctx context.Context, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (b *remoteSoulBackend) Create(ctx context.Context, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	return b.cl.CreateSoul(ctx, s)
 }
-func (b *remoteSoulBackend) Get(ctx context.Context, id common.SoulID) (*workorchmanagementcontract.Soul, error) {
+func (b *remoteSoulBackend) Get(ctx context.Context, id common.SoulID) (*workorchdefinitioncontract.Soul, error) {
 	return b.cl.GetSoul(ctx, string(id))
 }
-func (b *remoteSoulBackend) List(ctx context.Context) ([]workorchmanagementcontract.Soul, error) {
+func (b *remoteSoulBackend) List(ctx context.Context) ([]workorchdefinitioncontract.Soul, error) {
 	return b.cl.ListSouls(ctx)
 }
-func (b *remoteSoulBackend) Update(ctx context.Context, id common.SoulID, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (b *remoteSoulBackend) Update(ctx context.Context, id common.SoulID, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	return b.cl.UpdateSoul(ctx, string(id), s)
 }
 func (b *remoteSoulBackend) Delete(ctx context.Context, id common.SoulID) error {
@@ -442,51 +441,51 @@ func (b *remoteSoulBackend) Delete(ctx context.Context, id common.SoulID) error 
 
 type remoteSkillBackend struct{ cl *client.Client }
 
-func (b *remoteSkillBackend) Create(ctx context.Context, s *workorchmanagementcontract.SkillMutation) (*workorchmanagementcontract.Skill, error) {
+func (b *remoteSkillBackend) Create(ctx context.Context, s *workorchdefinitioncontract.SkillMutation) (*workorchdefinitioncontract.Skill, error) {
 	return b.cl.CreateSkill(ctx, s)
 }
-func (b *remoteSkillBackend) Get(ctx context.Context, id common.SkillID) (*workorchmanagementcontract.Skill, error) {
+func (b *remoteSkillBackend) Get(ctx context.Context, id common.SkillID) (*workorchdefinitioncontract.Skill, error) {
 	return b.cl.GetSkill(ctx, string(id), "")
 }
-func (b *remoteSkillBackend) List(ctx context.Context) ([]workorchmanagementcontract.Skill, error) {
+func (b *remoteSkillBackend) List(ctx context.Context) ([]workorchdefinitioncontract.Skill, error) {
 	return b.cl.ListSkills(ctx, "")
 }
 
 type remoteMCPBackend struct{ cl *client.Client }
 
-func (b *remoteMCPBackend) CreateServer(ctx context.Context, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (b *remoteMCPBackend) CreateServer(ctx context.Context, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	return b.cl.CreateMCPServer(ctx, s)
 }
-func (b *remoteMCPBackend) GetServer(ctx context.Context, id common.MCPServerID) (*workorchmanagementcontract.MCPServer, error) {
+func (b *remoteMCPBackend) GetServer(ctx context.Context, id common.MCPServerID) (*workorchdefinitioncontract.MCPServer, error) {
 	return b.cl.GetMCPServer(ctx, string(id))
 }
-func (b *remoteMCPBackend) ListServers(ctx context.Context) ([]workorchmanagementcontract.MCPServer, error) {
+func (b *remoteMCPBackend) ListServers(ctx context.Context) ([]workorchdefinitioncontract.MCPServer, error) {
 	return b.cl.ListMCPServers(ctx)
 }
-func (b *remoteMCPBackend) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (b *remoteMCPBackend) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	return b.cl.UpdateMCPServer(ctx, string(id), s)
 }
-func (b *remoteMCPBackend) ListCapabilities(ctx context.Context) ([]workorchmanagementcontract.MCPCapability, error) {
+func (b *remoteMCPBackend) ListCapabilities(ctx context.Context) ([]workorchdefinitioncontract.MCPCapability, error) {
 	return b.cl.ListMCPCapabilities(ctx)
 }
 
 type remoteMemoryBackend struct{ cl *client.Client }
 
-func (b *remoteMemoryBackend) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (b *remoteMemoryBackend) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	item, err := b.cl.CreateMemory(ctx, string(wsID), m)
 	if err != nil {
 		return nil, err
 	}
 	return item, nil
 }
-func (b *remoteMemoryBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchmanagementcontract.MemoryItem, error) {
+func (b *remoteMemoryBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchdefinitioncontract.MemoryItem, error) {
 	item, err := b.cl.GetMemory(ctx, string(wsID), string(id))
 	if err != nil {
 		return nil, err
 	}
 	return item, nil
 }
-func (b *remoteMemoryBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (b *remoteMemoryBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	item, err := b.cl.UpdateMemory(ctx, string(wsID), string(id), m)
 	if err != nil {
 		return nil, err
@@ -496,10 +495,10 @@ func (b *remoteMemoryBackend) Update(ctx context.Context, wsID common.WorkspaceI
 func (b *remoteMemoryBackend) Delete(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) error {
 	return b.cl.DeleteMemory(ctx, string(wsID), string(id))
 }
-func (b *remoteMemoryBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.MemoryItem, error) {
-	return b.Search(ctx, workorchquerycontract.MemorySearchQuery{WorkspaceID: wsID})
+func (b *remoteMemoryBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.MemoryItem, error) {
+	return b.Search(ctx, projectioncontract.MemorySearchQuery{WorkspaceID: wsID})
 }
-func (b *remoteMemoryBackend) Search(ctx context.Context, req workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func (b *remoteMemoryBackend) Search(ctx context.Context, req projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	req = req.Normalized()
 	if req.WorkspaceID == "" {
 		return nil, common.ErrInvalidArgument
@@ -509,16 +508,16 @@ func (b *remoteMemoryBackend) Search(ctx context.Context, req workorchquerycontr
 
 type remoteTemplateBackend struct{ cl *client.Client }
 
-func (b *remoteTemplateBackend) Create(ctx context.Context, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *remoteTemplateBackend) Create(ctx context.Context, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return b.cl.CreateWorkspaceTemplate(ctx, t)
 }
-func (b *remoteTemplateBackend) Get(ctx context.Context, id string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *remoteTemplateBackend) Get(ctx context.Context, id string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return b.cl.GetWorkspaceTemplate(ctx, id)
 }
-func (b *remoteTemplateBackend) List(ctx context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *remoteTemplateBackend) List(ctx context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return b.cl.ListWorkspaceTemplates(ctx)
 }
-func (b *remoteTemplateBackend) Update(ctx context.Context, id string, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *remoteTemplateBackend) Update(ctx context.Context, id string, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return b.cl.UpdateWorkspaceTemplate(ctx, id, t)
 }
 func (b *remoteTemplateBackend) Delete(ctx context.Context, id string) error {

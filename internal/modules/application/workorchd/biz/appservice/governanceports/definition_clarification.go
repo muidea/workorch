@@ -6,7 +6,7 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
@@ -14,65 +14,65 @@ import (
 
 const definitionClarificationSource = "application/workorchd"
 
-func OpenWorkspaceDefinitionClarification(ctx context.Context, hub magicevent.Hub, command decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand) (decisionevents.OpenWorkspaceDefinitionClarificationRequestResult, error) {
+func OpenWorkspaceDefinitionClarification(ctx context.Context, hub magicevent.Hub, command governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand) (governanceevents.OpenWorkspaceDefinitionClarificationRequestResult, error) {
 	command = command.Normalized()
 	if hub == nil || command.WorkspaceID == "" {
-		return decisionevents.OpenWorkspaceDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
+		return governanceevents.OpenWorkspaceDefinitionClarificationRequestResult{}, common.ErrInvalidArgument
 	}
 	if err := command.Validate(); err != nil {
-		return decisionevents.OpenWorkspaceDefinitionClarificationRequestResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
+		return governanceevents.OpenWorkspaceDefinitionClarificationRequestResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
 	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicOpenWorkspaceDefinitionClarification, definitionClarificationSource, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.TicketID), WorkspaceID: string(command.WorkspaceID)}))
-	result, err := ownerevent.Decision[decisionevents.OpenWorkspaceDefinitionClarificationRequestResult](hub.Send(event), event.ID())
+	event := magicevent.NewEventWithContext(governanceevents.TopicOpenWorkspaceDefinitionClarification, definitionClarificationSource, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
+	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.TicketID), WorkspaceID: string(command.WorkspaceID)}))
+	result, err := ownerevent.Decision[governanceevents.OpenWorkspaceDefinitionClarificationRequestResult](hub.Send(event), event.ID())
 	if err != nil {
-		return decisionevents.OpenWorkspaceDefinitionClarificationRequestResult{}, err
+		return governanceevents.OpenWorkspaceDefinitionClarificationRequestResult{}, err
 	}
 	result = result.Normalized()
 	if err := result.ValidateFor(command); err != nil {
-		return decisionevents.OpenWorkspaceDefinitionClarificationRequestResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification result: %v", common.ErrConflict, err)
+		return governanceevents.OpenWorkspaceDefinitionClarificationRequestResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification result: %v", common.ErrConflict, err)
 	}
 	return result, nil
 }
 
-func ResolveWorkspaceDefinitionClarificationByAdmission(ctx context.Context, hub magicevent.Hub, command decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand) (decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult, error) {
+func ResolveWorkspaceDefinitionClarificationByAdmission(ctx context.Context, hub magicevent.Hub, command governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand) (governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult, error) {
 	command = command.Normalized()
 	if hub == nil || command.WorkspaceID == "" {
-		return decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, common.ErrInvalidArgument
+		return governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, common.ErrInvalidArgument
 	}
 	if err := command.Validate(); err != nil {
-		return decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
+		return governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
 	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicResolveWorkspaceDefinitionClarificationByAdmission, definitionClarificationSource, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.TicketID), WorkspaceID: string(command.WorkspaceID)}))
-	result, err := ownerevent.Decision[decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult](hub.Send(event), event.ID())
+	event := magicevent.NewEventWithContext(governanceevents.TopicResolveWorkspaceDefinitionClarificationByAdmission, definitionClarificationSource, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
+	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.TicketID), WorkspaceID: string(command.WorkspaceID)}))
+	result, err := ownerevent.Decision[governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult](hub.Send(event), event.ID())
 	if err != nil {
-		return decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, err
+		return governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, err
 	}
 	result = result.Normalized()
 	if err := result.ValidateFor(command); err != nil {
-		return decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification resolution: %v", common.ErrConflict, err)
+		return governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification resolution: %v", common.ErrConflict, err)
 	}
 	return result, nil
 }
 
-func ReconcileWorkspaceDefinitionClarificationCandidate(ctx context.Context, hub magicevent.Hub, command decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand) (decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult, error) {
+func ReconcileWorkspaceDefinitionClarificationCandidate(ctx context.Context, hub magicevent.Hub, command governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand) (governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult, error) {
 	command = command.Normalized()
 	if hub == nil || command.OldRequest.WorkspaceID == "" {
-		return decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, common.ErrInvalidArgument
+		return governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, common.ErrInvalidArgument
 	}
 	if err := command.Validate(); err != nil {
-		return decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
+		return governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, fmt.Errorf("%w: %v", common.ErrInvalidArgument, err)
 	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicReconcileWorkspaceDefinitionClarificationCandidate, definitionClarificationSource, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.OldRequest.TicketID), WorkspaceID: string(command.OldRequest.WorkspaceID)}))
-	result, err := ownerevent.Decision[decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult](hub.Send(event), event.ID())
+	event := magicevent.NewEventWithContext(governanceevents.TopicReconcileWorkspaceDefinitionClarificationCandidate, definitionClarificationSource, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
+	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: string(command.OldRequest.TicketID), WorkspaceID: string(command.OldRequest.WorkspaceID)}))
+	result, err := ownerevent.Decision[governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult](hub.Send(event), event.ID())
 	if err != nil {
-		return decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, err
+		return governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, err
 	}
 	result = result.Normalized()
 	if err := result.ValidateFor(command); err != nil {
-		return decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification reconciliation: %v", common.ErrConflict, err)
+		return governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateResult{}, fmt.Errorf("%w: Decision owner returned invalid workspace Definition clarification reconciliation: %v", common.ErrConflict, err)
 	}
 	return result, nil
 }

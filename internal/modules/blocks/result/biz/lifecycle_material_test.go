@@ -7,7 +7,7 @@ import (
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 var (
@@ -139,6 +139,6 @@ func largeResultMaterialFixture(count int) (resultevents.ResultMaterial, []commo
 	return resultevents.ResultMaterial{
 		WorkspaceID: "workspace-material", RunID: "run-material", GoalID: "goal-material", DoDID: "dod-material",
 		Summary: "large result material", EvidenceRefs: evidenceRefs, ArtifactRefs: artifactRefs,
-		SummaryDetail: workorchresultcontract.ResultSummary{ArtifactRefs: append([]common.ArtifactID(nil), artifactRefs...)},
+		SummaryDetail: workorchruntimecontract.ResultSummary{ArtifactRefs: append([]common.ArtifactID(nil), artifactRefs...)},
 	}, artifactIDs
 }

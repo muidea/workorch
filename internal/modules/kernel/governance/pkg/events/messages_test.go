@@ -7,7 +7,7 @@ import (
 
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestGovernanceCommandResultCloneDetachesOwnerState(t *testing.T) {
@@ -20,26 +20,26 @@ func TestGovernanceCommandResultCloneDetachesOwnerState(t *testing.T) {
 }
 
 func TestListAutoGovernanceTracesCommandRequiresCanonicalBoundedWorkspaceScope(t *testing.T) {
-	valid := ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1", Limit: 10}}
+	valid := ListAutoGovernanceTracesCommand{Query: workorchprojectioncontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1", Limit: 10}}
 	if _, err := valid.Normalized(); err != nil {
 		t.Fatalf("valid trace query rejected: %v", err)
 	}
 	for name, command := range map[string]ListAutoGovernanceTracesCommand{
 		"empty workspace": {},
-		"noncanonical workspace": {Query: workorchquerycontract.AutoGovernanceTraceQuery{
+		"noncanonical workspace": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{
 			WorkspaceID: " workspace-1 ", Limit: 10,
 		}},
-		"noncanonical item": {Query: workorchquerycontract.AutoGovernanceTraceQuery{
+		"noncanonical item": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{
 			WorkspaceID: "workspace-1", ItemID: " item-1 ", Limit: 10,
 		}},
-		"zero limit": {Query: workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1"}},
-		"negative limit": {Query: workorchquerycontract.AutoGovernanceTraceQuery{
+		"zero limit": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1"}},
+		"negative limit": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{
 			WorkspaceID: "workspace-1", Limit: -1,
 		}},
-		"oversized limit": {Query: workorchquerycontract.AutoGovernanceTraceQuery{
+		"oversized limit": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{
 			WorkspaceID: "workspace-1", Limit: MaxAutoGovernanceTraceQueryLimit + 1,
 		}},
-		"oversized identity": {Query: workorchquerycontract.AutoGovernanceTraceQuery{
+		"oversized identity": {Query: workorchprojectioncontract.AutoGovernanceTraceQuery{
 			WorkspaceID: common.WorkspaceID(strings.Repeat("x", MaxAutoGovernanceTraceQueryStringBytes+1)), Limit: 10,
 		}},
 	} {

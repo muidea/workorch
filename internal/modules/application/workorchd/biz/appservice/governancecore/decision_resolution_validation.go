@@ -3,13 +3,13 @@ package governancecore
 import (
 	"fmt"
 
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
-func ValidateDecisionResolutionPayloadForTicket(ticket *decisionmodel.Ticket, payload workorcheventpayload.Payload) error {
+func ValidateDecisionResolutionPayloadForTicket(ticket *governancemodel.Ticket, payload workorcheventpayload.Payload) error {
 	if ticket == nil {
 		return nil
 	}
@@ -26,8 +26,8 @@ func ValidateDecisionResolutionPayloadForTicket(ticket *decisionmodel.Ticket, pa
 // for single and batch APIs. Decision owner repeats this check immediately
 // before durable writes; keeping this early gate makes a mixed batch reject
 // before any selected ticket can be resolved.
-func ValidateDecisionResolutionTypeForTicket(ticket *decisionmodel.Ticket, resolutionType string) error {
-	if ticket == nil || !decisioncommon.IsSupportedResolutionType(resolutionType) {
+func ValidateDecisionResolutionTypeForTicket(ticket *governancemodel.Ticket, resolutionType string) error {
+	if ticket == nil || !governancecommon.IsSupportedResolutionType(resolutionType) {
 		return common.ErrInvalidArgument
 	}
 	if ticket.DecisionKind == "runtime_governance" && len(ticket.AllowedRecoveryActions) == 0 {
@@ -41,10 +41,10 @@ func ValidateDecisionResolutionTypeForTicket(ticket *decisionmodel.Ticket, resol
 			return nil
 		}
 	}
-	return decisioncommon.NewResolutionActionConflict(ticket.ID, resolutionType, ticket.AllowedRecoveryActions)
+	return governancecommon.NewResolutionActionConflict(ticket.ID, resolutionType, ticket.AllowedRecoveryActions)
 }
 
-func EnsureDecisionTicketWorkspaceScope(runtimeWorkspaceID common.WorkspaceID, item *decisionmodel.Ticket) error {
+func EnsureDecisionTicketWorkspaceScope(runtimeWorkspaceID common.WorkspaceID, item *governancemodel.Ticket) error {
 	if item == nil {
 		return common.ErrNotFound
 	}

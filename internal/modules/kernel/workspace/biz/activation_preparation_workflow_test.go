@@ -15,7 +15,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/startuppreparation"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationWorkflowTypedApplicationBlockedReadbackAndReopen(t *testing.T) {
@@ -27,7 +27,7 @@ func TestPreparationWorkflowTypedApplicationBlockedReadbackAndReopen(t *testing.
 		t.Fatal(err)
 	}
 	b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-	request := workorchmanagementcontract.PreparationCheckRequest{RequestID: "check-original", ExpectedWorkspaceRevision: w.Revision}
+	request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "check-original", ExpectedWorkspaceRevision: w.Revision}
 	operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 	if err != nil || operation.ValidateFor(string(w.ID), request) != nil {
 		t.Fatalf("typed operation: %v %+v", err, operation)

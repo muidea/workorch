@@ -70,13 +70,7 @@ func (m *Biz) enterOwner(drain bool) (func(), error) {
 func (m *Biz) subscribeOwner(topic string, handler magicevent.ObserverFunc, matched bool) error {
 	drain := false
 	switch topic {
-	case orchestratorevents.TopicOrchestratorCommandListToolCallsByRun,
-		orchestratorevents.TopicOrchestratorCommandListPatchesByRun,
-		orchestratorevents.TopicOrchestratorCommandListValidationResultsByRun,
-		orchestratorevents.TopicOrchestratorCommandListCoverageWorkItemsByRun,
-		orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun,
-		orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt,
-		orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput,
+	case orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt,
 		orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt,
 		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceTicket,
 		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceApproval,

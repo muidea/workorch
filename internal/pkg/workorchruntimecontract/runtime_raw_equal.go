@@ -24,6 +24,10 @@ func RuntimeRawEqual(left, right any) bool {
 
 func runtimeRawEqual(left, right any) bool {
 	switch l := left.(type) {
+	case RuntimeStateRecord:
+		if r, ok := right.(RuntimeStateRecord); ok {
+			return l.EqualRaw(r)
+		}
 	case []string:
 		if r, ok := right.([]string); ok {
 			return equalComparableSlices(l, r)
@@ -31,6 +35,10 @@ func runtimeRawEqual(left, right any) bool {
 	case []common.CoverageWorkItemID:
 		if r, ok := right.([]common.CoverageWorkItemID); ok {
 			return equalComparableSlices(l, r)
+		}
+	case []RuntimeOwnerRevisionSetPoolEntry:
+		if r, ok := right.([]RuntimeOwnerRevisionSetPoolEntry); ok {
+			return equalSlices(l, r, equalRuntimeOwnerRevisionSetPoolEntry)
 		}
 	case []RuntimeEvidenceApplicabilityObservation:
 		if r, ok := right.([]RuntimeEvidenceApplicabilityObservation); ok {
@@ -146,11 +154,23 @@ func equalRuntimeOwnerRevisionSetPtr(a, b *RuntimeOwnerRevisionSet) bool {
 	return equalRuntimeOwnerRevisionSet(a, b)
 }
 
+func equalIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalRuntimeOwnerRevisionSetPoolEntry(a, b *RuntimeOwnerRevisionSetPoolEntry) bool {
+	return a.Digest == b.Digest && equalRuntimeOwnerRevisionSet(&a.RevisionSet, &b.RevisionSet)
+}
+
 func equalRuntimeEvidenceApplicabilityObservation(a, b *RuntimeEvidenceApplicabilityObservation) bool {
 	return a.RecordedAtStateRevision == b.RecordedAtStateRevision &&
 		a.Missing == b.Missing &&
 		a.Request == b.Request &&
-		equalRuntimeOwnerRevisionSetPtr(a.CurrentDependencies, b.CurrentDependencies)
+		equalIntPtr(a.DependenciesPoolIndex, b.DependenciesPoolIndex) &&
+		a.DependenciesDigest == b.DependenciesDigest
 }
 
 func equalRuntimePrerequisiteObservation(a, b *RuntimePrerequisiteObservation) bool {
@@ -411,6 +431,10 @@ func customRuntimeRawEqualPlan(t reflect.Type) func(reflect.Value, reflect.Value
 		return func(a, b reflect.Value, _ int) bool {
 			return equalRuntimeOwnerRevisionSetPtr(reflectValueAs[*RuntimeOwnerRevisionSet](a), reflectValueAs[*RuntimeOwnerRevisionSet](b))
 		}
+	case reflect.TypeFor[RuntimeOwnerRevisionSetPoolEntry]():
+		return structPlan(equalRuntimeOwnerRevisionSetPoolEntry)
+	case reflect.TypeFor[[]RuntimeOwnerRevisionSetPoolEntry]():
+		return slicePlan(equalRuntimeOwnerRevisionSetPoolEntry)
 	case reflect.TypeFor[RuntimeEvidenceApplicabilityRequest]():
 		return comparablePlan[RuntimeEvidenceApplicabilityRequest]()
 	case reflect.TypeFor[RuntimeEvidenceApplicabilityObservation]():

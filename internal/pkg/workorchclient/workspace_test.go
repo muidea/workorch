@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -111,11 +111,11 @@ func TestClientLLMModelCatalogRoutesUseAIProxyScope(t *testing.T) {
 	}))
 	defer server.Close()
 	cl := New(server.URL)
-	for _, call := range []func() (*workorchmanagementcontract.ProviderCatalogSummary, error){
-		func() (*workorchmanagementcontract.ProviderCatalogSummary, error) {
+	for _, call := range []func() (*workorchdefinitioncontract.ProviderCatalogSummary, error){
+		func() (*workorchdefinitioncontract.ProviderCatalogSummary, error) {
 			return cl.GetLLMModelCatalog(context.Background())
 		},
-		func() (*workorchmanagementcontract.ProviderCatalogSummary, error) {
+		func() (*workorchdefinitioncontract.ProviderCatalogSummary, error) {
 			return cl.RefreshLLMModelCatalog(context.Background())
 		},
 	} {

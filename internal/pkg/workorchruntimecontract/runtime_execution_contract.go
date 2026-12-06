@@ -46,7 +46,7 @@ type RuntimeCapabilityUsagePolicy struct {
 // declarations. It never replaces the original contract used for source hashes,
 // permissions, budgets or frozen transaction admission.
 func (c RuntimeExecutionContract) ExecutionMethod() RuntimeExecutionContract {
-	c = cloneRuntimeExecutionContractRaw(c)
+	c = genCloneRuntimeExecutionContract(c)
 	for i := range c.ProfileContracts {
 		for j := range c.ProfileContracts[i].EvidenceRequirements {
 			r := &c.ProfileContracts[i].EvidenceRequirements[j]

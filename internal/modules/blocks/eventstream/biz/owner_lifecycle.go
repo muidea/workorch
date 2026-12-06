@@ -6,8 +6,8 @@ import (
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 type ownerSubscription struct {
@@ -38,12 +38,11 @@ func (s *Biz) enterOwner(drain bool) (func(), error) {
 	return s.lifecycle.Enter()
 }
 func (s *Biz) subscribeOwnerCommand(topic string, handler magicevent.ObserverFunc) error {
-	drain := topic == eventstreamevents.TopicEventStreamCommandList || topic == eventstreamevents.TopicEventStreamCommandHighWatermarks || topic == eventstreamevents.TopicEventStreamCommandRecordApprovalResolution
 	err := s.SubscribeFuncChecked(topic, func(ev magicevent.Event, result magicevent.Result) {
 		if ev == nil || result == nil {
 			return
 		}
-		leave, err := s.enterOwner(drain)
+		leave, err := s.enterOwner(false)
 		if err != nil {
 			result.Set(nil, cd.WrapError(cd.ServiceUnavailable, err, "eventstream owner is shutting down"))
 			return
@@ -83,6 +82,7 @@ func (s *Biz) stopChecked(ctx context.Context) error {
 		return nil
 	}
 	s.BeginShutdown(ctx)
+	workorchdeps.UnregisterEventStreamReadView(s.EventHub())
 	if err := s.Quiesce(ctx); err != nil {
 		return err
 	}
@@ -115,8 +115,6 @@ func (s *Biz) stopChecked(ctx context.Context) error {
 		s.subscriptions = s.subscriptions[:last]
 	}
 	s.repo = nil
-	s.workspaceDeletions = nil
-	s.workspacePurger = nil
 	s.revisions = nil
 	s.started = false
 	s.shutdownMu.Lock()

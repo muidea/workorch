@@ -18,7 +18,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -48,7 +48,7 @@ func TestPreparationProviderCacheArchiveWithActualLLMOwnerDoesNotFetch(t *testin
 	}
 	defer llm.Teardown(ctx)
 	app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-	request := management.PreparationCheckRequest{RequestID: "actual-original", ExpectedWorkspaceRevision: w.Revision}
+	request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "actual-original", ExpectedWorkspaceRevision: w.Revision}
 	first, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestPreparationProviderSelectionWarmActualOwnerPreservesSourceAndZeroInfere
 			}
 			defer owner.Teardown(ctx)
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "warm-original", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "warm-original", ExpectedWorkspaceRevision: w.Revision}
 			first, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 			if err != nil {
 				t.Fatal(err)
@@ -201,7 +201,7 @@ func TestPreparationProviderCacheArchiveOriginalSettlementCutsAndReopen(t *testi
 				owners.workspace.workspaces = &preparationDirectoryDriftRepository{WorkspaceRepository: owners.workspace.workspaces}
 			}
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			op, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 			if (err != nil) != (scenario == "write_failed" || scenario == "reply_lost") {
 				t.Fatal("settlement", err)

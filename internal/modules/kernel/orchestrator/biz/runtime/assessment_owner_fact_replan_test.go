@@ -592,7 +592,7 @@ func prepareOwnerFactAssessmentDependencyBoundary(t *testing.T, ownerFactReady b
 		if err != nil {
 			t.Fatal(err)
 		}
-		observation := runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: runtimecontract.CloneRuntimeOwnerRevisionSet(&applicability.OwnerRevisionSet)}
+		observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: runtimecontract.CloneRuntimeOwnerRevisionSet(&applicability.OwnerRevisionSet)}
 		if _, err := controller.ApplyInternalEvent(context.Background(), applicabilityInternalEvent(observation)); err != nil {
 			t.Fatalf("explicit fixture owner observation: %v", err)
 		}

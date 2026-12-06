@@ -4,26 +4,31 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func ListApprovalsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*approvalmodel.Approval, error) {
+func ListApprovalsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*governancemodel.Approval, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	return collectApprovalPages(func(cursor string) ([]*approvalmodel.Approval, string, error) {
-		event := magicevent.NewEventWithContext(approvalevents.TopicApprovalCommandList, sourceModule, approvalevents.CommandDestination, magicevent.NewHeader(), ctx, approvalevents.ListAllApprovalsCommand{Scope: approvalevents.ApprovalListScopeAll, Cursor: cursor, Limit: approvalevents.MaxListLimit})
-		ownerevent.BindLane(event, approvalevents.Contracts(), approvalevents.TopicApprovalCommandList, "approval", "all", "", "", "")
-		response, err := ownerevent.Approval[approvalevents.ListApprovalsResult](hub.Send(event), approvalevents.TopicApprovalCommandList)
-		return response.Approvals, response.NextCursor, err
-	})
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
+	}
+	if views.Governance == nil {
+		return nil, common.ErrNotFound
+	}
+	records, err := views.Governance.ListApprovals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return approvalModelsFromRecords(records), nil
 }
 
-func ListApprovalsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*approvalmodel.Approval, error) {
+func ListApprovalsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*governancemodel.Approval, error) {
 	if hub == nil || runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -31,48 +36,101 @@ func ListApprovalsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, run
 	if workspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	return collectApprovalPages(func(cursor string) ([]*approvalmodel.Approval, string, error) {
-		event := magicevent.NewEventWithContext(approvalevents.TopicApprovalCommandListByRun, sourceModule, approvalevents.CommandDestination, magicevent.NewHeader(), ctx, approvalevents.ListApprovalsByRunCommand{WorkspaceID: workspaceID, RunID: runID, Cursor: cursor, Limit: approvalevents.MaxListLimit})
-		ownerevent.BindLane(event, approvalevents.Contracts(), approvalevents.TopicApprovalCommandListByRun, "run", string(runID), workspaceID, runID, "")
-		response, err := ownerevent.Approval[approvalevents.ListApprovalsByRunResult](hub.Send(event), approvalevents.TopicApprovalCommandListByRun)
-		return response.Approvals, response.NextCursor, err
-	})
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
+	}
+	if views.Governance == nil {
+		return nil, common.ErrNotFound
+	}
+	records, err := views.Governance.ListApprovalsByRun(ctx, workspaceID, runID)
+	if err != nil {
+		return nil, err
+	}
+	return approvalModelsFromRecords(records), nil
 }
 
-func ListApprovalsByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, workspaceID common.WorkspaceID) ([]*approvalmodel.Approval, error) {
+func ListApprovalsByWorkspaceOwnerCommand(ctx context.Context, hub magicevent.Hub, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
 	if hub == nil || workspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	return collectApprovalPages(func(cursor string) ([]*approvalmodel.Approval, string, error) {
-		event := magicevent.NewEventWithContext(approvalevents.TopicApprovalCommandListByWorkspace, sourceModule, approvalevents.CommandDestination, magicevent.NewHeader(), ctx, approvalevents.ListApprovalsByWorkspaceCommand{WorkspaceID: workspaceID, Cursor: cursor, Limit: approvalevents.MaxListLimit})
-		ownerevent.BindLane(event, approvalevents.Contracts(), approvalevents.TopicApprovalCommandListByWorkspace, "workspace", string(workspaceID), workspaceID, "", "")
-		response, err := ownerevent.Approval[approvalevents.ListApprovalsByWorkspaceResult](hub.Send(event), approvalevents.TopicApprovalCommandListByWorkspace)
-		return response.Approvals, response.NextCursor, err
-	})
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
+	}
+	if views.Governance == nil {
+		return nil, common.ErrNotFound
+	}
+	records, err := views.Governance.ListApprovalsByWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return approvalModelsFromRecords(records), nil
 }
 
-func collectApprovalPages(fetch func(string) ([]*approvalmodel.Approval, string, error)) ([]*approvalmodel.Approval, error) {
-	const maxPages = 1024
-	var ret []*approvalmodel.Approval
-	cursor := ""
-	seen := map[string]struct{}{}
-	for page := 0; page < maxPages; page++ {
-		items, next, err := fetch(cursor)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, items...)
-		if next == "" {
-			return ret, nil
-		}
-		if next == cursor {
-			return nil, common.ErrConflict
-		}
-		if _, duplicate := seen[next]; duplicate {
-			return nil, common.ErrConflict
-		}
-		seen[next] = struct{}{}
-		cursor = next
+func approvalModelsFromRecords(records []workorchprojectioncontract.ApprovalRecord) []*governancemodel.Approval {
+	ret := make([]*governancemodel.Approval, 0, len(records))
+	for _, record := range records {
+		ret = append(ret, approvalModelFromRecord(record))
 	}
-	return nil, common.ErrConflict
+	return ret
+}
+
+func approvalModelFromRecord(record workorchprojectioncontract.ApprovalRecord) *governancemodel.Approval {
+	cloned := record.Clone()
+	var runtimeBinding *governancemodel.RuntimeGovernanceBinding
+	if cloned.RuntimeGovernance != nil {
+		b := cloned.RuntimeGovernance
+		runtimeBinding = &governancemodel.RuntimeGovernanceBinding{
+			AuthoritySnapshotID: b.AuthoritySnapshotID,
+			DispatchID:          b.DispatchID,
+			DependencyKind:      b.DependencyKind,
+			SubjectRef:          b.SubjectRef,
+			RequestedAction:     b.RequestedAction,
+			RiskLevel:           b.RiskLevel,
+			AuthorizationHash:   b.AuthorizationHash,
+		}
+	}
+	var proposal *governancemodel.ResolutionProposal
+	if cloned.ResolutionProposal != nil {
+		p := cloned.ResolutionProposal
+		proposal = &governancemodel.ResolutionProposal{
+			ResolutionID: p.ResolutionID,
+			TargetState:  p.TargetState,
+			Principal: governancemodel.ApprovalResolutionPrincipal{
+				Kind:      governancemodel.ApprovalResolutionPrincipalKind(p.Principal.Kind),
+				SubjectID: p.Principal.SubjectID,
+			},
+			Context:                           p.Context,
+			State:                             governancemodel.ResolutionProposalState(p.State),
+			FailureClass:                      p.FailureClass,
+			FailureReason:                     p.FailureReason,
+			ProposedAt:                        p.ProposedAt,
+			CommittedAt:                       p.CommittedAt,
+			EvidenceRecordedAt:                p.EvidenceRecordedAt,
+			ResolutionNotificationPublishedAt: p.ResolutionNotificationPublishedAt,
+		}
+	}
+	return &governancemodel.Approval{
+		ID:                                cloned.ID,
+		WorkspaceID:                       cloned.WorkspaceID,
+		RunID:                             cloned.RunID,
+		StepID:                            cloned.StepID,
+		Reason:                            cloned.Reason,
+		Action:                            cloned.Action,
+		Context:                           cloned.Context,
+		ResolutionContext:                 cloned.ResolutionContext,
+		State:                             cloned.State,
+		AutoGovernance:                    cloned.AutoGovernance,
+		ResolutionID:                      cloned.ResolutionID,
+		ResolutionPrincipal:               governancemodel.ApprovalResolutionPrincipal{Kind: governancemodel.ApprovalResolutionPrincipalKind(cloned.ResolutionPrincipal.Kind), SubjectID: cloned.ResolutionPrincipal.SubjectID},
+		RuntimeGovernance:                 runtimeBinding,
+		ResolutionProposal:                proposal,
+		EvidenceRecordedAt:                cloned.EvidenceRecordedAt,
+		ResolutionNotificationPublishedAt: cloned.ResolutionNotificationPublishedAt,
+		ResolvedAt:                        cloned.ResolvedAt,
+		ResolvedBy:                        cloned.ResolvedBy,
+		CreatedAt:                         cloned.CreatedAt,
+		UpdatedAt:                         cloned.UpdatedAt,
+	}
 }

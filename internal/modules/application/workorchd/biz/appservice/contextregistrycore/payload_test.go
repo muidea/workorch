@@ -4,18 +4,15 @@ import (
 	"errors"
 	"testing"
 
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestSoulFromPayload(t *testing.T) {
 	got, err := SoulFromPayload(map[string]any{
-		recordpayload.PayloadKeySoul: &soulmodel.Soul{
+		recordpayload.PayloadKeySoul: &catalogmodel.Soul{
 			ID:               "soul-001",
 			Name:             "execution",
 			AllowedToolKinds: []string{"mcp/tool_call"},
@@ -35,7 +32,7 @@ func TestSoulFromPayload(t *testing.T) {
 
 func TestSkillsFromPayload(t *testing.T) {
 	got, err := SkillsFromPayload(map[string]any{
-		recordpayload.PayloadKeySkills: []*skillmodel.Skill{
+		recordpayload.PayloadKeySkills: []*catalogmodel.Skill{
 			registrySkillPayloadFixture(),
 		},
 	}, recordpayload.PayloadKeySkills)
@@ -51,18 +48,18 @@ func TestSkillsFromPayload(t *testing.T) {
 	}
 }
 
-func registrySkillPayloadFixture() *skillmodel.Skill {
-	item := &skillmodel.Skill{ID: "skill-001", Name: "skill", Version: "v1", Instruction: "instruction", RequiredToolKinds: []string{"shell/command"}}
-	item.Provenance = workorchskillcontract.Provenance{
-		Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-		ContentHash: workorchskillcontract.StableContentHash(item.Content()),
+func registrySkillPayloadFixture() *catalogmodel.Skill {
+	item := &catalogmodel.Skill{ID: "skill-001", Name: "skill", Version: "v1", Instruction: "instruction", RequiredToolKinds: []string{"shell/command"}}
+	item.Provenance = workorchgovernancecontract.Provenance{
+		Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+		ContentHash: workorchgovernancecontract.StableContentHash(item.Content()),
 	}
 	return item
 }
 
 func TestMCPServerAndCapabilityPayloads(t *testing.T) {
 	server, err := MCPServerFromPayload(map[string]any{
-		recordpayload.PayloadKeyServer: &mcpmodel.Server{
+		recordpayload.PayloadKeyServer: &catalogmodel.Server{
 			ID:               "srv-001",
 			Name:             "server",
 			Transport:        "stdio",
@@ -89,7 +86,7 @@ func TestMCPServerAndCapabilityPayloads(t *testing.T) {
 	}
 
 	caps, err := MCPCapabilitiesFromPayload(map[string]any{
-		recordpayload.PayloadKeyCapabilities: []*mcpmodel.Capability{
+		recordpayload.PayloadKeyCapabilities: []*catalogmodel.Capability{
 			{ID: "cap-001", ServerID: "srv-001", Kind: "tool", Name: "repo.summary", Enabled: true},
 		},
 	}, recordpayload.PayloadKeyCapabilities)
@@ -103,7 +100,7 @@ func TestMCPServerAndCapabilityPayloads(t *testing.T) {
 
 func TestMemoryItemsFromPayloadAndMapping(t *testing.T) {
 	items, err := MemoryItemsFromPayload(map[string]any{
-		recordpayload.PayloadKeyMemoryItems: []*memorymodel.MemoryItem{
+		recordpayload.PayloadKeyMemoryItems: []*catalogmodel.MemoryItem{
 			{
 				ID:          "mem-001",
 				WorkspaceID: "ws-001",

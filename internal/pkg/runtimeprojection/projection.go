@@ -4,16 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/runtimeprofiledecode"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func ValidateRuntimePresealTargetDeclarations(executionContract map[string]any, evidencePolicies []workorcheventpayload.Payload) error {
@@ -484,7 +481,7 @@ func RuntimeInt(value any) int {
 	}
 }
 
-func RuntimeSoulContext(item *soulmodel.Soul) *runtimecontract.RuntimeSoulContext {
+func RuntimeSoulContext(item *catalogmodel.Soul) *runtimecontract.RuntimeSoulContext {
 	if item == nil {
 		return nil
 	}
@@ -499,7 +496,7 @@ func RuntimeSoulContext(item *soulmodel.Soul) *runtimecontract.RuntimeSoulContex
 	}
 }
 
-func RuntimeSkillContexts(items []workorchmanagementcontract.Skill) ([]runtimecontract.RuntimeSkillContext, *runtimecontract.RuntimeSkillContextBudget, error) {
+func RuntimeSkillContexts(items []workorchdefinitioncontract.Skill) ([]runtimecontract.RuntimeSkillContext, *runtimecontract.RuntimeSkillContextBudget, error) {
 	ret := make([]runtimecontract.RuntimeSkillContext, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, runtimecontract.RuntimeSkillContext{
@@ -508,7 +505,7 @@ func RuntimeSkillContexts(items []workorchmanagementcontract.Skill) ([]runtimeco
 			ReferenceRefs: append([]string(nil), item.ReferenceRefs...), RequiredToolKinds: append([]string(nil), item.RequiredToolKinds...),
 			RequiredMCPServerRefs: append([]string(nil), item.RequiredMCPServerRefs...), RequiredCapabilityRefs: append([]string(nil), item.RequiredCapabilityRefs...),
 			Constraints: append([]string(nil), item.Constraints...),
-			Provenance: workorchskillcontract.Provenance{
+			Provenance: workorchgovernancecontract.Provenance{
 				Source: item.Source, Scope: item.Scope, WorkspaceID: common.WorkspaceID(item.WorkspaceID), ContentHash: item.ContentHash,
 			},
 		})
@@ -526,7 +523,7 @@ func RuntimeMCPServerIDs(values []string) []common.MCPServerID {
 	return ret
 }
 
-func RuntimeMCPCapabilityContexts(items []*mcpmodel.Capability) []runtimecontract.RuntimeMCPCapabilityContext {
+func RuntimeMCPCapabilityContexts(items []*catalogmodel.Capability) []runtimecontract.RuntimeMCPCapabilityContext {
 	ret := make([]runtimecontract.RuntimeMCPCapabilityContext, 0, len(items))
 	for _, item := range items {
 		if item == nil {
@@ -581,7 +578,7 @@ func RuntimeMCPOperationPolicies(capabilities []runtimecontract.RuntimeMCPCapabi
 	return runtimecontract.NormalizeRuntimeOperationPolicyFacts(ret)
 }
 
-func RuntimeMemoryContexts(items []*memorymodel.MemoryItem) []runtimecontract.RuntimeMemoryContext {
+func RuntimeMemoryContexts(items []*catalogmodel.MemoryItem) []runtimecontract.RuntimeMemoryContext {
 	ret := make([]runtimecontract.RuntimeMemoryContext, 0, len(items))
 	for _, item := range items {
 		if item == nil {
@@ -600,18 +597,18 @@ func RuntimeMemoryContexts(items []*memorymodel.MemoryItem) []runtimecontract.Ru
 	return ret
 }
 
-func RuntimeMemorySelectionEvidence(input *MemorySelectionEvidence) *workorchmemorycontract.RecallSelectionEvidence {
+func RuntimeMemorySelectionEvidence(input *MemorySelectionEvidence) *workorchgovernancecontract.RecallSelectionEvidence {
 	return RuntimeMemorySelectionEvidenceDepth(input, 0)
 }
 
-func RuntimeMemorySelectionEvidenceDepth(input *MemorySelectionEvidence, depth int) *workorchmemorycontract.RecallSelectionEvidence {
+func RuntimeMemorySelectionEvidenceDepth(input *MemorySelectionEvidence, depth int) *workorchgovernancecontract.RecallSelectionEvidence {
 	if input == nil {
 		return nil
 	}
 	if depth > 1 {
 		return nil
 	}
-	ret := workorchmemorycontract.RecallSelectionEvidence{
+	ret := workorchgovernancecontract.RecallSelectionEvidence{
 		Policy: input.Policy, Status: input.Status, Reason: input.Reason,
 		ProviderID: input.ProviderID, ModelID: input.ModelID, Operation: input.Operation,
 		QueryTextPreview: input.QueryTextPreview, QueryTextSHA256: input.QueryTextSHA256,
@@ -621,16 +618,16 @@ func RuntimeMemorySelectionEvidenceDepth(input *MemorySelectionEvidence, depth i
 		CandidateMemoryIDs:     RuntimeMemoryIDs(input.CandidateMemoryIDs),
 		SelectedMemoryIDs:      RuntimeMemoryIDs(input.SelectedMemoryIDs),
 		ExcludedMemoryIDs:      RuntimeMemoryIDs(input.ExcludedMemoryIDs),
-		TypeQuota:              append([]workorchmemorycontract.TypeQuotaEntry(nil), input.TypeQuota...),
-		SelectionScores:        append([]workorchmemorycontract.RecallSelectionScore(nil), input.SelectionScores...),
+		TypeQuota:              append([]workorchgovernancecontract.TypeQuotaEntry(nil), input.TypeQuota...),
+		SelectionScores:        append([]workorchgovernancecontract.RecallSelectionScore(nil), input.SelectionScores...),
 		RetrievedMemoryIDs:     RuntimeMemoryIDs(input.RetrievedMemoryIDs),
 		ContextBudget:          input.ContextBudget,
 		FallbackFrom:           input.FallbackFrom,
 		SemanticRecall:         RuntimeMemorySelectionEvidenceDepth(input.SemanticRecall, depth+1),
 	}
-	ret.RetrievedMemoryHits = make([]workorchmemorycontract.RecallHit, 0, len(input.RetrievedMemoryHits))
+	ret.RetrievedMemoryHits = make([]workorchgovernancecontract.RecallHit, 0, len(input.RetrievedMemoryHits))
 	for _, hit := range input.RetrievedMemoryHits {
-		ret.RetrievedMemoryHits = append(ret.RetrievedMemoryHits, workorchmemorycontract.RecallHit{
+		ret.RetrievedMemoryHits = append(ret.RetrievedMemoryHits, workorchgovernancecontract.RecallHit{
 			ID: common.MemoryID(hit.ID), Summary: hit.Summary, VectorScore: hit.Score, VectorDimension: hit.VectorDimension,
 		})
 	}

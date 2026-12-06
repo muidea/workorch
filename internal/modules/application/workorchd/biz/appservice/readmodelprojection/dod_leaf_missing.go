@@ -3,10 +3,10 @@ package readmodelprojection
 import (
 	"strings"
 
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func missingRequiredDoDLeafItems(required []string, assessed []workorchresultcontract.DoDAssessmentItem) []string {
+func missingRequiredDoDLeafItems(required []string, assessed []workorchruntimecontract.DoDAssessmentItem) []string {
 	if len(required) == 0 {
 		return nil
 	}
@@ -24,7 +24,7 @@ func missingRequiredDoDLeafItems(required []string, assessed []workorchresultcon
 	return compactUniqueStrings(missing)
 }
 
-func coveredDoDLeafItems(assessed []workorchresultcontract.DoDAssessmentItem) []string {
+func coveredDoDLeafItems(assessed []workorchruntimecontract.DoDAssessmentItem) []string {
 	covered := make([]string, 0, len(assessed))
 	for _, item := range assessed {
 		if strings.TrimSpace(item.State) != "satisfied" {

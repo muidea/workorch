@@ -42,7 +42,7 @@ func TestRuntimeExecutionLimitsValidationIdentityAndClone(t *testing.T) {
 			}
 		})
 	}
-	raw := cloneRuntimeExecutionContractRaw(contract)
+	raw := genCloneRuntimeExecutionContract(contract)
 	raw.ExecutionLimits.MaxProviderCalls++
 	if *contract.ExecutionLimits != valid {
 		t.Fatal("raw clone aliases original")

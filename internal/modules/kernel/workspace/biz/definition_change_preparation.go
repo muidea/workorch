@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"reflect"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceeventmapping "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/eventmapping"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -12,7 +12,7 @@ import (
 )
 
 // 修改只作用于独立待审输入，不清空当前 seal/journal 或覆盖正式 Goal/DoD。
-func reduceDefinitionChangePreparation(o definitionSpecificationObservation, cmd workspaceevents.PrepareDefinitionChangeCommand, proposal decisionmodel.ContractChangeProposal) (definitionSpecificationTransition, error) {
+func reduceDefinitionChangePreparation(o definitionSpecificationObservation, cmd workspaceevents.PrepareDefinitionChangeCommand, proposal governancemodel.ContractChangeProposal) (definitionSpecificationTransition, error) {
 	w := o.workspace
 	if cmd.Validate() != nil || proposal.Validate() != nil || w == nil || w.ID != cmd.WorkspaceID || proposal.WorkspaceID != w.ID || proposal.RunID != "" ||
 		proposal.Hash() != cmd.ProposalHash || w.DefinitionAuthoring == nil || w.ActiveRunID != "" || w.DefinitionSpecificationLedger != nil {
@@ -78,7 +78,7 @@ func reduceDefinitionChangePreparation(o definitionSpecificationObservation, cmd
 	return definitionSpecificationTransition{Next: &next, DefinitionChange: definitionChangePreparationResult(&next, candidate)}, nil
 }
 
-func definitionChangeInput(base workspace.DefinitionAuthoringInput, differences []decisionmodel.ContractChangeDifference) (workspace.DefinitionAuthoringInput, error) {
+func definitionChangeInput(base workspace.DefinitionAuthoringInput, differences []governancemodel.ContractChangeDifference) (workspace.DefinitionAuthoringInput, error) {
 	if base.Validate() != nil || base.Revision == ^uint64(0) {
 		return workspace.DefinitionAuthoringInput{}, common.ErrConflict
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governanceports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspacecontracts "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/contracts"
 	definitionadmission "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/definitionadmission"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -122,7 +122,7 @@ func SubmitWorkspaceDefinitionAdmission(ctx context.Context, hub magicevent.Hub,
 	candidate = candidate.Clone()
 	intent := workspaceevents.DefinitionAdmissionIntentCommand{Candidate: candidate, ExpectedCandidateRevision: candidate.CandidateRevision - 1,
 		CurrentTemplate: true, ExpectedWorkspaceRevision: workspace.Revision, ExpectedConfigurationHash: workspacemodel.WorkspaceConfigurationHash(workspace)}
-	var opened *decisionevents.OpenWorkspaceDefinitionClarificationRequestResult
+	var opened *governanceevents.OpenWorkspaceDefinitionClarificationRequestResult
 	for attempt := 0; attempt < 4; attempt++ {
 		result, submitErr := workspaceports.SubmitDefinitionAdmissionIntent(ctx, hub, intent)
 		if submitErr != nil {
@@ -145,7 +145,7 @@ func SubmitWorkspaceDefinitionAdmission(ctx context.Context, hub magicevent.Hub,
 			if commandErr != nil {
 				return WorkspaceDefinitionAdmissionSnapshot{}, common.ErrConflict
 			}
-			value, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
+			value, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
 			if openErr != nil {
 				return WorkspaceDefinitionAdmissionSnapshot{}, openErr
 			}
@@ -164,7 +164,7 @@ func SubmitWorkspaceDefinitionAdmission(ctx context.Context, hub magicevent.Hub,
 				if commandErr != nil {
 					return WorkspaceDefinitionAdmissionSnapshot{}, common.ErrConflict
 				}
-				value, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
+				value, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
 				if openErr != nil {
 					return WorkspaceDefinitionAdmissionSnapshot{}, openErr
 				}
@@ -173,7 +173,7 @@ func SubmitWorkspaceDefinitionAdmission(ctx context.Context, hub magicevent.Hub,
 			if opened.TicketID != result.ActivationAdmission.BlockingTicketID {
 				return WorkspaceDefinitionAdmissionSnapshot{}, common.ErrConflict
 			}
-			resolveCommand := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
+			resolveCommand := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
 				TicketID: opened.TicketID, WorkspaceID: workspace.ID,
 				OldCandidateID: result.PriorClarification.Candidate.CandidateID, OldCandidateRevision: result.PriorClarification.Candidate.CandidateRevision, OldCandidateHash: result.PriorClarification.Candidate.CandidateHash,
 				NewCandidateID: result.Candidate.CandidateID, NewCandidateRevision: result.Candidate.CandidateRevision, NewCandidateHash: result.Candidate.CandidateHash,
@@ -214,19 +214,19 @@ func coordinateInvalidWorkspaceDefinitionClarification(ctx context.Context, hub 
 		return "", common.ErrConflict
 	}
 	if result.PriorClarification == nil {
-		opened, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
+		opened, openErr := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(command))
 		return opened.TicketID, openErr
 	}
 	oldCommand, err := result.PriorClarification.DecisionRequestIdentity()
 	if err != nil {
 		return "", common.ErrConflict
 	}
-	if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(oldCommand)); err != nil {
+	if _, err := governanceports.OpenWorkspaceDefinitionClarification(ctx, hub, governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(oldCommand)); err != nil {
 		return "", err
 	}
-	reconciled, err := governanceports.ReconcileWorkspaceDefinitionClarificationCandidate(ctx, hub, decisionevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{
-		OldRequest: decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(oldCommand),
-		NewRequest: decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand(command),
+	reconciled, err := governanceports.ReconcileWorkspaceDefinitionClarificationCandidate(ctx, hub, governanceevents.ReconcileWorkspaceDefinitionClarificationCandidateCommand{
+		OldRequest: governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(oldCommand),
+		NewRequest: governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand(command),
 	})
 	if err != nil {
 		return "", err
@@ -234,7 +234,7 @@ func coordinateInvalidWorkspaceDefinitionClarification(ctx context.Context, hub 
 	return reconciled.NewTicketID, nil
 }
 
-func workspaceClarificationTicketFact(binding workspaceevents.DefinitionAdmissionClarificationBinding, opened decisionevents.OpenWorkspaceDefinitionClarificationRequestResult) (workspaceevents.WorkspaceDefinitionClarificationTicketFact, error) {
+func workspaceClarificationTicketFact(binding workspaceevents.DefinitionAdmissionClarificationBinding, opened governanceevents.OpenWorkspaceDefinitionClarificationRequestResult) (workspaceevents.WorkspaceDefinitionClarificationTicketFact, error) {
 	command, err := binding.DecisionRequestIdentity()
 	if err != nil {
 		return workspaceevents.WorkspaceDefinitionClarificationTicketFact{}, common.ErrConflict

@@ -4,7 +4,7 @@ Status: active
 
 Type: coordination-module-contract
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-06
 
 ## 功能范围与边界
 
@@ -18,12 +18,11 @@ Last Verified: 2026-08-30
 
 | 交互方 | typed command/data/result | 边界 |
 | --- | --- | --- |
-| `application/workorchd` | Workspace/Goal/DoD/Template CRUD；`ConfirmDefinitionAuthoringCommand/Result`；`DefinitionAdmissionIntentCommand/Result`；`WorkspaceExecutionIntentCommand/Result`；`DeleteWorkspaceCommand/Result` | Application 提交输入和意图；Workspace 决定自身聚合转换。authoring confirmation、definition admission、execution intent 只接受 Application source。 |
-| `kernel/system` | `EnsureWorkspaceTemplateDefaultsCommand/Result` | startup ensure 唯一 producer；owner 校验当前程序内置模板；不创建或升级持久副本；只接受 `kernel/system`。 |
-| `blocks/decision` | `QueryWorkspaceDefinitionClarificationFactCommand/Result` | Workspace 在 promotion 前读取 Decision 已持久化的 ticket/resolution 事实，不接受 caller 自证 binding。 |
-| `blocks/run` | Workspace→Run execution/retirement/purge；Run→Workspace lifecycle fact/inventory | Workspace 管 active slot 投影；Run 管 SM-1 与 retirement 事实。 |
-| `kernel/orchestrator` | `RuntimeTerminalDeliveryFact → WorkspaceLifecycleCommandResult`；Runtime quiescence command/result | terminal delivery 只接受 Orchestrator；Workspace 只映射已验证事实到自身 journal。 |
-| Result/Memory/Decision/Approval/Eventstream owners | concrete seal/purge command/result | Workspace 排序协调删除；各资源 owner 独自执行自身 fence、purge 与证明。 |
+| `application/workorchd` | Workspace/Goal/DoD/Template 写命令、`ConfirmDefinitionAuthoringCommand/Result`、`DefinitionAdmissionIntentCommand/Result`、`WorkspaceExecutionIntentCommand/Result`、`DeleteWorkspaceCommand/Result`；展示/诊断/审计只读走 Track B `WorkspaceReadView`（`workorchdeps.RegisterWorkspaceReadView`） | Application 提交输入和意图；Workspace 决定自身聚合转换并向 `workorchd` 提供 detached clone `WorkspaceReadView`。authoring confirmation、definition admission、execution intent 只接受 Application source。 |
+| `application/workorchd/startup-defaults` | `EnsureWorkspaceTemplateDefaultsCommand/Result` | startup ensure 唯一 producer；owner 校验当前程序内置模板；不创建或升级持久副本；只接受 `application/workorchd/startup-defaults`。 |
+| `kernel/governance` | `QueryWorkspaceDefinitionClarificationFactCommand/Result` | Workspace 在 promotion 前读取 Governance 已持久化的 ticket/resolution 事实，不接受 caller 自证 binding。 |
+| `blocks/run` | Workspace→Run execution/retirement（`prepare/finalize`）；Run→Workspace lifecycle fact/inventory | Workspace 管 active slot 投影；Run 管 SM-1 与 retirement 事实。 |
+| `kernel/orchestrator` | `RuntimeTerminalDeliveryFact → WorkspaceLifecycleCommandResult`；Runtime quiescence/purge command/result | terminal delivery 与 quiescence/purge 只接受 Orchestrator；Workspace 只映射已验证事实到自身 journal，在 Orchestrator purge 完成后原子移除 Workspace 目录。 |
 | projection consumers | `WorkspaceChangedData`、`WorkspaceDeletedData`、`GoalDefinedData`、`DoDDefinedData` | 提交后通知，不是 authority。 |
 
 公开 EventHub 合同均位于 `pkg/events`，每个 topic 使用具体 command/result；创作 record、派生 request 与历史回执使用 concrete DTO，嵌套 Template 的 Soul binding 为有序 typed slice；转换到同 owner model 前拒绝空／重复 binding，不允许 map 覆盖隐藏原 cardinality。显式转换不更改持久 schema 或 hash，也不授予已校验身份；新输入在 owner 接纳入口完成判定；已提交结果的查询和恢复仅核对身份、原文完整性、来源与事务关联。派生 reserve／complete、authoring 保存／查询／规格 reserve／complete／确认／准入均登记 delivery 与 typed message 合同。既有 pre-seal 规格 ledger 保留 begin／reserve／complete 三个受控写入口；无生产调用方的单请求 query 不注册 EventHub，owner-private 查询 helper 只作内部校验与测试。跨 owner 不暴露 repository/service。`biz.New` 只接收 backend factory 生成的 `WorkspaceOwnerRepositories` aggregate；Workspace、Goal、DoD、Template repository 与 deletion cleaner 必须携带同一个 opaque owner binding，独立构造、跨 backend 或跨 factory 混装在 owner 启动前拒绝。
@@ -572,7 +571,7 @@ Workspace 私有结算及生产 ingress 已有真实 Run owner EventHub 配对�
 
 ### 合同变更待审输入
 
-`PrepareDefinitionChangeCommand/Result` 只接受 Application source；`QueryDefinitionChangeCommand/Result` 另允许 exact `blocks/decision` 只读反证最终材料。准备命令仅传 Ticket/version/hash 与 Workspace CAS 身份；Workspace 在自身 mutation lock 外读取 Decision 原持久最新版本和 Run inventory，再在原规格 private dispatcher 内核对输入、模板和定义基线并 CAS。读取是原版本观察，不保证与并发 Decision 修订或启动构成跨 owner 原子事务，不能用于批准或激活。
+`PrepareDefinitionChangeCommand/Result` 只接受 Application source；`QueryDefinitionChangeCommand/Result` 另允许 exact `kernel/governance` 只读反证最终材料。准备命令仅传 Ticket/version/hash 与 Workspace CAS 身份；Workspace 在自身 mutation lock 外读取 Governance 原持久最新版本和 Run inventory，再在原规格 private dispatcher 内核对输入、模板和定义基线并 CAS。读取是原版本观察，不保证与并发修订或启动构成跨 owner 原子事务，不能用于批准或激活。
 
 查询从持久原文账本重建 `DefinitionChangeReviewedIdentity`：当前唯一完整派生、唯一 strict mapping 提案、六份独立完整 PASS 和逐义务验证声明全部满足时才返回身份。未决、失败、漏审、歧义或陈旧输入不产生已审身份；detached DTO 重编同一身份并核对所有字段，但不能替代 owner 对原 mapping bytes 的重验。ID/hash 绑定 Workspace、Ticket、准备请求、原基线、候选输入、模板、资源快照、派生 permit、proposal 与六审规格；不绑定随后 Decision 追加版，避免循环身份。它是持久审查材料身份，不是当前资源／模板 readiness、批准、confirmation journal 或启动回执；查询不产生任何持久写入。
 
@@ -695,7 +694,7 @@ transport leaf 另存 bytes；parser 失败不补造 provider failure code，完
 派生沿用 16 条 request，proposal／review 沿用 112 条 request 及原各阶段预算（derivation 2 次、proposal 2 代、critic 1 次）；仅当上一条许可结算为可重试的 `provider_transient` 失败（含 `unexpected EOF` 对应的 `request_failed`、`stream_ended_before_completion`、`http_408`/`409`/`425`/`429`/`5xx` 等，排除 `request_canceled` 与 `tls_verification_failed`）时，Workspace owner 允许同槽位最多 `AuthoringProviderTransientRetryLimit = 3` 次新 permit 续试（总计至多 4 次物理调用），仍受总 request 上限与独立 pre-call CAS permit 约束，并完整保留历次失败 permit 与原始诊断。超限不保存截断前缀并明确报告，
 不将已知失败倒退为未决。原始诊断不进入 permit 身份、specification hash 或 startup authority。
 
-请求诊断随owner Clone深拷贝，重复completion必须精确一致，变更诊断冲突；reserve不接受预填失败诊断。查询按Workspace/permit精确scope走typed EventHub，仅只读原请求，不驱动provider。普通 view 仅返回错误分类及 hash／bytes／保存状态，原始错误、响应和 provider 观察通过受限查询按需单条读取；旧失败无诊断时不能虚构历史原文。包含诊断的Workspace运行文件必须0600，权限通过原子publish收紧；不写Git或通用日志。数据保护依靠访问边界而非改写数据，见 [Workspace 规格创作](../../../../docs/40-profiles-capabilities/workspace/setup-draft-session.md)。
+请求诊断随owner Clone深拷贝，重复completion必须精确一致，变更诊断冲突；reserve不接受预填失败诊断。受限诊断与成功审计只读查询按Workspace/permit精确scope通过 Track B `WorkspaceReadView` 读取（不驱动provider）；既有 `QueryPreparationDiagnosticCommand/Result` 相关受限读取统一由 `WorkspaceReadView` 提供 detached clone。普通 view 仅返回错误分类及 hash／bytes／保存状态，原始错误、响应和 provider 观察通过受限只读方法按需单条读取；旧失败无诊断时不能虚构历史原文。包含诊断的Workspace运行文件必须0600，权限通过原子publish收紧；不写Git或通用日志。数据保护依靠访问边界而非改写数据，见 [Workspace 规格创作](../../../../docs/40-profiles-capabilities/workspace/setup-draft-session.md)。
 
 同输入的非瞬态失败、`invalid_proposal`/`invalid_review` 或耗尽重试上限的已失败请求保持原失败及 permit，未决（outcome_unresolved）或已完成 slot 也不得重发；Application 重复 compile 或进程重启对非可重试失败不授予新的调用权。软件输出合同升级不迁移或清空历史 ledger。真实输入／模板修订继续通过原 CAS 和累计预算，不以无意义输入变化或新请求 ID 绕过失败。[`pkg/models/definition_authoring_transient_retry_test.go`](pkg/models/definition_authoring_transient_retry_test.go) 固定了推导、提案与评审各阶段的受限瞬态重试、超限拒绝与非瞬态禁止重放。
 

@@ -3,11 +3,10 @@ package observed
 import (
 	"fmt"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
 	workorchdcommon "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/common"
@@ -97,14 +96,14 @@ var (
 		},
 	}
 	workorchTicketSnapshotContract = workorchSnapshotContract{
-		publishedTopics: []string{decisionevents.TopicTicketCreated, decisionevents.TopicTicketResolved},
+		publishedTopics: []string{governanceevents.TopicTicketCreated, governanceevents.TopicTicketResolved},
 		matches: func(item eventstreamevents.EventRecordData, ref workorchSnapshotRef) bool {
 			return item.SubjectID == ref.subjectID
 		},
 		normalize: normalizeDecisionTicketSnapshot,
 	}
 	workorchApprovalSnapshotContract = workorchSnapshotContract{
-		publishedTopics: []string{approvalevents.TopicApprovalResolved},
+		publishedTopics: []string{governanceevents.TopicApprovalResolved},
 		matches: func(item eventstreamevents.EventRecordData, ref workorchSnapshotRef) bool {
 			return item.SubjectID == ref.subjectID
 		},
@@ -156,7 +155,7 @@ func (c workorchSnapshotContract) acceptsTopic(topic string) bool {
 }
 
 func normalizeDecisionTicketSnapshot(item eventstreamevents.EventRecordData, _ workorchSnapshotRef) (SnapshotItem, bool) {
-	if item.Topic == decisionevents.TopicTicketResolved {
+	if item.Topic == governanceevents.TopicTicketResolved {
 		data, ok := recordpayload.DecodeDecisionResolutionEventPayload(item.Payload)
 		if !ok {
 			return SnapshotItem{}, false

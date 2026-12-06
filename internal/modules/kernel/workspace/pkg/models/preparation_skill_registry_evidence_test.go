@@ -1,8 +1,8 @@
 package workspace
 
 import (
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,7 +12,7 @@ import (
 func preparationRegistryEvidenceFixture() WorkspacePreparationSkillRegistryEvidence {
 	at := time.Now().UTC()
 	s := &skillmodel.Skill{ID: "skill", Name: "Original", Version: "v1", Instruction: "原始指令\n第二行", TriggerRules: []string{"go"}, Constraints: []string{}}
-	s.Provenance = workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: workorchskillcontract.StableContentHash(s.Content())}
+	s.Provenance = workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: workorchgovernancecontract.StableContentHash(s.Content())}
 	c := skillmodel.PreparationRegistryCatalog{Version: skillmodel.RegistryCatalogVersion, WorkspaceID: "ws", OwnerEpoch: "skill-preparation-epoch:" + strings.Repeat("A", 26), ObservedAt: at, Skills: []*skillmodel.Skill{s}}
 	c.CatalogHash, _ = skillmodel.RegistryCatalogHash(c.Skills)
 	f := PreparationSkillCatalogFacts{Version: "workorch-preparation-skill-registry-facts/v1", WorkspaceID: "ws", WorkspaceRevision: 2, SnapshotHash: "snapshot", ReobservedSnapshotHash: "snapshot", Catalog: c, ReobservedCatalog: c.Clone(), StartedAt: at, CompletedAt: at}

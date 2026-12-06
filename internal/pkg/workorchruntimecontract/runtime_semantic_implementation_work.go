@@ -30,7 +30,7 @@ type RuntimeSemanticImplementationWork struct {
 
 func (w RuntimeSemanticImplementationWork) Clone() RuntimeSemanticImplementationWork {
 	w.Scope = w.Scope.Clone()
-	w.MutationInputCatalogs = cloneRuntimeStateRawSlice(w.MutationInputCatalogs, cloneRuntimeOperationAdmissibilityRaw)
+	w.MutationInputCatalogs = cloneRuntimeStateRawSlice(w.MutationInputCatalogs, genCloneRuntimeOperationAdmissibility)
 	w.ExcludedTargetRefs = slices.Clone(w.ExcludedTargetRefs)
 	w.SelectedDependencyTargetRefs = slices.Clone(w.SelectedDependencyTargetRefs)
 	w.PreviousRound = w.PreviousRound.Clone()
@@ -190,7 +190,7 @@ func compileRuntimeWorkManifestInSession(workspace common.WorkspaceID, run commo
 		}
 		kinds = append(kinds, operation.Kind)
 	}
-	inputCatalogs := cloneRuntimeStateRawSlice(catalogs, cloneRuntimeOperationAdmissibilityRaw)
+	inputCatalogs := cloneRuntimeStateRawSlice(catalogs, genCloneRuntimeOperationAdmissibility)
 	work := RuntimeSemanticImplementationWork{RoundHash: round.Hash, Ordinal: round.Ordinal, PrecedingReceiptSetHash: round.PrecedingReceiptSetHash, PolicyHash: round.PolicyHash, Scope: round.ScopeObservation.Clone(), MutationInputCatalogs: inputCatalogs}
 	work.ExcludedTargetRefs = runtimeWorkInputExclusions(policy.OwnerModuleID, inputCatalogs, round.ScopeRequest.InputRevision)
 	obligation.ImplementationWork = &work

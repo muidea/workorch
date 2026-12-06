@@ -9,8 +9,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -19,7 +19,7 @@ import (
 
 func ResolveDecisionView(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, ticketID common.TicketID, cmd appmodelcore.ResolveDecisionCommand, scope common.WorkspaceID) (workorchprojectioncontract.Decision, error) {
 	semantic := governancesemantics.NormalizeDecisionResolution(cmd.ResolutionType, cmd.ResolutionPayload)
-	if !decisioncommon.IsSupportedResolutionType(semantic.ResolutionType) {
+	if !governancecommon.IsSupportedResolutionType(semantic.ResolutionType) {
 		return workorchprojectioncontract.Decision{}, common.ErrInvalidArgument
 	}
 	resolutionType := semantic.ResolutionType
@@ -46,7 +46,7 @@ func ResolveDecisionView(ctx context.Context, hub magicevent.Hub, traces governa
 }
 
 func decisionResolutionMissingRequiredInfo(semantic governancesemantics.DecisionNormalization, payload workorcheventpayload.Payload) bool {
-	if strings.TrimSpace(semantic.ResolutionType) != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if strings.TrimSpace(semantic.ResolutionType) != governancecommon.ResolutionTypeProvideMissingInfo {
 		return false
 	}
 	switch strings.TrimSpace(semantic.Intent) {
@@ -123,7 +123,7 @@ func decisionResolutionPayloadHasExplicitRawInput(payload workorcheventpayload.P
 	return false
 }
 
-func ReadDecisionTicketForResolution(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID, scope common.WorkspaceID) (*decisionmodel.Ticket, error) {
+func ReadDecisionTicketForResolution(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID, scope common.WorkspaceID) (*governancemodel.Ticket, error) {
 	if ticketID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -133,7 +133,7 @@ func ReadDecisionTicketForResolution(ctx context.Context, hub magicevent.Hub, ti
 	return ReadDecisionTicket(ctx, hub, ticketID)
 }
 
-func resolveDecisionTicket(ctx context.Context, hub magicevent.Hub, ticket *decisionmodel.Ticket, resolutionType string, payload workorcheventpayload.Payload, scope common.WorkspaceID) (*decisionmodel.Ticket, *decisionmodel.Resolution, error) {
+func resolveDecisionTicket(ctx context.Context, hub magicevent.Hub, ticket *governancemodel.Ticket, resolutionType string, payload workorcheventpayload.Payload, scope common.WorkspaceID) (*governancemodel.Ticket, *governancemodel.Resolution, error) {
 	normalizedPayload, normalizedType, err := prepareDecisionResolution(ticket, resolutionType, payload, scope)
 	if err != nil {
 		return nil, nil, err
@@ -141,7 +141,7 @@ func resolveDecisionTicket(ctx context.Context, hub magicevent.Hub, ticket *deci
 	return ResolveDecision(ctx, hub, ticket, normalizedType, normalizedPayload.Clone())
 }
 
-func prepareDecisionResolution(ticket *decisionmodel.Ticket, resolutionType string, payload workorcheventpayload.Payload, scope common.WorkspaceID) (workorcheventpayload.Payload, string, error) {
+func prepareDecisionResolution(ticket *governancemodel.Ticket, resolutionType string, payload workorcheventpayload.Payload, scope common.WorkspaceID) (workorcheventpayload.Payload, string, error) {
 	if err := governancecore.EnsureDecisionTicketWorkspaceScope(scope, ticket); err != nil {
 		return workorcheventpayload.Payload{}, "", err
 	}

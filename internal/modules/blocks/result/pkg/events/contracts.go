@@ -10,19 +10,8 @@ func Contracts() []eventcontract.Contract {
 		TopicResultRejected,
 		TopicResultSuperseded,
 	)...)
-	ret = append(ret, eventcontract.Build("result", eventcontract.CommandClassRead, eventcontract.LanePolicyQuery,
-		TopicResultCommandGet,
-		TopicResultCommandListByWorkspace,
-		TopicResultCommandListByRun,
-		TopicArtifactCommandListByWorkspace,
-		TopicArtifactCommandListByRun,
-		TopicArtifactCommandListByResult,
-		TopicArtifactCommandReadContent,
-	)...)
 	ret = append(ret, eventcontract.Build("result", eventcontract.CommandClassWrite, eventcontract.LanePolicyState,
 		TopicResultFactTerminalDelivery,
-		TopicResultCommandSealWorkspaceDeletion,
-		TopicResultCommandPurgeWorkspace,
 	)...)
 	ret = eventcontract.Annotate(ret, eventcontract.RuntimeMetadata(eventcontract.CommandClassWrite, eventcontract.StateMachineSM4, eventcontract.ScopePolicyWorkspaceRun, eventcontract.IdentityPolicyRuntimeAuthority, true), TopicResultFactTerminalDelivery)
 	return ret

@@ -82,7 +82,7 @@ func (o *RuntimeValidationInputRevisionObservation) Clone() *RuntimeValidationIn
 	if o == nil {
 		return nil
 	}
-	return &RuntimeValidationInputRevisionObservation{Catalog: cloneRuntimeOperationAdmissibilityRaw(o.Catalog), Observation: cloneRuntimePrerequisiteObservationRaw(o.Observation)}
+	return &RuntimeValidationInputRevisionObservation{Catalog: genCloneRuntimeOperationAdmissibility(o.Catalog), Observation: genCloneRuntimePrerequisiteObservation(o.Observation)}
 }
 func (v RuntimeValidationInputRevision) ownerMaintenance() *RuntimeValidationInputMaintenance {
 	if v.OwnerObservation == nil {

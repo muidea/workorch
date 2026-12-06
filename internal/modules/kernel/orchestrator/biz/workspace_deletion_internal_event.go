@@ -8,7 +8,7 @@ import (
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type workspaceDeletionInternalEventKind string
@@ -23,10 +23,10 @@ const (
 
 type workspaceDeletionInternalEvent struct {
 	Kind         workspaceDeletionInternalEventKind
-	Intent       deletioncontract.WorkspaceRuntimeQuiescenceIntent
+	Intent       runtimecontract.WorkspaceRuntimeQuiescenceIntent
 	GateID       string
-	Token        *deletioncontract.WorkspaceRuntimeQuiescenceToken
-	Scope        deletioncontract.Scope
+	Token        *runtimecontract.WorkspaceRuntimeQuiescenceToken
+	Scope        runtimecontract.WorkspaceDeletionScope
 	PurgeReceipt *repository.OrchestratorWorkspaceEvidencePurgeReceipt
 }
 
@@ -58,8 +58,8 @@ func (m *Biz) dispatchWorkspaceDeletionInternalEvent(ctx context.Context, curren
 	if event.Kind == workspaceDeletionInternalEventPurgeRequested {
 		if m.workspacePurger == nil || current == nil || current.Validate() != nil ||
 			current.Phase != orchestratormodel.WorkspaceDeletionPhaseFenced || event.Scope.Validate() != nil ||
-			current.Scope() != event.Scope || current.Mode != deletioncontract.ModePurge ||
-			event.Intent != (deletioncontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt != nil {
+			current.Scope() != event.Scope || current.Mode != runtimecontract.WorkspaceDeletionModePurge ||
+			event.Intent != (runtimecontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt != nil {
 			return workspaceDeletionInternalEventResult{}, common.ErrConflict
 		}
 		receipt, err := m.workspacePurger.PurgeWorkspaceEvidence(ctx, event.Scope)
@@ -99,7 +99,7 @@ func reduceWorkspaceDeletionInternalEvent(current *orchestratormodel.WorkspaceDe
 	switch event.Kind {
 	case workspaceDeletionInternalEventQuiescingStarted:
 		intent := event.Intent.Normalized()
-		if current != nil || intent.Validate() != nil || event.GateID != orchestratorevents.StableWorkspaceRuntimeQuiescingGateID(intent) || event.Token != nil || event.Scope != (deletioncontract.Scope{}) || event.PurgeReceipt != nil {
+		if current != nil || intent.Validate() != nil || event.GateID != orchestratorevents.StableWorkspaceRuntimeQuiescingGateID(intent) || event.Token != nil || event.Scope != (runtimecontract.WorkspaceDeletionScope{}) || event.PurgeReceipt != nil {
 			return nil, common.ErrConflict
 		}
 		next := &orchestratormodel.WorkspaceDeletion{
@@ -113,20 +113,20 @@ func reduceWorkspaceDeletionInternalEvent(current *orchestratormodel.WorkspaceDe
 	case workspaceDeletionInternalEventQuiesced:
 		intent := event.Intent.Normalized()
 		if current == nil || current.Phase != orchestratormodel.WorkspaceDeletionPhaseQuiescing || current.Revision != 1 || current.QuiescenceIntent() != intent ||
-			event.GateID != current.QuiescingGateID || event.Token == nil || event.Token.ValidateFor(intent) != nil || event.Scope != (deletioncontract.Scope{}) || event.PurgeReceipt != nil {
+			event.GateID != current.QuiescingGateID || event.Token == nil || event.Token.ValidateFor(intent) != nil || event.Scope != (runtimecontract.WorkspaceDeletionScope{}) || event.PurgeReceipt != nil {
 			return nil, common.ErrConflict
 		}
 		next := orchestratormodel.CloneWorkspaceDeletion(current)
-		token := deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(*event.Token)
+		token := runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(*event.Token)
 		next.Phase = orchestratormodel.WorkspaceDeletionPhaseQuiesced
 		next.Revision = 2
 		next.QuiescenceToken = &token
 		next.QuiescenceID = token.QuiescenceID
-		next.RequestHash = deletioncontract.StableRequestHash(next.Scope())
+		next.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(next.Scope())
 		next.UpdatedAt = now
 		return next, next.Validate()
 	case workspaceDeletionInternalEventFenceObserved:
-		if event.Scope.Validate() != nil || current == nil || current.Phase != orchestratormodel.WorkspaceDeletionPhaseQuiesced || current.Scope() != event.Scope || event.Intent != (deletioncontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt != nil {
+		if event.Scope.Validate() != nil || current == nil || current.Phase != orchestratormodel.WorkspaceDeletionPhaseQuiesced || current.Scope() != event.Scope || event.Intent != (runtimecontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt != nil {
 			return nil, common.ErrConflict
 		}
 		next := orchestratormodel.CloneWorkspaceDeletion(current)
@@ -137,7 +137,7 @@ func reduceWorkspaceDeletionInternalEvent(current *orchestratormodel.WorkspaceDe
 		next.UpdatedAt = now
 		return next, next.Validate()
 	case workspaceDeletionInternalEventPurgeCompleted:
-		if event.Scope.Validate() != nil || current == nil || current.Phase != orchestratormodel.WorkspaceDeletionPhaseFenced || current.Scope() != event.Scope || current.Mode != deletioncontract.ModePurge || event.Intent != (deletioncontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt == nil || event.PurgeReceipt.ValidateFor(event.Scope) != nil {
+		if event.Scope.Validate() != nil || current == nil || current.Phase != orchestratormodel.WorkspaceDeletionPhaseFenced || current.Scope() != event.Scope || current.Mode != runtimecontract.WorkspaceDeletionModePurge || event.Intent != (runtimecontract.WorkspaceRuntimeQuiescenceIntent{}) || event.GateID != "" || event.Token != nil || event.PurgeReceipt == nil || event.PurgeReceipt.ValidateFor(event.Scope) != nil {
 			return nil, common.ErrConflict
 		}
 		next := orchestratormodel.CloneWorkspaceDeletion(current)

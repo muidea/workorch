@@ -18,7 +18,7 @@ func referenceCoverageBindingEvidenceKinds(binding CoverageEvidenceBinding) []st
 
 func assertCoverageBindingEvidenceKindsReference(t testing.TB, binding CoverageEvidenceBinding) {
 	t.Helper()
-	before := cloneCoverageEvidenceBindingRaw(binding)
+	before := genCloneCoverageEvidenceBinding(binding)
 	want, got := referenceCoverageBindingEvidenceKinds(binding), binding.EvidenceKinds()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("proof kind 集合漂移：got=%q want=%q", got, want)
@@ -82,7 +82,7 @@ func TestCoverageBindingEvidenceKindsDoesNotReplaceCompleteProofGate(t *testing.
 			if scenario == "hash" {
 				binding.Hash = "drift"
 			}
-			before := cloneCoverageEvidenceBindingRaw(binding)
+			before := genCloneCoverageEvidenceBinding(binding)
 			originalError := binding.Validate()
 			if (originalError == nil) != (scenario == "valid") {
 				t.Fatalf("完整 binding fixture 未命中：%v", originalError)

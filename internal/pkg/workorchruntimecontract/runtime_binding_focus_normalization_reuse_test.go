@@ -70,7 +70,7 @@ func bindingFocusReuseFixture() CoverageFocus {
 
 func assertBindingFocusReuseReference(t testing.TB, focus CoverageFocus, revision string) {
 	t.Helper()
-	before := cloneCoverageFocusRaw(focus)
+	before := genCloneCoverageFocus(focus)
 	for range 2 {
 		assertProofCollectionIdentityErrors(t, ValidateCoverageEvidenceBindingsForFocus(focus, revision), referenceCoverageBindingsForFocusValidate(focus, revision))
 	}

@@ -4,18 +4,17 @@ import (
 	"context"
 	"testing"
 
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
 	llmbiz "github.com/muidea/workorch/internal/modules/blocks/llm/biz"
 	mcpblockbiz "github.com/muidea/workorch/internal/modules/blocks/mcp/biz"
 	sshbiz "github.com/muidea/workorch/internal/modules/blocks/ssh/biz"
 	webbiz "github.com/muidea/workorch/internal/modules/blocks/web/biz"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
 	llmmodule "github.com/muidea/workorch/internal/modules/blocks/llm"
 	mcpmodule "github.com/muidea/workorch/internal/modules/blocks/mcp"
 	sshmodule "github.com/muidea/workorch/internal/modules/blocks/ssh"
 	webmodule "github.com/muidea/workorch/internal/modules/blocks/web"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -91,11 +90,11 @@ func TestRuntimeCapabilityReceiverModulesPublishDeclaredInventory(t *testing.T) 
 			},
 		},
 		{
-			name: "decision", moduleID: decisionmodule.ModuleID, kind: runtimecontract.RuntimeBlockKindDecisionRequest, class: runtimecontract.RuntimeCapabilityClassGovernance,
+			name: "governance", moduleID: governancemodule.ModuleID, kind: runtimecontract.RuntimeBlockKindDecisionRequest, class: runtimecontract.RuntimeCapabilityClassGovernance,
 			start: func(t *testing.T, hub magicevent.Hub) func() {
 				t.Helper()
-				owner := decisionmodule.New()
-				if err := owner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository(), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+				owner := governancemodule.New()
+				if err := owner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository()), hub)); err != nil {
 					t.Fatal(err)
 				}
 				if err := owner.Start(); err != nil {

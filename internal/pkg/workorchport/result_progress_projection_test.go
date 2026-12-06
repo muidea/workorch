@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestResultAndPatchProjectionPreserveCompleteDetachedFields(t *testing.T) {
-	summary := &workorchresultcontract.ResultSummary{
+	summary := &workorchruntimecontract.ResultSummary{
 		EvidenceRefs: []string{"evidence-result"},
-		DoDItems:     []workorchresultcontract.DoDAssessmentItem{{Item: "dod", EvidenceRefs: []string{"evidence-dod"}}},
+		DoDItems:     []workorchruntimecontract.DoDAssessmentItem{{Item: "dod", EvidenceRefs: []string{"evidence-dod"}}},
 	}
 	results := []projectioncontract.Result{{
 		ID: "result-1", EvidenceRefs: []string{"evidence-1"}, ArtifactRefs: []string{"artifact-1"}, SummaryDetail: summary,

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"

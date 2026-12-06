@@ -6,16 +6,15 @@ import (
 
 const InitiatorID = "workorch/repositories"
 
+type CatalogRepositories struct {
+	Souls       repository.SoulRepository
+	Skills      repository.SkillRepository
+	MCPRegistry repository.MCPRegistryRepository
+	MemoryOwner repository.MemoryOwnerRepositories
+}
+
 type WorkspaceRepositories struct {
 	Owner repository.WorkspaceOwnerRepositories
-}
-
-type DecisionRepositories struct {
-	Owner repository.DecisionOwnerRepositories
-}
-
-type ApprovalRepositories struct {
-	Owner repository.ApprovalOwnerRepositories
 }
 
 type EventStreamRepositories struct {
@@ -23,15 +22,9 @@ type EventStreamRepositories struct {
 }
 
 type GovernanceRepositories struct {
+	DecisionOwner        repository.DecisionOwnerRepositories
+	ApprovalOwner        repository.ApprovalOwnerRepositories
 	AutoGovernanceTraces repository.AutoGovernanceTraceRepository
-}
-
-type MCPRepositories struct {
-	Registry repository.MCPRegistryRepository
-}
-
-type MemoryRepositories struct {
-	Owner repository.MemoryOwnerRepositories
 }
 
 type ResultRepositories struct {
@@ -45,27 +38,14 @@ type RunRepositories struct {
 	Owner       repository.RunOwnerRepositories
 }
 
-type SkillRepositories struct {
-	Skills repository.SkillRepository
-}
-
-type SoulRepositories struct {
-	Souls repository.SoulRepository
-}
-
 type RepositoryProvider interface {
+	Catalog() CatalogRepositories
 	Workspace() WorkspaceRepositories
-	Decision() DecisionRepositories
-	Approval() ApprovalRepositories
 	EventStream() EventStreamRepositories
 	Governance() GovernanceRepositories
-	MCP() MCPRepositories
-	Memory() MemoryRepositories
 	Orchestrator() repository.OrchestratorEvidenceOwnerRepositories
 	Result() ResultRepositories
 	Run() RunRepositories
-	Skill() SkillRepositories
-	Soul() SoulRepositories
 }
 
 type Provider interface {

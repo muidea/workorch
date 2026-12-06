@@ -165,7 +165,7 @@ func TestRuntimeValidationExecutionConjunctionBindsReceiptFactAndClone(t *testin
 	if err := json.Unmarshal(body, &reloaded); err != nil || reloaded.Validate() != nil || StableRuntimeOperationReceiptHash(reloaded) != originalReceipt {
 		t.Fatalf("receipt 重载丢失完整执行合取：%v", err)
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt), reloaded} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), genCloneRuntimeOperationReceipt(receipt), reloaded} {
 		copy.Evidence.Validation.ExecutionConjunction.Stages[0].Argv[0] = "caller"
 		copy.Evidence.Validation.ExecutionConjunction.BehaviorTargetRefs[0] = "caller"
 		if observation.ExecutionConjunction.Stages[0].Argv[0] != "owner-tool" || observation.ExecutionConjunction.BehaviorTargetRefs[0] != "implementation" {
@@ -298,7 +298,7 @@ func TestRuntimeValidationExecutionDiagnosticHashCloneAndReload(t *testing.T) {
 	if err := json.Unmarshal(body, &reloaded); err != nil || !SameRuntimeOperationReceipt(receipt, reloaded) {
 		t.Fatalf("source diagnostic reload: %v", err)
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt), reloaded} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), genCloneRuntimeOperationReceipt(receipt), reloaded} {
 		copy.Evidence.Validation.ExecutionConjunction.Stages[1].BehaviorTargetRefs[0] = "caller"
 		if original.ExecutionConjunction.Stages[1].BehaviorTargetRefs[0] != "implementation" {
 			t.Fatal("diagnostic clone aliases original target set")

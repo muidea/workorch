@@ -16,6 +16,7 @@ import (
 	webproviderconfig "github.com/muidea/workorch/internal/modules/blocks/web/pkg/providerconfig"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -448,20 +449,12 @@ func webAdmissibilityStale(observation *runtimecontract.RuntimePrerequisiteObser
 // only the exact Orchestrator source may reach provider discovery, network,
 // receipt, or evidence paths.
 func webRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.Result) (T, bool) {
-	var zero T
-	if result == nil {
-		return zero, false
-	}
-	if event == nil || event.Source() != runtimecontract.RuntimeModuleOrchestrator {
-		setWebRuntimeIngressInvalid(result, "runtime Web ingress requires exact Orchestrator source")
-		return zero, false
-	}
-	command, ok := event.Data().(T)
-	if !ok {
-		setWebRuntimeIngressInvalid(result, "runtime Web ingress payload has an invalid concrete type")
-		return zero, false
-	}
-	return command, true
+	return eventcontract.UnpackCommand[T](event, result, func(source string) error {
+		if source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("runtime Web ingress requires exact Orchestrator source")
+		}
+		return nil
+	})
 }
 
 func setWebRuntimeIngressInvalid(result magicevent.Result, message string) {

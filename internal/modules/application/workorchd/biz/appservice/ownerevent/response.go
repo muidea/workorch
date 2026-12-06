@@ -1,12 +1,9 @@
 package ownerevent
 
 import (
-	"fmt"
-
 	magicevent "github.com/muidea/magicCommon/event"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
-	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -31,250 +28,59 @@ func BindLane(event magicevent.Event, ownerContracts []eventcontract.Contract, t
 
 // WorkspaceOwner decodes one concrete Workspace owner command result.
 func WorkspaceOwner[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 // WorkspaceLifecycle decodes a Workspace-owned lifecycle/projection receipt.
 // Application may coordinate typed facts, but it never interprets the owner
 // transition or writes the Workspace record directly.
 func WorkspaceLifecycle(response magicevent.Result, topic string) (workspaceevents.WorkspaceLifecycleCommandResult, error) {
-	if response == nil {
-		return workspaceevents.WorkspaceLifecycleCommandResult{}, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return workspaceevents.WorkspaceLifecycleCommandResult{}, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return workspaceevents.WorkspaceLifecycleCommandResult{}, resultErr
-	}
-	result, ok := data.(workspaceevents.WorkspaceLifecycleCommandResult)
-	if !ok {
-		return workspaceevents.WorkspaceLifecycleCommandResult{}, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[workspaceevents.WorkspaceLifecycleCommandResult](response, topic)
 }
 
 func Run[Result any](response magicevent.Result, topic string) (Result, error) {
-	var zero Result
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Result)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Result](response, topic)
 }
 
 // RunLifecycle decodes the Run owner's RUNTIME-SMO lifecycle receipt. The
 // application only submits an intent and never infers or assigns the resulting
 // lifecycle state.
 func RunLifecycle(response magicevent.Result, topic string) (runevents.RunLifecycleCommandResult, error) {
-	if response == nil {
-		return runevents.RunLifecycleCommandResult{}, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return runevents.RunLifecycleCommandResult{}, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return runevents.RunLifecycleCommandResult{}, resultErr
-	}
-	result, ok := data.(runevents.RunLifecycleCommandResult)
-	if !ok {
-		return runevents.RunLifecycleCommandResult{}, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[runevents.RunLifecycleCommandResult](response, topic)
 }
 
-func Orchestrator(response magicevent.Result, topic string) (orchestratorevents.OrchestratorCommandResult, error) {
-	if response == nil {
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return orchestratorevents.OrchestratorCommandResult{}, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return orchestratorevents.OrchestratorCommandResult{}, resultErr
-	}
-	result, ok := data.(orchestratorevents.OrchestratorCommandResult)
-	if !ok {
-		return orchestratorevents.OrchestratorCommandResult{}, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+func Orchestrator[Response any](response magicevent.Result, topic string) (Response, error) {
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func Decision[Result any](response magicevent.Result, topic string) (Result, error) {
-	var zero Result
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Result)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Result](response, topic)
 }
 
 func Approval[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func Memory[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func Result[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func Skill[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func MCP[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func EventStream[Response any](response magicevent.Result, topic string) (Response, error) {
-	var zero Response
-	if response == nil {
-		return zero, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return zero, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return zero, resultErr
-	}
-	result, ok := data.(Response)
-	if !ok {
-		return zero, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[Response](response, topic)
 }
 
 func Governance(response magicevent.Result, topic string) (governanceevents.GovernanceCommandResult, error) {
-	if response == nil {
-		return governanceevents.GovernanceCommandResult{}, common.ErrInvalidArgument
-	}
-	if err := response.Error(); err != nil {
-		return governanceevents.GovernanceCommandResult{}, err
-	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return governanceevents.GovernanceCommandResult{}, resultErr
-	}
-	result, ok := data.(governanceevents.GovernanceCommandResult)
-	if !ok {
-		return governanceevents.GovernanceCommandResult{}, fmt.Errorf("%w: event %s result type %T", common.ErrInvalidArgument, topic, data)
-	}
-	return result, nil
+	return eventcontract.DecodeResult[governanceevents.GovernanceCommandResult](response, topic)
 }

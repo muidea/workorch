@@ -111,7 +111,7 @@ func (c *RuntimeTransitionCoordinator) Commit(ctx context.Context, aggregate Run
 				return err
 			}
 		}
-		if diff.FactsEvidenceApplicabilityObservations {
+		if diff.FactsEvidenceApplicabilityObservations || diff.FactsEvidenceApplicabilityDependencyPool {
 			if err := validateEvidenceApplicabilityObservationTransition(previous, aggregate); err != nil {
 				return err
 			}

@@ -23,8 +23,6 @@ func (m *Biz) executeWorkspaceDefinitionCommand(ctx context.Context, ev magiceve
 		return m.createWorkspace(ctx, ev)
 	case workspaceevents.TopicWorkspaceCommandGet:
 		return m.getWorkspace(ctx, ev)
-	case workspaceevents.TopicWorkspaceCommandList:
-		return m.listWorkspaces(ctx, ev)
 	case workspaceevents.TopicWorkspaceCommandUpdate:
 		return m.updateWorkspace(ctx, ev)
 	case workspaceevents.TopicWorkspaceCommandUpdateLLMSelection:
@@ -78,25 +76,24 @@ func (m *Biz) getWorkspace(ctx context.Context, ev magicevent.Event) (workspaceC
 	return workspaceCommandResponse{Workspace: workspaceDTOWithAuthoringSummary(item)}, nil
 }
 
-func (m *Biz) listWorkspaces(ctx context.Context, ev magicevent.Event) (workspaceCommandResponse, error) {
-	cmd, ok := ev.Data().(workspaceevents.ListWorkspacesCommand)
-	if !ok || m.workspaces == nil {
-		return workspaceCommandResponse{}, common.ErrInvalidArgument
+func (m *Biz) listWorkspacesSnapshot(ctx context.Context, identityOnly bool) ([]*workspaceevents.Workspace, error) {
+	if m == nil || m.workspaces == nil || ctx == nil {
+		return nil, common.ErrInvalidArgument
 	}
-	if cmd.IdentityOnly {
+	if identityOnly {
 		ids, err := m.workspaces.ListIDs(ctx)
 		if err != nil {
-			return workspaceCommandResponse{}, err
+			return nil, err
 		}
 		items := make([]*workspaceevents.Workspace, 0, len(ids))
 		for _, id := range ids {
 			items = append(items, &workspaceevents.Workspace{ID: id})
 		}
-		return workspaceCommandResponse{Workspaces: items}, nil
+		return items, nil
 	}
 	items, err := m.workspaces.List(ctx)
 	if err != nil {
-		return workspaceCommandResponse{}, err
+		return nil, err
 	}
 	visible := make([]*workspacemodel.Workspace, 0, len(items))
 	for _, item := range items {
@@ -104,7 +101,7 @@ func (m *Biz) listWorkspaces(ctx context.Context, ev magicevent.Event) (workspac
 			visible = append(visible, item)
 		}
 	}
-	return workspaceCommandResponse{Workspaces: workspaceDTOsWithAuthoringSummary(visible)}, nil
+	return workspaceDTOsWithAuthoringSummary(visible), nil
 }
 
 func workspaceDTOWithAuthoringSummary(item *workspacemodel.Workspace) *workspaceevents.Workspace {

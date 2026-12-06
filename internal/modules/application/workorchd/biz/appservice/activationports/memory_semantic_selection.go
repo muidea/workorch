@@ -6,9 +6,9 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func semanticMemoryItems(ctx context.Context, opts MemorySelectionOptions) ([]*memorymodel.MemoryItem, *runtimeprojection.MemorySelectionEvidence, bool) {
@@ -43,7 +43,7 @@ func semanticMemoryItems(ctx context.Context, opts MemorySelectionOptions) ([]*m
 		evidence.Reason = err.Error()
 		return nil, evidence, true
 	}
-	items, err := ownerreadports.SearchMemoryByOwnerCommand(ctx, opts.Hub, workorchquerycontract.MemorySearchQuery{
+	items, err := ownerreadports.SearchMemoryByOwnerCommand(ctx, opts.Hub, workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: opts.WorkspaceID,
 		Vector:      embedding.Vector,
 		MinScore:    0.1,

@@ -4,11 +4,9 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 func ListArtifactsByResultOwnerCommand(ctx context.Context, hub magicevent.Hub, resultID common.ResultID) ([]*resultmodel.Artifact, error) {
@@ -20,10 +18,16 @@ func ListArtifactsByResultOwnerCommand(ctx context.Context, hub magicevent.Hub, 
 	if err != nil {
 		return nil, err
 	}
-	return collectResultOwnerPages(func(cursor string) ([]*resultmodel.Artifact, string, error) {
-		event := magicevent.NewEventWithContext(resultevents.TopicArtifactCommandListByResult, sourceModule, resultevents.CommandDestination, magicevent.NewHeader(), commandCtx, resultevents.ListArtifactsByResultCommand{WorkspaceID: workspaceID, ResultID: resultID, Cursor: cursor, Limit: resultevents.MaxListLimit})
-		ownerevent.BindLane(event, resultevents.Contracts(), resultevents.TopicArtifactCommandListByResult, "result", string(resultID), workspaceID, "", "")
-		response, err := ownerevent.Result[resultevents.ListArtifactsByResultResult](hub.Send(event), resultevents.TopicArtifactCommandListByResult)
-		return response.Artifacts, response.NextCursor, err
-	})
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
+	}
+	if views.Result == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Result.ListArtifactsByResult(commandCtx, workspaceID, resultID)
+	if err != nil {
+		return nil, err
+	}
+	return artifactModelsFromRecords(items), nil
 }

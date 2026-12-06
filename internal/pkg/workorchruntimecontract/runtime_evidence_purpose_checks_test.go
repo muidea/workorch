@@ -38,7 +38,7 @@ func TestEvidencePurposeAcceptanceReviewUsesEachOriginalMappedCriterion(t *testi
 		t.Fatalf("mapped source review strict-wire roundtrip failed: %v", err)
 	}
 	for _, source := range manifest.CoverageItems[0].SourceObligationChecks {
-		bad := cloneRuntimeSemanticPlanDocumentRaw(document)
+		bad := genCloneRuntimeSemanticPlanDocument(document)
 		for n := range bad.Proposals[1].ValidationInputReview.Checks {
 			check := &bad.Proposals[1].ValidationInputReview.Checks[n]
 			if check.RequiredCheckRef == source.CheckRef {

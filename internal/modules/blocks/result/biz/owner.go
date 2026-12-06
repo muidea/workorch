@@ -2,9 +2,7 @@ package result
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +18,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 const ModuleID = modulecommon.ModuleID
@@ -45,7 +44,6 @@ type Biz struct {
 	postStartRecoveryDone      bool
 	notificationRecoveryDirty  atomic.Bool
 	replayedPostStart          map[string]struct{}
-	workspaceDeletions         repository.ResultWorkspaceDeletionRepository
 	workspaceLocksMu           sync.Mutex
 	workspaceLocks             map[common.WorkspaceID]*sync.Mutex
 }
@@ -64,7 +62,7 @@ func New(h magicevent.Hub, b task.BackgroundRoutine, deps Dependencies) (*Biz, e
 	}
 	return &Biz{
 		Base: basebiz.New(modulecommon.ModuleID, h, b), service: newService(deps.OwnerRepositories.Results(), deps.OwnerRepositories.Artifacts()),
-		workspaceDeletions: deps.OwnerRepositories.WorkspaceDeletions(), workspaceLocks: map[common.WorkspaceID]*sync.Mutex{},
+		workspaceLocks: map[common.WorkspaceID]*sync.Mutex{},
 	}, nil
 }
 
@@ -83,25 +81,12 @@ func (m *Biz) Start() error {
 	if len(m.topics) != 0 {
 		return common.ErrConflict
 	}
-	topics := []string{
-		resultevents.TopicResultCommandGet,
-		resultevents.TopicResultCommandListByWorkspace,
-		resultevents.TopicResultCommandListByRun,
-		resultevents.TopicArtifactCommandListByWorkspace,
-		resultevents.TopicArtifactCommandListByRun,
-		resultevents.TopicArtifactCommandListByResult,
-		resultevents.TopicArtifactCommandReadContent,
-	}
-	for _, topic := range topics {
-		if err := m.subscribeOwner(topic, m.handleCommand); err != nil {
-			return err
-		}
-	}
 	for _, topic := range m.lifecycleTopics() {
 		if err := m.subscribeOwner(topic, m.handleLifecycleCommand); err != nil {
 			return err
 		}
 	}
+	workorchdeps.RegisterResultReadView(m.EventHub(), m.ReadView())
 	m.started = true
 	m.notificationRecoveryMu.Lock()
 	m.postStartRecoveryDone = false
@@ -145,6 +130,7 @@ func (m *Biz) Teardown(ctx context.Context) error {
 		return nil
 	}
 	m.BeginShutdown(ctx)
+	workorchdeps.UnregisterResultReadView(m.EventHub())
 	if err := m.Quiesce(ctx); err != nil {
 		return err
 	}
@@ -172,7 +158,6 @@ func (m *Biz) Teardown(ctx context.Context) error {
 	m.service = nil
 	m.started = false
 	m.startComplete = false
-	m.workspaceDeletions = nil
 	m.workspaceLocks = nil
 	m.shutdownMu.Lock()
 	m.notificationRecoveryCancel = nil
@@ -236,26 +221,14 @@ func (m *Biz) replayTerminalNotificationsPass(ctx context.Context, fromTimer boo
 				}
 			}
 			unlock := m.lockWorkspaceMutation(item.WorkspaceID)
-			fenceErr := m.workspaceDeletions.WithWorkspaceActiveFence(ctx, item.WorkspaceID, func(context.Context) error {
-				switch item.State {
-				case common.ResultStateAccepted, common.ResultStateRejected, common.ResultStateSuperseded:
-					m.publishResultChanged(ctx, item)
-					if fromTimer {
-						m.replayedPostStart[notificationID] = struct{}{}
-					}
-				}
-				return nil
-			})
-			unlock()
-			if fenceErr != nil {
-				if errors.Is(fenceErr, common.ErrNotFound) {
-					continue
-				}
+			switch item.State {
+			case common.ResultStateAccepted, common.ResultStateRejected, common.ResultStateSuperseded:
+				m.publishResultChanged(ctx, item)
 				if fromTimer {
-					m.notificationRecoveryDirty.Store(true)
+					m.replayedPostStart[notificationID] = struct{}{}
 				}
-				return fenceErr
 			}
+			unlock()
 		}
 		if next == "" {
 			if fromTimer {
@@ -278,229 +251,22 @@ func (m *Biz) replayTerminalNotificationsPass(ctx context.Context, fromTimer boo
 	return common.ErrConflict
 }
 
-func (m *Biz) handleCommand(ev magicevent.Event, result magicevent.Result) {
-	if m == nil || m.service == nil {
-		setCommandResult(result, struct{}{}, common.ErrInvalidArgument)
-		return
+func (m *Biz) lockWorkspaceMutation(workspaceID common.WorkspaceID) func() {
+	if m == nil || workspaceID == "" {
+		return func() {}
 	}
-	workspaceID, ok := resultQueryWorkspaceID(ev)
-	if !ok {
-		setCommandResult(result, struct{}{}, common.ErrInvalidArgument)
-		return
+	m.workspaceLocksMu.Lock()
+	if m.workspaceLocks == nil {
+		m.workspaceLocks = map[common.WorkspaceID]*sync.Mutex{}
 	}
-	unlock := m.lockWorkspaceMutation(workspaceID)
-	defer unlock()
-	if err := m.rejectFencedWorkspace(ev.Context(), workspaceID); err != nil {
-		setCommandResult(result, struct{}{}, err)
-		return
+	lock := m.workspaceLocks[workspaceID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		m.workspaceLocks[workspaceID] = lock
 	}
-	switch ev.ID() {
-	case resultevents.TopicResultCommandGet:
-		response, err := m.getResult(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicResultCommandListByWorkspace:
-		response, err := m.listResultsByWorkspace(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicResultCommandListByRun:
-		response, err := m.listResultsByRun(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicArtifactCommandListByWorkspace:
-		response, err := m.listArtifactsByWorkspace(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicArtifactCommandListByRun:
-		response, err := m.listArtifactsByRun(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicArtifactCommandListByResult:
-		response, err := m.listArtifactsByResult(ev)
-		setCommandResult(result, response, err)
-	case resultevents.TopicArtifactCommandReadContent:
-		response, err := m.readArtifactContent(ev)
-		setCommandResult(result, response, err)
-	default:
-		setCommandResult(result, struct{}{}, common.ErrInvalidArgument)
-	}
-}
-
-func resultQueryWorkspaceID(ev magicevent.Event) (common.WorkspaceID, bool) {
-	if ev == nil {
-		return "", false
-	}
-	switch command := ev.Data().(type) {
-	case resultevents.GetResultCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ListResultsByWorkspaceCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ListResultsByRunCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ListArtifactsByWorkspaceCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ListArtifactsByRunCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ListArtifactsByResultCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	case resultevents.ReadArtifactContentCommand:
-		return command.WorkspaceID, command.WorkspaceID != ""
-	default:
-		return "", false
-	}
-}
-
-func (m *Biz) getResult(ev magicevent.Event) (resultevents.GetResultResult, error) {
-	cmd, ok := ev.Data().(resultevents.GetResultCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.ResultID == "" {
-		return resultevents.GetResultResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.GetResultResult{}, err
-	}
-	item, err := m.service.GetResult(ctx, cmd.ResultID)
-	if err != nil {
-		return resultevents.GetResultResult{}, err
-	}
-	if item.WorkspaceID != cmd.WorkspaceID {
-		return resultevents.GetResultResult{}, common.ErrConflict
-	}
-	return resultevents.GetResultResult{Result: resultevents.CloneResult(item)}, nil
-}
-
-func (m *Biz) listResultsByWorkspace(ev magicevent.Event) (resultevents.ListResultsByWorkspaceResult, error) {
-	cmd, ok := ev.Data().(resultevents.ListResultsByWorkspaceCommand)
-	if !ok || cmd.WorkspaceID == "" {
-		return resultevents.ListResultsByWorkspaceResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListResultsByWorkspaceResult{}, err
-	}
-	items, err := m.service.ListResultsByWorkspace(ctx, cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListResultsByWorkspaceResult{}, err
-	}
-	page, next, err := paginateResults(items, cmd.Cursor, cmd.Limit)
-	return resultevents.ListResultsByWorkspaceResult{Results: page, NextCursor: next}, err
-}
-
-func (m *Biz) listResultsByRun(ev magicevent.Event) (resultevents.ListResultsByRunResult, error) {
-	cmd, ok := ev.Data().(resultevents.ListResultsByRunCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.RunID == "" {
-		return resultevents.ListResultsByRunResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListResultsByRunResult{}, err
-	}
-	items, err := m.service.ListResultsByRun(ctx, cmd.RunID)
-	if err != nil {
-		return resultevents.ListResultsByRunResult{}, err
-	}
-	page, next, err := paginateResults(items, cmd.Cursor, cmd.Limit)
-	return resultevents.ListResultsByRunResult{Results: page, NextCursor: next}, err
-}
-
-func (m *Biz) listArtifactsByWorkspace(ev magicevent.Event) (resultevents.ListArtifactsByWorkspaceResult, error) {
-	cmd, ok := ev.Data().(resultevents.ListArtifactsByWorkspaceCommand)
-	if !ok || cmd.WorkspaceID == "" {
-		return resultevents.ListArtifactsByWorkspaceResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListArtifactsByWorkspaceResult{}, err
-	}
-	items, err := m.service.ListArtifactsByWorkspace(ctx, cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListArtifactsByWorkspaceResult{}, err
-	}
-	page, next, err := paginateArtifacts(items, cmd.Cursor, cmd.Limit)
-	return resultevents.ListArtifactsByWorkspaceResult{Artifacts: page, NextCursor: next}, err
-}
-
-func (m *Biz) listArtifactsByRun(ev magicevent.Event) (resultevents.ListArtifactsByRunResult, error) {
-	cmd, ok := ev.Data().(resultevents.ListArtifactsByRunCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.RunID == "" {
-		return resultevents.ListArtifactsByRunResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListArtifactsByRunResult{}, err
-	}
-	items, err := m.service.ListArtifactsByRun(ctx, cmd.RunID)
-	if err != nil {
-		return resultevents.ListArtifactsByRunResult{}, err
-	}
-	page, next, err := paginateArtifacts(items, cmd.Cursor, cmd.Limit)
-	return resultevents.ListArtifactsByRunResult{Artifacts: page, NextCursor: next}, err
-}
-
-func (m *Biz) listArtifactsByResult(ev magicevent.Event) (resultevents.ListArtifactsByResultResult, error) {
-	cmd, ok := ev.Data().(resultevents.ListArtifactsByResultCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.ResultID == "" {
-		return resultevents.ListArtifactsByResultResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ListArtifactsByResultResult{}, err
-	}
-	items, err := m.service.ListArtifactsByResult(ctx, cmd.ResultID)
-	if err != nil {
-		return resultevents.ListArtifactsByResultResult{}, err
-	}
-	page, next, err := paginateArtifacts(items, cmd.Cursor, cmd.Limit)
-	return resultevents.ListArtifactsByResultResult{Artifacts: page, NextCursor: next}, err
-}
-
-func (m *Biz) readArtifactContent(ev magicevent.Event) (resultevents.ReadArtifactContentResult, error) {
-	cmd, ok := ev.Data().(resultevents.ReadArtifactContentCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.RunID == "" || strings.TrimSpace(cmd.URI) == "" {
-		return resultevents.ReadArtifactContentResult{}, common.ErrInvalidArgument
-	}
-	ctx, err := resultCommandContext(ev.Context(), cmd.WorkspaceID)
-	if err != nil {
-		return resultevents.ReadArtifactContentResult{}, err
-	}
-	return m.service.ReadArtifactContent(ctx, cmd.WorkspaceID, cmd.RunID, cmd.URI)
-}
-
-func paginateResults(items []*resultmodel.Result, cursor string, limit int) ([]*resultmodel.Result, string, error) {
-	cursor, limit, err := resultevents.NormalizeListWindow(cursor, limit)
-	if err != nil {
-		return nil, "", err
-	}
-	start := 0
-	for start < len(items) && string(items[start].ID) <= cursor {
-		start++
-	}
-	end := start + limit
-	if end > len(items) {
-		end = len(items)
-	}
-	page := resultevents.CloneResults(items[start:end])
-	next := ""
-	if end < len(items) && len(page) > 0 {
-		next = string(page[len(page)-1].ID)
-	}
-	return page, next, nil
-}
-
-func paginateArtifacts(items []*resultmodel.Artifact, cursor string, limit int) ([]*resultmodel.Artifact, string, error) {
-	cursor, limit, err := resultevents.NormalizeListWindow(cursor, limit)
-	if err != nil {
-		return nil, "", err
-	}
-	start := 0
-	for start < len(items) && string(items[start].ID) <= cursor {
-		start++
-	}
-	end := start + limit
-	if end > len(items) {
-		end = len(items)
-	}
-	page := resultevents.CloneArtifacts(items[start:end])
-	next := ""
-	if end < len(items) && len(page) > 0 {
-		next = string(page[len(page)-1].ID)
-	}
-	return page, next, nil
+	m.workspaceLocksMu.Unlock()
+	lock.Lock()
+	return lock.Unlock
 }
 
 func (m *Biz) publishResultChanged(ctx context.Context, item *resultmodel.Result) {

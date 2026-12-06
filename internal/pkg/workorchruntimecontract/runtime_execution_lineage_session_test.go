@@ -14,7 +14,7 @@ func TestExecutionLineageConsumerEverySourceBindingAndCutoffFence(t *testing.T) 
 	c := &runtimeHistoricalSourceCompiler{}
 	calls := 0
 	body := func() bool { calls++; return true }
-	if !c.executionSatisfied(binding, s, "cutoff", body) || !c.executionSatisfied(cloneCoverageEvidenceBindingRaw(binding), cloneRuntimeLineageSourcesRaw(s), "cutoff", body) || calls != 1 {
+	if !c.executionSatisfied(binding, s, "cutoff", body) || !c.executionSatisfied(genCloneCoverageEvidenceBinding(binding), cloneRuntimeLineageSourcesRaw(s), "cutoff", body) || calls != 1 {
 		t.Fatal("complete detached input was not reused")
 	}
 	for i := 0; i < reflect.TypeOf(s).NumField(); i++ {
@@ -27,7 +27,7 @@ func TestExecutionLineageConsumerEverySourceBindingAndCutoffFence(t *testing.T) 
 		}
 	}
 	for i := 0; i < reflect.TypeOf(binding).NumField(); i++ {
-		changed := cloneCoverageEvidenceBindingRaw(binding)
+		changed := genCloneCoverageEvidenceBinding(binding)
 		field := reflect.ValueOf(&changed).Elem().Field(i)
 		field.Set(reflect.Zero(field.Type()))
 		before := calls
@@ -65,7 +65,7 @@ func compareExecutionLineageConsumers(t testing.TB, s RuntimeLineageAssertionSou
 					t.Fatal("complete execution guard differs from independent cold oracle")
 				}
 			}
-			changed := cloneCoverageEvidenceBindingRaw(binding)
+			changed := genCloneCoverageEvidenceBinding(binding)
 			changed.Hash = "same binding identity, changed body"
 			if got, want := runtimeExecutionLineageAssertionsInSession(changed, s, dispatch.Transaction.EvidenceRevision, session), referenceExecutionLineageBeforeConsumerReuse(changed, s, dispatch.Transaction.EvidenceRevision, &runtimeHistoricalPreimageSession{}); got != want {
 				t.Fatal("binding change borrowed original guard")

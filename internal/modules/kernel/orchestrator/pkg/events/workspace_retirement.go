@@ -6,11 +6,11 @@ import (
 	"fmt"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type BeginWorkspaceRuntimeQuiescenceCommand struct {
-	Intent deletioncontract.WorkspaceRuntimeQuiescenceIntent
+	Intent runtimecontract.WorkspaceRuntimeQuiescenceIntent
 }
 
 func (c BeginWorkspaceRuntimeQuiescenceCommand) Validate() error { return c.Intent.Validate() }
@@ -34,13 +34,13 @@ func (r BeginWorkspaceRuntimeQuiescenceResult) ValidateFor(command BeginWorkspac
 }
 
 type ConfirmWorkspaceRuntimeQuiescenceCommand struct {
-	Intent deletioncontract.WorkspaceRuntimeQuiescenceIntent
+	Intent runtimecontract.WorkspaceRuntimeQuiescenceIntent
 }
 
 func (c ConfirmWorkspaceRuntimeQuiescenceCommand) Validate() error { return c.Intent.Validate() }
 
 type ConfirmWorkspaceRuntimeQuiescenceResult struct {
-	Token                          deletioncontract.WorkspaceRuntimeQuiescenceToken
+	Token                          runtimecontract.WorkspaceRuntimeQuiescenceToken
 	OrchestratorQuiescenceRevision uint64
 }
 
@@ -54,7 +54,7 @@ func (r ConfirmWorkspaceRuntimeQuiescenceResult) ValidateFor(command ConfirmWork
 	return nil
 }
 
-func StableWorkspaceRuntimeQuiescingGateID(intent deletioncontract.WorkspaceRuntimeQuiescenceIntent) string {
+func StableWorkspaceRuntimeQuiescingGateID(intent runtimecontract.WorkspaceRuntimeQuiescenceIntent) string {
 	intent = intent.Normalized()
 	material := fmt.Sprintf("orchestrator-workspace-runtime-quiescing\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d", intent.WorkspaceID, intent.DeletionID, intent.DeletionGeneration, intent.DataDispositionIntent, intent.WorkspaceIntentHash, intent.RunDrainingRevision, intent.WorkspaceRunGeneration)
 	digest := sha256.Sum256([]byte(material))
@@ -65,13 +65,13 @@ type SealWorkspaceOrchestratorDeletionCommand struct {
 	WorkspaceID           common.WorkspaceID
 	DeletionID            string
 	DeletionGeneration    uint64
-	DataDispositionIntent deletioncontract.Mode
+	DataDispositionIntent runtimecontract.WorkspaceDeletionMode
 	QuiescenceID          string
 	RequestHash           string
 }
 
-func (c SealWorkspaceOrchestratorDeletionCommand) Scope() deletioncontract.Scope {
-	return deletioncontract.Scope{
+func (c SealWorkspaceOrchestratorDeletionCommand) Scope() runtimecontract.WorkspaceDeletionScope {
+	return runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: c.WorkspaceID, DeletionID: c.DeletionID, DeletionGeneration: c.DeletionGeneration,
 		Mode: c.DataDispositionIntent, QuiescenceID: c.QuiescenceID, RequestHash: c.RequestHash,
 	}.Normalize()
@@ -90,7 +90,7 @@ type SealWorkspaceOrchestratorDeletionResult struct {
 
 // PurgeWorkspaceOrchestratorEvidenceCommand has fixed purge semantics.  The
 // caller cannot select an owner-private phase or replay a retain request as a
-// purge because the exact purge Scope always derives ModePurge.
+// purge because the exact purge Scope always derives WorkspaceDeletionModePurge.
 type PurgeWorkspaceOrchestratorEvidenceCommand struct {
 	WorkspaceID        common.WorkspaceID
 	DeletionID         string
@@ -99,10 +99,10 @@ type PurgeWorkspaceOrchestratorEvidenceCommand struct {
 	RequestHash        string
 }
 
-func (c PurgeWorkspaceOrchestratorEvidenceCommand) Scope() deletioncontract.Scope {
-	return deletioncontract.Scope{
+func (c PurgeWorkspaceOrchestratorEvidenceCommand) Scope() runtimecontract.WorkspaceDeletionScope {
+	return runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: c.WorkspaceID, DeletionID: c.DeletionID, DeletionGeneration: c.DeletionGeneration,
-		Mode: deletioncontract.ModePurge, QuiescenceID: c.QuiescenceID, RequestHash: c.RequestHash,
+		Mode: runtimecontract.WorkspaceDeletionModePurge, QuiescenceID: c.QuiescenceID, RequestHash: c.RequestHash,
 	}.Normalize()
 }
 
@@ -119,15 +119,15 @@ type PurgeWorkspaceOrchestratorEvidenceResult struct {
 	PurgeProofHash     string
 }
 
-func StableOrchestratorDeletionFenceID(scope deletioncontract.Scope) string {
+func StableOrchestratorDeletionFenceID(scope runtimecontract.WorkspaceDeletionScope) string {
 	return orchestratorWorkspaceDeletionHash("fence", scope, "")
 }
 
-func StableOrchestratorDeletionSealAckHash(scope deletioncontract.Scope) string {
+func StableOrchestratorDeletionSealAckHash(scope runtimecontract.WorkspaceDeletionScope) string {
 	return orchestratorWorkspaceDeletionHash("seal-ack", scope, StableOrchestratorDeletionFenceID(scope))
 }
 
-func StableOrchestratorDeletionPurgeProofHash(scope deletioncontract.Scope) string {
+func StableOrchestratorDeletionPurgeProofHash(scope runtimecontract.WorkspaceDeletionScope) string {
 	scope = scope.Normalize()
 	material := fmt.Sprintf("orchestrator-workspace-evidence-purge\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s", scope.WorkspaceID, scope.DeletionID, scope.DeletionGeneration, scope.Mode, scope.QuiescenceID, scope.RequestHash)
 	for _, surface := range []string{
@@ -141,11 +141,11 @@ func StableOrchestratorDeletionPurgeProofHash(scope deletioncontract.Scope) stri
 	return "orchestrator-workspace-evidence-purge-sha256:" + hex.EncodeToString(digest[:])
 }
 
-func StableOrchestratorDeletionPurgeID(scope deletioncontract.Scope) string {
+func StableOrchestratorDeletionPurgeID(scope runtimecontract.WorkspaceDeletionScope) string {
 	return orchestratorWorkspaceDeletionHash("purge", scope, StableOrchestratorDeletionFenceID(scope))
 }
 
-func StableOrchestratorDeletionPurgeAckHash(scope deletioncontract.Scope, purgeProofHash ...string) string {
+func StableOrchestratorDeletionPurgeAckHash(scope runtimecontract.WorkspaceDeletionScope, purgeProofHash ...string) string {
 	proofHash := StableOrchestratorDeletionPurgeProofHash(scope)
 	if len(purgeProofHash) == 1 && purgeProofHash[0] != "" {
 		proofHash = purgeProofHash[0]
@@ -178,7 +178,7 @@ func (r PurgeWorkspaceOrchestratorEvidenceResult) ValidateFor(command PurgeWorks
 	return nil
 }
 
-func orchestratorWorkspaceDeletionHash(kind string, scope deletioncontract.Scope, extra string) string {
+func orchestratorWorkspaceDeletionHash(kind string, scope runtimecontract.WorkspaceDeletionScope, extra string) string {
 	scope = scope.Normalize()
 	material := fmt.Sprintf("orchestrator-workspace-deletion\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s", kind, scope.WorkspaceID, scope.DeletionGeneration, scope.DeletionID, scope.Mode, scope.QuiescenceID, scope.RequestHash+"\x00"+extra)
 	digest := sha256.Sum256([]byte(material))

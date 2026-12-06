@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -31,7 +31,7 @@ func (m *Biz) verifyDefinitionClarificationProvenance(ctx context.Context, inten
 	if intent.ClarificationResolution != nil {
 		ticketID = intent.ClarificationResolution.ResolutionIdentity.TicketID
 	}
-	query := decisionevents.QueryWorkspaceDefinitionClarificationFactCommand{
+	query := governanceevents.QueryWorkspaceDefinitionClarificationFactCommand{
 		WorkspaceID: intent.Candidate.WorkspaceID,
 		TicketID:    ticketID,
 	}
@@ -39,14 +39,14 @@ func (m *Biz) verifyDefinitionClarificationProvenance(ctx context.Context, inten
 		return common.ErrConflict
 	}
 	event := magicevent.NewEventWithContext(
-		decisionevents.TopicQueryWorkspaceDefinitionClarificationFact,
+		governanceevents.TopicQueryWorkspaceDefinitionClarificationFact,
 		ModuleID,
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
 		query,
 	)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), event.ID(), eventcontract.LaneScope{
+	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), event.ID(), eventcontract.LaneScope{
 		SubjectType: "decision_definition_clarification", SubjectID: string(ticketID), WorkspaceID: string(query.WorkspaceID),
 	}))
 	result := m.SendEvent(event)
@@ -60,7 +60,7 @@ func (m *Biz) verifyDefinitionClarificationProvenance(ctx context.Context, inten
 	if err != nil {
 		return fmt.Errorf("%w: Decision clarification provenance result: %v", common.ErrConflict, err)
 	}
-	provenance, ok := value.(decisionevents.QueryWorkspaceDefinitionClarificationFactResult)
+	provenance, ok := value.(governanceevents.QueryWorkspaceDefinitionClarificationFactResult)
 	if !ok || provenance.ValidateFor(query) != nil || !provenance.Found || provenance.Ticket == nil {
 		return fmt.Errorf("%w: Decision clarification provenance is absent or invalid", common.ErrConflict)
 	}

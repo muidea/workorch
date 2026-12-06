@@ -30,19 +30,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/service/server"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionowner "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
+	catalogowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	fileowner "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
 	llmmodel "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
-	mcpowner "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/biz"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memoryowner "github.com/muidea/workorch/internal/modules/blocks/memory/biz"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	runowner "github.com/muidea/workorch/internal/modules/blocks/run/biz"
-	skillowner "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulowner "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	governanceowner "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
 	workspaceowner "github.com/muidea/workorch/internal/modules/kernel/workspace/biz"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/startuppreparation"
@@ -50,13 +44,14 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
+	memoryrepository "github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	"github.com/muidea/workorch/internal/pkg/workorchmanagedconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 // 使用正式 HTTP ports 和真实持久 owners；仅 provider 与任务排队由测试控制。
@@ -110,14 +105,14 @@ type preparationHTTPMCPRepository struct {
 	reads *atomic.Int32
 }
 
-func (r *preparationHTTPMCPRepository) Load(ctx context.Context) (*mcpmodel.RegistrySnapshot, error) {
+func (r *preparationHTTPMCPRepository) Load(ctx context.Context) (*catalogmodel.RegistrySnapshot, error) {
 	if int(r.reads.Add(1)) == r.failAt {
 		return nil, r.failure
 	}
 	return r.MCPRegistryRepository.Load(ctx)
 }
 
-func (r *preparationHTTPSkillRepository) List(ctx context.Context) ([]*skillmodel.Skill, error) {
+func (r *preparationHTTPSkillRepository) List(ctx context.Context) ([]*catalogmodel.Skill, error) {
 	if r.reads.Add(1) >= 3 {
 		if r.finalChange == "step04_workflow_final_skill_unavailable" {
 			return nil, common.ErrNotFound
@@ -128,7 +123,7 @@ func (r *preparationHTTPSkillRepository) List(ctx context.Context) ([]*skillmode
 				return nil, common.ErrConflict
 			}
 			skills[0].Instruction = "真实最终指令变化"
-			skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(skills[0].Content())
+			skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(skills[0].Content())
 			if err := r.SkillRepository.Update(ctx, skills[0]); err != nil {
 				return nil, err
 			}
@@ -137,7 +132,7 @@ func (r *preparationHTTPSkillRepository) List(ctx context.Context) ([]*skillmode
 	return r.SkillRepository.List(ctx)
 }
 
-func (r *preparationHTTPSoulRepository) Get(ctx context.Context, id common.SoulID) (*soulmodel.Soul, error) {
+func (r *preparationHTTPSoulRepository) Get(ctx context.Context, id common.SoulID) (*catalogmodel.Soul, error) {
 	r.reads.Add(1)
 	return r.SoulRepository.Get(ctx, id)
 }
@@ -294,19 +289,19 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		preparationInstalledRoot = t.TempDir()
 		t.Setenv("CODEX_SKILLS_DIR", preparationInstalledRoot)
 		template.DefaultSoulID = "http-soul"
-		skill := &skillmodel.Skill{ID: "http-skill", Name: "HTTP Skill", Version: "v1", Instruction: "HTTP Skill 原文", TriggerRules: []string{"http"}}
-		skill.Provenance = workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: workorchskillcontract.StableContentHash(skill.Content())}
-		if err := filerepository.NewSkillRepository(filepath.Join(storage, "system", "skills.json")).Create(ctx, skill); err != nil {
+		skill := &catalogmodel.Skill{ID: "http-skill", Name: "HTTP Skill", Version: "v1", Instruction: "HTTP Skill 原文", TriggerRules: []string{"http"}}
+		skill.Provenance = workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: workorchgovernancecontract.StableContentHash(skill.Content())}
+		if err := filerepository.NewSkillRepository(filepath.Join(storage, "catalog", "skills.json")).Create(ctx, skill); err != nil {
 			t.Fatal(err)
 		}
-		s := &soulmodel.Soul{ID: "http-soul", Revision: 1, Name: "HTTP Soul", SoulMD: "HTTP Soul 原文\n", SourceProvenance: soulmodel.SoulSourceUserManaged}
+		s := &catalogmodel.Soul{ID: "http-soul", Revision: 1, Name: "HTTP Soul", SoulMD: "HTTP Soul 原文\n", SourceProvenance: catalogmodel.SoulSourceUserManaged}
 		if emptySelection {
 			// A real, exact Soul policy selects no matching skills, while the
 			// entire nonempty registry and installed catalog are still observed.
 			s.AllowedSkillRefs = []string{"not-selected-by-this-bounded-profile"}
 		}
-		s.ContentHash = soulmodel.StableSoulContentHash(s)
-		if err := filerepository.NewSoulRepository(filepath.Join(storage, "system", "souls.json")).Create(ctx, s); err != nil {
+		s.ContentHash = catalogmodel.StableSoulContentHash(s)
+		if err := filerepository.NewSoulRepository(filepath.Join(storage, "catalog", "souls")).Create(ctx, s); err != nil {
 			t.Fatal(err)
 		}
 		configs, err := workorcheventpayload.FromMap(map[string]any{"managedWorkspaceConfigs": []any{map[string]any{"path": "mcp/config.json", "content": map[string]any{"fixture": "original-managed-config"}}}})
@@ -318,9 +313,9 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			installedRaw = []byte("---\r\nname: HTTP 原始安装材料\r\nversion: http-installed-v1\r\ntriggers: [交付目标]\r\nrequired_tools: [shell]\r\nrequired_mcp_server_refs: [http-mcp]\r\nrequired_capability_refs: [http-capability]\r\nreference_refs: [references/exact.bin]\r\n---\r\n指令正文\x00\r\n")
 			// Fixture metadata only: the production owner derives the complete
 			// content revision. No MCP transport or executable is started.
-			snapshot := &mcpmodel.RegistrySnapshot{Revision: 1,
-				Servers:      []*mcpmodel.Server{{ID: "http-mcp", Name: "HTTP MCP", Transport: "stdio", Command: "never-start", Enabled: true, AllowedTools: []string{"http-tool"}}},
-				Capabilities: []*mcpmodel.Capability{{ID: "http-capability", ServerID: "http-mcp", Kind: "tool", Name: "http-tool", DisplayName: "HTTP tool", Description: "MCP 原文\r\n第二行", Enabled: true, Revision: 1, Source: "user", SourceRef: "user:http-capability"}},
+			snapshot := &catalogmodel.RegistrySnapshot{Revision: 1,
+				Servers:      []*catalogmodel.Server{{ID: "http-mcp", Name: "HTTP MCP", Transport: "stdio", Command: "never-start", Enabled: true, AllowedTools: []string{"http-tool"}}},
+				Capabilities: []*catalogmodel.Capability{{ID: "http-capability", ServerID: "http-mcp", Kind: "tool", Name: "http-tool", DisplayName: "HTTP tool", Description: "MCP 原文\r\n第二行", Enabled: true, Revision: 1, Source: "user", SourceRef: "user:http-capability"}},
 			}
 			if mcpFailure == "capability_missing" {
 				snapshot.Capabilities = nil
@@ -331,7 +326,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				// enabled capability cannot belong to a disabled server.
 				snapshot.Capabilities[0].Enabled = false
 			}
-			if err := filerepository.NewMCPRegistryRepository(filepath.Join(storage, "system", "mcp-registry.json")).Commit(ctx, 0, snapshot); err != nil {
+			if err := filerepository.NewMCPRegistryRepository(filepath.Join(storage, "catalog", "mcp_registry.json")).Commit(ctx, 0, snapshot); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -381,7 +376,19 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		if err := owner.Start(); err != nil {
 			t.Fatal(err)
 		}
-		decision, err := decisionowner.New(hub, nil, decisionowner.Dependencies{OwnerRepositories: owners.DecisionOwner, EventHub: hub})
+		decision, err := governanceowner.New(governanceowner.Dependencies{
+			DecisionOwner:        owners.DecisionOwner,
+			ApprovalOwner:        owners.ApprovalOwner,
+			AutoGovernanceTraces: memoryrepository.NewAutoGovernanceTraceRepository(),
+			EventHub:             hub,
+			LoadConfig: func() (workorchconfig.Config, error) {
+				cfg := workorchconfig.Config{}
+				disabled := false
+				cfg.Governance.AutoTicket.Enabled = &disabled
+				cfg.Governance.AutoApproval.Enabled = &disabled
+				return cfg, nil
+			},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -607,12 +614,9 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		}
 		application := &Biz{Base: basebiz.New(ModuleID, hub, background), authoringTasks: newAuthoringTaskLifecycle()}
 		var component *runtimeComponent
-		var preparationSouls *soulowner.Biz
-		var preparationSkills *skillowner.Biz
-		var preparationMemory *memoryowner.Biz
-		var preparationMCP *mcpowner.Biz
+		var preparationCatalog *catalogowner.Biz
 		if preparationWorkflow {
-			mcpRepository := &preparationHTTPMCPRepository{MCPRegistryRepository: filerepository.NewMCPRegistryRepository(filepath.Join(storage, "system", "mcp-registry.json")), reads: &preparationMCPReads}
+			mcpRepository := &preparationHTTPMCPRepository{MCPRegistryRepository: filerepository.NewMCPRegistryRepository(filepath.Join(storage, "catalog", "mcp_registry.json")), reads: &preparationMCPReads}
 			if finalMCPFailure {
 				mcpRepository.failAt = 3
 				mcpRepository.failure = fmt.Errorf("原始 MCP read\x00\r\n: %w", context.DeadlineExceeded)
@@ -623,32 +627,17 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 					mcpRepository.failure = context.Canceled
 				}
 			}
-			preparationMCP, err = mcpowner.New(hub, nil, mcpowner.Dependencies{Registry: mcpRepository, EventHub: hub})
+			preparationCatalog, err = catalogowner.New(hub, nil, catalogowner.Dependencies{
+				Souls:       &preparationHTTPSoulRepository{SoulRepository: filerepository.NewSoulRepository(filepath.Join(storage, "catalog", "souls")), reads: &preparationSoulReads},
+				Skills:      &preparationHTTPSkillRepository{SkillRepository: filerepository.NewSkillRepository(filepath.Join(storage, "catalog", "skills.json")), reads: &preparationSkillReads, finalChange: scenario},
+				MCPRegistry: mcpRepository,
+				MemoryOwner: repositories.MemoryOwner,
+				EventHub:    hub,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := preparationMCP.Start(); err != nil {
-				t.Fatal(err)
-			}
-			preparationMemory, err = memoryowner.New(hub, nil, memoryowner.Dependencies{EventHub: hub, OwnerRepositories: repositories.MemoryOwner})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := preparationMemory.Start(); err != nil {
-				t.Fatal(err)
-			}
-			preparationSkills, err = skillowner.New(hub, nil, skillowner.Dependencies{Skills: &preparationHTTPSkillRepository{SkillRepository: filerepository.NewSkillRepository(filepath.Join(storage, "system", "skills.json")), reads: &preparationSkillReads, finalChange: scenario}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := preparationSkills.Start(); err != nil {
-				t.Fatal(err)
-			}
-			preparationSouls, err = soulowner.New(hub, nil, soulowner.Dependencies{Souls: &preparationHTTPSoulRepository{SoulRepository: filerepository.NewSoulRepository(filepath.Join(storage, "system", "souls.json")), reads: &preparationSoulReads}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := preparationSouls.Start(); err != nil {
+			if err := preparationCatalog.Start(); err != nil {
 				t.Fatal(err)
 			}
 			// Same production port adapter; only its process configuration and
@@ -752,17 +741,8 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				provider.Unsubscribe(llmevents.TopicObserveProviderCatalogCache)
 				preparationRuns.Stop(ctx)
 			}
-			if preparationSouls != nil {
-				preparationSouls.Teardown(ctx)
-			}
-			if preparationSkills != nil {
-				preparationSkills.Teardown(ctx)
-			}
-			if preparationMemory != nil {
-				preparationMemory.Teardown(ctx)
-			}
-			if preparationMCP != nil {
-				preparationMCP.Teardown(ctx)
+			if preparationCatalog != nil {
+				preparationCatalog.Teardown(ctx)
 			}
 			file.Teardown(ctx)
 			decision.Teardown(ctx)
@@ -777,7 +757,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		}
 		closeOwners()
 	}()
-	request := management.DefinitionAuthoringCreate{RequestID: "http-file-recovery", Title: "HTTP 创作", TemplateID: "http-template", DeliverableDirectory: directory, Input: management.DefinitionAuthoringInput{GoalText: "交付目标", AcceptanceRequirements: []string{"用户验收"}, ResourceRefs: []string{"requirements.txt"}}}
+	request := workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "http-file-recovery", Title: "HTTP 创作", TemplateID: "http-template", DeliverableDirectory: directory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "交付目标", AcceptanceRequirements: []string{"用户验收"}, ResourceRefs: []string{"requirements.txt"}}}
 	assertNoRuns := func() {
 		t.Helper()
 		runs, err := repositories.Runs.List(ctx)
@@ -792,7 +772,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			obstacle = filepath.Join(obstacle, "soul_bindings.json")
 		}
 		if scenario == "creation_index" {
-			obstacle = filepath.Join(storage, "system", "workspace_index.json")
+			obstacle = filepath.Join(storage, "meta", "workspace_index.json")
 		}
 		if scenario == "creation_directory" {
 			obstacle = filepath.Join(directory, "blocked")
@@ -823,8 +803,8 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 		var recovery struct {
-			Code     string                                          `json:"code"`
-			Recovery *management.DefinitionAuthoringCreationRecovery `json:"creationRecovery"`
+			Code     string                                                          `json:"code"`
+			Recovery *workorchdefinitioncontract.DefinitionAuthoringCreationRecovery `json:"creationRecovery"`
 		}
 		err = json.NewDecoder(response.Body).Decode(&recovery)
 		response.Body.Close()
@@ -904,7 +884,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 					t.Fatal(err)
 				}
 				var body struct {
-					Preparation management.StartupPreparationView `json:"preparation"`
+					Preparation workorchdefinitioncontract.StartupPreparationView `json:"preparation"`
 				}
 				decodeErr := json.NewDecoder(response.Body).Decode(&body)
 				response.Body.Close()
@@ -928,7 +908,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 	if replay.InputHash != created.InputHash || replay.WorkspaceRevision != created.WorkspaceRevision {
 		t.Fatal("create replay changed identity")
 	}
-	save := management.DefinitionAuthoringSave{RequestID: "save-http", TemplateID: request.TemplateID, Input: request.Input, ExpectedWorkspaceRevision: created.WorkspaceRevision, ExpectedInputHash: created.InputHash}
+	save := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "save-http", TemplateID: request.TemplateID, Input: request.Input, ExpectedWorkspaceRevision: created.WorkspaceRevision, ExpectedInputHash: created.InputHash}
 	save.Input.GoalText = "修订后的交付目标"
 	updated := authoringHTTPRequest(t, baseURL, http.MethodPut, path, save, http.StatusOK)
 	if updated.InputRevision != 2 || updated.InputHash == created.InputHash {
@@ -976,13 +956,13 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 	}
-	compileRequest := management.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash, ExpectedTemplateSnapshotHash: updated.TemplateSnapshotHash}
+	compileRequest := workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash, ExpectedTemplateSnapshotHash: updated.TemplateSnapshotHash}
 	if strings.HasPrefix(scenario, "step02_") {
 		// Missing/partial conditions never reach a task, reserve or provider.
 		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", nil, http.StatusBadRequest)
-		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash}, http.StatusBadRequest)
-		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: "stale", ExpectedTemplateSnapshotHash: updated.TemplateSnapshotHash}, http.StatusConflict)
-		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash, ExpectedTemplateSnapshotHash: "stale"}, http.StatusConflict)
+		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash}, http.StatusBadRequest)
+		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: "stale", ExpectedTemplateSnapshotHash: updated.TemplateSnapshotHash}, http.StatusConflict)
+		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: updated.InputHash, ExpectedTemplateSnapshotHash: "stale"}, http.StatusConflict)
 		if physicalCalls.Load() != 0 {
 			t.Fatal("rejected compile performed a provider call")
 		}
@@ -1025,7 +1005,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			for index, goal := range []string{"其他会话的新目标", updated.Input.GoalText} {
 				input := *updated.Input
 				input.GoalText = goal
-				current = authoringHTTPRequest(t, baseURL, http.MethodPut, path, management.DefinitionAuthoringSave{RequestID: fmt.Sprintf("step02-revise-%d", index), TemplateID: current.TemplateID, Input: input, ExpectedWorkspaceRevision: current.WorkspaceRevision, ExpectedInputHash: current.InputHash}, http.StatusOK)
+				current = authoringHTTPRequest(t, baseURL, http.MethodPut, path, workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: fmt.Sprintf("step02-revise-%d", index), TemplateID: current.TemplateID, Input: input, ExpectedWorkspaceRevision: current.WorkspaceRevision, ExpectedInputHash: current.InputHash}, http.StatusOK)
 			}
 			if current.InputHash == updated.InputHash || current.InputRevision != updated.InputRevision+2 {
 				t.Fatal("A-B-A reused old input identity")
@@ -1115,7 +1095,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatalf("preparation metadata incomplete: %+v", diagnostic)
 		}
 		var envelope struct {
-			Diagnostic management.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
+			Diagnostic workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
 		}
 		response, err := http.Get(baseURL + path + "/preparation-diagnostics/" + diagnostic.DiagnosticID)
 		if err != nil {
@@ -1182,7 +1162,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatalf("explicit same-input recovery failed or repeated completed slots: %+v calls=%d", ready, physicalCalls.Load())
 		}
 		if wantState == "review_blocked" {
-			confirmation := management.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
+			confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
 			authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/confirm", confirmation, http.StatusConflict)
 			authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", compileRequest, http.StatusOK)
 			if physicalCalls.Load() != 8 {
@@ -1209,7 +1189,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatalf("invalid proposal was not durably diagnosed: %+v", failed)
 		}
 		var envelope struct {
-			Diagnostic management.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
+			Diagnostic workorchdefinitioncontract.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
 		}
 		response, err := http.Get(baseURL + path + "/diagnostics/" + failed.Requests[requestIndex].PermitID)
 		if err != nil {
@@ -1271,7 +1251,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				t.Fatal("漏审候选获得可确认的 specification hash")
 			}
 			// 提供非空的自报身份，确保请求进入 owner 冲突门禁而不是仅因空字段被拒绝。
-			confirmation := management.DefinitionAuthoringConfirm{InputHash: failed.InputHash, DerivationPermitID: failed.Proposal.DerivationPermitID, ProposalHash: failed.Proposal.ProposalHash, SpecificationHash: failed.Proposal.ProposalHash, ExpectedWorkspaceRevision: failed.WorkspaceRevision}
+			confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: failed.InputHash, DerivationPermitID: failed.Proposal.DerivationPermitID, ProposalHash: failed.Proposal.ProposalHash, SpecificationHash: failed.Proposal.ProposalHash, ExpectedWorkspaceRevision: failed.WorkspaceRevision}
 			authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/confirm", confirmation, http.StatusConflict)
 			stored, err := repositories.Workspaces.Get(ctx, common.WorkspaceID(created.WorkspaceID))
 			if err != nil || stored.StartupInput != nil || stored.ActivationAdmission != nil || stored.DefinitionAuthoringConfirmation != nil || len(stored.DefinitionAuthoringHistory) != 0 {
@@ -1338,7 +1318,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			}
 		}
 		if scenario == "feedback_corrected" {
-			confirmation := management.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.Proposal.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
+			confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.Proposal.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
 			stale := confirmation
 			stale.ProposalHash = stored.DefinitionAuthoring.SpecificationRequests[0].Proposal.ContentHash()
 			authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/confirm", stale, http.StatusConflict)
@@ -1400,7 +1380,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			t.Fatal("missing v2 success audit")
 		}
 		before := stored
-		readAudit := func(workspaceID, permit string, status int) management.DefinitionAuthoringSuccessAuditView {
+		readAudit := func(workspaceID, permit string, status int) workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView {
 			t.Helper()
 			response, err := http.Get(baseURL + "/api/v1/workorch/workspaces/" + workspaceID + "/authoring/success-byte-audits/" + permit)
 			if err != nil {
@@ -1411,10 +1391,10 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				t.Fatalf("受限审计响应：%d %v", response.StatusCode, response.Header)
 			}
 			if status != http.StatusOK {
-				return management.DefinitionAuthoringSuccessAuditView{}
+				return workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView{}
 			}
 			var envelope struct {
-				Audit management.DefinitionAuthoringSuccessAuditView `json:"audit"`
+				Audit workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView `json:"audit"`
 			}
 			if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
 				t.Fatal(err)
@@ -1428,7 +1408,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 					t.Fatal("受限审计身份变化")
 				}
 				for _, pair := range []struct {
-					view management.DefinitionProviderObservationView
+					view workorchdefinitioncontract.DefinitionProviderObservationView
 					raw  workspace.DefinitionProviderObservation
 				}{{audit.Document, expected.raw.Document}, {audit.Wire, expected.raw.Wire}} {
 					content, err := base64.StdEncoding.DecodeString(pair.view.ContentBase64)
@@ -1493,7 +1473,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		assertNoRuns()
 		return
 	}
-	confirmation := management.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
+	confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
 	if wantState == "review_blocked" {
 		authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/confirm", confirmation, http.StatusConflict)
 		assertNoRuns()
@@ -1622,7 +1602,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			}
 			configPaths = append(configPaths, configPath)
 		}
-		intent := management.PreparationCheckRequest{RequestID: "http-preparation-original", ExpectedWorkspaceRevision: admitted.WorkspaceRevision}
+		intent := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "http-preparation-original", ExpectedWorkspaceRevision: admitted.WorkspaceRevision}
 		if err := os.MkdirAll(filepath.Join(current.StartupInput.ResolvedProjectWorkspaceDirectory, ".agents", "skills"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -1645,7 +1625,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 			}
 		}
 		preparationPath := "/api/v1/workorch/workspaces/" + created.WorkspaceID + "/activation-preparation"
-		memoryOriginal := &memorymodel.MemoryItem{ID: "http-memory", WorkspaceID: common.WorkspaceID(created.WorkspaceID), SourceType: "user", MemoryType: "project_context", Summary: "HTTP 原库存摘要", Content: "HTTP 私有库存正文\r\n", Tags: []string{"original"}, Vector: []float64{0.125, 0.25}}
+		memoryOriginal := &catalogmodel.MemoryItem{ID: "http-memory", WorkspaceID: common.WorkspaceID(created.WorkspaceID), SourceType: "user", MemoryType: "project_context", Summary: "HTTP 原库存摘要", Content: "HTTP 私有库存正文\r\n", Tags: []string{"original"}, Vector: []float64{0.125, 0.25}}
 		if err := repositories.MemoryItems.Create(ctx, memoryOriginal); err != nil {
 			t.Fatal(err)
 		}
@@ -1889,12 +1869,12 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				}
 			}
 		}
-		if err := filerepository.NewSoulRepository(filepath.Join(storage, "system", "souls.json")).Delete(ctx, "http-soul"); err != nil {
+		if err := filerepository.NewSoulRepository(filepath.Join(storage, "catalog", "souls")).Delete(ctx, "http-soul"); err != nil {
 			t.Fatal(err)
 		}
 		// Only remove this isolated test fixture; a completed check must retain its
 		// original history and must not requery the changed external registry.
-		skillPath := filepath.Join(storage, "system", "skills.json")
+		skillPath := filepath.Join(storage, "catalog", "skills.json")
 		if err := os.Rename(skillPath, skillPath+".preserved"); err != nil {
 			t.Fatal(err)
 		}
@@ -1971,7 +1951,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 		if len(stored.PreparationRunHistoryEvidence) != 1 || stored.PreparationRunHistoryEvidence[0].Ref != first.Preparation.Record.Attempts[0].RunHistoryEvidenceRef || stored.PreparationRunHistoryEvidence[0].Facts.Observation.RequestID != intent.RequestID || stored.PreparationRunHistoryEvidence[0].Facts.WorkspaceRevision != admitted.WorkspaceRevision+1 || stored.PreparationRunHistoryEvidence[0].Facts.BlockedReason() != "run_history_empty_fence_not_final" || stored.PreparationRunHistoryEvidence[0].Validate() != nil {
 			t.Fatal("HTTP/recovery/reopen lost original complete Run history or granted no-Run credit")
 		}
-		if len(stored.PreparationMemoryInventoryEvidence) != 1 || stored.PreparationMemoryInventoryEvidence[0].Ref != first.Preparation.Record.Attempts[0].MemoryInventoryEvidenceRef || !reflect.DeepEqual(stored.PreparationMemoryInventoryEvidence[0].Facts.Observation.Items, []*memorymodel.MemoryItem{memoryOriginal}) {
+		if len(stored.PreparationMemoryInventoryEvidence) != 1 || stored.PreparationMemoryInventoryEvidence[0].Ref != first.Preparation.Record.Attempts[0].MemoryInventoryEvidenceRef || !reflect.DeepEqual(stored.PreparationMemoryInventoryEvidence[0].Facts.Observation.Items, []*catalogmodel.MemoryItem{memoryOriginal}) {
 			t.Fatal("HTTP/recovery/reopen lost original complete inventory")
 		}
 		memoryEvidence := stored.PreparationMemoryInventoryEvidence[0]
@@ -2019,7 +1999,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 				t.Fatal("HTTP history accepted a rehashed selection consumer replacement", mutation)
 			}
 		}
-		if memoryEvidence.Selection == nil || memoryEvidence.Selection.Mode != "list_only" || memoryEvidence.Selection.FailureCode != "" || memoryEvidence.Selection.Selection == nil || !reflect.DeepEqual(memoryEvidence.Selection.Selection.Selected, []*memorymodel.MemoryItem{memoryOriginal}) || memoryEvidence.Facts.SelectionSource == nil || memoryEvidence.Facts.SelectionSource.SnapshotHash != stored.StartupPreparation.Attempts[0].ObservationSnapshotHash || memoryEvidence.Facts.SelectionSource.Before.ConfigurationRevision != "http-memory-mode" {
+		if memoryEvidence.Selection == nil || memoryEvidence.Selection.Mode != "list_only" || memoryEvidence.Selection.FailureCode != "" || memoryEvidence.Selection.Selection == nil || !reflect.DeepEqual(memoryEvidence.Selection.Selection.Selected, []*catalogmodel.MemoryItem{memoryOriginal}) || memoryEvidence.Facts.SelectionSource == nil || memoryEvidence.Facts.SelectionSource.SnapshotHash != stored.StartupPreparation.Attempts[0].ObservationSnapshotHash || memoryEvidence.Facts.SelectionSource.Before.ConfigurationRevision != "http-memory-mode" {
 			t.Fatal("HTTP/recovery/reopen lost original mode, selected bytes or exact accepted snapshot")
 		}
 		for _, change := range []string{"erase_provider", "provider_ref", "provider_epoch", "provider_binding"} {
@@ -2194,7 +2174,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 	if observed.ConfirmationRecovery == nil || observed.ConfirmationRecovery.InputHash != confirmation.InputHash || observed.ConfirmationRecovery.DerivationPermitID != confirmation.DerivationPermitID || observed.ConfirmationRecovery.ProposalHash != confirmation.ProposalHash || observed.ConfirmationRecovery.SpecificationHash != confirmation.SpecificationHash || observed.ConfirmationRecovery.ExpectedWorkspaceRevision != observed.WorkspaceRevision {
 		t.Fatalf("owner confirmation recovery identity lost: %+v", observed)
 	}
-	for _, changed := range []management.DefinitionAuthoringConfirm{
+	for _, changed := range []workorchdefinitioncontract.DefinitionAuthoringConfirm{
 		{InputHash: "changed", DerivationPermitID: confirmation.DerivationPermitID, ProposalHash: confirmation.ProposalHash, SpecificationHash: confirmation.SpecificationHash, ExpectedWorkspaceRevision: observed.WorkspaceRevision},
 		{InputHash: confirmation.InputHash, DerivationPermitID: "changed", ProposalHash: confirmation.ProposalHash, SpecificationHash: confirmation.SpecificationHash, ExpectedWorkspaceRevision: observed.WorkspaceRevision},
 		{InputHash: confirmation.InputHash, DerivationPermitID: confirmation.DerivationPermitID, ProposalHash: "changed", SpecificationHash: confirmation.SpecificationHash, ExpectedWorkspaceRevision: observed.WorkspaceRevision},
@@ -2220,7 +2200,7 @@ func testAuthoringHTTPFileBackedScenario(t *testing.T, scenario string) {
 	}
 }
 
-func authoringHTTPRequest(t *testing.T, baseURL, method, path string, body any, status int) management.DefinitionAuthoringView {
+func authoringHTTPRequest(t *testing.T, baseURL, method, path string, body any, status int) workorchdefinitioncontract.DefinitionAuthoringView {
 	t.Helper()
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -2245,10 +2225,10 @@ func authoringHTTPRequest(t *testing.T, baseURL, method, path string, body any, 
 		t.Fatalf("%s %s: status=%d want=%d body=%s request=%s", method, path, response.StatusCode, status, detail, payload)
 	}
 	if status != http.StatusOK && status != http.StatusCreated && status != http.StatusAccepted {
-		return management.DefinitionAuthoringView{}
+		return workorchdefinitioncontract.DefinitionAuthoringView{}
 	}
 	var envelope struct {
-		Authoring management.DefinitionAuthoringView `json:"authoring"`
+		Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
 		t.Fatal(err)

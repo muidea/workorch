@@ -12,7 +12,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	cliconfig "github.com/muidea/workorch/internal/services/workorch/biz/config"
 )
@@ -169,7 +168,7 @@ func (b serviceDefaultWorkspaceWorkspaceBackend) Snapshot(context.Context, commo
 	return nil, nil
 }
 
-func (b serviceDefaultWorkspaceWorkspaceBackend) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (b serviceDefaultWorkspaceWorkspaceBackend) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 

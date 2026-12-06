@@ -12,15 +12,14 @@ import (
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	skillowner "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	soulowner "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestPreparationSkillSelectionRealOwnersExactSourcesAndNoQueryEffects(t *testing.T) {
@@ -63,30 +62,22 @@ func TestPreparationSkillSelectionRealOwnersExactSourcesAndNoQueryEffects(t *tes
 					t.Fatal(err)
 				}
 			}
-			souls, err := soulowner.New(owners.hub, nil, soulowner.Dependencies{Souls: soulRepo})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := souls.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer souls.Teardown(context.Background())
 			skillPath := filepath.Join(t.TempDir(), "skills.json")
 			skillRepo := filerepository.NewSkillRepository(skillPath)
 			item := preparationSkillFixture()
 			item.TriggerRules = []string{"用户验收"}
-			item.Provenance.ContentHash = workorchskillcontract.StableContentHash(item.Content())
+			item.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(item.Content())
 			if err := skillRepo.Create(context.Background(), item); err != nil {
 				t.Fatal(err)
 			}
-			skills, err := skillowner.New(owners.hub, nil, skillowner.Dependencies{Skills: skillRepo})
-			if err != nil {
+			catalogOwner := openTestCatalogOwner(t, owners.hub, func(d *catalogowner.Dependencies) {
+				d.Souls = soulRepo
+				d.Skills = skillRepo
+			})
+			if err := catalogOwner.Start(); err != nil {
 				t.Fatal(err)
 			}
-			if err := skills.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer skills.Teardown(context.Background())
+			defer catalogOwner.Teardown(context.Background())
 			script := fmt.Sprintf(`#!/bin/sh
 printf X >> "$0.started"
 if [ "$#" = 3 ] && [ "$3" = --global ]; then

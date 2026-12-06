@@ -6,7 +6,7 @@ import (
 
 	engine "github.com/muidea/magicEngine/http"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func registerMemoryReadRoutes(router engine.RouteRegistry, state *serverState) {
@@ -43,7 +43,7 @@ func registerMemoryWriteRoutes(router engine.RouteRegistry, state *serverState) 
 			return
 		}
 		state.metrics.memoryCreateRequests.Add(1)
-		var req workorchmanagementcontract.MemoryMutation
+		var req workorchdefinitioncontract.MemoryMutation
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -89,7 +89,7 @@ func (s *serverState) handleWorkspaceScopedMemoryPut(w http.ResponseWriter, r *h
 		http.NotFound(w, r)
 		return
 	}
-	var req workorchmanagementcontract.MemoryMutation
+	var req workorchdefinitioncontract.MemoryMutation
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 		return

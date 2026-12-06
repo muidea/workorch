@@ -539,7 +539,7 @@ type RuntimeCandidate struct {
 // CloneRaw detaches the exact typed graph without canonicalizing, admitting or
 // repairing a candidate. Trust-boundary validation remains a separate gate.
 func (candidate RuntimeCandidate) CloneRaw() RuntimeCandidate {
-	return cloneRuntimeCandidateRaw(candidate)
+	return genCloneRuntimeCandidate(candidate)
 }
 
 // CanonicalRuntimeCandidate returns the value-only shape persisted at the SM-3
@@ -979,7 +979,7 @@ func operationStringParameter(parameters []OperationParameter, name string) stri
 
 // Clone 保留原 operation 正文及 nil/empty 表示，并隔离参数指针和集合。
 func (o RuntimeOperation) Clone() RuntimeOperation {
-	return cloneRuntimeOperationRaw(o)
+	return genCloneRuntimeOperation(o)
 }
 
 func (o RuntimeOperation) Normalized() RuntimeOperation {

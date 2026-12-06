@@ -3,16 +3,14 @@ package observed
 import (
 	"testing"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -29,7 +27,7 @@ func TestBuildWorkorchSnapshotIncludesExpectedPublishedTopics(t *testing.T) {
 		WorkspaceID: ws.ID,
 		State:       common.RunStateCompleted,
 	}
-	ticket := &decisionmodel.Ticket{
+	ticket := &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-observed"),
 		WorkspaceID: ws.ID,
 		RunID:       run.ID,
@@ -37,7 +35,7 @@ func TestBuildWorkorchSnapshotIncludesExpectedPublishedTopics(t *testing.T) {
 		Reason:      "decision gate",
 		State:       common.DecisionTicketStateResolved,
 	}
-	approval := &approvalmodel.Approval{
+	approval := &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-observed"),
 		WorkspaceID: ws.ID,
 		RunID:       run.ID,
@@ -76,9 +74,9 @@ func TestBuildWorkorchSnapshotIncludesExpectedPublishedTopics(t *testing.T) {
 		}),
 		mustEventRecordData(t, eventRecordFixture{
 			Version:      recordpayload.WorkorchEventVersion,
-			Topic:        decisionevents.TopicTicketCreated,
+			Topic:        governanceevents.TopicTicketCreated,
 			OccurredAt:   "2026-04-21T08:00:03Z",
-			SourceModule: "blocks/decision",
+			SourceModule: "kernel/governance",
 			SubjectType:  "decision_ticket",
 			SubjectID:    string(ticket.ID),
 			WorkspaceID:  string(ws.ID),
@@ -91,9 +89,9 @@ func TestBuildWorkorchSnapshotIncludesExpectedPublishedTopics(t *testing.T) {
 		}),
 		mustEventRecordData(t, eventRecordFixture{
 			Version:      recordpayload.WorkorchEventVersion,
-			Topic:        approvalevents.TopicApprovalResolved,
+			Topic:        governanceevents.TopicApprovalResolved,
 			OccurredAt:   "2026-04-21T08:00:04Z",
-			SourceModule: "blocks/approval",
+			SourceModule: "kernel/governance",
 			SubjectType:  "approval",
 			SubjectID:    string(approval.ID),
 			WorkspaceID:  string(ws.ID),
@@ -147,7 +145,7 @@ func TestBuildWorkorchSnapshotPublishedTicketIncludesResolvedTicketResolution(t 
 		WorkspaceID: ws.ID,
 		State:       common.RunStateCompleted,
 	}
-	ticket := &decisionmodel.Ticket{
+	ticket := &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-observed-resolution"),
 		WorkspaceID: ws.ID,
 		RunID:       run.ID,
@@ -155,7 +153,7 @@ func TestBuildWorkorchSnapshotPublishedTicketIncludesResolvedTicketResolution(t 
 		Reason:      "decision gate",
 		State:       common.DecisionTicketStateResolved,
 	}
-	resolution := &decisionmodel.Resolution{
+	resolution := &governancemodel.Resolution{
 		ID:       common.ResolutionID("resolution-observed"),
 		TicketID: ticket.ID,
 		Type:     "provide_missing_info",
@@ -165,9 +163,9 @@ func TestBuildWorkorchSnapshotPublishedTicketIncludesResolvedTicketResolution(t 
 	items := BuildWorkorchSnapshot(ws, run, ticket, resolution, nil, []eventstreamevents.EventRecordData{
 		mustEventRecordData(t, eventRecordFixture{
 			Version:      recordpayload.WorkorchEventVersion,
-			Topic:        decisionevents.TopicTicketResolved,
+			Topic:        governanceevents.TopicTicketResolved,
 			OccurredAt:   "2026-04-21T08:05:00Z",
-			SourceModule: "blocks/decision",
+			SourceModule: "kernel/governance",
 			SubjectType:  "decision_ticket",
 			SubjectID:    string(ticket.ID),
 			WorkspaceID:  string(ws.ID),
@@ -329,7 +327,7 @@ func TestBuildWorkorchSnapshotPrefersPublishedWorkspaceTicketAndApprovalEvents(t
 		WorkspaceID: ws.ID,
 		State:       common.RunStateCompleted,
 	}
-	ticket := &decisionmodel.Ticket{
+	ticket := &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-published-aux"),
 		WorkspaceID: ws.ID,
 		RunID:       run.ID,
@@ -337,7 +335,7 @@ func TestBuildWorkorchSnapshotPrefersPublishedWorkspaceTicketAndApprovalEvents(t
 		Reason:      "stale ticket reason",
 		State:       common.DecisionTicketStateOpen,
 	}
-	approval := &approvalmodel.Approval{
+	approval := &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-published-aux"),
 		WorkspaceID: ws.ID,
 		RunID:       run.ID,
@@ -362,9 +360,9 @@ func TestBuildWorkorchSnapshotPrefersPublishedWorkspaceTicketAndApprovalEvents(t
 		}),
 		mustEventRecordData(t, eventRecordFixture{
 			Version:      recordpayload.WorkorchEventVersion,
-			Topic:        decisionevents.TopicTicketResolved,
+			Topic:        governanceevents.TopicTicketResolved,
 			OccurredAt:   "2026-04-21T09:10:01Z",
-			SourceModule: "blocks/decision",
+			SourceModule: "kernel/governance",
 			SubjectType:  "decision_ticket",
 			SubjectID:    string(ticket.ID),
 			WorkspaceID:  string(ws.ID),
@@ -380,9 +378,9 @@ func TestBuildWorkorchSnapshotPrefersPublishedWorkspaceTicketAndApprovalEvents(t
 		}),
 		mustEventRecordData(t, eventRecordFixture{
 			Version:      recordpayload.WorkorchEventVersion,
-			Topic:        approvalevents.TopicApprovalResolved,
+			Topic:        governanceevents.TopicApprovalResolved,
 			OccurredAt:   "2026-04-21T09:10:02Z",
-			SourceModule: "blocks/approval",
+			SourceModule: "kernel/governance",
 			SubjectType:  "approval",
 			SubjectID:    string(approval.ID),
 			WorkspaceID:  string(ws.ID),

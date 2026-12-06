@@ -34,7 +34,7 @@ owner 分组的 `RepositoryProvider` 暴露仓储基础设施。
 - `Run` 不创建业务状态；`Teardown` 只撤销 provider 引用，并允许重复调用。
 - Initiator 不保存 EventHub、BackgroundRoutine、Base Biz、runtime policy、owner service 或业务 facade。
 - 生产代码不得绕过 `workorchdeps` 直接调用 `RepositoryProvider()`；consumer identity 与 repository family 必须精确匹配。
-- file backend 的 `Setup` 只创建惰性 repository 句柄；存储路径 I/O 错误由执行该 I/O 的 repository 返回。
+- file backend 的 `Setup` 获取 `<dataRoot>/.instance.lock` 排他锁并清理 `<dataRoot>/.trash/` 残留目录，并发实例冲突直接 fail-fast；`Teardown` 释放该锁；存储路径 I/O 错误由执行该 I/O 的 repository 返回。
 
 ## 能力验收
 
@@ -45,7 +45,7 @@ owner 分组的 `RepositoryProvider` 暴露仓储基础设施。
 | duplicate + idempotency | `TestRuntimeInitiatorRunIsIdempotent`、`TestRuntimeInitiatorTeardownClearsRuntimeResources` | 已覆盖重复 Run/Teardown；成功 Setup 本身不承诺复用同一 provider identity |
 | stale + freshness | `TestRuntimeInitiatorSetupFailureLeavesRepositoriesEmpty` | 仅适用为重复 Setup 不泄漏旧 provider；无业务 freshness 语义 |
 | restart / owner 重建 | `TestRuntimeInitiatorSetupAfterTeardownPublishesFreshProvider` | 已覆盖 Setup→Teardown→Setup 发布新 repository set |
-| lifecycle | `TestRuntimeInitiatorIdentityAndZeroStateContract`、`TestRuntimeInitiatorSetupAfterTeardownPublishesFreshProvider`、`TestRuntimeInitiatorRunIsIdempotent`、`TestRuntimeInitiatorTeardownClearsRuntimeResources` | 已覆盖进程内 lifecycle；不验证 file repository 的进程重启数据恢复 |
+| lifecycle | `TestRuntimeInitiatorIdentityAndZeroStateContract`、`TestRuntimeInitiatorSetupAfterTeardownPublishesFreshProvider`、`TestRuntimeInitiatorRunIsIdempotent`、`TestRuntimeInitiatorTeardownClearsRuntimeResources`、`TestRuntimeInitiatorFileLockAndTrashCleanup` | 已覆盖进程内 lifecycle、`.instance.lock` 独占锁与 `.trash/` 启动清理；不验证 file repository 的业务数据重启恢复 |
 | effect + receipt | 不适用 | Initiator 不执行外部业务 effect，也不产生 Runtime receipt |
 | boundary | `TestRepositoryConsumersUseTheirOwnerRepositoryGroups`、`TestRepositoryProviderAccessIsCentralizedInWorkorchdeps`、`TestRepositoryInitiatorExportSurfaceStaysRepositoryOnly` | 已覆盖 consumer/family、调用入口、导出面及无 EventHub 操作 |
 

@@ -27,9 +27,9 @@ func SystemDirectory(workspaceInternalDirectory string) string {
 	}
 	internalRoot := filepath.Dir(filepath.Dir(workspaceInternalDirectory))
 	if filepath.Base(internalRoot) == "internal" {
-		return filepath.Join(filepath.Dir(internalRoot), "system", "managed-configs")
+		return filepath.Join(filepath.Dir(internalRoot), "meta", "managed-configs")
 	}
-	return filepath.Join(filepath.Dir(workspaceInternalDirectory), "system", "managed-configs")
+	return filepath.Join(filepath.Dir(workspaceInternalDirectory), "meta", "managed-configs")
 }
 
 func PathForWorkspace(workspaceInternalDirectory string, relPath string) string {

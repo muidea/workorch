@@ -6,14 +6,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // WD5 mechanical consolidation: same import contract; source list follows.
 
 // source: artifact_pagination.go
 
-func pageRunArtifacts(items []*resultmodel.Artifact, query workorchquerycontract.RunResourcePageQuery) readmodelcore.ArtifactPage {
+func pageRunArtifacts(items []*resultmodel.Artifact, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ArtifactPage {
 	query = query.Normalized(artifactPageLimit, maxArtifactPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)
@@ -35,7 +34,7 @@ func pageRunArtifacts(items []*resultmodel.Artifact, query workorchquerycontract
 
 // source: result_pagination.go
 
-func pageRunResults(items []*resultmodel.Result, query workorchquerycontract.RunResourcePageQuery) readmodelcore.ResultPage {
+func pageRunResults(items []*resultmodel.Result, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ResultPage {
 	query = query.Normalized(resultPageLimit, maxResultPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)

@@ -10,8 +10,7 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const definitionPackage = "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
@@ -68,37 +67,6 @@ type ReadArtifactContentCommand struct {
 	WorkspaceID common.WorkspaceID
 	RunID       common.RunID
 	URI         string
-}
-
-type SealWorkspaceResultDeletionCommand struct {
-	WorkspaceID           common.WorkspaceID
-	DeletionID            string
-	DeletionGeneration    uint64
-	DataDispositionIntent deletioncontract.Mode
-	QuiescenceID          string
-	RequestHash           string
-}
-
-func (c SealWorkspaceResultDeletionCommand) Scope() deletioncontract.Scope {
-	return deletioncontract.Scope{WorkspaceID: c.WorkspaceID, DeletionID: c.DeletionID, DeletionGeneration: c.DeletionGeneration, Mode: c.DataDispositionIntent, QuiescenceID: c.QuiescenceID, RequestHash: c.RequestHash}.Normalize()
-}
-
-func (c SealWorkspaceResultDeletionCommand) Validate() error { return c.Scope().Validate() }
-
-type PurgeWorkspaceResultsCommand struct {
-	WorkspaceID        common.WorkspaceID
-	DeletionID         string
-	DeletionGeneration uint64
-	QuiescenceID       string
-	RequestHash        string
-}
-
-func (c PurgeWorkspaceResultsCommand) Scope() deletioncontract.Scope {
-	return deletioncontract.Scope{WorkspaceID: c.WorkspaceID, DeletionID: c.DeletionID, DeletionGeneration: c.DeletionGeneration, Mode: deletioncontract.ModePurge, QuiescenceID: c.QuiescenceID, RequestHash: c.RequestHash}.Normalize()
-}
-
-func (c PurgeWorkspaceResultsCommand) Validate() error {
-	return c.Scope().Validate()
 }
 
 type ResultChangedData struct {
@@ -213,26 +181,6 @@ func (r ReadArtifactContentResult) Validate() error {
 	return nil
 }
 
-type SealWorkspaceResultDeletionResult struct {
-	WorkspaceID        common.WorkspaceID
-	DeletionID         string
-	DeletionGeneration uint64
-	FenceID            string
-	Revision           uint64
-	AckHash            string
-}
-
-type PurgeWorkspaceResultsResult struct {
-	WorkspaceID        common.WorkspaceID
-	DeletionID         string
-	DeletionGeneration uint64
-	FenceID            string
-	PurgeID            string
-	Revision           uint64
-	AckHash            string
-	PurgeProofHash     string
-}
-
 func NormalizeListWindow(cursor string, limit int) (string, int, error) {
 	cursor = strings.TrimSpace(cursor)
 	if limit == 0 {
@@ -298,7 +246,7 @@ func CloneArtifacts(items []*resultmodel.Artifact) []*resultmodel.Artifact {
 	return ret
 }
 
-func cloneResultSummary(item workorchresultcontract.ResultSummary) workorchresultcontract.ResultSummary {
+func cloneResultSummary(item workorchruntimecontract.ResultSummary) workorchruntimecontract.ResultSummary {
 	cloned := item
 	cloned.EvidenceRefs = append([]string(nil), item.EvidenceRefs...)
 	cloned.ArtifactRefs = append([]common.ArtifactID(nil), item.ArtifactRefs...)
@@ -315,7 +263,7 @@ func cloneResultSummary(item workorchresultcontract.ResultSummary) workorchresul
 	return cloned
 }
 
-func cloneDoDAssessment(item workorchresultcontract.DoDAssessment) workorchresultcontract.DoDAssessment {
+func cloneDoDAssessment(item workorchruntimecontract.DoDAssessment) workorchruntimecontract.DoDAssessment {
 	cloned := item
 	if item.Items != nil {
 		cloned.Items = append(cloned.Items[:0:0], item.Items...)
@@ -329,7 +277,7 @@ func cloneDoDAssessment(item workorchresultcontract.DoDAssessment) workorchresul
 	return cloned
 }
 
-func cloneDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultcontract.DoDCoverage {
+func cloneDoDCoverage(item *workorchruntimecontract.DoDCoverage) *workorchruntimecontract.DoDCoverage {
 	if item == nil {
 		return nil
 	}
@@ -345,17 +293,7 @@ func cloneDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultc
 }
 
 func MessageContracts() []eventcontract.MessageContract {
-	ret := []eventcontract.MessageContract{
-		eventcontract.CommandTopic[GetResultCommand, GetResultResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicResultCommandGet).MessageContract(),
-		eventcontract.CommandTopic[ListResultsByWorkspaceCommand, ListResultsByWorkspaceResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicResultCommandListByWorkspace).MessageContract(),
-		eventcontract.CommandTopic[ListResultsByRunCommand, ListResultsByRunResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicResultCommandListByRun).MessageContract(),
-		eventcontract.CommandTopic[ListArtifactsByWorkspaceCommand, ListArtifactsByWorkspaceResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicArtifactCommandListByWorkspace).MessageContract(),
-		eventcontract.CommandTopic[ListArtifactsByRunCommand, ListArtifactsByRunResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicArtifactCommandListByRun).MessageContract(),
-		eventcontract.CommandTopic[ListArtifactsByResultCommand, ListArtifactsByResultResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicArtifactCommandListByResult).MessageContract(),
-		eventcontract.CommandTopic[ReadArtifactContentCommand, ReadArtifactContentResult]("result", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicArtifactCommandReadContent).MessageContract(),
-		eventcontract.CommandTopic[SealWorkspaceResultDeletionCommand, SealWorkspaceResultDeletionResult]("result", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicResultCommandSealWorkspaceDeletion).MessageContract(),
-		eventcontract.CommandTopic[PurgeWorkspaceResultsCommand, PurgeWorkspaceResultsResult]("result", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicResultCommandPurgeWorkspace).MessageContract(),
-	}
+	ret := make([]eventcontract.MessageContract, 0, 5)
 	for _, topic := range []string{
 		TopicResultCreated,
 		TopicResultAccepted,

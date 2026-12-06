@@ -4,14 +4,14 @@ import (
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
 	"slices"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 // MapPreparationSkillHubItem only projects already observed bytes. Status,
 // directory hashes and a successful projection do not confer currentness.
-func MapPreparationSkillHubItem(item SkillHubStatusItem, scope, workspaceID string, status SkillHubStatus, instruction []byte, metadata skillhubpreparation.SkillHubPreparationMetadata) workorchmanagementcontract.Skill {
-	value := workorchmanagementcontract.Skill{
+func MapPreparationSkillHubItem(item SkillHubStatusItem, scope, workspaceID string, status SkillHubStatus, instruction []byte, metadata skillhubpreparation.SkillHubPreparationMetadata) workorchdefinitioncontract.Skill {
+	value := workorchdefinitioncontract.Skill{
 		ID: SkillHubSkillRef(scope, workspaceID, item.SkillID), Name: FirstNonEmpty(metadata.Name, item.SkillID),
 		// Prefer metadata from the actual installed bytes. Repository version
 		// is a distinct diagnostic field, never an installed-content fallback.
@@ -26,6 +26,6 @@ func MapPreparationSkillHubItem(item SkillHubStatusItem, scope, workspaceID stri
 		SourceHash: item.SourceHash, AppliedHash: item.AppliedHash, ActualHash: item.ActualHash,
 		Agent: item.Agent, ManagedBy: SkillManagedBySkillHub, SourceSkillID: item.SkillID,
 	}
-	value.ContentHash = workorchskillcontract.StableContentHash(skillContent(value))
+	value.ContentHash = workorchgovernancecontract.StableContentHash(skillContent(value))
 	return value
 }

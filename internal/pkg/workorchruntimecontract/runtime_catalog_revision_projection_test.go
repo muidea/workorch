@@ -21,7 +21,7 @@ func referenceCatalogRevisionHashBeforeProjection(values []RuntimeOperationAdmis
 
 func assertCatalogRevisionProjection(t testing.TB, values []RuntimeOperationAdmissibility) {
 	t.Helper()
-	before := cloneRuntimeStateRawSlice(values, cloneRuntimeOperationAdmissibilityRaw)
+	before := cloneRuntimeStateRawSlice(values, genCloneRuntimeOperationAdmissibility)
 	if got, want := StableRuntimeOperationAdmissibilityCatalogRevisionHash(values), referenceCatalogRevisionHashBeforeProjection(values); got != want {
 		t.Fatalf("catalog identity encoding changed: %s != %s", got, want)
 	}
@@ -33,7 +33,7 @@ func assertCatalogRevisionProjection(t testing.TB, values []RuntimeOperationAdmi
 func TestCatalogRevisionProjectionPreservesAllRawFieldsOrderAndDuplicates(t *testing.T) {
 	original := runtimeOwnerCatalogSurfaceReuseFixture(true)
 	for i := 0; i < reflect.TypeOf(original).NumField(); i++ {
-		value := cloneRuntimeOperationAdmissibilityRaw(original)
+		value := genCloneRuntimeOperationAdmissibility(original)
 		field := reflect.ValueOf(&value).Elem().Field(i)
 		field.Set(reflect.Zero(field.Type()))
 		assertCatalogRevisionProjection(t, []RuntimeOperationAdmissibility{value})
@@ -41,7 +41,7 @@ func TestCatalogRevisionProjectionPreservesAllRawFieldsOrderAndDuplicates(t *tes
 	for _, values := range [][]RuntimeOperationAdmissibility{nil, {}, {original}, {original, original}} {
 		assertCatalogRevisionProjection(t, values)
 	}
-	other := cloneRuntimeOperationAdmissibilityRaw(original)
+	other := genCloneRuntimeOperationAdmissibility(original)
 	other.SnapshotID, other.ObservedRevision = "another snapshot", "another revision"
 	for _, key := range []string{"catalog", " catalog ", "", " ", "other", string([]byte{0xff, 0x00})} {
 		other.PrerequisiteID = key

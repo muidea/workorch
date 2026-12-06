@@ -18,7 +18,7 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	client "github.com/muidea/workorch/internal/pkg/workorchclient"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -94,7 +94,7 @@ func TestWorkspaceSnapshotFromClientPreservesCompleteDetachedProjection(t *testi
 			ID:              "section-1",
 			RelatedDoDItems: []string{"dod-1"},
 		}},
-		DoDs: []workorchmanagementcontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
+		DoDs: []workorchdefinitioncontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
 	}
 
 	got := workspaceSnapshotFromClient(input)

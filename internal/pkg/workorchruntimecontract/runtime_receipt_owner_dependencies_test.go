@@ -71,13 +71,13 @@ func TestRuntimeReceiptOwnerDependenciesPreserveRawHashAndCloneBoundaries(t *tes
 	if err := json.Unmarshal(original, &reloaded); err != nil || reloaded.Validate() != nil || !reflect.DeepEqual(reloaded, receipt) {
 		t.Fatalf("原依赖 reload 漂移: %v", err)
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt), reloaded} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), genCloneRuntimeOperationReceipt(receipt), reloaded} {
 		copy.Evidence.OwnerRevisionSet.Entries[0].DependencyHash = "caller-change"
 		if receipt.Evidence.OwnerRevisionSet.Entries[0].DependencyHash != set.Entries[0].DependencyHash {
 			t.Fatal("receipt 返回副本共享实际依赖")
 		}
 	}
-	for _, copy := range []EvidenceFact{cloneEvidenceFactRaw(fact), normalizeEvidenceFacts([]EvidenceFact{fact})[0]} {
+	for _, copy := range []EvidenceFact{genCloneEvidenceFact(fact), normalizeEvidenceFacts([]EvidenceFact{fact})[0]} {
 		copy.OwnerRevisionSet.Entries[0].DependencyHash = "caller-change"
 		if fact.OwnerRevisionSet.Entries[0].DependencyHash != set.Entries[0].DependencyHash {
 			t.Fatal("fact 副本共享实际依赖")

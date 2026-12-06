@@ -11,7 +11,7 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type WorkspaceListWorkspaceReader interface {
@@ -27,7 +27,7 @@ type WorkspaceListResultReader interface {
 }
 
 type WorkspaceListEventRecordReader interface {
-	List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error)
+	List(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error)
 }
 
 func ListProjectedWorkspaces(
@@ -54,7 +54,7 @@ func ListProjectedWorkspaces(
 		},
 		func() error {
 			var err error
-			eventRecordItems, err = eventRecords.List(ctx, workorchquerycontract.EventRecordQuery{Limit: readmodelcore.DefaultEventRecordLimit})
+			eventRecordItems, err = eventRecords.List(ctx, workorchprojectioncontract.EventRecordQuery{Limit: readmodelcore.DefaultEventRecordLimit})
 			return err
 		},
 	); err != nil {

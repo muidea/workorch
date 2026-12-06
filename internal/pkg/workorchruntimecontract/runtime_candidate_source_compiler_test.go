@@ -472,14 +472,14 @@ func TestCandidateRequestCollectionIdentityProjectionPreservesCompleteGate(t *te
 	base := candidateSourceCompilerFixture(t, 2).CandidateRequestSessions
 	for _, arm := range []string{"valid", "empty", "duplicate", "normalized duplicate", "raw manifest", "wire", "multiple errors", "nil empty"} {
 		t.Run(arm, func(t *testing.T) {
-			values := cloneRuntimeStateRawSlice(base, cloneRuntimeCandidateRequestSessionRaw)
+			values := cloneRuntimeStateRawSlice(base, genCloneRuntimeCandidateRequestSession)
 			switch arm {
 			case "empty":
 				values = nil
 			case "duplicate":
 				values = append(values, values[0])
 			case "normalized duplicate":
-				values[1] = cloneRuntimeCandidateRequestSessionRaw(values[0])
+				values[1] = genCloneRuntimeCandidateRequestSession(values[0])
 				values[1].LogicalRequestID = " \t" + values[1].LogicalRequestID + "\r\n"
 			case "raw manifest":
 				values[0].CandidateManifest.Bindings[0].DeclarationRef = "changed same hash"
@@ -491,7 +491,7 @@ func TestCandidateRequestCollectionIdentityProjectionPreservesCompleteGate(t *te
 			case "nil empty":
 				values[0].CandidateManifest.TargetRefs = []string{}
 			}
-			before := cloneRuntimeStateRawSlice(values, cloneRuntimeCandidateRequestSessionRaw)
+			before := cloneRuntimeStateRawSlice(values, genCloneRuntimeCandidateRequestSession)
 			if got, want := ValidateRuntimeCandidateRequestSessions(values), referenceCandidateRequestCollection(values); fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Fatalf("first error %v != %v", got, want)
 			}

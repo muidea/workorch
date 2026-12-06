@@ -12,11 +12,6 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
@@ -26,7 +21,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceDeletionCoordinatorUsesExactRetainAndPurgeOrder(t *testing.T) {
@@ -43,11 +38,6 @@ func TestWorkspaceDeletionCoordinatorUsesExactRetainAndPurgeOrder(t *testing.T) 
 				orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence,
 				runevents.TopicRunCommandFinalizeWorkspaceRetirement,
 				orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion,
-				resultevents.TopicResultCommandSealWorkspaceDeletion,
-				memoryevents.TopicMemoryCommandSealWorkspaceDeletion,
-				decisionevents.TopicDecisionCommandSealWorkspaceDeletion,
-				approvalevents.TopicApprovalCommandSealWorkspaceDeletion,
-				eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion,
 			},
 		},
 		{
@@ -58,18 +48,7 @@ func TestWorkspaceDeletionCoordinatorUsesExactRetainAndPurgeOrder(t *testing.T) 
 				orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence,
 				runevents.TopicRunCommandFinalizeWorkspaceRetirement,
 				orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion,
-				resultevents.TopicResultCommandSealWorkspaceDeletion,
-				memoryevents.TopicMemoryCommandSealWorkspaceDeletion,
-				decisionevents.TopicDecisionCommandSealWorkspaceDeletion,
-				approvalevents.TopicApprovalCommandSealWorkspaceDeletion,
 				orchestratorevents.TopicOrchestratorCommandPurgeWorkspaceEvidence,
-				resultevents.TopicResultCommandPurgeWorkspace,
-				memoryevents.TopicMemoryCommandPurgeWorkspace,
-				decisionevents.TopicDecisionCommandPurgeWorkspace,
-				approvalevents.TopicApprovalCommandPurgeWorkspace,
-				runevents.TopicRunCommandPurgeWorkspace,
-				eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion,
-				eventstreamevents.TopicEventStreamCommandPurgeWorkspace,
 			},
 		},
 	} {
@@ -88,18 +67,22 @@ func TestWorkspaceDeletionCoordinatorUsesExactRetainAndPurgeOrder(t *testing.T) 
 			if _, err := owner.submitWorkspaceDeletionInternalEvent(context.Background(), workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventRequested, Requested: &workspaceDeletionRequestedFact{Command: command, OccurredAt: time.Now().UTC()}}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := owner.driveWorkspaceDeletion(context.Background(), workspaceID); err != nil {
+			current, err := owner.driveWorkspaceDeletion(context.Background(), workspaceID)
+			if err != nil {
 				t.Fatalf("drive err=%v", err)
 			}
 			if !reflect.DeepEqual(*sequence, tc.expected) {
 				t.Fatalf("command order=\n%v\nwant=\n%v", *sequence, tc.expected)
 			}
-			current, err := workspaceRepo.Get(context.Background(), workspaceID)
-			if err != nil {
-				t.Fatal(err)
+			if current == nil || current.Deletion == nil || current.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseCompleted || !current.Deletion.Completed {
+				t.Fatalf("deletion=%+v, want completed", current)
 			}
-			if current.Deletion == nil || current.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseCompleted || !current.Deletion.Completed {
-				t.Fatalf("deletion=%+v, want completed", current.Deletion)
+			if tc.purge {
+				if _, getErr := workspaceRepo.Get(context.Background(), workspaceID); !errors.Is(getErr, common.ErrNotFound) {
+					t.Fatalf("purged workspace still readable from repo: err=%v, want not found", getErr)
+				}
+			} else if persisted, getErr := workspaceRepo.Get(context.Background(), workspaceID); getErr != nil || persisted.Deletion == nil || !persisted.Deletion.Completed {
+				t.Fatalf("retained tombstone=%+v err=%v", persisted, getErr)
 			}
 			select {
 			case receipt := <-receipts:
@@ -113,10 +96,10 @@ func TestWorkspaceDeletionCoordinatorUsesExactRetainAndPurgeOrder(t *testing.T) 
 				t.Fatal("completed deletion receipt was not delivered")
 			}
 			if tc.purge {
-				if len(current.Deletion.OwnerSealAcks) != 6 || len(current.Deletion.OwnerPurgeAcks) != 7 || current.Deletion.DirectoryCleanupAck == nil {
+				if len(current.Deletion.OwnerSealAcks) != 1 || len(current.Deletion.OwnerPurgeAcks) != 1 || current.Deletion.DirectoryCleanupAck == nil {
 					t.Fatalf("purge progress=%+v, want exact completed owner acknowledgements and cleanup", current.Deletion)
 				}
-			} else if len(current.Deletion.OwnerSealAcks) != 6 || len(current.Deletion.OwnerPurgeAcks) != 0 || current.Deletion.DirectoryCleanupAck != nil {
+			} else if len(current.Deletion.OwnerSealAcks) != 1 || len(current.Deletion.OwnerPurgeAcks) != 0 || current.Deletion.DirectoryCleanupAck != nil {
 				t.Fatalf("retain progress=%+v, want exact completed seal acknowledgements only", current.Deletion)
 			}
 		})
@@ -160,21 +143,21 @@ func TestWorkspaceDeletionRejectsNonApplicationSourceWithoutIntentOrRetirementCo
 
 func TestWorkspaceDeletionResponseLossResumesFromPersistedPhaseOnExactDeleteRetry(t *testing.T) {
 	ctx := context.Background()
-	owner, workspaceRepo, sequence, workspaceID := newWorkspaceDeletionCoordinatorFixture(t, false, eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion)
+	owner, workspaceRepo, sequence, workspaceID := newWorkspaceDeletionCoordinatorFixture(t, false, orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion)
 	command := workspaceevents.DeleteWorkspaceCommand{WorkspaceID: workspaceID, RequestID: "request-response-loss"}
 	request := workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventRequested, Requested: &workspaceDeletionRequestedFact{Command: command, OccurredAt: time.Now().UTC()}}
 	if _, err := owner.submitWorkspaceDeletionInternalEvent(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := owner.driveWorkspaceDeletion(ctx, workspaceID); err == nil {
-		t.Fatal("first drive succeeded despite injected Eventstream response loss")
+		t.Fatal("first drive succeeded despite injected Orchestrator seal response loss")
 	}
 	interrupted, err := workspaceRepo.Get(ctx, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if interrupted.Deletion == nil || interrupted.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing || len(interrupted.Deletion.OwnerSealAcks) != 5 {
-		t.Fatalf("interrupted deletion=%+v, want persisted finalization cut", interrupted.Deletion)
+	if interrupted.Deletion == nil || interrupted.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseOwnerSealing || len(interrupted.Deletion.OwnerSealAcks) != 0 {
+		t.Fatalf("interrupted deletion=%+v, want persisted owner_sealing cut", interrupted.Deletion)
 	}
 	interruptedRevision := interrupted.Deletion.Revision
 	event := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandDelete, workspaceDeletionIngressSource, workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
@@ -194,31 +177,31 @@ func TestWorkspaceDeletionResponseLossResumesFromPersistedPhaseOnExactDeleteRetr
 	}
 	sealAttempts := 0
 	for _, topic := range *sequence {
-		if topic == eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion {
+		if topic == orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion {
 			sealAttempts++
 		}
 	}
 	if sealAttempts != 2 {
-		t.Fatalf("Eventstream seal attempts=%d sequence=%v, want exact re-drive after response loss", sealAttempts, *sequence)
+		t.Fatalf("Orchestrator seal attempts=%d sequence=%v, want exact re-drive after response loss", sealAttempts, *sequence)
 	}
 }
 
 func TestWorkspaceDeletionFreshOwnerStartRecoversPersistedFileFinalization(t *testing.T) {
 	ctx := context.Background()
-	original, memoryWorkspaceRepo, _, workspaceID := newWorkspaceDeletionCoordinatorFixture(t, false, eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion)
+	original, memoryWorkspaceRepo, _, workspaceID := newWorkspaceDeletionCoordinatorFixture(t, false, orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion)
 	command := workspaceevents.DeleteWorkspaceCommand{WorkspaceID: workspaceID, RequestID: "request-fresh-owner"}
 	if _, err := original.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventRequested, Requested: &workspaceDeletionRequestedFact{Command: command, OccurredAt: time.Now().UTC()}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := original.driveWorkspaceDeletion(ctx, workspaceID); err == nil {
-		t.Fatal("first drive succeeded despite injected Eventstream response loss")
+		t.Fatal("first drive succeeded despite injected Orchestrator seal response loss")
 	}
 	interrupted, err := memoryWorkspaceRepo.Get(ctx, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if interrupted.Deletion == nil || interrupted.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing {
-		t.Fatalf("interrupted deletion=%+v, want finalization cut", interrupted.Deletion)
+	if interrupted.Deletion == nil || interrupted.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseOwnerSealing {
+		t.Fatalf("interrupted deletion=%+v, want owner_sealing cut", interrupted.Deletion)
 	}
 
 	dir := t.TempDir()
@@ -257,7 +240,7 @@ func TestWorkspaceDeletionFreshOwnerStartRecoversPersistedFileFinalization(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recovered.Deletion == nil || !recovered.Deletion.Completed || recovered.Deletion.DeletionID != interrupted.Deletion.DeletionID || len(recovered.Deletion.OwnerSealAcks) != 6 {
+	if recovered.Deletion == nil || !recovered.Deletion.Completed || recovered.Deletion.DeletionID != interrupted.Deletion.DeletionID || len(recovered.Deletion.OwnerSealAcks) != 1 {
 		t.Fatalf("fresh-owner recovery deletion=%+v", recovered.Deletion)
 	}
 }
@@ -501,14 +484,14 @@ func newWorkspaceDeletionCoordinatorFixture(t *testing.T, purge bool, failOnceTo
 	})
 	subscribe(orchestratorevents.CommandDestination, orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence, func(value any) any {
 		command := value.(orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceCommand)
-		token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+		token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 			WorkspaceID: command.Intent.WorkspaceID, DeletionID: command.Intent.DeletionID, DeletionGeneration: command.Intent.DeletionGeneration,
 			DataDispositionIntent: command.Intent.DataDispositionIntent, WorkspaceIntentHash: command.Intent.WorkspaceIntentHash,
 			RunDrainingRevision: command.Intent.RunDrainingRevision, WorkspaceRunGeneration: command.Intent.WorkspaceRunGeneration,
 			OrchestratorQuiescenceRevision: 2,
 		}
-		token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-		token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+		token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+		token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 		return orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{Token: token, OrchestratorQuiescenceRevision: 2}
 	})
 	subscribe(runevents.CommandDestination, runevents.TopicRunCommandFinalizeWorkspaceRetirement, func(value any) any {
@@ -526,31 +509,6 @@ func newWorkspaceDeletionCoordinatorFixture(t *testing.T, purge bool, failOnceTo
 		scope := command.Scope()
 		return orchestratorevents.SealWorkspaceOrchestratorDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: orchestratorevents.StableOrchestratorDeletionFenceID(scope), Revision: 1, AckHash: orchestratorevents.StableOrchestratorDeletionSealAckHash(scope)}
 	})
-	subscribe(resultevents.CommandDestination, resultevents.TopicResultCommandSealWorkspaceDeletion, func(value any) any {
-		command := value.(resultevents.SealWorkspaceResultDeletionCommand)
-		scope := command.Scope()
-		return resultevents.SealWorkspaceResultDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: resultevents.StableResultDeletionFenceID(scope), Revision: 1, AckHash: resultevents.StableResultDeletionSealAckHash(scope)}
-	})
-	subscribe(memoryevents.CommandDestination, memoryevents.TopicMemoryCommandSealWorkspaceDeletion, func(value any) any {
-		command := value.(memoryevents.SealWorkspaceMemoryDeletionCommand)
-		scope := command.Scope()
-		return memoryevents.SealWorkspaceMemoryDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: memoryevents.StableMemoryDeletionFenceID(scope), Revision: 1, AckHash: memoryevents.StableMemoryDeletionSealAckHash(scope)}
-	})
-	subscribe(decisionevents.CommandDestination, decisionevents.TopicDecisionCommandSealWorkspaceDeletion, func(value any) any {
-		command := value.(decisionevents.SealWorkspaceDecisionDeletionCommand)
-		scope := command.Scope()
-		return decisionevents.SealWorkspaceDecisionDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: decisionevents.StableDecisionDeletionFenceID(scope), Revision: 1, AckHash: decisionevents.StableDecisionDeletionSealAckHash(scope)}
-	})
-	subscribe(approvalevents.CommandDestination, approvalevents.TopicApprovalCommandSealWorkspaceDeletion, func(value any) any {
-		command := value.(approvalevents.SealWorkspaceApprovalDeletionCommand)
-		scope := command.Scope()
-		return approvalevents.SealWorkspaceApprovalDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: approvalevents.StableApprovalDeletionFenceID(scope), Revision: 1, AckHash: approvalevents.StableApprovalDeletionSealAckHash(scope)}
-	})
-	subscribe(eventstreamevents.CommandDestination, eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion, func(value any) any {
-		command := value.(eventstreamevents.SealWorkspaceEventStreamDeletionCommand)
-		scope := command.Scope()
-		return eventstreamevents.SealWorkspaceEventStreamDeletionResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: eventstreamevents.StableEventStreamDeletionFenceID(scope), Revision: 1, AckHash: eventstreamevents.StableEventStreamDeletionSealAckHash(scope)}
-	})
 	if purge {
 		subscribeWorkspaceDeletionPurgeFixture(subscribe)
 	}
@@ -562,36 +520,6 @@ func subscribeWorkspaceDeletionPurgeFixture(subscribe func(string, string, func(
 		command := value.(orchestratorevents.PurgeWorkspaceOrchestratorEvidenceCommand)
 		scope := command.Scope()
 		return orchestratorevents.PurgeWorkspaceOrchestratorEvidenceResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: orchestratorevents.StableOrchestratorDeletionFenceID(scope), PurgeID: orchestratorevents.StableOrchestratorDeletionPurgeID(scope), Revision: 2, AckHash: orchestratorevents.StableOrchestratorDeletionPurgeAckHash(scope), PurgeProofHash: orchestratorevents.StableOrchestratorDeletionPurgeProofHash(scope)}
-	})
-	subscribe(resultevents.CommandDestination, resultevents.TopicResultCommandPurgeWorkspace, func(value any) any {
-		command := value.(resultevents.PurgeWorkspaceResultsCommand)
-		scope := command.Scope()
-		return resultevents.PurgeWorkspaceResultsResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: resultevents.StableResultDeletionFenceID(scope), PurgeID: resultevents.StableResultDeletionPurgeID(scope), Revision: 2, AckHash: resultevents.StableResultDeletionPurgeAckHash(scope), PurgeProofHash: resultevents.StableResultDeletionPurgeProofHash(scope)}
-	})
-	subscribe(memoryevents.CommandDestination, memoryevents.TopicMemoryCommandPurgeWorkspace, func(value any) any {
-		command := value.(memoryevents.PurgeWorkspaceMemoryCommand)
-		scope := command.Scope()
-		return memoryevents.PurgeWorkspaceMemoryResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: memoryevents.StableMemoryDeletionFenceID(scope), PurgeID: memoryevents.StableMemoryDeletionPurgeID(scope), Revision: 2, AckHash: memoryevents.StableMemoryDeletionPurgeAckHash(scope), PurgeProofHash: memoryevents.StableMemoryDeletionPurgeProofHash(scope)}
-	})
-	subscribe(decisionevents.CommandDestination, decisionevents.TopicDecisionCommandPurgeWorkspace, func(value any) any {
-		command := value.(decisionevents.PurgeWorkspaceDecisionsCommand)
-		scope := command.Scope()
-		return decisionevents.PurgeWorkspaceDecisionsResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: decisionevents.StableDecisionDeletionFenceID(scope), PurgeID: decisionevents.StableDecisionDeletionPurgeID(scope), Revision: 2, AckHash: decisionevents.StableDecisionDeletionPurgeAckHash(scope), PurgeProofHash: decisionevents.StableDecisionDeletionPurgeProofHash(scope)}
-	})
-	subscribe(approvalevents.CommandDestination, approvalevents.TopicApprovalCommandPurgeWorkspace, func(value any) any {
-		command := value.(approvalevents.PurgeWorkspaceApprovalsCommand)
-		scope := command.Scope()
-		return approvalevents.PurgeWorkspaceApprovalsResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: approvalevents.StableApprovalDeletionFenceID(scope), PurgeID: approvalevents.StableApprovalDeletionPurgeID(scope), Revision: 2, AckHash: approvalevents.StableApprovalDeletionPurgeAckHash(scope), PurgeProofHash: approvalevents.StableApprovalDeletionPurgeProofHash(scope)}
-	})
-	subscribe(runevents.CommandDestination, runevents.TopicRunCommandPurgeWorkspace, func(value any) any {
-		command := value.(runevents.PurgeWorkspaceRunsCommand)
-		observations := runmodel.EmptyWorkspaceRetirementPurgeObservations()
-		return runevents.PurgeWorkspaceRunsResult{WorkspaceID: command.WorkspaceID, DeletionID: command.DeletionID, DeletionGeneration: command.DeletionGeneration, FenceRevision: command.FenceRevision, WorkspaceRunGeneration: command.WorkspaceRunGeneration, QuiescenceID: command.QuiescenceID, PurgeID: runevents.StableRunWorkspacePurgeID(command), AckHash: runevents.StableRunWorkspacePurgeAckHashForObservations(command, observations), PurgeProofHash: runevents.StableRunWorkspacePurgeProofHashForObservations(command, observations), Observations: observations}
-	})
-	subscribe(eventstreamevents.CommandDestination, eventstreamevents.TopicEventStreamCommandPurgeWorkspace, func(value any) any {
-		command := value.(eventstreamevents.PurgeWorkspaceCommand)
-		scope := command.Scope()
-		return eventstreamevents.PurgeWorkspaceResult{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, FenceID: eventstreamevents.StableEventStreamDeletionFenceID(scope), PurgeID: eventstreamevents.StableEventStreamDeletionPurgeID(scope), Revision: 2, AckHash: eventstreamevents.StableEventStreamDeletionPurgeAckHash(scope), PurgeProofHash: eventstreamevents.StableEventStreamDeletionPurgeProofHash(scope)}
 	})
 }
 

@@ -7,7 +7,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -39,7 +39,7 @@ func ResolveApprovalViewWithCommand(ctx context.Context, hub magicevent.Hub, tra
 	return ApprovalViewForItem(ctx, traces, item, scope)
 }
 
-func ReadApprovalForResolution(ctx context.Context, hub magicevent.Hub, approvalID common.ApprovalID, scope common.WorkspaceID) (*approvalmodel.Approval, error) {
+func ReadApprovalForResolution(ctx context.Context, hub magicevent.Hub, approvalID common.ApprovalID, scope common.WorkspaceID) (*governancemodel.Approval, error) {
 	if approvalID == "" {
 		return nil, common.ErrInvalidArgument
 	}
@@ -57,8 +57,8 @@ func ReadApprovalForResolution(ctx context.Context, hub magicevent.Hub, approval
 	if err != nil {
 		return nil, err
 	}
-	var matches []*approvalmodel.Approval
-	var pendingMatches []*approvalmodel.Approval
+	var matches []*governancemodel.Approval
+	var pendingMatches []*governancemodel.Approval
 	for _, item := range candidates {
 		if item == nil || item.ID != approvalID {
 			continue
@@ -82,7 +82,7 @@ func ReadApprovalForResolution(ctx context.Context, hub magicevent.Hub, approval
 	}
 }
 
-func resolveApprovalItemByAction(ctx context.Context, hub magicevent.Hub, item *approvalmodel.Approval, action string) (*approvalmodel.Approval, error) {
+func resolveApprovalItemByAction(ctx context.Context, hub magicevent.Hub, item *governancemodel.Approval, action string) (*governancemodel.Approval, error) {
 	return ResolveApprovalItemWithContext(ctx, hub, item, action, workorcheventpayload.Payload{})
 }
 

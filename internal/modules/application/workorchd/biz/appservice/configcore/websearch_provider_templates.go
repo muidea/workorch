@@ -2,11 +2,11 @@ package configcore
 
 import (
 	webcommon "github.com/muidea/workorch/internal/modules/blocks/web/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func DefaultWebSearchProviderTemplates() []workorchconfigurationcontract.WebSearchProviderTemplate {
-	return []workorchconfigurationcontract.WebSearchProviderTemplate{
+func DefaultWebSearchProviderTemplates() []workorchprojectioncontract.WebSearchProviderTemplate {
+	return []workorchprojectioncontract.WebSearchProviderTemplate{
 		{
 			TemplateID:    webcommon.ProviderHTTP,
 			Name:          "HTTP Web Search Provider",

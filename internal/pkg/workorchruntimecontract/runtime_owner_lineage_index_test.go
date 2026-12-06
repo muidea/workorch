@@ -141,13 +141,13 @@ func TestOwnerLineageIndexCompleteRawNodes(t *testing.T) {
 		d := runtimeDispatchIntrinsicFixture(t, 0)
 		runtimeDispatchMarkCommittedForTest(&d)
 		index := &runtimeOwnerLineageIndex{}
-		checkOwnerLineageNode(t, d, cloneRuntimeDispatchRecordRaw, RuntimeDispatchRecord.ValidateIntrinsic, index.dispatch,
+		checkOwnerLineageNode(t, d, genCloneRuntimeDispatchRecord, RuntimeDispatchRecord.ValidateIntrinsic, index.dispatch,
 			func() []RuntimeDispatchRecord { return index.dispatches[d.ID] })
 	})
 	t.Run("catalog", func(t *testing.T) {
 		for _, a := range semanticProofCatalogValuesFixture(t) {
 			index := &runtimeOwnerLineageIndex{}
-			checkOwnerLineageNode(t, a, cloneRuntimeOperationAdmissibilityRaw, RuntimeOperationAdmissibility.Validate, index.catalog,
+			checkOwnerLineageNode(t, a, genCloneRuntimeOperationAdmissibility, RuntimeOperationAdmissibility.Validate, index.catalog,
 				func() []RuntimeOperationAdmissibility { return index.catalogs[a.SnapshotID] })
 		}
 	})
@@ -156,7 +156,7 @@ func TestOwnerLineageIndexCompleteRawNodes(t *testing.T) {
 		set, _ := ownerDependencyUnionFixture()
 		r.Evidence.OwnerRevisionSet = &set
 		index := &runtimeOwnerLineageIndex{}
-		checkOwnerLineageNode(t, r, cloneRuntimeOperationReceiptRaw, RuntimeOperationReceipt.Validate, func(value RuntimeOperationReceipt) error {
+		checkOwnerLineageNode(t, r, genCloneRuntimeOperationReceipt, RuntimeOperationReceipt.Validate, func(value RuntimeOperationReceipt) error {
 			err := index.receipt(value)
 			if got, want := index.receiptHash(value), StableRuntimeOperationReceiptHash(value); got != want {
 				t.Fatal("raw receipt hash product changed", got, want)
@@ -174,7 +174,7 @@ func TestOwnerLineageIndexCompleteRawNodes(t *testing.T) {
 	t.Run("confirmation", func(t *testing.T) {
 		r := ownerLineageConfirmationFixture(t)
 		index := &runtimeOwnerLineageIndex{}
-		checkOwnerLineageNode(t, r, cloneRuntimeRepairSurfaceConfirmationRecordRaw, RuntimeRepairSurfaceConfirmationRecord.Validate, index.confirmation,
+		checkOwnerLineageNode(t, r, genCloneRuntimeRepairSurfaceConfirmationRecord, RuntimeRepairSurfaceConfirmationRecord.Validate, index.confirmation,
 			func() []RuntimeRepairSurfaceConfirmationRecord { return index.confirmations[r.Signature] })
 	})
 }
@@ -265,7 +265,7 @@ func FuzzOwnerLineageIndexRawNodes(f *testing.F) {
 		if err := index.dispatch(d); err != nil {
 			t.Fatal(err)
 		}
-		changed := cloneRuntimeDispatchRecordRaw(d)
+		changed := genCloneRuntimeDispatchRecord(d)
 		switch arm % 8 {
 		case 0:
 			changed.CandidateHash = raw

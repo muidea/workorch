@@ -8,7 +8,6 @@ import (
 	"unicode"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 )
 
 func runtimeTerminalReceiptSourceValid(scope, id string) bool {
@@ -327,7 +326,7 @@ func runtimeTerminalResultIndex(source RuntimeStateRecord, material RuntimeTermi
 	return nil
 }
 
-func runtimeTerminalAssessmentIndexRow(rows []workorchresultcontract.DoDAssessmentItem, note, text string, refs []string) bool {
+func runtimeTerminalAssessmentIndexRow(rows []DoDAssessmentItem, note, text string, refs []string) bool {
 	matches := 0
 	for _, row := range rows {
 		if row.SourceNote == note {

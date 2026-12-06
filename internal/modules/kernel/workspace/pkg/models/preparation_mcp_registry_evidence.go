@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	connectionevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 )

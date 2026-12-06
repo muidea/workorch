@@ -5,6 +5,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 func (d *CLICommandDispatcher) runTypedCLI() (err error) {
@@ -30,9 +31,6 @@ func (d *CLICommandDispatcher) runTypedCLI() (err error) {
 		return err
 	}
 	for _, topic := range []string{
-		workorchdevents.TopicCLIWorkspaceGet,
-		workorchdevents.TopicCLIWorkspaceList,
-		workorchdevents.TopicCLIWorkspaceSnapshot,
 		workorchdevents.TopicCLIWorkspaceDelete,
 		workorchdevents.TopicCLIWorkspaceUpdateLLMSelection,
 	} {
@@ -40,71 +38,40 @@ func (d *CLICommandDispatcher) runTypedCLI() (err error) {
 	}
 	d.subscribeTypedCLI(workorchdevents.TopicWorkorchDCommandReadWorkspaceRuntimeView, d.handleTypedWorkspaceRuntimeView)
 	for _, topic := range []string{
-		workorchdevents.TopicCLIGoalList,
-		workorchdevents.TopicCLIGoalGet,
-		workorchdevents.TopicCLIDoDList,
-		workorchdevents.TopicCLIDoDGet,
-	} {
-		d.subscribeTypedCLI(topic, d.handleTypedCLIDefinition)
-	}
-	for _, topic := range []string{
-		workorchdevents.TopicCLIRunGet,
-		workorchdevents.TopicCLIRunList,
-		workorchdevents.TopicCLIRunStatus,
-	} {
-		d.subscribeTypedCLI(topic, d.handleTypedCLIRun)
-	}
-	for _, topic := range []string{
 		workorchdevents.TopicCLIDecisionResolve,
 		workorchdevents.TopicCLIDecisionBatchResolve,
-		workorchdevents.TopicCLIDecisionList,
-		workorchdevents.TopicCLIDecisionGet,
 		workorchdevents.TopicCLIApprovalApprove,
 		workorchdevents.TopicCLIApprovalReject,
 		workorchdevents.TopicCLIApprovalBatchResolve,
-		workorchdevents.TopicCLIApprovalList,
-		workorchdevents.TopicCLIApprovalGet,
 	} {
 		d.subscribeTypedCLI(topic, d.handleTypedCLIGovernance)
 	}
 	for _, topic := range []string{
 		workorchdevents.TopicCLISoulCreate,
-		workorchdevents.TopicCLISoulGet,
-		workorchdevents.TopicCLISoulList,
 		workorchdevents.TopicCLISoulUpdate,
 		workorchdevents.TopicCLISoulDelete,
 		workorchdevents.TopicCLISkillCreate,
-		workorchdevents.TopicCLISkillGet,
-		workorchdevents.TopicCLISkillList,
 		workorchdevents.TopicCLIMCPServerCreate,
-		workorchdevents.TopicCLIMCPServerGet,
-		workorchdevents.TopicCLIMCPServerList,
 		workorchdevents.TopicCLIMCPServerUpdate,
-		workorchdevents.TopicCLIMCPCapabilityList,
 	} {
 		d.subscribeTypedCLI(topic, d.handleTypedCLIContextRegistry)
 	}
 	for _, topic := range []string{
 		workorchdevents.TopicCLIMemoryCreate,
-		workorchdevents.TopicCLIMemoryGet,
 		workorchdevents.TopicCLIMemoryUpdate,
 		workorchdevents.TopicCLIMemoryDelete,
-		workorchdevents.TopicCLIMemoryList,
-		workorchdevents.TopicCLIMemorySearch,
 	} {
 		d.subscribeTypedCLI(topic, d.handleTypedCLIMemory)
 	}
 	for _, topic := range []string{
 		workorchdevents.TopicCLITemplateCreate,
-		workorchdevents.TopicCLITemplateGet,
-		workorchdevents.TopicCLITemplateList,
 		workorchdevents.TopicCLITemplateUpdate,
 		workorchdevents.TopicCLITemplateDelete,
 	} {
 		d.subscribeTypedCLI(topic, d.handleTypedCLITemplate)
 	}
-	d.subscribeTypedCLI(workorchdevents.TopicCLIConfigurationGet, d.handleTypedCLIConfiguration)
 	d.subscribeTypedCLI(workorchdevents.TopicCLIConfigurationRefreshChatModels, d.handleTypedCLIConfiguration)
+	workorchdeps.RegisterApplicationReadView(d.EventHub(), d.ReadView())
 	d.typedReady = true
 	return nil
 }
@@ -131,6 +98,7 @@ func (d *CLICommandDispatcher) closeTypedCLI() error {
 	if d == nil {
 		return nil
 	}
+	workorchdeps.UnregisterApplicationReadView(d.EventHub())
 	for len(d.topics) > 0 {
 		last := len(d.topics) - 1
 		if err := d.UnsubscribeFuncChecked(d.topics[last]); err != nil {

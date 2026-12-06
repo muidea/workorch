@@ -10,6 +10,8 @@ type RunLineage struct {
 
 // RunStatus is the owner-neutral status projection assembled from already
 // persisted owner state. It cannot transition a Run or schedule Runtime work.
+//
+//workorch:gen value_ops
 type RunStatus struct {
 	ID                 string               `json:"id"`
 	WorkspaceID        string               `json:"workspaceId"`

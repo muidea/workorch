@@ -3,10 +3,10 @@ package server
 import (
 	"strings"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 )
 
@@ -29,7 +29,7 @@ func enrichSSEEnvelope(envelope streamEvent) streamEvent {
 		if progress := runProgressSummary(envelope); progress != "" {
 			summary["progressSummary"] = progress
 		}
-	case decisionevents.TopicTicketCreated:
+	case governanceevents.TopicTicketCreated:
 		if envelope.SubjectID != "" {
 			summary["blockingTicketId"] = envelope.SubjectID
 		}

@@ -11,7 +11,7 @@ import (
 
 func assertFocusDeclarationProjectionReference(t testing.TB, focus CoverageFocus) {
 	t.Helper()
-	before := cloneCoverageFocusRaw(focus)
+	before := genCloneCoverageFocus(focus)
 	assertProofCollectionIdentityErrors(t, ValidateRuntimeFocusEvidenceDeclaration(focus), referenceRuntimeFocusEvidenceDeclarationValidate(focus))
 	if !reflect.DeepEqual(focus, before) {
 		t.Fatal("声明门禁改写原 focus")

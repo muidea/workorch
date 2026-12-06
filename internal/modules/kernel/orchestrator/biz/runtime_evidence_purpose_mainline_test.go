@@ -28,14 +28,21 @@ func runtimeAssertHistoricalEffectActualReadRemainsStale(t *testing.T, ctx conte
 		if err != nil || !observed || current == nil {
 			t.Fatalf("actual File historical readback: observed=%v err=%v", observed, err)
 		}
-		observation := runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: current}
-		if err := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(observation, aggregate.Facts, aggregate.OperationReceipts); err != nil {
+		eventObservation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: current}
+		checkFacts := aggregate.CloneRaw().Facts
+		checkFacts.EvidenceApplicabilityObservations = nil
+		checkFacts.EvidenceApplicabilityDependencyPool = nil
+		persisted, err := runtimecontract.AppendRuntimeEvidenceApplicabilityObservation(&checkFacts, eventObservation)
+		if err != nil {
+			t.Fatalf("append applicability observation: %v", err)
+		}
+		if err := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(persisted, checkFacts, aggregate.OperationReceipts); err != nil {
 			t.Fatalf("actual readback differs from immutable source: %v", err)
 		}
-		if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, []runtimecontract.RuntimeEvidenceApplicabilityObservation{observation}, aggregate.Facts.EvidenceRevision) {
+		if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision) {
 			stale++
-			if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, []runtimecontract.RuntimeEvidenceApplicabilityObservation{observation}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
-				!runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, []runtimecontract.RuntimeEvidenceApplicabilityObservation{observation}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) {
+			if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
+				!runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) {
 				t.Fatal("actual obsolete postimage was revived or original behavior was lost")
 			}
 		}
@@ -118,7 +125,7 @@ func runtimeTestProofReopenHasExactStaleSource(record runtimecontract.RuntimeSta
 						!containsRuntimeCoverageID(fact.CoverageWorkItemIDs, coverageID) || !containsRuntimeString(fact.BindingRefs, reopen.PreviousBindingRef.BindingID) {
 						continue
 					}
-					if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, []runtimecontract.RuntimeEvidenceApplicabilityObservation{observed}, observed.Request.EvidenceRevision) {
+					if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, record.Facts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{observed}, observed.Request.EvidenceRevision) {
 						return true
 					}
 				}

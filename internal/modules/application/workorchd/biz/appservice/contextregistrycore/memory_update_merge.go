@@ -3,15 +3,15 @@ package contextregistrycore
 import (
 	"strings"
 
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func MergeMemoryUpdateCommand(existing *memorymodel.MemoryItem, cmd workorchmanagementcontract.MemoryMutation) workorchmanagementcontract.MemoryMutation {
+func MergeMemoryUpdateCommand(existing *memorymodel.MemoryItem, cmd workorchdefinitioncontract.MemoryMutation) workorchdefinitioncontract.MemoryMutation {
 	if existing == nil {
 		return cmd
 	}
-	ret := workorchmanagementcontract.MemoryMutation{
+	ret := workorchdefinitioncontract.MemoryMutation{
 		MemoryID:            string(existing.ID),
 		RunID:               string(existing.RunID),
 		SourceType:          existing.SourceType,

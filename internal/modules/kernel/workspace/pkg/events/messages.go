@@ -13,7 +13,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
 	definitioncontract "github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -122,11 +121,11 @@ func (c DeleteWorkspaceCommand) Validate() error {
 	return nil
 }
 
-func (c DeleteWorkspaceCommand) Mode() deletioncontract.Mode {
+func (c DeleteWorkspaceCommand) Mode() runtimecontract.WorkspaceDeletionMode {
 	if c.Purge {
-		return deletioncontract.ModePurge
+		return runtimecontract.WorkspaceDeletionModePurge
 	}
-	return deletioncontract.ModeRetain
+	return runtimecontract.WorkspaceDeletionModeRetain
 }
 
 func StableWorkspaceDeletionID(workspaceID common.WorkspaceID, requestID string) string {
@@ -148,7 +147,7 @@ type DeleteWorkspaceResult struct {
 	WorkspaceID       common.WorkspaceID
 	DeletionID        string
 	RequestID         string
-	Mode              deletioncontract.Mode
+	Mode              runtimecontract.WorkspaceDeletionMode
 	Disposition       DeleteWorkspaceDisposition
 	DeletionRevision  uint64
 	WorkspaceRevision uint64
@@ -156,16 +155,16 @@ type DeleteWorkspaceResult struct {
 }
 
 // WorkspaceDeletedData is the immutable, completed deletion receipt emitted
-// after every participating owner has sealed (and, for purge, purged) its
-// Workspace scope. It deliberately excludes the Workspace-private phase and
-// acknowledgement journal. DeletionID is the stable replay identity, so an
-// EventHub/SSE consumer can de-duplicate response-loss retries without relying
-// on transport event IDs.
+// after Orchestrator has sealed (and, for purge, purged evidence and Workspace
+// storage has completed atomic cleanup). It deliberately excludes the
+// Workspace-private phase and acknowledgement journal. DeletionID is the stable
+// replay identity, so an EventHub/SSE consumer can de-duplicate response-loss
+// retries without relying on transport event IDs.
 type WorkspaceDeletedData struct {
 	WorkspaceID       common.WorkspaceID
 	DeletionID        string
 	RequestID         string
-	Mode              deletioncontract.Mode
+	Mode              runtimecontract.WorkspaceDeletionMode
 	Disposition       DeleteWorkspaceDisposition
 	DeletionRevision  uint64
 	WorkspaceRevision uint64
@@ -183,7 +182,7 @@ func (d WorkspaceDeletedData) Validate() error {
 		return common.ErrConflict
 	}
 	switch d.Mode {
-	case deletioncontract.ModeRetain, deletioncontract.ModePurge:
+	case runtimecontract.WorkspaceDeletionModeRetain, runtimecontract.WorkspaceDeletionModePurge:
 		return nil
 	default:
 		return common.ErrInvalidArgument
@@ -425,7 +424,6 @@ func MessageContracts() []eventcontract.MessageContract {
 		eventcontract.CommandTopic[CheckWorkspacePreparationCommand, CheckWorkspacePreparationResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspacePreparationCheck).MessageContract(),
 		eventcontract.CommandTopic[CheckWorkspacePreparationCommand, CheckWorkspacePreparationResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspacePreparationRecover).MessageContract(),
 		eventcontract.CommandTopic[SettleWorkspacePreparationBlockedCommand, CheckWorkspacePreparationResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspacePreparationSettleBlocked).MessageContract(),
-		eventcontract.CommandTopic[ListWorkspacesCommand, WorkspaceListResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceCommandList).MessageContract(),
 		eventcontract.CommandTopic[UpdateWorkspaceCommand, WorkspaceResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandUpdate).MessageContract(),
 		eventcontract.CommandTopic[UpdateWorkspaceLLMSelectionCommand, WorkspaceLLMSelectionResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandUpdateLLMSelection).MessageContract(),
 		eventcontract.CommandTopic[DeleteWorkspaceCommand, DeleteWorkspaceResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandDelete).MessageContract(),
@@ -433,15 +431,11 @@ func MessageContracts() []eventcontract.MessageContract {
 		eventcontract.CommandTopic[UpdateGoalCommand, GoalResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandUpdateGoal).MessageContract(),
 		eventcontract.CommandTopic[DeleteGoalCommand, DeleteGoalResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandDeleteGoal).MessageContract(),
 		eventcontract.CommandTopic[GetGoalCommand, GoalResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceCommandGetGoal).MessageContract(),
-		eventcontract.CommandTopic[ListGoalsByWorkspaceCommand, GoalListResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceCommandListGoalsByWS).MessageContract(),
 		eventcontract.CommandTopic[DefineDoDCommand, DoDResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandDefineDoD).MessageContract(),
 		eventcontract.CommandTopic[UpdateDoDCommand, DoDResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandUpdateDoD).MessageContract(),
 		eventcontract.CommandTopic[DeleteDoDCommand, DeleteDoDResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceCommandDeleteDoD).MessageContract(),
 		eventcontract.CommandTopic[GetDoDCommand, DoDResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceCommandGetDoD).MessageContract(),
-		eventcontract.CommandTopic[ListDoDsByWorkspaceCommand, DoDListResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceCommandListDoDsByWS).MessageContract(),
 		eventcontract.CommandTopic[CreateWorkspaceTemplateCommand, WorkspaceTemplateResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceTemplateCommandCreate).MessageContract(),
-		eventcontract.CommandTopic[GetWorkspaceTemplateCommand, WorkspaceTemplateResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceTemplateCommandGet).MessageContract(),
-		eventcontract.CommandTopic[ListWorkspaceTemplatesCommand, WorkspaceTemplateListResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceTemplateCommandList).MessageContract(),
 		eventcontract.CommandTopic[UpdateWorkspaceTemplateCommand, WorkspaceTemplateResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceTemplateCommandUpdate).MessageContract(),
 		eventcontract.CommandTopic[DeleteWorkspaceTemplateCommand, DeleteWorkspaceTemplateResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceTemplateCommandDelete).MessageContract(),
 		eventcontract.CommandTopic[EnsureWorkspaceTemplateDefaultsCommand, EnsureWorkspaceTemplateDefaultsResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceTemplateCommandEnsureDefaults).MessageContract(),
@@ -453,10 +447,7 @@ func MessageContracts() []eventcontract.MessageContract {
 		eventcontract.CommandTopic[QueryDefinitionChangeCommand, QueryDefinitionChangeResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceDefinitionChangeQuery).MessageContract(),
 		eventcontract.CommandTopic[SaveDefinitionAuthoringCommand, SaveDefinitionAuthoringResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceDefinitionAuthoringSave).MessageContract(),
 		eventcontract.CommandTopic[QueryDefinitionAuthoringCommand, QueryDefinitionAuthoringResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceDefinitionAuthoringQuery).MessageContract(),
-		eventcontract.CommandTopic[QueryAuthoringSuccessAuditCommand, QueryAuthoringSuccessAuditResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceAuthoringSuccessAuditQuery).MessageContract(),
-		eventcontract.CommandTopic[QueryAuthoringDiagnosticCommand, QueryAuthoringDiagnosticResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspaceAuthoringDiagnosticQuery).MessageContract(),
 		eventcontract.CommandTopic[RecordPreparationDiagnosticCommand, RecordPreparationDiagnosticResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspacePreparationDiagnosticRecord).MessageContract(),
-		eventcontract.CommandTopic[QueryPreparationDiagnosticCommand, QueryPreparationDiagnosticResult]("workspace", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicWorkspacePreparationDiagnosticQuery).MessageContract(),
 		eventcontract.CommandTopic[ReserveDefinitionDerivationCommand, DefinitionDerivationRequestResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceDerivationReserve).MessageContract(),
 		eventcontract.CommandTopic[CompleteDefinitionDerivationCommand, DefinitionDerivationRequestResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceDerivationComplete).MessageContract(),
 		eventcontract.CommandTopic[ReserveAuthoringSpecificationCommand, AuthoringSpecificationRequestResult]("workspace", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicWorkspaceAuthoringSpecificationReserve).MessageContract(),

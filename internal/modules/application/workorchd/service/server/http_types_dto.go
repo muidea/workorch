@@ -4,9 +4,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitionquality"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -21,13 +20,13 @@ type statusResponse struct {
 }
 
 type configurationResponse struct {
-	Service       string                                             `json:"service"`
-	Configuration workorchconfigurationcontract.ServiceConfiguration `json:"configuration"`
+	Service       string                                  `json:"service"`
+	Configuration projectioncontract.ServiceConfiguration `json:"configuration"`
 }
 
 type llmModelCatalogResponse struct {
 	Service string                                            `json:"service"`
-	Catalog workorchmanagementcontract.ProviderCatalogSummary `json:"catalog"`
+	Catalog workorchdefinitioncontract.ProviderCatalogSummary `json:"catalog"`
 }
 
 type workspaceResponse struct {
@@ -50,28 +49,28 @@ type goalResponse struct {
 	Service  string                          `json:"service"`
 	Backend  string                          `json:"backend,omitempty"`
 	DataRoot string                          `json:"dataRoot,omitempty"`
-	Goal     workorchmanagementcontract.Goal `json:"goal"`
+	Goal     workorchdefinitioncontract.Goal `json:"goal"`
 }
 
 type goalsResponse struct {
 	Service  string                            `json:"service"`
 	Backend  string                            `json:"backend,omitempty"`
 	DataRoot string                            `json:"dataRoot,omitempty"`
-	Goals    []workorchmanagementcontract.Goal `json:"goals"`
+	Goals    []workorchdefinitioncontract.Goal `json:"goals"`
 }
 
 type dodResponse struct {
 	Service  string                         `json:"service"`
 	Backend  string                         `json:"backend,omitempty"`
 	DataRoot string                         `json:"dataRoot,omitempty"`
-	DoD      workorchmanagementcontract.DoD `json:"dod"`
+	DoD      workorchdefinitioncontract.DoD `json:"dod"`
 }
 
 type dodsResponse struct {
 	Service  string                           `json:"service"`
 	Backend  string                           `json:"backend,omitempty"`
 	DataRoot string                           `json:"dataRoot,omitempty"`
-	DoDs     []workorchmanagementcontract.DoD `json:"dods"`
+	DoDs     []workorchdefinitioncontract.DoD `json:"dods"`
 }
 
 type goalDoDQualityCheckResponse struct {
@@ -231,7 +230,7 @@ type workspaceSoulBindingsResponse struct {
 	Service      string                                           `json:"service"`
 	Backend      string                                           `json:"backend,omitempty"`
 	DataRoot     string                                           `json:"dataRoot,omitempty"`
-	SoulBindings workorchmanagementcontract.WorkspaceSoulBindings `json:"soulBindings"`
+	SoulBindings workorchdefinitioncontract.WorkspaceSoulBindings `json:"soulBindings"`
 }
 
 type decisionResponse struct {
@@ -268,105 +267,105 @@ type soulResponse struct {
 	Service  string                          `json:"service"`
 	Backend  string                          `json:"backend,omitempty"`
 	DataRoot string                          `json:"dataRoot,omitempty"`
-	Soul     workorchmanagementcontract.Soul `json:"soul"`
+	Soul     workorchdefinitioncontract.Soul `json:"soul"`
 }
 
 type soulsResponse struct {
 	Service  string                            `json:"service"`
 	Backend  string                            `json:"backend,omitempty"`
 	DataRoot string                            `json:"dataRoot,omitempty"`
-	Souls    []workorchmanagementcontract.Soul `json:"souls"`
+	Souls    []workorchdefinitioncontract.Soul `json:"souls"`
 }
 
 type workspaceTemplateResponse struct {
 	Service           string                                       `json:"service"`
 	Backend           string                                       `json:"backend,omitempty"`
 	DataRoot          string                                       `json:"dataRoot,omitempty"`
-	WorkspaceTemplate workorchmanagementcontract.WorkspaceTemplate `json:"workspaceTemplate"`
+	WorkspaceTemplate workorchdefinitioncontract.WorkspaceTemplate `json:"workspaceTemplate"`
 }
 
 type workspaceTemplatesResponse struct {
 	Service            string                                         `json:"service"`
 	Backend            string                                         `json:"backend,omitempty"`
 	DataRoot           string                                         `json:"dataRoot,omitempty"`
-	WorkspaceTemplates []workorchmanagementcontract.WorkspaceTemplate `json:"workspaceTemplates"`
+	WorkspaceTemplates []workorchdefinitioncontract.WorkspaceTemplate `json:"workspaceTemplates"`
 }
 
 type skillResponse struct {
 	Service  string                           `json:"service"`
 	Backend  string                           `json:"backend,omitempty"`
 	DataRoot string                           `json:"dataRoot,omitempty"`
-	Skill    workorchmanagementcontract.Skill `json:"skill"`
+	Skill    workorchdefinitioncontract.Skill `json:"skill"`
 }
 
 type skillsResponse struct {
 	Service  string                             `json:"service"`
 	Backend  string                             `json:"backend,omitempty"`
 	DataRoot string                             `json:"dataRoot,omitempty"`
-	Skills   []workorchmanagementcontract.Skill `json:"skills"`
+	Skills   []workorchdefinitioncontract.Skill `json:"skills"`
 }
 
 type mcpServerResponse struct {
 	Service  string                               `json:"service"`
 	Backend  string                               `json:"backend,omitempty"`
 	DataRoot string                               `json:"dataRoot,omitempty"`
-	Server   workorchmanagementcontract.MCPServer `json:"server"`
+	Server   workorchdefinitioncontract.MCPServer `json:"server"`
 }
 
 type mcpServersResponse struct {
 	Service  string                                 `json:"service"`
 	Backend  string                                 `json:"backend,omitempty"`
 	DataRoot string                                 `json:"dataRoot,omitempty"`
-	Servers  []workorchmanagementcontract.MCPServer `json:"servers"`
+	Servers  []workorchdefinitioncontract.MCPServer `json:"servers"`
 }
 
 type mcpToolsResponse struct {
 	Service  string                               `json:"service"`
 	Backend  string                               `json:"backend,omitempty"`
 	DataRoot string                               `json:"dataRoot,omitempty"`
-	Tools    []workorchmanagementcontract.MCPTool `json:"tools"`
+	Tools    []workorchdefinitioncontract.MCPTool `json:"tools"`
 }
 
 type mcpResourcesResponse struct {
 	Service   string                                   `json:"service"`
 	Backend   string                                   `json:"backend,omitempty"`
 	DataRoot  string                                   `json:"dataRoot,omitempty"`
-	Resources []workorchmanagementcontract.MCPResource `json:"resources"`
+	Resources []workorchdefinitioncontract.MCPResource `json:"resources"`
 }
 
 type mcpPromptsResponse struct {
 	Service  string                                 `json:"service"`
 	Backend  string                                 `json:"backend,omitempty"`
 	DataRoot string                                 `json:"dataRoot,omitempty"`
-	Prompts  []workorchmanagementcontract.MCPPrompt `json:"prompts"`
+	Prompts  []workorchdefinitioncontract.MCPPrompt `json:"prompts"`
 }
 
 type mcpCapabilityResponse struct {
 	Service    string                                   `json:"service"`
 	Backend    string                                   `json:"backend,omitempty"`
 	DataRoot   string                                   `json:"dataRoot,omitempty"`
-	Capability workorchmanagementcontract.MCPCapability `json:"capability"`
+	Capability workorchdefinitioncontract.MCPCapability `json:"capability"`
 }
 
 type mcpCapabilitiesResponse struct {
 	Service      string                                     `json:"service"`
 	Backend      string                                     `json:"backend,omitempty"`
 	DataRoot     string                                     `json:"dataRoot,omitempty"`
-	Capabilities []workorchmanagementcontract.MCPCapability `json:"capabilities"`
+	Capabilities []workorchdefinitioncontract.MCPCapability `json:"capabilities"`
 }
 
 type memoryItemResponse struct {
 	Service  string                                `json:"service"`
 	Backend  string                                `json:"backend,omitempty"`
 	DataRoot string                                `json:"dataRoot,omitempty"`
-	Memory   workorchmanagementcontract.MemoryItem `json:"memory"`
+	Memory   workorchdefinitioncontract.MemoryItem `json:"memory"`
 }
 
 type memoryItemsResponse struct {
 	Service  string                                  `json:"service"`
 	Backend  string                                  `json:"backend,omitempty"`
 	DataRoot string                                  `json:"dataRoot,omitempty"`
-	Memory   []workorchmanagementcontract.MemoryItem `json:"memory"`
+	Memory   []workorchdefinitioncontract.MemoryItem `json:"memory"`
 }
 
 type memoryRecallTracesResponse struct {
@@ -387,6 +386,6 @@ type errorResponse struct {
 	TicketID                string                                                          `json:"ticketId,omitempty"`
 	RequestedResolutionType string                                                          `json:"requestedResolutionType,omitempty"`
 	AllowedActions          []string                                                        `json:"allowedActions,omitempty"`
-	CreationRecovery        *workorchmanagementcontract.DefinitionAuthoringCreationRecovery `json:"creationRecovery,omitempty"`
+	CreationRecovery        *workorchdefinitioncontract.DefinitionAuthoringCreationRecovery `json:"creationRecovery,omitempty"`
 	Remediation             string                                                          `json:"remediation,omitempty"`
 }

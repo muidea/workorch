@@ -15,25 +15,19 @@ import (
 	plugincommon "github.com/muidea/magicCommon/framework/plugin/common"
 	repository "github.com/muidea/workorch/internal/initiators/workorchruntime"
 	workorchd "github.com/muidea/workorch/internal/modules/application/workorchd"
-	approval "github.com/muidea/workorch/internal/modules/blocks/approval"
-	decision "github.com/muidea/workorch/internal/modules/blocks/decision"
+	catalog "github.com/muidea/workorch/internal/modules/blocks/catalog"
 	eventstream "github.com/muidea/workorch/internal/modules/blocks/eventstream"
 	file "github.com/muidea/workorch/internal/modules/blocks/file"
 	git "github.com/muidea/workorch/internal/modules/blocks/git"
 	llm "github.com/muidea/workorch/internal/modules/blocks/llm"
 	mcp "github.com/muidea/workorch/internal/modules/blocks/mcp"
-	mcpregistry "github.com/muidea/workorch/internal/modules/blocks/mcpregistry"
-	memory "github.com/muidea/workorch/internal/modules/blocks/memory"
 	result "github.com/muidea/workorch/internal/modules/blocks/result"
 	run "github.com/muidea/workorch/internal/modules/blocks/run"
 	shell "github.com/muidea/workorch/internal/modules/blocks/shell"
-	skill "github.com/muidea/workorch/internal/modules/blocks/skill"
-	soul "github.com/muidea/workorch/internal/modules/blocks/soul"
 	ssh "github.com/muidea/workorch/internal/modules/blocks/ssh"
 	web "github.com/muidea/workorch/internal/modules/blocks/web"
 	governance "github.com/muidea/workorch/internal/modules/kernel/governance"
 	orchestrator "github.com/muidea/workorch/internal/modules/kernel/orchestrator"
-	system "github.com/muidea/workorch/internal/modules/kernel/system"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace"
 )
 
@@ -84,25 +78,19 @@ func TestProductionEntryParticipantsExposeFrameworkStagesAndRegister(t *testing.
 	}{
 		{"internal/initiators/workorchruntime", repository.New()},
 		{"internal/modules/application/workorchd", workorchd.New()},
-		{"internal/modules/blocks/approval", approval.New()},
-		{"internal/modules/blocks/decision", decision.New()},
+		{"internal/modules/blocks/catalog", catalog.New()},
 		{"internal/modules/blocks/eventstream", eventstream.New()},
 		{"internal/modules/blocks/file", file.New()},
 		{"internal/modules/blocks/git", git.New()},
 		{"internal/modules/blocks/llm", llm.New()},
 		{"internal/modules/blocks/mcp", mcp.New()},
-		{"internal/modules/blocks/mcpregistry", mcpregistry.New()},
-		{"internal/modules/blocks/memory", memory.New()},
 		{"internal/modules/blocks/result", result.New()},
 		{"internal/modules/blocks/run", run.New()},
 		{"internal/modules/blocks/shell", shell.New()},
-		{"internal/modules/blocks/skill", skill.New()},
-		{"internal/modules/blocks/soul", soul.New()},
 		{"internal/modules/blocks/ssh", ssh.New()},
 		{"internal/modules/blocks/web", web.New()},
 		{"internal/modules/kernel/governance", governance.New()},
 		{"internal/modules/kernel/orchestrator", orchestrator.New()},
-		{"internal/modules/kernel/system", system.New()},
 		{"internal/modules/kernel/workspace", workspace.New()},
 	}
 	entry, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.ImportsOnly)

@@ -920,57 +920,57 @@ func TestVerifyRejectsCoordinatedTransitionsAcrossOwners(t *testing.T) {
 
 func TestUniqueOwnerPrivateTransitionSinkHasOneDispatcherCall(t *testing.T) {
 	root := newEmptyVerificationRepository(t)
-	ownerRoot := filepath.Join(root, "internal/modules/blocks/run")
+	ownerRoot := filepath.Join(root, "internal/modules/kernel/orchestrator")
 	if err := os.MkdirAll(ownerRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dispatcherPath := filepath.Join(ownerRoot, "workspace_retirement_internal_event.go")
-	if err := os.WriteFile(dispatcherPath, []byte(`package run
+	dispatcherPath := filepath.Join(ownerRoot, "workspace_deletion_internal_event.go")
+	if err := os.WriteFile(dispatcherPath, []byte(`package orchestrator
 type owner struct{ workspacePurger purger }
 type purger struct{}
-func (purger) PurgeWorkspaceResources() {}
-func (m *owner) submitWorkspaceRetirementInternalEvent() {
-	m.workspacePurger.PurgeWorkspaceResources()
+func (purger) PurgeWorkspaceEvidence() {}
+func (m *owner) dispatchWorkspaceDeletionInternalEvent() {
+	m.workspacePurger.PurgeWorkspaceEvidence()
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	transition := transitionOwner{
 		DispatcherFile:   filepath.ToSlash(dispatcherPath),
-		DispatcherSymbol: "submitWorkspaceRetirementInternalEvent",
-		TransitionSinks:  []string{"m.workspacePurger.PurgeWorkspaceResources"},
+		DispatcherSymbol: "dispatchWorkspaceDeletionInternalEvent",
+		TransitionSinks:  []string{"m.workspacePurger.PurgeWorkspaceEvidence"},
 	}
-	if err := verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath, transition, []string{"PurgeWorkspaceResources"}); err != nil {
+	if err := verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath, transition, []string{"PurgeWorkspaceEvidence"}); err != nil {
 		t.Fatalf("single owner-private sink call must pass: %v", err)
 	}
-	transitions := map[string]transitionOwner{"run.workspace_retirement": transition}
+	transitions := map[string]transitionOwner{"orchestrator.workspace_deletion": transition}
 	if err := verifyGlobalPrivilegedSinkReferences(root, transitions); err != nil {
 		t.Fatalf("single declared global sink reference must pass: %v", err)
 	}
 	externalBypassPath := filepath.Join(root, "application/bypass.go")
 	if err := os.WriteFile(externalBypassPath, []byte(`package application
-func bypassRunOwner(m *owner) {
-	purge := m.workspacePurger.PurgeWorkspaceResources
+func bypassOrchestratorOwner(m *owner) {
+	purge := m.workspacePurger.PurgeWorkspaceEvidence
 	purge()
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyGlobalPrivilegedSinkReferences(root, transitions); err == nil || !strings.Contains(err.Error(), "application/bypass.go") || !strings.Contains(err.Error(), "PurgeWorkspaceResources") {
+	if err := verifyGlobalPrivilegedSinkReferences(root, transitions); err == nil || !strings.Contains(err.Error(), "application/bypass.go") || !strings.Contains(err.Error(), "PurgeWorkspaceEvidence") {
 		t.Fatalf("global privileged sink bypass error = %v, want external helper rejection", err)
 	}
 
 	bypassPath := filepath.Join(ownerRoot, "bypass.go")
-	if err := os.WriteFile(bypassPath, []byte(`package run
-func bypassWorkspaceRetirement(m *owner) {
-	purge := m.workspacePurger.PurgeWorkspaceResources
+	if err := os.WriteFile(bypassPath, []byte(`package orchestrator
+func bypassWorkspaceDeletion(m *owner) {
+	purge := m.workspacePurger.PurgeWorkspaceEvidence
 	purge()
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath, transition, []string{"PurgeWorkspaceResources"})
-	if err == nil || !strings.Contains(err.Error(), "2 production references") || !strings.Contains(err.Error(), "bypassWorkspaceRetirement") {
+	err := verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath, transition, []string{"PurgeWorkspaceEvidence"})
+	if err == nil || !strings.Contains(err.Error(), "2 production references") || !strings.Contains(err.Error(), "bypassWorkspaceDeletion") {
 		t.Fatalf("duplicate privileged sink error = %v, want exact secondary-call rejection", err)
 	}
 }
@@ -981,7 +981,7 @@ func TestCanonicalVerificationRequiresEveryPrivilegedTransition(t *testing.T) {
 		t.Fatalf("minimal fixture verification must remain available to focused tests: %v", err)
 	}
 	err := verifyCanonicalRepository(root, "scripts/state-model-owners.manifest", "scripts/state-transition-owners.manifest")
-	if err == nil || !strings.Contains(err.Error(), "omits required privileged transitions") || !strings.Contains(err.Error(), "workspace.deletion") || !strings.Contains(err.Error(), "eventstream.workspace_deletion") {
+	if err == nil || !strings.Contains(err.Error(), "omits required privileged transitions") || !strings.Contains(err.Error(), "workspace.deletion") || !strings.Contains(err.Error(), "orchestrator.workspace_deletion") {
 		t.Fatalf("canonical privileged transition inventory error = %v, want exhaustive omission rejection", err)
 	}
 }

@@ -4,9 +4,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/skillselection"
 	"strings"
 
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func GoalText(goal *workspacemodel.Goal) string {
@@ -37,7 +37,7 @@ func AllowedSkillRefs(soul *soulmodel.Soul) []string {
 	return ret
 }
 
-func CandidatesFromSkills(items []workorchmanagementcontract.Skill) []skillselection.Candidate {
+func CandidatesFromSkills(items []workorchdefinitioncontract.Skill) []skillselection.Candidate {
 	ret := make([]skillselection.Candidate, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, CandidateFromSkill(item))
@@ -45,7 +45,7 @@ func CandidatesFromSkills(items []workorchmanagementcontract.Skill) []skillselec
 	return ret
 }
 
-func CandidateFromSkill(item workorchmanagementcontract.Skill) skillselection.Candidate {
+func CandidateFromSkill(item workorchdefinitioncontract.Skill) skillselection.Candidate {
 	return skillselection.Candidate{
 		ID:            item.ID,
 		Name:          item.Name,
@@ -56,17 +56,17 @@ func CandidateFromSkill(item workorchmanagementcontract.Skill) skillselection.Ca
 	}
 }
 
-func SkillsBySelectedCandidates(source []workorchmanagementcontract.Skill, selected []skillselection.Candidate) []workorchmanagementcontract.Skill {
+func SkillsBySelectedCandidates(source []workorchdefinitioncontract.Skill, selected []skillselection.Candidate) []workorchdefinitioncontract.Skill {
 	if len(selected) == 0 {
 		return nil
 	}
-	byID := make(map[string]workorchmanagementcontract.Skill, len(source))
+	byID := make(map[string]workorchdefinitioncontract.Skill, len(source))
 	for _, item := range source {
 		if item.ID != "" {
 			byID[item.ID] = item
 		}
 	}
-	ret := make([]workorchmanagementcontract.Skill, 0, len(selected))
+	ret := make([]workorchdefinitioncontract.Skill, 0, len(selected))
 	for _, candidate := range selected {
 		if item, ok := byID[candidate.ID]; ok {
 			ret = append(ret, item)

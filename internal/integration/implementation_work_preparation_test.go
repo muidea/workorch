@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
@@ -102,7 +102,7 @@ func TestImplementationWorkFullflowArtifactRoot(t *testing.T) {
 func implementationWorkFullflowPreparationMCP(t *testing.T, client *http.Client, base string, fixture string) {
 	t.Helper()
 	var envelope struct {
-		Server management.MCPServer `json:"server"`
+		Server workorchdefinitioncontract.MCPServer `json:"server"`
 	}
 	productionJSON(t, client, http.MethodGet, base+"/api/v1/workorch/mcp/servers/mcp-lsp-bridge", nil, &envelope)
 	server := envelope.Server
@@ -127,8 +127,8 @@ func implementationWorkFullflowPrepare(t *testing.T, ctx context.Context, client
 	if err != nil {
 		t.Fatal(err)
 	}
-	var initialized management.PreparationResourceInitializationOperation
-	productionJSON(t, client, http.MethodPost, path+"/activation-preparation/initialize-resources", management.PreparationCheckRequest{RequestID: "fullflow-initialize-original", ExpectedWorkspaceRevision: current.Revision}, &initialized)
+	var initialized workorchdefinitioncontract.PreparationResourceInitializationOperation
+	productionJSON(t, client, http.MethodPost, path+"/activation-preparation/initialize-resources", workorchdefinitioncontract.PreparationCheckRequest{RequestID: "fullflow-initialize-original", ExpectedWorkspaceRevision: current.Revision}, &initialized)
 	if len(initialized.Preparation.ResourceInitializations) != 1 || initialized.Preparation.ResourceInitializations[0].State != "completed" {
 		t.Fatalf("real preparation initialization incomplete: %+v", initialized)
 	}
@@ -136,8 +136,8 @@ func implementationWorkFullflowPrepare(t *testing.T, ctx context.Context, client
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prepared management.PreparationOperationView
-	productionJSON(t, client, http.MethodPost, path+"/activation-preparation/check", management.PreparationCheckRequest{RequestID: "fullflow-check-original", ExpectedWorkspaceRevision: current.Revision}, &prepared)
+	var prepared workorchdefinitioncontract.PreparationOperationView
+	productionJSON(t, client, http.MethodPost, path+"/activation-preparation/check", workorchdefinitioncontract.PreparationCheckRequest{RequestID: "fullflow-check-original", ExpectedWorkspaceRevision: current.Revision}, &prepared)
 	if prepared.Preparation.OperationState != "completed" || prepared.Preparation.Record == nil || len(prepared.Preparation.Record.Completions) != 1 {
 		t.Fatalf("real all-of preparation incomplete: %+v", prepared)
 	}

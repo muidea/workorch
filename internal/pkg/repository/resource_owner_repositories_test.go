@@ -14,7 +14,6 @@ type resultBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	results   repository.ResultRepository
 	artifacts repository.ArtifactRepository
-	deletions repository.ResultWorkspaceDeletionRepository
 }
 
 type workspaceBackend struct {
@@ -44,15 +43,11 @@ func (b workspaceBackend) WorkspaceOwnerTemplates() repository.WorkspaceTemplate
 func (b resultBackend) ResultOwnerBinding() repository.OwnerRepositoryBinding { return b.binding }
 func (b resultBackend) ResultOwnerResults() repository.ResultRepository       { return b.results }
 func (b resultBackend) ResultOwnerArtifacts() repository.ArtifactRepository   { return b.artifacts }
-func (b resultBackend) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return b.deletions
-}
 
 type decisionBackend struct {
 	binding     repository.OwnerRepositoryBinding
 	tickets     repository.DecisionTicketRepository
 	resolutions repository.DecisionResolutionRepository
-	deletions   repository.DecisionWorkspaceDeletionRepository
 }
 
 func (b decisionBackend) DecisionOwnerBinding() repository.OwnerRepositoryBinding { return b.binding }
@@ -62,27 +57,19 @@ func (b decisionBackend) DecisionOwnerTickets() repository.DecisionTicketReposit
 func (b decisionBackend) DecisionOwnerResolutions() repository.DecisionResolutionRepository {
 	return b.resolutions
 }
-func (b decisionBackend) DecisionOwnerWorkspaceDeletions() repository.DecisionWorkspaceDeletionRepository {
-	return b.deletions
-}
 
 type approvalBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	approvals repository.ApprovalRepository
-	deletions repository.ApprovalWorkspaceDeletionRepository
 }
 
 func (b approvalBackend) ApprovalOwnerBinding() repository.OwnerRepositoryBinding { return b.binding }
 func (b approvalBackend) ApprovalOwnerApprovals() repository.ApprovalRepository   { return b.approvals }
-func (b approvalBackend) ApprovalOwnerWorkspaceDeletions() repository.ApprovalWorkspaceDeletionRepository {
-	return b.deletions
-}
 
 type memoryBackend struct {
-	binding   repository.OwnerRepositoryBinding
-	items     repository.MemoryItemRepository
-	traces    repository.MemoryRecallTraceRepository
-	deletions repository.MemoryWorkspaceDeletionRepository
+	binding repository.OwnerRepositoryBinding
+	items   repository.MemoryItemRepository
+	traces  repository.MemoryRecallTraceRepository
 }
 
 func (b memoryBackend) MemoryOwnerBinding() repository.OwnerRepositoryBinding { return b.binding }
@@ -90,15 +77,10 @@ func (b memoryBackend) MemoryOwnerItems() repository.MemoryItemRepository     { 
 func (b memoryBackend) MemoryOwnerRecallTraces() repository.MemoryRecallTraceRepository {
 	return b.traces
 }
-func (b memoryBackend) MemoryOwnerWorkspaceDeletions() repository.MemoryWorkspaceDeletionRepository {
-	return b.deletions
-}
 
 type eventStreamBackend struct {
-	binding   repository.OwnerRepositoryBinding
-	records   repository.EventRecordRepository
-	deletions repository.EventStreamWorkspaceDeletionRepository
-	purger    repository.EventStreamWorkspacePurger
+	binding repository.OwnerRepositoryBinding
+	records repository.EventRecordRepository
 }
 
 func (b eventStreamBackend) EventStreamOwnerBinding() repository.OwnerRepositoryBinding {
@@ -106,12 +88,6 @@ func (b eventStreamBackend) EventStreamOwnerBinding() repository.OwnerRepository
 }
 func (b eventStreamBackend) EventStreamOwnerEventRecords() repository.EventRecordRepository {
 	return b.records
-}
-func (b eventStreamBackend) EventStreamOwnerWorkspaceDeletions() repository.EventStreamWorkspaceDeletionRepository {
-	return b.deletions
-}
-func (b eventStreamBackend) EventStreamOwnerWorkspacePurger() repository.EventStreamWorkspacePurger {
-	return b.purger
 }
 
 func TestResourceOwnerRepositoryBundlesRejectZeroAndUnboundFakeBackends(t *testing.T) {
@@ -137,32 +113,30 @@ func TestResourceOwnerRepositoryBundlesRejectZeroAndUnboundFakeBackends(t *testi
 
 	if _, err := repository.NewResultOwnerRepositories(resultBackend{
 		binding: repository.NewResultOwnerRepositoryBinding(), results: memory.NewResultRepository(),
-		artifacts: memory.NewArtifactRepository(), deletions: memory.NewResultWorkspaceDeletionRepository(),
+		artifacts: memory.NewArtifactRepository(),
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("unbound fake Result backend = %v, want conflict", err)
 	}
 	if _, err := repository.NewDecisionOwnerRepositories(decisionBackend{
 		binding: repository.NewDecisionOwnerRepositoryBinding(), tickets: memory.NewDecisionTicketRepository(),
-		resolutions: memory.NewDecisionResolutionRepository(), deletions: memory.NewDecisionWorkspaceDeletionRepository(),
+		resolutions: memory.NewDecisionResolutionRepository(),
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("unbound fake Decision backend = %v, want conflict", err)
 	}
 	if _, err := repository.NewApprovalOwnerRepositories(approvalBackend{
 		binding: repository.NewApprovalOwnerRepositoryBinding(), approvals: memory.NewApprovalRepository(),
-		deletions: memory.NewApprovalWorkspaceDeletionRepository(),
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("unbound fake Approval backend = %v, want conflict", err)
 	}
 	if _, err := repository.NewMemoryOwnerRepositories(memoryBackend{
 		binding: repository.NewMemoryOwnerRepositoryBinding(), items: memory.NewMemoryItemRepository(),
-		traces: memory.NewMemoryRecallTraceRepository(), deletions: memory.NewMemoryWorkspaceDeletionRepository(),
+		traces: memory.NewMemoryRecallTraceRepository(),
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("unbound fake Memory backend = %v, want conflict", err)
 	}
 	records := memory.NewEventRecordRepository()
 	if _, err := repository.NewEventStreamOwnerRepositories(eventStreamBackend{
 		binding: repository.NewEventStreamOwnerRepositoryBinding(), records: records,
-		deletions: memory.NewEventStreamWorkspaceDeletionRepository(), purger: records,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("unbound fake Eventstream backend = %v, want conflict", err)
 	}
@@ -180,7 +154,7 @@ func TestResourceOwnerRepositoryBundlesRejectMixedMemorySets(t *testing.T) {
 	resultFirst, resultSecond := memory.NewResultOwnerRepositorySet(), memory.NewResultOwnerRepositorySet()
 	if _, err := repository.NewResultOwnerRepositories(resultBackend{
 		binding: resultFirst.ResultOwnerBinding(), results: resultFirst.Results,
-		artifacts: resultSecond.Artifacts, deletions: resultFirst.WorkspaceDeletions,
+		artifacts: resultSecond.Artifacts,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("mixed Result set = %v, want conflict", err)
 	}
@@ -188,7 +162,7 @@ func TestResourceOwnerRepositoryBundlesRejectMixedMemorySets(t *testing.T) {
 	decisionFirst, decisionSecond := memory.NewDecisionOwnerRepositorySet(), memory.NewDecisionOwnerRepositorySet()
 	if _, err := repository.NewDecisionOwnerRepositories(decisionBackend{
 		binding: decisionFirst.DecisionOwnerBinding(), tickets: decisionFirst.Tickets,
-		resolutions: decisionSecond.Resolutions, deletions: decisionFirst.WorkspaceDeletions,
+		resolutions: decisionSecond.Resolutions,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("mixed Decision set = %v, want conflict", err)
 	}
@@ -196,7 +170,6 @@ func TestResourceOwnerRepositoryBundlesRejectMixedMemorySets(t *testing.T) {
 	approvalFirst, approvalSecond := memory.NewApprovalOwnerRepositorySet(), memory.NewApprovalOwnerRepositorySet()
 	if _, err := repository.NewApprovalOwnerRepositories(approvalBackend{
 		binding: approvalFirst.ApprovalOwnerBinding(), approvals: approvalSecond.Approvals,
-		deletions: approvalFirst.WorkspaceDeletions,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("mixed Approval set = %v, want conflict", err)
 	}
@@ -204,17 +177,9 @@ func TestResourceOwnerRepositoryBundlesRejectMixedMemorySets(t *testing.T) {
 	memoryFirst, memorySecond := memory.NewMemoryOwnerRepositorySet(), memory.NewMemoryOwnerRepositorySet()
 	if _, err := repository.NewMemoryOwnerRepositories(memoryBackend{
 		binding: memoryFirst.MemoryOwnerBinding(), items: memoryFirst.Items,
-		traces: memorySecond.RecallTraces, deletions: memoryFirst.WorkspaceDeletions,
+		traces: memorySecond.RecallTraces,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Errorf("mixed Memory set = %v, want conflict", err)
-	}
-
-	eventFirst, eventSecond := memory.NewEventStreamOwnerRepositorySet(), memory.NewEventStreamOwnerRepositorySet()
-	if _, err := repository.NewEventStreamOwnerRepositories(eventStreamBackend{
-		binding: eventFirst.EventStreamOwnerBinding(), records: eventFirst.EventRecords,
-		deletions: eventSecond.WorkspaceDeletions, purger: eventFirst.EventRecords,
-	}); !errors.Is(err, common.ErrConflict) {
-		t.Errorf("mixed Eventstream set = %v, want conflict", err)
 	}
 }
 

@@ -6,9 +6,8 @@ import (
 	"testing"
 	"time"
 
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func ownerRevalidationFixture(t *testing.T) (*Workspace, PreparationOwnerRevalidation) {
@@ -66,17 +65,17 @@ func TestPreparationOwnerRevalidationRequiresFullOriginalsAndExactFinalSources(t
 		},
 		"soul_revision": func(r *PreparationOwnerRevalidation) {
 			r.Souls.Souls[0].Revision++
-			r.Souls.ReobservedSouls = soulmodel.CloneSouls(r.Souls.Souls)
+			r.Souls.ReobservedSouls = catalogmodel.CloneSouls(r.Souls.Souls)
 		},
 		"soul_allowlist": func(r *PreparationOwnerRevalidation) {
 			r.Souls.Souls[0].AllowedToolKinds = nil
-			r.Souls.ReobservedSouls = soulmodel.CloneSouls(r.Souls.Souls)
+			r.Souls.ReobservedSouls = catalogmodel.CloneSouls(r.Souls.Souls)
 		},
 		"skill_raw": func(r *PreparationOwnerRevalidation) {
 			r.Skills.Catalog.Skills[0].Instruction += "changed"
 			s := r.Skills.Catalog.Skills[0]
-			s.Provenance.ContentHash = workorchskillcontract.StableContentHash(s.Content())
-			r.Skills.Catalog.CatalogHash, _ = skillmodel.RegistryCatalogHash(r.Skills.Catalog.Skills)
+			s.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(s.Content())
+			r.Skills.Catalog.CatalogHash, _ = catalogmodel.RegistryCatalogHash(r.Skills.Catalog.Skills)
 			r.Skills.ReobservedCatalog = r.Skills.Catalog.Clone()
 		},
 		"memory_mode": func(r *PreparationOwnerRevalidation) {

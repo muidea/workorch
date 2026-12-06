@@ -1,6 +1,6 @@
 package setupdraft
 
-import "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+import "github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 
 type Workspace struct {
 	Title                string `json:"title,omitempty"`
@@ -36,7 +36,7 @@ type GenerationCommand struct {
 }
 
 type GenerationRequest struct {
-	Template       workorchmanagementcontract.WorkspaceTemplate `json:"template,omitempty"`
+	Template       workorchdefinitioncontract.WorkspaceTemplate `json:"template,omitempty"`
 	Souls          []Soul                                       `json:"souls,omitempty"`
 	Workspace      Workspace                                    `json:"workspace,omitempty"`
 	Messages       []Message                                    `json:"messages,omitempty"`

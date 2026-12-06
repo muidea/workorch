@@ -13,7 +13,7 @@ import (
 
 func compareAssessmentAuthoritySinglePass(t testing.TB, a RuntimeAssessmentAuthorityInput, transaction AuthorityTransaction, bindings []CoverageEvidenceBinding) {
 	t.Helper()
-	before := cloneRuntimeAssessmentAuthorityInputRaw(a)
+	before := genCloneRuntimeAssessmentAuthorityInput(a)
 	wantErr := referenceAssessmentAuthorityBeforeSinglePass(a, transaction, bindings)
 	got, err := validateAndNormalizeRuntimeAssessmentAuthorityInput(a, transaction, bindings)
 	if fmt.Sprint(err) != fmt.Sprint(wantErr) || fmt.Sprint(a.Validate(transaction, bindings)) != fmt.Sprint(wantErr) {
@@ -44,7 +44,7 @@ func compareAssessmentAuthoritySinglePass(t testing.TB, a RuntimeAssessmentAutho
 
 func compareAssessmentAdjudicationSinglePass(t testing.TB, a RuntimeAssessmentAdjudication) {
 	t.Helper()
-	before := cloneRuntimeAssessmentAdjudicationRaw(a)
+	before := genCloneRuntimeAssessmentAdjudication(a)
 	wantErr := referenceAssessmentAdjudicationBeforeSinglePass(a)
 	got, err := validateAndNormalizeRuntimeAssessmentAdjudication(a)
 	if fmt.Sprint(err) != fmt.Sprint(wantErr) || fmt.Sprint(a.ValidateRaw()) != fmt.Sprint(wantErr) {
@@ -99,14 +99,14 @@ func TestAssessmentSinglePassOriginalErrorsAndProducts(t *testing.T) {
 	// mutations are not normalized before comparison with the original validator.
 	for i := 0; i < reflect.TypeFor[RuntimeAssessmentAuthorityInput]().NumField(); i++ {
 		t.Run("authority-zero-"+reflect.TypeFor[RuntimeAssessmentAuthorityInput]().Field(i).Name, func(t *testing.T) {
-			a := cloneRuntimeAssessmentAuthorityInputRaw(authority)
+			a := genCloneRuntimeAssessmentAuthorityInput(authority)
 			reflect.ValueOf(&a).Elem().Field(i).SetZero()
 			compareAssessmentAuthoritySinglePass(t, a, transaction, nil)
 		})
 	}
 	for i := 0; i < reflect.TypeFor[RuntimeAssessmentAdjudication]().NumField(); i++ {
 		t.Run("adjudication-zero-"+reflect.TypeFor[RuntimeAssessmentAdjudication]().Field(i).Name, func(t *testing.T) {
-			a := cloneRuntimeAssessmentAdjudicationRaw(adjudication)
+			a := genCloneRuntimeAssessmentAdjudication(adjudication)
 			reflect.ValueOf(&a).Elem().Field(i).SetZero()
 			compareAssessmentAdjudicationSinglePass(t, a)
 		})
@@ -137,7 +137,7 @@ func TestAssessmentSinglePassOriginalErrorsAndProducts(t *testing.T) {
 			a.AuthorityInput.CatalogRevisionHash = StableRuntimeOperationAdmissibilityCatalogRevisionHash(nil)
 		},
 	} {
-		a := cloneRuntimeAssessmentAuthorityInputRaw(authority)
+		a := genCloneRuntimeAssessmentAuthorityInput(authority)
 		mutate(&a)
 		compareAssessmentAuthoritySinglePass(t, a, transaction, nil)
 	}
@@ -162,7 +162,7 @@ func TestAssessmentSinglePassOriginalErrorsAndProducts(t *testing.T) {
 		func(a *RuntimeAssessmentAdjudication) { a.Proofs = []RuntimeAssessmentAdjudicationProof{} },
 		func(a *RuntimeAssessmentAdjudication) { a.Disposition = "unsupported"; a.DispatchID = "" },
 	} {
-		a := cloneRuntimeAssessmentAdjudicationRaw(adjudication)
+		a := genCloneRuntimeAssessmentAdjudication(adjudication)
 		mutate(&a)
 		compareAssessmentAdjudicationSinglePass(t, a)
 	}

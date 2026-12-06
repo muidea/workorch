@@ -2,92 +2,105 @@ package ownerreadports
 
 import (
 	"context"
-	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-const (
-	skillReadPageLimit = 100
-	skillReadMaxPages  = 1000
-	skillReadMaxItems  = 100000
-)
-
-func ReadSoulByOwnerCommand(ctx context.Context, hub magicevent.Hub, soulID common.SoulID) (*soulmodel.Soul, error) {
+func ReadSoulByOwnerCommand(ctx context.Context, hub magicevent.Hub, soulID common.SoulID) (*catalogmodel.Soul, error) {
 	if hub == nil || soulID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(soulevents.TopicSoulCommandGet, sourceModule, soulevents.CommandDestination, magicevent.NewHeader(), ctx, soulevents.GetSoulCommand{SoulID: soulID})
-	ownerevent.BindLane(event, soulevents.Contracts(), soulevents.TopicSoulCommandGet, "soul", string(soulID), "", "", "")
-	result, err := ownerevent.Result[soulevents.GetSoulResult](hub.Send(event), soulevents.TopicSoulCommandGet)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if result.Soul == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
 	}
-	return result.Soul, nil
+	item, err := views.Catalog.GetSoul(ctx, soulID)
+	if err != nil {
+		return nil, err
+	}
+	return soulModelFromRecord(item), nil
 }
 
-func ReadSkillByOwnerCommand(ctx context.Context, hub magicevent.Hub, skillID common.SkillID) (*skillmodel.Skill, error) {
+func ReadSkillByOwnerCommand(ctx context.Context, hub magicevent.Hub, skillID common.SkillID) (*catalogmodel.Skill, error) {
 	if hub == nil || skillID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(skillevents.TopicSkillCommandGet, sourceModule, skillevents.CommandDestination, magicevent.NewHeader(), ctx, skillevents.GetSkillCommand{SkillID: skillID})
-	ownerevent.BindLane(event, skillevents.Contracts(), skillevents.TopicSkillCommandGet, "skill", string(skillID), "", "", "")
-	result, err := ownerevent.Skill[skillevents.GetSkillResult](hub.Send(event), skillevents.TopicSkillCommandGet)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if result.Skill == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
 	}
-	return result.Skill, nil
+	item, err := views.Catalog.GetSkill(ctx, skillID)
+	if err != nil {
+		return nil, err
+	}
+	return skillModelFromRecord(item), nil
 }
 
-func ListSkillsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*skillmodel.Skill, error) {
+func ListSkillsByOwnerCommand(ctx context.Context, hub magicevent.Hub) ([]*catalogmodel.Skill, error) {
 	if hub == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	ret := make([]*skillmodel.Skill, 0)
-	var cursor common.SkillID
-	seen := make(map[common.SkillID]struct{})
-	for page := 0; page < skillReadMaxPages; page++ {
-		event := magicevent.NewEventWithContext(skillevents.TopicSkillCommandList, sourceModule, skillevents.CommandDestination, magicevent.NewHeader(), ctx, skillevents.ListSkillsCommand{CursorAfterID: cursor, Limit: skillReadPageLimit})
-		ownerevent.BindLane(event, skillevents.Contracts(), skillevents.TopicSkillCommandList, "skill", "all", "", "", "")
-		result, err := ownerevent.Skill[skillevents.ListSkillsResult](hub.Send(event), skillevents.TopicSkillCommandList)
-		if err != nil {
-			return nil, err
-		}
-		if len(result.Skills) > skillReadPageLimit || len(ret)+len(result.Skills) > skillReadMaxItems {
-			return nil, common.ErrConflict
-		}
-		previous := cursor
-		for _, item := range result.Skills {
-			if item == nil || item.ID == "" || (previous != "" && item.ID <= previous) {
-				return nil, common.ErrConflict
-			}
-			ret = append(ret, skillmodel.CloneSkill(item))
-			previous = item.ID
-		}
-		if result.NextCursor == "" {
-			return ret, nil
-		}
-		if len(result.Skills) == 0 || result.NextCursor != result.Skills[len(result.Skills)-1].ID || result.NextCursor <= cursor {
-			return nil, common.ErrConflict
-		}
-		if _, duplicate := seen[result.NextCursor]; duplicate {
-			return nil, common.ErrConflict
-		}
-		seen[result.NextCursor] = struct{}{}
-		cursor = result.NextCursor
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("%w: Skill owner pagination exceeded %d pages", common.ErrConflict, skillReadMaxPages)
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Catalog.ListSkills(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ret := make([]*catalogmodel.Skill, 0, len(items))
+	for _, item := range items {
+		ret = append(ret, skillModelFromRecord(item))
+	}
+	return ret, nil
+}
+
+func soulModelFromRecord(item workorchprojectioncontract.SoulRecord) *catalogmodel.Soul {
+	cloned := item.Clone()
+	return &catalogmodel.Soul{
+		ID:                          cloned.ID,
+		Revision:                    cloned.Revision,
+		ContentHash:                 cloned.ContentHash,
+		SourceProvenance:            cloned.SourceProvenance,
+		Name:                        cloned.Name,
+		Description:                 cloned.Description,
+		BusinessDomains:             cloned.BusinessDomains,
+		SoulMD:                      cloned.SoulMD,
+		AllowedSkillRefs:            cloned.AllowedSkillRefs,
+		AllowedMCPServerRefs:        cloned.AllowedMCPServerRefs,
+		AllowedCapabilityRefs:       cloned.AllowedCapabilityRefs,
+		AllowedCapabilityCategories: cloned.AllowedCapabilityCategories,
+		AllowedToolKinds:            cloned.AllowedToolKinds,
+	}
+}
+
+func skillModelFromRecord(item workorchprojectioncontract.SkillRecord) *catalogmodel.Skill {
+	cloned := item.Clone()
+	return &catalogmodel.Skill{
+		ID:                     cloned.ID,
+		Name:                   cloned.Name,
+		Version:                cloned.Version,
+		Description:            cloned.Description,
+		TriggerRules:           cloned.TriggerRules,
+		Instruction:            cloned.Instruction,
+		ReferenceRefs:          cloned.ReferenceRefs,
+		RequiredToolKinds:      cloned.RequiredToolKinds,
+		RequiredMCPServerRefs:  cloned.RequiredMCPServerRefs,
+		RequiredCapabilityRefs: cloned.RequiredCapabilityRefs,
+		Constraints:            cloned.Constraints,
+		Provenance:             cloned.Provenance,
+	}
 }

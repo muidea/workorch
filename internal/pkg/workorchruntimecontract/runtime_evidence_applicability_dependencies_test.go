@@ -24,13 +24,13 @@ func TestRuntimeEvidenceDependencyPairPreservesIndependentSnapshotsAndIdentity(t
 	if receiptHash == legacyHash {
 		t.Fatal("new dependency proof is not sealed in receipt identity")
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt)} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), genCloneRuntimeOperationReceipt(receipt)} {
 		copy.Evidence.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision = "caller-change"
 		if receipt.Evidence.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision != current.Entries[0].Revision {
 			t.Fatal("receipt copy aliases current observations")
 		}
 	}
-	for _, copy := range []EvidenceFact{cloneEvidenceFactRaw(fact), normalizeEvidenceFacts([]EvidenceFact{fact})[0]} {
+	for _, copy := range []EvidenceFact{genCloneEvidenceFact(fact), normalizeEvidenceFacts([]EvidenceFact{fact})[0]} {
 		copy.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision = "caller-change"
 		if fact.ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision != current.Entries[0].Revision {
 			t.Fatal("fact copy aliases current observations")
@@ -61,7 +61,7 @@ func TestRuntimeEvidenceDependencyPairPreservesIndependentSnapshotsAndIdentity(t
 		case "set_hash":
 			changed.Evidence.ApplicabilityDependencies.OwnerRevisionSet.SetHash = "other"
 		}
-		changedFact := cloneEvidenceFactRaw(fact)
+		changedFact := genCloneEvidenceFact(fact)
 		changedFact.ApplicabilityDependencies = CloneRuntimeEvidenceApplicabilityDependencies(changed.Evidence.ApplicabilityDependencies)
 		if StableRuntimeOperationReceiptHash(changed) == receiptHash || StableRuntimeEvidenceFactHash(changedFact) == factHash {
 			t.Fatalf("unsealed applicability body: %s", scenario)

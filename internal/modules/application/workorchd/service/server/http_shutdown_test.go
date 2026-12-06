@@ -16,13 +16,12 @@ import (
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func TestHTTPServerStreamReplayCancellationStillWaitsForRealReaderExit(t *testing.T) {
 	started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	state := newServerStateBase(Config{}, nil, applicationOperations{runOperations: runOperations{
-		listEventRecords: func(ctx context.Context, _, _ string, _ workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+		listEventRecords: func(ctx context.Context, _, _ string, _ projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 			close(started)
 			<-ctx.Done()
 			close(canceled)

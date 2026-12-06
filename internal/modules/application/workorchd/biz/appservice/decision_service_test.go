@@ -7,24 +7,19 @@ import (
 	"sync/atomic"
 	"testing"
 
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
-
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 type countingAppDecisionTicketRepository struct {
@@ -36,28 +31,28 @@ func newCountingAppDecisionTicketRepository() *countingAppDecisionTicketReposito
 	return &countingAppDecisionTicketRepository{base: memory.NewDecisionTicketRepository()}
 }
 
-func (r *countingAppDecisionTicketRepository) Create(ctx context.Context, item *decisionmodel.Ticket) error {
+func (r *countingAppDecisionTicketRepository) Create(ctx context.Context, item *governancemodel.Ticket) error {
 	return r.base.Create(ctx, item)
 }
 
-func (r *countingAppDecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*decisionmodel.Ticket, error) {
+func (r *countingAppDecisionTicketRepository) Get(ctx context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
 	r.getCount.Add(1)
 	return r.base.Get(ctx, id)
 }
 
-func (r *countingAppDecisionTicketRepository) List(ctx context.Context) ([]*decisionmodel.Ticket, error) {
+func (r *countingAppDecisionTicketRepository) List(ctx context.Context) ([]*governancemodel.Ticket, error) {
 	return r.base.List(ctx)
 }
 
-func (r *countingAppDecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*decisionmodel.Ticket, error) {
+func (r *countingAppDecisionTicketRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
 	return r.base.ListByRunID(ctx, runID)
 }
 
-func (r *countingAppDecisionTicketRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*decisionmodel.Ticket, error) {
+func (r *countingAppDecisionTicketRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
 	return r.base.ListByWorkspaceID(ctx, workspaceID)
 }
 
-func (r *countingAppDecisionTicketRepository) Update(ctx context.Context, item *decisionmodel.Ticket) error {
+func (r *countingAppDecisionTicketRepository) Update(ctx context.Context, item *governancemodel.Ticket) error {
 	return r.base.Update(ctx, item)
 }
 
@@ -74,11 +69,11 @@ func newCountingAppDecisionResolutionRepository() *countingAppDecisionResolution
 	return &countingAppDecisionResolutionRepository{base: memory.NewDecisionResolutionRepository()}
 }
 
-func (r *countingAppDecisionResolutionRepository) Create(ctx context.Context, item *decisionmodel.Resolution) error {
+func (r *countingAppDecisionResolutionRepository) Create(ctx context.Context, item *governancemodel.Resolution) error {
 	return r.base.Create(ctx, item)
 }
 
-func (r *countingAppDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func (r *countingAppDecisionResolutionRepository) GetByTicketID(ctx context.Context, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	r.getByTicketIDCount.Add(1)
 	return r.base.GetByTicketID(ctx, ticketID)
 }
@@ -108,28 +103,22 @@ func newCountingDecisionRuntimeSession(t *testing.T) (*runtimecore.Session, *cou
 		}
 		return nil, common.ErrNotFound
 	})
-	decisionModule := decisionmodule.New()
-	if err := decisionModule.Configure(decisionbiz.Dependencies{OwnerRepositories: appserviceTestDecisionOwnerRepositories(tickets, resolutions, memory.NewDecisionWorkspaceDeletionRepository()), EventHub: rawHub}); err != nil {
-		t.Fatalf("setup decision module: %v", err)
+	governanceModule := governancemodule.New()
+	if err := governanceModule.Configure(governancebiz.Dependencies{
+		DecisionOwner:        appserviceTestDecisionOwnerRepositories(tickets, resolutions),
+		ApprovalOwner:        appserviceTestApprovalOwnerRepositories(memory.NewApprovalRepository()),
+		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
+		EventHub:             rawHub,
+		LoadConfig:           disabledGovernanceTestConfig,
+	}); err != nil {
+		t.Fatalf("setup governance module: %v", err)
 	}
-	if err := decisionModule.Start(); err != nil {
-		t.Fatalf("run decision module: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := decisionModule.Stop(context.Background()); err != nil {
-			t.Errorf("teardown decision module: %v", err)
-		}
-	})
-	approvalModule := approvalmodule.New()
-	if err := approvalModule.Configure(approvalbiz.Dependencies{OwnerRepositories: appserviceTestApprovalOwnerRepositories(memory.NewApprovalRepository(), memory.NewApprovalWorkspaceDeletionRepository()), EventHub: rawHub}); err != nil {
-		t.Fatalf("setup approval module: %v", err)
-	}
-	if err := approvalModule.Start(); err != nil {
-		t.Fatalf("run approval module: %v", err)
+	if err := governanceModule.Start(); err != nil {
+		t.Fatalf("run governance module: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := approvalModule.Stop(context.Background()); err != nil {
-			t.Errorf("teardown approval module: %v", err)
+		if err := governanceModule.Stop(context.Background()); err != nil {
+			t.Errorf("teardown governance module: %v", err)
 		}
 	})
 
@@ -138,7 +127,6 @@ func newCountingDecisionRuntimeSession(t *testing.T) (*runtimecore.Session, *cou
 			CommandHub: rawHub,
 		},
 	})
-	startFocusedGovernanceModule(t, exports, rawHub)
 	session, err := NewRuntimeSessionFromExports(exports)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionFromExports: %v", err)
@@ -190,7 +178,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 	first := prepareDecisionRun(t, dataRoot, "ws-decision-page-a", "run-decision-page-a")
 	second := prepareDecisionRun(t, dataRoot, "ws-decision-page-b", "run-decision-page-b")
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, first.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"answer": "first decision payload"}),
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
@@ -215,7 +203,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		}
 	}
 
-	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, workorchquerycontract.RunResourcePageQuery{
+	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{
 		Limit: 1,
 	})
 	if err != nil {
@@ -232,7 +220,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("projected decision must hide raw context and retain safe resolution audit payload: %+v", page.Decisions[0])
 	}
 
-	next, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, workorchquerycontract.RunResourcePageQuery{
+	next, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{
 		CursorAfterID: page.NextCursorAfterID,
 		Limit:         1,
 	})
@@ -276,17 +264,17 @@ func TestListDecisionPageWithBackendScopesResolvedDuplicateTicketIDs(t *testing.
 		if err := exports.Repositories.Tickets.Update(scoped, ticket); err != nil {
 			t.Fatalf("update ticket %s/%s: %v", workspaceID, first.BlockingTicketID, err)
 		}
-		if err := exports.Repositories.Resolutions.Create(scoped, &decisionmodel.Resolution{
+		if err := exports.Repositories.Resolutions.Create(scoped, &governancemodel.Resolution{
 			ID:       common.ResolutionID("resolution-" + string(workspaceID)),
 			TicketID: common.TicketID(first.BlockingTicketID),
-			Type:     decisioncommon.ResolutionTypeProvideMissingInfo,
+			Type:     governancecommon.ResolutionTypeProvideMissingInfo,
 			Payload:  mustAppserviceGovernancePayload(t, map[string]any{"workspaceId": string(workspaceID)}),
 		}); err != nil {
 			t.Fatalf("create resolution %s/%s: %v", workspaceID, first.BlockingTicketID, err)
 		}
 	}
 
-	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, workorchquerycontract.RunResourcePageQuery{Limit: 10})
+	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListDecisionPageWithBackend: %v", err)
 	}
@@ -313,7 +301,7 @@ func TestReadDecisionWithBackendReturnsResolvedDecision(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-read", "run-decision-read")
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
@@ -325,7 +313,7 @@ func TestReadDecisionWithBackendReturnsResolvedDecision(t *testing.T) {
 	if item.ID != started.BlockingTicketID || item.State != "resolved" {
 		t.Fatalf("decision = %+v, want resolved decision", item)
 	}
-	if item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("resolutionType = %q, want provide_missing_info", item.ResolutionType)
 	}
 }
@@ -348,7 +336,7 @@ func TestDecisionOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 		t.Fatalf("new resolve session: %v", err)
 	}
 	if _, err := ResolveDecisionWithSession(wrongCtx, resolveSession, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("ResolveDecisionWithSession err = %v, want not found", err)
 	}
@@ -416,16 +404,16 @@ func TestResolveDecisionWithBackendReturnsResolvedDecision(t *testing.T) {
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-resolve", "run-decision-resolve")
 
 	item, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "tester"}),
 	})
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provide_missing_info", item)
 	}
-	wantResolutionID := "resolution-" + started.WorkspaceID + "-" + started.BlockingTicketID + "-" + decisioncommon.ResolutionTypeProvideMissingInfo
+	wantResolutionID := "resolution-" + started.WorkspaceID + "-" + started.BlockingTicketID + "-" + governancecommon.ResolutionTypeProvideMissingInfo
 	if item.ResolutionID != wantResolutionID {
 		t.Fatalf("resolutionID = %q, want %s", item.ResolutionID, wantResolutionID)
 	}
@@ -445,7 +433,7 @@ func TestResolveDecisionWithSessionWithoutScopeConflictsOnDuplicateFileTicket(t 
 	runID := common.RunID("run-duplicate-resolution")
 	oldCtx := common.ContextWithRuntimeWorkspaceID(ctx, "ws-duplicate-old")
 	currentCtx := common.ContextWithRuntimeWorkspaceID(ctx, "ws-duplicate-current")
-	if err := exports.Repositories.Tickets.Create(oldCtx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(oldCtx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: "ws-duplicate-old",
 		RunID:       runID,
@@ -455,15 +443,15 @@ func TestResolveDecisionWithSessionWithoutScopeConflictsOnDuplicateFileTicket(t 
 	}); err != nil {
 		t.Fatalf("create old ticket: %v", err)
 	}
-	if err := exports.Repositories.Resolutions.Create(oldCtx, &decisionmodel.Resolution{
+	if err := exports.Repositories.Resolutions.Create(oldCtx, &governancemodel.Resolution{
 		ID:       "resolution-ws-duplicate-old-ticket-duplicate-resolution-replan",
 		TicketID: ticketID,
-		Type:     decisioncommon.ResolutionTypeReplan,
+		Type:     governancecommon.ResolutionTypeReplan,
 		Payload:  mustAppserviceGovernancePayload(t, map[string]any{"operator": "old"}),
 	}); err != nil {
 		t.Fatalf("create old resolution: %v", err)
 	}
-	if err := exports.Repositories.Tickets.Create(currentCtx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(currentCtx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: "ws-duplicate-current",
 		RunID:       runID,
@@ -475,7 +463,7 @@ func TestResolveDecisionWithSessionWithoutScopeConflictsOnDuplicateFileTicket(t 
 	}
 
 	_, err = ResolveDecisionWithSession(context.Background(), session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "current"}),
 	})
 	if !errors.Is(err, common.ErrConflict) {
@@ -504,7 +492,7 @@ func TestResolveDecisionWithBackendNormalizesSemanticIntent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeReplan {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("decision = %+v, want resolved replan", item)
 	}
 	semantic, _ := item.ResolutionPayload.Object("governanceSemantic")
@@ -520,13 +508,13 @@ func TestResolveDecisionWithSessionSelectsContinuationCandidateFromApproveIntent
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-candidate-continue")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:           ticketID,
 		WorkspaceID:  common.WorkspaceID("ws-candidate-continue"),
 		RunID:        common.RunID("run-candidate-continue"),
 		StepID:       common.StepID("run-candidate-continue/step-1"),
 		Reason:       "execution target choice is missing",
-		DecisionKind: decisioncommon.ResolutionTypeProvideMissingInfo,
+		DecisionKind: governancecommon.ResolutionTypeProvideMissingInfo,
 		Question:     "Continue in the current workspace or provide another target?",
 		Context: mustAppserviceGovernancePayload(t, map[string]any{
 			"candidateValues": map[string]any{
@@ -544,7 +532,7 @@ func TestResolveDecisionWithSessionSelectsContinuationCandidateFromApproveIntent
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer":   "继续处理",
 			"operator": "tui",
@@ -553,7 +541,7 @@ func TestResolveDecisionWithSessionSelectsContinuationCandidateFromApproveIntent
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provide_missing_info", item)
 	}
 	executionTargetMode, _ := item.ResolutionPayload.String("executionTargetMode")
@@ -571,7 +559,7 @@ func TestResolveDecisionWithSessionRejectsInlineProviderConfigForProviderRecover
 	session, tickets, resolutions := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-provider-recovery")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-provider-recovery"),
 		RunID:       common.RunID("run-provider-recovery"),
@@ -590,7 +578,7 @@ func TestResolveDecisionWithSessionRejectsInlineProviderConfigForProviderRecover
 	}
 
 	_, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer": "provider = compatible\nbaseURL = https://api.example.com\napiKey = sk-secret\nmodel = model-a",
 		}),
@@ -614,7 +602,7 @@ func TestResolveDecisionWithSessionRejectsEmptyProvideMissingInfo(t *testing.T) 
 	session, tickets, resolutions := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-empty-provide-missing-info")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-empty-provide-missing-info"),
 		RunID:       common.RunID("run-empty-provide-missing-info"),
@@ -627,7 +615,7 @@ func TestResolveDecisionWithSessionRejectsEmptyProvideMissingInfo(t *testing.T) 
 	}
 
 	_, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer":   "/",
 			"operator": "tui",
@@ -652,7 +640,7 @@ func TestResolveDecisionWithSessionAllowsProviderRecoveryConfirmationWithoutSecr
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-provider-recovery-confirmed")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-provider-recovery-confirmed"),
 		RunID:       common.RunID("run-provider-recovery-confirmed"),
@@ -671,7 +659,7 @@ func TestResolveDecisionWithSessionAllowsProviderRecoveryConfirmationWithoutSecr
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer":   "已在系统配置中切换默认 LLM provider，继续执行",
 			"operator": "console",
@@ -680,7 +668,7 @@ func TestResolveDecisionWithSessionAllowsProviderRecoveryConfirmationWithoutSecr
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provider recovery confirmation", item)
 	}
 	recoveryAction, _ := item.ResolutionPayload.String("recoveryAction")
@@ -693,14 +681,14 @@ func TestResolveDecisionWithSessionConvertsProviderRecoveryReplanToRetry(t *test
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-provider-recovery-replan")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:                     ticketID,
 		WorkspaceID:            common.WorkspaceID("ws-provider-recovery-replan"),
 		RunID:                  common.RunID("run-provider-recovery-replan"),
 		StepID:                 common.StepID("run-provider-recovery-replan/step-1"),
 		Reason:                 "LLM provider retry attempts exhausted after 2 attempts",
 		Question:               "Fix or switch the LLM provider in system configuration first.",
-		AllowedRecoveryActions: []string{decisioncommon.ResolutionTypeProvideMissingInfo, decisioncommon.ResolutionTypeRejectCurrentPath},
+		AllowedRecoveryActions: []string{governancecommon.ResolutionTypeProvideMissingInfo, governancecommon.ResolutionTypeRejectCurrentPath},
 		Context: mustAppserviceGovernancePayload(t, map[string]any{
 			"failureClass":                                  "provider_timeout",
 			governancecore.DecisionContextKeyScope:          governancecore.DecisionContextScopeWorkorchRuntime,
@@ -713,16 +701,16 @@ func TestResolveDecisionWithSessionConvertsProviderRecoveryReplanToRetry(t *test
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "console"}),
 	})
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provider retry", item)
 	}
-	if value, _ := item.ResolutionPayload.String("requestedResolutionType"); value != decisioncommon.ResolutionTypeReplan {
+	if value, _ := item.ResolutionPayload.String("requestedResolutionType"); value != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("requestedResolutionType = %q, want replan", value)
 	}
 	if value, _ := item.ResolutionPayload.String("recoveryAction"); value != "retry_same_step" {
@@ -737,7 +725,7 @@ func TestResolveDecisionWithSessionAllowsTargetWorkspaceExternalDependencyConfig
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-target-workspace-test-config")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-target-workspace-test-config"),
 		RunID:       common.RunID("run-target-workspace-test-config"),
@@ -754,7 +742,7 @@ func TestResolveDecisionWithSessionAllowsTargetWorkspaceExternalDependencyConfig
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer": "provider = compatible\nbaseURL = https://api.example.com\napiKey = sk-secret\nmodel = model-a",
 		}),
@@ -762,7 +750,7 @@ func TestResolveDecisionWithSessionAllowsTargetWorkspaceExternalDependencyConfig
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want target workspace config accepted", item)
 	}
 	if answer, _ := item.ResolutionPayload.String("answer"); answer != "provider = compatible\nbaseURL = https://api.example.com\napiKey = sk-secret\nmodel = model-a" {
@@ -774,7 +762,7 @@ func TestResolveDecisionWithSessionInfersRepairExhaustionReplanFromContinueUnder
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-repair-exhaustion-continue")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-repair-exhaustion-continue"),
 		RunID:       common.RunID("run-repair-exhaustion-continue"),
@@ -800,7 +788,7 @@ func TestResolveDecisionWithSessionInfersRepairExhaustionReplanFromContinueUnder
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeReplan {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("decision = %+v, want resolved replan", item)
 	}
 	recoveryAction, _ := item.ResolutionPayload.String("recoveryAction")
@@ -813,7 +801,7 @@ func TestResolveDecisionWithSessionKeepsExplicitRepairExhaustionTerminateUnderRe
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-repair-exhaustion-terminate-replan-policy")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-repair-exhaustion-terminate-replan-policy"),
 		RunID:       common.RunID("run-repair-exhaustion-terminate-replan-policy"),
@@ -830,7 +818,7 @@ func TestResolveDecisionWithSessionKeepsExplicitRepairExhaustionTerminateUnderRe
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"recoveryAction": "terminate",
 			"operator":       "e2e",
@@ -839,7 +827,7 @@ func TestResolveDecisionWithSessionKeepsExplicitRepairExhaustionTerminateUnderRe
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeRejectCurrentPath {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeRejectCurrentPath {
 		t.Fatalf("decision = %+v, want resolved reject_current_path", item)
 	}
 	recoveryAction, _ := item.ResolutionPayload.String("recoveryAction")
@@ -852,7 +840,7 @@ func TestResolveDecisionWithSessionAllowsExplicitRepairExhaustionRecoveryAction(
 	session, tickets, _ := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 	ticketID := common.TicketID("ticket-repair-exhaustion-explicit")
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-repair-exhaustion-explicit"),
 		RunID:       common.RunID("run-repair-exhaustion-explicit"),
@@ -868,7 +856,7 @@ func TestResolveDecisionWithSessionAllowsExplicitRepairExhaustionRecoveryAction(
 	}
 
 	item, err := ResolveDecisionWithSession(ctx, session, string(ticketID), appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"recoveryAction":    "retry_same_step",
 			"resumeInstruction": "retry the failed verification after applying the clarified constraint",
@@ -878,7 +866,7 @@ func TestResolveDecisionWithSessionAllowsExplicitRepairExhaustionRecoveryAction(
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved explicit recovery action", item)
 	}
 }
@@ -890,14 +878,14 @@ func TestResolveDecisionWithSessionMapsRepairExhaustionReplanAndTerminate(t *tes
 		wantResolutionType string
 		wantAction         string
 	}{
-		{name: "replan", answer: "请重新规划修复路径", wantResolutionType: decisioncommon.ResolutionTypeReplan, wantAction: "replan"},
-		{name: "terminate", answer: "不继续，终止当前路径", wantResolutionType: decisioncommon.ResolutionTypeRejectCurrentPath, wantAction: "terminate"},
+		{name: "replan", answer: "请重新规划修复路径", wantResolutionType: governancecommon.ResolutionTypeReplan, wantAction: "replan"},
+		{name: "terminate", answer: "不继续，终止当前路径", wantResolutionType: governancecommon.ResolutionTypeRejectCurrentPath, wantAction: "terminate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session, tickets, _ := newCountingDecisionRuntimeSession(t)
 			ctx := context.Background()
 			ticketID := common.TicketID("ticket-repair-exhaustion-" + tc.name)
-			if err := tickets.Create(ctx, &decisionmodel.Ticket{
+			if err := tickets.Create(ctx, &governancemodel.Ticket{
 				ID:          ticketID,
 				WorkspaceID: common.WorkspaceID("ws-repair-exhaustion-" + tc.name),
 				RunID:       common.RunID("run-repair-exhaustion-" + tc.name),
@@ -934,7 +922,7 @@ func TestResolveDecisionWithSessionReusesReturnedEntitiesForResponse(t *testing.
 	session, tickets, resolutions := newCountingDecisionRuntimeSession(t)
 	ctx := context.Background()
 
-	if err := tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-app-return-loaded"),
 		WorkspaceID: common.WorkspaceID("ws-app-return-loaded"),
 		RunID:       common.RunID("run-app-return-loaded"),
@@ -948,14 +936,14 @@ func TestResolveDecisionWithSessionReusesReturnedEntitiesForResponse(t *testing.
 	resolutions.getByTicketIDCount.Store(0)
 
 	item, err := ResolveDecisionWithSession(ctx, session, "ticket-app-return-loaded", appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "tester"}),
 	})
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithSession: %v", err)
 	}
 	operator, _ := item.ResolutionPayload.String("operator")
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo || operator != "tester" {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo || operator != "tester" {
 		t.Fatalf("decision = %+v, want resolved response from returned entities", item)
 	}
 	if got := tickets.getCount.Load(); got != 3 {
@@ -971,16 +959,16 @@ func TestResolveDecisionWithBackendSupportsRejectCurrentPath(t *testing.T) {
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-reject", "run-decision-reject")
 
 	item, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeRejectCurrentPath,
+		ResolutionType:    governancecommon.ResolutionTypeRejectCurrentPath,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "tester", "reason": "not viable"}),
 	})
 	if err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
-	if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeRejectCurrentPath {
+	if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeRejectCurrentPath {
 		t.Fatalf("decision = %+v, want resolved reject_current_path", item)
 	}
-	wantResolutionID := "resolution-" + started.WorkspaceID + "-" + started.BlockingTicketID + "-" + decisioncommon.ResolutionTypeRejectCurrentPath
+	wantResolutionID := "resolution-" + started.WorkspaceID + "-" + started.BlockingTicketID + "-" + governancecommon.ResolutionTypeRejectCurrentPath
 	if item.ResolutionID != wantResolutionID {
 		t.Fatalf("resolutionID = %q, want %s", item.ResolutionID, wantResolutionID)
 	}
@@ -994,13 +982,13 @@ func TestResolveDecisionWithBackendReturnsConflictAfterResolution(t *testing.T) 
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-conflict", "run-decision-conflict")
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeRejectCurrentPath,
+		ResolutionType: governancecommon.ResolutionTypeRejectCurrentPath,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
 	}
@@ -1011,7 +999,7 @@ func TestResolveDecisionWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t 
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-idempotent", "run-decision-idempotent")
 	payload := mustAppserviceGovernancePayload(t, map[string]any{"operator": "idempotent-tester", "note": "retry-safe"})
 	first, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: payload,
 	})
 	if err != nil {
@@ -1022,7 +1010,7 @@ func TestResolveDecisionWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t 
 	}
 
 	second, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: payload,
 	})
 	if err != nil {
@@ -1037,14 +1025,14 @@ func TestResolveDecisionWithBackendReturnsConflictForDifferentPayloadAfterResolu
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-diffpayload", "run-decision-diffpayload")
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "first"}),
 	}); err != nil {
 		t.Fatalf("first ResolveDecisionWithBackend: %v", err)
 	}
 
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "second"}),
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict for payload mismatch", err)
@@ -1069,7 +1057,7 @@ func TestBatchResolveDecisionsWithBackendResolvesTicketsInRequestOrder(t *testin
 
 	items, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         []string{second.BlockingTicketID, first.BlockingTicketID},
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
 	})
 	if err != nil {
@@ -1080,7 +1068,7 @@ func TestBatchResolveDecisionsWithBackendResolvesTicketsInRequestOrder(t *testin
 	}
 	for _, item := range items {
 		operator, _ := item.ResolutionPayload.String("operator")
-		if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeReplan || operator != "batch-tester" {
+		if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeReplan || operator != "batch-tester" {
 			t.Fatalf("item = %+v, want resolved replan with payload", item)
 		}
 	}
@@ -1093,7 +1081,7 @@ func TestBatchResolveDecisionsWithSessionReusesReturnedEntitiesAfterPrevalidatio
 	for idx, ticketID := range []common.TicketID{"ticket-app-batch-a", "ticket-app-batch-b"} {
 		workspaceID := common.WorkspaceID(fmt.Sprintf("ws-app-batch-%d", idx))
 		runID := common.RunID(fmt.Sprintf("run-app-batch-%d", idx))
-		if err := tickets.Create(ctx, &decisionmodel.Ticket{
+		if err := tickets.Create(ctx, &governancemodel.Ticket{
 			ID:          ticketID,
 			WorkspaceID: workspaceID,
 			RunID:       runID,
@@ -1109,7 +1097,7 @@ func TestBatchResolveDecisionsWithSessionReusesReturnedEntitiesAfterPrevalidatio
 
 	items, err := BatchResolveDecisionsWithSession(ctx, session, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         []string{"ticket-app-batch-b", "ticket-app-batch-a"},
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
 	})
 	if err != nil {
@@ -1120,7 +1108,7 @@ func TestBatchResolveDecisionsWithSessionReusesReturnedEntitiesAfterPrevalidatio
 	}
 	for _, item := range items {
 		operator, _ := item.ResolutionPayload.String("operator")
-		if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeReplan || operator != "batch-tester" {
+		if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeReplan || operator != "batch-tester" {
 			t.Fatalf("item = %+v, want resolved replan response", item)
 		}
 	}
@@ -1138,7 +1126,7 @@ func TestBatchResolveDecisionsWithBackendRejectsDuplicateTicketIDs(t *testing.T)
 
 	if _, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:      []string{started.BlockingTicketID, started.BlockingTicketID},
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want invalid argument", err)
 	}
@@ -1152,7 +1140,7 @@ func TestBatchResolveDecisionsWithBackendAcceptsExactResponseLossDuplicate(t *te
 	// Its terminal owner state is a response-loss candidate; Decision owns the
 	// complete identity/payload comparison and returns the exact readback.
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
@@ -1160,7 +1148,7 @@ func TestBatchResolveDecisionsWithBackendAcceptsExactResponseLossDuplicate(t *te
 
 	items, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         []string{first.BlockingTicketID, second.BlockingTicketID},
-		ResolutionType:    decisioncommon.ResolutionTypeReplan,
+		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
 	})
 	if err != nil {
@@ -1194,14 +1182,14 @@ func TestBatchResolveDecisionsWithBackendReturnsConflictForDifferentPayloadInBat
 	// terminal retry; the earlier open target retains the historical sequential
 	// batch behavior and is already resolved.
 	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
-		ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
 	if _, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:      []string{first.BlockingTicketID, second.BlockingTicketID},
-		ResolutionType: decisioncommon.ResolutionTypeReplan,
+		ResolutionType: governancecommon.ResolutionTypeReplan,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
 	}
@@ -1209,7 +1197,7 @@ func TestBatchResolveDecisionsWithBackendReturnsConflictForDifferentPayloadInBat
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
-	if firstDecision.State != "resolved" || firstDecision.ResolutionType != decisioncommon.ResolutionTypeReplan {
+	if firstDecision.State != "resolved" || firstDecision.ResolutionType != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("first decision = %+v, want resolved with replan before owner duplicate conflict", firstDecision)
 	}
 }

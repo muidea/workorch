@@ -23,7 +23,7 @@ func referenceCoverageEvidenceProofsStableSort(values []CoverageEvidenceProof) [
 
 func assertProofStableSortReference(t testing.TB, values []CoverageEvidenceProof) {
 	t.Helper()
-	before := cloneRuntimeStateRawSlice(values, cloneCoverageEvidenceProofRaw)
+	before := cloneRuntimeStateRawSlice(values, genCloneCoverageEvidenceProof)
 	want := referenceCoverageEvidenceProofsStableSort(values)
 	got := NormalizeCoverageEvidenceProofs(values)
 	if !reflect.DeepEqual(got, want) {

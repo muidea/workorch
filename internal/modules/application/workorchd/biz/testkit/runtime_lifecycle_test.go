@@ -46,7 +46,7 @@ func TestPartialRealOwnerStartupRetainsRuntimeOnErrorAndPanic(t *testing.T) {
 				t.Fatalf("runtime=%v error=%v", runtime, err)
 			}
 			h := runtime.Exports().Infrastructure.CommandHub.(*runtimeHub)
-			if len(h.modules) != 17 || h.repos.Workspaces == nil {
+			if len(h.modules) != 12 || h.repos.Workspaces == nil {
 				t.Fatalf("partial startup ledger owners=%d repositories=%v", len(h.modules), h.repos.Workspaces != nil)
 			}
 			if err := runtime.Shutdown(ctx); err != nil {
@@ -75,7 +75,7 @@ func TestPartialRealOwnerStartRetainsAllConfiguredOwners(t *testing.T) {
 				t.Fatalf("runtime=%v error=%v", runtime, err)
 			}
 			h := runtime.Exports().Infrastructure.CommandHub.(*runtimeHub)
-			if len(h.modules) != 20 || fault.calls != 3 {
+			if len(h.modules) != 14 || fault.calls != 3 {
 				t.Fatalf("owners=%d File subscriptions=%d", len(h.modules), fault.calls)
 			}
 			if err := runtime.Shutdown(ctx); err != nil {
@@ -102,7 +102,7 @@ func TestRealRuntimeHubDrainTimeoutRetainsOwnersUntilActualHandlerExit(t *testin
 	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 	err := runtime.Shutdown(short)
 	cancel()
-	if !errors.Is(err, context.DeadlineExceeded) || len(h.modules) != 20 || h.repos.Workspaces == nil {
+	if !errors.Is(err, context.DeadlineExceeded) || len(h.modules) != 14 || h.repos.Workspaces == nil {
 		t.Fatalf("shutdown=%v owners=%d", err, len(h.modules))
 	}
 	close(release)

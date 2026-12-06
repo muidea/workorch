@@ -1,10 +1,10 @@
 package preparationcompiler
 
 import (
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/memoryselection"
 	"github.com/muidea/workorch/internal/pkg/runtimeprojection"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func applyRuntimeMemorySelectionBudget(candidates []*memorymodel.MemoryItem, evidence *runtimeprojection.MemorySelectionEvidence) ([]*memorymodel.MemoryItem, *runtimeprojection.MemorySelectionEvidence, error) {
@@ -19,8 +19,8 @@ func applyRuntimeMemorySelectionBudget(candidates []*memorymodel.MemoryItem, evi
 	evidence.SelectedMemoryIDs = memoryIDs(selection.Selected)
 	evidence.ExcludedMemoryIDs = memoryIDs(selection.Excluded)
 	evidence.RetrievedMemoryIDs = append([]string(nil), evidence.SelectedMemoryIDs...)
-	evidence.TypeQuota = append([]workorchmemorycontract.TypeQuotaEntry(nil), selection.TypeQuota...)
-	evidence.SelectionScores = append([]workorchmemorycontract.RecallSelectionScore(nil), selection.SelectionScores...)
+	evidence.TypeQuota = append([]workorchgovernancecontract.TypeQuotaEntry(nil), selection.TypeQuota...)
+	evidence.SelectionScores = append([]workorchgovernancecontract.RecallSelectionScore(nil), selection.SelectionScores...)
 	evidence.ContextBudget = selection.ContextBudget
 	evidence.SelectionPolicyVersion = memoryselection.RuntimeMemorySelectionPolicyVersion
 	evidence.RetrievedMemoryHits = make([]runtimeprojection.MemorySelectionHit, 0, len(selection.RetrievedHits))

@@ -205,7 +205,7 @@ func TestRestartTerminalPredecessorOwnerMainline(t *testing.T) {
 				resultRepository = &restartResultFailure{ResultRepository: results, failAlways: mode == "bounded-owner-failure"}
 			}
 			resultOwner := resultmodule.New()
-			if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(resultRepository, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+			if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(resultRepository, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 				t.Fatal(err)
 			}
 			if err := resultOwner.Start(); err != nil {

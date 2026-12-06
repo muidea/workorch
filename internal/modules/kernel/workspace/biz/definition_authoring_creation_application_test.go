@@ -10,7 +10,7 @@ import (
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestDefinitionAuthoringApplicationCreationRecoversFileOwner(t *testing.T) {
@@ -26,7 +26,7 @@ func TestDefinitionAuthoringApplicationCreationRecoversFileOwner(t *testing.T) {
 		owners.close()
 		t.Fatal(err)
 	}
-	request := workorchmanagementcontract.DefinitionAuthoringCreate{RequestID: "durable-create", Title: "任务", TemplateID: "template", Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "用户目标", ResourceRefs: []string{"input.txt"}}}
+	request := workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "durable-create", Title: "任务", TemplateID: "template", Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "用户目标", ResourceRefs: []string{"input.txt"}}}
 	view, err := application.CreateDefinitionAuthoringView(ctx, "file", root, request)
 	if err != nil || view.State != "draft" || view.Input == nil || view.Input.GoalText != "用户目标" {
 		owners.close()
@@ -43,7 +43,7 @@ func TestDefinitionAuthoringApplicationCreationRecoversFileOwner(t *testing.T) {
 	if err != nil || replay.WorkspaceID != view.WorkspaceID || replay.WorkspaceRevision != view.WorkspaceRevision || replay.InputHash != view.InputHash {
 		t.Fatalf("lost create response did not recover: %+v %v", replay, err)
 	}
-	save := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "save-edited", TemplateID: request.TemplateID, Input: *view.Input, ExpectedWorkspaceRevision: view.WorkspaceRevision, ExpectedInputHash: view.InputHash}
+	save := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "save-edited", TemplateID: request.TemplateID, Input: *view.Input, ExpectedWorkspaceRevision: view.WorkspaceRevision, ExpectedInputHash: view.InputHash}
 	save.Input.GoalText = "修订目标"
 	updated, err := application.SaveDefinitionAuthoringView(ctx, common.WorkspaceID(view.WorkspaceID), save)
 	if err != nil || updated.InputRevision != 2 || updated.InputHash == view.InputHash {
@@ -72,7 +72,7 @@ func TestDefinitionAuthoringApplicationCreationRecoversFileOwner(t *testing.T) {
 	if err != nil || len(items) != 1 {
 		t.Fatal("application created duplicate workspace")
 	}
-	newSave := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "save-successor", TemplateID: request.TemplateID, Input: *updated.Input, ExpectedWorkspaceRevision: updated.WorkspaceRevision, ExpectedInputHash: updated.InputHash}
+	newSave := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "save-successor", TemplateID: request.TemplateID, Input: *updated.Input, ExpectedWorkspaceRevision: updated.WorkspaceRevision, ExpectedInputHash: updated.InputHash}
 	newSave.Input.GoalText = "后续目标"
 	successor, err := application.SaveDefinitionAuthoringView(ctx, common.WorkspaceID(view.WorkspaceID), newSave)
 	if err != nil {
@@ -101,13 +101,13 @@ func TestDefinitionAuthoringApplicationTemplateDirectoryReplayAfterReopen(t *tes
 		t.Fatal(err)
 	}
 	application := &appbiz.Biz{Base: basebiz.New(appbiz.ModuleID, owners.hub, nil)}
-	create := workorchmanagementcontract.DefinitionAuthoringCreate{RequestID: "template-directory", Title: "任务", TemplateID: "a", Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "目标"}}
+	create := workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "template-directory", Title: "任务", TemplateID: "a", Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "目标"}}
 	view, err := application.CreateDefinitionAuthoringView(ctx, "file", root, create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	directory := filepath.Join(t.TempDir(), "delivery")
-	save := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "switch", TemplateID: "b", DeliverableDirectory: &directory, Input: *view.Input, ExpectedWorkspaceRevision: view.WorkspaceRevision, ExpectedInputHash: view.InputHash}
+	save := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "switch", TemplateID: "b", DeliverableDirectory: &directory, Input: *view.Input, ExpectedWorkspaceRevision: view.WorkspaceRevision, ExpectedInputHash: view.InputHash}
 	saved, err := application.SaveDefinitionAuthoringView(ctx, common.WorkspaceID(view.WorkspaceID), save)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestDefinitionAuthoringApplicationTemplateDirectoryReplayAfterReopen(t *tes
 		t.Fatal("恢复额外写入或丢失目录")
 	}
 	nextDirectory := filepath.Join(t.TempDir(), "next")
-	successor := workorchmanagementcontract.DefinitionAuthoringSave{RequestID: "directory-successor", TemplateID: "b", DeliverableDirectory: &nextDirectory, Input: *saved.Input, ExpectedWorkspaceRevision: saved.WorkspaceRevision, ExpectedInputHash: saved.InputHash}
+	successor := workorchdefinitioncontract.DefinitionAuthoringSave{RequestID: "directory-successor", TemplateID: "b", DeliverableDirectory: &nextDirectory, Input: *saved.Input, ExpectedWorkspaceRevision: saved.WorkspaceRevision, ExpectedInputHash: saved.InputHash}
 	next, err := application.SaveDefinitionAuthoringView(ctx, common.WorkspaceID(view.WorkspaceID), successor)
 	if err != nil || next.InputHash == saved.InputHash {
 		t.Fatalf("仅目录修订未形成新身份: %+v %v", next, err)

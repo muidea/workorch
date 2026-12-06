@@ -18,9 +18,8 @@ import (
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func runtimeCandidateCorrectionInputForProviderTest(manifestHash, path, alternative string) *llmmodels.RuntimeCandidateCorrectionInput {
@@ -1662,9 +1661,9 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 	skillInstruction := "typed skill instructions"
 	runtimeSkills, skillBudget, err := runtimecontract.SealRuntimeSkillContexts([]runtimecontract.RuntimeSkillContext{{
 		ID: "skill-1", Instruction: skillInstruction,
-		Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: "skill-1", Instruction: skillInstruction}),
+		Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: "skill-1", Instruction: skillInstruction}),
 		},
 	}})
 	if err != nil {
@@ -2370,9 +2369,9 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 	skillInstruction := "manifest-scoped-skill-marker"
 	runtimeSkills, skillBudget, err := runtimecontract.SealRuntimeSkillContexts([]runtimecontract.RuntimeSkillContext{{
 		ID: "skill-run-scale", Instruction: skillInstruction,
-		Provenance: workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: "skill-run-scale", Instruction: skillInstruction}),
+		Provenance: workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: "skill-run-scale", Instruction: skillInstruction}),
 		},
 	}})
 	if err != nil {
@@ -2412,12 +2411,12 @@ func TestRuntimeProviderRequestProjectsManifestScopedC3AtRunScale(t *testing.T) 
 				EffectScope: runtimecontract.RuntimeEffectWorkspaceDurable, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
 			}},
 			Memories: []runtimecontract.RuntimeMemoryContext{{ID: "memory-run-scale", MemoryType: "fact", Content: "manifest-scoped-memory-marker"}},
-			MemorySelection: &workorchmemorycontract.RecallSelectionEvidence{
+			MemorySelection: &workorchgovernancecontract.RecallSelectionEvidence{
 				Policy: "test-selection", Status: "selected", CandidateMemoryIDs: []common.MemoryID{"memory-run-scale"},
 				SelectedMemoryIDs: []common.MemoryID{"memory-run-scale"}, RetrievedMemoryIDs: []common.MemoryID{"memory-run-scale"},
-				SelectionScores:     []workorchmemorycontract.RecallSelectionScore{{ID: "memory-run-scale", Score: 1, Reason: "selected"}},
-				RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: "memory-run-scale", Summary: "manifest-scoped-memory-marker"}},
-				ContextBudget:       workorchmemorycontract.RecallContextBudget{MaxItems: 1, MaxBytes: 4096, MaxEstimatedTokens: 1024, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
+				SelectionScores:     []workorchgovernancecontract.RecallSelectionScore{{ID: "memory-run-scale", Score: 1, Reason: "selected"}},
+				RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "memory-run-scale", Summary: "manifest-scoped-memory-marker"}},
+				ContextBudget:       workorchgovernancecontract.RecallContextBudget{MaxItems: 1, MaxBytes: 4096, MaxEstimatedTokens: 1024, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
 			},
 			EvidencePolicies: []runtimecontract.RuntimeEvidencePolicy{{ID: "unrelated-shell-policy", AppliesTo: runtimecontract.StepKindShellCommand, Description: "nonmanifest-shell-policy"}},
 		},

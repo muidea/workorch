@@ -16,7 +16,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func seedPreparationResourceEligible(t *testing.T, owners *fileDefinitionAdmissionOwners, directory, content string) *workspace.Workspace {
@@ -87,7 +87,7 @@ func TestPreparationResourceProductionOriginalBytesReopenAndNoReplay(t *testing.
 			var calls atomic.Int32
 			installPreparationReadFixtures(t, owners, w.ID, "miss", &calls, nil)
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if err != nil {
 				t.Fatal(err)
@@ -182,7 +182,7 @@ func TestPreparationResourceMaterialAtomicCutsAndDrift(t *testing.T) {
 				owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 2, persistFirst: scenario == "reply_lost"}
 			}
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			_, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if scenario == "revision_drift" && err != nil || scenario != "revision_drift" && err == nil {
 				t.Fatal("unexpected CAS outcome", err)

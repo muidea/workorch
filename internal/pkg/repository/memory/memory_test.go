@@ -3,19 +3,17 @@ package memory
 import (
 	"context"
 	"errors"
-	"testing"
-
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
+	"testing"
 )
 
 func mustMemoryStepPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -266,7 +264,7 @@ func TestMemoryGovernanceRepositoriesRequireScopedLookupForDuplicateWorkspaceLoc
 	approvals := NewApprovalRepository()
 	for _, workspaceID := range []common.WorkspaceID{"ws-gov-a", "ws-gov-b"} {
 		scoped := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-		if err := tickets.Create(scoped, &decisionmodel.Ticket{
+		if err := tickets.Create(scoped, &governancemodel.Ticket{
 			ID:          "ticket-shared",
 			WorkspaceID: workspaceID,
 			RunID:       "run-001",
@@ -275,14 +273,14 @@ func TestMemoryGovernanceRepositoriesRequireScopedLookupForDuplicateWorkspaceLoc
 		}); err != nil {
 			t.Fatalf("create ticket %s: %v", workspaceID, err)
 		}
-		if err := resolutions.Create(scoped, &decisionmodel.Resolution{
+		if err := resolutions.Create(scoped, &governancemodel.Resolution{
 			ID:       common.ResolutionID("resolution-" + workspaceID),
 			TicketID: "ticket-shared",
 			Type:     "accepted",
 		}); err != nil {
 			t.Fatalf("create resolution %s: %v", workspaceID, err)
 		}
-		if err := approvals.Create(scoped, &approvalmodel.Approval{
+		if err := approvals.Create(scoped, &governancemodel.Approval{
 			ID:          "approval-shared",
 			WorkspaceID: workspaceID,
 			RunID:       "run-001",
@@ -336,7 +334,7 @@ func TestMemoryApprovalRepositoryScopesDuplicateIDsByWorkspaceAndRun(t *testing.
 		approvalID  = common.ApprovalID("approval-shared-across-runs")
 	)
 	for _, runID := range []common.RunID{"run-approval-a", "run-approval-b"} {
-		if err := repo.Create(ctx, &approvalmodel.Approval{
+		if err := repo.Create(ctx, &governancemodel.Approval{
 			ID: approvalID, WorkspaceID: workspaceID, RunID: runID,
 			State: common.ApprovalStatePending, Reason: "run-scoped approval",
 		}); err != nil {
@@ -432,7 +430,7 @@ func TestMemoryWorkspaceLocalRepositoriesRequireScopedLookup(t *testing.T) {
 	if _, err := events.Get(ctx, "event-shared"); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("unscoped duplicate event get err = %v, want conflict", err)
 	}
-	if _, err := events.List(ctx, workorchquerycontract.EventRecordQuery{RunID: "run-shared"}); !errors.Is(err, common.ErrConflict) {
+	if _, err := events.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: "run-shared"}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("unscoped duplicate event run list err = %v, want conflict", err)
 	}
 
@@ -444,7 +442,7 @@ func TestMemoryWorkspaceLocalRepositoriesRequireScopedLookup(t *testing.T) {
 	if goal.WorkspaceID != "ws-local-b" {
 		t.Fatalf("scoped goal workspace = %q, want ws-local-b", goal.WorkspaceID)
 	}
-	eventItems, err := events.List(scoped, workorchquerycontract.EventRecordQuery{RunID: "run-shared"})
+	eventItems, err := events.List(scoped, workorchprojectioncontract.EventRecordQuery{RunID: "run-shared"})
 	if err != nil {
 		t.Fatalf("scoped event list: %v", err)
 	}
@@ -471,7 +469,7 @@ func TestEventRecordRepositoryFailsClosedOnCorruptPersistedOccurredAt(t *testing
 	if _, err := repo.Get(ctx, record.ID); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("Get corrupt OccurredAt error = %v, want conflict", err)
 	}
-	if _, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{}); !errors.Is(err, common.ErrConflict) {
+	if _, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("List corrupt OccurredAt error = %v, want conflict", err)
 	}
 }

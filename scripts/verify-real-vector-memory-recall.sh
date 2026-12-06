@@ -13,7 +13,7 @@ export GOCACHE
 
 echo "=== Memory Owner recall and Runtime bootstrap verification ==="
 
-go test ./internal/modules/blocks/memory/... -count=1
+go test ./internal/modules/blocks/catalog/... -count=1
 go test ./internal/modules/application/workorchd/biz/appservice/activationports \
   -run 'TestSelectedWorkspaceMemoryItems(LoadsDefaultProviderOnlyForImplicitSelection|ReadsExplicitIDsWithWorkspaceScope|SkipsSemanticRecallForEmptyOwnerInventory)$' \
   -count=1

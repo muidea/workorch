@@ -5,13 +5,11 @@ import (
 	"errors"
 	"testing"
 
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func TestSelectedWorkspaceMemoryItemsLoadsDefaultProviderOnlyForImplicitSelection(t *testing.T) {
@@ -50,7 +48,7 @@ func TestSelectedWorkspaceMemoryItemsReadsExplicitIDsWithWorkspaceScope(t *testi
 	defer runtime.Shutdown(ctx)
 	exports := testRuntimeExports(runtime)
 	workspaceID := common.WorkspaceID("ws-memory-selection-scope")
-	if err := exports.Repositories.MemoryItems.Create(ctx, &memorymodel.MemoryItem{ID: "memory-selection-scope", WorkspaceID: workspaceID, Summary: "scoped memory", Visibility: "llm"}); err != nil {
+	if err := exports.Repositories.MemoryItems.Create(ctx, &catalogmodel.MemoryItem{ID: "memory-selection-scope", WorkspaceID: workspaceID, Summary: "scoped memory", Visibility: "llm"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -121,7 +119,7 @@ func TestSelectWorkspaceExecutionSkillsAutoSelectsRepositorySkill(t *testing.T) 
 		}
 	})
 	exports := testRuntimeExports(runtime)
-	if err := exports.Repositories.Skills.Create(ctx, registrySelectionSkill(&skillmodel.Skill{
+	if err := exports.Repositories.Skills.Create(ctx, registrySelectionSkill(&catalogmodel.Skill{
 		ID:           "skill-auto-runports",
 		Name:         "Auto Runports Skill",
 		Version:      "v1",
@@ -136,7 +134,7 @@ func TestSelectWorkspaceExecutionSkillsAutoSelectsRepositorySkill(t *testing.T) 
 		WorkspaceID: "ws-auto-runports",
 		Goal:        &workspacemodel.Goal{Text: "complete auto runports verification"},
 		DoD:         &workspacemodel.DoD{Items: []string{"auto runports evidence"}},
-		Soul:        &soulmodel.Soul{AllowedSkillRefs: []string{"skill-auto-runports"}},
+		Soul:        &catalogmodel.Soul{AllowedSkillRefs: []string{"skill-auto-runports"}},
 	})
 	if err != nil {
 		t.Fatalf("SelectWorkspaceExecutionSkills: %v", err)
@@ -158,7 +156,7 @@ func TestSelectWorkspaceExecutionSkillsResolvesExplicitRepositorySkill(t *testin
 		}
 	})
 	exports := testRuntimeExports(runtime)
-	if err := exports.Repositories.Skills.Create(ctx, registrySelectionSkill(&skillmodel.Skill{
+	if err := exports.Repositories.Skills.Create(ctx, registrySelectionSkill(&catalogmodel.Skill{
 		ID: "skill-explicit-runports", Name: "Explicit Runports Skill", Version: "v1", Instruction: "Use the explicit owner EventHub port.",
 	})); err != nil {
 		t.Fatalf("seed skill: %v", err)
@@ -180,10 +178,10 @@ func TestSelectWorkspaceExecutionSkillsResolvesExplicitRepositorySkill(t *testin
 	}
 }
 
-func registrySelectionSkill(item *skillmodel.Skill) *skillmodel.Skill {
-	item.Provenance = workorchskillcontract.Provenance{
-		Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-		ContentHash: workorchskillcontract.StableContentHash(item.Content()),
+func registrySelectionSkill(item *catalogmodel.Skill) *catalogmodel.Skill {
+	item.Provenance = workorchgovernancecontract.Provenance{
+		Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+		ContentHash: workorchgovernancecontract.StableContentHash(item.Content()),
 	}
 	return item
 }

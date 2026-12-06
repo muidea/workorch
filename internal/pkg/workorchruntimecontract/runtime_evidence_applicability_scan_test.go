@@ -10,51 +10,58 @@ import (
 	"testing"
 )
 
-func compareApplicabilityScan(t testing.TB, fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, cutoffs []string) {
+func compareApplicabilityScan(t testing.TB, fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, cutoffs []string) {
 	t.Helper()
-	before := cloneEvidenceFactRaw(fact)
+	before := genCloneEvidenceFact(fact)
+	beforePool := CloneRuntimeOwnerRevisionSetPool(pool)
 	beforeObservations := CloneRuntimeEvidenceApplicabilityObservations(observations)
 	for _, cutoff := range cutoffs {
 		got := []bool{
-			RuntimeEvidenceHasStaleApplicability(fact, observations, cutoff),
-			RuntimeEvidenceHasObservedCurrentApplicability(fact, observations, cutoff),
-			RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, observations, cutoff),
+			RuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
+			RuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
+			RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, cutoff),
 		}
 		want := []bool{
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, observations, cutoff),
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedCurrentApplicability(fact, observations, cutoff),
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, observations, cutoff),
+			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
+			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
+			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, cutoff),
 		}
 		for _, fence := range []string{"", "generation-a", "generation-b"} {
-			got = append(got, RuntimeEvidenceHasFreshApplicability(fact, observations, cutoff, fence))
-			want = append(want, referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, observations, cutoff, fence))
+			got = append(got, RuntimeEvidenceHasFreshApplicability(fact, pool, observations, cutoff, fence))
+			want = append(want, referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, observations, cutoff, fence))
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("cutoff %q: predicates %v != original %v", cutoff, got, want)
 		}
 	}
-	if !reflect.DeepEqual(before, fact) || !reflect.DeepEqual(beforeObservations, observations) {
+	if !reflect.DeepEqual(before, fact) || !reflect.DeepEqual(beforePool, pool) || !reflect.DeepEqual(beforeObservations, observations) {
 		t.Fatal("query changed original input")
 	}
 }
 
-func applicabilityScanFixture() (EvidenceFact, RuntimeEvidenceApplicabilityObservation) {
+func applicabilityScanFixture() (EvidenceFact, []RuntimeOwnerRevisionSetPoolEntry, RuntimeEvidenceApplicabilityObservation) {
 	fact := historicalEffectPurposeFixture()
 	fact.ApplicabilityDependencies.PurposeRef = ""
 	fact.ApplicabilityDependencies.OwnerModuleID = ""
 	fact.ApplicabilityDependencies.OperationKind = ""
 	fact.ApplicabilityDependencies.OwnerContractRef = ""
+	set := *CloneRuntimeOwnerRevisionSet(&fact.ApplicabilityDependencies.OwnerRevisionSet)
+	digest := StableRuntimeOwnerRevisionSetPoolDigest(set)
+	idx := 0
+	pool := []RuntimeOwnerRevisionSetPoolEntry{{Digest: digest, RevisionSet: set}}
 	observation := RuntimeEvidenceApplicabilityObservation{
-		Request:             RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2", ReconciliationRequestHash: "generation-a"},
-		CurrentDependencies: CloneRuntimeOwnerRevisionSet(&fact.ApplicabilityDependencies.OwnerRevisionSet),
+		Request:               RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2", ReconciliationRequestHash: "generation-a"},
+		DependenciesPoolIndex: &idx,
+		DependenciesDigest:    digest,
 	}
-	return fact, observation
+	return fact, pool, observation
 }
 
 func TestEvidenceApplicabilitySingleScanIndependentOracle(t *testing.T) {
-	fact, observation := applicabilityScanFixture()
+	fact, basePool, observation := applicabilityScanFixture()
 	for _, name := range []string{"current", "nil", "empty", "duplicate", "missing", "nil-dependencies", "changed-revision", "wrong-hash", "wrong-id", "future-stale", "past-stale", "another-generation", "invalid-set", "other-definition", "raw-whitespace"} {
 		t.Run(name, func(t *testing.T) {
+			pool := CloneRuntimeOwnerRevisionSetPool(basePool)
 			values := []RuntimeEvidenceApplicabilityObservation{observation.CloneRaw()}
 			switch name {
 			case "nil":
@@ -64,19 +71,21 @@ func TestEvidenceApplicabilitySingleScanIndependentOracle(t *testing.T) {
 			case "duplicate":
 				values = append(values, observation.CloneRaw())
 			case "missing":
-				values[0].Missing, values[0].CurrentDependencies = true, nil
+				values[0].Missing, values[0].DependenciesPoolIndex, values[0].DependenciesDigest = true, nil, ""
 			case "nil-dependencies":
-				values[0].CurrentDependencies = nil
+				values[0].DependenciesPoolIndex, values[0].DependenciesDigest = nil, ""
 			case "changed-revision":
-				values[0].CurrentDependencies.Entries[0].Revision += "-changed"
-				*values[0].CurrentDependencies = values[0].CurrentDependencies.WithHash()
+				pool[0].RevisionSet.Entries[0].Revision += "-changed"
+				pool[0].RevisionSet = pool[0].RevisionSet.WithHash()
+				pool[0].Digest = StableRuntimeOwnerRevisionSetPoolDigest(pool[0].RevisionSet)
+				values[0].DependenciesDigest = pool[0].Digest
 			case "wrong-hash":
 				values[0].Request.SourceEvidenceHash = "different-source"
 			case "wrong-id":
 				values[0].Request.SourceEvidenceID = "another-workspace-evidence"
 			case "future-stale", "past-stale":
 				stale := observation.CloneRaw()
-				stale.Missing, stale.CurrentDependencies = true, nil
+				stale.Missing, stale.DependenciesPoolIndex, stale.DependenciesDigest = true, nil, ""
 				stale.Request.EvidenceRevision = "3"
 				if name == "past-stale" {
 					stale.Request.EvidenceRevision = "1"
@@ -85,17 +94,23 @@ func TestEvidenceApplicabilitySingleScanIndependentOracle(t *testing.T) {
 			case "another-generation":
 				values[0].Request.ReconciliationRequestHash = "generation-b"
 			case "invalid-set":
-				values[0].CurrentDependencies.SetHash = "invalid"
+				pool[0].RevisionSet.SetHash = "invalid"
+				pool[0].Digest = StableRuntimeOwnerRevisionSetPoolDigest(pool[0].RevisionSet)
+				values[0].DependenciesDigest = pool[0].Digest
 			case "other-definition":
-				values[0].CurrentDependencies.DefinitionRevision = "other-definition"
-				*values[0].CurrentDependencies = values[0].CurrentDependencies.WithHash()
+				pool[0].RevisionSet.DefinitionRevision = "other-definition"
+				pool[0].RevisionSet = pool[0].RevisionSet.WithHash()
+				pool[0].Digest = StableRuntimeOwnerRevisionSetPoolDigest(pool[0].RevisionSet)
+				values[0].DependenciesDigest = pool[0].Digest
 			case "raw-whitespace":
-				values[0].CurrentDependencies.Entries[0].Revision += " "
+				pool[0].RevisionSet.Entries[0].Revision += " "
+				pool[0].Digest = StableRuntimeOwnerRevisionSetPoolDigest(pool[0].RevisionSet)
+				values[0].DependenciesDigest = pool[0].Digest
 			}
-			for _, f := range []EvidenceFact{fact, {ID: fact.ID}, cloneEvidenceFactRaw(fact)} {
-				compareApplicabilityScan(t, f, values, []string{"", "1", "2", "3"})
+			for _, f := range []EvidenceFact{fact, {ID: fact.ID}, genCloneEvidenceFact(fact)} {
+				compareApplicabilityScan(t, f, pool, values, []string{"", "1", "2", "3"})
 				slices.Reverse(values)
-				compareApplicabilityScan(t, f, values, []string{"", "1", "2", "3"})
+				compareApplicabilityScan(t, f, pool, values, []string{"", "1", "2", "3"})
 			}
 			// JSON reload and repeat are ordinary cold queries, not a retained
 			// PASS result. Same evidence ID with changed raw bytes cannot hit.
@@ -104,30 +119,30 @@ func TestEvidenceApplicabilitySingleScanIndependentOracle(t *testing.T) {
 			if err := json.Unmarshal(body, &loaded); err != nil {
 				t.Fatal(err)
 			}
-			compareApplicabilityScan(t, fact, loaded, []string{"", "2"})
-			changed := cloneEvidenceFactRaw(fact)
+			compareApplicabilityScan(t, fact, pool, loaded, []string{"", "2"})
+			changed := genCloneEvidenceFact(fact)
 			changed.SourceRef = "same-id raw drift"
-			compareApplicabilityScan(t, changed, loaded, []string{"", "2"})
-			compareApplicabilityScan(t, fact, loaded, []string{"", "2"})
+			compareApplicabilityScan(t, changed, pool, loaded, []string{"", "2"})
+			compareApplicabilityScan(t, fact, pool, loaded, []string{"", "2"})
 		})
 	}
 }
 
 func TestEvidenceApplicabilitySingleScanPreservesStaleAndFreshFences(t *testing.T) {
-	fact, current := applicabilityScanFixture()
+	fact, pool, current := applicabilityScanFixture()
 	stale := current.CloneRaw()
 	stale.Request.EvidenceRevision = "1"
-	stale.CurrentDependencies = nil
+	stale.DependenciesPoolIndex, stale.DependenciesDigest = nil, ""
 	stale.Missing = true
 	values := []RuntimeEvidenceApplicabilityObservation{current, stale, current}
-	if !RuntimeEvidenceHasStaleApplicability(fact, values, "2") || RuntimeEvidenceHasObservedCurrentApplicability(fact, values, "2") ||
-		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, values, "2") || RuntimeEvidenceHasFreshApplicability(fact, values, "2", "generation-a") {
+	if !RuntimeEvidenceHasStaleApplicability(fact, pool, values, "2") || RuntimeEvidenceHasObservedCurrentApplicability(fact, pool, values, "2") ||
+		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "2") || RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-a") {
 		t.Fatal("byte restoration or repeated query revived stale evidence")
 	}
 	values = []RuntimeEvidenceApplicabilityObservation{current}
-	if !RuntimeEvidenceHasFreshApplicability(fact, values, "2", "generation-a") || !RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, values, "2") ||
-		RuntimeEvidenceHasFreshApplicability(fact, values, "2", "generation-b") || RuntimeEvidenceHasFreshApplicability(fact, values, "3", "generation-a") ||
-		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, values, "") {
+	if !RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-a") || !RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "2") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-b") || RuntimeEvidenceHasFreshApplicability(fact, pool, values, "3", "generation-a") ||
+		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "") {
 		t.Fatal("current query lost exact revision/reconciliation fence")
 	}
 }
@@ -155,10 +170,10 @@ func TestEvidenceApplicabilitySingleScanReadOnlyArchive(t *testing.T) {
 		facts := run.RuntimeState.Facts
 		all := append(append([]EvidenceFact(nil), facts.Evidence.Accepted...), facts.Evidence.Rejected...)
 		for _, fact := range all {
-			compareApplicabilityScan(t, fact, facts.EvidenceApplicabilityObservations, []string{"", fact.Revision, facts.EvidenceRevision})
-			changed := cloneEvidenceFactRaw(fact)
+			compareApplicabilityScan(t, fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, []string{"", fact.Revision, facts.EvidenceRevision})
+			changed := genCloneEvidenceFact(fact)
 			changed.SourceRef += "same-id drift"
-			compareApplicabilityScan(t, changed, facts.EvidenceApplicabilityObservations, []string{facts.EvidenceRevision})
+			compareApplicabilityScan(t, changed, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, []string{facts.EvidenceRevision})
 		}
 	}
 	after, err := os.ReadFile(path)
@@ -168,7 +183,7 @@ func TestEvidenceApplicabilitySingleScanReadOnlyArchive(t *testing.T) {
 }
 
 func BenchmarkEvidenceApplicabilitySingleScan(b *testing.B) {
-	fact, observation := applicabilityScanFixture()
+	fact, pool, observation := applicabilityScanFixture()
 	for _, size := range []int{1, 32, 512} {
 		observations := make([]RuntimeEvidenceApplicabilityObservation, size)
 		for i := range observations {
@@ -180,9 +195,9 @@ func BenchmarkEvidenceApplicabilitySingleScan(b *testing.B) {
 				for b.Loop() {
 					var got bool
 					if original {
-						got = referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, observations, "2")
+						got = referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, "2")
 					} else {
-						got = RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, observations, "2")
+						got = RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, "2")
 					}
 					if !got {
 						b.Fatal("current fixture rejected")
@@ -194,10 +209,10 @@ func BenchmarkEvidenceApplicabilitySingleScan(b *testing.B) {
 }
 
 func TestEvidenceApplicabilityRevisionWithoutConsumerDoesNotExpandFact(t *testing.T) {
-	fact, observation := applicabilityScanFixture()
+	fact, pool, observation := applicabilityScanFixture()
 	values := []RuntimeEvidenceApplicabilityObservation{observation}
 	allocations := testing.AllocsPerRun(20, func() {
-		if RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, values, "3") {
+		if RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "3") {
 			t.Fatal("earlier observation supplied exact-revision proof")
 		}
 	})
@@ -211,7 +226,7 @@ func FuzzEvidenceApplicabilitySingleScanOracle(f *testing.F) {
 		f.Add(selector, "source 原文\r\n", "2", "generation-a")
 	}
 	f.Fuzz(func(t *testing.T, selector uint8, raw, cutoff, generation string) {
-		fact, observation := applicabilityScanFixture()
+		fact, pool, observation := applicabilityScanFixture()
 		values := []RuntimeEvidenceApplicabilityObservation{observation.CloneRaw(), observation.CloneRaw()}
 		switch selector % 8 {
 		case 0:
@@ -223,17 +238,21 @@ func FuzzEvidenceApplicabilitySingleScanOracle(f *testing.F) {
 		case 3:
 			values[0].Request.ReconciliationRequestHash = raw
 		case 4:
-			values[0].CurrentDependencies.Entries[0].Revision = raw
-			*values[0].CurrentDependencies = values[0].CurrentDependencies.WithHash()
+			pool[0].RevisionSet.Entries[0].Revision = raw
+			pool[0].RevisionSet = pool[0].RevisionSet.WithHash()
+			pool[0].Digest = StableRuntimeOwnerRevisionSetPoolDigest(pool[0].RevisionSet)
+			values[0].DependenciesDigest = pool[0].Digest
+			values[1].DependenciesDigest = pool[0].Digest
 		case 5:
-			values[0].CurrentDependencies = nil
+			values[0].DependenciesPoolIndex = nil
+			values[0].DependenciesDigest = ""
 		case 6:
-			values[0].CurrentDependencies.SetHash = raw
+			pool[0].RevisionSet.SetHash = raw
 		case 7:
 			fact.ApplicabilityDependencies = nil
 		}
-		compareApplicabilityScan(t, fact, values, []string{cutoff})
-		if RuntimeEvidenceHasFreshApplicability(fact, values, cutoff, generation) != referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, values, cutoff, generation) {
+		compareApplicabilityScan(t, fact, pool, values, []string{cutoff})
+		if RuntimeEvidenceHasFreshApplicability(fact, pool, values, cutoff, generation) != referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, values, cutoff, generation) {
 			t.Fatal("arbitrary source/fence changed fresh proof")
 		}
 	})

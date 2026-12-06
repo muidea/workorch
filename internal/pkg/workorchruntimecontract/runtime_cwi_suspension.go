@@ -44,12 +44,12 @@ type RuntimeCWISuspendedConsumer struct {
 func (s RuntimeCWISuspension) Active() bool { return s.ResumedEvidenceRevision == "" }
 
 func (s RuntimeCWISuspension) CloneRaw() RuntimeCWISuspension {
-	s.FrozenFocus = cloneCoverageFocusRaw(s.FrozenFocus)
-	s.Repair = cloneRuntimeRepairLedgerRaw(s.Repair)
-	s.RepairDirective = cloneRuntimeStateRawPointer(s.RepairDirective, cloneRuntimeRepairDirectiveRaw)
-	s.Failure = cloneRuntimeStateRawPointer(s.Failure, cloneFailureFactRaw)
-	s.FrozenPrerequisites = cloneRuntimeStateRawSlice(s.FrozenPrerequisites, cloneRuntimePrerequisiteRaw)
-	s.FrozenObservations = cloneRuntimeStateRawSlice(s.FrozenObservations, cloneRuntimePrerequisiteObservationRaw)
+	s.FrozenFocus = genCloneCoverageFocus(s.FrozenFocus)
+	s.Repair = genCloneRuntimeRepairLedger(s.Repair)
+	s.RepairDirective = cloneRuntimeStateRawPointer(s.RepairDirective, genCloneRuntimeRepairDirective)
+	s.Failure = cloneRuntimeStateRawPointer(s.Failure, genCloneFailureFact)
+	s.FrozenPrerequisites = cloneRuntimeStateRawSlice(s.FrozenPrerequisites, genCloneRuntimePrerequisite)
+	s.FrozenObservations = cloneRuntimeStateRawSlice(s.FrozenObservations, genCloneRuntimePrerequisiteObservation)
 	s.Consumers = cloneRuntimeStateRawSlice(s.Consumers, func(c RuntimeCWISuspendedConsumer) RuntimeCWISuspendedConsumer {
 		c.ResumeBinding = cloneRuntimeStateRawPointer(c.ResumeBinding, func(v RuntimeCWIBindingRef) RuntimeCWIBindingRef { return v })
 		return c
@@ -104,7 +104,7 @@ func RuntimeCWIReopenHasOwnerSource(facts RuntimeFacts, reconciliation RuntimeCW
 			continue
 		}
 		for _, fact := range facts.Evidence.Accepted {
-			if fact.ID == o.Request.SourceEvidenceID && fact.Kind == EvidenceKindValidation && containsStringValue(fact.BindingRefs, cause.PreviousBindingRef.BindingID) && RuntimeEvidenceHasStaleApplicability(fact, []RuntimeEvidenceApplicabilityObservation{o}, o.Request.EvidenceRevision) {
+			if fact.ID == o.Request.SourceEvidenceID && fact.Kind == EvidenceKindValidation && containsStringValue(fact.BindingRefs, cause.PreviousBindingRef.BindingID) && RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, []RuntimeEvidenceApplicabilityObservation{o}, o.Request.EvidenceRevision) {
 				return true
 			}
 		}
@@ -307,7 +307,7 @@ func ValidateRuntimeCWISuspensionSources(facts RuntimeFacts, completed []Runtime
 							selected = selected || proof.EvidenceFactID == fact.ID && proof.EvidenceFactHash == StableRuntimeEvidenceFactHash(fact) && proof.CoverageWorkItemID == c.PredecessorID
 						}
 						if selected && fact.ApplicabilityDependencies != nil && fact.Kind == EvidenceKindValidation && containsStringValue(fact.BindingRefs, b.ID) && !EvidenceRevisionAfter(fact.Revision, c.ResumeEvidenceRevision) &&
-							RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityObservations[:c.ResumeObservationCount], c.ResumeEvidenceRevision, facts.EvidenceApplicabilityObservations[c.ResumeObservationCount-1].Request.ReconciliationRequestHash) {
+							RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations[:c.ResumeObservationCount], c.ResumeEvidenceRevision, facts.EvidenceApplicabilityObservations[c.ResumeObservationCount-1].Request.ReconciliationRequestHash) {
 							proofFound = true
 						}
 					}

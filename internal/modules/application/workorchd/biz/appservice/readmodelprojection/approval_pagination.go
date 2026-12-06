@@ -3,11 +3,11 @@ package readmodelprojection
 import (
 	"strings"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func pageApprovals(items []*approvalmodel.Approval, query workorchquerycontract.RunResourcePageQuery) ([]*approvalmodel.Approval, int, string, string, bool) {
+func pageApprovals(items []*governancemodel.Approval, query workorchprojectioncontract.RunResourcePageQuery) ([]*governancemodel.Approval, int, string, string, bool) {
 	query = query.Normalized(approvalPageLimit, maxApprovalPageLimit)
 	limit := query.Limit
 	items = orderedApprovalsForGovernancePage(items)

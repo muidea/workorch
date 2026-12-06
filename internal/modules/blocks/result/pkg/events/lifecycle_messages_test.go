@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -32,11 +31,11 @@ func TestCanonicalResultMaterialHashNormalizesReferenceSetsAndDetectsDrift(t *te
 		WorkspaceID: "ws-1", RunID: "run-1", GoalID: "goal-1", DoDID: "dod-1", Summary: "done",
 		EvidenceRefs: []string{" evidence-b ", "evidence-a", "evidence-a"},
 		ArtifactRefs: []common.ArtifactID{" artifact-b ", "artifact-a", "artifact-a"},
-		SummaryDetail: workorchresultcontract.ResultSummary{
+		SummaryDetail: runtimecontract.ResultSummary{
 			EvidenceRefs: []string{" evidence-b ", "evidence-a", "evidence-a"},
 			ArtifactRefs: []common.ArtifactID{"artifact-b", "artifact-a"},
 		},
-		DoDAssessment: workorchresultcontract.DoDAssessment{GoalCoverage: &workorchresultcontract.DoDCoverage{Items: []workorchresultcontract.DoDCoverageItem{{
+		DoDAssessment: runtimecontract.DoDAssessment{GoalCoverage: &runtimecontract.DoDCoverage{Items: []runtimecontract.DoDCoverageItem{{
 			EvidenceRefs: []string{"evidence-b", "evidence-a"}, ArtifactRefs: []common.ArtifactID{"artifact-b", "artifact-a"},
 		}}}},
 	}

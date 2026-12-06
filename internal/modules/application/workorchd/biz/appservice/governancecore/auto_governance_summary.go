@@ -6,7 +6,6 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func LatestAutoGovernanceSummary(
@@ -20,7 +19,7 @@ func LatestAutoGovernanceSummary(
 	if traces == nil || itemType == "" || itemID == "" {
 		return nil, nil
 	}
-	list, err := traces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	list, err := traces.List(ctx, projectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		ItemType:    itemType,

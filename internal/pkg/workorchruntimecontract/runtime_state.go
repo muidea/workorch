@@ -261,7 +261,7 @@ func (r RuntimeCandidateAttemptRecord) Clone() RuntimeCandidateAttemptRecord {
 		r.Proposal = &proposal
 	}
 	r.Feasibilities = cloneRuntimeCandidateFeasibilities(r.Feasibilities)
-	r.FeasibilityCatalogs = cloneRuntimeStateRawSlice(r.FeasibilityCatalogs, cloneRuntimeOperationAdmissibilityRaw)
+	r.FeasibilityCatalogs = cloneRuntimeStateRawSlice(r.FeasibilityCatalogs, genCloneRuntimeOperationAdmissibility)
 	conformances := make([]RuntimeCandidateConformanceRecord, 0, len(r.Conformances))
 	for _, value := range r.Conformances {
 		conformances = append(conformances, value.Clone())
@@ -307,6 +307,8 @@ func (r RuntimeCandidateAttemptRecord) Clone() RuntimeCandidateAttemptRecord {
 // Field order places immutable, sealed, and append-only ledgers first and
 // per-transition volatile state last so streaming SHA-256 prefix checkpoints
 // preserve unmodified multi-megabyte prefixes across incremental mutations.
+//
+//workorch:gen value_ops
 type RuntimeStateRecord struct {
 	Definition RuntimeDefinitionContext
 	// CoverageProofLineage is the aggregate-local SM-2 receipt-to-reseal audit
@@ -435,7 +437,7 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 	changedFactsRecovery := diff.FactsRecovery
 	changedFactsResources := diff.FactsResources()
 	changedFactsEvidenceRev := diff.FactsEvidenceRevision
-	changedFactsObs := diff.FactsEvidenceApplicabilityObservations
+	changedFactsObs := diff.FactsEvidenceApplicabilityObservations || diff.FactsEvidenceApplicabilityDependencyPool
 	changedFactsCore := diff.FactsCore()
 
 	if changedResultFeedbackVersion {
@@ -481,7 +483,7 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 		}
 	}
 	if changedFactsObs || changedFactsEvidence || changedFactsEvidenceRev || changedFactsScope || changedFactsDefinitionRev || changedOperationReceipts || changedReconciliation ||
-		(changedStateRevision && (previous == nil || r.StateRevision < previous.StateRevision || len(r.Facts.EvidenceApplicabilityObservations) != len(previous.Facts.EvidenceApplicabilityObservations))) {
+		(changedStateRevision && (previous == nil || r.StateRevision < previous.StateRevision || len(r.Facts.EvidenceApplicabilityObservations) != len(previous.Facts.EvidenceApplicabilityObservations) || len(r.Facts.EvidenceApplicabilityDependencyPool) != len(previous.Facts.EvidenceApplicabilityDependencyPool))) {
 		if err := validateRuntimeEvidenceApplicabilityObservationTransition(r.Facts, r.OperationReceipts, r.StateRevision, r.Reconciliation, previous); err != nil {
 			return fmt.Errorf("runtime state evidence applicability: %w", err)
 		}
@@ -500,8 +502,11 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 	}
 	obsPrefixUnchanged := previous != nil &&
 		len(r.Facts.EvidenceApplicabilityObservations) >= len(previous.Facts.EvidenceApplicabilityObservations) &&
+		len(r.Facts.EvidenceApplicabilityDependencyPool) >= len(previous.Facts.EvidenceApplicabilityDependencyPool) &&
 		(len(previous.Facts.EvidenceApplicabilityObservations) == 0 ||
-			runtimeRawEqual(r.Facts.EvidenceApplicabilityObservations[:len(previous.Facts.EvidenceApplicabilityObservations)], previous.Facts.EvidenceApplicabilityObservations))
+			runtimeRawEqual(r.Facts.EvidenceApplicabilityObservations[:len(previous.Facts.EvidenceApplicabilityObservations)], previous.Facts.EvidenceApplicabilityObservations)) &&
+		(len(previous.Facts.EvidenceApplicabilityDependencyPool) == 0 ||
+			runtimeRawEqual(r.Facts.EvidenceApplicabilityDependencyPool[:len(previous.Facts.EvidenceApplicabilityDependencyPool)], previous.Facts.EvidenceApplicabilityDependencyPool))
 	if changedActiveDispatch || changedCompletedDispatches || changedFactsSeed || changedFactsDefFocuses || (changedFactsObs && !obsPrefixUnchanged) {
 		if err := validateRuntimeAssessmentAuthoritySourcesInSession(r.Facts, r.ActiveDispatch, r.CompletedDispatches, semanticSession); err != nil {
 			return fmt.Errorf("runtime state assessment authority: %w", err)
@@ -1484,7 +1489,7 @@ func runtimeCandidateAttemptByNumber(values []RuntimeCandidateAttemptRecord, att
 }
 
 func (r RuntimeStateRecord) Clone() RuntimeStateRecord {
-	return cloneRuntimeStateRecordRaw(r)
+	return r.CloneRaw()
 }
 
 func cloneRuntimeCandidateFeasibilities(values []RuntimeCandidateFeasibilityRecord) []RuntimeCandidateFeasibilityRecord {

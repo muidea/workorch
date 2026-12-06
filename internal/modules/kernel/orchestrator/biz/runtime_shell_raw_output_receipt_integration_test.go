@@ -21,7 +21,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -217,13 +217,9 @@ func TestRuntimeShellRawOutputQueryPairsPersistedReceiptAuthority(t *testing.T) 
 		}
 	})
 	command := shellevents.QueryRuntimeValidationRawOutputCommand{WorkspaceID: request.WorkspaceID, RunID: request.RunID, DispatchID: request.DispatchID, OperationID: request.Operation.ID, ExecutionKey: request.Execution.ExecutionKey, Fence: request.Execution.Fence, SourceReceiptHash: runtimecontract.StableRuntimeOperationReceiptHash(receipt), StageID: stageID, Stream: "stdout"}
-	if err := receipts.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, owner.handleRuntimeValidationOutput); err != nil {
-		t.Fatal(err)
-	}
+	workorchdeps.RegisterOrchestratorReadView(hub, owner.ReadView())
 	t.Cleanup(func() {
-		if err := receipts.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput); err != nil {
-			t.Error(err)
-		}
+		workorchdeps.UnregisterOrchestratorReadView(hub)
 	})
 	read := func(c shellevents.QueryRuntimeValidationRawOutputCommand) (shellevents.QueryRuntimeValidationRawOutputResult, error) {
 		selector := orchestratorevents.QueryRuntimeValidationOutputCommand{
@@ -323,7 +319,7 @@ func TestRuntimeShellRawOutputQueryPairsPersistedReceiptAuthority(t *testing.T) 
 		t.Fatal("conflicting receipt changed persisted before-image")
 	}
 	assertRead()
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{WorkspaceID: request.WorkspaceID, DeletionID: "raw-read-retirement", DeletionGeneration: 1, DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent/raw-read", RunDrainingRevision: 1}
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{WorkspaceID: request.WorkspaceID, DeletionID: "raw-read-retirement", DeletionGeneration: 1, DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent/raw-read", RunDrainingRevision: 1}
 	deletion, err := reduceWorkspaceDeletionInternalEvent(nil, workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventQuiescingStarted, Intent: intent, GateID: orchestratorevents.StableWorkspaceRuntimeQuiescingGateID(intent)}, "2026-10-12T00:00:00Z")
 	if err != nil {
 		t.Fatal(err)

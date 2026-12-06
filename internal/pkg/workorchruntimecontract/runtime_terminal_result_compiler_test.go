@@ -8,7 +8,6 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 )
 
 func terminalResultCompilerSource() RuntimeStateRecord {
@@ -181,8 +180,8 @@ func TestRuntimeTerminalResultMaterialRawClonePreservesNilEmptyAndNestedValues(t
 	material := RuntimeTerminalResultMaterial{
 		WorkspaceID: "workspace", RunID: "run", GoalID: "goal", DoDID: "dod", Summary: "summary",
 		EvidenceRefs: []string{}, ArtifactRefs: []common.ArtifactID{},
-		DoDAssessment: workorchresultcontract.DoDAssessment{Items: []workorchresultcontract.DoDAssessmentItem{{EvidenceRefs: []string{}}}, GoalCoverage: &workorchresultcontract.DoDCoverage{Items: []workorchresultcontract.DoDCoverageItem{{ArtifactRefs: []common.ArtifactID{"artifact"}}}}},
-		SummaryDetail: workorchresultcontract.ResultSummary{
+		DoDAssessment: DoDAssessment{Items: []DoDAssessmentItem{{EvidenceRefs: []string{}}}, GoalCoverage: &DoDCoverage{Items: []DoDCoverageItem{{ArtifactRefs: []common.ArtifactID{"artifact"}}}}},
+		SummaryDetail: ResultSummary{
 			KnownLimitations: []string{}, Diagnostics: workorcheventpayload.Payload{Fields: []workorcheventpayload.Field{{Name: "raw", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: []workorcheventpayload.Value{{Kind: workorcheventpayload.ValueObject, Object: []workorcheventpayload.Field{{Name: "text", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueString, String: "  原始文本  "}}}}}}}}},
 		},
 	}

@@ -1,14 +1,12 @@
 package readmodelprojection
 
 import (
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -31,12 +29,12 @@ type RunSnapshotModelInput struct {
 	LLMUsageEventRecords  []*eventstreammodel.EventRecord
 	LLMUsageLoaded        bool
 	LLMUsageLimited       bool
-	MemoryRecallTraces    []*memorymodel.MemoryRecallTrace
+	MemoryRecallTraces    []*catalogmodel.MemoryRecallTrace
 	Decisions             []projectioncontract.Decision
-	SelectedTicket        *decisionmodel.Ticket
-	SelectedResolution    *decisionmodel.Resolution
+	SelectedTicket        *governancemodel.Ticket
+	SelectedResolution    *governancemodel.Resolution
 	Approvals             []projectioncontract.Approval
-	SelectedApproval      *approvalmodel.Approval
-	MCPCapabilities       []*mcpmodel.Capability
+	SelectedApproval      *governancemodel.Approval
+	MCPCapabilities       []*catalogmodel.Capability
 	PublishedEvents       []eventstreamevents.EventRecordData
 }

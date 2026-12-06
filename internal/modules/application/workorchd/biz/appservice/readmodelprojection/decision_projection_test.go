@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -20,7 +20,7 @@ func mustProjectionPayload(t *testing.T, input map[string]any) workorcheventpayl
 }
 
 func TestMapDecisionProjectsFailureRecoveryFields(t *testing.T) {
-	item := &decisionmodel.Ticket{
+	item := &governancemodel.Ticket{
 		ID:                     "ticket-runtime-recovery",
 		WorkspaceID:            "ws-runtime-recovery",
 		RunID:                  "run-runtime-recovery",
@@ -57,7 +57,7 @@ func TestMapDecisionProjectsFailureRecoveryFields(t *testing.T) {
 }
 
 func TestMapDecisionFallsBackToContextRecoveryFields(t *testing.T) {
-	item := &decisionmodel.Ticket{
+	item := &governancemodel.Ticket{
 		ID:          "ticket-runtime-recovery-context",
 		WorkspaceID: "ws-runtime-recovery-context",
 		RunID:       "run-runtime-recovery-context",
@@ -80,8 +80,8 @@ func TestMapDecisionFallsBackToContextRecoveryFields(t *testing.T) {
 }
 
 func TestMapDecisionProjectsRuntimeDefinitionClarificationWithoutLoss(t *testing.T) {
-	binding := &decisionmodel.DefinitionClarificationBinding{
-		Class: decisionmodel.DefinitionClarificationRuntime, OpenBindingHash: "open-binding", RequiredActionKind: "revise_definition_and_restart",
+	binding := &governancemodel.DefinitionClarificationBinding{
+		Class: governancemodel.DefinitionClarificationRuntime, OpenBindingHash: "open-binding", RequiredActionKind: "revise_definition_and_restart",
 		ViolationOrGapCode: "implicit_one_of", CanonicalSignatureVersion: "gap-v1", CanonicalSignature: "safe-signature", CanonicalSignatureHash: "signature-hash",
 		OffendingRefs: []string{"dod:item-1", "goal:goal-1"}, DefinitionRevision: "definition-old", StartupInputHash: "startup-old",
 		AuthoritySnapshotID: "authority-1", ClarificationDispatchID: "clarification-dispatch-1", FocusRef: "focus-1",
@@ -90,13 +90,13 @@ func TestMapDecisionProjectsRuntimeDefinitionClarificationWithoutLoss(t *testing
 		ReplacementIntentID: "replacement-1", ReplacementIntentHash: "replacement-hash",
 		SuccessorDefinitionRevision: "definition-new", SuccessorStartupInputHash: "startup-new",
 	}
-	got := mapDecision(&decisionmodel.Ticket{ID: "ticket-definition", DefinitionClarification: binding}, nil, nil)
+	got := mapDecision(&governancemodel.Ticket{ID: "ticket-definition", DefinitionClarification: binding}, nil, nil)
 	if got.DefinitionClarification == nil {
 		t.Fatal("definition clarification projection is nil")
 	}
 	projected := got.DefinitionClarification
 	want := &projectioncontract.DefinitionClarification{
-		Class: string(decisionmodel.DefinitionClarificationRuntime), BindingState: "replacement_intent_bound",
+		Class: string(governancemodel.DefinitionClarificationRuntime), BindingState: "replacement_intent_bound",
 		OpenBindingHash: "open-binding", RequiredAction: "revise_definition_and_restart",
 		ViolationOrGapCode: "implicit_one_of", CanonicalSignatureVersion: "gap-v1",
 		CanonicalSignature: "safe-signature", CanonicalSignatureHash: "signature-hash",
@@ -122,10 +122,10 @@ func TestMapDecisionProjectsRuntimeDefinitionClarificationWithoutLoss(t *testing
 }
 
 func TestMapDecisionProjectsPreSealDefinitionClarificationBindingState(t *testing.T) {
-	got := mapDecision(&decisionmodel.Ticket{
+	got := mapDecision(&governancemodel.Ticket{
 		ID: "ticket-pre-seal",
-		DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{
-			Class:                 decisionmodel.DefinitionClarificationWorkspacePreSeal,
+		DefinitionClarification: &governancemodel.DefinitionClarificationBinding{
+			Class:                 governancemodel.DefinitionClarificationWorkspacePreSeal,
 			RequiredActionKind:    "revise_definition",
 			CandidateID:           "candidate-1",
 			CandidateRevision:     3,
@@ -139,7 +139,7 @@ func TestMapDecisionProjectsPreSealDefinitionClarificationBindingState(t *testin
 		},
 	}, nil, nil)
 	binding := got.DefinitionClarification
-	if binding == nil || binding.Class != string(decisionmodel.DefinitionClarificationWorkspacePreSeal) ||
+	if binding == nil || binding.Class != string(governancemodel.DefinitionClarificationWorkspacePreSeal) ||
 		binding.BindingState != "admission_bound" || binding.CandidateID != "candidate-1" ||
 		binding.CandidateRevision != 3 || binding.CandidateHash != "candidate-hash" ||
 		binding.RequiredAction != "revise_definition" || binding.DefinitionRevision != "definition-new" ||

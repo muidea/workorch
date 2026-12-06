@@ -17,7 +17,7 @@ func (c RuntimeResultCloseout) ValidateRaw() error {
 
 // CloneRaw 保全原始材料及 nil/empty 身份，不执行规范化或重新派生 hash。
 func (c RuntimeResultCloseout) CloneRaw() RuntimeResultCloseout {
-	c.OriginalDiagnostic = cloneRuntimeStateRawPointer(c.OriginalDiagnostic, cloneRuntimeOriginalDiagnosticRaw)
+	c.OriginalDiagnostic = cloneRuntimeStateRawPointer(c.OriginalDiagnostic, genCloneRuntimeOriginalDiagnostic)
 	c.SourceObligations = cloneRuntimeStateRawPointer(c.SourceObligations, func(value RuntimeSourceObligationInventory) RuntimeSourceObligationInventory { return value.Clone() })
 	c.RequirementOutcomes = cloneRuntimeStateRawSlice(c.RequirementOutcomes, func(value RuntimeRequirementOutcome) RuntimeRequirementOutcome {
 		value.MissingEvidenceKinds = cloneRuntimeStateRawSlice(value.MissingEvidenceKinds, func(item string) string { return item })
@@ -42,14 +42,14 @@ func (c RuntimeResultCloseout) CloneRaw() RuntimeResultCloseout {
 	c.KnownLimitations = cloneRuntimeStateRawSlice(c.KnownLimitations, func(item string) string { return item })
 	c.SatisfiedCoverageWorkItemIDs = cloneRuntimeStateRawSlice(c.SatisfiedCoverageWorkItemIDs, func(item common.CoverageWorkItemID) common.CoverageWorkItemID { return item })
 	c.UnsatisfiedCoverageWorkItemIDs = cloneRuntimeStateRawSlice(c.UnsatisfiedCoverageWorkItemIDs, func(item common.CoverageWorkItemID) common.CoverageWorkItemID { return item })
-	c.Gaps = cloneRuntimeStateRawSlice(c.Gaps, cloneRuntimeAssessmentGapRaw)
+	c.Gaps = cloneRuntimeStateRawSlice(c.Gaps, genCloneRuntimeAssessmentGap)
 	c.MissingEvidenceKinds = cloneRuntimeStateRawSlice(c.MissingEvidenceKinds, func(item string) string { return item })
 	c.TargetRefs = cloneRuntimeStateRawSlice(c.TargetRefs, func(item string) string { return item })
 	c.EvidenceRefs = cloneRuntimeStateRawSlice(c.EvidenceRefs, func(item string) string { return item })
 	c.ArtifactRefs = cloneRuntimeStateRawSlice(c.ArtifactRefs, func(item common.ArtifactID) common.ArtifactID { return item })
 	c.OperationOutcomes = cloneRuntimeStateRawSlice(c.OperationOutcomes, func(item RuntimeOperationCloseout) RuntimeOperationCloseout { return item })
-	c.RecoveryPolicy = cloneRuntimeRecoveryPolicyRaw(c.RecoveryPolicy)
-	c.RecoveryLedger = cloneRuntimeRecoveryLedgerRaw(c.RecoveryLedger)
+	c.RecoveryPolicy = genCloneRuntimeRecoveryPolicy(c.RecoveryPolicy)
+	c.RecoveryLedger = genCloneRuntimeRecoveryLedger(c.RecoveryLedger)
 	return c
 }
 
@@ -63,5 +63,5 @@ func (a RuntimeDeliveryAcknowledgement) ValidateRaw() error {
 
 // CloneRaw 复制 owner 实际持久化的材料，不用当前 Runtime 状态替换历史回执。
 func (a RuntimeDeliveryAcknowledgement) CloneRaw() RuntimeDeliveryAcknowledgement {
-	return cloneRuntimeDeliveryAcknowledgementRaw(a)
+	return genCloneRuntimeDeliveryAcknowledgement(a)
 }

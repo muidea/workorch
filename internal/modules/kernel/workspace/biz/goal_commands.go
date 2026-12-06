@@ -84,24 +84,25 @@ func (m *Biz) executeGoalCommand(ctx context.Context, ev magicevent.Event) (work
 			return workspaceCommandResponse{}, err
 		}
 		return workspaceCommandResponse{Goal: workspacemodel.CloneGoal(item)}, nil
-	case workspaceevents.TopicWorkspaceCommandListGoalsByWS:
-		cmd, ok := ev.Data().(workspaceevents.ListGoalsByWorkspaceCommand)
-		if !ok || cmd.WorkspaceID == "" || m.goals == nil {
-			return workspaceCommandResponse{}, common.ErrInvalidArgument
-		}
-		scopedCtx, err := common.BindRuntimeWorkspaceContext(ctx, cmd.WorkspaceID)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		items, _, visible, err := m.readVisibleWorkspaceFormalDefinitions(scopedCtx, cmd.WorkspaceID, true, false)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		if !visible {
-			return workspaceCommandResponse{Goals: []*workspacemodel.Goal{}}, nil
-		}
-		return workspaceCommandResponse{Goals: workspacemodel.CloneGoals(items)}, nil
 	default:
 		return workspaceCommandResponse{}, common.ErrInvalidArgument
 	}
+}
+
+func (m *Biz) listGoalsByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspacemodel.Goal, error) {
+	if m == nil || workspaceID == "" || m.goals == nil || ctx == nil {
+		return nil, common.ErrInvalidArgument
+	}
+	scopedCtx, err := common.BindRuntimeWorkspaceContext(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	items, _, visible, err := m.readVisibleWorkspaceFormalDefinitions(scopedCtx, workspaceID, true, false)
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return []*workspacemodel.Goal{}, nil
+	}
+	return workspacemodel.CloneGoals(items), nil
 }

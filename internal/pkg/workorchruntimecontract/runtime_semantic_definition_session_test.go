@@ -108,7 +108,7 @@ func TestSemanticDefinitionSessionFullOracleAndRawIsolation(t *testing.T) {
 	if len(session.definitionSources) != 1 {
 		t.Fatal("same complete raw Definition source was not reused")
 	}
-	saved := cloneRuntimeStateRawSlice(focuses, cloneRuntimeDefinitionFocusRaw)
+	saved := cloneRuntimeStateRawSlice(focuses, genCloneRuntimeDefinitionFocus)
 	focuses[0].AssessmentText = "same seed/hash; different original criterion"
 	got := validateRuntimeSemanticManifestDefinitionInSession(m, seed, focuses, session)
 	want := referenceSemanticManifestDefinitionGate(m, seed, focuses)

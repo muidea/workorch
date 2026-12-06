@@ -17,7 +17,7 @@ func TestValidationFailureTargetRejectionPersistsWithoutPartialAuthority(t *test
 	if err := json.Unmarshal(raw, &loaded); err != nil || !SameValidationFailureDiagnostic(&d, &loaded) || hash != StableRuntimeValidationFailureObservationDiagnosticHash(loaded, []string{"scope"}) {
 		t.Fatal("rejection lost on reload", err)
 	}
-	copy := cloneValidationFailureDiagnosticRaw(d)
+	copy := genCloneValidationFailureDiagnostic(d)
 	copy.TargetRejection.CandidateCount++
 	if d.TargetRejection.CandidateCount != 17 || hash == StableRuntimeValidationFailureObservationDiagnosticHash(copy, []string{"scope"}) {
 		t.Fatal("rejection not isolated/hash-bound")
@@ -110,7 +110,7 @@ func TestValidationFailureLocationsSurviveSanitizationHashAndValidate(t *testing
 		t.Fatalf("valid failure locations rejected: %v", err)
 	}
 	fbHash := StableRuntimeFeedbackHash(fb)
-	fbChanged := cloneRuntimeFeedbackRaw(fb)
+	fbChanged := genCloneRuntimeFeedback(fb)
 	fbChanged.OriginalDiagnostic.ValidationDiagnostic.FailureLocations[0].Line++
 	if StableRuntimeFeedbackHash(fbChanged) == fbHash {
 		t.Fatal("feedback hash ignored FailureLocations change")

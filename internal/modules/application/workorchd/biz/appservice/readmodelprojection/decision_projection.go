@@ -4,11 +4,11 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func mapDecision(item *decisionmodel.Ticket, resolution *decisionmodel.Resolution, autoGovernance *projectioncontract.AutoGovernanceSummary) projectioncontract.Decision {
+func mapDecision(item *governancemodel.Ticket, resolution *governancemodel.Resolution, autoGovernance *projectioncontract.AutoGovernanceSummary) projectioncontract.Decision {
 	if item == nil {
 		return projectioncontract.Decision{}
 	}
@@ -43,16 +43,16 @@ func mapDecision(item *decisionmodel.Ticket, resolution *decisionmodel.Resolutio
 	return ret
 }
 
-func mapDefinitionClarification(item *decisionmodel.DefinitionClarificationBinding) *projectioncontract.DefinitionClarification {
+func mapDefinitionClarification(item *governancemodel.DefinitionClarificationBinding) *projectioncontract.DefinitionClarification {
 	if item == nil {
 		return nil
 	}
 	bindingState := "open"
 	if item.ResolutionID != "" {
 		switch item.Class {
-		case decisionmodel.DefinitionClarificationWorkspacePreSeal:
+		case governancemodel.DefinitionClarificationWorkspacePreSeal:
 			bindingState = "admission_bound"
-		case decisionmodel.DefinitionClarificationRuntime:
+		case governancemodel.DefinitionClarificationRuntime:
 			bindingState = "replacement_intent_bound"
 		default:
 			bindingState = "resolved"

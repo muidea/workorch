@@ -3,20 +3,22 @@ package workorchrepo
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	fileRepo "github.com/muidea/workorch/internal/pkg/repository/file"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestWorkspaceDeletionMaterialCleanerExactReplayAndCrashCut(t *testing.T) {
+func TestWorkspaceDeletionMaterialCleanerRejectsInvalidScopes(t *testing.T) {
 	dataRoot := t.TempDir()
 	first := NewWorkspaceScopedFileRepositorySet(dataRoot)
 	target, scope := workspaceDeletionMaterialFixture(t, "ws-cleanup-target", "/tmp/workorch-cleanup-target", "/tmp/workorch-internal-target")
@@ -32,11 +34,8 @@ func TestWorkspaceDeletionMaterialCleanerExactReplayAndCrashCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeOtherIndex := workspaceIndexEntryForTest(t, first, other.ID)
-	bound, err := common.BindRuntimeWorkspaceContext(context.Background(), target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	beforeTargetIndex := workspaceIndexEntryForTest(t, first, target.ID)
+
 	rejected := []struct {
 		name        string
 		scope       repository.WorkspaceDeletionMaterialCleanupScope
@@ -46,18 +45,28 @@ func TestWorkspaceDeletionMaterialCleanerExactReplayAndCrashCut(t *testing.T) {
 		{name: "Workspace revision", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
 			candidate.ExpectedWorkspaceRevision++
 		}), workspaceID: target.ID, want: common.ErrConflict},
-		{name: "deletion ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) { candidate.DeletionID += "-forged" }), workspaceID: target.ID, want: common.ErrConflict},
-		{name: "deletion generation", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) { candidate.DeletionGeneration++ }), workspaceID: target.ID, want: common.ErrInvalidArgument},
-		{name: "intent hash", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) { candidate.IntentHash += "-forged" }), workspaceID: target.ID, want: common.ErrConflict},
+		{name: "deletion ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
+			candidate.DeletionID += "-forged"
+		}), workspaceID: target.ID, want: common.ErrConflict},
+		{name: "deletion generation", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
+			candidate.DeletionGeneration++
+		}), workspaceID: target.ID, want: common.ErrInvalidArgument},
+		{name: "intent hash", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
+			candidate.IntentHash += "-forged"
+		}), workspaceID: target.ID, want: common.ErrConflict},
 		{name: "deletion revision", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
 			candidate.ExpectedDeletionRevision++
 		}), workspaceID: target.ID, want: common.ErrConflict},
-		{name: "cleanup ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) { candidate.CleanupID += "-forged" }), workspaceID: target.ID, want: common.ErrConflict},
+		{name: "cleanup ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
+			candidate.CleanupID += "-forged"
+		}), workspaceID: target.ID, want: common.ErrConflict},
 		{name: "missing Workspace aggregate", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
 			candidate.WorkspaceID = "ws-cleanup-missing"
 		}), workspaceID: "ws-cleanup-missing", want: common.ErrConflict},
 		{name: "wrong bound Workspace", scope: scope, workspaceID: other.ID, want: common.ErrConflict},
-		{name: "invalid empty cleanup ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) { candidate.CleanupID = "" }), workspaceID: target.ID, want: common.ErrInvalidArgument},
+		{name: "invalid empty cleanup ID", scope: mutateWorkspaceCleanupScope(scope, func(candidate *repository.WorkspaceDeletionMaterialCleanupScope) {
+			candidate.CleanupID = ""
+		}), workspaceID: target.ID, want: common.ErrInvalidArgument},
 	}
 	for _, testCase := range rejected {
 		t.Run("reject_"+testCase.name, func(t *testing.T) {
@@ -77,208 +86,115 @@ func TestWorkspaceDeletionMaterialCleanerExactReplayAndCrashCut(t *testing.T) {
 			}
 		})
 	}
-
-	if err := first.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-		t.Fatalf("exact cleanup: %v", err)
-	}
-	if err := first.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-		t.Fatalf("duplicate exact cleanup: %v", err)
-	}
-	cleaned, err := first.Workspaces.Get(context.Background(), target.ID)
-	if err != nil || cleaned.DefaultSoulID != "" || len(cleaned.SoulBindings) != 0 {
-		t.Fatalf("cleaned sidecar = %+v err=%v", cleaned, err)
-	}
-	cleanedEntry := workspaceIndexEntryForTest(t, first, target.ID)
-	if cleanedEntry.DeliverableDirectory != "" || cleanedEntry.InternalDirectory != "" || cleanedEntry.ActiveRunID != "" {
-		t.Fatalf("cleaned index entry = %+v", cleanedEntry)
-	}
-	unchangedOther, err := first.Workspaces.Get(context.Background(), other.ID)
-	if err != nil || unchangedOther.DefaultSoulID != other.DefaultSoulID || !reflect.DeepEqual(unchangedOther.SoulBindings, other.SoulBindings) {
-		t.Fatalf("other Workspace sidecar changed: Workspace=%+v err=%v", unchangedOther, err)
-	}
-	afterOtherIndex := workspaceIndexEntryForTest(t, first, other.ID)
-	beforeOtherIndex.UpdatedAt, afterOtherIndex.UpdatedAt = "", ""
-	if !reflect.DeepEqual(afterOtherIndex, beforeOtherIndex) {
-		t.Fatalf("other Workspace index changed: before=%+v after=%+v", beforeOtherIndex, afterOtherIndex)
-	}
-
-	// Crash cut: persist only the main Workspace metadata transition and skip
-	// the ordinary CAS sidecar/index tail. A fresh repository must still see no
-	// old configuration material because the exact private pre-clean completed
-	// before directory_cleanup_observed was allowed to advance the phase.
-	current, err := first.Workspaces.Get(context.Background(), target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := *current
-	record := current.Deletion.Clone()
-	record.DirectoryCleanupAck = &workspacemodel.WorkspaceDeletionDirectoryCleanupAck{CleanupID: scope.CleanupID, CleanedAt: record.UpdatedAt}
-	record.Phase = workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing
-	record.Revision++
-	next.Title, next.Description, next.DeliverableDirectory, next.InternalDirectory = "", "", "", ""
-	next.TemplateID, next.ProfileID, next.DefaultSoulID = "", "", ""
-	next.DefaultLLMSelection, next.SoulBindings = nil, nil
-	next.ContextHints, next.EvidencePolicies = workorcheventpayload.Payload{}, nil
-	next.Deletion = &record
-	if err := next.Deletion.Validate(next.ID); err != nil {
-		t.Fatalf("cut-point next deletion: %v", err)
-	}
-	concrete := first.Workspaces.(*workspaceScopedWorkspaceRepository)
-	metadataPath := filepath.Join(concrete.store.workspaceRoot(target.ID), workspaceScopedWorkspaceFile)
-	if err := concrete.store.workspaceRepo(metadataPath).CompareAndSwap(bound, workspaceMetadata(&next), current.Revision); err != nil {
-		t.Fatalf("persist main metadata cut point: %v", err)
-	}
-	fileRepo.EvictMapFileCache(metadataPath)
-	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	fresh, err := reopened.Workspaces.Get(context.Background(), target.ID)
-	if err != nil || fresh.Deletion == nil || fresh.Deletion.Phase != workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing || fresh.DefaultSoulID != "" || len(fresh.SoulBindings) != 0 {
-		t.Fatalf("fresh reopen after metadata cut = %+v err=%v", fresh, err)
-	}
-	freshEntry := workspaceIndexEntryForTest(t, reopened, target.ID)
-	if freshEntry.DeliverableDirectory != "" || freshEntry.InternalDirectory != "" || freshEntry.ActiveRunID != "" {
-		t.Fatalf("fresh reopen restored old index material: %+v", freshEntry)
-	}
-	items, err := reopened.Workspaces.List(context.Background())
-	if err != nil || !workspaceListContainsForTest(items, target.ID) || !workspaceListContainsForTest(items, other.ID) {
-		t.Fatalf("fresh recovery inventory = %+v err=%v", items, err)
-	}
+	assertOtherWorkspaceDeletionMaterialUnchanged(t, first, other, beforeOtherIndex)
 }
 
-func TestWorkspaceDeletionMaterialCleanerResumesAfterSidecarOnlyCrash(t *testing.T) {
+func TestWorkspaceDeletionMaterialCleanerAtomicallyRemovesWorkspaceAndIndex(t *testing.T) {
+	ctx := context.Background()
 	dataRoot := t.TempDir()
 	first := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	target, scope := workspaceDeletionMaterialFixture(t, "ws-sidecar-cut-target", "/tmp/workorch-sidecar-cut-target", "/tmp/workorch-sidecar-cut-internal")
+	target, scope := workspaceDeletionMaterialFixture(t, "ws-atomic-purge-target", "/tmp/workorch-atomic-target", "/tmp/workorch-atomic-internal")
 	other := &workspacemodel.Workspace{
-		Revision: 3, ID: "ws-sidecar-cut-other", Title: "other", State: common.WorkspaceStateActive,
-		DeliverableDirectory: "/tmp/workorch-sidecar-cut-other", InternalDirectory: "/tmp/workorch-sidecar-cut-other-internal",
-		DefaultSoulID: "soul-sidecar-cut-other", SoulBindings: map[string]common.SoulID{"planning": "soul-sidecar-cut-other"},
+		Revision: 4, ID: "ws-atomic-purge-other", Title: "other", State: common.WorkspaceStateActive,
+		DeliverableDirectory: "/tmp/workorch-atomic-other", InternalDirectory: "/tmp/workorch-atomic-other-internal",
+		DefaultSoulID: "soul-other", SoulBindings: map[string]common.SoulID{"planning": "soul-other"},
 	}
-	if err := first.Workspaces.Create(context.Background(), target); err != nil {
+	if err := first.Workspaces.Create(ctx, target); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Workspaces.Create(context.Background(), other); err != nil {
+	if err := first.Workspaces.Create(ctx, other); err != nil {
 		t.Fatal(err)
 	}
 	beforeOtherIndex := workspaceIndexEntryForTest(t, first, other.ID)
-	concrete := first.Workspaces.(*workspaceScopedWorkspaceRepository)
-	if err := concrete.store.saveWorkspaceSoulBindings(&workspacemodel.Workspace{ID: target.ID}); err != nil {
-		t.Fatalf("persist sidecar-only crash cut: %v", err)
-	}
-	if bindings, err := concrete.store.loadWorkspaceSoulBindings(target.ID); err != nil || bindings.DefaultSoulID != "" || len(bindings.Bindings) != 0 {
-		t.Fatalf("sidecar-only crash cut was not durable: bindings=%+v err=%v", bindings, err)
-	}
-	if entry := workspaceIndexEntryForTest(t, first, target.ID); entry.DeliverableDirectory == "" || entry.InternalDirectory == "" {
-		t.Fatalf("sidecar-only crash cut unexpectedly changed index: %+v", entry)
-	}
 
-	metadataPath := filepath.Join(concrete.store.workspaceRoot(target.ID), workspaceScopedWorkspaceFile)
-	fileRepo.EvictMapFileCache(metadataPath)
-	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	bound, err := common.BindRuntimeWorkspaceContext(context.Background(), target.ID)
+	// Create a Run generation head inside internal/workspaces/<ws_id>/run_generation.json.
+	bound, err := common.BindRuntimeWorkspaceContext(ctx, target.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-		t.Fatalf("resume exact cleanup after sidecar-only cut: %v", err)
+	if err := first.Runs.CreateNextWorkspaceRun(bound, &runmodel.Run{WorkspaceID: target.ID, State: common.RunStateCompleted}); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
 	}
-	if err := reopened.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-		t.Fatalf("duplicate exact cleanup after sidecar-only cut: %v", err)
+	runGenPath := filepath.Join(dataRoot, "internal", "workspaces", string(target.ID), "run_generation.json")
+	if _, err := os.Stat(runGenPath); err != nil {
+		t.Fatalf("expected run_generation.json inside workspace root (%s): %v", runGenPath, err)
 	}
-	cleaned, err := reopened.Workspaces.Get(context.Background(), target.ID)
-	if err != nil || cleaned.DefaultSoulID != "" || len(cleaned.SoulBindings) != 0 {
-		t.Fatalf("resumed sidecar cleanup = %+v err=%v", cleaned, err)
+
+	// Append both a workspace-level EventRecord (stored inside internal/workspaces/<ws_id>/)
+	// and a system-level EventRecord (stored inside meta/eventstream/).
+	pos1, err := first.EventRecords.ReserveEventRecordStreamPosition(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if entry := workspaceIndexEntryForTest(t, reopened, target.ID); entry.DeliverableDirectory != "" || entry.InternalDirectory != "" || entry.ActiveRunID != "" {
-		t.Fatalf("resumed index cleanup = %+v", entry)
+	pos2, err := first.EventRecords.ReserveEventRecordStreamPosition(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := first.EventRecords.Append(bound, &eventstreammodel.EventRecord{
+		ID: "evt-ws-level", Topic: "/workspace/updated", OccurredAt: "2026-12-05T00:00:00Z",
+		WorkspaceID: target.ID, StreamPosition: pos1, Revision: 1,
+	}); err != nil {
+		t.Fatalf("append workspace event: %v", err)
+	}
+	if err := first.EventRecords.Append(ctx, &eventstreammodel.EventRecord{
+		ID: "evt-sys-level", Topic: "/system/boot", OccurredAt: "2026-12-05T00:00:01Z",
+		StreamPosition: pos2, Revision: 1,
+	}); err != nil {
+		t.Fatalf("append system event: %v", err)
+	}
+	wsEvents, err := first.EventRecords.List(bound, workorchprojectioncontract.EventRecordQuery{WorkspaceID: target.ID})
+	if err != nil || len(wsEvents) != 1 || wsEvents[0].ID != "evt-ws-level" {
+		t.Fatalf("workspace events before cleanup = %+v err=%v", wsEvents, err)
+	}
+
+	if err := first.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
+		t.Fatalf("atomic cleanup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", string(target.ID))); !os.IsNotExist(err) {
+		t.Fatalf("target workspace root still exists after atomic cleanup: %v", err)
+	}
+	if _, err := first.Workspaces.Get(ctx, target.ID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("Workspaces.Get after cleanup = %v, want not found", err)
+	}
+	items, err := first.Workspaces.List(ctx)
+	if err != nil || workspaceListContainsForTest(items, target.ID) || !workspaceListContainsForTest(items, other.ID) {
+		t.Fatalf("Workspaces.List after cleanup = %+v err=%v", items, err)
+	}
+	idx := workspaceIndexForTest(t, first)
+	for _, entry := range idx.Workspaces {
+		if entry.WorkspaceID == target.ID {
+			t.Fatalf("target workspace still present in workspace_index.json: %+v", entry)
+		}
+	}
+	if _, err := first.Runs.GetWorkspaceRetirement(bound, target.ID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("GetWorkspaceRetirement after cleanup = %v, want not found", err)
+	}
+	if remainingEvents, err := first.EventRecords.List(bound, workorchprojectioncontract.EventRecordQuery{WorkspaceID: target.ID}); err != nil || len(remainingEvents) != 0 {
+		t.Fatalf("workspace events after cleanup = %+v err=%v", remainingEvents, err)
+	}
+	if _, err := first.EventRecords.Get(ctx, "evt-sys-level"); err != nil {
+		t.Fatalf("system event unexpectedly affected: %v", err)
+	}
+	if err := first.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("second cleanup after workspace removal = %v, want conflict", err)
+	}
+
+	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
 	assertOtherWorkspaceDeletionMaterialUnchanged(t, reopened, other, beforeOtherIndex)
 }
 
-func TestWorkspaceDeletionMaterialCleanerFailsClosedOnIndexAmbiguityAndReplaysAfterRepair(t *testing.T) {
-	for _, testCase := range []struct {
-		name    string
-		corrupt func(workspaceIndex, common.WorkspaceID) workspaceIndex
-	}{
-		{
-			name: "missing target",
-			corrupt: func(idx workspaceIndex, targetID common.WorkspaceID) workspaceIndex {
-				next := workspaceIndex{}
-				for _, entry := range idx.Workspaces {
-					if entry.WorkspaceID != targetID {
-						next.Workspaces = append(next.Workspaces, entry)
-					}
-				}
-				return next
-			},
-		},
-		{
-			name: "duplicate target",
-			corrupt: func(idx workspaceIndex, targetID common.WorkspaceID) workspaceIndex {
-				for _, entry := range idx.Workspaces {
-					if entry.WorkspaceID == targetID {
-						idx.Workspaces = append(idx.Workspaces, entry)
-						break
-					}
-				}
-				return idx
-			},
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			dataRoot := t.TempDir()
-			first := NewWorkspaceScopedFileRepositorySet(dataRoot)
-			target, scope := workspaceDeletionMaterialFixture(t, "ws-index-corrupt-target", "/tmp/workorch-index-corrupt-target", "/tmp/workorch-index-corrupt-internal")
-			other := &workspacemodel.Workspace{
-				Revision: 5, ID: "ws-index-corrupt-other", Title: "other", State: common.WorkspaceStateActive,
-				DeliverableDirectory: "/tmp/workorch-index-corrupt-other", InternalDirectory: "/tmp/workorch-index-corrupt-other-internal",
-				DefaultSoulID: "soul-index-corrupt-other", SoulBindings: map[string]common.SoulID{"execution": "soul-index-corrupt-other"},
-			}
-			if err := first.Workspaces.Create(context.Background(), target); err != nil {
-				t.Fatal(err)
-			}
-			if err := first.Workspaces.Create(context.Background(), other); err != nil {
-				t.Fatal(err)
-			}
-			originalIndex := workspaceIndexForTest(t, first)
-			beforeOtherIndex := workspaceIndexEntryForTest(t, first, other.ID)
-			corruptIndex := testCase.corrupt(cloneWorkspaceIndex(originalIndex), target.ID)
-			replaceWorkspaceIndexForTest(t, first, corruptIndex)
-
-			bound, err := common.BindRuntimeWorkspaceContext(context.Background(), target.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := first.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); !errors.Is(err, common.ErrConflict) {
-				t.Fatalf("cleanup with ambiguous index error = %v, want conflict", err)
-			}
-			metadataPath := filepath.Join(first.Workspaces.(*workspaceScopedWorkspaceRepository).store.workspaceRoot(target.ID), workspaceScopedWorkspaceFile)
-			metadata, err := first.Workspaces.(*workspaceScopedWorkspaceRepository).store.workspaceRepo(metadataPath).Get(bound, target.ID)
-			if err != nil || !reflect.DeepEqual(metadata, workspaceMetadata(target)) {
-				t.Fatalf("failed cleanup changed main Workspace metadata: Workspace=%+v err=%v", metadata, err)
-			}
-			if currentIndex := workspaceIndexForTest(t, first); !reflect.DeepEqual(currentIndex, corruptIndex) {
-				t.Fatalf("failed cleanup rewrote ambiguous index: before=%+v after=%+v", corruptIndex, currentIndex)
-			}
-			assertOtherWorkspaceDeletionMaterialUnchanged(t, first, other, beforeOtherIndex)
-
-			replaceWorkspaceIndexForTest(t, first, originalIndex)
-			fileRepo.EvictMapFileCache(metadataPath)
-			reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-			if err := reopened.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-				t.Fatalf("exact replay after index repair: %v", err)
-			}
-			if err := reopened.WorkspaceCleaner.CleanupDeletionMaterial(bound, scope); err != nil {
-				t.Fatalf("duplicate replay after index repair: %v", err)
-			}
-			cleaned, err := reopened.Workspaces.Get(context.Background(), target.ID)
-			if err != nil || cleaned.DefaultSoulID != "" || len(cleaned.SoulBindings) != 0 {
-				t.Fatalf("replayed sidecar cleanup = %+v err=%v", cleaned, err)
-			}
-			if entry := workspaceIndexEntryForTest(t, reopened, target.ID); entry.DeliverableDirectory != "" || entry.InternalDirectory != "" || entry.ActiveRunID != "" {
-				t.Fatalf("replayed index cleanup = %+v", entry)
-			}
-			assertOtherWorkspaceDeletionMaterialUnchanged(t, reopened, other, beforeOtherIndex)
-		})
+func TestWorkspaceScopedFileRepositorySetSweepsTrashOnStartup(t *testing.T) {
+	dataRoot := t.TempDir()
+	staleDir := filepath.Join(dataRoot, ".trash", "ws-stale_12345")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "workspace.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = NewWorkspaceScopedFileRepositorySet(dataRoot)
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected startup sweep to remove %s, got stat err=%v", staleDir, err)
 	}
 }
 
@@ -287,31 +203,29 @@ func workspaceDeletionMaterialFixture(t *testing.T, workspaceID common.Workspace
 	now := time.Now().UTC()
 	record := workspacemodel.WorkspaceDeletionRecord{
 		DeletionID: "delete-" + string(workspaceID), DeletionGeneration: 1, RequestID: "request-" + string(workspaceID),
-		Mode: deletioncontract.ModePurge, Phase: workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup,
+		Mode: runtimecontract.WorkspaceDeletionModePurge, Phase: workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup,
 		ExpectedRevision: 9, Revision: 12, RequestedAt: now, UpdatedAt: now,
 		SealedDeliverableDirectory: deliverable, SealedInternalDirectory: internal,
 	}
 	record.IntentHash = workspacemodel.StableWorkspaceDeletionIntentHash(workspaceID, record)
 	record.RunDrainingAck = &workspacemodel.WorkspaceDeletionRunDrainingAck{FenceRevision: 3, WorkspaceRunGeneration: 2}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
 		RunDrainingRevision: 3, WorkspaceRunGeneration: 2, OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	record.RuntimeQuiescenceAck = &workspacemodel.WorkspaceDeletionRuntimeQuiescenceAck{Token: token}
 	record.RunRetiredAck = &workspacemodel.WorkspaceDeletionRunRetiredAck{
 		FenceRevision: 4, WorkspaceRunGeneration: 2, QuiescenceID: token.QuiescenceID, RuntimeInventoryHash: token.RuntimeInventoryHash,
 	}
-	sealOwners := workspacemodel.WorkspaceDeletionRequiredSealOwners()
-	for _, owner := range sealOwners[:len(sealOwners)-1] {
+	for _, owner := range workspacemodel.WorkspaceDeletionRequiredSealOwners() {
 		record.OwnerSealAcks = append(record.OwnerSealAcks, workspacemodel.WorkspaceDeletionOwnerSealAck{
 			OwnerModuleID: owner, FenceID: owner + "-fence", Revision: 1, AckHash: owner + "-seal-ack", SealedAt: now,
 		})
 	}
-	purgeOwners := workspacemodel.WorkspaceDeletionRequiredPurgeOwners()
-	for _, owner := range purgeOwners[:len(purgeOwners)-1] {
+	for _, owner := range workspacemodel.WorkspaceDeletionRequiredPurgeOwners() {
 		record.OwnerPurgeAcks = append(record.OwnerPurgeAcks, workspacemodel.WorkspaceDeletionOwnerPurgeAck{
 			OwnerModuleID: owner, PurgeID: owner + "-purge", Revision: 2, AckHash: owner + "-purge-ack", PurgeProofHash: owner + "-proof", PurgedAt: now,
 		})
@@ -379,19 +293,6 @@ func workspaceIndexForTest(t *testing.T, repositories WorkspaceScopedFileReposit
 		t.Fatal(err)
 	}
 	return cloneWorkspaceIndex(idx)
-}
-
-func replaceWorkspaceIndexForTest(t *testing.T, repositories WorkspaceScopedFileRepositorySet, idx workspaceIndex) {
-	t.Helper()
-	concrete := repositories.Workspaces.(*workspaceScopedWorkspaceRepository)
-	shared := workspaceIndexLock(concrete.store.workspaceIndexPath())
-	shared.Lock()
-	defer shared.Unlock()
-	concrete.store.indexMu.Lock()
-	defer concrete.store.indexMu.Unlock()
-	if err := concrete.store.saveWorkspaceIndexLocked(cloneWorkspaceIndex(idx)); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func assertOtherWorkspaceDeletionMaterialUnchanged(t *testing.T, repositories WorkspaceScopedFileRepositorySet, expected *workspacemodel.Workspace, expectedIndex workspaceIndexEntry) {

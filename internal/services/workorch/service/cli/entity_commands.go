@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 // ── Soul commands ──
@@ -85,7 +85,7 @@ var skillCreateCmd = &cobra.Command{
 		name, _ := cmd.Flags().GetString("name")
 		version, _ := cmd.Flags().GetString("version")
 		instruction, _ := cmd.Flags().GetString("instruction")
-		s := &workorchmanagementcontract.SkillMutation{Name: name, Version: version, Instruction: instruction}
+		s := &workorchdefinitioncontract.SkillMutation{Name: name, Version: version, Instruction: instruction}
 		result, err := mustBackend().Skill().Create(ctx(), s)
 		if err != nil {
 			return err
@@ -177,7 +177,7 @@ var memoryListCmd = &cobra.Command{
 		tags, _ := cmd.Flags().GetStringArray("tag")
 		types, _ := cmd.Flags().GetStringArray("type")
 		limit, _ := cmd.Flags().GetInt("limit")
-		items, err := mustBackend().Memory().Search(ctx(), workorchquerycontract.MemorySearchQuery{
+		items, err := mustBackend().Memory().Search(ctx(), workorchprojectioncontract.MemorySearchQuery{
 			WorkspaceID: common.WorkspaceID(wsID),
 			Query:       query,
 			Tags:        tags,
@@ -221,7 +221,7 @@ var memoryGetCmd = &cobra.Command{
 	},
 }
 
-func printMemoryItems(items []workorchmanagementcontract.MemoryItem) error {
+func printMemoryItems(items []workorchdefinitioncontract.MemoryItem) error {
 	if jsonOutput {
 		printJSON(items)
 		return nil
@@ -238,7 +238,7 @@ func printMemoryItems(items []workorchmanagementcontract.MemoryItem) error {
 	return w.Flush()
 }
 
-func printMemoryItem(item workorchmanagementcontract.MemoryItem) {
+func printMemoryItem(item workorchdefinitioncontract.MemoryItem) {
 	fmt.Printf("ID: %s\n", styleTitle.Render(item.ID))
 	fmt.Printf("Workspace: %s\n", item.WorkspaceID)
 	if item.RunID != "" {

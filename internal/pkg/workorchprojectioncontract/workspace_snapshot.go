@@ -1,7 +1,7 @@
 package workorchprojectioncontract
 
 import (
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type WorkspaceSnapshot WorkspaceSnapshotOf[Workspace, Run]
@@ -31,8 +31,8 @@ type WorkspaceSnapshotOf[W, R any] struct {
 	TaskPlans               []TaskPlan                        `json:"taskPlans,omitempty"`
 	ExecutionSections       []ExecutionSection                `json:"executionSections,omitempty"`
 	MemoryRecallTraces      []MemoryRecallTrace               `json:"memoryRecallTraces,omitempty"`
-	Goals                   []workorchmanagementcontract.Goal `json:"goals,omitempty"`
-	DoDs                    []workorchmanagementcontract.DoD  `json:"dods,omitempty"`
+	Goals                   []workorchdefinitioncontract.Goal `json:"goals,omitempty"`
+	DoDs                    []workorchdefinitioncontract.DoD  `json:"dods,omitempty"`
 	Runs                    []R                               `json:"runs,omitempty"`
 	Results                 []Result                          `json:"results,omitempty"`
 	Artifacts               []Artifact                        `json:"artifacts,omitempty"`

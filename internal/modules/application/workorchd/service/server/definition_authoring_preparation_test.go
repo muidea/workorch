@@ -11,14 +11,14 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestDefinitionAuthoringPreparationDiagnosticHTTPUsesIndependentScope(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 	raw := []byte("原始资源错误\n\x00\xff")
-	want := management.DefinitionAuthoringPreparationDiagnosticView{
-		DefinitionAuthoringPreparationDiagnosticMetadata: management.DefinitionAuthoringPreparationDiagnosticMetadata{
+	want := workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{
+		DefinitionAuthoringPreparationDiagnosticMetadata: workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticMetadata{
 			WorkspaceID: "ws", DiagnosticID: "preparation-sha256:exact", InputHash: "input", TemplateSnapshotHash: "template",
 			ObservedWorkspaceRevision: 2, Stage: "derivation", TargetRequestID: "derive/input", PhaseCode: "resources",
 			ResourceRef: "prd.md", CauseSHA256: "exact-hash", CauseBytes: uint64(len(raw)), CauseSaved: true, Current: true,
@@ -26,16 +26,16 @@ func TestDefinitionAuthoringPreparationDiagnosticHTTPUsesIndependentScope(t *tes
 		CauseBase64: base64.StdEncoding.EncodeToString(raw),
 	}
 	calls := 0
-	state.authoring.ReadPreparationDiagnostic = func(_ context.Context, workspaceID, diagnosticID string) (management.DefinitionAuthoringPreparationDiagnosticView, error) {
+	state.authoring.ReadPreparationDiagnostic = func(_ context.Context, workspaceID, diagnosticID string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error) {
 		calls++
 		if workspaceID != want.WorkspaceID || diagnosticID != want.DiagnosticID {
 			t.Fatalf("前置诊断 scope 被改写：%q %q", workspaceID, diagnosticID)
 		}
 		return want, nil
 	}
-	state.authoring.ReadDiagnostic = func(context.Context, string, string) (management.DefinitionAuthoringDiagnosticView, error) {
+	state.authoring.ReadDiagnostic = func(context.Context, string, string) (workorchdefinitioncontract.DefinitionAuthoringDiagnosticView, error) {
 		t.Fatal("非 permit 诊断不能进入 provider permit 查询")
-		return management.DefinitionAuthoringDiagnosticView{}, nil
+		return workorchdefinitioncontract.DefinitionAuthoringDiagnosticView{}, nil
 	}
 	handler := newMuxWithState(state)
 	path := "/api/v1/workorch/workspaces/ws/authoring/preparation-diagnostics/" + want.DiagnosticID
@@ -52,8 +52,8 @@ func TestDefinitionAuthoringPreparationDiagnosticHTTPUsesIndependentScope(t *tes
 		t.Fatalf("前置诊断混入规格请求身份：%s，calls=%d", recorder.Body.String(), calls)
 	}
 
-	state.authoring.ReadPreparationDiagnostic = func(context.Context, string, string) (management.DefinitionAuthoringPreparationDiagnosticView, error) {
-		return management.DefinitionAuthoringPreparationDiagnosticView{}, common.ErrNotFound
+	state.authoring.ReadPreparationDiagnostic = func(context.Context, string, string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error) {
+		return workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{}, common.ErrNotFound
 	}
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

@@ -12,22 +12,18 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func mustTestkitStepPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -62,7 +58,7 @@ func createTestRun(ctx context.Context, exports Exports, workspaceID common.Work
 }
 
 func createTestApproval(ctx context.Context, exports Exports, workspaceID common.WorkspaceID, runID common.RunID, stepID common.StepID, approvalID common.ApprovalID) error {
-	return exports.Repositories.Approvals.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &approvalmodel.Approval{
+	return exports.Repositories.Approvals.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -199,7 +195,7 @@ func TestWorkspaceScopedGovernanceRepositoriesUseRuntimeWorkspaceForDuplicateIDs
 		}); err != nil {
 			t.Fatalf("create run %s: %v", workspaceID, err)
 		}
-		if err := exports.Repositories.Tickets.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &decisionmodel.Ticket{
+		if err := exports.Repositories.Tickets.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &governancemodel.Ticket{
 			ID:           ticketID,
 			WorkspaceID:  workspaceID,
 			RunID:        runID,
@@ -210,7 +206,7 @@ func TestWorkspaceScopedGovernanceRepositoriesUseRuntimeWorkspaceForDuplicateIDs
 		}); err != nil {
 			t.Fatalf("create ticket %s: %v", workspaceID, err)
 		}
-		if err := exports.Repositories.Approvals.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &approvalmodel.Approval{
+		if err := exports.Repositories.Approvals.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &governancemodel.Approval{
 			ID:          approvalID,
 			WorkspaceID: workspaceID,
 			RunID:       runID,
@@ -367,7 +363,7 @@ func TestNewWithBackendFilePartitionsWorkspaceScopedRepositories(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create dod: %v", err)
 	}
-	if err := exports.Repositories.MemoryItems.Create(ctx, &memorymodel.MemoryItem{
+	if err := exports.Repositories.MemoryItems.Create(ctx, &catalogmodel.MemoryItem{
 		ID:          memoryID,
 		WorkspaceID: workspaceID,
 		MemoryType:  "workspace_note",
@@ -386,14 +382,14 @@ func TestNewWithBackendFilePartitionsWorkspaceScopedRepositories(t *testing.T) {
 			t.Fatalf("unexpected root-scoped %s err=%v", fileName, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "system", "workspace_index.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(dataDir, "meta", "workspace_index.json")); err != nil {
 		t.Fatalf("expected workspace index: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspaceRoot, "config", "soul_bindings.json")); err != nil {
 		t.Fatalf("expected workspace soul bindings config: %v", err)
 	}
 	assertWorkspaceSoulBindingsStoredOutsideWorkspaceJSON(t, workspaceRoot, workspaceID, "soul-default", "soul-execution")
-	indexPayload, err := os.ReadFile(filepath.Join(dataDir, "system", "workspace_index.json"))
+	indexPayload, err := os.ReadFile(filepath.Join(dataDir, "meta", "workspace_index.json"))
 	if err != nil {
 		t.Fatalf("read workspace index: %v", err)
 	}
@@ -422,7 +418,7 @@ func TestNewWithBackendFilePartitionsWorkspaceScopedRepositories(t *testing.T) {
 		t.Fatalf("update workspace: %v", err)
 	}
 	assertWorkspaceSoulBindingsStoredOutsideWorkspaceJSON(t, workspaceRoot, workspaceID, "soul-updated", "soul-validation")
-	indexPayload, err = os.ReadFile(filepath.Join(dataDir, "system", "workspace_index.json"))
+	indexPayload, err = os.ReadFile(filepath.Join(dataDir, "meta", "workspace_index.json"))
 	if err != nil {
 		t.Fatalf("read updated workspace index: %v", err)
 	}
@@ -437,7 +433,7 @@ func TestNewWithBackendFilePartitionsWorkspaceScopedRepositories(t *testing.T) {
 	if err != nil || len(goals) != 1 || goals[0].ID != goalID {
 		t.Fatalf("goals = %+v, err=%v; want %s", goals, err, goalID)
 	}
-	memories, err := exports.Repositories.MemoryItems.Search(ctx, workorchquerycontract.MemorySearchQuery{Query: "partitioned", Limit: 1})
+	memories, err := exports.Repositories.MemoryItems.Search(ctx, workorchprojectioncontract.MemorySearchQuery{Query: "partitioned", Limit: 1})
 	if err != nil || len(memories) != 1 || memories[0].ID != memoryID {
 		t.Fatalf("memories = %+v, err=%v; want %s", memories, err, memoryID)
 	}
@@ -568,37 +564,40 @@ func TestNewWithBackendFileStoresSystemRepositoriesUnderSystemDirectory(t *testi
 	rt := newRuntimeWithBackend("file", dataDir)
 	exports := RuntimeExports(rt)
 
-	if err := exports.Repositories.Souls.Create(ctx, &soulmodel.Soul{ID: common.SoulID("soul-bootstrap-system"), Name: "system soul", SoulMD: "# System Soul\n\nUse system soul.\n"}); err != nil {
+	if err := exports.Repositories.Souls.Create(ctx, &catalogmodel.Soul{ID: common.SoulID("soul-bootstrap-system"), Name: "system soul", SoulMD: "# System Soul\n\nUse system soul.\n"}); err != nil {
 		t.Fatalf("create soul: %v", err)
 	}
-	if err := exports.Repositories.Skills.Create(ctx, &skillmodel.Skill{ID: common.SkillID("skill-bootstrap-system"), Name: "system skill"}); err != nil {
+	if err := exports.Repositories.Skills.Create(ctx, &catalogmodel.Skill{ID: common.SkillID("skill-bootstrap-system"), Name: "system skill"}); err != nil {
 		t.Fatalf("create skill: %v", err)
 	}
-	if err := exports.Repositories.MCPServers.Create(ctx, &mcpmodel.Server{ID: common.MCPServerID("mcp-bootstrap-system"), Name: "system mcp"}); err != nil {
+	if err := exports.Repositories.MCPServers.Create(ctx, &catalogmodel.Server{ID: common.MCPServerID("mcp-bootstrap-system"), Name: "system mcp"}); err != nil {
 		t.Fatalf("create mcp server: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dataDir, "system", "souls", "soul-bootstrap-system", "soul.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(dataDir, "catalog", "souls", "soul-bootstrap-system", "soul.md")); err != nil {
 		t.Fatalf("expected soul.md definition: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "system", "souls", "soul-bootstrap-system", "metadata.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(dataDir, "catalog", "souls", "soul-bootstrap-system", "metadata.json")); err != nil {
 		t.Fatalf("expected soul metadata: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "system", "soul.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, "catalog", "soul.json")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected root soul.json err=%v", err)
 	}
-	for _, fileName := range []string{"skill.json", "mcp_registry.json"} {
-		if _, err := os.Stat(filepath.Join(dataDir, "system", fileName)); err != nil {
-			t.Fatalf("expected system-scoped %s: %v", fileName, err)
+	for _, fileName := range []string{"skills.json", "mcp_registry.json"} {
+		if _, err := os.Stat(filepath.Join(dataDir, "catalog", fileName)); err != nil {
+			t.Fatalf("expected catalog-scoped %s: %v", fileName, err)
 		}
 		if _, err := os.Stat(filepath.Join(dataDir, fileName)); !os.IsNotExist(err) {
 			t.Fatalf("unexpected root-scoped %s err=%v", fileName, err)
 		}
 	}
 	for _, legacyFileName := range []string{"mcp_server.json", "mcp_capability.json"} {
-		if _, err := os.Stat(filepath.Join(dataDir, "system", legacyFileName)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(dataDir, "catalog", legacyFileName)); !os.IsNotExist(err) {
 			t.Fatalf("unexpected legacy MCP registry file %s err=%v", legacyFileName, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "system")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected legacy data/system directory err=%v", err)
 	}
 }
 
@@ -671,7 +670,7 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create artifact: %v", err)
 	}
-	if err := exports.Repositories.Tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-bootstrap-partition"),
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -679,14 +678,14 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create ticket: %v", err)
 	}
-	if err := exports.Repositories.Resolutions.Create(ctx, &decisionmodel.Resolution{
+	if err := exports.Repositories.Resolutions.Create(ctx, &governancemodel.Resolution{
 		ID:       common.ResolutionID("resolution-bootstrap-partition"),
 		TicketID: common.TicketID("ticket-bootstrap-partition"),
 		Type:     "provide_missing_info",
 	}); err != nil {
 		t.Fatalf("create resolution: %v", err)
 	}
-	if err := exports.Repositories.Approvals.Create(ctx, &approvalmodel.Approval{
+	if err := exports.Repositories.Approvals.Create(ctx, &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-bootstrap-partition"),
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -750,7 +749,7 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 	if steps, err := exports.Repositories.Steps.ListByRun(ctx, runID); err != nil || len(steps) != 1 {
 		t.Fatalf("list run steps = %v, %v; want one", steps, err)
 	}
-	if events, err := exports.Repositories.EventRecords.List(ctx, workorchquerycontract.EventRecordQuery{RunID: runID}); err != nil || len(events) != 1 {
+	if events, err := exports.Repositories.EventRecords.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: runID}); err != nil || len(events) != 1 {
 		t.Fatalf("list run events = %v, %v; want one", events, err)
 	}
 }

@@ -6,15 +6,15 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-func ReadDecisionResolutionByTicket(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*decisionmodel.Resolution, error) {
+func ReadDecisionResolutionByTicket(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*governancemodel.Resolution, error) {
 	return ownerreadports.ReadDecisionResolutionByTicketOwnerCommand(ctx, hub, ticketID)
 }
 
-func ResolutionForTicket(ctx context.Context, hub magicevent.Hub, item *decisionmodel.Ticket) (*decisionmodel.Resolution, error) {
+func ResolutionForTicket(ctx context.Context, hub magicevent.Hub, item *governancemodel.Ticket) (*governancemodel.Resolution, error) {
 	if item == nil || hub == nil || item.State != common.DecisionTicketStateResolved {
 		return nil, nil
 	}
@@ -29,8 +29,8 @@ func ResolutionForTicket(ctx context.Context, hub magicevent.Hub, item *decision
 	return resolution, nil
 }
 
-func ResolutionsForTickets(ctx context.Context, hub magicevent.Hub, items []*decisionmodel.Ticket) (map[string]*decisionmodel.Resolution, error) {
-	ret := make(map[string]*decisionmodel.Resolution, len(items))
+func ResolutionsForTickets(ctx context.Context, hub magicevent.Hub, items []*governancemodel.Ticket) (map[string]*governancemodel.Resolution, error) {
+	ret := make(map[string]*governancemodel.Resolution, len(items))
 	for _, item := range items {
 		if item == nil || item.State != common.DecisionTicketStateResolved {
 			continue
@@ -46,7 +46,7 @@ func ResolutionsForTickets(ctx context.Context, hub magicevent.Hub, items []*dec
 	return ret, nil
 }
 
-func decisionResolutionMapKey(item *decisionmodel.Ticket) string {
+func decisionResolutionMapKey(item *governancemodel.Ticket) string {
 	if item == nil {
 		return ""
 	}

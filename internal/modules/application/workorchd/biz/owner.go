@@ -15,6 +15,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceviewcore"
+	workorchdbootstrap "github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
 	executionusecase "github.com/muidea/workorch/internal/modules/application/workorchd/biz/execution"
 	projectioncomponent "github.com/muidea/workorch/internal/modules/application/workorchd/biz/projection"
 	modulecommon "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/common"
@@ -30,6 +31,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 const ModuleID = modulecommon.ModuleID
@@ -137,6 +139,9 @@ func (b *Biz) publishServiceStopped(data workorchdevents.ServiceStoppedData) {
 func (b *Biz) Start(ctx context.Context) *cd.Error {
 	if b == nil || b.service == nil || !b.runtime.ready() || b.projection == nil {
 		return cd.NewError(cd.IllegalParam, "workorch module is not configured")
+	}
+	if err := workorchdbootstrap.EnsureStartupDefaults(ctx, b.EventHub()); err != nil {
+		return cd.WrapError(cd.Unexpected, err, "workorch startup defaults failed")
 	}
 	if err := b.projection.Start(ctx); err != nil {
 		return cd.NewError(cd.Unexpected, fmt.Sprintf("workspace projection start failed: %v", err))
@@ -351,25 +356,25 @@ func (b *Biz) readWorkspaceProjectionHighWatermarks(ctx context.Context, workspa
 	if err != nil {
 		return nil, err
 	}
-	event := magicevent.NewEventWithContext(eventstreamevents.TopicEventStreamCommandHighWatermarks, ModuleID, eventstreamevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	response := b.SendEvent(event)
-	if response == nil {
-		return nil, common.ErrConflict
-	}
-	if err := response.Error(); err != nil {
-		if err.Cause != nil {
-			return nil, err.Cause
-		}
+	views, err := workorchdeps.ResolveDisplayReadViews(b.EventHub(), workorchdeps.ConsumerWorkorchD)
+	if err != nil {
 		return nil, err
 	}
-	data, resultErr := response.Get()
-	if resultErr != nil {
-		return nil, resultErr
+	if views.EventStream == nil {
+		return nil, common.ErrConflict
 	}
-	result, ok := data.(eventstreamevents.HighWatermarksResult)
-	if !ok {
-		return nil, common.ErrInvalidArgument
+	items, err := views.EventStream.GetHighWatermarks(ctx, command.WorkspaceIDs)
+	if err != nil {
+		return nil, err
 	}
+	converted := make([]eventstreamevents.WorkspaceHighWatermark, 0, len(items))
+	for _, item := range items {
+		converted = append(converted, eventstreamevents.WorkspaceHighWatermark{
+			WorkspaceID: item.WorkspaceID,
+			Revision:    item.Revision,
+		})
+	}
+	result := eventstreamevents.HighWatermarksResult{HighWatermarks: converted}
 	if err := result.ValidateFor(command); err != nil {
 		return nil, err
 	}

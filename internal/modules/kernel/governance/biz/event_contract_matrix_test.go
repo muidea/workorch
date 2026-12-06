@@ -7,20 +7,21 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
+	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
@@ -32,7 +33,7 @@ func governanceTestResult(data any, err *cd.Error) magicevent.Result {
 
 func TestGovernanceNotificationIngressRequiresExactOwnerSource(t *testing.T) {
 	ctx := context.Background()
-	ticket := decisionevents.TicketChangedData{TicketID: "ticket-source", WorkspaceID: "workspace-source"}
+	ticket := governanceevents.TicketChangedData{TicketID: "ticket-source", WorkspaceID: "workspace-source"}
 	run := runevents.RunStateChangedData{RunID: "run-source", WorkspaceID: "workspace-source"}
 	for _, test := range []struct {
 		name   string
@@ -40,11 +41,11 @@ func TestGovernanceNotificationIngressRequiresExactOwnerSource(t *testing.T) {
 		accept func(magicevent.Event) bool
 		want   bool
 	}{
-		{name: "decision owner", event: magicevent.NewEventWithContext(decisionevents.TopicTicketCreated, decisioncommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, ticket), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }, want: true},
-		{name: "decision forged", event: magicevent.NewEventWithContext(decisionevents.TopicTicketCreated, runcommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, ticket), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }},
-		{name: "decision wrong payload", event: magicevent.NewEventWithContext(decisionevents.TopicTicketCreated, decisioncommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, run), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }},
+		{name: "decision owner", event: magicevent.NewEventWithContext(governanceevents.TopicTicketCreated, governancecommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, ticket), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }, want: true},
+		{name: "decision forged", event: magicevent.NewEventWithContext(governanceevents.TopicTicketCreated, runcommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, ticket), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }},
+		{name: "decision wrong payload", event: magicevent.NewEventWithContext(governanceevents.TopicTicketCreated, governancecommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, run), accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }},
 		{name: "run owner", event: magicevent.NewEventWithContext(runevents.TopicRunStateChanged, runcommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, run), accept: func(event magicevent.Event) bool { _, ok := governanceRunStateChangedData(event); return ok }, want: true},
-		{name: "run forged", event: magicevent.NewEventWithContext(runevents.TopicRunStateChanged, decisioncommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, run), accept: func(event magicevent.Event) bool { _, ok := governanceRunStateChangedData(event); return ok }},
+		{name: "run forged", event: magicevent.NewEventWithContext(runevents.TopicRunStateChanged, governancecommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, run), accept: func(event magicevent.Event) bool { _, ok := governanceRunStateChangedData(event); return ok }},
 		{name: "run wrong payload", event: magicevent.NewEventWithContext(runevents.TopicRunStateChanged, runcommon.ModuleID, governancecommon.ModuleID, magicevent.NewHeader(), ctx, ticket), accept: func(event magicevent.Event) bool { _, ok := governanceRunStateChangedData(event); return ok }},
 		{name: "nil decision", accept: func(event magicevent.Event) bool { _, ok := governanceTicketCreatedData(event); return ok }},
 		{name: "nil run", accept: func(event magicevent.Event) bool { _, ok := governanceRunStateChangedData(event); return ok }},
@@ -63,14 +64,6 @@ func TestGovernanceOwnerResponseFamiliesFailClosed(t *testing.T) {
 		name string
 		read func(magicevent.Result) error
 	}{
-		{name: "decision", read: func(result magicevent.Result) error {
-			_, err := decisionResponse[decisionevents.GetTicketResult](result, decisionevents.TopicDecisionCommandGetTicket)
-			return err
-		}},
-		{name: "approval", read: func(result magicevent.Result) error {
-			_, err := approvalResponse[approvalevents.GetApprovalResult](result, approvalevents.TopicApprovalCommandGet)
-			return err
-		}},
 		{name: "run", read: func(result magicevent.Result) error {
 			_, err := runResponse[runevents.GetRunResult](result, runevents.TopicRunCommandGet)
 			return err
@@ -116,28 +109,40 @@ func TestGovernanceOwnerResponseFamiliesFailClosed(t *testing.T) {
 	}
 }
 
+type mismatchedLocalTicketRepo struct {
+	repository.DecisionTicketRepository
+	item *governancemodel.Ticket
+}
+
+func (r mismatchedLocalTicketRepo) Get(context.Context, common.TicketID) (*governancemodel.Ticket, error) {
+	return r.item, nil
+}
+
+type mismatchedLocalApprovalRepo struct {
+	repository.ApprovalRepository
+	item *governancemodel.Approval
+}
+
+func (r mismatchedLocalApprovalRepo) GetScoped(context.Context, common.WorkspaceID, common.RunID, common.ApprovalID) (*governancemodel.Approval, error) {
+	return r.item, nil
+}
+
 func TestGovernanceOwnerAdaptersRejectMismatchedIdentity(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-governance-owner-contract")
 	runID := common.RunID("run-governance-owner-contract")
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
-	payload := workorcheventpayload.New(
-		workorcheventpayload.StringField(resolutionPayloadWorkspaceID, string(workspaceID)),
-		workorcheventpayload.StringField(resolutionPayloadRunID, string(runID)),
-	)
 	cases := []struct {
 		name string
 		call func() error
 	}{
 		{name: "ticket", call: func() error {
-			_, err := (eventTicketReader{send: func(magicevent.Event) magicevent.Result {
-				return governanceTestResult(decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{ID: "other", WorkspaceID: workspaceID}}, nil)
-			}}).Get(ctx, "ticket")
+			owner := &Biz{tickets: mismatchedLocalTicketRepo{item: &governancemodel.Ticket{ID: "other", WorkspaceID: workspaceID}}}
+			_, err := (localTicketReader{owner: owner}).Get(ctx, "ticket")
 			return err
 		}},
 		{name: "approval", call: func() error {
-			_, err := (eventApprovalReader{send: func(magicevent.Event) magicevent.Result {
-				return governanceTestResult(approvalevents.GetApprovalResult{Approval: &approvalmodel.Approval{ID: "approval", WorkspaceID: workspaceID, RunID: "other"}}, nil)
-			}}).GetScoped(ctx, workspaceID, runID, "approval")
+			owner := &Biz{approvals: mismatchedLocalApprovalRepo{item: &governancemodel.Approval{ID: "approval", WorkspaceID: workspaceID, RunID: "other"}}}
+			_, err := (localApprovalReader{owner: owner}).GetScoped(ctx, workspaceID, runID, "approval")
 			return err
 		}},
 		{name: "run get", call: func() error {
@@ -176,16 +181,6 @@ func TestGovernanceOwnerAdaptersRejectMismatchedIdentity(t *testing.T) {
 			}}).ListByWorkspaceID(ctx, workspaceID)
 			return err
 		}},
-		{name: "decision ensure", call: func() error {
-			return eventResolveDecision(func(magicevent.Event) magicevent.Result {
-				return governanceTestResult(decisionevents.EnsureResolvedResult{}, nil)
-			})(ctx, "ticket", "provide_missing_info", payload)
-		}},
-		{name: "approval ensure", call: func() error {
-			return eventResolveApproval(func(magicevent.Event) magicevent.Result {
-				return governanceTestResult(approvalevents.EnsureApprovedResult{}, nil)
-			})(ctx, "approval", runID)
-		}},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -196,32 +191,87 @@ func TestGovernanceOwnerAdaptersRejectMismatchedIdentity(t *testing.T) {
 	}
 }
 
-func TestGovernanceEventResolversAcceptMatchingOwnerResults(t *testing.T) {
+func TestGovernanceLocalResolversAcceptMatchingOwnerResults(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-governance-resolver-contract")
 	runID := common.RunID("run-governance-resolver-contract")
-	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
+	ctx, err := common.BindRuntimeWorkspaceContext(context.Background(), workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decRepos := memory.NewDecisionOwnerRepositorySet()
+	appRepos := memory.NewApprovalOwnerRepositorySet()
+	hub := magicevent.NewHub(16)
+	defer hub.Terminate(context.Background())
+
+	orchObserver := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	if err := orchObserver.Subscribe(orchestratorevents.TopicOrchestratorCommandRecordDecisionEvidence, func(ev magicevent.Event, res magicevent.Result) {
+		cmd := ev.Data().(orchestratorevents.RecordDecisionEvidenceCommand)
+		res.Set(orchestratorevents.RecordDecisionEvidenceResult{EvidenceRecordID: cmd.EvidenceRecordID}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer orchObserver.Unsubscribe(orchestratorevents.TopicOrchestratorCommandRecordDecisionEvidence)
+	if err := orchObserver.Subscribe(orchestratorevents.TopicOrchestratorCommandRecordApprovalEvidence, func(ev magicevent.Event, res magicevent.Result) {
+		cmd := ev.Data().(orchestratorevents.RecordApprovalEvidenceCommand)
+		res.Set(orchestratorevents.RecordApprovalEvidenceResult{
+			EvidenceRecordID: cmd.EvidenceRecordID,
+			WorkspaceID:      cmd.WorkspaceID,
+			RunID:            cmd.RunID,
+			ApprovalID:       cmd.ApprovalID,
+			ResolutionID:     cmd.ResolutionID,
+			ApprovalState:    cmd.ApprovalState,
+		}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer orchObserver.Unsubscribe(orchestratorevents.TopicOrchestratorCommandRecordApprovalEvidence)
+	esObserver := magicevent.NewSimpleObserver(eventstreamevents.CommandDestination, hub)
+	if err := esObserver.Subscribe(eventstreamevents.TopicEventStreamCommandRecordApprovalResolution, func(ev magicevent.Event, res magicevent.Result) {
+		cmd := ev.Data().(eventstreamevents.RecordApprovalResolutionCommand)
+		res.Set(eventstreamevents.RecordApprovalResolutionResult{
+			NotificationID: cmd.Data.NotificationID,
+			ResolutionID:   cmd.Data.ResolutionID,
+			ApprovalID:     cmd.Data.ApprovalID,
+			WorkspaceID:    cmd.Data.WorkspaceID,
+			RunID:          cmd.Data.RunID,
+		}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer esObserver.Unsubscribe(eventstreamevents.TopicEventStreamCommandRecordApprovalResolution)
+
+	owner, err := New(Dependencies{
+		DecisionOwner:        decRepos.OwnerRepositories(),
+		ApprovalOwner:        appRepos.OwnerRepositories(),
+		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
+		EventHub:             hub,
+		LoadConfig:           disabledGovernanceTestConfig(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decRepos.Tickets.Create(ctx, &governancemodel.Ticket{
+		ID: "ticket", WorkspaceID: workspaceID, RunID: runID, StepID: "step-1",
+		Reason: "need info", DecisionKind: "provide_missing_info", State: common.DecisionTicketStateOpen,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := appRepos.Approvals.Create(ctx, &governancemodel.Approval{
+		ID: "approval", WorkspaceID: workspaceID, RunID: runID, StepID: "step-1",
+		Reason: "need approval", Action: "read", State: common.ApprovalStatePending,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	payload := workorcheventpayload.New(
 		workorcheventpayload.StringField(resolutionPayloadWorkspaceID, string(workspaceID)),
 		workorcheventpayload.StringField(resolutionPayloadRunID, string(runID)),
+		workorcheventpayload.StringField("answer", "ok"),
 	)
-	resolveDecision := eventResolveDecision(func(event magicevent.Event) magicevent.Result {
-		command := event.Data().(decisionevents.EnsureResolvedCommand)
-		return governanceTestResult(decisionevents.EnsureResolvedResult{
-			Ticket:     &decisionmodel.Ticket{ID: command.TicketID, WorkspaceID: command.WorkspaceID, RunID: command.RunID, State: common.DecisionTicketStateResolved},
-			Resolution: &decisionmodel.Resolution{ID: command.ResolutionID, TicketID: command.TicketID, Type: command.Type},
-		}, nil)
-	})
-	if err := resolveDecision(ctx, "ticket", "provide_missing_info", payload); err != nil {
-		t.Fatalf("resolve decision: %v", err)
+	if err := owner.localResolveDecision(ctx, "ticket", "provide_missing_info", payload); err != nil {
+		t.Fatalf("local resolve decision: %v", err)
 	}
-	resolveApproval := eventResolveApproval(func(event magicevent.Event) magicevent.Result {
-		command := event.Data().(approvalevents.EnsureApprovedCommand)
-		return governanceTestResult(approvalevents.EnsureApprovedResult{Approval: &approvalmodel.Approval{
-			ID: command.ApprovalID, WorkspaceID: command.WorkspaceID, RunID: command.RunID, State: common.ApprovalStateApproved,
-			ResolutionPrincipal: approvalmodel.ApprovalResolutionPrincipal{Kind: approvalmodel.ApprovalResolutionPrincipalAutoGovernance, SubjectID: governancecommon.ModuleID},
-		}}, nil)
-	})
-	if err := resolveApproval(ctx, "approval", runID); err != nil {
-		t.Fatalf("resolve approval: %v", err)
+	if err := owner.localResolveApproval(ctx, "approval", runID); err != nil {
+		t.Fatalf("local resolve approval: %v", err)
 	}
 }

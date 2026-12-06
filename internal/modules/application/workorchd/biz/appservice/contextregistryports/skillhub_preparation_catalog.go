@@ -6,7 +6,7 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // SkillHubPreparationCatalog keeps the whole observation, even on a metadata
@@ -14,7 +14,7 @@ import (
 type SkillHubPreparationCatalog struct {
 	Observation    SkillHubPreparationInstructions
 	Metadata       []skillhubpreparation.SkillHubPreparationMetadata
-	Skills         []workorchmanagementcontract.Skill
+	Skills         []workorchdefinitioncontract.Skill
 	FailureCode    string
 	FailureSkillID string
 }

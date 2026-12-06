@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -16,8 +15,8 @@ func TestResultMaterialRuntimeAdapterPreservesRawShapeAndDetachedFields(t *testi
 	material := runtimecontract.RuntimeTerminalResultMaterial{
 		WorkspaceID: "workspace", RunID: "run", GoalID: "goal", DoDID: "dod", Summary: "summary",
 		EvidenceRefs: []string{}, ArtifactRefs: []common.ArtifactID{},
-		DoDAssessment: workorchresultcontract.DoDAssessment{Items: []workorchresultcontract.DoDAssessmentItem{{EvidenceRefs: []string{"evidence"}}}},
-		SummaryDetail: workorchresultcontract.ResultSummary{KnownLimitations: []string{}},
+		DoDAssessment: runtimecontract.DoDAssessment{Items: []runtimecontract.DoDAssessmentItem{{EvidenceRefs: []string{"evidence"}}}},
+		SummaryDetail: runtimecontract.ResultSummary{KnownLimitations: []string{}},
 	}
 	adapted := ResultMaterialFromRuntimeTerminalMaterial(material)
 	if !reflect.DeepEqual(adapted.RuntimeTerminalMaterial(), material) || adapted.EvidenceRefs == nil || adapted.ArtifactRefs == nil || adapted.SummaryDetail.KnownLimitations == nil {
@@ -46,7 +45,7 @@ func TestResultMaterialUnifiedHashRetainsConcreteShapeAndNormalization(t *testin
 	material := ResultMaterial{
 		WorkspaceID: " workspace ", RunID: "run", GoalID: "goal", DoDID: "dod", Summary: " summary ",
 		EvidenceRefs: []string{"b", "a", "b", " "}, ArtifactRefs: []common.ArtifactID{"artifact-b", "artifact-a"},
-		DoDAssessment: workorchresultcontract.DoDAssessment{Items: []workorchresultcontract.DoDAssessmentItem{{EvidenceRefs: []string{"b", "a"}}}},
+		DoDAssessment: runtimecontract.DoDAssessment{Items: []runtimecontract.DoDAssessmentItem{{EvidenceRefs: []string{"b", "a"}}}},
 	}
 	normalized := material.Normalized()
 	encoded, err := json.Marshal(normalized)

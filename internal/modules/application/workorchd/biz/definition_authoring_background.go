@@ -10,7 +10,7 @@ import (
 	"github.com/muidea/magicCommon/task"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/service/server"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // authoringTaskLifecycle 只管理进程任务，不保存业务结果或恢复队列。
@@ -224,14 +224,14 @@ func (t *authoringBackgroundTask) Run() {
 }
 
 func (b *Biz) configureAuthoringBackgroundPorts(ports *server.ApplicationPorts) {
-	ports.Definition.CompileDefinitionAuthoring = func(ctx context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringCompile) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+	ports.Definition.CompileDefinitionAuthoring = func(ctx context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringCompile) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 		return b.StartDefinitionAuthoringCompilation(ctx, common.WorkspaceID(id), request)
 	}
 }
 
-func (b *Biz) StartDefinitionAuthoringCompilation(ctx context.Context, id common.WorkspaceID, request workorchmanagementcontract.DefinitionAuthoringCompile) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+func (b *Biz) StartDefinitionAuthoringCompilation(ctx context.Context, id common.WorkspaceID, request workorchdefinitioncontract.DefinitionAuthoringCompile) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 	if request.ExpectedInputHash == "" || request.ExpectedTemplateSnapshotHash == "" {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
 	}
 	view, err := b.ReadDefinitionAuthoringView(ctx, id)
 	if err != nil {
@@ -283,7 +283,7 @@ func (b *Biz) StartDefinitionAuthoringCompilation(ctx context.Context, id common
 	return view, nil
 }
 
-func authoringCompileMatches(view workorchmanagementcontract.DefinitionAuthoringView, request workorchmanagementcontract.DefinitionAuthoringCompile) bool {
+func authoringCompileMatches(view workorchdefinitioncontract.DefinitionAuthoringView, request workorchdefinitioncontract.DefinitionAuthoringCompile) bool {
 	return view.InputHash != "" && view.TemplateCurrent && view.InputHash == request.ExpectedInputHash && view.TemplateSnapshotHash == request.ExpectedTemplateSnapshotHash
 }
 

@@ -3,7 +3,6 @@ package events_test
 import (
 	"testing"
 
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
 	filecommon "github.com/muidea/workorch/internal/modules/blocks/file/pkg/common"
 	gitcommon "github.com/muidea/workorch/internal/modules/blocks/git/pkg/common"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
@@ -11,6 +10,7 @@ import (
 	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	sshcommon "github.com/muidea/workorch/internal/modules/blocks/ssh/pkg/common"
 	webcommon "github.com/muidea/workorch/internal/modules/blocks/web/pkg/common"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -26,7 +26,7 @@ func TestRuntimeCapabilityOwnerInventoriesProduceCanonicalReceipts(t *testing.T)
 		{moduleID: mcpcommon.ModuleID, kinds: mcpcommon.RuntimeCapabilityKinds, classFor: descriptorCapabilityClass},
 		{moduleID: sshcommon.ModuleID, kinds: sshcommon.RuntimeCapabilityKinds, classFor: descriptorCapabilityClass},
 		{moduleID: webcommon.ModuleID, kinds: webcommon.RuntimeCapabilityKinds, classFor: descriptorCapabilityClass},
-		{moduleID: decisioncommon.ModuleID, kinds: decisioncommon.RuntimeCapabilityKinds, classFor: descriptorCapabilityClass},
+		{moduleID: governancecommon.ModuleID, kinds: governancecommon.RuntimeCapabilityKinds, classFor: descriptorCapabilityClass},
 		// LLM candidate generation is not a Runtime operation descriptor, but
 		// its owner still uses the same capability receipt contract.
 		{moduleID: llmcommon.ModuleID, kinds: llmcommon.RuntimeCapabilityKinds, classFor: func(string) runtimecontract.RuntimeCapabilityClass {

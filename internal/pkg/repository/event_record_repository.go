@@ -7,13 +7,13 @@ import (
 
 	eventstream "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type EventRecordRepository interface {
 	Append(context.Context, *eventstream.EventRecord) error
 	Get(context.Context, common.EventRecordID) (*eventstream.EventRecord, error)
-	List(context.Context, workorchquerycontract.EventRecordQuery) ([]*eventstream.EventRecord, error)
+	List(context.Context, workorchprojectioncontract.EventRecordQuery) ([]*eventstream.EventRecord, error)
 	Delete(context.Context, common.EventRecordID) error
 	EventRecordStreamPositionStore
 }
@@ -28,7 +28,7 @@ type EventRecordStreamPositionStore interface {
 
 // SortEventRecords applies the durable Eventstream cursor order. Every current
 // record carries the owner-issued global StreamPosition.
-func SortEventRecords(items []*eventstream.EventRecord, query workorchquerycontract.EventRecordQuery) {
+func SortEventRecords(items []*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) {
 	_ = query
 	sort.SliceStable(items, func(i, j int) bool {
 		left, right := items[i], items[j]

@@ -14,10 +14,10 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceviewcore"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -203,9 +203,9 @@ func resourceIDFromPath(path string, prefix string) (string, bool) {
 	return trimmed, true
 }
 
-func memoryQueryFromValues(values url.Values) workorchquerycontract.MemorySearchQuery {
+func memoryQueryFromValues(values url.Values) workorchprojectioncontract.MemorySearchQuery {
 	limit, _ := strconv.Atoi(strings.TrimSpace(values.Get("limit")))
-	return workorchquerycontract.MemorySearchQuery{
+	return workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: common.WorkspaceID(strings.TrimSpace(values.Get("workspaceId"))),
 		Query:       strings.TrimSpace(values.Get("q")),
 		Tags:        compactQueryValues(values["tag"]),
@@ -214,9 +214,9 @@ func memoryQueryFromValues(values url.Values) workorchquerycontract.MemorySearch
 	}
 }
 
-func memoryRecallTraceQueryFromValues(values url.Values) workorchquerycontract.MemoryRecallTraceQuery {
+func memoryRecallTraceQueryFromValues(values url.Values) workorchprojectioncontract.MemoryRecallTraceQuery {
 	limit, _ := strconv.Atoi(strings.TrimSpace(values.Get("limit")))
-	return workorchquerycontract.MemoryRecallTraceQuery{
+	return workorchprojectioncontract.MemoryRecallTraceQuery{
 		WorkspaceID:   common.WorkspaceID(strings.TrimSpace(values.Get("workspaceId"))),
 		RunID:         common.RunID(strings.TrimSpace(values.Get("runId"))),
 		StepID:        common.StepID(strings.TrimSpace(values.Get("stepId"))),
@@ -375,9 +375,9 @@ func writeMethodNotAllowed(w http.ResponseWriter) {
 }
 
 func writeBusinessError(w http.ResponseWriter, err error) {
-	var actionConflict *decisioncommon.ResolutionActionConflictError
-	var creationFailure *workorchmanagementcontract.DefinitionAuthoringCreationError
-	var creationRejected *workorchmanagementcontract.DefinitionAuthoringCreationRejectedBeforeDispatchError
+	var actionConflict *governancecommon.ResolutionActionConflictError
+	var creationFailure *workorchdefinitioncontract.DefinitionAuthoringCreationError
+	var creationRejected *workorchdefinitioncontract.DefinitionAuthoringCreationRejectedBeforeDispatchError
 	var sourceConflict *runtimecontract.RuntimeSourceObligationConflictError
 	switch {
 	case errors.As(err, &creationFailure):

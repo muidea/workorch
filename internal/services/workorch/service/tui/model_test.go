@@ -12,16 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -3247,7 +3246,7 @@ func TestModelWorkspaceSwitchContextResetsScrolledMainViewport(t *testing.T) {
 		WorkspaceID:       "ws-b",
 		ResetMainViewport: true,
 		Workspace:         &projectioncontract.Workspace{ID: "ws-b", Title: "B", State: string(common.WorkspaceStateActive)},
-		Goal:              &workorchmanagementcontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "fresh workspace goal"},
+		Goal:              &workorchdefinitioncontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "fresh workspace goal"},
 	})
 	m = asModel(next)
 	view := stripANSI(m.View())
@@ -3291,7 +3290,7 @@ func TestModelWorkspaceContextHydratesFreshSnapshot(t *testing.T) {
 			Patches:        []projectioncontract.Patch{{ID: "patch-b", RunID: "run-b", TargetRef: "main.go", State: string(common.PatchStateApplied), AddedLines: 3, DeletedLines: 1, ApprovalID: "approval-b"}},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-b", WorkspaceID: "ws-b", GoalID: "goal-b", State: string(common.RunStateCompleted)},
-		Goal:      &workorchmanagementcontract.Goal{ID: "goal-b", Text: "fresh goal"},
+		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-b", Text: "fresh goal"},
 	})
 	m = asModel(next)
 	if m.currentTask != "fresh goal" || m.result != "fresh result" || m.progress != progressCompleted || m.blockingApproval != nil {
@@ -3332,7 +3331,7 @@ func TestModelWorkspaceContextDoesNotTreatOutcomeRunAsActive(t *testing.T) {
 			Runs:           []projectioncontract.Run{{ID: "run-1", WorkspaceID: "ws-a", GoalID: "goal-1", State: string(common.RunStateFailed), FailureReason: "weak evidence"}},
 		},
 		DisplayRun: &projectioncontract.Run{ID: "run-1", WorkspaceID: "ws-a", GoalID: "goal-1", State: string(common.RunStateFailed), FailureReason: "weak evidence"},
-		Goal:       &workorchmanagementcontract.Goal{ID: "goal-1", Text: "goal"},
+		Goal:       &workorchdefinitioncontract.Goal{ID: "goal-1", Text: "goal"},
 	})
 	m = asModel(next)
 	if m.activeRunID != "" || m.running {
@@ -3436,7 +3435,7 @@ func TestModelWorkspaceContextDoesNotRestoreOldOutcomeForLiveRun(t *testing.T) {
 		},
 		ActiveRun:        &projectioncontract.Run{ID: "run-new", WorkspaceID: "ws-a", GoalID: "goal-new", State: string(common.RunStateActive)},
 		DisplayRun:       &projectioncontract.Run{ID: "run-new", WorkspaceID: "ws-a", GoalID: "goal-new", State: string(common.RunStateActive)},
-		Goal:             &workorchmanagementcontract.Goal{ID: "goal-new", Text: "new goal"},
+		Goal:             &workorchdefinitioncontract.Goal{ID: "goal-new", Text: "new goal"},
 		WorkspaceHasLive: true,
 	})
 	m = asModel(next)
@@ -3495,11 +3494,11 @@ func TestModelWorkspaceContextShowsWorkspaceGoalAndDoDWithoutRun(t *testing.T) {
 		Workspace: &projectioncontract.Workspace{ID: "ws-a", Title: "A", State: string(common.WorkspaceStateActive)},
 		Snapshot: &projectioncontract.WorkspaceSnapshot{
 			Workspace: projectioncontract.Workspace{ID: "ws-a", Title: "A", State: string(common.WorkspaceStateActive)},
-			Goals:     []workorchmanagementcontract.Goal{{ID: "goal-1", WorkspaceID: "ws-a", Text: "准备工作区目标"}},
-			DoDs:      []workorchmanagementcontract.DoD{{ID: "dod-1", WorkspaceID: "ws-a", Items: []string{"验收项已定义"}, State: "ready"}},
+			Goals:     []workorchdefinitioncontract.Goal{{ID: "goal-1", WorkspaceID: "ws-a", Text: "准备工作区目标"}},
+			DoDs:      []workorchdefinitioncontract.DoD{{ID: "dod-1", WorkspaceID: "ws-a", Items: []string{"验收项已定义"}, State: "ready"}},
 		},
-		Goal: &workorchmanagementcontract.Goal{ID: "goal-1", WorkspaceID: "ws-a", Text: "准备工作区目标"},
-		DoD:  &workorchmanagementcontract.DoD{ID: "dod-1", WorkspaceID: "ws-a", Items: []string{"验收项已定义"}, State: "ready"},
+		Goal: &workorchdefinitioncontract.Goal{ID: "goal-1", WorkspaceID: "ws-a", Text: "准备工作区目标"},
+		DoD:  &workorchdefinitioncontract.DoD{ID: "dod-1", WorkspaceID: "ws-a", Items: []string{"验收项已定义"}, State: "ready"},
 	})
 	m = asModel(next)
 	if m.currentTask != "准备工作区目标" {
@@ -3594,14 +3593,14 @@ func TestModelMemoryCommandShowsRecallSummary(t *testing.T) {
 				Source:             "activation",
 				Status:             "selected",
 				RetrievedMemoryIDs: []string{"memory-a"},
-				RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{
+				RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{
 					ID:      "memory-a",
 					Summary: "project context",
 				}},
 			}},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-a", WorkspaceID: "ws-a", GoalID: "goal-a", State: string(common.RunStateActive)},
-		Goal:      &workorchmanagementcontract.Goal{ID: "goal-a", Text: "use memory"},
+		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-a", Text: "use memory"},
 	})
 	m = asModel(next)
 	m.input = "/memory"
@@ -3678,7 +3677,7 @@ Docker version 29.2.1, build a5c7197
 			}},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-1", WorkspaceID: "ws-a", GoalID: "goal-1", State: string(common.RunStateCompleted)},
-		Goal:      &workorchmanagementcontract.Goal{ID: "goal-1", Text: "查询服务配置信息"},
+		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-1", Text: "查询服务配置信息"},
 	})
 	m = asModel(next)
 	for _, want := range []string{
@@ -3833,8 +3832,8 @@ func TestModelWorkspaceContextRendersBusinessSectionsFromSnapshot(t *testing.T) 
 			},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-1", WorkspaceID: "ws-a", GoalID: "goal-1", DoDID: "dod-1", State: string(common.RunStateActive)},
-		Goal:      &workorchmanagementcontract.Goal{ID: "goal-1", Text: "完成服务配置修复"},
-		DoD:       &workorchmanagementcontract.DoD{ID: "dod-1", Items: []string{"变更最小化", "验证通过"}},
+		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-1", Text: "完成服务配置修复"},
+		DoD:       &workorchdefinitioncontract.DoD{ID: "dod-1", Items: []string{"变更最小化", "验证通过"}},
 		Decisions: []projectioncontract.Decision{
 			{ID: "ticket-1", WorkspaceID: "ws-a", RunID: "run-1", Question: "需要补充部署目标环境", State: "open"},
 		},
@@ -4636,7 +4635,7 @@ func TestModelWorkspaceSwitchThenProjectionRefreshUpdatesMainViewAndStatusBar(t 
 			State:           string(common.RunStateActive),
 			CurrentStepKind: "llm/workspace_execution",
 		},
-		Goal: &workorchmanagementcontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "build workspace B"},
+		Goal: &workorchdefinitioncontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "build workspace B"},
 		Snapshot: &projectioncontract.WorkspaceSnapshot{
 			Workspace:    projectioncontract.Workspace{ID: "ws-b", Title: "B", State: string(common.WorkspaceStateActive), ActiveRunID: "run-b"},
 			TaskProgress: projectioncontract.TaskProgress{WorkspaceID: "ws-b", RunID: "run-b", State: "running", Summary: "B is making progress"},
@@ -4762,7 +4761,7 @@ func TestTUIE2EWorkspaceSwitchProjectionRefreshVisualSnapshot(t *testing.T) {
 			State:           string(common.RunStateActive),
 			CurrentStepKind: "llm/workspace_execution",
 		},
-		Goal: &workorchmanagementcontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "build workspace B"},
+		Goal: &workorchdefinitioncontract.Goal{ID: "goal-b", WorkspaceID: "ws-b", Text: "build workspace B"},
 		Snapshot: &projectioncontract.WorkspaceSnapshot{
 			Workspace:    projectioncontract.Workspace{ID: "ws-b", Title: "B", State: string(common.WorkspaceStateActive), ActiveRunID: "run-b"},
 			TaskProgress: projectioncontract.TaskProgress{WorkspaceID: "ws-b", RunID: "run-b", State: "running", Summary: "B is making progress"},
@@ -4911,7 +4910,7 @@ func TestModelRejectsWorkspaceContextOlderThanOverviewRevision(t *testing.T) {
 			WorkspaceID: "ws-a",
 			State:       string(common.RunStateActive),
 		},
-		Goal: &workorchmanagementcontract.Goal{ID: "goal-current", WorkspaceID: "ws-a", Text: "current task"},
+		Goal: &workorchdefinitioncontract.Goal{ID: "goal-current", WorkspaceID: "ws-a", Text: "current task"},
 		Snapshot: &projectioncontract.WorkspaceSnapshot{
 			Workspace: projectioncontract.Workspace{ID: "ws-a", State: string(common.WorkspaceStateActive), ActiveRunID: "run-current", Projection: projectioncontract.ProjectionStatus{WorkspaceRevision: 5}},
 			ViewModel: projectioncontract.WorkspaceViewModel{WorkspaceID: "ws-a", Revision: 5, WorkspaceRevision: 5},
@@ -5872,7 +5871,7 @@ func (f *recordingWorkspace) Snapshot(ctx context.Context, id common.WorkspaceID
 	}, nil
 }
 
-func (f *recordingWorkspace) RuntimeView(_ context.Context, req workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (f *recordingWorkspace) RuntimeView(_ context.Context, req projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	f.parent.runtimeViewCalls++
 	f.parent.lastRuntimeViewWorkspace = req.WorkspaceID
 	if f.parent.runtimeView != nil {
@@ -5910,18 +5909,18 @@ func (f *recordingWorkspace) UpdateLLMSelection(ctx context.Context, id common.W
 
 type recordingGoal struct{ parent *recordingBE }
 
-func (f *recordingGoal) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchmanagementcontract.Goal, error) {
+func (f *recordingGoal) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchdefinitioncontract.Goal, error) {
 	f.parent.goals = append(f.parent.goals, text)
-	return &workorchmanagementcontract.Goal{ID: "g-recorded", WorkspaceID: string(wsID), Text: text}, nil
+	return &workorchdefinitioncontract.Goal{ID: "g-recorded", WorkspaceID: string(wsID), Text: text}, nil
 }
-func (f *recordingGoal) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
+func (f *recordingGoal) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
 	return nil, nil
 }
-func (f *recordingGoal) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{ID: string(id), WorkspaceID: string(wsID)}, nil
+func (f *recordingGoal) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{ID: string(id), WorkspaceID: string(wsID)}, nil
 }
-func (f *recordingGoal) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{ID: string(id), WorkspaceID: string(wsID), Text: text}, nil
+func (f *recordingGoal) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{ID: string(id), WorkspaceID: string(wsID), Text: text}, nil
 }
 
 type recordingRun struct{ parent *recordingBE }
@@ -5992,7 +5991,7 @@ func (f *conflictWorkspaceBackend) Snapshot(ctx context.Context, id common.Works
 	}, nil
 }
 
-func (f *conflictWorkspaceBackend) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (f *conflictWorkspaceBackend) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 
@@ -6104,7 +6103,7 @@ func (f *fakeWS) Snapshot(ctx context.Context, id common.WorkspaceID) (*projecti
 	return &projectioncontract.WorkspaceSnapshot{Workspace: projectioncontract.Workspace{ID: string(id)}}, nil
 }
 
-func (f *fakeWS) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (f *fakeWS) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 
@@ -6121,31 +6120,31 @@ func (f *fakeWS) Delete(ctx context.Context, id common.WorkspaceID, purge bool) 
 
 type fakeG struct{}
 
-func (f *fakeG) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{ID: "g-1", Text: text}, nil
+func (f *fakeG) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{ID: "g-1", Text: text}, nil
 }
-func (f *fakeG) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
+func (f *fakeG) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
 	return nil, nil
 }
-func (f *fakeG) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchmanagementcontract.Goal, error) {
-	return &workorchmanagementcontract.Goal{ID: string(id), WorkspaceID: string(wsID)}, nil
+func (f *fakeG) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchdefinitioncontract.Goal, error) {
+	return &workorchdefinitioncontract.Goal{ID: string(id), WorkspaceID: string(wsID)}, nil
 }
-func (f *fakeG) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchmanagementcontract.Goal, error) {
+func (f *fakeG) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchdefinitioncontract.Goal, error) {
 	return f.Get(ctx, wsID, id)
 }
 
 type fakeD struct{}
 
-func (f *fakeD) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{ID: "d-1", Items: items}, nil
+func (f *fakeD) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{ID: "d-1", Items: items}, nil
 }
-func (f *fakeD) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
+func (f *fakeD) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
 	return nil, nil
 }
-func (f *fakeD) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{ID: string(id), WorkspaceID: string(wsID)}, nil
+func (f *fakeD) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{ID: string(id), WorkspaceID: string(wsID)}, nil
 }
-func (f *fakeD) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (f *fakeD) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	return f.Get(ctx, wsID, id)
 }
 
@@ -6161,23 +6160,23 @@ func (b *recordingDoDBE) DoD() backend.DoDBackend {
 
 type recordingDoD struct{ parent *recordingDoDBE }
 
-func (f *recordingDoD) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (f *recordingDoD) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	f.parent.workspaceID = wsID
 	f.parent.items = append([]string(nil), items...)
-	return &workorchmanagementcontract.DoD{ID: "dod-recorded", WorkspaceID: string(wsID), Items: items, State: "ready"}, nil
+	return &workorchdefinitioncontract.DoD{ID: "dod-recorded", WorkspaceID: string(wsID), Items: items, State: "ready"}, nil
 }
-func (f *recordingDoD) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
+func (f *recordingDoD) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
 	if f.parent.workspaceID == wsID && len(f.parent.items) > 0 {
-		return []workorchmanagementcontract.DoD{{ID: "dod-recorded", WorkspaceID: string(wsID), Items: append([]string(nil), f.parent.items...), State: "ready"}}, nil
+		return []workorchdefinitioncontract.DoD{{ID: "dod-recorded", WorkspaceID: string(wsID), Items: append([]string(nil), f.parent.items...), State: "ready"}}, nil
 	}
 	return nil, nil
 }
-func (f *recordingDoD) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchmanagementcontract.DoD, error) {
-	return &workorchmanagementcontract.DoD{ID: string(id), WorkspaceID: string(wsID), Items: append([]string(nil), f.parent.items...), State: "ready"}, nil
+func (f *recordingDoD) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchdefinitioncontract.DoD, error) {
+	return &workorchdefinitioncontract.DoD{ID: string(id), WorkspaceID: string(wsID), Items: append([]string(nil), f.parent.items...), State: "ready"}, nil
 }
-func (f *recordingDoD) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (f *recordingDoD) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	f.parent.items = append([]string(nil), items...)
-	return &workorchmanagementcontract.DoD{ID: string(id), WorkspaceID: string(wsID), Items: items, State: "ready"}, nil
+	return &workorchdefinitioncontract.DoD{ID: string(id), WorkspaceID: string(wsID), Items: items, State: "ready"}, nil
 }
 
 type fakeR struct{}
@@ -6245,81 +6244,81 @@ func firstFakeApprovalPayload(payload ...workorcheventpayload.Payload) map[strin
 
 type fakeS struct{}
 
-func (f *fakeS) Create(ctx context.Context, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{ID: s.ID, Name: s.Name}, nil
+func (f *fakeS) Create(ctx context.Context, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{ID: s.ID, Name: s.Name}, nil
 }
-func (f *fakeS) Get(ctx context.Context, id common.SoulID) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{ID: string(id)}, nil
+func (f *fakeS) Get(ctx context.Context, id common.SoulID) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{ID: string(id)}, nil
 }
-func (f *fakeS) List(ctx context.Context) ([]workorchmanagementcontract.Soul, error) { return nil, nil }
-func (f *fakeS) Update(ctx context.Context, id common.SoulID, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
-	return &workorchmanagementcontract.Soul{ID: string(id), Name: s.Name}, nil
+func (f *fakeS) List(ctx context.Context) ([]workorchdefinitioncontract.Soul, error) { return nil, nil }
+func (f *fakeS) Update(ctx context.Context, id common.SoulID, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
+	return &workorchdefinitioncontract.Soul{ID: string(id), Name: s.Name}, nil
 }
 func (f *fakeS) Delete(ctx context.Context, id common.SoulID) error { return nil }
 
 type fakeSK struct{}
 
-func (f *fakeSK) Create(ctx context.Context, s *workorchmanagementcontract.SkillMutation) (*workorchmanagementcontract.Skill, error) {
-	return &workorchmanagementcontract.Skill{ID: s.ID, Name: s.Name}, nil
+func (f *fakeSK) Create(ctx context.Context, s *workorchdefinitioncontract.SkillMutation) (*workorchdefinitioncontract.Skill, error) {
+	return &workorchdefinitioncontract.Skill{ID: s.ID, Name: s.Name}, nil
 }
-func (f *fakeSK) Get(ctx context.Context, id common.SkillID) (*workorchmanagementcontract.Skill, error) {
-	return &workorchmanagementcontract.Skill{ID: string(id)}, nil
+func (f *fakeSK) Get(ctx context.Context, id common.SkillID) (*workorchdefinitioncontract.Skill, error) {
+	return &workorchdefinitioncontract.Skill{ID: string(id)}, nil
 }
-func (f *fakeSK) List(ctx context.Context) ([]workorchmanagementcontract.Skill, error) {
+func (f *fakeSK) List(ctx context.Context) ([]workorchdefinitioncontract.Skill, error) {
 	return nil, nil
 }
 
 type fakeM struct{}
 
-func (f *fakeM) CreateServer(ctx context.Context, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{ID: s.ID, Name: s.Name}, nil
+func (f *fakeM) CreateServer(ctx context.Context, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{ID: s.ID, Name: s.Name}, nil
 }
-func (f *fakeM) GetServer(ctx context.Context, id common.MCPServerID) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{ID: string(id)}, nil
+func (f *fakeM) GetServer(ctx context.Context, id common.MCPServerID) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{ID: string(id)}, nil
 }
-func (f *fakeM) ListServers(ctx context.Context) ([]workorchmanagementcontract.MCPServer, error) {
+func (f *fakeM) ListServers(ctx context.Context) ([]workorchdefinitioncontract.MCPServer, error) {
 	return nil, nil
 }
-func (f *fakeM) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
-	return &workorchmanagementcontract.MCPServer{ID: string(id), Name: s.Name}, nil
+func (f *fakeM) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
+	return &workorchdefinitioncontract.MCPServer{ID: string(id), Name: s.Name}, nil
 }
-func (f *fakeM) ListCapabilities(ctx context.Context) ([]workorchmanagementcontract.MCPCapability, error) {
+func (f *fakeM) ListCapabilities(ctx context.Context) ([]workorchdefinitioncontract.MCPCapability, error) {
 	return nil, nil
 }
 
 type fakeMM struct{}
 
-func (f *fakeMM) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{ID: m.MemoryID, WorkspaceID: string(wsID), Summary: m.Summary}, nil
+func (f *fakeMM) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{ID: m.MemoryID, WorkspaceID: string(wsID), Summary: m.Summary}, nil
 }
-func (f *fakeMM) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{ID: string(id), WorkspaceID: string(wsID)}, nil
+func (f *fakeMM) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{ID: string(id), WorkspaceID: string(wsID)}, nil
 }
-func (f *fakeMM) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
-	return &workorchmanagementcontract.MemoryItem{ID: string(id), WorkspaceID: string(wsID), Summary: m.Summary}, nil
+func (f *fakeMM) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
+	return &workorchdefinitioncontract.MemoryItem{ID: string(id), WorkspaceID: string(wsID), Summary: m.Summary}, nil
 }
 func (f *fakeMM) Delete(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) error {
 	return nil
 }
-func (f *fakeMM) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.MemoryItem, error) {
+func (f *fakeMM) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
-func (f *fakeMM) Search(ctx context.Context, req workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func (f *fakeMM) Search(ctx context.Context, req projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return nil, nil
 }
 
 type fakeT struct{}
 
-func (f *fakeT) Create(ctx context.Context, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (f *fakeT) Create(ctx context.Context, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return t, nil
 }
-func (f *fakeT) Get(ctx context.Context, id string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
-	return &workorchmanagementcontract.WorkspaceTemplate{ID: id}, nil
+func (f *fakeT) Get(ctx context.Context, id string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
+	return &workorchdefinitioncontract.WorkspaceTemplate{ID: id}, nil
 }
-func (f *fakeT) List(ctx context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func (f *fakeT) List(ctx context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, nil
 }
-func (f *fakeT) Update(ctx context.Context, id string, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (f *fakeT) Update(ctx context.Context, id string, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return t, nil
 }
 func (f *fakeT) Delete(ctx context.Context, id string) error { return nil }

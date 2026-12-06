@@ -10,7 +10,7 @@ import (
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 const (
@@ -53,19 +53,19 @@ func autoGovernanceTraceStateIs(actual, expected governancemodel.AutoGovernanceT
 	return strings.EqualFold(string(actual), string(expected))
 }
 
-func (s *Service) countResolvedTicketTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (int, error) {
+func (s *Biz) countResolvedTicketTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (int, error) {
 	return s.countResolvedTraces(ctx, workspaceID, runID, "ticket", "answer")
 }
 
-func (s *Service) countResolvedApprovalTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (int, error) {
+func (s *Biz) countResolvedApprovalTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (int, error) {
 	return s.countResolvedTraces(ctx, workspaceID, runID, "approval", "approve")
 }
 
-func (s *Service) countResolvedTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, itemType string, action string) (int, error) {
+func (s *Biz) countResolvedTraces(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, itemType string, action string) (int, error) {
 	if s == nil || s.traces == nil || workspaceID == "" || runID == "" || strings.TrimSpace(itemType) == "" || strings.TrimSpace(action) == "" {
 		return 0, common.ErrInvalidArgument
 	}
-	list, err := s.traces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	list, err := s.traces.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		ItemType:    itemType,
@@ -85,7 +85,7 @@ func (s *Service) countResolvedTraces(ctx context.Context, workspaceID common.Wo
 	return count, nil
 }
 
-func (s *Service) blockedBySharedBudgetPolicy(ctx context.Context, governanceCfg workorchconfig.GovernanceConfig, workspaceID common.WorkspaceID, runID common.RunID, itemType string, currentItemID string, promptKey string) (string, bool, error) {
+func (s *Biz) blockedBySharedBudgetPolicy(ctx context.Context, governanceCfg workorchconfig.GovernanceConfig, workspaceID common.WorkspaceID, runID common.RunID, itemType string, currentItemID string, promptKey string) (string, bool, error) {
 	traces, err := s.loadTracesByRunAndType(ctx, workspaceID, runID, itemType)
 	if err != nil {
 		return "", false, err
@@ -134,11 +134,11 @@ func (s *Service) blockedBySharedBudgetPolicy(ctx context.Context, governanceCfg
 	return "", false, nil
 }
 
-func (s *Service) loadTracesByRunAndType(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, itemType string) ([]*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) loadTracesByRunAndType(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, itemType string) ([]*governancemodel.AutoGovernanceTrace, error) {
 	if s == nil || s.traces == nil || workspaceID == "" || runID == "" || strings.TrimSpace(itemType) == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	items, err := s.traces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	items, err := s.traces.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		ItemType:    itemType,
@@ -163,11 +163,11 @@ func (s *Service) loadTracesByRunAndType(ctx context.Context, workspaceID common
 	return items, nil
 }
 
-func (s *Service) hasClosedTrace(ctx context.Context, workspaceID common.WorkspaceID, itemType string, itemID string) (bool, error) {
+func (s *Biz) hasClosedTrace(ctx context.Context, workspaceID common.WorkspaceID, itemType string, itemID string) (bool, error) {
 	if s == nil || s.traces == nil || workspaceID == "" || strings.TrimSpace(itemType) == "" || strings.TrimSpace(itemID) == "" {
 		return false, common.ErrInvalidArgument
 	}
-	list, err := s.traces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	list, err := s.traces.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		ItemType:    itemType,
 		ItemID:      itemID,
@@ -186,11 +186,11 @@ func (s *Service) hasClosedTrace(ctx context.Context, workspaceID common.Workspa
 	return false, nil
 }
 
-func (s *Service) hasClosedApprovalTrace(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, approvalID common.ApprovalID) (bool, error) {
+func (s *Biz) hasClosedApprovalTrace(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, approvalID common.ApprovalID) (bool, error) {
 	if s == nil || s.traces == nil || workspaceID == "" || runID == "" || approvalID == "" {
 		return false, common.ErrInvalidArgument
 	}
-	list, err := s.traces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	list, err := s.traces.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		ItemType:    "approval",

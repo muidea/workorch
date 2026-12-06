@@ -12,7 +12,7 @@ import (
 // Typed owner facts exercise the complete private CAS/reload gate. Actual File
 // postimage production and readback are covered separately by the shared-file
 // mainline; this fixture must not be presented as a real resource query.
-func historicalAuditCandidateFixture(t *testing.T, window string) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityObservation) {
+func historicalAuditCandidateFixture(t *testing.T, window string) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityEventObservation) {
 	t.Helper()
 	ctx := context.Background()
 	facts := controllerFacts()
@@ -99,7 +99,7 @@ func historicalAuditCandidateFixture(t *testing.T, window string) (RuntimeAggreg
 	current := *runtimecontract.CloneRuntimeOwnerRevisionSet(&post)
 	current.Entries[0].Revision = "later-owner-bytes"
 	current = current.WithHash()
-	return before, runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: &current}
+	return before, runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: &current}
 }
 
 func TestHistoricalAuditPreservesOrdinaryCandidateAcrossCASAndRestart(t *testing.T) {
@@ -140,8 +140,8 @@ func TestHistoricalAuditPreservesOrdinaryCandidateAcrossCASAndRestart(t *testing
 					t.Fatalf("historical audit changed current authority/candidate/effect/budget: saves=%d revisions=%d/%d observations=%d decision=%v coverage=%v attempts=%v sessions=%v receipts=%v evidence=%v budget=%v semantic=%v reconciliation=%v", repository.saves, after.StateRevision, before.StateRevision, len(after.Facts.EvidenceApplicabilityObservations), reflect.DeepEqual(after.Decision, before.Decision), reflect.DeepEqual(after.Facts.Coverage, before.Facts.Coverage), reflect.DeepEqual(after.CandidateAttempts, before.CandidateAttempts), reflect.DeepEqual(after.CandidateRequestSessions, before.CandidateRequestSessions), reflect.DeepEqual(after.OperationReceipts, before.OperationReceipts), reflect.DeepEqual(after.Facts.Evidence, before.Facts.Evidence), reflect.DeepEqual(after.ExecutionBudget, before.ExecutionBudget), reflect.DeepEqual(after.SemanticPlanning, before.SemanticPlanning), reflect.DeepEqual(after.Reconciliation, before.Reconciliation))
 				}
 				fact := after.Facts.Evidence.Accepted[0]
-				if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
-					runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
+				if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
+					runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
 					t.Fatal("audit promoted historical bytes to current")
 				}
 				reloaded := runtimeTestEvidenceAggregateRoundTrip(t, after)
@@ -217,8 +217,8 @@ func TestHistoricalAuditMissingResourcePreservesOrdinaryCandidate(t *testing.T) 
 		t.Fatal("historical missing-resource audit mutated ordinary authority or original facts")
 	}
 	fact := after.Facts.Evidence.Accepted[0]
-	if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
-		runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
+	if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
+		runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
 		t.Fatal("missing historical resource became current")
 	}
 }

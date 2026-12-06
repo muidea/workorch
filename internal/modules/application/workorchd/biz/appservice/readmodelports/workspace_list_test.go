@@ -13,7 +13,7 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type workspaceListWorkspaceReaderFunc func(context.Context) ([]*workspacemodel.Workspace, error)
@@ -35,9 +35,9 @@ func (fn workspaceListResultReaderFunc) ListByWorkspace(ctx context.Context, wor
 	return fn(ctx, workspaceID)
 }
 
-type workspaceListEventRecordReaderFunc func(context.Context, workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error)
+type workspaceListEventRecordReaderFunc func(context.Context, workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error)
 
-func (fn workspaceListEventRecordReaderFunc) List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (fn workspaceListEventRecordReaderFunc) List(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	return fn(ctx, query)
 }
 
@@ -72,7 +72,7 @@ func TestListProjectedWorkspacesUsesLatestRunProjection(t *testing.T) {
 		workspaceListResultReaderFunc(func(context.Context, common.WorkspaceID) ([]*resultmodel.Result, error) {
 			return nil, nil
 		}),
-		workspaceListEventRecordReaderFunc(func(_ context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+		workspaceListEventRecordReaderFunc(func(_ context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 			if query.Limit != readmodelcore.DefaultEventRecordLimit {
 				t.Fatalf("event query limit = %d, want %d", query.Limit, readmodelcore.DefaultEventRecordLimit)
 			}

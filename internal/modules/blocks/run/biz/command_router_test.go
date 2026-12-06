@@ -14,16 +14,10 @@ func TestRunCommandTopicsHaveOneSemanticFamily(t *testing.T) {
 		runevents.TopicRunCommandList:                        runCommandFamilyRunQuery,
 		runevents.TopicRunCommandListByWorkspace:             runCommandFamilyRunQuery,
 		runevents.TopicRunCommandLifecycleFactInventory:      runCommandFamilyRunQuery,
-		runevents.TopicRunCommandGetStep:                     runCommandFamilyStepQuery,
-		runevents.TopicRunCommandListStepsByRun:              runCommandFamilyStepQuery,
-		runevents.TopicRunCommandListStepSummariesByRun:      runCommandFamilyStepQuery,
-		runevents.TopicRunCommandGetRuntimeCheckpoint:        runCommandFamilyCheckpointQuery,
-		runevents.TopicRunCommandListCheckpointsByRun:        runCommandFamilyCheckpointQuery,
 		runevents.TopicRunCommandStoreRuntimeStateRecord:     runCommandFamilyRuntimeStateStore,
 		runevents.TopicRunCommandWorkspaceRetirementFact:     runCommandFamilyWorkspaceRetirement,
 		runevents.TopicRunCommandPrepareWorkspaceRetirement:  runCommandFamilyWorkspaceRetirement,
 		runevents.TopicRunCommandFinalizeWorkspaceRetirement: runCommandFamilyWorkspaceRetirement,
-		runevents.TopicRunCommandPurgeWorkspace:              runCommandFamilyWorkspaceRetirement,
 	}
 	topics := runCommandTopics()
 	if len(topics) != len(expected) {

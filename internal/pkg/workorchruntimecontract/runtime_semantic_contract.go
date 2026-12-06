@@ -1188,7 +1188,7 @@ func validateRuntimeSemanticPlanManifestInSession(m RuntimeSemanticPlanManifest,
 		ownerCatalogByOwner: ownerCatalogs, dependencyCatalogByOwner: dependencyCatalogs,
 		documents: &runtimeSemanticDocumentValidationSession{},
 	}
-	session.manifests[manifestKey] = append(session.manifests[manifestKey], runtimeSemanticManifestValidationEntry{raw: cloneRuntimeSemanticPlanManifestRaw(rawManifest), validated: validated, used: true})
+	session.manifests[manifestKey] = append(session.manifests[manifestKey], runtimeSemanticManifestValidationEntry{raw: genCloneRuntimeSemanticPlanManifest(rawManifest), validated: validated, used: true})
 	return validated, nil
 }
 
@@ -1261,7 +1261,7 @@ func validateRuntimeAdmissibilityInSemanticSession(raw RuntimeOperationAdmissibi
 	if err != nil {
 		return RuntimeOperationAdmissibility{}, err
 	}
-	session.catalogs[key] = append(session.catalogs[key], runtimeSemanticCatalogValidationEntry{raw: cloneRuntimeOperationAdmissibilityRaw(raw), normalized: value, used: true})
+	session.catalogs[key] = append(session.catalogs[key], runtimeSemanticCatalogValidationEntry{raw: genCloneRuntimeOperationAdmissibility(raw), normalized: value, used: true})
 	return value, nil
 }
 
@@ -2005,9 +2005,9 @@ func validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(d RuntimeSemant
 		return err
 	}
 	if len(session.values) == 0 {
-		session.manifest = cloneRuntimeSemanticPlanManifestRaw(validated.manifest)
+		session.manifest = genCloneRuntimeSemanticPlanManifest(validated.manifest)
 	}
-	session.values = append(session.values, cloneRuntimeSemanticPlanDocumentRaw(d))
+	session.values = append(session.values, genCloneRuntimeSemanticPlanDocument(d))
 	for len(session.used) < len(session.values)-1 {
 		session.used = append(session.used, false)
 	}
@@ -3166,7 +3166,7 @@ func (l RuntimeSemanticPlanningLedger) Clone() RuntimeSemanticPlanningLedger {
 // CloneRaw detaches a committed ledger without canonicalizing accepted results.
 // New-input compilation uses Normalized; mutation and recovery keep originals.
 func (l RuntimeSemanticPlanningLedger) CloneRaw() RuntimeSemanticPlanningLedger {
-	return cloneRuntimeSemanticPlanningLedgerRaw(l)
+	return genCloneRuntimeSemanticPlanningLedger(l)
 }
 
 func normalizeRuntimeSemanticPlanBatches(values []RuntimeSemanticPlanBatch) []RuntimeSemanticPlanBatch {

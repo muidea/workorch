@@ -7,20 +7,15 @@ import (
 	"testing"
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	gitevents "github.com/muidea/workorch/internal/modules/blocks/git/pkg/events"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
 	mcpexecuteevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpregistryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
 	sshevents "github.com/muidea/workorch/internal/modules/blocks/ssh/pkg/events"
 	webevents "github.com/muidea/workorch/internal/modules/blocks/web/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
@@ -124,7 +119,16 @@ func TestOwnerEventContractsAreCompleteAndUnique(t *testing.T) {
 	// reports SM-1 metadata and cannot select actions or rebuild authority.
 	// LLM adds /llm/command/reload-configuration (ReloadConfigurationCommand -> GetActiveConfigurationResult), already adjudicated in blocks/llm/readme.md.
 	// Shell adds /shell/validation/query-execution-environment (read-only capability environment and adapter boundary query for authoring).
-	const expectedProductionTopicCount = 335
+	// Stage 1E consolidates governance/decision/approval into kernel/governance, deduplicating TopicAcquireRuntimeCapabilities (2 -> 1) and removing unused TopicApprovalCommandGet (-1).
+	// Stage 1F replaces 5 non-Orchestrator Workspace Seal/Purge tombstones (-10) and TopicRunCommandPurgeWorkspace (-1) with single-point atomic Workspace trash cleanup.
+	// Stage 2 Track B replaces display-only owner queries and 27 /cli/* read
+	// topics with detached-clone *ReadView interfaces resolved via workorchdeps:
+	// eventstream (-2), result (-7), run (-5), catalog (-11), governance (-8),
+	// orchestrator (-6), workspace (-8), and workorchd /cli/* (-27): 322 -> 248 (<= 250).
+	const expectedProductionTopicCount = 248
+	if len(contracts) > 250 {
+		t.Fatalf("production EventHub topic inventory = %d exceeds <= 250 ceiling", len(contracts))
+	}
 	if len(contracts) != expectedProductionTopicCount {
 		t.Fatalf("production EventHub topic inventory = %d, want %d; adjudicate additions/removals in the owning component contracts and README", len(contracts), expectedProductionTopicCount)
 	}
@@ -179,8 +183,7 @@ func isWorkspaceRetirementResourceTopic(topic string) bool {
 	case orchestratorevents.TopicOrchestratorCommandBeginWorkspaceRuntimeQuiescence,
 		orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence,
 		runevents.TopicRunCommandPrepareWorkspaceRetirement,
-		runevents.TopicRunCommandFinalizeWorkspaceRetirement,
-		runevents.TopicRunCommandPurgeWorkspace:
+		runevents.TopicRunCommandFinalizeWorkspaceRetirement:
 		return true
 	default:
 		return false
@@ -292,16 +295,16 @@ func TestContractOwnerIdentityMapsToOneDefinitionRoot(t *testing.T) {
 	if root := ownerRoots["mcp"]; root != "github.com/muidea/workorch/internal/modules/blocks/mcp" {
 		t.Fatalf("MCP capability owner root = %q", root)
 	}
-	if root := ownerRoots["mcp-registry"]; root != "github.com/muidea/workorch/internal/modules/blocks/mcpregistry" {
-		t.Fatalf("MCP Registry owner root = %q", root)
+	if root := ownerRoots["catalog"]; root != "github.com/muidea/workorch/internal/modules/blocks/catalog" {
+		t.Fatalf("Catalog owner root = %q", root)
 	}
 }
 
 func TestMCPRegistryAndCapabilityLaneIdentitiesStayDistinct(t *testing.T) {
 	contracts, _ := testContractCatalog(t)
-	registry := contracts[mcpregistryevents.TopicMCPCommandCreateServer]
-	if registry.Owner != "mcp-registry" || !slices.Equal(registry.ReceiverOwners, []string{"mcp-registry"}) || registry.Metadata.LaneIdentity != "mcp-registry" {
-		t.Fatalf("MCP Registry contract identity = %+v", registry)
+	registry := contracts[catalogevents.TopicMCPCommandCreateServer]
+	if registry.Owner != "catalog" || !slices.Equal(registry.ReceiverOwners, []string{"catalog"}) || registry.Metadata.LaneIdentity != "catalog" {
+		t.Fatalf("Catalog MCP Registry contract identity = %+v", registry)
 	}
 	capability := contracts[mcpexecuteevents.TopicExecuteOperation]
 	if capability.Owner != "mcp" || !slices.Equal(capability.ReceiverOwners, []string{"mcp"}) || capability.Metadata.LaneIdentity != "mcp" {
@@ -312,16 +315,16 @@ func TestMCPRegistryAndCapabilityLaneIdentitiesStayDistinct(t *testing.T) {
 func testContractCatalog(t *testing.T) (map[string]eventcontract.Contract, map[string]eventcontract.MessageContract) {
 	t.Helper()
 	contractSources := [][]eventcontract.Contract{
-		workorchdevents.Contracts(), approvalevents.Contracts(), decisionevents.Contracts(), eventstreamevents.Contracts(),
-		fileevents.Contracts(), gitevents.Contracts(), llmevents.Contracts(), mcpexecuteevents.Contracts(), mcpregistryevents.Contracts(),
-		memoryevents.Contracts(), resultevents.Contracts(), runevents.Contracts(), shellevents.Contracts(), skillevents.Contracts(),
-		soulevents.Contracts(), sshevents.Contracts(), webevents.Contracts(), workspaceevents.Contracts(), governanceevents.Contracts(), orchestratorevents.Contracts(),
+		workorchdevents.Contracts(), catalogevents.Contracts(), eventstreamevents.Contracts(),
+		fileevents.Contracts(), gitevents.Contracts(), llmevents.Contracts(), mcpexecuteevents.Contracts(),
+		resultevents.Contracts(), runevents.Contracts(), shellevents.Contracts(),
+		sshevents.Contracts(), webevents.Contracts(), workspaceevents.Contracts(), governanceevents.Contracts(), orchestratorevents.Contracts(),
 	}
 	messageSources := [][]eventcontract.MessageContract{
-		workorchdevents.MessageContracts(), approvalevents.MessageContracts(), decisionevents.MessageContracts(), eventstreamevents.MessageContracts(),
-		fileevents.MessageContracts(), gitevents.MessageContracts(), llmevents.MessageContracts(), mcpexecuteevents.MessageContracts(), mcpregistryevents.MessageContracts(),
-		memoryevents.MessageContracts(), resultevents.MessageContracts(), runevents.MessageContracts(), shellevents.MessageContracts(), skillevents.MessageContracts(),
-		soulevents.MessageContracts(), sshevents.MessageContracts(), webevents.MessageContracts(), workspaceevents.MessageContracts(), governanceevents.MessageContracts(), orchestratorevents.MessageContracts(),
+		workorchdevents.MessageContracts(), catalogevents.MessageContracts(), eventstreamevents.MessageContracts(),
+		fileevents.MessageContracts(), gitevents.MessageContracts(), llmevents.MessageContracts(), mcpexecuteevents.MessageContracts(),
+		resultevents.MessageContracts(), runevents.MessageContracts(), shellevents.MessageContracts(),
+		sshevents.MessageContracts(), webevents.MessageContracts(), workspaceevents.MessageContracts(), governanceevents.MessageContracts(), orchestratorevents.MessageContracts(),
 	}
 	contracts := map[string]eventcontract.Contract{}
 	for _, source := range contractSources {

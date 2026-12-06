@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"testing"
 
-	magicevent "github.com/muidea/magicCommon/event"
-	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
@@ -119,13 +117,12 @@ func TestBuiltinCatalogIgnoresPersistedOverridesAndPreservesFrozenSnapshot(t *te
 		if err != nil || len(inherited.EffectiveSources) != 2 || inherited.DoDItems[0] == current.DoDItems[0] {
 			t.Fatal("custom inheritance did not consume detached current builtin", err)
 		}
-		ev := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceTemplateCommandList, "application/workorchd/appservice", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListWorkspaceTemplatesCommand{})
-		result, err := owner.executeWorkspaceTemplateCommand(ctx, ev)
+		result, err := owner.ReadView().ListTemplates(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		seen := map[string]bool{}
-		for _, item := range result.Templates {
+		for _, item := range result {
 			if seen[item.ID] {
 				t.Fatal("duplicate builtin")
 			}

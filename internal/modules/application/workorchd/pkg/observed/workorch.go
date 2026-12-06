@@ -1,19 +1,18 @@
 package observed
 
 import (
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 )
 
 func BuildWorkorchSnapshot(
 	ws *workspacemodel.Workspace,
 	r *runmodel.Run,
-	ticket *decisionmodel.Ticket,
-	resolution *decisionmodel.Resolution,
-	approval *approvalmodel.Approval,
+	ticket *governancemodel.Ticket,
+	resolution *governancemodel.Resolution,
+	approval *governancemodel.Approval,
 	published []eventstreamevents.EventRecordData,
 ) []SnapshotItem {
 	observed := []SnapshotItem{}

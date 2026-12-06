@@ -7,15 +7,15 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type TemplateBackend interface {
-	Create(ctx context.Context, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error)
-	Get(ctx context.Context, id string) (*workorchmanagementcontract.WorkspaceTemplate, error)
-	List(ctx context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error)
-	Update(ctx context.Context, id string, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error)
+	Create(ctx context.Context, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error)
+	Get(ctx context.Context, id string) (*workorchdefinitioncontract.WorkspaceTemplate, error)
+	List(ctx context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error)
+	Update(ctx context.Context, id string, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error)
 	Delete(ctx context.Context, id string) error
 }
 

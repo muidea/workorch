@@ -10,15 +10,15 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 var serverTestEventSequence atomic.Uint64
@@ -190,7 +190,7 @@ func TestServerStreamsTypedWorkspaceDeletedReceiptWithoutEventstreamAppend(t *te
 	data := workspaceevents.WorkspaceDeletedData{
 		WorkspaceID:       "ws-deleted-sse",
 		RequestID:         "request-deleted-sse",
-		Mode:              deletioncontract.ModePurge,
+		Mode:              runtimecontract.WorkspaceDeletionModePurge,
 		Disposition:       workspaceevents.DeleteWorkspaceCompleted,
 		DeletionRevision:  8,
 		WorkspaceRevision: 13,
@@ -288,7 +288,7 @@ func TestSubscribeServerStreamEventsReceivesTicketCreatedAcrossHubWrappers(t *te
 
 	if err := publishServerTestEventRecord(ctx, rawHub, streamEvent{
 		Version:     recordpayload.WorkorchEventVersion,
-		Topic:       decisionevents.TopicTicketCreated,
+		Topic:       governanceevents.TopicTicketCreated,
 		WorkspaceID: "ws-ticket-created",
 		RunID:       "run-ticket-created",
 		StepID:      "step-ticket-created",
@@ -301,7 +301,7 @@ func TestSubscribeServerStreamEventsReceivesTicketCreatedAcrossHubWrappers(t *te
 
 	select {
 	case envelope := <-received:
-		if envelope.Topic != decisionevents.TopicTicketCreated || envelope.WorkspaceID != "ws-ticket-created" {
+		if envelope.Topic != governanceevents.TopicTicketCreated || envelope.WorkspaceID != "ws-ticket-created" {
 			t.Fatalf("envelope = %+v, want ticket created event for ws-ticket-created", envelope)
 		}
 	case <-time.After(500 * time.Millisecond):

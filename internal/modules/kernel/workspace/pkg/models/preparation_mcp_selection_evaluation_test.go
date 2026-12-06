@@ -3,7 +3,25 @@ package workspace
 import (
 	"strings"
 	"testing"
+
+	definitioncontract "github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
+
+func TestPreparationReasonClassificationsMatchDefinitionContract(t *testing.T) {
+	if PreparationProviderConfigurationReason != definitioncontract.PreparationProviderConfigurationReason {
+		t.Fatalf("provider configuration reason mismatch: %q vs %q", PreparationProviderConfigurationReason, definitioncontract.PreparationProviderConfigurationReason)
+	}
+	for _, reason := range []string{"mcp_selection_empty_policy_pending", "mcp_selection_compiled_connection_pending", "mcp_selection_source_binding_conflict", "mcp_selection_configuration_source_unavailable", "mcp_selection_configuration_declaration_invalid", "mcp_selection_selection_limit", "mcp_selection_skill_source_incomplete", "mcp_selection_skill_requirement_invalid", "mcp_selection_server_disabled", "mcp_selection_server_missing", "mcp_selection_capability_disabled", "mcp_selection_capability_server_not_selected", "mcp_selection_capability_not_allowed", "mcp_selection_capability_missing", "mcp_selection_unknown", "mcp_selection_ready"} {
+		if IsPreparationMCPSelectionReason(reason) != definitioncontract.IsPreparationMCPSelectionReason(reason) {
+			t.Fatalf("mcp selection reason %q diverged", reason)
+		}
+	}
+	for _, reason := range []string{"provider_selection_budget_observed_authorization_pending", "provider_selection_budget_unavailable", "provider_selection_budget_source_conflict", "provider_selection_authorization_pending", "provider_selection_source_binding_conflict", "provider_selection_configuration_source_unavailable", "provider_selection_invalid", "provider_selection_model_missing", "provider_selection_capability_incomplete", "provider_selection_operation_unsupported", "provider_selection_reasoning_unsupported", "provider_selection_unknown", "provider_selection_ready"} {
+		if IsPreparationProviderSelectionReason(reason) != definitioncontract.IsPreparationProviderSelectionReason(reason) {
+			t.Fatalf("provider selection reason %q diverged", reason)
+		}
+	}
+}
 
 func TestPreparationMCPSelectionConsumerNeverGrantsReadiness(t *testing.T) {
 	d, registry, skills := preparationMCPSelectionFixture(t)

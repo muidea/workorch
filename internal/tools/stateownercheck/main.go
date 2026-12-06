@@ -70,13 +70,7 @@ var transitionClassificationsRequiringStateType = map[string]bool{
 // ingress.
 var uniqueOwnerPrivateTransitionSinks = map[string][]string{
 	"workspace.deletion":              {"CleanupDeletionMaterial"},
-	"run.workspace_retirement":        {"PurgeWorkspaceResources"},
 	"orchestrator.workspace_deletion": {"PurgeWorkspaceEvidence"},
-	"memory.workspace_deletion":       {"WithWorkspacePurgeFence"},
-	"result.workspace_deletion":       {"WithWorkspacePurgeFence"},
-	"decision.workspace_deletion":     {"WithWorkspacePurgeFence"},
-	"approval.workspace_deletion":     {"WithWorkspacePurgeFence"},
-	"eventstream.workspace_deletion":  {"PurgeWorkspaceEventRecords"},
 }
 
 // privilegedSinkRepositoryDelegations are the exact storage-layer adapters
@@ -84,14 +78,9 @@ var uniqueOwnerPrivateTransitionSinks = map[string][]string{
 // choose a business transition. Every other production reference must be the
 // private dispatcher derived from the transition manifest.
 var privilegedSinkRepositoryDelegations = map[string][]privilegedSinkReference{
-	"PurgeWorkspaceEventRecords": {
-		{File: "internal/pkg/workorchrepo/workspace_scoped_repositories.go", Function: "purgeWorkspaceEventRecordsPhysical"},
-	},
 	"WithWorkspacePurgeFence": {
 		{File: "internal/pkg/workorchrepo/workspace_scoped_repositories.go", Function: "PurgeWorkspaceEvidence"},
 		{File: "internal/pkg/repository/memory/orchestrator_workspace_deletion.go", Function: "PurgeWorkspaceEvidence"},
-		{File: "internal/pkg/repository/memory/memory.go", Function: "PurgeWorkspaceEventRecords"},
-		{File: "internal/pkg/repository/file/file.go", Function: "PurgeWorkspaceEventRecords"},
 	},
 }
 
@@ -118,12 +107,12 @@ var exactToStateFields = map[string]bool{
 // is deliberately exact: generic Data/*Data names are not authority-bearing
 // evidence and must not become an escape hatch for nested transition intent.
 var observedStateCarrierTypes = map[string]bool{
-	"internal/modules/blocks/approval/pkg/events:ApprovalChangedData":       true,
+	"internal/modules/kernel/governance/pkg/events:ApprovalChangedData":     true,
 	"internal/modules/blocks/eventstream/pkg/events:ApprovalResolutionFact": true,
-	"internal/pkg/workorchdeletioncontract:WorkspaceRuntimeQuiescenceToken": true,
 	"internal/pkg/workorchruntimecontract:AuthorityTransaction":             true,
 	"internal/pkg/workorchruntimecontract:RuntimeCandidateContractManifest": true,
 	"internal/pkg/workorchruntimecontract:RuntimeDecision":                  true,
+	"internal/pkg/workorchruntimecontract:WorkspaceRuntimeQuiescenceToken":  true,
 }
 
 var observedStateCarrierEdges = map[string]bool{
@@ -132,8 +121,8 @@ var observedStateCarrierEdges = map[string]bool{
 
 var observedCommandStateFields = map[string]bool{
 	"internal/modules/kernel/orchestrator/pkg/events:RecordApprovalEvidenceCommand|ApprovalState":              true,
-	"internal/modules/blocks/memory/pkg/events:UpsertMemoryRecallTraceCommand|Stage":                           true,
-	"internal/modules/blocks/memory/pkg/events:UpsertMemoryRecallTraceCommand|Status":                          true,
+	"internal/modules/blocks/catalog/pkg/events:UpsertMemoryRecallTraceCommand|Stage":                          true,
+	"internal/modules/blocks/catalog/pkg/events:UpsertMemoryRecallTraceCommand|Status":                         true,
 	"internal/modules/kernel/orchestrator/pkg/events:CommitRuntimeGovernanceApprovalResolutionCommand|Outcome": true,
 	"internal/modules/kernel/orchestrator/pkg/events:CommitRuntimeGovernanceTicketResolutionCommand|Outcome":   true,
 }
@@ -180,14 +169,14 @@ var observedStateCarrierFields = map[string]bool{
 	"internal/modules/blocks/llm/pkg/models:ProviderContextBudget|WireCacheMode":                            true,
 	"internal/modules/blocks/llm/pkg/models:ProviderContextProfile|ProfileMode":                             true,
 	"internal/modules/blocks/llm/pkg/models:ProviderObservedRequestShape|ProviderFacingMode":                true,
-	"internal/modules/blocks/mcpregistry/pkg/events:CapabilityQuery|Stage":                                  true,
+	"internal/modules/blocks/catalog/pkg/events:CapabilityQuery|Stage":                                      true,
 	"internal/pkg/workorchdefinitioncontract:WorkspaceDefinitionClarificationResolutionBinding|Disposition": true,
 	"internal/pkg/workorchdefinitioncontract:WorkspaceDefinitionClarificationTicketBinding|Disposition":     true,
 	"internal/pkg/soulbinding:Binding|Stage":                                                                true,
-	"internal/pkg/workorchmemorycontract:RecallSelectionEvidence|Status":                                    true,
-	"internal/pkg/workorchquerycontract:AutoGovernanceTraceQuery|Status":                                    true,
-	"internal/pkg/workorchquerycontract:MemoryRecallTraceQuery|Stage":                                       true,
-	"internal/pkg/workorchquerycontract:MemoryRecallTraceQuery|Status":                                      true,
+	"internal/pkg/workorchgovernancecontract:RecallSelectionEvidence|Status":                                true,
+	"internal/pkg/workorchprojectioncontract:AutoGovernanceTraceQuery|Status":                               true,
+	"internal/pkg/workorchprojectioncontract:MemoryRecallTraceQuery|Stage":                                  true,
+	"internal/pkg/workorchprojectioncontract:MemoryRecallTraceQuery|Status":                                 true,
 	"internal/pkg/workorchruntimecontract:RuntimeAssessmentFact|ClaimedDisposition":                         true,
 	"internal/pkg/workorchruntimecontract:RuntimeAssessmentFact|Disposition":                                true,
 	"internal/pkg/workorchruntimecontract:RuntimeBudgetDimensionPolicy|ExhaustionDisposition":               true,
@@ -808,7 +797,7 @@ func verifyTransitionOwnerRoots(root string, transitions map[string]transitionOw
 			return fmt.Errorf("state-transition owner row %d declares invalid dispatcher for %s: %w", transition.Line, identity, err)
 		}
 		if uniqueSinks := uniqueOwnerPrivateTransitionSinks[identity]; len(uniqueSinks) != 0 {
-			if err := verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath, transition, uniqueSinks); err != nil {
+			if err := verifyUniqueOwnerPrivateTransitionSinkCallsInTransitions(root, ownerRoot, dispatcherPath, transition, uniqueSinks, transitions); err != nil {
 				return fmt.Errorf("state-transition owner row %d violates privileged sink ownership for %s: %w", transition.Line, identity, err)
 			}
 		}
@@ -817,6 +806,10 @@ func verifyTransitionOwnerRoots(root string, transitions map[string]transitionOw
 }
 
 func verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath string, transition transitionOwner, sinkMethods []string) error {
+	return verifyUniqueOwnerPrivateTransitionSinkCallsInTransitions(root, ownerRoot, dispatcherPath, transition, sinkMethods, nil)
+}
+
+func verifyUniqueOwnerPrivateTransitionSinkCallsInTransitions(root, ownerRoot, dispatcherPath string, transition transitionOwner, sinkMethods []string, transitions map[string]transitionOwner) error {
 	wanted := map[string]bool{}
 	for _, method := range sinkMethods {
 		declared := false
@@ -831,10 +824,32 @@ func verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath
 		}
 		wanted[method] = true
 	}
+	siblingAllowed := map[string]map[string]bool{}
+	for siblingID, sibling := range transitions {
+		if sibling.OwnerRoot != transition.OwnerRoot ||
+			(sibling.DispatcherFile == transition.DispatcherFile && sibling.DispatcherSymbol == transition.DispatcherSymbol) {
+			continue
+		}
+		siblingDispatcher, err := ownerFile(root, ownerRoot, sibling.OwnerRoot, sibling.DispatcherFile)
+		if err != nil {
+			continue
+		}
+		siblingSinks := uniqueOwnerPrivateTransitionSinks[siblingID]
+		for _, method := range siblingSinks {
+			if !wanted[method] {
+				continue
+			}
+			if siblingAllowed[method] == nil {
+				siblingAllowed[method] = map[string]bool{}
+			}
+			siblingAllowed[method][filepath.Clean(siblingDispatcher)+"|"+sibling.DispatcherSymbol] = true
+		}
+	}
 
 	type sinkCall struct {
 		location   string
 		dispatcher bool
+		sibling    bool
 	}
 	calls := map[string][]sinkCall{}
 	err := filepath.WalkDir(ownerRoot, func(path string, entry os.DirEntry, walkErr error) error {
@@ -874,9 +889,12 @@ func verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath
 				if relativeErr != nil {
 					relative = position.Filename
 				}
+				isSelf := filepath.Clean(path) == filepath.Clean(dispatcherPath) && function.Name.Name == transition.DispatcherSymbol
+				isSibling := siblingAllowed[method][filepath.Clean(path)+"|"+function.Name.Name]
 				calls[method] = append(calls[method], sinkCall{
 					location:   fmt.Sprintf("%s:%d:%s", filepath.ToSlash(relative), position.Line, function.Name.Name),
-					dispatcher: filepath.Clean(path) == filepath.Clean(dispatcherPath) && function.Name.Name == transition.DispatcherSymbol,
+					dispatcher: isSelf,
+					sibling:    isSibling,
 				})
 				return true
 			})
@@ -887,16 +905,23 @@ func verifyUniqueOwnerPrivateTransitionSinkCalls(root, ownerRoot, dispatcherPath
 		return err
 	}
 	for _, method := range sinkMethods {
-		methodCalls := calls[method]
-		if len(methodCalls) == 1 && methodCalls[0].dispatcher {
+		selfCount := 0
+		nonSiblingCount := 0
+		locations := make([]string, 0, len(calls[method]))
+		for _, call := range calls[method] {
+			if call.dispatcher {
+				selfCount++
+			}
+			if !call.sibling {
+				nonSiblingCount++
+				locations = append(locations, call.location)
+			}
+		}
+		if selfCount == 1 && nonSiblingCount == 1 {
 			continue
 		}
-		locations := make([]string, 0, len(methodCalls))
-		for _, call := range methodCalls {
-			locations = append(locations, call.location)
-		}
 		sort.Strings(locations)
-		return fmt.Errorf("privileged sink %q has %d production references under owner root, want exactly one call in dispatcher %q: %s", method, len(methodCalls), transition.DispatcherSymbol, strings.Join(locations, ", "))
+		return fmt.Errorf("privileged sink %q has %d production references under owner root, want exactly one call in dispatcher %q: %s", method, nonSiblingCount, transition.DispatcherSymbol, strings.Join(locations, ", "))
 	}
 	return nil
 }

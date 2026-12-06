@@ -7,7 +7,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/service/server"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func (p *runtimeApplicationPorts) configureAuthoringPorts() {
@@ -22,28 +22,28 @@ func (p *runtimeApplicationPorts) configureAuthoringPorts() {
 		})
 	}
 	authoring := server.DefinitionAuthoringPorts{
-		Create: func(ctx context.Context, _, _ string, request workorchmanagementcontract.DefinitionAuthoringCreate) (view workorchmanagementcontract.DefinitionAuthoringView, err error) {
+		Create: func(ctx context.Context, _, _ string, request workorchdefinitioncontract.DefinitionAuthoringCreate) (view workorchdefinitioncontract.DefinitionAuthoringView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, s *runtimecore.Session) error {
 				view, err = b.CreateDefinitionAuthoringView(ctx, s.RepositoryBackend(), s.RepositoryDataDir(), request)
 				return err
 			})
 			return
 		},
-		Read: func(ctx context.Context, id string) (view workorchmanagementcontract.DefinitionAuthoringView, err error) {
+		Read: func(ctx context.Context, id string) (view workorchdefinitioncontract.DefinitionAuthoringView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.ReadDefinitionAuthoringView(ctx, common.WorkspaceID(id))
 				return err
 			})
 			return
 		},
-		Save: func(ctx context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringSave) (view workorchmanagementcontract.DefinitionAuthoringView, err error) {
+		Save: func(ctx context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringSave) (view workorchdefinitioncontract.DefinitionAuthoringView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.SaveDefinitionAuthoringView(ctx, common.WorkspaceID(id), request)
 				return err
 			})
 			return
 		},
-		Compile: func(ctx context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringCompile) (view workorchmanagementcontract.DefinitionAuthoringView, err error) {
+		Compile: func(ctx context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringCompile) (view workorchdefinitioncontract.DefinitionAuthoringView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				current, readErr := b.ReadDefinitionAuthoringView(ctx, common.WorkspaceID(id))
 				if readErr != nil {
@@ -66,28 +66,28 @@ func (p *runtimeApplicationPorts) configureAuthoringPorts() {
 			})
 			return
 		},
-		ReadSuccessAudit: func(ctx context.Context, id, permit string) (view workorchmanagementcontract.DefinitionAuthoringSuccessAuditView, err error) {
+		ReadSuccessAudit: func(ctx context.Context, id, permit string) (view workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.ReadDefinitionAuthoringSuccessAuditView(ctx, common.WorkspaceID(id), permit)
 				return err
 			})
 			return
 		},
-		ReadDiagnostic: func(ctx context.Context, id, permit string) (view workorchmanagementcontract.DefinitionAuthoringDiagnosticView, err error) {
+		ReadDiagnostic: func(ctx context.Context, id, permit string) (view workorchdefinitioncontract.DefinitionAuthoringDiagnosticView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.ReadDefinitionAuthoringDiagnosticView(ctx, common.WorkspaceID(id), permit)
 				return err
 			})
 			return
 		},
-		ReadPreparationDiagnostic: func(ctx context.Context, id, diagnosticID string) (view workorchmanagementcontract.DefinitionAuthoringPreparationDiagnosticView, err error) {
+		ReadPreparationDiagnostic: func(ctx context.Context, id, diagnosticID string) (view workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.ReadDefinitionAuthoringPreparationDiagnosticView(ctx, common.WorkspaceID(id), diagnosticID)
 				return err
 			})
 			return
 		},
-		Confirm: func(ctx context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringConfirm) (view workorchmanagementcontract.DefinitionAuthoringView, err error) {
+		Confirm: func(ctx context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringConfirm) (view workorchdefinitioncontract.DefinitionAuthoringView, err error) {
 			err = withAuthoring(ctx, func(b *Biz, _ *runtimecore.Session) error {
 				view, err = b.ConfirmDefinitionAuthoringView(ctx, common.WorkspaceID(id), request)
 				return err

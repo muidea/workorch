@@ -2,11 +2,11 @@ package workspacecore
 
 import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
-func WorkspaceTemplateToOwner(item workorchmanagementcontract.WorkspaceTemplate) (*workspacemodel.WorkspaceTemplate, error) {
+func WorkspaceTemplateToOwner(item workorchdefinitioncontract.WorkspaceTemplate) (*workspacemodel.WorkspaceTemplate, error) {
 	contextHints, err := workorcheventpayload.FromMap(item.ContextHints)
 	if err != nil {
 		return nil, err
@@ -30,11 +30,11 @@ func WorkspaceTemplateToOwner(item workorchmanagementcontract.WorkspaceTemplate)
 	}, nil
 }
 
-func WorkspaceTemplateFromOwner(item *workspacemodel.WorkspaceTemplate) workorchmanagementcontract.WorkspaceTemplate {
+func WorkspaceTemplateFromOwner(item *workspacemodel.WorkspaceTemplate) workorchdefinitioncontract.WorkspaceTemplate {
 	if item == nil {
-		return workorchmanagementcontract.WorkspaceTemplate{}
+		return workorchdefinitioncontract.WorkspaceTemplate{}
 	}
-	return workorchmanagementcontract.WorkspaceTemplate{
+	return workorchdefinitioncontract.WorkspaceTemplate{
 		Builtin:           item.Builtin,
 		ID:                item.ID,
 		ParentTemplateIDs: append([]string(nil), item.ParentTemplateIDs...),
@@ -50,7 +50,7 @@ func WorkspaceTemplateFromOwner(item *workspacemodel.WorkspaceTemplate) workorch
 	}
 }
 
-func fromManagementTemplateSources(items []workorchmanagementcontract.TemplateSource) []workspacemodel.TemplateSource {
+func fromManagementTemplateSources(items []workorchdefinitioncontract.TemplateSource) []workspacemodel.TemplateSource {
 	if len(items) == 0 {
 		return nil
 	}
@@ -61,13 +61,13 @@ func fromManagementTemplateSources(items []workorchmanagementcontract.TemplateSo
 	return ret
 }
 
-func toManagementTemplateSources(items []workspacemodel.TemplateSource) []workorchmanagementcontract.TemplateSource {
+func toManagementTemplateSources(items []workspacemodel.TemplateSource) []workorchdefinitioncontract.TemplateSource {
 	if len(items) == 0 {
 		return nil
 	}
-	ret := make([]workorchmanagementcontract.TemplateSource, len(items))
+	ret := make([]workorchdefinitioncontract.TemplateSource, len(items))
 	for idx, item := range items {
-		ret[idx] = workorchmanagementcontract.TemplateSource{TemplateID: item.TemplateID, ContentHash: item.ContentHash}
+		ret[idx] = workorchdefinitioncontract.TemplateSource{TemplateID: item.TemplateID, ContentHash: item.ContentHash}
 	}
 	return ret
 }

@@ -6,34 +6,34 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-func ReadDecisionTicket(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*decisionmodel.Ticket, error) {
+func ReadDecisionTicket(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID) (*governancemodel.Ticket, error) {
 	return ownerreadports.ReadDecisionTicketByOwnerCommand(ctx, hub, ticketID)
 }
 
-func ListDecisionTickets(ctx context.Context, hub magicevent.Hub) ([]*decisionmodel.Ticket, error) {
+func ListDecisionTickets(ctx context.Context, hub magicevent.Hub) ([]*governancemodel.Ticket, error) {
 	return ownerreadports.ListDecisionTicketsByOwnerCommand(ctx, hub)
 }
 
-func ListDecisionTicketsByWorkspace(ctx context.Context, hub magicevent.Hub, workspaceID common.WorkspaceID) ([]*decisionmodel.Ticket, error) {
+func ListDecisionTicketsByWorkspace(ctx context.Context, hub magicevent.Hub, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
 	return ownerreadports.ListDecisionTicketsByWorkspaceOwnerCommand(ctx, hub, workspaceID)
 }
 
-func ListDecisionTicketsByRun(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*decisionmodel.Ticket, error) {
+func ListDecisionTicketsByRun(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*governancemodel.Ticket, error) {
 	return ownerreadports.ListDecisionTicketsByRunOwnerCommand(ctx, hub, runID)
 }
 
-func DecisionTicketsForQuery(ctx context.Context, hub magicevent.Hub, workspaceID string, runID string) ([]*decisionmodel.Ticket, error) {
+func DecisionTicketsForQuery(ctx context.Context, hub magicevent.Hub, workspaceID string, runID string) ([]*governancemodel.Ticket, error) {
 	workspaceID = strings.TrimSpace(workspaceID)
 	runID = strings.TrimSpace(runID)
 	if workspaceID != "" {
 		ctx = contextWithGovernanceScope(ctx, common.WorkspaceID(workspaceID))
 	}
 	var (
-		items []*decisionmodel.Ticket
+		items []*governancemodel.Ticket
 		err   error
 	)
 	switch {
@@ -47,7 +47,7 @@ func DecisionTicketsForQuery(ctx context.Context, hub magicevent.Hub, workspaceI
 	if err != nil {
 		return nil, err
 	}
-	filtered := make([]*decisionmodel.Ticket, 0, len(items))
+	filtered := make([]*governancemodel.Ticket, 0, len(items))
 	for _, item := range items {
 		if item == nil {
 			continue

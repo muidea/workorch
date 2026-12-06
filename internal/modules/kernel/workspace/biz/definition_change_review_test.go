@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -41,15 +41,15 @@ func TestDefinitionChangeCandidateReserveRejectsDriftButSettlesOriginalPermit(t 
 		}
 	}()
 	proposal := definitionChangeProposalForTest(w)
-	register := decisionevents.RegisterContractChangeProposalCommand{TicketID: "candidate-ticket", RequestID: "register", Proposal: proposal}
-	registrationEvent := func(cmd decisionevents.RegisterContractChangeProposalCommand) decisionevents.RegisterContractChangeProposalResult {
+	register := governanceevents.RegisterContractChangeProposalCommand{TicketID: "candidate-ticket", RequestID: "register", Proposal: proposal}
+	registrationEvent := func(cmd governanceevents.RegisterContractChangeProposalCommand) governanceevents.RegisterContractChangeProposalResult {
 		t.Helper()
-		response := owners.hub.Send(magicevent.NewEventWithContext(decisionevents.TopicRegisterContractChangeProposal, definitionSpecificationCommandSource, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, cmd))
+		response := owners.hub.Send(magicevent.NewEventWithContext(governanceevents.TopicRegisterContractChangeProposal, definitionSpecificationCommandSource, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, cmd))
 		if response == nil || response.Error() != nil {
 			t.Fatalf("登记=%v", response)
 		}
 		data, resultErr := response.Get()
-		result, ok := data.(decisionevents.RegisterContractChangeProposalResult)
+		result, ok := data.(governanceevents.RegisterContractChangeProposalResult)
 		if resultErr != nil || !ok || result.ValidateFor(cmd) != nil {
 			t.Fatalf("登记回执=%v", resultErr)
 		}

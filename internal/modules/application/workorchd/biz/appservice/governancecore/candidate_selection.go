@@ -3,12 +3,12 @@ package governancecore
 import (
 	"strings"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
-func NormalizeCandidateSelectionResolutionPayloadForTicket(ticket *decisionmodel.Ticket, payload workorcheventpayload.Payload) workorcheventpayload.Payload {
+func NormalizeCandidateSelectionResolutionPayloadForTicket(ticket *governancemodel.Ticket, payload workorcheventpayload.Payload) workorcheventpayload.Payload {
 	if ticket == nil || len(ticket.Context.Fields) == 0 || len(payload.Fields) == 0 {
 		return payload
 	}

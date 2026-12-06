@@ -7,17 +7,16 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type workspaceRuntimeActivationBindings struct {
-	defaultSoul       *soulmodel.Soul
-	stageSouls        map[string]*soulmodel.Soul
-	memories          []*memorymodel.MemoryItem
+	defaultSoul       *catalogmodel.Soul
+	stageSouls        map[string]*catalogmodel.Soul
+	memories          []*catalogmodel.MemoryItem
 	memorySelection   *runtimeprojection.MemorySelectionEvidence
 	governanceHistory []runtimecontract.RuntimeGovernanceHistoryEntry
 	soulRouting       appmodelcore.SoulRouting

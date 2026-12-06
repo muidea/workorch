@@ -17,7 +17,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type countingOrchestratorWorkspaceDeletionRepository struct {
@@ -34,7 +34,7 @@ type countingOrchestratorWorkspaceEvidencePurger struct {
 	calls int
 }
 
-func (p *countingOrchestratorWorkspaceEvidencePurger) PurgeWorkspaceEvidence(_ context.Context, scope deletioncontract.Scope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
+func (p *countingOrchestratorWorkspaceEvidencePurger) PurgeWorkspaceEvidence(_ context.Context, scope runtimecontract.WorkspaceDeletionScope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
 	p.calls++
 	return repository.NewOrchestratorWorkspaceEvidencePurgeReceipt(scope, repository.EmptyOrchestratorWorkspaceEvidencePurgeObservations())
 }
@@ -59,24 +59,24 @@ func TestWorkspaceDeletionCommandAdapterCannotInvokePhysicalPurgeSink(t *testing
 
 func TestWorkspaceDeletionDispatcherRejectsForgedPurgeCompletionWithoutEffects(t *testing.T) {
 	ctx := context.Background()
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: "ws-forged-orchestrator-purge-completion", DeletionID: "deletion-forged-completion", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModePurge, WorkspaceIntentHash: "workspace-intent/forged-completion",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModePurge, WorkspaceIntentHash: "workspace-intent/forged-completion",
 		RunDrainingRevision: 1,
 	}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: intent.WorkspaceID, DeletionID: intent.DeletionID, DeletionGeneration: intent.DeletionGeneration,
 		DataDispositionIntent: intent.DataDispositionIntent, WorkspaceIntentHash: intent.WorkspaceIntentHash,
 		RunDrainingRevision: intent.RunDrainingRevision, WorkspaceRunGeneration: intent.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
-	scope := deletioncontract.Scope{
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
+	scope := runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: intent.WorkspaceID, DeletionID: intent.DeletionID, DeletionGeneration: intent.DeletionGeneration,
 		Mode: intent.DataDispositionIntent, QuiescenceID: token.QuiescenceID,
 	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
+	scope.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(scope)
 	ownerSet := memoryrepo.NewOrchestratorOwnerRepositorySet()
 	base := ownerSet.WorkspaceDeletions()
 	quiescing, err := reduceWorkspaceDeletionInternalEvent(nil, workspaceDeletionInternalEvent{
@@ -179,7 +179,7 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 	}
 	prepare := runevents.PrepareWorkspaceRetirementCommand{
 		WorkspaceID: workspaceID, DeletionID: "deletion-1", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModePurge, WorkspaceIntentHash: "workspace-intent/deletion-1",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModePurge, WorkspaceIntentHash: "workspace-intent/deletion-1",
 	}
 	prepared := sendWorkspaceRetirementTestCommand[runevents.PrepareWorkspaceRetirementResult](t, hub,
 		runevents.TopicRunCommandPrepareWorkspaceRetirement, runevents.CommandDestination, "blocks/workspace", prepare)
@@ -187,7 +187,7 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 		t.Fatal(err)
 	}
 
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: workspaceID, DeletionID: prepare.DeletionID, DeletionGeneration: prepare.DeletionGeneration,
 		DataDispositionIntent: prepare.DataDispositionIntent, WorkspaceIntentHash: prepare.WorkspaceIntentHash,
 		RunDrainingRevision: prepared.Fence.FenceRevision, WorkspaceRunGeneration: prepared.Fence.WorkspaceRunGeneration,
@@ -230,8 +230,8 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 		t.Fatal(err)
 	}
 
-	scope := deletioncontract.Scope{WorkspaceID: workspaceID, DeletionID: intent.DeletionID, DeletionGeneration: 1, Mode: deletioncontract.ModePurge, QuiescenceID: confirmed.Token.QuiescenceID}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
+	scope := runtimecontract.WorkspaceDeletionScope{WorkspaceID: workspaceID, DeletionID: intent.DeletionID, DeletionGeneration: 1, Mode: runtimecontract.WorkspaceDeletionModePurge, QuiescenceID: confirmed.Token.QuiescenceID}
+	scope.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(scope)
 	seal := orchestratorevents.SealWorkspaceOrchestratorDeletionCommand{
 		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
 		DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
@@ -295,7 +295,7 @@ func TestWorkspaceRetirementCommandsRejectUntrustedSources(t *testing.T) {
 
 	prepare := runevents.PrepareWorkspaceRetirementCommand{
 		WorkspaceID: workspaceID, DeletionID: "deletion-source", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent/deletion-source",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent/deletion-source",
 	}
 	for _, source := range []string{"kernel/orchestrator", "application/workorchd", "untrusted/module"} {
 		event := magicevent.NewEventWithContext(runevents.TopicRunCommandPrepareWorkspaceRetirement, source,
@@ -309,7 +309,7 @@ func TestWorkspaceRetirementCommandsRejectUntrustedSources(t *testing.T) {
 		t.Fatalf("untrusted Run retirement created a fence: %v", err)
 	}
 
-	begin := orchestratorevents.BeginWorkspaceRuntimeQuiescenceCommand{Intent: deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	begin := orchestratorevents.BeginWorkspaceRuntimeQuiescenceCommand{Intent: runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: workspaceID, DeletionID: prepare.DeletionID, DeletionGeneration: 1,
 		DataDispositionIntent: prepare.DataDispositionIntent, WorkspaceIntentHash: prepare.WorkspaceIntentHash,
 		RunDrainingRevision: 1, WorkspaceRunGeneration: 1,

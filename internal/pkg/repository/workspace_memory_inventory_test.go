@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	file "github.com/muidea/workorch/internal/pkg/repository/file"

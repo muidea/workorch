@@ -6,12 +6,12 @@ import (
 	"strings"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -19,7 +19,7 @@ type runtimeActivationMemoryRecall struct {
 	RunID            common.RunID
 	WorkspaceID      common.WorkspaceID
 	RuntimeBootstrap *runtimecontract.RuntimeBootstrap
-	Selection        *workorchmemorycontract.RecallSelectionEvidence
+	Selection        *workorchgovernancecontract.RecallSelectionEvidence
 }
 
 // publishRuntimeActivationMemoryRecall records the memory selection sealed
@@ -79,7 +79,7 @@ func runtimeActivationMemoryRecallTrace(runID common.RunID, workspaceID common.W
 
 	return runtimeActivationMemoryRecallSelectionTrace(runID, workspaceID, bootstrap.Activation.MemorySelection, occurredAt)
 }
-func runtimeActivationMemoryRecallSelectionTrace(runID common.RunID, workspaceID common.WorkspaceID, input *workorchmemorycontract.RecallSelectionEvidence, occurredAt string) *memorymodel.MemoryRecallTrace {
+func runtimeActivationMemoryRecallSelectionTrace(runID common.RunID, workspaceID common.WorkspaceID, input *workorchgovernancecontract.RecallSelectionEvidence, occurredAt string) *memorymodel.MemoryRecallTrace {
 	if runID == "" || workspaceID == "" || input == nil {
 		return nil
 	}
@@ -95,15 +95,15 @@ func runtimeActivationMemoryRecallSelectionTrace(runID common.RunID, workspaceID
 		CandidateMemoryIDs: append([]common.MemoryID(nil), selection.CandidateMemoryIDs...),
 		SelectedMemoryIDs:  append([]common.MemoryID(nil), selection.SelectedMemoryIDs...),
 		ExcludedMemoryIDs:  append([]common.MemoryID(nil), selection.ExcludedMemoryIDs...),
-		TypeQuota:          memoryTypeQuotaMap(selection.TypeQuota), SelectionScores: append([]workorchmemorycontract.RecallSelectionScore(nil), selection.SelectionScores...),
-		RetrievedMemoryIDs: append([]common.MemoryID(nil), selection.RetrievedMemoryIDs...), RetrievedMemoryHits: append([]workorchmemorycontract.RecallHit(nil), selection.RetrievedMemoryHits...),
+		TypeQuota:          memoryTypeQuotaMap(selection.TypeQuota), SelectionScores: append([]workorchgovernancecontract.RecallSelectionScore(nil), selection.SelectionScores...),
+		RetrievedMemoryIDs: append([]common.MemoryID(nil), selection.RetrievedMemoryIDs...), RetrievedMemoryHits: append([]workorchgovernancecontract.RecallHit(nil), selection.RetrievedMemoryHits...),
 		ContextBudget: selection.ContextBudget, SemanticRecall: cloneRuntimeMemorySelectionEvidence(selection.SemanticRecall), FallbackFrom: selection.FallbackFrom,
 		Reason:     selection.Reason,
 		OccurredAt: strings.TrimSpace(occurredAt), EvidenceRef: string(traceID),
 	}
 }
 
-func memoryTypeQuotaMap(values []workorchmemorycontract.TypeQuotaEntry) map[string]int {
+func memoryTypeQuotaMap(values []workorchgovernancecontract.TypeQuotaEntry) map[string]int {
 	if values == nil {
 		return nil
 	}
@@ -114,7 +114,7 @@ func memoryTypeQuotaMap(values []workorchmemorycontract.TypeQuotaEntry) map[stri
 	return ret
 }
 
-func cloneRuntimeMemorySelectionEvidence(input *workorchmemorycontract.RecallSelectionEvidence) *workorchmemorycontract.RecallSelectionEvidence {
+func cloneRuntimeMemorySelectionEvidence(input *workorchgovernancecontract.RecallSelectionEvidence) *workorchgovernancecontract.RecallSelectionEvidence {
 	if input == nil {
 		return nil
 	}

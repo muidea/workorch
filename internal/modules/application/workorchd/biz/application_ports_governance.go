@@ -7,7 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func (p *runtimeApplicationPorts) configureGovernancePorts() {
@@ -21,7 +20,7 @@ func (p *runtimeApplicationPorts) configureGovernancePorts() {
 		})
 		return ret, err
 	}
-	ports.Governance.ListDecisionPage = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
+	ports.Governance.ListDecisionPage = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
 		var ret appmodelcore.DecisionPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -66,7 +65,7 @@ func (p *runtimeApplicationPorts) configureGovernancePorts() {
 		})
 		return ret, err
 	}
-	ports.Governance.ListApprovalPage = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
+	ports.Governance.ListApprovalPage = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
 		var ret appmodelcore.ApprovalPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error

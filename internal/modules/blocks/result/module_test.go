@@ -16,197 +16,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchrepo"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-func TestResultWorkspaceDeletionFenceHidesRetainedDataAndPurgeIsStable(t *testing.T) {
-	ctx := context.Background()
-	hub := magicevent.NewHub(32)
-	t.Cleanup(func() { hub.Terminate(ctx) })
-	repositories := memory.NewResultOwnerRepositorySet()
-	module := New()
-	if err := module.Configure(resultbiz.Dependencies{
-		OwnerRepositories: repositories.OwnerRepositories(), EventHub: hub,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := module.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = module.Stop(ctx) })
-
-	retained := validModuleTestResult()
-	retained.WorkspaceID, retained.ID = "ws-result-retain", "result-retain"
-	if err := repositories.Results.Create(ctx, retained); err != nil {
-		t.Fatal(err)
-	}
-	retainScope := deletioncontract.Scope{WorkspaceID: retained.WorkspaceID, DeletionID: "delete-retain", DeletionGeneration: 1, Mode: deletioncontract.ModeRetain, QuiescenceID: "quiescence-retain"}
-	retainScope.RequestHash = deletioncontract.StableRequestHash(retainScope)
-	sealResultWorkspaceDeletion(t, ctx, hub, resultevents.SealWorkspaceResultDeletionCommand{
-		WorkspaceID: retainScope.WorkspaceID, DeletionID: retainScope.DeletionID, DeletionGeneration: 1,
-		DataDispositionIntent: retainScope.Mode, QuiescenceID: retainScope.QuiescenceID, RequestHash: retainScope.RequestHash,
-	})
-	query := hub.Send(magicevent.NewEventWithContext(resultevents.TopicResultCommandGet, "test", resultevents.CommandDestination, magicevent.NewHeader(), ctx, resultevents.GetResultCommand{WorkspaceID: retained.WorkspaceID, ResultID: retained.ID}))
-	if query == nil || !errors.Is(query.Error(), common.ErrNotFound) {
-		t.Fatalf("retained public read error = %v, want not found", query)
-	}
-	if _, err := repositories.Results.Get(common.ContextWithRuntimeWorkspaceID(ctx, retained.WorkspaceID), retained.ID); err != nil {
-		t.Fatalf("retain physically removed result: %v", err)
-	}
-	late := validModuleTestResult()
-	late.WorkspaceID, late.ID = retained.WorkspaceID, "result-late"
-	if err := repositories.Results.Create(ctx, late); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("late retained write error = %v, want not found", err)
-	}
-
-	purged := validModuleTestResult()
-	purged.WorkspaceID, purged.ID = "ws-result-purge", "result-purge"
-	artifact := validModuleTestArtifact(purged.ID)
-	artifact.WorkspaceID = purged.WorkspaceID
-	if err := repositories.Results.Create(ctx, purged); err != nil {
-		t.Fatal(err)
-	}
-	if err := repositories.Artifacts.Create(ctx, artifact); err != nil {
-		t.Fatal(err)
-	}
-	purgeScope := deletioncontract.Scope{WorkspaceID: purged.WorkspaceID, DeletionID: "delete-purge", DeletionGeneration: 1, Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-purge"}
-	purgeScope.RequestHash = deletioncontract.StableRequestHash(purgeScope)
-	sealCommand := resultevents.SealWorkspaceResultDeletionCommand{WorkspaceID: purgeScope.WorkspaceID, DeletionID: purgeScope.DeletionID, DeletionGeneration: 1, DataDispositionIntent: purgeScope.Mode, QuiescenceID: purgeScope.QuiescenceID, RequestHash: purgeScope.RequestHash}
-	sealResultWorkspaceDeletion(t, ctx, hub, sealCommand)
-	purgeCommand := resultevents.PurgeWorkspaceResultsCommand{WorkspaceID: sealCommand.WorkspaceID, DeletionID: sealCommand.DeletionID, DeletionGeneration: sealCommand.DeletionGeneration, QuiescenceID: sealCommand.QuiescenceID, RequestHash: sealCommand.RequestHash}
-	response := hub.Send(magicevent.NewEventWithContext(resultevents.TopicResultCommandPurgeWorkspace, "blocks/workspace", resultevents.CommandDestination, magicevent.NewHeader(), ctx, purgeCommand))
-	if response == nil || response.Error() != nil {
-		t.Fatalf("purge response = %v", response)
-	}
-	data, err := response.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, ok := data.(resultevents.PurgeWorkspaceResultsResult)
-	if !ok || result.ValidateFor(purgeCommand) != nil {
-		t.Fatalf("purge result = %#v", data)
-	}
-	replay := hub.Send(magicevent.NewEventWithContext(resultevents.TopicResultCommandPurgeWorkspace, "blocks/workspace", resultevents.CommandDestination, magicevent.NewHeader(), ctx, purgeCommand))
-	if replay == nil || replay.Error() != nil {
-		t.Fatalf("purge replay = %v", replay)
-	}
-	replayData, err := replay.Get()
-	if err != nil || replayData.(resultevents.PurgeWorkspaceResultsResult) != result {
-		t.Fatalf("purge replay drift: first=%#v replay=%#v err=%v", result, replayData, err)
-	}
-	results, _ := repositories.Results.ListByWorkspace(ctx, purged.WorkspaceID)
-	artifacts, _ := repositories.Artifacts.ListByWorkspace(ctx, purged.WorkspaceID)
-	if len(results) != 0 || len(artifacts) != 0 {
-		t.Fatalf("purge left data: results=%d artifacts=%d", len(results), len(artifacts))
-	}
-	if tombstone, err := repositories.WorkspaceDeletions.Get(ctx, purged.WorkspaceID); err != nil || tombstone.Phase != resultmodel.WorkspaceDeletionPhasePurged {
-		t.Fatalf("purge tombstone = %#v err=%v", tombstone, err)
-	}
-}
-
-func TestResultWorkspaceDeletionResumesThroughFreshModuleAndEventHubAfterFileReopen(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	workspaceID := common.WorkspaceID("ws-result-module-reopen")
-	item := validModuleTestResult()
-	item.WorkspaceID, item.RunID, item.ID = workspaceID, "run-result-module-reopen", "result-module-reopen"
-	artifact := validModuleTestArtifact(item.ID)
-	artifact.WorkspaceID, artifact.RunID = workspaceID, item.RunID
-
-	firstRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	if err := firstRepositories.Results.Create(ctx, item); err != nil {
-		t.Fatalf("seed result: %v", err)
-	}
-	if err := firstRepositories.Artifacts.Create(ctx, artifact); err != nil {
-		t.Fatalf("seed artifact: %v", err)
-	}
-	firstHub := magicevent.NewHub(16)
-	first := New()
-	if err := first.Configure(resultbiz.Dependencies{OwnerRepositories: firstRepositories.ResultOwner, EventHub: firstHub}); err != nil {
-		t.Fatalf("configure first module: %v", err)
-	}
-	if err := first.Start(); err != nil {
-		t.Fatalf("start first module: %v", err)
-	}
-	scope := deletioncontract.Scope{
-		WorkspaceID: workspaceID, DeletionID: "delete-result-module-reopen", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-result-module-reopen",
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	seal := resultevents.SealWorkspaceResultDeletionCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	sealResultWorkspaceDeletion(t, ctx, firstHub, seal)
-	if err := first.Stop(ctx); err != nil {
-		t.Fatalf("stop first module: %v", err)
-	}
-	firstHub.Terminate(ctx)
-
-	secondRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	secondHub := magicevent.NewHub(16)
-	second := New()
-	if err := second.Configure(resultbiz.Dependencies{OwnerRepositories: secondRepositories.ResultOwner, EventHub: secondHub}); err != nil {
-		t.Fatalf("configure reopened module: %v", err)
-	}
-	if err := second.Start(); err != nil {
-		t.Fatalf("start reopened module: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = second.Stop(context.Background())
-		secondHub.Terminate(context.Background())
-	})
-	purge := resultevents.PurgeWorkspaceResultsCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	response := secondHub.Send(magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandPurgeWorkspace, "blocks/workspace", resultevents.CommandDestination,
-		magicevent.NewHeader(), common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), purge,
-	))
-	if response == nil || response.Error() != nil {
-		t.Fatalf("reopened EventHub purge response = %v", response)
-	}
-	data, err := response.Get()
-	result, ok := data.(resultevents.PurgeWorkspaceResultsResult)
-	if err != nil || !ok || result.ValidateFor(purge) != nil {
-		t.Fatalf("reopened EventHub purge result = %#v err=%v", data, err)
-	}
-
-	finalRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	results, resultErr := finalRepositories.Results.ListByWorkspace(ctx, workspaceID)
-	artifacts, artifactErr := finalRepositories.Artifacts.ListByWorkspace(ctx, workspaceID)
-	tombstone, tombstoneErr := finalRepositories.ResultDeletions.Get(ctx, workspaceID)
-	if resultErr != nil || artifactErr != nil || tombstoneErr != nil || len(results) != 0 || len(artifacts) != 0 || tombstone.Phase != resultmodel.WorkspaceDeletionPhasePurged {
-		t.Fatalf("reopened Module purge results=%d artifacts=%d tombstone=%+v errors=%v/%v/%v", len(results), len(artifacts), tombstone, resultErr, artifactErr, tombstoneErr)
-	}
-}
-
-func sealResultWorkspaceDeletion(t *testing.T, ctx context.Context, hub magicevent.Hub, command resultevents.SealWorkspaceResultDeletionCommand) {
-	t.Helper()
-	var first resultevents.SealWorkspaceResultDeletionResult
-	for attempt := 0; attempt < 2; attempt++ {
-		response := hub.Send(magicevent.NewEventWithContext(resultevents.TopicResultCommandSealWorkspaceDeletion, "blocks/workspace", resultevents.CommandDestination, magicevent.NewHeader(), ctx, command))
-		if response == nil || response.Error() != nil {
-			t.Fatalf("seal response = %v", response)
-		}
-		data, err := response.Get()
-		if err != nil {
-			t.Fatal(err)
-		}
-		result, ok := data.(resultevents.SealWorkspaceResultDeletionResult)
-		if !ok || result.ValidateFor(command) != nil {
-			t.Fatalf("seal result = %#v", data)
-		}
-		if attempt == 0 {
-			first = result
-		} else if result != first {
-			t.Fatalf("seal replay drift: first=%#v replay=%#v", first, result)
-		}
-	}
-}
 
 func TestModuleSetupRequiresRepositories(t *testing.T) {
 	if ModuleID != "blocks/result" {
@@ -272,25 +84,27 @@ func TestModuleManagesResultsAndArtifacts(t *testing.T) {
 	}
 	module := New()
 	if err := module.Configure(resultbiz.Dependencies{
-		OwnerRepositories: resultTestOwnerRepositories(resultRepo, artifactRepo, memory.NewResultWorkspaceDeletionRepository()), EventHub: hub,
+		OwnerRepositories: resultTestOwnerRepositories(resultRepo, artifactRepo), EventHub: hub,
 	}); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	if err := module.Start(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	results := sendResultCommand[resultevents.ListResultsByRunResult](t, ctx, hub, resultevents.TopicResultCommandListByRun, resultevents.ListResultsByRunCommand{WorkspaceID: result.WorkspaceID, RunID: result.RunID}).Results
-	if len(results) != 1 || results[0].ID != result.ID {
-		t.Fatalf("results = %+v, want created result", results)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Result == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
 	}
-	artifacts := sendResultCommand[resultevents.ListArtifactsByResultResult](t, ctx, hub, resultevents.TopicArtifactCommandListByResult, resultevents.ListArtifactsByResultCommand{WorkspaceID: result.WorkspaceID, ResultID: result.ID}).Artifacts
-	if len(artifacts) != 1 || artifacts[0].ID != artifact.ID {
-		t.Fatalf("artifacts = %+v, want created artifact", artifacts)
+	results, err := views.Result.ListResultsByRun(ctx, result.WorkspaceID, result.RunID)
+	if err != nil || len(results) != 1 || results[0].ID != result.ID {
+		t.Fatalf("results = %+v err=%v, want created result", results, err)
 	}
-	content := sendResultCommand[resultevents.ReadArtifactContentResult](t, ctx, hub, resultevents.TopicArtifactCommandReadContent, resultevents.ReadArtifactContentCommand{
-		WorkspaceID: artifact.WorkspaceID, RunID: artifact.RunID, URI: artifact.URI,
-	})
-	if err := content.Validate(); err != nil || string(content.Content) != "artifact\n" {
+	artifacts, err := views.Result.ListArtifactsByResult(ctx, result.WorkspaceID, result.ID)
+	if err != nil || len(artifacts) != 1 || artifacts[0].ID != artifact.ID {
+		t.Fatalf("artifacts = %+v err=%v, want created artifact", artifacts, err)
+	}
+	content, err := views.Result.ReadArtifactContent(ctx, artifact.WorkspaceID, artifact.RunID, artifact.URI)
+	if err != nil || string(content.Content) != "artifact\n" {
 		t.Fatalf("artifact content = %+v/%q err=%v", content, content.Content, err)
 	}
 	if err := module.Stop(ctx); err != nil {
@@ -334,24 +148,19 @@ func TestModuleRejectsInvalidResultCommandWithoutSideEffect(t *testing.T) {
 	resultRepo := memory.NewResultRepository()
 	module := New()
 	if err := module.Configure(resultbiz.Dependencies{
-		OwnerRepositories: resultTestOwnerRepositories(resultRepo, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub,
+		OwnerRepositories: resultTestOwnerRepositories(resultRepo, memory.NewArtifactRepository()), EventHub: hub,
 	}); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 	if err := module.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-
-	result := hub.Send(magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandGet,
-		"test",
-		resultevents.CommandDestination,
-		magicevent.NewHeader(),
-		ctx,
-		resultevents.GetResultCommand{},
-	))
-	if result == nil || result.Error() == nil {
-		t.Fatalf("invalid create result = %v, want an error", result)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Result == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
+	}
+	if _, err := views.Result.GetResult(ctx, "", ""); err == nil {
+		t.Fatal("invalid query accepted, want error")
 	}
 	items, err := resultRepo.ListByRun(ctx, "run-result-invalid")
 	if err != nil {
@@ -372,20 +181,24 @@ func TestModuleHandlesResultCommandsOverEventHub(t *testing.T) {
 	}
 	module := New()
 	if err := module.Configure(resultbiz.Dependencies{
-		OwnerRepositories: resultTestOwnerRepositories(resultRepo, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub,
+		OwnerRepositories: resultTestOwnerRepositories(resultRepo, memory.NewArtifactRepository()), EventHub: hub,
 	}); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	if err := module.Start(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	response := sendResultCommand[resultevents.ListResultsByRunResult](t, ctx, hub, resultevents.TopicResultCommandListByRun, resultevents.ListResultsByRunCommand{WorkspaceID: result.WorkspaceID, RunID: result.RunID})
-	if len(response.Results) != 1 || response.Results[0].ID != result.ID {
-		t.Fatalf("items = %+v, want created result", response.Results)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Result == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
+	}
+	items, err := views.Result.ListResultsByRun(ctx, result.WorkspaceID, result.RunID)
+	if err != nil || len(items) != 1 || items[0].ID != result.ID {
+		t.Fatalf("items = %+v err=%v, want created result", items, err)
 	}
 }
 
-func TestResultOwnerListContractsAreBoundedAndCursorBased(t *testing.T) {
+func TestResultOwnerListContractsReturnDetachedResults(t *testing.T) {
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
@@ -398,7 +211,7 @@ func TestResultOwnerListContractsAreBoundedAndCursorBased(t *testing.T) {
 		}
 	}
 	module := New()
-	if err := module.Configure(resultbiz.Dependencies{OwnerRepositories: resultTestOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	if err := module.Configure(resultbiz.Dependencies{OwnerRepositories: resultTestOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -406,25 +219,23 @@ func TestResultOwnerListContractsAreBoundedAndCursorBased(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = module.Stop(ctx) })
 
-	first := sendResultCommand[resultevents.ListResultsByRunResult](t, ctx, hub, resultevents.TopicResultCommandListByRun, resultevents.ListResultsByRunCommand{
-		WorkspaceID: "ws-result-test", RunID: "run-result-test", Limit: 2,
-	})
-	if len(first.Results) != 2 || first.Results[0].ID != "result-a" || first.Results[1].ID != "result-b" || first.NextCursor != "result-b" {
-		t.Fatalf("first page = %+v", first)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Result == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
 	}
-	second := sendResultCommand[resultevents.ListResultsByRunResult](t, ctx, hub, resultevents.TopicResultCommandListByRun, resultevents.ListResultsByRunCommand{
-		WorkspaceID: "ws-result-test", RunID: "run-result-test", Cursor: first.NextCursor, Limit: 2,
-	})
-	if len(second.Results) != 1 || second.Results[0].ID != "result-c" || second.NextCursor != "" {
-		t.Fatalf("second page = %+v", second)
+	listed, err := views.Result.ListResultsByRun(ctx, "ws-result-test", "run-result-test")
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("listed = %+v err=%v", listed, err)
 	}
-
-	invalid := hub.Send(magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandListByRun, "test", resultevents.CommandDestination, magicevent.NewHeader(), ctx,
-		resultevents.ListResultsByRunCommand{WorkspaceID: "ws-result-test", RunID: "run-result-test", Limit: resultevents.MaxListLimit + 1},
-	))
-	if invalid == nil || invalid.Error() == nil {
-		t.Fatalf("oversized list response = %v, want error", invalid)
+	listed[0].EvidenceRefs = append(listed[0].EvidenceRefs, "mutated-ref")
+	again, err := views.Result.ListResultsByRun(ctx, "ws-result-test", "run-result-test")
+	if err != nil || len(again) != 3 {
+		t.Fatalf("again = %+v err=%v", again, err)
+	}
+	for _, ref := range again[0].EvidenceRefs {
+		if ref == "mutated-ref" {
+			t.Fatal("ReadView returned aliased EvidenceRefs")
+		}
 	}
 }
 
@@ -537,36 +348,22 @@ func (r resultTestBoundArtifacts) OwnerRepositoryBinding() repository.OwnerRepos
 	return r.binding
 }
 
-type resultTestBoundDeletions struct {
-	repository.ResultWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r resultTestBoundDeletions) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type resultTestBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	results   repository.ResultRepository
 	artifacts repository.ArtifactRepository
-	deletions repository.ResultWorkspaceDeletionRepository
 }
 
 func (b resultTestBackend) ResultOwnerBinding() repository.OwnerRepositoryBinding { return b.binding }
 func (b resultTestBackend) ResultOwnerResults() repository.ResultRepository       { return b.results }
 func (b resultTestBackend) ResultOwnerArtifacts() repository.ArtifactRepository   { return b.artifacts }
-func (b resultTestBackend) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return b.deletions
-}
 
-func resultTestOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository, deletions repository.ResultWorkspaceDeletionRepository) repository.ResultOwnerRepositories {
+func resultTestOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository) repository.ResultOwnerRepositories {
 	binding := repository.NewResultOwnerRepositoryBinding()
 	owner, err := repository.NewResultOwnerRepositories(resultTestBackend{
 		binding:   binding,
 		results:   resultTestBoundResults{ResultRepository: results, binding: binding},
 		artifacts: resultTestBoundArtifacts{ArtifactRepository: artifacts, binding: binding},
-		deletions: resultTestBoundDeletions{ResultWorkspaceDeletionRepository: deletions, binding: binding},
 	})
 	if err != nil {
 		panic(err)

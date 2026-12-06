@@ -24,7 +24,9 @@ func (m *Module) Setup(_ context.Context, eventHub event.Hub, backgroundRoutine 
 	if err != nil {
 		return err
 	}
-	if setupErr := m.Configure(governancebiz.EventDependencies{
+	if setupErr := m.Configure(governancebiz.Dependencies{
+		DecisionOwner:        repos.DecisionOwner,
+		ApprovalOwner:        repos.ApprovalOwner,
 		AutoGovernanceTraces: repos.AutoGovernanceTraces,
 		EventHub:             eventHub,
 		LoadConfig:           workorchconfig.Current,

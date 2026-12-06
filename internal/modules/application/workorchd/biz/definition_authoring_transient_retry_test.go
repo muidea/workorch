@@ -25,8 +25,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/testkit"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
@@ -493,7 +493,7 @@ func TestAuthoringTransientRetryExhaustionAndReplayStop(t *testing.T) {
 					t.Fatal("reopened exhausted critic succeeded")
 				}
 			}
-			if started, startErr := h.biz.StartDefinitionAuthoringCompilation(h.ctx, h.input.WorkspaceID, workorchmanagementcontract.DefinitionAuthoringCompile{
+			if started, startErr := h.biz.StartDefinitionAuthoringCompilation(h.ctx, h.input.WorkspaceID, workorchdefinitioncontract.DefinitionAuthoringCompile{
 				ExpectedInputHash: view.InputHash, ExpectedTemplateSnapshotHash: view.TemplateSnapshotHash,
 			}); startErr != nil || started.State != "failed" || started.CompilationAccepted {
 				t.Fatalf("StartDefinitionAuthoringCompilation after exhaustion=%+v err=%v", started, startErr)

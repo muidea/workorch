@@ -982,7 +982,7 @@ func admitRuntimeDispatch(aggregate RuntimeAggregate, manifest runtimecontract.R
 			CatalogIdentities:                      runtimecontract.RuntimeOperationAdmissibilityCatalogIdentities(aggregate.Facts.Resources.OperationAdmissibilities),
 			OperationAdmissibilities:               runtimecontract.RuntimeAssessmentRequiredOperationAdmissibilities(aggregate.Facts.Resources.OperationAdmissibilities, focus.RequiredOwnerFacts),
 			ApplicabilityObservationCount:          len(aggregate.Facts.EvidenceApplicabilityObservations),
-			ApplicabilityObservationPrefixHash:     runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(aggregate.Facts.EvidenceApplicabilityObservations),
+			ApplicabilityObservationPrefixHash:     runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations),
 			ApplicabilityReconciliationRequestHash: aggregate.Reconciliation.RequestHash,
 		}.Normalized()
 		preSealAuthority.AssessmentAuthorityInput = &value

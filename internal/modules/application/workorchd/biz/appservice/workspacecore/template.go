@@ -7,12 +7,12 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitioncore"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
-func NormalizeWorkspaceTemplate(template workorchmanagementcontract.WorkspaceTemplate) (workorchmanagementcontract.WorkspaceTemplate, error) {
-	item := workorchmanagementcontract.WorkspaceTemplate{
+func NormalizeWorkspaceTemplate(template workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
+	item := workorchdefinitioncontract.WorkspaceTemplate{
 		ID:                strings.TrimSpace(template.ID),
 		ParentTemplateIDs: normalizeTemplateParentIDs(template.ParentTemplateIDs),
 		Name:              strings.TrimSpace(template.Name),
@@ -24,24 +24,24 @@ func NormalizeWorkspaceTemplate(template workorchmanagementcontract.WorkspaceTem
 		EvidencePolicies:  cloneContextMapSlice(template.EvidencePolicies),
 	}
 	if item.ID == "" || item.Name == "" || len(template.EffectiveSources) != 0 {
-		return workorchmanagementcontract.WorkspaceTemplate{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.WorkspaceTemplate{}, common.ErrInvalidArgument
 	}
 	seenParents := make(map[string]bool)
 	for _, parentID := range item.ParentTemplateIDs {
 		if parentID == "" || parentID == item.ID || seenParents[parentID] {
-			return workorchmanagementcontract.WorkspaceTemplate{}, common.ErrInvalidArgument
+			return workorchdefinitioncontract.WorkspaceTemplate{}, common.ErrInvalidArgument
 		}
 		seenParents[parentID] = true
 	}
 	bindings, err := appmodelcore.NormalizeSoulBindings(template.SoulBindings)
 	if err != nil {
-		return workorchmanagementcontract.WorkspaceTemplate{}, err
+		return workorchdefinitioncontract.WorkspaceTemplate{}, err
 	}
 	item.SoulBindings = appmodelcore.MapSoulBindingIDs(bindings)
 	return item, nil
 }
 
-func normalizeTemplateDoDSourceItems(template workorchmanagementcontract.WorkspaceTemplate) []string {
+func normalizeTemplateDoDSourceItems(template workorchdefinitioncontract.WorkspaceTemplate) []string {
 	if _, bound := template.ContextHints["templateProofBindings"]; bound {
 		// Exact source-bound inventories cannot be parsed as free-form text:
 		// splitting semicolons/Markdown changes both criteria and source ordinals.
@@ -62,7 +62,7 @@ func normalizeTemplateParentIDs(input []string) []string {
 	return output
 }
 
-func ApplyTemplateToWorkspace(item *workspacemodel.Workspace, template workorchmanagementcontract.WorkspaceTemplate) (*workspacemodel.Workspace, error) {
+func ApplyTemplateToWorkspace(item *workspacemodel.Workspace, template workorchdefinitioncontract.WorkspaceTemplate) (*workspacemodel.Workspace, error) {
 	if item == nil || strings.TrimSpace(template.ID) == "" {
 		return nil, common.ErrInvalidArgument
 	}

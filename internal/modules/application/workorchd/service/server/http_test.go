@@ -26,9 +26,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
 	magictask "github.com/muidea/magicCommon/task"
@@ -38,9 +37,6 @@ import (
 	appserviceruntimecore "github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/testkit"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
@@ -48,6 +44,8 @@ import (
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -55,11 +53,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"github.com/muidea/workorch/internal/pkg/workorchruntimepolicy"
@@ -773,12 +769,12 @@ func TestServerStateUsesRuntimeSession(t *testing.T) {
 
 func TestConfigurationEndpointReturnsRedactedAIProxyConfiguration(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
-	fixture := workorchconfigurationcontract.ServiceConfiguration{
+	fixture := projectioncontract.ServiceConfiguration{
 		Server:     workorchconfig.ServerConfig{Addr: ":8080"},
 		Repository: workorchconfig.RepositoryConfig{Backend: "file", DataDir: ".workorch-data"},
-		Runtime:    workorchconfigurationcontract.RuntimeConfiguration{DefaultSoulID: "soul-system"},
-		LLM: workorchconfigurationcontract.LLMConfiguration{
-			AIProxy: workorchconfigurationcontract.AIProxyConfigurationView{
+		Runtime:    projectioncontract.RuntimeConfiguration{DefaultSoulID: "soul-system"},
+		LLM: projectioncontract.LLMConfiguration{
+			AIProxy: projectioncontract.AIProxyConfigurationView{
 				BaseURL:          "http://127.0.0.1:8080",
 				APIKeyConfigured: true,
 				Timeout:          "180s",
@@ -790,10 +786,10 @@ func TestConfigurationEndpointReturnsRedactedAIProxyConfiguration(t *testing.T) 
 			},
 		},
 	}
-	state.readConfiguration = func() (workorchconfigurationcontract.ServiceConfiguration, error) {
+	state.readConfiguration = func() (projectioncontract.ServiceConfiguration, error) {
 		return fixture, nil
 	}
-	state.readConfigurationWithCatalog = func(ctx context.Context) (workorchconfigurationcontract.ServiceConfiguration, error) {
+	state.readConfigurationWithCatalog = func(ctx context.Context) (projectioncontract.ServiceConfiguration, error) {
 		_ = ctx
 		return fixture, nil
 	}
@@ -819,19 +815,19 @@ func TestConfigurationEndpointReturnsRedactedAIProxyConfiguration(t *testing.T) 
 
 func TestUpdateLLMConfigurationEndpointReturnsRedactedConfiguration(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
-	state.updateLLMConfiguration = func(_ context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchconfigurationcontract.ServiceConfiguration, error) {
+	state.updateLLMConfiguration = func(_ context.Context, cmd configcore.UpdateLLMConfigurationCommand) (projectioncontract.ServiceConfiguration, error) {
 		if cmd.APIKey == nil || *cmd.APIKey != "rotated-key" || cmd.DefaultChatModelID == nil || *cmd.DefaultChatModelID != "gpt-4.1" {
 			t.Fatalf("update command = %+v, want narrow llm update command", cmd)
 		}
-		return workorchconfigurationcontract.ServiceConfiguration{
-			LLM: workorchconfigurationcontract.LLMConfiguration{
-				AIProxy: workorchconfigurationcontract.AIProxyConfigurationView{
+		return projectioncontract.ServiceConfiguration{
+			LLM: projectioncontract.LLMConfiguration{
+				AIProxy: projectioncontract.AIProxyConfigurationView{
 					BaseURL:          "http://127.0.0.1:9090",
 					APIKeyConfigured: true,
 					Timeout:          "180s",
 				},
 				DefaultChat: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4.1"},
-				Active: &workorchconfigurationcontract.LLMActiveConfiguration{
+				Active: &projectioncontract.LLMActiveConfiguration{
 					DefaultChat: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4.1"},
 				},
 			},
@@ -1029,7 +1025,7 @@ func TestContextRegistryAPIsPersistAcrossMemoryHTTPRequests(t *testing.T) {
 	}{
 		{path: "/api/v1/workorch/souls", want: `"id": "soul-engineering-delivery"`},
 		{path: "/api/v1/workorch/souls/soul-engineering-delivery", want: `"name": "engineering delivery updated"`},
-		{path: "/api/v1/workorch/souls/soul-delete-http", want: `message:not found`},
+		{path: "/api/v1/workorch/souls/soul-delete-http", want: `"error": "not found"`},
 		{path: "/api/v1/workorch/workspace-templates", want: `"id": "workspace-template-delivery"`},
 		{path: "/api/v1/workorch/workspace-templates", want: `"id": "workspace-template-delivery"`, wantAbsent: `"workspace-template-delete-http"`},
 		{path: "/api/v1/workorch/skills", want: `"id": "skill-local-go-service"`},
@@ -1359,7 +1355,7 @@ func TestMemoryRecallTraceEndpointsReturnFilteredTraces(t *testing.T) {
 			t.Fatalf("close server state: %v", err)
 		}
 	})
-	state.listMemoryRecallTraces = func(_ context.Context, _, _ string, query workorchquerycontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
+	state.listMemoryRecallTraces = func(_ context.Context, _, _ string, query projectioncontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
 		if query.RunID != "run-recall-http" && query.WorkspaceID != "ws-recall-http" {
 			t.Fatalf("memory recall query = %+v, want run or workspace filter", query)
 		}
@@ -1704,7 +1700,7 @@ func TestEventStreamReplaysAfterLastEventIDQueryParam(t *testing.T) {
 
 func TestEventStreamReplaysPersistedRecordsAfterLastEventID(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
-	state.listEventRecords = func(_ context.Context, _, _ string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+	state.listEventRecords = func(_ context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 		if query.WorkspaceID != "ws-persist" || query.RunID != "run-persist" || query.CursorAfterID != "evt-old" {
 			t.Fatalf("query = %+v, want workspace/run cursor replay query", query)
 		}
@@ -1758,7 +1754,7 @@ func TestEventStreamProjectionReplayUsesConcreteDTOFromInMemoryBuffer(t *testing
 	// envelopes must not be reconstructed as projection wire frames.
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 	listCalled := false
-	state.listEventRecords = func(_ context.Context, _, _ string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+	state.listEventRecords = func(_ context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 		listCalled = true
 		t.Fatalf("projection reconnect must not query event records; query = %+v", query)
 		return nil, nil
@@ -2184,7 +2180,6 @@ func TestWorkspaceCreateEndpointDefaultsDeliverableDirectory(t *testing.T) {
 	for _, dir := range []string{
 		filepath.Join(dataRoot, "internal", "workspaces", body.Workspace.ID, "artifacts"),
 		filepath.Join(dataRoot, "internal", "workspaces", body.Workspace.ID, "runs"),
-		filepath.Join(dataRoot, "internal", "workspaces", body.Workspace.ID, "events"),
 		filepath.Join(dataRoot, "internal", "workspaces", body.Workspace.ID, "llm-calls"),
 		filepath.Join(dataRoot, "internal", "workspaces", body.Workspace.ID, "indexes"),
 	} {
@@ -2525,8 +2520,8 @@ func TestWorkspaceDeleteEndpointDeletesWorkspaceAndSupportsPurge(t *testing.T) {
 	if getRec.Code != http.StatusNotFound {
 		t.Fatalf("get deleted status = %d, want 404, body=%s", getRec.Code, getRec.Body.String())
 	}
-	if _, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", workspace.ID)); err != nil {
-		t.Fatalf("Workspace tombstone/journal dir err = %v, want retained", err)
+	if _, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", workspace.ID)); !os.IsNotExist(err) {
+		t.Fatalf("Workspace dir err = %v, want purged", err)
 	}
 }
 
@@ -3969,9 +3964,9 @@ func TestDecisionReadEndpointsProjectTypedRuntimeDefinitionClarification(t *test
 	}
 	ticket.DecisionKind = "runtime_definition_clarification"
 	ticket.FailureClass = "runtime_definition_gap"
-	ticket.DefinitionClarification = &decisionmodel.DefinitionClarificationBinding{
-		Class: decisionmodel.DefinitionClarificationRuntime, OpenBindingHash: "open-binding", RequiredActionKind: decisionevents.DefinitionClarificationActionReviseAndRestart,
-		ViolationOrGapCode: string(decisionevents.RuntimeDefinitionGapImplicitOneOf), CanonicalSignatureVersion: "runtime-gap-v1",
+	ticket.DefinitionClarification = &governancemodel.DefinitionClarificationBinding{
+		Class: governancemodel.DefinitionClarificationRuntime, OpenBindingHash: "open-binding", RequiredActionKind: governanceevents.DefinitionClarificationActionReviseAndRestart,
+		ViolationOrGapCode: string(governanceevents.RuntimeDefinitionGapImplicitOneOf), CanonicalSignatureVersion: "runtime-gap-v1",
 		CanonicalSignature: "safe-gap-signature", CanonicalSignatureHash: "signature-hash", OffendingRefs: []string{"dod:item-1", "goal:goal-1"},
 		DefinitionRevision: "definition-old", StartupInputHash: "startup-old", AuthoritySnapshotID: "authority-1",
 		ClarificationDispatchID: "clarification-dispatch-1", FocusRef: "focus-1", LogicalRequestID: "logical-1", SemanticDocumentHash: "document-1",
@@ -4005,9 +4000,9 @@ func TestDecisionReadEndpointsProjectTypedRuntimeDefinitionClarification(t *test
 			projected = response.Decision
 		}
 		binding := projected.DefinitionClarification
-		if binding == nil || binding.Class != string(decisionmodel.DefinitionClarificationRuntime) || binding.BindingState != "open" ||
-			binding.RequiredAction != decisionevents.DefinitionClarificationActionReviseAndRestart ||
-			binding.ViolationOrGapCode != string(decisionevents.RuntimeDefinitionGapImplicitOneOf) || len(binding.OffendingRefs) != 2 ||
+		if binding == nil || binding.Class != string(governancemodel.DefinitionClarificationRuntime) || binding.BindingState != "open" ||
+			binding.RequiredAction != governanceevents.DefinitionClarificationActionReviseAndRestart ||
+			binding.ViolationOrGapCode != string(governanceevents.RuntimeDefinitionGapImplicitOneOf) || len(binding.OffendingRefs) != 2 ||
 			binding.DefinitionRevision != "definition-old" || binding.AuthoritySnapshotID != "authority-1" ||
 			binding.ClarificationDispatchID != "clarification-dispatch-1" || binding.FocusRef != "focus-1" {
 			t.Fatalf("GET %s definition clarification = %+v", path, binding)
@@ -4032,7 +4027,7 @@ func TestDecisionResolveEndpointResolvesTicketWithoutLegacyRunResume(t *testing.
 	if err := json.Unmarshal(resolveRec.Body.Bytes(), &resolved); err != nil {
 		t.Fatalf("unmarshal decision resolve: %v", err)
 	}
-	if resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provide_missing_info", resolved.Decision)
 	}
 
@@ -4127,7 +4122,7 @@ func TestDecisionResolveEndpointStoresLongResolutionIDWithSafeFileName(t *testin
 	if err := json.Unmarshal(resolveRec.Body.Bytes(), &resolved); err != nil {
 		t.Fatalf("unmarshal decision resolve: %v", err)
 	}
-	if resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != decisioncommon.ResolutionTypeProvideMissingInfo {
+	if resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != governancecommon.ResolutionTypeProvideMissingInfo {
 		t.Fatalf("decision = %+v, want resolved provide_missing_info", resolved.Decision)
 	}
 	if resolved.Decision.ResolutionID == "" || !strings.Contains(resolved.Decision.ResolutionID, started.BlockingTicketID) {
@@ -4162,7 +4157,7 @@ func TestDecisionResolveEndpointRejectCurrentPathWithoutLegacyRunResume(t *testi
 	if err := json.Unmarshal(rejectRec.Body.Bytes(), &rejected); err != nil {
 		t.Fatalf("unmarshal decision resolve: %v", err)
 	}
-	if rejected.Decision.State != "resolved" || rejected.Decision.ResolutionType != decisioncommon.ResolutionTypeRejectCurrentPath {
+	if rejected.Decision.State != "resolved" || rejected.Decision.ResolutionType != governancecommon.ResolutionTypeRejectCurrentPath {
 		t.Fatalf("decision = %+v, want resolved reject_current_path", rejected.Decision)
 	}
 	operator, _ := rejected.Decision.ResolutionPayload.String("operator")
@@ -4220,7 +4215,7 @@ func TestDecisionBatchResolveEndpointResolvesOpenTickets(t *testing.T) {
 	}
 	for _, item := range resolved.Decisions {
 		operator, _ := item.ResolutionPayload.String("operator")
-		if item.State != "resolved" || item.ResolutionType != decisioncommon.ResolutionTypeReplan || operator != "http-batch" {
+		if item.State != "resolved" || item.ResolutionType != governancecommon.ResolutionTypeReplan || operator != "http-batch" {
 			t.Fatalf("decision = %+v, want resolved replan with payload", item)
 		}
 	}
@@ -4243,7 +4238,7 @@ func TestDecisionMutationEndpointsRejectNonCanonicalOpenTicketWithoutMutation(t 
 			extraID := common.TicketID("ticket-decision-extra-" + tc.name)
 			repos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), common.WorkspaceID(workspace.ID))
-			if err := repos.Tickets.Create(ctx, &decisionmodel.Ticket{
+			if err := repos.Tickets.Create(ctx, &governancemodel.Ticket{
 				ID: extraID, WorkspaceID: common.WorkspaceID(workspace.ID), RunID: common.RunID(started.ID),
 				StepID: common.StepID(started.ID + "/extra-decision"), State: common.DecisionTicketStateOpen,
 			}); err != nil {
@@ -4278,10 +4273,10 @@ func TestDecisionMutationEndpointsRejectNonCanonicalOpenTicketWithoutMutation(t 
 func TestDecisionMutationEndpointsRejectDefinitionTicketsWithoutMutation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		class decisionmodel.DefinitionClarificationClass
+		class governancemodel.DefinitionClarificationClass
 	}{
-		{name: "workspace definition", class: decisionmodel.DefinitionClarificationWorkspacePreSeal},
-		{name: "runtime definition", class: decisionmodel.DefinitionClarificationRuntime},
+		{name: "workspace definition", class: governancemodel.DefinitionClarificationWorkspacePreSeal},
+		{name: "runtime definition", class: governancemodel.DefinitionClarificationRuntime},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataRoot := t.TempDir()
@@ -4293,7 +4288,7 @@ func TestDecisionMutationEndpointsRejectDefinitionTicketsWithoutMutation(t *test
 			if err != nil {
 				t.Fatalf("get definition ticket: %v", err)
 			}
-			ticket.DefinitionClarification = &decisionmodel.DefinitionClarificationBinding{Class: tc.class}
+			ticket.DefinitionClarification = &governancemodel.DefinitionClarificationBinding{Class: tc.class}
 			if err := repos.Tickets.Update(ctx, ticket); err != nil {
 				t.Fatalf("update definition ticket: %v", err)
 			}
@@ -4326,7 +4321,7 @@ func TestDecisionBatchResolveEndpointRejectsDefinitionTicketBeforeAnyMutation(t 
 	if err != nil {
 		t.Fatalf("get definition ticket: %v", err)
 	}
-	ticket.DefinitionClarification = &decisionmodel.DefinitionClarificationBinding{Class: decisionmodel.DefinitionClarificationRuntime}
+	ticket.DefinitionClarification = &governancemodel.DefinitionClarificationBinding{Class: governancemodel.DefinitionClarificationRuntime}
 	if err := repos.Tickets.Update(definitionCtx, ticket); err != nil {
 		t.Fatalf("update definition ticket: %v", err)
 	}
@@ -4372,7 +4367,7 @@ func TestDecisionResolveEndpointScopesDuplicateTicketIDsByWorkspace(t *testing.T
 	if err := json.Unmarshal(rec.Body.Bytes(), &resolved); err != nil {
 		t.Fatalf("unmarshal resolved decision: %v", err)
 	}
-	if resolved.Decision.ID != ticketID || resolved.Decision.WorkspaceID != workspaceB.ID || resolved.Decision.RunID != startedB.ID || resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != decisioncommon.ResolutionTypeReplan {
+	if resolved.Decision.ID != ticketID || resolved.Decision.WorkspaceID != workspaceB.ID || resolved.Decision.RunID != startedB.ID || resolved.Decision.State != "resolved" || resolved.Decision.ResolutionType != governancecommon.ResolutionTypeReplan {
 		t.Fatalf("resolved decision = %+v, want only workspace B ticket resolved", resolved.Decision)
 	}
 
@@ -4803,7 +4798,7 @@ func TestApprovalMutationEndpointsRejectNonCanonicalPendingResourceWithoutMutati
 			extraID := common.ApprovalID("approval-extra-" + tc.name)
 			repos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), common.WorkspaceID(workspace.ID))
-			if err := repos.Approvals.Create(ctx, &approvalmodel.Approval{
+			if err := repos.Approvals.Create(ctx, &governancemodel.Approval{
 				ID: extraID, WorkspaceID: common.WorkspaceID(workspace.ID), RunID: common.RunID(started.ID),
 				StepID: common.StepID(started.ID + "/extra-approval"), State: common.ApprovalStatePending,
 			}); err != nil {
@@ -5095,7 +5090,7 @@ func createWorkspaceForHTTP(t *testing.T, handler http.Handler, title string, de
 	templateBody := `{"id":"` + templateID + `","name":"Runtime HTTP fixture","contextHints":{"acceptanceSlicePolicy":{"schemaVersion":"workorch.acceptance_slice_policy","maxWorkItems":1,"maxFocuses":8,"maxCandidateContextItems":4,"completionPolicy":"all_required_items_accepted","resultPolicy":"slice_result_allowed","groups":[{"id":"http-fixture-all","title":"HTTP fixture acceptance","scope":"http_fixture","priority":10,"maxWorkItems":1,"match":{"all":true}}]},"profileContracts":{"http-fixture-proof":{"evidenceRequirements":[{"id":"*","scope":"dodItem","requiredEvidenceKinds":["validation"],"acceptedStepKinds":["validation/managed_session"],"targetRole":"http_fixture_target","targetDiscoverySources":["workspace_manifest"],"targetSelectorRef":"file/http_fixture_target","targetSelectorOwnerRef":"http-fixture-proof","targetSelectorSubjectRef":"dodItem","validationRecipeId":"http-fixture-validation","requiredCheckRefs":["http-fixture-check"]}]}}}}}`
 	postAndExpect(t, handler, "/api/v1/workorch/workspace-templates", templateBody, http.StatusCreated)
 
-	requestBody, err := json.Marshal(workorchmanagementcontract.DefinitionAuthoringCreate{RequestID: templateID, Title: title, Description: "http description", TemplateID: templateID, DeliverableDirectory: deliverableDirectory, Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "验证 HTTP 资源协议"}})
+	requestBody, err := json.Marshal(workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: templateID, Title: title, Description: "http description", TemplateID: templateID, DeliverableDirectory: deliverableDirectory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "验证 HTTP 资源协议"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5222,13 +5217,13 @@ func seedBlockedDecisionRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 	}); err != nil {
 		t.Fatalf("create decision step: %v", err)
 	}
-	if err := ticketRepo.Create(ctx, &decisionmodel.Ticket{
+	if err := ticketRepo.Create(ctx, &governancemodel.Ticket{
 		ID:           ticketID,
 		WorkspaceID:  common.WorkspaceID(workspaceID),
 		RunID:        common.RunID(runID),
 		StepID:       stepID,
 		Reason:       "test decision gate",
-		DecisionKind: decisioncommon.ResolutionTypeProvideMissingInfo,
+		DecisionKind: governancecommon.ResolutionTypeProvideMissingInfo,
 		Question:     "provide test input",
 		Context:      mustServerGovernancePayload(t, map[string]any{"requiredFields": []any{"input"}}),
 		State:        common.DecisionTicketStateOpen,
@@ -5281,13 +5276,13 @@ func seedBlockedDecisionRunWithTicketInWorkspaceForHTTP(t *testing.T, dataRoot s
 	}); err != nil {
 		t.Fatalf("create decision step: %v", err)
 	}
-	if err := ticketRepo.Create(ctx, &decisionmodel.Ticket{
+	if err := ticketRepo.Create(ctx, &governancemodel.Ticket{
 		ID:           common.TicketID(ticketID),
 		WorkspaceID:  common.WorkspaceID(workspaceID),
 		RunID:        common.RunID(runID),
 		StepID:       stepID,
 		Reason:       "test long decision gate",
-		DecisionKind: decisioncommon.ResolutionTypeProvideMissingInfo,
+		DecisionKind: governancecommon.ResolutionTypeProvideMissingInfo,
 		Question:     "provide test input",
 		State:        common.DecisionTicketStateOpen,
 	}); err != nil {
@@ -5343,7 +5338,7 @@ func seedBlockedApprovalRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 	}); err != nil {
 		t.Fatalf("create approval step: %v", err)
 	}
-	if err := approvalRepo.Create(ctx, &approvalmodel.Approval{
+	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: common.WorkspaceID(workspaceID),
 		RunID:       common.RunID(runID),
@@ -5399,7 +5394,7 @@ func seedBlockedApprovalRunWithApprovalInWorkspaceForHTTP(t *testing.T, dataRoot
 	}); err != nil {
 		t.Fatalf("create approval step: %v", err)
 	}
-	if err := approvalRepo.Create(ctx, &approvalmodel.Approval{
+	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          common.ApprovalID(approvalID),
 		WorkspaceID: common.WorkspaceID(workspaceID),
 		RunID:       common.RunID(runID),
@@ -5555,23 +5550,23 @@ func resolveDecisionForHTTP(t *testing.T, dataRoot string, ticketID string, reje
 		}
 	}()
 
-	resolutionType := decisioncommon.ResolutionTypeProvideMissingInfo
+	resolutionType := governancecommon.ResolutionTypeProvideMissingInfo
 	resolutionID := "resolution-" + ticketID
 	if reject {
-		resolutionType = decisioncommon.ResolutionTypeRejectCurrentPath
+		resolutionType = governancecommon.ResolutionTypeRejectCurrentPath
 		resolutionID += "-reject"
 	}
 	commandHub, err := session.RequiredCommandHub()
 	if err != nil {
 		t.Fatalf("command hub: %v", err)
 	}
-	command := decisionevents.EnsureResolvedCommand{
+	command := governanceevents.EnsureResolvedCommand{
 		ResolutionID: common.ResolutionID(resolutionID),
 		TicketID:     common.TicketID(ticketID),
 		Type:         string(resolutionType),
 	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandEnsureResolved, "application/workorchd/appservice", decisionevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(events.EventHubLaneKeyFor(decisionevents.Contracts(), decisionevents.TopicDecisionCommandEnsureResolved, eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: ticketID}))
+	event := magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandEnsureResolved, "application/workorchd/appservice", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
+	event.BindLaneKey(events.EventHubLaneKeyFor(governanceevents.Contracts(), governanceevents.TopicDecisionCommandEnsureResolved, eventcontract.LaneScope{SubjectType: "decision_ticket", SubjectID: ticketID}))
 	result := commandHub.Send(event)
 	if result == nil {
 		t.Fatal("EnsureResolvedTicket: missing command result")
@@ -5583,7 +5578,7 @@ func resolveDecisionForHTTP(t *testing.T, dataRoot string, ticketID string, reje
 	if err != nil {
 		t.Fatalf("EnsureResolvedTicket result: %v", err)
 	}
-	if _, ok := data.(decisionevents.EnsureResolvedResult); !ok {
+	if _, ok := data.(governanceevents.EnsureResolvedResult); !ok {
 		t.Fatalf("EnsureResolvedTicket result type = %T, want EnsureResolvedResult", data)
 	}
 }
@@ -5622,15 +5617,15 @@ func resolveApprovalForHTTP(t *testing.T, dataRoot string, workspaceID string, r
 	if err != nil {
 		t.Fatalf("command hub: %v", err)
 	}
-	topic := approvalevents.TopicApprovalCommandEnsureApproved
-	principal := approvalmodel.ApprovalResolutionPrincipal{Kind: approvalmodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice"}
-	var command any = approvalevents.EnsureApprovedCommand{ApprovalID: common.ApprovalID(approvalID), WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), Principal: principal}
+	topic := governanceevents.TopicApprovalCommandEnsureApproved
+	principal := governancemodel.ApprovalResolutionPrincipal{Kind: governancemodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice"}
+	var command any = governanceevents.EnsureApprovedCommand{ApprovalID: common.ApprovalID(approvalID), WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), Principal: principal}
 	if reject {
-		topic = approvalevents.TopicApprovalCommandEnsureRejected
-		command = approvalevents.EnsureRejectedCommand{ApprovalID: common.ApprovalID(approvalID), WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), Principal: principal}
+		topic = governanceevents.TopicApprovalCommandEnsureRejected
+		command = governanceevents.EnsureRejectedCommand{ApprovalID: common.ApprovalID(approvalID), WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), Principal: principal}
 	}
-	event := magicevent.NewEventWithContext(topic, "application/workorchd/appservice", approvalevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	event.BindLaneKey(events.EventHubLaneKeyFor(approvalevents.Contracts(), topic, eventcontract.LaneScope{SubjectType: "approval", SubjectID: approvalID, WorkspaceID: workspaceID, RunID: runID}))
+	event := magicevent.NewEventWithContext(topic, "application/workorchd/appservice", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
+	event.BindLaneKey(events.EventHubLaneKeyFor(governanceevents.Contracts(), topic, eventcontract.LaneScope{SubjectType: "approval", SubjectID: approvalID, WorkspaceID: workspaceID, RunID: runID}))
 	result := commandHub.Send(event)
 	if result == nil {
 		t.Fatal("resolve approval: missing command result")
@@ -5643,10 +5638,10 @@ func resolveApprovalForHTTP(t *testing.T, dataRoot string, workspaceID string, r
 		t.Fatalf("resolve approval result: %v", err)
 	}
 	if reject {
-		if _, ok := data.(approvalevents.EnsureRejectedResult); !ok {
+		if _, ok := data.(governanceevents.EnsureRejectedResult); !ok {
 			t.Fatalf("resolve approval result type = %T, want EnsureRejectedResult", data)
 		}
-	} else if _, ok := data.(approvalevents.EnsureApprovedResult); !ok {
+	} else if _, ok := data.(governanceevents.EnsureApprovedResult); !ok {
 		t.Fatalf("resolve approval result type = %T, want EnsureApprovedResult", data)
 	}
 }

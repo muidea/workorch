@@ -5,7 +5,7 @@ import (
 	"time"
 
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 )
 
 // timer 在接纳调度前记账；Stop 返回 false 时只能由真实 callback 释放。

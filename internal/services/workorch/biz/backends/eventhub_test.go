@@ -11,19 +11,17 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 
 	appservice "github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
@@ -33,7 +31,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/testkit"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceBackendsDoNotExposeRetiredCreate(t *testing.T) {
@@ -53,7 +51,7 @@ func TestWorkspaceBackendsDoNotExposeRetiredCreate(t *testing.T) {
 func TestEventHubTemplateCreateRemainsAvailable(t *testing.T) {
 	ctx := context.Background()
 	be, _ := newEventHubBackendWithDispatcher(t, ctx)
-	created, err := be.Template().Create(ctx, &workorchmanagementcontract.WorkspaceTemplate{ID: "template-terminal", Name: "终端模板"})
+	created, err := be.Template().Create(ctx, &workorchdefinitioncontract.WorkspaceTemplate{ID: "template-terminal", Name: "终端模板"})
 	if err != nil || created == nil || created.ID != "template-terminal" {
 		t.Fatalf("保留模板创建失败: created=%+v error=%v", created, err)
 	}
@@ -239,7 +237,7 @@ func TestEventHubEventsBackendReceivesPostSealWorkspaceDeletedReceiptDirectly(t 
 	data := workspaceevents.WorkspaceDeletedData{
 		WorkspaceID:       "ws-deleted-eventhub",
 		RequestID:         "request-deleted-eventhub",
-		Mode:              deletioncontract.ModeRetain,
+		Mode:              runtimecontract.WorkspaceDeletionModeRetain,
 		Disposition:       workspaceevents.DeleteWorkspaceCompleted,
 		DeletionRevision:  7,
 		WorkspaceRevision: 11,
@@ -266,11 +264,9 @@ func TestEventHubEventsBackendReceivesPostSealWorkspaceDeletedReceiptDirectly(t 
 }
 
 func TestCLIWorkspaceSnapshotResultCarriesTypedSnapshot(t *testing.T) {
-	want := workorchdevents.CLIWorkspaceSnapshotInfo{Workspace: workorchdevents.CLIWorkspaceInfo{ID: "ws-typed", State: common.WorkspaceStateActive}}
-	result := workorchdevents.CLIWorkspaceSnapshotResult{Snapshot: want}
-	got := result.Snapshot
-	if got.Workspace.ID != "ws-typed" {
-		t.Fatalf("typed resource = %+v, want workspace ws-typed", got)
+	result := workorchdevents.ReadWorkspaceRuntimeViewResult{View: workorchdevents.CLIWorkspaceRuntimeViewInfo{WorkspaceID: "ws-typed", RunState: common.RunStateActive}}
+	if result.View.WorkspaceID != "ws-typed" {
+		t.Fatalf("typed resource = %+v, want workspace ws-typed", result.View)
 	}
 }
 
@@ -432,16 +428,10 @@ func TestEventHubBackendReadsWorkspaceSnapshotThroughCLICommand(t *testing.T) {
 	if snapshot == nil || snapshot.Workspace.ID != ws.ID {
 		t.Fatalf("snapshot = %+v, want workspace %s", snapshot, ws.ID)
 	}
-	recordedHub, ok := commandHub.(*recordingEventHub)
-	if !ok {
-		t.Fatal("command hub does not expose sent events")
+	view, err := workorchdeps.ResolveApplicationReadView(commandHub, workorchdeps.ConsumerWorkorchService)
+	if err != nil || view == nil {
+		t.Fatalf("resolve application read view = %v", err)
 	}
-	for _, event := range recordedHub.Sent() {
-		if _, ok := event.Data().(workorchdevents.CLIWorkspaceSnapshotCommand); ok {
-			return
-		}
-	}
-	t.Fatal("workspace snapshot did not publish CLI command")
 }
 
 func TestEventHubRunCommandRejectsUnsupportedIntent(t *testing.T) {
@@ -556,8 +546,13 @@ func TestEventHubWorkspaceObjectCommandsCarryWorkspaceScope(t *testing.T) {
 	be, commandHub := newEventHubBackendWithDispatcher(t, ctx)
 
 	ws := seedBackendWorkspace(t, ctx, commandHub, "workspace object scope")
-	if _, err := be.Workspace().Get(ctx, common.WorkspaceID(ws.ID)); err != nil {
+	beforeReads := len(commandHub.(*recordingEventHub).Sent())
+	gotWS, err := be.Workspace().Get(ctx, common.WorkspaceID(ws.ID))
+	if err != nil {
 		t.Fatalf("get workspace: %v", err)
+	}
+	if gotWS.ID != ws.ID {
+		t.Fatalf("got workspace ID = %q, want %q", gotWS.ID, ws.ID)
 	}
 	snapshotBackend, ok := be.Workspace().(interface {
 		Snapshot(context.Context, common.WorkspaceID) (*projectioncontract.WorkspaceSnapshot, error)
@@ -565,15 +560,20 @@ func TestEventHubWorkspaceObjectCommandsCarryWorkspaceScope(t *testing.T) {
 	if !ok {
 		t.Fatal("workspace backend does not expose snapshot reader")
 	}
-	if _, err := snapshotBackend.Snapshot(ctx, common.WorkspaceID(ws.ID)); err != nil {
+	snapshot, err := snapshotBackend.Snapshot(ctx, common.WorkspaceID(ws.ID))
+	if err != nil {
 		t.Fatalf("snapshot workspace: %v", err)
+	}
+	if snapshot.Workspace.ID != ws.ID {
+		t.Fatalf("snapshot workspace ID = %q, want %q", snapshot.Workspace.ID, ws.ID)
+	}
+	if afterReads := len(commandHub.(*recordingEventHub).Sent()); afterReads != beforeReads {
+		t.Fatalf("workspace read operations emitted EventHub events: before=%d after=%d", beforeReads, afterReads)
 	}
 	if err := be.Workspace().Delete(ctx, common.WorkspaceID(ws.ID), false); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 
-	assertCLICommandWorkspaceScope(t, commandHub, workorchdevents.TopicCLIWorkspaceGet, common.WorkspaceID(ws.ID), string(ws.ID))
-	assertCLICommandWorkspaceScope(t, commandHub, workorchdevents.TopicCLIWorkspaceSnapshot, common.WorkspaceID(ws.ID), string(ws.ID))
 	assertCLICommandWorkspaceScope(t, commandHub, workorchdevents.TopicCLIWorkspaceDelete, common.WorkspaceID(ws.ID), string(ws.ID))
 }
 
@@ -674,17 +674,19 @@ func TestEventHubGoalAndDoDGetUpdateCommandsCarryWorkspaceScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("define goal fixture: %v", err)
 	}
-	if _, err := be.Goal().Get(ctx, common.WorkspaceID(ws.ID), goal.ID); err != nil {
-		t.Fatalf("get goal: %v", err)
-	}
 	dod, err := definitionports.DefineDoD(ctx, commandHub, common.WorkspaceID(ws.ID), "dod-fixture", []string{"scoped dod"})
 	if err != nil {
 		t.Fatalf("define dod fixture: %v", err)
 	}
-	if _, err := be.DoD().Get(ctx, common.WorkspaceID(ws.ID), dod.ID); err != nil {
-		t.Fatalf("get dod: %v", err)
-	}
 	before := len(commandHub.(*recordingEventHub).Sent())
+	gotGoal, err := be.Goal().Get(ctx, common.WorkspaceID(ws.ID), goal.ID)
+	if err != nil || gotGoal.ID != string(goal.ID) {
+		t.Fatalf("get goal = %+v err=%v", gotGoal, err)
+	}
+	gotDoD, err := be.DoD().Get(ctx, common.WorkspaceID(ws.ID), dod.ID)
+	if err != nil || gotDoD.ID != string(dod.ID) {
+		t.Fatalf("get dod = %+v err=%v", gotDoD, err)
+	}
 	if _, err := be.Goal().Update(ctx, common.WorkspaceID(ws.ID), goal.ID, "updated scoped goal"); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("retired goal update: %v", err)
 	}
@@ -692,10 +694,8 @@ func TestEventHubGoalAndDoDGetUpdateCommandsCarryWorkspaceScope(t *testing.T) {
 		t.Fatalf("retired dod update: %v", err)
 	}
 	if after := len(commandHub.(*recordingEventHub).Sent()); after != before {
-		t.Fatalf("退休更新发送了命令: before=%d after=%d", before, after)
+		t.Fatalf("读操作或退休更新发送了命令: before=%d after=%d", before, after)
 	}
-	assertCLICommandWorkspaceScope(t, commandHub, workorchdevents.TopicCLIGoalGet, common.WorkspaceID(ws.ID), string(goal.ID))
-	assertCLICommandWorkspaceScope(t, commandHub, workorchdevents.TopicCLIDoDGet, common.WorkspaceID(ws.ID), string(dod.ID))
 }
 
 func TestEventHubRunReadCommandsCarryWorkspaceScope(t *testing.T) {
@@ -703,23 +703,26 @@ func TestEventHubRunReadCommandsCarryWorkspaceScope(t *testing.T) {
 	rawHub := magicevent.NewHub(16)
 	t.Cleanup(func() { rawHub.Terminate(ctx) })
 	recordedHub := &recordingEventHub{Hub: rawHub}
-	unsubscribe := subscribeRunReadCLIResponses(t, rawHub, "ws-run-read-scope", "run-read-scope")
-	defer unsubscribe()
+	stub := &stubRunReadView{}
+	workorchdeps.RegisterApplicationReadView(rawHub, stub)
+	t.Cleanup(func() { workorchdeps.UnregisterApplicationReadView(rawHub) })
 	be := NewEventHub(recordedHub)
 
-	if _, err := be.Run().Get(ctx, "ws-run-read-scope", "run-read-scope"); err != nil {
-		t.Fatalf("get run: %v", err)
+	if runItem, err := be.Run().Get(ctx, "ws-run-read-scope", "run-read-scope"); err != nil || runItem.ID != "run-read-scope" || runItem.WorkspaceID != "ws-run-read-scope" {
+		t.Fatalf("get run = %+v err=%v", runItem, err)
 	}
-	if _, err := be.Run().List(ctx, "ws-run-read-scope"); err != nil {
-		t.Fatalf("list runs: %v", err)
+	if runs, err := be.Run().List(ctx, "ws-run-read-scope"); err != nil || len(runs) != 1 || runs[0].WorkspaceID != "ws-run-read-scope" {
+		t.Fatalf("list runs = %+v err=%v", runs, err)
 	}
-	if _, err := be.Run().Status(ctx, "ws-run-read-scope", "run-read-scope"); err != nil {
-		t.Fatalf("run status: %v", err)
+	if status, err := be.Run().Status(ctx, "ws-run-read-scope", "run-read-scope"); err != nil || status.ID != "run-read-scope" || status.WorkspaceID != "ws-run-read-scope" {
+		t.Fatalf("run status = %+v err=%v", status, err)
 	}
-
-	assertCLICommandWorkspaceScope(t, recordedHub, workorchdevents.TopicCLIRunGet, "ws-run-read-scope", "run-read-scope")
-	assertCLICommandWorkspaceScope(t, recordedHub, workorchdevents.TopicCLIRunList, "ws-run-read-scope", "")
-	assertCLICommandWorkspaceScope(t, recordedHub, workorchdevents.TopicCLIRunStatus, "ws-run-read-scope", "run-read-scope")
+	if stub.gotWorkspace != "ws-run-read-scope" || stub.gotRun != "run-read-scope" || stub.listWorkspace != "ws-run-read-scope" || stub.statusWorkspace != "ws-run-read-scope" || stub.statusRun != "run-read-scope" {
+		t.Fatalf("run read view recorded scope = %+v", stub)
+	}
+	if sent := recordedHub.Sent(); len(sent) != 0 {
+		t.Fatalf("expected Track B run reads to bypass EventHub, got %d events", len(sent))
+	}
 }
 
 func TestEventHubBackendWorkspaceListUsesProjectionViewReader(t *testing.T) {
@@ -776,7 +779,7 @@ func TestEventHubBackendManagesWorkspaceMemoryThroughCLICommands(t *testing.T) {
 	})
 
 	ws := seedBackendWorkspace(t, ctx, commandHub, "memory workspace")
-	created, err := be.Memory().Create(ctx, common.WorkspaceID(ws.ID), &workorchmanagementcontract.MemoryMutation{
+	created, err := be.Memory().Create(ctx, common.WorkspaceID(ws.ID), &workorchdefinitioncontract.MemoryMutation{
 		MemoryID:   "memory-cli-1",
 		SourceType: "user",
 		MemoryType: "project_context",
@@ -800,7 +803,7 @@ func TestEventHubBackendManagesWorkspaceMemoryThroughCLICommands(t *testing.T) {
 	if len(list) != 1 || list[0].ID != created.ID {
 		t.Fatalf("list = %+v, want created memory", list)
 	}
-	search, err := be.Memory().Search(ctx, workorchquerycontract.MemorySearchQuery{WorkspaceID: common.WorkspaceID(ws.ID), Query: "eventhub"})
+	search, err := be.Memory().Search(ctx, projectioncontract.MemorySearchQuery{WorkspaceID: common.WorkspaceID(ws.ID), Query: "eventhub"})
 	if err != nil {
 		t.Fatalf("search memory: %v", err)
 	}
@@ -814,7 +817,7 @@ func TestEventHubBackendManagesWorkspaceMemoryThroughCLICommands(t *testing.T) {
 	if got == nil || got.Summary != "eventhub memory" {
 		t.Fatalf("got = %+v, want created memory", got)
 	}
-	updated, err := be.Memory().Update(ctx, common.WorkspaceID(ws.ID), common.MemoryID(created.ID), &workorchmanagementcontract.MemoryMutation{Summary: "updated eventhub memory"})
+	updated, err := be.Memory().Update(ctx, common.WorkspaceID(ws.ID), common.MemoryID(created.ID), &workorchdefinitioncontract.MemoryMutation{Summary: "updated eventhub memory"})
 	if err != nil {
 		t.Fatalf("update memory: %v", err)
 	}
@@ -885,32 +888,30 @@ func subscribeWorkspaceRunResult(t *testing.T, hub magicevent.Hub, response any)
 	return func() { observer.Unsubscribe(workorchdevents.TopicWorkorchDCommandWorkspaceRunRequested) }
 }
 
-func subscribeRunReadCLIResponses(t *testing.T, hub magicevent.Hub, workspaceID common.WorkspaceID, runID common.RunID) func() {
-	t.Helper()
-	observer := magicevent.NewSimpleObserver(workorchdevents.CommandDestination, hub)
-	observer.Subscribe(workorchdevents.TopicCLIRunGet, func(event magicevent.Event, response magicevent.Result) {
-		if _, ok := event.Data().(workorchdevents.CLIRunGetCommand); !ok {
-			t.Fatalf("run get command = %T", event.Data())
-		}
-		response.Set(workorchdevents.CLIRunGetResult{Run: projectioncontract.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}}, nil)
-	})
-	observer.Subscribe(workorchdevents.TopicCLIRunList, func(event magicevent.Event, response magicevent.Result) {
-		if _, ok := event.Data().(workorchdevents.CLIRunListCommand); !ok {
-			t.Fatalf("run list command = %T", event.Data())
-		}
-		response.Set(workorchdevents.CLIRunListResult{Runs: []projectioncontract.Run{{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}}}, nil)
-	})
-	observer.Subscribe(workorchdevents.TopicCLIRunStatus, func(event magicevent.Event, response magicevent.Result) {
-		if _, ok := event.Data().(workorchdevents.CLIRunStatusCommand); !ok {
-			t.Fatalf("run status command = %T", event.Data())
-		}
-		response.Set(workorchdevents.CLIRunStatusResult{Status: projectioncontract.RunStatus{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}}, nil)
-	})
-	return func() {
-		observer.Unsubscribe(workorchdevents.TopicCLIRunGet)
-		observer.Unsubscribe(workorchdevents.TopicCLIRunList)
-		observer.Unsubscribe(workorchdevents.TopicCLIRunStatus)
-	}
+type stubRunReadView struct {
+	projectioncontract.ApplicationReadView
+	gotWorkspace    common.WorkspaceID
+	gotRun          common.RunID
+	listWorkspace   common.WorkspaceID
+	statusWorkspace common.WorkspaceID
+	statusRun       common.RunID
+}
+
+func (s *stubRunReadView) GetRun(_ context.Context, workspaceID common.WorkspaceID, runID common.RunID) (projectioncontract.Run, error) {
+	s.gotWorkspace = workspaceID
+	s.gotRun = runID
+	return projectioncontract.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}, nil
+}
+
+func (s *stubRunReadView) ListRuns(_ context.Context, workspaceID common.WorkspaceID) ([]projectioncontract.Run, error) {
+	s.listWorkspace = workspaceID
+	return []projectioncontract.Run{{ID: "run-read-scope", WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}}, nil
+}
+
+func (s *stubRunReadView) GetRunStatus(_ context.Context, workspaceID common.WorkspaceID, runID common.RunID) (projectioncontract.RunStatus, error) {
+	s.statusWorkspace = workspaceID
+	s.statusRun = runID
+	return projectioncontract.RunStatus{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateActive)}, nil
 }
 
 func assertCLICommandWorkspaceScope(t *testing.T, hub magicevent.Hub, topic string, workspaceID common.WorkspaceID, subjectID string) {
@@ -926,26 +927,12 @@ func assertCLICommandWorkspaceScope(t *testing.T, hub magicevent.Hub, topic stri
 		var actualWorkspace common.WorkspaceID
 		var actualSubject string
 		switch command := event.Data().(type) {
-		case workorchdevents.CLIWorkspaceGetCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.WorkspaceID)
-		case workorchdevents.CLIWorkspaceSnapshotCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.WorkspaceID)
 		case workorchdevents.CLIWorkspaceDeleteCommand:
 			actualWorkspace, actualSubject = command.WorkspaceID, string(command.WorkspaceID)
-		case workorchdevents.CLIGoalGetCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.GoalID)
 		case workorchdevents.CLIGoalUpdateCommand:
 			actualWorkspace, actualSubject = command.WorkspaceID, string(command.GoalID)
-		case workorchdevents.CLIDoDGetCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.DoDID)
 		case workorchdevents.CLIDoDUpdateCommand:
 			actualWorkspace, actualSubject = command.WorkspaceID, string(command.DoDID)
-		case workorchdevents.CLIRunGetCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.RunID)
-		case workorchdevents.CLIRunListCommand:
-			actualWorkspace = command.WorkspaceID
-		case workorchdevents.CLIRunStatusCommand:
-			actualWorkspace, actualSubject = command.WorkspaceID, string(command.RunID)
 		default:
 			t.Fatalf("topic %s command = %T", topic, event.Data())
 		}
@@ -1030,7 +1017,7 @@ func TestConvertBackendEventAddsBlockingSubjectIDs(t *testing.T) {
 	}
 
 	decision := convertBackendEvent(backendEventData{
-		Topic:       decisionevents.TopicTicketCreated,
+		Topic:       governanceevents.TopicTicketCreated,
 		SubjectID:   "ticket-1",
 		WorkspaceID: "ws-1",
 		RunID:       "run-1",
@@ -1041,7 +1028,7 @@ func TestConvertBackendEventAddsBlockingSubjectIDs(t *testing.T) {
 	}
 
 	approval := convertBackendEvent(backendEventData{
-		Topic:       approvalevents.TopicApprovalResolved,
+		Topic:       governanceevents.TopicApprovalResolved,
 		SubjectID:   "approval-1",
 		WorkspaceID: "ws-1",
 		RunID:       "run-1",

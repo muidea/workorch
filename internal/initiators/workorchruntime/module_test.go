@@ -271,38 +271,37 @@ func assertRepositoryGroupsComplete(t *testing.T, repositories repositorySet) {
 	requireNotNil(t, "workspace dods", workspaceOwner.DoDs())
 	requireNotNil(t, "workspace templates", workspaceOwner.Templates())
 
-	decisionOwner := repositories.Decision().Owner
+	governanceRepos := repositories.Governance()
+	decisionOwner := governanceRepos.DecisionOwner
 	if err := decisionOwner.Validate(); err != nil {
 		t.Fatalf("decision owner repository group: %v", err)
 	}
 	requireNotNil(t, "decision tickets", decisionOwner.Tickets())
 	requireNotNil(t, "decision resolutions", decisionOwner.Resolutions())
-	requireNotNil(t, "decision workspace deletions", decisionOwner.WorkspaceDeletions())
 
-	approvalOwner := repositories.Approval().Owner
+	approvalOwner := governanceRepos.ApprovalOwner
 	if err := approvalOwner.Validate(); err != nil {
 		t.Fatalf("approval owner repository group: %v", err)
 	}
 	requireNotNil(t, "approval approvals", approvalOwner.Approvals())
-	requireNotNil(t, "approval workspace deletions", approvalOwner.WorkspaceDeletions())
 
 	eventStreamOwner := repositories.EventStream().Owner
 	if err := eventStreamOwner.Validate(); err != nil {
 		t.Fatalf("eventstream owner repository group: %v", err)
 	}
 	requireNotNil(t, "eventstream records", eventStreamOwner.EventRecords())
-	requireNotNil(t, "eventstream workspace deletions", eventStreamOwner.WorkspaceDeletions())
-	requireNotNil(t, "eventstream workspace purger", eventStreamOwner.WorkspacePurger())
-	requireNotNil(t, "governance traces", repositories.Governance().AutoGovernanceTraces)
-	requireNotNil(t, "mcp registry", repositories.MCP().Registry)
+	requireNotNil(t, "governance traces", governanceRepos.AutoGovernanceTraces)
+	catalogRepos := repositories.Catalog()
+	requireNotNil(t, "catalog souls", catalogRepos.Souls)
+	requireNotNil(t, "catalog skills", catalogRepos.Skills)
+	requireNotNil(t, "catalog mcp registry", catalogRepos.MCPRegistry)
 
-	memoryOwner := repositories.Memory().Owner
+	memoryOwner := catalogRepos.MemoryOwner
 	if err := memoryOwner.Validate(); err != nil {
 		t.Fatalf("memory owner repository group: %v", err)
 	}
 	requireNotNil(t, "memory items", memoryOwner.Items())
 	requireNotNil(t, "memory recall traces", memoryOwner.RecallTraces())
-	requireNotNil(t, "memory workspace deletions", memoryOwner.WorkspaceDeletions())
 
 	orchestratorOwner := repositories.Orchestrator()
 	if err := orchestratorOwner.Validate(); err != nil {
@@ -323,7 +322,6 @@ func assertRepositoryGroupsComplete(t *testing.T, repositories repositorySet) {
 	}
 	requireNotNil(t, "result results", resultOwner.Results())
 	requireNotNil(t, "result artifacts", resultOwner.Artifacts())
-	requireNotNil(t, "result workspace deletions", resultOwner.WorkspaceDeletions())
 	requireNotNil(t, "run runs", repositories.Run().Runs)
 	requireNotNil(t, "run steps", repositories.Run().Steps)
 	requireNotNil(t, "run checkpoints", repositories.Run().Checkpoints)
@@ -333,9 +331,6 @@ func assertRepositoryGroupsComplete(t *testing.T, repositories repositorySet) {
 	requireNotNil(t, "run owner runs", repositories.Run().Owner.Runs())
 	requireNotNil(t, "run owner steps", repositories.Run().Owner.Steps())
 	requireNotNil(t, "run owner checkpoints", repositories.Run().Owner.Checkpoints())
-	requireNotNil(t, "run workspace purger", repositories.Run().Owner.WorkspacePurger())
-	requireNotNil(t, "skill skills", repositories.Skill().Skills)
-	requireNotNil(t, "soul souls", repositories.Soul().Souls)
 }
 
 func TestRuntimeInitiatorRejectsUnsupportedRepositoryBackend(t *testing.T) {
@@ -391,4 +386,75 @@ func closeRepositoryInitiatorConfig(t *testing.T) {
 	if err := workorchconfig.Close(); err != nil {
 		t.Fatalf("close existing config manager: %v", err)
 	}
+}
+
+func TestRuntimeInitiatorFileLockAndTrashCleanup(t *testing.T) {
+	closeRepositoryInitiatorConfig(t)
+	dataDir := filepath.Join(t.TempDir(), "workorch-data")
+	staleTrash := filepath.Join(dataDir, ".trash", "stale-ws_1")
+	if err := os.MkdirAll(staleTrash, 0o700); err != nil {
+		t.Fatalf("mkdir stale trash: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(staleTrash, "marker.txt"), []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write stale trash marker: %v", err)
+	}
+	configDir := t.TempDir()
+	content := fmt.Sprintf(`endpointName = "workorch"
+
+[repository]
+backend = "file"
+dataDir = %q
+
+[llm.aiProxy]
+baseURL = "http://127.0.0.1:8080"
+timeout = "180s"
+catalogRequestTimeout = "5s"
+catalogTTL = "5m"
+catalogMaxStaleAge = "24h"
+maxCatalogResponseBytes = 1048576
+maxCatalogModels = 1000
+
+[llm.defaultChat]
+providerID = "ai-proxy"
+modelID = "test-model"
+
+[llm.budget]
+contextUtilizationRatio = 0.75
+estimatedTokensPerByte = 0.25
+`, dataDir)
+	if err := os.WriteFile(filepath.Join(configDir, "application.toml"), []byte(content), 0o600); err != nil {
+		t.Fatalf("write file config: %v", err)
+	}
+	t.Setenv(workorchconfig.EnvConfigDir, configDir)
+	t.Cleanup(func() {
+		if err := workorchconfig.Close(); err != nil {
+			t.Errorf("close config manager: %v", err)
+		}
+	})
+
+	first := New()
+	if setupErr := first.Setup(context.Background(), nil, nil); setupErr != nil {
+		t.Fatalf("first Setup failed: %v", setupErr)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, ".instance.lock")); err != nil {
+		t.Fatalf("expected .instance.lock file: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dataDir, ".trash")); err != nil || len(entries) != 0 {
+		t.Fatalf("expected .trash cleanup on Setup, entries=%v err=%v", entries, err)
+	}
+
+	second := New()
+	if setupErr := second.Setup(context.Background(), nil, nil); setupErr == nil {
+		second.Teardown(context.Background())
+		first.Teardown(context.Background())
+		t.Fatal("expected second concurrent Setup on locked dataDir to fail")
+	}
+
+	first.Teardown(context.Background())
+
+	third := New()
+	if setupErr := third.Setup(context.Background(), nil, nil); setupErr != nil {
+		t.Fatalf("third Setup after Teardown failed: %v", setupErr)
+	}
+	third.Teardown(context.Background())
 }

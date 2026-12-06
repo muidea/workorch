@@ -18,13 +18,13 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	llmbiz "github.com/muidea/workorch/internal/modules/blocks/llm/biz"
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 	mcpbiz "github.com/muidea/workorch/internal/modules/blocks/mcp/biz"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -1470,7 +1470,7 @@ func testObserveActualFileMutationApplicability(t *testing.T, ctx context.Contex
 	if err != nil || !observed {
 		t.Fatalf("actual File postcondition unavailable: %v", err)
 	}
-	observation := runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: current}
+	observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: current}
 	committed, err := controller.ApplyInternalEvent(ctx, applicabilityInternalEventForScope(aggregate, observation))
 	if err != nil {
 		t.Fatal(err)
@@ -1478,7 +1478,7 @@ func testObserveActualFileMutationApplicability(t *testing.T, ctx context.Contex
 	return committed.Aggregate
 }
 
-func applicabilityInternalEventForScope(aggregate RuntimeAggregate, observation runtimecontract.RuntimeEvidenceApplicabilityObservation) RuntimeInternalEvent {
+func applicabilityInternalEventForScope(aggregate RuntimeAggregate, observation runtimecontract.RuntimeEvidenceApplicabilityEventObservation) RuntimeInternalEvent {
 	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
 }
 

@@ -8,7 +8,7 @@ import (
 
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	memorycontract "github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -34,7 +34,8 @@ func estimateRunPhysicalJSONSize(written *run.Run) int {
 	return len(s.CompletedDispatches)*32_000 +
 		s.SemanticPlanning.HistoryCount()*1_100_000 +
 		len(s.CandidateRequestSessions)*45_000 +
-		len(s.Facts.EvidenceApplicabilityObservations)*6_000 +
+		len(s.Facts.EvidenceApplicabilityDependencyPool)*12_000 +
+		len(s.Facts.EvidenceApplicabilityObservations)*400 +
 		2_097_152
 }
 
@@ -176,7 +177,7 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		}
 		if written.RuntimeBootstrap != nil {
 			writtenImg.hasBootstrap = true
-			writtenImg.memorySelection = memorycontract.CloneRecallSelectionEvidence(written.RuntimeBootstrap.Activation.MemorySelection)
+			writtenImg.memorySelection = workorchgovernancecontract.CloneRecallSelectionEvidence(written.RuntimeBootstrap.Activation.MemorySelection)
 			selection := written.RuntimeBootstrap.Activation.ProviderSelection.Normalized()
 			if selection.Validate() == nil {
 				writtenImg.providerSelection = &selection

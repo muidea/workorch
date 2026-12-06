@@ -17,7 +17,7 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func seedPreparationWorkspace(t *testing.T, owners *fileDefinitionAdmissionOwners, id common.WorkspaceID) (*workspace.Workspace, workspaceevents.RecordPreparationDiagnosticCommand) {
@@ -246,7 +246,7 @@ func TestPreparationDiagnosticHandlerRejectsPayloadScopeAndQueryWithoutCurrent(t
 	owners := openFileDefinitionAdmissionOwners(t, t.TempDir())
 	defer owners.close()
 	w, cmd := seedPreparationWorkspace(t, owners, "ws-prep-payload")
-	for _, topic := range []string{workspaceevents.TopicWorkspacePreparationDiagnosticRecord, workspaceevents.TopicWorkspacePreparationDiagnosticQuery} {
+	for _, topic := range []string{workspaceevents.TopicWorkspacePreparationDiagnosticRecord} {
 		ev := magicevent.NewEvent(topic, definitionSpecificationCommandSource, workspaceevents.CommandDestination, nil, map[string]any{"workspace": w.ID})
 		result := magicevent.NewResult(topic, workspaceevents.CommandDestination, "test")
 		owners.workspace.handleDefinitionSpecificationCommand(ev, result)
@@ -280,7 +280,7 @@ func TestPreparationDiagnosticDeletionFenceRejectsDuplicateAndQuery(t *testing.T
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	current.Deletion = &workspace.WorkspaceDeletionRecord{DeletionID: "deletion-prep", DeletionGeneration: 1, RequestID: "delete-prep", Mode: deletioncontract.ModeRetain, Phase: workspace.WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now, SealedDeliverableDirectory: "/tmp/prep-deletion", SealedInternalDirectory: "/tmp/prep-internal"}
+	current.Deletion = &workspace.WorkspaceDeletionRecord{DeletionID: "deletion-prep", DeletionGeneration: 1, RequestID: "delete-prep", Mode: runtimecontract.WorkspaceDeletionModeRetain, Phase: workspace.WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now, SealedDeliverableDirectory: "/tmp/prep-deletion", SealedInternalDirectory: "/tmp/prep-internal"}
 	current.Deletion.IntentHash = workspace.StableWorkspaceDeletionIntentHash(current.ID, *current.Deletion)
 	if err := current.Deletion.Validate(current.ID); err != nil {
 		t.Fatal(err)

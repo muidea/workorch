@@ -38,7 +38,11 @@ func CompileRuntimeTerminalOwnerReadDependencies(source RuntimeStateRecord) (Run
 			var observed *RuntimeOwnerRevisionSet
 			for _, observation := range source.Facts.EvidenceApplicabilityObservations {
 				if observation.Request.SourceEvidenceID == fact.ID && observation.Request.SourceEvidenceHash == StableRuntimeEvidenceFactHash(fact) && observation.Request.EvidenceRevision == source.Facts.EvidenceRevision && observation.Request.ReconciliationRequestHash == source.Reconciliation.RequestHash && !observation.Missing {
-					observed = observation.CurrentDependencies
+					resolved, err := ResolveRuntimeEvidenceApplicabilityDependencies(source.Facts.EvidenceApplicabilityDependencyPool, observation)
+					if err != nil {
+						return RuntimeOwnerRevisionSet{}, err
+					}
+					observed = resolved
 				}
 			}
 			if observed == nil {

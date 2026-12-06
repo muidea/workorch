@@ -7,13 +7,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // Workspace reads/writes are kept together as the application boundary for
 // workspace-owned data; no Runtime transition is selected here.
 func (s *serverState) configureWorkspaceOperations(session *runtimecore.Session) {
-	s.createWorkspace = func(ctx context.Context, _, _ string, cmd workorchmanagementcontract.WorkspaceCreateRequest) (appmodelcore.Workspace, error) {
+	s.createWorkspace = func(ctx context.Context, _, _ string, cmd workorchdefinitioncontract.WorkspaceCreateRequest) (appmodelcore.Workspace, error) {
 		var ret appmodelcore.Workspace
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -63,8 +63,8 @@ func (s *serverState) configureWorkspaceOperations(session *runtimecore.Session)
 		})
 		return ret, err
 	}
-	s.readWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
-		var ret workorchmanagementcontract.WorkspaceSoulBindings
+	s.readWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
+		var ret workorchdefinitioncontract.WorkspaceSoulBindings
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ReadWorkspaceSoulBindingsWithSession(ctx, session, workspaceID)
@@ -72,8 +72,8 @@ func (s *serverState) configureWorkspaceOperations(session *runtimecore.Session)
 		})
 		return ret, err
 	}
-	s.updateWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string, cmd workorchmanagementcontract.WorkspaceSoulBindings) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
-		var ret workorchmanagementcontract.WorkspaceSoulBindings
+	s.updateWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string, cmd workorchdefinitioncontract.WorkspaceSoulBindings) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
+		var ret workorchdefinitioncontract.WorkspaceSoulBindings
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.UpdateWorkspaceSoulBindingsWithSession(ctx, session, workspaceID, cmd)

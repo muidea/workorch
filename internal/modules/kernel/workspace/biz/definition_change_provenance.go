@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -15,53 +15,53 @@ import (
 )
 
 // 原 Decision 版本由接收 owner 查询；跨 owner 观察不是批准或原子启动屏障。
-func (m *Biz) observeDefinitionChangeProposal(ctx context.Context, cmd workspaceevents.PrepareDefinitionChangeCommand) (decisionmodel.ContractChangeProposal, error) {
+func (m *Biz) observeDefinitionChangeProposal(ctx context.Context, cmd workspaceevents.PrepareDefinitionChangeCommand) (governancemodel.ContractChangeProposal, error) {
 	if m == nil || m.EventHub() == nil || ctx == nil || cmd.Validate() != nil {
-		return decisionmodel.ContractChangeProposal{}, common.ErrInvalidArgument
+		return governancemodel.ContractChangeProposal{}, common.ErrInvalidArgument
 	}
 	bound, err := common.BindRuntimeWorkspaceContext(ctx, cmd.WorkspaceID)
 	if err != nil {
-		return decisionmodel.ContractChangeProposal{}, err
+		return governancemodel.ContractChangeProposal{}, err
 	}
-	ev := magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandGetTicket, ModuleID, decisionevents.CommandDestination, magicevent.NewHeader(), bound,
-		decisionevents.GetTicketCommand{WorkspaceID: cmd.WorkspaceID, TicketID: cmd.TicketID})
-	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), ev.ID(), eventcontract.LaneScope{WorkspaceID: string(cmd.WorkspaceID), SubjectType: "decision_ticket", SubjectID: string(cmd.TicketID)}))
+	ev := magicevent.NewEventWithContext(governanceevents.TopicDecisionCommandGetTicket, ModuleID, governanceevents.CommandDestination, magicevent.NewHeader(), bound,
+		governanceevents.GetTicketCommand{WorkspaceID: cmd.WorkspaceID, TicketID: cmd.TicketID})
+	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), ev.ID(), eventcontract.LaneScope{WorkspaceID: string(cmd.WorkspaceID), SubjectType: "decision_ticket", SubjectID: string(cmd.TicketID)}))
 	response := m.SendEvent(ev)
 	if response == nil {
-		return decisionmodel.ContractChangeProposal{}, common.ErrConflict
+		return governancemodel.ContractChangeProposal{}, common.ErrConflict
 	}
 	if err := response.Error(); err != nil {
-		return decisionmodel.ContractChangeProposal{}, err
+		return governancemodel.ContractChangeProposal{}, err
 	}
 	data, resultErr := response.Get()
 	if resultErr != nil {
-		return decisionmodel.ContractChangeProposal{}, resultErr
+		return governancemodel.ContractChangeProposal{}, resultErr
 	}
-	result, ok := data.(decisionevents.GetTicketResult)
+	result, ok := data.(governanceevents.GetTicketResult)
 	if !ok || result.Ticket == nil || result.Ticket.ValidateContractChange() != nil || result.Ticket.WorkspaceID != cmd.WorkspaceID || result.Ticket.ID != cmd.TicketID || result.Ticket.RunID != "" {
-		return decisionmodel.ContractChangeProposal{}, common.ErrConflict
+		return governancemodel.ContractChangeProposal{}, common.ErrConflict
 	}
 	latest := result.Ticket.ContractChangeRevisions[len(result.Ticket.ContractChangeRevisions)-1]
 	if latest.Revision != cmd.ProposalRevision || latest.Hash != cmd.ProposalHash {
-		return decisionmodel.ContractChangeProposal{}, fmt.Errorf("%w: candidate requires current persisted proposal", common.ErrConflict)
+		return governancemodel.ContractChangeProposal{}, fmt.Errorf("%w: candidate requires current persisted proposal", common.ErrConflict)
 	}
 	// 已有 Run 即使投影 ActiveRunID 为空也不可进入零 Run 准备合同。
 	runEvent := magicevent.NewEventWithContext(runevents.TopicRunCommandListByWorkspace, ModuleID, runevents.CommandDestination, magicevent.NewHeader(), bound, runevents.ListRunsByWorkspaceCommand{WorkspaceID: cmd.WorkspaceID})
 	runEvent.BindLaneKey(workorchevents.EventHubLaneKeyFor(runevents.Contracts(), runEvent.ID(), eventcontract.LaneScope{WorkspaceID: string(cmd.WorkspaceID)}))
 	response = m.SendEvent(runEvent)
 	if response == nil {
-		return decisionmodel.ContractChangeProposal{}, common.ErrConflict
+		return governancemodel.ContractChangeProposal{}, common.ErrConflict
 	}
 	if err := response.Error(); err != nil {
-		return decisionmodel.ContractChangeProposal{}, err
+		return governancemodel.ContractChangeProposal{}, err
 	}
 	data, resultErr = response.Get()
 	if resultErr != nil {
-		return decisionmodel.ContractChangeProposal{}, resultErr
+		return governancemodel.ContractChangeProposal{}, resultErr
 	}
 	runs, ok := data.(runevents.ListRunsByWorkspaceResult)
 	if !ok || len(runs.Runs) != 0 {
-		return decisionmodel.ContractChangeProposal{}, common.ErrConflict
+		return governancemodel.ContractChangeProposal{}, common.ErrConflict
 	}
 	return latest.Proposal.Clone(), nil
 }

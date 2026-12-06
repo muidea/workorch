@@ -59,7 +59,7 @@ func TestCandidateManifestRawGateReusesNormalizedHashInput(t *testing.T) {
 	base := candidateManifestHashReuseFixture(t)
 	for _, scenario := range []string{"valid", "whitespace", "duplicate_binding", "duplicate_operation", "duplicate_recipe", "nil_empty", "hash", "recipe_args", "variant"} {
 		t.Run(scenario, func(t *testing.T) {
-			manifest := cloneRuntimeCandidateContractManifestRaw(base)
+			manifest := genCloneRuntimeCandidateContractManifest(base)
 			switch scenario {
 			case "whitespace":
 				manifest.Revision = " " + manifest.Revision + "\r\n"
@@ -116,7 +116,7 @@ func TestCandidateManifestRawGateReusesNormalizedHashInput(t *testing.T) {
 func TestCandidateManifestHashBufferMatchesOriginalWriter(t *testing.T) {
 	manifest := candidateManifestHashReuseFixture(t)
 	for _, value := range []string{"", "短字段", string(make([]byte, 120)), string(make([]byte, 121)), string(make([]byte, 4096))} {
-		changed := cloneRuntimeCandidateContractManifestRaw(manifest)
+		changed := genCloneRuntimeCandidateContractManifest(manifest)
 		changed.Operations[0].ValidationRecipes[0].Args = append(changed.Operations[0].ValidationRecipes[0].Args, value)
 		canonical := changed.Normalized()
 		if got, want := stableRuntimeCandidateContractManifestHashNormalized(canonical), encodeRuntimeCandidateContractManifestHashNormalized(canonical, sha256.New()); got != want {
@@ -136,7 +136,7 @@ func FuzzCandidateManifestNormalizedHashMatchesOriginalPath(f *testing.F) {
 		f.Add(selector, " 原文\r\n ")
 	}
 	f.Fuzz(func(t *testing.T, selector uint8, value string) {
-		manifest := cloneRuntimeCandidateContractManifestRaw(base)
+		manifest := genCloneRuntimeCandidateContractManifest(base)
 		switch selector % 5 {
 		case 0:
 			manifest.Revision = value

@@ -6,7 +6,6 @@ import (
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -20,8 +19,8 @@ func (s *serverState) admitWorkspaceExecution(ctx context.Context, topic string,
 	return workorchdevents.WorkspaceRunRequestedResult{}, fmt.Errorf("%w: workspace execution admission is not configured", common.ErrConflict)
 }
 
-func executionAdmissionHTTPResponse(config Config, action string, command workorchdevents.WorkspaceRunRequestedCommand, result workorchdevents.WorkspaceRunRequestedResult) (executioncontract.WorkspaceExecutionAdmissionResponse, int, error) {
-	return executioncontract.NewWorkspaceExecutionAdmissionResponse(
+func executionAdmissionHTTPResponse(config Config, action string, command workorchdevents.WorkspaceRunRequestedCommand, result workorchdevents.WorkspaceRunRequestedResult) (runtimecontract.WorkspaceExecutionAdmissionResponse, int, error) {
+	return runtimecontract.NewWorkspaceExecutionAdmissionResponse(
 		"workorch",
 		config.Backend,
 		config.DataRoot,

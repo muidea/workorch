@@ -6,7 +6,7 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -48,7 +48,7 @@ func WorkspaceGovernanceHistory(ctx context.Context, hub magicevent.Hub, workspa
 	return runtimecontract.RuntimeContinuationContext{GovernanceHistory: ret}.Normalized().GovernanceHistory
 }
 
-func runtimeGovernanceHistoryEntry(ticket *decisionmodel.Ticket, resolution *decisionmodel.Resolution) runtimecontract.RuntimeGovernanceHistoryEntry {
+func runtimeGovernanceHistoryEntry(ticket *governancemodel.Ticket, resolution *governancemodel.Resolution) runtimecontract.RuntimeGovernanceHistoryEntry {
 	recoveryAction := firstRuntimeContinuationString(
 		resolution.ContinuationAction,
 		continuationPayloadString(resolution.Payload, "recoveryAction"),
@@ -68,7 +68,7 @@ func runtimeGovernanceHistoryEntry(ticket *decisionmodel.Ticket, resolution *dec
 	}.Normalized()
 }
 
-func runtimeContinuationFailure(ticket *decisionmodel.Ticket) *runtimecontract.RuntimeContinuationFailure {
+func runtimeContinuationFailure(ticket *governancemodel.Ticket) *runtimecontract.RuntimeContinuationFailure {
 	if ticket == nil {
 		return nil
 	}

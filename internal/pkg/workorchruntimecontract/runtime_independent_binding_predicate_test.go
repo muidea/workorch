@@ -42,7 +42,7 @@ func referenceRuntimeFocusEvidenceDeclarationValidate(focus CoverageFocus) error
 
 func assertIndependentBindingPredicateReference(t testing.TB, focus CoverageFocus) {
 	t.Helper()
-	before := cloneCoverageFocusRaw(focus)
+	before := focus.CloneRaw()
 	want := referenceRuntimeFocusRequiresIndependentEvidenceBinding(focus)
 	for range 2 {
 		if got := RuntimeFocusRequiresIndependentEvidenceBinding(focus); got != want {
@@ -190,7 +190,7 @@ func TestIndependentBindingPredicateKeepsNormalizationIsolation(t *testing.T) {
 	focus := independentBindingPredicateFixture()
 	focus.MetricConstraints = []string{" metric "}
 	focus.RequiredOwnerFacts = []RuntimeOwnerFactRequirement{{OwnerModuleID: "owner", FactKind: "kind", OperationKind: "operation"}}
-	before := cloneCoverageFocusRaw(focus)
+	before := focus.CloneRaw()
 	normalized := focus.Normalized()
 	normalized.MetricConstraints[0] = "changed"
 	normalized.RequiredOwnerFacts[0].OwnerModuleID = "changed"

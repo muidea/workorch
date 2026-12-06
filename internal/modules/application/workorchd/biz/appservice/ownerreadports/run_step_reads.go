@@ -4,11 +4,10 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func ReadStepByOwnerCommand(ctx context.Context, hub magicevent.Hub, stepID common.StepID) (*runmodel.Step, error) {
@@ -17,19 +16,18 @@ func ReadStepByOwnerCommand(ctx context.Context, hub magicevent.Hub, stepID comm
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandGetStep, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.GetStepCommand{
-		WorkspaceID: workspaceID,
-		StepID:      stepID,
-	})
-	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandGetStep, "step", string(stepID), workspaceID, "", stepID)
-	response, err := ownerevent.Run[runevents.GetStepResult](hub.Send(event), runevents.TopicRunCommandGetStep)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if response.Step == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Run == nil {
+		return nil, common.ErrNotFound
 	}
-	return response.Step, nil
+	item, err := views.Run.GetStep(commandCtx, workspaceID, stepID)
+	if err != nil {
+		return nil, err
+	}
+	return stepModelFromRecord(item), nil
 }
 
 func ListStepsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*runmodel.Step, error) {
@@ -38,16 +36,18 @@ func ListStepsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID c
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandListStepsByRun, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.ListStepsByRunCommand{
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-	})
-	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandListStepsByRun, "run", string(runID), workspaceID, runID, "")
-	response, err := ownerevent.Run[runevents.ListStepsByRunResult](hub.Send(event), runevents.TopicRunCommandListStepsByRun)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	return response.Steps, nil
+	if views.Run == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Run.ListStepsByRun(commandCtx, workspaceID, runID)
+	if err != nil {
+		return nil, err
+	}
+	return stepModelsFromRecords(items), nil
 }
 
 func ListStepSummariesByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*runmodel.Step, error) {
@@ -56,14 +56,38 @@ func ListStepSummariesByRunOwnerCommand(ctx context.Context, hub magicevent.Hub,
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandListStepSummariesByRun, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.ListStepSummariesByRunCommand{
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-	})
-	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandListStepSummariesByRun, "run", string(runID), workspaceID, runID, "")
-	response, err := ownerevent.Run[runevents.ListStepSummariesByRunResult](hub.Send(event), runevents.TopicRunCommandListStepSummariesByRun)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	return response.Steps, nil
+	if views.Run == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Run.ListStepSummariesByRun(commandCtx, workspaceID, runID)
+	if err != nil {
+		return nil, err
+	}
+	return stepModelsFromRecords(items), nil
+}
+
+func stepModelFromRecord(item workorchprojectioncontract.StepRecord) *runmodel.Step {
+	return &runmodel.Step{
+		ID:     item.ID,
+		RunID:  item.RunID,
+		Kind:   item.Kind,
+		State:  item.State,
+		Input:  item.Input.Clone(),
+		Output: item.Output.Clone(),
+	}
+}
+
+func stepModelsFromRecords(items []workorchprojectioncontract.StepRecord) []*runmodel.Step {
+	if items == nil {
+		return nil
+	}
+	ret := make([]*runmodel.Step, 0, len(items))
+	for _, item := range items {
+		ret = append(ret, stepModelFromRecord(item))
+	}
+	return ret
 }

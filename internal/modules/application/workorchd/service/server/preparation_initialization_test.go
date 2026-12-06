@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationInitializationHTTPStrictAndReconciliable(t *testing.T) {
@@ -18,9 +18,9 @@ func TestPreparationInitializationHTTPStrictAndReconciliable(t *testing.T) {
 				state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 				state.applicationOperations = applicationOperations{}
 				calls := 0
-				port := func(_ context.Context, id string, c management.PreparationCheckRequest) (management.PreparationResourceInitializationOperation, error) {
+				port := func(_ context.Context, id string, c workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationResourceInitializationOperation, error) {
 					calls++
-					v := management.PreparationResourceInitializationOperation{RequestID: c.RequestID, Preparation: management.StartupPreparationView{WorkspaceID: id, WorkspaceRevision: c.ExpectedWorkspaceRevision + 2, OperationState: "not_checked", CurrentValidity: "not_checked", ResourceInitializations: []management.PreparationResourceInitializationView{{RequestID: c.RequestID, ExpectedWorkspaceRevision: c.ExpectedWorkspaceRevision, CommittedWorkspaceRevision: c.ExpectedWorkspaceRevision + 2, State: "completed", Attempts: 1}}}}
+					v := workorchdefinitioncontract.PreparationResourceInitializationOperation{RequestID: c.RequestID, Preparation: workorchdefinitioncontract.StartupPreparationView{WorkspaceID: id, WorkspaceRevision: c.ExpectedWorkspaceRevision + 2, OperationState: "not_checked", CurrentValidity: "not_checked", ResourceInitializations: []workorchdefinitioncontract.PreparationResourceInitializationView{{RequestID: c.RequestID, ExpectedWorkspaceRevision: c.ExpectedWorkspaceRevision, CommittedWorkspaceRevision: c.ExpectedWorkspaceRevision + 2, State: "completed", Attempts: 1}}}}
 					switch scenario {
 					case "pending":
 						v.Preparation.ResourceInitializations[0].State = "pending"

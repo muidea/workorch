@@ -6,7 +6,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
@@ -19,7 +19,7 @@ func DecisionView(ctx context.Context, hub magicevent.Hub, traces governancecore
 	return DecisionViewForTicket(ctx, hub, traces, item, scope)
 }
 
-func DecisionViewForTicket(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, item *decisionmodel.Ticket, scope common.WorkspaceID) (workorchprojectioncontract.Decision, error) {
+func DecisionViewForTicket(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, item *governancemodel.Ticket, scope common.WorkspaceID) (workorchprojectioncontract.Decision, error) {
 	if err := governancecore.EnsureDecisionTicketWorkspaceScope(scope, item); err != nil {
 		return workorchprojectioncontract.Decision{}, err
 	}

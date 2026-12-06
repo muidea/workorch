@@ -16,8 +16,8 @@ func newHistoryNormalizationSession() *runtimeSemanticValidationSession {
 
 func compareHistoryNormalization(t testing.TB, raw RuntimeSemanticPlanningLedger, s *runtimeSemanticValidationSession) {
 	t.Helper()
-	before := cloneRuntimeSemanticPlanningLedgerRaw(raw)
-	left, right := cloneRuntimeSemanticPlanningLedgerRaw(raw), cloneRuntimeSemanticPlanningLedgerRaw(raw)
+	before := genCloneRuntimeSemanticPlanningLedger(raw)
+	left, right := genCloneRuntimeSemanticPlanningLedger(raw), genCloneRuntimeSemanticPlanningLedger(raw)
 	got := validateRuntimeSemanticPlanningLedgerInSession(left, s)
 	want := validateRuntimeSemanticPlanningLedgerNormalized(right, referenceSemanticLedgerNormalization(right), newRuntimeSemanticValidationSession())
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -33,11 +33,11 @@ func TestSemanticHistoryNormalizationMatchesColdRawAndCurrentGates(t *testing.T)
 	for _, arm := range []string{"valid", "body", "rehashed_body", "retirement", "duplicate", "order", "nested_empty", "nil_empty", "seed", "current", "supplied_normalized"} {
 		t.Run(arm, func(t *testing.T) {
 			s := newHistoryNormalizationSession()
-			if err := validateRuntimeSemanticPlanningLedgerInSession(cloneRuntimeSemanticPlanningLedgerRaw(base), s); err != nil {
+			if err := validateRuntimeSemanticPlanningLedgerInSession(genCloneRuntimeSemanticPlanningLedger(base), s); err != nil {
 				t.Fatal(err)
 			}
-			retained := cloneRuntimeSemanticPlanningGenerationRaw(base.History[0].Normalized())
-			changed := cloneRuntimeSemanticPlanningLedgerRaw(base)
+			retained := genCloneRuntimeSemanticPlanningGeneration(base.History[0].Normalized())
+			changed := genCloneRuntimeSemanticPlanningLedger(base)
 			switch arm {
 			case "body", "rehashed_body":
 				m := changed.History[0].Snapshot.Manifest

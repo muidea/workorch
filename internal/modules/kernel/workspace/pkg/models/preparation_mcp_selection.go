@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	mcpcommon "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/common"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
+	mcpcommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	payload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )

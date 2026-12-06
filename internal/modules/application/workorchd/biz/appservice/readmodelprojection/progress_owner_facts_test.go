@@ -13,7 +13,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -69,10 +68,10 @@ func TestFormalResultProgressRequiresExactOwnerTerminalScope(t *testing.T) {
 		"missing run dod":          func(s *readmodelcore.RunSnapshotState) { s.Run.DoDID = "" },
 		"acceptance slice":         func(s *readmodelcore.RunSnapshotState) { s.Results[0].SourceType = "acceptance_slice" },
 		"diagnostic slice": func(s *readmodelcore.RunSnapshotState) {
-			s.Results[0].SummaryDetail = &workorchresultcontract.ResultSummary{Diagnostics: workorcheventpayload.New(workorcheventpayload.StringField("resultScope", "acceptance_slice"))}
+			s.Results[0].SummaryDetail = &runtimecontract.ResultSummary{Diagnostics: workorcheventpayload.New(workorcheventpayload.StringField("resultScope", "acceptance_slice"))}
 		},
 		"not final gate": func(s *readmodelcore.RunSnapshotState) {
-			s.Results[0].SummaryDetail = &workorchresultcontract.ResultSummary{Diagnostics: workorcheventpayload.New(workorcheventpayload.StringField("finalCompletionGateState", "not_final_result"))}
+			s.Results[0].SummaryDetail = &runtimecontract.ResultSummary{Diagnostics: workorcheventpayload.New(workorcheventpayload.StringField("finalCompletionGateState", "not_final_result"))}
 		},
 		"duplicate terminal id": func(s *readmodelcore.RunSnapshotState) { s.Results = append(s.Results, s.Results[0]) },
 		"duplicate terminal id wrong run": func(s *readmodelcore.RunSnapshotState) {
@@ -82,7 +81,7 @@ func TestFormalResultProgressRequiresExactOwnerTerminalScope(t *testing.T) {
 		},
 		"accepted owner ignores coverage and assessments": func(s *readmodelcore.RunSnapshotState) {
 			s.CoverageWorkItems = []map[string]any{{"status": "active"}}
-			s.Results[0].DoDAssessment = &workorchresultcontract.DoDAssessment{Satisfied: false}
+			s.Results[0].DoDAssessment = &runtimecontract.DoDAssessment{Satisfied: false}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

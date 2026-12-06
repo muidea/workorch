@@ -5,7 +5,7 @@ import (
 
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type RunRepository interface {
@@ -37,7 +37,7 @@ type RunRepository interface {
 	// FinalizeWorkspaceRetirement compares an Orchestrator quiescence token with
 	// the exact generation head and every Run physical/runtime revision, then
 	// atomically advances the Run-private fence from draining to retired.
-	FinalizeWorkspaceRetirement(context.Context, deletioncontract.WorkspaceRuntimeQuiescenceToken) (*run.WorkspaceRetirementFence, error)
+	FinalizeWorkspaceRetirement(context.Context, runtimecontract.WorkspaceRuntimeQuiescenceToken) (*run.WorkspaceRetirementFence, error)
 	GetWorkspaceRetirement(context.Context, common.WorkspaceID) (*run.WorkspaceRetirementFence, error)
 	ListWorkspaceRetirements(context.Context) ([]run.WorkspaceRetirementFence, error)
 }

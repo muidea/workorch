@@ -6,7 +6,7 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"

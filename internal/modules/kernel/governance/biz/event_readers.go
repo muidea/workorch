@@ -5,13 +5,9 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
@@ -19,53 +15,6 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
-
-type eventTicketReader struct {
-	send func(magicevent.Event) magicevent.Result
-}
-
-func (r eventTicketReader) Get(ctx context.Context, id common.TicketID) (*decisionmodel.Ticket, error) {
-	workspaceID := common.RuntimeWorkspaceIDFromContext(ctx)
-	if r.send == nil || workspaceID == "" || id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicDecisionCommandGetTicket, governancecommon.ModuleID, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, decisionevents.GetTicketCommand{WorkspaceID: workspaceID, TicketID: id})
-	bindOwnerLane(event, decisionevents.Contracts(), decisionevents.TopicDecisionCommandGetTicket, "decision_ticket", string(id), workspaceID, "", "")
-	response, err := decisionResponse[decisionevents.GetTicketResult](r.send(event), decisionevents.TopicDecisionCommandGetTicket)
-	if err != nil {
-		return nil, err
-	}
-	if response.Ticket == nil {
-		return nil, common.ErrNotFound
-	}
-	if response.Ticket.ID != id || response.Ticket.WorkspaceID != workspaceID {
-		return nil, ownerResultIdentityError(decisionevents.TopicDecisionCommandGetTicket, fmt.Sprintf("ticket %s/%s", response.Ticket.WorkspaceID, response.Ticket.ID))
-	}
-	return decisionmodel.CloneTicket(response.Ticket), nil
-}
-
-type eventApprovalReader struct {
-	send func(magicevent.Event) magicevent.Result
-}
-
-func (r eventApprovalReader) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*approvalmodel.Approval, error) {
-	if r.send == nil || workspaceID == "" || runID == "" || id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(approvalevents.TopicApprovalCommandGet, governancecommon.ModuleID, approvalevents.CommandDestination, magicevent.NewHeader(), ctx, approvalevents.GetApprovalCommand{WorkspaceID: workspaceID, RunID: runID, ApprovalID: id})
-	bindOwnerLane(event, approvalevents.Contracts(), approvalevents.TopicApprovalCommandGet, "approval", string(id), workspaceID, runID, "")
-	response, err := approvalResponse[approvalevents.GetApprovalResult](r.send(event), approvalevents.TopicApprovalCommandGet)
-	if err != nil {
-		return nil, err
-	}
-	if response.Approval == nil {
-		return nil, common.ErrNotFound
-	}
-	if response.Approval.ID != id || response.Approval.WorkspaceID != workspaceID || response.Approval.RunID != runID {
-		return nil, ownerResultIdentityError(approvalevents.TopicApprovalCommandGet, fmt.Sprintf("approval %s/%s/%s", response.Approval.WorkspaceID, response.Approval.RunID, response.Approval.ID))
-	}
-	return approvalmodel.CloneApproval(response.Approval), nil
-}
 
 type eventRunReader struct {
 	send func(magicevent.Event) magicevent.Result

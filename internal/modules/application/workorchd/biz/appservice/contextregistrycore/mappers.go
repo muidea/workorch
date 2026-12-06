@@ -1,16 +1,15 @@
 package contextregistrycore
 
 import (
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func MapSoul(item *soulmodel.Soul) workorchmanagementcontract.Soul {
+func MapSoul(item *catalogmodel.Soul) workorchdefinitioncontract.Soul {
 	if item == nil {
-		return workorchmanagementcontract.Soul{}
+		return workorchdefinitioncontract.Soul{}
 	}
-	return workorchmanagementcontract.Soul{
+	return workorchdefinitioncontract.Soul{
 		ID:                          string(item.ID),
 		Revision:                    item.Revision,
 		ContentHash:                 item.ContentHash,
@@ -27,11 +26,11 @@ func MapSoul(item *soulmodel.Soul) workorchmanagementcontract.Soul {
 	}
 }
 
-func MapRepositorySkill(item *skillmodel.Skill) workorchmanagementcontract.Skill {
+func MapRepositorySkill(item *catalogmodel.Skill) workorchdefinitioncontract.Skill {
 	if item == nil {
-		return workorchmanagementcontract.Skill{}
+		return workorchdefinitioncontract.Skill{}
 	}
-	return workorchmanagementcontract.Skill{
+	return workorchdefinitioncontract.Skill{
 		ID:                     string(item.ID),
 		Name:                   item.Name,
 		Version:                item.Version,

@@ -1,6 +1,6 @@
 package workorchprojectioncontract
 
-import workorchmanagementcontract "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+import "github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 
 func CloneWorkspaceSnapshot(item WorkspaceSnapshot) WorkspaceSnapshot {
 	item.Workspace = CloneWorkspace(item.Workspace)
@@ -22,8 +22,8 @@ func CloneWorkspaceSnapshot(item WorkspaceSnapshot) WorkspaceSnapshot {
 	item.TaskPlans = CloneTaskPlans(item.TaskPlans)
 	item.ExecutionSections = cloneExecutionSections(item.ExecutionSections)
 	item.MemoryRecallTraces = CloneMemoryRecallTraces(item.MemoryRecallTraces)
-	item.Goals = workorchmanagementcontract.CloneGoals(item.Goals)
-	item.DoDs = workorchmanagementcontract.CloneDoDs(item.DoDs)
+	item.Goals = workorchdefinitioncontract.CloneGoals(item.Goals)
+	item.DoDs = workorchdefinitioncontract.CloneDoDs(item.DoDs)
 	item.Runs = CloneRuns(item.Runs)
 	item.Results = CloneResults(item.Results)
 	item.Artifacts = CloneArtifacts(item.Artifacts)
@@ -261,4 +261,8 @@ func cloneObservedViews(items []ObservedView) []ObservedView {
 		ret[i].Payload = cloneJSONMap(items[i].Payload)
 	}
 	return ret
+}
+
+func (s WorkspaceSnapshot) Clone() WorkspaceSnapshot {
+	return CloneWorkspaceSnapshot(s)
 }

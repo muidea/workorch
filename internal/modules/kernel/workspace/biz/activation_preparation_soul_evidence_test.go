@@ -14,14 +14,14 @@ import (
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	soulowner "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationSoulEvidenceOriginalSettlementRecoveryAndReopen(t *testing.T) {
@@ -52,10 +52,7 @@ func TestPreparationSoulEvidenceOriginalSettlementRecoveryAndReopen(t *testing.T
 				before = preparationSoulTree(t, path)
 			}
 			observed := &preparationSoulRepository{SoulRepository: repo, reads: map[common.SoulID]int{}, drift: scenario == "drift"}
-			owner, err := soulowner.New(owners.hub, nil, soulowner.Dependencies{Souls: observed})
-			if err != nil {
-				t.Fatal(err)
-			}
+			owner := openTestCatalogOwner(t, owners.hub, func(d *soulowner.Dependencies) { d.Souls = observed })
 			if err := owner.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +81,7 @@ func TestPreparationSoulEvidenceOriginalSettlementRecoveryAndReopen(t *testing.T
 				owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 2, persistFirst: scenario == "reply_lost"}
 			}
 			b := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			op, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			ambiguous := scenario == "write_failed" || scenario == "reply_lost"
 			if (err != nil) != ambiguous {

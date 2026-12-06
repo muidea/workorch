@@ -32,25 +32,19 @@ var componentContractHeadings = []string{
 var componentContractInventory = []string{
 	"internal/initiators/workorchruntime",
 	"internal/modules/application/workorchd",
-	"internal/modules/blocks/approval",
-	"internal/modules/blocks/decision",
+	"internal/modules/blocks/catalog",
 	"internal/modules/blocks/eventstream",
 	"internal/modules/blocks/file",
 	"internal/modules/blocks/git",
 	"internal/modules/blocks/llm",
 	"internal/modules/blocks/mcp",
-	"internal/modules/blocks/mcpregistry",
-	"internal/modules/blocks/memory",
 	"internal/modules/blocks/result",
 	"internal/modules/blocks/run",
 	"internal/modules/blocks/shell",
-	"internal/modules/blocks/skill",
-	"internal/modules/blocks/soul",
 	"internal/modules/blocks/ssh",
 	"internal/modules/blocks/web",
 	"internal/modules/kernel/governance",
 	"internal/modules/kernel/orchestrator",
-	"internal/modules/kernel/system",
 	"internal/modules/kernel/workspace",
 }
 
@@ -62,8 +56,8 @@ func TestComponentContractMatrixCoversRegisteredComponents(t *testing.T) {
 	if !slices.Equal(registered, componentContractInventory) {
 		t.Fatalf("registered components = %q, want executable baseline %q", registered, componentContractInventory)
 	}
-	if len(registered) != 22 {
-		t.Fatalf("registered component count = %d, want current 22-unit baseline", len(registered))
+	if len(registered) != 16 {
+		t.Fatalf("registered component count = %d, want current 16-unit baseline", len(registered))
 	}
 	var initiators, modules, blocks int
 	for _, rel := range registered {
@@ -83,8 +77,8 @@ func TestComponentContractMatrixCoversRegisteredComponents(t *testing.T) {
 		}
 		assertComponentContractShape(t, root, readmeRel, string(readmeBytes), testSymbols)
 	}
-	if initiators != 1 || modules != 5 || blocks != 16 {
-		t.Fatalf("registered unit classification = %d initiator, %d modules, %d blocks; want 1/5/16", initiators, modules, blocks)
+	if initiators != 1 || modules != 4 || blocks != 11 {
+		t.Fatalf("registered unit classification = %d initiator, %d modules, %d blocks; want 1/4/11", initiators, modules, blocks)
 	}
 }
 
@@ -347,5 +341,170 @@ func findRepoRoot(t *testing.T) string {
 			t.Fatalf("go.mod not found from %s", dir)
 		}
 		dir = next
+	}
+}
+
+func TestReadViewContractsAndIsolation(t *testing.T) {
+	root := findRepoRoot(t)
+	readViewsPath := filepath.Join(root, filepath.FromSlash("internal/pkg/workorchprojectioncontract/read_views.go"))
+	readViewFile, err := parser.ParseFile(token.NewFileSet(), readViewsPath, nil, 0)
+	if err != nil {
+		t.Fatalf("parse read_views.go: %v", err)
+	}
+	expectedReadViews := []string{
+		"EventStreamReadView",
+		"ResultReadView",
+		"RunReadView",
+		"CatalogReadView",
+		"GovernanceReadView",
+		"OrchestratorReadView",
+		"WorkspaceReadView",
+		"ApplicationReadView",
+	}
+	var foundReadViews []string
+	for _, decl := range readViewFile.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range genDecl.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok || !strings.HasSuffix(typeSpec.Name.Name, "ReadView") {
+				continue
+			}
+			iface, ok := typeSpec.Type.(*ast.InterfaceType)
+			if !ok {
+				t.Fatalf("%s must be an interface", typeSpec.Name.Name)
+			}
+			foundReadViews = append(foundReadViews, typeSpec.Name.Name)
+			for _, field := range iface.Methods.List {
+				fnType, ok := field.Type.(*ast.FuncType)
+				if !ok {
+					t.Fatalf("%s embeds non-method field %v", typeSpec.Name.Name, field.Type)
+				}
+				for _, methodIdent := range field.Names {
+					name := methodIdent.Name
+					if !hasAllowedReadViewMethodPrefix(name) {
+						t.Fatalf("%s.%s must be read-only (Get/List/Search/Read prefix)", typeSpec.Name.Name, name)
+					}
+					assertTypedReadViewFieldList(t, typeSpec.Name.Name+"."+name+".params", fnType.Params)
+					assertTypedReadViewFieldList(t, typeSpec.Name.Name+"."+name+".results", fnType.Results)
+				}
+			}
+		}
+	}
+	sort.Strings(foundReadViews)
+	wantSorted := slices.Clone(expectedReadViews)
+	sort.Strings(wantSorted)
+	if !slices.Equal(foundReadViews, wantSorted) {
+		t.Fatalf("*ReadView interfaces = %q, want %q", foundReadViews, wantSorted)
+	}
+
+	const depsImportPath = "github.com/muidea/workorch/internal/pkg/workorchdeps"
+	err = filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || !strings.HasSuffix(name, ".go") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		relSlash := filepath.ToSlash(rel)
+		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if parseErr != nil {
+			return parseErr
+		}
+		isTestFile := strings.HasSuffix(name, "_test.go")
+		inProjectionOrDeps := !isTestFile && (strings.HasPrefix(relSlash, "internal/pkg/workorchprojectioncontract/") ||
+			strings.HasPrefix(relSlash, "internal/pkg/workorchdeps/"))
+		var depsAliases []string
+		for _, imp := range parsed.Imports {
+			importPath := strings.Trim(imp.Path.Value, `"`)
+			if inProjectionOrDeps && strings.Contains(importPath, "/internal/modules/") {
+				t.Errorf("%s imports internal/modules package %s", relSlash, importPath)
+			}
+			if importPath == depsImportPath {
+				alias := "workorchdeps"
+				if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
+					alias = imp.Name.Name
+				}
+				depsAliases = append(depsAliases, alias)
+			}
+		}
+		if isTestFile || len(depsAliases) == 0 || strings.HasPrefix(relSlash, "internal/pkg/workorchdeps/") {
+			return nil
+		}
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			sel, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			recv, ok := sel.X.(*ast.Ident)
+			if !ok || !slices.Contains(depsAliases, recv.Name) {
+				return true
+			}
+			symbol := sel.Sel.Name
+			if symbol == "ResolveApplicationReadView" {
+				if !strings.HasPrefix(relSlash, "internal/services/workorch/") {
+					t.Errorf("%s resolves ApplicationReadView outside internal/services/workorch/", relSlash)
+				}
+				return true
+			}
+			if symbol == "ResolveDisplayReadViews" || (strings.HasPrefix(symbol, "Resolve") && strings.HasSuffix(symbol, "ReadView")) {
+				if !strings.HasPrefix(relSlash, "internal/modules/application/workorchd/") {
+					t.Errorf("%s resolves %s outside internal/modules/application/workorchd/", relSlash, symbol)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal for ReadView isolation: %v", err)
+	}
+}
+
+func hasAllowedReadViewMethodPrefix(name string) bool {
+	for _, prefix := range []string{"Get", "List", "Search", "Read"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertTypedReadViewFieldList(t *testing.T, label string, fields *ast.FieldList) {
+	t.Helper()
+	if fields == nil {
+		return
+	}
+	for _, field := range fields.List {
+		ast.Inspect(field.Type, func(node ast.Node) bool {
+			switch typed := node.(type) {
+			case *ast.Ident:
+				if typed.Name == "any" {
+					t.Errorf("%s contains untyped any", label)
+				}
+			case *ast.InterfaceType:
+				t.Errorf("%s contains interface{}", label)
+			case *ast.MapType:
+				keyIdent, ok := typed.Key.(*ast.Ident)
+				valIdent, valOK := typed.Value.(*ast.Ident)
+				if ok && keyIdent.Name == "string" && valOK && valIdent.Name == "any" {
+					t.Errorf("%s contains map[string]any", label)
+				}
+			}
+			return true
+		})
 	}
 }

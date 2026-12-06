@@ -18,12 +18,13 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const ModuleID = modulecommon.ModuleID
 
-const workspaceTemplateDefaultsCommandSource = "kernel/system"
+const workspaceTemplateDefaultsCommandSource = "application/workorchd/startup-defaults"
 
 type Dependencies struct {
 	OwnerRepositories repository.WorkspaceOwnerRepositories
@@ -162,6 +163,7 @@ func (m *Biz) Start() error {
 	if err := m.startRunProjectionReconciliation(); err != nil {
 		return err
 	}
+	workorchdeps.RegisterWorkspaceReadView(m.EventHub(), m.ReadView())
 	m.started = true
 	return nil
 }
@@ -211,6 +213,7 @@ func (m *Biz) Teardown(ctx context.Context) error {
 	if err := m.Quiesce(ctx); err != nil {
 		return err
 	}
+	workorchdeps.UnregisterWorkspaceReadView(m.EventHub())
 	for len(m.subscriptions) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -4,7 +4,7 @@ Status: active
 
 Type: kernel-module-implementation-contract
 
-Last Verified: 2026-12-05
+Last Verified: 2026-12-06
 
 ## 功能范围与边界
 
@@ -549,7 +549,7 @@ sealed binding、completed operation、原 fact hash 和 receipt 来源重编后
 反查 receipt→fact→selected proof。provider 仍是脚本替身，这些验证不替代公开正式累计验收或 live。
 
 workorchd 的既有 `/api/v1/workorch/runtime/payloads` 入口接受 `validation-output` 的不可变读取引用，
-通过 Orchestrator 的 `QueryRuntimeValidationOutput` 只读合同调用 `queryRuntimeValidationRawOutput`，
+通过 Track B `OrchestratorReadView.ReadRuntimeValidationOutput`（`workorchdeps.RegisterOrchestratorReadView`；Run/ToolCall/Patch/ValidationResult/CWI/ArtifactContinuation 展示查询同走 `OrchestratorReadView`，Receipt 查询保留 Track A）调用 `queryRuntimeValidationRawOutput`，
 作为 Shell 受限原文读取 topic 的唯一生产 sender；Runtime audit 的每阶段 stdout/stderr 投影发布该引用，
 Web 只展示下载入口、原字节数/SHA256、保存字节数及不完整/未保存原因。adapter 绑定
 Workspace/Run lane 并完整校验 typed response，Shell owner 仍独立反查 persisted receipt、execution key/fence、stage/stream、
@@ -558,8 +558,8 @@ Workspace internal directory 与保存引用。返回值为 detached bytes，只
 覆盖应用 Reader→Orchestrator→Shell→原 receipt 的合法读取、错 identity、异引用、owner/repository 重建与 Workspace retirement 拒绝。
 `runtime_validation_output_reader_test.go`、`runtime_validation_output_test.go` 和 `http_cache_test.go` 固定二进制原文、
 保存 hash/完整性、投影引用及 no-store 边界；这些只读查询不代替 Runtime 的证据判断。
-relay 只接受 exact `application/workorchd/appservice` strong-call，不能把其它 capability caller 升级为 Shell 的 Orchestrator caller。
-`runtime_validation_output_guard_test.go` 固定非法 source、nil/Post、错 DTO、Workspace context 冲突与 execution scope 漂移
+relay 仅通过 `workorchdeps.ResolveDisplayReadViews` 向 `application/workorchd` 暴露（在库内按 Track B AST 守卫限制 consumer 边界），不能把其它 capability caller 升级为 Shell 的 Orchestrator caller。
+`runtime_validation_output_guard_test.go` 固定非法 owner/context、Workspace context 冲突与 execution scope 漂移
 在 Shell owner I/O 前拒绝。HTTP 同时保留 capture 遗漏与 storage 遗漏的独立原因，不以保存前缀冒充完整原输出。
 
 `RuntimeAssessmentAdjudication.OwnerFactSources` 在同一 SM-2/SM-3 assessment CAS 中保全实际消费的逐 required
@@ -591,8 +591,9 @@ fence，在单 CAS 追加观察；stale 精确 reopen 原 CWI，退休相应 sem
 assessment、无 assessment credit 或消费 fresh-validation continuation。历史 assessment 与
 `RuntimeAssessmentAuthorityInput` 通过紧凑前缀栅栏（`ApplicabilityObservationCount` + 链式
 `ApplicabilityObservationPrefixHash` + `ApplicabilityObservationHash`）绑定其 append-only 原观察 prefix，
-在单遍 $O(M)$ checkpoint 中完成完整反查而不随每次 dispatch 复制观察切片（单 Run 观察账本上限 `65536`），
-同 EvidenceRevision 的未来观察不能污染旧前像。
+去重后的依赖后像集中存于 append-only `Facts.EvidenceApplicabilityDependencyPool`（观察项仅保存
+`DependenciesPoolIndex` 与 `DependenciesDigest`），在单遍 $O(M)$ checkpoint 中完成完整反查而不随每次 dispatch
+或重复采样复制依赖快照或观察切片（单 Run 观察账本上限 `65536`），同 EvidenceRevision 的未来观察不能污染旧前像。
 SM-4 在 `!semanticPending && Phase != Failed && ActiveDispatch == nil` 时于 `driveRuntimeEvidenceApplicability`
 之前前置执行 Tick-1（仅经 `driveOneRuntimeReconciliationTransition` 封存 `Reconciliation.Request`），消除空
 `ReconciliationRequestHash` 前哨波次，同时保持 Tick-2（`ReconciliationBatchObserved`）在 applicability 与

@@ -4,8 +4,8 @@ import (
 	"context"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	"sort"
 
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -103,7 +103,7 @@ func (m *Biz) currentWorkspaceTemplates(ctx context.Context) ([]*workspacemodel.
 	return items, nil
 }
 
-func builtinWorkspaceTemplate(raw workorchmanagementcontract.WorkspaceTemplate) (*workspacemodel.WorkspaceTemplate, error) {
+func builtinWorkspaceTemplate(raw workorchdefinitioncontract.WorkspaceTemplate) (*workspacemodel.WorkspaceTemplate, error) {
 	contextHints, err := workorcheventpayload.FromMap(raw.ContextHints)
 	if err != nil {
 		return nil, err

@@ -1,14 +1,11 @@
 package events
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"strings"
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 // ErrWorkspaceRetirementBusy is the only retryable retirement-admission
@@ -23,7 +20,7 @@ type RunWorkspaceRetirementFence struct {
 	WorkspaceID            common.WorkspaceID
 	DeletionID             string
 	DeletionGeneration     uint64
-	DataDispositionIntent  deletioncontract.Mode
+	DataDispositionIntent  runtimecontract.WorkspaceDeletionMode
 	WorkspaceIntentHash    string
 	Phase                  runmodel.WorkspaceRetirementPhase
 	FenceRevision          uint64
@@ -35,7 +32,7 @@ type RunWorkspaceRetirementFence struct {
 func (f RunWorkspaceRetirementFence) Normalized() RunWorkspaceRetirementFence {
 	f.WorkspaceID = common.WorkspaceID(strings.TrimSpace(string(f.WorkspaceID)))
 	f.DeletionID = strings.TrimSpace(f.DeletionID)
-	f.DataDispositionIntent = deletioncontract.Mode(strings.TrimSpace(string(f.DataDispositionIntent)))
+	f.DataDispositionIntent = runtimecontract.WorkspaceDeletionMode(strings.TrimSpace(string(f.DataDispositionIntent)))
 	f.WorkspaceIntentHash = strings.TrimSpace(f.WorkspaceIntentHash)
 	f.Phase = runmodel.WorkspaceRetirementPhase(strings.TrimSpace(string(f.Phase)))
 	f.QuiescenceID = strings.TrimSpace(f.QuiescenceID)
@@ -58,14 +55,14 @@ type PrepareWorkspaceRetirementCommand struct {
 	WorkspaceID           common.WorkspaceID
 	DeletionID            string
 	DeletionGeneration    uint64
-	DataDispositionIntent deletioncontract.Mode
+	DataDispositionIntent runtimecontract.WorkspaceDeletionMode
 	WorkspaceIntentHash   string
 }
 
 func (c PrepareWorkspaceRetirementCommand) Normalized() PrepareWorkspaceRetirementCommand {
 	c.WorkspaceID = common.WorkspaceID(strings.TrimSpace(string(c.WorkspaceID)))
 	c.DeletionID = strings.TrimSpace(c.DeletionID)
-	c.DataDispositionIntent = deletioncontract.Mode(strings.TrimSpace(string(c.DataDispositionIntent)))
+	c.DataDispositionIntent = runtimecontract.WorkspaceDeletionMode(strings.TrimSpace(string(c.DataDispositionIntent)))
 	c.WorkspaceIntentHash = strings.TrimSpace(c.WorkspaceIntentHash)
 	return c
 }
@@ -79,7 +76,7 @@ func (c PrepareWorkspaceRetirementCommand) Validate() error {
 		return common.ErrInvalidArgument
 	}
 	switch c.DataDispositionIntent {
-	case deletioncontract.ModeRetain, deletioncontract.ModePurge:
+	case runtimecontract.WorkspaceDeletionModeRetain, runtimecontract.WorkspaceDeletionModePurge:
 		return nil
 	default:
 		return common.ErrInvalidArgument
@@ -225,114 +222,15 @@ func (r QueryWorkspaceRetirementInventoryResult) Validate() error {
 	return nil
 }
 
-type PurgeWorkspaceRunsCommand struct {
-	WorkspaceID            common.WorkspaceID
-	DeletionID             string
-	DeletionGeneration     uint64
-	DataDispositionIntent  deletioncontract.Mode
-	WorkspaceIntentHash    string
-	FenceRevision          uint64
-	WorkspaceRunGeneration uint64
-	RuntimeInventoryHash   string
-	QuiescenceID           string
-}
-
-func (c PurgeWorkspaceRunsCommand) RetirementFence() RunWorkspaceRetirementFence {
-	return RunWorkspaceRetirementFence{
-		WorkspaceID:            c.WorkspaceID,
-		DeletionID:             c.DeletionID,
-		DeletionGeneration:     c.DeletionGeneration,
-		DataDispositionIntent:  c.DataDispositionIntent,
-		WorkspaceIntentHash:    c.WorkspaceIntentHash,
-		Phase:                  runmodel.WorkspaceRetirementPhaseRetired,
-		FenceRevision:          c.FenceRevision,
-		WorkspaceRunGeneration: c.WorkspaceRunGeneration,
-		QuiescenceID:           c.QuiescenceID,
-		RuntimeInventoryHash:   c.RuntimeInventoryHash,
-	}.Normalized()
-}
-
-func (c PurgeWorkspaceRunsCommand) Normalized() PurgeWorkspaceRunsCommand {
-	fence := c.RetirementFence()
-	c.WorkspaceID = fence.WorkspaceID
-	c.DeletionID = fence.DeletionID
-	c.DataDispositionIntent = fence.DataDispositionIntent
-	c.WorkspaceIntentHash = fence.WorkspaceIntentHash
-	c.RuntimeInventoryHash = fence.RuntimeInventoryHash
-	c.QuiescenceID = strings.TrimSpace(c.QuiescenceID)
-	return c
-}
-
-func (c PurgeWorkspaceRunsCommand) Validate() error {
-	c = c.Normalized()
-	if err := c.RetirementFence().Validate(); err != nil || c.QuiescenceID == "" || c.DataDispositionIntent != deletioncontract.ModePurge {
-		return common.ErrInvalidArgument
-	}
-	return nil
-}
-
-type PurgeWorkspaceRunsResult struct {
-	WorkspaceID            common.WorkspaceID
-	DeletionID             string
-	DeletionGeneration     uint64
-	FenceRevision          uint64
-	WorkspaceRunGeneration uint64
-	QuiescenceID           string
-	PurgeID                string
-	AckHash                string
-	PurgeProofHash         string
-	Observations           []runmodel.WorkspaceRetirementPurgeObservation
-}
-
-func (r PurgeWorkspaceRunsResult) Clone() PurgeWorkspaceRunsResult {
-	r.Observations = append([]runmodel.WorkspaceRetirementPurgeObservation(nil), r.Observations...)
-	return r
-}
-
-func (r PurgeWorkspaceRunsResult) ValidateFor(command PurgeWorkspaceRunsCommand) error {
-	command = command.Normalized()
-	if err := command.Validate(); err != nil {
-		return err
-	}
-	if r.WorkspaceID != command.WorkspaceID || r.DeletionID != command.DeletionID || r.DeletionGeneration != command.DeletionGeneration ||
-		r.FenceRevision != command.FenceRevision || r.WorkspaceRunGeneration != command.WorkspaceRunGeneration ||
-		r.QuiescenceID != command.QuiescenceID || r.PurgeID != StableRunWorkspacePurgeID(command) ||
-		runmodel.ValidateEmptyWorkspaceRetirementPurgeObservations(r.Observations) != nil ||
-		r.PurgeProofHash != StableRunWorkspacePurgeProofHashForObservations(command, r.Observations) ||
-		r.AckHash != StableRunWorkspacePurgeAckHashForObservations(command, r.Observations) {
-		return common.ErrConflict
-	}
-	return nil
-}
-
-func StableRunWorkspacePurgeID(command PurgeWorkspaceRunsCommand) string {
-	return runWorkspaceRetirementHash("purge", command, "")
-}
-
-func StableRunWorkspacePurgeProofHashForObservations(command PurgeWorkspaceRunsCommand, observations []runmodel.WorkspaceRetirementPurgeObservation) string {
-	return runmodel.StableWorkspaceRetirementPurgeProofHash(runWorkspaceRetirementFenceToModel(command.RetirementFence()), observations)
-}
-
-func StableRunWorkspacePurgeAckHashForObservations(command PurgeWorkspaceRunsCommand, observations []runmodel.WorkspaceRetirementPurgeObservation) string {
-	return runWorkspaceRetirementHash("purge-ack", command, StableRunWorkspacePurgeProofHashForObservations(command, observations))
-}
-
-func runWorkspaceRetirementHash(kind string, command PurgeWorkspaceRunsCommand, extra string) string {
-	command = command.Normalized()
-	material := fmt.Sprintf("run-workspace-retirement\x00%s\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d\x00%s\x00%s\x00%s", kind, command.WorkspaceID, command.DeletionID, command.DeletionGeneration, command.DataDispositionIntent, command.WorkspaceIntentHash, command.FenceRevision, command.WorkspaceRunGeneration, command.RuntimeInventoryHash, command.QuiescenceID, extra)
-	digest := sha256.Sum256([]byte(material))
-	return "run-workspace-retirement-sha256:" + hex.EncodeToString(digest[:])
-}
-
 // FinalizeWorkspaceRetirementCommand carries only Orchestrator's immutable
 // quiescence fact. Run compares it with its own exact draining head and Run
 // records before its private reducer may choose retired.
 type FinalizeWorkspaceRetirementCommand struct {
-	QuiescenceToken deletioncontract.WorkspaceRuntimeQuiescenceToken
+	QuiescenceToken runtimecontract.WorkspaceRuntimeQuiescenceToken
 }
 
 func (c FinalizeWorkspaceRetirementCommand) Normalized() FinalizeWorkspaceRetirementCommand {
-	c.QuiescenceToken = deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(c.QuiescenceToken)
+	c.QuiescenceToken = runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(c.QuiescenceToken)
 	return c
 }
 

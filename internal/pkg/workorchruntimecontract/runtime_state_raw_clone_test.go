@@ -88,6 +88,8 @@ func TestSnapshotRuntimeStateRecordWithSharedReadOnlyHistoryIsolatesAppendsAndMu
 	populateRuntimeStateRawCloneFixture(reflect.ValueOf(&live).Elem(), map[reflect.Type]int{}, &sequence)
 	live.CompletedDispatches = make([]RuntimeDispatchRecord, 1, 4)
 	populateRuntimeStateRawCloneFixture(reflect.ValueOf(&live.CompletedDispatches[0]).Elem(), map[reflect.Type]int{}, &sequence)
+	live.Facts.EvidenceApplicabilityDependencyPool = make([]RuntimeOwnerRevisionSetPoolEntry, 1, 4)
+	populateRuntimeStateRawCloneFixture(reflect.ValueOf(&live.Facts.EvidenceApplicabilityDependencyPool[0]).Elem(), map[reflect.Type]int{}, &sequence)
 	live.Facts.EvidenceApplicabilityObservations = make([]RuntimeEvidenceApplicabilityObservation, 1, 4)
 	populateRuntimeStateRawCloneFixture(reflect.ValueOf(&live.Facts.EvidenceApplicabilityObservations[0]).Elem(), map[reflect.Type]int{}, &sequence)
 	live.SemanticPlanning.History = make([]RuntimeSemanticPlanningGeneration, 1, 4)
@@ -100,6 +102,7 @@ func TestSnapshotRuntimeStateRecordWithSharedReadOnlyHistoryIsolatesAppendsAndMu
 
 	// Appending to capacity-clipped shared slices on live must never mutate snapshot.
 	live.CompletedDispatches = append(live.CompletedDispatches, live.CompletedDispatches[0])
+	live.Facts.EvidenceApplicabilityDependencyPool = append(live.Facts.EvidenceApplicabilityDependencyPool, live.Facts.EvidenceApplicabilityDependencyPool[0])
 	live.Facts.EvidenceApplicabilityObservations = append(live.Facts.EvidenceApplicabilityObservations, live.Facts.EvidenceApplicabilityObservations[0])
 	live.SemanticPlanning.History = append(live.SemanticPlanning.History, live.SemanticPlanning.History[0])
 	live.OperationReceipts = append(live.OperationReceipts, live.OperationReceipts[0])

@@ -13,14 +13,14 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
+	soulbiz "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	soulbiz "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -228,15 +228,14 @@ func TestFreshSoulRoutingReadsUpdatedOwnerContentWithoutMutatingPriorSnapshot(t 
 	ctx := context.Background()
 	owners := openFileDefinitionAdmissionOwners(t, t.TempDir())
 	defer owners.close()
-	souls, err := soulbiz.New(owners.hub, nil, soulbiz.Dependencies{Souls: filerepo.NewSoulRepository(filepath.Join(t.TempDir(), "souls")), EventHub: owners.hub})
-	if err != nil {
-		t.Fatal(err)
-	}
+	souls := openTestCatalogOwner(t, owners.hub, func(d *soulbiz.Dependencies) {
+		d.Souls = filerepo.NewSoulRepository(filepath.Join(t.TempDir(), "souls"))
+	})
 	if err := souls.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer souls.Teardown(ctx)
-	mutation := workorchmanagementcontract.SoulMutation{ID: "soul-live", Name: "live Soul", SoulMD: "instructions v1"}
+	mutation := workorchdefinitioncontract.SoulMutation{ID: "soul-live", Name: "live Soul", SoulMD: "instructions v1"}
 	if _, err := contextregistryports.CreateSoul(ctx, owners.hub, mutation); err != nil {
 		t.Fatal(err)
 	}

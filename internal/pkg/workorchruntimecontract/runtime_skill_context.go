@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const (
@@ -70,7 +70,7 @@ func SealRuntimeSkillContexts(values []RuntimeSkillContext) ([]RuntimeSkillConte
 		if err := value.Provenance.Validate(); err != nil {
 			return nil, nil, fmt.Errorf("runtime Skill %q provenance: %w", value.ID, err)
 		}
-		if value.Provenance.ContentHash != workorchskillcontract.StableContentHash(runtimeSkillContent(*value)) {
+		if value.Provenance.ContentHash != workorchgovernancecontract.StableContentHash(runtimeSkillContent(*value)) {
 			return nil, nil, fmt.Errorf("runtime Skill %q provenance content hash mismatch", value.ID)
 		}
 		budget.MetadataBytes += runtimeSkillMetadataBytes(*value)
@@ -163,7 +163,7 @@ func ValidateRuntimeSkillContexts(values []RuntimeSkillContext, budget *RuntimeS
 		if err := value.Provenance.Validate(); err != nil {
 			return fmt.Errorf("runtime Skill %q provenance: %w", value.ID, err)
 		}
-		if !value.InstructionTruncated && value.Provenance.ContentHash != workorchskillcontract.StableContentHash(runtimeSkillContent(value)) {
+		if !value.InstructionTruncated && value.Provenance.ContentHash != workorchgovernancecontract.StableContentHash(runtimeSkillContent(value)) {
 			return fmt.Errorf("runtime Skill %q provenance content hash mismatch", value.ID)
 		}
 		included := len(value.Instruction)
@@ -205,8 +205,8 @@ func runtimeSkillMetadataBytes(value RuntimeSkillContext) int {
 	return total
 }
 
-func runtimeSkillContent(value RuntimeSkillContext) workorchskillcontract.Content {
-	return workorchskillcontract.Content{
+func runtimeSkillContent(value RuntimeSkillContext) workorchgovernancecontract.Content {
+	return workorchgovernancecontract.Content{
 		ID: value.ID, Name: value.Name, Version: value.Version, Description: value.Description,
 		TriggerRules: append([]string(nil), value.TriggerRules...), Instruction: value.Instruction,
 		ReferenceRefs: append([]string(nil), value.ReferenceRefs...), RequiredToolKinds: append([]string(nil), value.RequiredToolKinds...),

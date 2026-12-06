@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	skillcommon "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/common"
+	skillcommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"gopkg.in/yaml.v3"
 )

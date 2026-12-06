@@ -1,13 +1,9 @@
 package run
 
 import (
-	"context"
-
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
-	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
 )
@@ -39,18 +35,6 @@ func (r runTestBoundCheckpoints) RunOwnerRepositoryBinding() repository.RunOwner
 	return r.binding
 }
 
-type runTestPurger struct {
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (p runTestPurger) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return p.binding
-}
-
-func (runTestPurger) PurgeWorkspaceResources(context.Context, runmodel.WorkspaceRetirementFence) (repository.RunWorkspaceResourcePurgeReceipt, error) {
-	return repository.RunWorkspaceResourcePurgeReceipt{}, common.ErrInvalidArgument
-}
-
 func runTestDependencies(
 	runs repository.RunRepository,
 	steps repository.StepRepository,
@@ -69,7 +53,6 @@ func runTestDependencies(
 		runTestBoundRuns{RunRepository: runs, binding: binding},
 		runTestBoundSteps{StepRepository: steps, binding: binding},
 		runTestBoundCheckpoints{RuntimeCheckpointRepository: checkpoints, binding: binding},
-		runTestPurger{binding: binding},
 	)
 	if err != nil {
 		panic(err)

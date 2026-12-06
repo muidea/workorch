@@ -90,7 +90,7 @@ func TestRuntimeCandidateSessionManifestValidationPreservesSourceAndIdentityGate
 				bad.ExpectedDocument.ManifestHash = bad.ManifestHash
 				bad.ExpectedDocument.Hash = StableRuntimeExpectedDocumentHash(*bad.ExpectedDocument)
 			}
-			before := cloneRuntimeCandidateContractManifestRaw(*bad.CandidateManifest)
+			before := genCloneRuntimeCandidateContractManifest(*bad.CandidateManifest)
 			if bad.Validate() == nil || ValidateRuntimeCandidateContractManifestRawCanonical(*bad.CandidateManifest) == nil {
 				t.Fatal("篡改来源通过公开 session 或 raw manifest gate")
 			}

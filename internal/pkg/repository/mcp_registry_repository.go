@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 
-	mcp "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcp "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 )
 
 // MCPRegistryRepository persists the complete Registry aggregate behind one

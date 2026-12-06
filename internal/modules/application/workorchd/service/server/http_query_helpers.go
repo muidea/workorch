@@ -7,10 +7,10 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func eventRecordQueryFromRequest(r *http.Request) workorchquerycontract.EventRecordQuery {
+func eventRecordQueryFromRequest(r *http.Request) workorchprojectioncontract.EventRecordQuery {
 	values := r.URL.Query()
 	limit := defaultEventRecordPageLimit
 	if raw := strings.TrimSpace(values.Get("limit")); raw != "" {
@@ -24,7 +24,7 @@ func eventRecordQueryFromRequest(r *http.Request) workorchquerycontract.EventRec
 	if limit > maxEventRecordPageLimit {
 		limit = maxEventRecordPageLimit
 	}
-	return workorchquerycontract.EventRecordQuery{
+	return workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID:    common.WorkspaceID(values.Get("workspaceId")),
 		RunID:          common.RunID(values.Get("runId")),
 		Topic:          values.Get("topic"),
@@ -39,7 +39,7 @@ func eventRecordQueryFromRequest(r *http.Request) workorchquerycontract.EventRec
 	}
 }
 
-func runResourcePageQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func runResourcePageQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	values := r.URL.Query()
 	limit := 0
 	if raw := strings.TrimSpace(values.Get("limit")); raw != "" {
@@ -47,7 +47,7 @@ func runResourcePageQueryFromRequest(r *http.Request) workorchquerycontract.RunR
 			limit = parsed
 		}
 	}
-	return workorchquerycontract.RunResourcePageQuery{
+	return workorchprojectioncontract.RunResourcePageQuery{
 		WorkspaceID:   common.WorkspaceID(values.Get("workspaceId")),
 		RunID:         common.RunID(values.Get("runId")),
 		CursorAfterID: values.Get("cursorAfterId"),
@@ -55,31 +55,31 @@ func runResourcePageQueryFromRequest(r *http.Request) workorchquerycontract.RunR
 	}
 }
 
-func stepQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func stepQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func toolCallQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func toolCallQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func runtimeCheckpointQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func runtimeCheckpointQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func resultQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func resultQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func patchQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func patchQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func validationResultQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func validationResultQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func artifactQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func artifactQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func decisionQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func decisionQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
-func approvalQueryFromRequest(r *http.Request) workorchquerycontract.RunResourcePageQuery {
+func approvalQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
 

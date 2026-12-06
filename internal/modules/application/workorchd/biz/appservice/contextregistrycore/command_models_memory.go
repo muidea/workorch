@@ -1,12 +1,12 @@
 package contextregistrycore
 
 import (
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func MemoryItemFromCommand(memoryID string, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) *memorymodel.MemoryItem {
+func MemoryItemFromCommand(memoryID string, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) *memorymodel.MemoryItem {
 	return &memorymodel.MemoryItem{
 		ID:                  common.MemoryID(memoryID),
 		WorkspaceID:         common.WorkspaceID(workspaceID),
@@ -27,7 +27,7 @@ func MemoryItemFromCommand(memoryID string, workspaceID string, cmd workorchmana
 	}
 }
 
-func MemoryItemFromMergedCommand(memoryID string, workspaceID common.WorkspaceID, cmd workorchmanagementcontract.MemoryMutation) *memorymodel.MemoryItem {
+func MemoryItemFromMergedCommand(memoryID string, workspaceID common.WorkspaceID, cmd workorchdefinitioncontract.MemoryMutation) *memorymodel.MemoryItem {
 	return &memorymodel.MemoryItem{
 		ID:                  common.MemoryID(memoryID),
 		WorkspaceID:         workspaceID,

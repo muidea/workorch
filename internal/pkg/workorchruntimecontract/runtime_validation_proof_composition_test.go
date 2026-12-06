@@ -221,7 +221,7 @@ func TestValidationProofCompositionV3ClosedSemanticWireAndNegativeObservations(t
 		t.Fatalf("v3 wire: %v", err)
 	}
 	for _, finding := range []string{RuntimeValidationInputMissing, RuntimeValidationInputConflicting, RuntimeValidationInputUnknown} {
-		changed := cloneRuntimeSemanticPlanDocumentRaw(document)
+		changed := genCloneRuntimeSemanticPlanDocument(document)
 		check := &changed.Proposals[1].ValidationInputReview.Checks[0]
 		check.Obligations[0].Finding = finding
 		check.Conclusion = RuntimeValidationInputConflict

@@ -4,13 +4,12 @@ Status: active
 
 Type: stateful-block-contract
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-06
 
 ## 功能范围与边界
 
-`blocks/eventstream` 是不可变 `EventRecord` 审计流、全局 append `StreamPosition`、workspace-local record revision /
-high-watermark，以及永久 workspace Eventstream deletion tombstone 的唯一 owner。它把 owner notification 规范化为有界
-审计记录，并提供有界 list/high-watermark query。
+`blocks/eventstream` 是不可变 `EventRecord` 审计流、全局 append `StreamPosition` 以及 workspace-local record revision /
+high-watermark 的唯一 owner。它把 owner notification 规范化为有界审计记录，并通过 Track B `EventStreamReadView`（`workorchdeps.RegisterEventStreamReadView`）向 `application/workorchd` 提供只读 detached clone 查询（取代原 `ListEvents` / `HighWatermarks` EventHub topic）；Workspace purge 随 Workspace 目录单点原子移入 `.trash/` 统一收口。
 
 EventRecord、SSE 和 projection 都是非权威派生面。本组件不拥有 Workspace、Run、Result、Governance 或 SM-1～SM-4
 状态，不从 audit replay 重建 authority，也不向 Orchestrator 发送 drive/evidence/lifecycle command。
@@ -25,10 +24,9 @@ EventRecord、SSE 和 projection 都是非权威派生面。本组件不拥有 W
 | --- | --- | --- | --- |
 | Workspace、Run、Result、Decision、Approval、Memory、Governance、LLM | owner → Eventstream | 各 producer 定义的 concrete notification data | 校验 concrete payload 与 exact producer source |
 | Approval | Approval → Eventstream | `RecordApprovalResolutionCommand/Result` | exact Approval source；同步 durable checkpoint |
-| `application/workorchd` | Application → Eventstream | `ListEventsCommand/Result`、`HighWatermarksCommand/Result` | 两个 query topic 均只接受 exact owner source `application/workorchd` |
-| Workspace | Workspace → Eventstream | `SealWorkspaceEventStreamDeletionCommand/Result`、`PurgeWorkspaceCommand/Result` | exact Workspace source 与完整 deletion scope |
+| `application/workorchd` | Application → Eventstream (`EventStreamReadView`) | Track B 只读 detached clone 视图（`workorchdeps`） | 仅 `application/workorchd` 可解析 `EventStreamReadView` 执行 list/high-watermark 只读查询 |
 | Application projection/SSE | Eventstream → Application | `EventRecordAppendedData` | append 成功后的只读 fact，不可回写 owner |
-| repository backend | Eventstream → repository | EventRecord、stream-position、deletion repositories | owner-private persistence |
+| repository backend | Eventstream → repository | EventRecord、stream-position repositories | owner-private persistence |
 
 Eventstream 自有 topic/result 位于 [`pkg/events`](pkg/events)。public `EventQuery` 不暴露 repository query；字符串最多
 4096 bytes、exclude topic 最多 128、limit 默认 100/最大 5000。owner 在 append 前把来源时间规范为 canonical UTC
@@ -41,7 +39,7 @@ duplicate 按首次出现折叠，result 再按 workspace ID 排序。
 ### 生命周期合同
 
 - 普通 command 与所有 matched notification 逐成功登记 topic/observer identity；部分 Start 失败保留 repository/订阅，未清理前不重复注册，退订成功才移除对应项。
-- BeginShutdown 非等待关闭新删除命令；审计通知、Approval durable checkpoint 及只读 query 保留 drain，仍执行原 exact source/payload/scope/tombstone 校验，不从通知重建业务权威。
+- BeginShutdown 非等待关闭新写入调度；审计通知、Approval durable checkpoint 及只读 query 保留 drain，仍执行原 exact source/payload/scope 校验，不从通知重建业务权威。
 - handler 票覆盖真实 append/query 和后续通知；Post 的 nil Result 不影响真实完成记账。Quiesce 超时保留依赖；最终 StopChecked 封全部入站并再次排空，逆序 checked 退订全部成功才清 owner/Module 引用。
 - Configure 不能覆盖未释放 owner；plugin guard 保留 cause，未知 panic 不吞且释放清理 claim。调用方串行 Configure/Start/Stop；本地排空不替代共享任务与 Hub 屏障，不更改 SM-1～SM-4。
 - `biz/owner_lifecycle_test.go`、`module_lifecycle_test.go` 覆盖普通/matched 全部切点、失败退订、真实 Send/Post 排空、超时重试与 framework guard。
@@ -61,9 +59,9 @@ duplicate 按首次出现折叠，result 再按 workspace ID 排序。
   workspace/ticket/resolution notification identity；普通 run-scoped ticket 仍要求 RunID。审计不授予准入或执行权威。
   未声明稳定 identity 的其它 notification 保持 append-per-delivery，不伪装成已去重。
 - payload 在 persistence 前执行 typed validation、secret removal、string/slice/aggregate bound；list 默认不 hydrate payload。
-- deletion tombstone 永久阻止该 workspace 再 append；purge 不能删除其它 workspace，也不能重置全局 position。
+- Workspace-scoped `EventRecord` 随所属 Workspace 目录存放，原子删除时不删除其它 workspace，也不重置全局 `StreamPosition`。
 - append 成功后才发布 `EventRecordAppendedData`；repository failure 不得发布伪成功。
-- `Start` 幂等，`Stop` 释放全部订阅；无 `Result` 的 deletion write 不得改变 tombstone。
+- `Start` 幂等，`Stop` 释放全部订阅。
 - Application query source 在 normalization 和 repository/deletion I/O 前校验；producer notification 对每个已订阅 topic
   校验 exact owner source。
 
@@ -76,9 +74,8 @@ duplicate 按首次出现折叠，result 再按 workspace ID 排序。
 | persisted record shape / payload sanitization | `TestEventRecordDataRejectsInvalidOrNonCanonicalOccurredAt`、`TestServiceCanonicalizesOccurredAtBeforePersistence`、[`pkg/recordpayload`](pkg/recordpayload) tests | 覆盖 |
 | stable replay / drift | `TestServiceStableOwnerNotificationReplayRejectsSourceTopicAndPayloadDrift`、`TestRunStableNotificationIdentitySeparatesSpecificAndCanonicalTopics`、`TestServiceDeduplicatesStableResultNotificationReplay`、`TestServiceDeduplicatesStableDecisionNotificationReplay`、`TestServiceDurablyAcknowledgesExactApprovalResolutionReplay` | 覆盖已声明稳定 identity 的 exact replay、Run 双 topic 分离及 source/topic/payload conflict |
 | source / negative / append failure | `TestServiceRejectsForgedSourceForEverySubscribedProducerTopic`、`TestServiceRejectsForgedOwnerNotificationSource`、`TestServiceDoesNotPublishAppendedWhenRepositoryAppendFails` | 覆盖全部已订阅 producer-topic wrong-source 矩阵、exact Workspace 正向代表项及 append failure |
-| deletion stale/replay/concurrency/effect | [`biz/workspace_deletion_test.go`](biz/workspace_deletion_test.go) | 覆盖 |
-| restart / global position | repository memory/file contract、file purge-swap tests、`TestServicePurgePermanentlyFencesWorkspaceAndPreservesGlobalPosition` | 覆盖 |
+| restart / global position | repository memory/file contract、file purge-swap tests | 覆盖全局 `StreamPosition` 单调保留及双后端契约 |
 | lifecycle | `TestServiceStartIsIdempotentAndStopReleasesSubscription`、`TestModuleRunIsIdempotentAndTeardownUnsubscribes` | 以 Run notification 代表项覆盖共享订阅 fence 的重复 Start、Stop 后零投递与 module teardown |
 | high-watermark input bounds | `TestHighWatermarksCommandNormalizedCanonicalizesAndDeduplicates`、`TestHighWatermarksCommandNormalizedRejectsInvalidItemsAndCount`、`TestHighWatermarksFailsClosedBeforeOwnerIOAndDeduplicatesCanonicalIDs` | 覆盖 count、canonical trim、blank/UTF-8/item byte bound、duplicate collapse 与 owner I/O 前 fail-closed |
-| Application caller authorization | `TestApplicationQueriesRequireExactSourceBeforeOwnerIO`、`TestListEventRecordsUsesCanonicalApplicationOwnerSource` | 覆盖合法 caller 使用 canonical owner source，以及 list/high-watermark forged/noncanonical source 在 owner I/O 前 fail-closed |
+| Application Track B ReadView validation | `TestApplicationQueriesRequireValidScopeBeforeOwnerIO`、`TestHighWatermarksFailsClosedBeforeOwnerIOAndDeduplicatesCanonicalIDs` | 覆盖 `EventStreamReadView` list/high-watermark 在 owner I/O 前的 scope 校验与 canonical ID 去重 |
 | provider / external lifecycle | 不适用 | 不适用 |

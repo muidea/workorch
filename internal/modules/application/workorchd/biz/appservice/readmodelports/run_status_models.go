@@ -4,17 +4,16 @@ import (
 	"context"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 type runStatusRelatedModels struct {
 	steps       []*runmodel.Step
 	checkpoints []*runmodel.RuntimeCheckpoint
-	decisions   []*decisionmodel.Ticket
-	approvals   []*approvalmodel.Approval
+	decisions   []*governancemodel.Ticket
+	approvals   []*governancemodel.Approval
 }
 
 func loadRunStatusRelatedModels(ctx context.Context, readers RunStatusReaders, run *runmodel.Run) (runStatusRelatedModels, error) {

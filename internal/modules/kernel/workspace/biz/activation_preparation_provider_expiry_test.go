@@ -11,7 +11,7 @@ import (
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationProviderExpiryProjectionPreservesOriginalAndNeverQueries(t *testing.T) {
@@ -27,7 +27,7 @@ func TestPreparationProviderExpiryProjectionPreservesOriginalAndNeverQueries(t *
 			var calls atomic.Int32
 			installPreparationReadFixtures(t, owners, w.ID, scenario, &calls, nil)
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			if _, err := app.CheckStartupPreparation(ctx, w.ID, request, false); err != nil {
 				t.Fatal(err)
 			}

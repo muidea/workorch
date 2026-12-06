@@ -10,30 +10,30 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestDefinitionAuthoringSuccessAuditHTTPIsExplicitScopedAndNoStore(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 	raw := []byte("完整审计\n\x00\xff")
-	want := management.DefinitionAuthoringSuccessAuditView{
+	want := workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView{
 		WorkspaceID: "ws", PermitID: "proposal-permit", CanonicalHash: "canonical",
-		Document: management.DefinitionProviderObservationView{
-			DefinitionProviderObservationMetadata: management.DefinitionProviderObservationMetadata{Observed: true, Complete: true, Saved: true, ObservedBytes: uint64(len(raw)), SHA256: "exact-hash"},
+		Document: workorchdefinitioncontract.DefinitionProviderObservationView{
+			DefinitionProviderObservationMetadata: workorchdefinitioncontract.DefinitionProviderObservationMetadata{Observed: true, Complete: true, Saved: true, ObservedBytes: uint64(len(raw)), SHA256: "exact-hash"},
 			ContentBase64:                         base64.StdEncoding.EncodeToString(raw),
 		},
 	}
 	calls := 0
-	state.authoring.ReadSuccessAudit = func(_ context.Context, id, permit string) (management.DefinitionAuthoringSuccessAuditView, error) {
+	state.authoring.ReadSuccessAudit = func(_ context.Context, id, permit string) (workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView, error) {
 		calls++
 		if id != want.WorkspaceID || permit != want.PermitID {
 			t.Fatal("审计查询 scope 被改写")
 		}
 		return want, nil
 	}
-	state.authoring.ReadDiagnostic = func(context.Context, string, string) (management.DefinitionAuthoringDiagnosticView, error) {
+	state.authoring.ReadDiagnostic = func(context.Context, string, string) (workorchdefinitioncontract.DefinitionAuthoringDiagnosticView, error) {
 		t.Fatal("成功原文不能借用失败诊断读取")
-		return management.DefinitionAuthoringDiagnosticView{}, nil
+		return workorchdefinitioncontract.DefinitionAuthoringDiagnosticView{}, nil
 	}
 	handler := newMuxWithState(state)
 	path := "/api/v1/workorch/workspaces/ws/authoring/success-byte-audits/proposal-permit"
@@ -46,8 +46,8 @@ func TestDefinitionAuthoringSuccessAuditHTTPIsExplicitScopedAndNoStore(t *testin
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || !reflect.DeepEqual(response.Audit, want) || calls != 1 {
 		t.Fatalf("成功原文或审计身份变化：%+v %v，calls=%d", response, err, calls)
 	}
-	state.authoring.ReadSuccessAudit = func(context.Context, string, string) (management.DefinitionAuthoringSuccessAuditView, error) {
-		return management.DefinitionAuthoringSuccessAuditView{}, common.ErrNotFound
+	state.authoring.ReadSuccessAudit = func(context.Context, string, string) (workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView, error) {
+		return workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView{}, common.ErrNotFound
 	}
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

@@ -108,9 +108,16 @@ func TestTerminalHistoricalAcceptanceRejectsUnsettledStaleAndGenerationBorrowing
 			s.Facts.EvidenceApplicabilityObservations = s.Facts.EvidenceApplicabilityObservations[:1]
 		},
 		"changed actual bytes": func(s *RuntimeStateRecord) {
+			changedSet := *CloneRuntimeOwnerRevisionSet(&s.Facts.EvidenceApplicabilityDependencyPool[0].RevisionSet)
+			changedSet.Entries[0].Revision = "actually-changed-bytes"
+			changedSet = changedSet.WithHash()
+			idx, digest, err := InternRuntimeEvidenceApplicabilityDependencies(&s.Facts.EvidenceApplicabilityDependencyPool, &changedSet)
+			if err != nil {
+				t.Fatal(err)
+			}
 			o := &s.Facts.EvidenceApplicabilityObservations[1]
-			o.CurrentDependencies.Entries[0].Revision = "actually-changed-bytes"
-			*o.CurrentDependencies = o.CurrentDependencies.WithHash()
+			o.DependenciesPoolIndex = idx
+			o.DependenciesDigest = digest
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

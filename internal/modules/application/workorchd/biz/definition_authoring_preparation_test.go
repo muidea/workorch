@@ -18,7 +18,19 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/testkit"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubPreparationWorkspaceReadView struct {
+	workorchprojectioncontract.WorkspaceReadView
+	getPreparationDiagnostic func(context.Context, common.WorkspaceID, string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error)
+}
+
+func (s stubPreparationWorkspaceReadView) GetPreparationDiagnostic(ctx context.Context, workspaceID common.WorkspaceID, diagnosticID string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error) {
+	return s.getPreparationDiagnostic(ctx, workspaceID, diagnosticID)
+}
 
 func TestAuthoringPreparationCapturePreservesCauseAndPersistenceFailure(t *testing.T) {
 	for _, failure := range []error{nil, common.ErrConflict, &workspace.PreparationDiagnosticLimitError{Limit: 32}, errors.New("owner unavailable")} {
@@ -211,16 +223,33 @@ func TestAuthoringPreparationRawViewKeepsExactBytesAndScope(t *testing.T) {
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(ctx)
 	owner := magicevent.NewSimpleObserver(workspaceevents.CommandDestination, hub)
-	defer owner.Unsubscribe(workspaceevents.TopicWorkspacePreparationDiagnosticQuery)
 	defer owner.Unsubscribe(workspaceevents.TopicWorkspaceDefinitionAuthoringQuery)
 	raw := []byte("原文 sk_test_marker\r\n\x00\xff")
 	diagnostic := workspace.NewDefinitionAuthoringPreparationDiagnostic(workspace.DefinitionAuthoringPreparationDiagnostic{WorkspaceID: "ws", InputHash: "input", TemplateSnapshotHash: "template", ObservedWorkspaceRevision: 2, Stage: workspace.DefinitionAuthoringPreparationDerivation, TargetRequestID: "derive/input", PhaseCode: "config"}, raw)
-	if err := owner.Subscribe(workspaceevents.TopicWorkspacePreparationDiagnosticQuery, func(ev magicevent.Event, result magicevent.Result) {
-		command := ev.Data().(workspaceevents.QueryPreparationDiagnosticCommand)
-		result.Set(workspaceevents.QueryPreparationDiagnosticResult{WorkspaceID: command.WorkspaceID, Diagnostic: diagnostic}, nil)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	workorchdeps.RegisterWorkspaceReadView(hub, stubPreparationWorkspaceReadView{
+		getPreparationDiagnostic: func(_ context.Context, workspaceID common.WorkspaceID, diagnosticID string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error) {
+			if workspaceID != "ws" || diagnosticID != diagnostic.DiagnosticID {
+				return workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{}, common.ErrNotFound
+			}
+			return workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{
+				DefinitionAuthoringPreparationDiagnosticMetadata: workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticMetadata{
+					DiagnosticID:              diagnostic.DiagnosticID,
+					WorkspaceID:               string(diagnostic.WorkspaceID),
+					InputHash:                 diagnostic.InputHash,
+					TemplateSnapshotHash:      diagnostic.TemplateSnapshotHash,
+					ObservedWorkspaceRevision: diagnostic.ObservedWorkspaceRevision,
+					Stage:                     string(diagnostic.Stage),
+					TargetRequestID:           diagnostic.TargetRequestID,
+					PhaseCode:                 diagnostic.PhaseCode,
+					CauseSHA256:               diagnostic.CauseSHA256,
+					CauseBytes:                diagnostic.CauseBytes,
+					CauseSaved:                diagnostic.CauseSaved,
+				},
+				CauseBase64: base64.StdEncoding.EncodeToString(diagnostic.Cause),
+			}, nil
+		},
+	})
+	defer workorchdeps.UnregisterWorkspaceReadView(hub)
 	if err := owner.Subscribe(workspaceevents.TopicWorkspaceDefinitionAuthoringQuery, func(_ magicevent.Event, result magicevent.Result) {
 		result.Set(nil, def.WrapError(def.NotFound, common.ErrNotFound, "query unavailable"))
 	}); err != nil {

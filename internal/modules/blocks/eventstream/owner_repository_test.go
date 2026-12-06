@@ -11,29 +11,9 @@ func (r eventStreamTestBoundRecords) OwnerRepositoryBinding() repository.OwnerRe
 	return r.binding
 }
 
-type eventStreamTestBoundDeletions struct {
-	repository.EventStreamWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r eventStreamTestBoundDeletions) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
-type eventStreamTestBoundPurger struct {
-	repository.EventStreamWorkspacePurger
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r eventStreamTestBoundPurger) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type eventStreamTestBackend struct {
-	binding   repository.OwnerRepositoryBinding
-	records   repository.EventRecordRepository
-	deletions repository.EventStreamWorkspaceDeletionRepository
-	purger    repository.EventStreamWorkspacePurger
+	binding repository.OwnerRepositoryBinding
+	records repository.EventRecordRepository
 }
 
 func (b eventStreamTestBackend) EventStreamOwnerBinding() repository.OwnerRepositoryBinding {
@@ -42,20 +22,12 @@ func (b eventStreamTestBackend) EventStreamOwnerBinding() repository.OwnerReposi
 func (b eventStreamTestBackend) EventStreamOwnerEventRecords() repository.EventRecordRepository {
 	return b.records
 }
-func (b eventStreamTestBackend) EventStreamOwnerWorkspaceDeletions() repository.EventStreamWorkspaceDeletionRepository {
-	return b.deletions
-}
-func (b eventStreamTestBackend) EventStreamOwnerWorkspacePurger() repository.EventStreamWorkspacePurger {
-	return b.purger
-}
 
-func eventStreamTestOwnerRepositories(records repository.EventRecordRepository, deletions repository.EventStreamWorkspaceDeletionRepository, purger repository.EventStreamWorkspacePurger) repository.EventStreamOwnerRepositories {
+func eventStreamTestOwnerRepositories(records repository.EventRecordRepository) repository.EventStreamOwnerRepositories {
 	binding := repository.NewEventStreamOwnerRepositoryBinding()
 	owner, err := repository.NewEventStreamOwnerRepositories(eventStreamTestBackend{
-		binding:   binding,
-		records:   eventStreamTestBoundRecords{EventRecordRepository: records, binding: binding},
-		deletions: eventStreamTestBoundDeletions{EventStreamWorkspaceDeletionRepository: deletions, binding: binding},
-		purger:    eventStreamTestBoundPurger{EventStreamWorkspacePurger: purger, binding: binding},
+		binding: binding,
+		records: eventStreamTestBoundRecords{EventRecordRepository: records, binding: binding},
 	})
 	if err != nil {
 		panic(err)

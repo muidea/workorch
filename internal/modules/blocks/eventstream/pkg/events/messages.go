@@ -9,7 +9,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 const definitionPackage = "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
@@ -79,7 +79,7 @@ func (q EventQuery) Normalized() (EventQuery, error) {
 		excluded = append(excluded, topic)
 	}
 	q.ExcludeTopics = excluded
-	timeQuery, err := (workorchquerycontract.EventRecordQuery{
+	timeQuery, err := (workorchprojectioncontract.EventRecordQuery{
 		OccurredAfter: q.OccurredAfter, OccurredBefore: q.OccurredBefore,
 	}).Canonicalized()
 	if err != nil {
@@ -232,10 +232,6 @@ type RecordApprovalResolutionResult struct {
 
 func MessageContracts() []eventcontract.MessageContract {
 	return eventcontract.MessageContracts(
-		eventcontract.CommandTopic[ListEventsCommand, ListEventsResult]("eventstream", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicEventStreamCommandList),
-		eventcontract.CommandTopic[HighWatermarksCommand, HighWatermarksResult]("eventstream", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicEventStreamCommandHighWatermarks),
-		eventcontract.CommandTopic[SealWorkspaceEventStreamDeletionCommand, SealWorkspaceEventStreamDeletionResult]("eventstream", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicEventStreamCommandSealWorkspaceDeletion),
-		eventcontract.CommandTopic[PurgeWorkspaceCommand, PurgeWorkspaceResult]("eventstream", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicEventStreamCommandPurgeWorkspace),
 		eventcontract.CommandTopic[RecordApprovalResolutionCommand, RecordApprovalResolutionResult]("eventstream", definitionPackage, eventcontract.CommandClassWrite, eventcontract.LanePolicyState, TopicEventStreamCommandRecordApprovalResolution),
 		eventcontract.DataTopic[EventRecordAppendedData]("eventstream", definitionPackage, eventcontract.LanePolicyState, TopicEventStreamRecordAppended),
 	)

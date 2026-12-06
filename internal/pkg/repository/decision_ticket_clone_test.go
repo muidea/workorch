@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	file "github.com/muidea/workorch/internal/pkg/repository/file"
@@ -32,7 +32,7 @@ func TestDecisionTicketRepositoriesDetachPersistedBinding(t *testing.T) {
 			}
 			for _, kind := range []string{"clarification", "governance"} {
 				t.Run(kind, func(t *testing.T) {
-					item := &decisionmodel.Ticket{
+					item := &governancemodel.Ticket{
 						ID: common.TicketID("ticket-" + kind), WorkspaceID: "ws-ticket-clone", RunID: "run-ticket-clone",
 						State: common.DecisionTicketStateOpen, Reason: "完整原因\r\n原文\x00",
 						Context:                workorcheventpayload.New(workorcheventpayload.StringArrayField("refs", []string{"原始引用"})),
@@ -41,19 +41,19 @@ func TestDecisionTicketRepositoriesDetachPersistedBinding(t *testing.T) {
 					}
 					if kind == "clarification" {
 						item.DecisionKind = "runtime_definition_clarification"
-						item.DefinitionClarification = &decisionmodel.DefinitionClarificationBinding{
-							Class: decisionmodel.DefinitionClarificationRuntime, SchemaVersion: 1,
+						item.DefinitionClarification = &governancemodel.DefinitionClarificationBinding{
+							Class: governancemodel.DefinitionClarificationRuntime, SchemaVersion: 1,
 							OpenBindingHash: "original-binding", DefinitionRevision: "original-definition", StartupInputHash: "original-startup",
 							OffendingRefs: []string{"original-ref"},
 						}
 					} else {
 						item.DecisionKind = "runtime_governance"
-						item.RuntimeGovernanceProposal = &decisionmodel.RuntimeGovernanceResolutionProposal{
-							ResolutionID: "original-resolution", PayloadHash: "original-payload", State: decisionmodel.RuntimeGovernanceResolutionProposalPending,
+						item.RuntimeGovernanceProposal = &governancemodel.RuntimeGovernanceResolutionProposal{
+							ResolutionID: "original-resolution", PayloadHash: "original-payload", State: governancemodel.RuntimeGovernanceResolutionProposalPending,
 							Payload: workorcheventpayload.New(workorcheventpayload.StringArrayField("facts", []string{"原始事实"})),
 						}
 					}
-					encode := func(value *decisionmodel.Ticket) []byte {
+					encode := func(value *governancemodel.Ticket) []byte {
 						t.Helper()
 						body, err := json.Marshal(value)
 						if err != nil {
@@ -61,7 +61,7 @@ func TestDecisionTicketRepositoriesDetachPersistedBinding(t *testing.T) {
 						}
 						return body
 					}
-					mutate := func(value *decisionmodel.Ticket) {
+					mutate := func(value *governancemodel.Ticket) {
 						value.AllowedRecoveryActions[0] = "caller-action"
 						value.Context.Fields[0].Value.Array[0].String = "caller-context"
 						value.AutoGovernance.Fields[0].Value.Array[0].String = "caller-governance"
@@ -93,15 +93,15 @@ func TestDecisionTicketRepositoriesDetachPersistedBinding(t *testing.T) {
 					assertStored(t)
 					for _, read := range []struct {
 						name string
-						load func() ([]*decisionmodel.Ticket, error)
+						load func() ([]*governancemodel.Ticket, error)
 					}{
-						{"get", func() ([]*decisionmodel.Ticket, error) {
+						{"get", func() ([]*governancemodel.Ticket, error) {
 							value, err := repo.Get(ctx, item.ID)
-							return []*decisionmodel.Ticket{value}, err
+							return []*governancemodel.Ticket{value}, err
 						}},
-						{"all", func() ([]*decisionmodel.Ticket, error) { return repo.List(ctx) }},
-						{"run", func() ([]*decisionmodel.Ticket, error) { return repo.ListByRunID(ctx, item.RunID) }},
-						{"workspace", func() ([]*decisionmodel.Ticket, error) { return repo.ListByWorkspaceID(ctx, item.WorkspaceID) }},
+						{"all", func() ([]*governancemodel.Ticket, error) { return repo.List(ctx) }},
+						{"run", func() ([]*governancemodel.Ticket, error) { return repo.ListByRunID(ctx, item.RunID) }},
+						{"workspace", func() ([]*governancemodel.Ticket, error) { return repo.ListByWorkspaceID(ctx, item.WorkspaceID) }},
 					} {
 						t.Run(read.name, func(t *testing.T) {
 							values, err := read.load()

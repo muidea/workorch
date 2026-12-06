@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	registryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	blockcommon "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/common"
 	"github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/protocol"
-	registryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchmanagedconfig"
 )

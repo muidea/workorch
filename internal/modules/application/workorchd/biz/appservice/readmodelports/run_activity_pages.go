@@ -9,10 +9,10 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func ReadRunStepsPage(ctx context.Context, hub magicevent.Hub, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
+func ReadRunStepsPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
 	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
 	if err != nil {
 		return readmodelcore.StepPage{}, err
@@ -24,7 +24,7 @@ func ReadRunStepsPage(ctx context.Context, hub magicevent.Hub, query workorchque
 	return readmodelprojection.EvidenceProjection().PageSteps(items, query), nil
 }
 
-func ReadRunToolCallsPage(ctx context.Context, hub magicevent.Hub, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
+func ReadRunToolCallsPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
 	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
 	if err != nil {
 		return readmodelcore.ToolCallPage{}, err
@@ -36,7 +36,7 @@ func ReadRunToolCallsPage(ctx context.Context, hub magicevent.Hub, query workorc
 	return readmodelprojection.EvidenceProjection().PageToolCalls(items, query), nil
 }
 
-func ReadRunRuntimeCheckpointsPage(ctx context.Context, hub magicevent.Hub, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
+func ReadRunRuntimeCheckpointsPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
 	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
 	if err != nil {
 		return readmodelcore.RuntimeCheckpointPage{}, err

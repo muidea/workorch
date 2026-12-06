@@ -7,11 +7,11 @@ import (
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
-func MCPServerMutationDTO(item workorchmanagementcontract.MCPServerMutation) workorchdevents.CLIMCPServerMutation {
+func MCPServerMutationDTO(item workorchdefinitioncontract.MCPServerMutation) workorchdevents.CLIMCPServerMutation {
 	return workorchdevents.CLIMCPServerMutation{
 		ID: item.ID, Name: item.Name, Transport: item.Transport, Endpoint: item.Endpoint,
 		Command: item.Command, Args: append([]string(nil), item.Args...), EnvironmentRefs: stringEntries(item.EnvironmentRefs), Enabled: item.Enabled,
@@ -21,12 +21,12 @@ func MCPServerMutationDTO(item workorchmanagementcontract.MCPServerMutation) wor
 	}
 }
 
-func MCPServerMutation(item workorchdevents.CLIMCPServerMutation) (workorchmanagementcontract.MCPServerMutation, error) {
+func MCPServerMutation(item workorchdevents.CLIMCPServerMutation) (workorchdefinitioncontract.MCPServerMutation, error) {
 	env, err := stringMap(item.EnvironmentRefs)
 	if err != nil {
-		return workorchmanagementcontract.MCPServerMutation{}, err
+		return workorchdefinitioncontract.MCPServerMutation{}, err
 	}
-	return workorchmanagementcontract.MCPServerMutation{
+	return workorchdefinitioncontract.MCPServerMutation{
 		ID: item.ID, Name: item.Name, Transport: item.Transport, Endpoint: item.Endpoint,
 		Command: item.Command, Args: append([]string(nil), item.Args...), EnvironmentRefs: env, Enabled: item.Enabled,
 		AllowedTools: append([]string(nil), item.AllowedTools...), AllowedResources: append([]string(nil), item.AllowedResources...),
@@ -35,11 +35,11 @@ func MCPServerMutation(item workorchdevents.CLIMCPServerMutation) (workorchmanag
 	}, nil
 }
 
-func MCPServerDTO(item workorchmanagementcontract.MCPServer) workorchdevents.CLIMCPServer {
-	return workorchdevents.CLIMCPServer(MCPServerMutationDTO(workorchmanagementcontract.MCPServerMutation(item)))
+func MCPServerDTO(item workorchdefinitioncontract.MCPServer) workorchdevents.CLIMCPServer {
+	return workorchdevents.CLIMCPServer(MCPServerMutationDTO(workorchdefinitioncontract.MCPServerMutation(item)))
 }
 
-func MCPServerDTOs(items []workorchmanagementcontract.MCPServer) []workorchdevents.CLIMCPServer {
+func MCPServerDTOs(items []workorchdefinitioncontract.MCPServer) []workorchdevents.CLIMCPServer {
 	if items == nil {
 		return nil
 	}
@@ -50,19 +50,19 @@ func MCPServerDTOs(items []workorchmanagementcontract.MCPServer) []workorchdeven
 	return ret
 }
 
-func MCPServerManagement(item workorchdevents.CLIMCPServer) (workorchmanagementcontract.MCPServer, error) {
+func MCPServerManagement(item workorchdevents.CLIMCPServer) (workorchdefinitioncontract.MCPServer, error) {
 	mutation, err := MCPServerMutation(workorchdevents.CLIMCPServerMutation(item))
 	if err != nil {
-		return workorchmanagementcontract.MCPServer{}, err
+		return workorchdefinitioncontract.MCPServer{}, err
 	}
-	return workorchmanagementcontract.MCPServer(mutation), nil
+	return workorchdefinitioncontract.MCPServer(mutation), nil
 }
 
-func MCPServerManagements(items []workorchdevents.CLIMCPServer) ([]workorchmanagementcontract.MCPServer, error) {
+func MCPServerManagements(items []workorchdevents.CLIMCPServer) ([]workorchdefinitioncontract.MCPServer, error) {
 	if items == nil {
 		return nil, nil
 	}
-	ret := make([]workorchmanagementcontract.MCPServer, 0, len(items))
+	ret := make([]workorchdefinitioncontract.MCPServer, 0, len(items))
 	for _, item := range items {
 		server, err := MCPServerManagement(item)
 		if err != nil {
@@ -73,7 +73,7 @@ func MCPServerManagements(items []workorchdevents.CLIMCPServer) ([]workorchmanag
 	return ret, nil
 }
 
-func MCPCapabilityDTO(item workorchmanagementcontract.MCPCapability) (workorchdevents.CLIMCPCapability, error) {
+func MCPCapabilityDTO(item workorchdefinitioncontract.MCPCapability) (workorchdevents.CLIMCPCapability, error) {
 	schema, err := workorcheventpayload.FromMap(item.Schema)
 	if err != nil {
 		return workorchdevents.CLIMCPCapability{}, err
@@ -88,7 +88,7 @@ func MCPCapabilityDTO(item workorchmanagementcontract.MCPCapability) (workorchde
 	}, nil
 }
 
-func MCPCapabilityDTOs(items []workorchmanagementcontract.MCPCapability) ([]workorchdevents.CLIMCPCapability, error) {
+func MCPCapabilityDTOs(items []workorchdefinitioncontract.MCPCapability) ([]workorchdevents.CLIMCPCapability, error) {
 	if items == nil {
 		return nil, nil
 	}
@@ -103,8 +103,8 @@ func MCPCapabilityDTOs(items []workorchmanagementcontract.MCPCapability) ([]work
 	return ret, nil
 }
 
-func MCPCapabilityManagement(item workorchdevents.CLIMCPCapability) workorchmanagementcontract.MCPCapability {
-	return workorchmanagementcontract.MCPCapability{
+func MCPCapabilityManagement(item workorchdevents.CLIMCPCapability) workorchdefinitioncontract.MCPCapability {
+	return workorchdefinitioncontract.MCPCapability{
 		ID: item.ID, ServerID: item.ServerID, Kind: item.Kind, Name: item.Name, DisplayName: item.DisplayName,
 		Description: item.Description, Category: item.Category, Tags: append([]string(nil), item.Tags...), UsageHint: item.UsageHint,
 		InputSummary: item.InputSummary, OutputSummary: item.OutputSummary, StageHints: append([]string(nil), item.StageHints...),
@@ -114,11 +114,11 @@ func MCPCapabilityManagement(item workorchdevents.CLIMCPCapability) workorchmana
 	}
 }
 
-func MCPCapabilityManagements(items []workorchdevents.CLIMCPCapability) []workorchmanagementcontract.MCPCapability {
+func MCPCapabilityManagements(items []workorchdevents.CLIMCPCapability) []workorchdefinitioncontract.MCPCapability {
 	if items == nil {
 		return nil
 	}
-	ret := make([]workorchmanagementcontract.MCPCapability, 0, len(items))
+	ret := make([]workorchdefinitioncontract.MCPCapability, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, MCPCapabilityManagement(item))
 	}

@@ -396,13 +396,13 @@ func init() {
 		{
 			// Governance / assessment kinds are not capability-block operations. They remain
 			// in the inventory for verifier completeness and unknown-kind rejection of aliases.
-			Kind: RuntimeBlockKindDecisionRequest, OwnerModuleID: RuntimeModuleDecision,
+			Kind: RuntimeBlockKindDecisionRequest, OwnerModuleID: RuntimeModuleGovernance,
 			DefaultEffectScope: RuntimeEffectGovernanceOnly, IdempotencyClass: RuntimeOperationIdempotencySafeToReplay,
 			AllowedStates: []ConvergenceState{ConvergenceStateNeedGovernance}, CapabilityClass: RuntimeCapabilityClassGovernance,
 			RequiresOwnerReceipt: false,
 		},
 		{
-			Kind: RuntimeBlockKindApprovalRequest, OwnerModuleID: RuntimeModuleApproval,
+			Kind: RuntimeBlockKindApprovalRequest, OwnerModuleID: RuntimeModuleGovernance,
 			DefaultEffectScope: RuntimeEffectGovernanceOnly, IdempotencyClass: RuntimeOperationIdempotencySafeToReplay,
 			AllowedStates: []ConvergenceState{ConvergenceStateNeedGovernance}, CapabilityClass: RuntimeCapabilityClassGovernance,
 			RequiresOwnerReceipt: false,

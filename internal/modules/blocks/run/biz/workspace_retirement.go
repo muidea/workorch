@@ -69,40 +69,6 @@ func (m *Biz) executeWorkspaceRetirementCommand(ctx context.Context, ev magiceve
 			return nil, err
 		}
 		return result, nil
-	case runevents.TopicRunCommandPurgeWorkspace:
-		cmd, ok := ev.Data().(runevents.PurgeWorkspaceRunsCommand)
-		if !ok || ev.Source() != workspaceRetirementCommandSource {
-			return nil, common.ErrInvalidArgument
-		}
-		cmd = cmd.Normalized()
-		if err := cmd.Validate(); err != nil {
-			return nil, err
-		}
-		m.workspaceReplacementMu.Lock()
-		defer m.workspaceReplacementMu.Unlock()
-		m.workspaceExecutionMu.Lock()
-		defer m.workspaceExecutionMu.Unlock()
-		internal, err := m.submitWorkspaceRetirementInternalEvent(ctx, workspaceRetirementInternalEvent{
-			Kind: workspaceRetirementInternalEventPurge, Purge: &cmd,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if internal.PurgeReceipt == nil || internal.PurgeReceipt.ValidateFor(runWorkspaceRetirementFenceToModel(cmd.RetirementFence())) != nil {
-			return nil, common.ErrConflict
-		}
-		observations := append([]runmodel.WorkspaceRetirementPurgeObservation(nil), internal.PurgeReceipt.Observations...)
-		result := runevents.PurgeWorkspaceRunsResult{
-			WorkspaceID: cmd.WorkspaceID, DeletionID: cmd.DeletionID, DeletionGeneration: cmd.DeletionGeneration, FenceRevision: cmd.FenceRevision,
-			WorkspaceRunGeneration: cmd.WorkspaceRunGeneration, QuiescenceID: cmd.QuiescenceID,
-			PurgeID:        runevents.StableRunWorkspacePurgeID(cmd),
-			AckHash:        runevents.StableRunWorkspacePurgeAckHashForObservations(cmd, observations),
-			PurgeProofHash: runevents.StableRunWorkspacePurgeProofHashForObservations(cmd, observations), Observations: observations,
-		}
-		if err := result.ValidateFor(cmd); err != nil {
-			return nil, err
-		}
-		return result, nil
 	default:
 		return nil, common.ErrInvalidArgument
 	}

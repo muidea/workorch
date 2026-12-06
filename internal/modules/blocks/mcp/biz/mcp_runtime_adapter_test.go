@@ -18,10 +18,10 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	registryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/protocol"
-	registryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	workorcheventpayload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -679,7 +679,7 @@ func TestRuntimeAdapterExpandsManagedConfigPlaceholderWithSystemDefault(t *testi
 	ctx := context.Background()
 	dataRoot := t.TempDir()
 	internalDir := filepath.Join(dataRoot, "internal", "workspaces", "ws-mcp-system-config")
-	systemConfigPath := filepath.Join(dataRoot, "system", "managed-configs", "lsp-bridge", "mcp-config.json")
+	systemConfigPath := filepath.Join(dataRoot, "meta", "managed-configs", "lsp-bridge", "mcp-config.json")
 	if err := os.MkdirAll(filepath.Dir(systemConfigPath), 0o755); err != nil {
 		t.Fatalf("mkdir system config: %v", err)
 	}

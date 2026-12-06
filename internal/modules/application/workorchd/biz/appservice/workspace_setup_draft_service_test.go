@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/setupdraft"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type fakeWorkspaceSetupDraftGenerator struct {
@@ -21,7 +21,7 @@ func (f *fakeWorkspaceSetupDraftGenerator) GenerateWorkspaceSetupDraft(_ context
 
 func TestGenerateWorkspaceSetupDraftWithSessionUsesTemplateAndNormalizesDoD(t *testing.T) {
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(context.Background(), "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(context.Background(), "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:          "generic-template",
 		Name:        "Generic Template",
 		Description: "Template description",

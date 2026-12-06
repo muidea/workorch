@@ -6,7 +6,7 @@ import (
 	"time"
 
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationResponseCompilationCannotReturnElapsedCompletionAsObserved(t *testing.T) {
@@ -17,7 +17,7 @@ func TestPreparationResponseCompilationCannotReturnElapsedCompletionAsObserved(t
 	}}
 	original := w.StartupPreparation.Clone()
 	for _, validity := range []string{"observed", "not_evaluated", "stale"} {
-		view := management.StartupPreparationView{CurrentValidity: validity}
+		view := workorchdefinitioncontract.StartupPreparationView{CurrentValidity: validity}
 		if validity == "not_evaluated" {
 			view.CurrentValidityReason = "file_epoch_unavailable"
 		}

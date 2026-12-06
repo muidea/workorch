@@ -5,18 +5,18 @@ import (
 
 	webproviderconfig "github.com/muidea/workorch/internal/modules/blocks/web/pkg/providerconfig"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func webSearchProviderConfigurations(cfg workorchconfig.Config) (string, []workorchconfigurationcontract.WebSearchProviderConfiguration, error) {
+func webSearchProviderConfigurations(cfg workorchconfig.Config) (string, []workorchprojectioncontract.WebSearchProviderConfiguration, error) {
 	defaultProviderID, providerConfigs, err := webproviderconfig.LoadProviderConfigs(cfg.WebSearch.DefaultProvider, cfg.WebSearchProviderValueSets())
 	if err != nil {
 		return "", nil, err
 	}
-	providers := make([]workorchconfigurationcontract.WebSearchProviderConfiguration, 0, len(providerConfigs))
+	providers := make([]workorchprojectioncontract.WebSearchProviderConfiguration, 0, len(providerConfigs))
 	for id, providerConfig := range providerConfigs {
 		rawProvider := cfg.WebSearch.Providers[id]
-		providers = append(providers, workorchconfigurationcontract.WebSearchProviderConfiguration{
+		providers = append(providers, workorchprojectioncontract.WebSearchProviderConfiguration{
 			ID:               id,
 			Provider:         providerConfig.Provider,
 			SearchEndpoint:   providerConfig.SearchEndpoint,

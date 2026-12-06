@@ -2,20 +2,18 @@ package readmodelprojection
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // governanceProjector is a typed, stateless read-only facade table. A fresh
 // value is returned for each call so callers cannot replace a process-global
 // projection function or create a second mutable projection owner.
 type governanceProjector struct {
-	MapApproval            func(*approvalmodel.Approval, *projectioncontract.AutoGovernanceSummary) projectioncontract.Approval
-	MapDecision            func(*decisionmodel.Ticket, *decisionmodel.Resolution, *projectioncontract.AutoGovernanceSummary) projectioncontract.Decision
-	PageApprovals          func([]*approvalmodel.Approval, workorchquerycontract.RunResourcePageQuery) ([]*approvalmodel.Approval, int, string, string, bool)
-	PageDecisionTickets    func([]*decisionmodel.Ticket, workorchquerycontract.RunResourcePageQuery) ([]*decisionmodel.Ticket, int, string, string, bool)
+	MapApproval            func(*governancemodel.Approval, *projectioncontract.AutoGovernanceSummary) projectioncontract.Approval
+	MapDecision            func(*governancemodel.Ticket, *governancemodel.Resolution, *projectioncontract.AutoGovernanceSummary) projectioncontract.Decision
+	PageApprovals          func([]*governancemodel.Approval, projectioncontract.RunResourcePageQuery) ([]*governancemodel.Approval, int, string, string, bool)
+	PageDecisionTickets    func([]*governancemodel.Ticket, projectioncontract.RunResourcePageQuery) ([]*governancemodel.Ticket, int, string, string, bool)
 	ProjectApprovalView    func(projectioncontract.Approval) projectioncontract.Approval
 	ProjectDecisionView    func(projectioncontract.Decision) projectioncontract.Decision
 	HasOpenDecisionBlocker func([]projectioncontract.Decision, string, string, string) bool

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func populateStreamJSONFixture(v reflect.Value, parents map[reflect.Type]bool) {
@@ -179,6 +181,7 @@ func TestWriteRuntimeStateRecordJSONSchemaFieldGuards(t *testing.T) {
 		{"CompletedFocuses", ""},
 		{"Assessments", ""},
 		{"Evidence", ""},
+		{"EvidenceApplicabilityDependencyPool", ",omitempty"},
 		{"EvidenceApplicabilityObservations", ",omitempty"},
 		{"Capabilities", ""},
 		{"ReconciliationContract", ""},
@@ -311,9 +314,12 @@ func TestWriteRuntimeStateRecordJSONWithPreimageExactByteIdentity(t *testing.T) 
 
 	step2 := step1b.Clone()
 	step2.StateRevision++
-	// Append to Facts.EvidenceApplicabilityObservations, SemanticPlanning.History, CompletedDispatches, CandidateRequestSessions.
+	// Append to Facts.EvidenceApplicabilityDependencyPool, EvidenceApplicabilityObservations, SemanticPlanning.History, CompletedDispatches, CandidateRequestSessions.
 	extra := base.Clone()
-	obsExtra := extra.Facts.EvidenceApplicabilityObservations[0]
+	poolExtra := extra.Facts.EvidenceApplicabilityDependencyPool[0]
+	poolExtra.Digest = "appended-digest"
+	step2.Facts.EvidenceApplicabilityDependencyPool = append(step2.Facts.EvidenceApplicabilityDependencyPool, poolExtra)
+	obsExtra := extra.Facts.EvidenceApplicabilityObservations[0].CloneRaw()
 	obsExtra.Request.EvidenceRevision = "appended-rev"
 	step2.Facts.EvidenceApplicabilityObservations = append(step2.Facts.EvidenceApplicabilityObservations, obsExtra)
 	histExtra := extra.SemanticPlanning.History[0]
@@ -346,10 +352,115 @@ func TestWriteRuntimeStateRecordJSONWithPreimageExactByteIdentity(t *testing.T) 
 	step3.ResultFeedbackVersion = 0
 	// Replace slice contents / toggle omitempty fields in reverse.
 	step3.CompletedDispatches[0].ID = "dispatch-mutated-prefix"
+	step3.Facts.EvidenceApplicabilityDependencyPool = nil
 	step3.Facts.EvidenceApplicabilityObservations = nil
 	step3.Facts.CWISuspensions = nil
 	step3.SemanticPlanning.HistoryArchive = nil
 	step3.DriveLease = nil
 
 	assertPreimageSequence(t, []RuntimeStateRecord{base, step1, step1b, step2, step2b, step3})
+}
+
+func TestRuntimeStateJSONStreamReusesApplicabilityDependencyPoolAndObservationSpans(t *testing.T) {
+	var record RuntimeStateRecord
+	populateStreamJSONFixture(reflect.ValueOf(&record).Elem(), map[reflect.Type]bool{})
+	record.Facts.EvidenceApplicabilityDependencyPool = nil
+	record.Facts.EvidenceApplicabilityObservations = nil
+
+	poolSet0 := (RuntimeOwnerRevisionSet{
+		DefinitionRevision: "def-1",
+		Entries: []RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "file/local", ResourceKind: "file", ResourceID: "a.txt", Revision: "rev-0", DependencyHash: "sel-0",
+		}},
+	}).WithHash()
+	poolSet1 := (RuntimeOwnerRevisionSet{
+		DefinitionRevision: "def-1",
+		Entries: []RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "file/local", ResourceKind: "file", ResourceID: "a.txt", Revision: "rev-1", DependencyHash: "sel-0",
+		}},
+	}).WithHash()
+
+	makeObsReq := func(rev, id string, stateRev uint64) RuntimeEvidenceApplicabilityRequest {
+		return (RuntimeEvidenceApplicabilityRequest{
+			ProtocolRef:           RuntimeEvidenceApplicabilityObservationV1,
+			IssuedAtStateRevision: stateRev,
+			EvidenceRevision:      rev,
+			SourceEvidenceID:      common.EvidenceRecordID(id),
+			SourceEvidenceHash:    "evh-" + id,
+			SourceReceiptHash:     "rh-" + id,
+			DispatchID:            "disp-" + id,
+			OperationID:           "op-" + id,
+		}).WithID()
+	}
+
+	step0 := record.Clone()
+	step0.StateRevision = 10
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&step0.Facts, RuntimeEvidenceApplicabilityEventObservation{
+		Request:                 makeObsReq("rev-1", "ev-1", 10),
+		RecordedAtStateRevision: 11,
+		CurrentDependencies:     &poolSet0,
+	}); err != nil {
+		t.Fatalf("append step0 observation: %v", err)
+	}
+
+	step1 := step0.Clone()
+	step1.StateRevision = 12
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&step1.Facts, RuntimeEvidenceApplicabilityEventObservation{
+		Request:                 makeObsReq("rev-2", "ev-2", 12),
+		RecordedAtStateRevision: 13,
+		CurrentDependencies:     &poolSet0,
+	}); err != nil {
+		t.Fatalf("append step1 observation: %v", err)
+	}
+	if len(step1.Facts.EvidenceApplicabilityDependencyPool) != 1 || len(step1.Facts.EvidenceApplicabilityObservations) != 2 {
+		t.Fatalf("expected reused pool size 1 and 2 observations, got pool=%d obs=%d", len(step1.Facts.EvidenceApplicabilityDependencyPool), len(step1.Facts.EvidenceApplicabilityObservations))
+	}
+
+	step2 := step1.Clone()
+	step2.StateRevision = 14
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&step2.Facts, RuntimeEvidenceApplicabilityEventObservation{
+		Request:                 makeObsReq("rev-3", "ev-3", 14),
+		RecordedAtStateRevision: 15,
+		CurrentDependencies:     &poolSet1,
+	}); err != nil {
+		t.Fatalf("append step2 observation: %v", err)
+	}
+
+	var prev *RuntimeStateRecord
+	var prevRaw []byte
+	var prevSpans *RuntimeStateJSONSpans
+	var step0PoolBytes []byte
+	for idx, curr := range []RuntimeStateRecord{step0, step1, step2} {
+		want, err := json.Marshal(curr)
+		if err != nil {
+			t.Fatalf("step %d marshal: %v", idx, err)
+		}
+		var got bytes.Buffer
+		spans, err := WriteRuntimeStateRecordJSONWithPreimage(&got, curr, prev, prevRaw, prevSpans)
+		if err != nil {
+			t.Fatalf("step %d preimage stream: %v", idx, err)
+		}
+		if !bytes.Equal(want, got.Bytes()) {
+			t.Fatalf("step %d JSON mismatch (want %d got %d)", idx, len(want), got.Len())
+		}
+		if sum := SumRuntimeStateJSONWithPreimage(got.Bytes(), prevRaw, prevSpans, &spans); sum != sha256.Sum256(want) {
+			t.Fatalf("step %d SHA-256 mismatch", idx)
+		}
+		poolSpan := spans.FactsEvidenceApplicabilityDependencyPool
+		obsSpan := spans.FactsEvidenceApplicabilityObservations
+		if poolSpan.End <= poolSpan.Start || obsSpan.End <= obsSpan.Start {
+			t.Fatalf("step %d expected non-empty pool and observation spans, got pool=%+v obs=%+v", idx, poolSpan, obsSpan)
+		}
+		poolBytes := got.Bytes()[poolSpan.Start:poolSpan.End]
+		if idx == 0 {
+			step0PoolBytes = append([]byte(nil), poolBytes...)
+		} else if idx == 1 && !bytes.Equal(step0PoolBytes, poolBytes) {
+			t.Fatalf("step 1 should keep exact pool span bytes on pool hit:\nwant: %s\ngot:  %s", step0PoolBytes, poolBytes)
+		}
+		copyCurr := curr.Clone()
+		prev = &copyCurr
+		prevRaw = append([]byte(nil), got.Bytes()...)
+		copySpans := spans
+		prevSpans = &copySpans
+	}
 }

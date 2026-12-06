@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	blockcommon "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/common"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )

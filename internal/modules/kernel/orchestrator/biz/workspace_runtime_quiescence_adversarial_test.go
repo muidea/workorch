@@ -15,14 +15,13 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	workorchrepo "github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceRuntimeQuiescencePendingTerminalAckDrainsBeforeFreeze(t *testing.T) {
 	fixture := newAdversarialRuntimeQuiescenceFixture(t, false)
-	fence := fixture.prepare(t, deletioncontract.ModeRetain)
+	fence := fixture.prepare(t, runtimecontract.WorkspaceDeletionModeRetain)
 	command := orchestratorevents.BeginWorkspaceRuntimeQuiescenceCommand{Intent: adversarialQuiescenceIntent(*fence)}
 
 	if _, err := fixture.owner.beginWorkspaceRuntimeQuiescence(fixture.ctx, command); !errors.Is(err, common.ErrConflict) {
@@ -137,7 +136,7 @@ func TestWorkspaceRuntimeQuiescencePendingDeliveryLeaseMustDrainBeforeFreeze(t *
 	if err != nil || !changed {
 		t.Fatalf("schedule pre-draining terminal lease = %+v changed=%v err=%v", scheduled, changed, err)
 	}
-	fence := fixture.prepare(t, deletioncontract.ModeRetain)
+	fence := fixture.prepare(t, runtimecontract.WorkspaceDeletionModeRetain)
 	command := orchestratorevents.BeginWorkspaceRuntimeQuiescenceCommand{Intent: adversarialQuiescenceIntent(*fence)}
 	if _, err := fixture.owner.beginWorkspaceRuntimeQuiescence(fixture.ctx, command); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("begin with persisted terminal lease error = %v, want conflict", err)
@@ -340,7 +339,7 @@ func newDrainingAdministrativeTerminationFixture(t *testing.T, retiredGeneration
 		WorkspaceID:           item.WorkspaceID,
 		DeletionID:            "deletion-administrative-terminal-running-worker",
 		DeletionGeneration:    1,
-		DataDispositionIntent: deletioncontract.ModeRetain,
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain,
 		WorkspaceIntentHash:   "workspace-intent:administrative-terminal-running-worker",
 	})
 	if err != nil || !fence.IsDraining() {
@@ -362,7 +361,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsClassifyDrainingOnly(t *test
 	}
 	if _, err := runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: item.WorkspaceID, DeletionID: "deletion-startup-draining", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent:startup-draining",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:startup-draining",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +431,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsClassifyPendingDeliveryLease
 	}
 	if _, err := runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: item.WorkspaceID, DeletionID: "deletion-startup-draining-lease", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent:startup-draining-lease",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:startup-draining-lease",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +486,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsSkipRetired(t *testing.T) {
 	}
 	fence, err := runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: item.WorkspaceID, DeletionID: "deletion-startup-retired", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent:startup-retired",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:startup-retired",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -541,7 +540,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsSkipRetired(t *testing.T) {
 func TestWorkspaceRuntimeQuiescenceBeginLinearizesWithNewDrive(t *testing.T) {
 	for iteration := 0; iteration < 30; iteration++ {
 		fixture := newAdversarialNoRuntimeQuiescenceFixture(t, fmt.Sprintf("linearize-%d", iteration), memoryrepo.NewOrchestratorOwnerRepositorySet())
-		fence := fixture.prepare(t, deletioncontract.ModeRetain)
+		fence := fixture.prepare(t, runtimecontract.WorkspaceDeletionModeRetain)
 		command := orchestratorevents.BeginWorkspaceRuntimeQuiescenceCommand{Intent: adversarialQuiescenceIntent(*fence)}
 		driveKey := runtimeDriveKey(fixture.workspaceID, fixture.runID)
 		start := make(chan struct{})
@@ -602,7 +601,7 @@ func TestWorkspaceRuntimeQuiescenceFileRestartRestoresTokenGateAndRunDraining(t 
 	}
 	intent := runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-file-restart", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent:file-restart",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:file-restart",
 	}
 	fence, err := firstRepositories.Runs.PrepareWorkspaceRetirement(ctx, intent)
 	if err != nil {
@@ -766,7 +765,7 @@ func newAdversarialNoRuntimeQuiescenceFixture(t *testing.T, suffix string, evide
 	}
 }
 
-func (f *adversarialRuntimeQuiescenceFixture) prepare(t *testing.T, mode deletioncontract.Mode) *runmodel.WorkspaceRetirementFence {
+func (f *adversarialRuntimeQuiescenceFixture) prepare(t *testing.T, mode runtimecontract.WorkspaceDeletionMode) *runmodel.WorkspaceRetirementFence {
 	t.Helper()
 	fence, err := f.runs.PrepareWorkspaceRetirement(f.ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: f.workspaceID, DeletionID: "deletion-" + string(f.workspaceID), DeletionGeneration: 1,
@@ -790,8 +789,8 @@ func (f *adversarialRuntimeQuiescenceFixture) close(t *testing.T) {
 	f.hub = nil
 }
 
-func adversarialQuiescenceIntent(fence runmodel.WorkspaceRetirementFence) deletioncontract.WorkspaceRuntimeQuiescenceIntent {
-	return deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+func adversarialQuiescenceIntent(fence runmodel.WorkspaceRetirementFence) runtimecontract.WorkspaceRuntimeQuiescenceIntent {
+	return runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
@@ -817,13 +816,13 @@ func adversarialTerminalAcknowledgement(request orchestratorevents.RuntimeTermin
 	}
 }
 
-func adversarialQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func adversarialQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 			RuntimeStatePresent: true, RuntimeStateRevision: item.RuntimeState.StateRevision,
 			RuntimeStateRef:    fmt.Sprintf("runtime-state/%s/%s/%d", item.WorkspaceID, item.ID, item.RuntimeState.StateRevision),
@@ -831,8 +830,8 @@ func adversarialQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *r
 			TerminalDeliveryID: item.TerminalDelivery.TerminalDeliveryID, TerminalDeliveryAcked: true,
 		}},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }
 

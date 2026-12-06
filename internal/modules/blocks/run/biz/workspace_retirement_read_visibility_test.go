@@ -12,7 +12,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -105,7 +104,7 @@ func prepareRetiredReadFixture(t *testing.T, owner repository.RunOwnerRepositori
 	}
 	fence, err := owner.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-" + string(workspaceID), DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent:" + string(workspaceID),
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:" + string(workspaceID),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +119,7 @@ func retireReadFixture(t *testing.T, runs repository.RunRepository, ctx context.
 		t.Fatalf("retirement inventory=%+v err=%v", items, err)
 	}
 	item := items[0]
-	runFact := deletioncontract.WorkspaceRuntimeQuiescenceRun{
+	runFact := runtimecontract.WorkspaceRuntimeQuiescenceRun{
 		RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 	}
 	if item.RuntimeState != nil {
@@ -133,14 +132,14 @@ func retireReadFixture(t *testing.T, runs repository.RunRepository, ctx context.
 			runFact.TerminalDeliveryAcked = true
 		}
 	}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration, OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{runFact},
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{runFact},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	if _, err := runs.FinalizeWorkspaceRetirement(ctx, token); err != nil {
 		t.Fatal(err)
 	}
@@ -174,19 +173,24 @@ func assertRuntimeStateRecordVisibility(t *testing.T, biz *Biz, ctx context.Cont
 
 func assertRetiredOrdinaryReadsHidden(t *testing.T, biz *Biz, ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, stepID common.StepID, checkpointID common.CheckpointID) {
 	t.Helper()
-	for name, query := range map[string]struct {
-		topic string
-		data  any
-	}{
-		"run get":         {runevents.TopicRunCommandGet, runevents.GetRunCommand{WorkspaceID: workspaceID, RunID: runID}},
-		"step get":        {runevents.TopicRunCommandGetStep, runevents.GetStepCommand{WorkspaceID: workspaceID, RunID: runID, StepID: stepID}},
-		"step list":       {runevents.TopicRunCommandListStepsByRun, runevents.ListStepsByRunCommand{WorkspaceID: workspaceID, RunID: runID}},
-		"checkpoint get":  {runevents.TopicRunCommandGetRuntimeCheckpoint, runevents.GetRuntimeCheckpointCommand{WorkspaceID: workspaceID, RunID: runID, CheckpointID: checkpointID}},
-		"checkpoint list": {runevents.TopicRunCommandListCheckpointsByRun, runevents.ListRuntimeCheckpointsByRunCommand{WorkspaceID: workspaceID, RunID: runID}},
-	} {
-		if _, err := executeRetirementReadTestCommand(biz, ctx, query.topic, query.data); !errors.Is(err, common.ErrNotFound) {
-			t.Fatalf("%s error=%v, want not found", name, err)
-		}
+	if _, err := executeRetirementReadTestCommand(biz, ctx, runevents.TopicRunCommandGet, runevents.GetRunCommand{WorkspaceID: workspaceID, RunID: runID}); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("run get error=%v, want not found", err)
+	}
+	view := biz.ReadView()
+	if _, err := view.GetRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("readView run get error=%v, want not found", err)
+	}
+	if _, err := view.GetStep(ctx, workspaceID, stepID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("step get error=%v, want not found", err)
+	}
+	if _, err := view.ListStepsByRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("step list error=%v, want not found", err)
+	}
+	if _, err := view.GetRuntimeCheckpoint(ctx, workspaceID, checkpointID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("checkpoint get error=%v, want not found", err)
+	}
+	if _, err := view.ListCheckpointsByRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
+		t.Fatalf("checkpoint list error=%v, want not found", err)
 	}
 	response, err := executeRetirementReadTestCommand(biz, ctx, runevents.TopicRunCommandListByWorkspace, runevents.ListRunsByWorkspaceCommand{WorkspaceID: workspaceID})
 	if err != nil || len(response.(runevents.ListRunsByWorkspaceResult).Runs) != 0 {

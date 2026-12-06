@@ -1345,7 +1345,7 @@ func runtimeTestSemanticOwnerCatalogsForDefinition(
 	for _, rawKind := range definition.CapabilityContract {
 		kind := runtimecontract.CanonicalRuntimeBlockKind(rawKind)
 		descriptor, found := runtimecontract.RuntimeOperationDescriptorForKind(kind)
-		if !found || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleOrchestrator || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleLLM || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleDecision {
+		if !found || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleOrchestrator || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleLLM || descriptor.OwnerModuleID == runtimecontract.RuntimeModuleGovernance {
 			continue
 		}
 		if index, exists := ownerIndex[descriptor.OwnerModuleID]; exists {

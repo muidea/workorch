@@ -6,7 +6,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
@@ -19,7 +19,7 @@ func ApprovalView(ctx context.Context, hub magicevent.Hub, traces governancecore
 	return ApprovalViewForItem(ctx, traces, item, scope)
 }
 
-func ApprovalViewForItem(ctx context.Context, traces governancecore.AutoGovernanceTraceReader, item *approvalmodel.Approval, scope common.WorkspaceID) (workorchprojectioncontract.Approval, error) {
+func ApprovalViewForItem(ctx context.Context, traces governancecore.AutoGovernanceTraceReader, item *governancemodel.Approval, scope common.WorkspaceID) (workorchprojectioncontract.Approval, error) {
 	if err := governancecore.EnsureApprovalWorkspaceScope(scope, item); err != nil {
 		return workorchprojectioncontract.Approval{}, err
 	}

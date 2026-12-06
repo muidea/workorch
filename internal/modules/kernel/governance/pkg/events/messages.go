@@ -9,7 +9,7 @@ import (
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 const definitionPackage = "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
@@ -18,10 +18,24 @@ const CommandDestination = modulecommon.ModuleID
 const (
 	MaxAutoGovernanceTraceQueryLimit       = 500
 	MaxAutoGovernanceTraceQueryStringBytes = 4 * 1024
+
+	DefaultListLimit = 100
+	MaxListLimit     = 200
 )
 
+func NormalizeListWindow(cursor string, limit int) (string, int, error) {
+	cursor = strings.TrimSpace(cursor)
+	if limit == 0 {
+		limit = DefaultListLimit
+	}
+	if limit < 1 || limit > MaxListLimit {
+		return "", 0, fmt.Errorf("%w: governance list limit must be between 1 and %d", common.ErrInvalidArgument, MaxListLimit)
+	}
+	return cursor, limit, nil
+}
+
 type ListAutoGovernanceTracesCommand struct {
-	Query workorchquerycontract.AutoGovernanceTraceQuery
+	Query workorchprojectioncontract.AutoGovernanceTraceQuery
 }
 
 // Normalized validates the complete public trace-query scope before the
@@ -59,7 +73,7 @@ func (r GovernanceCommandResult) Clone() GovernanceCommandResult {
 
 func MessageContracts() []eventcontract.MessageContract {
 	ret := []eventcontract.MessageContract{
-		eventcontract.CommandTopic[ListAutoGovernanceTracesCommand, GovernanceCommandResult]("governance", definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicGovernanceAutoCommandListTraces).MessageContract(),
+		eventcontract.CommandTopic[AcquireRuntimeCapabilitiesCommand, AcquireRuntimeCapabilitiesResult](contractOwner, definitionPackage, eventcontract.CommandClassRead, eventcontract.LanePolicyQuery, TopicAcquireRuntimeCapabilities).MessageContract(),
 	}
 	for _, topic := range []string{
 		TopicGovernanceAutoEvaluated,
@@ -67,7 +81,9 @@ func MessageContracts() []eventcontract.MessageContract {
 		TopicGovernanceAutoEscalated,
 		TopicGovernanceAutoBlocked,
 	} {
-		ret = append(ret, eventcontract.DataTopic[GovernanceData]("governance", definitionPackage, eventcontract.LanePolicyState, topic).MessageContract())
+		ret = append(ret, eventcontract.DataTopic[GovernanceData](contractOwner, definitionPackage, eventcontract.LanePolicyState, topic).MessageContract())
 	}
+	ret = append(ret, decisionMessageContracts()...)
+	ret = append(ret, approvalMessageContracts()...)
 	return ret
 }

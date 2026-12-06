@@ -30,7 +30,7 @@ func TestRuntimeAssessmentProofDependenciesBindFullBodyAndDetachRawClones(t *tes
 		t.Fatalf("assessment dependency reload: %v", err)
 	}
 	for name, clone := range map[string]RuntimeAssessmentAdjudication{
-		"normalized": original.Normalized(), "clone": original.Clone(), "raw": cloneRuntimeAssessmentAdjudicationRaw(original), "reload": loaded,
+		"normalized": original.Normalized(), "clone": original.Clone(), "raw": genCloneRuntimeAssessmentAdjudication(original), "reload": loaded,
 	} {
 		clone.Proofs[0].OwnerRevisionSet.Entries[0].Revision = "caller-change"
 		if original.Proofs[0].OwnerRevisionSet.Entries[0].Revision != "original-bytes" {
@@ -94,7 +94,7 @@ func TestRuntimeAssessmentProofDependenciesBindFullBodyAndDetachRawClones(t *tes
 	for _, entries := range [][]RuntimeOwnerRevisionRef{nil, {}} {
 		raw := original.Clone()
 		raw.Proofs[0].OwnerRevisionSet.Entries = entries
-		for _, detached := range []RuntimeAssessmentAdjudication{raw.Normalized(), raw.Clone(), cloneRuntimeAssessmentAdjudicationRaw(raw)} {
+		for _, detached := range []RuntimeAssessmentAdjudication{raw.Normalized(), raw.Clone(), genCloneRuntimeAssessmentAdjudication(raw)} {
 			if !reflect.DeepEqual(detached.Proofs[0].OwnerRevisionSet.Entries, entries) {
 				t.Fatal("raw nil/empty dependency representation lost")
 			}

@@ -87,7 +87,7 @@ func semanticInputReviewV2Fixture(t *testing.T) (RuntimeSemanticPlanManifest, Ru
 
 func TestValidationInputReviewV2AdmissionAndNoCreditForOmissions(t *testing.T) {
 	manifest, document, binding := semanticInputReviewV2Fixture(t)
-	before := cloneRuntimeSemanticPlanDocumentRaw(document)
+	before := genCloneRuntimeSemanticPlanDocument(document)
 	payload, err := EncodeRuntimeSemanticPlanPayloadWithManifest(manifest, document)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestValidationInputReviewV2AdmissionAndNoCreditForOmissions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bad := cloneRuntimeSemanticPlanDocumentRaw(document)
+			bad := genCloneRuntimeSemanticPlanDocument(document)
 			mutate(bad.Proposals[1].ValidationInputReview)
 			if bad.ValidateAgainstManifest(manifest) == nil {
 				t.Fatal("invalid v2 report admitted without provider schema")
@@ -128,7 +128,7 @@ func TestValidationInputReviewV2AdmissionAndNoCreditForOmissions(t *testing.T) {
 		t.Fatal("nested obligation clone aliases the sealed report")
 	}
 	for _, finding := range []string{RuntimeValidationInputMissing, RuntimeValidationInputConflicting, RuntimeValidationInputUnknown} {
-		bad := cloneRuntimeSemanticPlanDocumentRaw(document)
+		bad := genCloneRuntimeSemanticPlanDocument(document)
 		check := &bad.Proposals[1].ValidationInputReview.Checks[0]
 		check.Obligations[0].Finding = finding
 		check.Conclusion = RuntimeValidationInputConflict

@@ -14,15 +14,15 @@ import (
 
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	skillowner "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	skillowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 type preparationSkillArchiveRepository struct {
@@ -39,7 +39,7 @@ func (r *preparationSkillArchiveRepository) List(ctx context.Context) ([]*skillm
 	items, err := r.SkillRepository.List(ctx)
 	if r.scenario == "drift" && r.reads == 2 && len(items) > 0 {
 		items[0].Instruction = "changed instruction"
-		items[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(items[0].Content())
+		items[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(items[0].Content())
 	}
 	return items, err
 }
@@ -65,10 +65,7 @@ func TestPreparationSkillRegistryEvidenceOriginalSettlementRecoveryAndReopen(t *
 			before, _ := os.ReadFile(path)
 			observed := &preparationSkillArchiveRepository{SkillRepository: repo, scenario: scenario}
 			if scenario != "missing_owner" {
-				owner, err := skillowner.New(owners.hub, nil, skillowner.Dependencies{Skills: observed})
-				if err != nil {
-					t.Fatal(err)
-				}
+				owner := openTestCatalogOwner(t, owners.hub, func(d *skillowner.Dependencies) { d.Skills = observed })
 				if err := owner.Start(); err != nil {
 					t.Fatal(err)
 				}
@@ -83,7 +80,7 @@ func TestPreparationSkillRegistryEvidenceOriginalSettlementRecoveryAndReopen(t *
 				owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 2, persistFirst: scenario == "reply_lost"}
 			}
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			op, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 			if (err != nil) != (scenario == "write_failed" || scenario == "reply_lost") {
 				t.Fatal("unexpected settlement", err)
@@ -177,7 +174,7 @@ func TestPreparationSkillRegistryEvidenceOriginalSettlementRecoveryAndReopen(t *
 						e := &bad.PreparationSkillRegistryEvidence[0]
 						for _, c := range []*skillmodel.PreparationRegistryCatalog{&e.Facts.Catalog, &e.Facts.ReobservedCatalog} {
 							c.Skills[0].Instruction = "replacement"
-							c.Skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(c.Skills[0].Content())
+							c.Skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(c.Skills[0].Content())
 							c.CatalogHash, _ = skillmodel.RegistryCatalogHash(c.Skills)
 						}
 						e.ContentHash = e.Hash()
@@ -211,10 +208,7 @@ func TestPreparationSkillRegistryEvidenceRebindsOriginalOwnerInputs(t *testing.T
 	if err := repo.Create(ctx, preparationSkillFixture()); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := skillowner.New(owners.hub, nil, skillowner.Dependencies{Skills: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := openTestCatalogOwner(t, owners.hub, func(d *skillowner.Dependencies) { d.Skills = repo })
 	if err := owner.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestRunOwnerMemoryResourcesLinearizeWithWorkspaceRetirement(t *testing.T) {
@@ -62,64 +62,6 @@ func TestRunOwnerMemoryResourcesLinearizeWithWorkspaceRetirement(t *testing.T) {
 	}
 }
 
-func TestRunOwnerMemoryWorkspacePurgeUsesExactFenceAndPreservesHead(t *testing.T) {
-	owner := NewRunOwnerRepositorySet()
-	runs := owner.Runs()
-	steps := owner.Steps()
-	checkpoints := owner.Checkpoints()
-	workspaceID := common.WorkspaceID("ws-retirement-memory-purge")
-	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
-	item := &runmodel.Run{ID: "run-1", WorkspaceID: workspaceID, State: common.RunStateCompleted}
-	if err := runs.Create(ctx, item); err != nil {
-		t.Fatal(err)
-	}
-	if err := steps.Create(ctx, &runmodel.Step{ID: "step-1", RunID: item.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkpoints.Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-1", WorkspaceID: workspaceID, RunID: item.ID}); err != nil {
-		t.Fatal(err)
-	}
-	fence, err := runs.PrepareWorkspaceRetirement(ctx, memoryRetirementIntent(workspaceID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	current, err := runs.GetByWorkspaceID(ctx, workspaceID, item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
-		WorkspaceID: workspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
-		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
-		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
-		OrchestratorQuiescenceRevision: 2,
-		Runs:                           []deletioncontract.WorkspaceRuntimeQuiescenceRun{{RunID: current.ID, WorkspaceRunGeneration: current.WorkspaceRunGeneration, RunRevision: current.Revision, RunState: current.State}},
-	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
-	fence, err = runs.FinalizeWorkspaceRetirement(ctx, token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrong := *fence
-	wrong.DeletionID = "deletion-2"
-	if _, err := owner.WorkspacePurger().PurgeWorkspaceResources(ctx, wrong); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("wrong-fence purge error = %v, want conflict", err)
-	}
-	if receipt, err := owner.WorkspacePurger().PurgeWorkspaceResources(ctx, *fence); err != nil || receipt.ValidateFor(*fence) != nil {
-		t.Fatal(err)
-	}
-	if _, err := runs.GetByWorkspaceID(ctx, workspaceID, item.ID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("purged Run error = %v, want not found", err)
-	}
-	replayed, err := runs.GetWorkspaceRetirement(ctx, workspaceID)
-	if err != nil || !runmodel.SameWorkspaceRetirementFence(*replayed, *fence) {
-		t.Fatalf("retirement head after purge = %+v err=%v", replayed, err)
-	}
-	if err := runs.CreateNextWorkspaceRun(ctx, &runmodel.Run{WorkspaceID: workspaceID, State: common.RunStatePending}); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("post-purge create error = %v, want conflict", err)
-	}
-}
-
 func TestRunOwnerCanonicalBundleDoesNotExposePartialPurgeLanes(t *testing.T) {
 	owner := NewRunOwnerRepositorySet()
 	if _, ok := owner.Runs().(interface {
@@ -142,6 +84,6 @@ func TestRunOwnerCanonicalBundleDoesNotExposePartialPurgeLanes(t *testing.T) {
 func memoryRetirementIntent(workspaceID common.WorkspaceID) runmodel.WorkspaceRetirementIntent {
 	return runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-1", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModePurge, WorkspaceIntentHash: "workspace-intent:" + string(workspaceID),
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModePurge, WorkspaceIntentHash: "workspace-intent:" + string(workspaceID),
 	}
 }

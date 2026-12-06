@@ -14,51 +14,6 @@ func (d *CLICommandDispatcher) handleTypedCLIWorkspace(event magicevent.Event, r
 	switch command := event.Data().(type) {
 	case workorchdevents.CLIWorkspaceCreateCommand:
 		setRetiredDefinitionWrite(result)
-	case workorchdevents.CLIWorkspaceGetCommand:
-		if command.WorkspaceID == "" {
-			setInvalidTypedCLICommand(result)
-			return
-		}
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		item, err := ReadWorkspaceWithSession(ctx, d.borrow(), string(command.WorkspaceID))
-		if setTypedCLIError(result, err) {
-			return
-		}
-		workspace, mapErr := workorchdeventmapping.WorkspaceDTO(appmodelcore.ProjectWorkspace(item))
-		if setTypedCLIError(result, mapErr) {
-			return
-		}
-		result.Set(workorchdevents.CLIWorkspaceGetResult{Workspace: workspace}, nil)
-	case workorchdevents.CLIWorkspaceListCommand:
-		if d.viewReader == nil {
-			setInvalidTypedCLICommand(result)
-			return
-		}
-		items, err := d.viewReader.ListWorkspaceView(ctx)
-		if setTypedCLIError(result, err) {
-			return
-		}
-		workspaces, mapErr := workorchdeventmapping.WorkspaceDTOs(appmodelcore.ProjectWorkspaces(items))
-		if setTypedCLIError(result, mapErr) {
-			return
-		}
-		result.Set(workorchdevents.CLIWorkspaceListResult{Workspaces: workspaces}, nil)
-	case workorchdevents.CLIWorkspaceSnapshotCommand:
-		if command.WorkspaceID == "" || d.viewReader == nil {
-			setInvalidTypedCLICommand(result)
-			return
-		}
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		item, err := d.viewReader.ReadWorkspaceViewSnapshot(ctx, string(command.WorkspaceID))
-		if setTypedCLIError(result, err) {
-			return
-		}
-		item = readmodelports.ProjectWorkspaceSnapshotDetail(item)
-		snapshot, err := workorchdeventmapping.SnapshotDTO(readmodelports.WorkspaceSnapshotProjection(item))
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLIWorkspaceSnapshotResult{Snapshot: snapshot}, nil)
 	case workorchdevents.CLIWorkspaceDeleteCommand:
 		if command.WorkspaceID == "" {
 			setInvalidTypedCLICommand(result)

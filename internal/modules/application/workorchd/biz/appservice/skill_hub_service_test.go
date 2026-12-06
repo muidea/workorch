@@ -12,7 +12,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type fakeSkillHubCommandRunner struct {
@@ -65,7 +65,7 @@ func TestListSkillsWithBackendIncludesSkillHubGlobalSkills(t *testing.T) {
 		},
 	})
 
-	if _, err := CreateSkillWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.SkillMutation{
+	if _, err := CreateSkillWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.SkillMutation{
 		ID:          "skill-repository",
 		Name:        "Repository workorchmanagementcontract.Skill",
 		Version:     "0.1.0",
@@ -259,11 +259,11 @@ func writeSkillHubInstruction(t *testing.T, dir string, content string) {
 	}
 }
 
-func findTestSkill(items []workorchmanagementcontract.Skill, id string) workorchmanagementcontract.Skill {
+func findTestSkill(items []workorchdefinitioncontract.Skill, id string) workorchdefinitioncontract.Skill {
 	for _, item := range items {
 		if item.ID == id {
 			return item
 		}
 	}
-	return workorchmanagementcontract.Skill{}
+	return workorchdefinitioncontract.Skill{}
 }

@@ -3,12 +3,11 @@ package biz
 import (
 	"context"
 
-	magicevent "github.com/muidea/magicCommon/event"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
+	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/eventcontract"
-	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 // 成功原文只在显式、按 Workspace/permit 约束的受限查询中返回。
@@ -19,32 +18,46 @@ func (b *Biz) QueryAuthoringSuccessAudit(ctx context.Context, command workspacee
 	if err := ctx.Err(); err != nil {
 		return workspaceevents.QueryAuthoringSuccessAuditResult{}, err
 	}
-	ev := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceAuthoringSuccessAuditQuery, ModuleID, workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(workspaceevents.Contracts(), workspaceevents.TopicWorkspaceAuthoringSuccessAuditQuery, eventcontract.LaneScope{WorkspaceID: string(command.WorkspaceID)}))
-	result := b.SendEvent(ev)
-	if result == nil {
-		return workspaceevents.QueryAuthoringSuccessAuditResult{}, common.ErrConflict
-	}
-	if err := result.Error(); err != nil {
-		return workspaceevents.QueryAuthoringSuccessAuditResult{}, err
-	}
-	value, err := result.Get()
+	views, err := workorchdeps.ResolveDisplayReadViews(b.EventHub(), workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return workspaceevents.QueryAuthoringSuccessAuditResult{}, err
 	}
-	response, ok := value.(workspaceevents.QueryAuthoringSuccessAuditResult)
-	if !ok || response.ValidateFor(command) != nil {
+	if views.Workspace == nil {
+		return workspaceevents.QueryAuthoringSuccessAuditResult{}, common.ErrNotFound
+	}
+	view, err := views.Workspace.GetAuthoringSuccessAudit(ctx, command.WorkspaceID, command.PermitID)
+	if err != nil {
+		return workspaceevents.QueryAuthoringSuccessAuditResult{}, err
+	}
+	doc, err := providerObservationFromView(&view.Document)
+	if err != nil || doc == nil {
+		return workspaceevents.QueryAuthoringSuccessAuditResult{}, common.ErrConflict
+	}
+	wire, err := providerObservationFromView(&view.Wire)
+	if err != nil || wire == nil {
+		return workspaceevents.QueryAuthoringSuccessAuditResult{}, common.ErrConflict
+	}
+	response := workspaceevents.QueryAuthoringSuccessAuditResult{
+		WorkspaceID:   common.WorkspaceID(view.WorkspaceID),
+		PermitID:      view.PermitID,
+		CanonicalHash: view.CanonicalHash,
+		Audit: workspace.DefinitionAuthoringSuccessByteAudit{
+			Document: *doc,
+			Wire:     *wire,
+		},
+	}
+	if response.ValidateFor(command) != nil {
 		return workspaceevents.QueryAuthoringSuccessAuditResult{}, common.ErrConflict
 	}
 	return response.Clone(), nil
 }
 
-func (b *Biz) ReadDefinitionAuthoringSuccessAuditView(ctx context.Context, id common.WorkspaceID, permit string) (workorchmanagementcontract.DefinitionAuthoringSuccessAuditView, error) {
+func (b *Biz) ReadDefinitionAuthoringSuccessAuditView(ctx context.Context, id common.WorkspaceID, permit string) (workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView, error) {
 	result, err := b.QueryAuthoringSuccessAudit(ctx, workspaceevents.QueryAuthoringSuccessAuditCommand{WorkspaceID: id, PermitID: permit})
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringSuccessAuditView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView{}, err
 	}
-	return workorchmanagementcontract.DefinitionAuthoringSuccessAuditView{
+	return workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView{
 		WorkspaceID: string(result.WorkspaceID), PermitID: result.PermitID, CanonicalHash: result.CanonicalHash,
 		Document: *authoringProviderObservationView(&result.Audit.Document),
 		Wire:     *authoringProviderObservationView(&result.Audit.Wire),

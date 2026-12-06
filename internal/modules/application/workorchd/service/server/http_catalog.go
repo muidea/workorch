@@ -7,7 +7,7 @@ import (
 
 	engine "github.com/muidea/magicEngine/http"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func registerCatalogReadRoutes(router engine.RouteRegistry, state *serverState) {
@@ -99,7 +99,7 @@ func registerCatalogWriteRoutes(router engine.RouteRegistry, state *serverState)
 
 	router.AddHandler("/api/v1/workorch/souls", http.MethodPost, func(_ context.Context, w http.ResponseWriter, r *http.Request) {
 		state.metrics.soulCreateRequests.Add(1)
-		var req workorchmanagementcontract.SoulMutation
+		var req workorchdefinitioncontract.SoulMutation
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -123,7 +123,7 @@ func registerCatalogWriteRoutes(router engine.RouteRegistry, state *serverState)
 			return
 		}
 		state.metrics.soulUpdateRequests.Add(1)
-		var req workorchmanagementcontract.SoulMutation
+		var req workorchdefinitioncontract.SoulMutation
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -154,7 +154,7 @@ func registerCatalogWriteRoutes(router engine.RouteRegistry, state *serverState)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	router.AddHandler("/api/v1/workorch/workspace-templates", http.MethodPost, func(_ context.Context, w http.ResponseWriter, r *http.Request) {
-		var req workorchmanagementcontract.WorkspaceTemplate
+		var req workorchdefinitioncontract.WorkspaceTemplate
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -177,7 +177,7 @@ func registerCatalogWriteRoutes(router engine.RouteRegistry, state *serverState)
 			http.NotFound(w, r)
 			return
 		}
-		var req workorchmanagementcontract.WorkspaceTemplate
+		var req workorchdefinitioncontract.WorkspaceTemplate
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -208,7 +208,7 @@ func registerCatalogWriteRoutes(router engine.RouteRegistry, state *serverState)
 	})
 	router.AddHandler("/api/v1/workorch/skills", http.MethodPost, func(_ context.Context, w http.ResponseWriter, r *http.Request) {
 		state.metrics.skillCreateRequests.Add(1)
-		var req workorchmanagementcontract.SkillMutation
+		var req workorchdefinitioncontract.SkillMutation
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return

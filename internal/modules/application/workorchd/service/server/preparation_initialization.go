@@ -9,7 +9,7 @@ import (
 
 	engine "github.com/muidea/magicEngine/http"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func registerPreparationInitializationRoutes(router engine.RouteRegistry, state *serverState) {
@@ -29,7 +29,7 @@ func registerPreparationInitializationRoutes(router engine.RouteRegistry, state 
 				writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "resource initialization unavailable"})
 				return
 			}
-			var c workorchmanagementcontract.PreparationCheckRequest
+			var c workorchdefinitioncontract.PreparationCheckRequest
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			defer r.Body.Close()
 			decoder := json.NewDecoder(r.Body)

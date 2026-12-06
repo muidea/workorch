@@ -11,7 +11,7 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestCompletedRetainDeletionHidesWorkspaceGoalAndDoDWithoutPhysicalRemoval(t *testing.T) {
@@ -45,28 +45,25 @@ func TestCompletedRetainDeletionHidesWorkspaceGoalAndDoDWithoutPhysicalRemoval(t
 	if _, err := owner.getWorkspace(ctx, workspaceGet); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("Workspace Get err=%v, want not found", err)
 	}
-	workspaceList := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandList, "test", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListWorkspacesCommand{})
-	listed, err := owner.listWorkspaces(ctx, workspaceList)
-	if err != nil || len(listed.Workspaces) != 0 {
-		t.Fatalf("Workspace List=%+v err=%v, want hidden", listed.Workspaces, err)
+	listed, err := owner.ReadView().ListWorkspaces(ctx, false)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("Workspace List=%+v err=%v, want hidden", listed, err)
 	}
 	goalGet := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandGetGoal, "test", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.GetGoalCommand{WorkspaceID: workspaceID, GoalID: goal.ID})
 	if _, err := owner.executeGoalCommand(ctx, goalGet); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("Goal Get err=%v, want not found", err)
 	}
-	goalList := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandListGoalsByWS, "test", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListGoalsByWorkspaceCommand{WorkspaceID: workspaceID})
-	goals, err := owner.executeGoalCommand(ctx, goalList)
-	if err != nil || len(goals.Goals) != 0 {
-		t.Fatalf("Goal List=%+v err=%v, want hidden", goals.Goals, err)
+	goals, err := owner.ReadView().ListGoalsByWorkspace(ctx, workspaceID)
+	if err != nil || len(goals) != 0 {
+		t.Fatalf("Goal List=%+v err=%v, want hidden", goals, err)
 	}
 	dodGet := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandGetDoD, "test", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.GetDoDCommand{WorkspaceID: workspaceID, DoDID: dod.ID})
 	if _, err := owner.executeDoDCommand(ctx, dodGet); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("DoD Get err=%v, want not found", err)
 	}
-	dodList := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandListDoDsByWS, "test", workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, workspaceevents.ListDoDsByWorkspaceCommand{WorkspaceID: workspaceID})
-	dods, err := owner.executeDoDCommand(ctx, dodList)
-	if err != nil || len(dods.DoDs) != 0 {
-		t.Fatalf("DoD List=%+v err=%v, want hidden", dods.DoDs, err)
+	dods, err := owner.ReadView().ListDoDsByWorkspace(ctx, workspaceID)
+	if err != nil || len(dods) != 0 {
+		t.Fatalf("DoD List=%+v err=%v, want hidden", dods, err)
 	}
 	if _, err := workspaceRepo.Get(ctx, workspaceID); err != nil {
 		t.Fatalf("retained Workspace tombstone was physically removed: %v", err)
@@ -81,7 +78,7 @@ func TestCompletedRetainDeletionHidesWorkspaceGoalAndDoDWithoutPhysicalRemoval(t
 
 func completedRetainWorkspaceDeletionForTest(workspaceID common.WorkspaceID, now time.Time) workspacemodel.WorkspaceDeletionRecord {
 	record := workspacemodel.WorkspaceDeletionRecord{
-		DeletionID: "deletion-retain", DeletionGeneration: 1, RequestID: "request-retain", Mode: deletioncontract.ModeRetain,
+		DeletionID: "deletion-retain", DeletionGeneration: 1, RequestID: "request-retain", Mode: runtimecontract.WorkspaceDeletionModeRetain,
 		Phase:    workspacemodel.WorkspaceDeletionPhaseCompleted,
 		Revision: 8, RequestedAt: now, UpdatedAt: now, CompletedAt: now, Completed: true,
 	}

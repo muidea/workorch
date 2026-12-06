@@ -12,7 +12,9 @@ import (
 	"github.com/muidea/magicCommon/event"
 	"github.com/muidea/magicCommon/task"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
 type lifecycleHub struct {
@@ -47,12 +49,23 @@ func (h *lifecycleHub) Unsubscribe(topic string, observer event.Observer) *cd.Er
 	h.removed = append(h.removed, topic)
 	return nil
 }
-func lifecycleService(hub event.Hub, background task.BackgroundRoutine) *Service {
-	return NewEventService(memory.NewAutoGovernanceTraceRepository(), hub, nil, background)
+func lifecycleService(hub event.Hub, background task.BackgroundRoutine) *Biz {
+	return newTestGovernanceBiz(servicePorts{
+		Tickets:              memory.NewDecisionTicketRepository(),
+		Approvals:            memory.NewApprovalRepository(),
+		Runs:                 memory.NewRunRepository(),
+		WorkspaceDefinitions: testWorkspaceDefinitions{goals: memory.NewGoalRepository(), dods: memory.NewDoDRepository()},
+		MemoryItems:          memory.NewMemoryItemRepository(),
+		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
+		NotificationHub:      hub,
+		ResolveDecision:      func(context.Context, common.TicketID, string, workorcheventpayload.Payload) error { return nil },
+		ResolveApproval:      func(context.Context, common.ApprovalID, common.RunID) error { return nil },
+		BackgroundRoutine:    background,
+	})
 }
 func TestOwnerQuiesceTimeoutPreservesWorkerAndQueuedReceipts(t *testing.T) {
 	hub := event.NewHub(16)
-	background := task.NewBackgroundRoutine(2)
+	background := task.NewBackgroundRoutine(4)
 	owner := lifecycleService(hub, background)
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -84,7 +97,7 @@ func TestOwnerQuiesceTimeoutPreservesWorkerAndQueuedReceipts(t *testing.T) {
 	if err := owner.StopChecked(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("unfinished shutdown = %v", err)
 	}
-	if owner.workDone != done || owner.workQueue != queue || owner.workCancel == nil || cancel == nil || len(owner.unsubscribes) != 2 || len(owner.topics) != 1 {
+	if owner.workDone != done || owner.workQueue != queue || owner.workCancel == nil || cancel == nil || len(owner.unsubscribes) != 2 || len(owner.topics) != 0 {
 		t.Fatal("timeout lost handles or subscriptions")
 	}
 	leave, err := owner.enterOwner(true)
@@ -145,14 +158,14 @@ func TestOwnerUnknownHubPanicLeavesCleanupUnlockedAndRetryable(t *testing.T) {
 		}()
 		_ = owner.StopChecked(context.Background())
 	}()
-	if len(owner.topics) == 0 || len(owner.unsubscribes) == 0 {
+	if len(owner.unsubscribes) == 0 {
 		t.Fatal("panic lost cleanup ledger")
 	}
 	hub.panicValue = nil
 	if err := owner.StopChecked(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(hub.removed) != 3 {
+	if len(hub.removed) != 2 {
 		t.Fatalf("cleanup order/count = %v", hub.removed)
 	}
 }

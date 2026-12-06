@@ -24,7 +24,7 @@ func validateAssessmentApplicabilitySealTransition(previous, next RuntimeAggrega
 		}
 		authority := dispatch.AssessmentAuthorityInput
 		expectedCount := len(previous.Facts.EvidenceApplicabilityObservations)
-		expectedPrefixHash := runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(previous.Facts.EvidenceApplicabilityObservations)
+		expectedPrefixHash := runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(previous.Facts.EvidenceApplicabilityDependencyPool, previous.Facts.EvidenceApplicabilityObservations)
 		if authority == nil ||
 			authority.ApplicabilityReconciliationRequestHash != previous.Reconciliation.RequestHash ||
 			authority.ApplicabilityObservationCount != expectedCount ||

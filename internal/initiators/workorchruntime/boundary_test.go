@@ -27,15 +27,10 @@ const (
 func TestRepositoryConsumersUseTheirOwnerRepositoryGroups(t *testing.T) {
 	repositoryRoot := repositoryBoundaryRoot(t)
 	wantResolvers := map[string]string{
-		"internal/modules/blocks/approval":     "ResolveApprovalRepositories",
-		"internal/modules/blocks/decision":     "ResolveDecisionRepositories",
+		"internal/modules/blocks/catalog":      "ResolveCatalogRepositories",
 		"internal/modules/blocks/eventstream":  "ResolveEventStreamRepositories",
-		"internal/modules/blocks/mcpregistry":  "ResolveMCPRepositories",
-		"internal/modules/blocks/memory":       "ResolveMemoryRepositories",
 		"internal/modules/blocks/result":       "ResolveResultRepositories",
 		"internal/modules/blocks/run":          "ResolveRunRepositories",
-		"internal/modules/blocks/skill":        "ResolveSkillRepositories",
-		"internal/modules/blocks/soul":         "ResolveSoulRepositories",
 		"internal/modules/kernel/workspace":    "ResolveWorkspaceRepositories",
 		"internal/modules/kernel/governance":   "ResolveGovernanceRepositories",
 		"internal/modules/kernel/orchestrator": "ResolveOrchestratorRepositories",
@@ -76,6 +71,9 @@ func TestRepositoryConsumersUseTheirOwnerRepositoryGroups(t *testing.T) {
 				if !ok || !aliases[qualifier.Name] {
 					return true
 				}
+				if isReadViewDepsCall(selector.Sel.Name) {
+					return true
+				}
 				ownerRoot, expectedResolver := repositoryOwnerResolver(relativePath, wantResolvers)
 				if ownerRoot == "" {
 					t.Errorf("production caller %s uses workorchdeps.%s outside a repository owner", relativePath, selector.Sel.Name)
@@ -107,6 +105,13 @@ func TestRepositoryConsumersUseTheirOwnerRepositoryGroups(t *testing.T) {
 			t.Errorf("repository owner %s resolver call count = %d, want 1", ownerRoot, seen[ownerRoot])
 		}
 	}
+}
+
+func isReadViewDepsCall(name string) bool {
+	if name == "ResolveDisplayReadViews" || name == "ResolveApplicationReadView" {
+		return true
+	}
+	return (strings.HasPrefix(name, "Register") || strings.HasPrefix(name, "Unregister")) && strings.HasSuffix(name, "ReadView")
 }
 
 // Keep provider discovery centralized in workorchdeps. The implementation
@@ -186,17 +191,12 @@ func TestRepositoryInitiatorExportSurfaceStaysRepositoryOnly(t *testing.T) {
 		},
 		"internal/initiators/workorchruntime/pkg/common": {
 			"InitiatorID":             true,
+			"CatalogRepositories":     true,
 			"WorkspaceRepositories":   true,
-			"DecisionRepositories":    true,
-			"ApprovalRepositories":    true,
 			"EventStreamRepositories": true,
 			"GovernanceRepositories":  true,
-			"MCPRepositories":         true,
-			"MemoryRepositories":      true,
 			"ResultRepositories":      true,
 			"RunRepositories":         true,
-			"SkillRepositories":       true,
-			"SoulRepositories":        true,
 			"RepositoryProvider":      true,
 			"Provider":                true,
 		},
@@ -333,18 +333,13 @@ func assertRepositoryContractShape(t *testing.T, packagePath string, path string
 				switch typeSpec.Name.Name {
 				case "RepositoryProvider":
 					assertRepositoryInterface(t, path, typeSpec, map[string]string{
+						"Catalog":      "CatalogRepositories",
 						"Workspace":    "WorkspaceRepositories",
-						"Decision":     "DecisionRepositories",
-						"Approval":     "ApprovalRepositories",
 						"EventStream":  "EventStreamRepositories",
 						"Governance":   "GovernanceRepositories",
-						"MCP":          "MCPRepositories",
-						"Memory":       "MemoryRepositories",
 						"Orchestrator": "OrchestratorEvidenceOwnerRepositories",
 						"Result":       "ResultRepositories",
 						"Run":          "RunRepositories",
-						"Skill":        "SkillRepositories",
-						"Soul":         "SoulRepositories",
 					})
 				case "Provider":
 					assertRepositoryInterface(t, path, typeSpec, map[string]string{
@@ -440,26 +435,22 @@ func assertRepositoryStructFields(t *testing.T, path string, typeSpec *ast.TypeS
 
 func repositoryGroupFieldContracts() map[string]map[string]string {
 	return map[string]map[string]string{
+		"CatalogRepositories": {
+			"Souls":       "SoulRepository",
+			"Skills":      "SkillRepository",
+			"MCPRegistry": "MCPRegistryRepository",
+			"MemoryOwner": "MemoryOwnerRepositories",
+		},
 		"WorkspaceRepositories": {
 			"Owner": "WorkspaceOwnerRepositories",
-		},
-		"DecisionRepositories": {
-			"Owner": "DecisionOwnerRepositories",
-		},
-		"ApprovalRepositories": {
-			"Owner": "ApprovalOwnerRepositories",
 		},
 		"EventStreamRepositories": {
 			"Owner": "EventStreamOwnerRepositories",
 		},
 		"GovernanceRepositories": {
+			"DecisionOwner":        "DecisionOwnerRepositories",
+			"ApprovalOwner":        "ApprovalOwnerRepositories",
 			"AutoGovernanceTraces": "AutoGovernanceTraceRepository",
-		},
-		"MCPRepositories": {
-			"Registry": "MCPRegistryRepository",
-		},
-		"MemoryRepositories": {
-			"Owner": "MemoryOwnerRepositories",
 		},
 		"ResultRepositories": {
 			"Owner": "ResultOwnerRepositories",
@@ -469,12 +460,6 @@ func repositoryGroupFieldContracts() map[string]map[string]string {
 			"Steps":       "StepRepository",
 			"Checkpoints": "RuntimeCheckpointRepository",
 			"Owner":       "RunOwnerRepositories",
-		},
-		"SkillRepositories": {
-			"Skills": "SkillRepository",
-		},
-		"SoulRepositories": {
-			"Souls": "SoulRepository",
 		},
 	}
 }

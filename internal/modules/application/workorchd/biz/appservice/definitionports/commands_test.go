@@ -10,7 +10,23 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubDefinitionPortWorkspaceReadView struct {
+	workorchprojectioncontract.WorkspaceReadView
+	listGoals func(context.Context, common.WorkspaceID) ([]workorchprojectioncontract.GoalRecord, error)
+	listDoDs  func(context.Context, common.WorkspaceID) ([]workorchprojectioncontract.DoDRecord, error)
+}
+
+func (s stubDefinitionPortWorkspaceReadView) ListGoalsByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]workorchprojectioncontract.GoalRecord, error) {
+	return s.listGoals(ctx, workspaceID)
+}
+
+func (s stubDefinitionPortWorkspaceReadView) ListDoDsByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]workorchprojectioncontract.DoDRecord, error) {
+	return s.listDoDs(ctx, workspaceID)
+}
 
 func TestConsolidateWorkspaceDefinitionRejectsMissingCanonicalBeforePublishing(t *testing.T) {
 	hub := magicevent.NewHub(8)
@@ -28,16 +44,15 @@ func TestDefineOrConsolidateWorkspaceGoalCreatesWhenMissing(t *testing.T) {
 	defHub := newDefinitionMagicTestHub(t)
 	hub := defHub.rawHub
 	workspaceID := common.WorkspaceID("ws-definition-port")
-	defHub.subscribe(workspaceevents.TopicWorkspaceCommandListGoalsByWS, func(data any) any {
-		cmd, ok := data.(workspaceevents.ListGoalsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListGoalsByWorkspaceCommand", data)
-		}
-		if cmd.WorkspaceID != workspaceID {
-			t.Fatalf("command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
-		}
-		return workspaceevents.GoalListResult{Goals: []*workspacemodel.Goal{}}
+	workorchdeps.RegisterWorkspaceReadView(hub, stubDefinitionPortWorkspaceReadView{
+		listGoals: func(_ context.Context, gotWorkspace common.WorkspaceID) ([]workorchprojectioncontract.GoalRecord, error) {
+			if gotWorkspace != workspaceID {
+				t.Fatalf("command workspace = %q, want %s", gotWorkspace, workspaceID)
+			}
+			return []workorchprojectioncontract.GoalRecord{}, nil
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterWorkspaceReadView(hub) })
 	defHub.subscribe(workspaceevents.TopicWorkspaceCommandDefineGoal, func(data any) any {
 		cmd, ok := data.(workspaceevents.DefineGoalCommand)
 		if !ok {
@@ -105,19 +120,18 @@ func TestListConsolidatedWorkspaceDoDsUpdatesCanonicalAndDeletesObsolete(t *test
 	hub := defHub.rawHub
 	workspaceID := common.WorkspaceID("ws-definition-port")
 	deleteCount := 0
-	defHub.subscribe(workspaceevents.TopicWorkspaceCommandListDoDsByWS, func(data any) any {
-		cmd, ok := data.(workspaceevents.ListDoDsByWorkspaceCommand)
-		if !ok {
-			t.Fatalf("command payload type = %T, want ListDoDsByWorkspaceCommand", data)
-		}
-		if cmd.WorkspaceID != workspaceID {
-			t.Fatalf("command workspace = %q, want %s", cmd.WorkspaceID, workspaceID)
-		}
-		return workspaceevents.DoDListResult{DoDs: []*workspacemodel.DoD{
-			{ID: "dod-001", WorkspaceID: workspaceID, DefinitionRevision: "dod:00000000000000000001:first", Items: []string{"first"}},
-			{ID: "dod-002", WorkspaceID: workspaceID, DefinitionRevision: "dod:00000000000000000002:second", Items: []string{"second"}},
-		}}
+	workorchdeps.RegisterWorkspaceReadView(hub, stubDefinitionPortWorkspaceReadView{
+		listDoDs: func(_ context.Context, gotWorkspace common.WorkspaceID) ([]workorchprojectioncontract.DoDRecord, error) {
+			if gotWorkspace != workspaceID {
+				t.Fatalf("command workspace = %q, want %s", gotWorkspace, workspaceID)
+			}
+			return []workorchprojectioncontract.DoDRecord{
+				{ID: "dod-001", WorkspaceID: workspaceID, DefinitionRevision: "dod:00000000000000000001:first", Items: []string{"first"}},
+				{ID: "dod-002", WorkspaceID: workspaceID, DefinitionRevision: "dod:00000000000000000002:second", Items: []string{"second"}},
+			}, nil
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterWorkspaceReadView(hub) })
 	defHub.subscribe(workspaceevents.TopicWorkspaceCommandUpdateDoD, func(data any) any {
 		cmd, ok := data.(workspaceevents.UpdateDoDCommand)
 		if !ok {

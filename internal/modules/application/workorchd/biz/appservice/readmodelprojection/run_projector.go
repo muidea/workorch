@@ -2,9 +2,8 @@ package readmodelprojection
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -20,7 +19,7 @@ type runProjector struct {
 	Status              func(readmodelcore.RunSnapshotState) projectioncontract.RunStatus
 	Acceptance          func(*runmodel.Run) projectioncontract.AcceptanceProjection
 	Convergence         func(readmodelcore.RunSnapshotState) *projectioncontract.ConvergenceStatus
-	CurrentStatusStep   func(*runmodel.Run, []*runmodel.Step, []*runmodel.RuntimeCheckpoint, []*decisionmodel.Ticket, []*approvalmodel.Approval) *runmodel.Step
+	CurrentStatusStep   func(*runmodel.Run, []*runmodel.Step, []*runmodel.RuntimeCheckpoint, []*governancemodel.Ticket, []*governancemodel.Approval) *runmodel.Step
 	Steps               func([]*runmodel.Step) []projectioncontract.StepView
 	CanonicalStepKind   func(string) string
 	StepOutput          func(string, map[string]any) map[string]any

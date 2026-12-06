@@ -189,7 +189,7 @@ func TestRuntimeSurfaceCompilerDetachesAllFieldsAndRechecksNewInput(t *testing.T
 		}
 		assertRuntimeStateRawCloneDetached(t, reflect.ValueOf(surface), reflect.ValueOf(value), "surface compiler")
 		for i := 0; i < reflect.TypeOf(surface).NumField(); i++ {
-			changed := cloneRuntimeValidationSurfaceRaw(surface)
+			changed := genCloneRuntimeValidationSurface(surface)
 			field := reflect.ValueOf(&changed).Elem().Field(i)
 			field.Set(reflect.Zero(field.Type()))
 			assertRuntimeValidationSurfaceSinglePass(t, changed)

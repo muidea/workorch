@@ -17,34 +17,32 @@ type RepositoryConsumerID string
 type repositoryFamily string
 
 const (
+	repositoryFamilyCatalog      repositoryFamily = "catalog"
 	repositoryFamilyWorkspace    repositoryFamily = "workspace"
-	repositoryFamilyDecision     repositoryFamily = "decision"
-	repositoryFamilyApproval     repositoryFamily = "approval"
 	repositoryFamilyEventStream  repositoryFamily = "eventstream"
 	repositoryFamilyGovernance   repositoryFamily = "governance"
-	repositoryFamilyMCP          repositoryFamily = "mcp"
-	repositoryFamilyMemory       repositoryFamily = "memory"
 	repositoryFamilyOrchestrator repositoryFamily = "orchestrator"
 	repositoryFamilyResult       repositoryFamily = "result"
 	repositoryFamilyRun          repositoryFamily = "run"
-	repositoryFamilySkill        repositoryFamily = "skill"
-	repositoryFamilySoul         repositoryFamily = "soul"
 )
 
 const (
+	repositoryConsumerCatalog      RepositoryConsumerID = "blocks/catalog"
 	repositoryConsumerWorkspace    RepositoryConsumerID = "blocks/workspace"
-	repositoryConsumerDecision     RepositoryConsumerID = "blocks/decision"
-	repositoryConsumerApproval     RepositoryConsumerID = "blocks/approval"
 	repositoryConsumerEventStream  RepositoryConsumerID = "blocks/eventstream"
 	repositoryConsumerGovernance   RepositoryConsumerID = "kernel/governance"
-	repositoryConsumerMCP          RepositoryConsumerID = "blocks/mcp-registry"
-	repositoryConsumerMemory       RepositoryConsumerID = "blocks/memory"
 	repositoryConsumerOrchestrator RepositoryConsumerID = "kernel/orchestrator"
 	repositoryConsumerResult       RepositoryConsumerID = "blocks/result"
 	repositoryConsumerRun          RepositoryConsumerID = "blocks/run"
-	repositoryConsumerSkill        RepositoryConsumerID = "blocks/skill"
-	repositoryConsumerSoul         RepositoryConsumerID = "blocks/soul"
 )
+
+func ResolveCatalogRepositories(consumer RepositoryConsumerID) (runtimecommon.CatalogRepositories, *cd.Error) {
+	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyCatalog)
+	if err != nil {
+		return runtimecommon.CatalogRepositories{}, err
+	}
+	return provider.Catalog(), nil
+}
 
 func ResolveWorkspaceRepositories(consumer RepositoryConsumerID) (runtimecommon.WorkspaceRepositories, *cd.Error) {
 	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyWorkspace)
@@ -52,22 +50,6 @@ func ResolveWorkspaceRepositories(consumer RepositoryConsumerID) (runtimecommon.
 		return runtimecommon.WorkspaceRepositories{}, err
 	}
 	return provider.Workspace(), nil
-}
-
-func ResolveDecisionRepositories(consumer RepositoryConsumerID) (runtimecommon.DecisionRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyDecision)
-	if err != nil {
-		return runtimecommon.DecisionRepositories{}, err
-	}
-	return provider.Decision(), nil
-}
-
-func ResolveApprovalRepositories(consumer RepositoryConsumerID) (runtimecommon.ApprovalRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyApproval)
-	if err != nil {
-		return runtimecommon.ApprovalRepositories{}, err
-	}
-	return provider.Approval(), nil
 }
 
 func ResolveEventStreamRepositories(consumer RepositoryConsumerID) (runtimecommon.EventStreamRepositories, *cd.Error) {
@@ -84,22 +66,6 @@ func ResolveGovernanceRepositories(consumer RepositoryConsumerID) (runtimecommon
 		return runtimecommon.GovernanceRepositories{}, err
 	}
 	return provider.Governance(), nil
-}
-
-func ResolveMCPRepositories(consumer RepositoryConsumerID) (runtimecommon.MCPRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyMCP)
-	if err != nil {
-		return runtimecommon.MCPRepositories{}, err
-	}
-	return provider.MCP(), nil
-}
-
-func ResolveMemoryRepositories(consumer RepositoryConsumerID) (runtimecommon.MemoryRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilyMemory)
-	if err != nil {
-		return runtimecommon.MemoryRepositories{}, err
-	}
-	return provider.Memory(), nil
 }
 
 func ResolveOrchestratorRepositories(consumer RepositoryConsumerID) (repository.OrchestratorEvidenceOwnerRepositories, *cd.Error) {
@@ -124,22 +90,6 @@ func ResolveRunRepositories(consumer RepositoryConsumerID) (runtimecommon.RunRep
 		return runtimecommon.RunRepositories{}, err
 	}
 	return provider.Run(), nil
-}
-
-func ResolveSkillRepositories(consumer RepositoryConsumerID) (runtimecommon.SkillRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilySkill)
-	if err != nil {
-		return runtimecommon.SkillRepositories{}, err
-	}
-	return provider.Skill(), nil
-}
-
-func ResolveSoulRepositories(consumer RepositoryConsumerID) (runtimecommon.SoulRepositories, *cd.Error) {
-	provider, err := resolveRepositoryProvider(consumer, repositoryFamilySoul)
-	if err != nil {
-		return runtimecommon.SoulRepositories{}, err
-	}
-	return provider.Soul(), nil
 }
 
 func resolveRepositoryProvider(consumer RepositoryConsumerID, requestedFamily repositoryFamily) (runtimecommon.RepositoryProvider, *cd.Error) {
@@ -168,30 +118,20 @@ func validateRepositoryAccess(consumer RepositoryConsumerID, requestedFamily rep
 
 func repositoryFamilyForConsumer(consumer RepositoryConsumerID) (repositoryFamily, bool) {
 	switch consumer {
+	case repositoryConsumerCatalog:
+		return repositoryFamilyCatalog, true
 	case repositoryConsumerWorkspace:
 		return repositoryFamilyWorkspace, true
-	case repositoryConsumerDecision:
-		return repositoryFamilyDecision, true
-	case repositoryConsumerApproval:
-		return repositoryFamilyApproval, true
 	case repositoryConsumerEventStream:
 		return repositoryFamilyEventStream, true
 	case repositoryConsumerGovernance:
 		return repositoryFamilyGovernance, true
-	case repositoryConsumerMCP:
-		return repositoryFamilyMCP, true
-	case repositoryConsumerMemory:
-		return repositoryFamilyMemory, true
 	case repositoryConsumerOrchestrator:
 		return repositoryFamilyOrchestrator, true
 	case repositoryConsumerResult:
 		return repositoryFamilyResult, true
 	case repositoryConsumerRun:
 		return repositoryFamilyRun, true
-	case repositoryConsumerSkill:
-		return repositoryFamilySkill, true
-	case repositoryConsumerSoul:
-		return repositoryFamilySoul, true
 	default:
 		return "", false
 	}

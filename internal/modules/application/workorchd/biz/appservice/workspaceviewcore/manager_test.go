@@ -32,6 +32,7 @@ import (
 
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -54,23 +55,22 @@ type managerEventRecordFixture struct {
 func managerTestEventPorts(hub magicevent.Hub) EventPorts {
 	return EventPorts{
 		ReadHighWatermarks: func(ctx context.Context, workspaceIDs []common.WorkspaceID) ([]eventstreamevents.WorkspaceHighWatermark, error) {
-			event := magicevent.NewEventWithContext(eventstreamevents.TopicEventStreamCommandHighWatermarks, "workspace-view-test", eventstreamevents.CommandDestination, magicevent.NewHeader(), ctx, eventstreamevents.HighWatermarksCommand{WorkspaceIDs: workspaceIDs})
-			response := hub.Send(event)
-			if response == nil {
-				return nil, common.ErrConflict
-			}
-			if err := response.Error(); err != nil {
-				return nil, err
-			}
-			data, err := response.Get()
+			views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 			if err != nil {
 				return nil, err
 			}
-			result, ok := data.(eventstreamevents.HighWatermarksResult)
-			if !ok {
-				return nil, common.ErrInvalidArgument
+			if views.EventStream == nil {
+				return nil, common.ErrConflict
 			}
-			return result.HighWatermarks, nil
+			items, err := views.EventStream.GetHighWatermarks(ctx, workspaceIDs)
+			if err != nil {
+				return nil, err
+			}
+			ret := make([]eventstreamevents.WorkspaceHighWatermark, 0, len(items))
+			for _, item := range items {
+				ret = append(ret, eventstreamevents.WorkspaceHighWatermark{WorkspaceID: item.WorkspaceID, Revision: item.Revision})
+			}
+			return ret, nil
 		},
 		PublishChanged: func(ctx context.Context, data workorchdevents.WorkspaceProjectionChangedData) {
 			hub.Post(magicevent.NewEventWithContext(workorchdevents.TopicWorkspaceProjectionChanged, "workspace-view-test", workorchdevents.NotificationDestination, magicevent.NewHeader(), ctx, data))
@@ -1041,19 +1041,28 @@ func TestManagerPublishesProjectionChangedThroughAsyncHub(t *testing.T) {
 	}
 }
 
+type stubManagerEventStreamReadView struct {
+	projectioncontract.EventStreamReadView
+	getHighWatermarks func(context.Context, []common.WorkspaceID) ([]projectioncontract.WorkspaceHighWatermark, error)
+}
+
+func (s stubManagerEventStreamReadView) GetHighWatermarks(ctx context.Context, workspaceIDs []common.WorkspaceID) ([]projectioncontract.WorkspaceHighWatermark, error) {
+	return s.getHighWatermarks(ctx, workspaceIDs)
+}
+
 func TestManagerReconcilesMissedEventFromOwnerHighWatermark(t *testing.T) {
 	ctx := context.Background()
 	commandHub := magicevent.NewHub(16)
 	t.Cleanup(func() { commandHub.Terminate(ctx) })
-	observer := magicevent.NewSimpleObserver(eventstreamevents.CommandDestination, commandHub)
-	observer.Subscribe(eventstreamevents.TopicEventStreamCommandHighWatermarks, func(event magicevent.Event, result magicevent.Result) {
-		command := event.Data().(eventstreamevents.HighWatermarksCommand)
-		if len(command.WorkspaceIDs) != 1 || command.WorkspaceIDs[0] != "ws-a" {
-			t.Fatalf("high-watermark command = %+v", command)
-		}
-		result.Set(eventstreamevents.HighWatermarksResult{HighWatermarks: []eventstreamevents.WorkspaceHighWatermark{{WorkspaceID: "ws-a", Revision: 42}}}, nil)
+	workorchdeps.RegisterEventStreamReadView(commandHub, stubManagerEventStreamReadView{
+		getHighWatermarks: func(_ context.Context, workspaceIDs []common.WorkspaceID) ([]projectioncontract.WorkspaceHighWatermark, error) {
+			if len(workspaceIDs) != 1 || workspaceIDs[0] != "ws-a" {
+				t.Fatalf("high-watermark command = %+v", workspaceIDs)
+			}
+			return []projectioncontract.WorkspaceHighWatermark{{WorkspaceID: "ws-a", Revision: 42}}, nil
+		},
 	})
-	t.Cleanup(func() { observer.Unsubscribe(eventstreamevents.TopicEventStreamCommandHighWatermarks) })
+	t.Cleanup(func() { workorchdeps.UnregisterEventStreamReadView(commandHub) })
 	scheduled := map[string]int{}
 	ports := managerTestEventPorts(commandHub)
 	ports.ReadWorkspaceIDs = func(context.Context) ([]common.WorkspaceID, error) { return []common.WorkspaceID{"ws-a"}, nil }

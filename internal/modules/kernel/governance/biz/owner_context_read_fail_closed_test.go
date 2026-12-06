@@ -6,15 +6,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 var errGovernanceOwnerContextUnavailable = errors.New("governance owner context unavailable")
@@ -83,7 +82,7 @@ func TestGovernanceTicketOwnerContextReadErrorsFailClosedBeforeTraceOrDecisionMu
 			mustNoErr(t, goals.Create(scopedCtx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "complete the requested outcome"}))
 			mustNoErr(t, dods.Create(scopedCtx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"verify the outcome"}, State: common.DoDStateReady}))
 			mustNoErr(t, runs.Create(scopedCtx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID, State: common.RunStateBlockedOnDecision, BlockingTicketID: ticketID}))
-			mustNoErr(t, tickets.Create(scopedCtx, &decisionmodel.Ticket{
+			mustNoErr(t, tickets.Create(scopedCtx, &governancemodel.Ticket{
 				ID: ticketID, WorkspaceID: workspaceID, RunID: runID, DecisionKind: "provide_missing_info",
 				Question: "provide the required input", Reason: "missing input", State: common.DecisionTicketStateOpen,
 			}))
@@ -93,7 +92,7 @@ func TestGovernanceTicketOwnerContextReadErrorsFailClosedBeforeTraceOrDecisionMu
 			}
 			var decisionMutations atomic.Int32
 			var approvalMutations atomic.Int32
-			service := NewService(servicePorts{
+			service := newTestGovernanceBiz(servicePorts{
 				Tickets: tickets, Approvals: memory.NewApprovalRepository(), Runs: runs,
 				WorkspaceDefinitions: definitions,
 				MemoryItems:          governanceFaultingMemoryReader{inner: memoryItems, err: test.memoryErr},
@@ -115,7 +114,7 @@ func TestGovernanceTicketOwnerContextReadErrorsFailClosedBeforeTraceOrDecisionMu
 			if decisionMutations.Load() != 0 || approvalMutations.Load() != 0 {
 				t.Fatalf("owner mutations decision=%d approval=%d, want zero", decisionMutations.Load(), approvalMutations.Load())
 			}
-			items, err := traces.List(scopedCtx, workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: workspaceID})
+			items, err := traces.List(scopedCtx, workorchprojectioncontract.AutoGovernanceTraceQuery{WorkspaceID: workspaceID})
 			if err != nil || len(items) != 0 {
 				t.Fatalf("traces after failed owner read = %+v, err=%v", items, err)
 			}
@@ -156,7 +155,7 @@ func TestGovernanceApprovalDefinitionReadErrorsFailClosedBeforeTraceOrApprovalMu
 			mustNoErr(t, goals.Create(scopedCtx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "inspect configuration"}))
 			mustNoErr(t, dods.Create(scopedCtx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"return configuration"}, State: common.DoDStateReady}))
 			mustNoErr(t, runs.Create(scopedCtx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID, State: common.RunStateBlockedOnApproval, BlockingApprovalID: approvalID}))
-			mustNoErr(t, approvals.Create(scopedCtx, &approvalmodel.Approval{
+			mustNoErr(t, approvals.Create(scopedCtx, &governancemodel.Approval{
 				ID: approvalID, WorkspaceID: workspaceID, RunID: runID, StepID: common.StepID(string(runID) + "/step-1"),
 				Reason: "read configuration", Action: "read configuration", State: common.ApprovalStatePending,
 				Context: workorcheventpayload.New(workorcheventpayload.StringField("risk", "read_only")),
@@ -164,7 +163,7 @@ func TestGovernanceApprovalDefinitionReadErrorsFailClosedBeforeTraceOrApprovalMu
 
 			var decisionMutations atomic.Int32
 			var approvalMutations atomic.Int32
-			service := NewService(servicePorts{
+			service := newTestGovernanceBiz(servicePorts{
 				Tickets: memory.NewDecisionTicketRepository(), Approvals: approvals, Runs: runs,
 				WorkspaceDefinitions: governanceFaultingDefinitionReader{
 					inner: testWorkspaceDefinitions{goals: goals, dods: dods}, goalErr: test.goalErr, dodErr: test.dodErr,
@@ -187,7 +186,7 @@ func TestGovernanceApprovalDefinitionReadErrorsFailClosedBeforeTraceOrApprovalMu
 			if decisionMutations.Load() != 0 || approvalMutations.Load() != 0 {
 				t.Fatalf("owner mutations decision=%d approval=%d, want zero", decisionMutations.Load(), approvalMutations.Load())
 			}
-			items, err := traces.List(scopedCtx, workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: workspaceID})
+			items, err := traces.List(scopedCtx, workorchprojectioncontract.AutoGovernanceTraceQuery{WorkspaceID: workspaceID})
 			if err != nil || len(items) != 0 {
 				t.Fatalf("traces after failed owner read = %+v, err=%v", items, err)
 			}

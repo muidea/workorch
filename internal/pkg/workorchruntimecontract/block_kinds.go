@@ -11,8 +11,7 @@ const (
 	RuntimeModuleSSH          = "blocks/ssh"
 	RuntimeModuleWeb          = "blocks/web"
 	RuntimeModuleOrchestrator = "kernel/orchestrator"
-	RuntimeModuleDecision     = "blocks/decision"
-	RuntimeModuleApproval     = "blocks/approval"
+	RuntimeModuleGovernance   = "kernel/governance"
 )
 
 const (

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/magicCommon/task"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
@@ -15,7 +14,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -55,11 +53,9 @@ func TestResultStartReturnsTimerFailureAndRetainsPartialStartCleanup(t *testing.
 	if err := owner.Start(); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("partial Timer failure restart = %v, want conflict", err)
 	}
-	query := func() *cd.Error {
-		return hub.Send(magicevent.NewEventWithContext(
-			resultevents.TopicResultCommandListByWorkspace, "test", resultevents.CommandDestination,
-			magicevent.NewHeader(), ctx, resultevents.ListResultsByWorkspaceCommand{WorkspaceID: "workspace-timer-failure"},
-		)).Error()
+	query := func() error {
+		_, err := owner.ReadView().ListResultsByWorkspace(ctx, "workspace-timer-failure")
+		return err
 	}
 	if err := query(); err != nil {
 		t.Fatalf("timer failure prematurely removed acquired subscription: %v", err)
@@ -96,47 +92,9 @@ func TestResultPrivilegedIngressRejectsForgedSourcesWithoutOwnerMutation(t *test
 	if items, listErr := repositories.Results.ListByWorkspace(ctx, terminal.WorkspaceID); listErr != nil || len(items) != 0 {
 		t.Fatalf("forged terminal source persisted Results: len=%d err=%v", len(items), listErr)
 	}
-
-	scope := deletioncontract.Scope{
-		WorkspaceID: terminal.WorkspaceID, DeletionID: "delete-result-source", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-result-source",
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	seal := resultevents.SealWorkspaceResultDeletionCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	sealEvent := magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandSealWorkspaceDeletion, "application/workorchd", resultevents.CommandDestination,
-		magicevent.NewHeader(), ctx, seal,
-	)
-	if _, err := owner.executeWorkspaceDeletionCommand(ctx, sealEvent); !errors.Is(err, common.ErrInvalidArgument) {
-		t.Fatalf("forged seal source error = %v, want invalid argument", err)
-	}
-	if _, err := repositories.WorkspaceDeletions.Get(ctx, scope.WorkspaceID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("forged seal source persisted tombstone: %v", err)
-	}
-	if _, err := owner.sealWorkspaceDeletion(ctx, scope); err != nil {
-		t.Fatal(err)
-	}
-	purge := resultevents.PurgeWorkspaceResultsCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	purgeEvent := magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandPurgeWorkspace, "kernel/orchestrator", resultevents.CommandDestination,
-		magicevent.NewHeader(), ctx, purge,
-	)
-	if _, err := owner.executeWorkspaceDeletionCommand(ctx, purgeEvent); !errors.Is(err, common.ErrInvalidArgument) {
-		t.Fatalf("forged purge source error = %v, want invalid argument", err)
-	}
-	tombstone, err := repositories.WorkspaceDeletions.Get(ctx, scope.WorkspaceID)
-	if err != nil || tombstone.Phase != resultmodel.WorkspaceDeletionPhaseFenced || tombstone.Revision != 1 {
-		t.Fatalf("forged purge source changed tombstone: value=%+v err=%v", tombstone, err)
-	}
 }
 
-func TestResultFileOwnerReplaysTerminalAndResumesDeletionAfterReopen(t *testing.T) {
+func TestResultFileOwnerReplaysTerminalAfterReopen(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	firstRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
@@ -174,59 +132,9 @@ func TestResultFileOwnerReplaysTerminalAndResumesDeletionAfterReopen(t *testing.
 	if replayed.ResultID != created.Result.ID || replayed.NotificationID != resultevents.ResultNotificationID(created.Result) {
 		t.Fatalf("file terminal replay = %+v, want Result %q", replayed, created.Result.ID)
 	}
-
-	scope := deletioncontract.Scope{
-		WorkspaceID: command.WorkspaceID, DeletionID: "delete-result-file", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-result-file",
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	seal := resultevents.SealWorkspaceResultDeletionCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	sealEvent := magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandSealWorkspaceDeletion, workspaceDeletionCommandSource, resultevents.CommandDestination,
-		magicevent.NewHeader(), ctx, seal,
-	)
-	sealed, err := second.executeWorkspaceDeletionCommand(ctx, sealEvent)
-	if err != nil || sealed.(resultevents.SealWorkspaceResultDeletionResult).ValidateFor(seal) != nil {
-		t.Fatalf("seal before reopen = %#v err=%v", sealed, err)
-	}
 	second.Teardown(ctx)
 	observer.Unsubscribe(resultevents.TopicResultAccepted)
 	secondHub.Terminate(ctx)
-
-	thirdRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	thirdHub := magicevent.NewHub(16)
-	t.Cleanup(func() { thirdHub.Terminate(ctx) })
-	third, err := New(thirdHub, nil, Dependencies{OwnerRepositories: thirdRepositories.ResultOwner, EventHub: thirdHub})
-	if err != nil {
-		t.Fatal(err)
-	}
-	purge := resultevents.PurgeWorkspaceResultsCommand{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-	}
-	purgeEvent := magicevent.NewEventWithContext(
-		resultevents.TopicResultCommandPurgeWorkspace, workspaceDeletionCommandSource, resultevents.CommandDestination,
-		magicevent.NewHeader(), ctx, purge,
-	)
-	purgedValue, err := third.executeWorkspaceDeletionCommand(ctx, purgeEvent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	purged := purgedValue.(resultevents.PurgeWorkspaceResultsResult)
-	if err := purged.ValidateFor(purge); err != nil {
-		t.Fatalf("purge after reopen: %+v err=%v", purged, err)
-	}
-
-	finalRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(root)
-	items, listErr := finalRepositories.Results.ListByWorkspace(ctx, command.WorkspaceID)
-	artifacts, artifactErr := finalRepositories.Artifacts.ListByWorkspace(ctx, command.WorkspaceID)
-	tombstone, tombstoneErr := finalRepositories.ResultDeletions.Get(ctx, command.WorkspaceID)
-	if listErr != nil || artifactErr != nil || len(items) != 0 || len(artifacts) != 0 || tombstoneErr != nil || tombstone.Phase != resultmodel.WorkspaceDeletionPhasePurged {
-		t.Fatalf("file purge reopen items=%d/%d tombstone=%+v errors=%v/%v/%v", len(items), len(artifacts), tombstone, listErr, artifactErr, tombstoneErr)
-	}
 }
 
 func TestTerminalDeliveryDerivesCanonicalResultAndRejectsMaterialDrift(t *testing.T) {
@@ -234,7 +142,7 @@ func TestTerminalDeliveryDerivesCanonicalResultAndRejectsMaterialDrift(t *testin
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	results := memory.NewResultRepository()
-	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub})
+	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +184,7 @@ func TestTerminalDeliveryRecoversDraftAndPartialArtifactMaterialization(t *testi
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	results := memory.NewResultRepository()
 	artifacts := memory.NewArtifactRepository()
-	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts, memory.NewResultWorkspaceDeletionRepository()), EventHub: hub})
+	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts), EventHub: hub})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +232,7 @@ func TestTerminalDeliveryPreservesFormalCloseoutArtifactHashAndMapsChildProjecti
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	results := memory.NewResultRepository()
 	artifacts := memory.NewArtifactRepository()
-	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts, memory.NewResultWorkspaceDeletionRepository()), EventHub: hub})
+	biz, err := New(hub, nil, Dependencies{OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts), EventHub: hub})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,20 +404,10 @@ func (r resultBizTestBoundArtifacts) OwnerRepositoryBinding() repository.OwnerRe
 	return r.binding
 }
 
-type resultBizTestBoundDeletions struct {
-	repository.ResultWorkspaceDeletionRepository
-	binding repository.OwnerRepositoryBinding
-}
-
-func (r resultBizTestBoundDeletions) OwnerRepositoryBinding() repository.OwnerRepositoryBinding {
-	return r.binding
-}
-
 type resultBizTestBackend struct {
 	binding   repository.OwnerRepositoryBinding
 	results   repository.ResultRepository
 	artifacts repository.ArtifactRepository
-	deletions repository.ResultWorkspaceDeletionRepository
 }
 
 func (b resultBizTestBackend) ResultOwnerBinding() repository.OwnerRepositoryBinding {
@@ -519,17 +417,13 @@ func (b resultBizTestBackend) ResultOwnerResults() repository.ResultRepository {
 func (b resultBizTestBackend) ResultOwnerArtifacts() repository.ArtifactRepository {
 	return b.artifacts
 }
-func (b resultBizTestBackend) ResultOwnerWorkspaceDeletions() repository.ResultWorkspaceDeletionRepository {
-	return b.deletions
-}
 
-func resultBizTestOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository, deletions repository.ResultWorkspaceDeletionRepository) repository.ResultOwnerRepositories {
+func resultBizTestOwnerRepositories(results repository.ResultRepository, artifacts repository.ArtifactRepository) repository.ResultOwnerRepositories {
 	binding := repository.NewResultOwnerRepositoryBinding()
 	owner, err := repository.NewResultOwnerRepositories(resultBizTestBackend{
 		binding:   binding,
 		results:   resultBizTestBoundResults{ResultRepository: results, binding: binding},
 		artifacts: resultBizTestBoundArtifacts{ArtifactRepository: artifacts, binding: binding},
-		deletions: resultBizTestBoundDeletions{ResultWorkspaceDeletionRepository: deletions, binding: binding},
 	})
 	if err != nil {
 		panic(err)

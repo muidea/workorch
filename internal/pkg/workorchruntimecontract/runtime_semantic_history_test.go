@@ -96,7 +96,7 @@ func TestRuntimeSemanticHistorySegmentsPreserveBodiesRestartAndBudget(t *testing
 				if reflect.DeepEqual(cloned, ledger) || ledger.HistoryArchive.Segments[0][0].Snapshot.Manifest.OwnerCatalogs[0].TargetRefs[0] != "main.go" {
 					t.Fatal("archive clone aliases original")
 				}
-				raw := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+				raw := genCloneRuntimeSemanticPlanningLedger(ledger)
 				raw.HistoryArchive.Segments[0][0].Snapshot.Manifest.Hash = "other"
 				if ledger.HistoryArchive.Segments[0][0].Snapshot.Manifest.Hash == "other" {
 					t.Fatal("raw clone aliases archive")
@@ -134,7 +134,7 @@ func TestRuntimeSemanticHistorySegmentsRejectCorruptionAcrossBoundary(t *testing
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			value := cloneRuntimeSemanticPlanningLedgerRaw(base)
+			value := genCloneRuntimeSemanticPlanningLedger(base)
 			mutate(&value)
 			if err := value.Validate(); err == nil {
 				t.Fatal("corrupt archived body/lineage accepted")

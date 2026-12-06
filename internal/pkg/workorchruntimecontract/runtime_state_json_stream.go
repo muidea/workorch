@@ -32,46 +32,47 @@ type RuntimeStateJSONByteSpan struct {
 // a later CAS over an unchanged preimage can copy unmodified JSON spans and
 // resume prefix hashing verbatim.
 type RuntimeStateJSONSpans struct {
-	Fields                                 [30]RuntimeStateJSONByteSpan
-	SHA256Checkpoints                      []runtimeStateSHA256Checkpoint
-	UnchangedPrefixBytes                   int
-	PreimagePrefixTracked                  bool
-	PreimageRawLen                         int
-	FactsDefinitionSeed                    RuntimeStateJSONByteSpan
-	FactsDefinitionFocuses                 RuntimeStateJSONByteSpan
-	FactsFocus                             RuntimeStateJSONByteSpan
-	FactsRemainingFocuses                  RuntimeStateJSONByteSpan
-	FactsCompletedFocuses                  RuntimeStateJSONByteSpan
-	FactsEvidence                          RuntimeStateJSONByteSpan
-	FactsEvidenceApplicabilityObservations RuntimeStateJSONByteSpan
-	FactsAssessments                       RuntimeStateJSONByteSpan
-	FactsPrerequisites                     RuntimeStateJSONByteSpan
-	FactsCapabilities                      RuntimeStateJSONByteSpan
-	FactsResources                         RuntimeStateJSONByteSpan
-	FactsActivation                        RuntimeStateJSONByteSpan
-	FactsReconciliationContract            RuntimeStateJSONByteSpan
-	FactsCoverage                          RuntimeStateJSONByteSpan
-	FactsCWISuspensions                    RuntimeStateJSONByteSpan
-	FactsSlices                            RuntimeStateJSONByteSpan
-	BudgetPolicy                           RuntimeStateJSONByteSpan
-	BudgetAllocations                      RuntimeStateJSONByteSpan
-	BudgetConsumptions                     RuntimeStateJSONByteSpan
-	BudgetReconciliations                  RuntimeStateJSONByteSpan
-	ReconciliationHistory                  RuntimeStateJSONByteSpan
-	ReconciliationRequest                  RuntimeStateJSONByteSpan
-	ReconciliationBatch                    RuntimeStateJSONByteSpan
-	ReconciliationResults                  RuntimeStateJSONByteSpan
-	ReconciliationReopened                 RuntimeStateJSONByteSpan
-	SemanticManifest                       RuntimeStateJSONByteSpan
-	SemanticCoverageOrderDocument          RuntimeStateJSONByteSpan
-	SemanticDocument                       RuntimeStateJSONByteSpan
-	SemanticBatches                        RuntimeStateJSONByteSpan
-	SemanticBatchFeasibilityResults        RuntimeStateJSONByteSpan
-	SemanticBatchDocuments                 RuntimeStateJSONByteSpan
-	SemanticMergedDocument                 RuntimeStateJSONByteSpan
-	SemanticFeasibilities                  RuntimeStateJSONByteSpan
-	SemanticHistory                        RuntimeStateJSONByteSpan
-	SemanticHistoryArchive                 RuntimeStateJSONByteSpan
+	Fields                                   [30]RuntimeStateJSONByteSpan
+	SHA256Checkpoints                        []runtimeStateSHA256Checkpoint
+	UnchangedPrefixBytes                     int
+	PreimagePrefixTracked                    bool
+	PreimageRawLen                           int
+	FactsDefinitionSeed                      RuntimeStateJSONByteSpan
+	FactsDefinitionFocuses                   RuntimeStateJSONByteSpan
+	FactsFocus                               RuntimeStateJSONByteSpan
+	FactsRemainingFocuses                    RuntimeStateJSONByteSpan
+	FactsCompletedFocuses                    RuntimeStateJSONByteSpan
+	FactsEvidence                            RuntimeStateJSONByteSpan
+	FactsEvidenceApplicabilityDependencyPool RuntimeStateJSONByteSpan
+	FactsEvidenceApplicabilityObservations   RuntimeStateJSONByteSpan
+	FactsAssessments                         RuntimeStateJSONByteSpan
+	FactsPrerequisites                       RuntimeStateJSONByteSpan
+	FactsCapabilities                        RuntimeStateJSONByteSpan
+	FactsResources                           RuntimeStateJSONByteSpan
+	FactsActivation                          RuntimeStateJSONByteSpan
+	FactsReconciliationContract              RuntimeStateJSONByteSpan
+	FactsCoverage                            RuntimeStateJSONByteSpan
+	FactsCWISuspensions                      RuntimeStateJSONByteSpan
+	FactsSlices                              RuntimeStateJSONByteSpan
+	BudgetPolicy                             RuntimeStateJSONByteSpan
+	BudgetAllocations                        RuntimeStateJSONByteSpan
+	BudgetConsumptions                       RuntimeStateJSONByteSpan
+	BudgetReconciliations                    RuntimeStateJSONByteSpan
+	ReconciliationHistory                    RuntimeStateJSONByteSpan
+	ReconciliationRequest                    RuntimeStateJSONByteSpan
+	ReconciliationBatch                      RuntimeStateJSONByteSpan
+	ReconciliationResults                    RuntimeStateJSONByteSpan
+	ReconciliationReopened                   RuntimeStateJSONByteSpan
+	SemanticManifest                         RuntimeStateJSONByteSpan
+	SemanticCoverageOrderDocument            RuntimeStateJSONByteSpan
+	SemanticDocument                         RuntimeStateJSONByteSpan
+	SemanticBatches                          RuntimeStateJSONByteSpan
+	SemanticBatchFeasibilityResults          RuntimeStateJSONByteSpan
+	SemanticBatchDocuments                   RuntimeStateJSONByteSpan
+	SemanticMergedDocument                   RuntimeStateJSONByteSpan
+	SemanticFeasibilities                    RuntimeStateJSONByteSpan
+	SemanticHistory                          RuntimeStateJSONByteSpan
+	SemanticHistoryArchive                   RuntimeStateJSONByteSpan
 }
 
 // SumRuntimeStateJSONWithPreimage computes the exact SHA-256 digest of currRaw
@@ -503,6 +504,7 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.FactsRemainingFocuses = shiftSpan(s.prevSpans.FactsRemainingFocuses, delta)
 		s.spans.FactsCompletedFocuses = shiftSpan(s.prevSpans.FactsCompletedFocuses, delta)
 		s.spans.FactsEvidence = shiftSpan(s.prevSpans.FactsEvidence, delta)
+		s.spans.FactsEvidenceApplicabilityDependencyPool = shiftSpan(s.prevSpans.FactsEvidenceApplicabilityDependencyPool, delta)
 		s.spans.FactsEvidenceApplicabilityObservations = shiftSpan(s.prevSpans.FactsEvidenceApplicabilityObservations, delta)
 		s.spans.FactsAssessments = shiftSpan(s.prevSpans.FactsAssessments, delta)
 		s.spans.FactsPrerequisites = shiftSpan(s.prevSpans.FactsPrerequisites, delta)
@@ -671,6 +673,24 @@ func (s *runtimeStateStreamEncoder) writeRuntimeFacts(facts *RuntimeFacts) {
 		s.spans.FactsCompletedFocuses = writeSliceFieldSpan(s, &first, "CompletedFocuses", facts.CompletedFocuses, nil, false, RuntimeStateJSONByteSpan{})
 		s.spans.FactsAssessments = writeSliceFieldSpan(s, &first, "Assessments", facts.Assessments, nil, false, RuntimeStateJSONByteSpan{})
 		s.spans.FactsEvidence = s.writeField(&first, "Evidence", &facts.Evidence)
+	}
+	if len(facts.EvidenceApplicabilityDependencyPool) != 0 {
+		hasPrevPool := prevFacts != nil && len(prevFacts.EvidenceApplicabilityDependencyPool) != 0
+		var prevPool []RuntimeOwnerRevisionSetPoolEntry
+		var prevPoolSpan RuntimeStateJSONByteSpan
+		if hasPrevPool {
+			prevPool = prevFacts.EvidenceApplicabilityDependencyPool
+			prevPoolSpan = prevSpans.FactsEvidenceApplicabilityDependencyPool
+		}
+		s.spans.FactsEvidenceApplicabilityDependencyPool = writeSliceFieldSpan(
+			s,
+			&first,
+			"EvidenceApplicabilityDependencyPool",
+			facts.EvidenceApplicabilityDependencyPool,
+			prevPool,
+			hasPrevPool,
+			prevPoolSpan,
+		)
 	}
 	if len(facts.EvidenceApplicabilityObservations) != 0 {
 		hasPrevObs := prevFacts != nil && len(prevFacts.EvidenceApplicabilityObservations) != 0

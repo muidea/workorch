@@ -8,36 +8,14 @@ import (
 	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
-
-func sendGovernanceTestCommand[Command any](ctx context.Context, rawHub magicevent.Hub, topic string, command Command) (governanceevents.GovernanceCommandResult, error) {
-	ev := magicevent.NewEventWithContext(topic, "application/workorchd/appservice", governanceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	result := rawHub.Send(ev)
-	if result == nil {
-		return governanceevents.GovernanceCommandResult{}, common.ErrInvalidArgument
-	}
-	if err := result.Error(); err != nil {
-		if err.Cause != nil {
-			return governanceevents.GovernanceCommandResult{}, err.Cause
-		}
-		return governanceevents.GovernanceCommandResult{}, err
-	}
-	data, err := result.Get()
-	if err != nil {
-		return governanceevents.GovernanceCommandResult{}, err
-	}
-	response, ok := data.(governanceevents.GovernanceCommandResult)
-	if !ok {
-		return governanceevents.GovernanceCommandResult{}, common.ErrInvalidArgument
-	}
-	return response, nil
-}
 
 func TestModuleIdentityConfigureStartStopContract(t *testing.T) {
 	module := New()
@@ -75,10 +53,12 @@ func TestModuleConfigureRequiresCoreDependencies(t *testing.T) {
 	base := governanceModuleContractDependencies()
 	tests := []struct {
 		name string
-		deps governancebiz.EventDependencies
+		deps governancebiz.Dependencies
 	}{
-		{name: "missing traces", deps: func() governancebiz.EventDependencies { d := base; d.AutoGovernanceTraces = nil; return d }()},
-		{name: "missing event hub", deps: func() governancebiz.EventDependencies { d := base; d.EventHub = nil; return d }()},
+		{name: "missing decision owner", deps: func() governancebiz.Dependencies { d := base; d.DecisionOwner = zeroDecisionOwner(); return d }()},
+		{name: "missing approval owner", deps: func() governancebiz.Dependencies { d := base; d.ApprovalOwner = zeroApprovalOwner(); return d }()},
+		{name: "missing traces", deps: func() governancebiz.Dependencies { d := base; d.AutoGovernanceTraces = nil; return d }()},
+		{name: "missing event hub", deps: func() governancebiz.Dependencies { d := base; d.EventHub = nil; return d }()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,26 +111,34 @@ func TestModuleListTracesCommandUsesRepositoryQueryContract(t *testing.T) {
 		}
 	})
 
-	response, err := sendGovernanceTestCommand(ctx, rawHub, governanceevents.TopicGovernanceAutoCommandListTraces, governanceevents.ListAutoGovernanceTracesCommand{
-		Query: workorchquerycontract.AutoGovernanceTraceQuery{
-			WorkspaceID: "ws-governance-owner-a",
-			RunID:       "run-governance-owner-a",
-			ItemType:    "decision",
-			Status:      "resolved",
-			Limit:       10,
-		},
+	views, err := workorchdeps.ResolveDisplayReadViews(rawHub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Governance == nil {
+		t.Fatalf("ResolveDisplayReadViews err=%v views=%+v", err, views)
+	}
+	items, err := views.Governance.ListAutoGovernanceTraces(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
+		WorkspaceID: "ws-governance-owner-a",
+		RunID:       "run-governance-owner-a",
+		ItemType:    "decision",
+		Status:      "resolved",
+		Limit:       10,
 	})
 	if err != nil {
 		t.Fatalf("list traces err = %v, want response", err)
 	}
-	items := response.Traces
 	if len(items) != 1 || items[0].ID != "trace-owner-a" {
-		t.Fatalf("items = %+v, want scoped governance trace", response.Traces)
+		t.Fatalf("items = %+v, want scoped governance trace", items)
 	}
 }
 
-func governanceModuleContractDependencies() governancebiz.EventDependencies {
-	return governancebiz.EventDependencies{
+func zeroDecisionOwner() (ret repository.DecisionOwnerRepositories) { return ret }
+func zeroApprovalOwner() (ret repository.ApprovalOwnerRepositories) { return ret }
+
+func governanceModuleContractDependencies() governancebiz.Dependencies {
+	decRepos := memory.NewDecisionOwnerRepositorySet()
+	appRepos := memory.NewApprovalOwnerRepositorySet()
+	return governancebiz.Dependencies{
+		DecisionOwner:        decRepos.OwnerRepositories(),
+		ApprovalOwner:        appRepos.OwnerRepositories(),
 		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
 		EventHub:             magicevent.NewHub(16),
 		LoadConfig: func() (workorchconfig.Config, error) {

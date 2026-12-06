@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/startuppreparation"

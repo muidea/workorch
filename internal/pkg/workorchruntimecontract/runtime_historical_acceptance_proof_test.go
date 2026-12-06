@@ -136,16 +136,21 @@ func historicalAcceptanceProofFixture(t *testing.T) RuntimeLineageAssertionSourc
 		Transaction: AuthorityTransaction{FocusID: ordinary.ID, DefinitionRevision: sources.Definition.Revision, AuthoritySnapshotID: fact.AuthoritySnapshotID}, CoverageBindings: ordinary.CoverageEvidenceBindings,
 		Candidate: RuntimeCandidate{Validation: &ValidationCandidate{Operations: []ValidationOperation{{Operation: operation}}}}, CompletedOperationIDs: []string{operation.ID}, OperationExecutions: []RuntimeOperationExecutionRecord{execution}})
 	cutoff := fact.Revision
-	observation := RuntimeEvidenceApplicabilityObservation{Request: (RuntimeEvidenceApplicabilityRequest{ProtocolRef: RuntimeEvidenceApplicabilityObservationV1, IssuedAtStateRevision: 10, EvidenceRevision: cutoff,
-		SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), SourceReceiptHash: StableRuntimeOperationReceiptHash(receipt), DispatchID: fact.DispatchID, OperationID: fact.OperationID}).WithID(), RecordedAtStateRevision: 11, CurrentDependencies: &dependencies}
-	sources.Facts.EvidenceApplicabilityObservations = []RuntimeEvidenceApplicabilityObservation{observation}
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&sources.Facts, RuntimeEvidenceApplicabilityEventObservation{
+		Request: (RuntimeEvidenceApplicabilityRequest{ProtocolRef: RuntimeEvidenceApplicabilityObservationV1, IssuedAtStateRevision: 10, EvidenceRevision: cutoff,
+			SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), SourceReceiptHash: StableRuntimeOperationReceiptHash(receipt), DispatchID: fact.DispatchID, OperationID: fact.OperationID}).WithID(),
+		RecordedAtStateRevision: 11,
+		CurrentDependencies:     &dependencies,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	identity := RuntimeEquivalentAuthorityInputIdentity{DefinitionRevision: sources.Definition.Revision, FocusHash: StableRuntimeAuthorityFocusHash(ordinary), EvidenceRevision: cutoff, CapabilityStateHash: "original-capabilities",
-		CatalogRevisionHash: StableRuntimeOperationAdmissibilityCatalogRevisionHash(nil), ApplicabilityObservationHash: StableRuntimeEvidenceApplicabilitySemanticHash(sources.Facts.EvidenceApplicabilityObservations)}
+		CatalogRevisionHash: StableRuntimeOperationAdmissibilityCatalogRevisionHash(nil), ApplicabilityObservationHash: StableRuntimeEvidenceApplicabilitySemanticHash(sources.Facts.EvidenceApplicabilityDependencyPool, sources.Facts.EvidenceApplicabilityObservations)}
 	assessment := RuntimeDispatchRecord{ID: "original-assessment", WorkspaceID: sources.Facts.WorkspaceID, RunID: sources.Facts.RunID, State: RuntimeDispatchStateCommitted,
 		Transaction: AuthorityTransaction{State: ConvergenceStateNeedAssessment, FocusID: ordinary.ID, DefinitionRevision: sources.Definition.Revision, EvidenceRevision: cutoff, AuthorityInputID: StableRuntimeEquivalentAuthorityInputID(identity)},
 		Candidate:   RuntimeCandidate{Assessment: &AssessmentCandidate{FocusID: ordinary.ID, CoverageWorkItemIDs: []common.CoverageWorkItemID{current.ID}}}, CoverageBindings: ordinary.CoverageEvidenceBindings,
 		AssessmentAuthorityInput: &RuntimeAssessmentAuthorityInput{AuthorityInput: identity, Purpose: RuntimeAssessmentPurposeDefinitionProof, SourceSliceID: current.SliceID, SourceScope: current.SourceScope, SourceID: current.SourceID, SourceText: current.TargetText,
-			Focus: ordinary, ApplicabilityObservationCount: len(sources.Facts.EvidenceApplicabilityObservations), ApplicabilityObservationPrefixHash: StableRuntimeEvidenceApplicabilityPrefixHash(sources.Facts.EvidenceApplicabilityObservations)}}
+			Focus: ordinary, ApplicabilityObservationCount: len(sources.Facts.EvidenceApplicabilityObservations), ApplicabilityObservationPrefixHash: StableRuntimeEvidenceApplicabilityPrefixHash(sources.Facts.EvidenceApplicabilityDependencyPool, sources.Facts.EvidenceApplicabilityObservations)}}
 	adjudication, err := DeriveRuntimeAssessmentAdjudication(assessment, sources.Facts, sources.Completed, nil, sources)
 	if err != nil || adjudication.Disposition != AssessmentDispositionSatisfied {
 		t.Fatalf("original ordinary adjudication: %v %+v", err, adjudication)
@@ -321,8 +326,8 @@ func TestHistoricalAcceptanceRejectsLocallyConsistentObservationWithoutOriginalS
 				sources.Facts.EvidenceApplicabilityObservations[0].Request = sources.Facts.EvidenceApplicabilityObservations[0].Request.WithID()
 			}
 			prefix := sources.Facts.EvidenceApplicabilityObservations[:authority.ApplicabilityObservationCount]
-			authority.ApplicabilityObservationPrefixHash = StableRuntimeEvidenceApplicabilityPrefixHash(prefix)
-			authority.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(prefix)
+			authority.ApplicabilityObservationPrefixHash = StableRuntimeEvidenceApplicabilityPrefixHash(sources.Facts.EvidenceApplicabilityDependencyPool, prefix)
+			authority.AuthorityInput.ApplicabilityObservationHash = StableRuntimeEvidenceApplicabilitySemanticHash(sources.Facts.EvidenceApplicabilityDependencyPool, prefix)
 			dispatch.Transaction.AuthorityInputID = StableRuntimeEquivalentAuthorityInputID(authority.AuthorityInput)
 			// Recompute both adjudication ledgers: local hashes are consistent,
 			// but cannot manufacture the original receipt/prefix/generation.

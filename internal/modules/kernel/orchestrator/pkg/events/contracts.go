@@ -5,13 +5,7 @@ import "github.com/muidea/workorch/internal/pkg/eventcontract"
 func Contracts() []eventcontract.Contract {
 	ret := []eventcontract.Contract{}
 	ret = append(ret, eventcontract.Build("orchestrator", eventcontract.CommandClassRead, eventcontract.LanePolicyQuery,
-		TopicOrchestratorCommandListToolCallsByRun,
-		TopicOrchestratorCommandListPatchesByRun,
-		TopicOrchestratorCommandListValidationResultsByRun,
-		TopicOrchestratorCommandListCoverageWorkItemsByRun,
-		TopicOrchestratorCommandListArtifactContinuationsByRun,
 		TopicOrchestratorQueryRuntimeOperationReceipt,
-		TopicOrchestratorQueryRuntimeValidationOutput,
 	)...)
 	ret = append(ret, eventcontract.Build("orchestrator", eventcontract.CommandClassWrite, eventcontract.LanePolicyState,
 		TopicOrchestratorCommandBeginWorkspaceRuntimeQuiescence,
@@ -32,10 +26,7 @@ func Contracts() []eventcontract.Contract {
 		TopicOrchestratorRuntimeDriveObserved,
 	)...)
 	ret = eventcontract.Annotate(ret, eventcontract.RuntimeMetadata(eventcontract.CommandClassRead, eventcontract.StateMachineSM4, eventcontract.ScopePolicyWorkspaceRun, eventcontract.IdentityPolicyRuntimeAuthority, true),
-		TopicOrchestratorCommandListToolCallsByRun, TopicOrchestratorCommandListPatchesByRun,
-		TopicOrchestratorCommandListValidationResultsByRun, TopicOrchestratorCommandListCoverageWorkItemsByRun,
-		TopicOrchestratorCommandListArtifactContinuationsByRun, TopicOrchestratorQueryRuntimeOperationReceipt,
-		TopicOrchestratorQueryRuntimeValidationOutput,
+		TopicOrchestratorQueryRuntimeOperationReceipt,
 	)
 	ret = eventcontract.Annotate(ret, eventcontract.RuntimeMetadata(eventcontract.CommandClassWrite, eventcontract.StateMachineSM2, eventcontract.ScopePolicyWorkspaceRun, eventcontract.IdentityPolicyRuntimeAuthority, true),
 		TopicOrchestratorCommitRuntimeGovernanceTicket, TopicOrchestratorCommitRuntimeGovernanceApproval,

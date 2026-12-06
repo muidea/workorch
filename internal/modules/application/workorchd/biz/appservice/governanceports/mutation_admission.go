@@ -8,8 +8,7 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -17,7 +16,7 @@ import (
 // the concrete Decision-owner resource with the Workspace owner's canonical
 // active Run and the Run owner's exact blocker reference before any Decision
 // mutation command is published.
-func admitDecisionMutation(ctx context.Context, hub magicevent.Hub, ticket *decisionmodel.Ticket, scope common.WorkspaceID) error {
+func admitDecisionMutation(ctx context.Context, hub magicevent.Hub, ticket *governancemodel.Ticket, scope common.WorkspaceID) error {
 	if ticket == nil || ticket.ID == "" || ticket.WorkspaceID == "" || ticket.RunID == "" {
 		return governanceMutationConflict("decision", "", "resource scope is incomplete")
 	}
@@ -50,7 +49,7 @@ func admitDecisionMutation(ctx context.Context, hub magicevent.Hub, ticket *deci
 // admitApprovalMutation is the Approval counterpart of
 // admitDecisionMutation. It performs owner reads only and cannot transition
 // Workspace, Run, Decision, or Approval state.
-func admitApprovalMutation(ctx context.Context, hub magicevent.Hub, item *approvalmodel.Approval, requestedAction string, scope common.WorkspaceID) error {
+func admitApprovalMutation(ctx context.Context, hub magicevent.Hub, item *governancemodel.Approval, requestedAction string, scope common.WorkspaceID) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" {
 		return governanceMutationConflict("approval", "", "resource scope is incomplete")
 	}
@@ -115,7 +114,7 @@ type runGovernanceAdmission struct {
 	BlockingApprovalID common.ApprovalID
 }
 
-func definitionDecisionUsesDedicatedAdmission(ticket *decisionmodel.Ticket) bool {
+func definitionDecisionUsesDedicatedAdmission(ticket *governancemodel.Ticket) bool {
 	return ticket != nil && (ticket.DefinitionClarification != nil || ticket.IsContractChange())
 }
 

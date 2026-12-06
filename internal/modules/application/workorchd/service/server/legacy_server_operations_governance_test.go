@@ -7,7 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // Decision/approval adapters are the governance ingress/query slice. A
@@ -23,7 +22,7 @@ func (s *serverState) configureGovernanceOperations(session *runtimecore.Session
 		})
 		return ret, err
 	}
-	s.listDecisionPage = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
+	s.listDecisionPage = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
 		var ret appmodelcore.DecisionPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
@@ -68,7 +67,7 @@ func (s *serverState) configureGovernanceOperations(session *runtimecore.Session
 		})
 		return ret, err
 	}
-	s.listApprovalPage = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
+	s.listApprovalPage = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
 		var ret appmodelcore.ApprovalPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error

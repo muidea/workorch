@@ -5,31 +5,45 @@ import (
 	"errors"
 	"testing"
 
-	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubResultContentReadView struct {
+	workorchprojectioncontract.ResultReadView
+	readFn func(context.Context, common.WorkspaceID, common.RunID, string) (workorchprojectioncontract.ArtifactContentRead, error)
+}
+
+func (s stubResultContentReadView) ReadArtifactContent(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, uri string) (workorchprojectioncontract.ArtifactContentRead, error) {
+	return s.readFn(ctx, workspaceID, runID, uri)
+}
 
 func TestReadArtifactUsesResultOwnerContentCommandWithURIWorkspaceScope(t *testing.T) {
 	rawHub := magicevent.NewHub(8)
 	defer rawHub.Terminate(context.Background())
-	var captured resultevents.ReadArtifactContentCommand
 	var capturedWorkspace common.WorkspaceID
-	observer := magicevent.NewSimpleObserver(resultevents.CommandDestination, rawHub)
-	observer.Subscribe(resultevents.TopicArtifactCommandReadContent, func(event magicevent.Event, result magicevent.Result) {
-		captured, _ = event.Data().(resultevents.ReadArtifactContentCommand)
-		capturedWorkspace = common.RuntimeWorkspaceIDFromContext(event.Context())
-		result.Set(nil, &cd.Error{Code: cd.NotFound, Message: common.ErrNotFound.Error(), Cause: common.ErrNotFound})
+	var capturedArgWorkspace common.WorkspaceID
+	var capturedRun common.RunID
+	var capturedURI string
+	workorchdeps.RegisterResultReadView(rawHub, stubResultContentReadView{
+		readFn: func(readCtx context.Context, workspaceID common.WorkspaceID, runID common.RunID, uri string) (workorchprojectioncontract.ArtifactContentRead, error) {
+			capturedWorkspace = common.RuntimeWorkspaceIDFromContext(readCtx)
+			capturedArgWorkspace = workspaceID
+			capturedRun = runID
+			capturedURI = uri
+			return workorchprojectioncontract.ArtifactContentRead{}, common.ErrNotFound
+		},
 	})
-	defer observer.Unsubscribe(resultevents.TopicArtifactCommandReadContent)
+	defer workorchdeps.UnregisterResultReadView(rawHub)
 
 	reader := NewReader(rawHub)
 	_, err := reader.ReadArtifact(context.Background(), "workorch://workspaces/ws-artifact-scope/artifacts/run-001/result-summary.txt")
 	if !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("ReadArtifact err = %v, want not found after scoped owner list", err)
 	}
-	if capturedWorkspace != "ws-artifact-scope" || captured.WorkspaceID != "ws-artifact-scope" || captured.RunID != "run-001" || captured.URI == "" {
-		t.Fatalf("captured scope = workspace:%q run:%q, want URI workspace/run", capturedWorkspace, captured.RunID)
+	if capturedWorkspace != "ws-artifact-scope" || capturedArgWorkspace != "ws-artifact-scope" || capturedRun != "run-001" || capturedURI == "" {
+		t.Fatalf("captured scope = workspace:%q arg:%q run:%q, want URI workspace/run", capturedWorkspace, capturedArgWorkspace, capturedRun)
 	}
 }

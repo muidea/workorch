@@ -4,15 +4,15 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func MemoryRecallTraceOwnerQuery(query workorchquerycontract.MemoryRecallTraceQuery) workorchquerycontract.MemoryRecallTraceQuery {
+func MemoryRecallTraceOwnerQuery(query workorchprojectioncontract.MemoryRecallTraceQuery) workorchprojectioncontract.MemoryRecallTraceQuery {
 	return query.Normalized()
 }
 
-func RunMemoryRecallTraceOwnerQuery(workspaceID common.WorkspaceID, runID common.RunID) workorchquerycontract.MemoryRecallTraceQuery {
-	return workorchquerycontract.MemoryRecallTraceQuery{
+func RunMemoryRecallTraceOwnerQuery(workspaceID common.WorkspaceID, runID common.RunID) workorchprojectioncontract.MemoryRecallTraceQuery {
+	return workorchprojectioncontract.MemoryRecallTraceQuery{
 		WorkspaceID: common.WorkspaceID(strings.TrimSpace(string(workspaceID))),
 		RunID:       common.RunID(strings.TrimSpace(string(runID))),
 	}

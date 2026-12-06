@@ -12,7 +12,6 @@ import (
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -187,9 +186,9 @@ func TestRuntimeOperationReceiptQueryAndCommitRespectWorkspaceRetirementReadFenc
 	ctx := context.Background()
 	fixture := runtimeReceiptSourceFixtures()[0]
 	owner, repository, operationID := runtimeReceiptSourceTestOwner(t, fixture)
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: "workspace-receipt-source", DeletionID: "deletion-receipt-source", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent/receipt-source",
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent/receipt-source",
 		RunDrainingRevision: 1,
 	}
 	deletion, err := reduceWorkspaceDeletionInternalEvent(nil, workspaceDeletionInternalEvent{

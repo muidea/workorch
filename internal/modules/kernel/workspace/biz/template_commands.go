@@ -40,45 +40,6 @@ func (m *Biz) executeWorkspaceTemplateCommand(ctx context.Context, ev magicevent
 			return workspaceCommandResponse{}, err
 		}
 		return workspaceCommandResponse{Template: workspaceTemplateFromRepository(item)}, nil
-	case workspaceevents.TopicWorkspaceTemplateCommandGet:
-		cmd, ok := ev.Data().(workspaceevents.GetWorkspaceTemplateCommand)
-		if !ok || cmd.TemplateID == "" || m.templates == nil {
-			return workspaceCommandResponse{}, common.ErrInvalidArgument
-		}
-		item, err := m.resolvedTemplate(ctx, cmd.TemplateID)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		dto := workspaceTemplateFromRepository(item)
-		builtin, err := builtinWorkspaceTemplateByID(item.ID)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		dto.Builtin = builtin != nil
-		return workspaceCommandResponse{Template: dto}, nil
-	case workspaceevents.TopicWorkspaceTemplateCommandList:
-		if _, ok := ev.Data().(workspaceevents.ListWorkspaceTemplatesCommand); !ok || m.templates == nil {
-			return workspaceCommandResponse{}, common.ErrInvalidArgument
-		}
-		items, err := m.currentWorkspaceTemplates(ctx)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		ret := make([]*workspaceevents.WorkspaceTemplate, 0, len(items))
-		for _, item := range items {
-			effective, err := m.resolvedTemplate(ctx, item.ID)
-			if err != nil {
-				return workspaceCommandResponse{}, err
-			}
-			dto := workspaceTemplateFromRepository(effective)
-			builtin, err := builtinWorkspaceTemplateByID(item.ID)
-			if err != nil {
-				return workspaceCommandResponse{}, err
-			}
-			dto.Builtin = builtin != nil
-			ret = append(ret, dto)
-		}
-		return workspaceCommandResponse{Templates: ret}, nil
 	case workspaceevents.TopicWorkspaceTemplateCommandUpdate:
 		cmd, ok := ev.Data().(workspaceevents.UpdateWorkspaceTemplateCommand)
 		if !ok || m.templates == nil {
@@ -136,6 +97,36 @@ func (m *Biz) executeWorkspaceTemplateCommand(ctx context.Context, ev magicevent
 	default:
 		return workspaceCommandResponse{}, common.ErrInvalidArgument
 	}
+}
+
+func (m *Biz) resolvedTemplateEventDTO(ctx context.Context, templateID string) (*workspaceevents.WorkspaceTemplate, error) {
+	item, err := m.resolvedTemplate(ctx, templateID)
+	if err != nil {
+		return nil, err
+	}
+	dto := workspaceTemplateFromRepository(item)
+	builtin, err := builtinWorkspaceTemplateByID(item.ID)
+	if err != nil {
+		return nil, err
+	}
+	dto.Builtin = builtin != nil
+	return dto, nil
+}
+
+func (m *Biz) listResolvedTemplateEventDTOs(ctx context.Context) ([]*workspaceevents.WorkspaceTemplate, error) {
+	items, err := m.currentWorkspaceTemplates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ret := make([]*workspaceevents.WorkspaceTemplate, 0, len(items))
+	for _, item := range items {
+		dto, err := m.resolvedTemplateEventDTO(ctx, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		ret = append(ret, dto)
+	}
+	return ret, nil
 }
 
 func workspaceTemplateFromCommand(cmd workspaceevents.CreateWorkspaceTemplateCommand) (*workspacemodel.WorkspaceTemplate, error) {

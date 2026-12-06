@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
@@ -473,7 +473,7 @@ func assertMetricsAvailable(t *testing.T, metricsURL string) {
 
 func createAuthoringWorkspace(t *testing.T, endpoint string, title string) string {
 	t.Helper()
-	request := workorchmanagementcontract.DefinitionAuthoringCreate{RequestID: "server-mode-create", Title: title, TemplateID: "software-dev", DeliverableDirectory: filepath.Join(t.TempDir(), "project"), Input: workorchmanagementcontract.DefinitionAuthoringInput{GoalText: "验证服务创建期持久创作"}}
+	request := workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "server-mode-create", Title: title, TemplateID: "software-dev", DeliverableDirectory: filepath.Join(t.TempDir(), "project"), Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "验证服务创建期持久创作"}}
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func createAuthoringWorkspace(t *testing.T, endpoint string, title string) strin
 		t.Fatalf("create authoring status = %d, want 201, body = %s", resp.StatusCode, strings.TrimSpace(string(responseBody)))
 	}
 	var payload struct {
-		Authoring workorchmanagementcontract.DefinitionAuthoringView `json:"authoring"`
+		Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func seedBlockedApprovalRunForProcess(t *testing.T, dataRoot string, workspaceID
 	}); err != nil {
 		t.Fatalf("seed approval step: %v", err)
 	}
-	if err := approvalRepo.Create(ctx, &approvalmodel.Approval{
+	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: common.WorkspaceID(workspaceID),
 		RunID:       common.RunID(runID),

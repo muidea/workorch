@@ -43,7 +43,7 @@ func TestRuntimeAssessmentAdjudicationMissingAuthorityPreservesPriorErrors(t *te
 			checked++
 			dispatch.AssessmentAuthorityInput = nil
 			for arm := range 3 {
-				d := cloneRuntimeDispatchRecordRaw(dispatch)
+				d := genCloneRuntimeDispatchRecord(dispatch)
 				switch arm {
 				case 0:
 					d.AssessmentAdjudication = nil

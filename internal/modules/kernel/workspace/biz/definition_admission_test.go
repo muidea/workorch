@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	definitionadmission "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/definitionadmission"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -88,7 +88,7 @@ func testClarificationResolutionFact(t *testing.T, prior workspaceevents.Definit
 
 type definitionAdmissionProvenanceLedger struct {
 	mu    sync.Mutex
-	facts map[common.TicketID]decisionevents.QueryWorkspaceDefinitionClarificationFactResult
+	facts map[common.TicketID]governanceevents.QueryWorkspaceDefinitionClarificationFactResult
 }
 
 func newDefinitionAdmissionProvenanceTestBiz(t *testing.T, workspaces *memoryrepo.WorkspaceRepository) (*Biz, *definitionAdmissionProvenanceLedger) {
@@ -100,24 +100,24 @@ func newDefinitionAdmissionProvenanceTestBiz(t *testing.T, workspaces *memoryrep
 	if err != nil {
 		t.Fatal(err)
 	}
-	ledger := &definitionAdmissionProvenanceLedger{facts: map[common.TicketID]decisionevents.QueryWorkspaceDefinitionClarificationFactResult{}}
-	observer := magicevent.NewSimpleObserver(decisionevents.CommandDestination, hub)
-	observer.Subscribe(decisionevents.TopicQueryWorkspaceDefinitionClarificationFact, func(event magicevent.Event, result magicevent.Result) {
-		query, ok := event.Data().(decisionevents.QueryWorkspaceDefinitionClarificationFactCommand)
+	ledger := &definitionAdmissionProvenanceLedger{facts: map[common.TicketID]governanceevents.QueryWorkspaceDefinitionClarificationFactResult{}}
+	observer := magicevent.NewSimpleObserver(governanceevents.CommandDestination, hub)
+	observer.Subscribe(governanceevents.TopicQueryWorkspaceDefinitionClarificationFact, func(event magicevent.Event, result magicevent.Result) {
+		query, ok := event.Data().(governanceevents.QueryWorkspaceDefinitionClarificationFactCommand)
 		if !ok {
-			result.Set(decisionevents.QueryWorkspaceDefinitionClarificationFactResult{}, nil)
+			result.Set(governanceevents.QueryWorkspaceDefinitionClarificationFactResult{}, nil)
 			return
 		}
 		ledger.mu.Lock()
 		response, found := ledger.facts[query.TicketID]
 		ledger.mu.Unlock()
 		if !found {
-			response = decisionevents.QueryWorkspaceDefinitionClarificationFactResult{Found: false}
+			response = governanceevents.QueryWorkspaceDefinitionClarificationFactResult{Found: false}
 		}
 		result.Set(response.Normalized(), nil)
 	})
 	t.Cleanup(func() {
-		observer.Unsubscribe(decisionevents.TopicQueryWorkspaceDefinitionClarificationFact)
+		observer.Unsubscribe(governanceevents.TopicQueryWorkspaceDefinitionClarificationFact)
 		owner.Teardown(context.Background())
 		hub.Terminate(context.Background())
 	})
@@ -131,7 +131,7 @@ func (l *definitionAdmissionProvenanceLedger) persistTicket(fact workspaceevents
 		OpenBindingHash: fact.TicketBinding.ClarificationRequestBindingHash,
 	}
 	l.mu.Lock()
-	l.facts[fact.RequestIdentity.TicketID] = decisionevents.QueryWorkspaceDefinitionClarificationFactResult{
+	l.facts[fact.RequestIdentity.TicketID] = governanceevents.QueryWorkspaceDefinitionClarificationFactResult{
 		Found: true, Ticket: &record,
 	}
 	l.mu.Unlock()

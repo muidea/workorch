@@ -16,53 +16,46 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	approvalcommon "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/common"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	memorycommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/common"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
-	memorycommon "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/common"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacecommon "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/common"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorcheventrecordcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 // Biz is the Eventstream Block lifecycle owner. Repository-facing operations
 // remain private; callers interact only through concrete pkg/events contracts.
 type Biz struct {
 	basebiz.Base
-	repo               repository.EventRecordRepository
-	workspaceDeletions repository.EventStreamWorkspaceDeletionRepository
-	workspacePurger    repository.EventStreamWorkspacePurger
-	subscriptions      []ownerSubscription
-	started            bool
-	lifecycle          basebiz.Lifecycle
-	shutdownMu         sync.Mutex
-	releasing          bool
-	released           bool
-	appendMu           sync.Mutex
-	revisions          map[common.WorkspaceID]int64
+	repo          repository.EventRecordRepository
+	subscriptions []ownerSubscription
+	started       bool
+	lifecycle     basebiz.Lifecycle
+	shutdownMu    sync.Mutex
+	releasing     bool
+	released      bool
+	appendMu      sync.Mutex
+	revisions     map[common.WorkspaceID]int64
 }
 
 // Dependencies are the EventStream owner's construction inputs. Keeping this
@@ -79,13 +72,11 @@ const (
 	stableRunNotificationRecordIDPrefix = "run-notification/"
 	stableMemoryRecallRecordIDPrefix    = "memory-recall-notification/"
 	stableLLMUsageRecordIDPrefix        = "llm-usage-notification/"
-	applicationCommandSource            = "application/workorchd"
 )
 
 func New(deps Dependencies) *Biz {
 	return &Biz{
 		Base: basebiz.New(modulecommon.ModuleID, deps.EventHub, deps.BackgroundRoutine), repo: deps.OwnerRepositories.EventRecords(),
-		workspaceDeletions: deps.OwnerRepositories.WorkspaceDeletions(), workspacePurger: deps.OwnerRepositories.WorkspacePurger(),
 	}
 }
 
@@ -97,24 +88,16 @@ func (s *Biz) highWatermarks(ctx context.Context, workspaceIDs []common.Workspac
 	if err != nil {
 		return nil, err
 	}
-	if s.repo == nil || s.workspaceDeletions == nil {
+	if s.repo == nil {
 		return nil, common.ErrInvalidArgument
 	}
 	revisions := map[common.WorkspaceID]int64{}
 	for _, workspaceID := range command.WorkspaceIDs {
-		hidden, err := s.workspaceDeletionHidden(ctx, workspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			revisions[workspaceID] = 0
-			continue
-		}
 		bound, err := common.BindRuntimeWorkspaceContext(ctx, workspaceID)
 		if err != nil {
 			return nil, err
 		}
-		items, err := s.repo.List(bound, workorchquerycontract.EventRecordQuery{WorkspaceID: workspaceID, Limit: 1})
+		items, err := s.repo.List(bound, workorchprojectioncontract.EventRecordQuery{WorkspaceID: workspaceID, Limit: 1})
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +116,7 @@ func (s *Biz) highWatermarks(ctx context.Context, workspaceIDs []common.Workspac
 }
 
 func (s *Biz) Start() error {
-	if s == nil || s.repo == nil || s.workspaceDeletions == nil || s.workspacePurger == nil || s.EventHub() == nil {
+	if s == nil || s.repo == nil || s.EventHub() == nil {
 		return common.ErrInvalidArgument
 	}
 	leave, err := s.enterOwner(false)
@@ -158,10 +141,6 @@ func (s *Biz) Start() error {
 		}
 	}
 	topics := []string{
-		eventstreamevents.TopicEventStreamCommandList,
-		eventstreamevents.TopicEventStreamCommandHighWatermarks,
-		eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion,
-		eventstreamevents.TopicEventStreamCommandPurgeWorkspace,
 		eventstreamevents.TopicEventStreamCommandRecordApprovalResolution,
 	}
 	for _, topic := range topics {
@@ -169,6 +148,7 @@ func (s *Biz) Start() error {
 			return err
 		}
 	}
+	workorchdeps.RegisterEventStreamReadView(s.EventHub(), s.ReadView())
 	s.started = true
 	return nil
 }
@@ -189,16 +169,11 @@ func (s *Biz) handleCommand(ev magicevent.Event, result magicevent.Result) {
 		result.Set(response, nil)
 		return
 	}
-	response, err := s.executeCommand(ev)
-	if err != nil {
-		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})
-		return
-	}
-	result.Set(response, nil)
+	result.Set(nil, &cd.Error{Code: cd.IllegalParam, Message: common.ErrInvalidArgument.Error(), Cause: common.ErrInvalidArgument})
 }
 
 func (s *Biz) executeRecordApprovalResolution(ev magicevent.Event) (eventstreamevents.RecordApprovalResolutionResult, error) {
-	if s == nil || s.repo == nil || ev == nil || ev.Source() != approvalcommon.ModuleID {
+	if s == nil || s.repo == nil || ev == nil || ev.Source() != governancecommon.ModuleID {
 		return eventstreamevents.RecordApprovalResolutionResult{}, common.ErrInvalidArgument
 	}
 	command, ok := ev.Data().(eventstreamevents.RecordApprovalResolutionCommand)
@@ -206,18 +181,18 @@ func (s *Biz) executeRecordApprovalResolution(ev magicevent.Event) (eventstreame
 		return eventstreamevents.RecordApprovalResolutionResult{}, common.ErrInvalidArgument
 	}
 	fact := command.Data
-	data := approvalevents.ApprovalChangedData{
+	data := governanceevents.ApprovalChangedData{
 		NotificationID: fact.NotificationID, ResolutionID: fact.ResolutionID, ApprovalID: fact.ApprovalID,
 		WorkspaceID: fact.WorkspaceID, RunID: fact.RunID, StepID: fact.StepID, Reason: fact.Reason, Action: fact.Action,
 		Context: append([]workorcheventpayload.Field(nil), fact.Context...), ResolutionContext: append([]workorcheventpayload.Field(nil), fact.ResolutionContext...),
-		Principal: approvalmodel.ApprovalResolutionPrincipal{Kind: approvalmodel.ApprovalResolutionPrincipalKind(fact.PrincipalKind), SubjectID: fact.PrincipalSubjectID},
+		Principal: governancemodel.ApprovalResolutionPrincipal{Kind: governancemodel.ApprovalResolutionPrincipalKind(fact.PrincipalKind), SubjectID: fact.PrincipalSubjectID},
 		State:     fact.State,
 	}
 	ctx, err := common.BindRuntimeWorkspaceContext(ev.Context(), data.WorkspaceID)
 	if err != nil {
 		return eventstreamevents.RecordApprovalResolutionResult{}, err
 	}
-	record := approvalRecord(approvalevents.TopicApprovalResolved, data)
+	record := approvalRecord(governanceevents.TopicApprovalResolved, data)
 	if err := s.appendRecord(ctx, record); err != nil {
 		if !errors.Is(err, common.ErrConflict) || !s.samePersistedApprovalResolution(ctx, record) {
 			return eventstreamevents.RecordApprovalResolutionResult{}, err
@@ -240,80 +215,6 @@ func (s *Biz) samePersistedApprovalResolution(ctx context.Context, expected *eve
 	return current.ID == expected.ID && current.Topic == expected.Topic && current.SourceModule == expected.SourceModule &&
 		current.SubjectType == expected.SubjectType && current.SubjectID == expected.SubjectID && current.WorkspaceID == expected.WorkspaceID &&
 		current.RunID == expected.RunID && current.StepID == expected.StepID && current.Payload.Equal(expected.Payload)
-}
-
-func (s *Biz) executeCommand(ev magicevent.Event) (any, error) {
-	if s == nil || s.repo == nil || ev == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	switch ev.ID() {
-	case eventstreamevents.TopicEventStreamCommandList:
-		if ev.Source() != applicationCommandSource {
-			return eventstreamevents.ListEventsResult{}, common.ErrInvalidArgument
-		}
-		cmd, ok := ev.Data().(eventstreamevents.ListEventsCommand)
-		if !ok {
-			return nil, common.ErrInvalidArgument
-		}
-		ownerQuery, err := cmd.Query.Normalized()
-		if err != nil {
-			return nil, err
-		}
-		query := repositoryEventRecordQuery(ownerQuery)
-		ctx := ev.Context()
-		if query.WorkspaceID != "" {
-			var err error
-			ctx, err = common.BindRuntimeWorkspaceContext(ctx, query.WorkspaceID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		items, err := s.listEvents(ctx, query)
-		if err != nil {
-			return nil, err
-		}
-		data := make([]eventstreamevents.EventRecordData, 0, len(items))
-		for _, item := range items {
-			converted, convertErr := eventstreamevents.EventRecordDataFromModel(item)
-			if convertErr != nil {
-				return nil, convertErr
-			}
-			data = append(data, converted)
-		}
-		return eventstreamevents.ListEventsResult{Events: data}, nil
-	case eventstreamevents.TopicEventStreamCommandHighWatermarks:
-		if ev.Source() != applicationCommandSource {
-			return eventstreamevents.HighWatermarksResult{}, common.ErrInvalidArgument
-		}
-		cmd, ok := ev.Data().(eventstreamevents.HighWatermarksCommand)
-		if !ok {
-			return nil, common.ErrInvalidArgument
-		}
-		normalized, err := cmd.Normalized()
-		if err != nil {
-			return nil, err
-		}
-		items, err := s.highWatermarks(ev.Context(), normalized.WorkspaceIDs)
-		response := eventstreamevents.HighWatermarksResult{HighWatermarks: items}
-		if err == nil {
-			err = response.ValidateFor(normalized)
-		}
-		return response, err
-	case eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion,
-		eventstreamevents.TopicEventStreamCommandPurgeWorkspace:
-		return s.executeWorkspaceDeletionCommand(ev.Context(), ev)
-	default:
-		return nil, common.ErrInvalidArgument
-	}
-}
-
-func repositoryEventRecordQuery(query eventstreamevents.EventQuery) workorchquerycontract.EventRecordQuery {
-	return workorchquerycontract.EventRecordQuery{
-		WorkspaceID: query.WorkspaceID, RunID: query.RunID, Topic: query.Topic,
-		ExcludeTopics: append([]string(nil), query.ExcludeTopics...), SubjectType: query.SubjectType, SubjectID: query.SubjectID,
-		CursorAfterID: query.CursorAfterID, OccurredAfter: query.OccurredAfter, OccurredBefore: query.OccurredBefore,
-		Limit: query.Limit, IncludePayload: query.IncludePayload,
-	}
 }
 
 func (s *Biz) subscribeMemoryNotifications() error {
@@ -510,13 +411,13 @@ func (s *Biz) subscribeApprovalNotifications() error {
 	}
 	const observerID = "/approval/consumers/blocks/eventstream"
 	topics := []string{
-		approvalevents.TopicApprovalResolved,
+		governanceevents.TopicApprovalResolved,
 	}
 	for _, topic := range topics {
 		topic := topic
 		if err := s.subscribeOwnerNotification(observerID, observerID, topic, func(event magicevent.Event, _ magicevent.Result) {
-			data, ok := event.Data().(approvalevents.ApprovalChangedData)
-			if !ok || event.Source() != approvalcommon.ModuleID || data.Validate() != nil {
+			data, ok := event.Data().(governanceevents.ApprovalChangedData)
+			if !ok || event.Source() != governancecommon.ModuleID || data.Validate() != nil {
 				s.finishRecordAppend(event, nil, common.ErrInvalidArgument)
 				return
 			}
@@ -534,13 +435,13 @@ func (s *Biz) subscribeDecisionNotifications() error {
 	}
 	const observerID = "/decision/consumers/blocks/eventstream"
 	changedTopics := []string{
-		decisionevents.TopicTicketCreated,
+		governanceevents.TopicTicketCreated,
 	}
 	for _, topic := range changedTopics {
 		topic := topic
 		if err := s.subscribeOwnerNotification(observerID, observerID, topic, func(event magicevent.Event, _ magicevent.Result) {
-			data, ok := event.Data().(decisionevents.TicketChangedData)
-			if !ok || event.Source() != decisioncommon.ModuleID || !validTicketCreatedData(data) {
+			data, ok := event.Data().(governanceevents.TicketChangedData)
+			if !ok || event.Source() != governancecommon.ModuleID || !validTicketCreatedData(data) {
 				s.finishRecordAppend(event, nil, common.ErrInvalidArgument)
 				return
 			}
@@ -549,12 +450,12 @@ func (s *Biz) subscribeDecisionNotifications() error {
 			return err
 		}
 	}
-	resolvedTopics := []string{decisionevents.TopicTicketResolved}
+	resolvedTopics := []string{governanceevents.TopicTicketResolved}
 	for _, topic := range resolvedTopics {
 		topic := topic
 		if err := s.subscribeOwnerNotification(observerID, observerID, topic, func(event magicevent.Event, _ magicevent.Result) {
-			data, ok := event.Data().(decisionevents.TicketResolvedData)
-			if !ok || event.Source() != decisioncommon.ModuleID || !validTicketResolvedData(data) {
+			data, ok := event.Data().(governanceevents.TicketResolvedData)
+			if !ok || event.Source() != governancecommon.ModuleID || !validTicketResolvedData(data) {
 				s.finishRecordAppend(event, nil, common.ErrInvalidArgument)
 				return
 			}
@@ -628,9 +529,9 @@ func validGovernanceData(data governanceevents.GovernanceData) bool {
 	return trace.ID != "" && trace.WorkspaceID != "" && trace.RunID != "" && strings.TrimSpace(trace.ItemType) != "" && strings.TrimSpace(trace.ItemID) != "" && strings.TrimSpace(string(trace.Status)) != ""
 }
 
-func validTicketChangedData(data decisionevents.TicketChangedData) bool {
+func validTicketChangedData(data governanceevents.TicketChangedData) bool {
 	// 提案登记未开放 created/resolved 交付合同，拒绝伪造普通通知。
-	if data.DecisionKind == decisionmodel.ContractChangeDecisionKind {
+	if data.DecisionKind == governancemodel.ContractChangeDecisionKind {
 		return false
 	}
 	if strings.TrimSpace(data.NotificationID) == "" || data.TicketID == "" || data.WorkspaceID == "" || data.State == "" {
@@ -644,12 +545,12 @@ func validTicketChangedData(data decisionevents.TicketChangedData) bool {
 	return data.RunID != ""
 }
 
-func validTicketCreatedData(data decisionevents.TicketChangedData) bool {
+func validTicketCreatedData(data governanceevents.TicketChangedData) bool {
 	return validTicketChangedData(data) &&
 		(data.DecisionKind != "workspace_definition_clarification" || data.State == common.DecisionTicketStateOpen)
 }
 
-func validTicketResolvedData(data decisionevents.TicketResolvedData) bool {
+func validTicketResolvedData(data governanceevents.TicketResolvedData) bool {
 	if strings.TrimSpace(data.NotificationID) == "" || !validTicketChangedData(data.Ticket) || data.ResolutionID == "" || strings.TrimSpace(data.ResolutionType) == "" {
 		return false
 	}
@@ -657,8 +558,8 @@ func validTicketResolvedData(data decisionevents.TicketResolvedData) bool {
 		return true
 	}
 	return data.Ticket.State == common.DecisionTicketStateResolved &&
-		(data.ResolutionType == decisionevents.DefinitionClarificationResolutionCandidateAdjusted ||
-			data.ResolutionType == decisionevents.DefinitionClarificationResolutionCandidateSuperseded) &&
+		(data.ResolutionType == governanceevents.DefinitionClarificationResolutionCandidateAdjusted ||
+			data.ResolutionType == governanceevents.DefinitionClarificationResolutionCandidateSuperseded) &&
 		data.NotificationID == fmt.Sprintf("decision-notification/resolved/%s/%s/%s", data.Ticket.WorkspaceID, data.Ticket.TicketID, data.ResolutionID) &&
 		data.ContinuationAction == "" && data.ResumeRunID == "" && data.SuccessorRunID == ""
 }
@@ -769,15 +670,6 @@ func (s *Biz) appendRecord(ctx context.Context, record *eventstreammodel.EventRe
 	}
 	s.appendMu.Lock()
 	defer s.appendMu.Unlock()
-	if record.WorkspaceID != "" {
-		hidden, err := s.workspaceDeletionHidden(ctx, record.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		if hidden {
-			return common.ErrNotFound
-		}
-	}
 	explicitID := record.ID != ""
 	if !explicitID {
 		record.ID = common.EventRecordID(fmt.Sprintf("evt-%d-%d", time.Now().UTC().UnixNano(), eventRecordIDSequence.Add(1)))
@@ -788,7 +680,7 @@ func (s *Biz) appendRecord(ctx context.Context, record *eventstreammodel.EventRe
 	if record.OccurredAt == "" {
 		record.OccurredAt = time.Now().UTC().Format(time.RFC3339Nano)
 	} else {
-		canonicalOccurredAt, err := workorcheventrecordcontract.CanonicalOccurredAt(record.OccurredAt)
+		canonicalOccurredAt, err := workorchprojectioncontract.CanonicalOccurredAt(record.OccurredAt)
 		if err != nil {
 			return err
 		}
@@ -844,7 +736,7 @@ func (s *Biz) appendWorkspaceRecord(ctx context.Context, record *eventstreammode
 		if err != nil {
 			return err
 		}
-		items, err := s.repo.List(scopedCtx, workorchquerycontract.EventRecordQuery{WorkspaceID: record.WorkspaceID, Limit: 1})
+		items, err := s.repo.List(scopedCtx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: record.WorkspaceID, Limit: 1})
 		if err != nil {
 			return err
 		}
@@ -871,10 +763,10 @@ func validateEventRecordForAppend(record *eventstreammodel.EventRecord) error {
 	return data.Validate()
 }
 
-func decisionTicketRecord(topic string, data decisionevents.TicketChangedData) *eventstreammodel.EventRecord {
+func decisionTicketRecord(topic string, data governanceevents.TicketChangedData) *eventstreammodel.EventRecord {
 	ret := &eventstreammodel.EventRecord{
 		Topic:        topic,
-		SourceModule: decisioncommon.ModuleID,
+		SourceModule: governancecommon.ModuleID,
 		SubjectType:  "decision_ticket",
 		SubjectID:    string(data.TicketID),
 		WorkspaceID:  data.WorkspaceID,
@@ -888,10 +780,10 @@ func decisionTicketRecord(topic string, data decisionevents.TicketChangedData) *
 	return ret
 }
 
-func approvalRecord(topic string, data approvalevents.ApprovalChangedData) *eventstreammodel.EventRecord {
+func approvalRecord(topic string, data governanceevents.ApprovalChangedData) *eventstreammodel.EventRecord {
 	ret := &eventstreammodel.EventRecord{
 		Topic:        topic,
-		SourceModule: approvalcommon.ModuleID,
+		SourceModule: governancecommon.ModuleID,
 		SubjectType:  "approval",
 		SubjectID:    string(data.ApprovalID),
 		WorkspaceID:  data.WorkspaceID,
@@ -1033,7 +925,7 @@ func memoryRecallRecord(source string, data memoryevents.MemoryRecallRecordedDat
 		Payload: (recordpayload.MemoryRecallPayloadData{
 			TraceID: data.TraceID, Stage: data.Stage, Source: data.Source, Policy: data.Policy, Status: data.Status,
 			ProviderID: data.ProviderID, Operation: data.Operation, RetrievedMemoryIDs: data.RetrievedMemoryIDs,
-			SelectionEvidence: workorchmemorycontract.CloneRecallSelectionEvidence(data.SelectionEvidence), Reason: data.Reason,
+			SelectionEvidence: workorchgovernancecontract.CloneRecallSelectionEvidence(data.SelectionEvidence), Reason: data.Reason,
 		}).EventPayload(),
 	}
 }
@@ -1109,10 +1001,10 @@ func stableNotificationRecordID(prefix, topic string, workspaceID common.Workspa
 	return common.EventRecordID(fmt.Sprintf("%s%x", prefix, digest))
 }
 
-func decisionResolvedRecord(topic string, data decisionevents.TicketResolvedData) *eventstreammodel.EventRecord {
+func decisionResolvedRecord(topic string, data governanceevents.TicketResolvedData) *eventstreammodel.EventRecord {
 	ret := &eventstreammodel.EventRecord{
 		Topic:        topic,
-		SourceModule: decisioncommon.ModuleID,
+		SourceModule: governancecommon.ModuleID,
 		SubjectType:  "decision_ticket",
 		SubjectID:    string(data.Ticket.TicketID),
 		WorkspaceID:  data.Ticket.WorkspaceID,
@@ -1167,47 +1059,9 @@ func (s *Biz) StopChecked(ctx context.Context) error {
 	return s.stopChecked(ctx)
 }
 
-func (s *Biz) listEvents(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
-	if s == nil || s.repo == nil || s.workspaceDeletions == nil {
+func (s *Biz) listEvents(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+	if s == nil || s.repo == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	if query.WorkspaceID != "" {
-		hidden, err := s.workspaceDeletionHidden(ctx, query.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if hidden {
-			return nil, nil
-		}
-	}
-	items, err := s.repo.List(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	if query.WorkspaceID != "" || len(items) == 0 {
-		return items, nil
-	}
-	visible := items[:0]
-	visibility := map[common.WorkspaceID]bool{}
-	for _, item := range items {
-		if item == nil || item.WorkspaceID == "" {
-			visible = append(visible, item)
-			continue
-		}
-		hidden, known := visibility[item.WorkspaceID]
-		if !known {
-			hidden, err = s.workspaceDeletionHidden(ctx, item.WorkspaceID)
-			if err != nil {
-				return nil, err
-			}
-			visibility[item.WorkspaceID] = hidden
-		}
-		if !hidden {
-			visible = append(visible, item)
-		}
-	}
-	if len(visible) == 0 {
-		return nil, nil
-	}
-	return visible, nil
+	return s.repo.List(ctx, query)
 }

@@ -12,7 +12,7 @@ import (
 
 func comparePreparationProduct(t testing.TB, p RuntimeValidationProofPreparation) {
 	t.Helper()
-	before := cloneRuntimeValidationProofPreparationRaw(p)
+	before := genCloneRuntimeValidationProofPreparation(p)
 	wantErr := referencePreparationBeforeProduct(p)
 	got, err := validateAndNormalizeRuntimeValidationProofPreparation(p)
 	if fmt.Sprint(err) != fmt.Sprint(wantErr) || fmt.Sprint(p.Validate()) != fmt.Sprint(wantErr) {
@@ -80,7 +80,7 @@ func TestPreparationProductOriginalFieldsAndErrors(t *testing.T) {
 	comparePreparationProduct(t, p)
 	for i := 0; i < reflect.TypeFor[RuntimeValidationProofPreparation]().NumField(); i++ {
 		t.Run(reflect.TypeFor[RuntimeValidationProofPreparation]().Field(i).Name, func(t *testing.T) {
-			value := cloneRuntimeValidationProofPreparationRaw(p)
+			value := genCloneRuntimeValidationProofPreparation(p)
 			reflect.ValueOf(&value).Elem().Field(i).SetZero()
 			comparePreparationProduct(t, value)
 		})

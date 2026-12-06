@@ -9,7 +9,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func (p *runtimeApplicationPorts) configureRunPorts() {
@@ -32,7 +31,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunSteps = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
+	ports.Run.ListRunSteps = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
 		var ret readmodelcore.StepPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -41,7 +40,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunToolCalls = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
+	ports.Run.ListRunToolCalls = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
 		var ret readmodelcore.ToolCallPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -50,7 +49,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
+	ports.Run.ListRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
 		var ret readmodelcore.RuntimeCheckpointPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -59,7 +58,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunResults = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
+	ports.Run.ListRunResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 		var ret readmodelcore.ResultPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -68,7 +67,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunPatches = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
+	ports.Run.ListRunPatches = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
 		var ret readmodelcore.PatchPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -77,7 +76,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunValidationResults = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
+	ports.Run.ListRunValidationResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
 		var ret readmodelcore.ValidationResultPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -86,7 +85,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunArtifacts = func(ctx context.Context, _, _ string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
+	ports.Run.ListRunArtifacts = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
 		var ret readmodelcore.ArtifactPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
@@ -158,7 +157,7 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListEventRecords = func(ctx context.Context, _, _ string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+	ports.Run.ListEventRecords = func(ctx context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 		var ret []projectioncontract.EventRecord
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error

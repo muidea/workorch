@@ -90,10 +90,10 @@ func TestRuntimeImplementationWorkInformationScopingValidationAndHash(t *testing
 	}
 
 	// Cloning isolates slice storage.
-	cloned := cloneRuntimeSemanticPlanManifestRaw(withInfo)
+	cloned := genCloneRuntimeSemanticPlanManifest(withInfo)
 	cloned.ImplementationWorkInformation[0].Summary = "mutated"
 	if withInfo.ImplementationWorkInformation[0].Summary != info.Summary {
-		t.Fatal("cloneRuntimeSemanticPlanManifestRaw aliased ImplementationWorkInformation")
+		t.Fatal("genCloneRuntimeSemanticPlanManifest aliased ImplementationWorkInformation")
 	}
 
 	// Verify retirement validation rejects non-matching reasons carrying ImplementationWorkResolutionID.

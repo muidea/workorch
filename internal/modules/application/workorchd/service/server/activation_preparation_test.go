@@ -16,7 +16,7 @@ import (
 
 	engine "github.com/muidea/magicEngine/http"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestStartupPreparationHTTPReadUsesOnlyPersistedStatePort(t *testing.T) {
@@ -25,12 +25,12 @@ func TestStartupPreparationHTTPReadUsesOnlyPersistedStatePort(t *testing.T) {
 	// other than this query. A regression invoking a different callback fails.
 	state.applicationOperations = applicationOperations{}
 	calls := 0
-	state.readStartupPreparation = func(ctx context.Context, id string) (workorchmanagementcontract.StartupPreparationView, error) {
+	state.readStartupPreparation = func(ctx context.Context, id string) (workorchdefinitioncontract.StartupPreparationView, error) {
 		if id != "ws-preparation" || ctx == nil {
 			t.Fatal("wrong query scope")
 		}
 		calls++
-		return workorchmanagementcontract.StartupPreparationView{WorkspaceID: id, WorkspaceRevision: 7, ActiveRunID: "actual-run", OperationState: "not_checked", CurrentValidity: "not_checked"}, nil
+		return workorchdefinitioncontract.StartupPreparationView{WorkspaceID: id, WorkspaceRevision: 7, ActiveRunID: "actual-run", OperationState: "not_checked", CurrentValidity: "not_checked"}, nil
 	}
 	handler := newMuxWithStateNoStart(state)
 	for n := 0; n < 3; n++ {
@@ -70,8 +70,8 @@ func TestStartupPreparationHTTPRejectsUnavailableWrongScopeAndDiagnosticLeak(t *
 			if scenario == "unavailable" {
 				want = http.StatusServiceUnavailable
 			} else {
-				state.readStartupPreparation = func(context.Context, string) (workorchmanagementcontract.StartupPreparationView, error) {
-					view := workorchmanagementcontract.StartupPreparationView{WorkspaceID: "ws", WorkspaceRevision: 1, OperationState: "not_checked", CurrentValidity: "not_checked"}
+				state.readStartupPreparation = func(context.Context, string) (workorchdefinitioncontract.StartupPreparationView, error) {
+					view := workorchdefinitioncontract.StartupPreparationView{WorkspaceID: "ws", WorkspaceRevision: 1, OperationState: "not_checked", CurrentValidity: "not_checked"}
 					switch scenario {
 					case "scope":
 						view.WorkspaceID = "other"
@@ -109,14 +109,14 @@ func TestStartupPreparationHTTPCompletionPreservesZeroEpoch(t *testing.T) {
 	if !ok {
 		t.Fatal("test source path unavailable")
 	}
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(source), "../../../../../pkg/workorchmanagementcontract/testdata/startup_preparation_completed.json"))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(source), "../../../../../pkg/workorchdefinitioncontract/testdata/startup_preparation_completed.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, validity := range []string{"observed", "stale"} {
 		for _, action := range []string{"read", "check", "recover"} {
 			t.Run(validity+"/"+action, func(t *testing.T) {
-				var view workorchmanagementcontract.StartupPreparationView
+				var view workorchdefinitioncontract.StartupPreparationView
 				if err := json.Unmarshal(raw, &view); err != nil {
 					t.Fatal(err)
 				}
@@ -131,19 +131,19 @@ func TestStartupPreparationHTTPCompletionPreservesZeroEpoch(t *testing.T) {
 				state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 				state.applicationOperations = applicationOperations{}
 				calls := 0
-				state.readStartupPreparation = func(_ context.Context, id string) (workorchmanagementcontract.StartupPreparationView, error) {
+				state.readStartupPreparation = func(_ context.Context, id string) (workorchdefinitioncontract.StartupPreparationView, error) {
 					calls++
 					if id != view.WorkspaceID {
 						t.Fatal("wrong query scope")
 					}
 					return view, nil
 				}
-				port := func(_ context.Context, id string, request workorchmanagementcontract.PreparationCheckRequest) (workorchmanagementcontract.PreparationOperationView, error) {
+				port := func(_ context.Context, id string, request workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationOperationView, error) {
 					calls++
 					if id != view.WorkspaceID || request.RequestID != "original-request" || request.ExpectedWorkspaceRevision != 1 {
 						t.Fatal("changed original operation")
 					}
-					return workorchmanagementcontract.PreparationOperationView{RequestID: request.RequestID, Preparation: view}, nil
+					return workorchdefinitioncontract.PreparationOperationView{RequestID: request.RequestID, Preparation: view}, nil
 				}
 				state.checkStartupPreparation, state.recoverStartupPreparation = port, port
 				method, url, body := http.MethodGet, "/api/v1/workorch/workspaces/ws/activation-preparation", ""

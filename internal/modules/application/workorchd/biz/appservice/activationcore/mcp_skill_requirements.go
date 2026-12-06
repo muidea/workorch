@@ -3,11 +3,11 @@ package activationcore
 import (
 	"strings"
 
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func RequiredToolKinds(skills []workorchmanagementcontract.Skill) []string {
+func RequiredToolKinds(skills []workorchdefinitioncontract.Skill) []string {
 	ret := make([]string, 0)
 	seen := map[string]struct{}{}
 	for _, skill := range skills {
@@ -26,7 +26,7 @@ func RequiredToolKinds(skills []workorchmanagementcontract.Skill) []string {
 	return ret
 }
 
-func RequiredMCPServerRefs(skills []workorchmanagementcontract.Skill) []string {
+func RequiredMCPServerRefs(skills []workorchdefinitioncontract.Skill) []string {
 	ret := make([]string, 0)
 	seen := map[string]struct{}{}
 	for _, skill := range skills {
@@ -45,7 +45,7 @@ func RequiredMCPServerRefs(skills []workorchmanagementcontract.Skill) []string {
 	return ret
 }
 
-func RequiredCapabilityRefs(skills []workorchmanagementcontract.Skill) []string {
+func RequiredCapabilityRefs(skills []workorchdefinitioncontract.Skill) []string {
 	ret := make([]string, 0)
 	seen := map[string]struct{}{}
 	for _, skill := range skills {

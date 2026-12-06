@@ -13,7 +13,7 @@ func compileRuntimeDefinitionProofInSession(revision string, item RuntimeCoverag
 	if session != nil {
 		for _, entry := range session.definitionProofs {
 			if entry.revision == revision && runtimeRawEqual(entry.item, item) && runtimeRawEqual(entry.source, source) {
-				return cloneRuntimeSemanticProofObligationRaw(entry.result), nil
+				return genCloneRuntimeSemanticProofObligation(entry.result), nil
 			}
 		}
 	}
@@ -23,8 +23,8 @@ func compileRuntimeDefinitionProofInSession(revision string, item RuntimeCoverag
 	}
 	if session != nil {
 		session.definitionProofs = append(session.definitionProofs, runtimeDefinitionProofCompilation{
-			revision: revision, item: cloneRuntimeCoverageItemRaw(item), source: cloneRuntimeDefinitionFocusRaw(source),
-			result: cloneRuntimeSemanticProofObligationRaw(result),
+			revision: revision, item: genCloneRuntimeCoverageItem(item), source: genCloneRuntimeDefinitionFocus(source),
+			result: genCloneRuntimeSemanticProofObligation(result),
 		})
 	}
 	return result, nil

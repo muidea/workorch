@@ -29,20 +29,6 @@ func (d *CLICommandDispatcher) handleTypedCLIGovernance(event magicevent.Event, 
 			return
 		}
 		result.Set(workorchdevents.CLIDecisionBatchResolveResult{Decisions: projectioncontract.CloneDecisions(items)}, nil)
-	case workorchdevents.CLIDecisionListCommand:
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		items, err := ListDecisionsWithSession(ctx, d.borrow(), string(command.WorkspaceID), "")
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLIDecisionListResult{Decisions: projectioncontract.CloneDecisions(items)}, nil)
-	case workorchdevents.CLIDecisionGetCommand:
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		item, err := ReadDecisionWithSession(ctx, d.borrow(), string(command.TicketID))
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLIDecisionGetResult{Decision: projectioncontract.CloneDecision(item)}, nil)
 	case workorchdevents.CLIApprovalApproveCommand:
 		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
 		item, err := ResolveApprovalWithSession(ctx, d.borrow(), string(command.ApprovalID), appmodelcore.ResolveApprovalCommand{Action: "approve", Payload: command.Payload.Clone()})
@@ -68,20 +54,6 @@ func (d *CLICommandDispatcher) handleTypedCLIGovernance(event magicevent.Event, 
 			return
 		}
 		result.Set(workorchdevents.CLIApprovalBatchResolveResult{Approvals: projectioncontract.CloneApprovals(items)}, nil)
-	case workorchdevents.CLIApprovalListCommand:
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		items, err := ListApprovalsWithSession(ctx, d.borrow(), string(command.WorkspaceID), "")
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLIApprovalListResult{Approvals: projectioncontract.CloneApprovals(items)}, nil)
-	case workorchdevents.CLIApprovalGetCommand:
-		ctx = common.ContextWithRuntimeWorkspaceID(ctx, command.WorkspaceID)
-		item, err := ReadApprovalWithSession(ctx, d.borrow(), string(command.ApprovalID))
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLIApprovalGetResult{Approval: projectioncontract.CloneApproval(item)}, nil)
 	default:
 		setInvalidTypedCLICommand(result)
 	}

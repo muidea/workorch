@@ -17,7 +17,7 @@ import (
 )
 
 func (m *Biz) handleDecisionEvidenceCommand(ev magicevent.Event, result magicevent.Result) {
-	if m == nil || ev == nil || ev.Source() != "blocks/decision" {
+	if m == nil || ev == nil || ev.Source() != "kernel/governance" {
 		setDecisionEvidenceResult(result, orchestratorevents.RecordDecisionEvidenceResult{}, common.ErrInvalidArgument)
 		return
 	}
@@ -103,7 +103,7 @@ func setDecisionEvidenceResult(result magicevent.Result, response orchestratorev
 }
 
 func (m *Biz) handleApprovalEvidenceCommand(ev magicevent.Event, result magicevent.Result) {
-	if m == nil || ev == nil || ev.Source() != "blocks/approval" {
+	if m == nil || ev == nil || ev.Source() != "kernel/governance" {
 		setApprovalEvidenceResult(result, orchestratorevents.RecordApprovalEvidenceResult{}, common.ErrInvalidArgument)
 		return
 	}

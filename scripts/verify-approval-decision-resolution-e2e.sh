@@ -10,8 +10,8 @@ export GOCACHE
 
 echo "=== governance owner resolution and Runtime continuation verification ==="
 
-echo "-> Decision and Approval owners"
-go test ./internal/modules/blocks/decision/... ./internal/modules/blocks/approval/... -count=1
+echo "-> Governance (Decision and Approval) owners"
+go test ./internal/modules/kernel/governance/... -count=1
 
 echo "-> typed EventHub resolution, suspended dispatch binding and restart replay"
 go test ./internal/modules/kernel/orchestrator/biz \

@@ -1,15 +1,12 @@
 package run
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -30,14 +27,14 @@ type WorkspaceRetirementIntent struct {
 	WorkspaceID           common.WorkspaceID
 	DeletionID            string
 	DeletionGeneration    uint64
-	DataDispositionIntent deletioncontract.Mode
+	DataDispositionIntent runtimecontract.WorkspaceDeletionMode
 	WorkspaceIntentHash   string
 }
 
 func (i WorkspaceRetirementIntent) Normalized() WorkspaceRetirementIntent {
 	i.WorkspaceID = common.WorkspaceID(strings.TrimSpace(string(i.WorkspaceID)))
 	i.DeletionID = strings.TrimSpace(i.DeletionID)
-	i.DataDispositionIntent = deletioncontract.Mode(strings.TrimSpace(string(i.DataDispositionIntent)))
+	i.DataDispositionIntent = runtimecontract.WorkspaceDeletionMode(strings.TrimSpace(string(i.DataDispositionIntent)))
 	i.WorkspaceIntentHash = strings.TrimSpace(i.WorkspaceIntentHash)
 	return i
 }
@@ -48,7 +45,7 @@ func (i WorkspaceRetirementIntent) Validate() error {
 		return common.ErrInvalidArgument
 	}
 	switch i.DataDispositionIntent {
-	case deletioncontract.ModeRetain, deletioncontract.ModePurge:
+	case runtimecontract.WorkspaceDeletionModeRetain, runtimecontract.WorkspaceDeletionModePurge:
 		return nil
 	default:
 		return common.ErrInvalidArgument
@@ -62,7 +59,7 @@ type WorkspaceRetirementFence struct {
 	WorkspaceID            common.WorkspaceID
 	DeletionID             string
 	DeletionGeneration     uint64
-	DataDispositionIntent  deletioncontract.Mode
+	DataDispositionIntent  runtimecontract.WorkspaceDeletionMode
 	WorkspaceIntentHash    string
 	Phase                  WorkspaceRetirementPhase
 	FenceRevision          uint64
@@ -81,7 +78,7 @@ func (f WorkspaceRetirementFence) Intent() WorkspaceRetirementIntent {
 func (f WorkspaceRetirementFence) Normalized() WorkspaceRetirementFence {
 	f.WorkspaceID = common.WorkspaceID(strings.TrimSpace(string(f.WorkspaceID)))
 	f.DeletionID = strings.TrimSpace(f.DeletionID)
-	f.DataDispositionIntent = deletioncontract.Mode(strings.TrimSpace(string(f.DataDispositionIntent)))
+	f.DataDispositionIntent = runtimecontract.WorkspaceDeletionMode(strings.TrimSpace(string(f.DataDispositionIntent)))
 	f.WorkspaceIntentHash = strings.TrimSpace(f.WorkspaceIntentHash)
 	f.Phase = WorkspaceRetirementPhase(strings.TrimSpace(string(f.Phase)))
 	f.QuiescenceID = strings.TrimSpace(f.QuiescenceID)
@@ -143,59 +140,6 @@ func SameWorkspaceRetirementIdentity(left, right WorkspaceRetirementFence) bool 
 		left.WorkspaceRunGeneration == right.WorkspaceRunGeneration
 }
 
-const (
-	WorkspaceRetirementPurgeSurfaceRuns        = "runs"
-	WorkspaceRetirementPurgeSurfaceSteps       = "steps"
-	WorkspaceRetirementPurgeSurfaceCheckpoints = "runtime_checkpoints"
-)
-
-var workspaceRetirementPurgeSurfaces = [...]string{
-	WorkspaceRetirementPurgeSurfaceRuns,
-	WorkspaceRetirementPurgeSurfaceSteps,
-	WorkspaceRetirementPurgeSurfaceCheckpoints,
-}
-
-// WorkspaceRetirementPurgeObservation is the Run owner's typed proof that one
-// physical resource surface is empty after a retired-fence purge. The fixed
-// ordering makes the proof stable across first execution and response-loss
-// retries.
-type WorkspaceRetirementPurgeObservation struct {
-	Surface        string
-	ObservedBefore uint64
-	DeletedCount   uint64
-	RemainingCount uint64
-}
-
-func EmptyWorkspaceRetirementPurgeObservations() []WorkspaceRetirementPurgeObservation {
-	ret := make([]WorkspaceRetirementPurgeObservation, len(workspaceRetirementPurgeSurfaces))
-	for idx, surface := range workspaceRetirementPurgeSurfaces {
-		ret[idx] = WorkspaceRetirementPurgeObservation{Surface: surface}
-	}
-	return ret
-}
-
-func ValidateEmptyWorkspaceRetirementPurgeObservations(observations []WorkspaceRetirementPurgeObservation) error {
-	if len(observations) != len(workspaceRetirementPurgeSurfaces) {
-		return common.ErrConflict
-	}
-	for idx, observation := range observations {
-		if strings.TrimSpace(observation.Surface) != workspaceRetirementPurgeSurfaces[idx] || observation.RemainingCount != 0 || observation.DeletedCount > observation.ObservedBefore || observation.ObservedBefore-observation.DeletedCount != observation.RemainingCount {
-			return common.ErrConflict
-		}
-	}
-	return nil
-}
-
-func StableWorkspaceRetirementPurgeProofHash(fence WorkspaceRetirementFence, observations []WorkspaceRetirementPurgeObservation) string {
-	fence = fence.Normalized()
-	material := fmt.Sprintf("run-workspace-resource-purge\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d\x00%s\x00%s", fence.WorkspaceID, fence.DeletionID, fence.DeletionGeneration, fence.DataDispositionIntent, fence.WorkspaceIntentHash, fence.FenceRevision, fence.WorkspaceRunGeneration, fence.RuntimeInventoryHash, fence.QuiescenceID)
-	for _, observation := range observations {
-		material += fmt.Sprintf("\x00%s\x00%d\x00%d\x00%d", strings.TrimSpace(observation.Surface), observation.ObservedBefore, observation.DeletedCount, observation.RemainingCount)
-	}
-	digest := sha256.Sum256([]byte(material))
-	return "run-workspace-resource-purge-sha256:" + hex.EncodeToString(digest[:])
-}
-
 // ValidateWorkspaceRetirementRuntimePhysicalState proves the Run-owned
 // physical projection before Orchestrator may seal its quiescing gate. It does
 // not decode Runtime semantics; it only compares the opaque record, lifecycle
@@ -228,7 +172,7 @@ func ValidateWorkspaceRetirementRuntimePhysicalState(item *Run, workspaceID comm
 // Run-owned physical state. It deliberately treats RuntimeState as opaque: the
 // token proves semantic quiescence, while Run compares only exact identity,
 // revision and stable bytes-derived hashes.
-func ValidateWorkspaceRetirementFinalization(fence WorkspaceRetirementFence, items []*Run, token deletioncontract.WorkspaceRuntimeQuiescenceToken) error {
+func ValidateWorkspaceRetirementFinalization(fence WorkspaceRetirementFence, items []*Run, token runtimecontract.WorkspaceRuntimeQuiescenceToken) error {
 	fence = fence.Normalized()
 	token = token.Normalized()
 	if err := fence.Validate(); err != nil || !fence.IsDraining() || token.Validate() != nil {
@@ -289,7 +233,7 @@ func ValidateWorkspaceRetirementFinalization(fence WorkspaceRetirementFence, ite
 // that already produced a retired fence. The stable hashes bind the ordered
 // physical inventory, while the explicit fields prevent a different deletion
 // identity from relying on hash equality alone.
-func ValidateWorkspaceRetirementFinalizationReplay(fence WorkspaceRetirementFence, token deletioncontract.WorkspaceRuntimeQuiescenceToken) error {
+func ValidateWorkspaceRetirementFinalizationReplay(fence WorkspaceRetirementFence, token runtimecontract.WorkspaceRuntimeQuiescenceToken) error {
 	fence = fence.Normalized()
 	token = token.Normalized()
 	if err := fence.Validate(); err != nil || !fence.IsRetired() || token.Validate() != nil {

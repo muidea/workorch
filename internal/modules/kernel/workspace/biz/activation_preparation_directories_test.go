@@ -18,7 +18,7 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationDirectoryProductionMaterialOriginalReopenAndNoReplay(t *testing.T) {
@@ -69,7 +69,7 @@ func TestPreparationDirectoryProductionMaterialOriginalReopenAndNoReplay(t *test
 				}
 			})
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			operation, err := b.CheckStartupPreparation(ctx, w.ID, request, false)
 			if err != nil {
 				t.Fatal(err)
@@ -236,7 +236,7 @@ func TestPreparationDirectoryMaterialAtomicCutsAndDrift(t *testing.T) {
 				owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 2, persistFirst: scenario == "reply_lost"}
 			}
 			b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
-			r := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			r := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			_, err = b.CheckStartupPreparation(ctx, w.ID, r, false)
 			if scenario != "revision_drift" && err == nil {
 				t.Fatal("ambiguous/failed CAS reported success")

@@ -50,7 +50,7 @@ func TestEvidenceApplicabilityResumeGenerationRequiresFreshObservationWithoutSem
 			t.Fatalf("fresh generation reused old observation: required=%v err=%v", required, err)
 		}
 		fact := reloaded.Facts.Evidence.Accepted[0]
-		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, reloaded.Facts.EvidenceApplicabilityObservations, reloaded.Facts.EvidenceRevision, reloaded.Reconciliation.RequestHash) {
+		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, reloaded.Facts.EvidenceApplicabilityDependencyPool, reloaded.Facts.EvidenceApplicabilityObservations, reloaded.Facts.EvidenceRevision, reloaded.Reconciliation.RequestHash) {
 			t.Fatal("pure consumer accepted old-generation observation")
 		}
 		_, decision, err := reduceRuntimeAggregateWithDirective(reloaded, reloaded.Facts, &reloaded.Decision.AuthoritySnapshot)
@@ -60,7 +60,7 @@ func TestEvidenceApplicabilityResumeGenerationRequiresFreshObservationWithoutSem
 		if err := validateCandidateAttemptBeginAuthority(reloaded); err == nil {
 			t.Fatal("assessment candidate began before fresh current-generation query")
 		}
-		semanticHash := runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(reloaded.Facts.EvidenceApplicabilityObservations)
+		semanticHash := runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(reloaded.Facts.EvidenceApplicabilityDependencyPool, reloaded.Facts.EvidenceApplicabilityObservations)
 		duplicateResult := observation.CloneRaw()
 		duplicateResult.Request = fresh
 		duplicateResult.RecordedAtStateRevision = fresh.IssuedAtStateRevision + 1
@@ -68,19 +68,22 @@ func TestEvidenceApplicabilityResumeGenerationRequiresFreshObservationWithoutSem
 		if err != nil {
 			t.Fatal(err)
 		}
-		if runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(result.Aggregate.Facts.EvidenceApplicabilityObservations) != semanticHash || !reflect.DeepEqual(result.Aggregate.ExecutionBudget, before.ExecutionBudget) || !reflect.DeepEqual(result.Aggregate.OperationReceipts, before.OperationReceipts) {
+		if len(result.Aggregate.Facts.EvidenceApplicabilityDependencyPool) != 1 {
+			t.Fatalf("identical fresh query duplicated dependency pool entry: len=%d", len(result.Aggregate.Facts.EvidenceApplicabilityDependencyPool))
+		}
+		if runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations) != semanticHash || !reflect.DeepEqual(result.Aggregate.ExecutionBudget, before.ExecutionBudget) || !reflect.DeepEqual(result.Aggregate.OperationReceipts, before.OperationReceipts) {
 			t.Fatal("identical fresh query changed semantics/effect/budget")
 		}
 		if _, required, err := NextRuntimeEvidenceApplicabilityRequest(result.Aggregate); err != nil || required {
 			t.Fatalf("committed generation repeated query: %v", err)
 		}
-		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.EvidenceRevision, result.Aggregate.Reconciliation.RequestHash) {
+		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.EvidenceRevision, result.Aggregate.Reconciliation.RequestHash) {
 			t.Fatal("fresh matching owner result was not consumable")
 		}
 	}
 }
 
-func applicabilityTransitionFixture(t *testing.T) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityObservation) {
+func applicabilityTransitionFixture(t *testing.T) (RuntimeAggregate, runtimecontract.RuntimeEvidenceApplicabilityEventObservation) {
 	t.Helper()
 	reads := (runtimecontract.RuntimeOwnerRevisionSet{DefinitionRevision: "definition-v2", Entries: []runtimecontract.RuntimeOwnerRevisionRef{{OwnerKind: "capability", OwnerInstanceID: "typed-owner/ws-v2", ResourceKind: "workspace_target", ResourceID: "target", Revision: "historical-input", DependencyHash: "read-selector"}}}).WithHash()
 	current := *runtimecontract.CloneRuntimeOwnerRevisionSet(&reads)
@@ -97,10 +100,10 @@ func applicabilityTransitionFixture(t *testing.T) (RuntimeAggregate, runtimecont
 	if err != nil {
 		t.Fatal(err)
 	}
-	return aggregate, runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: &current}
+	return aggregate, runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: &current}
 }
 
-func applicabilityInternalEvent(observation runtimecontract.RuntimeEvidenceApplicabilityObservation) RuntimeInternalEvent {
+func applicabilityInternalEvent(observation runtimecontract.RuntimeEvidenceApplicabilityEventObservation) RuntimeInternalEvent {
 	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: "ws-v2", RunID: "run-v2"}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
 }
 
@@ -126,7 +129,7 @@ func TestCommittedApplicabilitySourceConsumptionKeepsCurrentAndOriginalGuards(t 
 				next.StateRevision++
 				switch arm {
 				case "duplicate":
-					next.Facts.EvidenceApplicabilityObservations = append(next.Facts.EvidenceApplicabilityObservations, observation.CloneRaw())
+					next.Facts.EvidenceApplicabilityObservations = append(next.Facts.EvidenceApplicabilityObservations, previous.Facts.EvidenceApplicabilityObservations[0].CloneRaw())
 				case "future":
 					next.StateRevision = observation.RecordedAtStateRevision - 1
 				case "changed_fact":
@@ -137,7 +140,7 @@ func TestCommittedApplicabilitySourceConsumptionKeepsCurrentAndOriginalGuards(t 
 					next.Facts.EvidenceApplicabilityObservations[0].Request.SourceReceiptHash = "different receipt"
 					next.Facts.EvidenceApplicabilityObservations[0].Request = next.Facts.EvidenceApplicabilityObservations[0].Request.WithID()
 				case "new_bad_source":
-					added := observation.CloneRaw()
+					added := previous.Facts.EvidenceApplicabilityObservations[0].CloneRaw()
 					added.Request.IssuedAtStateRevision = previous.StateRevision
 					added.RecordedAtStateRevision = next.StateRevision
 					added.Request.SourceEvidenceHash = "invented source"
@@ -146,7 +149,7 @@ func TestCommittedApplicabilitySourceConsumptionKeepsCurrentAndOriginalGuards(t 
 				case "missing_reconciliation":
 					// A matching committed observation still needs its original
 					// read-generation reference; no preimage may supply that anew.
-					withFence := observation.CloneRaw()
+					withFence := previous.Facts.EvidenceApplicabilityObservations[0].CloneRaw()
 					withFence.Request.ReconciliationRequestHash = "absent generation"
 					withFence.Request = withFence.Request.WithID()
 					next.Facts.EvidenceApplicabilityObservations[0] = withFence
@@ -235,7 +238,9 @@ func TestApplicabilityRevisionFenceIncludesCompletedFocusBeforeCurrentClosure(t 
 	if _, pending, err := runtimeApplicabilityPrerequisiteDecision(runtimecontract.RuntimeDecision{Focus: facts.Focus}, facts, &aggregate, aggregate.CoverageProofLineage); err != nil || !pending {
 		t.Fatal("read debt vanished without an assessment/verification-policy guard")
 	}
-	facts.EvidenceApplicabilityObservations = []runtimecontract.RuntimeEvidenceApplicabilityObservation{observation}
+	if _, err := runtimecontract.AppendRuntimeEvidenceApplicabilityObservation(&facts, observation); err != nil {
+		t.Fatal(err)
+	}
 	if runtimeApplicabilityRevisionPending(facts, aggregate.CoverageProofLineage) {
 		t.Fatal("exact observed completed-focus source remained pending")
 	}
@@ -270,8 +275,9 @@ func TestEvidenceApplicabilityObservationIsRevisionFencedDetachedAndIdempotent(t
 		if err := copy.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		copy.Facts.EvidenceApplicabilityObservations[0].CurrentDependencies.Entries[0].Revision = "caller-change"
-		if result.Aggregate.Facts.EvidenceApplicabilityObservations[0].CurrentDependencies.Entries[0].Revision != "postcondition" {
+		copy.Facts.EvidenceApplicabilityDependencyPool[0].RevisionSet.Entries[0].Revision = "caller-change"
+		resolved, resolveErr := runtimecontract.ResolveRuntimeEvidenceApplicabilityDependencies(result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations[0])
+		if resolveErr != nil || resolved.Entries[0].Revision != "postcondition" {
 			t.Fatal("observation clone/reload shared original current bytes")
 		}
 	}
@@ -437,7 +443,7 @@ func TestEvidenceApplicabilityStaleObservationReopensOnlyOriginalCredit(t *testi
 			if item.State == runtimecontract.RuntimeCoverageItemStateSatisfied || item.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened || item.CurrentBindingRef != nil || len(item.ReopenLineage) != 1 || item.ReopenLineage[0].TriggerRef != observation.Request.RequestID {
 				t.Fatal("stale observation retained credit or lost exact reopen provenance")
 			}
-			if !runtimecontract.RuntimeEvidenceHasStaleApplicability(before.Facts.Evidence.Accepted[0], result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.EvidenceRevision) {
+			if !runtimecontract.RuntimeEvidenceHasStaleApplicability(before.Facts.Evidence.Accepted[0], result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.EvidenceRevision) {
 				t.Fatal("original evidence remained current after its precise dependency changed")
 			}
 			if !reflect.DeepEqual(before.OperationReceipts, result.Aggregate.OperationReceipts) || !reflect.DeepEqual(before.Facts.Evidence, result.Aggregate.Facts.Evidence) || !reflect.DeepEqual(before.ExecutionBudget, result.Aggregate.ExecutionBudget) || repository.saves != 1 {

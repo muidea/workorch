@@ -122,11 +122,12 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)
 	b := lifecycleOwner(t, hub)
+	const mutationTopic = "/result/test/mutation"
 	entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
 	t.Cleanup(func() { unblock(); _ = b.Teardown(ctx); hub.Terminate(ctx) })
-	if err := b.subscribeOwner(events.TopicResultCommandSealWorkspaceDeletion, func(_ magicevent.Event, result magicevent.Result) {
+	if err := b.subscribeOwner(mutationTopic, func(_ magicevent.Event, result magicevent.Result) {
 		close(entered)
 		<-release
 		result.Set(struct{}{}, nil)
@@ -134,14 +135,11 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.subscribeOwner(events.TopicResultCommandGet, func(_ magicevent.Event, result magicevent.Result) { result.Set(struct{}{}, nil) }); err != nil {
-		t.Fatal(err)
-	}
 	callCtx, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
-		hub.Send(lifecycleEvent(callCtx, events.TopicResultCommandSealWorkspaceDeletion, "active-lane"))
+		hub.Send(lifecycleEvent(callCtx, mutationTopic, "active-lane"))
 	}()
 	select {
 	case <-entered:
@@ -160,16 +158,15 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	if err := b.Teardown(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Teardown error = %v", err)
 	}
-	if b.service == nil || len(b.topics) != 2 {
+	if b.service == nil || len(b.topics) != 1 {
 		t.Fatal("timeout released resources before actual exit")
 	}
 	queryCtx, queryCancel := context.WithTimeout(ctx, time.Second)
 	defer queryCancel()
-	query := hub.Send(lifecycleEvent(queryCtx, events.TopicResultCommandGet, "query-lane"))
-	if err := query.Error(); err != nil {
+	if _, err := b.ReadView().ListResultsByWorkspace(queryCtx, "ws-drain"); err != nil {
 		t.Fatalf("drain query = %v", err)
 	}
-	fresh := hub.Send(lifecycleEvent(queryCtx, events.TopicResultCommandSealWorkspaceDeletion, "fresh-lane"))
+	fresh := hub.Send(lifecycleEvent(queryCtx, mutationTopic, "fresh-lane"))
 	if err := fresh.Error(); !errors.Is(err, basebiz.ErrLifecycleClosing) {
 		t.Fatalf("fresh mutation = %v", err)
 	}
@@ -276,7 +273,7 @@ func TestOwnerLifecycleWaitsForActualRecoveryCallbackAndRejectsQueuedReplay(t *t
 	if err := b.Teardown(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("recovery drain = %v", err)
 	}
-	if b.service == nil || b.notificationRecoveryCancel == nil || len(b.topics) != 10 {
+	if b.service == nil || b.notificationRecoveryCancel == nil || len(b.topics) != 1 {
 		t.Fatal("timeout forgot recovery dependencies")
 	}
 	// 已排队但未执行的 callback 仍可能到达，关闭后不能再进入 repository。

@@ -20,10 +20,216 @@ const RuntimeEvidenceApplicabilityObservationLimit = 65536
 // facts or the generic PrerequisiteObserved ingress.
 const RuntimeEvidenceApplicabilityPrerequisiteV1 PrerequisiteKind = "evidence_applicability/v1"
 
+// RuntimeOwnerRevisionSetPoolEntry stores one deduplicated, content-addressed
+// immutable dependency snapshot in RuntimeFacts.EvidenceApplicabilityDependencyPool
+// (append-only slice preserving streaming JSON byte-span reuse).
+type RuntimeOwnerRevisionSetPoolEntry struct {
+	Digest      string
+	RevisionSet RuntimeOwnerRevisionSet
+}
+
+func writeRuntimeOwnerRevisionSetHash(h *runtimeHashWriter, deps *RuntimeOwnerRevisionSet) {
+	if deps == nil {
+		h.writeCount(0)
+		return
+	}
+	h.writeCount(1)
+	h.writeString(deps.DefinitionRevision)
+	h.writeString(deps.SetHash)
+	if deps.Entries == nil {
+		h.writeCount(0)
+		return
+	}
+	h.writeCount(1)
+	h.writeCount(uint64(len(deps.Entries)))
+	for j := range deps.Entries {
+		entry := &deps.Entries[j]
+		h.writeString(entry.OwnerKind)
+		h.writeString(entry.OwnerInstanceID)
+		h.writeString(entry.ResourceKind)
+		h.writeString(entry.ResourceID)
+		h.writeString(entry.SnapshotID)
+		h.writeString(entry.Revision)
+		h.writeCount(entry.Fence)
+		h.writeString(entry.DependencyHash)
+	}
+}
+
+// StableRuntimeOwnerRevisionSetPoolDigest computes the domain-separated SHA-256
+// digest over all 8 RuntimeOwnerRevisionRef fields, DefinitionRevision, and SetHash.
+func StableRuntimeOwnerRevisionSetPoolDigest(value RuntimeOwnerRevisionSet) string {
+	h := newRuntimeHashWriter()
+	h.writeString("runtime-owner-revision-set-pool-entry/v1")
+	writeRuntimeOwnerRevisionSetHash(h, &value)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func CloneRuntimeOwnerRevisionSetPoolEntry(entry RuntimeOwnerRevisionSetPoolEntry) RuntimeOwnerRevisionSetPoolEntry {
+	cloned := entry
+	if copied := CloneRuntimeOwnerRevisionSet(&entry.RevisionSet); copied != nil {
+		cloned.RevisionSet = *copied
+	}
+	return cloned
+}
+
+func CloneRuntimeOwnerRevisionSetPool(values []RuntimeOwnerRevisionSetPoolEntry) []RuntimeOwnerRevisionSetPoolEntry {
+	if values == nil {
+		return nil
+	}
+	ret := make([]RuntimeOwnerRevisionSetPoolEntry, len(values))
+	for index, entry := range values {
+		ret[index] = CloneRuntimeOwnerRevisionSetPoolEntry(entry)
+	}
+	return ret
+}
+
+func validateRuntimeOwnerRevisionSetPoolEntry(entry RuntimeOwnerRevisionSetPoolEntry) error {
+	if err := validateRuntimeOwnerRevisionSetRaw(&entry.RevisionSet); err != nil {
+		return err
+	}
+	if len(entry.RevisionSet.Entries) == 0 {
+		return fmt.Errorf("empty pool entry cannot prove current dependencies")
+	}
+	if entry.Digest == "" || entry.Digest != StableRuntimeOwnerRevisionSetPoolDigest(entry.RevisionSet) {
+		return fmt.Errorf("evidence applicability dependency pool entry digest mismatch")
+	}
+	return nil
+}
+
+func ValidateRuntimeOwnerRevisionSetPool(pool []RuntimeOwnerRevisionSetPoolEntry) error {
+	if len(pool) > RuntimeEvidenceApplicabilityObservationLimit {
+		return fmt.Errorf("evidence applicability dependency pool exceeds bound")
+	}
+	seen := make(map[string]struct{}, len(pool))
+	for _, entry := range pool {
+		if err := validateRuntimeOwnerRevisionSetPoolEntry(entry); err != nil {
+			return err
+		}
+		if _, dup := seen[entry.Digest]; dup {
+			return fmt.Errorf("evidence applicability dependency pool has duplicate digest")
+		}
+		seen[entry.Digest] = struct{}{}
+	}
+	return nil
+}
+
+// InternRuntimeEvidenceApplicabilityDependencies interns a non-nil observed
+// dependency set into the append-only pool, reusing exact matching entries.
+func InternRuntimeEvidenceApplicabilityDependencies(
+	pool *[]RuntimeOwnerRevisionSetPoolEntry,
+	revSet *RuntimeOwnerRevisionSet,
+) (*int, string, error) {
+	if pool == nil {
+		return nil, "", fmt.Errorf("evidence applicability dependency pool target is nil")
+	}
+	if revSet == nil {
+		return nil, "", nil
+	}
+	if err := validateRuntimeOwnerRevisionSetRaw(revSet); err != nil {
+		return nil, "", err
+	}
+	if len(revSet.Entries) == 0 {
+		return nil, "", fmt.Errorf("empty observation cannot prove current dependencies")
+	}
+	digest := StableRuntimeOwnerRevisionSetPoolDigest(*revSet)
+	for idx := range *pool {
+		if (*pool)[idx].Digest == digest {
+			if !equalRuntimeOwnerRevisionSet(&(*pool)[idx].RevisionSet, revSet) {
+				return nil, "", fmt.Errorf("evidence applicability dependency pool digest collision/mismatch")
+			}
+			copied := idx
+			return &copied, digest, nil
+		}
+	}
+	if len(*pool) >= RuntimeEvidenceApplicabilityObservationLimit {
+		return nil, "", fmt.Errorf("evidence applicability dependency pool exhausted")
+	}
+	idx := len(*pool)
+	*pool = append(*pool, RuntimeOwnerRevisionSetPoolEntry{
+		Digest:      digest,
+		RevisionSet: *CloneRuntimeOwnerRevisionSet(revSet),
+	})
+	return &idx, digest, nil
+}
+
+func resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	obs RuntimeEvidenceApplicabilityObservation,
+) (*RuntimeOwnerRevisionSet, int, error) {
+	if obs.Missing {
+		if obs.DependenciesPoolIndex != nil || obs.DependenciesDigest != "" {
+			return nil, -1, fmt.Errorf("missing observation cannot carry dependency pool reference")
+		}
+		return nil, -1, nil
+	}
+	if obs.DependenciesPoolIndex == nil || obs.DependenciesDigest == "" {
+		return nil, -1, fmt.Errorf("non-missing observation requires dependency pool reference")
+	}
+	idx := *obs.DependenciesPoolIndex
+	if idx < 0 || idx >= len(pool) {
+		return nil, -1, fmt.Errorf("evidence applicability dependency pool index %d out of range [0,%d)", idx, len(pool))
+	}
+	entry := &pool[idx]
+	if entry.Digest != obs.DependenciesDigest {
+		return nil, -1, fmt.Errorf("evidence applicability dependency pool digest mismatch")
+	}
+	return &entry.RevisionSet, idx, nil
+}
+
+// ResolveRuntimeEvidenceApplicabilityDependencies resolves and cryptographically
+// verifies the immutable dependency snapshot bound to one persisted observation.
+func ResolveRuntimeEvidenceApplicabilityDependencies(
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	obs RuntimeEvidenceApplicabilityObservation,
+) (*RuntimeOwnerRevisionSet, error) {
+	deps, _, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(pool, obs)
+	if err != nil || deps == nil {
+		return deps, err
+	}
+	if StableRuntimeOwnerRevisionSetPoolDigest(*deps) != obs.DependenciesDigest {
+		return nil, fmt.Errorf("evidence applicability dependency pool digest mismatch")
+	}
+	return deps, nil
+}
+
+// AppendRuntimeEvidenceApplicabilityObservation interns eventObs.CurrentDependencies
+// into facts.EvidenceApplicabilityDependencyPool and appends the persisted
+// RuntimeEvidenceApplicabilityObservation to facts.EvidenceApplicabilityObservations.
+func AppendRuntimeEvidenceApplicabilityObservation(
+	facts *RuntimeFacts,
+	eventObs RuntimeEvidenceApplicabilityEventObservation,
+) (RuntimeEvidenceApplicabilityObservation, error) {
+	if facts == nil {
+		return RuntimeEvidenceApplicabilityObservation{}, fmt.Errorf("facts target is nil")
+	}
+	if err := eventObs.ValidateRaw(); err != nil {
+		return RuntimeEvidenceApplicabilityObservation{}, err
+	}
+	if len(facts.EvidenceApplicabilityObservations) >= RuntimeEvidenceApplicabilityObservationLimit {
+		return RuntimeEvidenceApplicabilityObservation{}, fmt.Errorf("applicability observation ledger exhausted")
+	}
+	poolIdx, digest, err := InternRuntimeEvidenceApplicabilityDependencies(&facts.EvidenceApplicabilityDependencyPool, eventObs.CurrentDependencies)
+	if err != nil {
+		return RuntimeEvidenceApplicabilityObservation{}, err
+	}
+	persisted := RuntimeEvidenceApplicabilityObservation{
+		Request:                 eventObs.Request,
+		RecordedAtStateRevision: eventObs.RecordedAtStateRevision,
+		Missing:                 eventObs.Missing,
+		DependenciesPoolIndex:   poolIdx,
+		DependenciesDigest:      digest,
+	}
+	facts.EvidenceApplicabilityObservations = append(facts.EvidenceApplicabilityObservations, persisted)
+	return persisted.CloneRaw(), nil
+}
+
 // The set of distinct source-bound factual results is semantic authority.
 // Query/CAS fences and repeated identical results are transaction metadata;
 // they do not change equivalent authority or revive a stale original source.
-func StableRuntimeEvidenceApplicabilitySemanticHash(values []RuntimeEvidenceApplicabilityObservation) string {
+func StableRuntimeEvidenceApplicabilitySemanticHash(
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	values []RuntimeEvidenceApplicabilityObservation,
+) string {
 	if len(values) == 0 {
 		return ""
 	}
@@ -49,17 +255,22 @@ func StableRuntimeEvidenceApplicabilitySemanticHash(values []RuntimeEvidenceAppl
 			if prev.Request.SourceEvidenceHash == observation.Request.SourceEvidenceHash &&
 				prev.Request.SourceReceiptHash == observation.Request.SourceReceiptHash &&
 				prev.Missing == observation.Missing &&
-				equalRuntimeOwnerRevisionSetPtr(prev.CurrentDependencies, observation.CurrentDependencies) {
+				prev.DependenciesDigest == observation.DependenciesDigest &&
+				equalIntPtr(prev.DependenciesPoolIndex, observation.DependenciesPoolIndex) {
 				continue
 			}
 		}
 		lastBySource[observation.Request.SourceEvidenceID] = i
-		if encoded, ok := appendEvidenceApplicabilitySemanticResultJSON(buf[:0], observation); ok {
+		deps, _, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(pool, observation)
+		if err != nil {
+			deps = nil
+		}
+		if encoded, ok := appendEvidenceApplicabilitySemanticResultJSON(buf[:0], observation, deps); ok {
 			buf = encoded[:0]
 			unique[string(encoded)] = struct{}{}
 			continue
 		}
-		body, _ := json.Marshal(result{observation.Request.SourceEvidenceID, observation.Request.SourceEvidenceHash, observation.Request.SourceReceiptHash, observation.Missing, observation.CurrentDependencies})
+		body, _ := json.Marshal(result{observation.Request.SourceEvidenceID, observation.Request.SourceEvidenceHash, observation.Request.SourceReceiptHash, observation.Missing, deps})
 		unique[string(body)] = struct{}{}
 	}
 	if len(unique) == 0 {
@@ -79,22 +290,31 @@ func StableRuntimeEvidenceApplicabilitySemanticHash(values []RuntimeEvidenceAppl
 }
 
 // StableRuntimeEvidenceApplicabilityPrefixHash hashes the exact ordered raw SM-2
-// observation prefix as a running hash chain so SM-3 assessment authority can seal
-// and verify prefix membership against append-only
-// Facts.EvidenceApplicabilityObservations in a single linear pass across all dispatches.
-func StableRuntimeEvidenceApplicabilityPrefixHash(values []RuntimeEvidenceApplicabilityObservation) string {
+// observation prefix (and resolved pool entries) as a running hash chain so SM-3
+// assessment authority can seal and verify prefix membership against append-only
+// Facts.EvidenceApplicabilityObservations and Facts.EvidenceApplicabilityDependencyPool
+// in a single linear pass across all dispatches.
+func StableRuntimeEvidenceApplicabilityPrefixHash(
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	values []RuntimeEvidenceApplicabilityObservation,
+) string {
 	if len(values) == 0 {
 		return ""
 	}
 	h := newRuntimeHashWriter()
 	var prev string
 	for i := range values {
-		prev = extendRuntimeEvidenceApplicabilityPrefixHash(h, prev, &values[i])
+		prev = extendRuntimeEvidenceApplicabilityPrefixHash(h, prev, pool, &values[i])
 	}
 	return prev
 }
 
-func extendRuntimeEvidenceApplicabilityPrefixHash(h *runtimeHashWriter, prev string, obs *RuntimeEvidenceApplicabilityObservation) string {
+func extendRuntimeEvidenceApplicabilityPrefixHash(
+	h *runtimeHashWriter,
+	prev string,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	obs *RuntimeEvidenceApplicabilityObservation,
+) string {
 	h.Reset()
 	h.writeString("evidence-applicability-prefix-step/v1")
 	h.writeString(prev)
@@ -116,30 +336,19 @@ func extendRuntimeEvidenceApplicabilityPrefixHash(h *runtimeHashWriter, prev str
 	} else {
 		h.writeCount(0)
 	}
-	if obs.CurrentDependencies == nil {
+	if obs.DependenciesPoolIndex == nil {
 		h.writeCount(0)
+		h.writeString(obs.DependenciesDigest)
 	} else {
-		deps := obs.CurrentDependencies
 		h.writeCount(1)
-		h.writeString(deps.DefinitionRevision)
-		h.writeString(deps.SetHash)
-		if deps.Entries == nil {
-			h.writeCount(0)
-		} else {
-			h.writeCount(1)
-			h.writeCount(uint64(len(deps.Entries)))
-			for j := range deps.Entries {
-				entry := &deps.Entries[j]
-				h.writeString(entry.OwnerKind)
-				h.writeString(entry.OwnerInstanceID)
-				h.writeString(entry.ResourceKind)
-				h.writeString(entry.ResourceID)
-				h.writeString(entry.SnapshotID)
-				h.writeString(entry.Revision)
-				h.writeCount(entry.Fence)
-				h.writeString(entry.DependencyHash)
-			}
-		}
+		h.writeCount(uint64(*obs.DependenciesPoolIndex))
+		h.writeString(obs.DependenciesDigest)
+	}
+	deps, _, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(pool, *obs)
+	if err != nil {
+		h.writeCount(2)
+	} else {
+		writeRuntimeOwnerRevisionSetHash(h, deps)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -153,6 +362,7 @@ type runtimeApplicabilityPrefixCheckpoints struct {
 }
 
 func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
+	pool []RuntimeOwnerRevisionSetPoolEntry,
 	values []RuntimeEvidenceApplicabilityObservation,
 	neededCounts map[int]struct{},
 ) runtimeApplicabilityPrefixCheckpoints {
@@ -186,6 +396,7 @@ func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
 	var prevPrefix, maxRev, lastSemanticHash string
 	unique := make(map[string]struct{}, maxNeeded)
 	lastBySource := make(map[common.EvidenceRecordID]int, 32)
+	validatedPool := make(map[int]bool, len(pool))
 	buf := make([]byte, 0, 512)
 	semanticDirty := false
 
@@ -196,10 +407,24 @@ func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
 			checkpoints.firstInvalidErr = err
 			break
 		}
+		deps, poolIdx, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(pool, *observation)
+		if err != nil {
+			checkpoints.firstInvalidIdx = i
+			checkpoints.firstInvalidErr = err
+			break
+		}
+		if poolIdx >= 0 && !validatedPool[poolIdx] {
+			if err := validateRuntimeOwnerRevisionSetPoolEntry(pool[poolIdx]); err != nil {
+				checkpoints.firstInvalidIdx = i
+				checkpoints.firstInvalidErr = err
+				break
+			}
+			validatedPool[poolIdx] = true
+		}
 		if observation.Request.EvidenceRevision > maxRev {
 			maxRev = observation.Request.EvidenceRevision
 		}
-		prevPrefix = extendRuntimeEvidenceApplicabilityPrefixHash(prefixWriter, prevPrefix, observation)
+		prevPrefix = extendRuntimeEvidenceApplicabilityPrefixHash(prefixWriter, prevPrefix, pool, observation)
 
 		if observation.Request.PurposeRef != RuntimeHistoricalEffectProofV1 {
 			skip := false
@@ -208,14 +433,15 @@ func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
 				if prev.Request.SourceEvidenceHash == observation.Request.SourceEvidenceHash &&
 					prev.Request.SourceReceiptHash == observation.Request.SourceReceiptHash &&
 					prev.Missing == observation.Missing &&
-					equalRuntimeOwnerRevisionSetPtr(prev.CurrentDependencies, observation.CurrentDependencies) {
+					prev.DependenciesDigest == observation.DependenciesDigest &&
+					equalIntPtr(prev.DependenciesPoolIndex, observation.DependenciesPoolIndex) {
 					skip = true
 				}
 			}
 			if !skip {
 				lastBySource[observation.Request.SourceEvidenceID] = i
 				var key string
-				if encoded, ok := appendEvidenceApplicabilitySemanticResultJSON(buf[:0], *observation); ok {
+				if encoded, ok := appendEvidenceApplicabilitySemanticResultJSON(buf[:0], *observation, deps); ok {
 					buf = encoded[:0]
 					key = string(encoded)
 				} else {
@@ -224,7 +450,7 @@ func computeRuntimeEvidenceApplicabilityPrefixCheckpoints(
 						observation.Request.SourceEvidenceHash,
 						observation.Request.SourceReceiptHash,
 						observation.Missing,
-						observation.CurrentDependencies,
+						deps,
 					})
 					key = string(body)
 				}
@@ -284,7 +510,11 @@ func appendSafeJSONString(buf []byte, s string) ([]byte, bool) {
 	return buf, true
 }
 
-func appendEvidenceApplicabilitySemanticResultJSON(buf []byte, observation RuntimeEvidenceApplicabilityObservation) ([]byte, bool) {
+func appendEvidenceApplicabilitySemanticResultJSON(
+	buf []byte,
+	observation RuntimeEvidenceApplicabilityObservation,
+	deps *RuntimeOwnerRevisionSet,
+) ([]byte, bool) {
 	var ok bool
 	buf = append(buf, `{"EvidenceID":`...)
 	if buf, ok = appendSafeJSONString(buf, string(observation.Request.SourceEvidenceID)); !ok {
@@ -301,7 +531,6 @@ func appendEvidenceApplicabilitySemanticResultJSON(buf []byte, observation Runti
 	buf = append(buf, `,"Missing":`...)
 	buf = strconv.AppendBool(buf, observation.Missing)
 	buf = append(buf, `,"CurrentDependencies":`...)
-	deps := observation.CurrentDependencies
 	if deps == nil {
 		buf = append(buf, `null}`...)
 		return buf, true
@@ -383,14 +612,26 @@ type RuntimeEvidenceApplicabilityRequest struct {
 	PurposeRef string `json:",omitempty"`
 }
 
-// Missing is an actual owner observation, not a failed query. A failed query
-// never creates this record. CurrentDependencies is detached factual data;
-// only the receiving SM-2 transaction may judge the original dependency snapshot.
-type RuntimeEvidenceApplicabilityObservation struct {
+// RuntimeEvidenceApplicabilityEventObservation carries one owner-observed
+// factual dependency snapshot into SM-2 via orchestrator private event before
+// SM-2 interns CurrentDependencies into Facts.EvidenceApplicabilityDependencyPool.
+type RuntimeEvidenceApplicabilityEventObservation struct {
 	Request                 RuntimeEvidenceApplicabilityRequest
 	RecordedAtStateRevision uint64
 	Missing                 bool
 	CurrentDependencies     *RuntimeOwnerRevisionSet `json:",omitempty"`
+}
+
+// Missing is an actual owner observation, not a failed query. A failed query
+// never creates this record. DependenciesPoolIndex and DependenciesDigest bind
+// one immutable snapshot inside RuntimeFacts.EvidenceApplicabilityDependencyPool;
+// only the receiving SM-2 transaction may intern or judge dependency snapshots.
+type RuntimeEvidenceApplicabilityObservation struct {
+	Request                 RuntimeEvidenceApplicabilityRequest
+	RecordedAtStateRevision uint64
+	Missing                 bool
+	DependenciesPoolIndex   *int   `json:",omitempty"`
+	DependenciesDigest      string `json:",omitempty"`
 }
 
 func (r RuntimeEvidenceApplicabilityRequest) WithID() RuntimeEvidenceApplicabilityRequest {
@@ -419,8 +660,32 @@ func (r RuntimeEvidenceApplicabilityRequest) ValidateRaw() error {
 	return nil
 }
 
-func (o RuntimeEvidenceApplicabilityObservation) CloneRaw() RuntimeEvidenceApplicabilityObservation {
+func (o RuntimeEvidenceApplicabilityEventObservation) CloneRaw() RuntimeEvidenceApplicabilityEventObservation {
 	o.CurrentDependencies = CloneRuntimeOwnerRevisionSet(o.CurrentDependencies)
+	return o
+}
+
+func (o RuntimeEvidenceApplicabilityEventObservation) ValidateRaw() error {
+	if err := o.Request.ValidateRaw(); err != nil {
+		return err
+	}
+	if o.RecordedAtStateRevision != o.Request.IssuedAtStateRevision+1 || (o.Missing == (o.CurrentDependencies != nil)) {
+		return fmt.Errorf("evidence applicability observation has invalid CAS or missing/observed pair")
+	}
+	if err := validateRuntimeOwnerRevisionSetRaw(o.CurrentDependencies); err != nil {
+		return err
+	}
+	if o.CurrentDependencies != nil && len(o.CurrentDependencies.Entries) == 0 {
+		return fmt.Errorf("empty observation cannot prove current dependencies")
+	}
+	return nil
+}
+
+func (o RuntimeEvidenceApplicabilityObservation) CloneRaw() RuntimeEvidenceApplicabilityObservation {
+	if o.DependenciesPoolIndex != nil {
+		idx := *o.DependenciesPoolIndex
+		o.DependenciesPoolIndex = &idx
+	}
 	return o
 }
 
@@ -439,25 +704,38 @@ func (o RuntimeEvidenceApplicabilityObservation) ValidateRaw() error {
 	if err := o.Request.ValidateRaw(); err != nil {
 		return err
 	}
-	if o.RecordedAtStateRevision != o.Request.IssuedAtStateRevision+1 || (o.Missing == (o.CurrentDependencies != nil)) {
-		return fmt.Errorf("evidence applicability observation has invalid CAS or missing/observed pair")
+	if o.RecordedAtStateRevision != o.Request.IssuedAtStateRevision+1 ||
+		(o.Missing == (o.DependenciesPoolIndex != nil)) ||
+		((o.DependenciesPoolIndex == nil) != (o.DependenciesDigest == "")) {
+		return fmt.Errorf("evidence applicability observation has invalid CAS or missing/observed pool reference")
 	}
-	if err := validateRuntimeOwnerRevisionSetRaw(o.CurrentDependencies); err != nil {
-		return err
+	if o.DependenciesPoolIndex != nil && *o.DependenciesPoolIndex < 0 {
+		return fmt.Errorf("evidence applicability observation has negative pool index")
 	}
-	if o.CurrentDependencies != nil && len(o.CurrentDependencies.Entries) == 0 {
-		return fmt.Errorf("empty observation cannot prove current dependencies")
+	if o.DependenciesDigest != "" && o.DependenciesDigest != strings.TrimSpace(o.DependenciesDigest) {
+		return fmt.Errorf("evidence applicability observation has non-canonical digest")
 	}
 	return nil
 }
 
 // ValidateRuntimeEvidenceApplicabilityObservationSource independently binds a
-// stored observation to the original evidence/receipt. Self-consistent request
-// hashes never replace this source comparison. The enclosing aggregate gates
-// independently validate receipt execution, owner, dispatch and fact lineage.
+// stored observation (and its referenced dependency pool snapshot) to the original
+// evidence/receipt. Self-consistent request hashes never replace this source
+// comparison. The enclosing aggregate gates independently validate receipt
+// execution, owner, dispatch and fact lineage.
 func ValidateRuntimeEvidenceApplicabilityObservationSource(o RuntimeEvidenceApplicabilityObservation, facts RuntimeFacts, receipts []RuntimeOperationReceipt) error {
 	if err := o.ValidateRaw(); err != nil {
 		return err
+	}
+	deps, err := ResolveRuntimeEvidenceApplicabilityDependencies(facts.EvidenceApplicabilityDependencyPool, o)
+	if err != nil {
+		return err
+	}
+	if err := validateRuntimeOwnerRevisionSetRaw(deps); err != nil {
+		return err
+	}
+	if deps != nil && len(deps.Entries) == 0 {
+		return fmt.Errorf("empty observation cannot prove current dependencies")
 	}
 	var fact EvidenceFact
 	matches := 0
@@ -490,9 +768,9 @@ func ValidateRuntimeEvidenceApplicabilityObservationSource(o RuntimeEvidenceAppl
 	if matches != 1 {
 		return fmt.Errorf("evidence applicability observation has no exact original receipt")
 	}
-	if o.CurrentDependencies != nil {
+	if deps != nil {
 		original := fact.ApplicabilityDependencies.OwnerRevisionSet
-		observed := *o.CurrentDependencies
+		observed := *deps
 		if original.DefinitionRevision != observed.DefinitionRevision || len(original.Entries) != len(observed.Entries) {
 			return fmt.Errorf("evidence applicability observation changed dependency identity")
 		}
@@ -512,10 +790,16 @@ type runtimeEvidenceApplicability struct {
 	stale, observed, atRevision, fresh bool
 }
 
-func queryRuntimeEvidenceApplicability(fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, cutoff, reconciliationRequestHash string) runtimeEvidenceApplicability {
+func queryRuntimeEvidenceApplicability(
+	fact EvidenceFact,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	observations []RuntimeEvidenceApplicabilityObservation,
+	cutoff, reconciliationRequestHash string,
+) runtimeEvidenceApplicability {
 	var result runtimeEvidenceApplicability
 	var factHash string
 	dependenciesValidated := false
+	validatedPool := make(map[int]bool, len(pool))
 	for _, observation := range observations {
 		if observation.Request.SourceEvidenceID != fact.ID || (cutoff != "" && observation.Request.EvidenceRevision > cutoff) {
 			continue
@@ -528,16 +812,23 @@ func queryRuntimeEvidenceApplicability(fact EvidenceFact, observations []Runtime
 		if observation.Request.SourceEvidenceHash != factHash {
 			continue
 		}
-		if observation.Missing || observation.CurrentDependencies == nil {
+		deps, poolIdx, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(pool, observation)
+		if err != nil || observation.Missing || deps == nil {
 			result.stale = true
 			return result
 		}
+		if poolIdx >= 0 && !validatedPool[poolIdx] {
+			if validateRuntimeOwnerRevisionSetPoolEntry(pool[poolIdx]) != nil {
+				result.stale = true
+				return result
+			}
+			validatedPool[poolIdx] = true
+		}
 		var matches bool
-		var err error
-		if dependenciesValidated && equalRuntimeOwnerRevisionSet(&fact.ApplicabilityDependencies.OwnerRevisionSet, observation.CurrentDependencies) {
+		if dependenciesValidated && equalRuntimeOwnerRevisionSet(&fact.ApplicabilityDependencies.OwnerRevisionSet, deps) {
 			matches = true
 		} else {
-			matches, err = RuntimeOwnerRevisionSetMatchesCurrent(fact.ApplicabilityDependencies.OwnerRevisionSet, *observation.CurrentDependencies)
+			matches, err = RuntimeOwnerRevisionSetMatchesCurrent(fact.ApplicabilityDependencies.OwnerRevisionSet, *deps)
 			if err == nil {
 				dependenciesValidated = true
 			}
@@ -560,21 +851,31 @@ func queryRuntimeEvidenceApplicability(fact EvidenceFact, observations []Runtime
 // RuntimeEvidenceHasStaleApplicability is a pure audit predicate. Missing
 // observations do not prove currentness. Once an exact source was observed
 // stale, a later byte restoration cannot silently revive its old credit.
-func RuntimeEvidenceHasStaleApplicability(fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, cutoff string) bool {
+func RuntimeEvidenceHasStaleApplicability(
+	fact EvidenceFact,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	observations []RuntimeEvidenceApplicabilityObservation,
+	cutoff string,
+) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return false
 	}
-	return queryRuntimeEvidenceApplicability(fact, observations, cutoff, "").stale
+	return queryRuntimeEvidenceApplicability(fact, pool, observations, cutoff, "").stale
 }
 
 // Evidence with resource dependencies requires an actual matching SM-2 owner
 // observation. Dependency-free evidence has no resource to reobserve; nil
 // never fabricates an observation for dependent evidence.
-func RuntimeEvidenceHasObservedCurrentApplicability(fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, cutoff string) bool {
+func RuntimeEvidenceHasObservedCurrentApplicability(
+	fact EvidenceFact,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	observations []RuntimeEvidenceApplicabilityObservation,
+	cutoff string,
+) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
-	result := queryRuntimeEvidenceApplicability(fact, observations, cutoff, "")
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, cutoff, "")
 	return !result.stale && result.observed
 }
 
@@ -582,7 +883,12 @@ func RuntimeEvidenceHasObservedCurrentApplicability(fact EvidenceFact, observati
 // historical audit predicate above. A matching old observation cannot satisfy
 // another evidence revision or Resume/reconciliation generation. Historical
 // assessment consumers pass their immutable pre-seal generation and prefix.
-func RuntimeEvidenceHasFreshApplicability(fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, evidenceRevision, reconciliationRequestHash string) bool {
+func RuntimeEvidenceHasFreshApplicability(
+	fact EvidenceFact,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	observations []RuntimeEvidenceApplicabilityObservation,
+	evidenceRevision, reconciliationRequestHash string,
+) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
@@ -601,14 +907,19 @@ func RuntimeEvidenceHasFreshApplicability(fact EvidenceFact, observations []Runt
 	if !required {
 		return false
 	}
-	result := queryRuntimeEvidenceApplicability(fact, observations, evidenceRevision, reconciliationRequestHash)
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, evidenceRevision, reconciliationRequestHash)
 	return !result.stale && result.fresh
 }
 
 // Facts-only proof predicates have no reconciliation ledger authority. Require
 // an exact evidence revision here; aggregate admission additionally checks the
 // exact reconciliation generation with RuntimeEvidenceHasFreshApplicability.
-func RuntimeEvidenceHasObservedApplicabilityAtRevision(fact EvidenceFact, observations []RuntimeEvidenceApplicabilityObservation, evidenceRevision string) bool {
+func RuntimeEvidenceHasObservedApplicabilityAtRevision(
+	fact EvidenceFact,
+	pool []RuntimeOwnerRevisionSetPoolEntry,
+	observations []RuntimeEvidenceApplicabilityObservation,
+	evidenceRevision string,
+) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
@@ -627,7 +938,7 @@ func RuntimeEvidenceHasObservedApplicabilityAtRevision(fact EvidenceFact, observ
 	if !required {
 		return false
 	}
-	result := queryRuntimeEvidenceApplicability(fact, observations, evidenceRevision, "")
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, evidenceRevision, "")
 	return !result.stale && result.atRevision
 }
 
@@ -637,20 +948,52 @@ func ValidateRuntimeEvidenceApplicabilityObservations(facts RuntimeFacts, receip
 
 // A formal preimage already owns the source judgment of its exact observations.
 // The enclosing committed-history gate protects original evidence and receipts;
-// collection, current revision and reconciliation-reference gates still run.
-// New or changed observations must prove their complete source independently.
+// collection, pool integrity, current revision and reconciliation-reference gates
+// still run. New or changed observations/pool entries must prove their complete
+// source independently.
 func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFacts, receipts []RuntimeOperationReceipt, stateRevision uint64, ledger RuntimeCWIReconciliationLedger, previous *RuntimeStateRecord) error {
 	if len(facts.EvidenceApplicabilityObservations) > RuntimeEvidenceApplicabilityObservationLimit {
 		return fmt.Errorf("evidence applicability observation ledger exceeds bound")
 	}
+	if len(facts.EvidenceApplicabilityDependencyPool) > RuntimeEvidenceApplicabilityObservationLimit {
+		return fmt.Errorf("evidence applicability dependency pool exceeds bound")
+	}
+	poolDigests := make(map[string]struct{}, len(facts.EvidenceApplicabilityDependencyPool))
+	for idx, entry := range facts.EvidenceApplicabilityDependencyPool {
+		committedPool := previous != nil && idx < len(previous.Facts.EvidenceApplicabilityDependencyPool) &&
+			equalRuntimeOwnerRevisionSetPoolEntry(&entry, &previous.Facts.EvidenceApplicabilityDependencyPool[idx])
+		if !committedPool {
+			if err := validateRuntimeOwnerRevisionSetPoolEntry(entry); err != nil {
+				return err
+			}
+		}
+		if _, dup := poolDigests[entry.Digest]; dup {
+			return fmt.Errorf("evidence applicability dependency pool has duplicate digest")
+		}
+		poolDigests[entry.Digest] = struct{}{}
+	}
+	referencedPool := make([]bool, len(facts.EvidenceApplicabilityDependencyPool))
 	seen := make(map[string]bool)
 	var prior uint64
 	for index, observation := range facts.EvidenceApplicabilityObservations {
 		if observation.RecordedAtStateRevision <= prior || observation.RecordedAtStateRevision > stateRevision || observation.Request.EvidenceRevision > facts.EvidenceRevision || seen[observation.Request.RequestID] {
 			return fmt.Errorf("evidence applicability observation ledger has stale/duplicate/reordered fence")
 		}
+		if err := observation.ValidateRaw(); err != nil {
+			return err
+		}
+		_, poolIdx, err := resolveRuntimeEvidenceApplicabilityPoolRefUnchecked(facts.EvidenceApplicabilityDependencyPool, observation)
+		if err != nil {
+			return err
+		}
+		if poolIdx >= 0 {
+			referencedPool[poolIdx] = true
+		}
+		poolEntryCommitted := poolIdx < 0 || (previous != nil && poolIdx < len(previous.Facts.EvidenceApplicabilityDependencyPool) &&
+			equalRuntimeOwnerRevisionSetPoolEntry(&facts.EvidenceApplicabilityDependencyPool[poolIdx], &previous.Facts.EvidenceApplicabilityDependencyPool[poolIdx]))
 		committed := previous != nil && index < len(previous.Facts.EvidenceApplicabilityObservations) &&
-			equalRuntimeEvidenceApplicabilityObservation(&observation, &previous.Facts.EvidenceApplicabilityObservations[index])
+			equalRuntimeEvidenceApplicabilityObservation(&observation, &previous.Facts.EvidenceApplicabilityObservations[index]) &&
+			poolEntryCommitted
 		if !committed {
 			if err := ValidateRuntimeEvidenceApplicabilityObservationSource(observation, facts, receipts); err != nil {
 				return err
@@ -672,6 +1015,11 @@ func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFact
 		}
 		seen[observation.Request.RequestID] = true
 		prior = observation.RecordedAtStateRevision
+	}
+	for _, used := range referencedPool {
+		if !used {
+			return fmt.Errorf("evidence applicability dependency pool has unreferenced entry")
+		}
 	}
 	return nil
 }

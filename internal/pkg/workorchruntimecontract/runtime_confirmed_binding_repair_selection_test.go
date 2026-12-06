@@ -12,7 +12,7 @@ import (
 func compareConfirmedRepairSelection(t testing.TB, binding CoverageEvidenceBinding, s RuntimeLineageAssertionSources, cutoff string) bool {
 	t.Helper()
 	before := cloneRuntimeLineageSourcesRaw(s)
-	beforeBinding := cloneCoverageEvidenceBindingRaw(binding)
+	beforeBinding := genCloneCoverageEvidenceBinding(binding)
 	want := referenceConfirmedRepairBeforeCandidateSelection(binding, s, cutoff, &runtimeHistoricalPreimageSession{})
 	for _, session := range []*runtimeHistoricalPreimageSession{nil, {}, {semantic: newRuntimeSemanticValidationSession(), sourceCompiler: &runtimeHistoricalSourceCompiler{}}} {
 		for range 2 {

@@ -81,7 +81,7 @@ func referenceLineageBeforeProjectionevidenceAppliesToCoverageWorkItemWithNormal
 	coverageID common.CoverageWorkItemID,
 	lineage []runtimecontract.RuntimeCoverageProofLineage,
 ) bool {
-	if !runtimecontract.RuntimeEvidenceIsHistoricalEffect(evidence) && runtimecontract.RuntimeEvidenceHasStaleApplicability(evidence, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+	if !runtimecontract.RuntimeEvidenceIsHistoricalEffect(evidence) && runtimecontract.RuntimeEvidenceHasStaleApplicability(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
 		return false
 	}
 	item, bound := referenceLineageBeforeProjectioncurrentCWIBindingForNormalizedFacts(facts, coverageID)
@@ -139,7 +139,7 @@ func referenceLineageBeforeProjectionEvidenceAppliesToCurrentCoverageWithLineage
 // reducer-derived CWI credit remains diagnostic lineage only and cannot
 // satisfy a required kind, stale an assessment, or close a repair directive.
 func referenceLineageBeforeProjectionAcceptedEvidenceCreditsCurrentFocusWithLineage(facts runtimecontract.RuntimeFacts, evidence runtimecontract.EvidenceFact, lineage []runtimecontract.RuntimeCoverageProofLineage) bool {
-	if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+	if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
 		return false
 	}
 	return referenceLineageBeforeProjectionEvidenceAppliesToCurrentCoverageWithLineage(facts, evidence, lineage)

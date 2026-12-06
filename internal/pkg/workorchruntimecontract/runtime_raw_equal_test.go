@@ -123,6 +123,7 @@ func TestRuntimeRawEqualCustomLeafTypesMatchDeepEqual(t *testing.T) {
 		NilSliceStrings   []string
 		EmptySliceStrings []string
 	}
+	intZeroForRawEqualTest := 0
 	base := customBundle{
 		Strings:        []string{"a", "b"},
 		CWIs:           []common.CoverageWorkItemID{"cwi-1"},
@@ -137,7 +138,8 @@ func TestRuntimeRawEqualCustomLeafTypesMatchDeepEqual(t *testing.T) {
 				Request:                 RuntimeEvidenceApplicabilityRequest{ProtocolRef: RuntimeEvidenceApplicabilityObservationV1, RequestID: "id1", IssuedAtStateRevision: 1, EvidenceRevision: "1", SourceEvidenceID: "e1", SourceEvidenceHash: "h", SourceReceiptHash: "r", DispatchID: "d", OperationID: "o", ReconciliationRequestHash: "rr", PurposeRef: RuntimeHistoricalEffectProofV1},
 				RecordedAtStateRevision: 2,
 				Missing:                 false,
-				CurrentDependencies:     &RuntimeOwnerRevisionSet{DefinitionRevision: "d1", Entries: []RuntimeOwnerRevisionRef{{OwnerKind: "k", Revision: "r"}}, SetHash: "s"},
+				DependenciesPoolIndex:   &intZeroForRawEqualTest,
+				DependenciesDigest:      "digest",
 			},
 		},
 		PrereqObs: []RuntimePrerequisiteObservation{

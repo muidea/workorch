@@ -6,7 +6,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestMapWorkspaceExposesAdmissionMetadataWithoutRebuildingAuthority(t *testing.T) {
@@ -32,7 +32,7 @@ func TestApplyTemplateToWorkspace(t *testing.T) {
 	t.Parallel()
 
 	item := &workspacemodel.Workspace{ID: common.WorkspaceID("ws-001")}
-	template := workorchmanagementcontract.WorkspaceTemplate{
+	template := workorchdefinitioncontract.WorkspaceTemplate{
 		ID:            " template-001 ",
 		DefaultSoulID: " soul-execution ",
 		SoulBindings: map[string]string{

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
@@ -21,7 +21,7 @@ func TestWorkspaceGovernanceHistoryReadsRunAndResolutionWithWorkspaceScope(t *te
 	goalID := common.GoalID("goal-history")
 	dodID := common.DoDID("dod-history")
 
-	if err := exports.Repositories.Tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -40,7 +40,7 @@ func TestWorkspaceGovernanceHistoryReadsRunAndResolutionWithWorkspaceScope(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := exports.Repositories.Resolutions.Create(ctx, &decisionmodel.Resolution{
+	if err := exports.Repositories.Resolutions.Create(ctx, &governancemodel.Resolution{
 		ID:       common.ResolutionID("resolution-1"),
 		TicketID: ticketID,
 		Type:     "selected",

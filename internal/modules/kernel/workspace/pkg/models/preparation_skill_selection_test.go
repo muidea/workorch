@@ -9,19 +9,18 @@ import (
 	"testing"
 	"time"
 
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func preparationSelectionFixture(t *testing.T) (PreparationSkillSelectionDefinition, WorkspacePreparationSkillRegistryEvidence, WorkspacePreparationSoulEvidence, WorkspacePreparationSkillHubEffects) {
 	t.Helper()
 	r, s := preparationRegistryEvidenceFixture(), preparationSoulEvidenceFixture()
 	s.Facts.Souls[0].AllowedSkillRefs = nil
-	s.Facts.Souls[0].ContentHash = soulmodel.StableSoulContentHash(s.Facts.Souls[0])
-	s.Facts.ReobservedSouls = soulmodel.CloneSouls(s.Facts.Souls)
+	s.Facts.Souls[0].ContentHash = catalogmodel.StableSoulContentHash(s.Facts.Souls[0])
+	s.Facts.ReobservedSouls = catalogmodel.CloneSouls(s.Facts.Souls)
 	s.ContentHash = s.Hash()
 	binding := preparationRecordFixture().Attempts[0].Binding
 	d := PreparationSkillSelectionDefinition{WorkspaceID: "ws", StartupInputHash: binding.StartupInputHash, DefinitionRevision: binding.DefinitionRevision, SnapshotHash: "snapshot", GoalText: "write go", DoDItems: []string{"verify go"}}
@@ -66,7 +65,7 @@ func TestPreparationSkillSelectionCompilesExactSourcesWithoutReadiness(t *testin
 	if value.Summary() != "compiled_checks_pending" || len(value.Catalog) != 3 || len(value.Selected) != 3 || value.Selection.Policy != "goal_dod_auto_match" || value.Selected[0].Content.ID != "skillhub:workspace:ws:same" || value.Selected[0].ObservedStatus != "conflict" || value.Selected[1].ObservedStatus != "modified" {
 		t.Fatalf("source filtering, score or status changed: %+v", value)
 	}
-	if value.Selected[0].Content.Instruction != string(e.Project.Installed.First[0].Raw) || value.Selected[1].Content.Version != "installed-v1" || value.Selected[0].Provenance.Source != workorchskillcontract.SourceSkillHub || value.Selected[2].Provenance.Source != workorchskillcontract.SourceWorkOrchRegistry {
+	if value.Selected[0].Content.Instruction != string(e.Project.Installed.First[0].Raw) || value.Selected[1].Content.Version != "installed-v1" || value.Selected[0].Provenance.Source != workorchgovernancecontract.SourceSkillHub || value.Selected[2].Provenance.Source != workorchgovernancecontract.SourceWorkOrchRegistry {
 		t.Fatal("selected original material/provenance lost")
 	}
 	clone := value.Clone()
@@ -80,8 +79,8 @@ func TestPreparationSkillSelectionCompilesExactSourcesWithoutReadiness(t *testin
 	for _, allowed := range [][]string{{"same"}, {"skillhub:global:same"}, {"missing"}} {
 		ss := s.Clone()
 		ss.Facts.Souls[0].AllowedSkillRefs = slices.Clone(allowed)
-		ss.Facts.Souls[0].ContentHash = soulmodel.StableSoulContentHash(ss.Facts.Souls[0])
-		ss.Facts.ReobservedSouls = soulmodel.CloneSouls(ss.Facts.Souls)
+		ss.Facts.Souls[0].ContentHash = catalogmodel.StableSoulContentHash(ss.Facts.Souls[0])
+		ss.Facts.ReobservedSouls = catalogmodel.CloneSouls(ss.Facts.Souls)
 		ss.ContentHash = ss.Hash()
 		v := CompilePreparationSkillSelection(d, r, &ss, &e)
 		want := map[string]int{"same": 2, "skillhub:global:same": 1, "missing": 0}[allowed[0]]
@@ -117,10 +116,10 @@ func TestPreparationSkillSelectionNeverTurnsMissingConflictOrStaleIntoEmptySucce
 			e.ContentHash = e.Hash()
 		},
 		"duplicate_id": func(_ *PreparationSkillSelectionDefinition, r *WorkspacePreparationSkillRegistryEvidence, _ *WorkspacePreparationSoulEvidence, _ *WorkspacePreparationSkillHubEffects) {
-			for _, c := range []*skillmodel.PreparationRegistryCatalog{&r.Facts.Catalog, &r.Facts.ReobservedCatalog} {
+			for _, c := range []*catalogmodel.PreparationRegistryCatalog{&r.Facts.Catalog, &r.Facts.ReobservedCatalog} {
 				c.Skills[0].ID = "skillhub:global:same"
-				c.Skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(c.Skills[0].Content())
-				c.CatalogHash, _ = skillmodel.RegistryCatalogHash(c.Skills)
+				c.Skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(c.Skills[0].Content())
+				c.CatalogHash, _ = catalogmodel.RegistryCatalogHash(c.Skills)
 			}
 			r.ContentHash = r.Hash()
 		},
@@ -138,9 +137,9 @@ func TestPreparationSkillSelectionNeverTurnsMissingConflictOrStaleIntoEmptySucce
 
 func TestPreparationSkillSelectionCompleteEmptyCatalogStillRequiresEverySource(t *testing.T) {
 	d, r, s, e := preparationSelectionFixture(t)
-	for _, c := range []*skillmodel.PreparationRegistryCatalog{&r.Facts.Catalog, &r.Facts.ReobservedCatalog} {
-		c.Skills = []*skillmodel.Skill{}
-		c.CatalogHash, _ = skillmodel.RegistryCatalogHash(c.Skills)
+	for _, c := range []*catalogmodel.PreparationRegistryCatalog{&r.Facts.Catalog, &r.Facts.ReobservedCatalog} {
+		c.Skills = []*catalogmodel.Skill{}
+		c.CatalogHash, _ = catalogmodel.RegistryCatalogHash(c.Skills)
 	}
 	r.ContentHash = r.Hash()
 	for _, f := range []*PreparationSkillHubStatusFacts{e.Global, e.Project} {

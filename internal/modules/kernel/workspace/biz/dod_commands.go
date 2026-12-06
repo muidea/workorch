@@ -84,24 +84,25 @@ func (m *Biz) executeDoDCommand(ctx context.Context, ev magicevent.Event) (works
 			return workspaceCommandResponse{}, err
 		}
 		return workspaceCommandResponse{DoD: workspacemodel.CloneDoD(item)}, nil
-	case workspaceevents.TopicWorkspaceCommandListDoDsByWS:
-		cmd, ok := ev.Data().(workspaceevents.ListDoDsByWorkspaceCommand)
-		if !ok || cmd.WorkspaceID == "" || m.dods == nil {
-			return workspaceCommandResponse{}, common.ErrInvalidArgument
-		}
-		scopedCtx, err := common.BindRuntimeWorkspaceContext(ctx, cmd.WorkspaceID)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		_, items, visible, err := m.readVisibleWorkspaceFormalDefinitions(scopedCtx, cmd.WorkspaceID, false, true)
-		if err != nil {
-			return workspaceCommandResponse{}, err
-		}
-		if !visible {
-			return workspaceCommandResponse{DoDs: []*workspacemodel.DoD{}}, nil
-		}
-		return workspaceCommandResponse{DoDs: workspacemodel.CloneDoDs(items)}, nil
 	default:
 		return workspaceCommandResponse{}, common.ErrInvalidArgument
 	}
+}
+
+func (m *Biz) listDoDsByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]*workspacemodel.DoD, error) {
+	if m == nil || workspaceID == "" || m.dods == nil || ctx == nil {
+		return nil, common.ErrInvalidArgument
+	}
+	scopedCtx, err := common.BindRuntimeWorkspaceContext(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	_, items, visible, err := m.readVisibleWorkspaceFormalDefinitions(scopedCtx, workspaceID, false, true)
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return []*workspacemodel.DoD{}, nil
+	}
+	return workspacemodel.CloneDoDs(items), nil
 }

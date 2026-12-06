@@ -82,8 +82,20 @@ func (r *RepositoryInitiator) Setup(_ context.Context, _ event.Hub, _ task.Backg
 	if err != nil {
 		return cd.NewError(cd.IllegalParam, "invalid argument: "+err.Error())
 	}
+	backend := workorchrepo.NormalizeRepositoryBackend(cfg.Repository.Backend)
+	if backend == "file" {
+		dataRoot := workorchrepo.ResolveRepositoryDataRoot(backend, cfg.Repository.DataDir)
+		if lockErr := acquireInitiatorInstanceLock(r, dataRoot); lockErr != nil {
+			return cd.NewError(cd.IllegalParam, "invalid argument: "+lockErr.Error())
+		}
+		if cleanupErr := cleanupTrashDirectory(dataRoot); cleanupErr != nil {
+			releaseInitiatorInstanceLock(r)
+			return cd.WrapError(cd.Unexpected, cleanupErr, "cleanup trash directory failed")
+		}
+	}
 	repositories, err := buildRepositories(cfg.Repository.Backend, cfg.Repository.DataDir)
 	if err != nil {
+		releaseInitiatorInstanceLock(r)
 		return cd.NewError(cd.IllegalParam, "invalid argument: "+err.Error())
 	}
 	r.repositories = &repositories
@@ -118,6 +130,7 @@ func (r *RepositoryInitiator) Teardown(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.repositories = nil
+	releaseInitiatorInstanceLock(r)
 	r.closing = false
 }
 
@@ -133,16 +146,17 @@ func (r *RepositoryInitiator) RepositoryProvider() common.RepositoryProvider {
 	return r.repositories
 }
 
+func (r repositorySet) Catalog() common.CatalogRepositories {
+	return common.CatalogRepositories{
+		Souls:       r.Souls,
+		Skills:      r.Skills,
+		MCPRegistry: r.MCPRegistry,
+		MemoryOwner: r.MemoryOwner,
+	}
+}
+
 func (r repositorySet) Workspace() common.WorkspaceRepositories {
 	return common.WorkspaceRepositories{Owner: r.WorkspaceOwner}
-}
-
-func (r repositorySet) Decision() common.DecisionRepositories {
-	return common.DecisionRepositories{Owner: r.DecisionOwner}
-}
-
-func (r repositorySet) Approval() common.ApprovalRepositories {
-	return common.ApprovalRepositories{Owner: r.ApprovalOwner}
 }
 
 func (r repositorySet) EventStream() common.EventStreamRepositories {
@@ -150,15 +164,11 @@ func (r repositorySet) EventStream() common.EventStreamRepositories {
 }
 
 func (r repositorySet) Governance() common.GovernanceRepositories {
-	return common.GovernanceRepositories{AutoGovernanceTraces: r.AutoGovernanceTraces}
-}
-
-func (r repositorySet) MCP() common.MCPRepositories {
-	return common.MCPRepositories{Registry: r.MCPRegistry}
-}
-
-func (r repositorySet) Memory() common.MemoryRepositories {
-	return common.MemoryRepositories{Owner: r.MemoryOwner}
+	return common.GovernanceRepositories{
+		DecisionOwner:        r.DecisionOwner,
+		ApprovalOwner:        r.ApprovalOwner,
+		AutoGovernanceTraces: r.AutoGovernanceTraces,
+	}
 }
 
 func (r repositorySet) Orchestrator() repository.OrchestratorEvidenceOwnerRepositories {
@@ -176,14 +186,6 @@ func (r repositorySet) Run() common.RunRepositories {
 		Checkpoints: r.RuntimeCheckpoints,
 		Owner:       r.RunOwner,
 	}
-}
-
-func (r repositorySet) Skill() common.SkillRepositories {
-	return common.SkillRepositories{Skills: r.Skills}
-}
-
-func (r repositorySet) Soul() common.SoulRepositories {
-	return common.SoulRepositories{Souls: r.Souls}
 }
 
 func buildRepositories(backend string, dataRoot string) (repositorySet, error) {
@@ -227,12 +229,12 @@ func buildRepositories(backend string, dataRoot string) (repositorySet, error) {
 		dataRoot = workorchrepo.ResolveRepositoryDataRoot(backend, dataRoot)
 		workspaceScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 		return repositorySet{
-			Souls:                 fileRepo.NewSoulRepository(filepath.Join(dataRoot, "system", "souls")),
+			Souls:                 fileRepo.NewSoulRepository(filepath.Join(dataRoot, "catalog", "souls")),
 			WorkspaceOwner:        workspaceScopedRepos.WorkspaceOwner,
 			MemoryOwner:           workspaceScopedRepos.MemoryOwner,
-			AutoGovernanceTraces:  fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(dataRoot, "system", "auto_governance_trace.json")),
-			Skills:                fileRepo.NewSkillRepository(filepath.Join(dataRoot, "system", "skill.json")),
-			MCPRegistry:           fileRepo.NewMCPRegistryRepository(filepath.Join(dataRoot, "system", "mcp_registry.json")),
+			AutoGovernanceTraces:  fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(dataRoot, "meta", "auto_governance_trace.json")),
+			Skills:                fileRepo.NewSkillRepository(filepath.Join(dataRoot, "catalog", "skills.json")),
+			MCPRegistry:           fileRepo.NewMCPRegistryRepository(filepath.Join(dataRoot, "catalog", "mcp_registry.json")),
 			ResultOwner:           workspaceScopedRepos.ResultOwner,
 			EventStreamOwner:      workspaceScopedRepos.EventStreamOwner,
 			Runs:                  workspaceScopedRepos.Runs,

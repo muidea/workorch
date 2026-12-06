@@ -10,7 +10,7 @@ func TestAssessmentEvaluationPreservesSealedVerificationPolicy(t *testing.T) {
 	dispatch := s.Completed[len(s.Completed)-1]
 	for _, level := range []int{0, 1, 3, 5} {
 		t.Run(string(rune('0'+level)), func(t *testing.T) {
-			d := cloneRuntimeDispatchRecordRaw(dispatch)
+			d := genCloneRuntimeDispatchRecord(dispatch)
 			a := d.AssessmentAuthorityInput
 			for i := range a.Focus.CoverageEvidenceBindings {
 				binding := &a.Focus.CoverageEvidenceBindings[i]

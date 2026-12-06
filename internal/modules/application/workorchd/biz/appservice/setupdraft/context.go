@@ -9,7 +9,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspacecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func BuildGenerationRequest(ctx context.Context, hub magicevent.Hub, cmd GenerationCommand) (GenerationRequest, error) {
@@ -37,23 +37,23 @@ func BuildGenerationRequest(ctx context.Context, hub magicevent.Hub, cmd Generat
 	}, nil
 }
 
-func TemplateContext(ctx context.Context, hub magicevent.Hub, templateID string) (workorchmanagementcontract.WorkspaceTemplate, []Soul, error) {
+func TemplateContext(ctx context.Context, hub magicevent.Hub, templateID string) (workorchdefinitioncontract.WorkspaceTemplate, []Soul, error) {
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" {
-		return workorchmanagementcontract.WorkspaceTemplate{}, nil, nil
+		return workorchdefinitioncontract.WorkspaceTemplate{}, nil, nil
 	}
 	if hub == nil {
-		return workorchmanagementcontract.WorkspaceTemplate{}, nil, common.ErrInvalidArgument
+		return workorchdefinitioncontract.WorkspaceTemplate{}, nil, common.ErrInvalidArgument
 	}
 	item, err := workspaceports.ReadWorkspaceTemplateRecord(ctx, hub, templateID)
 	if err != nil {
-		return workorchmanagementcontract.WorkspaceTemplate{}, nil, err
+		return workorchdefinitioncontract.WorkspaceTemplate{}, nil, err
 	}
 	template := workspacecore.WorkspaceTemplateFromOwner(item)
 	return template, templateSouls(ctx, hub, template), nil
 }
 
-func templateSouls(ctx context.Context, hub magicevent.Hub, template workorchmanagementcontract.WorkspaceTemplate) []Soul {
+func templateSouls(ctx context.Context, hub magicevent.Hub, template workorchdefinitioncontract.WorkspaceTemplate) []Soul {
 	ids := map[string]struct{}{}
 	if strings.TrimSpace(template.DefaultSoulID) != "" {
 		ids[strings.TrimSpace(template.DefaultSoulID)] = struct{}{}

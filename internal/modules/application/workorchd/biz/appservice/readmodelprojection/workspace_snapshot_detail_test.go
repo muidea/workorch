@@ -10,9 +10,9 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func mustSnapshotDetailPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -251,7 +251,7 @@ func TestProjectWorkspaceSnapshotDetailCompactsTypedContextSectionData(t *testin
 		ID:      "result-heavy",
 		State:   "rejected",
 		Summary: strings.Repeat("result-summary", 200),
-		SummaryDetail: &workorchresultcontract.ResultSummary{
+		SummaryDetail: &workorchruntimecontract.ResultSummary{
 			GoalOutcome:           strings.Repeat("goal-outcome", 200),
 			ImplementationSummary: strings.Repeat("implementation", 200),
 			Diagnostics: mustWorkspaceRunEventPayload(t, map[string]any{
@@ -506,10 +506,10 @@ func repeatedStrings(prefix string, count int) []string {
 	return ret
 }
 
-func repeatedMemoryHits(count int) []workorchmemorycontract.RecallHit {
-	ret := make([]workorchmemorycontract.RecallHit, 0, count)
+func repeatedMemoryHits(count int) []workorchgovernancecontract.RecallHit {
+	ret := make([]workorchgovernancecontract.RecallHit, 0, count)
 	for idx := 0; idx < count; idx++ {
-		ret = append(ret, workorchmemorycontract.RecallHit{
+		ret = append(ret, workorchgovernancecontract.RecallHit{
 			ID:      common.MemoryID("memory-hit-" + strconv.Itoa(idx)),
 			Summary: strings.Repeat("h", workspaceSnapshotTraceStringLimit+200),
 		})

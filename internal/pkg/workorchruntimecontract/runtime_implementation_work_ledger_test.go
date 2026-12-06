@@ -241,7 +241,7 @@ func TestImplementationWorkCollectiveReceiptsRejectNoOpPartialStaleAndCrossSourc
 		t.Fatal(err)
 	}
 	undeclared := set.Members[0]
-	undeclared.Receipt = cloneRuntimeOperationReceiptRaw(undeclared.Receipt)
+	undeclared.Receipt = genCloneRuntimeOperationReceipt(undeclared.Receipt)
 	undeclared.Receipt.Evidence.Quality, undeclared.Evidence.Quality = "", ""
 	undeclared.Execution.OwnerReceiptHash = StableRuntimeOperationReceiptHash(undeclared.Receipt)
 	undeclared.Execution.EvidenceFactHash = StableRuntimeEvidenceFactHash(undeclared.Evidence)
@@ -316,8 +316,8 @@ func TestImplementationWorkCollectiveReceiptsRejectNoOpPartialStaleAndCrossSourc
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := set.Members[0]
-			m.Operation = cloneRuntimeOperationRaw(m.Operation)
-			m.Receipt = cloneRuntimeOperationReceiptRaw(m.Receipt)
+			m.Operation = genCloneRuntimeOperation(m.Operation)
+			m.Receipt = genCloneRuntimeOperationReceipt(m.Receipt)
 			mutate(&m)
 			switch name {
 			case "unknown owner quality", "skipped owner quality", "invalid owner quality", "weak owner evidence":

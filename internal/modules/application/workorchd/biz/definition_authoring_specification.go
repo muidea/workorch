@@ -18,7 +18,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // CompileAuthoringSpecification returns a candidate for user confirmation, not
@@ -31,7 +31,7 @@ func (b *Biz) compileAuthoringSpecification(ctx context.Context, id common.Works
 	return b.compileAuthoringSpecificationBound(ctx, id, inputHash, nil)
 }
 
-func (b *Biz) compileAuthoringSpecificationBound(ctx context.Context, id common.WorkspaceID, inputHash string, expected *workorchmanagementcontract.DefinitionAuthoringCompile) (workspace.GoalSpecification, error) {
+func (b *Biz) compileAuthoringSpecificationBound(ctx context.Context, id common.WorkspaceID, inputHash string, expected *workorchdefinitioncontract.DefinitionAuthoringCompile) (workspace.GoalSpecification, error) {
 	ctx, release, err := b.authoringTasks.accept(ctx)
 	if err != nil {
 		return workspace.GoalSpecification{}, err

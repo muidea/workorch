@@ -44,7 +44,7 @@ func FuzzSemanticFocusSourceReuseMatchesOriginalCompiler(f *testing.F) {
 			source.AssessmentText = value
 		}
 		before, _ := json.Marshal(source)
-		originalSource := cloneCoverageFocusRaw(source)
+		originalSource := genCloneCoverageFocus(source)
 		got, gotErr := compileRuntimeSemanticFocus(validated, generationID, item, proofSet, facts, &source, evidenceObligation)
 		want, wantErr := semanticBindingIndexedReferenceFocus(validated.manifest, generationID, item, proofSet, facts, &source, evidenceObligation)
 		if (gotErr == nil) != (wantErr == nil) || !reflect.DeepEqual(got, want) || (gotErr != nil && gotErr.Error() != wantErr.Error()) {

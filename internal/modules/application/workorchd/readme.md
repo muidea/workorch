@@ -4,7 +4,7 @@ Status: active
 
 Type: application-module-contract
 
-Last Verified: 2026-09-10
+Last Verified: 2026-12-06
 
 ## 功能范围与边界
 
@@ -120,16 +120,17 @@ reason/source 是传输审计元数据，不修改已封存 payload；Applicatio
 
 | 交互方 | 方向 | concrete contract | Application 责任 |
 | --- | --- | --- | --- |
-| `blocks/workspace` | 双向 | Workspace/Goal/DoD/Template CRUD、definition admission/promotion、execution intent、single deletion intent、typed read | 规范化输入、校验 exact result scope、形成 DTO；不选择 owner outcome |
+| `blocks/workspace` | 双向 | Workspace/Goal/DoD/Template CRUD、definition admission/promotion、execution intent、single deletion intent、typed read、`EnsureWorkspaceTemplateDefaultsCommand/Result` | 规范化输入、校验 exact result scope、形成 DTO；启动阶段以 `application/workorchd/startup-defaults` source 串联 ensure；不选择 owner outcome |
 | `blocks/run` | 双向只读 | Application → Run 的 Run/Step/Checkpoint/status read；Run → Application 的 immutable `RunStateChangedData` | `RunPorts` 不含 lifecycle、Runtime CAS 或 deletion mutation；通知只更新派生 read model |
-| `kernel/orchestrator` | 双向只读 | immutable drive observation、ToolCall/runtime audit query | 不调用 reducer、不持有 aggregate、不生成 dispatch |
+| `kernel/orchestrator` | 双向只读 | immutable drive 通知与 Track B `OrchestratorReadView`（ToolCall/Patch/ValidationResult/CWI/ArtifactContinuation/RuntimeValidationOutput）；Receipt 查询保留 Track A | 不调用 reducer、不持有 aggregate、不生成 dispatch |
 | `blocks/llm` | Application → LLM | active configuration、catalog/refresh、selection validation、generic completion/embedding | 只调用 LLM owner；generic result 必须与 exact command/target 绑定并 detached，不直连 provider |
-| Decision / Approval / Governance | 双向应用用例 | scoped query、generic resolution、trace query | generic resolve 不发布 Resume；Definition clarification 不进入 generic resolve |
-| Result / Memory / Skill / Soul / MCP Registry | Application → owner | concrete CRUD/query、bounded content read、consistent selection snapshot | 校验 identity/revision、deep clone；不读取 owner repository 或私有路径 |
-| Eventstream | 双向只读 | bounded event/high-watermark query、`EventRecordAppendedData` | high-watermark result 必须精确匹配 normalized workspace scope 并 detached；projection/SSE 不从审计重建 authority |
+| Decision / Approval / Governance | 双向应用用例 | generic resolution 写命令走 EventHub；Decision/Approval/Governance 展示读取走 Track B `GovernanceReadView` | generic resolve 不发布 Resume；Definition clarification 不进入 generic resolve |
+| Result / Memory / Skill / Soul / MCP Registry | Application → owner | 写命令、consistent selection/preparation snapshot 与 `EnsureDefaultsCommand/Result` 走 EventHub；展示读与 artifact content 读取走 Track B `ResultReadView`/`CatalogReadView` | 校验 identity/revision、deep clone；启动阶段以 `application/workorchd/startup-defaults` source 按 Soul → WorkspaceTemplate → MCP Registry 顺序 ensure；不读取 owner repository 或私有路径 |
+| Eventstream | 双向只读 | `EventRecordAppendedData` 通知走 EventHub；bounded event/high-watermark 展示读走 Track B `EventStreamReadView` | `EventStreamReadView` 仅由 `application/workorchd` 解析，返回 detached clone；projection/SSE 不从审计重建 authority |
+| `services/workorch` | Application → Service | 写操作、`RefreshChatModels` 与 `ReadWorkspaceRuntimeView` 保留 `/cli/*` 与 `/workorchd/*` EventHub facade；27 项只读展示查询走 Track B `ApplicationReadView`（`workorchdeps.RegisterApplicationReadView`） | 仅 `services/workorch` 可解析 `ApplicationReadView`，返回 detached clone |
 | File / Git / Shell / SSH / Web / MCP executor | 无直接执行 I/O | 无 | operation 只由 Orchestrator sealed dispatch 调用 |
 
-所有跨 owner I/O 都从接收 owner 的 `pkg/events` 导入具体 Command/Data/Result。HTTP DTO、CLI DTO、projection DTO 与
+所有跨 owner 写/权威读取 I/O 都从接收 owner 的 `pkg/events` 导入具体 Command/Data/Result；`application/workorchd` 的展示读与内容/审计只读视图经 `workorchdeps.ResolveDisplayReadViews` 解析 detached clone `*ReadView`。HTTP DTO、CLI DTO、projection DTO 与
 EventHub DTO 互不复用；response 在跨层前校验 workspace/run/item identity 并 deep clone。
 
 ### Application lifecycle
@@ -389,8 +390,10 @@ Runtime drive，不改变 SM-1～SM-4。
 
 ### 局部 Runtime 生命周期
 
-`biz/bootstrap.Runtime` 只管理共享调度器与 Hub；测试装配由 `biz/testkit` 显式列出 20 个业务 owner，
-不扫描全局 plugin 注册表，也不替代生产的 21 个 Hub owner 与 Repository Initiator 装配。
+`biz/bootstrap.Runtime` 只管理共享调度器与 Hub；`biz/bootstrap.EnsureStartupDefaults` 在模块启动前以 exact
+`application/workorchd/startup-defaults` source 同步 fail-closed 验证内置 Soul、WorkspaceTemplate 与 MCP Registry
+默认资源（`TestStartupDefaultsFailsClosedForEveryEnsureContract`）。`biz/testkit` 显式列出其余 19 个业务 owner，
+生产入口显式装配全部 20 个 Hub owner 与 1 个 Repository Initiator（共 21 单元），不扫描全局 plugin 注册表。
 局部停止遵循全体 `BeginShutdown` → 全体 `Quiesce` → 共享任务 Shutdown → Hub Drain → 逆序检查式
 owner Stop → Hub TerminateChecked。缺少 DrainingHub 的装配明确拒绝停止，不能以 void Terminate 冒充完成。
 

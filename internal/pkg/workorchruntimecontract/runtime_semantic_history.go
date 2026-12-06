@@ -162,6 +162,6 @@ func (l RuntimeSemanticPlanningLedger) AppendHistory(g RuntimeSemanticPlanningGe
 		archive.GenerationCount = len(archive.Segments) * RuntimeSemanticPlanningHistoryLimit
 		l.HistoryArchive, l.History = &archive, nil
 	}
-	l.History = append(append([]RuntimeSemanticPlanningGeneration(nil), l.History...), cloneRuntimeSemanticPlanningGenerationRaw(g))
+	l.History = append(append([]RuntimeSemanticPlanningGeneration(nil), l.History...), genCloneRuntimeSemanticPlanningGeneration(g))
 	return l, nil
 }

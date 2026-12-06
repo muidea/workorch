@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -25,7 +25,7 @@ func TestRunStatusPrefersBlockingDecisionStep(t *testing.T) {
 	checkpoints := []*runmodel.RuntimeCheckpoint{
 		{ID: "checkpoint-stale", WorkspaceID: run.WorkspaceID, RunID: run.ID, CurrentStepID: "step-stale"},
 	}
-	tickets := []*decisionmodel.Ticket{
+	tickets := []*governancemodel.Ticket{
 		{ID: "ticket-blocking", WorkspaceID: run.WorkspaceID, RunID: run.ID, StepID: "step-blocking"},
 	}
 

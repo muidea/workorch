@@ -17,7 +17,7 @@ import (
 	frameworkservice "github.com/muidea/magicCommon/framework/service"
 	repository "github.com/muidea/workorch/internal/initiators/workorchruntime"
 	repositorycommon "github.com/muidea/workorch/internal/initiators/workorchruntime/pkg/common"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/services/workorch"
 )
 
@@ -195,14 +195,23 @@ func TestProductionAssemblyFailureRecoveryHelper(t *testing.T) {
 	}
 }
 
+func (h *productionFaultHub) UnwrapHub() magicevent.Hub {
+	if h == nil {
+		return nil
+	}
+	return h.DrainingHub
+}
+
 func assertProductionSoulQuery(t *testing.T, hub magicevent.Hub) {
 	t.Helper()
-	ev := magicevent.NewEventWithContext(soulevents.TopicSoulCommandList, "application/workorchd/context-registry", soulevents.CommandDestination, nil, context.Background(), soulevents.ListSoulsCommand{Limit: 10})
-	data, err := hub.Send(ev).Get()
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := data.(soulevents.ListSoulsResult); !ok {
-		t.Fatalf("retained owner query=%T", data)
+	if views.Catalog == nil {
+		t.Fatal("retained catalog read view = nil")
+	}
+	if _, err := views.Catalog.ListSouls(context.Background()); err != nil {
+		t.Fatalf("retained owner query=%v", err)
 	}
 }

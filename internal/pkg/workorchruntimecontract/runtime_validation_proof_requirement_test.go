@@ -547,10 +547,10 @@ func TestValidationProofCatalogScopeHashesCloneAndEnforcesScopedApplicability(t 
 	if catNil.SnapshotID == catEmpty.SnapshotID || catEmpty.SnapshotID == catOne.SnapshotID || catOne.SnapshotID == catBoth.SnapshotID {
 		t.Fatalf("expected distinct SnapshotIDs across nil/empty/scoped catalogs: nil=%s empty=%s one=%s both=%s", catNil.SnapshotID, catEmpty.SnapshotID, catOne.SnapshotID, catBoth.SnapshotID)
 	}
-	if clonedEmpty := cloneRuntimeOperationAdmissibilityRaw(catEmpty); clonedEmpty.ValidationProofScope == nil || len(clonedEmpty.ValidationProofScope.CoverageWorkItemIDs) != 0 {
+	if clonedEmpty := genCloneRuntimeOperationAdmissibility(catEmpty); clonedEmpty.ValidationProofScope == nil || len(clonedEmpty.ValidationProofScope.CoverageWorkItemIDs) != 0 {
 		t.Fatalf("raw clone lost non-nil empty ValidationProofScope: %+v", clonedEmpty.ValidationProofScope)
 	}
-	if clonedNil := cloneRuntimeOperationAdmissibilityRaw(catNil); clonedNil.ValidationProofScope != nil {
+	if clonedNil := genCloneRuntimeOperationAdmissibility(catNil); clonedNil.ValidationProofScope != nil {
 		t.Fatalf("raw clone invented non-nil ValidationProofScope: %+v", clonedNil.ValidationProofScope)
 	}
 	if storedEmpty := snapshotRuntimeOperationAdmissibilityFromStored(catEmpty); storedEmpty.ValidationProofScope == nil || len(storedEmpty.ValidationProofScope.CoverageWorkItemIDs) != 0 {

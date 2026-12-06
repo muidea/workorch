@@ -15,7 +15,7 @@ import (
 	workspaceowner "github.com/muidea/workorch/internal/modules/kernel/workspace/biz"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
@@ -31,7 +31,7 @@ func TestCreationRecoveryResponseRetainsIdentityAcrossDirectoryFailure(t *testin
 	if err := repositories.WorkspaceTemplates.Create(ctx, &workspace.WorkspaceTemplate{ID: "template", Name: "模板"}); err != nil {
 		t.Fatal(err)
 	}
-	request := management.DefinitionAuthoringCreate{RequestID: "creation-directory-recovery", Title: "任务", TemplateID: "template", DeliverableDirectory: directory, Input: management.DefinitionAuthoringInput{GoalText: "原始目标"}}
+	request := workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "creation-directory-recovery", Title: "任务", TemplateID: "template", DeliverableDirectory: directory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "原始目标"}}
 	var modelCalls atomic.Int32
 	open := func() (*Biz, func()) {
 		hub := magicevent.NewHub(32)
@@ -63,7 +63,7 @@ func TestCreationRecoveryResponseRetainsIdentityAcrossDirectoryFailure(t *testin
 	}
 	app, closeOwners := open()
 	_, err := app.CreateDefinitionAuthoringView(ctx, "file", storage, request)
-	var failure *management.DefinitionAuthoringCreationError
+	var failure *workorchdefinitioncontract.DefinitionAuthoringCreationError
 	if !errors.As(err, &failure) || failure.Recovery.Persistence != "persisted" || failure.Recovery.Phase != "directory_preparation" || failure.Recovery.RequestID != request.RequestID || !failure.Recovery.RetrySameRequest {
 		closeOwners()
 		t.Fatalf("missing recoverable identity: %v", err)

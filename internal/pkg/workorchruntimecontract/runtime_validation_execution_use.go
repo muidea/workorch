@@ -44,7 +44,7 @@ func RuntimeValidationExecutionScopeHash(scope []string, recipes []RuntimeValida
 
 func (u RuntimeValidationExecutionUse) Clone() RuntimeValidationExecutionUse {
 	u.ConsumerBindingRefs = slices.Clone(u.ConsumerBindingRefs)
-	u.Validation = cloneRuntimeValidationObservationRaw(u.Validation)
+	u.Validation = genCloneRuntimeValidationObservation(u.Validation)
 	return u
 }
 

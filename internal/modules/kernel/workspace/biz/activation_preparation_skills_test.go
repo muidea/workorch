@@ -15,19 +15,19 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	skillowner "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	skillowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	skillevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func preparationSkillFixture() *skillmodel.Skill {
 	item := &skillmodel.Skill{ID: "registry-skill", Name: "name", Version: "v1", Instruction: "原始指令\n第二行", TriggerRules: []string{"go"}}
-	item.Provenance = workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: workorchskillcontract.StableContentHash(item.Content())}
+	item.Provenance = workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: workorchgovernancecontract.StableContentHash(item.Content())}
 	return item
 }
 
@@ -62,10 +62,7 @@ func TestPreparationSkillRegistryRealOwnersFileReopenAndNoWrites(t *testing.T) {
 	var epoch string
 	for range 2 {
 		observed := &preparationSkillListRepository{SkillRepository: filerepository.NewSkillRepository(path)}
-		owner, err := skillowner.New(owners.hub, nil, skillowner.Dependencies{Skills: observed})
-		if err != nil {
-			t.Fatal(err)
-		}
+		owner := openTestCatalogOwner(t, owners.hub, func(d *skillowner.Dependencies) { d.Skills = observed })
 		if err := owner.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +145,7 @@ func TestPreparationSkillRegistryRejectsBadRepliesAndExactDrift(t *testing.T) {
 				case "unsorted":
 					item := preparationSkillFixture()
 					item.ID = "a-skill"
-					item.Provenance.ContentHash = workorchskillcontract.StableContentHash(item.Content())
+					item.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(item.Content())
 					value.Skills = append(value.Skills, item)
 				case "old_time":
 					value.ObservedAt = value.ObservedAt.Add(-time.Hour)
@@ -161,13 +158,13 @@ func TestPreparationSkillRegistryRejectsBadRepliesAndExactDrift(t *testing.T) {
 				case "content_drift":
 					if calls == 2 {
 						value.Skills[0].Instruction = "new instruction"
-						value.Skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(value.Skills[0].Content())
+						value.Skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(value.Skills[0].Content())
 					}
 				case "added_row":
 					if calls == 2 {
 						item := preparationSkillFixture()
 						item.ID = "z-skill"
-						item.Provenance.ContentHash = workorchskillcontract.StableContentHash(item.Content())
+						item.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(item.Content())
 						value.Skills = append(value.Skills, item)
 					}
 				}

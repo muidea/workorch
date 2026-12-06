@@ -12,7 +12,6 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -46,7 +45,7 @@ func TestLocalAndRemoteRunBackendsReturnTheSameOwnerAdmission(t *testing.T) {
 			var remoteCalls atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				remoteCalls.Add(1)
-				response, statusCode, err := executioncontract.NewWorkspaceExecutionAdmissionResponse("workorch", "memory", "", "execution-activation", "test", "test", admission)
+				response, statusCode, err := runtimecontract.NewWorkspaceExecutionAdmissionResponse("workorch", "memory", "", "execution-activation", "test", "test", admission)
 				if err != nil {
 					t.Fatalf("build HTTP admission: %v", err)
 				}

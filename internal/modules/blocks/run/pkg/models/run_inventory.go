@@ -2,7 +2,7 @@ package run
 
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
-	memorycontract "github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -39,7 +39,7 @@ type RunInventoryItem struct {
 	RuntimeStateRevision      uint64
 	ReplacementState          ReplacementIntentState
 	ReplacementRecoveryState  ReplacementRecoveryState
-	ActivationMemorySelection *memorycontract.RecallSelectionEvidence
+	ActivationMemorySelection *workorchgovernancecontract.RecallSelectionEvidence
 	SealedLLMSelection        *rc.ProviderInferenceSelection
 }
 
@@ -56,7 +56,7 @@ func InventoryFromRun(r *Run) RunInventoryItem {
 		HasTerminalDelivery: r.TerminalDelivery != nil,
 	}
 	if r.RuntimeBootstrap != nil {
-		v.ActivationMemorySelection = memorycontract.CloneRecallSelectionEvidence(r.RuntimeBootstrap.Activation.MemorySelection)
+		v.ActivationMemorySelection = workorchgovernancecontract.CloneRecallSelectionEvidence(r.RuntimeBootstrap.Activation.MemorySelection)
 		selection := r.RuntimeBootstrap.Activation.ProviderSelection.Normalized()
 		if selection.Validate() == nil {
 			v.SealedLLMSelection = &selection
@@ -87,7 +87,7 @@ func (v RunInventoryItem) ListItem() *Run {
 
 // Clone detaches pointer fields before crossing an owner read boundary.
 func (v RunInventoryItem) Clone() RunInventoryItem {
-	v.ActivationMemorySelection = memorycontract.CloneRecallSelectionEvidence(v.ActivationMemorySelection)
+	v.ActivationMemorySelection = workorchgovernancecontract.CloneRecallSelectionEvidence(v.ActivationMemorySelection)
 	if v.SealedLLMSelection != nil {
 		s := *v.SealedLLMSelection
 		v.SealedLLMSelection = &s

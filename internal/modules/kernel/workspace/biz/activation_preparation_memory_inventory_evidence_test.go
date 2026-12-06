@@ -14,11 +14,11 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -99,7 +99,7 @@ func TestPreparationMemoryInventoryArchiveOriginalCutsAndReopen(t *testing.T) {
 				owners.workspace.workspaces = &preparationDirectoryDriftRepository{WorkspaceRepository: owners.workspace.workspaces}
 			}
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-memory", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-memory", ExpectedWorkspaceRevision: w.Revision}
 			first, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 			if (err != nil) != (kind == "write_failed" || kind == "reply_lost") {
 				t.Fatal("settlement", err)

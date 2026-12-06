@@ -12,7 +12,7 @@ import (
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationRunHistoryArchiveActualOwnerAndStoppedOwnerReplay(t *testing.T) {
@@ -32,7 +32,7 @@ func TestPreparationRunHistoryArchiveActualOwnerAndStoppedOwnerReplay(t *testing
 	}
 	defer runs.Stop(ctx)
 	app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-	request := management.PreparationCheckRequest{RequestID: "original-real-history", ExpectedWorkspaceRevision: w.Revision}
+	request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-real-history", ExpectedWorkspaceRevision: w.Revision}
 	op, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestPreparationRunHistoryArchiveSettlementCutsAndReopen(t *testing.T) {
 				owners.workspace.workspaces = &preparationDirectoryDriftRepository{WorkspaceRepository: owners.workspace.workspaces}
 			}
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			request := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+			request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 			op, err := app.CheckStartupPreparation(ctx, w.ID, request, false)
 			if (err != nil) != (scenario == "write_failed" || scenario == "reply_lost") {
 				t.Fatal("settlement", err)

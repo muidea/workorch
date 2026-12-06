@@ -15,6 +15,7 @@ import (
 	gitevents "github.com/muidea/workorch/internal/modules/blocks/git/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -1008,20 +1009,12 @@ func (m *Biz) handleRuntimeCapabilities(event magicevent.Event, result magiceven
 // inspecting the DTO, and rejects every source except the exact Orchestrator
 // module before any repository, receipt-store, or File-owner query can run.
 func gitRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.Result) (T, bool) {
-	var zero T
-	if result == nil {
-		return zero, false
-	}
-	if event == nil || event.Source() != runtimecontract.RuntimeModuleOrchestrator {
-		setGitRuntimeIngressInvalid(result, "runtime Git ingress requires exact Orchestrator source")
-		return zero, false
-	}
-	command, ok := event.Data().(T)
-	if !ok {
-		setGitRuntimeIngressInvalid(result, "runtime Git ingress payload has an invalid concrete type")
-		return zero, false
-	}
-	return command, true
+	return eventcontract.UnpackCommand[T](event, result, func(source string) error {
+		if source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("runtime Git ingress requires exact Orchestrator source")
+		}
+		return nil
+	})
 }
 
 func setGitRuntimeIngressInvalid(result magicevent.Result, message string) {

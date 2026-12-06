@@ -11,14 +11,14 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/testkit"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestDefinitionChangeActualApplicationPreparesSeparateInputWithoutRun(t *testing.T) {
@@ -41,7 +41,7 @@ func testDefinitionChangeActualApplication(t *testing.T, scenario string) {
 		}
 	})
 	app := &Biz{Base: basebiz.New(ModuleID, hub, nil)}
-	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, management.DefinitionAuthoringCreate{RequestID: "change-create", Title: "候选隔离", TemplateID: "software-dev", DeliverableDirectory: t.TempDir(), Input: management.DefinitionAuthoringInput{GoalText: "原目标"}})
+	created, err := app.CreateDefinitionAuthoringView(ctx, "file", root, workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "change-create", Title: "候选隔离", TemplateID: "software-dev", DeliverableDirectory: t.TempDir(), Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "原目标"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,15 +50,15 @@ func testDefinitionChangeActualApplication(t *testing.T, scenario string) {
 	if err != nil || before.Record == nil {
 		t.Fatal(err)
 	}
-	proposal := decisionmodel.ContractChangeProposal{
+	proposal := governancemodel.ContractChangeProposal{
 		SchemaVersion: 1, WorkspaceID: id, BaseInputRevision: before.Record.Input.Revision, BaseInputHash: before.Record.InputHash,
 		ProposedBy: "test-user", TriggerFacts: "观测", Discovery: "发现", RootCauseOrUnknown: "未知", WhyChange: "完整原因\r\n原文", EvidenceGaps: "尚缺证据",
-		Differences:  []decisionmodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: "原目标", ProposedText: "拟议目标\r\n保留行尾", SemanticChange: "拟议调整尚未批准"}},
+		Differences:  []governancemodel.ContractChangeDifference{{ItemID: workspace.DefinitionAuthoringGoalItemRef, Kind: "goal", Action: "modify", OriginalText: "原目标", ProposedText: "拟议目标\r\n保留行尾", SemanticChange: "拟议调整尚未批准"}},
 		Alternatives: "保持原合同", NoChangeConsequences: "局部阻塞", UnaffectedContinuationConditions: "原授权不变",
-		Impacts:            []decisionmodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "unknown", Reason: "待审查"}},
+		Impacts:            []governancemodel.ContractChangeImpact{{SubjectID: "goal", Kind: "requirement", ProposedHandling: "unknown", Reason: "待审查"}},
 		EffectsAndReceipts: "未结效果不清零", OutstandingCosts: "原账保留", ReservedBudget: "原预算保留", AdditionalCostDurationRisk: "未知", RequiredAuthorization: "未授权", DecisionScope: "原合同持有人", ApplicationConditions: "尚未approve", RecoveryRestrictions: "不能抹去unknown",
 	}
-	registration, err := app.RegisterContractChangeProposal(ctx, decisionevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "register", Proposal: proposal})
+	registration, err := app.RegisterContractChangeProposal(ctx, governanceevents.RegisterContractChangeProposalCommand{TicketID: "change-ticket", RequestID: "register", Proposal: proposal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func testDefinitionChangeActualApplication(t *testing.T, scenario string) {
 	bound := common.ContextWithRuntimeWorkspaceID(ctx, id)
 	switch scenario {
 	case "proposal_drift":
-		revision := decisionevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "revise", ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: proposal.Clone()}
+		revision := governanceevents.RegisterContractChangeProposalCommand{TicketID: registration.TicketID, RequestID: "revise", ExpectedRevision: registration.Revision, ExpectedHash: registration.Hash, Proposal: proposal.Clone()}
 		revision.Proposal.WhyChange = "追加版本未批准"
 		if _, err := app.RegisterContractChangeProposal(ctx, revision); err != nil {
 			t.Fatal(err)
@@ -104,7 +104,7 @@ func testDefinitionChangeActualApplication(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 		now := time.Now().UTC()
-		stored.Deletion = &workspace.WorkspaceDeletionRecord{DeletionID: "deletion-change", DeletionGeneration: 1, RequestID: "delete-change", Mode: deletioncontract.ModeRetain, Phase: workspace.WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now, SealedDeliverableDirectory: stored.DeliverableDirectory, SealedInternalDirectory: stored.InternalDirectory}
+		stored.Deletion = &workspace.WorkspaceDeletionRecord{DeletionID: "deletion-change", DeletionGeneration: 1, RequestID: "delete-change", Mode: runtimecontract.WorkspaceDeletionModeRetain, Phase: workspace.WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now, SealedDeliverableDirectory: stored.DeliverableDirectory, SealedInternalDirectory: stored.InternalDirectory}
 		stored.Deletion.IntentHash = workspace.StableWorkspaceDeletionIntentHash(id, *stored.Deletion)
 		if err := stored.Deletion.Validate(id); err != nil {
 			t.Fatal(err)

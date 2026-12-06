@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -84,7 +84,7 @@ func TestReplacementInternalReducerRejectsTerminationFailureBeforeClarificationR
 		Kind: replacementInternalEventClarificationResolutionObserved, WorkspaceID: predecessor.WorkspaceID, RunID: predecessor.ID,
 		ClarificationResolution: &replacementClarificationResolutionFact{
 			RequestID: intent.RequestID, Generation: intent.Recovery.Generation, ResolutionID: "resolution-1", ResolutionBindingHash: "binding-1",
-			ConflictKind: decisionevents.RuntimeDefinitionClarificationNoConflict, NextDueAt: "2026-08-22T00:00:02Z",
+			ConflictKind: governanceevents.RuntimeDefinitionClarificationNoConflict, NextDueAt: "2026-08-22T00:00:02Z",
 		},
 	})
 	if err != nil {

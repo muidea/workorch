@@ -186,7 +186,7 @@ func TestRuntimeOperationExecutionAndFeasibilityPreimageContracts(t *testing.T) 
 		t.Fatalf("Clone did not isolate Preimage: %q", record.Preimage.Content)
 	}
 
-	rawCloned := cloneRuntimeOperationExecutionRecordRaw(record)
+	rawCloned := genCloneRuntimeOperationExecutionRecord(record)
 	rawCloned.Preimage.ContentHash = "other"
 	if record.Preimage.ContentHash != beforeHash {
 		t.Fatalf("raw clone did not isolate Preimage: %q", record.Preimage.ContentHash)

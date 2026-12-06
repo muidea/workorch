@@ -6,7 +6,7 @@ import (
 	"sort"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	fileRepo "github.com/muidea/workorch/internal/pkg/repository/file"
@@ -21,7 +21,6 @@ type RepositoryExports struct {
 	WorkspaceTemplates    repository.WorkspaceTemplateRepository
 	MemoryItems           repository.MemoryItemRepository
 	MemoryRecallTraces    repository.MemoryRecallTraceRepository
-	MemoryDeletions       repository.MemoryWorkspaceDeletionRepository
 	MemoryOwner           repository.MemoryOwnerRepositories
 	AutoGovernanceTraces  repository.AutoGovernanceTraceRepository
 	Skills                repository.SkillRepository
@@ -30,11 +29,8 @@ type RepositoryExports struct {
 	MCPCapabilities       repository.MCPCapabilityRepository
 	Results               repository.ResultRepository
 	Artifacts             repository.ArtifactRepository
-	ResultDeletions       repository.ResultWorkspaceDeletionRepository
 	ResultOwner           repository.ResultOwnerRepositories
 	EventRecords          repository.EventRecordRepository
-	EventStreamDeletions  repository.EventStreamWorkspaceDeletionRepository
-	EventStreamPurger     repository.EventStreamWorkspacePurger
 	EventStreamOwner      repository.EventStreamOwnerRepositories
 	Workspaces            repository.WorkspaceRepository
 	WorkspaceCleaner      repository.WorkspaceDeletionMaterialCleaner
@@ -54,10 +50,8 @@ type RepositoryExports struct {
 	OrchestratorEvidence  repository.OrchestratorEvidenceOwnerRepositories
 	Tickets               repository.DecisionTicketRepository
 	Resolutions           repository.DecisionResolutionRepository
-	DecisionDeletions     repository.DecisionWorkspaceDeletionRepository
 	DecisionOwner         repository.DecisionOwnerRepositories
 	Approvals             repository.ApprovalRepository
-	ApprovalDeletions     repository.ApprovalWorkspaceDeletionRepository
 	ApprovalOwner         repository.ApprovalOwnerRepositories
 }
 
@@ -123,7 +117,6 @@ func buildRepositories(backend string, dataRoot string) RepositoryExports {
 			WorkspaceTemplates:    workspaceOwner.Templates,
 			MemoryItems:           memoryOwner.Items,
 			MemoryRecallTraces:    memoryOwner.RecallTraces,
-			MemoryDeletions:       memoryOwner.WorkspaceDeletions,
 			MemoryOwner:           memoryOwner.OwnerRepositories(),
 			AutoGovernanceTraces:  memory.NewAutoGovernanceTraceRepository(),
 			Skills:                memory.NewSkillRepository(),
@@ -132,11 +125,8 @@ func buildRepositories(backend string, dataRoot string) RepositoryExports {
 			MCPCapabilities:       aggregateCapabilityRepository{registry: registry},
 			Results:               resultOwner.Results,
 			Artifacts:             resultOwner.Artifacts,
-			ResultDeletions:       resultOwner.WorkspaceDeletions,
 			ResultOwner:           resultOwner.OwnerRepositories(),
 			EventRecords:          eventStreamOwner.EventRecords,
-			EventStreamDeletions:  eventStreamOwner.WorkspaceDeletions,
-			EventStreamPurger:     eventStreamOwner.EventRecords,
 			EventStreamOwner:      eventStreamOwner.OwnerRepositories(),
 			Workspaces:            workspaceOwner.Workspaces,
 			WorkspaceCleaner:      workspaceOwner.Workspaces,
@@ -156,35 +146,29 @@ func buildRepositories(backend string, dataRoot string) RepositoryExports {
 			OrchestratorEvidence:  orchestratorOwner,
 			Tickets:               decisionOwner.Tickets,
 			Resolutions:           decisionOwner.Resolutions,
-			DecisionDeletions:     decisionOwner.WorkspaceDeletions,
 			DecisionOwner:         decisionOwner.OwnerRepositories(),
 			Approvals:             approvalOwner.Approvals,
-			ApprovalDeletions:     approvalOwner.WorkspaceDeletions,
 			ApprovalOwner:         approvalOwner.OwnerRepositories(),
 		}
 	case "file":
 		dataRoot = workorchrepo.ResolveRepositoryDataRoot(backend, dataRoot)
 		workspaceScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
-		registry := fileRepo.NewMCPRegistryRepository(filepath.Join(dataRoot, "system", "mcp_registry.json"))
+		registry := fileRepo.NewMCPRegistryRepository(filepath.Join(dataRoot, "catalog", "mcp_registry.json"))
 		return RepositoryExports{
-			Souls:                 fileRepo.NewSoulRepository(filepath.Join(dataRoot, "system", "souls")),
+			Souls:                 fileRepo.NewSoulRepository(filepath.Join(dataRoot, "catalog", "souls")),
 			WorkspaceTemplates:    workspaceScopedRepos.WorkspaceTemplates,
 			MemoryItems:           workspaceScopedRepos.MemoryItems,
 			MemoryRecallTraces:    workspaceScopedRepos.MemoryRecallTraces,
-			MemoryDeletions:       workspaceScopedRepos.MemoryDeletions,
 			MemoryOwner:           workspaceScopedRepos.MemoryOwner,
-			AutoGovernanceTraces:  fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(dataRoot, "system", "auto_governance_trace.json")),
-			Skills:                fileRepo.NewSkillRepository(filepath.Join(dataRoot, "system", "skill.json")),
+			AutoGovernanceTraces:  fileRepo.NewAutoGovernanceTraceRepository(filepath.Join(dataRoot, "meta", "auto_governance_trace.json")),
+			Skills:                fileRepo.NewSkillRepository(filepath.Join(dataRoot, "catalog", "skills.json")),
 			MCPRegistry:           registry,
 			MCPServers:            aggregateServerRepository{registry: registry},
 			MCPCapabilities:       aggregateCapabilityRepository{registry: registry},
 			Results:               workspaceScopedRepos.Results,
 			Artifacts:             workspaceScopedRepos.Artifacts,
-			ResultDeletions:       workspaceScopedRepos.ResultDeletions,
 			ResultOwner:           workspaceScopedRepos.ResultOwner,
 			EventRecords:          workspaceScopedRepos.EventRecords,
-			EventStreamDeletions:  workspaceScopedRepos.EventStreamDeletions,
-			EventStreamPurger:     workspaceScopedRepos.EventStreamPurger,
 			EventStreamOwner:      workspaceScopedRepos.EventStreamOwner,
 			Workspaces:            workspaceScopedRepos.Workspaces,
 			WorkspaceCleaner:      workspaceScopedRepos.WorkspaceCleaner,
@@ -204,10 +188,8 @@ func buildRepositories(backend string, dataRoot string) RepositoryExports {
 			OrchestratorEvidence:  workspaceScopedRepos.OrchestratorEvidence,
 			Tickets:               workspaceScopedRepos.Tickets,
 			Resolutions:           workspaceScopedRepos.Resolutions,
-			DecisionDeletions:     workspaceScopedRepos.DecisionDeletions,
 			DecisionOwner:         workspaceScopedRepos.DecisionOwner,
 			Approvals:             workspaceScopedRepos.Approvals,
-			ApprovalDeletions:     workspaceScopedRepos.ApprovalDeletions,
 			ApprovalOwner:         workspaceScopedRepos.ApprovalOwner,
 		}
 	default:

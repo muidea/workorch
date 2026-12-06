@@ -10,14 +10,16 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -49,11 +51,8 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	})
 
 	decisionRepositories := memoryrepo.NewDecisionOwnerRepositorySet()
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{
-		OwnerRepositories: decisionRepositories.OwnerRepositories(),
-		EventHub:          hub,
-	}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(decisionRepositories.OwnerRepositories(), hub)); err != nil {
 		t.Fatalf("configure Decision owner: %v", err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -61,8 +60,8 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	}
 	t.Cleanup(func() { _ = decisionOwner.Stop(ctx) })
 
-	open := decisionevents.OpenWorkspaceDefinitionClarificationRequestCommand{
-		SchemaVersion:             decisionevents.DefinitionClarificationSchemaVersionCurrent,
+	open := governanceevents.OpenWorkspaceDefinitionClarificationRequestCommand{
+		SchemaVersion:             governanceevents.DefinitionClarificationSchemaVersionCurrent,
 		WorkspaceID:               "ws-pre-seal-resolution",
 		CandidateID:               "definition-candidate",
 		CandidateRevision:         1,
@@ -71,14 +70,14 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 		OffendingRefs:             []string{"dod:item-1"},
 		CanonicalSignatureVersion: "v1",
 		CanonicalSignature:        "one-of:dod:item-1",
-		RequiredActionKind:        decisionevents.DefinitionClarificationActionRewriteAllOf,
+		RequiredActionKind:        governanceevents.DefinitionClarificationActionRewriteAllOf,
 	}
-	open.CanonicalSignatureHash = decisionevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", open.CanonicalSignatureVersion, open.CanonicalSignature)
-	open.TicketID = decisionevents.StableWorkspaceDefinitionClarificationTicketID(open)
+	open.CanonicalSignatureHash = governanceevents.CanonicalDefinitionClarificationSignatureHash("workspace-signature", open.CanonicalSignatureVersion, open.CanonicalSignature)
+	open.TicketID = governanceevents.StableWorkspaceDefinitionClarificationTicketID(open)
 	openEvent := magicevent.NewEventWithContext(
-		decisionevents.TopicOpenWorkspaceDefinitionClarification,
+		governanceevents.TopicOpenWorkspaceDefinitionClarification,
 		"application/workorchd",
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
 		open,
@@ -95,12 +94,12 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	if resultErr != nil {
 		t.Fatalf("read open result: %v", resultErr)
 	}
-	opened, ok := openData.(decisionevents.OpenWorkspaceDefinitionClarificationRequestResult)
-	if !ok || opened.ValidateFor(open) != nil || opened.Disposition != decisionevents.DefinitionClarificationCreated {
+	opened, ok := openData.(governanceevents.OpenWorkspaceDefinitionClarificationRequestResult)
+	if !ok || opened.ValidateFor(open) != nil || opened.Disposition != governanceevents.DefinitionClarificationCreated {
 		t.Fatalf("open result = %#v", openData)
 	}
 
-	resolve := decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
+	resolve := governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionCommand{
 		TicketID:             open.TicketID,
 		WorkspaceID:          open.WorkspaceID,
 		OldCandidateID:       open.CandidateID,
@@ -115,9 +114,9 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	}
 	resolveEvent := func() magicevent.Event {
 		return magicevent.NewEventWithContext(
-			decisionevents.TopicResolveWorkspaceDefinitionClarificationByAdmission,
+			governanceevents.TopicResolveWorkspaceDefinitionClarificationByAdmission,
 			"application/workorchd",
-			decisionevents.CommandDestination,
+			governanceevents.CommandDestination,
 			magicevent.NewHeader(),
 			ctx,
 			resolve,
@@ -147,19 +146,19 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	if resultErr != nil {
 		t.Fatalf("read replay result: %v", resultErr)
 	}
-	replayed, ok := secondData.(decisionevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult)
-	if !ok || replayed.ValidateFor(resolve) != nil || replayed.Disposition != decisionevents.DefinitionClarificationDuplicate {
+	replayed, ok := secondData.(governanceevents.ResolveWorkspaceDefinitionClarificationByAdmissionResult)
+	if !ok || replayed.ValidateFor(resolve) != nil || replayed.Disposition != governanceevents.DefinitionClarificationDuplicate {
 		t.Fatalf("replay result = %#v", secondData)
 	}
 	if got := evidenceCalls.Load(); got != 0 {
 		t.Fatalf("pre-seal resolution called run-scoped Orchestrator evidence %d times", got)
 	}
 
-	query := decisionevents.QueryWorkspaceDefinitionClarificationFactCommand{WorkspaceID: open.WorkspaceID, TicketID: open.TicketID}
+	query := governanceevents.QueryWorkspaceDefinitionClarificationFactCommand{WorkspaceID: open.WorkspaceID, TicketID: open.TicketID}
 	queryResult := hub.Send(magicevent.NewEventWithContext(
-		decisionevents.TopicQueryWorkspaceDefinitionClarificationFact,
+		governanceevents.TopicQueryWorkspaceDefinitionClarificationFact,
 		"blocks/workspace",
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
 		query,
@@ -175,7 +174,7 @@ func TestWorkspacePreSealDefinitionResolutionSkipsRunScopedEvidenceAndReplaysAft
 	if resultErr != nil {
 		t.Fatalf("read persisted clarification: %v", resultErr)
 	}
-	fact, ok := queryData.(decisionevents.QueryWorkspaceDefinitionClarificationFactResult)
+	fact, ok := queryData.(governanceevents.QueryWorkspaceDefinitionClarificationFactResult)
 	if !ok || fact.ValidateFor(query) != nil || !fact.Found || fact.Resolution == nil || fact.Resolution.ResolutionID != replayed.ResolutionID {
 		t.Fatalf("persisted clarification fact = %#v", queryData)
 	}
@@ -205,7 +204,7 @@ func TestDecisionEvidenceCommandPersistsThroughOrchestratorConsumer(t *testing.T
 		StepID:           "step-pairwise-evidence",
 		TicketID:         "ticket-pairwise-evidence",
 		ResolutionID:     "resolution-pairwise-evidence",
-		ResolutionType:   decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionType:   governancecommon.ResolutionTypeProvideMissingInfo,
 		DecisionKind:     "operator_input",
 		Reason:           "need operator decision",
 		Question:         "which path should continue",
@@ -386,4 +385,34 @@ func installEmptyRecoveryInventory(t *testing.T, hub magicevent.Hub) {
 		observer.Unsubscribe(runevents.TopicRunCommandWorkspaceRetirementInventory)
 		observer.Unsubscribe(runevents.TopicRunCommandWorkspaceRetirementFact)
 	})
+}
+
+func orchestratorDisabledGovernanceConfig() (workorchconfig.Config, error) {
+	cfg := workorchconfig.Config{}
+	disabled := false
+	cfg.Governance.AutoTicket.Enabled = &disabled
+	cfg.Governance.AutoApproval.Enabled = &disabled
+	return cfg, nil
+}
+
+func orchestratorDecisionGovernanceDeps(owner repository.DecisionOwnerRepositories, hub magicevent.Hub) governancebiz.Dependencies {
+	app := memoryrepo.NewApprovalOwnerRepositorySet()
+	return governancebiz.Dependencies{
+		DecisionOwner:        owner,
+		ApprovalOwner:        app.OwnerRepositories(),
+		AutoGovernanceTraces: memoryrepo.NewAutoGovernanceTraceRepository(),
+		EventHub:             hub,
+		LoadConfig:           orchestratorDisabledGovernanceConfig,
+	}
+}
+
+func orchestratorApprovalGovernanceDeps(owner repository.ApprovalOwnerRepositories, hub magicevent.Hub) governancebiz.Dependencies {
+	dec := memoryrepo.NewDecisionOwnerRepositorySet()
+	return governancebiz.Dependencies{
+		DecisionOwner:        dec.OwnerRepositories(),
+		ApprovalOwner:        owner,
+		AutoGovernanceTraces: memoryrepo.NewAutoGovernanceTraceRepository(),
+		EventHub:             hub,
+		LoadConfig:           orchestratorDisabledGovernanceConfig,
+	}
 }

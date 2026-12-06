@@ -16,14 +16,14 @@ import (
 const definitionSpecificationCommandSource = definitionAdmissionCommandSource
 
 func definitionSpecificationTopics() []string {
-	return []string{workspaceevents.TopicWorkspaceDefinitionChangePrepare, workspaceevents.TopicWorkspaceDefinitionChangeQuery, workspaceevents.TopicWorkspaceDerivationReserve, workspaceevents.TopicWorkspaceDerivationComplete, workspaceevents.TopicWorkspaceAuthoringSpecificationReserve, workspaceevents.TopicWorkspaceAuthoringSpecificationComplete, workspaceevents.TopicWorkspaceDefinitionAuthoringQuery, workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery, workspaceevents.TopicWorkspaceAuthoringSuccessAuditQuery, workspaceevents.TopicWorkspacePreparationDiagnosticRecord, workspaceevents.TopicWorkspacePreparationDiagnosticQuery, workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery, workspaceevents.TopicWorkspaceDefinitionAuthoringCreate, workspaceevents.TopicWorkspaceAuthoringDirectoryPrepared, workspaceevents.TopicWorkspaceDefinitionAuthoringSave, workspaceevents.TopicWorkspaceAuthoringConfirm, workspaceevents.TopicWorkspaceAuthoringAdmit, workspaceevents.TopicWorkspaceSpecificationBegin, workspaceevents.TopicWorkspaceSpecificationReserve, workspaceevents.TopicWorkspaceSpecificationComplete}
+	return []string{workspaceevents.TopicWorkspaceDefinitionChangePrepare, workspaceevents.TopicWorkspaceDefinitionChangeQuery, workspaceevents.TopicWorkspaceDerivationReserve, workspaceevents.TopicWorkspaceDerivationComplete, workspaceevents.TopicWorkspaceAuthoringSpecificationReserve, workspaceevents.TopicWorkspaceAuthoringSpecificationComplete, workspaceevents.TopicWorkspaceDefinitionAuthoringQuery, workspaceevents.TopicWorkspacePreparationDiagnosticRecord, workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery, workspaceevents.TopicWorkspaceDefinitionAuthoringCreate, workspaceevents.TopicWorkspaceAuthoringDirectoryPrepared, workspaceevents.TopicWorkspaceDefinitionAuthoringSave, workspaceevents.TopicWorkspaceAuthoringConfirm, workspaceevents.TopicWorkspaceAuthoringAdmit, workspaceevents.TopicWorkspaceSpecificationBegin, workspaceevents.TopicWorkspaceSpecificationReserve, workspaceevents.TopicWorkspaceSpecificationComplete}
 }
 
 func (m *Biz) handleDefinitionSpecificationCommand(ev magicevent.Event, result magicevent.Result) {
 	if result == nil {
 		return
 	}
-	if ev == nil || m == nil || m.workspaces == nil || (ev.Source() != definitionSpecificationCommandSource && !(ev.ID() == workspaceevents.TopicWorkspaceDefinitionChangeQuery && ev.Source() == "blocks/decision") && ((ev.ID() != workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery || ev.Source() != "blocks/file") && ev.ID() != workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery)) {
+	if ev == nil || m == nil || m.workspaces == nil || (ev.Source() != definitionSpecificationCommandSource && !(ev.ID() == workspaceevents.TopicWorkspaceDefinitionChangeQuery && ev.Source() == "kernel/governance") && (ev.ID() != workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery || ev.Source() != "blocks/file")) {
 		result.Set(nil, &cd.Error{Code: cd.IllegalParam, Message: common.ErrInvalidArgument.Error(), Cause: common.ErrInvalidArgument})
 		return
 	}
@@ -141,20 +141,6 @@ func (m *Biz) handleDefinitionSpecificationCommand(ev magicevent.Event, result m
 		} else {
 			reply, err = m.queryDefinitionAuthoring(ev.Context(), cmd)
 		}
-	case workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery:
-		cmd, ok := ev.Data().(workspaceevents.QueryAuthoringDiagnosticCommand)
-		if !ok {
-			err = common.ErrInvalidArgument
-		} else {
-			reply, err = m.queryAuthoringDiagnostic(ev.Context(), cmd)
-		}
-	case workspaceevents.TopicWorkspaceAuthoringSuccessAuditQuery:
-		cmd, ok := ev.Data().(workspaceevents.QueryAuthoringSuccessAuditCommand)
-		if !ok || ev.Source() != definitionSpecificationCommandSource {
-			err = common.ErrInvalidArgument
-		} else {
-			reply, err = m.queryAuthoringSuccessAudit(ev.Context(), cmd)
-		}
 	case workspaceevents.TopicWorkspacePreparationDiagnosticRecord:
 		cmd, ok := ev.Data().(workspaceevents.RecordPreparationDiagnosticCommand)
 		if !ok {
@@ -166,13 +152,6 @@ func (m *Biz) handleDefinitionSpecificationCommand(ev magicevent.Event, result m
 			if err == nil {
 				reply = transition.PreparationDiagnostic.DeepClone()
 			}
-		}
-	case workspaceevents.TopicWorkspacePreparationDiagnosticQuery:
-		cmd, ok := ev.Data().(workspaceevents.QueryPreparationDiagnosticCommand)
-		if !ok {
-			err = common.ErrInvalidArgument
-		} else {
-			reply, err = m.queryPreparationDiagnostic(ev.Context(), cmd)
 		}
 	case workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery:
 		cmd, ok := ev.Data().(workspaceevents.QueryAuthoringResourceScopeCommand)

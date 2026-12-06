@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 // WorkspaceDeletionPhase is Workspace-owner private lifecycle authority. No
@@ -16,35 +16,23 @@ import (
 type WorkspaceDeletionPhase string
 
 const (
-	WorkspaceDeletionPhaseRequested             WorkspaceDeletionPhase = "requested"
-	WorkspaceDeletionPhaseWaitingForIdle        WorkspaceDeletionPhase = "waiting_for_idle"
-	WorkspaceDeletionPhaseRunDraining           WorkspaceDeletionPhase = "run_draining"
-	WorkspaceDeletionPhaseRuntimeQuiescent      WorkspaceDeletionPhase = "runtime_quiescent"
-	WorkspaceDeletionPhaseRunRetired            WorkspaceDeletionPhase = "run_retired"
-	WorkspaceDeletionPhaseOwnerSealing          WorkspaceDeletionPhase = "owner_sealing"
-	WorkspaceDeletionPhaseOwnerPurging          WorkspaceDeletionPhase = "owner_purging"
-	WorkspaceDeletionPhaseDirectoryCleanup      WorkspaceDeletionPhase = "directory_cleanup"
-	WorkspaceDeletionPhaseEventStreamFinalizing WorkspaceDeletionPhase = "eventstream_finalizing"
-	WorkspaceDeletionPhaseCompleted             WorkspaceDeletionPhase = "completed"
+	WorkspaceDeletionPhaseRequested        WorkspaceDeletionPhase = "requested"
+	WorkspaceDeletionPhaseWaitingForIdle   WorkspaceDeletionPhase = "waiting_for_idle"
+	WorkspaceDeletionPhaseRunDraining      WorkspaceDeletionPhase = "run_draining"
+	WorkspaceDeletionPhaseRuntimeQuiescent WorkspaceDeletionPhase = "runtime_quiescent"
+	WorkspaceDeletionPhaseRunRetired       WorkspaceDeletionPhase = "run_retired"
+	WorkspaceDeletionPhaseOwnerSealing     WorkspaceDeletionPhase = "owner_sealing"
+	WorkspaceDeletionPhaseOwnerPurging     WorkspaceDeletionPhase = "owner_purging"
+	WorkspaceDeletionPhaseDirectoryCleanup WorkspaceDeletionPhase = "directory_cleanup"
+	WorkspaceDeletionPhaseCompleted        WorkspaceDeletionPhase = "completed"
 )
 
 var workspaceDeletionRequiredSealOwners = []string{
 	"kernel/orchestrator",
-	"blocks/result",
-	"blocks/memory",
-	"blocks/decision",
-	"blocks/approval",
-	"blocks/eventstream",
 }
 
 var workspaceDeletionRequiredPurgeOwners = []string{
 	"kernel/orchestrator",
-	"blocks/result",
-	"blocks/memory",
-	"blocks/decision",
-	"blocks/approval",
-	"blocks/run",
-	"blocks/eventstream",
 }
 
 func WorkspaceDeletionRequiredSealOwners() []string {
@@ -61,7 +49,7 @@ type WorkspaceDeletionRunDrainingAck struct {
 }
 
 type WorkspaceDeletionRuntimeQuiescenceAck struct {
-	Token deletioncontract.WorkspaceRuntimeQuiescenceToken
+	Token runtimecontract.WorkspaceRuntimeQuiescenceToken
 }
 
 type WorkspaceDeletionRunRetiredAck struct {
@@ -100,7 +88,7 @@ type WorkspaceDeletionRecord struct {
 	DeletionID                 string
 	DeletionGeneration         uint64
 	RequestID                  string
-	Mode                       deletioncontract.Mode
+	Mode                       runtimecontract.WorkspaceDeletionMode
 	IntentHash                 string
 	ExpectedRevision           uint64
 	Phase                      WorkspaceDeletionPhase
@@ -127,7 +115,7 @@ func (r WorkspaceDeletionRecord) Clone() WorkspaceDeletionRecord {
 	}
 	if r.RuntimeQuiescenceAck != nil {
 		value := *r.RuntimeQuiescenceAck
-		value.Token = deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(value.Token)
+		value.Token = runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(value.Token)
 		ret.RuntimeQuiescenceAck = &value
 	}
 	if r.RunRetiredAck != nil {
@@ -150,7 +138,7 @@ func (r WorkspaceDeletionRecord) Validate(workspaceID common.WorkspaceID) error 
 		return common.ErrInvalidArgument
 	}
 	switch r.Mode {
-	case deletioncontract.ModeRetain, deletioncontract.ModePurge:
+	case runtimecontract.WorkspaceDeletionModeRetain, runtimecontract.WorkspaceDeletionModePurge:
 	default:
 		return common.ErrInvalidArgument
 	}
@@ -171,44 +159,31 @@ func (r WorkspaceDeletionRecord) Validate(workspaceID common.WorkspaceID) error 
 		if validateWorkspaceDeletionRetired(workspaceID, r, r.RunDrainingAck, r.RuntimeQuiescenceAck, r.RunRetiredAck) != nil || len(r.OwnerSealAcks) != 0 || len(r.OwnerPurgeAcks) != 0 || r.DirectoryCleanupAck != nil || r.Completed || !r.CompletedAt.IsZero() {
 			return common.ErrConflict
 		}
-	case WorkspaceDeletionPhaseOwnerSealing, WorkspaceDeletionPhaseOwnerPurging, WorkspaceDeletionPhaseDirectoryCleanup, WorkspaceDeletionPhaseEventStreamFinalizing:
+	case WorkspaceDeletionPhaseOwnerSealing, WorkspaceDeletionPhaseOwnerPurging, WorkspaceDeletionPhaseDirectoryCleanup:
 		if validateWorkspaceDeletionRetired(workspaceID, r, r.RunDrainingAck, r.RuntimeQuiescenceAck, r.RunRetiredAck) != nil || r.Completed || !r.CompletedAt.IsZero() {
 			return common.ErrConflict
 		}
 		if r.Phase == WorkspaceDeletionPhaseOwnerSealing {
-			if !workspaceDeletionAckOwnerPrefix(workspaceDeletionRequiredSealOwners[:len(workspaceDeletionRequiredSealOwners)-1], workspaceDeletionSealAckOwners(r.OwnerSealAcks)) || len(r.OwnerPurgeAcks) != 0 || r.DirectoryCleanupAck != nil {
+			if !workspaceDeletionAckOwnerPrefix(workspaceDeletionRequiredSealOwners, workspaceDeletionSealAckOwners(r.OwnerSealAcks)) || len(r.OwnerPurgeAcks) != 0 || r.DirectoryCleanupAck != nil {
 				return common.ErrConflict
 			}
 		}
-		if (r.Phase == WorkspaceDeletionPhaseOwnerPurging || r.Phase == WorkspaceDeletionPhaseDirectoryCleanup) && (r.Mode != deletioncontract.ModePurge || !workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredSealOwners[:len(workspaceDeletionRequiredSealOwners)-1], workspaceDeletionSealAckOwners(r.OwnerSealAcks))) {
+		if (r.Phase == WorkspaceDeletionPhaseOwnerPurging || r.Phase == WorkspaceDeletionPhaseDirectoryCleanup) && (r.Mode != runtimecontract.WorkspaceDeletionModePurge || !workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredSealOwners, workspaceDeletionSealAckOwners(r.OwnerSealAcks))) {
 			return common.ErrConflict
 		}
 		if r.Phase == WorkspaceDeletionPhaseOwnerPurging {
-			if !workspaceDeletionAckOwnerPrefix(workspaceDeletionRequiredPurgeOwners[:len(workspaceDeletionRequiredPurgeOwners)-1], workspaceDeletionPurgeAckOwners(r.OwnerPurgeAcks)) || r.DirectoryCleanupAck != nil {
+			if !workspaceDeletionAckOwnerPrefix(workspaceDeletionRequiredPurgeOwners, workspaceDeletionPurgeAckOwners(r.OwnerPurgeAcks)) || r.DirectoryCleanupAck != nil {
 				return common.ErrConflict
 			}
 		}
-		if r.Phase == WorkspaceDeletionPhaseDirectoryCleanup && (!workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredPurgeOwners[:len(workspaceDeletionRequiredPurgeOwners)-1], workspaceDeletionPurgeAckOwners(r.OwnerPurgeAcks)) || r.DirectoryCleanupAck != nil) {
+		if r.Phase == WorkspaceDeletionPhaseDirectoryCleanup && (!workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredPurgeOwners, workspaceDeletionPurgeAckOwners(r.OwnerPurgeAcks)) || r.DirectoryCleanupAck != nil) {
 			return common.ErrConflict
-		}
-		if r.Phase == WorkspaceDeletionPhaseEventStreamFinalizing {
-			sealOwners := workspaceDeletionSealAckOwners(r.OwnerSealAcks)
-			if !workspaceDeletionAckOwnerPrefix(workspaceDeletionRequiredSealOwners, sealOwners) || len(sealOwners) < len(workspaceDeletionRequiredSealOwners)-1 {
-				return common.ErrConflict
-			}
-			if r.Mode == deletioncontract.ModeRetain {
-				if len(sealOwners) != len(workspaceDeletionRequiredSealOwners)-1 || len(r.OwnerPurgeAcks) != 0 || r.DirectoryCleanupAck != nil {
-					return common.ErrConflict
-				}
-			} else if r.DirectoryCleanupAck == nil || !workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredPurgeOwners[:len(workspaceDeletionRequiredPurgeOwners)-1], workspaceDeletionPurgeAckOwners(r.OwnerPurgeAcks)) {
-				return common.ErrConflict
-			}
 		}
 	case WorkspaceDeletionPhaseCompleted:
 		if validateWorkspaceDeletionRetired(workspaceID, r, r.RunDrainingAck, r.RuntimeQuiescenceAck, r.RunRetiredAck) != nil || !r.Completed || r.CompletedAt.IsZero() || r.CompletedAt.Before(r.RequestedAt) || !r.CompletedAt.Equal(r.UpdatedAt) {
 			return common.ErrConflict
 		}
-		if r.Mode == deletioncontract.ModeRetain {
+		if r.Mode == runtimecontract.WorkspaceDeletionModeRetain {
 			if !workspaceDeletionAckOwnerSetExact(workspaceDeletionRequiredSealOwners, workspaceDeletionSealAckOwners(r.OwnerSealAcks)) || len(r.OwnerPurgeAcks) != 0 || r.DirectoryCleanupAck != nil {
 				return common.ErrConflict
 			}
@@ -267,12 +242,12 @@ func StableWorkspaceDeletionIntentHash(workspaceID common.WorkspaceID, r Workspa
 // pre-Eventstream purge receipt. It is an identity function only; callers may
 // not use it to select or advance the Workspace deletion phase.
 func StableWorkspaceDeletionCleanupID(r WorkspaceDeletionRecord) string {
-	if strings.TrimSpace(r.DeletionID) == "" || r.DeletionGeneration != 1 || r.Mode != deletioncontract.ModePurge ||
+	if strings.TrimSpace(r.DeletionID) == "" || r.DeletionGeneration != 1 || r.Mode != runtimecontract.WorkspaceDeletionModePurge ||
 		r.RuntimeQuiescenceAck == nil || r.RuntimeQuiescenceAck.Token.Validate() != nil {
 		return ""
 	}
 	parts := []string{"workspace-deletion-cleanup", r.DeletionID, r.RuntimeQuiescenceAck.Token.QuiescenceID}
-	for _, owner := range workspaceDeletionRequiredPurgeOwners[:len(workspaceDeletionRequiredPurgeOwners)-1] {
+	for _, owner := range workspaceDeletionRequiredPurgeOwners {
 		ack, ok := workspaceDeletionPurgeAck(r.OwnerPurgeAcks, owner)
 		if !ok {
 			return ""

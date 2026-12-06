@@ -4,7 +4,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdeventmapping "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/eventmapping"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func (d *CLICommandDispatcher) handleTypedCLITemplate(event magicevent.Event, result magicevent.Result) {
@@ -24,26 +24,6 @@ func (d *CLICommandDispatcher) handleTypedCLITemplate(event magicevent.Event, re
 			return
 		}
 		result.Set(workorchdevents.CLITemplateCreateResult{Template: dto}, nil)
-	case workorchdevents.CLITemplateGetCommand:
-		item, err := ReadWorkspaceTemplateWithSession(ctx, d.borrow(), command.TemplateID)
-		if setTypedCLIError(result, err) {
-			return
-		}
-		dto, err := workorchdeventmapping.TemplateDTO(item)
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLITemplateGetResult{Template: dto}, nil)
-	case workorchdevents.CLITemplateListCommand:
-		items, err := ListWorkspaceTemplatesWithSession(ctx, d.borrow())
-		if setTypedCLIError(result, err) {
-			return
-		}
-		dtos, err := workorchdeventmapping.TemplateDTOs(items)
-		if setTypedCLIError(result, err) {
-			return
-		}
-		result.Set(workorchdevents.CLITemplateListResult{Templates: dtos}, nil)
 	case workorchdevents.CLITemplateUpdateCommand:
 		template, mapErr := cliWorkspaceTemplate(command.Template)
 		if setTypedCLIError(result, mapErr) {
@@ -69,6 +49,6 @@ func (d *CLICommandDispatcher) handleTypedCLITemplate(event magicevent.Event, re
 	}
 }
 
-func cliWorkspaceTemplate(template workorchdevents.CLITemplateInfo) (workorchmanagementcontract.WorkspaceTemplate, error) {
+func cliWorkspaceTemplate(template workorchdevents.CLITemplateInfo) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return workorchdeventmapping.TemplateManagement(template)
 }

@@ -158,7 +158,7 @@ func TestValidationOutputStorageBindsReceiptFactReloadAndDetachedCopies(t *testi
 	if err := json.Unmarshal(body, &loaded); err != nil || loaded.Validate() != nil || !reflect.DeepEqual(loaded, receipt) || StableRuntimeOperationReceiptHash(loaded) != beforeReceipt {
 		t.Fatalf("重载丢失原 storage：%v", err)
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt), loaded} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), receipt.CloneRaw(), loaded} {
 		copy.Evidence.Validation.ExecutionConjunction.Stages[0].Stdout.Storage.Reference = "caller"
 		copy.Evidence.Validation.ExecutionConjunction.Stages[0].Stderr.Storage.OmittedReason = "caller"
 		if StableRuntimeOperationReceiptHash(receipt) != beforeReceipt {

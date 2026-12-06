@@ -8,7 +8,7 @@ import (
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type OrchestratorWorkspaceDeletionRepository struct {
@@ -85,8 +85,8 @@ func (p *orchestratorWorkspaceEvidencePurger) OrchestratorWorkspacePurger() repo
 	return p
 }
 
-func (p *orchestratorWorkspaceEvidencePurger) PurgeWorkspaceEvidence(ctx context.Context, scope deletioncontract.Scope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
-	if p == nil || p.deletions == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge {
+func (p *orchestratorWorkspaceEvidencePurger) PurgeWorkspaceEvidence(ctx context.Context, scope runtimecontract.WorkspaceDeletionScope) (repository.OrchestratorWorkspaceEvidencePurgeReceipt, error) {
+	if p == nil || p.deletions == nil || scope.Validate() != nil || scope.Mode != runtimecontract.WorkspaceDeletionModePurge {
 		return repository.OrchestratorWorkspaceEvidencePurgeReceipt{}, common.ErrInvalidArgument
 	}
 	var receipt repository.OrchestratorWorkspaceEvidencePurgeReceipt
@@ -302,11 +302,21 @@ func (r *OrchestratorWorkspaceDeletionRepository) CompareAndSwap(_ context.Conte
 	return nil
 }
 
+type orchestratorWorkspaceDeletionGuardKey struct{}
+
+func orchestratorDeletionContextHasGuard(ctx context.Context, workspaceID common.WorkspaceID) bool {
+	if ctx == nil || workspaceID == "" {
+		return false
+	}
+	guarded, ok := ctx.Value(orchestratorWorkspaceDeletionGuardKey{}).(common.WorkspaceID)
+	return ok && guarded == workspaceID
+}
+
 func (r *OrchestratorWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx context.Context, workspaceID common.WorkspaceID, operation func(context.Context) error) error {
 	if r == nil || workspaceID == "" || operation == nil {
 		return common.ErrInvalidArgument
 	}
-	if deletionContextGuards(ctx, "orchestrator", workspaceID) {
+	if orchestratorDeletionContextHasGuard(ctx, workspaceID) {
 		return operation(ctx)
 	}
 	r.mu.RLock()
@@ -314,12 +324,12 @@ func (r *OrchestratorWorkspaceDeletionRepository) WithWorkspaceActiveFence(ctx c
 	if item := r.items[workspaceID]; item != nil {
 		return common.ErrNotFound
 	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "orchestrator", workspaceID: workspaceID}))
+	return operation(context.WithValue(ctx, orchestratorWorkspaceDeletionGuardKey{}, workspaceID))
 }
 
-func (r *OrchestratorWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope deletioncontract.Scope, operation func(context.Context) error) error {
+func (r *OrchestratorWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx context.Context, scope runtimecontract.WorkspaceDeletionScope, operation func(context.Context) error) error {
 	scope = scope.Normalize()
-	if r == nil || scope.Validate() != nil || scope.Mode != deletioncontract.ModePurge || operation == nil {
+	if r == nil || scope.Validate() != nil || scope.Mode != runtimecontract.WorkspaceDeletionModePurge || operation == nil {
 		return common.ErrInvalidArgument
 	}
 	r.mu.RLock()
@@ -331,5 +341,5 @@ func (r *OrchestratorWorkspaceDeletionRepository) WithWorkspacePurgeFence(ctx co
 	if item.Scope() != scope {
 		return common.ErrConflict
 	}
-	return operation(context.WithValue(ctx, workspaceDeletionGuardContextKey{}, workspaceDeletionGuardContext{owner: "orchestrator", workspaceID: scope.WorkspaceID}))
+	return operation(context.WithValue(ctx, orchestratorWorkspaceDeletionGuardKey{}, scope.WorkspaceID))
 }

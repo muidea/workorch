@@ -12,8 +12,8 @@ import (
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestRunPreparationHistoryPreservesDurableHeadAndRetirementAcrossReopen(t *testing.T) {
@@ -58,7 +58,7 @@ func TestRunPreparationHistoryPreservesDurableHeadAndRetirementAcrossReopen(t *t
 			if value := read(); value.GenerationHead != 1 || value.RunCount != 0 {
 				t.Fatalf("deleted Run became no-history: %+v", value)
 			}
-			fence, err := runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{WorkspaceID: "history", DeletionID: "delete-history", DeletionGeneration: 1, DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "intent:history"})
+			fence, err := runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{WorkspaceID: "history", DeletionID: "delete-history", DeletionGeneration: 1, DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "intent:history"})
 			if err != nil {
 				t.Fatal(err)
 			}

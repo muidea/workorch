@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestReadWorkspaceTemplateWithBackendUsesFocusedWorkspacePort(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	created, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	created, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       " template-read ",
 		Name:     " Template Read ",
 		GoalText: "ship it",
@@ -48,7 +48,7 @@ func TestBuiltinWorkspaceTemplatesUseProgramContentWithoutCatalogWrites(t *testi
 		if err != nil || !software.Builtin {
 			t.Fatalf("builtin read: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(root, "system", "workspace_templates.json")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(root, "catalog", "workspace_templates.json")); !os.IsNotExist(err) {
 			t.Fatalf("builtin catalog persisted: %v", err)
 		}
 	}

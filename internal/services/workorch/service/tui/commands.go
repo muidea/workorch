@@ -10,11 +10,10 @@ import (
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func FetchAll(be backend.Backend, requestSeq ...int64) tea.Cmd {
@@ -104,7 +103,7 @@ func fetchWorkspaceContext(be backend.Backend, workspaceID string, resetMainView
 				displayRun = selectWorkspaceRun(snapshot.DisplayOutcome.RunID, snapshot.Runs)
 			}
 			var runtimeView *projectioncontract.WorkspaceRuntimeView
-			if view, viewErr := be.Workspace().RuntimeView(ctx, workorchquerycontract.WorkspaceRuntimeViewQuery{WorkspaceID: wsID, ActivityLimit: 50}); viewErr == nil {
+			if view, viewErr := be.Workspace().RuntimeView(ctx, projectioncontract.WorkspaceRuntimeViewQuery{WorkspaceID: wsID, ActivityLimit: 50}); viewErr == nil {
 				runtimeView = view
 				if displayRun == nil && view != nil && view.DisplayRunID != "" {
 					displayRun = selectWorkspaceRun(string(view.DisplayRunID), snapshot.Runs)
@@ -148,7 +147,7 @@ func fetchWorkspaceRuntimeView(be backend.Backend, workspaceID string, resetMain
 		defer cancel()
 		wsID := common.WorkspaceID(workspaceID)
 		ctx = common.ContextWithRuntimeWorkspaceID(ctx, wsID)
-		view, err := be.Workspace().RuntimeView(ctx, workorchquerycontract.WorkspaceRuntimeViewQuery{
+		view, err := be.Workspace().RuntimeView(ctx, projectioncontract.WorkspaceRuntimeViewQuery{
 			WorkspaceID:   wsID,
 			ActivityLimit: 50,
 		})
@@ -180,7 +179,7 @@ func FetchDecisions(be backend.Backend, workspaceID string) tea.Cmd {
 	}
 }
 
-func resolveWorkspaceContextGoal(snapshot *projectioncontract.WorkspaceSnapshot, run *projectioncontract.Run, current *workorchmanagementcontract.Goal) *workorchmanagementcontract.Goal {
+func resolveWorkspaceContextGoal(snapshot *projectioncontract.WorkspaceSnapshot, run *projectioncontract.Run, current *workorchdefinitioncontract.Goal) *workorchdefinitioncontract.Goal {
 	if current != nil && strings.TrimSpace(current.Text) != "" {
 		return current
 	}
@@ -197,7 +196,7 @@ func resolveWorkspaceContextGoal(snapshot *projectioncontract.WorkspaceSnapshot,
 	return &snapshot.Goals[len(snapshot.Goals)-1]
 }
 
-func resolveWorkspaceContextDoD(snapshot *projectioncontract.WorkspaceSnapshot, run *projectioncontract.Run, current *workorchmanagementcontract.DoD) *workorchmanagementcontract.DoD {
+func resolveWorkspaceContextDoD(snapshot *projectioncontract.WorkspaceSnapshot, run *projectioncontract.Run, current *workorchdefinitioncontract.DoD) *workorchdefinitioncontract.DoD {
 	if current != nil && len(current.Items) > 0 {
 		return current
 	}

@@ -9,13 +9,11 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 
 	magictask "github.com/muidea/magicCommon/task"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -64,12 +62,12 @@ func (c *governanceDecisionCapture) snapshot() (common.TicketID, string, workorc
 
 func publishGovernanceTestTicketCreated(ctx context.Context, hub magicevent.Hub, ticketID common.TicketID, workspaceID common.WorkspaceID, runID common.RunID) error {
 	event := magicevent.NewEventWithContext(
-		decisionevents.TopicTicketCreated,
-		"blocks/decision",
-		decisionevents.NotificationDestination,
+		governanceevents.TopicTicketCreated,
+		governancecommon.ModuleID,
+		governanceevents.DecisionNotificationDestination,
 		magicevent.NewHeader(),
 		ctx,
-		decisionevents.TicketChangedData{
+		governanceevents.TicketChangedData{
 			TicketID:    ticketID,
 			WorkspaceID: workspaceID,
 			RunID:       runID,
@@ -130,7 +128,7 @@ type countingGovernanceTicketReader struct {
 	lastScope common.WorkspaceID
 }
 
-func (r *countingGovernanceTicketReader) Get(ctx context.Context, _ common.TicketID) (*decisionmodel.Ticket, error) {
+func (r *countingGovernanceTicketReader) Get(ctx context.Context, _ common.TicketID) (*governancemodel.Ticket, error) {
 	r.getCount.Add(1)
 	r.lastScope = common.RuntimeWorkspaceIDFromContext(ctx)
 	return nil, common.ErrNotFound
@@ -141,7 +139,7 @@ type countingGovernanceApprovalReader struct {
 	lastScope common.WorkspaceID
 }
 
-func (r *countingGovernanceApprovalReader) GetScoped(ctx context.Context, _ common.WorkspaceID, _ common.RunID, _ common.ApprovalID) (*approvalmodel.Approval, error) {
+func (r *countingGovernanceApprovalReader) GetScoped(ctx context.Context, _ common.WorkspaceID, _ common.RunID, _ common.ApprovalID) (*governancemodel.Approval, error) {
 	r.getCount.Add(1)
 	r.lastScope = common.RuntimeWorkspaceIDFromContext(ctx)
 	return nil, common.ErrNotFound
@@ -248,7 +246,7 @@ func TestServiceStartRetainsPartialStateUntilCheckedCleanupWhenReconciliationReg
 	ctx := context.Background()
 	hub := magicevent.NewHub(32)
 	routine := &recordingBackgroundRoutine{failAsyncAt: 2}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              memory.NewDecisionTicketRepository(),
 		Approvals:            memory.NewApprovalRepository(),
 		Runs:                 memory.NewRunRepository(),
@@ -264,7 +262,7 @@ func TestServiceStartRetainsPartialStateUntilCheckedCleanupWhenReconciliationReg
 	if err := svc.Start(); err == nil {
 		t.Fatal("Start succeeded despite injected reconciliation registration failure")
 	}
-	if len(svc.topics) != 1 || len(svc.unsubscribes) != 2 || svc.workDone == nil || svc.workCancel == nil || svc.reconcileDone == nil {
+	if len(svc.topics) != 0 || len(svc.unsubscribes) != 2 || svc.workDone == nil || svc.workCancel == nil || svc.reconcileDone == nil {
 		t.Fatal("failed Start lost acquired cleanup state")
 	}
 	if err := svc.Start(); !errors.Is(err, common.ErrConflict) {
@@ -289,7 +287,7 @@ func TestServiceStartRetainsPartialStateUntilCheckedCleanupWhenReconciliationReg
 func TestServiceUsesBackgroundRoutineForWorkerAndReconciliation(t *testing.T) {
 	ctx := context.Background()
 	routine := &recordingBackgroundRoutine{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              memory.NewDecisionTicketRepository(),
 		Approvals:            memory.NewApprovalRepository(),
 		Runs:                 memory.NewRunRepository(),
@@ -342,7 +340,7 @@ func TestProcessPendingTicketUsesWorkspaceScopedRunLookup(t *testing.T) {
 		reason:      "missing input",
 		state:       common.DecisionTicketStateOpen,
 	})))
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Runs:                 countingRuns,
 		WorkspaceDefinitions: definitions,
@@ -382,7 +380,7 @@ func TestProcessPendingWorkRejectsUnscopedIdentifierBeforeOwnerIO(t *testing.T) 
 	ctx := context.Background()
 	tickets := &countingGovernanceTicketReader{}
 	approvals := &countingGovernanceApprovalReader{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:    tickets,
 		Approvals:  approvals,
 		LoadConfig: testGovernanceConfig(true, 0.82, 3),
@@ -406,7 +404,7 @@ func TestGovernanceOwnerFactsPropagateWorkspaceScopeToBackgroundWork(t *testing.
 	ctx := context.Background()
 	tickets := &countingGovernanceTicketReader{}
 	approvals := &countingGovernanceApprovalReader{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              tickets,
 		Approvals:            approvals,
 		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
@@ -420,7 +418,7 @@ func TestGovernanceOwnerFactsPropagateWorkspaceScopeToBackgroundWork(t *testing.
 	// Notification and restart replay both begin from an owner fact containing
 	// workspace scope.  The worker may never infer that scope from ticket or
 	// approval IDs, which are intentionally only workspace-local.
-	svc.processTicketCreated(ctx, decisionevents.TicketChangedData{
+	svc.processTicketCreated(ctx, governanceevents.TicketChangedData{
 		TicketID: "ticket-event", WorkspaceID: "ws-ticket-event", RunID: "run-ticket-event", State: common.DecisionTicketStateOpen,
 	})
 	approvalCtx, err := common.BindRuntimeWorkspaceContext(ctx, "ws-approval-event")
@@ -460,7 +458,7 @@ func TestProcessPendingApprovalUsesWorkspaceScopedRunLookup(t *testing.T) {
 	}))
 	mustNoErr(t, goalRepo.Create(ctx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "complete the requested outcome"}))
 	mustNoErr(t, dodRepo.Create(ctx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"final result satisfies the request"}, State: common.DoDStateReady}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -470,7 +468,7 @@ func TestProcessPendingApprovalUsesWorkspaceScopedRunLookup(t *testing.T) {
 		Context:     mustGovernanceServicePayload(t, map[string]any{"risk": "read_only"}),
 		State:       common.ApprovalStatePending,
 	}))
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              memory.NewDecisionTicketRepository(),
 		Approvals:            approvalRepo,
 		Runs:                 countingRuns,
@@ -510,7 +508,7 @@ func TestProcessPendingApprovalUsesWorkspaceScopedRunLookup(t *testing.T) {
 func TestPublishGovernanceEventCarriesTraceScope(t *testing.T) {
 	ctx := context.Background()
 	hub := newRecordingGovernanceHub(t)
-	svc := NewService(servicePorts{NotificationHub: hub})
+	svc := newTestGovernanceBiz(servicePorts{NotificationHub: hub})
 	trace := &governancemodel.AutoGovernanceTrace{
 		ID:                "trace-scope",
 		WorkspaceID:       "ws-governance-event-scope",
@@ -560,7 +558,7 @@ func TestPublishGovernanceEventCarriesTraceScope(t *testing.T) {
 func TestPublishGovernanceEventUsesConcreteEventHubNotification(t *testing.T) {
 	ctx := context.Background()
 	hub := newRecordingGovernanceHub(t)
-	svc := NewService(servicePorts{NotificationHub: hub})
+	svc := newTestGovernanceBiz(servicePorts{NotificationHub: hub})
 	trace := &governancemodel.AutoGovernanceTrace{
 		ID:          "trace-async",
 		WorkspaceID: "ws-governance-async",
@@ -621,7 +619,7 @@ func TestServiceAutoResolvesTicketFromMemoryStructuredContext(t *testing.T) {
 	})))
 
 	capture := &governanceDecisionCapture{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -630,7 +628,7 @@ func TestServiceAutoResolvesTicketFromMemoryStructuredContext(t *testing.T) {
 		AutoGovernanceTraces: traceRepo,
 		ResolveDecision: func(_ context.Context, id common.TicketID, _ string, payload workorcheventpayload.Payload) error {
 			capture.recordDecision(id, "provide_missing_info", payload)
-			return resolutionRepo.Create(context.Background(), &decisionmodel.Resolution{
+			return resolutionRepo.Create(context.Background(), &governancemodel.Resolution{
 				ID:       common.ResolutionID("resolution-" + string(id) + "-auto-governance"),
 				TicketID: id,
 				Type:     "provide_missing_info",
@@ -705,7 +703,7 @@ func TestServiceEscalatesTicketWhenContextInsufficient(t *testing.T) {
 	})))
 
 	var resolveCount atomic.Int64
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -776,7 +774,7 @@ func TestServiceEscalatesRuntimeRepairExhaustionTicket(t *testing.T) {
 		state: common.DecisionTicketStateOpen,
 	})))
 	capture := &governanceDecisionCapture{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -785,7 +783,7 @@ func TestServiceEscalatesRuntimeRepairExhaustionTicket(t *testing.T) {
 		AutoGovernanceTraces: traceRepo,
 		ResolveDecision: func(_ context.Context, id common.TicketID, resolutionType string, payload workorcheventpayload.Payload) error {
 			capture.recordDecision(id, resolutionType, payload)
-			return resolutionRepo.Create(ctx, &decisionmodel.Resolution{
+			return resolutionRepo.Create(ctx, &governancemodel.Resolution{
 				ID:       common.ResolutionID("resolution-" + string(id)),
 				TicketID: id,
 				Type:     resolutionType,
@@ -849,7 +847,7 @@ func TestServiceAutoResolvesReplanDecisionTicketWithoutMissingFields(t *testing.
 	})))
 
 	capture := &governanceDecisionCapture{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -858,7 +856,7 @@ func TestServiceAutoResolvesReplanDecisionTicketWithoutMissingFields(t *testing.
 		AutoGovernanceTraces: traceRepo,
 		ResolveDecision: func(_ context.Context, id common.TicketID, resolutionType string, payload workorcheventpayload.Payload) error {
 			capture.recordDecision(id, resolutionType, payload)
-			return resolutionRepo.Create(ctx, &decisionmodel.Resolution{
+			return resolutionRepo.Create(ctx, &governancemodel.Resolution{
 				ID:       common.ResolutionID("resolution-" + string(id)),
 				TicketID: id,
 				Type:     resolutionType,
@@ -930,7 +928,7 @@ func TestServiceEscalatesReplanDecisionTicketWhenMissingFieldsRemain(t *testing.
 	})))
 
 	var resolveCount atomic.Int64
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -995,7 +993,7 @@ func TestServiceEscalatesRuntimeRepairExhaustionWhenExternalRecoveryRequired(t *
 	})))
 
 	var resolveCount int
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1039,7 +1037,7 @@ func TestServiceEscalatesRuntimeRepairExhaustionWhenManualRequired(t *testing.T)
 		},
 		state: common.DecisionTicketStateOpen,
 	})
-	handled, eval := (*Service)(nil).evaluateRuntimeRepairExhaustionTicket(context.Background(), ticket, nil, ticketEvaluation{
+	handled, eval := (*Biz)(nil).evaluateRuntimeRepairExhaustionTicket(context.Background(), ticket, nil, ticketEvaluation{
 		evidenceRefs: []string{string(ticket.ID)},
 	})
 	if !handled {
@@ -1093,7 +1091,7 @@ func TestServiceAutoResolvesTicketFromStructuredCandidateContext(t *testing.T) {
 	})))
 
 	capture := &governanceDecisionCapture{}
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1102,7 +1100,7 @@ func TestServiceAutoResolvesTicketFromStructuredCandidateContext(t *testing.T) {
 		AutoGovernanceTraces: traceRepo,
 		ResolveDecision: func(_ context.Context, id common.TicketID, _ string, payload workorcheventpayload.Payload) error {
 			capture.recordDecision(id, "provide_missing_info", payload)
-			return resolutionRepo.Create(context.Background(), &decisionmodel.Resolution{
+			return resolutionRepo.Create(context.Background(), &governancemodel.Resolution{
 				ID:       common.ResolutionID("resolution-" + string(id) + "-auto-governance"),
 				TicketID: id,
 				Type:     "provide_missing_info",
@@ -1221,7 +1219,7 @@ func TestServiceEscalatesTicketWhenStructuredCandidateRequiresHuman(t *testing.T
 	})))
 
 	var resolveCount int
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1270,7 +1268,7 @@ func TestServiceAutoApprovesReadOnlyApproval(t *testing.T) {
 	mustNoErr(t, goalRepo.Create(ctx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "查询配置并返回结果"}))
 	mustNoErr(t, dodRepo.Create(ctx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"完成只读查询"}, State: common.DoDStateReady}))
 	mustNoErr(t, runRepo.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID, State: common.RunStateActive}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -1284,7 +1282,7 @@ func TestServiceAutoApprovesReadOnlyApproval(t *testing.T) {
 	}))
 
 	var resolveCount atomic.Int64
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1356,7 +1354,7 @@ func TestServiceAutoApprovesWorkspaceWriteOnStartupWhenCreatedEventWasMissed(t *
 		State:              common.RunStateBlockedOnApproval,
 		BlockingApprovalID: approvalID,
 	}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -1371,7 +1369,7 @@ func TestServiceAutoApprovesWorkspaceWriteOnStartupWhenCreatedEventWasMissed(t *
 	}))
 
 	var resolveCount atomic.Int64
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1439,7 +1437,7 @@ func TestServiceAutoApprovesLowRiskWorkspaceDependencyMetadataApproval(t *testin
 	mustNoErr(t, goalRepo.Create(ctx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "produce a buildable workspace deliverable"}))
 	mustNoErr(t, dodRepo.Create(ctx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"workspace deliverable builds"}, State: common.DoDStateReady}))
 	mustNoErr(t, runRepo.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID, State: common.RunStateActive}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -1454,7 +1452,7 @@ func TestServiceAutoApprovesLowRiskWorkspaceDependencyMetadataApproval(t *testin
 	}))
 
 	var resolveCount atomic.Int64
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1501,7 +1499,7 @@ func TestServiceAutoApprovesLowRiskWorkspaceDependencyMetadataApproval(t *testin
 }
 
 func TestClassifyApprovalRiskTreatsRuntimeDependencyGovernanceAsL2(t *testing.T) {
-	approval := &approvalmodel.Approval{
+	approval := &governancemodel.Approval{
 		Action: "update workspace dependency metadata and manifest files to satisfy runtime dependency governance before rerunning bounded validation",
 		Reason: "workspace build failed because dependency metadata is missing",
 		Context: mustGovernanceServicePayload(t, map[string]any{
@@ -1544,7 +1542,7 @@ func TestServiceStartReconcilesBlockedApprovalAsynchronously(t *testing.T) {
 		State:              common.RunStateBlockedOnApproval,
 		BlockingApprovalID: approvalID,
 	}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -1558,7 +1556,7 @@ func TestServiceStartReconcilesBlockedApprovalAsynchronously(t *testing.T) {
 		State: common.ApprovalStatePending,
 	}))
 
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1592,7 +1590,7 @@ func TestServiceStartReconcilesBlockedApprovalAsynchronously(t *testing.T) {
 
 func TestServiceEscalatesWorkspaceWriteWhenAutoApprovalPolicyDisallowsIt(t *testing.T) {
 	ctx := context.Background()
-	approval := &approvalmodel.Approval{
+	approval := &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-policy-disabled"),
 		WorkspaceID: common.WorkspaceID("ws-policy-disabled"),
 		RunID:       common.RunID("run-policy-disabled"),
@@ -1604,7 +1602,7 @@ func TestServiceEscalatesWorkspaceWriteWhenAutoApprovalPolicyDisallowsIt(t *test
 	enabled := true
 	allowReadOnly := true
 	allowWorkspaceWrite := false
-	svc := NewService(servicePorts{AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository()})
+	svc := newTestGovernanceBiz(servicePorts{AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository()})
 	eval := svc.evaluateApproval(ctx, approval, nil, nil, workorchconfig.GovernanceConfig{
 		AutoApproval: workorchconfig.GovernanceAutoApprovalConfig{
 			Enabled:             &enabled,
@@ -1641,7 +1639,7 @@ func TestServiceEscalatesHighRiskApproval(t *testing.T) {
 	mustNoErr(t, goalRepo.Create(ctx, &workspacemodel.Goal{ID: goalID, WorkspaceID: workspaceID, Text: "查询系统信息"}))
 	mustNoErr(t, dodRepo.Create(ctx, &workspacemodel.DoD{ID: dodID, WorkspaceID: workspaceID, Items: []string{"仅允许只读操作"}, State: common.DoDStateReady}))
 	mustNoErr(t, runRepo.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID, State: common.RunStateActive}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -1655,7 +1653,7 @@ func TestServiceEscalatesHighRiskApproval(t *testing.T) {
 	}))
 
 	var resolveCount int
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1751,7 +1749,7 @@ func TestServiceEscalatesTicketWhenRepeatedPromptBudgetExhausted(t *testing.T) {
 	}))
 
 	var resolveCount int
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets:              ticketRepo,
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -1815,12 +1813,12 @@ type ticketFixture struct {
 	context     map[string]any
 }
 
-func ticket(v *ticketFixture) *decisionmodel.Ticket {
+func ticket(v *ticketFixture) *governancemodel.Ticket {
 	contextPayload, err := workorcheventpayload.FromMap(v.context)
 	if err != nil {
 		panic(err)
 	}
-	return &decisionmodel.Ticket{
+	return &governancemodel.Ticket{
 		ID:           v.id,
 		WorkspaceID:  v.workspaceID,
 		RunID:        v.runID,

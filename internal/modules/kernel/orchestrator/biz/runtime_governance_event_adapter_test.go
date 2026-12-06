@@ -7,20 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-	approvalcommon "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/common"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
@@ -132,9 +127,9 @@ func TestRuntimeGovernanceTicketResolutionCommitsThroughConcreteTypedEventHubCom
 	}
 	t.Cleanup(func() { _ = runOwner.Stop(ctx) })
 	decisionTickets := memory.NewDecisionTicketRepository()
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		decisionTickets, memory.NewDecisionResolutionRepository(), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		decisionTickets, memory.NewDecisionResolutionRepository()), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -190,17 +185,17 @@ func TestRuntimeGovernanceTicketResolutionCommitsThroughConcreteTypedEventHubCom
 	})
 
 	resolutionResult := hub.Send(magicevent.NewEventWithContext(
-		decisionevents.TopicDecisionCommandEnsureResolved,
+		governanceevents.TopicDecisionCommandEnsureResolved,
 		"kernel/governance",
-		decisionevents.CommandDestination,
+		governanceevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
-		decisionevents.EnsureResolvedCommand{
+		governanceevents.EnsureResolvedCommand{
 			ResolutionID: "resolution-1", TicketID: governanceRequest.TicketID,
 			WorkspaceID: facts.WorkspaceID, RunID: facts.RunID,
 			StepID:       common.StepID("runtime/" + sealed.ActiveDispatch.ID),
 			DecisionKind: "runtime_governance",
-			Type:         decisioncommon.ResolutionTypeProvideMissingInfo,
+			Type:         governancecommon.ResolutionTypeProvideMissingInfo,
 			Payload:      mustRuntimeGovernancePayload(t, map[string]any{"summary": "治理已完成"}),
 		},
 	))
@@ -217,7 +212,7 @@ func TestRuntimeGovernanceTicketResolutionCommitsThroughConcreteTypedEventHubCom
 	}
 	duplicateResult := hub.Send(magicevent.NewEventWithContext(
 		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceTicket,
-		decisioncommon.ModuleID,
+		governancecommon.ModuleID,
 		orchestratorevents.CommandDestination,
 		magicevent.NewHeader(),
 		ctx,
@@ -260,11 +255,8 @@ func TestRuntimeGovernanceApprovalResolutionCommitsThroughConcreteOwnerIngress(t
 	t.Cleanup(func() { _ = runOwner.Stop(ctx) })
 
 	approvals := memory.NewApprovalRepository()
-	approvalOwner := approvalmodule.New()
-	if err := approvalOwner.Configure(approvalbiz.Dependencies{
-		OwnerRepositories: testApprovalOwnerRepositories(approvals, memory.NewApprovalWorkspaceDeletionRepository()),
-		EventHub:          hub,
-	}); err != nil {
+	approvalOwner := governancemodule.New()
+	if err := approvalOwner.Configure(orchestratorApprovalGovernanceDeps(testApprovalOwnerRepositories(approvals), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := approvalOwner.Start(); err != nil {
@@ -325,15 +317,15 @@ func TestRuntimeGovernanceApprovalResolutionCommitsThroughConcreteOwnerIngress(t
 	}
 
 	resolutionContext := workorcheventpayload.New(workorcheventpayload.StringField("summary", "approval granted"))
-	ensure := approvalevents.EnsureApprovedCommand(approvalevents.ResolveApprovalCommand{
+	ensure := governanceevents.EnsureApprovedCommand(governanceevents.ResolveApprovalCommand{
 		ApprovalID: request.ApprovalID, WorkspaceID: facts.WorkspaceID, RunID: facts.RunID,
-		Principal: approvalmodel.ApprovalResolutionPrincipal{
-			Kind: approvalmodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
+		Principal: governancemodel.ApprovalResolutionPrincipal{
+			Kind: governancemodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
 		},
 		ResolutionContext: resolutionContext.Fields,
 	})
 	resolutionResult := hub.Send(magicevent.NewEventWithContext(
-		approvalevents.TopicApprovalCommandEnsureApproved, "application/workorchd/appservice", approvalevents.CommandDestination,
+		governanceevents.TopicApprovalCommandEnsureApproved, "application/workorchd/appservice", governanceevents.CommandDestination,
 		magicevent.NewHeader(), ctx, ensure,
 	))
 	if resolutionResult == nil || resolutionResult.Error() != nil {
@@ -361,7 +353,7 @@ func TestRuntimeGovernanceApprovalResolutionCommitsThroughConcreteOwnerIngress(t
 		Outcome: runtimecontract.RuntimeGovernanceResolutionOutcomeContinue, Summary: "approval granted",
 	}
 	duplicate := hub.Send(magicevent.NewEventWithContext(
-		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceApproval, approvalcommon.ModuleID, orchestratorevents.CommandDestination,
+		orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceApproval, governancecommon.ModuleID, orchestratorevents.CommandDestination,
 		magicevent.NewHeader(), ctx, commit,
 	))
 	if duplicate == nil {
@@ -387,7 +379,7 @@ func TestRuntimeGovernanceApprovalResolutionCommitsThroughConcreteOwnerIngress(t
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := hub.Send(magicevent.NewEventWithContext(
-				orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceApproval, approvalcommon.ModuleID, orchestratorevents.CommandDestination,
+				orchestratorevents.TopicOrchestratorCommitRuntimeGovernanceApproval, governancecommon.ModuleID, orchestratorevents.CommandDestination,
 				magicevent.NewHeader(), ctx, changed,
 			))
 			if result == nil || result.Error() == nil {
@@ -435,9 +427,9 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 	if err := runOwner.Start(); err != nil {
 		t.Fatal(err)
 	}
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath)), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -474,15 +466,15 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 		t.Fatalf("initial governed aggregate=%+v err=%v", sealed, err)
 	}
 	request := sealed.GovernanceRequests[0]
-	resolve := decisionevents.EnsureResolvedCommand{
+	resolve := governanceevents.EnsureResolvedCommand{
 		ResolutionID: "resolution-file-restart", TicketID: request.TicketID,
 		WorkspaceID: facts.WorkspaceID, RunID: facts.RunID,
 		StepID: common.StepID("runtime/" + sealed.ActiveDispatch.ID), DecisionKind: "runtime_governance",
-		Type:    decisioncommon.ResolutionTypeProvideMissingInfo,
+		Type:    governancecommon.ResolutionTypeProvideMissingInfo,
 		Payload: mustRuntimeGovernancePayload(t, map[string]any{"summary": "治理已完成"}),
 	}
 	initialResult := hub.Send(magicevent.NewEventWithContext(
-		decisionevents.TopicDecisionCommandEnsureResolved, "kernel/governance", decisionevents.CommandDestination,
+		governanceevents.TopicDecisionCommandEnsureResolved, "kernel/governance", governanceevents.CommandDestination,
 		magicevent.NewHeader(), ctx, resolve,
 	))
 	if initialResult == nil || initialResult.Error() != nil {
@@ -519,9 +511,9 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restartedRunOwner.Stop(ctx) })
-	restartedDecisionOwner := decisionmodule.New()
-	if err := restartedDecisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: restartedHub}); err != nil {
+	restartedDecisionOwner := governancemodule.New()
+	if err := restartedDecisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath)), restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedDecisionOwner.Start(); err != nil {
@@ -545,14 +537,14 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 
 	for replay := 0; replay < 2; replay++ {
 		result := restartedHub.Send(magicevent.NewEventWithContext(
-			decisionevents.TopicDecisionCommandEnsureResolved, "kernel/governance", decisionevents.CommandDestination,
+			governanceevents.TopicDecisionCommandEnsureResolved, "kernel/governance", governanceevents.CommandDestination,
 			magicevent.NewHeader(), ctx, resolve,
 		))
 		if result == nil || result.Error() != nil {
 			t.Fatalf("replay %d resolution=%+v", replay, result)
 		}
 		data, getErr := result.Get()
-		response, ok := data.(decisionevents.EnsureResolvedResult)
+		response, ok := data.(governanceevents.EnsureResolvedResult)
 		if getErr != nil || !ok || response.Ticket == nil || response.Resolution == nil || response.Resolution.ID != resolve.ResolutionID {
 			t.Fatalf("replay %d result=%+v getErr=%v", replay, data, getErr)
 		}
@@ -607,9 +599,9 @@ func TestRuntimeFileBackedBoundGovernanceRestartPreservesBindingWithoutCandidate
 	if err := firstRunOwner.Start(); err != nil {
 		t.Fatal(err)
 	}
-	firstDecisionOwner := decisionmodule.New()
-	if err := firstDecisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: firstHub}); err != nil {
+	firstDecisionOwner := governancemodule.New()
+	if err := firstDecisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath)), firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstDecisionOwner.Start(); err != nil {
@@ -667,9 +659,9 @@ func TestRuntimeFileBackedBoundGovernanceRestartPreservesBindingWithoutCandidate
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restartedRunOwner.Stop(ctx) })
-	restartedDecisionOwner := decisionmodule.New()
-	if err := restartedDecisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: restartedHub}); err != nil {
+	restartedDecisionOwner := governancemodule.New()
+	if err := restartedDecisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		filerepository.NewDecisionTicketRepository(ticketsPath), filerepository.NewDecisionResolutionRepository(resolutionsPath)), restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedDecisionOwner.Start(); err != nil {

@@ -91,7 +91,7 @@ func validateRuntimeTerminalMaterialSealInSession(seal *RuntimeTerminalMaterialS
 	// 历史 recovery 与 generation 仅从 owner seal 取；绝不以待验证回执填回期望值。
 	preimage := source
 	preimage.StateRevision = seal.GenerationStateRevision
-	preimage.Facts = cloneRuntimeFactsRaw(source.Facts)
+	preimage.Facts = genCloneRuntimeFacts(source.Facts)
 	preimage.Facts.RecoveryPolicy = seal.RecoveryPolicy
 	preimage.Facts.Recovery = seal.RecoveryLedger
 	material, err := DeriveRuntimeTerminalResultMaterialFromState(preimage)

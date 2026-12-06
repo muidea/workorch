@@ -35,7 +35,7 @@ func TestRuntimeReceiptOwnerSnapshotIdentityHashRawCloneAndReload(t *testing.T) 
 			t.Fatal("receipt omitted full snapshot identity")
 		}
 	}
-	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), cloneRuntimeOperationReceiptRaw(receipt)} {
+	for _, copy := range []RuntimeOperationReceipt{receipt.Clone(), receipt.Normalized(), genCloneRuntimeOperationReceipt(receipt)} {
 		copy.Evidence.OwnerSnapshot.SnapshotID = "caller"
 		if receipt.Evidence.OwnerSnapshot.SnapshotID == "caller" {
 			t.Fatal("snapshot pointer aliases original receipt")

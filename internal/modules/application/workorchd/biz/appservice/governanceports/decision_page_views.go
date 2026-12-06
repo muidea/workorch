@@ -9,22 +9,21 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
-func DecisionPage(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
-	query = query.Normalized(decisionevents.DefaultListLimit, decisionevents.MaxListLimit)
+func DecisionPage(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, query workorchprojectioncontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
+	query = query.Normalized(governanceevents.DefaultListLimit, governanceevents.MaxListLimit)
 	workspaceID := common.WorkspaceID(strings.TrimSpace(string(query.WorkspaceID)))
 	runID := common.RunID(strings.TrimSpace(string(query.RunID)))
 	if workspaceID != "" {
 		ctx = contextWithGovernanceScope(ctx, workspaceID)
 	}
 	var (
-		pageTickets []*decisionmodel.Ticket
+		pageTickets []*governancemodel.Ticket
 		nextCursor  string
 		err         error
 	)

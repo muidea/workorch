@@ -3,12 +3,11 @@ package readmodelprojection
 import (
 	"sort"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 )
 
-func orderedApprovalsForGovernancePage(items []*approvalmodel.Approval) []*approvalmodel.Approval {
-	ordered := append([]*approvalmodel.Approval(nil), items...)
+func orderedApprovalsForGovernancePage(items []*governancemodel.Approval) []*governancemodel.Approval {
+	ordered := append([]*governancemodel.Approval(nil), items...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		left, right := ordered[i], ordered[j]
 		if left == nil || right == nil {
@@ -19,8 +18,8 @@ func orderedApprovalsForGovernancePage(items []*approvalmodel.Approval) []*appro
 	return ordered
 }
 
-func orderedDecisionTicketsForGovernancePage(items []*decisionmodel.Ticket) []*decisionmodel.Ticket {
-	ordered := append([]*decisionmodel.Ticket(nil), items...)
+func orderedDecisionTicketsForGovernancePage(items []*governancemodel.Ticket) []*governancemodel.Ticket {
+	ordered := append([]*governancemodel.Ticket(nil), items...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		left, right := ordered[i], ordered[j]
 		if left == nil || right == nil {

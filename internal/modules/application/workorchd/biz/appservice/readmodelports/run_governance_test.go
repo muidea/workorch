@@ -4,9 +4,8 @@ import (
 	"context"
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -18,12 +17,12 @@ func TestDecisionsForRunSelectsBlockingTicketAndProjectsResolution(t *testing.T)
 		WorkspaceID:      "ws-governance",
 		BlockingTicketID: "ticket-blocking",
 	}
-	tickets := []*decisionmodel.Ticket{
+	tickets := []*governancemodel.Ticket{
 		{ID: "ticket-other", WorkspaceID: run.WorkspaceID, RunID: run.ID, State: common.DecisionTicketStateOpen},
 		{ID: "ticket-blocking", WorkspaceID: run.WorkspaceID, RunID: run.ID, State: common.DecisionTicketStateResolved},
 		{ID: "ticket-wrong-run", WorkspaceID: run.WorkspaceID, RunID: "run-other", State: common.DecisionTicketStateResolved},
 	}
-	resolution := &decisionmodel.Resolution{
+	resolution := &governancemodel.Resolution{
 		ID:                 "resolution-blocking",
 		TicketID:           "ticket-blocking",
 		Type:               "provide_missing_info",
@@ -35,7 +34,7 @@ func TestDecisionsForRunSelectsBlockingTicketAndProjectsResolution(t *testing.T)
 	got, err := DecisionsForRun(
 		context.Background(),
 		fakeTicketReader{items: tickets},
-		fakeResolutionReader{items: map[common.TicketID]*decisionmodel.Resolution{"ticket-blocking": resolution}},
+		fakeResolutionReader{items: map[common.TicketID]*governancemodel.Resolution{"ticket-blocking": resolution}},
 		nil,
 		run,
 	)
@@ -67,7 +66,7 @@ func TestApprovalsForRunSelectsBlockingApproval(t *testing.T) {
 		WorkspaceID:        "ws-approval-governance",
 		BlockingApprovalID: "approval-blocking",
 	}
-	approvals := []*approvalmodel.Approval{
+	approvals := []*governancemodel.Approval{
 		{ID: "approval-other", WorkspaceID: run.WorkspaceID, RunID: run.ID, State: common.ApprovalStatePending},
 		{ID: "approval-blocking", WorkspaceID: run.WorkspaceID, RunID: run.ID, State: common.ApprovalStateApproved},
 		{ID: "approval-wrong-run", WorkspaceID: run.WorkspaceID, RunID: "run-other", State: common.ApprovalStateApproved},
@@ -92,12 +91,12 @@ func TestDecisionsForWorkspaceItemsFiltersWorkspaceAndProjectsResolution(t *test
 	t.Parallel()
 
 	workspaceID := common.WorkspaceID("ws-governance-items")
-	items := []*decisionmodel.Ticket{
+	items := []*governancemodel.Ticket{
 		{ID: "ticket-workspace-open", WorkspaceID: workspaceID, RunID: "run-001", State: common.DecisionTicketStateOpen},
 		{ID: "ticket-workspace-resolved", WorkspaceID: workspaceID, RunID: "run-002", State: common.DecisionTicketStateResolved},
 		{ID: "ticket-other-workspace", WorkspaceID: "ws-other", RunID: "run-003", State: common.DecisionTicketStateResolved},
 	}
-	resolution := &decisionmodel.Resolution{
+	resolution := &governancemodel.Resolution{
 		ID:       "resolution-workspace",
 		TicketID: "ticket-workspace-resolved",
 		Type:     "provide_missing_info",
@@ -105,7 +104,7 @@ func TestDecisionsForWorkspaceItemsFiltersWorkspaceAndProjectsResolution(t *test
 
 	got, err := DecisionsForWorkspaceItems(
 		context.Background(),
-		fakeResolutionReader{items: map[common.TicketID]*decisionmodel.Resolution{"ticket-workspace-resolved": resolution}},
+		fakeResolutionReader{items: map[common.TicketID]*governancemodel.Resolution{"ticket-workspace-resolved": resolution}},
 		nil,
 		workspaceID,
 		items,
@@ -125,7 +124,7 @@ func TestApprovalsForWorkspaceItemsFiltersWorkspace(t *testing.T) {
 	t.Parallel()
 
 	workspaceID := common.WorkspaceID("ws-approval-items")
-	items := []*approvalmodel.Approval{
+	items := []*governancemodel.Approval{
 		{ID: "approval-workspace-pending", WorkspaceID: workspaceID, RunID: "run-001", State: common.ApprovalStatePending},
 		{ID: "approval-workspace-approved", WorkspaceID: workspaceID, RunID: "run-002", State: common.ApprovalStateApproved},
 		{ID: "approval-other-workspace", WorkspaceID: "ws-other", RunID: "run-003", State: common.ApprovalStateApproved},
@@ -144,10 +143,10 @@ func TestApprovalsForWorkspaceItemsFiltersWorkspace(t *testing.T) {
 }
 
 type fakeTicketReader struct {
-	items []*decisionmodel.Ticket
+	items []*governancemodel.Ticket
 }
 
-func (f fakeTicketReader) Get(_ context.Context, id common.TicketID) (*decisionmodel.Ticket, error) {
+func (f fakeTicketReader) Get(_ context.Context, id common.TicketID) (*governancemodel.Ticket, error) {
 	for _, item := range f.items {
 		if item != nil && item.ID == id {
 			return item, nil
@@ -156,12 +155,12 @@ func (f fakeTicketReader) Get(_ context.Context, id common.TicketID) (*decisionm
 	return nil, common.ErrNotFound
 }
 
-func (f fakeTicketReader) List(context.Context) ([]*decisionmodel.Ticket, error) {
-	return append([]*decisionmodel.Ticket(nil), f.items...), nil
+func (f fakeTicketReader) List(context.Context) ([]*governancemodel.Ticket, error) {
+	return append([]*governancemodel.Ticket(nil), f.items...), nil
 }
 
-func (f fakeTicketReader) ListByRunID(_ context.Context, runID common.RunID) ([]*decisionmodel.Ticket, error) {
-	ret := make([]*decisionmodel.Ticket, 0, len(f.items))
+func (f fakeTicketReader) ListByRunID(_ context.Context, runID common.RunID) ([]*governancemodel.Ticket, error) {
+	ret := make([]*governancemodel.Ticket, 0, len(f.items))
 	for _, item := range f.items {
 		if item != nil && item.RunID == runID {
 			ret = append(ret, item)
@@ -170,8 +169,8 @@ func (f fakeTicketReader) ListByRunID(_ context.Context, runID common.RunID) ([]
 	return ret, nil
 }
 
-func (f fakeTicketReader) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*decisionmodel.Ticket, error) {
-	ret := make([]*decisionmodel.Ticket, 0, len(f.items))
+func (f fakeTicketReader) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Ticket, error) {
+	ret := make([]*governancemodel.Ticket, 0, len(f.items))
 	for _, item := range f.items {
 		if item != nil && item.WorkspaceID == workspaceID {
 			ret = append(ret, item)
@@ -181,10 +180,10 @@ func (f fakeTicketReader) ListByWorkspaceID(_ context.Context, workspaceID commo
 }
 
 type fakeResolutionReader struct {
-	items map[common.TicketID]*decisionmodel.Resolution
+	items map[common.TicketID]*governancemodel.Resolution
 }
 
-func (f fakeResolutionReader) GetByTicketID(_ context.Context, id common.TicketID) (*decisionmodel.Resolution, error) {
+func (f fakeResolutionReader) GetByTicketID(_ context.Context, id common.TicketID) (*governancemodel.Resolution, error) {
 	if item := f.items[id]; item != nil {
 		return item, nil
 	}
@@ -192,10 +191,10 @@ func (f fakeResolutionReader) GetByTicketID(_ context.Context, id common.TicketI
 }
 
 type fakeApprovalListReader struct {
-	items []*approvalmodel.Approval
+	items []*governancemodel.Approval
 }
 
-func (f fakeApprovalListReader) Get(_ context.Context, id common.ApprovalID) (*approvalmodel.Approval, error) {
+func (f fakeApprovalListReader) Get(_ context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
 	for _, item := range f.items {
 		if item != nil && item.ID == id {
 			return item, nil
@@ -204,12 +203,12 @@ func (f fakeApprovalListReader) Get(_ context.Context, id common.ApprovalID) (*a
 	return nil, common.ErrNotFound
 }
 
-func (f fakeApprovalListReader) List(context.Context) ([]*approvalmodel.Approval, error) {
-	return append([]*approvalmodel.Approval(nil), f.items...), nil
+func (f fakeApprovalListReader) List(context.Context) ([]*governancemodel.Approval, error) {
+	return append([]*governancemodel.Approval(nil), f.items...), nil
 }
 
-func (f fakeApprovalListReader) ListByRunID(_ context.Context, runID common.RunID) ([]*approvalmodel.Approval, error) {
-	ret := make([]*approvalmodel.Approval, 0, len(f.items))
+func (f fakeApprovalListReader) ListByRunID(_ context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
+	ret := make([]*governancemodel.Approval, 0, len(f.items))
 	for _, item := range f.items {
 		if item != nil && item.RunID == runID {
 			ret = append(ret, item)
@@ -218,8 +217,8 @@ func (f fakeApprovalListReader) ListByRunID(_ context.Context, runID common.RunI
 	return ret, nil
 }
 
-func (f fakeApprovalListReader) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*approvalmodel.Approval, error) {
-	ret := make([]*approvalmodel.Approval, 0, len(f.items))
+func (f fakeApprovalListReader) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
+	ret := make([]*governancemodel.Approval, 0, len(f.items))
 	for _, item := range f.items {
 		if item != nil && item.WorkspaceID == workspaceID {
 			ret = append(ret, item)

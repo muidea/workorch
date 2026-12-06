@@ -1,10 +1,10 @@
 package workorchprojectioncontract
 
 import (
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+//workorch:gen value_ops
 type Result struct {
 	OriginalDiagnostic *runtimecontract.RuntimeOriginalDiagnostic `json:"originalDiagnostic,omitempty"`
 	RuntimeCloseout    *runtimecontract.RuntimeResultCloseout     `json:"runtimeCloseout,omitempty"`
@@ -20,8 +20,8 @@ type Result struct {
 	SourceRef          string                                     `json:"sourceRef,omitempty"`
 	EvidenceRefs       []string                                   `json:"evidenceRefs,omitempty"`
 	ArtifactRefs       []string                                   `json:"artifactRefs,omitempty"`
-	DoDAssessment      *workorchresultcontract.DoDAssessment      `json:"doDAssessment,omitempty"`
-	SummaryDetail      *workorchresultcontract.ResultSummary      `json:"summaryDetail,omitempty"`
+	DoDAssessment      *runtimecontract.DoDAssessment             `json:"doDAssessment,omitempty"`
+	SummaryDetail      *runtimecontract.ResultSummary             `json:"summaryDetail,omitempty"`
 	CreatedAt          string                                     `json:"createdAt,omitempty"`
 	UpdatedAt          string                                     `json:"updatedAt,omitempty"`
 }

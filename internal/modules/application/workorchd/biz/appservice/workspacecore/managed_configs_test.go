@@ -30,7 +30,7 @@ func TestEnsureManagedConfigsUsesSystemDefaultAndWorkspaceOverlay(t *testing.T) 
 	if err := EnsureManagedConfigs(internalDirectory, systemHints, nil); err != nil {
 		t.Fatalf("EnsureManagedConfigs system default: %v", err)
 	}
-	systemPath := filepath.Join(dataRoot, "system", "managed-configs", "lsp-bridge", "mcp-config.json")
+	systemPath := filepath.Join(dataRoot, "meta", "managed-configs", "lsp-bridge", "mcp-config.json")
 	workspacePath := filepath.Join(internalDirectory, "lsp-bridge", "mcp-config.json")
 	assertJSONCommand(t, systemPath, "languages.go.command", []string{"gopls", "serve"})
 	if _, err := os.Stat(workspacePath); err == nil {
@@ -81,7 +81,7 @@ func TestEnsureManagedConfigsRefreshesSystemDefaultWithoutOverwritingWorkspaceOv
 		t.Fatalf("EnsureManagedConfigs refreshed: %v", err)
 	}
 
-	systemPath := filepath.Join(dataRoot, "system", "managed-configs", "lsp-bridge", "mcp-config.json")
+	systemPath := filepath.Join(dataRoot, "meta", "managed-configs", "lsp-bridge", "mcp-config.json")
 	workspacePath := filepath.Join(internalDirectory, "lsp-bridge", "mcp-config.json")
 	assertJSONCommand(t, systemPath, "languages.go.command", []string{"gopls", "serve", "-rpc.trace"})
 	assertJSONCommand(t, workspacePath, "languages.go.command", []string{"custom-gopls"})

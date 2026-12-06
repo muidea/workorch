@@ -146,26 +146,41 @@ func TestAnyFocusAttributionStaleSourceNeverRevives(t *testing.T) {
 	facts.EvidenceRevision = "2"
 	set := (rc.RuntimeOwnerRevisionSet{DefinitionRevision: "definition-1", Entries: []rc.RuntimeOwnerRevisionRef{{OwnerKind: "capability", OwnerInstanceID: "owner", ResourceKind: "target", ResourceID: "target", Revision: "original", DependencyHash: "selector"}}}).WithHash()
 	fact.ApplicabilityDependencies = &rc.RuntimeEvidenceApplicabilityDependencies{ProtocolRef: rc.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: set}
-	current := rc.RuntimeEvidenceApplicabilityObservation{Request: rc.RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: rc.StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2"}, CurrentDependencies: rc.CloneRuntimeOwnerRevisionSet(&set)}
-	stale := current.CloneRaw()
-	stale.Missing, stale.CurrentDependencies, stale.Request.EvidenceRevision = true, nil, "1"
+	currentEvent := rc.RuntimeEvidenceApplicabilityEventObservation{Request: rc.RuntimeEvidenceApplicabilityRequest{SourceEvidenceID: fact.ID, SourceEvidenceHash: rc.StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2"}, CurrentDependencies: rc.CloneRuntimeOwnerRevisionSet(&set)}
+	staleEvent := currentEvent.CloneRaw()
+	staleEvent.Missing, staleEvent.CurrentDependencies, staleEvent.Request.EvidenceRevision = true, nil, "1"
 	for _, name := range []string{"current", "stale-first", "stale-last", "future-stale", "raw-revision", "wrong-source-hash"} {
 		t.Run(name, func(t *testing.T) {
 			f := (rc.RuntimeStateRecord{Facts: facts}).Clone().Facts
-			f.EvidenceApplicabilityObservations = []rc.RuntimeEvidenceApplicabilityObservation{current.CloneRaw()}
+			appendEvent := func(ev rc.RuntimeEvidenceApplicabilityEventObservation) {
+				idx, digest, err := rc.InternRuntimeEvidenceApplicabilityDependencies(&f.EvidenceApplicabilityDependencyPool, ev.CurrentDependencies)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.EvidenceApplicabilityObservations = append(f.EvidenceApplicabilityObservations, rc.RuntimeEvidenceApplicabilityObservation{
+					Request: ev.Request, RecordedAtStateRevision: ev.RecordedAtStateRevision, Missing: ev.Missing,
+					DependenciesPoolIndex: idx, DependenciesDigest: digest,
+				})
+			}
 			switch name {
 			case "stale-first", "raw-revision":
-				f.EvidenceApplicabilityObservations = append([]rc.RuntimeEvidenceApplicabilityObservation{stale.CloneRaw()}, f.EvidenceApplicabilityObservations...)
+				appendEvent(staleEvent.CloneRaw())
+				appendEvent(currentEvent.CloneRaw())
 			case "stale-last":
-				f.EvidenceApplicabilityObservations = append(f.EvidenceApplicabilityObservations, stale.CloneRaw())
+				appendEvent(currentEvent.CloneRaw())
+				appendEvent(staleEvent.CloneRaw())
 			case "future-stale":
-				s := stale.CloneRaw()
+				appendEvent(currentEvent.CloneRaw())
+				s := staleEvent.CloneRaw()
 				s.Request.EvidenceRevision = "3"
-				f.EvidenceApplicabilityObservations = append(f.EvidenceApplicabilityObservations, s)
+				appendEvent(s)
 			case "wrong-source-hash":
-				s := stale.CloneRaw()
+				appendEvent(currentEvent.CloneRaw())
+				s := staleEvent.CloneRaw()
 				s.Request.SourceEvidenceHash = "other"
-				f.EvidenceApplicabilityObservations = append(f.EvidenceApplicabilityObservations, s)
+				appendEvent(s)
+			default:
+				appendEvent(currentEvent.CloneRaw())
 			}
 			if name == "raw-revision" {
 				f.EvidenceRevision = " 2 "

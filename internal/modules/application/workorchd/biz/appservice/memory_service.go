@@ -6,29 +6,29 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func CreateMemoryItemWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) (ret workorchmanagementcontract.MemoryItem, err error) {
-	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.MemoryItem, error) {
+func CreateMemoryItemWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) (ret workorchdefinitioncontract.MemoryItem, err error) {
+	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.MemoryItem, error) {
 		return contextregistryports.CreateMemoryItemForWorkspace(ctx, hub, workspaceID, cmd)
 	})
 }
 
-func CreateMemoryItemWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchmanagementcontract.MemoryItem, error) {
+func CreateMemoryItemWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
+	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.MemoryItem, error) {
 		return CreateMemoryItemWithSession(ctx, session, workspaceID, cmd)
 	})
 }
 
-func UpdateMemoryItemWithSession(ctx context.Context, session *runtimecore.Session, memoryID string, cmd workorchmanagementcontract.MemoryMutation) (ret workorchmanagementcontract.MemoryItem, err error) {
-	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.MemoryItem, error) {
+func UpdateMemoryItemWithSession(ctx context.Context, session *runtimecore.Session, memoryID string, cmd workorchdefinitioncontract.MemoryMutation) (ret workorchdefinitioncontract.MemoryItem, err error) {
+	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.MemoryItem, error) {
 		return contextregistryports.UpdateMemoryItemView(ctx, hub, memoryID, cmd)
 	})
 }
 
-func UpdateMemoryItemWithBackend(ctx context.Context, backend string, dataRoot string, memoryID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchmanagementcontract.MemoryItem, error) {
+func UpdateMemoryItemWithBackend(ctx context.Context, backend string, dataRoot string, memoryID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
+	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.MemoryItem, error) {
 		return UpdateMemoryItemWithSession(ctx, session, memoryID, cmd)
 	})
 }

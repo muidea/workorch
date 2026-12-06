@@ -2,14 +2,14 @@ package definitioncore
 
 import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func MapGoal(item *workspacemodel.Goal) workorchmanagementcontract.Goal {
+func MapGoal(item *workspacemodel.Goal) workorchdefinitioncontract.Goal {
 	if item == nil {
-		return workorchmanagementcontract.Goal{}
+		return workorchdefinitioncontract.Goal{}
 	}
-	return workorchmanagementcontract.Goal{
+	return workorchdefinitioncontract.Goal{
 		ID:                     string(item.ID),
 		WorkspaceID:            string(item.WorkspaceID),
 		Text:                   item.Text,
@@ -20,8 +20,8 @@ func MapGoal(item *workspacemodel.Goal) workorchmanagementcontract.Goal {
 	}
 }
 
-func MapGoals(items []*workspacemodel.Goal) []workorchmanagementcontract.Goal {
-	ret := make([]workorchmanagementcontract.Goal, 0, len(items))
+func MapGoals(items []*workspacemodel.Goal) []workorchdefinitioncontract.Goal {
+	ret := make([]workorchdefinitioncontract.Goal, 0, len(items))
 	for _, item := range items {
 		if item == nil {
 			continue
@@ -31,11 +31,11 @@ func MapGoals(items []*workspacemodel.Goal) []workorchmanagementcontract.Goal {
 	return ret
 }
 
-func MapDoD(item *workspacemodel.DoD) workorchmanagementcontract.DoD {
+func MapDoD(item *workspacemodel.DoD) workorchdefinitioncontract.DoD {
 	if item == nil {
-		return workorchmanagementcontract.DoD{}
+		return workorchdefinitioncontract.DoD{}
 	}
-	return workorchmanagementcontract.DoD{
+	return workorchdefinitioncontract.DoD{
 		ID:                     string(item.ID),
 		WorkspaceID:            string(item.WorkspaceID),
 		Items:                  append([]string(nil), item.Items...),
@@ -47,8 +47,8 @@ func MapDoD(item *workspacemodel.DoD) workorchmanagementcontract.DoD {
 	}
 }
 
-func MapDoDs(items []*workspacemodel.DoD) []workorchmanagementcontract.DoD {
-	ret := make([]workorchmanagementcontract.DoD, 0, len(items))
+func MapDoDs(items []*workspacemodel.DoD) []workorchdefinitioncontract.DoD {
+	ret := make([]workorchdefinitioncontract.DoD, 0, len(items))
 	for _, item := range items {
 		if item == nil {
 			continue

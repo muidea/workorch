@@ -6,15 +6,15 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestWorkspaceOutcomeAndActivityPreferCurrentTerminalRunOverDefinitionHint(t *testing.T) {
 	definitionRevision := "goal:goal-current@goal:definition-current|dod:dod-current@dod:definition-current"
 	snapshot := readmodelcore.WorkspaceSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "ws-current-terminal", State: string(common.WorkspaceStateActive)},
-		Goals:     []workorchmanagementcontract.Goal{{ID: "goal-current", DefinitionRevision: "goal:definition-current", PreviousDefinitionHash: "goal-before"}},
-		DoDs:      []workorchmanagementcontract.DoD{{ID: "dod-current", DefinitionRevision: "dod:definition-current", PreviousDefinitionHash: "dod-before"}},
+		Goals:     []workorchdefinitioncontract.Goal{{ID: "goal-current", DefinitionRevision: "goal:definition-current", PreviousDefinitionHash: "goal-before"}},
+		DoDs:      []workorchdefinitioncontract.DoD{{ID: "dod-current", DefinitionRevision: "dod:definition-current", PreviousDefinitionHash: "dod-before"}},
 		Runs: []appmodelcore.Run{{
 			ID: "run-current", WorkspaceID: "ws-current-terminal", GoalID: "goal-current", DoDID: "dod-current",
 			DefinitionRevision: definitionRevision, State: string(common.RunStateFailed), FailureReason: "semantic contract rejected",

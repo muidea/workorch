@@ -9,11 +9,11 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func (b *Biz) InitializeStartupPreparationResources(ctx context.Context, id common.WorkspaceID, request workorchmanagementcontract.PreparationCheckRequest, recoverOriginal bool) (workorchmanagementcontract.PreparationResourceInitializationOperation, error) {
-	empty := workorchmanagementcontract.PreparationResourceInitializationOperation{}
+func (b *Biz) InitializeStartupPreparationResources(ctx context.Context, id common.WorkspaceID, request workorchdefinitioncontract.PreparationCheckRequest, recoverOriginal bool) (workorchdefinitioncontract.PreparationResourceInitializationOperation, error) {
+	empty := workorchdefinitioncontract.PreparationResourceInitializationOperation{}
 	if b == nil || b.EventHub() == nil || ctx == nil || id == "" || request.Validate() != nil {
 		return empty, common.ErrInvalidArgument
 	}
@@ -68,6 +68,6 @@ func (b *Biz) InitializeStartupPreparationResources(ctx context.Context, id comm
 	if projectionErr != nil {
 		return empty, projectionErr
 	}
-	out := workorchmanagementcontract.PreparationResourceInitializationOperation{RequestID: r.RequestID, Preparation: view}
+	out := workorchdefinitioncontract.PreparationResourceInitializationOperation{RequestID: r.RequestID, Preparation: view}
 	return out, out.ValidateFor(string(id), request)
 }

@@ -3,9 +3,9 @@ package activationcore
 import (
 	"fmt"
 
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -27,15 +27,15 @@ func BuildRuntimeActivationMemoryRecallTrace(runID common.RunID, workspaceID com
 		RefreshSource: selection.RefreshSource, SelectionPolicyVersion: selection.SelectionPolicyVersion,
 		CandidateMemoryIDs: append([]common.MemoryID(nil), selection.CandidateMemoryIDs...),
 		SelectedMemoryIDs:  append([]common.MemoryID(nil), selection.SelectedMemoryIDs...), ExcludedMemoryIDs: append([]common.MemoryID(nil), selection.ExcludedMemoryIDs...),
-		TypeQuota: recallTypeQuotaMap(selection.TypeQuota), SelectionScores: append([]workorchmemorycontract.RecallSelectionScore(nil), selection.SelectionScores...),
-		RetrievedMemoryIDs: append([]common.MemoryID(nil), selection.RetrievedMemoryIDs...), RetrievedMemoryHits: append([]workorchmemorycontract.RecallHit(nil), selection.RetrievedMemoryHits...),
+		TypeQuota: recallTypeQuotaMap(selection.TypeQuota), SelectionScores: append([]workorchgovernancecontract.RecallSelectionScore(nil), selection.SelectionScores...),
+		RetrievedMemoryIDs: append([]common.MemoryID(nil), selection.RetrievedMemoryIDs...), RetrievedMemoryHits: append([]workorchgovernancecontract.RecallHit(nil), selection.RetrievedMemoryHits...),
 		ContextBudget: selection.ContextBudget, SemanticRecall: cloneRecallSelection(selection.SemanticRecall), FallbackFrom: selection.FallbackFrom,
 		Reason:     selection.Reason,
 		OccurredAt: occurredAt, EvidenceRef: string(traceID),
 	}
 }
 
-func recallTypeQuotaMap(values []workorchmemorycontract.TypeQuotaEntry) map[string]int {
+func recallTypeQuotaMap(values []workorchgovernancecontract.TypeQuotaEntry) map[string]int {
 	if values == nil {
 		return nil
 	}
@@ -46,7 +46,7 @@ func recallTypeQuotaMap(values []workorchmemorycontract.TypeQuotaEntry) map[stri
 	return ret
 }
 
-func cloneRecallSelection(input *workorchmemorycontract.RecallSelectionEvidence) *workorchmemorycontract.RecallSelectionEvidence {
+func cloneRecallSelection(input *workorchgovernancecontract.RecallSelectionEvidence) *workorchgovernancecontract.RecallSelectionEvidence {
 	if input == nil {
 		return nil
 	}

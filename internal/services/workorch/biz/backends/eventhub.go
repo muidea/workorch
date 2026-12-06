@@ -13,10 +13,8 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdeventmapping "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/eventmapping"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
@@ -25,11 +23,11 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	port "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -47,6 +45,13 @@ func NewEventHub(commandHub magicevent.Hub) port.Backend {
 	}
 	b.evtImpl = &eventHubEventsBackend{parent: b}
 	return b
+}
+
+func (b *eventHubBackend) resolveApplicationReadView() (projectioncontract.ApplicationReadView, error) {
+	if b == nil || b.commandHub == nil {
+		return nil, common.ErrInvalidArgument
+	}
+	return workorchdeps.ResolveApplicationReadView(b.commandHub, workorchdeps.ConsumerWorkorchService)
 }
 
 func (b *eventHubBackend) Workspace() port.WorkspaceBackend {
@@ -288,11 +293,11 @@ func convertBackendEvent(envelope backendEventData) (ret port.Event) {
 		return port.Event{Type: port.EventDoDDefined, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), Payload: enrichSubjectPayload(envelope.Payload, "doDId", envelope.SubjectID)}
 	case runevents.TopicRunCreated, runevents.TopicRunStateChanged:
 		return port.Event{Type: port.EventRunStateChanged, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), RunID: common.RunID(envelope.RunID), Payload: envelope.Payload}
-	case decisionevents.TopicTicketCreated:
+	case governanceevents.TopicTicketCreated:
 		return port.Event{Type: port.EventDecisionCreated, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), RunID: common.RunID(envelope.RunID), Payload: enrichSubjectPayload(envelope.Payload, "ticketId", envelope.SubjectID)}
-	case decisionevents.TopicTicketResolved:
+	case governanceevents.TopicTicketResolved:
 		return port.Event{Type: port.EventDecisionResolved, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), RunID: common.RunID(envelope.RunID), Payload: enrichSubjectPayload(envelope.Payload, "ticketId", envelope.SubjectID)}
-	case approvalevents.TopicApprovalResolved:
+	case governanceevents.TopicApprovalResolved:
 		return port.Event{Type: port.EventApprovalResolved, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), RunID: common.RunID(envelope.RunID), Payload: enrichSubjectPayload(envelope.Payload, "approvalId", envelope.SubjectID)}
 	case resultevents.TopicResultAccepted, resultevents.TopicResultRejected, resultevents.TopicResultSuperseded:
 		return port.Event{Type: port.EventResultAccepted, WorkspaceID: common.WorkspaceID(envelope.WorkspaceID), RunID: common.RunID(envelope.RunID), Payload: envelope.Payload}
@@ -337,53 +342,36 @@ func enrichSubjectPayload(payload map[string]any, key string, subjectID string) 
 type eventHubWorkspaceBackend struct{ parent *eventHubBackend }
 
 func (b *eventHubWorkspaceBackend) Get(ctx context.Context, id common.WorkspaceID) (*projectioncontract.Workspace, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIWorkspaceGetCommand{WorkspaceID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIWorkspaceGet, "workspace", string(id), id, "")
-	result, err := cliWorkspaceGetResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	item, mapErr := workorchdeventmapping.WorkspaceProjection(result.Workspace)
-	return &item, mapErr
+	item, err := view.GetWorkspace(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 func (b *eventHubWorkspaceBackend) List(ctx context.Context) ([]projectioncontract.Workspace, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIWorkspaceListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLIWorkspaceList, "workspace", "all", "", "")
-	result, err := cliWorkspaceListResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	items := make([]projectioncontract.Workspace, 0, len(result.Workspaces))
-	for _, value := range result.Workspaces {
-		item, mapErr := workorchdeventmapping.WorkspaceProjection(value)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		items = append(items, item)
-	}
-	return items, nil
+	return view.ListWorkspaces(ctx)
 }
 func (b *eventHubWorkspaceBackend) Snapshot(ctx context.Context, id common.WorkspaceID) (*projectioncontract.WorkspaceSnapshot, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIWorkspaceSnapshot, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIWorkspaceSnapshotCommand{WorkspaceID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIWorkspaceSnapshot, "workspace", string(id), id, "")
-	result, err := cliWorkspaceSnapshotResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	item, mapErr := workorchdeventmapping.SnapshotPort(result.Snapshot)
-	return &item, mapErr
+	item, err := view.GetWorkspaceSnapshot(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
-func (b *eventHubWorkspaceBackend) RuntimeView(ctx context.Context, req workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (b *eventHubWorkspaceBackend) RuntimeView(ctx context.Context, req projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -433,61 +421,55 @@ func (b *eventHubWorkspaceBackend) Delete(ctx context.Context, id common.Workspa
 
 type eventHubGoalBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubGoalBackend) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchmanagementcontract.Goal, error) {
+func (b *eventHubGoalBackend) Define(ctx context.Context, wsID common.WorkspaceID, text string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, fmt.Errorf("%w: 旧 Goal 写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
-func (b *eventHubGoalBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.Goal, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIGoalList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIGoalListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIGoalList, "workspace", string(wsID), wsID, "")
-	result, err := cliGoalListResponse(b.parent.commandHub.Send(event))
-	return result.Goals, err
-}
-func (b *eventHubGoalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchmanagementcontract.Goal, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIGoalGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIGoalGetCommand{WorkspaceID: wsID, GoalID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIGoalGet, "goal", string(id), wsID, "")
-	result, err := cliGoalGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubGoalBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.Goal, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Goal, nil
+	return view.ListGoals(ctx, wsID)
 }
-func (b *eventHubGoalBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchmanagementcontract.Goal, error) {
+func (b *eventHubGoalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.GoalID) (*workorchdefinitioncontract.Goal, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	item, err := view.GetGoal(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+func (b *eventHubGoalBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.GoalID, text string) (*workorchdefinitioncontract.Goal, error) {
 	return nil, fmt.Errorf("%w: 旧 Goal 写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
 
 type eventHubDoDBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubDoDBackend) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (b *eventHubDoDBackend) Define(ctx context.Context, wsID common.WorkspaceID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, fmt.Errorf("%w: 旧 DoD 写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
-func (b *eventHubDoDBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.DoD, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIDoDList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIDoDListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIDoDList, "workspace", string(wsID), wsID, "")
-	result, err := cliDoDListResponse(b.parent.commandHub.Send(event))
-	return result.DoDs, err
-}
-func (b *eventHubDoDBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchmanagementcontract.DoD, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIDoDGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIDoDGetCommand{WorkspaceID: wsID, DoDID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIDoDGet, "dod", string(id), wsID, "")
-	result, err := cliDoDGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubDoDBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.DoD, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.DoD, nil
+	return view.ListDoDs(ctx, wsID)
 }
-func (b *eventHubDoDBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchmanagementcontract.DoD, error) {
+func (b *eventHubDoDBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.DoDID) (*workorchdefinitioncontract.DoD, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	item, err := view.GetDoD(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+func (b *eventHubDoDBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.DoDID, items []string) (*workorchdefinitioncontract.DoD, error) {
 	return nil, fmt.Errorf("%w: 旧 DoD 写操作已退休，请通过 Web 持久规格创作完成审查与确认", common.ErrConflict)
 }
 
@@ -561,38 +543,35 @@ func firstNonEmptyBackendString(values ...string) string {
 }
 
 func (b *eventHubRunBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.RunID) (*projectioncontract.Run, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIRunGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIRunGetCommand{WorkspaceID: wsID, RunID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIRunGet, "run", string(id), wsID, id)
-	result, err := cliRunGetResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	ret := projectioncontract.CloneRun(result.Run)
+	item, err := view.GetRun(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	ret := projectioncontract.CloneRun(item)
 	return &ret, nil
 }
 func (b *eventHubRunBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]projectioncontract.Run, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIRunList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIRunListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIRunList, "workspace", string(wsID), wsID, "")
-	result, err := cliRunListResponse(b.parent.commandHub.Send(event))
-	return projectioncontract.CloneRuns(result.Runs), err
-}
-func (b *eventHubRunBackend) Status(ctx context.Context, wsID common.WorkspaceID, id common.RunID) (*projectioncontract.RunStatus, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIRunStatus, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIRunStatusCommand{WorkspaceID: wsID, RunID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIRunStatus, "run", string(id), wsID, id)
-	result, err := cliRunStatusResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	status := projectioncontract.CloneRunStatus(result.Status)
+	items, err := view.ListRuns(ctx, wsID)
+	return projectioncontract.CloneRuns(items), err
+}
+func (b *eventHubRunBackend) Status(ctx context.Context, wsID common.WorkspaceID, id common.RunID) (*projectioncontract.RunStatus, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	item, err := view.GetRunStatus(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	status := projectioncontract.CloneRunStatus(item)
 	return &status, nil
 }
 
@@ -627,28 +606,25 @@ func (b *eventHubDecisionBackend) BatchResolve(ctx context.Context, wsID common.
 	return result.Decisions, err
 }
 func (b *eventHubDecisionBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]projectioncontract.Decision, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIDecisionList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIDecisionListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIDecisionList, "workspace", string(wsID), wsID, "")
-	result, err := cliDecisionListResponse(b.parent.commandHub.Send(event))
-	return result.Decisions, err
-}
-func (b *eventHubDecisionBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.TicketID) (*projectioncontract.Decision, error) {
-	if err := requireEventHubWorkspaceScope(wsID, workorchdevents.TopicCLIDecisionGet); err != nil {
-		return nil, err
-	}
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIDecisionGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIDecisionGetCommand{WorkspaceID: wsID, TicketID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIDecisionGet, "decision", string(id), wsID, "")
-	result, err := cliDecisionGetResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Decision, nil
+	return view.ListDecisions(ctx, wsID)
+}
+func (b *eventHubDecisionBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.TicketID) (*projectioncontract.Decision, error) {
+	if err := requireEventHubWorkspaceScope(wsID, "decision.get"); err != nil {
+		return nil, err
+	}
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	item, err := view.GetDecision(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 type eventHubApprovalBackend struct{ parent *eventHubBackend }
@@ -708,28 +684,25 @@ func firstTypedApprovalPayload(payload []workorcheventpayload.Payload) workorche
 	return workorcheventpayload.Payload{}
 }
 func (b *eventHubApprovalBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]projectioncontract.Approval, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIApprovalList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIApprovalListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIApprovalList, "workspace", string(wsID), wsID, "")
-	result, err := cliApprovalListResponse(b.parent.commandHub.Send(event))
-	return result.Approvals, err
-}
-func (b *eventHubApprovalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.ApprovalID) (*projectioncontract.Approval, error) {
-	if err := requireEventHubWorkspaceScope(wsID, workorchdevents.TopicCLIApprovalGet); err != nil {
-		return nil, err
-	}
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIApprovalGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIApprovalGetCommand{WorkspaceID: wsID, ApprovalID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIApprovalGet, "approval", string(id), wsID, "")
-	result, err := cliApprovalGetResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Approval, nil
+	return view.ListApprovals(ctx, wsID)
+}
+func (b *eventHubApprovalBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.ApprovalID) (*projectioncontract.Approval, error) {
+	if err := requireEventHubWorkspaceScope(wsID, "approval.get"); err != nil {
+		return nil, err
+	}
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	item, err := view.GetApproval(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 func newCLIRequestID() string {
@@ -745,7 +718,7 @@ func requireEventHubWorkspaceScope(wsID common.WorkspaceID, command string) erro
 
 type eventHubSoulBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubSoulBackend) Create(ctx context.Context, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (b *eventHubSoulBackend) Create(ctx context.Context, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || s == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -757,28 +730,25 @@ func (b *eventHubSoulBackend) Create(ctx context.Context, s *workorchmanagementc
 	}
 	return &result.Soul, nil
 }
-func (b *eventHubSoulBackend) Get(ctx context.Context, id common.SoulID) (*workorchmanagementcontract.Soul, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLISoulGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLISoulGetCommand{SoulID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLISoulGet, "soul", string(id), "", "")
-	result, err := cliSoulGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubSoulBackend) Get(ctx context.Context, id common.SoulID) (*workorchdefinitioncontract.Soul, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Soul, nil
-}
-func (b *eventHubSoulBackend) List(ctx context.Context) ([]workorchmanagementcontract.Soul, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
+	item, err := view.GetSoul(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLISoulList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLISoulListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLISoulList, "soul", "all", "", "")
-	result, err := cliSoulListResponse(b.parent.commandHub.Send(event))
-	return result.Souls, err
+	return &item, nil
 }
-func (b *eventHubSoulBackend) Update(ctx context.Context, id common.SoulID, s *workorchmanagementcontract.SoulMutation) (*workorchmanagementcontract.Soul, error) {
+func (b *eventHubSoulBackend) List(ctx context.Context) ([]workorchdefinitioncontract.Soul, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	return view.ListSouls(ctx)
+}
+func (b *eventHubSoulBackend) Update(ctx context.Context, id common.SoulID, s *workorchdefinitioncontract.SoulMutation) (*workorchdefinitioncontract.Soul, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || s == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -802,7 +772,7 @@ func (b *eventHubSoulBackend) Delete(ctx context.Context, id common.SoulID) erro
 
 type eventHubSkillBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubSkillBackend) Create(ctx context.Context, s *workorchmanagementcontract.SkillMutation) (*workorchmanagementcontract.Skill, error) {
+func (b *eventHubSkillBackend) Create(ctx context.Context, s *workorchdefinitioncontract.SkillMutation) (*workorchdefinitioncontract.Skill, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || s == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -814,31 +784,28 @@ func (b *eventHubSkillBackend) Create(ctx context.Context, s *workorchmanagement
 	}
 	return &result.Skill, nil
 }
-func (b *eventHubSkillBackend) Get(ctx context.Context, id common.SkillID) (*workorchmanagementcontract.Skill, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLISkillGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLISkillGetCommand{SkillID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLISkillGet, "skill", string(id), "", "")
-	result, err := cliSkillGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubSkillBackend) Get(ctx context.Context, id common.SkillID) (*workorchdefinitioncontract.Skill, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Skill, nil
-}
-func (b *eventHubSkillBackend) List(ctx context.Context) ([]workorchmanagementcontract.Skill, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
+	item, err := view.GetSkill(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLISkillList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLISkillListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLISkillList, "skill", "all", "", "")
-	result, err := cliSkillListResponse(b.parent.commandHub.Send(event))
-	return result.Skills, err
+	return &item, nil
+}
+func (b *eventHubSkillBackend) List(ctx context.Context) ([]workorchdefinitioncontract.Skill, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	return view.ListSkills(ctx)
 }
 
 type eventHubMCPBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubMCPBackend) CreateServer(ctx context.Context, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (b *eventHubMCPBackend) CreateServer(ctx context.Context, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || s == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -851,32 +818,25 @@ func (b *eventHubMCPBackend) CreateServer(ctx context.Context, s *workorchmanage
 	server, mapErr := workorchdeventmapping.MCPServerManagement(result.Server)
 	return &server, mapErr
 }
-func (b *eventHubMCPBackend) GetServer(ctx context.Context, id common.MCPServerID) (*workorchmanagementcontract.MCPServer, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMCPServerGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMCPServerGetCommand{ServerID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIMCPServerGet, "mcp-server", string(id), "", "")
-	result, err := cliMCPServerGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubMCPBackend) GetServer(ctx context.Context, id common.MCPServerID) (*workorchdefinitioncontract.MCPServer, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	server, mapErr := workorchdeventmapping.MCPServerManagement(result.Server)
-	return &server, mapErr
-}
-func (b *eventHubMCPBackend) ListServers(ctx context.Context) ([]workorchmanagementcontract.MCPServer, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMCPServerList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMCPServerListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLIMCPServerList, "mcp-server", "all", "", "")
-	result, err := cliMCPServerListResponse(b.parent.commandHub.Send(event))
+	item, err := view.GetMCPServer(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return workorchdeventmapping.MCPServerManagements(result.Servers)
+	return &item, nil
 }
-func (b *eventHubMCPBackend) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchmanagementcontract.MCPServerMutation) (*workorchmanagementcontract.MCPServer, error) {
+func (b *eventHubMCPBackend) ListServers(ctx context.Context) ([]workorchdefinitioncontract.MCPServer, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	return view.ListMCPServers(ctx)
+}
+func (b *eventHubMCPBackend) UpdateServer(ctx context.Context, id common.MCPServerID, s *workorchdefinitioncontract.MCPServerMutation) (*workorchdefinitioncontract.MCPServer, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || s == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -889,22 +849,17 @@ func (b *eventHubMCPBackend) UpdateServer(ctx context.Context, id common.MCPServ
 	server, mapErr := workorchdeventmapping.MCPServerManagement(result.Server)
 	return &server, mapErr
 }
-func (b *eventHubMCPBackend) ListCapabilities(ctx context.Context) ([]workorchmanagementcontract.MCPCapability, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMCPCapabilityList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMCPCapabilityListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLIMCPCapabilityList, "mcp-capability", "all", "", "")
-	result, err := cliMCPCapabilityListResponse(b.parent.commandHub.Send(event))
+func (b *eventHubMCPBackend) ListCapabilities(ctx context.Context) ([]workorchdefinitioncontract.MCPCapability, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return workorchdeventmapping.MCPCapabilityManagements(result.Capabilities), nil
+	return view.ListMCPCapabilities(ctx)
 }
 
 type eventHubMemoryBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubMemoryBackend) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (b *eventHubMemoryBackend) Create(ctx context.Context, wsID common.WorkspaceID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || m == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -916,19 +871,18 @@ func (b *eventHubMemoryBackend) Create(ctx context.Context, wsID common.Workspac
 	}
 	return &result.Memory, nil
 }
-func (b *eventHubMemoryBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchmanagementcontract.MemoryItem, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMemoryGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMemoryGetCommand{WorkspaceID: wsID, MemoryID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLIMemoryGet, "memory", string(id), wsID, "")
-	result, err := cliMemoryGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubMemoryBackend) Get(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID) (*workorchdefinitioncontract.MemoryItem, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Memory, nil
+	item, err := view.GetMemory(ctx, wsID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
-func (b *eventHubMemoryBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchmanagementcontract.MemoryMutation) (*workorchmanagementcontract.MemoryItem, error) {
+func (b *eventHubMemoryBackend) Update(ctx context.Context, wsID common.WorkspaceID, id common.MemoryID, m *workorchdefinitioncontract.MemoryMutation) (*workorchdefinitioncontract.MemoryItem, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || m == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -949,32 +903,28 @@ func (b *eventHubMemoryBackend) Delete(ctx context.Context, wsID common.Workspac
 	_, err := cliMemoryDeleteResponse(b.parent.commandHub.Send(event))
 	return err
 }
-func (b *eventHubMemoryBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchmanagementcontract.MemoryItem, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
+func (b *eventHubMemoryBackend) List(ctx context.Context, wsID common.WorkspaceID) ([]workorchdefinitioncontract.MemoryItem, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
 	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMemoryList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMemoryListCommand{WorkspaceID: wsID})
-	bindCLIEvent(event, workorchdevents.TopicCLIMemoryList, "workspace", string(wsID), wsID, "")
-	result, err := cliMemoryListResponse(b.parent.commandHub.Send(event))
-	return result.Memories, err
+	return view.ListMemories(ctx, wsID)
 }
-func (b *eventHubMemoryBackend) Search(ctx context.Context, req workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
+func (b *eventHubMemoryBackend) Search(ctx context.Context, req projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	req = req.Normalized()
 	if req.WorkspaceID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIMemorySearch, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIMemorySearchCommand{Query: req})
-	bindCLIEvent(event, workorchdevents.TopicCLIMemorySearch, "workspace", string(req.WorkspaceID), req.WorkspaceID, "")
-	result, err := cliMemorySearchResponse(b.parent.commandHub.Send(event))
-	return result.Memories, err
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	return view.SearchMemories(ctx, req)
 }
 
 type eventHubTemplateBackend struct{ parent *eventHubBackend }
 
-func (b *eventHubTemplateBackend) Create(ctx context.Context, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *eventHubTemplateBackend) Create(ctx context.Context, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || t == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -991,32 +941,25 @@ func (b *eventHubTemplateBackend) Create(ctx context.Context, t *workorchmanagem
 	item, mapErr := workorchdeventmapping.TemplateManagement(result.Template)
 	return &item, mapErr
 }
-func (b *eventHubTemplateBackend) Get(ctx context.Context, id string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLITemplateGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLITemplateGetCommand{TemplateID: id})
-	bindCLIEvent(event, workorchdevents.TopicCLITemplateGet, "template", id, "", "")
-	result, err := cliTemplateGetResponse(b.parent.commandHub.Send(event))
+func (b *eventHubTemplateBackend) Get(ctx context.Context, id string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	item, mapErr := workorchdeventmapping.TemplateManagement(result.Template)
-	return &item, mapErr
-}
-func (b *eventHubTemplateBackend) List(ctx context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLITemplateList, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLITemplateListCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLITemplateList, "template", "all", "", "")
-	result, err := cliTemplateListResponse(b.parent.commandHub.Send(event))
+	item, err := view.GetTemplate(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return workorchdeventmapping.TemplateManagements(result.Templates)
+	return &item, nil
 }
-func (b *eventHubTemplateBackend) Update(ctx context.Context, id string, t *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b *eventHubTemplateBackend) List(ctx context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
+	view, err := b.parent.resolveApplicationReadView()
+	if err != nil {
+		return nil, err
+	}
+	return view.ListTemplates(ctx)
+}
+func (b *eventHubTemplateBackend) Update(ctx context.Context, id string, t *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	if b == nil || b.parent == nil || b.parent.commandHub == nil || t == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -1046,16 +989,15 @@ func (b *eventHubTemplateBackend) Delete(ctx context.Context, id string) error {
 type eventHubConfigBackend struct{ parent *eventHubBackend }
 
 func (b *eventHubConfigBackend) Get(ctx context.Context) (*port.ServiceConfig, error) {
-	if b == nil || b.parent == nil || b.parent.commandHub == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	event := magicevent.NewEventWithContext(workorchdevents.TopicCLIConfigurationGet, "workorch-cli", workorchdevents.CommandDestination, magicevent.NewHeader(), ctx, workorchdevents.CLIConfigurationGetCommand{})
-	bindCLIEvent(event, workorchdevents.TopicCLIConfigurationGet, "configuration", "service", "", "")
-	result, err := cliConfigurationGetResponse(b.parent.commandHub.Send(event))
+	view, err := b.parent.resolveApplicationReadView()
 	if err != nil {
 		return nil, err
 	}
-	return &result.Configuration, nil
+	cfg, err := view.GetConfiguration(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return port.ServiceConfigPtrFromConfiguration(&cfg), nil
 }
 
 func (b *eventHubConfigBackend) ListChatModelTargets(ctx context.Context) ([]port.ChatModelTargetOption, error) {

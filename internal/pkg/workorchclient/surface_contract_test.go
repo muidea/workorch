@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestClientRunRequestsUseWorkspaceScopedPaths(t *testing.T) {
@@ -157,12 +157,12 @@ func TestClientGovernanceObjectOperationsRequireWorkspaceScope(t *testing.T) {
 func TestClientListEventsUsesExplicitPayloadQuery(t *testing.T) {
 	tests := []struct {
 		name               string
-		query              workorchquerycontract.EventRecordQuery
+		query              workorchprojectioncontract.EventRecordQuery
 		wantIncludePayload string
 	}{
 		{
 			name: "metadata only default",
-			query: workorchquerycontract.EventRecordQuery{
+			query: workorchprojectioncontract.EventRecordQuery{
 				WorkspaceID:   "ws-events",
 				RunID:         "run-events",
 				CursorAfterID: "event-001",
@@ -171,7 +171,7 @@ func TestClientListEventsUsesExplicitPayloadQuery(t *testing.T) {
 		},
 		{
 			name: "payload detail explicit",
-			query: workorchquerycontract.EventRecordQuery{
+			query: workorchprojectioncontract.EventRecordQuery{
 				WorkspaceID:    "ws-events",
 				RunID:          "run-events",
 				Topic:          "/runtime/event",

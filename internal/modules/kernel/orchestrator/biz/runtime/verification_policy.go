@@ -14,7 +14,7 @@ func runtimeVerificationPolicySatisfied(aggregate RuntimeAggregate, binding runt
 	evidence := acceptedEvidenceFactsForRefs(aggregate.Facts, coverageID, refs)
 	eligible := make([]runtimecontract.EvidenceFact, 0, len(evidence))
 	for _, fact := range evidence {
-		if weakRuntimeEvidence(fact) || !runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) || !runtimeEvidenceAppliesToCoverageWorkItemWithLineage(aggregate.Facts, fact, coverageID, aggregate.CoverageProofLineage) {
+		if weakRuntimeEvidence(fact) || !runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) || !runtimeEvidenceAppliesToCoverageWorkItemWithLineage(aggregate.Facts, fact, coverageID, aggregate.CoverageProofLineage) {
 			continue
 		}
 		operation, found := runtimeOperationForEvidence(aggregate, fact)

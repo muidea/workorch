@@ -50,18 +50,16 @@ func (m *Biz) enterOwner(drain bool) (func(), error) {
 func (m *Biz) subscribeOwner(topic string, handler magicevent.ObserverFunc, matched bool) error {
 	drain := false
 	switch topic {
-	case workspaceevents.TopicWorkspaceCommandGet, workspaceevents.TopicWorkspaceCommandList,
-		workspaceevents.TopicWorkspaceCommandGetGoal, workspaceevents.TopicWorkspaceCommandListGoalsByWS,
-		workspaceevents.TopicWorkspaceCommandGetDoD, workspaceevents.TopicWorkspaceCommandListDoDsByWS,
-		workspaceevents.TopicWorkspaceTemplateCommandGet, workspaceevents.TopicWorkspaceTemplateCommandList,
+	case workspaceevents.TopicWorkspaceCommandGet,
+		workspaceevents.TopicWorkspaceCommandGetGoal,
+		workspaceevents.TopicWorkspaceCommandGetDoD,
 		workspaceevents.TopicWorkspaceFactTerminalDelivery,
 		workspaceevents.TopicWorkspaceDerivationComplete, workspaceevents.TopicWorkspaceAuthoringSpecificationComplete,
 		workspaceevents.TopicWorkspaceSpecificationComplete, workspaceevents.TopicWorkspacePreparationDiagnosticRecord,
 		workspaceevents.TopicWorkspaceDefinitionChangeQuery,
 		workspaceevents.TopicWorkspaceExactConfirmedStartupQuery,
 		workspaceevents.TopicWorkspacePreparationStateQuery,
-		workspaceevents.TopicWorkspaceDefinitionAuthoringQuery, workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery,
-		workspaceevents.TopicWorkspaceAuthoringSuccessAuditQuery, workspaceevents.TopicWorkspacePreparationDiagnosticQuery,
+		workspaceevents.TopicWorkspaceDefinitionAuthoringQuery,
 		workspaceevents.TopicWorkspaceAuthoringResourceScopeQuery, runevents.TopicRunStateChanged, runevents.TopicRunRuntimeCommandsReady:
 		drain = true
 	}

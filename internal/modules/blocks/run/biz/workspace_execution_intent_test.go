@@ -11,10 +11,10 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	filerepo "github.com/muidea/workorch/internal/pkg/repository/file"
@@ -932,24 +932,24 @@ func TestWorkspaceExecutionDefinitionClarificationBindsPersistedIntentAndReplays
 	}
 
 	resolutionCalls := 0
-	observer := magicevent.NewSimpleObserver(decisionevents.CommandDestination, hub)
-	observer.Subscribe(decisionevents.TopicResolveRuntimeDefinitionClarificationByReplacement, func(event magicevent.Event, result magicevent.Result) {
+	observer := magicevent.NewSimpleObserver(governanceevents.CommandDestination, hub)
+	observer.Subscribe(governanceevents.TopicResolveRuntimeDefinitionClarificationByReplacement, func(event magicevent.Event, result magicevent.Result) {
 		resolutionCalls++
-		cmd, ok := event.Data().(decisionevents.ResolveRuntimeDefinitionClarificationByReplacementCommand)
+		cmd, ok := event.Data().(governanceevents.ResolveRuntimeDefinitionClarificationByReplacementCommand)
 		if !ok {
 			result.Set(nil, nil)
 			return
 		}
-		resolutionID := decisionevents.StableDefinitionClarificationResolutionID(cmd.TicketID, cmd.ReplacementIntentHash)
-		result.Set(decisionevents.ResolveRuntimeDefinitionClarificationByReplacementResult{
+		resolutionID := governanceevents.StableDefinitionClarificationResolutionID(cmd.TicketID, cmd.ReplacementIntentHash)
+		result.Set(governanceevents.ResolveRuntimeDefinitionClarificationByReplacementResult{
 			TicketID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, PredecessorRunID: cmd.PredecessorRunID,
 			ReplacementIntentID: cmd.ReplacementIntentID, ResolutionID: resolutionID,
-			ResolutionType: decisionevents.DefinitionClarificationResolutionReplacementBound,
-			Disposition:    decisionevents.DefinitionClarificationResolved, ConflictKind: decisionevents.RuntimeDefinitionClarificationNoConflict,
-			ResolutionBindingHash: cmd.BindingHash(resolutionID, decisionevents.DefinitionClarificationResolved, decisionevents.RuntimeDefinitionClarificationNoConflict, "", ""),
+			ResolutionType: governanceevents.DefinitionClarificationResolutionReplacementBound,
+			Disposition:    governanceevents.DefinitionClarificationResolved, ConflictKind: governanceevents.RuntimeDefinitionClarificationNoConflict,
+			ResolutionBindingHash: cmd.BindingHash(resolutionID, governanceevents.DefinitionClarificationResolved, governanceevents.RuntimeDefinitionClarificationNoConflict, "", ""),
 		}, nil)
 	})
-	t.Cleanup(func() { observer.Unsubscribe(decisionevents.TopicResolveRuntimeDefinitionClarificationByReplacement) })
+	t.Cleanup(func() { observer.Unsubscribe(governanceevents.TopicResolveRuntimeDefinitionClarificationByReplacement) })
 
 	bootstrap := restartTestBootstrap(t, "ws-1")
 	cmd := runevents.WorkspaceExecutionIntentCommand{
@@ -1086,21 +1086,21 @@ func TestRuntimeClarificationRejectsForgedConflictBindingWithoutStateAdvance(t *
 	}
 
 	exact := false
-	observer := magicevent.NewSimpleObserver(decisionevents.CommandDestination, hub)
-	observer.Subscribe(decisionevents.TopicResolveRuntimeDefinitionClarificationByReplacement, func(event magicevent.Event, result magicevent.Result) {
-		cmd := event.Data().(decisionevents.ResolveRuntimeDefinitionClarificationByReplacementCommand)
+	observer := magicevent.NewSimpleObserver(governanceevents.CommandDestination, hub)
+	observer.Subscribe(governanceevents.TopicResolveRuntimeDefinitionClarificationByReplacement, func(event magicevent.Event, result magicevent.Result) {
+		cmd := event.Data().(governanceevents.ResolveRuntimeDefinitionClarificationByReplacementCommand)
 		bindingHash := "forged"
 		if exact {
-			bindingHash = cmd.BindingHash("", decisionevents.DefinitionClarificationStale, decisionevents.RuntimeDefinitionClarificationScopeMismatch, "", "")
+			bindingHash = cmd.BindingHash("", governanceevents.DefinitionClarificationStale, governanceevents.RuntimeDefinitionClarificationScopeMismatch, "", "")
 		}
-		result.Set(decisionevents.ResolveRuntimeDefinitionClarificationByReplacementResult{
+		result.Set(governanceevents.ResolveRuntimeDefinitionClarificationByReplacementResult{
 			TicketID: cmd.TicketID, WorkspaceID: cmd.WorkspaceID, PredecessorRunID: cmd.PredecessorRunID,
-			ReplacementIntentID: cmd.ReplacementIntentID, ResolutionType: decisionevents.DefinitionClarificationResolutionReplacementBound,
-			Disposition: decisionevents.DefinitionClarificationStale, ConflictKind: decisionevents.RuntimeDefinitionClarificationScopeMismatch,
+			ReplacementIntentID: cmd.ReplacementIntentID, ResolutionType: governanceevents.DefinitionClarificationResolutionReplacementBound,
+			Disposition: governanceevents.DefinitionClarificationStale, ConflictKind: governanceevents.RuntimeDefinitionClarificationScopeMismatch,
 			ResolutionBindingHash: bindingHash,
 		}, nil)
 	})
-	t.Cleanup(func() { observer.Unsubscribe(decisionevents.TopicResolveRuntimeDefinitionClarificationByReplacement) })
+	t.Cleanup(func() { observer.Unsubscribe(governanceevents.TopicResolveRuntimeDefinitionClarificationByReplacement) })
 
 	if err := biz.bindRuntimeClarificationReplacement(ctx, predecessor); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("forged conflict binding err=%v, want conflict", err)

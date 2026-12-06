@@ -9,35 +9,35 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type fakeSkillHubCatalog struct {
-	global       []workorchmanagementcontract.Skill
-	workspaces   map[string][]workorchmanagementcontract.Skill
+	global       []workorchdefinitioncontract.Skill
+	workspaces   map[string][]workorchdefinitioncontract.Skill
 	globalErr    error
 	workspaceErr error
 }
 
-func (f fakeSkillHubCatalog) ListGlobalSkills(context.Context) ([]workorchmanagementcontract.Skill, error) {
+func (f fakeSkillHubCatalog) ListGlobalSkills(context.Context) ([]workorchdefinitioncontract.Skill, error) {
 	if f.globalErr != nil {
 		return nil, f.globalErr
 	}
-	return append([]workorchmanagementcontract.Skill(nil), f.global...), nil
+	return append([]workorchdefinitioncontract.Skill(nil), f.global...), nil
 }
 
-func (f fakeSkillHubCatalog) ListWorkspaceSkills(_ context.Context, workspaceID string) ([]workorchmanagementcontract.Skill, error) {
+func (f fakeSkillHubCatalog) ListWorkspaceSkills(_ context.Context, workspaceID string) ([]workorchdefinitioncontract.Skill, error) {
 	if f.workspaceErr != nil {
 		return nil, f.workspaceErr
 	}
-	return append([]workorchmanagementcontract.Skill(nil), f.workspaces[workspaceID]...), nil
+	return append([]workorchdefinitioncontract.Skill(nil), f.workspaces[workspaceID]...), nil
 }
 
 func TestListSkillHubSkillsForQueryAddsWorkspaceSkillsWhenAvailable(t *testing.T) {
 	ctx := context.Background()
 	catalog := fakeSkillHubCatalog{
-		global: []workorchmanagementcontract.Skill{{ID: "skillhub:global:global-skill"}},
-		workspaces: map[string][]workorchmanagementcontract.Skill{
+		global: []workorchdefinitioncontract.Skill{{ID: "skillhub:global:global-skill"}},
+		workspaces: map[string][]workorchdefinitioncontract.Skill{
 			"ws-001": {{ID: "skillhub:workspace:ws-001:workspace-skill"}},
 		},
 	}
@@ -53,7 +53,7 @@ func TestListSkillHubSkillsForQueryAddsWorkspaceSkillsWhenAvailable(t *testing.T
 func TestListSkillHubSkillsForQueryKeepsGlobalWhenWorkspaceFails(t *testing.T) {
 	ctx := context.Background()
 	catalog := fakeSkillHubCatalog{
-		global:       []workorchmanagementcontract.Skill{{ID: "skillhub:global:global-skill"}},
+		global:       []workorchdefinitioncontract.Skill{{ID: "skillhub:global:global-skill"}},
 		workspaceErr: errors.New("workspace unavailable"),
 	}
 
@@ -69,7 +69,7 @@ func TestReadSkillHubSkillResolvesWorkspaceRefUsingEmbeddedWorkspace(t *testing.
 	ctx := context.Background()
 	ref := "skillhub:workspace:ws-ref:workspace-skill"
 	catalog := fakeSkillHubCatalog{
-		workspaces: map[string][]workorchmanagementcontract.Skill{
+		workspaces: map[string][]workorchdefinitioncontract.Skill{
 			"ws-ref": {{ID: ref, SourceSkillID: "workspace-skill"}},
 		},
 	}
@@ -139,7 +139,7 @@ Use file skill.
 	}
 }
 
-func skillIDs(items []workorchmanagementcontract.Skill) []string {
+func skillIDs(items []workorchdefinitioncontract.Skill) []string {
 	ret := make([]string, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, item.ID)

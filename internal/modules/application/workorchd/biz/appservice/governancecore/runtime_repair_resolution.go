@@ -3,12 +3,12 @@ package governancecore
 import (
 	"strings"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 )
 
-func IsRuntimeRepairExhaustionTicket(ticket *decisionmodel.Ticket) bool {
+func IsRuntimeRepairExhaustionTicket(ticket *governancemodel.Ticket) bool {
 	if ticket == nil {
 		return false
 	}

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestOrchestratorEvidenceOwnerBindingsHaveDistinctNonZeroIdentity(t *testing.T) {
@@ -16,11 +16,11 @@ func TestOrchestratorEvidenceOwnerBindingsHaveDistinctNonZeroIdentity(t *testing
 }
 
 func TestOrchestratorWorkspaceEvidencePurgeReceiptRequiresExactObservedDeletion(t *testing.T) {
-	scope := deletioncontract.Scope{
+	scope := runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: "ws-receipt", DeletionID: "delete-receipt", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-receipt",
+		Mode: runtimecontract.WorkspaceDeletionModePurge, QuiescenceID: "quiescence-receipt",
 	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
+	scope.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(scope)
 	observations := EmptyOrchestratorWorkspaceEvidencePurgeObservations()
 	for idx := range observations {
 		observations[idx].ObservedBefore = uint64(idx + 1)
@@ -54,11 +54,11 @@ func TestOrchestratorWorkspaceEvidencePurgeReceiptRequiresExactObservedDeletion(
 }
 
 func TestOrchestratorEmptyPurgeReceiptProofMatchesTypedOutwardContract(t *testing.T) {
-	scope := deletioncontract.Scope{
+	scope := runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: "ws-empty-receipt", DeletionID: "delete-empty-receipt", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-empty-receipt",
+		Mode: runtimecontract.WorkspaceDeletionModePurge, QuiescenceID: "quiescence-empty-receipt",
 	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
+	scope.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(scope)
 	receipt, err := NewOrchestratorWorkspaceEvidencePurgeReceipt(scope, EmptyOrchestratorWorkspaceEvidencePurgeObservations())
 	if err != nil {
 		t.Fatal(err)

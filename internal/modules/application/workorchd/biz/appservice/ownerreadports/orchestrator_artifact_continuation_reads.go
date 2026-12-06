@@ -2,11 +2,9 @@ package ownerreadports
 
 import (
 	"context"
+	"maps"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	"github.com/muidea/workorch/internal/pkg/common"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -15,20 +13,35 @@ func ListArtifactContinuationsByRunOwnerCommand(ctx context.Context, hub magicev
 	if hub == nil || runID == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	workspaceID := workspaceScopeFromContext(ctx)
-	event := magicevent.NewEventWithContext(orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun, sourceModule, orchestratorevents.CommandDestination, magicevent.NewHeader(), ctx, orchestratorevents.ListArtifactContinuationsByRunCommand{WorkspaceID: workspaceID, RunID: runID})
-	ownerevent.BindLane(event, orchestratorevents.Contracts(), orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun, "run", string(runID), workspaceID, runID, "")
-	response, err := ownerevent.Orchestrator(hub.Send(event), orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun)
+	view, err := resolveOrchestratorReadView(hub)
 	if err != nil {
 		return nil, err
 	}
-	ret := make([]*orchestratormodel.ArtifactContinuation, 0, len(response.ArtifactContinuations))
-	for _, item := range response.ArtifactContinuations {
-		continuation, err := item.Model()
-		if err != nil {
-			return nil, err
+	workspaceID := workspaceScopeFromContext(ctx)
+	records, err := view.ListArtifactContinuationsByRun(ctx, workspaceID, runID)
+	if err != nil {
+		return nil, err
+	}
+	ret := make([]*orchestratormodel.ArtifactContinuation, 0, len(records))
+	for i := range records {
+		cloned := records[i]
+		if cloned.CoverageTargets != nil {
+			cloned.CoverageTargets = append([]string(nil), cloned.CoverageTargets...)
 		}
-		ret = append(ret, continuation)
+		if cloned.ReceivedSequences != nil {
+			cloned.ReceivedSequences = append([]int(nil), cloned.ReceivedSequences...)
+		}
+		if cloned.ReceivedChunkHashes != nil {
+			cloned.ReceivedChunkHashes = maps.Clone(cloned.ReceivedChunkHashes)
+		}
+		if cloned.RetryCounters != nil {
+			cloned.RetryCounters = maps.Clone(cloned.RetryCounters)
+		}
+		if cloned.EvidenceRefs != nil {
+			cloned.EvidenceRefs = append([]string(nil), cloned.EvidenceRefs...)
+		}
+		cloned.Metadata = cloned.Metadata.Clone()
+		ret = append(ret, &cloned)
 	}
 	return ret, nil
 }

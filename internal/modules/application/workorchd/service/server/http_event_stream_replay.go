@@ -7,7 +7,6 @@ import (
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func (s *serverState) replayEventStream(ctx context.Context, lastEventID string, workspaceID string, runID string, view string, filter func(streamEvent) bool, emit func(streamEvent) bool) bool {
@@ -59,7 +58,7 @@ func (s *serverState) replayPersistedEventStream(ctx context.Context, lastEventI
 		if err := ctx.Err(); err != nil {
 			return false
 		}
-		items, err := s.listEventRecords(ctx, s.config.Backend, s.config.DataRoot, workorchquerycontract.EventRecordQuery{
+		items, err := s.listEventRecords(ctx, s.config.Backend, s.config.DataRoot, projectioncontract.EventRecordQuery{
 			WorkspaceID:    common.WorkspaceID(strings.TrimSpace(workspaceID)),
 			RunID:          common.RunID(strings.TrimSpace(runID)),
 			Topic:          strings.TrimSpace(topic),

@@ -3,10 +3,10 @@ package governancecore
 import (
 	"strings"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 )
 
-func IsWorkorchRuntimeLLMProviderRecoveryTicket(ticket *decisionmodel.Ticket) bool {
+func IsWorkorchRuntimeLLMProviderRecoveryTicket(ticket *governancemodel.Ticket) bool {
 	if ticket == nil {
 		return false
 	}
@@ -20,7 +20,7 @@ func IsWorkorchRuntimeLLMProviderRecoveryTicket(ticket *decisionmodel.Ticket) bo
 	return false
 }
 
-func IsLLMProviderRecoveryTicket(ticket *decisionmodel.Ticket) bool {
+func IsLLMProviderRecoveryTicket(ticket *governancemodel.Ticket) bool {
 	if ticket == nil {
 		return false
 	}

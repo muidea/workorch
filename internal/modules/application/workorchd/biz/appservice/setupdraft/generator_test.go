@@ -16,7 +16,7 @@ import (
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 
 	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
@@ -47,7 +47,7 @@ func TestEventHubGeneratorUsesLLMCommandEvent(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	draft, err := EventHubGenerator{CommandHub: rawHub}.GenerateWorkspaceSetupDraft(context.Background(), GenerationRequest{
-		Template:       workorchmanagementcontract.WorkspaceTemplate{ID: "template-001"},
+		Template:       workorchdefinitioncontract.WorkspaceTemplate{ID: "template-001"},
 		DialogLanguage: "zh-CN",
 		Messages:       []Message{{Role: "user", Content: "Create a workspace"}},
 	})
@@ -78,7 +78,7 @@ func TestEventHubGeneratorRejectsEmptyConcreteCompletionResult(t *testing.T) {
 	})
 	t.Cleanup(func() { observer.Unsubscribe(llmevents.TopicLLMCommandCompleteProvider) })
 	time.Sleep(10 * time.Millisecond)
-	_, err := (EventHubGenerator{CommandHub: hub}).GenerateWorkspaceSetupDraft(ctx, GenerationRequest{Template: workorchmanagementcontract.WorkspaceTemplate{ID: "template-001"}})
+	_, err := (EventHubGenerator{CommandHub: hub}).GenerateWorkspaceSetupDraft(ctx, GenerationRequest{Template: workorchdefinitioncontract.WorkspaceTemplate{ID: "template-001"}})
 	if !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("empty concrete completion result error = %v, want invalid argument", err)
 	}
@@ -95,7 +95,7 @@ func TestEventHubGeneratorRejectsEmbeddingResultOnCompletionTopic(t *testing.T) 
 	t.Cleanup(func() { observer.Unsubscribe(llmevents.TopicLLMCommandCompleteProvider) })
 	time.Sleep(10 * time.Millisecond)
 	_, err := (EventHubGenerator{CommandHub: hub}).GenerateWorkspaceSetupDraft(ctx, GenerationRequest{
-		Template: workorchmanagementcontract.WorkspaceTemplate{ID: "template-001"},
+		Template: workorchdefinitioncontract.WorkspaceTemplate{ID: "template-001"},
 	})
 	if !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("cross-topic result error = %v, want invalid argument", err)
@@ -164,7 +164,7 @@ func TestEventHubGeneratorUsesLLMOwnerFrozenDefaultTarget(t *testing.T) {
 
 	configured.DefaultChat.ModelID = "model-b"
 	draft, err := (EventHubGenerator{CommandHub: hub}).GenerateWorkspaceSetupDraft(ctx, GenerationRequest{
-		Template: workorchmanagementcontract.WorkspaceTemplate{ID: "template-001"},
+		Template: workorchdefinitioncontract.WorkspaceTemplate{ID: "template-001"},
 		Messages: []Message{{Role: "user", Content: "Create a workspace"}},
 	})
 	if err != nil {

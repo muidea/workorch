@@ -1,46 +1,45 @@
 package contextregistrycore
 
 import (
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func SoulFromPayload(payload map[string]any, key string) (workorchmanagementcontract.Soul, error) {
-	item, ok := payload[key].(*soulmodel.Soul)
+func SoulFromPayload(payload map[string]any, key string) (workorchdefinitioncontract.Soul, error) {
+	item, ok := payload[key].(*catalogmodel.Soul)
 	if !ok {
-		return workorchmanagementcontract.Soul{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Soul{}, common.ErrInvalidArgument
 	}
 	return MapSoul(item), nil
 }
 
-func SoulsFromPayload(payload map[string]any, key string) ([]workorchmanagementcontract.Soul, error) {
-	items, ok := payload[key].([]*soulmodel.Soul)
+func SoulsFromPayload(payload map[string]any, key string) ([]workorchdefinitioncontract.Soul, error) {
+	items, ok := payload[key].([]*catalogmodel.Soul)
 	if !ok {
 		return nil, common.ErrInvalidArgument
 	}
-	ret := make([]workorchmanagementcontract.Soul, 0, len(items))
+	ret := make([]workorchdefinitioncontract.Soul, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, MapSoul(item))
 	}
 	return ret, nil
 }
 
-func SkillFromPayload(payload map[string]any, key string) (workorchmanagementcontract.Skill, error) {
-	item, ok := payload[key].(*skillmodel.Skill)
+func SkillFromPayload(payload map[string]any, key string) (workorchdefinitioncontract.Skill, error) {
+	item, ok := payload[key].(*catalogmodel.Skill)
 	if !ok {
-		return workorchmanagementcontract.Skill{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.Skill{}, common.ErrInvalidArgument
 	}
 	return MapRepositorySkill(item), nil
 }
 
-func SkillsFromPayload(payload map[string]any, key string) ([]workorchmanagementcontract.Skill, error) {
-	items, ok := payload[key].([]*skillmodel.Skill)
+func SkillsFromPayload(payload map[string]any, key string) ([]workorchdefinitioncontract.Skill, error) {
+	items, ok := payload[key].([]*catalogmodel.Skill)
 	if !ok {
 		return nil, common.ErrInvalidArgument
 	}
-	ret := make([]workorchmanagementcontract.Skill, 0, len(items))
+	ret := make([]workorchdefinitioncontract.Skill, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, MapRepositorySkill(item))
 	}

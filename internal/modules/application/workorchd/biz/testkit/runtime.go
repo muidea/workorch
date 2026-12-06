@@ -7,49 +7,37 @@ import (
 	"path/filepath"
 	"sync"
 
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
+	catalogbiz "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
 	eventstreambiz "github.com/muidea/workorch/internal/modules/blocks/eventstream/biz"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	llmbiz "github.com/muidea/workorch/internal/modules/blocks/llm/biz"
 	mcpblockbiz "github.com/muidea/workorch/internal/modules/blocks/mcp/biz"
-	mcpregistrybiz "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/biz"
-	memorybiz "github.com/muidea/workorch/internal/modules/blocks/memory/biz"
 	resultbiz "github.com/muidea/workorch/internal/modules/blocks/result/biz"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
 	shellbiz "github.com/muidea/workorch/internal/modules/blocks/shell/biz"
-	skillbiz "github.com/muidea/workorch/internal/modules/blocks/skill/biz"
-	soulbiz "github.com/muidea/workorch/internal/modules/blocks/soul/biz"
 	sshbiz "github.com/muidea/workorch/internal/modules/blocks/ssh/biz"
 	webbiz "github.com/muidea/workorch/internal/modules/blocks/web/biz"
 	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
 	orchestratorbiz "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz"
-	systembiz "github.com/muidea/workorch/internal/modules/kernel/system/biz"
 	workspacebiz "github.com/muidea/workorch/internal/modules/kernel/workspace/biz"
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
+	catalogmodule "github.com/muidea/workorch/internal/modules/blocks/catalog"
 	eventstreammodule "github.com/muidea/workorch/internal/modules/blocks/eventstream"
 	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
 	gitmodule "github.com/muidea/workorch/internal/modules/blocks/git"
 	gitbiz "github.com/muidea/workorch/internal/modules/blocks/git/biz"
 	llmmodule "github.com/muidea/workorch/internal/modules/blocks/llm"
 	mcpblockmodule "github.com/muidea/workorch/internal/modules/blocks/mcp"
-	mcpmodule "github.com/muidea/workorch/internal/modules/blocks/mcpregistry"
-	memorymodule "github.com/muidea/workorch/internal/modules/blocks/memory"
 	resultmodule "github.com/muidea/workorch/internal/modules/blocks/result"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	shellmodule "github.com/muidea/workorch/internal/modules/blocks/shell"
-	skillmodule "github.com/muidea/workorch/internal/modules/blocks/skill"
-	soulmodule "github.com/muidea/workorch/internal/modules/blocks/soul"
 	sshmodule "github.com/muidea/workorch/internal/modules/blocks/ssh"
 	webmodule "github.com/muidea/workorch/internal/modules/blocks/web"
 	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
 	orchestratormodule "github.com/muidea/workorch/internal/modules/kernel/orchestrator"
-	systemmodule "github.com/muidea/workorch/internal/modules/kernel/system"
 	workspacemodule "github.com/muidea/workorch/internal/modules/kernel/workspace"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
@@ -81,6 +69,13 @@ type runtimeHub struct {
 	shutdownMu sync.Mutex
 	quiesced   bool
 	hubDrained bool
+}
+
+func (h *runtimeHub) UnwrapHub() magicevent.Hub {
+	if h == nil {
+		return nil
+	}
+	return h.Hub
 }
 
 func (h *runtimeHub) testRepositories() RepositoryExports {
@@ -307,20 +302,15 @@ func startOwnerModules(exports Exports, rawHub magicevent.Hub, dataRoot string) 
 		return configured, err
 	}
 
-	soulModule := soulmodule.New()
-	if err := configure(soulModule, soulModule.Configure(soulbiz.Dependencies{Souls: repositories.Souls, EventHub: rawHub})); err != nil {
-		return configured, err
-	}
-	memoryModule := memorymodule.New()
-	if err := configure(memoryModule, memoryModule.Configure(memorybiz.Dependencies{OwnerRepositories: repositories.MemoryOwner, EventHub: rawHub})); err != nil {
-		return configured, err
-	}
-	skillModule := skillmodule.New()
-	if err := configure(skillModule, skillModule.Configure(skillbiz.Dependencies{Skills: repositories.Skills, EventHub: rawHub})); err != nil {
-		return configured, err
-	}
-	mcpModule := mcpmodule.New()
-	if err := configure(mcpModule, mcpModule.Configure(mcpregistrybiz.Dependencies{Registry: repositories.MCPRegistry, EventHub: rawHub})); err != nil {
+	catalogModule := catalogmodule.New()
+	if err := configure(catalogModule, catalogModule.Configure(catalogbiz.Dependencies{
+		Souls:             repositories.Souls,
+		Skills:            repositories.Skills,
+		MCPRegistry:       repositories.MCPRegistry,
+		MemoryOwner:       repositories.MemoryOwner,
+		EventHub:          rawHub,
+		BackgroundRoutine: background,
+	})); err != nil {
 		return configured, err
 	}
 	eventStreamModule := eventstreammodule.New()
@@ -331,14 +321,6 @@ func startOwnerModules(exports Exports, rawHub magicevent.Hub, dataRoot string) 
 	}
 	workspaceModule := workspacemodule.New()
 	if err := configure(workspaceModule, workspaceModule.Configure(workspacebiz.Dependencies{OwnerRepositories: repositories.WorkspaceOwner, EventHub: rawHub})); err != nil {
-		return configured, err
-	}
-	decisionModule := decisionmodule.New()
-	if err := configure(decisionModule, decisionModule.Configure(decisionbiz.Dependencies{OwnerRepositories: repositories.DecisionOwner, EventHub: rawHub})); err != nil {
-		return configured, err
-	}
-	approvalModule := approvalmodule.New()
-	if err := configure(approvalModule, approvalModule.Configure(approvalbiz.Dependencies{OwnerRepositories: repositories.ApprovalOwner, EventHub: rawHub})); err != nil {
 		return configured, err
 	}
 	resultModule := resultmodule.New()
@@ -364,19 +346,24 @@ func startOwnerModules(exports Exports, rawHub magicevent.Hub, dataRoot string) 
 		return configured, err
 	}
 	governanceModule := governancemodule.New()
-	if err := configure(governanceModule, governanceModule.Configure(governancebiz.EventDependencies{AutoGovernanceTraces: repositories.AutoGovernanceTraces, EventHub: rawHub, LoadConfig: exports.Infrastructure.LoadConfig, BackgroundRoutine: background})); err != nil {
+	if err := configure(governanceModule, governanceModule.Configure(governancebiz.Dependencies{
+		DecisionOwner:        repositories.DecisionOwner,
+		ApprovalOwner:        repositories.ApprovalOwner,
+		AutoGovernanceTraces: repositories.AutoGovernanceTraces,
+		EventHub:             rawHub,
+		LoadConfig:           exports.Infrastructure.LoadConfig,
+		BackgroundRoutine:    background,
+	})); err != nil {
 		return configured, err
 	}
-	systemModule := systemmodule.New()
-	if err := systemModule.Configure(systembiz.Dependencies{EventHub: rawHub}); err != nil {
-		return configured, err
-	}
-	configured = append(configured, contextLifecycle{start: systemModule.Start, stop: systemModule.Stop, begin: systemModule.BeginShutdown, quiesce: systemModule.Quiesce})
 
 	for _, module := range configured {
 		if err := module.Start(); err != nil {
 			return configured, err
 		}
+	}
+	if err := bootstrap.EnsureStartupDefaults(context.Background(), rawHub); err != nil {
+		return configured, err
 	}
 	return configured, nil
 }

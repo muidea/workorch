@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func assertApplicabilitySingleSource(t *testing.T, a RuntimeAggregate) {
@@ -57,7 +58,17 @@ func TestApplicabilitySingleSourceMatchesOriginalComposition(t *testing.T) {
 			case "no-dependency":
 				a.Facts.Evidence.Accepted[0].ApplicabilityDependencies = nil
 			case "observed", "old-revision", "old-generation", "wrong-hash", "many-observations", "stale":
-				o := observation.CloneRaw()
+				idx, digest, err := runtimecontract.InternRuntimeEvidenceApplicabilityDependencies(&a.Facts.EvidenceApplicabilityDependencyPool, observation.CurrentDependencies)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o := runtimecontract.RuntimeEvidenceApplicabilityObservation{
+					Request:                 observation.Request,
+					RecordedAtStateRevision: observation.RecordedAtStateRevision,
+					Missing:                 observation.Missing,
+					DependenciesPoolIndex:   idx,
+					DependenciesDigest:      digest,
+				}
 				switch name {
 				case "old-revision":
 					o.Request.EvidenceRevision = "earlier-revision"
@@ -66,9 +77,14 @@ func TestApplicabilitySingleSourceMatchesOriginalComposition(t *testing.T) {
 				case "wrong-hash":
 					o.Request.SourceEvidenceHash = "same-id-other-body"
 				case "stale":
-					o.CurrentDependencies.Entries[0].Revision = "changed"
-					changed := o.CurrentDependencies.WithHash()
-					o.CurrentDependencies = &changed
+					changed := *runtimecontract.CloneRuntimeOwnerRevisionSet(observation.CurrentDependencies)
+					changed.Entries[0].Revision = "changed"
+					changed = changed.WithHash()
+					cIdx, cDigest, err := runtimecontract.InternRuntimeEvidenceApplicabilityDependencies(&a.Facts.EvidenceApplicabilityDependencyPool, &changed)
+					if err != nil {
+						t.Fatal(err)
+					}
+					o.DependenciesPoolIndex, o.DependenciesDigest = cIdx, cDigest
 				}
 				a.Facts.EvidenceApplicabilityObservations = append(a.Facts.EvidenceApplicabilityObservations, o)
 				if name == "many-observations" {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
@@ -76,7 +76,7 @@ type replacementClarificationResolutionFact struct {
 	Generation                   uint64
 	ResolutionID                 common.ResolutionID
 	ResolutionBindingHash        string
-	ConflictKind                 decisionevents.RuntimeDefinitionClarificationConflictKind
+	ConflictKind                 governanceevents.RuntimeDefinitionClarificationConflictKind
 	CurrentReplacementIntentID   string
 	CurrentReplacementIntentHash string
 	NextDueAt                    string
@@ -216,15 +216,15 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 		fact.CurrentReplacementIntentHash = strings.TrimSpace(fact.CurrentReplacementIntentHash)
 		fact.NextDueAt = strings.TrimSpace(fact.NextDueAt)
 		switch fact.ConflictKind {
-		case decisionevents.RuntimeDefinitionClarificationNoConflict:
+		case governanceevents.RuntimeDefinitionClarificationNoConflict:
 			if fact.ResolutionID == "" || fact.CurrentReplacementIntentID != "" || fact.CurrentReplacementIntentHash != "" {
 				return replacementInternalEvent{}, common.ErrInvalidArgument
 			}
-		case decisionevents.RuntimeDefinitionClarificationScopeMismatch:
+		case governanceevents.RuntimeDefinitionClarificationScopeMismatch:
 			if fact.ResolutionID != "" || fact.CurrentReplacementIntentID != "" || fact.CurrentReplacementIntentHash != "" {
 				return replacementInternalEvent{}, common.ErrInvalidArgument
 			}
-		case decisionevents.RuntimeDefinitionClarificationTicketAlreadyBound:
+		case governanceevents.RuntimeDefinitionClarificationTicketAlreadyBound:
 			if fact.ResolutionID != "" || fact.CurrentReplacementIntentID == "" || fact.CurrentReplacementIntentHash == "" {
 				return replacementInternalEvent{}, common.ErrInvalidArgument
 			}
@@ -294,7 +294,7 @@ func reduceReplacementRequested(current *runmodel.Run, requested runmodel.Replac
 			intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
 			return replacementTransition{Intent: &intent, Noop: true}, nil
 		}
-		if current.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionRejected || current.ReplacementIntent.ClarificationConflictKind != string(decisionevents.RuntimeDefinitionClarificationScopeMismatch) || !current.ReplacementIntent.ValidFor(current) {
+		if current.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionRejected || current.ReplacementIntent.ClarificationConflictKind != string(governanceevents.RuntimeDefinitionClarificationScopeMismatch) || !current.ReplacementIntent.ValidFor(current) {
 			return replacementTransition{}, common.ErrConflict
 		}
 		for idx := range current.RetiredReplacementIntents {
@@ -485,7 +485,7 @@ func reduceReplacementClarificationResolution(current *runmodel.Run, fact replac
 		}
 		return replacementTransition{}, common.ErrConflict
 	}
-	if fact.ConflictKind == decisionevents.RuntimeDefinitionClarificationNoConflict {
+	if fact.ConflictKind == governanceevents.RuntimeDefinitionClarificationNoConflict {
 		if intent.State == runmodel.ReplacementIntentClarificationResolutionBound && intent.ClarificationResolutionID == fact.ResolutionID && intent.ClarificationResolutionBindingHash == fact.ResolutionBindingHash {
 			return replacementTransition{Intent: cloneReplacementIntentPointer(intent), Noop: true}, nil
 		}

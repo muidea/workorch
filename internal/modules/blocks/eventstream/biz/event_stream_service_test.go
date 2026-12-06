@@ -13,17 +13,12 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalcommon "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/common"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	memorycommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	memoryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
-	memorycommon "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/common"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
@@ -39,10 +34,10 @@ import (
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 type countingEventRecordRepository struct {
@@ -59,38 +54,7 @@ type failingAppendEventRecordRepository struct {
 	err      error
 }
 
-type countingEventStreamWorkspaceDeletionRepository struct {
-	repository.EventStreamWorkspaceDeletionRepository
-	mu       sync.Mutex
-	getCount int
-}
-
-type eventStreamTestPurger struct {
-	repo repository.EventRecordRepository
-}
-
-func (p eventStreamTestPurger) PurgeWorkspaceEventRecords(ctx context.Context, expected eventstreammodel.WorkspaceDeletion) (int, error) {
-	if p.repo == nil || expected.Validate() != nil || expected.Phase != eventstreammodel.WorkspaceDeletionPhaseFenced || expected.Mode != deletioncontract.ModePurge {
-		return 0, common.ErrInvalidArgument
-	}
-	items, err := p.repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: expected.WorkspaceID, IncludePayload: true})
-	if err != nil {
-		return 0, err
-	}
-	deleted := 0
-	for _, item := range items {
-		if item == nil || item.WorkspaceID != expected.WorkspaceID {
-			return 0, common.ErrConflict
-		}
-		if err := p.repo.Delete(common.ContextWithRuntimeWorkspaceID(ctx, expected.WorkspaceID), item.ID); err != nil {
-			return 0, err
-		}
-		deleted++
-	}
-	return deleted, nil
-}
-
-func waitForEventRecords(t *testing.T, repo repository.EventRecordRepository, query workorchquerycontract.EventRecordQuery, want int) []*eventstreammodel.EventRecord {
+func waitForEventRecords(t *testing.T, repo repository.EventRecordRepository, query workorchprojectioncontract.EventRecordQuery, want int) []*eventstreammodel.EventRecord {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -135,7 +99,7 @@ func (r *countingEventRecordRepository) Get(ctx context.Context, id common.Event
 	return r.base.Get(ctx, id)
 }
 
-func (r *countingEventRecordRepository) List(ctx context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (r *countingEventRecordRepository) List(ctx context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	r.mu.Lock()
 	r.listCount++
 	r.mu.Unlock()
@@ -162,35 +126,17 @@ func (r *countingEventRecordRepository) ListCount() int {
 	return r.listCount
 }
 
-func (r *countingEventStreamWorkspaceDeletionRepository) Get(ctx context.Context, workspaceID common.WorkspaceID) (*eventstreammodel.WorkspaceDeletion, error) {
-	r.mu.Lock()
-	r.getCount++
-	r.mu.Unlock()
-	return r.EventStreamWorkspaceDeletionRepository.Get(ctx, workspaceID)
-}
-
-func (r *countingEventStreamWorkspaceDeletionRepository) GetCount() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.getCount
-}
-
 func newEventStreamTestService(t *testing.T, repo repository.EventRecordRepository) (*Biz, magicevent.Hub) {
 	t.Helper()
 	rawHub := magicevent.NewHub(16)
 	t.Cleanup(func() { rawHub.Terminate(context.Background()) })
-	deletions := memory.NewEventStreamWorkspaceDeletionRepository()
-	return New(Dependencies{OwnerRepositories: eventStreamBizTestOwnerRepositories(
-		repo, deletions, eventStreamTestPurger{repo: repo}), EventHub: rawHub}), rawHub
+	return New(Dependencies{OwnerRepositories: eventStreamBizTestOwnerRepositories(repo), EventHub: rawHub}), rawHub
 }
 
 func TestHighWatermarksFailsClosedBeforeOwnerIOAndDeduplicatesCanonicalIDs(t *testing.T) {
 	ctx := context.Background()
 	records := newCountingEventRecordRepository()
-	deletions := &countingEventStreamWorkspaceDeletionRepository{
-		EventStreamWorkspaceDeletionRepository: memory.NewEventStreamWorkspaceDeletionRepository(),
-	}
-	service := &Biz{repo: records, workspaceDeletions: deletions}
+	service := &Biz{repo: records}
 
 	invalidInputs := [][]common.WorkspaceID{
 		{"ws-valid", " "},
@@ -202,8 +148,8 @@ func TestHighWatermarksFailsClosedBeforeOwnerIOAndDeduplicatesCanonicalIDs(t *te
 			t.Fatalf("invalid input %d error = %v, want invalid argument", index, err)
 		}
 	}
-	if records.ListCount() != 0 || deletions.GetCount() != 0 {
-		t.Fatalf("invalid input reached owner I/O: event lists=%d deletion gets=%d", records.ListCount(), deletions.GetCount())
+	if records.ListCount() != 0 {
+		t.Fatalf("invalid input reached owner I/O: event lists=%d", records.ListCount())
 	}
 
 	items, err := service.highWatermarks(ctx, []common.WorkspaceID{" ws-b ", "ws-a", "ws-b"})
@@ -213,92 +159,28 @@ func TestHighWatermarksFailsClosedBeforeOwnerIOAndDeduplicatesCanonicalIDs(t *te
 	if len(items) != 2 || items[0].WorkspaceID != "ws-a" || items[1].WorkspaceID != "ws-b" {
 		t.Fatalf("high watermarks = %+v, want canonical sorted unique IDs", items)
 	}
-	if records.ListCount() != 2 || deletions.GetCount() != 2 {
-		t.Fatalf("canonical duplicate I/O: event lists=%d deletion gets=%d, want 2/2", records.ListCount(), deletions.GetCount())
+	if records.ListCount() != 2 {
+		t.Fatalf("canonical duplicate I/O: event lists=%d, want 2", records.ListCount())
 	}
 }
 
-func TestApplicationQueriesRequireExactSourceBeforeOwnerIO(t *testing.T) {
+func TestApplicationQueriesRequireValidScopeBeforeOwnerIO(t *testing.T) {
 	ctx := context.Background()
 	records := newCountingEventRecordRepository()
-	deletions := &countingEventStreamWorkspaceDeletionRepository{
-		EventStreamWorkspaceDeletionRepository: memory.NewEventStreamWorkspaceDeletionRepository(),
+	service := &Biz{repo: records}
+	view := service.ReadView()
+	if _, err := view.ListEvents(nil, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-query-source"}); !errors.Is(err, common.ErrInvalidArgument) {
+		t.Fatalf("nil context error = %v, want invalid argument", err)
 	}
-	service := &Biz{repo: records, workspaceDeletions: deletions}
-	for _, testCase := range []struct {
-		name    string
-		topic   string
-		source  string
-		payload any
-	}{
-		{name: "list forged", topic: eventstreamevents.TopicEventStreamCommandList, source: "untrusted/module", payload: eventstreamevents.ListEventsCommand{Query: eventstreamevents.EventQuery{WorkspaceID: "ws-query-source"}}},
-		{name: "list noncanonical", topic: eventstreamevents.TopicEventStreamCommandList, source: " application/workorchd ", payload: eventstreamevents.ListEventsCommand{Query: eventstreamevents.EventQuery{WorkspaceID: "ws-query-source"}}},
-		{name: "high watermarks forged", topic: eventstreamevents.TopicEventStreamCommandHighWatermarks, source: "application/workorchd/appservice", payload: eventstreamevents.HighWatermarksCommand{WorkspaceIDs: []common.WorkspaceID{"ws-query-source"}}},
-		{name: "high watermarks noncanonical", topic: eventstreamevents.TopicEventStreamCommandHighWatermarks, source: " application/workorchd ", payload: eventstreamevents.HighWatermarksCommand{WorkspaceIDs: []common.WorkspaceID{"ws-query-source"}}},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			event := magicevent.NewEventWithContext(testCase.topic, testCase.source, eventstreamevents.CommandDestination, magicevent.NewHeader(), ctx, testCase.payload)
-			if _, err := service.executeCommand(event); !errors.Is(err, common.ErrInvalidArgument) {
-				t.Fatalf("execute command error = %v, want invalid argument", err)
-			}
-		})
+	if _, err := view.ListEvents(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-query-source", Limit: eventstreamevents.MaxListLimit + 1}); !errors.Is(err, common.ErrInvalidArgument) {
+		t.Fatalf("oversized limit error = %v, want invalid argument", err)
 	}
-	if records.ListCount() != 0 || deletions.GetCount() != 0 {
-		t.Fatalf("forged query reached owner I/O: event lists=%d deletion gets=%d", records.ListCount(), deletions.GetCount())
+	if _, err := view.GetHighWatermarks(ctx, nil); !errors.Is(err, common.ErrInvalidArgument) {
+		t.Fatalf("empty high watermarks error = %v, want invalid argument", err)
 	}
-}
-
-func sendPurgeWorkspaceCommand(ctx context.Context, rawHub magicevent.Hub, workspaceID common.WorkspaceID) (eventstreamevents.PurgeWorkspaceResult, error) {
-	if rawHub == nil || workspaceID == "" {
-		return eventstreamevents.PurgeWorkspaceResult{}, common.ErrInvalidArgument
+	if records.ListCount() != 0 {
+		t.Fatalf("invalid query reached owner I/O: event lists=%d", records.ListCount())
 	}
-	scope := deletioncontract.Scope{
-		WorkspaceID: workspaceID, DeletionID: "deletion-" + string(workspaceID), DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-" + string(workspaceID),
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	sealEvent := magicevent.NewEventWithContext(
-		eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion,
-		workspaceDeletionCommandSource,
-		eventstreamevents.CommandDestination,
-		magicevent.NewHeader(),
-		ctx,
-		eventstreamevents.SealWorkspaceEventStreamDeletionCommand{
-			WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-			DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-		},
-	)
-	sealResult := rawHub.Send(sealEvent)
-	if sealResult == nil || sealResult.Error() != nil {
-		if sealResult == nil {
-			return eventstreamevents.PurgeWorkspaceResult{}, common.ErrInvalidArgument
-		}
-		return eventstreamevents.PurgeWorkspaceResult{}, sealResult.Error()
-	}
-	event := magicevent.NewEventWithContext(
-		eventstreamevents.TopicEventStreamCommandPurgeWorkspace,
-		workspaceDeletionCommandSource,
-		eventstreamevents.CommandDestination,
-		magicevent.NewHeader(),
-		ctx,
-		eventstreamevents.PurgeWorkspaceCommand{
-			WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-			QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-		},
-	)
-	result := rawHub.Send(event)
-	if result == nil {
-		return eventstreamevents.PurgeWorkspaceResult{}, common.ErrInvalidArgument
-	}
-	data, err := result.Get()
-	if err != nil {
-		return eventstreamevents.PurgeWorkspaceResult{}, err
-	}
-	response, ok := data.(eventstreamevents.PurgeWorkspaceResult)
-	if !ok {
-		return eventstreamevents.PurgeWorkspaceResult{}, common.ErrInvalidArgument
-	}
-	return response, nil
 }
 
 func TestServicePersistsTypedDecisionNotifications(t *testing.T) {
@@ -310,7 +192,7 @@ func TestServicePersistsTypedDecisionNotifications(t *testing.T) {
 	}
 	defer service.Stop()
 
-	ticket := decisionevents.TicketChangedData{
+	ticket := governanceevents.TicketChangedData{
 		NotificationID: "decision-notification/created/ws-event-stream-typed/ticket-event-stream-typed",
 		TicketID:       "ticket-event-stream-typed",
 		WorkspaceID:    "ws-event-stream-typed",
@@ -320,9 +202,9 @@ func TestServicePersistsTypedDecisionNotifications(t *testing.T) {
 		State:          common.DecisionTicketStateOpen,
 	}
 	created := magicevent.NewEventWithContext(
-		decisionevents.TopicTicketCreated,
-		decisioncommon.ModuleID,
-		decisionevents.NotificationDestination,
+		governanceevents.TopicTicketCreated,
+		governancecommon.ModuleID,
+		governanceevents.DecisionNotificationDestination,
 		magicevent.NewHeader(),
 		ctx,
 		ticket,
@@ -331,16 +213,16 @@ func TestServicePersistsTypedDecisionNotifications(t *testing.T) {
 
 	ticket.State = common.DecisionTicketStateResolved
 	resolved := magicevent.NewEventWithContext(
-		decisionevents.TopicTicketResolved,
-		decisioncommon.ModuleID,
-		decisionevents.NotificationDestination,
+		governanceevents.TopicTicketResolved,
+		governancecommon.ModuleID,
+		governanceevents.DecisionNotificationDestination,
 		magicevent.NewHeader(),
 		ctx,
-		decisionevents.TicketResolvedData{
+		governanceevents.TicketResolvedData{
 			NotificationID: "decision-notification/resolved/ws-event-stream-typed/ticket-event-stream-typed/resolution-event-stream-typed",
 			Ticket:         ticket,
 			ResolutionID:   "resolution-event-stream-typed",
-			ResolutionType: decisioncommon.ResolutionTypeReplan,
+			ResolutionType: governancecommon.ResolutionTypeReplan,
 			ResolutionPayload: []workorcheventpayload.Field{{
 				Name: "actor",
 				Value: workorcheventpayload.Value{
@@ -355,19 +237,19 @@ func TestServicePersistsTypedDecisionNotifications(t *testing.T) {
 	)
 	rawHub.Post(resolved)
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: ticket.WorkspaceID, IncludePayload: true}, 2)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: ticket.WorkspaceID, IncludePayload: true}, 2)
 	if len(records) != 2 {
 		t.Fatalf("records = %+v, want created and resolved", records)
 	}
-	if records[0].Topic != decisionevents.TopicTicketCreated || records[0].Revision != 1 {
+	if records[0].Topic != governanceevents.TopicTicketCreated || records[0].Revision != 1 {
 		t.Fatalf("created record = %+v, want revision 1", records[0])
 	}
-	if records[1].Topic != decisionevents.TopicTicketResolved || records[1].Revision != 2 {
+	if records[1].Topic != governanceevents.TopicTicketResolved || records[1].Revision != 2 {
 		t.Fatalf("resolved record = %+v, want revision 2", records[1])
 	}
 	resolutionType, _ := records[1].Payload.String(recordpayload.PayloadKeyType)
 	resolutionHash, _ := records[1].Payload.String(recordpayload.PayloadKeyPayloadSHA256)
-	if _, raw := records[1].Payload.Object(recordpayload.PayloadKeyPayload); resolutionType != string(decisioncommon.ResolutionTypeReplan) || raw || resolutionHash == "" {
+	if _, raw := records[1].Payload.Object(recordpayload.PayloadKeyPayload); resolutionType != string(governancecommon.ResolutionTypeReplan) || raw || resolutionHash == "" {
 		t.Fatalf("resolved payload = %+v, want typed metadata and redacted resolution material", records[1].Payload)
 	}
 }
@@ -381,7 +263,7 @@ func TestServicePersistsTypedApprovalNotifications(t *testing.T) {
 	}
 	defer service.Stop()
 
-	data := approvalevents.ApprovalChangedData{
+	data := governanceevents.ApprovalChangedData{
 		NotificationID: "approval-notification/resolved/ws-approval-event-stream-typed/run-approval-event-stream-typed/approval-event-stream-typed/resolution-event-stream-typed",
 		ResolutionID:   "resolution-event-stream-typed",
 		ApprovalID:     "approval-event-stream-typed",
@@ -398,15 +280,15 @@ func TestServicePersistsTypedApprovalNotifications(t *testing.T) {
 			},
 		}},
 		State: common.ApprovalStateApproved,
-		Principal: approvalmodel.ApprovalResolutionPrincipal{
-			Kind: approvalmodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
+		Principal: governancemodel.ApprovalResolutionPrincipal{
+			Kind: governancemodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
 		},
 	}
-	resolved := magicevent.NewEventWithContext(approvalevents.TopicApprovalResolved, approvalcommon.ModuleID, approvalevents.NotificationDestination, magicevent.NewHeader(), ctx, data)
+	resolved := magicevent.NewEventWithContext(governanceevents.TopicApprovalResolved, governancecommon.ModuleID, governanceevents.ApprovalNotificationDestination, magicevent.NewHeader(), ctx, data)
 	rawHub.Post(resolved)
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID, IncludePayload: true}, 1)
-	if len(records) != 1 || records[0].Topic != approvalevents.TopicApprovalResolved {
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID, IncludePayload: true}, 1)
+	if len(records) != 1 || records[0].Topic != governanceevents.TopicApprovalResolved {
 		t.Fatalf("records = %+v, want approval resolved", records)
 	}
 	if records[0].Revision != 1 {
@@ -427,17 +309,17 @@ func TestServiceDurablyAcknowledgesExactApprovalResolutionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Stop()
-	data := approvalevents.ApprovalChangedData{
+	data := governanceevents.ApprovalChangedData{
 		NotificationID: "approval-notification/resolved/ws-a/run-a/approval-a/resolution-a",
 		ResolutionID:   "resolution-a", ApprovalID: "approval-a", WorkspaceID: "ws-a", RunID: "run-a",
 		Reason: "authorize exact target", Action: "web/search", State: common.ApprovalStateApproved,
 		Context:           workorcheventpayload.New(workorcheventpayload.StringField("query", "release notes")).Fields,
 		ResolutionContext: workorcheventpayload.New(workorcheventpayload.StringField("note", "reviewed")).Fields,
-		Principal: approvalmodel.ApprovalResolutionPrincipal{
-			Kind: approvalmodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
+		Principal: governancemodel.ApprovalResolutionPrincipal{
+			Kind: governancemodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "application/workorchd/appservice",
 		},
 	}
-	send := func(source string, value approvalevents.ApprovalChangedData) magicevent.Result {
+	send := func(source string, value governanceevents.ApprovalChangedData) magicevent.Result {
 		return rawHub.Send(magicevent.NewEventWithContext(
 			eventstreamevents.TopicEventStreamCommandRecordApprovalResolution, source, eventstreamevents.CommandDestination,
 			magicevent.NewHeader(), ctx, eventstreamevents.RecordApprovalResolutionCommand{Data: eventstreamevents.ApprovalResolutionFact{
@@ -449,7 +331,7 @@ func TestServiceDurablyAcknowledgesExactApprovalResolutionReplay(t *testing.T) {
 		))
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		result := send(approvalcommon.ModuleID, data)
+		result := send(governancecommon.ModuleID, data)
 		if result == nil || result.Error() != nil {
 			t.Fatalf("record attempt %d result = %+v", attempt+1, result)
 		}
@@ -459,7 +341,7 @@ func TestServiceDurablyAcknowledgesExactApprovalResolutionReplay(t *testing.T) {
 			t.Fatalf("record attempt %d response = %#v err=%v", attempt+1, value, resultErr)
 		}
 	}
-	records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
+	records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +358,7 @@ func TestServiceDurablyAcknowledgesExactApprovalResolutionReplay(t *testing.T) {
 	}
 	changed := data
 	changed.Context = workorcheventpayload.New(workorcheventpayload.StringField("query", "different target")).Fields
-	if result := send(approvalcommon.ModuleID, changed); result == nil || result.Error() == nil {
+	if result := send(governancecommon.ModuleID, changed); result == nil || result.Error() == nil {
 		t.Fatalf("changed replay result = %+v, want conflict", result)
 	}
 	if result := send("untrusted/module", data); result == nil || result.Error() == nil {
@@ -513,7 +395,7 @@ func TestServicePersistsTypedGovernanceNotification(t *testing.T) {
 	event := magicevent.NewEventWithContext(governanceevents.TopicGovernanceAutoEscalated, governancecommon.ModuleID, governanceevents.NotificationDestination, magicevent.NewHeader(), ctx, data)
 	rawHub.Post(event)
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.Trace.WorkspaceID, IncludePayload: true}, 1)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.Trace.WorkspaceID, IncludePayload: true}, 1)
 	if len(records) != 1 || records[0].Topic != governanceevents.TopicGovernanceAutoEscalated || records[0].Revision != 1 {
 		t.Fatalf("records = %+v, want governance escalated revision 1", records)
 	}
@@ -550,7 +432,7 @@ func TestServicePersistsTypedRunStateNotifications(t *testing.T) {
 	event := magicevent.NewEventWithContext(runevents.TopicRunStateChanged, runcommon.ModuleID, runevents.NotificationDestination, magicevent.NewHeader(), ctx, data)
 	rawHub.Post(event)
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID, IncludePayload: true}, 1)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID, IncludePayload: true}, 1)
 	if len(records) != 1 || records[0].Topic != runevents.TopicRunStateChanged || records[0].SourceModule != runcommon.ModuleID || records[0].Revision != 1 {
 		t.Fatalf("records = %+v, want typed run state revision 1", records)
 	}
@@ -596,7 +478,7 @@ func TestServicePersistsTypedWorkspaceNotifications(t *testing.T) {
 		rawHub.Post(event)
 	}
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 3)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 3)
 	if len(records) != 3 {
 		t.Fatalf("records = %+v, want workspace/goal/dod", records)
 	}
@@ -638,7 +520,7 @@ func TestServicePersistsTypedResultNotifications(t *testing.T) {
 		rawHub.Post(event)
 	}
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 1)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 1)
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want result", records)
 	}
@@ -673,9 +555,9 @@ func TestServiceDeduplicatesStableResultNotificationReplay(t *testing.T) {
 		))
 	}
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}, 1)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}, 1)
 	time.Sleep(20 * time.Millisecond)
-	records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
+	records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,29 +575,29 @@ func TestServiceDeduplicatesStableDecisionNotificationReplay(t *testing.T) {
 	}
 	defer service.Stop()
 
-	data := decisionevents.TicketResolvedData{
+	data := governanceevents.TicketResolvedData{
 		NotificationID: "decision-notification/resolved/ws-decision-replayed/ticket-decision-replayed/resolution-decision-replayed",
-		Ticket: decisionevents.TicketChangedData{
+		Ticket: governanceevents.TicketChangedData{
 			NotificationID: "decision-notification/created/ws-decision-replayed/ticket-decision-replayed",
 			TicketID:       "ticket-decision-replayed", WorkspaceID: "ws-decision-replayed", RunID: "run-decision-replayed",
 			State: common.DecisionTicketStateResolved,
 		},
-		ResolutionID: "resolution-decision-replayed", ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionID: "resolution-decision-replayed", ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}
 	for range 2 {
 		rawHub.Post(magicevent.NewEventWithContext(
-			decisionevents.TopicTicketResolved,
-			decisioncommon.ModuleID,
-			decisionevents.NotificationDestination,
+			governanceevents.TopicTicketResolved,
+			governancecommon.ModuleID,
+			governanceevents.DecisionNotificationDestination,
 			magicevent.NewHeader(),
 			ctx,
 			data,
 		))
 	}
 
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.Ticket.WorkspaceID}, 1)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.Ticket.WorkspaceID}, 1)
 	time.Sleep(20 * time.Millisecond)
-	records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.Ticket.WorkspaceID})
+	records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.Ticket.WorkspaceID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +680,7 @@ func TestServiceStableOwnerNotificationReplayRejectsSourceTopicAndPayloadDrift(t
 					test.topic, test.source, test.destination, magicevent.NewHeader(), ctx, test.data(),
 				))
 			}
-			waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: test.workspaceID}, 1)
+			waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: test.workspaceID}, 1)
 			deadline := time.Now().Add(2 * time.Second)
 			for repo.AppendCount() < 2 && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
@@ -806,7 +688,7 @@ func TestServiceStableOwnerNotificationReplayRejectsSourceTopicAndPayloadDrift(t
 			if repo.AppendCount() != 2 {
 				t.Fatalf("exact replay append attempts = %d, want 2", repo.AppendCount())
 			}
-			exactRecords, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: test.workspaceID, IncludePayload: true})
+			exactRecords, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: test.workspaceID, IncludePayload: true})
 			if err != nil || len(exactRecords) != 1 || exactRecords[0].ID != first.ID {
 				t.Fatalf("exact replay records = %+v err=%v, want one stable record", exactRecords, err)
 			}
@@ -852,7 +734,7 @@ func TestServiceStableOwnerNotificationReplayRejectsSourceTopicAndPayloadDrift(t
 				t.Fatalf("stable replay drift was not logged as conflict: %q", conflictLog.String())
 			}
 
-			records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: test.workspaceID, IncludePayload: true})
+			records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: test.workspaceID, IncludePayload: true})
 			if err != nil || len(records) != 1 || records[0].ID != first.ID {
 				t.Fatalf("persisted stable records = %+v err=%v, want one exact record", records, err)
 			}
@@ -897,7 +779,7 @@ func TestRunStableNotificationIdentitySeparatesSpecificAndCanonicalTopics(t *tes
 			t.Fatalf("replay %s: %v", item.topic, err)
 		}
 	}
-	records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
+	records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
 	if err != nil || len(records) != 2 || records[0].ID == records[1].ID {
 		t.Fatalf("Run specific/canonical records = %+v err=%v", records, err)
 	}
@@ -965,15 +847,15 @@ func TestServicePersistsTypedMemoryNotifications(t *testing.T) {
 		}},
 		{memoryevents.TopicMemoryRecallRecorded, memoryevents.MemoryRecallRecordedData{
 			TraceID: "recall-event-stream-typed", WorkspaceID: workspaceID, RunID: runID, StepID: "step-001", Stage: "execution", Source: "semantic", Status: "completed", RetrievedMemoryIDs: []common.MemoryID{"memory-event-stream-typed"}, OccurredAt: "2026-07-11T00:00:00Z",
-			SelectionEvidence: &workorchmemorycontract.RecallSelectionEvidence{
+			SelectionEvidence: &workorchgovernancecontract.RecallSelectionEvidence{
 				Policy: "semantic", Status: "selected", ProviderID: "embedding-provider", ModelID: "embedding-target",
 				QueryTextPreview: "goal and DoD", QueryTextSHA256: "sha256-query", MinScore: 0.1, Limit: 100,
 				EmbeddingModel: "embedding-model", VectorDimension: 4, RefreshSource: "semantic_vector_search", SelectionPolicyVersion: "activation-memory-selection/v1",
 				CandidateMemoryIDs: []common.MemoryID{"memory-event-stream-typed", "memory-excluded"},
 				SelectedMemoryIDs:  []common.MemoryID{"memory-event-stream-typed"}, ExcludedMemoryIDs: []common.MemoryID{"memory-excluded"},
-				SelectionScores:    []workorchmemorycontract.RecallSelectionScore{{ID: "memory-event-stream-typed", Score: 10, Reason: "selected_within_context_budget"}, {ID: "memory-excluded", Score: 1, Reason: "excluded_type_quota"}},
-				RetrievedMemoryIDs: []common.MemoryID{"memory-event-stream-typed"}, RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: "memory-event-stream-typed", Summary: "typed memory"}},
-				ContextBudget: workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 12, EstimatedTokens: 3},
+				SelectionScores:    []workorchgovernancecontract.RecallSelectionScore{{ID: "memory-event-stream-typed", Score: 10, Reason: "selected_within_context_budget"}, {ID: "memory-excluded", Score: 1, Reason: "excluded_type_quota"}},
+				RetrievedMemoryIDs: []common.MemoryID{"memory-event-stream-typed"}, RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "memory-event-stream-typed", Summary: "typed memory"}},
+				ContextBudget: workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 12, EstimatedTokens: 3},
 			},
 		}},
 	}
@@ -981,7 +863,7 @@ func TestServicePersistsTypedMemoryNotifications(t *testing.T) {
 		event := magicevent.NewEventWithContext(item.topic, memorycommon.ModuleID, memoryevents.NotificationDestination, magicevent.NewHeader(), ctx, item.data)
 		rawHub.Post(event)
 	}
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 2)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: workspaceID, IncludePayload: true}, 2)
 	if len(records) != 2 {
 		t.Fatalf("records = %+v, want memory and recall", records)
 	}
@@ -1060,40 +942,6 @@ func TestServiceStartIsIdempotentAndStopReleasesSubscription(t *testing.T) {
 	}
 }
 
-func TestPurgeWorkspaceCommandDeletesOnlyWorkspaceRecords(t *testing.T) {
-	ctx := context.Background()
-	repo := memory.NewEventRecordRepository()
-	service, rawHub := newEventStreamTestService(t, repo)
-	if err := service.Start(); err != nil {
-		t.Fatalf("start eventstream Biz: %v", err)
-	}
-	t.Cleanup(service.Stop)
-	for _, record := range []*eventstreammodel.EventRecord{
-		{ID: "event-purge-1", Version: "workorch.event", Topic: runevents.TopicRunCreated, OccurredAt: "2026-08-30T00:00:00Z", SourceModule: runcommon.ModuleID, SubjectType: "run", SubjectID: "run-purge", WorkspaceID: "ws-purge", RunID: "run-purge", StreamPosition: 1, Revision: 1},
-		{ID: "event-purge-2", Version: "workorch.event", Topic: runevents.TopicRunStateChanged, OccurredAt: "2026-08-30T00:00:01Z", SourceModule: runcommon.ModuleID, SubjectType: "run", SubjectID: "run-purge", WorkspaceID: "ws-purge", RunID: "run-purge", StreamPosition: 2, Revision: 2},
-		{ID: "event-keep", Version: "workorch.event", Topic: runevents.TopicRunCreated, OccurredAt: "2026-08-30T00:00:02Z", SourceModule: runcommon.ModuleID, SubjectType: "run", SubjectID: "run-keep", WorkspaceID: "ws-keep", RunID: "run-keep", StreamPosition: 3, Revision: 1},
-	} {
-		if err := repo.Append(ctx, record); err != nil {
-			t.Fatalf("append event %s: %v", record.ID, err)
-		}
-	}
-
-	response, err := sendPurgeWorkspaceCommand(ctx, rawHub, "ws-purge")
-	if err != nil {
-		t.Fatalf("purge workspace events: %v", err)
-	}
-	if response.Revision != 2 || response.PurgeID == "" || response.PurgeProofHash == "" {
-		t.Fatalf("purge response = %+v, want revision 2 exact proof", response)
-	}
-	records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{})
-	if err != nil {
-		t.Fatalf("list event records: %v", err)
-	}
-	if len(records) != 1 || records[0].ID != "event-keep" {
-		t.Fatalf("records = %+v, want only event-keep", records)
-	}
-}
-
 func TestServicePublishesTypedRecordAppendedData(t *testing.T) {
 	ctx := context.Background()
 	repo := memory.NewEventRecordRepository()
@@ -1157,7 +1005,7 @@ func TestServiceLeavesWorkspaceDeletedAsTransportOnlyReceipt(t *testing.T) {
 	data := workspaceevents.WorkspaceDeletedData{
 		WorkspaceID:       "ws-deleted-transport-receipt",
 		RequestID:         "request-deleted-transport-receipt",
-		Mode:              deletioncontract.ModeRetain,
+		Mode:              runtimecontract.WorkspaceDeletionModeRetain,
 		Disposition:       workspaceevents.DeleteWorkspaceCompleted,
 		DeletionRevision:  2,
 		WorkspaceRevision: 7,
@@ -1183,7 +1031,7 @@ func TestServiceLeavesWorkspaceDeletedAsTransportOnlyReceipt(t *testing.T) {
 	if repo.AppendCount() != 0 {
 		t.Fatalf("workspace deleted transport receipt attempted %d durable appends", repo.AppendCount())
 	}
-	if records, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}); err != nil || len(records) != 0 {
+	if records, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}); err != nil || len(records) != 0 {
 		t.Fatalf("workspace deleted transport receipt records = %+v err=%v", records, err)
 	}
 }
@@ -1224,7 +1072,7 @@ func TestServiceDoesNotPublishAppendedWhenRepositoryAppendFails(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("retry append: %v", err)
 	}
-	records, err := baseRepo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: "ws-append-failure"})
+	records, err := baseRepo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-append-failure"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1253,12 +1101,12 @@ func TestServiceRejectsForgedOwnerNotificationSource(t *testing.T) {
 	}
 	post("untrusted/module")
 	time.Sleep(20 * time.Millisecond)
-	items, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
+	items, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID})
 	if err != nil || len(items) != 0 {
 		t.Fatalf("forged source records = %+v err=%v, want none", items, err)
 	}
 	post("blocks/workspace")
-	items = waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}, 1)
+	items = waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: data.WorkspaceID}, 1)
 	if len(items) != 1 || items[0].SourceModule != "blocks/workspace" {
 		t.Fatalf("authenticated records = %+v", items)
 	}
@@ -1291,21 +1139,21 @@ func TestServiceRejectsForgedSourceForEverySubscribedProducerTopic(t *testing.T)
 		ID: "trace-source-matrix", WorkspaceID: workspaceID, RunID: runID,
 		ItemType: "ticket", ItemID: "ticket-source-matrix", Status: "escalated",
 	}}
-	approval := approvalevents.ApprovalChangedData{
+	approval := governanceevents.ApprovalChangedData{
 		NotificationID: "approval-notification/source-matrix", ResolutionID: "resolution-source-matrix",
 		ApprovalID: "approval-source-matrix", WorkspaceID: workspaceID, RunID: runID,
 		State:     common.ApprovalStateApproved,
-		Principal: approvalmodel.ApprovalResolutionPrincipal{Kind: approvalmodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "operator-source-matrix"},
+		Principal: governancemodel.ApprovalResolutionPrincipal{Kind: governancemodel.ApprovalResolutionPrincipalHumanOperator, SubjectID: "operator-source-matrix"},
 	}
-	ticket := decisionevents.TicketChangedData{
+	ticket := governanceevents.TicketChangedData{
 		NotificationID: "decision-notification/source-matrix", TicketID: "ticket-source-matrix",
 		WorkspaceID: workspaceID, RunID: runID, State: common.DecisionTicketStateOpen,
 	}
 	resolvedTicket := ticket
 	resolvedTicket.State = common.DecisionTicketStateResolved
-	resolution := decisionevents.TicketResolvedData{
+	resolution := governanceevents.TicketResolvedData{
 		NotificationID: "decision-notification/resolved-source-matrix", Ticket: resolvedTicket,
-		ResolutionID: "resolution-source-matrix", ResolutionType: decisioncommon.ResolutionTypeProvideMissingInfo,
+		ResolutionID: "resolution-source-matrix", ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}
 
 	type notificationCase struct {
@@ -1365,9 +1213,9 @@ func TestServiceRejectsForgedSourceForEverySubscribedProducerTopic(t *testing.T)
 		cases = append(cases, notificationCase{topic, governancecommon.ModuleID, governanceevents.NotificationDestination, governance})
 	}
 	cases = append(cases,
-		notificationCase{approvalevents.TopicApprovalResolved, approvalcommon.ModuleID, approvalevents.NotificationDestination, approval},
-		notificationCase{decisionevents.TopicTicketCreated, decisioncommon.ModuleID, decisionevents.NotificationDestination, ticket},
-		notificationCase{decisionevents.TopicTicketResolved, decisioncommon.ModuleID, decisionevents.NotificationDestination, resolution},
+		notificationCase{governanceevents.TopicApprovalResolved, governancecommon.ModuleID, governanceevents.ApprovalNotificationDestination, approval},
+		notificationCase{governanceevents.TopicTicketCreated, governancecommon.ModuleID, governanceevents.DecisionNotificationDestination, ticket},
+		notificationCase{governanceevents.TopicTicketResolved, governancecommon.ModuleID, governanceevents.DecisionNotificationDestination, resolution},
 	)
 
 	for _, testCase := range cases {
@@ -1462,7 +1310,7 @@ func TestServiceRetriesTransientNotificationAppendFailure(t *testing.T) {
 		runevents.RunStateChangedData{WorkspaceID: "ws-retry", RunID: "run-retry", RunRevision: 1, State: common.RunStatePending,
 			WorkspaceRunGeneration: 1, CausationID: runevents.RunStateChangedCausationID("run-retry", 1, 1, 0)},
 	))
-	items := waitForEventRecords(t, baseRepo, workorchquerycontract.EventRecordQuery{WorkspaceID: "ws-retry"}, 1)
+	items := waitForEventRecords(t, baseRepo, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-retry"}, 1)
 	if len(items) != 1 || items[0].Revision != 1 || items[0].StreamPosition != 1 {
 		t.Fatalf("retried records = %+v", items)
 	}
@@ -1486,51 +1334,14 @@ func TestServiceIssuesGlobalAppendOrderAcrossWorkspaceClockSkew(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	items, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{SubjectType: "global-order"})
+	items, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{SubjectType: "global-order"})
 	if err != nil || len(items) != 2 || items[0].ID != "event-global-1" || items[1].ID != "event-global-2" ||
 		items[0].StreamPosition != 1 || items[1].StreamPosition != 2 {
 		t.Fatalf("global order = %+v err=%v", items, err)
 	}
-	after, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{SubjectType: "global-order", CursorAfterID: "event-global-1", Limit: 1})
+	after, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{SubjectType: "global-order", CursorAfterID: "event-global-1", Limit: 1})
 	if err != nil || len(after) != 1 || after[0].ID != "event-global-2" {
 		t.Fatalf("global cursor = %+v err=%v", after, err)
-	}
-}
-
-func TestServicePurgePermanentlyFencesWorkspaceAndPreservesGlobalPosition(t *testing.T) {
-	ctx := context.Background()
-	repo := memory.NewEventRecordRepository()
-	service, rawHub := newEventStreamTestService(t, repo)
-	if err := service.Start(); err != nil {
-		t.Fatalf("start eventstream Biz: %v", err)
-	}
-	defer service.Stop()
-	appendWorkspaceRecord := func(id string) {
-		if err := service.appendRecord(ctx, &eventstreammodel.EventRecord{
-			ID: common.EventRecordID(id), Topic: "/test", SourceModule: "blocks/test", SubjectType: "test", SubjectID: id, WorkspaceID: "ws-revision-reset",
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	appendWorkspaceRecord("event-reset-1")
-	appendWorkspaceRecord("event-reset-2")
-	response, err := sendPurgeWorkspaceCommand(common.ContextWithRuntimeWorkspaceID(ctx, "ws-revision-reset"), rawHub, "ws-revision-reset")
-	if err != nil || response.Revision != 2 {
-		t.Fatalf("purge response=%+v err=%v", response, err)
-	}
-	if err := service.appendRecord(ctx, &eventstreammodel.EventRecord{
-		ID: "event-reset-3", Topic: "/test", SourceModule: "blocks/test", SubjectType: "test", SubjectID: "event-reset-3", WorkspaceID: "ws-revision-reset",
-	}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("post-purge append err = %v, want not found fence", err)
-	}
-	if err := service.appendRecord(ctx, &eventstreammodel.EventRecord{
-		ID: "event-global-after-purge", Topic: "/test", SourceModule: "blocks/test", SubjectType: "test", SubjectID: "event-global-after-purge",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	item, err := repo.Get(ctx, "event-global-after-purge")
-	if err != nil || item.StreamPosition != 3 {
-		t.Fatalf("global record after purge = %+v err=%v, want stream position 3", item, err)
 	}
 }
 
@@ -1568,7 +1379,7 @@ func TestServicePersistsProcessAndWorkspaceScopedLLMUsage(t *testing.T) {
 			magicevent.NewHeader(), ctx, data,
 		))
 	}
-	records := waitForEventRecords(t, repo, workorchquerycontract.EventRecordQuery{SubjectType: "llm_usage", IncludePayload: true}, 3)
+	records := waitForEventRecords(t, repo, workorchprojectioncontract.EventRecordQuery{SubjectType: "llm_usage", IncludePayload: true}, 3)
 	scopes := map[string]common.WorkspaceID{}
 	modes := map[string]string{}
 	for _, record := range records {

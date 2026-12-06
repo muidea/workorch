@@ -51,34 +51,13 @@ func (c *runtimeHistoricalSourceCompiler) executionSatisfied(binding CoverageEvi
 		index = c.index(s)
 	}
 	if index < 0 {
-		c.images = append(c.images, runtimeHistoricalSourcePreimage{raw: cloneRuntimeLineageSourcesRaw(s)})
+		c.images = append(c.images, runtimeHistoricalSourcePreimage{raw: s.CloneRaw()})
 		index = len(c.images) - 1
 	}
-	c.images[index].execution = append(c.images[index].execution, runtimeExecutionLineagePreimage{binding: cloneCoverageEvidenceBindingRaw(binding), revision: revision})
+	c.images[index].execution = append(c.images[index].execution, runtimeExecutionLineagePreimage{binding: binding.CloneRaw(), revision: revision})
 	return true
 }
 
 func cloneRuntimeLineageSourcesRaw(s RuntimeLineageAssertionSources) RuntimeLineageAssertionSources {
-	// Reuse the persistence raw copier, which preserves nil/empty and every
-	// nested original byte without normalization. No record is validated here.
-	r := (RuntimeStateRecord{
-		Definition: s.Definition, Facts: s.Facts, ImplementationWork: s.Work,
-		SemanticPlanning: s.Semantic, ActiveDispatch: s.Active, CompletedDispatches: s.Completed,
-		OperationReceipts: s.Receipts, OperationGovernanceBindings: s.Governance,
-		ExecutionBudget: s.Budget, EvidenceSequence: s.EvidenceSequence,
-		GovernanceResolutions: s.Resolutions, CandidateAttempts: s.Attempts,
-		CandidateRequestSessions: s.Sessions, ProcessedEventIDs: s.ProcessedEventIDs,
-		CoverageProofLineage: s.ProofLineage, RepairSurfaceConfirmations: s.Confirmations,
-		Reconciliation: s.Reconciliation,
-	}).Clone()
-	return RuntimeLineageAssertionSources{
-		Definition: r.Definition, Facts: r.Facts, Work: r.ImplementationWork,
-		Semantic: r.SemanticPlanning, Active: r.ActiveDispatch, Completed: r.CompletedDispatches,
-		Receipts: r.OperationReceipts, Governance: r.OperationGovernanceBindings,
-		Budget: r.ExecutionBudget, EvidenceSequence: r.EvidenceSequence,
-		Resolutions: r.GovernanceResolutions, Attempts: r.CandidateAttempts,
-		Sessions: r.CandidateRequestSessions, ProcessedEventIDs: r.ProcessedEventIDs,
-		ProofLineage: r.CoverageProofLineage, Confirmations: r.RepairSurfaceConfirmations,
-		Reconciliation: r.Reconciliation,
-	}
+	return s.CloneRaw()
 }

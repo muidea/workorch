@@ -12,16 +12,15 @@ import (
 	"testing"
 	"time"
 
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	file "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func TestPreparationWorkflowRepositoryCASHistoryCloneAndReopen(t *testing.T) {
@@ -84,18 +83,18 @@ func TestPreparationWorkflowRepositoryCASHistoryCloneAndReopen(t *testing.T) {
 			configEvidence.ContentHash = configEvidence.Hash()
 			a.ManagedConfigEvidenceRef = configEvidence.Ref
 			current.PreparationManagedConfigEvidence = []workspace.WorkspacePreparationManagedConfigEvidence{configEvidence}
-			s := &soulmodel.Soul{ID: "soul", Revision: 1, Name: "Original", SoulMD: "原始 Soul\r\n", SourceProvenance: soulmodel.SoulSourceUserManaged, AllowedSkillRefs: []string{"skill"}, AllowedToolKinds: []string{}}
-			s.ContentHash = soulmodel.StableSoulContentHash(s)
+			s := &catalogmodel.Soul{ID: "soul", Revision: 1, Name: "Original", SoulMD: "原始 Soul\r\n", SourceProvenance: catalogmodel.SoulSourceUserManaged, AllowedSkillRefs: []string{"skill"}, AllowedToolKinds: []string{}}
+			s.ContentHash = catalogmodel.StableSoulContentHash(s)
 			plan, lookup, _ := workspace.PreparationSoulPlan("soul", nil, "")
-			facts := workspace.PreparationSoulFacts{Version: "workorch-preparation-souls/v1", WorkspaceID: w.ID, WorkspaceRevision: a.ExpectedWorkspaceRevision + 1, SnapshotHash: "observed-snapshot", ReobservedSnapshotHash: "observed-snapshot", ConfigurationHash: a.Binding.AuthoringConfigurationHash, WorkspaceDefaultSoulID: "soul", DefaultLookupSoulID: lookup, Selections: plan, Souls: []*soulmodel.Soul{s}, ReobservedSouls: []*soulmodel.Soul{soulmodel.CloneSoul(s)}, StartedAt: evidence.StartedAt, CompletedAt: evidence.CompletedAt}
+			facts := workspace.PreparationSoulFacts{Version: "workorch-preparation-souls/v1", WorkspaceID: w.ID, WorkspaceRevision: a.ExpectedWorkspaceRevision + 1, SnapshotHash: "observed-snapshot", ReobservedSnapshotHash: "observed-snapshot", ConfigurationHash: a.Binding.AuthoringConfigurationHash, WorkspaceDefaultSoulID: "soul", DefaultLookupSoulID: lookup, Selections: plan, Souls: []*catalogmodel.Soul{s}, ReobservedSouls: []*catalogmodel.Soul{catalogmodel.CloneSoul(s)}, StartedAt: evidence.StartedAt, CompletedAt: evidence.CompletedAt}
 			soulEvidence := workspace.WorkspacePreparationSoulEvidence{Version: workspace.PreparationSoulEvidenceVersion, Ref: workspace.PreparationSoulRefPrefix + strings.Repeat("e", 32), RequestID: a.RequestID, PayloadHash: a.PayloadHash, Facts: facts}
 			soulEvidence.ContentHash = soulEvidence.Hash()
 			a.SoulEvidenceRef = soulEvidence.Ref
 			current.PreparationSoulEvidence = []workspace.WorkspacePreparationSoulEvidence{soulEvidence}
-			skill := &skillmodel.Skill{ID: "skill", Name: "Original", Version: "v1", Instruction: "原始目录指令", TriggerRules: []string{"go"}, Constraints: []string{}}
-			skill.Provenance = workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: workorchskillcontract.StableContentHash(skill.Content())}
-			catalog := skillmodel.PreparationRegistryCatalog{Version: skillmodel.RegistryCatalogVersion, WorkspaceID: w.ID, OwnerEpoch: "skill-preparation-epoch:" + strings.Repeat("A", 26), ObservedAt: evidence.StartedAt, Skills: []*skillmodel.Skill{skill}}
-			catalog.CatalogHash, _ = skillmodel.RegistryCatalogHash(catalog.Skills)
+			skill := &catalogmodel.Skill{ID: "skill", Name: "Original", Version: "v1", Instruction: "原始目录指令", TriggerRules: []string{"go"}, Constraints: []string{}}
+			skill.Provenance = workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: workorchgovernancecontract.StableContentHash(skill.Content())}
+			catalog := catalogmodel.PreparationRegistryCatalog{Version: catalogmodel.RegistryCatalogVersion, WorkspaceID: w.ID, OwnerEpoch: "skill-preparation-epoch:" + strings.Repeat("A", 26), ObservedAt: evidence.StartedAt, Skills: []*catalogmodel.Skill{skill}}
+			catalog.CatalogHash, _ = catalogmodel.RegistryCatalogHash(catalog.Skills)
 			registry := workspace.WorkspacePreparationSkillRegistryEvidence{Version: workspace.PreparationSkillRegistryEvidenceVersion, Ref: workspace.PreparationSkillRegistryRefPrefix + strings.Repeat("f", 32), RequestID: a.RequestID, PayloadHash: a.PayloadHash, Facts: workspace.PreparationSkillCatalogFacts{Version: "workorch-preparation-skill-registry-facts/v1", WorkspaceID: w.ID, WorkspaceRevision: a.ExpectedWorkspaceRevision + 1, SnapshotHash: "observed-snapshot", ReobservedSnapshotHash: "observed-snapshot", Catalog: catalog, ReobservedCatalog: catalog.Clone(), StartedAt: evidence.StartedAt, CompletedAt: evidence.CompletedAt}}
 			registry.ContentHash = registry.Hash()
 			a.SkillRegistryEvidenceRef = registry.Ref
@@ -143,19 +142,19 @@ func TestPreparationWorkflowRepositoryCASHistoryCloneAndReopen(t *testing.T) {
 					read.StartupPreparation.Attempts[0].SkillRegistryEvidenceRef = ""
 				case "rehash_registry":
 					e := &read.PreparationSkillRegistryEvidence[0]
-					for _, c := range []*skillmodel.PreparationRegistryCatalog{&e.Facts.Catalog, &e.Facts.ReobservedCatalog} {
+					for _, c := range []*catalogmodel.PreparationRegistryCatalog{&e.Facts.Catalog, &e.Facts.ReobservedCatalog} {
 						c.Skills[0].Instruction = "rewritten"
-						c.Skills[0].Provenance.ContentHash = workorchskillcontract.StableContentHash(c.Skills[0].Content())
-						c.CatalogHash, _ = skillmodel.RegistryCatalogHash(c.Skills)
+						c.Skills[0].Provenance.ContentHash = workorchgovernancecontract.StableContentHash(c.Skills[0].Content())
+						c.CatalogHash, _ = catalogmodel.RegistryCatalogHash(c.Skills)
 					}
 					e.ContentHash = e.Hash()
 				case "erase_soul_material":
 					read.PreparationSoulEvidence = nil
 				case "rewrite_soul_material":
 					e := &read.PreparationSoulEvidence[0]
-					for _, s := range []*soulmodel.Soul{e.Facts.Souls[0], e.Facts.ReobservedSouls[0]} {
+					for _, s := range []*catalogmodel.Soul{e.Facts.Souls[0], e.Facts.ReobservedSouls[0]} {
 						s.Name = "Changed"
-						s.ContentHash = soulmodel.StableSoulContentHash(s)
+						s.ContentHash = catalogmodel.StableSoulContentHash(s)
 					}
 					e.ContentHash = e.Hash()
 				case "rewrite_soul_ref":

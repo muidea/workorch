@@ -4,8 +4,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func TestRuntimeActivationContextCloneAndEqualityPreserveTypedSelections(t *testing.T) {
@@ -23,12 +22,12 @@ func TestRuntimeActivationContextCloneAndEqualityPreserveTypedSelections(t *test
 			EffectScope: string(RuntimeEffectNone), IdempotencyClass: string(RuntimeOperationIdempotencySafeToReplay),
 		}},
 		Memories: []RuntimeMemoryContext{{ID: "memory-1", MemoryType: "fact", Summary: "历史约束", Content: "保持 typed contract"}},
-		MemorySelection: &workorchmemorycontract.RecallSelectionEvidence{
+		MemorySelection: &workorchgovernancecontract.RecallSelectionEvidence{
 			Policy: "test_selection", Status: "selected", CandidateMemoryIDs: []common.MemoryID{"memory-1"},
 			SelectedMemoryIDs: []common.MemoryID{"memory-1"}, RetrievedMemoryIDs: []common.MemoryID{"memory-1"},
-			SelectionScores:     []workorchmemorycontract.RecallSelectionScore{{ID: "memory-1", Score: 1, Reason: "selected_within_context_budget"}},
-			RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: "memory-1", Summary: "历史约束"}},
-			ContextBudget:       workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
+			SelectionScores:     []workorchgovernancecontract.RecallSelectionScore{{ID: "memory-1", Score: 1, Reason: "selected_within_context_budget"}},
+			RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "memory-1", Summary: "历史约束"}},
+			ContextBudget:       workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
 		},
 		EvidencePolicies: []RuntimeEvidencePolicy{{ID: "policy-1", AppliesTo: "shell/command", ZeroWorkMarkers: []string{"no tests"}, QualityOnZeroWork: "inconclusive"}},
 		Continuation: RuntimeContinuationContext{
@@ -114,10 +113,10 @@ func TestRuntimeActivationContextCloneAndEqualityPreserveTypedSelections(t *test
 
 func sealedRuntimeSkillFixture(t *testing.T, id, instruction string) ([]RuntimeSkillContext, *RuntimeSkillContextBudget) {
 	t.Helper()
-	contentHash := workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: id, Name: "Go", Instruction: instruction, RequiredToolKinds: []string{"shell/command"}})
+	contentHash := workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: id, Name: "Go", Instruction: instruction, RequiredToolKinds: []string{"shell/command"}})
 	items, budget, err := SealRuntimeSkillContexts([]RuntimeSkillContext{{
 		ID: id, Name: "Go", Instruction: instruction, RequiredToolKinds: []string{"shell/command"},
-		Provenance: workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: contentHash},
+		Provenance: workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: contentHash},
 	}})
 	if err != nil {
 		t.Fatalf("seal runtime Skill fixture: %v", err)

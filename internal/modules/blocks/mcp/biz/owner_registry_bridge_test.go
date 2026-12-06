@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	registryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	registryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	workorcheventpayload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"

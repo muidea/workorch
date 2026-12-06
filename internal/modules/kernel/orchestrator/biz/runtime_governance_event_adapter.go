@@ -10,10 +10,9 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalcommon "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/common"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/governancecheck"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
@@ -22,7 +21,7 @@ import (
 )
 
 func (m *Biz) handleRuntimeGovernanceApprovalResolution(event magicevent.Event, result magicevent.Result) {
-	if m == nil || event == nil || event.Source() != approvalcommon.ModuleID {
+	if m == nil || event == nil || event.Source() != governancecommon.ModuleID {
 		setRuntimeGovernanceResult(result, orchestratorevents.CommitRuntimeGovernanceResolutionResult{}, common.ErrInvalidArgument)
 		return
 	}
@@ -53,7 +52,7 @@ func (m *Biz) handleRuntimeGovernanceApprovalResolution(event magicevent.Event, 
 }
 
 func (m *Biz) handleRuntimeGovernanceTicketResolution(event magicevent.Event, result magicevent.Result) {
-	if m == nil || event == nil || event.Source() != decisioncommon.ModuleID {
+	if m == nil || event == nil || event.Source() != governancecommon.ModuleID {
 		setRuntimeGovernanceResult(result, orchestratorevents.CommitRuntimeGovernanceResolutionResult{}, common.ErrInvalidArgument)
 		return
 	}
@@ -253,9 +252,9 @@ func (m *Biz) completePersistedRuntimeGovernanceResolution(
 
 func runtimeGovernanceResolutionSourceMatchesOwner(source string, resolution runtimecontract.RuntimeGovernanceResolution) bool {
 	if resolution.ApprovalID != "" {
-		return source == approvalcommon.ModuleID
+		return source == governancecommon.ModuleID
 	}
-	return resolution.TicketID != "" && source == decisioncommon.ModuleID
+	return resolution.TicketID != "" && source == governancecommon.ModuleID
 }
 
 func (m *Biz) continueRuntimeGovernance(

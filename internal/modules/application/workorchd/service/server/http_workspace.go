@@ -14,7 +14,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -503,7 +503,7 @@ func registerWorkspaceExecutionWriteRoute(router engine.RouteRegistry, state *se
 			http.NotFound(w, r)
 			return
 		}
-		var req workorchmanagementcontract.WorkspaceExecutionCommandRequest
+		var req workorchdefinitioncontract.WorkspaceExecutionCommandRequest
 		if err := decodeOptionalJSON(r, &req); err != nil {
 			writeBusinessError(w, err)
 			return
@@ -548,7 +548,7 @@ func registerWorkspaceContextWriteRoute(router engine.RouteRegistry, state *serv
 			http.NotFound(w, r)
 			return
 		}
-		var req workorchmanagementcontract.WorkspaceSoulBindings
+		var req workorchdefinitioncontract.WorkspaceSoulBindings
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -568,7 +568,7 @@ func registerWorkspaceContextWriteRoute(router engine.RouteRegistry, state *serv
 	})
 }
 
-func workspaceExecutionCommand(workspaceID string, req workorchmanagementcontract.WorkspaceExecutionCommandRequest) (workorchdevents.WorkspaceRunRequestedCommand, error) {
+func workspaceExecutionCommand(workspaceID string, req workorchdefinitioncontract.WorkspaceExecutionCommandRequest) (workorchdevents.WorkspaceRunRequestedCommand, error) {
 	return workorchdevents.WorkspaceRunRequestedCommand{
 		WorkspaceID: common.WorkspaceID(workspaceID),
 		Reason:      req.Reason,

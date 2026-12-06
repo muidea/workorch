@@ -6,14 +6,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // WD5 mechanical consolidation: same import contract; source list follows.
 
 // source: patch_pagination.go
 
-func pageRunPatches(items []*runtimeevidencemodel.Patch, query workorchquerycontract.RunResourcePageQuery) readmodelcore.PatchPage {
+func pageRunPatches(items []*runtimeevidencemodel.Patch, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.PatchPage {
 	query = query.Normalized(patchPageLimit, maxPatchPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)
@@ -35,7 +34,7 @@ func pageRunPatches(items []*runtimeevidencemodel.Patch, query workorchquerycont
 
 // source: tool_call_activity.go
 
-func pageRunToolCalls(items []*runtimeevidencemodel.ToolCall, query workorchquerycontract.RunResourcePageQuery) readmodelcore.ToolCallPage {
+func pageRunToolCalls(items []*runtimeevidencemodel.ToolCall, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ToolCallPage {
 	query = query.Normalized(toolCallPageLimit, maxToolCallPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)
@@ -57,7 +56,7 @@ func pageRunToolCalls(items []*runtimeevidencemodel.ToolCall, query workorchquer
 
 // source: validation_pagination.go
 
-func pageRunValidationResults(items []*runtimeevidencemodel.ValidationResult, query workorchquerycontract.RunResourcePageQuery) readmodelcore.ValidationResultPage {
+func pageRunValidationResults(items []*runtimeevidencemodel.ValidationResult, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ValidationResultPage {
 	query = query.Normalized(validationPageLimit, maxValidationPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)

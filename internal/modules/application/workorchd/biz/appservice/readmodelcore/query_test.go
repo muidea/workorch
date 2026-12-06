@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestMemoryRecallTraceOwnerQueryNormalizesFields(t *testing.T) {
-	query := workorchquerycontract.MemoryRecallTraceQuery{
+	query := workorchprojectioncontract.MemoryRecallTraceQuery{
 		WorkspaceID: " ws-001 ",
 		RunID:       " run-001 ",
 		StepID:      " step-001 ",
@@ -38,7 +38,7 @@ func TestMemoryRecallTraceOwnerQueryNormalizesFields(t *testing.T) {
 }
 
 func TestEventRecordOwnerQueryNormalizesFields(t *testing.T) {
-	query := workorchquerycontract.EventRecordQuery{
+	query := workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID:    " ws-001 ",
 		RunID:          " run-001 ",
 		Topic:          " /topic ",

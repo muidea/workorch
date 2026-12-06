@@ -5,35 +5,63 @@ import (
 	"errors"
 	"testing"
 
-	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubCatalogCommandsReadView struct {
+	workorchprojectioncontract.CatalogReadView
+	getMemory        func(context.Context, common.WorkspaceID, common.MemoryID) (workorchprojectioncontract.MemoryItemRecord, error)
+	listMemories     func(context.Context, common.WorkspaceID) ([]workorchprojectioncontract.MemoryItemRecord, error)
+	searchMemories   func(context.Context, workorchprojectioncontract.MemorySearchQuery) ([]workorchprojectioncontract.MemoryItemRecord, error)
+	listCapabilities func(context.Context) ([]workorchprojectioncontract.MCPCapabilityRecord, error)
+	getSkill         func(context.Context, common.SkillID) (workorchprojectioncontract.SkillRecord, error)
+	listSkills       func(context.Context) ([]workorchprojectioncontract.SkillRecord, error)
+}
+
+func (s stubCatalogCommandsReadView) GetMemory(ctx context.Context, workspaceID common.WorkspaceID, memoryID common.MemoryID) (workorchprojectioncontract.MemoryItemRecord, error) {
+	return s.getMemory(ctx, workspaceID, memoryID)
+}
+
+func (s stubCatalogCommandsReadView) ListMemoriesByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]workorchprojectioncontract.MemoryItemRecord, error) {
+	return s.listMemories(ctx, workspaceID)
+}
+
+func (s stubCatalogCommandsReadView) SearchMemories(ctx context.Context, query workorchprojectioncontract.MemorySearchQuery) ([]workorchprojectioncontract.MemoryItemRecord, error) {
+	return s.searchMemories(ctx, query)
+}
+
+func (s stubCatalogCommandsReadView) ListMCPCapabilities(ctx context.Context) ([]workorchprojectioncontract.MCPCapabilityRecord, error) {
+	return s.listCapabilities(ctx)
+}
+
+func (s stubCatalogCommandsReadView) GetSkill(ctx context.Context, skillID common.SkillID) (workorchprojectioncontract.SkillRecord, error) {
+	return s.getSkill(ctx, skillID)
+}
+
+func (s stubCatalogCommandsReadView) ListSkills(ctx context.Context) ([]workorchprojectioncontract.SkillRecord, error) {
+	return s.listSkills(ctx)
+}
 
 func TestUpdateByIDRejectsMissingPathID(t *testing.T) {
 	ctx := context.Background()
 
-	if _, err := UpdateSoulByID(ctx, nil, " ", workorchmanagementcontract.SoulMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateSoulByID(ctx, nil, " ", workorchdefinitioncontract.SoulMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateSoulByID err = %v, want ErrInvalidArgument", err)
 	}
-	if _, err := UpdateMCPServerByID(ctx, nil, " ", workorchmanagementcontract.MCPServerMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateMCPServerByID(ctx, nil, " ", workorchdefinitioncontract.MCPServerMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateMCPServerByID err = %v, want ErrInvalidArgument", err)
 	}
-	if _, err := UpdateMCPCapabilityByID(ctx, nil, " ", workorchmanagementcontract.MCPCapabilityMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateMCPCapabilityByID(ctx, nil, " ", workorchdefinitioncontract.MCPCapabilityMutation{}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateMCPCapabilityByID err = %v, want ErrInvalidArgument", err)
 	}
 }
@@ -41,13 +69,13 @@ func TestUpdateByIDRejectsMissingPathID(t *testing.T) {
 func TestUpdateByIDRejectsPayloadIDMismatch(t *testing.T) {
 	ctx := context.Background()
 
-	if _, err := UpdateSoulByID(ctx, nil, "soul-001", workorchmanagementcontract.SoulMutation{ID: "soul-other"}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateSoulByID(ctx, nil, "soul-001", workorchdefinitioncontract.SoulMutation{ID: "soul-other"}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateSoulByID err = %v, want ErrInvalidArgument", err)
 	}
-	if _, err := UpdateMCPServerByID(ctx, nil, "mcp-001", workorchmanagementcontract.MCPServerMutation{ID: "mcp-other"}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateMCPServerByID(ctx, nil, "mcp-001", workorchdefinitioncontract.MCPServerMutation{ID: "mcp-other"}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateMCPServerByID err = %v, want ErrInvalidArgument", err)
 	}
-	if _, err := UpdateMCPCapabilityByID(ctx, nil, "cap-001", workorchmanagementcontract.MCPCapabilityMutation{ID: "cap-other"}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateMCPCapabilityByID(ctx, nil, "cap-001", workorchdefinitioncontract.MCPCapabilityMutation{ID: "cap-other"}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("UpdateMCPCapabilityByID err = %v, want ErrInvalidArgument", err)
 	}
 }
@@ -63,10 +91,10 @@ func TestDeleteSoulRejectsMissingIDBeforePublishing(t *testing.T) {
 func TestDeleteSoulPublishesTypedCommand(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
-	var captured soulevents.DeleteSoulCommand
-	subscribeMagicCommand(t, rawHub, soulevents.TopicSoulCommandDelete, soulevents.CommandDestination, func(cmd soulevents.DeleteSoulCommand, result magicevent.Result) {
+	var captured catalogevents.DeleteSoulCommand
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicSoulCommandDelete, catalogevents.CommandDestination, func(cmd catalogevents.DeleteSoulCommand, result magicevent.Result) {
 		captured = cmd
-		result.Set(soulevents.DeleteSoulResult{SoulID: cmd.SoulID, Deleted: true}, nil)
+		result.Set(catalogevents.DeleteSoulResult{SoulID: cmd.SoulID, Deleted: true}, nil)
 	})
 
 	if err := DeleteSoul(ctx, rawHub, " soul-delete-command "); err != nil {
@@ -81,10 +109,10 @@ func TestDeleteSoulPublishesTypedCommand(t *testing.T) {
 func TestDeleteMemoryItemPublishesCommandPayload(t *testing.T) {
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-memory-delete")
 	rawHub := magicevent.NewHub(16)
-	var captured memoryevents.DeleteMemoryCommand
-	subscribeMagicCommand(t, rawHub, memoryevents.TopicMemoryCommandDelete, memoryevents.CommandDestination, func(cmd memoryevents.DeleteMemoryCommand, result magicevent.Result) {
+	var captured catalogevents.DeleteMemoryCommand
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMemoryCommandDelete, catalogevents.CommandDestination, func(cmd catalogevents.DeleteMemoryCommand, result magicevent.Result) {
 		captured = cmd
-		result.Set(memoryevents.DeleteMemoryResult{WorkspaceID: cmd.WorkspaceID, MemoryID: cmd.MemoryID}, nil)
+		result.Set(catalogevents.DeleteMemoryResult{WorkspaceID: cmd.WorkspaceID, MemoryID: cmd.MemoryID}, nil)
 	})
 
 	if err := DeleteMemoryItem(ctx, rawHub, "mem-context-delete"); err != nil {
@@ -98,14 +126,14 @@ func TestDeleteMemoryItemPublishesCommandPayload(t *testing.T) {
 func TestPublishMemoryItemPublishesScopedCommandEnvelope(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
-	subscribeMagicCommand(t, rawHub, memoryevents.TopicMemoryCommandCreate, memoryevents.CommandDestination, func(cmd memoryevents.CreateMemoryCommand, result magicevent.Result) {
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMemoryCommandCreate, catalogevents.CommandDestination, func(cmd catalogevents.CreateMemoryCommand, result magicevent.Result) {
 		if cmd.MemoryID != "mem-write-scope" || cmd.WorkspaceID != "ws-memory-write" || cmd.RunID != "run-memory-write" {
 			t.Fatalf("command = %+v, want scoped memory command", cmd)
 		}
-		result.Set(memoryevents.CreateMemoryResult{WorkspaceID: cmd.WorkspaceID, MemoryID: cmd.MemoryID}, nil)
+		result.Set(catalogevents.CreateMemoryResult{WorkspaceID: cmd.WorkspaceID, MemoryID: cmd.MemoryID}, nil)
 	})
 
-	if err := PublishMemoryItem(ctx, rawHub, memoryevents.TopicMemoryCommandCreate, &memorymodel.MemoryItem{
+	if err := PublishMemoryItem(ctx, rawHub, catalogevents.TopicMemoryCommandCreate, &catalogmodel.MemoryItem{
 		ID:          "mem-write-scope",
 		WorkspaceID: "ws-memory-write",
 		RunID:       "run-memory-write",
@@ -118,23 +146,32 @@ func TestPublishMemoryItemPublishesScopedCommandEnvelope(t *testing.T) {
 func TestMemoryQueriesPublishScopedOwnerReadCommands(t *testing.T) {
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-memory-query-scope")
 	rawHub := magicevent.NewHub(16)
-	subscribeMagicCommand(t, rawHub, memoryevents.TopicMemoryCommandGet, memoryevents.CommandDestination, func(cmd memoryevents.GetMemoryCommand, result magicevent.Result) {
-		if cmd.WorkspaceID != "ws-memory-query-scope" || cmd.MemoryID != "mem-query-scope" {
-			t.Fatalf("get command = %+v, want scoped get", cmd)
-		}
-		result.Set(memoryevents.GetMemoryResult{Item: &memorymodel.MemoryItem{ID: "mem-query-scope", WorkspaceID: "ws-memory-query-scope"}}, nil)
+	workorchdeps.RegisterCatalogReadView(rawHub, stubCatalogCommandsReadView{
+		getMemory: func(_ context.Context, workspaceID common.WorkspaceID, memoryID common.MemoryID) (workorchprojectioncontract.MemoryItemRecord, error) {
+			if workspaceID != "ws-memory-query-scope" || memoryID != "mem-query-scope" {
+				t.Fatalf("get args = (%s, %s), want scoped get", workspaceID, memoryID)
+			}
+			return workorchprojectioncontract.MemoryItemRecord{ID: "mem-query-scope", WorkspaceID: "ws-memory-query-scope"}, nil
+		},
+		listMemories: func(_ context.Context, workspaceID common.WorkspaceID) ([]workorchprojectioncontract.MemoryItemRecord, error) {
+			if workspaceID != "ws-memory-query-scope" {
+				t.Fatalf("list workspace = %s, want scoped list", workspaceID)
+			}
+			return nil, nil
+		},
+		searchMemories: func(_ context.Context, query workorchprojectioncontract.MemorySearchQuery) ([]workorchprojectioncontract.MemoryItemRecord, error) {
+			if query.WorkspaceID != "ws-memory-query-scope" {
+				t.Fatalf("search query = %+v, want scoped search", query)
+			}
+			return nil, nil
+		},
 	})
-	subscribeMagicCommand(t, rawHub, memoryevents.TopicMemoryCommandListByWorkspace, memoryevents.CommandDestination, func(cmd memoryevents.ListMemoryByWorkspaceCommand, result magicevent.Result) {
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(rawHub) })
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMemoryCommandListByWorkspace, catalogevents.CommandDestination, func(cmd catalogevents.ListMemoryByWorkspaceCommand, result magicevent.Result) {
 		if cmd.WorkspaceID != "ws-memory-query-scope" {
 			t.Fatalf("list command = %+v, want scoped list", cmd)
 		}
-		result.Set(memoryevents.ListMemoryByWorkspaceResult{Items: []*memorymodel.MemoryItem{}}, nil)
-	})
-	subscribeMagicCommand(t, rawHub, memoryevents.TopicMemoryCommandSearch, memoryevents.CommandDestination, func(cmd memoryevents.SearchMemoryCommand, result magicevent.Result) {
-		if cmd.Query.WorkspaceID != "ws-memory-query-scope" {
-			t.Fatalf("search command = %+v, want scoped search", cmd)
-		}
-		result.Set(memoryevents.SearchMemoryResult{Items: []*memorymodel.MemoryItem{}}, nil)
+		result.Set(catalogevents.ListMemoryByWorkspaceResult{Items: []*catalogmodel.MemoryItem{}}, nil)
 	})
 
 	if _, err := ReadMemoryItem(ctx, rawHub, "mem-query-scope"); err != nil {
@@ -143,7 +180,7 @@ func TestMemoryQueriesPublishScopedOwnerReadCommands(t *testing.T) {
 	if _, err := ListMemoryByWorkspace(context.Background(), rawHub, "ws-memory-query-scope"); err != nil {
 		t.Fatalf("ListMemoryByWorkspace: %v", err)
 	}
-	if _, err := SearchMemory(context.Background(), rawHub, workorchquerycontract.MemorySearchQuery{WorkspaceID: "ws-memory-query-scope", Query: "scope"}); err != nil {
+	if _, err := SearchMemory(context.Background(), rawHub, workorchprojectioncontract.MemorySearchQuery{WorkspaceID: "ws-memory-query-scope", Query: "scope"}); err != nil {
 		t.Fatalf("SearchMemory: %v", err)
 	}
 }
@@ -171,117 +208,97 @@ func TestContextRegistryWritesPublishContractCommands(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
 
-	subscribeMagicCommand(t, rawHub, soulevents.TopicSoulCommandCreate, soulevents.CommandDestination, func(cmd soulevents.CreateSoulCommand, result magicevent.Result) {
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicSoulCommandCreate, catalogevents.CommandDestination, func(cmd catalogevents.CreateSoulCommand, result magicevent.Result) {
 		if cmd.SoulID != "soul-contract" || cmd.Name != "Soul Contract" {
 			t.Fatalf("soul command = %+v", cmd)
 		}
-		result.Set(soulevents.CreateSoulResult{Soul: &soulmodel.Soul{ID: cmd.SoulID, Name: cmd.Name, SoulMD: cmd.SoulMD}}, nil)
+		result.Set(catalogevents.CreateSoulResult{Soul: &catalogmodel.Soul{ID: cmd.SoulID, Name: cmd.Name, SoulMD: cmd.SoulMD}}, nil)
 	})
-	subscribeMagicCommand(t, rawHub, skillevents.TopicSkillCommandCreate, skillevents.CommandDestination, func(cmd skillevents.CreateSkillCommand, result magicevent.Result) {
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicSkillCommandCreate, catalogevents.CommandDestination, func(cmd catalogevents.CreateSkillCommand, result magicevent.Result) {
 		if cmd.SkillID != "skill-contract" || cmd.Name != "Skill Contract" {
 			t.Fatalf("skill command = %+v", cmd)
 		}
-		result.Set(skillevents.CreateSkillResult{Skill: registrySkillFixture(cmd.SkillID, cmd.Name, "v1", cmd.Instruction)}, nil)
+		result.Set(catalogevents.CreateSkillResult{Skill: registrySkillFixture(cmd.SkillID, cmd.Name, "v1", cmd.Instruction)}, nil)
 	})
-	subscribeMagicCommand(t, rawHub, mcpevents.TopicMCPCommandCreateServer, mcpevents.CommandDestination, func(cmd mcpevents.CreateServerCommand, result magicevent.Result) {
-		env, err := mcpevents.EnvironmentReferenceMap(cmd.EnvironmentRefs)
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMCPCommandCreateServer, catalogevents.CommandDestination, func(cmd catalogevents.CreateServerCommand, result magicevent.Result) {
+		env, err := catalogevents.EnvironmentReferenceMap(cmd.EnvironmentRefs)
 		if err != nil || cmd.ServerID != "mcp-contract" || cmd.Command != "python3" || env["TOKEN"] != "env://MCP_TOKEN" {
 			t.Fatalf("server command = %+v", cmd)
 		}
-		result.Set(mcpevents.CreateServerResult{Server: &mcpevents.MCPServer{ID: cmd.ServerID, Name: cmd.Name, Command: cmd.Command, EnvironmentRefs: append([]mcpevents.EnvironmentReference(nil), cmd.EnvironmentRefs...)}}, nil)
+		result.Set(catalogevents.CreateServerResult{Server: &catalogevents.MCPServer{ID: cmd.ServerID, Name: cmd.Name, Command: cmd.Command, EnvironmentRefs: append([]catalogevents.EnvironmentReference(nil), cmd.EnvironmentRefs...)}}, nil)
 	})
-	subscribeMagicCommand(t, rawHub, mcpevents.TopicMCPCommandCreateCapability, mcpevents.CommandDestination, func(cmd mcpevents.CreateCapabilityCommand, result magicevent.Result) {
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMCPCommandCreateCapability, catalogevents.CommandDestination, func(cmd catalogevents.CreateCapabilityCommand, result magicevent.Result) {
 		schema := cmd.Schema.Map()
 		if cmd.CapabilityID != "cap-contract" || cmd.ServerID != "mcp-contract" || schema["type"] != "object" {
 			t.Fatalf("capability command = %+v", cmd)
 		}
-		result.Set(mcpevents.CreateCapabilityResult{Capability: &mcpmodel.Capability{ID: cmd.CapabilityID, ServerID: cmd.ServerID, Name: cmd.Name, Schema: cmd.Schema.Clone()}}, nil)
+		result.Set(catalogevents.CreateCapabilityResult{Capability: &catalogmodel.Capability{ID: cmd.CapabilityID, ServerID: cmd.ServerID, Name: cmd.Name, Schema: cmd.Schema.Clone()}}, nil)
 	})
-	subscribeMagicCommand(t, rawHub, mcpevents.TopicMCPCommandListCapabilities, mcpevents.CommandDestination, func(cmd mcpevents.ListCapabilitiesCommand, result magicevent.Result) {
-		query := cmd.Query
-		if query.ServerID != "mcp-contract" || query.Kind != "tool" {
-			t.Fatalf("capability query = %+v", query)
-		}
-		result.Set(mcpevents.ListCapabilitiesResult{Capabilities: []*mcpmodel.Capability{{ID: "cap-contract", ServerID: query.ServerID, Kind: query.Kind}}, RegistryRevision: "registry-1"}, nil)
+	workorchdeps.RegisterCatalogReadView(rawHub, stubCatalogCommandsReadView{
+		listCapabilities: func(context.Context) ([]workorchprojectioncontract.MCPCapabilityRecord, error) {
+			return []workorchprojectioncontract.MCPCapabilityRecord{
+				{ID: "cap-contract", ServerID: "mcp-contract", Kind: "tool", Name: "repo.summary"},
+				{ID: "cap-other", ServerID: "mcp-other", Kind: "resource", Name: "other"},
+			}, nil
+		},
 	})
-	subscribeMagicCommand(t, rawHub, soulevents.TopicSoulCommandValidateCapability, soulevents.CommandDestination, func(cmd soulevents.ValidateCapabilitySelectionCommand, result magicevent.Result) {
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(rawHub) })
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicSoulCommandValidateCapability, catalogevents.CommandDestination, func(cmd catalogevents.ValidateCapabilitySelectionCommand, result magicevent.Result) {
 		if cmd.SoulID != "soul-contract" || len(cmd.CapabilityRefs) != 1 || cmd.CapabilityRefs[0] != "cap-contract" {
 			t.Fatalf("validate command = %+v", cmd)
 		}
-		result.Set(soulevents.ValidateCapabilitySelectionResult{SoulID: cmd.SoulID, Validated: true}, nil)
+		result.Set(catalogevents.ValidateCapabilitySelectionResult{SoulID: cmd.SoulID, Validated: true}, nil)
 	})
 
-	if _, err := CreateSoul(ctx, rawHub, workorchmanagementcontract.SoulMutation{ID: "soul-contract", Name: "Soul Contract", SoulMD: "# soul"}); err != nil {
+	if _, err := CreateSoul(ctx, rawHub, workorchdefinitioncontract.SoulMutation{ID: "soul-contract", Name: "Soul Contract", SoulMD: "# soul"}); err != nil {
 		t.Fatalf("CreateSoul: %v", err)
 	}
-	if _, err := CreateSkill(ctx, rawHub, workorchmanagementcontract.SkillMutation{ID: "skill-contract", Name: "Skill Contract", Instruction: "Do it"}); err != nil {
+	if _, err := CreateSkill(ctx, rawHub, workorchdefinitioncontract.SkillMutation{ID: "skill-contract", Name: "Skill Contract", Instruction: "Do it"}); err != nil {
 		t.Fatalf("CreateSkill: %v", err)
 	}
-	if _, err := CreateMCPServer(ctx, rawHub, workorchmanagementcontract.MCPServerMutation{ID: "mcp-contract", Name: "MCP Contract", Command: "python3", EnvironmentRefs: map[string]string{"TOKEN": "env://MCP_TOKEN"}}); err != nil {
+	if _, err := CreateMCPServer(ctx, rawHub, workorchdefinitioncontract.MCPServerMutation{ID: "mcp-contract", Name: "MCP Contract", Command: "python3", EnvironmentRefs: map[string]string{"TOKEN": "env://MCP_TOKEN"}}); err != nil {
 		t.Fatalf("CreateMCPServer: %v", err)
 	}
-	if _, err := CreateMCPCapability(ctx, rawHub, workorchmanagementcontract.MCPCapabilityMutation{ID: "cap-contract", ServerID: "mcp-contract", Kind: "tool", Name: "repo.summary", Schema: map[string]any{"type": "object"}}); err != nil {
+	if _, err := CreateMCPCapability(ctx, rawHub, workorchdefinitioncontract.MCPCapabilityMutation{ID: "cap-contract", ServerID: "mcp-contract", Kind: "tool", Name: "repo.summary", Schema: map[string]any{"type": "object"}}); err != nil {
 		t.Fatalf("CreateMCPCapability: %v", err)
 	}
-	if _, err := ListMCPCapabilities(ctx, rawHub, contextregistrycore.MCPCapabilityQuery{ServerID: "mcp-contract", Kind: "tool"}); err != nil {
+	listedCaps, err := ListMCPCapabilities(ctx, rawHub, contextregistrycore.MCPCapabilityQuery{ServerID: "mcp-contract", Kind: "tool"})
+	if err != nil {
 		t.Fatalf("ListMCPCapabilities: %v", err)
+	}
+	if len(listedCaps) != 1 || listedCaps[0].ID != "cap-contract" {
+		t.Fatalf("filtered capabilities = %+v", listedCaps)
 	}
 	if err := ValidateSoulCapabilitySelection(ctx, rawHub, "soul-contract", nil, nil, []string{"cap-contract"}, nil, nil); err != nil {
 		t.Fatalf("ValidateSoulCapabilitySelection: %v", err)
 	}
 }
 
-func TestMCPPagedReadsRejectCursorCyclesAndRevisionDrift(t *testing.T) {
-	t.Run("capability cursor cycle", func(t *testing.T) {
-		hub := magicevent.NewHub(16)
-		call := 0
-		subscribeMagicCommand(t, hub, mcpevents.TopicMCPCommandListCapabilities, mcpevents.CommandDestination, func(_ mcpevents.ListCapabilitiesCommand, result magicevent.Result) {
-			cursors := []common.MCPCapabilityID{"cursor-a", "cursor-b", "cursor-a"}
-			result.Set(mcpevents.ListCapabilitiesResult{NextCursor: cursors[call], RegistryRevision: "registry-1"}, nil)
-			call++
-		})
-		if _, err := ListMCPCapabilities(context.Background(), hub, contextregistrycore.MCPCapabilityQuery{}); !errors.Is(err, common.ErrConflict) {
-			t.Fatalf("cursor cycle err = %v, want conflict", err)
-		}
-		if call != 3 {
-			t.Fatalf("cursor cycle calls = %d, want 3", call)
-		}
-	})
-
-	t.Run("server revision drift", func(t *testing.T) {
-		hub := magicevent.NewHub(16)
-		call := 0
-		subscribeMagicCommand(t, hub, mcpevents.TopicMCPCommandListServers, mcpevents.CommandDestination, func(_ mcpevents.ListServersCommand, result magicevent.Result) {
-			call++
-			result.Set(mcpevents.ListServersResult{NextCursor: common.MCPServerID("cursor-a"), RegistryRevision: "registry-" + string(rune('0'+call))}, nil)
-		})
-		if _, err := ListMCPServers(context.Background(), hub); !errors.Is(err, common.ErrConflict) {
-			t.Fatalf("revision drift err = %v, want conflict", err)
-		}
-		if call != 2 {
-			t.Fatalf("revision drift calls = %d, want 2", call)
-		}
-	})
+func TestListMCPCapabilitiesRejectsInvalidQueryFilter(t *testing.T) {
+	hub := magicevent.NewHub(8)
+	if _, err := ListMCPCapabilities(context.Background(), hub, contextregistrycore.MCPCapabilityQuery{Kind: "made_up"}); !errors.Is(err, common.ErrInvalidArgument) {
+		t.Fatalf("invalid kind err = %v, want ErrInvalidArgument", err)
+	}
 }
 
 func TestMCPServerViewAndDerivedEntriesUseOwnerEventHubCommand(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
 	callCount := 0
-	subscribeMagicCommand(t, rawHub, mcpevents.TopicMCPCommandGetServer, mcpevents.CommandDestination, func(cmd mcpevents.GetServerCommand, result magicevent.Result) {
+	subscribeMagicCommand(t, rawHub, catalogevents.TopicMCPCommandGetServer, catalogevents.CommandDestination, func(cmd catalogevents.GetServerCommand, result magicevent.Result) {
 		callCount++
 		if got := string(cmd.ServerID); got != "mcp-stdio" {
 			t.Fatalf("server id = %v, want mcp-stdio", got)
 		}
-		result.Set(mcpevents.GetServerResult{
-			Server: &mcpevents.MCPServer{
+		result.Set(catalogevents.GetServerResult{
+			Server: &catalogevents.MCPServer{
 				ID:                    "mcp-stdio",
 				Name:                  "stdio verification",
 				Transport:             "stdio",
 				Endpoint:              "/tmp/mcp_stdio_helper.py",
 				Command:               "python3",
 				Args:                  []string{"helper.py"},
-				EnvironmentRefs:       []mcpevents.EnvironmentReference{{Name: "TOKEN", Reference: "env://MCP_TOKEN"}},
+				EnvironmentRefs:       []catalogevents.EnvironmentReference{{Name: "TOKEN", Reference: "env://MCP_TOKEN"}},
 				Enabled:               true,
 				AllowedTools:          []string{"repo.summary"},
 				AllowedResources:      []string{"workspace://acceptance"},
@@ -331,30 +348,33 @@ func TestMCPServerViewAndDerivedEntriesUseOwnerEventHubCommand(t *testing.T) {
 }
 
 type fakeSkillHubCatalog struct {
-	global     []workorchmanagementcontract.Skill
-	workspaces map[string][]workorchmanagementcontract.Skill
+	global     []workorchdefinitioncontract.Skill
+	workspaces map[string][]workorchdefinitioncontract.Skill
 }
 
-func (f fakeSkillHubCatalog) ListGlobalSkills(context.Context) ([]workorchmanagementcontract.Skill, error) {
-	return append([]workorchmanagementcontract.Skill(nil), f.global...), nil
+func (f fakeSkillHubCatalog) ListGlobalSkills(context.Context) ([]workorchdefinitioncontract.Skill, error) {
+	return append([]workorchdefinitioncontract.Skill(nil), f.global...), nil
 }
 
-func (f fakeSkillHubCatalog) ListWorkspaceSkills(_ context.Context, workspaceID string) ([]workorchmanagementcontract.Skill, error) {
-	return append([]workorchmanagementcontract.Skill(nil), f.workspaces[workspaceID]...), nil
+func (f fakeSkillHubCatalog) ListWorkspaceSkills(_ context.Context, workspaceID string) ([]workorchdefinitioncontract.Skill, error) {
+	return append([]workorchdefinitioncontract.Skill(nil), f.workspaces[workspaceID]...), nil
 }
 
 func TestReadSkillViewFallsBackToSkillHubWhenRepositorySkillMissing(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
-	subscribeMagicCommand(t, rawHub, skillevents.TopicSkillCommandGet, skillevents.CommandDestination, func(cmd skillevents.GetSkillCommand, result magicevent.Result) {
-		if got := string(cmd.SkillID); got != "skillhub:workspace:ws-001:workspace-skill" {
-			t.Fatalf("skill id = %v", got)
-		}
-		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: common.ErrNotFound.Error(), Cause: common.ErrNotFound})
+	workorchdeps.RegisterCatalogReadView(rawHub, stubCatalogCommandsReadView{
+		getSkill: func(_ context.Context, skillID common.SkillID) (workorchprojectioncontract.SkillRecord, error) {
+			if got := string(skillID); got != "skillhub:workspace:ws-001:workspace-skill" {
+				t.Fatalf("skill id = %v", got)
+			}
+			return workorchprojectioncontract.SkillRecord{}, common.ErrNotFound
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(rawHub) })
 	ref := "skillhub:workspace:ws-001:workspace-skill"
 	catalog := fakeSkillHubCatalog{
-		workspaces: map[string][]workorchmanagementcontract.Skill{
+		workspaces: map[string][]workorchdefinitioncontract.Skill{
 			"ws-001": {{ID: ref, SourceSkillID: "workspace-skill", Source: contextregistrycore.SkillSourceSkillHub}},
 		},
 	}
@@ -371,14 +391,22 @@ func TestReadSkillViewFallsBackToSkillHubWhenRepositorySkillMissing(t *testing.T
 func TestListSkillsViewMergesRepositoryAndSkillHubSkills(t *testing.T) {
 	ctx := context.Background()
 	rawHub := magicevent.NewHub(16)
-	subscribeMagicCommand(t, rawHub, skillevents.TopicSkillCommandList, skillevents.CommandDestination, func(_ skillevents.ListSkillsCommand, result magicevent.Result) {
-		result.Set(skillevents.ListSkillsResult{
-			Skills: []*skillmodel.Skill{registrySkillFixture("repo-skill", "Repository Skill", "v1", "repository instruction")},
-		}, nil)
+	repoSkill := registrySkillFixture("repo-skill", "Repository Skill", "v1", "repository instruction")
+	workorchdeps.RegisterCatalogReadView(rawHub, stubCatalogCommandsReadView{
+		listSkills: func(context.Context) ([]workorchprojectioncontract.SkillRecord, error) {
+			return []workorchprojectioncontract.SkillRecord{{
+				ID:          repoSkill.ID,
+				Name:        repoSkill.Name,
+				Version:     repoSkill.Version,
+				Instruction: repoSkill.Instruction,
+				Provenance:  repoSkill.Provenance,
+			}}, nil
+		},
 	})
+	t.Cleanup(func() { workorchdeps.UnregisterCatalogReadView(rawHub) })
 	catalog := fakeSkillHubCatalog{
-		global: []workorchmanagementcontract.Skill{{ID: "skillhub:global:global-skill", Source: contextregistrycore.SkillSourceSkillHub}},
-		workspaces: map[string][]workorchmanagementcontract.Skill{
+		global: []workorchdefinitioncontract.Skill{{ID: "skillhub:global:global-skill", Source: contextregistrycore.SkillSourceSkillHub}},
+		workspaces: map[string][]workorchdefinitioncontract.Skill{
 			"ws-001": {{ID: "skillhub:workspace:ws-001:workspace-skill", Source: contextregistrycore.SkillSourceSkillHub}},
 		},
 	}
@@ -414,11 +442,11 @@ func subscribeMagicCommand[Command any](t *testing.T, hub magicevent.Hub, topic 
 	})
 }
 
-func registrySkillFixture(id common.SkillID, name, version, instruction string) *skillmodel.Skill {
-	item := &skillmodel.Skill{ID: id, Name: name, Version: version, Instruction: instruction}
-	item.Provenance = workorchskillcontract.Provenance{
-		Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-		ContentHash: workorchskillcontract.StableContentHash(item.Content()),
+func registrySkillFixture(id common.SkillID, name, version, instruction string) *catalogmodel.Skill {
+	item := &catalogmodel.Skill{ID: id, Name: name, Version: version, Instruction: instruction}
+	item.Provenance = workorchgovernancecontract.Provenance{
+		Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+		ContentHash: workorchgovernancecontract.StableContentHash(item.Content()),
 	}
 	return item
 }

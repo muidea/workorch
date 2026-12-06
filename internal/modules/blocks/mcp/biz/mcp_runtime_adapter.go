@@ -12,8 +12,8 @@ import (
 	"time"
 
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )

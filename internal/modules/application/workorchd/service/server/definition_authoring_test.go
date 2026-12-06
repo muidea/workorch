@@ -8,43 +8,43 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestDefinitionAuthoringHTTPRoutesUseIndependentContracts(t *testing.T) {
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 	calls := []string{}
-	view := workorchmanagementcontract.DefinitionAuthoringView{WorkspaceID: "ws", WorkspaceRevision: 2, State: "draft", InputHash: "input"}
+	view := workorchdefinitioncontract.DefinitionAuthoringView{WorkspaceID: "ws", WorkspaceRevision: 2, State: "draft", InputHash: "input"}
 	state.authoring = DefinitionAuthoringPorts{
-		Create: func(_ context.Context, backend, _ string, request workorchmanagementcontract.DefinitionAuthoringCreate) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+		Create: func(_ context.Context, backend, _ string, request workorchdefinitioncontract.DefinitionAuthoringCreate) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 			if backend != "memory" || request.RequestID != "request" || request.Input.GoalText != "目标" || request.TemplateID != "template" {
 				t.Fatalf("wrong create contract: %+v", request)
 			}
 			calls = append(calls, "create")
 			return view, nil
 		},
-		Read: func(_ context.Context, id string) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+		Read: func(_ context.Context, id string) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 			if id != "ws" {
 				t.Fatal("wrong workspace")
 			}
 			calls = append(calls, "read")
 			return view, nil
 		},
-		Save: func(_ context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringSave) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+		Save: func(_ context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringSave) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 			if id != "ws" || request.RequestID != "save-request" || request.ExpectedWorkspaceRevision != 2 || request.ExpectedInputHash != "input" || request.TemplateID != "changed" {
 				t.Fatalf("wrong save contract: %+v", request)
 			}
 			calls = append(calls, "save")
 			return view, nil
 		},
-		Compile: func(_ context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringCompile) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+		Compile: func(_ context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringCompile) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 			if id != "ws" || request.ExpectedInputHash != "input" || request.ExpectedTemplateSnapshotHash != "template-snapshot" {
 				t.Fatalf("wrong compile identity: %+v", request)
 			}
 			calls = append(calls, "compile")
 			return view, nil
 		},
-		Confirm: func(_ context.Context, id string, request workorchmanagementcontract.DefinitionAuthoringConfirm) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+		Confirm: func(_ context.Context, id string, request workorchdefinitioncontract.DefinitionAuthoringConfirm) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 			if id != "ws" || request.InputHash != "input" || request.ProposalHash != "proposal" || request.SpecificationHash != "spec" || request.DerivationPermitID != "permit" || request.ExpectedWorkspaceRevision != 2 {
 				t.Fatalf("wrong exact confirmation: %+v", request)
 			}
@@ -72,8 +72,8 @@ func TestDefinitionAuthoringHTTPRoutesUseIndependentContracts(t *testing.T) {
 	if len(calls) != 5 {
 		t.Fatalf("missing ports: %v", calls)
 	}
-	state.authoring.Confirm = func(context.Context, string, workorchmanagementcontract.DefinitionAuthoringConfirm) (workorchmanagementcontract.DefinitionAuthoringView, error) {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrConflict
+	state.authoring.Confirm = func(context.Context, string, workorchdefinitioncontract.DefinitionAuthoringConfirm) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrConflict
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/workorch/workspaces/ws/authoring/confirm", strings.NewReader(`{"inputHash":"stale"}`)))

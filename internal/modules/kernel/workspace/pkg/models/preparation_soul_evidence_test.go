@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 )
 
 func preparationSoulEvidenceFixture() WorkspacePreparationSoulEvidence {

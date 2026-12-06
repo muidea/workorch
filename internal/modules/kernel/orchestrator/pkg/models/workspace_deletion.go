@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 // WorkspaceDeletionPhase is Orchestrator-owner private deletion authority.
@@ -25,14 +25,14 @@ type WorkspaceDeletion struct {
 	WorkspaceID            common.WorkspaceID
 	DeletionID             string
 	DeletionGeneration     uint64
-	Mode                   deletioncontract.Mode
+	Mode                   runtimecontract.WorkspaceDeletionMode
 	WorkspaceIntentHash    string
 	RunDrainingRevision    uint64
 	WorkspaceRunGeneration uint64
 	QuiescingGateID        string
 	QuiescenceID           string
 	RequestHash            string
-	QuiescenceToken        *deletioncontract.WorkspaceRuntimeQuiescenceToken
+	QuiescenceToken        *runtimecontract.WorkspaceRuntimeQuiescenceToken
 	FenceID                string
 	PurgeID                string
 	Phase                  WorkspaceDeletionPhase
@@ -51,22 +51,22 @@ func CloneWorkspaceDeletion(item *WorkspaceDeletion) *WorkspaceDeletion {
 	}
 	cloned := *item
 	if item.QuiescenceToken != nil {
-		token := deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(*item.QuiescenceToken)
+		token := runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(*item.QuiescenceToken)
 		cloned.QuiescenceToken = &token
 	}
 	return &cloned
 }
 
-func (d WorkspaceDeletion) QuiescenceIntent() deletioncontract.WorkspaceRuntimeQuiescenceIntent {
-	return deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+func (d WorkspaceDeletion) QuiescenceIntent() runtimecontract.WorkspaceRuntimeQuiescenceIntent {
+	return runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: d.WorkspaceID, DeletionID: d.DeletionID, DeletionGeneration: d.DeletionGeneration,
 		DataDispositionIntent: d.Mode, WorkspaceIntentHash: d.WorkspaceIntentHash,
 		RunDrainingRevision: d.RunDrainingRevision, WorkspaceRunGeneration: d.WorkspaceRunGeneration,
 	}.Normalized()
 }
 
-func (d WorkspaceDeletion) Scope() deletioncontract.Scope {
-	return deletioncontract.Scope{
+func (d WorkspaceDeletion) Scope() runtimecontract.WorkspaceDeletionScope {
+	return runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: d.WorkspaceID, DeletionID: d.DeletionID, DeletionGeneration: d.DeletionGeneration,
 		Mode: d.Mode, QuiescenceID: d.QuiescenceID, RequestHash: d.RequestHash,
 	}.Normalize()
@@ -93,7 +93,7 @@ func (d WorkspaceDeletion) Validate() error {
 			return common.ErrInvalidArgument
 		}
 	case WorkspaceDeletionPhasePurged:
-		if d.Revision != 4 || d.QuiescenceToken == nil || d.QuiescenceToken.ValidateFor(d.QuiescenceIntent()) != nil || d.Scope().Validate() != nil || d.Mode != deletioncontract.ModePurge || strings.TrimSpace(d.FenceID) == "" || strings.TrimSpace(d.SealAckHash) == "" || strings.TrimSpace(d.PurgeID) == "" || strings.TrimSpace(d.PurgeAckHash) == "" || strings.TrimSpace(d.PurgeProofHash) == "" || strings.TrimSpace(d.PurgedAt) == "" {
+		if d.Revision != 4 || d.QuiescenceToken == nil || d.QuiescenceToken.ValidateFor(d.QuiescenceIntent()) != nil || d.Scope().Validate() != nil || d.Mode != runtimecontract.WorkspaceDeletionModePurge || strings.TrimSpace(d.FenceID) == "" || strings.TrimSpace(d.SealAckHash) == "" || strings.TrimSpace(d.PurgeID) == "" || strings.TrimSpace(d.PurgeAckHash) == "" || strings.TrimSpace(d.PurgeProofHash) == "" || strings.TrimSpace(d.PurgedAt) == "" {
 			return common.ErrInvalidArgument
 		}
 	default:

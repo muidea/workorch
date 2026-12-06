@@ -4,19 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
-	"testing"
-
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -25,11 +16,12 @@ import (
 	file "github.com/muidea/workorch/internal/pkg/repository/file"
 	memory "github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func mustRepositoryPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -464,7 +456,7 @@ func testSkillRepositoryContract(t *testing.T, factory func() repository.SkillRe
 	ctx := context.Background()
 	repo := factory()
 
-	item := &skillmodel.Skill{
+	item := &catalogmodel.Skill{
 		ID:                     common.SkillID("skill-contract"),
 		Name:                   "go service delivery",
 		Version:                "v1",
@@ -477,9 +469,9 @@ func testSkillRepositoryContract(t *testing.T, factory func() repository.SkillRe
 		RequiredCapabilityRefs: []string{"mcp-contract:tool:repo.summary"},
 		Constraints:            []string{"cite evidence"},
 	}
-	item.Provenance = workorchskillcontract.Provenance{
-		Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-		ContentHash: workorchskillcontract.StableContentHash(item.Content()),
+	item.Provenance = workorchgovernancecontract.Provenance{
+		Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+		ContentHash: workorchgovernancecontract.StableContentHash(item.Content()),
 	}
 	if err := repo.Create(ctx, item); err != nil {
 		t.Fatalf("create skill: %v", err)
@@ -503,11 +495,11 @@ func testSkillRepositoryContract(t *testing.T, factory func() repository.SkillRe
 	if fresh.RequiredCapabilityRefs[0] != "mcp-contract:tool:repo.summary" {
 		t.Fatalf("skill clone isolation failed, requiredCapabilityRefs = %+v", fresh.RequiredCapabilityRefs)
 	}
-	if !workorchskillcontract.SameProvenance(fresh.Provenance, item.Provenance) {
+	if !workorchgovernancecontract.SameProvenance(fresh.Provenance, item.Provenance) {
 		t.Fatalf("skill provenance = %+v, want %+v", fresh.Provenance, item.Provenance)
 	}
 	fresh.Description = "updated skill"
-	fresh.Provenance.ContentHash = workorchskillcontract.StableContentHash(fresh.Content())
+	fresh.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(fresh.Content())
 	if err := repo.Update(ctx, fresh); err != nil {
 		t.Fatalf("update skill: %v", err)
 	}
@@ -515,7 +507,7 @@ func testSkillRepositoryContract(t *testing.T, factory func() repository.SkillRe
 	if err != nil {
 		t.Fatalf("list skills: %v", err)
 	}
-	if len(list) != 1 || list[0].Description != "updated skill" || list[0].Provenance.ContentHash != workorchskillcontract.StableContentHash(list[0].Content()) {
+	if len(list) != 1 || list[0].Description != "updated skill" || list[0].Provenance.ContentHash != workorchgovernancecontract.StableContentHash(list[0].Content()) {
 		t.Fatalf("skills = %+v, want updated skill", list)
 	}
 	if _, err := repo.Get(ctx, common.SkillID("missing")); !errors.Is(err, common.ErrNotFound) {
@@ -530,9 +522,9 @@ func testMCPRegistryRepositoryContract(t *testing.T, repo repository.MCPRegistry
 	if err != nil || initial.Revision != 0 || len(initial.Servers) != 0 || len(initial.Capabilities) != 0 {
 		t.Fatalf("initial registry = %+v, err=%v", initial, err)
 	}
-	server := &mcpmodel.Server{ID: "mcp-aggregate", Name: "aggregate", Env: map[string]string{"TOKEN": "env://TOKEN"}}
-	capability := &mcpmodel.Capability{ID: "cap-aggregate", ServerID: server.ID, Kind: "tool", Name: "read", Tags: []string{"safe"}}
-	first := &mcpmodel.RegistrySnapshot{Revision: 1, Servers: []*mcpmodel.Server{server}, Capabilities: []*mcpmodel.Capability{capability}}
+	server := &catalogmodel.Server{ID: "mcp-aggregate", Name: "aggregate", Env: map[string]string{"TOKEN": "env://TOKEN"}}
+	capability := &catalogmodel.Capability{ID: "cap-aggregate", ServerID: server.ID, Kind: "tool", Name: "read", Tags: []string{"safe"}}
+	first := &catalogmodel.RegistrySnapshot{Revision: 1, Servers: []*catalogmodel.Server{server}, Capabilities: []*catalogmodel.Capability{capability}}
 	if err := repo.Commit(ctx, 0, first); err != nil {
 		t.Fatalf("first Commit: %v", err)
 	}
@@ -542,7 +534,7 @@ func testMCPRegistryRepositoryContract(t *testing.T, repo repository.MCPRegistry
 	if err != nil || loaded.Servers[0].Env["TOKEN"] != "env://TOKEN" || loaded.Capabilities[0].Tags[0] != "safe" {
 		t.Fatalf("detached Load = %+v, err=%v", loaded, err)
 	}
-	stale := mcpmodel.CloneRegistrySnapshot(loaded)
+	stale := catalogmodel.CloneRegistrySnapshot(loaded)
 	stale.Revision = 1
 	if err := repo.Commit(ctx, 0, stale); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("stale Commit err = %v, want conflict", err)
@@ -564,7 +556,7 @@ func testMCPServerRepositoryContract(t *testing.T, factory func() repository.MCP
 	ctx := context.Background()
 	repo := factory()
 
-	item := &mcpmodel.Server{
+	item := &catalogmodel.Server{
 		ID:                    common.MCPServerID("mcp-contract"),
 		Name:                  "repo context",
 		Transport:             "stdio",
@@ -620,7 +612,7 @@ func testMCPCapabilityRepositoryContract(t *testing.T, factory func() repository
 	ctx := context.Background()
 	repo := factory()
 
-	item := &mcpmodel.Capability{
+	item := &catalogmodel.Capability{
 		ID:             common.MCPCapabilityID("mcp-contract:tool:repo.summary"),
 		ServerID:       common.MCPServerID("mcp-contract"),
 		Kind:           "tool",
@@ -637,7 +629,7 @@ func testMCPCapabilityRepositoryContract(t *testing.T, factory func() repository
 		Schema:         mustRepositoryPayload(t, map[string]any{"type": "object"}),
 		Enabled:        true,
 		ApprovalPolicy: "operator",
-		Source:         mcpmodel.CapabilitySourceUser,
+		Source:         catalogmodel.CapabilitySourceUser,
 		SourceRef:      "contract-test",
 		Revision:       1,
 	}
@@ -695,10 +687,10 @@ func testResultRepositoryContract(t *testing.T, factory func() repository.Result
 		SourceRef:    "step-contract",
 		EvidenceRefs: []string{"step-contract", "validation-contract"},
 		ArtifactRefs: []common.ArtifactID{common.ArtifactID("artifact-contract")},
-		DoDAssessment: workorchresultcontract.DoDAssessment{
+		DoDAssessment: orchestratormodel.DoDAssessment{
 			Satisfied: true,
 			Summary:   "Run completed with evidence-backed result.",
-			Items: []workorchresultcontract.DoDAssessmentItem{
+			Items: []orchestratormodel.DoDAssessmentItem{
 				{
 					Item:         "validation passes",
 					State:        "satisfied",
@@ -1012,7 +1004,7 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 	if fieldCount != 1 || fresh.PayloadRef != "" {
 		t.Fatalf("event record summary/ref = %+v/%q, want inline current representation", fresh.PayloadSummary, fresh.PayloadRef)
 	}
-	byRun, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: first.RunID})
+	byRun, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: first.RunID})
 	if err != nil {
 		t.Fatalf("list events by run: %v", err)
 	}
@@ -1022,7 +1014,7 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 	if len(byRun[0].Payload.Fields) != 0 {
 		t.Fatalf("run events payload = %+v, want lightweight list result without payload", byRun[0].Payload)
 	}
-	byRunWithPayload, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: first.RunID, IncludePayload: true})
+	byRunWithPayload, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: first.RunID, IncludePayload: true})
 	if err != nil {
 		t.Fatalf("list events by run with payload: %v", err)
 	}
@@ -1033,21 +1025,21 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 	if state != "running" {
 		t.Fatalf("run events with payload = %+v, want hydrated payload", byRunWithPayload)
 	}
-	byTopic, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{Topic: second.Topic})
+	byTopic, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{Topic: second.Topic})
 	if err != nil {
 		t.Fatalf("list events by topic: %v", err)
 	}
 	if len(byTopic) != 2 || byTopic[0].ID != second.ID || byTopic[1].ID != third.ID {
 		t.Fatalf("topic events = %+v, want second and third", byTopic)
 	}
-	afterCursor, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: first.RunID, CursorAfterID: first.ID, Limit: 1})
+	afterCursor, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: first.RunID, CursorAfterID: first.ID, Limit: 1})
 	if err != nil {
 		t.Fatalf("list events after cursor: %v", err)
 	}
 	if len(afterCursor) != 1 || afterCursor[0].ID != second.ID {
 		t.Fatalf("cursor events = %+v, want second", afterCursor)
 	}
-	latest, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: first.RunID, Limit: 2})
+	latest, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: first.RunID, Limit: 2})
 	if err != nil {
 		t.Fatalf("list latest events: %v", err)
 	}
@@ -1075,7 +1067,7 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 			t.Fatalf("append time-range event: %v", err)
 		}
 	}
-	timeRange, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{
+	timeRange, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID: "ws-time-range", SubjectType: "time-range",
 		OccurredAfter: "2026-04-28T00:00:00.25Z", OccurredBefore: "2026-04-28T00:00:00.75Z",
 	})
@@ -1091,7 +1083,7 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 			t.Fatalf("append OccurredAt %q error = %v, want invalid argument", occurredAt, err)
 		}
 	}
-	for _, invalid := range []workorchquerycontract.EventRecordQuery{
+	for _, invalid := range []workorchprojectioncontract.EventRecordQuery{
 		{OccurredAfter: "invalid"},
 		{OccurredAfter: "2026-04-28T01:00:00Z", OccurredBefore: "2026-04-28T00:00:00Z"},
 	} {
@@ -1115,14 +1107,14 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 			t.Fatalf("append revision-ordered event: %v", err)
 		}
 	}
-	revisionOrdered, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{WorkspaceID: "ws-revision-order", SubjectType: "revision-order"})
+	revisionOrdered, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-revision-order", SubjectType: "revision-order"})
 	if err != nil {
 		t.Fatalf("list revision-ordered events: %v", err)
 	}
 	if len(revisionOrdered) != 2 || revisionOrdered[0].ID != "event-revision-1" || revisionOrdered[1].ID != "event-revision-2" {
 		t.Fatalf("revision-ordered events = %+v, want revision order despite clock skew", revisionOrdered)
 	}
-	afterRevisionCursor, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{
+	afterRevisionCursor, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID: "ws-revision-order", SubjectType: "revision-order", CursorAfterID: "event-revision-1", Limit: 1,
 	})
 	if err != nil || len(afterRevisionCursor) != 1 || afterRevisionCursor[0].ID != "event-revision-2" {
@@ -1152,11 +1144,11 @@ func testEventRecordRepositoryContract(t *testing.T, factory func() repository.E
 			t.Fatalf("append stream-position event: %v", err)
 		}
 	}
-	positionOrdered, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{SubjectType: "stream-position"})
+	positionOrdered, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{SubjectType: "stream-position"})
 	if err != nil || len(positionOrdered) != 2 || positionOrdered[0].ID != "event-position-1" || positionOrdered[1].ID != "event-position-2" {
 		t.Fatalf("position-ordered events = %+v err=%v", positionOrdered, err)
 	}
-	afterPositionCursor, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{SubjectType: "stream-position", CursorAfterID: "event-position-1", Limit: 1})
+	afterPositionCursor, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{SubjectType: "stream-position", CursorAfterID: "event-position-1", Limit: 1})
 	if err != nil || len(afterPositionCursor) != 1 || afterPositionCursor[0].ID != "event-position-2" {
 		t.Fatalf("position cursor events = %+v err=%v", afterPositionCursor, err)
 	}
@@ -1182,7 +1174,7 @@ func testMemoryItemRepositoryContract(t *testing.T, factory func() repository.Me
 	ctx := context.Background()
 	repo := factory()
 
-	item := &memorymodel.MemoryItem{
+	item := &catalogmodel.MemoryItem{
 		ID:                  common.MemoryID("memory-contract"),
 		WorkspaceID:         common.WorkspaceID("ws-contract"),
 		RunID:               common.RunID("run-contract"),
@@ -1240,7 +1232,7 @@ func testMemoryItemRepositoryContract(t *testing.T, factory func() repository.Me
 		t.Fatalf("workspace memory = %+v, want updated item", list)
 	}
 
-	search, err := repo.Search(ctx, workorchquerycontract.MemorySearchQuery{
+	search, err := repo.Search(ctx, workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: item.WorkspaceID,
 		Query:       "verification",
 		Tags:        []string{"local"},
@@ -1253,7 +1245,7 @@ func testMemoryItemRepositoryContract(t *testing.T, factory func() repository.Me
 	if len(search) != 1 || search[0].ID != item.ID {
 		t.Fatalf("search memory = %+v, want %q", search, item.ID)
 	}
-	vectorSearch, err := repo.Search(ctx, workorchquerycontract.MemorySearchQuery{
+	vectorSearch, err := repo.Search(ctx, workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: item.WorkspaceID,
 		Vector:      []float64{0, 1, 0},
 		MinScore:    0.8,
@@ -1269,7 +1261,7 @@ func testMemoryItemRepositoryContract(t *testing.T, factory func() repository.Me
 	if _, err := repo.Get(ctx, common.MemoryID("missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("get missing memory err = %v, want not found", err)
 	}
-	if err := repo.Update(ctx, &memorymodel.MemoryItem{ID: common.MemoryID("missing")}); !errors.Is(err, common.ErrNotFound) {
+	if err := repo.Update(ctx, &catalogmodel.MemoryItem{ID: common.MemoryID("missing")}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("update missing memory err = %v, want not found", err)
 	}
 }
@@ -1279,7 +1271,7 @@ func testMemoryRecallTraceRepositoryContract(t *testing.T, factory func() reposi
 	ctx := context.Background()
 	repo := factory()
 
-	item := &memorymodel.MemoryRecallTrace{
+	item := &catalogmodel.MemoryRecallTrace{
 		ID:                     common.MemoryRecallTraceID("memory-recall-contract"),
 		WorkspaceID:            common.WorkspaceID("ws-contract"),
 		RunID:                  common.RunID("run-contract"),
@@ -1303,7 +1295,7 @@ func testMemoryRecallTraceRepositoryContract(t *testing.T, factory func() reposi
 		SelectedMemoryIDs:      []common.MemoryID{common.MemoryID("memory-contract")},
 		ExcludedMemoryIDs:      []common.MemoryID{common.MemoryID("memory-other")},
 		TypeQuota:              map[string]int{"run_summary": 1},
-		SelectionScores: []workorchmemorycontract.RecallSelectionScore{
+		SelectionScores: []workorchgovernancecontract.RecallSelectionScore{
 			{
 				ID:     common.MemoryID("memory-contract"),
 				Score:  100,
@@ -1311,17 +1303,17 @@ func testMemoryRecallTraceRepositoryContract(t *testing.T, factory func() reposi
 			},
 			{ID: common.MemoryID("memory-other"), Score: 10, Reason: "excluded_type_quota"},
 		},
-		ContextBudget: workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 15, EstimatedTokens: 4},
-		SemanticRecall: &workorchmemorycontract.RecallSelectionEvidence{
+		ContextBudget: workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 15, EstimatedTokens: 4},
+		SemanticRecall: &workorchgovernancecontract.RecallSelectionEvidence{
 			Policy: "semantic_vector_search", Status: "selected",
 			CandidateMemoryIDs: []common.MemoryID{"memory-contract"}, SelectedMemoryIDs: []common.MemoryID{"memory-contract"},
-			SelectionScores:    []workorchmemorycontract.RecallSelectionScore{{ID: "memory-contract", Score: 100, Reason: "selected_within_context_budget"}},
-			RetrievedMemoryIDs: []common.MemoryID{"memory-contract"}, RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: "memory-contract", Summary: "contract memory"}},
-			ContextBudget: workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 15, EstimatedTokens: 4},
+			SelectionScores:    []workorchgovernancecontract.RecallSelectionScore{{ID: "memory-contract", Score: 100, Reason: "selected_within_context_budget"}},
+			RetrievedMemoryIDs: []common.MemoryID{"memory-contract"}, RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "memory-contract", Summary: "contract memory"}},
+			ContextBudget: workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 15, EstimatedTokens: 4},
 		},
 		FallbackFrom:       "semantic_vector_search",
 		RetrievedMemoryIDs: []common.MemoryID{common.MemoryID("memory-contract")},
-		RetrievedMemoryHits: []workorchmemorycontract.RecallHit{
+		RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{
 			{
 				ID:              common.MemoryID("memory-contract"),
 				Summary:         "contract memory",
@@ -1372,35 +1364,35 @@ func testMemoryRecallTraceRepositoryContract(t *testing.T, factory func() reposi
 	if err := repo.Upsert(ctx, fresh); err != nil {
 		t.Fatalf("upsert memory recall trace: %v", err)
 	}
-	byRun, err := repo.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{RunID: item.RunID})
+	byRun, err := repo.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{RunID: item.RunID})
 	if err != nil {
 		t.Fatalf("list memory recall by run: %v", err)
 	}
 	if len(byRun) != 1 || byRun[0].Source != "step_input" {
 		t.Fatalf("memory recall by run = %+v, want updated trace", byRun)
 	}
-	byStage, err := repo.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, Stage: "execution", Source: "step_input", Status: "degraded"})
+	byStage, err := repo.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, Stage: "execution", Source: "step_input", Status: "degraded"})
 	if err != nil {
 		t.Fatalf("list memory recall by stage/source/status: %v", err)
 	}
 	if len(byStage) != 1 || byStage[0].Reason != "provider unavailable" {
 		t.Fatalf("memory recall by stage = %+v, want degraded trace", byStage)
 	}
-	second := memorymodel.CloneMemoryRecallTrace(fresh)
+	second := catalogmodel.CloneMemoryRecallTrace(fresh)
 	second.ID = "memory-recall-contract-2"
 	second.OccurredAt = "2026-05-04T00:00:01Z"
 	if err := repo.Create(ctx, second); err != nil {
 		t.Fatalf("create second memory recall trace: %v", err)
 	}
-	firstPage, err := repo.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, Limit: 1})
+	firstPage, err := repo.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, Limit: 1})
 	if err != nil || len(firstPage) != 1 || firstPage[0].ID != item.ID {
 		t.Fatalf("first recall page = %+v, err=%v", firstPage, err)
 	}
-	secondPage, err := repo.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, CursorAfterID: item.ID, Limit: 1})
+	secondPage, err := repo.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, CursorAfterID: item.ID, Limit: 1})
 	if err != nil || len(secondPage) != 1 || secondPage[0].ID != second.ID {
 		t.Fatalf("second recall page = %+v, err=%v", secondPage, err)
 	}
-	if _, err := repo.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, CursorAfterID: "missing", Limit: 1}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := repo.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{WorkspaceID: item.WorkspaceID, CursorAfterID: "missing", Limit: 1}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("unknown recall cursor error = %v, want invalid argument", err)
 	}
 
@@ -1471,7 +1463,7 @@ func testAutoGovernanceTraceRepositoryContract(t *testing.T, factory func() repo
 	if err := repo.Upsert(ctx, fresh); err != nil {
 		t.Fatalf("upsert auto governance trace: %v", err)
 	}
-	byStatus, err := repo.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	byStatus, err := repo.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: item.WorkspaceID,
 		RunID:       item.RunID,
 		ItemType:    "approval",
@@ -1526,7 +1518,7 @@ func testSoulRepositoryContract(t *testing.T, factory func() repository.SoulRepo
 	ctx := context.Background()
 	repo := factory()
 
-	item := &soulmodel.Soul{
+	item := &catalogmodel.Soul{
 		ID:                          common.SoulID("soul-contract"),
 		Name:                        "engineering delivery",
 		Description:                 "drives engineering delivery",
@@ -1586,7 +1578,7 @@ func testSoulRepositoryContract(t *testing.T, factory func() repository.SoulRepo
 	if _, err := repo.Get(ctx, common.SoulID("missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("get missing soul err = %v, want not found", err)
 	}
-	if err := repo.Update(ctx, &soulmodel.Soul{ID: common.SoulID("missing")}); !errors.Is(err, common.ErrNotFound) {
+	if err := repo.Update(ctx, &catalogmodel.Soul{ID: common.SoulID("missing")}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("update missing soul err = %v, want not found", err)
 	}
 	if err := repo.Delete(ctx, item.ID); err != nil {
@@ -3036,7 +3028,7 @@ func testDecisionTicketRepositoryContract(t *testing.T, factory func() repositor
 	ctx := context.Background()
 	repo := factory()
 
-	item := &decisionmodel.Ticket{
+	item := &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-contract"),
 		WorkspaceID: common.WorkspaceID("ws-contract"),
 		RunID:       common.RunID("run-contract"),
@@ -3068,7 +3060,7 @@ func testDecisionTicketRepositoryContract(t *testing.T, factory func() repositor
 		t.Fatalf("ticket state = %q, want resolved", updated.State)
 	}
 
-	second := &decisionmodel.Ticket{
+	second := &governancemodel.Ticket{
 		ID:          common.TicketID("ticket-contract-2"),
 		WorkspaceID: common.WorkspaceID("ws-contract"),
 		RunID:       common.RunID("run-contract-2"),
@@ -3108,7 +3100,7 @@ func testDecisionTicketRepositoryContract(t *testing.T, factory func() repositor
 	if _, err := repo.Get(ctx, common.TicketID("missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing get err = %v, want not found", err)
 	}
-	if err := repo.Update(ctx, &decisionmodel.Ticket{ID: common.TicketID("missing")}); !errors.Is(err, common.ErrNotFound) {
+	if err := repo.Update(ctx, &governancemodel.Ticket{ID: common.TicketID("missing")}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing update err = %v, want not found", err)
 	}
 }
@@ -3118,7 +3110,7 @@ func testDecisionResolutionRepositoryContract(t *testing.T, factory func() repos
 	ctx := context.Background()
 	repo := factory()
 
-	item := &decisionmodel.Resolution{
+	item := &governancemodel.Resolution{
 		ID:                 common.ResolutionID("resolution-contract"),
 		TicketID:           common.TicketID("ticket-contract"),
 		Type:               "provide_missing_info",
@@ -3165,7 +3157,7 @@ func testApprovalRepositoryContract(t *testing.T, factory func() repository.Appr
 	ctx := context.Background()
 	repo := factory()
 
-	item := &approvalmodel.Approval{
+	item := &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-contract"),
 		WorkspaceID: common.WorkspaceID("ws-contract"),
 		RunID:       common.RunID("run-contract"),
@@ -3210,7 +3202,7 @@ func testApprovalRepositoryContract(t *testing.T, factory func() repository.Appr
 		t.Fatalf("approval state/action/context = %q/%q/%+v, want approved with original action/context", updated.State, updated.Action, updated.Context)
 	}
 
-	second := &approvalmodel.Approval{
+	second := &governancemodel.Approval{
 		ID:          common.ApprovalID("approval-contract-2"),
 		WorkspaceID: common.WorkspaceID("ws-contract"),
 		RunID:       common.RunID("run-contract-2"),
@@ -3250,7 +3242,7 @@ func testApprovalRepositoryContract(t *testing.T, factory func() repository.Appr
 	if _, err := repo.Get(ctx, common.ApprovalID("missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing get err = %v, want not found", err)
 	}
-	if err := repo.Update(ctx, &approvalmodel.Approval{
+	if err := repo.Update(ctx, &governancemodel.Approval{
 		ID: common.ApprovalID("missing"), WorkspaceID: item.WorkspaceID, RunID: item.RunID,
 	}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing update err = %v, want not found", err)
@@ -3286,7 +3278,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	skillID := common.SkillID("skill-bundle-contract")
 	mcpServerID := common.MCPServerID("mcp-bundle-contract")
 
-	soul := &soulmodel.Soul{
+	soul := &catalogmodel.Soul{
 		ID:                   soulID,
 		Name:                 "bundle soul",
 		SoulMD:               "# Evidence Soul\n\nPlan and cite evidence.\n",
@@ -3301,7 +3293,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate soul create err = %v, want conflict", err)
 	}
 
-	memoryItem := &memorymodel.MemoryItem{
+	memoryItem := &catalogmodel.MemoryItem{
 		ID:                  memoryID,
 		WorkspaceID:         workspaceID,
 		RunID:               runID,
@@ -3323,7 +3315,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate memory item create err = %v, want conflict", err)
 	}
 
-	memoryRecallTrace := &memorymodel.MemoryRecallTrace{
+	memoryRecallTrace := &catalogmodel.MemoryRecallTrace{
 		ID:                 memoryRecallTraceID,
 		WorkspaceID:        workspaceID,
 		RunID:              runID,
@@ -3333,7 +3325,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		Policy:             "semantic_vector_search",
 		Status:             "selected",
 		RetrievedMemoryIDs: []common.MemoryID{memoryID},
-		RetrievedMemoryHits: []workorchmemorycontract.RecallHit{
+		RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{
 			{ID: memoryID, Summary: "bundle run summary", VectorScore: 0.99, VectorDimension: 3},
 		},
 		OccurredAt:  "2026-05-04T00:00:00Z",
@@ -3374,7 +3366,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate auto governance trace create err = %v, want conflict", err)
 	}
 
-	skill := &skillmodel.Skill{
+	skill := &catalogmodel.Skill{
 		ID:                    skillID,
 		Name:                  "bundle skill",
 		Version:               "v1",
@@ -3388,7 +3380,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate skill create err = %v, want conflict", err)
 	}
 
-	mcpServer := &mcpmodel.Server{
+	mcpServer := &catalogmodel.Server{
 		ID:             mcpServerID,
 		Name:           "bundle mcp",
 		Transport:      "stdio",
@@ -3404,7 +3396,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	if err := bundle.mcpServers.Create(ctx, mcpServer); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("duplicate mcp server create err = %v, want conflict", err)
 	}
-	mcpCapability := &mcpmodel.Capability{
+	mcpCapability := &catalogmodel.Capability{
 		ID:          common.MCPCapabilityID("mcp-bundle-contract:tool:repo.summary"),
 		ServerID:    mcpServerID,
 		Kind:        "tool",
@@ -3704,7 +3696,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate event record append err = %v, want conflict", err)
 	}
 
-	ticket := &decisionmodel.Ticket{
+	ticket := &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -3723,7 +3715,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("update ticket: %v", err)
 	}
 
-	resolution := &decisionmodel.Resolution{
+	resolution := &governancemodel.Resolution{
 		ID:       resolutionID,
 		TicketID: ticketID,
 		Type:     "provide_missing_info",
@@ -3736,7 +3728,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate resolution create err = %v, want conflict", err)
 	}
 
-	approval := &approvalmodel.Approval{
+	approval := &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: workspaceID,
 		RunID:       runID,
@@ -3776,7 +3768,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("reloaded soul = %+v, want bundle soul", reloadedSoul)
 	}
 
-	reloadedMemory, err := reloaded.memoryItems.Search(ctx, workorchquerycontract.MemorySearchQuery{
+	reloadedMemory, err := reloaded.memoryItems.Search(ctx, workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: workspaceID,
 		Query:       "summary",
 		Tags:        []string{"bundle"},
@@ -3788,7 +3780,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	if len(reloadedMemory) != 1 || reloadedMemory[0].ID != memoryID {
 		t.Fatalf("reloaded memory = %+v, want %q", reloadedMemory, memoryID)
 	}
-	reloadedVectorMemory, err := reloaded.memoryItems.Search(ctx, workorchquerycontract.MemorySearchQuery{
+	reloadedVectorMemory, err := reloaded.memoryItems.Search(ctx, workorchprojectioncontract.MemorySearchQuery{
 		WorkspaceID: workspaceID,
 		Vector:      []float64{1, 0, 0},
 		MinScore:    0.99,
@@ -3803,7 +3795,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		reloadedVectorMemory[0].VectorScore < 0.99 {
 		t.Fatalf("reloaded vector memory = %+v, want preserved vector metadata", reloadedVectorMemory)
 	}
-	reloadedRecallTraces, err := reloaded.memoryRecallTraces.List(ctx, workorchquerycontract.MemoryRecallTraceQuery{
+	reloadedRecallTraces, err := reloaded.memoryRecallTraces.List(ctx, workorchprojectioncontract.MemoryRecallTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		Stage:       "planning",
@@ -3820,7 +3812,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("reloaded memory recall traces = %+v, want %q -> %q", reloadedRecallTraces, memoryRecallTraceID, memoryID)
 	}
 
-	reloadedAutoGovernanceTraces, err := reloaded.autoGovernanceTraces.List(ctx, workorchquerycontract.AutoGovernanceTraceQuery{
+	reloadedAutoGovernanceTraces, err := reloaded.autoGovernanceTraces.List(ctx, workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: workspaceID,
 		RunID:       runID,
 		ItemType:    "approval",
@@ -4045,14 +4037,14 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("reloaded artifacts = %+v, want %q with metadata", reloadedArtifacts, artifactID)
 	}
 
-	reloadedEvents, err := reloaded.eventRecords.List(ctx, workorchquerycontract.EventRecordQuery{RunID: runID})
+	reloadedEvents, err := reloaded.eventRecords.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: runID})
 	if err != nil {
 		t.Fatalf("reload event records by run: %v", err)
 	}
 	if len(reloadedEvents) != 1 || reloadedEvents[0].ID != eventRecordID || len(reloadedEvents[0].Payload.Fields) != 0 {
 		t.Fatalf("reloaded event records = %+v, want %q", reloadedEvents, eventRecordID)
 	}
-	reloadedEventsWithPayload, err := reloaded.eventRecords.List(ctx, workorchquerycontract.EventRecordQuery{RunID: runID, IncludePayload: true})
+	reloadedEventsWithPayload, err := reloaded.eventRecords.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: runID, IncludePayload: true})
 	if err != nil {
 		t.Fatalf("reload event records by run with payload: %v", err)
 	}

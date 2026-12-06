@@ -3,7 +3,7 @@ package readmodelprojection
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func projectResultView(item projectioncontract.Result) projectioncontract.Result {
@@ -28,11 +28,11 @@ func projectResultView(item projectioncontract.Result) projectioncontract.Result
 	}
 }
 
-func cloneResultViewSummary(item *workorchresultcontract.ResultSummary) *workorchresultcontract.ResultSummary {
+func cloneResultViewSummary(item *workorchruntimecontract.ResultSummary) *workorchruntimecontract.ResultSummary {
 	if item == nil {
 		return nil
 	}
-	ret := &workorchresultcontract.ResultSummary{
+	ret := &workorchruntimecontract.ResultSummary{
 		GoalOutcome:           item.GoalOutcome,
 		ImplementationSummary: item.ImplementationSummary,
 		VerificationSummary:   item.VerificationSummary,
@@ -44,7 +44,7 @@ func cloneResultViewSummary(item *workorchresultcontract.ResultSummary) *workorc
 		Diagnostics:           item.Diagnostics.Clone(),
 	}
 	if len(item.DoDItems) > 0 {
-		ret.DoDItems = make([]workorchresultcontract.DoDAssessmentItem, 0, len(item.DoDItems))
+		ret.DoDItems = make([]workorchruntimecontract.DoDAssessmentItem, 0, len(item.DoDItems))
 		for _, dodItem := range item.DoDItems {
 			ret.DoDItems = append(ret.DoDItems, cloneResultViewDoDAssessmentItem(dodItem))
 		}
@@ -52,11 +52,11 @@ func cloneResultViewSummary(item *workorchresultcontract.ResultSummary) *workorc
 	return ret
 }
 
-func cloneResultViewDoDAssessment(item *workorchresultcontract.DoDAssessment) *workorchresultcontract.DoDAssessment {
+func cloneResultViewDoDAssessment(item *workorchruntimecontract.DoDAssessment) *workorchruntimecontract.DoDAssessment {
 	if item == nil {
 		return nil
 	}
-	ret := &workorchresultcontract.DoDAssessment{
+	ret := &workorchruntimecontract.DoDAssessment{
 		Satisfied:            item.Satisfied,
 		Summary:              item.Summary,
 		GoalCoverage:         cloneResultViewDoDCoverage(item.GoalCoverage),
@@ -64,7 +64,7 @@ func cloneResultViewDoDAssessment(item *workorchresultcontract.DoDAssessment) *w
 		DeliverableCoverage:  cloneResultViewDoDCoverage(item.DeliverableCoverage),
 	}
 	if len(item.Items) > 0 {
-		ret.Items = make([]workorchresultcontract.DoDAssessmentItem, 0, len(item.Items))
+		ret.Items = make([]workorchruntimecontract.DoDAssessmentItem, 0, len(item.Items))
 		for _, assessmentItem := range item.Items {
 			ret.Items = append(ret.Items, cloneResultViewDoDAssessmentItem(assessmentItem))
 		}
@@ -72,21 +72,21 @@ func cloneResultViewDoDAssessment(item *workorchresultcontract.DoDAssessment) *w
 	return ret
 }
 
-func cloneResultViewDoDAssessmentItem(item workorchresultcontract.DoDAssessmentItem) workorchresultcontract.DoDAssessmentItem {
+func cloneResultViewDoDAssessmentItem(item workorchruntimecontract.DoDAssessmentItem) workorchruntimecontract.DoDAssessmentItem {
 	item.EvidenceRefs = cloneReadModelStringSlice(item.EvidenceRefs)
 	return item
 }
 
-func cloneResultViewDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultcontract.DoDCoverage {
+func cloneResultViewDoDCoverage(item *workorchruntimecontract.DoDCoverage) *workorchruntimecontract.DoDCoverage {
 	if item == nil {
 		return nil
 	}
-	ret := &workorchresultcontract.DoDCoverage{
+	ret := &workorchruntimecontract.DoDCoverage{
 		Satisfied: item.Satisfied,
 		Summary:   item.Summary,
 	}
 	if len(item.Items) > 0 {
-		ret.Items = make([]workorchresultcontract.DoDCoverageItem, 0, len(item.Items))
+		ret.Items = make([]workorchruntimecontract.DoDCoverageItem, 0, len(item.Items))
 		for _, coverageItem := range item.Items {
 			coverageItem.EvidenceRefs = cloneReadModelStringSlice(coverageItem.EvidenceRefs)
 			coverageItem.ArtifactRefs = append([]common.ArtifactID(nil), coverageItem.ArtifactRefs...)

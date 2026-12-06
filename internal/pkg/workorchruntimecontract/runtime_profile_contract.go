@@ -24,7 +24,7 @@ type RuntimeProfileContract struct {
 // CloneRuntimeProfileContracts copies archived declarations without applying
 // today's normalization, defaults or deduplication rules.
 func CloneRuntimeProfileContracts(values []RuntimeProfileContract) []RuntimeProfileContract {
-	return cloneRuntimeStateRawSlice(values, cloneRuntimeProfileContractRaw)
+	return cloneRuntimeStateRawSlice(values, genCloneRuntimeProfileContract)
 }
 
 // RuntimeBootstrapRecipe is declarative input for an activation adapter. The

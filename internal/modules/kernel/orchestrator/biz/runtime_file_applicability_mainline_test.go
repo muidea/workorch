@@ -122,8 +122,11 @@ func TestRuntimeFileMutationApplicabilityPairsActualReceiptAndSM2(t *testing.T) 
 	if err != nil || !changed {
 		t.Fatalf("real owner query/SM-2 handoff: %v", err)
 	}
-	if len(updated.Facts.EvidenceApplicabilityObservations) != 1 || !reflect.DeepEqual(updated.Facts.EvidenceApplicabilityObservations[0].CurrentDependencies, &fact.ApplicabilityDependencies.OwnerRevisionSet) || !reflect.DeepEqual(updated.OperationReceipts, original.OperationReceipts) || !reflect.DeepEqual(updated.Facts.Evidence, original.Facts.Evidence) || !reflect.DeepEqual(updated.ExecutionBudget, original.ExecutionBudget) {
+	if len(updated.Facts.EvidenceApplicabilityObservations) != 1 || len(updated.Facts.EvidenceApplicabilityDependencyPool) != 1 || !reflect.DeepEqual(updated.OperationReceipts, original.OperationReceipts) || !reflect.DeepEqual(updated.Facts.Evidence, original.Facts.Evidence) || !reflect.DeepEqual(updated.ExecutionBudget, original.ExecutionBudget) {
 		t.Fatal("observation changed original receipt/effect/budget or invented postcondition")
+	}
+	if resolvedDeps, err := runtimecontract.ResolveRuntimeEvidenceApplicabilityDependencies(updated.Facts.EvidenceApplicabilityDependencyPool, updated.Facts.EvidenceApplicabilityObservations[0]); err != nil || !reflect.DeepEqual(resolvedDeps, &fact.ApplicabilityDependencies.OwnerRevisionSet) {
+		t.Fatalf("unexpected resolved applicability dependencies: err=%v deps=%#v", err, resolvedDeps)
 	}
 	if _, required, err := runtimeNextEvidenceApplicabilityRequestForTest(updated); err != nil || required {
 		t.Fatalf("same revision repeated owner query: %v", err)
@@ -190,7 +193,7 @@ func TestRuntimeFileMutationApplicabilityPairsActualReceiptAndSM2(t *testing.T) 
 				if err != nil || changed == afterCAS || repository.saves != saves+1 || len(result.Facts.EvidenceApplicabilityObservations) != 1 {
 					t.Fatalf("recovery repeated or lost query observation CAS: changed=%v err=%v", changed, err)
 				}
-				if result.Facts.EvidenceApplicabilityObservations[0].Missing != (scenario == "missing") || runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) != (scenario != "matching") ||
+				if result.Facts.EvidenceApplicabilityObservations[0].Missing != (scenario == "missing") || runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, result.Facts.EvidenceApplicabilityDependencyPool, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) != (scenario != "matching") ||
 					!reflect.DeepEqual(result.OperationReceipts, original.OperationReceipts) || !reflect.DeepEqual(result.Facts.Evidence, original.Facts.Evidence) || !reflect.DeepEqual(result.ExecutionBudget, original.ExecutionBudget) {
 					t.Fatal("recovery changed original receipt/effect/budget or currentness result")
 				}
@@ -240,13 +243,13 @@ func TestRuntimeFileMutationApplicabilityPairsActualReceiptAndSM2(t *testing.T) 
 				}
 				return
 			}
-			if err != nil || !changed || !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) || repository.saves != saves+1 {
+			if err != nil || !changed || !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, result.Facts.EvidenceApplicabilityDependencyPool, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) || repository.saves != saves+1 {
 				t.Fatalf("actual stale observation: %v", err)
 			}
 			// This source has never earned CWI credit. Reopening an already-open
 			// row is not a second acceptance/reopen event; stale credit is tested
 			// separately against an explicit settled preimage.
-			if result.Facts.Coverage[0].State == runtimecontract.RuntimeCoverageItemStateSatisfied || runtimecontract.RuntimeEvidenceHasObservedCurrentApplicability(fact, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) || !reflect.DeepEqual(result.OperationReceipts, original.OperationReceipts) || !reflect.DeepEqual(result.ExecutionBudget, original.ExecutionBudget) {
+			if result.Facts.Coverage[0].State == runtimecontract.RuntimeCoverageItemStateSatisfied || runtimecontract.RuntimeEvidenceHasObservedCurrentApplicability(fact, result.Facts.EvidenceApplicabilityDependencyPool, result.Facts.EvidenceApplicabilityObservations, result.Facts.EvidenceRevision) || !reflect.DeepEqual(result.OperationReceipts, original.OperationReceipts) || !reflect.DeepEqual(result.ExecutionBudget, original.ExecutionBudget) {
 				t.Fatal("stale observation retained credit or discarded original effect responsibility")
 			}
 		})
@@ -395,5 +398,144 @@ func TestDriveOneRuntimeTransitionReconcilesBeforeApplicabilityObservation(t *te
 	}
 	if len(step3.aggregate.Facts.EvidenceApplicabilityObservations) != 1 {
 		t.Fatalf("expected applicability observation count to stay 1 after reconciliation batch, got %d", len(step3.aggregate.Facts.EvidenceApplicabilityObservations))
+	}
+}
+
+func TestDriveRuntimeFileApplicabilityReusesUnchangedPoolAndAppendsMutation(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	directory := t.TempDir()
+	beforeBytes, afterBytes := "old\r\n原文\n", "new\r\n原文\n"
+	path := filepath.Join(directory, "target.txt")
+	if err := os.WriteFile(path, []byte(beforeBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := magicevent.NewSimpleObserver(workspaceevents.CommandDestination, hub)
+	if err := workspace.Subscribe(workspaceevents.TopicWorkspaceCommandGet, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(workspaceevents.GetWorkspaceCommand)
+		result.Set(workspaceevents.WorkspaceResult{Workspace: &workspaceevents.Workspace{ID: command.WorkspaceID, DeliverableDirectory: directory}}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = workspace.Unsubscribe(workspaceevents.TopicWorkspaceCommandGet) })
+	file, err := filebiz.New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Teardown(ctx) })
+
+	aggregate := runtimeAggregate(t, 1)
+	aggregate.Facts = runtimeCandidateSealExactFileEditFacts(t, "target.txt")
+	digest := sha256.Sum256([]byte(beforeBytes))
+	aggregate.Facts.Resources.TargetSnapshots = []runtimecontract.TargetSnapshot{{TargetRef: "target.txt", Content: beforeBytes, ContentHash: hex.EncodeToString(digest[:]), ContentState: runtimecontract.SnapshotContentStateComplete}}
+	repository := &runtimeReceiptSourceGuardRepository{aggregate: aggregate}
+	controller, err := runtime.NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := newTestBiz(newRuntimeTestOwner(), hub, nil)
+	owner.runtimeController = controller
+	receipts := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	for _, topic := range []string{orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt} {
+		if err := receipts.Subscribe(topic, owner.handleRuntimeOperationReceipt); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = receipts.Unsubscribe(topic) })
+	}
+	aggregate = runtimeTestPersistSealedSemanticAuthority(t, ctx, repository, aggregate)
+	if _, err := beginRuntimeCandidateAttemptForTest(ctx, controller, "ws-v2", "run-v2", 0, "applicability-pool-reuse"); err != nil {
+		t.Fatal(err)
+	}
+	candidate := runtimecontract.RuntimeCandidate{StateChange: &runtimecontract.StateChangeCandidate{Operations: []runtimecontract.StateChangingOperation{{Operation: runtimecontract.RuntimeOperation{ID: "edit", Kind: runtimecontract.StepKindFileEdit, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-v2"}, TargetRefs: []string{"target.txt"}, Parameters: []runtimecontract.OperationParameter{{Name: "oldText", String: &beforeBytes}, {Name: "newText", String: &afterBytes}}}}}}}
+	proposal, err := admitRuntimeCandidateProposalForTest(ctx, controller, "ws-v2", "run-v2", 0, candidate)
+	if err != nil || !proposal.Admission.Accepted() {
+		t.Fatalf("proposal: %v %+v", err, proposal.Admission)
+	}
+	operation := proposal.Aggregate.CandidateAttempts[len(proposal.Aggregate.CandidateAttempts)-1].Proposal.StateChange.Operations[0].Operation
+	catalog := aggregate.Facts.Resources.OperationAdmissibilities[0]
+	if _, err := runtimeTestControllerRecordCandidateFeasibility(controller, ctx, "ws-v2", "run-v2", 0, runtimecontract.RuntimeCandidateFeasibilityRecord{OperationID: operation.ID, AdmissibilitySnapshotID: catalog.SnapshotID, AcquisitionBinding: catalog.AcquisitionBinding, CandidateManifestHash: runtimePendingCandidateManifestHashForBizTest(t, ctx, controller, "ws-v2", "run-v2", 0), Observation: &runtimecontract.RuntimeOwnerFeasibilityObservation{Outcome: runtimecontract.RuntimeOwnerFeasibilityFeasible}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitAndSealRuntimeCandidateAttemptForTest(ctx, controller, "ws-v2", "run-v2", 0, candidate); err != nil {
+		t.Fatal(err)
+	}
+	aggregate, err = runtimeTestControllerExecuteDispatch(controller, ctx, "ws-v2", "run-v2", eventRuntimeOperationExecutor{hub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact := aggregate.Facts.Evidence.Accepted[0]
+
+	first, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, aggregate)
+	if err != nil || !changed || len(first.Facts.EvidenceApplicabilityDependencyPool) != 1 || len(first.Facts.EvidenceApplicabilityObservations) != 1 {
+		t.Fatalf("first observation failed: err=%v changed=%v pool=%d obs=%d", err, changed, len(first.Facts.EvidenceApplicabilityDependencyPool), len(first.Facts.EvidenceApplicabilityObservations))
+	}
+
+	// Simulate next reconciliation generation on unchanged file via real SM-4 transition:
+	// observation appends cleanly and reuses pool index 0.
+	runGen2 := &runmodel.Run{
+		ID:                      first.Facts.RunID,
+		WorkspaceID:             first.Facts.WorkspaceID,
+		ReconciliationRequestID: "pool-reuse-gen-2",
+		ReconciliationScope:     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+	}
+	cmd := orchestratorevents.DriveRuntimeCommand{WorkspaceID: first.Facts.WorkspaceID, RunID: first.Facts.RunID}
+	gen2Sealed, err := owner.driveOneRuntimeTransition(ctx, runGen2, first, cmd, "")
+	if err != nil || gen2Sealed.aggregate.Reconciliation.RequestHash == "" {
+		t.Fatalf("gen2 transition failed: err=%v hash=%q", err, gen2Sealed.aggregate.Reconciliation.RequestHash)
+	}
+	second, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, gen2Sealed.aggregate)
+	if err != nil || !changed {
+		t.Fatalf("second matching observation failed: err=%v changed=%v", err, changed)
+	}
+	if len(second.Facts.EvidenceApplicabilityDependencyPool) != 1 || len(second.Facts.EvidenceApplicabilityObservations) != 2 {
+		t.Fatalf("expected pool reuse across generations (pool=1 obs=2), got pool=%d obs=%d", len(second.Facts.EvidenceApplicabilityDependencyPool), len(second.Facts.EvidenceApplicabilityObservations))
+	}
+	if idx := second.Facts.EvidenceApplicabilityObservations[1].DependenciesPoolIndex; idx == nil || *idx != 0 {
+		t.Fatalf("expected second observation to reuse pool index 0, got %v", idx)
+	}
+	if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, second.Facts.EvidenceApplicabilityDependencyPool, second.Facts.EvidenceApplicabilityObservations, second.Facts.EvidenceRevision) {
+		t.Fatal("unchanged dependency set unexpectedly flagged stale")
+	}
+
+	// Complete gen2 batch, mutate target.txt on disk, start gen3: pool appends entry 1 and marks source stale.
+	gen2Batched, err := owner.driveOneRuntimeTransition(ctx, runGen2, second, cmd, "")
+	if err != nil || gen2Batched.aggregate.Reconciliation.Batch == nil {
+		t.Fatalf("gen2 batch failed: err=%v batch=%v", err, gen2Batched.aggregate.Reconciliation.Batch)
+	}
+	if err := os.WriteFile(path, []byte("mutated-after-proof"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGen3 := &runmodel.Run{
+		ID:                      first.Facts.RunID,
+		WorkspaceID:             first.Facts.WorkspaceID,
+		ReconciliationRequestID: "pool-reuse-gen-3",
+		ReconciliationScope:     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+	}
+	cmdGen3 := orchestratorevents.DriveRuntimeCommand{
+		WorkspaceID:              first.Facts.WorkspaceID,
+		RunID:                    first.Facts.RunID,
+		ReconciliationRequestID:  "pool-reuse-gen-3",
+		ReconciliationGeneration: 3,
+	}
+	gen3Sealed, err := owner.driveOneRuntimeTransition(ctx, runGen3, gen2Batched.aggregate, cmdGen3, "")
+	if err != nil || gen3Sealed.aggregate.Reconciliation.RequestHash == "" || gen3Sealed.aggregate.Reconciliation.RequestHash == gen2Sealed.aggregate.Reconciliation.RequestHash {
+		t.Fatalf("gen3 transition failed: err=%v hash=%q", err, gen3Sealed.aggregate.Reconciliation.RequestHash)
+	}
+	third, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, gen3Sealed.aggregate)
+	if err != nil || !changed {
+		t.Fatalf("third mutated observation failed: err=%v changed=%v", err, changed)
+	}
+	if len(third.Facts.EvidenceApplicabilityDependencyPool) != 2 || len(third.Facts.EvidenceApplicabilityObservations) != 3 {
+		t.Fatalf("expected new pool entry on mutation (pool=2 obs=3), got pool=%d obs=%d", len(third.Facts.EvidenceApplicabilityDependencyPool), len(third.Facts.EvidenceApplicabilityObservations))
+	}
+	if idx := third.Facts.EvidenceApplicabilityObservations[2].DependenciesPoolIndex; idx == nil || *idx != 1 {
+		t.Fatalf("expected third observation to reference pool index 1, got %v", idx)
+	}
+	if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, third.Facts.EvidenceApplicabilityDependencyPool, third.Facts.EvidenceApplicabilityObservations, third.Facts.EvidenceRevision) {
+		t.Fatal("expected mutated dependency pool entry to trigger stale applicability")
 	}
 }

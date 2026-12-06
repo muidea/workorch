@@ -81,7 +81,7 @@ func TestRuntimeAssessmentOwnerFactSourcesPreserveCatalogAndScopedObservation(t 
 	if err := json.Unmarshal(encoded, &loaded); err != nil || !reflect.DeepEqual(loaded, original) {
 		t.Fatalf("source reload: %v", err)
 	}
-	for _, clone := range []RuntimeAssessmentAdjudication{original.Normalized(), original.Clone(), cloneRuntimeAssessmentAdjudicationRaw(original), loaded} {
+	for _, clone := range []RuntimeAssessmentAdjudication{original.Normalized(), original.Clone(), genCloneRuntimeAssessmentAdjudication(original), loaded} {
 		clone.OwnerFactSources[0].OwnerRevisionSet.Entries[0].Revision = "caller-change"
 		if sources[0].OwnerRevisionSet.Entries[0].Revision == "caller-change" {
 			t.Fatal("mutable source dependency shared")
@@ -145,7 +145,7 @@ func TestRuntimeAssessmentOwnerFactSourcesPreserveCatalogAndScopedObservation(t 
 	for _, raw := range [][]RuntimeAssessmentOwnerFactSource{nil, {}} {
 		value := original.Clone()
 		value.OwnerFactSources = raw
-		for _, clone := range []RuntimeAssessmentAdjudication{value.Normalized(), value.Clone(), cloneRuntimeAssessmentAdjudicationRaw(value)} {
+		for _, clone := range []RuntimeAssessmentAdjudication{value.Normalized(), value.Clone(), genCloneRuntimeAssessmentAdjudication(value)} {
 			if !reflect.DeepEqual(clone.OwnerFactSources, raw) {
 				t.Fatal("source nil/empty representation changed")
 			}

@@ -6,14 +6,10 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	mcpregistryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
-	skillevents "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -41,29 +37,32 @@ func TestOwnerResponseDecodersFailClosedForNilWrongTypeAndOwnerError(t *testing.
 			return err
 		}},
 		{name: "run lifecycle", correct: runevents.RunLifecycleCommandResult{}, decode: func(response magicevent.Result) error { _, err := RunLifecycle(response, topic); return err }},
-		{name: "orchestrator", correct: orchestratorevents.OrchestratorCommandResult{}, decode: func(response magicevent.Result) error { _, err := Orchestrator(response, topic); return err }},
-		{name: "decision", correct: decisionevents.GetTicketResult{}, decode: func(response magicevent.Result) error {
-			_, err := Decision[decisionevents.GetTicketResult](response, topic)
+		{name: "orchestrator", correct: orchestratorevents.DriveRuntimeResult{}, decode: func(response magicevent.Result) error {
+			_, err := Orchestrator[orchestratorevents.DriveRuntimeResult](response, topic)
 			return err
 		}},
-		{name: "approval", correct: approvalevents.GetApprovalResult{}, decode: func(response magicevent.Result) error {
-			_, err := Approval[approvalevents.GetApprovalResult](response, topic)
+		{name: "decision", correct: governanceevents.GetTicketResult{}, decode: func(response magicevent.Result) error {
+			_, err := Decision[governanceevents.GetTicketResult](response, topic)
 			return err
 		}},
-		{name: "memory", correct: memoryevents.GetMemoryResult{}, decode: func(response magicevent.Result) error {
-			_, err := Memory[memoryevents.GetMemoryResult](response, topic)
+		{name: "approval", correct: governanceevents.EnsureApprovedResult{}, decode: func(response magicevent.Result) error {
+			_, err := Approval[governanceevents.EnsureApprovedResult](response, topic)
+			return err
+		}},
+		{name: "memory", correct: catalogevents.GetMemoryResult{}, decode: func(response magicevent.Result) error {
+			_, err := Memory[catalogevents.GetMemoryResult](response, topic)
 			return err
 		}},
 		{name: "result", correct: resultevents.GetResultResult{}, decode: func(response magicevent.Result) error {
 			_, err := Result[resultevents.GetResultResult](response, topic)
 			return err
 		}},
-		{name: "skill", correct: skillevents.GetSkillResult{}, decode: func(response magicevent.Result) error {
-			_, err := Skill[skillevents.GetSkillResult](response, topic)
+		{name: "skill", correct: catalogevents.GetSkillResult{}, decode: func(response magicevent.Result) error {
+			_, err := Skill[catalogevents.GetSkillResult](response, topic)
 			return err
 		}},
-		{name: "mcp registry", correct: mcpregistryevents.GetServerResult{}, decode: func(response magicevent.Result) error {
-			_, err := MCP[mcpregistryevents.GetServerResult](response, topic)
+		{name: "mcp registry", correct: catalogevents.GetServerResult{}, decode: func(response magicevent.Result) error {
+			_, err := MCP[catalogevents.GetServerResult](response, topic)
 			return err
 		}},
 		{name: "eventstream", correct: eventstreamevents.ListEventsResult{}, decode: func(response magicevent.Result) error {
@@ -101,24 +100,24 @@ func TestOwnerResponseDecodersFailClosedForNilWrongTypeAndOwnerError(t *testing.
 }
 
 func TestMemoryResponseRequiresConcreteResultType(t *testing.T) {
-	if _, err := Memory[memoryevents.GetMemoryResult](nil, memoryevents.TopicMemoryCommandGet); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := Memory[catalogevents.ListMemoryByWorkspaceResult](nil, catalogevents.TopicMemoryCommandListByWorkspace); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("nil response error = %v", err)
 	}
 
-	response := magicevent.NewResult(memoryevents.TopicMemoryCommandGet, memoryevents.CommandDestination, "test")
-	response.Set(memoryevents.ListMemoryByWorkspaceResult{}, nil)
-	if _, err := Memory[memoryevents.GetMemoryResult](response, memoryevents.TopicMemoryCommandGet); !errors.Is(err, common.ErrInvalidArgument) {
+	response := magicevent.NewResult(catalogevents.TopicMemoryCommandListByWorkspace, catalogevents.CommandDestination, "test")
+	response.Set(catalogevents.GetMemoryResult{}, nil)
+	if _, err := Memory[catalogevents.ListMemoryByWorkspaceResult](response, catalogevents.TopicMemoryCommandListByWorkspace); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("wrong concrete response error = %v", err)
 	}
 
-	response = magicevent.NewResult(memoryevents.TopicMemoryCommandGet, memoryevents.CommandDestination, "test")
-	want := memoryevents.GetMemoryResult{}
+	response = magicevent.NewResult(catalogevents.TopicMemoryCommandListByWorkspace, catalogevents.CommandDestination, "test")
+	want := catalogevents.ListMemoryByWorkspaceResult{}
 	response.Set(want, nil)
-	got, err := Memory[memoryevents.GetMemoryResult](response, memoryevents.TopicMemoryCommandGet)
+	got, err := Memory[catalogevents.ListMemoryByWorkspaceResult](response, catalogevents.TopicMemoryCommandListByWorkspace)
 	if err != nil {
 		t.Fatalf("decode concrete memory result: %v", err)
 	}
-	if got.Item != nil {
+	if len(got.Items) != 0 || got.NextCursor != "" {
 		t.Fatalf("decoded concrete memory result = %+v", got)
 	}
 }

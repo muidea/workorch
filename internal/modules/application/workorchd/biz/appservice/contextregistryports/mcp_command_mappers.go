@@ -5,13 +5,13 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
-func mcpServerCommandFromMutation(cmd workorchmanagementcontract.MCPServerMutation) mcpevents.CreateServerCommand {
+func mcpServerCommandFromMutation(cmd workorchdefinitioncontract.MCPServerMutation) mcpevents.CreateServerCommand {
 	return mcpevents.CreateServerCommand{
 		ServerID:              common.MCPServerID(strings.TrimSpace(cmd.ID)),
 		Name:                  cmd.Name,
@@ -30,7 +30,7 @@ func mcpServerCommandFromMutation(cmd workorchmanagementcontract.MCPServerMutati
 	}
 }
 
-func mcpCapabilityCommandFromMutation(cmd workorchmanagementcontract.MCPCapabilityMutation) (mcpevents.CreateCapabilityCommand, error) {
+func mcpCapabilityCommandFromMutation(cmd workorchdefinitioncontract.MCPCapabilityMutation) (mcpevents.CreateCapabilityCommand, error) {
 	schema, err := workorcheventpayload.FromMap(cmd.Schema)
 	if err != nil {
 		return mcpevents.CreateCapabilityCommand{}, fmt.Errorf("invalid mcp capability schema: %w", err)

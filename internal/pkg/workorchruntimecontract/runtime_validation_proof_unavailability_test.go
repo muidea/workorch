@@ -47,7 +47,7 @@ func TestValidationProofUnavailabilityIsExactDetachedAndNeverPreparation(t *test
 	if _, found := ResolveRuntimeOwnerFactAcquisition([]RuntimeOwnerFactRequirement{ownerRequirement}, []RuntimeOwnerFactConvergence{convergence}, []RuntimeOperationAdmissibility{catalog}); found {
 		t.Fatal("unavailability was compiled into another owner-fact acquisition")
 	}
-	copy := cloneRuntimeValidationSurfaceRaw(surface)
+	copy := genCloneRuntimeValidationSurface(surface)
 	if !reflect.DeepEqual(copy, surface) {
 		t.Fatal("raw clone changed unavailable record")
 	}

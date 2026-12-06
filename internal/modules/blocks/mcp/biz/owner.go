@@ -10,12 +10,13 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/magicCommon/task"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	registryevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/common"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	registryevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorcheventpayload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -876,20 +877,12 @@ func containsExactMCPValue(values []string, wanted string) bool {
 // only the exact Orchestrator source may reach registry queries, tool/resource
 // calls, receipt lookup, or evidence paths.
 func mcpRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.Result) (T, bool) {
-	var zero T
-	if result == nil {
-		return zero, false
-	}
-	if event == nil || event.Source() != runtimecontract.RuntimeModuleOrchestrator {
-		setMCPRuntimeIngressInvalid(result, "runtime MCP ingress requires exact Orchestrator source")
-		return zero, false
-	}
-	command, ok := event.Data().(T)
-	if !ok {
-		setMCPRuntimeIngressInvalid(result, "runtime MCP ingress payload has an invalid concrete type")
-		return zero, false
-	}
-	return command, true
+	return eventcontract.UnpackCommand[T](event, result, func(source string) error {
+		if source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("runtime MCP ingress requires exact Orchestrator source")
+		}
+		return nil
+	})
 }
 
 func setMCPRuntimeIngressInvalid(result magicevent.Result, message string) {

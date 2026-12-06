@@ -4,11 +4,9 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	mcpcommon "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/common"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 type MCPCapabilityReader struct {
@@ -19,34 +17,45 @@ func (r MCPCapabilityReader) List(ctx context.Context) ([]*mcpmodel.Capability, 
 	if r.Hub == nil {
 		return nil, common.ErrInvalidArgument
 	}
-	ret := make([]*mcpmodel.Capability, 0)
-	var cursor common.MCPCapabilityID
-	var revision string
-	seenCursors := make(map[common.MCPCapabilityID]struct{})
-	maxPages := (mcpcommon.MaxRegistryCapabilities+mcpcommon.MaxListLimit-1)/mcpcommon.MaxListLimit + 1
-	for page := 0; page < maxPages; page++ {
-		event := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandListCapabilities, "application/workorchd/readmodel", mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.ListCapabilitiesCommand{CursorAfterID: cursor, Limit: mcpcommon.MaxListLimit})
-		ownerevent.BindLane(event, mcpevents.Contracts(), mcpevents.TopicMCPCommandListCapabilities, "mcp_capability", "all", "", "", "")
-		result, err := ownerevent.MCP[mcpevents.ListCapabilitiesResult](r.Hub.Send(event), mcpevents.TopicMCPCommandListCapabilities)
-		if err != nil {
-			return nil, err
-		}
-		if revision != "" && result.RegistryRevision != revision {
-			return nil, common.ErrConflict
-		}
-		revision = result.RegistryRevision
-		ret = append(ret, mcpmodel.CloneCapabilities(result.Capabilities)...)
-		if len(ret) > mcpcommon.MaxRegistryCapabilities {
-			return nil, common.ErrConflict
-		}
-		if result.NextCursor == "" {
-			return ret, nil
-		}
-		if _, repeated := seenCursors[result.NextCursor]; repeated {
-			return nil, common.ErrConflict
-		}
-		seenCursors[result.NextCursor] = struct{}{}
-		cursor = result.NextCursor
+	views, err := workorchdeps.ResolveDisplayReadViews(r.Hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
 	}
-	return nil, common.ErrConflict
+	if views.Catalog == nil {
+		return nil, common.ErrNotFound
+	}
+	records, err := views.Catalog.ListMCPCapabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ret := make([]*mcpmodel.Capability, 0, len(records))
+	for _, record := range records {
+		cloned := record.Clone()
+		ret = append(ret, &mcpmodel.Capability{
+			ID:                           cloned.ID,
+			ServerID:                     cloned.ServerID,
+			Kind:                         cloned.Kind,
+			Name:                         cloned.Name,
+			DisplayName:                  cloned.DisplayName,
+			Description:                  cloned.Description,
+			Category:                     cloned.Category,
+			Tags:                         cloned.Tags,
+			UsageHint:                    cloned.UsageHint,
+			InputSummary:                 cloned.InputSummary,
+			OutputSummary:                cloned.OutputSummary,
+			StageHints:                   cloned.StageHints,
+			RiskLevel:                    cloned.RiskLevel,
+			EffectScope:                  cloned.EffectScope,
+			IdempotencyClass:             cloned.IdempotencyClass,
+			ValidationProofApplicability: cloned.ValidationProofApplicability,
+			Schema:                       cloned.Schema,
+			URI:                          cloned.URI,
+			Enabled:                      cloned.Enabled,
+			ApprovalPolicy:               cloned.ApprovalPolicy,
+			Source:                       cloned.Source,
+			SourceRef:                    cloned.SourceRef,
+			Revision:                     cloned.Revision,
+		})
+	}
+	return ret, nil
 }

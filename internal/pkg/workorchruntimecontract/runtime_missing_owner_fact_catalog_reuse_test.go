@@ -42,7 +42,7 @@ func missingOwnerFactCatalogReuseFixture() ([]RuntimeOwnerFactRequirement, []Run
 func assertMissingOwnerFactCatalogReuseReference(t testing.TB, requirements []RuntimeOwnerFactRequirement, catalogs []RuntimeOperationAdmissibility) {
 	t.Helper()
 	beforeRequirements := cloneRuntimeStateRawSlice(requirements, func(value RuntimeOwnerFactRequirement) RuntimeOwnerFactRequirement { return value })
-	beforeCatalogs := cloneRuntimeStateRawSlice(catalogs, cloneRuntimeOperationAdmissibilityRaw)
+	beforeCatalogs := cloneRuntimeStateRawSlice(catalogs, genCloneRuntimeOperationAdmissibility)
 	want, got := referenceMissingOwnerFactsBeforeCatalogReuse(requirements, catalogs), RuntimeMissingOwnerFactRequirements(requirements, catalogs)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("同次 catalog 复用改变 missing 集合：got=%+v want=%+v", got, want)
@@ -126,12 +126,12 @@ func TestMissingOwnerFactCatalogReuseKeepsOriginalClassificationAndValues(t *tes
 			r, c := missingOwnerFactCatalogReuseFixture()
 			mutation.mutate(r, c)
 			assertMissingOwnerFactCatalogReuseReference(t, r, c)
-			c = append(c, cloneRuntimeOperationAdmissibilityRaw(c[0]), catalogs[0])
+			c = append(c, genCloneRuntimeOperationAdmissibility(c[0]), catalogs[0])
 			r = append(r, r[0], RuntimeOwnerFactRequirement{})
 			assertMissingOwnerFactCatalogReuseReference(t, r, c)
 		})
 	}
-	changed := cloneRuntimeOperationAdmissibilityRaw(catalogs[0])
+	changed := genCloneRuntimeOperationAdmissibility(catalogs[0])
 	changed.ValidationSurfaces[0].ProofRequirementBindings[0].CheckAttestations[0].NativeCheckRef = "later-change"
 	wantErr := catalogs[0].Validate()
 	_ = RuntimeMissingOwnerFactRequirements(requirements, []RuntimeOperationAdmissibility{changed})
@@ -173,7 +173,7 @@ func FuzzMissingOwnerFactCatalogReuseReference(f *testing.F) {
 		case 7:
 			r[0].FactKind = RuntimeOwnerFactKind(applicability)
 		}
-		c = append(c, cloneRuntimeOperationAdmissibilityRaw(c[0]))
+		c = append(c, genCloneRuntimeOperationAdmissibility(c[0]))
 		r = append(r, r[0])
 		assertMissingOwnerFactCatalogReuseReference(t, r, c)
 	})

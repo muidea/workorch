@@ -5,8 +5,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const TopicWorkspaceAuthoringSuccessAuditQuery = "/workspace/definition-authoring/success-byte-audit/query"
-
 type QueryAuthoringSuccessAuditCommand struct {
 	WorkspaceID common.WorkspaceID
 	PermitID    string

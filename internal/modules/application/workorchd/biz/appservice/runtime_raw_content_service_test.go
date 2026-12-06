@@ -14,7 +14,7 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestReadRuntimeRawContentRejectsUnownedLLMCallFiles(t *testing.T) {
@@ -113,8 +113,8 @@ func TestReadRuntimeRawContentReturnsTypedCheckpointAndResultDetailsAcrossBacken
 				case "result":
 					if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{
 						ID: resultID, WorkspaceID: workspaceID, RunID: runID, State: common.ResultStateAccepted,
-						DoDAssessment: workorchresultcontract.DoDAssessment{Satisfied: true, Summary: "accepted"},
-						SummaryDetail: workorchresultcontract.ResultSummary{GoalOutcome: "done"},
+						DoDAssessment: workorchruntimecontract.DoDAssessment{Satisfied: true, Summary: "accepted"},
+						SummaryDetail: workorchruntimecontract.ResultSummary{GoalOutcome: "done"},
 					}); err != nil {
 						t.Fatalf("create result: %v", err)
 					}
@@ -175,7 +175,7 @@ func TestReadRuntimeRawContentWithBackendScopesVirtualReadsByURIWorkspace(t *tes
 		WorkspaceID:   workspaceA,
 		RunID:         runID,
 		State:         common.ResultStateAccepted,
-		SummaryDetail: workorchresultcontract.ResultSummary{GoalOutcome: "workspace-a"},
+		SummaryDetail: workorchruntimecontract.ResultSummary{GoalOutcome: "workspace-a"},
 	}); err != nil {
 		t.Fatalf("create result A: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestReadRuntimeRawContentWithBackendScopesVirtualReadsByURIWorkspace(t *tes
 		WorkspaceID:   workspaceB,
 		RunID:         runID,
 		State:         common.ResultStateAccepted,
-		SummaryDetail: workorchresultcontract.ResultSummary{GoalOutcome: "workspace-b"},
+		SummaryDetail: workorchruntimecontract.ResultSummary{GoalOutcome: "workspace-b"},
 	}); err != nil {
 		t.Fatalf("create result B: %v", err)
 	}

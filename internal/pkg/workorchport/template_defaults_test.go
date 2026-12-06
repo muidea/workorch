@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -20,7 +19,7 @@ func TestTemplateDoDItemsForWorkspaceUsesMatchingTemplate(t *testing.T) {
 		SoulBindings:  map[string]string{"execution": "soul-execution"},
 		DefaultSoulID: "soul-default",
 	})
-	be.templates = append(be.templates, workorchmanagementcontract.WorkspaceTemplate{
+	be.templates = append(be.templates, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:            "software-dev",
 		DefaultSoulID: "soul-default",
 		SoulBindings:  map[string]string{"execution": "soul-execution"},
@@ -49,7 +48,7 @@ func TestTemplateDoDItemsForWorkspaceNeverInventsFallback(t *testing.T) {
 
 type fakeBackend struct {
 	workspaces []projectioncontract.Workspace
-	templates  []workorchmanagementcontract.WorkspaceTemplate
+	templates  []workorchdefinitioncontract.WorkspaceTemplate
 }
 
 func newFakeBackend() *fakeBackend {
@@ -96,7 +95,7 @@ func (b fakeWorkspaceBackend) Snapshot(ctx context.Context, id common.WorkspaceI
 	return &projectioncontract.WorkspaceSnapshot{Workspace: *workspace}, nil
 }
 
-func (b fakeWorkspaceBackend) RuntimeView(context.Context, workorchquerycontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
+func (b fakeWorkspaceBackend) RuntimeView(context.Context, projectioncontract.WorkspaceRuntimeViewQuery) (*projectioncontract.WorkspaceRuntimeView, error) {
 	return nil, nil
 }
 
@@ -112,19 +111,19 @@ type fakeTemplateBackend struct {
 	b *fakeBackend
 }
 
-func (b fakeTemplateBackend) Create(context.Context, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b fakeTemplateBackend) Create(context.Context, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrInvalidArgument
 }
 
-func (b fakeTemplateBackend) Get(context.Context, string) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b fakeTemplateBackend) Get(context.Context, string) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrNotFound
 }
 
-func (b fakeTemplateBackend) List(context.Context) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
-	return append([]workorchmanagementcontract.WorkspaceTemplate(nil), b.b.templates...), nil
+func (b fakeTemplateBackend) List(context.Context) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
+	return append([]workorchdefinitioncontract.WorkspaceTemplate(nil), b.b.templates...), nil
 }
 
-func (b fakeTemplateBackend) Update(context.Context, string, *workorchmanagementcontract.WorkspaceTemplate) (*workorchmanagementcontract.WorkspaceTemplate, error) {
+func (b fakeTemplateBackend) Update(context.Context, string, *workorchdefinitioncontract.WorkspaceTemplate) (*workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return nil, common.ErrInvalidArgument
 }
 

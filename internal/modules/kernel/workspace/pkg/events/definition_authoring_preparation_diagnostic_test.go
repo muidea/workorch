@@ -8,7 +8,7 @@ import (
 )
 
 func TestPreparationDiagnosticTypedTopicsAndStagePayloadInvariants(t *testing.T) {
-	for _, topic := range []string{TopicWorkspacePreparationDiagnosticRecord, TopicWorkspacePreparationDiagnosticQuery} {
+	for _, topic := range []string{TopicWorkspacePreparationDiagnosticRecord} {
 		found := false
 		for _, contract := range Contracts() {
 			if contract.Topic != topic {
@@ -18,11 +18,8 @@ func TestPreparationDiagnosticTypedTopicsAndStagePayloadInvariants(t *testing.T)
 			if contract.Owner != "workspace" || contract.Metadata.StateMachine != eventcontract.StateMachineNone {
 				t.Fatal("preparation introduced another Runtime authority")
 			}
-			if topic == TopicWorkspacePreparationDiagnosticRecord && (contract.CommandClass != eventcontract.CommandClassWrite || contract.LanePolicy != eventcontract.LanePolicyState) {
+			if contract.CommandClass != eventcontract.CommandClassWrite || contract.LanePolicy != eventcontract.LanePolicyState {
 				t.Fatal("record outside private state lane")
-			}
-			if topic == TopicWorkspacePreparationDiagnosticQuery && (contract.CommandClass != eventcontract.CommandClassRead || contract.LanePolicy != eventcontract.LanePolicyQuery) {
-				t.Fatal("raw query outside read lane")
 			}
 		}
 		if !found {

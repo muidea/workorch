@@ -4,7 +4,7 @@ Status: active
 
 Type: stateful-block-contract
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-06
 
 ## 功能范围与边界
 
@@ -16,11 +16,11 @@ Last Verified: 2026-08-30
 
 | 交互方 | typed command/data/result | 边界 |
 | --- | --- | --- |
-| `blocks/workspace` | `WorkspaceExecutionIntentCommand/Result`；prepare/finalize/purge retirement；Run lifecycle fact/inventory | Workspace 选择已获准执行意图；Run 创建/继续 successor 并独自转换 SM-1。retirement mutation 只接受 Workspace。 |
+| `blocks/workspace` | `WorkspaceExecutionIntentCommand/Result`；prepare/finalize retirement；Run lifecycle fact/inventory | Workspace 选择已获准执行意图；Run 创建/继续 successor 并独自转换 SM-1。retirement mutation 只接受 Workspace。 |
 | `kernel/orchestrator` | governance wait、continuation eligible、terminal delivery facts；Runtime state read/store；recovery/retirement inventory/fact | SM-1 facts和 opaque CAS 只接受 Orchestrator；Run 不检查或修改 Runtime authority。 |
-| `blocks/decision` | `ResolveRuntimeDefinitionClarificationByReplacementCommand/Result` | Run 只提交已持久化的 exact replacement binding；Decision 独占 ticket/resolution，返回 fact 经完整校验后才进入 Run-private replacement reducer，不能直接选择 SM-1 target。 |
+| `kernel/governance` | `ResolveRuntimeDefinitionClarificationByReplacementCommand/Result` | Run 只提交已持久化的 exact replacement binding；Governance 独占 ticket/resolution，返回 fact 经完整校验后才进入 Run-private replacement reducer，不能直接选择 SM-1 target。 |
 | `blocks/memory` | `UpsertMemoryRecallTraceCommand/Result` | Run 在 committed creation 后交付 sealed activation memory selection；失败只影响可观测交付，不回滚 Run。 |
-| Application/read consumers | concrete Get/List Run、Step、Checkpoint command/result | 只读 owner state；返回 detached copies。 |
+| Application/read consumers | Track B `RunReadView`（Get/List Run、Get/List Step、Get RuntimeCheckpoint）与 `execution-response` / `preparation-history` Track A 只读查询 | `RunReadView` 仅向 `application/workorchd` 返回 detached copies；写与精确账本查询保留 typed EventHub。 |
 | projection consumers | Run lifecycle data topics、`TopicRunContinuationRequested`、`TopicRunRuntimeCommandsReady` | 通知/恢复 handoff，不是另一个 lifecycle owner。 |
 
 `TopicRunCommandRuntimeRecoveryInventory`、Runtime state readiness/read 和 retirement inventory/fact 在 setup 阶段提供给 Orchestrator；常规 query/mutation 在 owner start 后提供。每个 topic 使用 `pkg/events` 中的具体 result，不存在联合 envelope。
@@ -70,7 +70,7 @@ scope 冲突、损坏或部分库存都拒绝，不能 fallback 为普通列表�
   物理文件边界对 `>= 2048` bytes 的原始 JSON string literal 值执行 Run 目录级内容寻址 SHA-256 外部去重：
   仅替换字符串值字面量为 `{"$workorch_blob":"<sha256>","bytes":<N>}` 并先以 `0600` 原子写入
   `<runDir>/blobs/<sha256>.blob`（目录 `0700`，拒绝符号链接；不外部化 object key、不创建空 `blobs/`）；
-  历史纯 JSON `run.json` 保持原样且零改写可读，冷读取逐块校验非符号链接、精确字节数、SHA-256 及单字符串字面量后无损还原原值，任一校验失败均以 `common.ErrConflict` fail closed。Workspace purge 同步清理 `<runDir>/blobs/` 并确认其不存在。
+  历史纯 JSON `run.json` 保持原样且零改写可读，冷读取逐块校验非符号链接、精确字节数、SHA-256 及单字符串字面量后无损还原原值，任一校验失败均以 `common.ErrConflict` fail closed。Workspace directory cleanup 同步原子移除所属 Workspace 目录。
 - replacement 是 SM-1 subordinate transaction，不是第二个状态机 owner；successor 只能在 predecessor 的 exact termination/clarification binding 后物化。
 - Restart 的 termination handoff 携带已 claim 的 `ReplacementRequestID + ReplacementIntentHash + RecoveryGeneration`。
   predecessor 的 Runtime 已有 convergence terminal 而 Run 尚未收尾时，Orchestrator 只交付原 terminal，不能增加第二个
@@ -137,7 +137,7 @@ reserve-before-forward；Workspace 使用本查询反查原回执，再经私有
 | opaque Runtime CAS/recovery | `biz/lifecycle_reducer_test.go::TestRuntimeAggregatePersistenceRejectsAggregateRevisionRace`、`runtime_state_raw_roundtrip_test.go::TestRunStoreAndQueryPreserveOpaqueRuntimeStateRawShape`、`module_test.go::TestBuildRuntimeRecoveryInventoryContainsOnlyRunOwnedOpaqueFacts`、`pkg/models/runtime_state_cas_clone_test.go::TestOpaqueRuntimeStateCASCloneElisionPreservesEveryRunFieldBoundary`、`pkg/models/runtime_state_cas_clone_test.go::TestOpaqueRuntimeStateCASCloneElisionMatchesReferenceAndPreservesInputs` | 已覆盖；无效旧账本不因 clone 被修复，非 opaque 字段不得随 Runtime 写入变化 |
 | replacement duplicate/stale/restart | `biz/replacement_intent_test.go::TestMaterializeReplacementRequiresTerminalPredecessorAndIsIdempotent`、`biz/workspace_execution_intent_test.go::TestRuntimeClarificationRejectsForgedConflictBindingWithoutStateAdvance`、`biz/replacement_termination_delivery_test.go::TestReplacementRecoveryFreshOwnerRecoversRunningGeneration` | 已覆盖 |
 | replacement startup scope/order/canonical coordinates | `biz/workspace_execution_intent_test.go::TestRunConfigureScopesPendingReplacementPredecessorByWorkspace`、`biz/workspace_execution_intent_test.go::TestRunConfigureRejectsNonCanonicalPendingReplacementCoordinatesBeforeAnyCAS`、`biz/workspace_execution_intent_test.go::TestRunConfigureRejectsNonCanonicalRootActivationBeforeAnyCAS`、`biz/workspace_execution_intent_test.go::TestRunConfigureRejectsRootPendingActivationWithoutRequestBeforeAnyCASOrSM4`、`biz/workspace_execution_intent_test.go::TestRunConfigureRejectsIncompletePendingReplacementBeforeAnyCAS`、`biz/workspace_execution_intent_test.go::TestRunConfigureRetainsExhaustedPendingReplacementForOwnerRecovery`、`biz/workspace_execution_intent_test.go::TestWorkspaceExecutionRestartFindsPendingReplacementAcrossRepositoryOrders` | 已覆盖；相同 `run-001` 按 Workspace 隔离，root/linked generation 与 RunID 损坏、缺失 activation/predecessor/result lineage 均在任何 CAS 前拒绝且 pending 不进入 SM-4；合法 exhausted lease 保留 linked child 但不激活、不再调度，exact replay 仍返回 replacement-pending；repository 顺序不影响定位 |
-| retirement negative/restart/read visibility | `biz/workspace_retirement_read_visibility_test.go::TestRunOwnerFileRetainRetirementHidesReadsAfterReopen`、`biz/privileged_source_test.go::TestRunWorkspaceOwnedIngressRejectsForgedSourcesWithoutRetirementOrSuccessor`、`internal/pkg/repository/memory/run_workspace_retirement_test.go::TestRunOwnerMemoryWorkspacePurgeUsesExactFenceAndPreservesHead` | 已覆盖 |
+| retirement negative/restart/read visibility | `biz/workspace_retirement_read_visibility_test.go::TestRunOwnerFileRetainRetirementHidesReadsAfterReopen`、`biz/privileged_source_test.go::TestRunWorkspaceOwnedIngressRejectsForgedSourcesWithoutRetirementOrSuccessor`、`internal/pkg/repository/memory/run_workspace_retirement_test.go::TestRunOwnerMemoryResourcesLinearizeWithWorkspaceRetirement` | 已覆盖 |
 | replacement durable cutpoint 的真实进程 kill/reopen | `biz/replacement_process_kill_test.go::TestRunReplacementDurableWriteCutsRecoverAfterProcessKill`、`biz/workspace_execution_intent_test.go::TestWorkspaceExecutionRestartFindsPendingReplacementAcrossRepositoryOrders` | 已覆盖 active predecessor 主线的 intent seal、administrative recovery claim、Run-private terminal seal、termination acknowledgement、successor recovery claim/create、predecessor lineage seal、successor activation、replacement completion 九个 owner write cut；每项均 SIGKILL 子进程并由 fresh file owner 重驱，linked pending successor 在 lineage seal 前不激活、不进入 SM-4 inventory，exact restart 对 repository 顺序无关 |
 
 Runtime 查询直接移交本次 repository 返回的 detached Runtime 原件；不再次复制整图。repository 的读取隔离复制、

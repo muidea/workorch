@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func TestRuntimeCandidateUsesStageSoulToFilterSharedActivationContext(t *testing.T) {
@@ -55,10 +55,10 @@ func TestRuntimeCandidateSoulFiltersMCPIdentityCategoryAndToolKind(t *testing.T)
 func sealedSoulFilterSkills(t *testing.T, values ...runtimecontract.RuntimeSkillContext) ([]runtimecontract.RuntimeSkillContext, *runtimecontract.RuntimeSkillContextBudget) {
 	t.Helper()
 	for idx := range values {
-		content := workorchskillcontract.Content{ID: values[idx].ID, Name: values[idx].Name, Instruction: values[idx].Instruction}
-		values[idx].Provenance = workorchskillcontract.Provenance{
-			Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
-			ContentHash: workorchskillcontract.StableContentHash(content),
+		content := workorchgovernancecontract.Content{ID: values[idx].ID, Name: values[idx].Name, Instruction: values[idx].Instruction}
+		values[idx].Provenance = workorchgovernancecontract.Provenance{
+			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
+			ContentHash: workorchgovernancecontract.StableContentHash(content),
 		}
 	}
 	sealed, budget, err := runtimecontract.SealRuntimeSkillContexts(values)

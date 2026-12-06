@@ -6,26 +6,24 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func RuntimeActivationContext(
 	providerSelection runtimecontract.ProviderInferenceSelection,
 	dialogLanguage string,
-	defaultSoul *soulmodel.Soul,
-	stageSouls map[string]*soulmodel.Soul,
+	defaultSoul *catalogmodel.Soul,
+	stageSouls map[string]*catalogmodel.Soul,
 	soulRouting appmodelcore.SoulRouting,
-	skills []workorchmanagementcontract.Skill,
+	skills []workorchdefinitioncontract.Skill,
 	mcpServerIDs []string,
-	capabilities []*mcpmodel.Capability,
-	memories []*memorymodel.MemoryItem,
+	capabilities []*catalogmodel.Capability,
+	memories []*catalogmodel.MemoryItem,
 	memorySelection *runtimeprojection.MemorySelectionEvidence,
 	evidencePolicies []workorcheventpayload.Payload,
 	executionContract map[string]any,
@@ -163,16 +161,16 @@ func runtimeStrings(value any) []string          { return runtimeprojection.Runt
 func runtimeString(value any) string             { return runtimeprojection.RuntimeString(value) }
 func runtimeBool(value any) bool                 { return runtimeprojection.RuntimeBool(value) }
 func runtimeInt(value any) int                   { return runtimeprojection.RuntimeInt(value) }
-func runtimeSoulContext(item *soulmodel.Soul) *runtimecontract.RuntimeSoulContext {
+func runtimeSoulContext(item *catalogmodel.Soul) *runtimecontract.RuntimeSoulContext {
 	return runtimeprojection.RuntimeSoulContext(item)
 }
-func runtimeSkillContexts(items []workorchmanagementcontract.Skill) ([]runtimecontract.RuntimeSkillContext, *runtimecontract.RuntimeSkillContextBudget, error) {
+func runtimeSkillContexts(items []workorchdefinitioncontract.Skill) ([]runtimecontract.RuntimeSkillContext, *runtimecontract.RuntimeSkillContextBudget, error) {
 	return runtimeprojection.RuntimeSkillContexts(items)
 }
 func runtimeMCPServerIDs(values []string) []common.MCPServerID {
 	return runtimeprojection.RuntimeMCPServerIDs(values)
 }
-func runtimeMCPCapabilityContexts(items []*mcpmodel.Capability) []runtimecontract.RuntimeMCPCapabilityContext {
+func runtimeMCPCapabilityContexts(items []*catalogmodel.Capability) []runtimecontract.RuntimeMCPCapabilityContext {
 	return runtimeprojection.RuntimeMCPCapabilityContexts(items)
 }
 func capabilityAvailability(enabled bool) string {
@@ -181,13 +179,13 @@ func capabilityAvailability(enabled bool) string {
 func runtimeMCPOperationPolicies(capabilities []runtimecontract.RuntimeMCPCapabilityContext) []runtimecontract.RuntimeOperationPolicyFact {
 	return runtimeprojection.RuntimeMCPOperationPolicies(capabilities)
 }
-func runtimeMemoryContexts(items []*memorymodel.MemoryItem) []runtimecontract.RuntimeMemoryContext {
+func runtimeMemoryContexts(items []*catalogmodel.MemoryItem) []runtimecontract.RuntimeMemoryContext {
 	return runtimeprojection.RuntimeMemoryContexts(items)
 }
-func runtimeMemorySelectionEvidence(input *runtimeprojection.MemorySelectionEvidence) *workorchmemorycontract.RecallSelectionEvidence {
+func runtimeMemorySelectionEvidence(input *runtimeprojection.MemorySelectionEvidence) *workorchgovernancecontract.RecallSelectionEvidence {
 	return runtimeprojection.RuntimeMemorySelectionEvidence(input)
 }
-func runtimeMemorySelectionEvidenceDepth(input *runtimeprojection.MemorySelectionEvidence, depth int) *workorchmemorycontract.RecallSelectionEvidence {
+func runtimeMemorySelectionEvidenceDepth(input *runtimeprojection.MemorySelectionEvidence, depth int) *workorchgovernancecontract.RecallSelectionEvidence {
 	return runtimeprojection.RuntimeMemorySelectionEvidenceDepth(input, depth)
 }
 func runtimeMemoryIDs(values []string) []common.MemoryID {

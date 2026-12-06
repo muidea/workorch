@@ -9,10 +9,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitionquality"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func defaultValidate(ctx context.Context, backend string, dataRoot string) error {
@@ -23,7 +21,7 @@ func defaultValidate(ctx context.Context, backend string, dataRoot string) error
 	return session.Close(ctx)
 }
 
-func defaultCreateWorkspace(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.WorkspaceCreateRequest) (appmodelcore.Workspace, error) {
+func defaultCreateWorkspace(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.WorkspaceCreateRequest) (appmodelcore.Workspace, error) {
 	return appservice.CreateWorkspaceWithTemplateWithBackend(ctx, backend, dataRoot, cmd)
 }
 
@@ -31,35 +29,35 @@ func defaultDeleteWorkspace(ctx context.Context, backend string, dataRoot string
 	return appservice.DeleteWorkspaceWithBackend(ctx, backend, dataRoot, workspaceID, cmd)
 }
 
-func defaultDefineGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, text string) (workorchmanagementcontract.Goal, error) {
+func defaultDefineGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, text string) (workorchdefinitioncontract.Goal, error) {
 	return appservice.DefineGoalWithBackend(ctx, backend, dataRoot, workspaceID, text)
 }
 
-func defaultUpdateGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, goalID string, text string) (workorchmanagementcontract.Goal, error) {
+func defaultUpdateGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, goalID string, text string) (workorchdefinitioncontract.Goal, error) {
 	return appservice.UpdateGoalWithBackend(ctx, backend, dataRoot, workspaceID, goalID, text)
 }
 
-func defaultReadGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, goalID string) (workorchmanagementcontract.Goal, error) {
+func defaultReadGoal(ctx context.Context, backend string, dataRoot string, workspaceID string, goalID string) (workorchdefinitioncontract.Goal, error) {
 	return appservice.ReadGoalWithBackend(ctx, backend, dataRoot, workspaceID, goalID)
 }
 
-func defaultListGoals(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]workorchmanagementcontract.Goal, error) {
+func defaultListGoals(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]workorchdefinitioncontract.Goal, error) {
 	return appservice.ListGoalsWithBackend(ctx, backend, dataRoot, workspaceID)
 }
 
-func defaultDefineDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, items []string) (workorchmanagementcontract.DoD, error) {
+func defaultDefineDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, items []string) (workorchdefinitioncontract.DoD, error) {
 	return appservice.DefineDoDWithBackend(ctx, backend, dataRoot, workspaceID, items)
 }
 
-func defaultUpdateDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, dodID string, items []string) (workorchmanagementcontract.DoD, error) {
+func defaultUpdateDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, dodID string, items []string) (workorchdefinitioncontract.DoD, error) {
 	return appservice.UpdateDoDWithBackend(ctx, backend, dataRoot, workspaceID, dodID, items)
 }
 
-func defaultReadDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, dodID string) (workorchmanagementcontract.DoD, error) {
+func defaultReadDoD(ctx context.Context, backend string, dataRoot string, workspaceID string, dodID string) (workorchdefinitioncontract.DoD, error) {
 	return appservice.ReadDoDWithBackend(ctx, backend, dataRoot, workspaceID, dodID)
 }
 
-func defaultListDoDs(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]workorchmanagementcontract.DoD, error) {
+func defaultListDoDs(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]workorchdefinitioncontract.DoD, error) {
 	return appservice.ListDoDsWithBackend(ctx, backend, dataRoot, workspaceID)
 }
 
@@ -83,11 +81,11 @@ func defaultReadWorkspaceProjectionSnapshot(ctx context.Context, backend string,
 	return appservice.ReadWorkspaceProjectionSnapshotWithBackend(ctx, backend, dataRoot, workspaceID)
 }
 
-func defaultReadWorkspaceSoulBindings(ctx context.Context, backend string, dataRoot string, workspaceID string) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
+func defaultReadWorkspaceSoulBindings(ctx context.Context, backend string, dataRoot string, workspaceID string) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
 	return appservice.ReadWorkspaceSoulBindingsWithBackend(ctx, backend, dataRoot, workspaceID)
 }
 
-func defaultUpdateWorkspaceSoulBindings(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchmanagementcontract.WorkspaceSoulBindings) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
+func defaultUpdateWorkspaceSoulBindings(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchdefinitioncontract.WorkspaceSoulBindings) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
 	return appservice.UpdateWorkspaceSoulBindingsWithBackend(ctx, backend, dataRoot, workspaceID, cmd)
 }
 
@@ -99,31 +97,31 @@ func defaultReadRunSnapshot(ctx context.Context, backend string, dataRoot string
 	return appservice.ReadRunSnapshotWithBackend(ctx, backend, dataRoot, runID)
 }
 
-func defaultListRunSteps(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
+func defaultListRunSteps(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
 	return appservice.ListRunStepsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunToolCalls(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
+func defaultListRunToolCalls(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
 	return appservice.ListRunToolCallsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunRuntimeCheckpoints(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
+func defaultListRunRuntimeCheckpoints(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
 	return appservice.ListRunRuntimeCheckpointsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunResults(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
+func defaultListRunResults(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 	return appservice.ListRunResultsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunPatches(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
+func defaultListRunPatches(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
 	return appservice.ListRunPatchesWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunValidationResults(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
+func defaultListRunValidationResults(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
 	return appservice.ListRunValidationResultsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListRunArtifacts(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
+func defaultListRunArtifacts(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
 	return appservice.ListRunArtifactsWithBackend(ctx, backend, dataRoot, query)
 }
 
@@ -167,7 +165,7 @@ func defaultReadWorkspaceTaskDecompositions(ctx context.Context, backend string,
 	return appservice.ReadWorkspaceTaskDecompositionsWithBackend(ctx, backend, dataRoot, workspaceID)
 }
 
-func defaultListEventRecords(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+func defaultListEventRecords(ctx context.Context, backend string, dataRoot string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 	return appservice.ListEventRecordsWithBackend(ctx, backend, dataRoot, query)
 }
 
@@ -183,7 +181,7 @@ func defaultListDecisions(ctx context.Context, backend string, dataRoot string, 
 	return appservice.ListDecisionsWithBackend(ctx, backend, dataRoot, workspaceID, runID)
 }
 
-func defaultListDecisionPage(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
+func defaultListDecisionPage(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
 	return appservice.ListDecisionPageWithBackend(ctx, backend, dataRoot, query)
 }
 
@@ -203,7 +201,7 @@ func defaultListApprovals(ctx context.Context, backend string, dataRoot string, 
 	return appservice.ListApprovalsWithBackend(ctx, backend, dataRoot, workspaceID, runID)
 }
 
-func defaultListApprovalPage(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
+func defaultListApprovalPage(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
 	return appservice.ListApprovalPageWithBackend(ctx, backend, dataRoot, query)
 }
 
@@ -229,11 +227,11 @@ func defaultBatchResolveApprovals(ctx context.Context, backend string, dataRoot 
 	return appservice.BatchResolveApprovalsWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultCreateSoul(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
+func defaultCreateSoul(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
 	return appservice.CreateSoulWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultUpdateSoul(ctx context.Context, backend string, dataRoot string, soulID string, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
+func defaultUpdateSoul(ctx context.Context, backend string, dataRoot string, soulID string, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
 	return appservice.UpdateSoulWithBackend(ctx, backend, dataRoot, soulID, cmd)
 }
 
@@ -241,19 +239,19 @@ func defaultDeleteSoul(ctx context.Context, backend string, dataRoot string, sou
 	return appservice.DeleteSoulWithBackend(ctx, backend, dataRoot, soulID)
 }
 
-func defaultReadSoul(ctx context.Context, backend string, dataRoot string, soulID string) (workorchmanagementcontract.Soul, error) {
+func defaultReadSoul(ctx context.Context, backend string, dataRoot string, soulID string) (workorchdefinitioncontract.Soul, error) {
 	return appservice.ReadSoulWithBackend(ctx, backend, dataRoot, soulID)
 }
 
-func defaultListSouls(ctx context.Context, backend string, dataRoot string) ([]workorchmanagementcontract.Soul, error) {
+func defaultListSouls(ctx context.Context, backend string, dataRoot string) ([]workorchdefinitioncontract.Soul, error) {
 	return appservice.ListSoulsWithBackend(ctx, backend, dataRoot)
 }
 
-func defaultCreateWorkspaceTemplate(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.WorkspaceTemplate) (workorchmanagementcontract.WorkspaceTemplate, error) {
+func defaultCreateWorkspaceTemplate(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return appservice.CreateWorkspaceTemplateWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultUpdateWorkspaceTemplate(ctx context.Context, backend string, dataRoot string, templateID string, cmd workorchmanagementcontract.WorkspaceTemplate) (workorchmanagementcontract.WorkspaceTemplate, error) {
+func defaultUpdateWorkspaceTemplate(ctx context.Context, backend string, dataRoot string, templateID string, cmd workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return appservice.UpdateWorkspaceTemplateWithBackend(ctx, backend, dataRoot, templateID, cmd)
 }
 
@@ -261,75 +259,75 @@ func defaultDeleteWorkspaceTemplate(ctx context.Context, backend string, dataRoo
 	return appservice.DeleteWorkspaceTemplateWithBackend(ctx, backend, dataRoot, templateID)
 }
 
-func defaultListWorkspaceTemplates(ctx context.Context, backend string, dataRoot string) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func defaultListWorkspaceTemplates(ctx context.Context, backend string, dataRoot string) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return appservice.ListWorkspaceTemplatesWithBackend(ctx, backend, dataRoot)
 }
 
-func defaultCreateSkill(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.SkillMutation) (workorchmanagementcontract.Skill, error) {
+func defaultCreateSkill(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.SkillMutation) (workorchdefinitioncontract.Skill, error) {
 	return appservice.CreateSkillWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultReadSkill(ctx context.Context, backend string, dataRoot string, skillID string, query contextregistrycore.SkillQuery) (workorchmanagementcontract.Skill, error) {
+func defaultReadSkill(ctx context.Context, backend string, dataRoot string, skillID string, query contextregistrycore.SkillQuery) (workorchdefinitioncontract.Skill, error) {
 	return appservice.ReadSkillWithBackend(ctx, backend, dataRoot, skillID, query)
 }
 
-func defaultListSkills(ctx context.Context, backend string, dataRoot string, query contextregistrycore.SkillQuery) ([]workorchmanagementcontract.Skill, error) {
+func defaultListSkills(ctx context.Context, backend string, dataRoot string, query contextregistrycore.SkillQuery) ([]workorchdefinitioncontract.Skill, error) {
 	return appservice.ListSkillsWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultCreateMCPServer(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.MCPServerMutation) (workorchmanagementcontract.MCPServer, error) {
+func defaultCreateMCPServer(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.MCPServerMutation) (workorchdefinitioncontract.MCPServer, error) {
 	return appservice.CreateMCPServerWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultUpdateMCPServer(ctx context.Context, backend string, dataRoot string, serverID string, cmd workorchmanagementcontract.MCPServerMutation) (workorchmanagementcontract.MCPServer, error) {
+func defaultUpdateMCPServer(ctx context.Context, backend string, dataRoot string, serverID string, cmd workorchdefinitioncontract.MCPServerMutation) (workorchdefinitioncontract.MCPServer, error) {
 	return appservice.UpdateMCPServerWithBackend(ctx, backend, dataRoot, serverID, cmd)
 }
 
-func defaultReadMCPServer(ctx context.Context, backend string, dataRoot string, serverID string) (workorchmanagementcontract.MCPServer, error) {
+func defaultReadMCPServer(ctx context.Context, backend string, dataRoot string, serverID string) (workorchdefinitioncontract.MCPServer, error) {
 	return appservice.ReadMCPServerWithBackend(ctx, backend, dataRoot, serverID)
 }
 
-func defaultListMCPServers(ctx context.Context, backend string, dataRoot string) ([]workorchmanagementcontract.MCPServer, error) {
+func defaultListMCPServers(ctx context.Context, backend string, dataRoot string) ([]workorchdefinitioncontract.MCPServer, error) {
 	return appservice.ListMCPServersWithBackend(ctx, backend, dataRoot)
 }
 
-func defaultListMCPServerTools(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchmanagementcontract.MCPTool, error) {
+func defaultListMCPServerTools(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchdefinitioncontract.MCPTool, error) {
 	return appservice.ListMCPServerToolsWithBackend(ctx, backend, dataRoot, serverID)
 }
 
-func defaultListMCPServerResources(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchmanagementcontract.MCPResource, error) {
+func defaultListMCPServerResources(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchdefinitioncontract.MCPResource, error) {
 	return appservice.ListMCPServerResourcesWithBackend(ctx, backend, dataRoot, serverID)
 }
 
-func defaultListMCPServerPrompts(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchmanagementcontract.MCPPrompt, error) {
+func defaultListMCPServerPrompts(ctx context.Context, backend string, dataRoot string, serverID string) ([]workorchdefinitioncontract.MCPPrompt, error) {
 	return appservice.ListMCPServerPromptsWithBackend(ctx, backend, dataRoot, serverID)
 }
 
-func defaultCreateMCPCapability(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.MCPCapabilityMutation) (workorchmanagementcontract.MCPCapability, error) {
+func defaultCreateMCPCapability(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.MCPCapabilityMutation) (workorchdefinitioncontract.MCPCapability, error) {
 	return appservice.CreateMCPCapabilityWithBackend(ctx, backend, dataRoot, cmd)
 }
 
-func defaultUpdateMCPCapability(ctx context.Context, backend string, dataRoot string, capabilityID string, cmd workorchmanagementcontract.MCPCapabilityMutation) (workorchmanagementcontract.MCPCapability, error) {
+func defaultUpdateMCPCapability(ctx context.Context, backend string, dataRoot string, capabilityID string, cmd workorchdefinitioncontract.MCPCapabilityMutation) (workorchdefinitioncontract.MCPCapability, error) {
 	return appservice.UpdateMCPCapabilityWithBackend(ctx, backend, dataRoot, capabilityID, cmd)
 }
 
-func defaultReadMCPCapability(ctx context.Context, backend string, dataRoot string, capabilityID string) (workorchmanagementcontract.MCPCapability, error) {
+func defaultReadMCPCapability(ctx context.Context, backend string, dataRoot string, capabilityID string) (workorchdefinitioncontract.MCPCapability, error) {
 	return appservice.ReadMCPCapabilityWithBackend(ctx, backend, dataRoot, capabilityID)
 }
 
-func defaultListMCPCapabilities(ctx context.Context, backend string, dataRoot string, query contextregistrycore.MCPCapabilityQuery) ([]workorchmanagementcontract.MCPCapability, error) {
+func defaultListMCPCapabilities(ctx context.Context, backend string, dataRoot string, query contextregistrycore.MCPCapabilityQuery) ([]workorchdefinitioncontract.MCPCapability, error) {
 	return appservice.ListMCPCapabilitiesWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultCreateMemoryItem(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
+func defaultCreateMemoryItem(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
 	return appservice.CreateMemoryItemWithBackend(ctx, backend, dataRoot, workspaceID, cmd)
 }
 
-func defaultReadMemoryItem(ctx context.Context, backend string, dataRoot string, memoryID string) (workorchmanagementcontract.MemoryItem, error) {
+func defaultReadMemoryItem(ctx context.Context, backend string, dataRoot string, memoryID string) (workorchdefinitioncontract.MemoryItem, error) {
 	return appservice.ReadMemoryItemWithBackend(ctx, backend, dataRoot, memoryID)
 }
 
-func defaultUpdateMemoryItem(ctx context.Context, backend string, dataRoot string, memoryID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
+func defaultUpdateMemoryItem(ctx context.Context, backend string, dataRoot string, memoryID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
 	return appservice.UpdateMemoryItemWithBackend(ctx, backend, dataRoot, memoryID, cmd)
 }
 
@@ -337,18 +335,18 @@ func defaultDeleteMemoryItem(ctx context.Context, backend string, dataRoot strin
 	return appservice.DeleteMemoryItemWithBackend(ctx, backend, dataRoot, memoryID)
 }
 
-func defaultListMemoryByWorkspace(ctx context.Context, backend string, dataRoot string, workspaceID string, query string) ([]workorchmanagementcontract.MemoryItem, error) {
+func defaultListMemoryByWorkspace(ctx context.Context, backend string, dataRoot string, workspaceID string, query string) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return appservice.ListMemoryByWorkspaceWithBackend(ctx, backend, dataRoot, workspaceID, query)
 }
 
-func defaultSearchMemory(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
+func defaultSearchMemory(ctx context.Context, backend string, dataRoot string, query projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
 	return appservice.SearchMemoryWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultListMemoryRecallTraces(ctx context.Context, backend string, dataRoot string, query workorchquerycontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
+func defaultListMemoryRecallTraces(ctx context.Context, backend string, dataRoot string, query projectioncontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
 	return appservice.ListMemoryRecallTracesWithBackend(ctx, backend, dataRoot, query)
 }
 
-func defaultReadConfiguration() (workorchconfigurationcontract.ServiceConfiguration, error) {
+func defaultReadConfiguration() (projectioncontract.ServiceConfiguration, error) {
 	return appservice.ReadServiceConfiguration()
 }

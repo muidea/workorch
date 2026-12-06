@@ -6,14 +6,11 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func TestCompileRuntimeEvidencePoliciesPreservesOwnerAdapterDeclaration(t *testing.T) {
@@ -53,34 +50,34 @@ func TestCompileRuntimeEvidencePoliciesSealsInputReviewProtocolForNewActivation(
 }
 
 func TestRuntimeActivationContextUsesConcreteSelectionSnapshots(t *testing.T) {
-	defaultSoul := &soulmodel.Soul{ID: "soul-default", Revision: 1, ContentHash: "soul-default-hash", SourceProvenance: "test", Name: "default", SoulMD: "default instructions"}
-	executionSoul := &soulmodel.Soul{ID: "soul-execution", Revision: 1, ContentHash: "soul-execution-hash", SourceProvenance: "test", Name: "execution", SoulMD: "execution instructions"}
-	selectedSkill := workorchmanagementcontract.Skill{
+	defaultSoul := &catalogmodel.Soul{ID: "soul-default", Revision: 1, ContentHash: "soul-default-hash", SourceProvenance: "test", Name: "default", SoulMD: "default instructions"}
+	executionSoul := &catalogmodel.Soul{ID: "soul-execution", Revision: 1, ContentHash: "soul-execution-hash", SourceProvenance: "test", Name: "execution", SoulMD: "execution instructions"}
+	selectedSkill := workorchdefinitioncontract.Skill{
 		ID: "skill-1", Name: "skill", Version: "v1", Instruction: "skill instructions",
-		Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
+		Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
 	}
-	selectedSkill.ContentHash = workorchskillcontract.StableContentHash(workorchskillcontract.Content{
+	selectedSkill.ContentHash = workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{
 		ID: selectedSkill.ID, Name: selectedSkill.Name, Version: selectedSkill.Version, Instruction: selectedSkill.Instruction,
 	})
 	activation, err := RuntimeActivationContext(
 		runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}, ReasoningEffort: "high"},
 		"zh-CN",
 		defaultSoul,
-		map[string]*soulmodel.Soul{"execution": executionSoul},
+		map[string]*catalogmodel.Soul{"execution": executionSoul},
 		appmodelcore.SoulRouting{Bindings: map[string]appmodelcore.SoulRoutingBinding{"execution": {SoulID: "soul-execution", Source: "workspace_stage_binding"}}},
-		[]workorchmanagementcontract.Skill{selectedSkill},
+		[]workorchdefinitioncontract.Skill{selectedSkill},
 		[]string{"mcp-1"},
-		[]*mcpmodel.Capability{{
+		[]*catalogmodel.Capability{{
 			ID: "cap-1", ServerID: "mcp-1", Kind: "tool", Name: "read", Enabled: true,
 			EffectScope: "none", IdempotencyClass: "safe_to_replay",
 		}},
-		[]*memorymodel.MemoryItem{{ID: "memory-1", MemoryType: "fact", Summary: "memory summary", Content: "memory content"}},
+		[]*catalogmodel.MemoryItem{{ID: "memory-1", MemoryType: "fact", Summary: "memory summary", Content: "memory content"}},
 		&runtimeprojection.MemorySelectionEvidence{
 			Policy: "test_selection", Status: "selected", CandidateMemoryIDs: []string{"memory-1"},
 			SelectedMemoryIDs: []string{"memory-1"}, RetrievedMemoryIDs: []string{"memory-1"},
-			SelectionScores:     []workorchmemorycontract.RecallSelectionScore{{ID: "memory-1", Score: 1, Reason: "selected_within_context_budget"}},
+			SelectionScores:     []workorchgovernancecontract.RecallSelectionScore{{ID: "memory-1", Score: 1, Reason: "selected_within_context_budget"}},
 			RetrievedMemoryHits: []runtimeprojection.MemorySelectionHit{{ID: "memory-1", Summary: "memory summary"}},
-			ContextBudget:       workorchmemorycontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
+			ContextBudget:       workorchgovernancecontract.RecallContextBudget{MaxItems: 8, MaxBytes: 16384, MaxEstimatedTokens: 4096, UsedItems: 1, UsedBytes: 32, EstimatedTokens: 8},
 		},
 		[]workorcheventpayload.Payload{workorcheventpayload.New(
 			workorcheventpayload.StringField("id", "policy-1"),
@@ -246,14 +243,14 @@ func TestRuntimeActivationContextRejectsBootstrapArtifactExactTarget(t *testing.
 
 func TestRuntimeActivationContextBoundsSkillHubInstructionBeforeC3(t *testing.T) {
 	instruction := strings.Repeat("界", runtimecontract.RuntimeSkillInstructionMaxBytesPerSkill)
-	skill := workorchmanagementcontract.Skill{
+	skill := workorchdefinitioncontract.Skill{
 		ID: "skillhub:global:large", Name: "large", Instruction: instruction,
-		Source: workorchskillcontract.SourceSkillHub, Scope: workorchskillcontract.ScopeGlobal,
+		Source: workorchgovernancecontract.SourceSkillHub, Scope: workorchgovernancecontract.ScopeGlobal,
 	}
-	skill.ContentHash = workorchskillcontract.StableContentHash(workorchskillcontract.Content{ID: skill.ID, Name: skill.Name, Instruction: skill.Instruction})
+	skill.ContentHash = workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: skill.ID, Name: skill.Name, Instruction: skill.Instruction})
 	activation, err := RuntimeActivationContext(
 		runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}},
-		"zh-CN", nil, nil, appmodelcore.SoulRouting{}, []workorchmanagementcontract.Skill{skill}, nil, nil, nil, nil, nil, nil,
+		"zh-CN", nil, nil, appmodelcore.SoulRouting{}, []workorchdefinitioncontract.Skill{skill}, nil, nil, nil, nil, nil, nil,
 		runtimecontract.RuntimeContinuationContext{},
 	)
 	if err != nil {
@@ -269,16 +266,16 @@ func TestRuntimeActivationContextBoundsSkillHubInstructionBeforeC3(t *testing.T)
 }
 
 func TestRuntimeActivationContextDetachesSoulMCPAndProfileSnapshots(t *testing.T) {
-	defaultSoul := &soulmodel.Soul{
+	defaultSoul := &catalogmodel.Soul{
 		ID: "soul-detached", Revision: 3, ContentHash: "soul-hash-3", SourceProvenance: "test",
 		SoulMD: "sealed instructions", AllowedSkillRefs: []string{"skill-original"},
 	}
-	stageSoul := &soulmodel.Soul{
+	stageSoul := &catalogmodel.Soul{
 		ID: "soul-stage-detached", Revision: 4, ContentHash: "soul-stage-hash-4", SourceProvenance: "test",
 		SoulMD: "sealed stage instructions", AllowedMCPServerRefs: []string{"server-original"},
 	}
 	serverIDs := []string{"server-original"}
-	capability := &mcpmodel.Capability{
+	capability := &catalogmodel.Capability{
 		ID: "cap-detached", ServerID: "server-original", Kind: "tool", Name: "read", Enabled: true,
 		Tags: []string{"tag-original"}, StageHints: []string{"execution"}, EffectScope: "none", IdempotencyClass: "safe_to_replay",
 	}
@@ -295,9 +292,9 @@ func TestRuntimeActivationContextDetachesSoulMCPAndProfileSnapshots(t *testing.T
 	}
 	activation, err := RuntimeActivationContext(
 		runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "model"}},
-		"en", defaultSoul, map[string]*soulmodel.Soul{"execution": stageSoul},
+		"en", defaultSoul, map[string]*catalogmodel.Soul{"execution": stageSoul},
 		appmodelcore.SoulRouting{Bindings: map[string]appmodelcore.SoulRoutingBinding{"execution": {SoulID: string(stageSoul.ID), Source: "workspace_stage_binding"}}},
-		nil, serverIDs, []*mcpmodel.Capability{capability}, nil, nil, nil, executionContract,
+		nil, serverIDs, []*catalogmodel.Capability{capability}, nil, nil, nil, executionContract,
 		runtimecontract.RuntimeContinuationContext{},
 	)
 	if err != nil {

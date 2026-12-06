@@ -5,46 +5,36 @@ import (
 	"errors"
 	"testing"
 
-	magicevent "github.com/muidea/magicCommon/event"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type countingGovernanceTraceQueryRepository struct {
 	repository.AutoGovernanceTraceRepository
 	lists int
-	query workorchquerycontract.AutoGovernanceTraceQuery
+	query workorchprojectioncontract.AutoGovernanceTraceQuery
 }
 
-func (r *countingGovernanceTraceQueryRepository) List(_ context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+func (r *countingGovernanceTraceQueryRepository) List(_ context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
 	r.lists++
 	r.query = query
 	return nil, nil
 }
 
 func TestGovernanceTraceQueryAdmissionFailsBeforeOwnerRepositoryIO(t *testing.T) {
-	valid := governanceevents.ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1", Limit: 10}}
-	for name, fixture := range map[string]struct {
-		event magicevent.Event
-	}{
-		"nil event":           {},
-		"empty source":        {event: governanceTraceQueryEvent("", valid)},
-		"whitespace source":   {event: governanceTraceQueryEvent(" ", valid)},
-		"noncanonical source": {event: governanceTraceQueryEvent(" application/workorchd/appservice ", valid)},
-		"wrong source":        {event: governanceTraceQueryEvent("kernel/orchestrator", valid)},
-		"wrong topic":         {event: magicevent.NewEventWithContext("/wrong", "application/workorchd/appservice", governanceevents.CommandDestination, magicevent.NewHeader(), context.Background(), valid)},
-		"wrong payload":       {event: governanceTraceQueryEvent("application/workorchd/appservice", "wrong")},
-		"empty workspace":     {event: governanceTraceQueryEvent("application/workorchd/appservice", governanceevents.ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{Limit: 10}})},
-		"zero limit":          {event: governanceTraceQueryEvent("application/workorchd/appservice", governanceevents.ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1"}})},
-		"oversized limit":     {event: governanceTraceQueryEvent("application/workorchd/appservice", governanceevents.ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{WorkspaceID: "workspace-1", Limit: governanceevents.MaxAutoGovernanceTraceQueryLimit + 1}})},
+	for name, query := range map[string]workorchprojectioncontract.AutoGovernanceTraceQuery{
+		"empty workspace": {},
+		"zero limit":      {WorkspaceID: "workspace-1"},
+		"oversized limit": {WorkspaceID: "workspace-1", Limit: governanceevents.MaxAutoGovernanceTraceQueryLimit + 1},
+		"whitespace id":   {WorkspaceID: " workspace-1 ", Limit: 10},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repository := &countingGovernanceTraceQueryRepository{}
-			service := &Service{traces: repository}
-			if _, err := service.executeCommand(fixture.event); !errors.Is(err, common.ErrInvalidArgument) {
+			service := &Biz{traces: repository}
+			if _, err := service.ReadView().ListAutoGovernanceTraces(context.Background(), query); !errors.Is(err, common.ErrInvalidArgument) {
 				t.Fatalf("error = %v, want invalid argument", err)
 			}
 			if repository.lists != 0 {
@@ -54,27 +44,16 @@ func TestGovernanceTraceQueryAdmissionFailsBeforeOwnerRepositoryIO(t *testing.T)
 	}
 }
 
-func TestGovernanceTraceQueryExactApplicationSourceReachesBoundedOwnerRead(t *testing.T) {
+func TestGovernanceTraceQueryBoundedReadViewReachesOwnerRead(t *testing.T) {
 	repository := &countingGovernanceTraceQueryRepository{}
-	service := &Service{traces: repository}
-	command := governanceevents.ListAutoGovernanceTracesCommand{Query: workorchquerycontract.AutoGovernanceTraceQuery{
+	service := &Biz{traces: repository}
+	query := workorchprojectioncontract.AutoGovernanceTraceQuery{
 		WorkspaceID: "workspace-1", RunID: "run-1", ItemType: "decision", Limit: 10,
-	}}
-	if _, err := service.executeCommand(governanceTraceQueryEvent("application/workorchd/appservice", command)); err != nil {
+	}
+	if _, err := service.ReadView().ListAutoGovernanceTraces(context.Background(), query); err != nil {
 		t.Fatal(err)
 	}
-	if repository.lists != 1 || repository.query != command.Query {
+	if repository.lists != 1 || repository.query != query {
 		t.Fatalf("repository calls=%d query=%+v, want one exact bounded query", repository.lists, repository.query)
 	}
-}
-
-func governanceTraceQueryEvent(source string, data any) magicevent.Event {
-	return magicevent.NewEventWithContext(
-		governanceevents.TopicGovernanceAutoCommandListTraces,
-		source,
-		governanceevents.CommandDestination,
-		magicevent.NewHeader(),
-		context.Background(),
-		data,
-	)
 }

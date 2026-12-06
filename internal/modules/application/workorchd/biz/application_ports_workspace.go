@@ -10,15 +10,15 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func (p *runtimeApplicationPorts) configureWorkspacePorts() {
 	ports := &p.ports
-	preparationCommand := func(recoverOriginal bool) func(context.Context, string, workorchmanagementcontract.PreparationCheckRequest) (workorchmanagementcontract.PreparationOperationView, error) {
-		return func(ctx context.Context, workspaceID string, request workorchmanagementcontract.PreparationCheckRequest) (workorchmanagementcontract.PreparationOperationView, error) {
-			var view workorchmanagementcontract.PreparationOperationView
+	preparationCommand := func(recoverOriginal bool) func(context.Context, string, workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationOperationView, error) {
+		return func(ctx context.Context, workspaceID string, request workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationOperationView, error) {
+			var view workorchdefinitioncontract.PreparationOperationView
 			err := p.withSession(ctx, func(session *runtimecore.Session) error {
 				hub, err := session.RequiredCommandHub()
 				if err != nil {
@@ -38,9 +38,9 @@ func (p *runtimeApplicationPorts) configureWorkspacePorts() {
 			return view, err
 		}
 	}
-	initializationCommand := func(recoverOriginal bool) func(context.Context, string, workorchmanagementcontract.PreparationCheckRequest) (workorchmanagementcontract.PreparationResourceInitializationOperation, error) {
-		return func(ctx context.Context, id string, request workorchmanagementcontract.PreparationCheckRequest) (workorchmanagementcontract.PreparationResourceInitializationOperation, error) {
-			var view workorchmanagementcontract.PreparationResourceInitializationOperation
+	initializationCommand := func(recoverOriginal bool) func(context.Context, string, workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationResourceInitializationOperation, error) {
+		return func(ctx context.Context, id string, request workorchdefinitioncontract.PreparationCheckRequest) (workorchdefinitioncontract.PreparationResourceInitializationOperation, error) {
+			var view workorchdefinitioncontract.PreparationResourceInitializationOperation
 			err := p.withSession(ctx, func(session *runtimecore.Session) error {
 				hub, err := session.RequiredCommandHub()
 				if err != nil {
@@ -57,8 +57,8 @@ func (p *runtimeApplicationPorts) configureWorkspacePorts() {
 	ports.Workspace.RecoverStartupPreparationResources = initializationCommand(true)
 	ports.Workspace.CheckStartupPreparation = preparationCommand(false)
 	ports.Workspace.RecoverStartupPreparation = preparationCommand(true)
-	ports.Workspace.ReadStartupPreparation = func(ctx context.Context, workspaceID string) (workorchmanagementcontract.StartupPreparationView, error) {
-		var view workorchmanagementcontract.StartupPreparationView
+	ports.Workspace.ReadStartupPreparation = func(ctx context.Context, workspaceID string) (workorchdefinitioncontract.StartupPreparationView, error) {
+		var view workorchdefinitioncontract.StartupPreparationView
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			hub, err := session.RequiredCommandHub()
 			if err != nil {
@@ -111,8 +111,8 @@ func (p *runtimeApplicationPorts) configureWorkspacePorts() {
 		})
 		return ret, err
 	}
-	ports.Workspace.ReadWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
-		var ret workorchmanagementcontract.WorkspaceSoulBindings
+	ports.Workspace.ReadWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
+		var ret workorchdefinitioncontract.WorkspaceSoulBindings
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ReadWorkspaceSoulBindingsWithSession(ctx, session, workspaceID)
@@ -120,8 +120,8 @@ func (p *runtimeApplicationPorts) configureWorkspacePorts() {
 		})
 		return ret, err
 	}
-	ports.Workspace.UpdateWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string, cmd workorchmanagementcontract.WorkspaceSoulBindings) (workorchmanagementcontract.WorkspaceSoulBindings, error) {
-		var ret workorchmanagementcontract.WorkspaceSoulBindings
+	ports.Workspace.UpdateWorkspaceSoulBindings = func(ctx context.Context, _, _, workspaceID string, cmd workorchdefinitioncontract.WorkspaceSoulBindings) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
+		var ret workorchdefinitioncontract.WorkspaceSoulBindings
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.UpdateWorkspaceSoulBindingsWithSession(ctx, session, workspaceID, cmd)

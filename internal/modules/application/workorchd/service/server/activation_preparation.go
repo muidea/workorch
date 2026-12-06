@@ -9,11 +9,11 @@ import (
 
 	engine "github.com/muidea/magicEngine/http"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type startupPreparationResponse struct {
-	Preparation workorchmanagementcontract.StartupPreparationView `json:"preparation"`
+	Preparation workorchdefinitioncontract.StartupPreparationView `json:"preparation"`
 }
 
 func registerStartupPreparationWriteRoutes(router engine.RouteRegistry, state *serverState) {
@@ -34,7 +34,7 @@ func registerStartupPreparationWriteRoutes(router engine.RouteRegistry, state *s
 				writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "startup preparation command unavailable"})
 				return
 			}
-			var request workorchmanagementcontract.PreparationCheckRequest
+			var request workorchdefinitioncontract.PreparationCheckRequest
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			defer r.Body.Close()
 			decoder := json.NewDecoder(r.Body)

@@ -4,31 +4,31 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func ReadServiceConfiguration() (workorchconfigurationcontract.ServiceConfiguration, error) {
+func ReadServiceConfiguration() (workorchprojectioncontract.ServiceConfiguration, error) {
 	cfg, err := workorchconfig.Current()
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	persisted, err := workorchconfig.Persisted()
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	cfg.LLM = persisted.LLM
 	defaultWebProviderID, webProviders, err := webSearchProviderConfigurations(cfg)
 	if err != nil {
-		return workorchconfigurationcontract.ServiceConfiguration{}, err
+		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
-	item := workorchconfigurationcontract.ServiceConfiguration{
+	item := workorchprojectioncontract.ServiceConfiguration{
 		Server:     serverConfiguration(cfg),
 		Repository: repositoryConfiguration(cfg),
 		Runtime:    runtimeConfiguration(cfg),
-		LLM:        llmConfigurationView(cfg.LLM, workorchmanagementcontract.ProviderCatalogSummary{ProviderID: runtimecontract.BuiltinAIProxyProviderID, State: "empty"}),
-		WebSearch: workorchconfigurationcontract.WebSearchConfiguration{
+		LLM:        llmConfigurationView(cfg.LLM, workorchdefinitioncontract.ProviderCatalogSummary{ProviderID: runtimecontract.BuiltinAIProxyProviderID, State: "empty"}),
+		WebSearch: workorchprojectioncontract.WebSearchConfiguration{
 			DefaultProviderID: defaultWebProviderID,
 			Providers:         webProviders,
 			ProviderTemplates: DefaultWebSearchProviderTemplates(),
@@ -38,14 +38,14 @@ func ReadServiceConfiguration() (workorchconfigurationcontract.ServiceConfigurat
 	return item, nil
 }
 
-func llmConfigurationView(cfg workorchconfig.LLMConfig, catalog workorchmanagementcontract.ProviderCatalogSummary) workorchconfigurationcontract.LLMConfiguration {
+func llmConfigurationView(cfg workorchconfig.LLMConfig, catalog workorchdefinitioncontract.ProviderCatalogSummary) workorchprojectioncontract.LLMConfiguration {
 	var defaultEmbedding *runtimecontract.ProviderModelTarget
 	if cfg.DefaultEmbedding != nil {
 		target := cfg.DefaultEmbedding.ToRuntimeTarget()
 		defaultEmbedding = &target
 	}
-	return workorchconfigurationcontract.LLMConfiguration{
-		AIProxy: workorchconfigurationcontract.AIProxyConfigurationView{
+	return workorchprojectioncontract.LLMConfiguration{
+		AIProxy: workorchprojectioncontract.AIProxyConfigurationView{
 			BaseURL:                 cfg.AIProxy.BaseURL,
 			APIKeyConfigured:        strings.TrimSpace(cfg.AIProxy.APIKey) != "",
 			Timeout:                 cfg.AIProxy.Timeout,

@@ -15,7 +15,7 @@ type WorkspaceReader struct {
 }
 
 func (r WorkspaceReader) Get(ctx context.Context, id common.WorkspaceID) (*workspacemodel.Workspace, error) {
-	return ownerreadports.ReadWorkspaceByOwnerCommand(ctx, r.Hub, id)
+	return ownerreadports.ReadWorkspaceDisplayByOwnerCommand(ctx, r.Hub, id)
 }
 
 func (r WorkspaceReader) List(ctx context.Context) ([]*workspacemodel.Workspace, error) {

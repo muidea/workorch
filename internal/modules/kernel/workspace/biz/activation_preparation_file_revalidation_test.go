@@ -14,8 +14,8 @@ import (
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchmanagedconfig"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
 func TestPreparationFileRevalidationProductionRestartReadbackAndNoRenewal(t *testing.T) {
@@ -32,7 +32,7 @@ func TestPreparationFileRevalidationProductionRestartReadbackAndNoRenewal(t *tes
 	var calls atomic.Int32
 	installPreparationReadFixtures(t, owners, w.ID, "miss", &calls, nil)
 	app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-	command := management.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
+	command := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-observation", ExpectedWorkspaceRevision: w.Revision}
 	original, err := app.CheckStartupPreparation(ctx, w.ID, command, false)
 	if err != nil {
 		t.Fatal(err)

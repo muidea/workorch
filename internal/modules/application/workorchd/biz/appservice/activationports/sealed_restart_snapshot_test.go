@@ -6,45 +6,44 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func TestRestartSealsSoulMCPAndProfileSnapshotsAcrossOwnerRestart(t *testing.T) {
-	defaultSoul := &soulmodel.Soul{
+	defaultSoul := &catalogmodel.Soul{
 		ID: "soul-restart", Revision: 3, ContentHash: "soul-hash-3", SourceProvenance: "registry",
 		SoulMD: "sealed instructions", AllowedSkillRefs: []string{"skill-original"},
 	}
-	stageSoul := &soulmodel.Soul{
+	stageSoul := &catalogmodel.Soul{
 		ID: "soul-stage-restart", Revision: 4, ContentHash: "soul-stage-hash-4", SourceProvenance: "registry",
 		SoulMD: "sealed stage instructions", AllowedMCPServerRefs: []string{"server-original"},
 	}
 	serverIDs := []string{"server-original"}
-	capability := &mcpmodel.Capability{
+	capability := &catalogmodel.Capability{
 		ID: "cap-restart", ServerID: "server-original", Kind: "tool", Name: "read", Enabled: true,
 		Tags: []string{"tag-original"}, StageHints: []string{"execution"}, EffectScope: "none", IdempotencyClass: "safe_to_replay",
 	}
-	selectedSkills := []workorchmanagementcontract.Skill{
+	selectedSkills := []workorchdefinitioncontract.Skill{
 		{
 			ID: "registry-skill", Name: "registry skill", Version: "v1", Instruction: "registry instruction",
-			TriggerRules: []string{"registry-original"}, Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal,
+			TriggerRules: []string{"registry-original"}, Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
 		},
 		{
 			ID: "skillhub:workspace:catalog-skill", Name: "catalog skill", Version: "v1", Instruction: "catalog instruction",
-			TriggerRules: []string{"catalog-original"}, Source: workorchskillcontract.SourceSkillHub, Scope: workorchskillcontract.ScopeWorkspace,
+			TriggerRules: []string{"catalog-original"}, Source: workorchgovernancecontract.SourceSkillHub, Scope: workorchgovernancecontract.ScopeWorkspace,
 			WorkspaceID: "ws-sealed-restart",
 		},
 	}
 	for idx := range selectedSkills {
 		skill := &selectedSkills[idx]
-		skill.ContentHash = workorchskillcontract.StableContentHash(workorchskillcontract.Content{
+		skill.ContentHash = workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{
 			ID: skill.ID, Name: skill.Name, Version: skill.Version, Instruction: skill.Instruction, TriggerRules: skill.TriggerRules,
 		})
 	}
@@ -62,9 +61,9 @@ func TestRestartSealsSoulMCPAndProfileSnapshotsAcrossOwnerRestart(t *testing.T) 
 	}
 	activation, err := RuntimeActivationContext(
 		runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "model"}},
-		"en", defaultSoul, map[string]*soulmodel.Soul{"execution": stageSoul},
+		"en", defaultSoul, map[string]*catalogmodel.Soul{"execution": stageSoul},
 		appmodelcore.SoulRouting{Bindings: map[string]appmodelcore.SoulRoutingBinding{"execution": {SoulID: string(stageSoul.ID), Source: "workspace_stage_binding"}}},
-		selectedSkills, serverIDs, []*mcpmodel.Capability{capability}, nil, nil, nil, executionContract,
+		selectedSkills, serverIDs, []*catalogmodel.Capability{capability}, nil, nil, nil, executionContract,
 		runtimecontract.RuntimeContinuationContext{},
 	)
 	if err != nil {

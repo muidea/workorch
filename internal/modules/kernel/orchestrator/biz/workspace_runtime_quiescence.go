@@ -13,7 +13,6 @@ import (
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	orchestratormodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -70,7 +69,7 @@ func (m *Biz) beginWorkspaceRuntimeQuiescence(ctx context.Context, command orche
 	}
 	m.driveMu.Lock()
 	if m.quiescingWorkspaces == nil {
-		m.quiescingWorkspaces = map[common.WorkspaceID]deletioncontract.WorkspaceRuntimeQuiescenceIntent{}
+		m.quiescingWorkspaces = map[common.WorkspaceID]runtimecontract.WorkspaceRuntimeQuiescenceIntent{}
 	}
 	m.quiescingWorkspaces[intent.WorkspaceID] = intent
 	m.driveMu.Unlock()
@@ -81,7 +80,7 @@ func (m *Biz) beginWorkspaceRuntimeQuiescence(ctx context.Context, command orche
 	return result, result.ValidateFor(command)
 }
 
-func validateRunDrainingForWorkspaceQuiescence(intent deletioncontract.WorkspaceRuntimeQuiescenceIntent, retirement runevents.QueryWorkspaceRetirementFactResult) error {
+func validateRunDrainingForWorkspaceQuiescence(intent runtimecontract.WorkspaceRuntimeQuiescenceIntent, retirement runevents.QueryWorkspaceRetirementFactResult) error {
 	fence := retirement.Fence.Normalized()
 	if err := retirement.ValidateFor(runevents.QueryWorkspaceRetirementFactCommand{WorkspaceID: intent.WorkspaceID, DeletionID: intent.DeletionID}); err != nil ||
 		!runWorkspaceRetirementFenceIsDraining(fence) || fence.WorkspaceID != intent.WorkspaceID || fence.DeletionID != intent.DeletionID ||
@@ -93,7 +92,7 @@ func validateRunDrainingForWorkspaceQuiescence(intent deletioncontract.Workspace
 	return nil
 }
 
-func validateWorkspaceQuiescenceTokenAgainstRunFact(token deletioncontract.WorkspaceRuntimeQuiescenceToken, retirement runevents.QueryWorkspaceRetirementFactResult) error {
+func validateWorkspaceQuiescenceTokenAgainstRunFact(token runtimecontract.WorkspaceRuntimeQuiescenceToken, retirement runevents.QueryWorkspaceRetirementFactResult) error {
 	if len(token.Runs) != len(retirement.Runs) {
 		return common.ErrConflict
 	}
@@ -124,7 +123,7 @@ func (m *Biz) confirmWorkspaceRuntimeQuiescence(ctx context.Context, command orc
 		return orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{}, common.ErrConflict
 	}
 	if current.Phase == orchestratormodel.WorkspaceDeletionPhaseQuiesced || current.Phase == orchestratormodel.WorkspaceDeletionPhaseFenced || current.Phase == orchestratormodel.WorkspaceDeletionPhasePurged {
-		result := orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{Token: deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(*current.QuiescenceToken), OrchestratorQuiescenceRevision: 2}
+		result := orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{Token: runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(*current.QuiescenceToken), OrchestratorQuiescenceRevision: 2}
 		return result, result.ValidateFor(command)
 	}
 	if current.Phase != orchestratormodel.WorkspaceDeletionPhaseQuiescing || current.Revision != 1 {
@@ -154,12 +153,12 @@ func (m *Biz) confirmWorkspaceRuntimeQuiescence(ctx context.Context, command orc
 	if err != nil {
 		return orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{}, err
 	}
-	result := orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{Token: deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(*next.QuiescenceToken), OrchestratorQuiescenceRevision: 2}
+	result := orchestratorevents.ConfirmWorkspaceRuntimeQuiescenceResult{Token: runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(*next.QuiescenceToken), OrchestratorQuiescenceRevision: 2}
 	return result, result.ValidateFor(command)
 }
 
-func (m *Biz) buildWorkspaceRuntimeQuiescenceToken(ctx context.Context, intent deletioncontract.WorkspaceRuntimeQuiescenceIntent, runs []*runmodel.Run) (deletioncontract.WorkspaceRuntimeQuiescenceToken, error) {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func (m *Biz) buildWorkspaceRuntimeQuiescenceToken(ctx context.Context, intent runtimecontract.WorkspaceRuntimeQuiescenceIntent, runs []*runmodel.Run) (runtimecontract.WorkspaceRuntimeQuiescenceToken, error) {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: intent.WorkspaceID, DeletionID: intent.DeletionID, DeletionGeneration: intent.DeletionGeneration,
 		DataDispositionIntent: intent.DataDispositionIntent, WorkspaceIntentHash: intent.WorkspaceIntentHash,
 		RunDrainingRevision: intent.RunDrainingRevision, WorkspaceRunGeneration: intent.WorkspaceRunGeneration,
@@ -167,25 +166,25 @@ func (m *Biz) buildWorkspaceRuntimeQuiescenceToken(ctx context.Context, intent d
 	}
 	for _, item := range runs {
 		if item == nil || item.WorkspaceID != intent.WorkspaceID || item.WorkspaceRunGeneration == 0 || item.Revision == 0 || !workspaceQuiescenceTerminalRunState(item.State) {
-			return deletioncontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
+			return runtimecontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
 		}
-		fact := deletioncontract.WorkspaceRuntimeQuiescenceRun{
+		fact := runtimecontract.WorkspaceRuntimeQuiescenceRun{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 		}
 		if item.RuntimeState != nil {
 			aggregate, err := m.runtimeController.Load(ctx, intent.WorkspaceID, item.ID)
 			if err != nil || aggregate.StateRevision != item.RuntimeState.StateRevision || aggregate.DriveLease != nil {
 				if err != nil {
-					return deletioncontract.WorkspaceRuntimeQuiescenceToken{}, err
+					return runtimecontract.WorkspaceRuntimeQuiescenceToken{}, err
 				}
-				return deletioncontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
+				return runtimecontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
 			}
 			delivery, err := terminalDeliveryRequest(aggregate)
 			if err != nil || !runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
 				if err != nil {
-					return deletioncontract.WorkspaceRuntimeQuiescenceToken{}, err
+					return runtimecontract.WorkspaceRuntimeQuiescenceToken{}, err
 				}
-				return deletioncontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
+				return runtimecontract.WorkspaceRuntimeQuiescenceToken{}, common.ErrConflict
 			}
 			record := runtimecontract.RuntimeStateRecord(aggregate)
 			fact.RuntimeStatePresent = true
@@ -198,8 +197,8 @@ func (m *Biz) buildWorkspaceRuntimeQuiescenceToken(ctx context.Context, intent d
 		token.Runs = append(token.Runs, fact)
 	}
 	token = token.Normalized()
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token, token.ValidateFor(intent)
 }
 
@@ -252,7 +251,7 @@ func (m *Biz) recoverWorkspaceRuntimeQuiescenceGates(ctx context.Context) error 
 	m.driveMu.Lock()
 	defer m.driveMu.Unlock()
 	if m.quiescingWorkspaces == nil {
-		m.quiescingWorkspaces = map[common.WorkspaceID]deletioncontract.WorkspaceRuntimeQuiescenceIntent{}
+		m.quiescingWorkspaces = map[common.WorkspaceID]runtimecontract.WorkspaceRuntimeQuiescenceIntent{}
 	}
 	for _, item := range items {
 		if item == nil || item.Validate() != nil {

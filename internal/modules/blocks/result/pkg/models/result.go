@@ -2,7 +2,6 @@ package result
 
 import (
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -22,8 +21,8 @@ type Result struct {
 	SourceRef       string
 	EvidenceRefs    []string
 	ArtifactRefs    []common.ArtifactID
-	DoDAssessment   workorchresultcontract.DoDAssessment
-	SummaryDetail   workorchresultcontract.ResultSummary
+	DoDAssessment   runtimecontract.DoDAssessment
+	SummaryDetail   runtimecontract.ResultSummary
 	AcceptedAt      string
 	RejectedAt      string
 	AcceptedBy      string

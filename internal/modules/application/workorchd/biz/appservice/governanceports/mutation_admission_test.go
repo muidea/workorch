@@ -5,13 +5,12 @@ import (
 	"errors"
 	"testing"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestResolveDecisionViewRejectsNonCanonicalOpenResourceWithoutMutation(t *testing.T) {
@@ -19,15 +18,15 @@ func TestResolveDecisionViewRejectsNonCanonicalOpenResourceWithoutMutation(t *te
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: "ws-decision-stale", RunID: "run-decision-stale", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-canonical",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(any) any {
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(any) any {
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID: "ticket-extra", WorkspaceID: "ws-decision-stale", RunID: "run-decision-stale", State: common.DecisionTicketStateOpen,
 		}}
 	})
 	mutationCount := 0
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(any) any {
 		mutationCount++
-		return decisionevents.EnsureResolvedResult{}
+		return governanceevents.EnsureResolvedResult{}
 	})
 
 	_, err := ResolveDecisionView(context.Background(), testHub.rawHub, nil, "ticket-extra", appmodelcore.ResolveDecisionCommand{
@@ -47,13 +46,13 @@ func TestResolveApprovalViewRejectsNonCanonicalPendingResourceWithoutMutation(t 
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: "ws-approval-stale", RunID: "run-approval-stale", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-canonical",
 	})
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandListByWorkspace, func(any) approvalTestCommandResult {
-		return approvalTestCommandResult{Approvals: []*approvalmodel.Approval{{
+	testHub.readView().listApprovalsByWS = func(context.Context, common.WorkspaceID) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{{
 			ID: "approval-extra", WorkspaceID: "ws-approval-stale", RunID: "run-approval-stale", State: common.ApprovalStatePending,
-		}}}
-	})
+		}}), nil
+	}
 	mutationCount := 0
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(any) approvalTestCommandResult {
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(any) approvalTestCommandResult {
 		mutationCount++
 		return approvalTestCommandResult{}
 	})
@@ -70,26 +69,26 @@ func TestResolveApprovalViewRejectsNonCanonicalPendingResourceWithoutMutation(t 
 func TestResolveDecisionViewRejectsTypedDefinitionClarification(t *testing.T) {
 	tests := []struct {
 		name  string
-		class decisionmodel.DefinitionClarificationClass
+		class governancemodel.DefinitionClarificationClass
 	}{
-		{name: "runtime", class: decisionmodel.DefinitionClarificationRuntime},
-		{name: "workspace", class: decisionmodel.DefinitionClarificationWorkspacePreSeal},
+		{name: "runtime", class: governancemodel.DefinitionClarificationRuntime},
+		{name: "workspace", class: governancemodel.DefinitionClarificationWorkspacePreSeal},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			testHub := newGovernanceMagicTestHub(t)
-			ticket := decisionmodel.Ticket{DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{Class: tc.class}}
+			ticket := governancemodel.Ticket{DefinitionClarification: &governancemodel.DefinitionClarificationBinding{Class: tc.class}}
 			ticket.ID = "ticket-definition"
 			ticket.WorkspaceID = "ws-definition"
 			ticket.RunID = "run-definition"
 			ticket.State = common.DecisionTicketStateOpen
-			testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(any) any {
-				return decisionevents.GetTicketResult{Ticket: &ticket}
+			testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(any) any {
+				return governanceevents.GetTicketResult{Ticket: &ticket}
 			})
 			mutationCount := 0
-			testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(any) any {
+			testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(any) any {
 				mutationCount++
-				return decisionevents.EnsureResolvedResult{}
+				return governanceevents.EnsureResolvedResult{}
 			})
 
 			_, err := ResolveDecisionView(context.Background(), testHub.rawHub, nil, ticket.ID, appmodelcore.ResolveDecisionCommand{
@@ -107,10 +106,10 @@ func TestResolveDecisionViewRejectsTypedDefinitionClarification(t *testing.T) {
 }
 
 func TestDefinitionDecisionUsesDedicatedAdmissionRequiresCurrentTypedBinding(t *testing.T) {
-	if definitionDecisionUsesDedicatedAdmission(&decisionmodel.Ticket{DecisionKind: "runtime_definition_clarification", FailureClass: "definition_admission"}) {
+	if definitionDecisionUsesDedicatedAdmission(&governancemodel.Ticket{DecisionKind: "runtime_definition_clarification", FailureClass: "definition_admission"}) {
 		t.Fatal("text fields recreated a retired Definition-classification compatibility path")
 	}
-	if !definitionDecisionUsesDedicatedAdmission(&decisionmodel.Ticket{DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{Class: decisionmodel.DefinitionClarificationRuntime}}) {
+	if !definitionDecisionUsesDedicatedAdmission(&governancemodel.Ticket{DefinitionClarification: &governancemodel.DefinitionClarificationBinding{Class: governancemodel.DefinitionClarificationRuntime}}) {
 		t.Fatal("current typed Definition binding was not recognized")
 	}
 }
@@ -121,22 +120,22 @@ func TestBatchResolveDecisionViewsPreflightsAllTargetsBeforeMutation(t *testing.
 		governanceCanonicalFixture{WorkspaceID: "ws-batch-valid", RunID: "run-batch-valid", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-batch-valid"},
 		governanceCanonicalFixture{WorkspaceID: "ws-batch-stale", RunID: "run-batch-stale", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-other"},
 	)
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd := data.(governanceevents.GetTicketCommand)
 		switch cmd.TicketID {
 		case "ticket-batch-valid":
-			return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-batch-valid", RunID: "run-batch-valid", State: common.DecisionTicketStateOpen}}
+			return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-batch-valid", RunID: "run-batch-valid", State: common.DecisionTicketStateOpen}}
 		case "ticket-batch-stale":
-			return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-batch-stale", RunID: "run-batch-stale", State: common.DecisionTicketStateOpen}}
+			return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-batch-stale", RunID: "run-batch-stale", State: common.DecisionTicketStateOpen}}
 		default:
 			t.Fatalf("unexpected ticket read %q", cmd.TicketID)
 			return nil
 		}
 	})
 	mutationCount := 0
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(any) any {
 		mutationCount++
-		return decisionevents.EnsureResolvedResult{}
+		return governanceevents.EnsureResolvedResult{}
 	})
 
 	_, err := BatchResolveDecisionViews(context.Background(), testHub.rawHub, nil, appmodelcore.BatchResolveDecisionCommand{
@@ -157,20 +156,20 @@ func TestBatchResolveDecisionViewsRejectsDefinitionTicketBeforeMutation(t *testi
 	testHub.subscribeCanonicalGovernance(governanceCanonicalFixture{
 		WorkspaceID: "ws-definition-batch-valid", RunID: "run-definition-batch-valid", RunState: common.RunStateBlockedOnDecision, BlockingTicketID: "ticket-definition-batch-valid",
 	})
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandGetTicket, func(data any) any {
-		cmd := data.(decisionevents.GetTicketCommand)
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandGetTicket, func(data any) any {
+		cmd := data.(governanceevents.GetTicketCommand)
 		if cmd.TicketID == "ticket-definition-batch-valid" {
-			return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-definition-batch-valid", RunID: "run-definition-batch-valid", State: common.DecisionTicketStateOpen}}
+			return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{ID: cmd.TicketID, WorkspaceID: "ws-definition-batch-valid", RunID: "run-definition-batch-valid", State: common.DecisionTicketStateOpen}}
 		}
-		return decisionevents.GetTicketResult{Ticket: &decisionmodel.Ticket{
+		return governanceevents.GetTicketResult{Ticket: &governancemodel.Ticket{
 			ID: cmd.TicketID, WorkspaceID: "ws-definition-batch", RunID: "run-definition-batch", State: common.DecisionTicketStateOpen,
-			DecisionKind: "runtime_definition_clarification", DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{Class: decisionmodel.DefinitionClarificationRuntime},
+			DecisionKind: "runtime_definition_clarification", DefinitionClarification: &governancemodel.DefinitionClarificationBinding{Class: governancemodel.DefinitionClarificationRuntime},
 		}}
 	})
 	mutationCount := 0
-	testHub.subscribeDecision(decisionevents.TopicDecisionCommandEnsureResolved, func(any) any {
+	testHub.subscribeDecision(governanceevents.TopicDecisionCommandEnsureResolved, func(any) any {
 		mutationCount++
-		return decisionevents.EnsureResolvedResult{}
+		return governanceevents.EnsureResolvedResult{}
 	})
 
 	_, err := BatchResolveDecisionViews(context.Background(), testHub.rawHub, nil, appmodelcore.BatchResolveDecisionCommand{
@@ -192,14 +191,14 @@ func TestBatchResolveApprovalViewsPreflightsAllTargetsBeforeMutation(t *testing.
 		governanceCanonicalFixture{WorkspaceID: "ws-approval-batch-valid", RunID: "run-approval-batch-valid", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-batch-valid"},
 		governanceCanonicalFixture{WorkspaceID: "ws-approval-batch-stale", RunID: "run-approval-batch-stale", RunState: common.RunStateBlockedOnApproval, BlockingApprovalID: "approval-other"},
 	)
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandList, func(any) approvalTestCommandResult {
-		return approvalTestCommandResult{Approvals: []*approvalmodel.Approval{
+	testHub.readView().listApprovals = func(context.Context) ([]workorchprojectioncontract.ApprovalRecord, error) {
+		return approvalRecordsForTest([]*governancemodel.Approval{
 			{ID: "approval-batch-valid", WorkspaceID: "ws-approval-batch-valid", RunID: "run-approval-batch-valid", State: common.ApprovalStatePending},
 			{ID: "approval-batch-stale", WorkspaceID: "ws-approval-batch-stale", RunID: "run-approval-batch-stale", State: common.ApprovalStatePending},
-		}}
-	})
+		}), nil
+	}
 	mutationCount := 0
-	testHub.subscribeApproval(approvalevents.TopicApprovalCommandEnsureApproved, func(any) approvalTestCommandResult {
+	testHub.subscribeApproval(governanceevents.TopicApprovalCommandEnsureApproved, func(any) approvalTestCommandResult {
 		mutationCount++
 		return approvalTestCommandResult{}
 	})

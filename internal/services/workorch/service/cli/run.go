@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -164,7 +163,7 @@ var runResumeCmd = &cobra.Command{
 }
 
 func printRunCommandAdmission(label, requestReason string, admission *backend.RunCommandResult) error {
-	presentation, err := executioncontract.PresentAdmission(runtimecontract.RuntimeExecutionIntentAdmission(*admission))
+	presentation, err := runtimecontract.PresentAdmission(runtimecontract.RuntimeExecutionIntentAdmission(*admission))
 	if err != nil {
 		return fmt.Errorf("%w: %v", common.ErrConflict, err)
 	}

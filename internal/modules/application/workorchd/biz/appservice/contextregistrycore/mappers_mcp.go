@@ -1,15 +1,15 @@
 package contextregistrycore
 
 import (
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func MapMCPServer(item *mcpmodel.Server) workorchmanagementcontract.MCPServer {
+func MapMCPServer(item *mcpmodel.Server) workorchdefinitioncontract.MCPServer {
 	if item == nil {
-		return workorchmanagementcontract.MCPServer{}
+		return workorchdefinitioncontract.MCPServer{}
 	}
-	return workorchmanagementcontract.MCPServer{
+	return workorchdefinitioncontract.MCPServer{
 		ID:                    string(item.ID),
 		Name:                  item.Name,
 		Transport:             item.Transport,
@@ -27,35 +27,35 @@ func MapMCPServer(item *mcpmodel.Server) workorchmanagementcontract.MCPServer {
 	}
 }
 
-func MCPToolsFromServer(server workorchmanagementcontract.MCPServer) []workorchmanagementcontract.MCPTool {
-	ret := make([]workorchmanagementcontract.MCPTool, 0, len(server.AllowedTools))
+func MCPToolsFromServer(server workorchdefinitioncontract.MCPServer) []workorchdefinitioncontract.MCPTool {
+	ret := make([]workorchdefinitioncontract.MCPTool, 0, len(server.AllowedTools))
 	for _, tool := range server.AllowedTools {
-		ret = append(ret, workorchmanagementcontract.MCPTool{ServerID: server.ID, Name: tool})
+		ret = append(ret, workorchdefinitioncontract.MCPTool{ServerID: server.ID, Name: tool})
 	}
 	return ret
 }
 
-func MCPResourcesFromServer(server workorchmanagementcontract.MCPServer) []workorchmanagementcontract.MCPResource {
-	ret := make([]workorchmanagementcontract.MCPResource, 0, len(server.AllowedResources))
+func MCPResourcesFromServer(server workorchdefinitioncontract.MCPServer) []workorchdefinitioncontract.MCPResource {
+	ret := make([]workorchdefinitioncontract.MCPResource, 0, len(server.AllowedResources))
 	for _, resource := range server.AllowedResources {
-		ret = append(ret, workorchmanagementcontract.MCPResource{ServerID: server.ID, URI: resource})
+		ret = append(ret, workorchdefinitioncontract.MCPResource{ServerID: server.ID, URI: resource})
 	}
 	return ret
 }
 
-func MCPPromptsFromServer(server workorchmanagementcontract.MCPServer) []workorchmanagementcontract.MCPPrompt {
-	ret := make([]workorchmanagementcontract.MCPPrompt, 0, len(server.AllowedPrompts))
+func MCPPromptsFromServer(server workorchdefinitioncontract.MCPServer) []workorchdefinitioncontract.MCPPrompt {
+	ret := make([]workorchdefinitioncontract.MCPPrompt, 0, len(server.AllowedPrompts))
 	for _, prompt := range server.AllowedPrompts {
-		ret = append(ret, workorchmanagementcontract.MCPPrompt{ServerID: server.ID, Name: prompt})
+		ret = append(ret, workorchdefinitioncontract.MCPPrompt{ServerID: server.ID, Name: prompt})
 	}
 	return ret
 }
 
-func MapMCPCapability(item *mcpmodel.Capability) workorchmanagementcontract.MCPCapability {
+func MapMCPCapability(item *mcpmodel.Capability) workorchdefinitioncontract.MCPCapability {
 	if item == nil {
-		return workorchmanagementcontract.MCPCapability{}
+		return workorchdefinitioncontract.MCPCapability{}
 	}
-	return workorchmanagementcontract.MCPCapability{
+	return workorchdefinitioncontract.MCPCapability{
 		ID:                           string(item.ID),
 		ServerID:                     string(item.ServerID),
 		Kind:                         item.Kind,

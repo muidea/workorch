@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 

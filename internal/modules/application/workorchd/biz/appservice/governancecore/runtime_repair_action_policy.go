@@ -1,8 +1,8 @@
 package governancecore
 
-import decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+import governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 
-func NormalizeRuntimeRepairRecoveryActionByTicketPolicy(ticket *decisionmodel.Ticket, action string) string {
+func NormalizeRuntimeRepairRecoveryActionByTicketPolicy(ticket *governancemodel.Ticket, action string) string {
 	action = NormalizeRuntimeRepairRecoveryAction(action)
 	if action == "terminate" {
 		return action

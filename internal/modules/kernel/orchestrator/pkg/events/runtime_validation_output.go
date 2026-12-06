@@ -11,11 +11,6 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// RuntimeValidationOutputReadSource is the application diagnostic read ingress.
-// The relay must not let arbitrary capability callers impersonate Orchestrator
-// at the Shell owner's restricted raw-output boundary.
-const RuntimeValidationOutputReadSource = "application/workorchd/appservice"
-
 // QueryRuntimeValidationOutputCommand selects a recorded diagnostic stream.
 // It carries no directory or storage reference and grants no execution credit.
 type QueryRuntimeValidationOutputCommand struct {

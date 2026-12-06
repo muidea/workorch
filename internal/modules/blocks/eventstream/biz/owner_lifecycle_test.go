@@ -7,12 +7,13 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	events "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/common"
-	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/muidea/workorch/internal/pkg/common"
+	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type lifecycleFailureHub struct {
@@ -118,7 +119,7 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
 	t.Cleanup(func() { unblock(); _ = b.StopChecked(ctx); hub.Terminate(ctx) })
-	if err := b.subscribeOwnerCommand(events.TopicEventStreamCommandSealWorkspaceDeletion, func(_ magicevent.Event, result magicevent.Result) {
+	if err := b.subscribeOwnerCommand(events.TopicEventStreamCommandRecordApprovalResolution, func(_ magicevent.Event, result magicevent.Result) {
 		close(entered)
 		<-release
 		result.Set(struct{}{}, nil)
@@ -126,14 +127,11 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.subscribeOwnerCommand(events.TopicEventStreamCommandList, func(_ magicevent.Event, result magicevent.Result) { result.Set(struct{}{}, nil) }); err != nil {
-		t.Fatal(err)
-	}
 	callCtx, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
-		hub.Send(lifecycleEvent(callCtx, events.TopicEventStreamCommandSealWorkspaceDeletion, "active-lane"))
+		hub.Send(lifecycleEvent(callCtx, events.TopicEventStreamCommandRecordApprovalResolution, "active-lane"))
 	}()
 	select {
 	case <-entered:
@@ -152,16 +150,15 @@ func TestOwnerLifecycleWaitsForActualHandlerExit(t *testing.T) {
 	if err := b.StopChecked(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Teardown error = %v", err)
 	}
-	if b.repo == nil || len(b.subscriptions) != 2 {
+	if b.repo == nil || len(b.subscriptions) != 1 {
 		t.Fatal("timeout released resources before actual exit")
 	}
 	queryCtx, queryCancel := context.WithTimeout(ctx, time.Second)
 	defer queryCancel()
-	query := hub.Send(lifecycleEvent(queryCtx, events.TopicEventStreamCommandList, "query-lane"))
-	if err := query.Error(); err != nil {
+	if _, err := b.ReadView().ListEvents(queryCtx, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-drain", Limit: 1}); err != nil {
 		t.Fatalf("drain query = %v", err)
 	}
-	fresh := hub.Send(lifecycleEvent(queryCtx, events.TopicEventStreamCommandSealWorkspaceDeletion, "fresh-lane"))
+	fresh := hub.Send(lifecycleEvent(queryCtx, events.TopicEventStreamCommandRecordApprovalResolution, "fresh-lane"))
 	if err := fresh.Error(); !errors.Is(err, basebiz.ErrLifecycleClosing) {
 		t.Fatalf("fresh mutation = %v", err)
 	}

@@ -16,7 +16,7 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func registrationSuccessForTest(t *testing.T, d workspaceevents.PreparationRegistrationDispatch) skillhubpreparation.RegistrationObservation {
@@ -194,7 +194,7 @@ func TestPreparationRegistrationInstalledBinaryRecoversLostSettlementAfterOwnerR
 	startManagedPreparationOwners(t, owners)
 	b := &applicationbiz.Biz{Base: basebiz.New("application/workorchd", owners.hub, nil)}
 	owners.workspace.workspaces = &preparationWriteCutRepository{WorkspaceRepository: owners.workspace.workspaces, failAt: 4}
-	request := management.PreparationCheckRequest{RequestID: "lost-registration-settlement", ExpectedWorkspaceRevision: w.Revision}
+	request := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "lost-registration-settlement", ExpectedWorkspaceRevision: w.Revision}
 	if _, err := b.InitializeStartupPreparationResources(ctx, w.ID, request, false); err == nil {
 		t.Fatal("lost settlement reported success")
 	}

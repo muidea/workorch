@@ -5,35 +5,35 @@ import (
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestWorkspaceDeletionRecordRejectsFinalAckWithoutCompletedPhase(t *testing.T) {
+func TestWorkspaceDeletionRecordRejectsIncompleteCleanupAckPhase(t *testing.T) {
 	now := time.Now().UTC()
 	workspaceID := commonWorkspaceIDForDeletionTest()
-	base := workspaceDeletionRecordForTest(workspaceID, deletioncontract.ModePurge, now)
-	base.Phase = WorkspaceDeletionPhaseEventStreamFinalizing
+	base := workspaceDeletionRecordForTest(workspaceID, runtimecontract.WorkspaceDeletionModePurge, now)
+	base.Phase = WorkspaceDeletionPhaseDirectoryCleanup
 	workspaceDeletionRetirementAcksForTest(&base, workspaceID, 3)
 	base.OwnerSealAcks = workspaceDeletionSealAcksForTest(workspaceDeletionRequiredSealOwners, now)
 	base.OwnerPurgeAcks = workspaceDeletionPurgeAcksForTest(workspaceDeletionRequiredPurgeOwners, now)
 	base.DirectoryCleanupAck = &WorkspaceDeletionDirectoryCleanupAck{CleanupID: "cleanup-1", CleanedAt: now}
 	if err := base.Validate(workspaceID); err == nil {
-		t.Fatal("final Eventstream purge ack with incomplete phase was accepted")
+		t.Fatal("directory cleanup ack with non-completed phase was accepted")
 	}
 
-	retain := workspaceDeletionRecordForTest(workspaceID, deletioncontract.ModeRetain, now)
-	retain.Phase = WorkspaceDeletionPhaseEventStreamFinalizing
+	retain := workspaceDeletionRecordForTest(workspaceID, runtimecontract.WorkspaceDeletionModeRetain, now)
+	retain.Phase = WorkspaceDeletionPhaseOwnerPurging
 	workspaceDeletionRetirementAcksForTest(&retain, workspaceID, 3)
 	retain.OwnerSealAcks = workspaceDeletionSealAcksForTest(workspaceDeletionRequiredSealOwners, now)
 	if err := retain.Validate(workspaceID); err == nil {
-		t.Fatal("retain final Eventstream seal with incomplete phase was accepted")
+		t.Fatal("retain deletion in owner_purging phase was accepted")
 	}
 }
 
 func TestWorkspaceDeletionRecordCompletedRequiresExactOwnerSetsAndTimes(t *testing.T) {
 	now := time.Now().UTC()
 	workspaceID := commonWorkspaceIDForDeletionTest()
-	record := workspaceDeletionRecordForTest(workspaceID, deletioncontract.ModePurge, now)
+	record := workspaceDeletionRecordForTest(workspaceID, runtimecontract.WorkspaceDeletionModePurge, now)
 	record.Phase = WorkspaceDeletionPhaseCompleted
 	workspaceDeletionRetirementAcksForTest(&record, workspaceID, 5)
 	record.OwnerSealAcks = workspaceDeletionSealAcksForTest(workspaceDeletionRequiredSealOwners, now)
@@ -57,7 +57,7 @@ func TestWorkspaceDeletionRecordCompletedRequiresExactOwnerSetsAndTimes(t *testi
 	}
 }
 
-func workspaceDeletionRecordForTest(workspaceID common.WorkspaceID, mode deletioncontract.Mode, now time.Time) WorkspaceDeletionRecord {
+func workspaceDeletionRecordForTest(workspaceID common.WorkspaceID, mode runtimecontract.WorkspaceDeletionMode, now time.Time) WorkspaceDeletionRecord {
 	record := WorkspaceDeletionRecord{
 		DeletionID: "deletion-1", DeletionGeneration: 1, RequestID: "request-1", Mode: mode,
 		Phase: WorkspaceDeletionPhaseRequested, Revision: 1, RequestedAt: now, UpdatedAt: now,
@@ -72,13 +72,13 @@ func workspaceDeletionRetirementAcksForTest(record *WorkspaceDeletionRecord, wor
 		return
 	}
 	record.RunDrainingAck = &WorkspaceDeletionRunDrainingAck{FenceRevision: 1, WorkspaceRunGeneration: generation}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
 		RunDrainingRevision: 1, WorkspaceRunGeneration: generation, OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	record.RuntimeQuiescenceAck = &WorkspaceDeletionRuntimeQuiescenceAck{Token: token}
 	record.RunRetiredAck = &WorkspaceDeletionRunRetiredAck{
 		FenceRevision: 2, WorkspaceRunGeneration: generation,

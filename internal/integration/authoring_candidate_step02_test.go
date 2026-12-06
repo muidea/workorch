@@ -13,7 +13,7 @@ import (
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/definitionconfiguration"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
@@ -37,13 +37,13 @@ func testAuthoringProductionOwners(t *testing.T, confirm bool) {
 	t.Cleanup(proxy.Close)
 	base, client := implementationWorkFullflowStart(t, ctx, storage, proxy.URL, repos)
 	type response struct {
-		Authoring management.DefinitionAuthoringView `json:"authoring"`
+		Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 	}
 	// The exact source commitment inventory is fixed before any generation.
 	goal := "交付一个可本地运行的非敏感文本工具。"
 	criteria := []string{"正常输入返回预期结果，空输入给出明确错误。", "保留原始输入顺序，不静默去重或截断。"}
 	var created response
-	productionJSON(t, client, http.MethodPost, base+"/api/v1/workorch/workspace-authoring", management.DefinitionAuthoringCreate{RequestID: "step02-production-candidate", Title: "STEP02 候选验证", TemplateID: "software-dev", DeliverableDirectory: directory, Input: management.DefinitionAuthoringInput{GoalText: goal, AcceptanceRequirements: criteria}}, &created)
+	productionJSON(t, client, http.MethodPost, base+"/api/v1/workorch/workspace-authoring", workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "step02-production-candidate", Title: "STEP02 候选验证", TemplateID: "software-dev", DeliverableDirectory: directory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: goal, AcceptanceRequirements: criteria}}, &created)
 	path := base + "/api/v1/workorch/workspaces/" + created.Authoring.WorkspaceID + "/authoring"
 	for range 2 {
 		var observed response
@@ -52,7 +52,7 @@ func testAuthoringProductionOwners(t *testing.T, confirm bool) {
 			t.Fatal("query changed authoring or contacted provider")
 		}
 	}
-	request := management.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}
+	request := workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}
 	productionJSON(t, client, http.MethodPost, path+"/compile", request, nil)
 	var ready response
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
@@ -147,7 +147,7 @@ func testAuthoringProductionOwners(t *testing.T, confirm bool) {
 	assertNoRun(t, repos)
 	assertEmptyDeliverable(t, directory)
 	if confirm {
-		exact := management.DefinitionAuthoringConfirm{InputHash: ready.Authoring.InputHash, DerivationPermitID: ready.Authoring.DerivationPermitID, ProposalHash: p.ProposalHash, SpecificationHash: p.SpecificationHash, ExpectedWorkspaceRevision: ready.Authoring.WorkspaceRevision}
+		exact := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.Authoring.InputHash, DerivationPermitID: ready.Authoring.DerivationPermitID, ProposalHash: p.ProposalHash, SpecificationHash: p.SpecificationHash, ExpectedWorkspaceRevision: ready.Authoring.WorkspaceRevision}
 		var admitted, observed, repeated response
 		productionJSON(t, client, http.MethodPost, path+"/confirm", exact, &admitted)
 		productionJSON(t, client, http.MethodGet, path, nil, &observed)
@@ -203,12 +203,12 @@ func TestAuthoringCandidateStep02DeclarationFailuresPreserveOwnerFacts(t *testin
 			t.Cleanup(proxy.Close)
 			base, client := implementationWorkFullflowStart(t, ctx, storage, proxy.URL, repos)
 			type response struct {
-				Authoring management.DefinitionAuthoringView `json:"authoring"`
+				Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 			}
 			var created response
-			productionJSON(t, client, http.MethodPost, base+"/api/v1/workorch/workspace-authoring", management.DefinitionAuthoringCreate{RequestID: "step02-declaration-" + tc.name, Title: "声明负例", TemplateID: "software-dev", DeliverableDirectory: directory, Input: management.DefinitionAuthoringInput{GoalText: "交付本地文本工具。", AcceptanceRequirements: []string{"保留输入顺序。"}}}, &created)
+			productionJSON(t, client, http.MethodPost, base+"/api/v1/workorch/workspace-authoring", workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "step02-declaration-" + tc.name, Title: "声明负例", TemplateID: "software-dev", DeliverableDirectory: directory, Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: "交付本地文本工具。", AcceptanceRequirements: []string{"保留输入顺序。"}}}, &created)
 			path := base + "/api/v1/workorch/workspaces/" + created.Authoring.WorkspaceID + "/authoring"
-			request := management.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}
+			request := workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: created.Authoring.InputHash, ExpectedTemplateSnapshotHash: created.Authoring.TemplateSnapshotHash}
 			productionJSON(t, client, http.MethodPost, path+"/compile", request, nil)
 			var observed response
 			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {

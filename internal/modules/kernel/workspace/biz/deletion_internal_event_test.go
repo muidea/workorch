@@ -9,7 +9,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestWorkspaceDeletionAdmissionIsIdempotentAndPayloadBound(t *testing.T) {
@@ -176,14 +176,14 @@ func TestWorkspaceDeletionRejectsOutOfOrderAndMismatchedOwnerAcknowledgements(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	forgedMemory := workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &workspaceDeletionOwnerSealFact{
-		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "blocks/memory", FenceID: "memory-fence", Revision: 1, AckHash: "memory-ack", OccurredAt: now,
+	forgedResult := workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &workspaceDeletionOwnerSealFact{
+		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "blocks/result", FenceID: "result-fence", Revision: 1, AckHash: "result-ack", OccurredAt: now,
 	}}
-	if _, err := reduceWorkspaceDeletionInternalEvent(sealing.Next, forgedMemory); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("out-of-order owner ack err=%v, want conflict", err)
+	if _, err := reduceWorkspaceDeletionInternalEvent(sealing.Next, forgedResult); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("non-orchestrator owner ack err=%v, want conflict", err)
 	}
 	if len(sealing.Next.Deletion.OwnerSealAcks) != 0 {
-		t.Fatalf("out-of-order owner ack mutated current=%+v", sealing.Next.Deletion.OwnerSealAcks)
+		t.Fatalf("disallowed owner ack mutated current=%+v", sealing.Next.Deletion.OwnerSealAcks)
 	}
 	orchestratorAck := workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &workspaceDeletionOwnerSealFact{
 		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "kernel/orchestrator", FenceID: "orchestrator-fence", Revision: 1, AckHash: "orchestrator-ack", OccurredAt: now,
@@ -192,36 +192,29 @@ func TestWorkspaceDeletionRejectsOutOfOrderAndMismatchedOwnerAcknowledgements(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	resultAck := workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &workspaceDeletionOwnerSealFact{
-		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "blocks/result", FenceID: "result-fence", Revision: 1, AckHash: "result-ack", OccurredAt: now,
-	}}
-	resultSealed, err := reduceWorkspaceDeletionInternalEvent(orchestratorSealed.Next, resultAck)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mismatchedReplay := resultAck
+	mismatchedReplay := orchestratorAck
 	mismatchedReplay.OwnerSeal = &workspaceDeletionOwnerSealFact{
-		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "blocks/result", FenceID: "forged-result-fence", Revision: 1, AckHash: "result-ack", OccurredAt: now.Add(time.Second),
+		WorkspaceID: workspaceID, DeletionID: requested.Next.Deletion.DeletionID, OwnerModuleID: "kernel/orchestrator", FenceID: "forged-orchestrator-fence", Revision: 1, AckHash: "orchestrator-ack", OccurredAt: now.Add(time.Second),
 	}
-	if _, err := reduceWorkspaceDeletionInternalEvent(resultSealed.Next, mismatchedReplay); !errors.Is(err, common.ErrConflict) {
+	if _, err := reduceWorkspaceDeletionInternalEvent(orchestratorSealed.Next, mismatchedReplay); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("mismatched replay err=%v, want conflict", err)
 	}
-	if len(resultSealed.Next.Deletion.OwnerSealAcks) != 2 || resultSealed.Next.Deletion.OwnerSealAcks[1].FenceID != "result-fence" {
-		t.Fatalf("mismatched replay mutated persisted ack=%+v", resultSealed.Next.Deletion.OwnerSealAcks)
+	if len(orchestratorSealed.Next.Deletion.OwnerSealAcks) != 1 || orchestratorSealed.Next.Deletion.OwnerSealAcks[0].FenceID != "orchestrator-fence" {
+		t.Fatalf("mismatched replay mutated persisted ack=%+v", orchestratorSealed.Next.Deletion.OwnerSealAcks)
 	}
 }
 
-func workspaceDeletionQuiescenceTokenForTest(record *workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID, generation uint64) deletioncontract.WorkspaceRuntimeQuiescenceToken {
+func workspaceDeletionQuiescenceTokenForTest(record *workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID, generation uint64) runtimecontract.WorkspaceRuntimeQuiescenceToken {
 	if record == nil {
-		return deletioncontract.WorkspaceRuntimeQuiescenceToken{}
+		return runtimecontract.WorkspaceRuntimeQuiescenceToken{}
 	}
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
 		RunDrainingRevision: 1, WorkspaceRunGeneration: generation, OrchestratorQuiescenceRevision: 2,
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }
 
@@ -229,14 +222,14 @@ func TestWorkspaceDeletionCompletionTimeClampsClockRegression(t *testing.T) {
 	now := time.Now().UTC()
 	workspaceID := common.WorkspaceID("ws-deletion-completion-clock")
 	record := completedRetainWorkspaceDeletionForTest(workspaceID, now)
-	record.OwnerSealAcks = record.OwnerSealAcks[:len(record.OwnerSealAcks)-1]
-	record.Phase = workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing
+	record.OwnerSealAcks = nil
+	record.Phase = workspacemodel.WorkspaceDeletionPhaseOwnerSealing
 	record.Completed = false
 	record.CompletedAt = time.Time{}
 	record.Revision--
 	current := &workspacemodel.Workspace{ID: workspaceID, State: common.WorkspaceStateActive, Deletion: &record}
 	transition, err := reduceWorkspaceDeletionInternalEvent(current, workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &workspaceDeletionOwnerSealFact{
-		WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: "blocks/eventstream", FenceID: "eventstream-fence", Revision: 1, AckHash: "eventstream-ack", OccurredAt: now.Add(-time.Hour),
+		WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: "kernel/orchestrator", FenceID: "kernel/orchestrator-fence", Revision: 1, AckHash: "kernel/orchestrator-ack", OccurredAt: now.Add(-time.Hour),
 	}})
 	if err != nil {
 		t.Fatal(err)

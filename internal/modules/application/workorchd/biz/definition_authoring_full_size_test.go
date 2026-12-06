@@ -31,8 +31,8 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/definitionconfiguration"
 	"github.com/muidea/workorch/internal/pkg/runtimeprojection"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -220,9 +220,9 @@ func testSoftwareDevFullSizeRestart(t *testing.T, updateMethods bool) {
 	for i := range 24 {
 		criteria = append(criteria, fmt.Sprintf("Required delivered behavior %02d is demonstrated by direct executable evidence.", i+1))
 	}
-	created := authoringHTTPRequest(t, baseURL, http.MethodPost, "/api/v1/workorch/workspace-authoring", management.DefinitionAuthoringCreate{RequestID: "full-size-authoring", Title: "完整规格创作", TemplateID: templateID, DeliverableDirectory: filepath.Join(t.TempDir(), "project"), Input: management.DefinitionAuthoringInput{GoalText: goal, AcceptanceRequirements: criteria}}, http.StatusCreated)
+	created := authoringHTTPRequest(t, baseURL, http.MethodPost, "/api/v1/workorch/workspace-authoring", workorchdefinitioncontract.DefinitionAuthoringCreate{RequestID: "full-size-authoring", Title: "完整规格创作", TemplateID: templateID, DeliverableDirectory: filepath.Join(t.TempDir(), "project"), Input: workorchdefinitioncontract.DefinitionAuthoringInput{GoalText: goal, AcceptanceRequirements: criteria}}, http.StatusCreated)
 	path := "/api/v1/workorch/workspaces/" + created.WorkspaceID + "/authoring"
-	ready := authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", management.DefinitionAuthoringCompile{ExpectedInputHash: created.InputHash, ExpectedTemplateSnapshotHash: created.TemplateSnapshotHash}, http.StatusOK)
+	ready := authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/compile", workorchdefinitioncontract.DefinitionAuthoringCompile{ExpectedInputHash: created.InputHash, ExpectedTemplateSnapshotHash: created.TemplateSnapshotHash}, http.StatusOK)
 	if ready.State != "ready_to_confirm" || ready.Proposal == nil || len(ready.Proposal.Reviews) != 6 || calls != 8 {
 		t.Fatalf("完整规格未审查: %+v calls=%d", ready, calls)
 	}
@@ -233,7 +233,7 @@ func testSoftwareDevFullSizeRestart(t *testing.T, updateMethods bool) {
 	if runs, err := repositories.Runs.List(ctx); err != nil || len(runs) != 0 {
 		t.Fatalf("确认前自动创建 Run: %v %v", runs, err)
 	}
-	confirmation := management.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
+	confirmation := workorchdefinitioncontract.DefinitionAuthoringConfirm{InputHash: ready.InputHash, DerivationPermitID: ready.DerivationPermitID, ProposalHash: ready.Proposal.ProposalHash, SpecificationHash: ready.Proposal.SpecificationHash, ExpectedWorkspaceRevision: ready.WorkspaceRevision}
 	admitted := authoringHTTPRequest(t, baseURL, http.MethodPost, path+"/confirm", confirmation, http.StatusOK)
 	if admitted.State != "admitted" || admitted.ActivationState != "eligible" || admitted.StartupInputHash == "" {
 		t.Fatalf("完整规格未准入: %+v", admitted)

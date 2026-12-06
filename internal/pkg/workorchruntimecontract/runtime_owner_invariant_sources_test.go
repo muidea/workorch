@@ -21,7 +21,7 @@ func TestOwnerInvariantSourceGateCompleteColdOracle(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				m, b, d := cloneRuntimeSemanticPlanManifestRaw(*ledger.Manifest), ledger.Batches[0].Clone(), cloneRuntimeSemanticPlanDocumentRaw(*ledger.Document)
+				m, b, d := genCloneRuntimeSemanticPlanManifest(*ledger.Manifest), ledger.Batches[0].Clone(), genCloneRuntimeSemanticPlanDocument(*ledger.Document)
 				facts := cloneRuntimeStateRawSlice(ledger.Feasibilities, func(f RuntimeSemanticProofFeasibility) RuntimeSemanticProofFeasibility { return f.Clone() })
 				switch arm {
 				case "manifest raw":
@@ -218,7 +218,7 @@ func TestOwnerInvariantAssessmentSourcesCompleteLedgerAndJoins(t *testing.T) {
 		t.Run(arm, func(t *testing.T) {
 			s := newRuntimeSemanticValidationSession()
 			for pass := 0; pass < 2; pass++ {
-				ledger := cloneRuntimeSemanticPlanningLedgerRaw(base)
+				ledger := genCloneRuntimeSemanticPlanningLedger(base)
 				manifest := RuntimeCandidateContractManifest{Bindings: CloneCoverageEvidenceBindings(bindings), AssessmentPurpose: purpose.Purpose, AssessmentPurposeManifestHash: purpose.SemanticManifestHash}
 				d := RuntimeDispatchRecord{ID: "assessment", Candidate: RuntimeCandidate{Assessment: &AssessmentCandidate{}}, AssessmentAuthorityInput: &RuntimeAssessmentAuthorityInput{Purpose: purpose.Purpose}}
 				completed := []RuntimeDispatchRecord{d}

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -10,6 +11,8 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 func (b *Biz) QueryDefinitionAuthoring(ctx context.Context, command workspaceevents.QueryDefinitionAuthoringCommand) (workspaceevents.QueryDefinitionAuthoringResult, error) {
@@ -153,21 +156,48 @@ func (b *Biz) QueryPreparationDiagnostic(ctx context.Context, command workspacee
 	if err := ctx.Err(); err != nil {
 		return workspaceevents.QueryPreparationDiagnosticResult{}, err
 	}
-	ev := magicevent.NewEventWithContext(workspaceevents.TopicWorkspacePreparationDiagnosticQuery, ModuleID, workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(workspaceevents.Contracts(), workspaceevents.TopicWorkspacePreparationDiagnosticQuery, eventcontract.LaneScope{WorkspaceID: string(command.WorkspaceID)}))
-	result := b.SendEvent(ev)
-	if result == nil {
-		return workspaceevents.QueryPreparationDiagnosticResult{}, common.ErrConflict
-	}
-	if err := result.Error(); err != nil {
-		return workspaceevents.QueryPreparationDiagnosticResult{}, err
-	}
-	value, err := result.Get()
+	views, err := workorchdeps.ResolveDisplayReadViews(b.EventHub(), workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return workspaceevents.QueryPreparationDiagnosticResult{}, err
 	}
-	response, ok := value.(workspaceevents.QueryPreparationDiagnosticResult)
-	if !ok || response.ValidateFor(command) != nil {
+	if views.Workspace == nil {
+		return workspaceevents.QueryPreparationDiagnosticResult{}, common.ErrNotFound
+	}
+	view, err := views.Workspace.GetPreparationDiagnostic(ctx, command.WorkspaceID, command.DiagnosticID)
+	if err != nil {
+		return workspaceevents.QueryPreparationDiagnosticResult{}, err
+	}
+	var cause []byte
+	if view.CauseSaved {
+		cause, err = base64.StdEncoding.DecodeString(view.CauseBase64)
+		if err != nil {
+			return workspaceevents.QueryPreparationDiagnosticResult{}, common.ErrConflict
+		}
+	}
+	response := workspaceevents.QueryPreparationDiagnosticResult{
+		WorkspaceID: common.WorkspaceID(view.WorkspaceID),
+		Diagnostic: workspace.DefinitionAuthoringPreparationDiagnostic{
+			DiagnosticID:              view.DiagnosticID,
+			WorkspaceID:               common.WorkspaceID(view.WorkspaceID),
+			InputHash:                 view.InputHash,
+			TemplateSnapshotHash:      view.TemplateSnapshotHash,
+			ObservedWorkspaceRevision: view.ObservedWorkspaceRevision,
+			Stage:                     workspace.DefinitionAuthoringPreparationStage(view.Stage),
+			TargetRequestID:           view.TargetRequestID,
+			DerivationPermitID:        view.DerivationPermitID,
+			ReviewKind:                view.ReviewKind,
+			ProposalHash:              view.ProposalHash,
+			PhaseCode:                 view.PhaseCode,
+			ResourceRef:               view.ResourceRef,
+			ProviderBindingHash:       view.ProviderBindingHash,
+			Cause:                     cause,
+			CauseSHA256:               view.CauseSHA256,
+			CauseBytes:                view.CauseBytes,
+			CauseSaved:                view.CauseSaved,
+			NotSavedReason:            view.NotSavedReason,
+		},
+	}
+	if err := response.ValidateFor(command); err != nil {
 		return workspaceevents.QueryPreparationDiagnosticResult{}, common.ErrConflict
 	}
 	return response.DeepClone(), nil
@@ -180,24 +210,85 @@ func (b *Biz) QueryAuthoringDiagnostic(ctx context.Context, command workspaceeve
 	if err := ctx.Err(); err != nil {
 		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
 	}
-	ev := magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery, ModuleID, workspaceevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(workspaceevents.Contracts(), workspaceevents.TopicWorkspaceAuthoringDiagnosticQuery, eventcontract.LaneScope{WorkspaceID: string(command.WorkspaceID)}))
-	result := b.SendEvent(ev)
-	if result == nil {
-		return workspaceevents.QueryAuthoringDiagnosticResult{}, common.ErrConflict
-	}
-	if err := result.Error(); err != nil {
-		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
-	}
-	value, err := result.Get()
+	views, err := workorchdeps.ResolveDisplayReadViews(b.EventHub(), workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
 	}
-	response, ok := value.(workspaceevents.QueryAuthoringDiagnosticResult)
-	if !ok || response.ValidateFor(command) != nil {
+	if views.Workspace == nil {
+		return workspaceevents.QueryAuthoringDiagnosticResult{}, common.ErrNotFound
+	}
+	view, err := views.Workspace.GetAuthoringDiagnostic(ctx, command.WorkspaceID, command.PermitID)
+	if err != nil {
+		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
+	}
+	var payload []byte
+	if view.PayloadSaved {
+		payload, err = base64.StdEncoding.DecodeString(view.PayloadBase64)
+		if err != nil {
+			return workspaceevents.QueryAuthoringDiagnosticResult{}, common.ErrConflict
+		}
+	}
+	doc, err := providerObservationFromView(view.ProviderDocument)
+	if err != nil {
+		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
+	}
+	wire, err := providerObservationFromView(view.ProviderWire)
+	if err != nil {
+		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
+	}
+	cause, err := providerObservationFromView(view.ProviderCause)
+	if err != nil {
+		return workspaceevents.QueryAuthoringDiagnosticResult{}, err
+	}
+	response := workspaceevents.QueryAuthoringDiagnosticResult{
+		WorkspaceID: common.WorkspaceID(view.WorkspaceID),
+		PermitID:    view.PermitID,
+		Phase:       workspace.DefinitionSpecificationPhase(view.Phase),
+		FailureCode: view.FailureCode,
+		Diagnostic: workspace.DefinitionAuthoringDiagnostic{
+			ParseError:           view.ParseError,
+			ParseErrorSHA256:     view.ParseErrorSHA256,
+			ParseErrorBytes:      view.ParseErrorBytes,
+			ParseErrorSaved:      view.ParseErrorSaved,
+			Payload:              payload,
+			PayloadSHA256:        view.PayloadSHA256,
+			PayloadBytes:         view.PayloadBytes,
+			PayloadSaved:         view.PayloadSaved,
+			NotSavedReason:       view.NotSavedReason,
+			ProviderCode:         view.ProviderCode,
+			ProviderFailureClass: view.ProviderFailureClass,
+			ProviderDocument:     doc,
+			ProviderWire:         wire,
+			ProviderCause:        cause,
+		},
+	}
+	if err := response.ValidateFor(command); err != nil {
 		return workspaceevents.QueryAuthoringDiagnosticResult{}, common.ErrConflict
 	}
 	d := response.Diagnostic.Clone()
 	response.Diagnostic = d
 	return response, nil
+}
+
+func providerObservationFromView(view *workorchdefinitioncontract.DefinitionProviderObservationView) (*workspace.DefinitionProviderObservation, error) {
+	if view == nil {
+		return nil, nil
+	}
+	var content []byte
+	if view.Saved {
+		var err error
+		content, err = base64.StdEncoding.DecodeString(view.ContentBase64)
+		if err != nil {
+			return nil, common.ErrConflict
+		}
+	}
+	return &workspace.DefinitionProviderObservation{
+		Content:       content,
+		ObservedBytes: view.ObservedBytes,
+		SHA256:        view.SHA256,
+		Observed:      view.Observed,
+		Complete:      view.Complete,
+		Saved:         view.Saved,
+		Reason:        view.Reason,
+	}, nil
 }

@@ -21,21 +21,18 @@ import (
 	"testing"
 	"time"
 
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-	decisionbiz "github.com/muidea/workorch/internal/modules/blocks/decision/biz"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	llmbiz "github.com/muidea/workorch/internal/modules/blocks/llm/biz"
 	resultbiz "github.com/muidea/workorch/internal/modules/blocks/result/biz"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
 	magictask "github.com/muidea/magicCommon/task"
-	decisionmodule "github.com/muidea/workorch/internal/modules/blocks/decision"
 	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	gitmodule "github.com/muidea/workorch/internal/modules/blocks/git"
@@ -60,7 +57,6 @@ import (
 	filerepository "github.com/muidea/workorch/internal/pkg/repository/file"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -1026,7 +1022,7 @@ func TestRuntimeFileBackedGroundedTargetStateSequenceRestartsAtCommittedBoundari
 				}
 				t.Cleanup(func() { _ = workspaceOwner.Stop(ctx) })
 				resultOwner := resultmodule.New()
-				if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+				if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 					t.Fatal(err)
 				}
 				if err := resultOwner.Start(); err != nil {
@@ -1312,7 +1308,7 @@ func TestRuntimeFileBackedEmptyWorkspaceCreationReceiptCrashRestartDoesNotReplay
 			}
 			t.Cleanup(func() { _ = workspaceOwner.Stop(ctx) })
 			resultOwner := resultmodule.New()
-			if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository(), memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+			if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: hub}); err != nil {
 				t.Fatal(err)
 			}
 			if err := resultOwner.Start(); err != nil {
@@ -1796,13 +1792,13 @@ func testRuntimeFileBackedUnresolvedTargetSelectionFailsWithoutProvider(t *testi
 	})
 	t.Cleanup(func() { llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
 	governanceRequests := 0
-	governanceObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleDecision, hub)
-	governanceObserver.Subscribe(decisionevents.TopicOpenRuntimeGovernanceRequest, func(_ magicevent.Event, result magicevent.Result) {
+	governanceObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleGovernance, hub)
+	governanceObserver.Subscribe(governanceevents.TopicOpenRuntimeGovernanceRequest, func(_ magicevent.Event, result magicevent.Result) {
 		governanceRequests++
 		result.Set(nil, nil)
 	})
 	t.Cleanup(func() {
-		governanceObserver.Unsubscribe(decisionevents.TopicOpenRuntimeGovernanceRequest)
+		governanceObserver.Unsubscribe(governanceevents.TopicOpenRuntimeGovernanceRequest)
 	})
 	runtimeTestPersistBootstrappedPreSemanticFixture(t, ctx, hub, "ws-v2", "run-v2", bootstrap)
 	module := newRuntimeGroundedTargetSequenceModule(t, hub, runtimeStateRepository{hub: hub})
@@ -6128,7 +6124,7 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 	}
 	t.Cleanup(func() { _ = gitOwner.Stop(ctx) })
 	resultOwner := resultmodule.New()
-	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, artifacts, memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, artifacts), EventHub: hub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := resultOwner.Start(); err != nil {
@@ -8438,7 +8434,7 @@ func testRuntimeFileBackedPatchReplayProofRestartsAfterOwnerReceiptCASFailure(t 
 	interruptedResults := &failAfterResultCreateRepository{ResultRepository: results}
 	firstResultOwner := resultmodule.New()
 	if err := firstResultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(
-		interruptedResults, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json")), memory.NewResultWorkspaceDeletionRepository()), EventHub: restartedHub}); err != nil {
+		interruptedResults, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json"))), EventHub: restartedHub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstResultOwner.Start(); err != nil {
@@ -8461,7 +8457,7 @@ func testRuntimeFileBackedPatchReplayProofRestartsAfterOwnerReceiptCASFailure(t 
 	}
 	restartedResultOwner := resultmodule.New()
 	if err := restartedResultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(
-		results, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json")), memory.NewResultWorkspaceDeletionRepository()), EventHub: restartedHub}); err != nil {
+		results, filerepository.NewArtifactRepository(filepath.Join(root, "artifacts.json"))), EventHub: restartedHub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedResultOwner.Start(); err != nil {
@@ -9508,7 +9504,7 @@ func TestRuntimeFileBackedOperationGovernanceGrantFreshProcessCrashRestart(t *te
 			bootstrap.Definition.CapabilityContract = []string{runtimecontract.StepKindFileWrite, runtimecontract.RuntimeBlockKindApprovalRequest}
 			bootstrap.Requirements = []runtimecontract.RuntimeRequirement{
 				{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleFile, CapabilityClass: runtimecontract.RuntimeCapabilityClassStateChange, RequiredCapabilities: []string{runtimecontract.StepKindFileWrite}},
-				{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleApproval, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindApprovalRequest}},
+				{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleGovernance, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindApprovalRequest}},
 				{Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleFile, RequiredCapabilities: []string{runtimecontract.StepKindFileWrite}, Reason: "File owner inventory"},
 			}
 			bootstrap = runtimeTestBootstrapWithReboundBindings(bootstrap)
@@ -9522,7 +9518,7 @@ func TestRuntimeFileBackedOperationGovernanceGrantFreshProcessCrashRestart(t *te
 			type process struct {
 				hub           magicevent.Hub
 				runOwner      *runmodule.Module
-				approvalOwner *approvalmodule.Module
+				approvalOwner *governancemodule.Module
 				fileOwner     *filemodule.Module
 				workspace     magicevent.SimpleObserver
 				receipts      magicevent.SimpleObserver
@@ -9541,8 +9537,8 @@ func TestRuntimeFileBackedOperationGovernanceGrantFreshProcessCrashRestart(t *te
 					hub.Terminate(ctx)
 					t.Fatal(err)
 				}
-				approvalOwner := approvalmodule.New()
-				if err := approvalOwner.Configure(approvalbiz.Dependencies{OwnerRepositories: testApprovalOwnerRepositories(approvals, memory.NewApprovalWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+				approvalOwner := governancemodule.New()
+				if err := approvalOwner.Configure(orchestratorApprovalGovernanceDeps(testApprovalOwnerRepositories(approvals), hub)); err != nil {
 					_ = runOwner.Stop(ctx)
 					hub.Terminate(ctx)
 					t.Fatal(err)
@@ -9950,7 +9946,7 @@ func TestDriveRuntimeFileBackedTwoFocusStateValidationAssessmentAndRestart(t *te
 		{Kind: runtimecontract.PrerequisiteKindProviderCeiling, OwnerModuleID: runtimecontract.RuntimeModuleLLM, MinimumBytes: 64 * 1024, Reason: "semantic planning provider ceiling"},
 		{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleFile, CapabilityClass: runtimecontract.RuntimeCapabilityClassStateChange, RequiredCapabilities: []string{runtimecontract.StepKindFileWrite, runtimecontract.StepKindFileEdit, runtimecontract.RuntimeBlockKindPatchApply}},
 		{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleShell, CapabilityClass: runtimecontract.RuntimeCapabilityClassValidation, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}},
-		{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleDecision, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}},
+		{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleGovernance, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}},
 		{Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleFile, RequiredCapabilities: []string{runtimecontract.StepKindFileWrite, runtimecontract.StepKindFileEdit, runtimecontract.RuntimeBlockKindPatchApply}, Reason: "File state-change inventory"},
 		{Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleShell, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, Reason: "Shell validation inventory"},
 	}
@@ -9991,8 +9987,8 @@ func TestDriveRuntimeFileBackedTwoFocusStateValidationAssessmentAndRestart(t *te
 	}
 	t.Cleanup(func() { _ = workspaceOwner.Stop(ctx) })
 	startRuntimeReceiptTestOwner(t, hub)
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(decisionTickets, decisionResolutions, memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(decisionTickets, decisionResolutions), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -10017,7 +10013,7 @@ func TestDriveRuntimeFileBackedTwoFocusStateValidationAssessmentAndRestart(t *te
 	startRuntimeManagedValidationTestOwner(t, hub)
 	startRuntimeProviderCeilingTestOwner(t, hub)
 	resultOwner := resultmodule.New()
-	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(failingResults, artifacts, memory.NewResultWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(failingResults, artifacts), EventHub: hub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := resultOwner.Start(); err != nil {
@@ -10639,7 +10635,7 @@ func TestDriveRuntimeReturnsPersistedGovernedWait(t *testing.T) {
 	runtimeTestDeclareExistingWorkspaceTarget(&bootstrap, "target.txt")
 	bootstrap.Definition.CapabilityContract = append(bootstrap.Definition.CapabilityContract, runtimecontract.RuntimeBlockKindDecisionRequest)
 	bootstrap.Requirements = append(bootstrap.Requirements,
-		runtimecontract.RuntimeRequirement{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleDecision, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}},
+		runtimecontract.RuntimeRequirement{Kind: runtimecontract.PrerequisiteKindCapability, OwnerModuleID: runtimecontract.RuntimeModuleGovernance, CapabilityClass: runtimecontract.RuntimeCapabilityClassGovernance, RequiredCapabilities: []string{runtimecontract.RuntimeBlockKindDecisionRequest}},
 		runtimecontract.RuntimeRequirement{Kind: runtimecontract.PrerequisiteKindOperationAdmissibility, OwnerModuleID: runtimecontract.RuntimeModuleFile, RequiredCapabilities: []string{runtimecontract.StepKindFileEdit}, Reason: "File owner inventory"},
 	)
 	bootstrap = runtimeTestBootstrapWithReboundBindings(bootstrap)
@@ -10658,9 +10654,9 @@ func TestDriveRuntimeReturnsPersistedGovernedWait(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runOwner.Stop(ctx) })
 
-	decisionOwner := decisionmodule.New()
-	if err := decisionOwner.Configure(decisionbiz.Dependencies{OwnerRepositories: testDecisionOwnerRepositories(
-		memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository(), memory.NewDecisionWorkspaceDeletionRepository()), EventHub: hub}); err != nil {
+	decisionOwner := governancemodule.New()
+	if err := decisionOwner.Configure(orchestratorDecisionGovernanceDeps(testDecisionOwnerRepositories(
+		memory.NewDecisionTicketRepository(), memory.NewDecisionResolutionRepository()), hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisionOwner.Start(); err != nil {
@@ -13668,7 +13664,7 @@ func TestRuntimeSynchronousIngressRejectsDrainingWorkspaceBeforeOwnerWork(t *tes
 	runObserver.Subscribe(runevents.TopicRunCommandWorkspaceRetirementFact, func(_ magicevent.Event, result magicevent.Result) {
 		result.Set(runevents.QueryWorkspaceRetirementFactResult{Fence: runevents.RunWorkspaceRetirementFence{
 			WorkspaceID: aggregate.Facts.WorkspaceID, DeletionID: "deletion-sync-drive-draining", DeletionGeneration: 1,
-			DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent-sync-drive-draining",
+			DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent-sync-drive-draining",
 			Phase: runmodel.WorkspaceRetirementPhaseDraining, FenceRevision: 1, WorkspaceRunGeneration: 1,
 		}}, nil)
 	})

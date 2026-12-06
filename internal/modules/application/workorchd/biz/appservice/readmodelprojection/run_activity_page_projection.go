@@ -6,14 +6,13 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // WD5 mechanical consolidation: same import contract; source list follows.
 
 // source: checkpoint_pagination.go
 
-func pageRunRuntimeCheckpoints(items []*runmodel.RuntimeCheckpoint, query workorchquerycontract.RunResourcePageQuery) readmodelcore.RuntimeCheckpointPage {
+func pageRunRuntimeCheckpoints(items []*runmodel.RuntimeCheckpoint, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.RuntimeCheckpointPage {
 	query = query.Normalized(checkpointPageLimit, maxCheckpointPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)
@@ -35,7 +34,7 @@ func pageRunRuntimeCheckpoints(items []*runmodel.RuntimeCheckpoint, query workor
 
 // source: step_activity.go
 
-func pageRunSteps(items []*runmodel.Step, query workorchquerycontract.RunResourcePageQuery) readmodelcore.StepPage {
+func pageRunSteps(items []*runmodel.Step, query workorchprojectioncontract.RunResourcePageQuery) readmodelcore.StepPage {
 	query = query.Normalized(stepPageLimit, maxStepPageLimit)
 	limit := query.Limit
 	cursorAfterID := strings.TrimSpace(query.CursorAfterID)

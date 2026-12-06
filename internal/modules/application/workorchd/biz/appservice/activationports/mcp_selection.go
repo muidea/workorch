@@ -6,9 +6,9 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type WorkspaceMCPSelectionRequest struct {
@@ -18,7 +18,7 @@ type WorkspaceMCPSelectionRequest struct {
 	DefaultMCPServerIDs    []string
 	RequestedCapabilityIDs []string
 	DefaultCapabilityIDs   []string
-	Skills                 []workorchmanagementcontract.Skill
+	Skills                 []workorchdefinitioncontract.Skill
 }
 
 type WorkspaceMCPSelectionResult struct {

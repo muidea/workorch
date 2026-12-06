@@ -6,23 +6,23 @@ import (
 	"strings"
 
 	engine "github.com/muidea/magicEngine/http"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type definitionAuthoringSuccessAuditResponse struct {
-	Audit workorchmanagementcontract.DefinitionAuthoringSuccessAuditView `json:"audit"`
+	Audit workorchdefinitioncontract.DefinitionAuthoringSuccessAuditView `json:"audit"`
 }
 
 type definitionAuthoringDiagnosticResponse struct {
-	Diagnostic workorchmanagementcontract.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
+	Diagnostic workorchdefinitioncontract.DefinitionAuthoringDiagnosticView `json:"diagnostic"`
 }
 
 type definitionAuthoringPreparationDiagnosticResponse struct {
-	Diagnostic workorchmanagementcontract.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
+	Diagnostic workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView `json:"diagnostic"`
 }
 
 type definitionAuthoringResponse struct {
-	Authoring workorchmanagementcontract.DefinitionAuthoringView `json:"authoring"`
+	Authoring workorchdefinitioncontract.DefinitionAuthoringView `json:"authoring"`
 }
 
 func registerDefinitionAuthoringRoutes(router engine.RouteRegistry, state *serverState) {
@@ -31,7 +31,7 @@ func registerDefinitionAuthoringRoutes(router engine.RouteRegistry, state *serve
 			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "规格创作服务未配置"})
 			return
 		}
-		var request workorchmanagementcontract.DefinitionAuthoringCreate
+		var request workorchdefinitioncontract.DefinitionAuthoringCreate
 		if err := decodeJSON(r, &request); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error(), Code: "workspace_creation_rejected_before_dispatch"})
 			return
@@ -121,7 +121,7 @@ func registerDefinitionAuthoringRoutes(router engine.RouteRegistry, state *serve
 			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "规格创作服务未配置"})
 			return
 		}
-		var request workorchmanagementcontract.DefinitionAuthoringSave
+		var request workorchdefinitioncontract.DefinitionAuthoringSave
 		if err := decodeJSON(r, &request); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -143,7 +143,7 @@ func registerDefinitionAuthoringRoutes(router engine.RouteRegistry, state *serve
 			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "规格创作服务未配置"})
 			return
 		}
-		var request workorchmanagementcontract.DefinitionAuthoringCompile
+		var request workorchdefinitioncontract.DefinitionAuthoringCompile
 		if err := decodeJSON(r, &request); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
@@ -173,7 +173,7 @@ func registerDefinitionAuthoringRoutes(router engine.RouteRegistry, state *serve
 			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "规格创作服务未配置"})
 			return
 		}
-		var request workorchmanagementcontract.DefinitionAuthoringConfirm
+		var request workorchdefinitioncontract.DefinitionAuthoringConfirm
 		if err := decodeJSON(r, &request); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return

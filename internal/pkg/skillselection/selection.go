@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const DefaultMaxAutoSelectedSkills = 5
@@ -45,12 +45,12 @@ func AutoSelectTyped(candidates []Candidate, goal string, dod, allowedRefs []str
 	for _, candidate := range candidates {
 		if candidate.ID == "" || strings.TrimSpace(candidate.ID) != candidate.ID || seen[candidate.ID] ||
 			!utf8.ValidString(candidate.ID) || !utf8.ValidString(candidate.Name) || !utf8.ValidString(candidate.SourceSkillID) ||
-			(candidate.Scope != workorchskillcontract.ScopeGlobal && candidate.Scope != workorchskillcontract.ScopeWorkspace) ||
-			(candidate.Source != workorchskillcontract.SourceWorkOrchRegistry && candidate.Source != workorchskillcontract.SourceSkillHub) {
+			(candidate.Scope != workorchgovernancecontract.ScopeGlobal && candidate.Scope != workorchgovernancecontract.ScopeWorkspace) ||
+			(candidate.Source != workorchgovernancecontract.SourceWorkOrchRegistry && candidate.Source != workorchgovernancecontract.SourceSkillHub) {
 			return value, common.ErrConflict
 		}
-		if candidate.Source == workorchskillcontract.SourceWorkOrchRegistry && candidate.Scope != workorchskillcontract.ScopeGlobal ||
-			candidate.Source == workorchskillcontract.SourceSkillHub && strings.TrimSpace(candidate.SourceSkillID) == "" {
+		if candidate.Source == workorchgovernancecontract.SourceWorkOrchRegistry && candidate.Scope != workorchgovernancecontract.ScopeGlobal ||
+			candidate.Source == workorchgovernancecontract.SourceSkillHub && strings.TrimSpace(candidate.SourceSkillID) == "" {
 			return value, common.ErrConflict
 		}
 		seen[candidate.ID] = true
@@ -96,7 +96,7 @@ func collectScores(candidates []Candidate, search string, allowedRefs []string) 
 			return scores[i].Score > scores[j].Score
 		}
 		if scores[i].Candidate.Scope != scores[j].Candidate.Scope {
-			return scores[i].Candidate.Scope == workorchskillcontract.ScopeWorkspace
+			return scores[i].Candidate.Scope == workorchgovernancecontract.ScopeWorkspace
 		}
 		return scores[i].Candidate.ID < scores[j].Candidate.ID
 	})

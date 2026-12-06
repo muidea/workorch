@@ -1,12 +1,12 @@
 package readmodelprojection
 
-import "github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+import "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 
 // WD5 mechanical consolidation: same import contract; source list follows.
 
 // source: dod_assessment.go
 
-func mapDoDAssessment(item workorchresultcontract.DoDAssessment) *workorchresultcontract.DoDAssessment {
+func mapDoDAssessment(item workorchruntimecontract.DoDAssessment) *workorchruntimecontract.DoDAssessment {
 	if item.Summary == "" &&
 		len(item.Items) == 0 &&
 		item.GoalCoverage == nil &&
@@ -15,7 +15,7 @@ func mapDoDAssessment(item workorchresultcontract.DoDAssessment) *workorchresult
 		!item.Satisfied {
 		return nil
 	}
-	ret := &workorchresultcontract.DoDAssessment{
+	ret := &workorchruntimecontract.DoDAssessment{
 		Satisfied:            item.Satisfied,
 		Summary:              item.Summary,
 		GoalCoverage:         mapDoDCoverage(item.GoalCoverage),
@@ -23,7 +23,7 @@ func mapDoDAssessment(item workorchresultcontract.DoDAssessment) *workorchresult
 		DeliverableCoverage:  mapDoDCoverage(item.DeliverableCoverage),
 	}
 	if len(item.Items) > 0 {
-		ret.Items = make([]workorchresultcontract.DoDAssessmentItem, 0, len(item.Items))
+		ret.Items = make([]workorchruntimecontract.DoDAssessmentItem, 0, len(item.Items))
 		for _, assessmentItem := range item.Items {
 			ret.Items = append(ret.Items, mapDoDAssessmentItem(assessmentItem))
 		}
@@ -33,8 +33,8 @@ func mapDoDAssessment(item workorchresultcontract.DoDAssessment) *workorchresult
 
 // source: dod_assessment_item.go
 
-func mapDoDAssessmentItem(item workorchresultcontract.DoDAssessmentItem) workorchresultcontract.DoDAssessmentItem {
-	return workorchresultcontract.DoDAssessmentItem{
+func mapDoDAssessmentItem(item workorchruntimecontract.DoDAssessmentItem) workorchruntimecontract.DoDAssessmentItem {
+	return workorchruntimecontract.DoDAssessmentItem{
 		Item:          item.Item,
 		State:         item.State,
 		EvidenceRefs:  cloneReadModelStringSlice(item.EvidenceRefs),
@@ -46,16 +46,16 @@ func mapDoDAssessmentItem(item workorchresultcontract.DoDAssessmentItem) workorc
 
 // source: dod_coverage_mapping.go
 
-func mapDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultcontract.DoDCoverage {
+func mapDoDCoverage(item *workorchruntimecontract.DoDCoverage) *workorchruntimecontract.DoDCoverage {
 	if item == nil {
 		return nil
 	}
-	ret := &workorchresultcontract.DoDCoverage{
+	ret := &workorchruntimecontract.DoDCoverage{
 		Satisfied: item.Satisfied,
 		Summary:   item.Summary,
 	}
 	if len(item.Items) > 0 {
-		ret.Items = make([]workorchresultcontract.DoDCoverageItem, 0, len(item.Items))
+		ret.Items = make([]workorchruntimecontract.DoDCoverageItem, 0, len(item.Items))
 		for _, coverageItem := range item.Items {
 			ret.Items = append(ret.Items, mapDoDCoverageItem(coverageItem))
 		}
@@ -63,8 +63,8 @@ func mapDoDCoverage(item *workorchresultcontract.DoDCoverage) *workorchresultcon
 	return ret
 }
 
-func mapDoDCoverageItem(item workorchresultcontract.DoDCoverageItem) workorchresultcontract.DoDCoverageItem {
-	return workorchresultcontract.DoDCoverageItem{
+func mapDoDCoverageItem(item workorchruntimecontract.DoDCoverageItem) workorchruntimecontract.DoDCoverageItem {
+	return workorchruntimecontract.DoDCoverageItem{
 		ID:           item.ID,
 		Deliverable:  item.Deliverable,
 		Name:         item.Name,
@@ -81,7 +81,7 @@ func mapDoDCoverageItem(item workorchresultcontract.DoDCoverageItem) workorchres
 
 // source: result_summary.go
 
-func mapResultSummary(item workorchresultcontract.ResultSummary) *workorchresultcontract.ResultSummary {
+func mapResultSummary(item workorchruntimecontract.ResultSummary) *workorchruntimecontract.ResultSummary {
 	if item.GoalOutcome == "" &&
 		len(item.DoDItems) == 0 &&
 		item.ImplementationSummary == "" &&
@@ -94,7 +94,7 @@ func mapResultSummary(item workorchresultcontract.ResultSummary) *workorchresult
 		len(item.Diagnostics.Fields) == 0 {
 		return nil
 	}
-	ret := &workorchresultcontract.ResultSummary{
+	ret := &workorchruntimecontract.ResultSummary{
 		GoalOutcome:           item.GoalOutcome,
 		ImplementationSummary: item.ImplementationSummary,
 		VerificationSummary:   item.VerificationSummary,

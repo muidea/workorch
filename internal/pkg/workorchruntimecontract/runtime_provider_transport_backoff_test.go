@@ -183,8 +183,8 @@ func TestRuntimeCandidateRequestSessionTransportRetryDueAtValidationAndEquality(
 	if equalRuntimeCandidateRequestSession(&base, &other) {
 		t.Fatal("equalRuntimeCandidateRequestSession ignored TransportRetryDueAt difference")
 	}
-	if cloned := cloneRuntimeCandidateRequestSessionRaw(base); cloned.TransportRetryDueAt != dueAt {
-		t.Fatalf("cloneRuntimeCandidateRequestSessionRaw lost TransportRetryDueAt: %q", cloned.TransportRetryDueAt)
+	if cloned := genCloneRuntimeCandidateRequestSession(base); cloned.TransportRetryDueAt != dueAt {
+		t.Fatalf("genCloneRuntimeCandidateRequestSession lost TransportRetryDueAt: %q", cloned.TransportRetryDueAt)
 	}
 	if snap := snapshotRuntimeCandidateRequestSessionFromStored(base); snap.TransportRetryDueAt != dueAt {
 		t.Fatalf("snapshotRuntimeCandidateRequestSessionFromStored lost TransportRetryDueAt: %q", snap.TransportRetryDueAt)

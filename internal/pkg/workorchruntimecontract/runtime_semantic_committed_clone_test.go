@@ -14,7 +14,7 @@ func TestSemanticLedgerClonePreservesCommittedHistoryOriginals(t *testing.T) {
 			ledger = semanticSegmentedHistoryFixture(t, 33)
 		}
 		t.Run(name, func(t *testing.T) {
-			before := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+			before := genCloneRuntimeSemanticPlanningLedger(ledger)
 			copy := ledger.CloneRaw()
 			if !reflect.DeepEqual(copy.History, before.History) || !reflect.DeepEqual(copy.HistoryArchive, before.HistoryArchive) {
 				t.Fatal("clone normalized committed generation originals")

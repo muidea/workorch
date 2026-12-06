@@ -29,7 +29,7 @@ func TestDefinitionAuthoringCreationFileCutpointReplayPreservesLaterDraft(t *tes
 			cmd := workspaceevents.CreateDefinitionAuthoringCommand{RequestID: "cutpoint-" + stage, WorkspaceID: id, Title: "任务", DeliverableDirectory: root + "/project", InternalDirectory: root + "/internal", Input: workspace.DefinitionAuthoringInput{Version: 1, WorkspaceID: id, Revision: 1, TemplateID: template.ID, GoalText: "原始目标"}}
 			obstacle := filepath.Join(root, "internal", "workspaces", string(id), "config")
 			if stage == "index" {
-				obstacle = filepath.Join(root, "system", "workspace_index.json")
+				obstacle = filepath.Join(root, "meta", "workspace_index.json")
 			}
 			if stage == "index" {
 				if err := os.MkdirAll(obstacle, 0o755); err != nil {

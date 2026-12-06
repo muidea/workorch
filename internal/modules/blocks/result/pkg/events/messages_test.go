@@ -10,17 +10,17 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestCloneResultAndArtifactIsolateEventHubBoundary(t *testing.T) {
 	result := &resultmodel.Result{
 		EvidenceRefs: []string{"evidence-1"},
-		SummaryDetail: workorchresultcontract.ResultSummary{
+		SummaryDetail: workorchruntimecontract.ResultSummary{
 			KnownLimitations: []string{"limitation-1"},
 			Diagnostics:      workorcheventpayload.New(workorcheventpayload.StringField("source", "owner")),
 		},
-		DoDAssessment: workorchresultcontract.DoDAssessment{Items: []workorchresultcontract.DoDAssessmentItem{{EvidenceRefs: []string{"dod-evidence"}}}},
+		DoDAssessment: workorchruntimecontract.DoDAssessment{Items: []workorchruntimecontract.DoDAssessmentItem{{EvidenceRefs: []string{"dod-evidence"}}}},
 	}
 	clonedResult := CloneResult(result)
 	result.EvidenceRefs[0] = "mutated"

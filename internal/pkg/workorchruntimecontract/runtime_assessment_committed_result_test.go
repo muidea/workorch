@@ -49,7 +49,7 @@ func TestCommittedAssessmentReadPreservesHistoricalResultWithoutReclassification
 			} {
 				t.Run(name, func(t *testing.T) {
 					changed := cloneRuntimeLineageSourcesRaw(s)
-					dispatch := cloneRuntimeDispatchRecordRaw(d)
+					dispatch := genCloneRuntimeDispatchRecord(d)
 					fact := f
 					mutate(&dispatch, &fact, &changed.Facts)
 					if err := ValidateRuntimeAssessmentAdjudication(dispatch, fact, changed.Facts); err == nil {

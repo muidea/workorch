@@ -1,12 +1,12 @@
 package readmodelprojection
 
 import (
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 )
 
-func selectDecisionPageWindow(items []*decisionmodel.Ticket, limit int, cursorAfterID string) ([]*decisionmodel.Ticket, string, bool) {
+func selectDecisionPageWindow(items []*governancemodel.Ticket, limit int, cursorAfterID string) ([]*governancemodel.Ticket, string, bool) {
 	started := cursorAfterID == ""
-	selected := make([]*decisionmodel.Ticket, 0, min(limit, len(items)))
+	selected := make([]*governancemodel.Ticket, 0, min(limit, len(items)))
 	hasMore := false
 	for _, item := range items {
 		if item == nil {

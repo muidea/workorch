@@ -66,7 +66,7 @@ func TestValidationGenerationContextEntersCatalogIdentityAndRawClone(t *testing.
 	if first == old {
 		t.Fatal("context omitted from catalog identity")
 	}
-	cloned := cloneRuntimeValidationSurfaceRaw(base.ValidationSurfaces[0])
+	cloned := base.ValidationSurfaces[0].CloneRaw()
 	cloned.GenerationContext.Files[0].Content = "new actual source"
 	cloned.GenerationContext.Files[0].ContentHash = RuntimeValidationInputContentHash(cloned.GenerationContext.Files[0].Content)
 	if base.ValidationSurfaces[0].GenerationContext.Files[0].Content != "original" {

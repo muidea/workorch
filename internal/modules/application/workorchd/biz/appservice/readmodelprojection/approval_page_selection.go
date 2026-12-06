@@ -1,10 +1,10 @@
 package readmodelprojection
 
-import approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+import governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 
-func selectApprovalPageWindow(items []*approvalmodel.Approval, limit int, cursorAfterID string) ([]*approvalmodel.Approval, string, bool) {
+func selectApprovalPageWindow(items []*governancemodel.Approval, limit int, cursorAfterID string) ([]*governancemodel.Approval, string, bool) {
 	started := cursorAfterID == ""
-	selected := make([]*approvalmodel.Approval, 0, min(limit, len(items)))
+	selected := make([]*governancemodel.Approval, 0, min(limit, len(items)))
 	hasMore := false
 	for _, item := range items {
 		if item == nil {

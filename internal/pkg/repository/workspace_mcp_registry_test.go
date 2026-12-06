@@ -11,8 +11,8 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	mcpowner "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/biz"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
+	mcpowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
@@ -188,7 +188,13 @@ func preparationMCPRepositoryFixture(t *testing.T) mcpevents.RegistrySnapshotRes
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(ctx)
-	owner, err := mcpowner.New(hub, nil, mcpowner.Dependencies{Registry: memory.NewMCPRegistryRepository(), EventHub: hub})
+	owner, err := mcpowner.New(hub, nil, mcpowner.Dependencies{
+		Souls:       memory.NewSoulRepository(),
+		Skills:      memory.NewSkillRepository(),
+		MCPRegistry: memory.NewMCPRegistryRepository(),
+		MemoryOwner: memory.NewMemoryOwnerRepositorySet().OwnerRepositories(),
+		EventHub:    hub,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +202,7 @@ func preparationMCPRepositoryFixture(t *testing.T) mcpevents.RegistrySnapshotRes
 		t.Fatal(err)
 	}
 	defer owner.Teardown(ctx)
-	r := hub.Send(magicevent.NewEventWithContext(mcpevents.TopicMCPCommandEnsureDefaults, "kernel/system", mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.EnsureDefaultsCommand{}))
+	r := hub.Send(magicevent.NewEventWithContext(mcpevents.TopicMCPCommandEnsureDefaults, "application/workorchd/startup-defaults", mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.EnsureMCPDefaultsCommand{}))
 	if r == nil || r.Error() != nil {
 		t.Fatal("fixture defaults")
 	}

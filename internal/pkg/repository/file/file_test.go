@@ -6,26 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
+	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
+	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
+	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
+	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
-	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
-	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func mustFileRepositoryPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -35,21 +31,6 @@ func mustFileRepositoryPayload(t *testing.T, input map[string]any) workorchevent
 		t.Fatal(err)
 	}
 	return payload
-}
-
-func fileEventStreamPurgeFence(workspaceID common.WorkspaceID) eventstreammodel.WorkspaceDeletion {
-	scope := deletioncontract.Scope{
-		WorkspaceID: workspaceID, DeletionID: "delete-" + string(workspaceID), DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiesced-" + string(workspaceID),
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	now := time.Date(2026, 8, 26, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
-	return eventstreammodel.WorkspaceDeletion{
-		WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		Mode: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-		FenceID: "fence-" + string(workspaceID), Phase: eventstreammodel.WorkspaceDeletionPhaseFenced,
-		Revision: 1, SealAckHash: "seal-" + string(workspaceID), RequestedAt: now, UpdatedAt: now,
-	}
 }
 
 func TestWorkspaceRepositoryGetReturnsErrorWhenPersistedJSONCorrupt(t *testing.T) {
@@ -339,7 +320,7 @@ func TestEventRecordRepositoryAppendsJSONLSegmentsWithoutMapRewrite(t *testing.T
 		t.Fatalf("large event payload ref stat: %v", err)
 	}
 	beforeDefaultList := repository.EventRecordIOMetricsSnapshot()
-	items, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: common.RunID("run-jsonl")})
+	items, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: common.RunID("run-jsonl")})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -358,7 +339,7 @@ func TestEventRecordRepositoryAppendsJSONLSegmentsWithoutMapRewrite(t *testing.T
 		afterDefaultList.PayloadHydrateBytesTotal != beforeDefaultList.PayloadHydrateBytesTotal {
 		t.Fatalf("event payload hydrate metrics before/after default list = %+v/%+v, want unchanged", beforeDefaultList, afterDefaultList)
 	}
-	withPayload, err := repo.List(ctx, workorchquerycontract.EventRecordQuery{RunID: common.RunID("run-jsonl"), IncludePayload: true})
+	withPayload, err := repo.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: common.RunID("run-jsonl"), IncludePayload: true})
 	if err != nil {
 		t.Fatalf("list events with payload: %v", err)
 	}
@@ -403,7 +384,7 @@ func TestEventRecordRepositoryFailsClosedOnCorruptPersistedOccurredAt(t *testing
 	if _, err := fresh.Get(ctx, record.ID); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("Get corrupt OccurredAt error = %v, want conflict", err)
 	}
-	if _, err := fresh.List(ctx, workorchquerycontract.EventRecordQuery{}); !errors.Is(err, common.ErrConflict) {
+	if _, err := fresh.List(ctx, workorchprojectioncontract.EventRecordQuery{}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("List corrupt OccurredAt error = %v, want conflict", err)
 	}
 }
@@ -418,7 +399,7 @@ func TestEventRecordRepositoryRejectsNullExternalPayload(t *testing.T) {
 	if err := os.WriteFile(segmentPath, segmentData, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.List(context.Background(), workorchquerycontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
+	if _, err := repo.List(context.Background(), workorchprojectioncontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
 		t.Fatalf("List error = %v, want invalid payload", err)
 	}
 }
@@ -433,7 +414,7 @@ func TestEventRecordRepositoryRejectsExternalPayloadWithoutCurrentSummary(t *tes
 	if err := os.WriteFile(segmentPath, segmentData, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.List(context.Background(), workorchquerycontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
+	if _, err := repo.List(context.Background(), workorchprojectioncontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
 		t.Fatalf("List error = %v, want invalid current payload summary", err)
 	}
 }
@@ -465,85 +446,10 @@ func TestEventRecordRepositoryRejectsNonObjectPayload(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(repo.eventSegmentDir(), eventRecordSegmentName(1)), []byte(tt.line+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := repo.List(context.Background(), workorchquerycontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
+			if _, err := repo.List(context.Background(), workorchprojectioncontract.EventRecordQuery{}); !errors.Is(err, workorcheventpayload.ErrInvalidPayload) {
 				t.Fatalf("List error = %v, want invalid payload", err)
 			}
 		})
-	}
-}
-
-func TestEventRecordRepositoryPurgeWorkspacePhysicallyCompactsPayloads(t *testing.T) {
-	ctx := context.Background()
-	root := filepath.Join(t.TempDir(), "event-records")
-	repo := NewEventRecordRepository(root)
-	secret := "purged-workspace-secret-material"
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "unrelated-owner-state.json"), []byte(`{"preserved":true}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	firstPosition, err := repo.ReserveEventRecordStreamPosition(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondPosition, err := repo.ReserveEventRecordStreamPosition(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range []*eventstreammodel.EventRecord{
-		{
-			ID: "event-purge-physical", Version: "workorch.event", Topic: "/test", OccurredAt: "2026-08-30T00:00:00Z",
-			SourceModule: "blocks/test", SubjectType: "test", SubjectID: "purge-physical",
-			WorkspaceID: "ws-purge-physical", StreamPosition: firstPosition, Revision: 1,
-			Payload: mustFileRepositoryPayload(t, map[string]any{"content": secret + strings.Repeat("x", eventRecordPayloadInlineThreshold+1)}),
-		},
-		{
-			ID: "event-keep-physical", Version: "workorch.event", Topic: "/test", OccurredAt: "2026-08-30T00:00:01Z",
-			SourceModule: "blocks/test", SubjectType: "test", SubjectID: "keep-physical",
-			WorkspaceID: "ws-keep-physical", StreamPosition: secondPosition, Revision: 1,
-			Payload: mustFileRepositoryPayload(t, map[string]any{"content": "keep" + strings.Repeat("y", eventRecordPayloadInlineThreshold+1)}),
-		},
-	} {
-		if err := repo.Append(ctx, item); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Exercise compaction of pre-existing tombstoned data as well as active
-	// records. The purge must remove the old JSONL line and external payload.
-	if err := repo.Delete(ctx, "event-purge-physical"); err != nil {
-		t.Fatal(err)
-	}
-	// This package-local call verifies the compactor itself. Production callers
-	// can only reach it through the exact-fenced Eventstream purger.
-	if deleted, err := repo.purgeWorkspace(ctx, fileEventStreamPurgeFence("ws-purge-physical")); err != nil || deleted != 0 {
-		t.Fatalf("purge deleted=%d err=%v", deleted, err)
-	}
-	if err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info == nil || info.IsDir() {
-			return walkErr
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.Contains(string(data), secret) || strings.Contains(string(data), "event-purge-physical") {
-			return fmt.Errorf("purged record remains in %s", path)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	kept, err := repo.Get(common.ContextWithRuntimeWorkspaceID(ctx, "ws-keep-physical"), "event-keep-physical")
-	if err != nil || kept.WorkspaceID != "ws-keep-physical" {
-		t.Fatalf("retained record = %+v err=%v", kept, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(root, "unrelated-owner-state.json")); err != nil || string(data) != `{"preserved":true}` {
-		t.Fatalf("unrelated owner state = %q err=%v", data, err)
-	}
-	thirdPosition, err := repo.ReserveEventRecordStreamPosition(ctx)
-	if err != nil || thirdPosition <= secondPosition {
-		t.Fatalf("post-purge stream position = %d err=%v, want > %d", thirdPosition, err, secondPosition)
 	}
 }
 
@@ -1174,7 +1080,7 @@ func TestGovernanceRepositoriesStoreTypedPayloads(t *testing.T) {
 	ticketPath := filepath.Join(root, "decisions", "tickets")
 	ticketRepo := NewDecisionTicketRepository(ticketPath)
 	ticketID := common.TicketID("run-governance/ticket-1")
-	if err := ticketRepo.Create(ctx, &decisionmodel.Ticket{
+	if err := ticketRepo.Create(ctx, &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: common.WorkspaceID("ws-governance"),
 		RunID:       common.RunID("run-governance"),
@@ -1197,7 +1103,7 @@ func TestGovernanceRepositoriesStoreTypedPayloads(t *testing.T) {
 	resolutionPath := filepath.Join(root, "decisions", "resolutions")
 	resolutionRepo := NewDecisionResolutionRepository(resolutionPath)
 	resolutionID := common.ResolutionID("run-governance/resolution-1")
-	if err := resolutionRepo.Create(ctx, &decisionmodel.Resolution{
+	if err := resolutionRepo.Create(ctx, &governancemodel.Resolution{
 		ID:       resolutionID,
 		TicketID: ticketID,
 		Type:     "provide_missing_info",
@@ -1218,7 +1124,7 @@ func TestGovernanceRepositoriesStoreTypedPayloads(t *testing.T) {
 	approvalPath := filepath.Join(root, "approvals")
 	approvalRepo := NewApprovalRepository(approvalPath)
 	approvalID := common.ApprovalID("run-governance/approval-1")
-	if err := approvalRepo.Create(ctx, &approvalmodel.Approval{
+	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: common.WorkspaceID("ws-governance"),
 		RunID:       common.RunID("run-governance"),
@@ -1253,7 +1159,7 @@ func TestDecisionResolutionRepositoryStoresLongReadableIDsWithSafeFileName(t *te
 	ticketID := common.TicketID("run-001-" + strings.Repeat("context-gate-retry-", 12) + "context-integrity-decision")
 	resolutionID := common.ResolutionID("resolution-ws-real-run-" + string(ticketID) + "-provide_missing_info")
 
-	if err := repo.Create(ctx, &decisionmodel.Resolution{
+	if err := repo.Create(ctx, &governancemodel.Resolution{
 		ID:       resolutionID,
 		TicketID: ticketID,
 		Type:     "provide_missing_info",

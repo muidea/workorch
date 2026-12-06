@@ -6,7 +6,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
@@ -21,7 +21,7 @@ func BatchResolveApprovalViews(ctx context.Context, hub magicevent.Hub, traces g
 		return nil, err
 	}
 	type approvalRead struct {
-		item *approvalmodel.Approval
+		item *governancemodel.Approval
 		err  error
 	}
 	readCtx := contextWithGovernanceScope(ctx, scope)

@@ -7,8 +7,8 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/governancecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	decisioncommon "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/common"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -17,7 +17,7 @@ import (
 func BatchResolveDecisionViews(ctx context.Context, hub magicevent.Hub, traces governancecore.AutoGovernanceTraceReader, cmd appmodelcore.BatchResolveDecisionCommand, scope common.WorkspaceID) ([]workorchprojectioncontract.Decision, error) {
 	semantic := governancesemantics.NormalizeDecisionResolution(cmd.ResolutionType, cmd.ResolutionPayload)
 	resolutionType := semantic.ResolutionType
-	if !decisioncommon.IsSupportedResolutionType(resolutionType) || len(cmd.TicketIDs) == 0 {
+	if !governancecommon.IsSupportedResolutionType(resolutionType) || len(cmd.TicketIDs) == 0 {
 		return nil, common.ErrInvalidArgument
 	}
 	payload := governancecore.WithDecisionSemanticPayload(cmd.ResolutionPayload, semantic)
@@ -32,7 +32,7 @@ func BatchResolveDecisionViews(ctx context.Context, hub magicevent.Hub, traces g
 		seen[ticketID] = struct{}{}
 	}
 	type ticketRead struct {
-		item *decisionmodel.Ticket
+		item *governancemodel.Ticket
 		err  error
 	}
 	reads := make([]ticketRead, len(cmd.TicketIDs))

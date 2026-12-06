@@ -13,8 +13,8 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const workspaceDeletionCASMaxAttempts = 8
@@ -36,11 +36,7 @@ const (
 
 var workspaceDeletionSealOwners = workspacemodel.WorkspaceDeletionRequiredSealOwners()
 
-var workspaceDeletionPreCleanupSealOwners = workspaceDeletionSealOwners[:len(workspaceDeletionSealOwners)-1]
-
 var workspaceDeletionPurgeOwners = workspacemodel.WorkspaceDeletionRequiredPurgeOwners()
-
-var workspaceDeletionPreEventStreamPurgeOwners = workspaceDeletionPurgeOwners[:len(workspaceDeletionPurgeOwners)-1]
 
 type workspaceDeletionRequestedFact struct {
 	Command    workspaceevents.DeleteWorkspaceCommand
@@ -64,7 +60,7 @@ type workspaceDeletionRunDrainingFact struct {
 type workspaceDeletionRuntimeQuiescenceFact struct {
 	WorkspaceID common.WorkspaceID
 	DeletionID  string
-	Token       deletioncontract.WorkspaceRuntimeQuiescenceToken
+	Token       runtimecontract.WorkspaceRuntimeQuiescenceToken
 	OccurredAt  time.Time
 }
 
@@ -163,7 +159,7 @@ func normalizeWorkspaceDeletionInternalEvent(event workspaceDeletionInternalEven
 		if event.RuntimeQuiescence == nil || event.RuntimeQuiescence.WorkspaceID == "" || strings.TrimSpace(event.RuntimeQuiescence.DeletionID) == "" || event.RuntimeQuiescence.Token.Validate() != nil || event.RuntimeQuiescence.OccurredAt.IsZero() {
 			return workspaceDeletionInternalEvent{}, common.ErrInvalidArgument
 		}
-		event.RuntimeQuiescence.Token = deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(event.RuntimeQuiescence.Token)
+		event.RuntimeQuiescence.Token = runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(event.RuntimeQuiescence.Token)
 	case workspaceDeletionInternalEventRunRetiredObserved:
 		if event.RunRetired == nil || event.RunRetired.WorkspaceID == "" || strings.TrimSpace(event.RunRetired.DeletionID) == "" || event.RunRetired.FenceRevision == 0 || strings.TrimSpace(event.RunRetired.QuiescenceID) == "" || strings.TrimSpace(event.RunRetired.RuntimeInventoryHash) == "" || event.RunRetired.OccurredAt.IsZero() {
 			return workspaceDeletionInternalEvent{}, common.ErrInvalidArgument
@@ -308,8 +304,8 @@ func reduceWorkspaceDeletionRuntimeQuiescence(current *workspacemodel.Workspace,
 	if err != nil {
 		return workspaceDeletionTransition{}, err
 	}
-	ack := workspacemodel.WorkspaceDeletionRuntimeQuiescenceAck{Token: deletioncontract.CloneWorkspaceRuntimeQuiescenceToken(fact.Token)}
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	ack := workspacemodel.WorkspaceDeletionRuntimeQuiescenceAck{Token: runtimecontract.CloneWorkspaceRuntimeQuiescenceToken(fact.Token)}
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: current.ID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
 		RunDrainingRevision: record.RunDrainingAck.FenceRevision, WorkspaceRunGeneration: record.RunDrainingAck.WorkspaceRunGeneration,
@@ -396,28 +392,21 @@ func reduceWorkspaceDeletionOwnerSeal(current *workspacemodel.Workspace, fact wo
 		}
 		return workspaceDeletionTransition{Next: current, Noop: true, Duplicate: true}, nil
 	}
-	allowed := false
-	if record.Phase == workspacemodel.WorkspaceDeletionPhaseOwnerSealing {
-		allowed = len(record.OwnerSealAcks) < len(workspaceDeletionPreCleanupSealOwners) && fact.OwnerModuleID == workspaceDeletionPreCleanupSealOwners[len(record.OwnerSealAcks)]
-	} else if record.Phase == workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing {
-		allowed = len(record.OwnerSealAcks) == len(workspaceDeletionPreCleanupSealOwners) && fact.OwnerModuleID == workspaceDeletionSealOwners[len(workspaceDeletionSealOwners)-1]
-	}
-	if !allowed {
+	if record.Phase != workspacemodel.WorkspaceDeletionPhaseOwnerSealing ||
+		len(record.OwnerSealAcks) >= len(workspaceDeletionSealOwners) ||
+		fact.OwnerModuleID != workspaceDeletionSealOwners[len(record.OwnerSealAcks)] {
 		return workspaceDeletionTransition{}, common.ErrConflict
 	}
 	record.OwnerSealAcks = append(record.OwnerSealAcks, ack)
 	sortWorkspaceDeletionOwnerSeals(record.OwnerSealAcks)
-	if workspaceDeletionOwnersComplete(workspaceDeletionPreCleanupSealOwners, workspaceDeletionSealOwnerIDs(record.OwnerSealAcks)) && record.Phase == workspacemodel.WorkspaceDeletionPhaseOwnerSealing {
-		if record.Mode == deletioncontract.ModeRetain {
-			record.Phase = workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing
+	if workspaceDeletionOwnersComplete(workspaceDeletionSealOwners, workspaceDeletionSealOwnerIDs(record.OwnerSealAcks)) {
+		if record.Mode == runtimecontract.WorkspaceDeletionModeRetain {
+			record.Phase = workspacemodel.WorkspaceDeletionPhaseCompleted
+			record.Completed = true
+			record.CompletedAt = observedAt
 		} else {
 			record.Phase = workspacemodel.WorkspaceDeletionPhaseOwnerPurging
 		}
-	}
-	if workspaceDeletionOwnersComplete(workspaceDeletionSealOwners, workspaceDeletionSealOwnerIDs(record.OwnerSealAcks)) && record.Phase == workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing && record.Mode == deletioncontract.ModeRetain {
-		record.Phase = workspacemodel.WorkspaceDeletionPhaseCompleted
-		record.Completed = true
-		record.CompletedAt = observedAt
 	}
 	record.Revision++
 	record.UpdatedAt = observedAt
@@ -439,24 +428,15 @@ func reduceWorkspaceDeletionOwnerPurge(current *workspacemodel.Workspace, fact w
 		}
 		return workspaceDeletionTransition{Next: current, Noop: true, Duplicate: true}, nil
 	}
-	allowed := false
-	if record.Phase == workspacemodel.WorkspaceDeletionPhaseOwnerPurging {
-		allowed = len(record.OwnerPurgeAcks) < len(workspaceDeletionPreEventStreamPurgeOwners) && fact.OwnerModuleID == workspaceDeletionPreEventStreamPurgeOwners[len(record.OwnerPurgeAcks)]
-	} else if record.Phase == workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing {
-		allowed = len(record.OwnerPurgeAcks) == len(workspaceDeletionPreEventStreamPurgeOwners) && fact.OwnerModuleID == workspaceDeletionPurgeOwners[len(workspaceDeletionPurgeOwners)-1]
-	}
-	if !allowed {
+	if record.Phase != workspacemodel.WorkspaceDeletionPhaseOwnerPurging ||
+		len(record.OwnerPurgeAcks) >= len(workspaceDeletionPurgeOwners) ||
+		fact.OwnerModuleID != workspaceDeletionPurgeOwners[len(record.OwnerPurgeAcks)] {
 		return workspaceDeletionTransition{}, common.ErrConflict
 	}
 	record.OwnerPurgeAcks = append(record.OwnerPurgeAcks, ack)
 	sortWorkspaceDeletionOwnerPurges(record.OwnerPurgeAcks)
-	if workspaceDeletionOwnersComplete(workspaceDeletionPreEventStreamPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) && record.Phase == workspacemodel.WorkspaceDeletionPhaseOwnerPurging {
+	if workspaceDeletionOwnersComplete(workspaceDeletionPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) {
 		record.Phase = workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup
-	}
-	if workspaceDeletionOwnersComplete(workspaceDeletionPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) && record.Phase == workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing {
-		record.Phase = workspacemodel.WorkspaceDeletionPhaseCompleted
-		record.Completed = true
-		record.CompletedAt = observedAt
 	}
 	record.Revision++
 	record.UpdatedAt = observedAt
@@ -476,20 +456,17 @@ func reduceWorkspaceDeletionDirectoryCleanup(current *workspacemodel.Workspace, 
 		}
 		return workspaceDeletionTransition{Next: current, Noop: true, Duplicate: true, Completed: record.Completed}, nil
 	}
-	if record.Phase != workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup || !workspaceDeletionOwnersComplete(workspaceDeletionPreEventStreamPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) || fact.CleanupID != stableWorkspaceDeletionCleanupID(record) {
+	if record.Phase != workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup || !workspaceDeletionOwnersComplete(workspaceDeletionPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) || fact.CleanupID != stableWorkspaceDeletionCleanupID(record) {
 		return workspaceDeletionTransition{}, common.ErrConflict
 	}
 	observedAt := workspaceDeletionTransitionTime(record, fact.OccurredAt)
 	record.DirectoryCleanupAck = &workspacemodel.WorkspaceDeletionDirectoryCleanupAck{CleanupID: fact.CleanupID, CleanedAt: observedAt}
-	record.Phase = workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing
+	record.Phase = workspacemodel.WorkspaceDeletionPhaseCompleted
+	record.Completed = true
+	record.CompletedAt = observedAt
 	record.Revision++
 	record.UpdatedAt = observedAt
 	next := *current
-	// Purge removes ordinary Workspace configuration material, but retains the
-	// deletion journal and every other Workspace-owned state-machine record in
-	// the durable tombstone. Definition-admission and lifecycle state can only be
-	// changed by their own owner-private reducers; completed deletion hides the
-	// entire tombstone from public reads.
 	next.Title = ""
 	next.Description = ""
 	next.DeliverableDirectory = ""
@@ -502,7 +479,7 @@ func reduceWorkspaceDeletionDirectoryCleanup(current *workspacemodel.Workspace, 
 	next.ContextHints = workorcheventpayload.Payload{}
 	next.EvidencePolicies = nil
 	next.Deletion = workspaceDeletionRecordPtr(record)
-	return workspaceDeletionTransition{Next: &next}, nil
+	return workspaceDeletionTransition{Next: &next, Completed: true}, nil
 }
 
 func (m *Biz) submitWorkspaceDeletionInternalEvent(ctx context.Context, event workspaceDeletionInternalEvent) (workspaceDeletionTransition, error) {
@@ -528,8 +505,22 @@ func (m *Biz) submitWorkspaceDeletionInternalEvent(ctx context.Context, event wo
 		}
 		record, err := currentWorkspaceDeletionForFact(current, event.DirectoryCleanup.WorkspaceID, event.DirectoryCleanup.DeletionID)
 		if err != nil || record.Phase != workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup ||
-			!workspaceDeletionOwnersComplete(workspaceDeletionPreEventStreamPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) ||
+			!workspaceDeletionOwnersComplete(workspaceDeletionPurgeOwners, workspaceDeletionPurgeOwnerIDs(record.OwnerPurgeAcks)) ||
 			event.DirectoryCleanup.CleanupID != stableWorkspaceDeletionCleanupID(record) {
+			return workspaceDeletionTransition{}, common.ErrConflict
+		}
+		observedEvent := workspaceDeletionInternalEvent{
+			Kind: workspaceDeletionInternalEventDirectoryCleanupObserved,
+			DirectoryCleanup: &workspaceDeletionDirectoryCleanupFact{
+				WorkspaceID: workspaceID, DeletionID: record.DeletionID,
+				CleanupID: event.DirectoryCleanup.CleanupID, OccurredAt: time.Now().UTC(),
+			},
+		}
+		completedTransition, err := reduceWorkspaceDeletionInternalEvent(current, observedEvent)
+		if err != nil {
+			return workspaceDeletionTransition{}, err
+		}
+		if completedTransition.Next == nil || completedTransition.Next.Deletion == nil || completedTransition.Next.Deletion.Validate(completedTransition.Next.ID) != nil {
 			return workspaceDeletionTransition{}, common.ErrConflict
 		}
 		if err := m.cleanupWorkspaceOwnedDeletionMaterial(boundCtx, record, workspaceID); err != nil {
@@ -545,13 +536,7 @@ func (m *Biz) submitWorkspaceDeletionInternalEvent(ctx context.Context, event wo
 		}); err != nil {
 			return workspaceDeletionTransition{}, err
 		}
-		event = workspaceDeletionInternalEvent{
-			Kind: workspaceDeletionInternalEventDirectoryCleanupObserved,
-			DirectoryCleanup: &workspaceDeletionDirectoryCleanupFact{
-				WorkspaceID: workspaceID, DeletionID: record.DeletionID,
-				CleanupID: event.DirectoryCleanup.CleanupID, OccurredAt: time.Now().UTC(),
-			},
-		}
+		return completedTransition, nil
 	}
 	for attempt := 0; attempt < workspaceDeletionCASMaxAttempts; attempt++ {
 		current, err := m.workspaces.Get(boundCtx, workspaceID)

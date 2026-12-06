@@ -11,7 +11,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -268,7 +267,7 @@ func (s *Store) ApplyWorkspaceExecutionAdmission(command workorchdevents.Workspa
 	if err := admission.Validate(); err != nil || admission.WorkspaceID != command.WorkspaceID || admission.RequestID != command.RequestID || string(admission.Kind) != command.Intent {
 		return false
 	}
-	presentation, err := executioncontract.PresentAdmission(admission)
+	presentation, err := runtimecontract.PresentAdmission(admission)
 	if err != nil {
 		return false
 	}

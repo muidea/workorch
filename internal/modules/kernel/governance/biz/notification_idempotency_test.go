@@ -5,11 +5,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -23,7 +22,7 @@ func TestGovernanceDuplicateDecisionAndRunFactsDoNotRepublishResolvedTrace(t *te
 	tickets := memory.NewDecisionTicketRepository()
 	runs := memory.NewRunRepository()
 	traces := memory.NewAutoGovernanceTraceRepository()
-	mustNoErr(t, tickets.Create(ctx, &decisionmodel.Ticket{
+	mustNoErr(t, tickets.Create(ctx, &governancemodel.Ticket{
 		ID: ticketID, WorkspaceID: workspaceID, RunID: runID, StepID: "step-1",
 		DecisionKind: "provide_missing_info", State: common.DecisionTicketStateOpen,
 		Context: workorcheventpayload.New(workorcheventpayload.StringField("answer", "bounded-value")),
@@ -33,7 +32,7 @@ func TestGovernanceDuplicateDecisionAndRunFactsDoNotRepublishResolvedTrace(t *te
 	}))
 	hub := newRecordingGovernanceHub(t)
 	var resolveCount atomic.Int32
-	svc := NewService(servicePorts{
+	svc := newTestGovernanceBiz(servicePorts{
 		Tickets: tickets, Approvals: memory.NewApprovalRepository(), Runs: runs,
 		WorkspaceDefinitions: testWorkspaceDefinitions{goals: memory.NewGoalRepository(), dods: memory.NewDoDRepository()},
 		MemoryItems:          memory.NewMemoryItemRepository(), AutoGovernanceTraces: traces,
@@ -48,7 +47,7 @@ func TestGovernanceDuplicateDecisionAndRunFactsDoNotRepublishResolvedTrace(t *te
 	if err := svc.processPendingTicket(ctx, ticketID); err != nil {
 		t.Fatalf("first ticket fact: %v", err)
 	}
-	svc.processTicketCreated(context.Background(), decisionevents.TicketChangedData{
+	svc.processTicketCreated(context.Background(), governanceevents.TicketChangedData{
 		TicketID: ticketID, WorkspaceID: workspaceID, RunID: runID, State: common.DecisionTicketStateOpen,
 	})
 	svc.processRunStateChanged(context.Background(), runevents.RunStateChangedData{

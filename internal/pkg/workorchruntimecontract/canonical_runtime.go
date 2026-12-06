@@ -700,10 +700,12 @@ type RuntimeFacts struct {
 	CompletedFocuses []CoverageFocus
 	Assessments      []RuntimeAssessmentFact
 	Evidence         EvidenceLedger
-	// SM-2 owner-current observations retain original receipt/fact identities;
-	// they never rewrite either immutable dependency collection.
-	EvidenceApplicabilityObservations []RuntimeEvidenceApplicabilityObservation `json:",omitempty"`
-	Capabilities                      RuntimeCapabilities
+	// SM-2 owner-current observations retain original receipt/fact identities
+	// with deduplicated dependency snapshots stored in EvidenceApplicabilityDependencyPool;
+	// neither slice ever rewrites immutable evidence/receipt collections.
+	EvidenceApplicabilityDependencyPool []RuntimeOwnerRevisionSetPoolEntry        `json:",omitempty"`
+	EvidenceApplicabilityObservations   []RuntimeEvidenceApplicabilityObservation `json:",omitempty"`
+	Capabilities                        RuntimeCapabilities
 	// ReconciliationContract is the SM-2-sealed generation-specific CWI proof contract.
 	// It is persisted as part of the Orchestrator aggregate facts so a resume
 	// never reconstructs reconciliation authority from mutable profile text.
@@ -1082,7 +1084,7 @@ func runtimeOperationAdmissibilityVariantAllowsTargetPolicy(variant RuntimeOpera
 }
 
 func (a RuntimeOperationAdmissibility) Clone() RuntimeOperationAdmissibility {
-	return cloneRuntimeOperationAdmissibilityRaw(a)
+	return genCloneRuntimeOperationAdmissibility(a)
 }
 
 func (a RuntimeOperationAdmissibility) Normalized() RuntimeOperationAdmissibility {
@@ -1118,7 +1120,7 @@ func (a RuntimeOperationAdmissibility) Normalized() RuntimeOperationAdmissibilit
 	if len(a.MCPCapabilities) > 0 {
 		caps := make([]RuntimeMCPCapabilityContext, 0, len(a.MCPCapabilities))
 		for _, capability := range a.MCPCapabilities {
-			caps = append(caps, SealMCPCapabilityEffect(cloneRuntimeMCPCapabilityContextRaw(capability)))
+			caps = append(caps, SealMCPCapabilityEffect(genCloneRuntimeMCPCapabilityContext(capability)))
 		}
 		sort.Slice(caps, func(i, j int) bool {
 			if caps[i].ServerID != caps[j].ServerID {
@@ -1965,6 +1967,11 @@ func (f RuntimeFacts) normalize(preserveEqual bool) RuntimeFacts {
 		f.Evidence.Accepted = normalizeEvidenceFacts(f.Evidence.Accepted)
 		f.Evidence.Rejected = normalizeEvidenceFacts(f.Evidence.Rejected)
 	}
+	if f.EvidenceApplicabilityDependencyPool != nil && len(f.EvidenceApplicabilityDependencyPool) == 0 {
+		f.EvidenceApplicabilityDependencyPool = []RuntimeOwnerRevisionSetPoolEntry{}
+	} else {
+		f.EvidenceApplicabilityDependencyPool = clipRuntimeStateRawSliceCap(f.EvidenceApplicabilityDependencyPool)
+	}
 	if f.EvidenceApplicabilityObservations != nil && len(f.EvidenceApplicabilityObservations) == 0 {
 		f.EvidenceApplicabilityObservations = []RuntimeEvidenceApplicabilityObservation{}
 	} else {
@@ -2118,6 +2125,7 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 	f.Resources.TargetSnapshots = nil
 	f.Resources.ProviderCeiling = nil
 	f.Resources.ValidationScratch = nil
+	f.EvidenceApplicabilityDependencyPool = nil
 	f.EvidenceApplicabilityObservations = nil
 	f.Evidence = EvidenceLedger{}
 	f.CWISuspensions = nil
@@ -3119,7 +3127,7 @@ func runtimeEquivalentAuthorityInput(facts RuntimeFacts) RuntimeEquivalentAuthor
 		CatalogRevisionHash:          StableRuntimeOperationAdmissibilityCatalogRevisionHash(facts.Resources.OperationAdmissibilities),
 		PrerequisiteFreshnessHash:    StableRuntimePrerequisiteFreshnessHash(observations),
 		OwnerObservationHash:         "owner-observation-" + hex.EncodeToString(observationHash.Sum(nil))[:20],
-		ApplicabilityObservationHash: StableRuntimeEvidenceApplicabilitySemanticHash(facts.EvidenceApplicabilityObservations),
+		ApplicabilityObservationHash: StableRuntimeEvidenceApplicabilitySemanticHash(facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations),
 	}.Normalized()
 }
 

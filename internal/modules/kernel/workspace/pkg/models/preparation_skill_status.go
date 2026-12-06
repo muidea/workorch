@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const PreparationSkillStatusVersion = "workorch-preparation-skill-status-compilation/v1"
@@ -41,15 +41,15 @@ func CompilePreparationSkillStatus(s PreparationSkillSelectionCompilation, effec
 		e := PreparationSelectedSkillStatus{SkillID: selected.Content.ID, ObservedStatus: selected.ObservedStatus, Reason: "sources_incomplete"}
 		state := "sources_incomplete"
 		switch selected.Provenance.Source {
-		case workorchskillcontract.SourceWorkOrchRegistry:
+		case workorchgovernancecontract.SourceWorkOrchRegistry:
 			if selected.ObservedStatus == "" {
 				e.Reason, state = "registry_observed_freshness_pending", "observed_freshness_pending"
 			}
-		case workorchskillcontract.SourceSkillHub:
+		case workorchgovernancecontract.SourceSkillHub:
 			facts, directory, global := effects.Global, "", true
-			if selected.Provenance.Scope == workorchskillcontract.ScopeWorkspace && selected.Provenance.WorkspaceID == effects.WorkspaceID {
+			if selected.Provenance.Scope == workorchgovernancecontract.ScopeWorkspace && selected.Provenance.WorkspaceID == effects.WorkspaceID {
 				facts, directory, global = effects.Project, effects.ProjectDirectory, false
-			} else if selected.Provenance.Scope != workorchskillcontract.ScopeGlobal || selected.Provenance.WorkspaceID != "" {
+			} else if selected.Provenance.Scope != workorchgovernancecontract.ScopeGlobal || selected.Provenance.WorkspaceID != "" {
 				break
 			}
 			if facts == nil || facts.Installed == nil {

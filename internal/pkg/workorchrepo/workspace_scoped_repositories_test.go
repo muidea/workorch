@@ -3,167 +3,22 @@ package workorchrepo
 import (
 	"context"
 	"errors"
+	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
+	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
+	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
-	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
-	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
-	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-func TestWorkspaceDeletionFileFenceSerializesIndependentRepositorySets(t *testing.T) {
-	ctx := context.Background()
-	dataRoot := t.TempDir()
-	first := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	second := NewWorkspaceScopedFileRepositorySet(dataRoot)
-
-	t.Run("memory", func(t *testing.T) {
-		workspaceID := common.WorkspaceID("ws-memory-race")
-		scope := deletioncontract.Scope{WorkspaceID: workspaceID, DeletionID: "delete-memory", DeletionGeneration: 1, Mode: deletioncontract.ModeRetain, QuiescenceID: "quiescence-memory"}
-		scope.RequestHash = deletioncontract.StableRequestHash(scope)
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		fence := &memorymodel.WorkspaceDeletion{
-			WorkspaceID: workspaceID, DeletionID: scope.DeletionID, DeletionGeneration: 1, Mode: scope.Mode,
-			QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash, FenceID: memoryevents.StableMemoryDeletionFenceID(scope),
-			Phase: memorymodel.WorkspaceDeletionPhaseFenced, Revision: 1, SealAckHash: memoryevents.StableMemoryDeletionSealAckHash(scope), RequestedAt: now, UpdatedAt: now,
-		}
-		start := make(chan struct{})
-		results := make(chan error, 2)
-		go func() {
-			<-start
-			results <- first.MemoryItems.Create(ctx, &memorymodel.MemoryItem{ID: "memory-race", WorkspaceID: workspaceID})
-		}()
-		go func() {
-			<-start
-			results <- second.MemoryDeletions.Create(ctx, fence)
-		}()
-		close(start)
-		for range 2 {
-			err := <-results
-			if err != nil && !errors.Is(err, common.ErrNotFound) {
-				t.Fatalf("concurrent result = %v", err)
-			}
-		}
-		if err := first.MemoryItems.Create(ctx, &memorymodel.MemoryItem{ID: "memory-after-fence", WorkspaceID: workspaceID}); !errors.Is(err, common.ErrNotFound) {
-			t.Fatalf("post-fence memory write = %v, want not found", err)
-		}
-		if _, err := NewWorkspaceScopedFileRepositorySet(dataRoot).MemoryDeletions.Get(ctx, workspaceID); err != nil {
-			t.Fatalf("reopen memory tombstone: %v", err)
-		}
-	})
-
-	t.Run("result", func(t *testing.T) {
-		workspaceID := common.WorkspaceID("ws-result-race")
-		scope := deletioncontract.Scope{WorkspaceID: workspaceID, DeletionID: "delete-result", DeletionGeneration: 1, Mode: deletioncontract.ModeRetain, QuiescenceID: "quiescence-result"}
-		scope.RequestHash = deletioncontract.StableRequestHash(scope)
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		fence := &resultmodel.WorkspaceDeletion{
-			WorkspaceID: workspaceID, DeletionID: scope.DeletionID, DeletionGeneration: 1, Mode: scope.Mode,
-			QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash, FenceID: resultevents.StableResultDeletionFenceID(scope),
-			Phase: resultmodel.WorkspaceDeletionPhaseFenced, Revision: 1, SealAckHash: resultevents.StableResultDeletionSealAckHash(scope), RequestedAt: now, UpdatedAt: now,
-		}
-		start := make(chan struct{})
-		results := make(chan error, 2)
-		go func() {
-			<-start
-			results <- first.Results.Create(ctx, &resultmodel.Result{ID: "result-race", WorkspaceID: workspaceID, RunID: "run-race"})
-		}()
-		go func() {
-			<-start
-			results <- second.ResultDeletions.Create(ctx, fence)
-		}()
-		close(start)
-		for range 2 {
-			err := <-results
-			if err != nil && !errors.Is(err, common.ErrNotFound) {
-				t.Fatalf("concurrent result = %v", err)
-			}
-		}
-		if err := first.Results.Create(ctx, &resultmodel.Result{ID: "result-after-fence", WorkspaceID: workspaceID, RunID: "run-race"}); !errors.Is(err, common.ErrNotFound) {
-			t.Fatalf("post-fence result write = %v, want not found", err)
-		}
-		if _, err := NewWorkspaceScopedFileRepositorySet(dataRoot).ResultDeletions.Get(ctx, workspaceID); err != nil {
-			t.Fatalf("reopen result tombstone: %v", err)
-		}
-	})
-}
-
-func TestWorkspaceDeletionPurgeTombstonesPersistAcrossReopen(t *testing.T) {
-	ctx := context.Background()
-	dataRoot := t.TempDir()
-	repositories := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-
-	memoryScope := deletioncontract.Scope{WorkspaceID: "ws-memory-purged-reopen", DeletionID: "delete-memory", DeletionGeneration: 1, Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-memory"}
-	memoryScope.RequestHash = deletioncontract.StableRequestHash(memoryScope)
-	memoryFence := &memorymodel.WorkspaceDeletion{
-		WorkspaceID: memoryScope.WorkspaceID, DeletionID: memoryScope.DeletionID, DeletionGeneration: 1, Mode: memoryScope.Mode,
-		QuiescenceID: memoryScope.QuiescenceID, RequestHash: memoryScope.RequestHash, FenceID: memoryevents.StableMemoryDeletionFenceID(memoryScope),
-		Phase: memorymodel.WorkspaceDeletionPhaseFenced, Revision: 1, SealAckHash: memoryevents.StableMemoryDeletionSealAckHash(memoryScope), RequestedAt: now, UpdatedAt: now,
-	}
-	if err := repositories.MemoryDeletions.Create(ctx, memoryFence); err != nil {
-		t.Fatal(err)
-	}
-	memoryPurged := memorymodel.CloneWorkspaceDeletion(memoryFence)
-	memoryPurged.Phase, memoryPurged.Revision = memorymodel.WorkspaceDeletionPhasePurged, 2
-	memoryPurged.PurgeID = memoryevents.StableMemoryDeletionPurgeID(memoryScope)
-	memoryPurged.PurgeProofHash = memoryevents.StableMemoryDeletionPurgeProofHash(memoryScope)
-	memoryPurged.PurgeAckHash = memoryevents.StableMemoryDeletionPurgeAckHash(memoryScope)
-	memoryPurged.PurgedAt, memoryPurged.UpdatedAt = now, now
-	if err := repositories.MemoryDeletions.CompareAndSwap(ctx, memoryPurged, 1); err != nil {
-		t.Fatal(err)
-	}
-
-	resultScope := deletioncontract.Scope{WorkspaceID: "ws-result-purged-reopen", DeletionID: "delete-result", DeletionGeneration: 1, Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-result"}
-	resultScope.RequestHash = deletioncontract.StableRequestHash(resultScope)
-	resultFence := &resultmodel.WorkspaceDeletion{
-		WorkspaceID: resultScope.WorkspaceID, DeletionID: resultScope.DeletionID, DeletionGeneration: 1, Mode: resultScope.Mode,
-		QuiescenceID: resultScope.QuiescenceID, RequestHash: resultScope.RequestHash, FenceID: resultevents.StableResultDeletionFenceID(resultScope),
-		Phase: resultmodel.WorkspaceDeletionPhaseFenced, Revision: 1, SealAckHash: resultevents.StableResultDeletionSealAckHash(resultScope), RequestedAt: now, UpdatedAt: now,
-	}
-	if err := repositories.ResultDeletions.Create(ctx, resultFence); err != nil {
-		t.Fatal(err)
-	}
-	resultPurged := resultmodel.CloneWorkspaceDeletion(resultFence)
-	resultPurged.Phase, resultPurged.Revision = resultmodel.WorkspaceDeletionPhasePurged, 2
-	resultPurged.PurgeID = resultevents.StableResultDeletionPurgeID(resultScope)
-	resultPurged.PurgeProofHash = resultevents.StableResultDeletionPurgeProofHash(resultScope)
-	resultPurged.PurgeAckHash = resultevents.StableResultDeletionPurgeAckHash(resultScope)
-	resultPurged.PurgedAt, resultPurged.UpdatedAt = now, now
-	if err := repositories.ResultDeletions.CompareAndSwap(ctx, resultPurged, 1); err != nil {
-		t.Fatal(err)
-	}
-
-	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	if current, err := reopened.MemoryDeletions.Get(ctx, memoryScope.WorkspaceID); err != nil || current.Phase != memorymodel.WorkspaceDeletionPhasePurged || current.PurgeID != memoryPurged.PurgeID {
-		t.Fatalf("reopened memory tombstone = %#v err=%v", current, err)
-	}
-	if current, err := reopened.ResultDeletions.Get(ctx, resultScope.WorkspaceID); err != nil || current.Phase != resultmodel.WorkspaceDeletionPhasePurged || current.PurgeID != resultPurged.PurgeID {
-		t.Fatalf("reopened result tombstone = %#v err=%v", current, err)
-	}
-	if err := reopened.MemoryItems.Create(ctx, &memorymodel.MemoryItem{ID: "late", WorkspaceID: memoryScope.WorkspaceID}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("memory write after purged reopen = %v", err)
-	}
-	if err := reopened.Results.Create(ctx, &resultmodel.Result{ID: "late", WorkspaceID: resultScope.WorkspaceID, RunID: "run"}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("result write after purged reopen = %v", err)
-	}
-}
 
 func mustWorkspaceScopedPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
 	t.Helper()
@@ -208,7 +63,7 @@ func TestWorkspaceScopedGovernanceGetRequiresUniqueUnscopedID(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("create run %s: %v", workspaceID, err)
 		}
-		if err := repos.Tickets.Create(ctx, &decisionmodel.Ticket{
+		if err := repos.Tickets.Create(ctx, &governancemodel.Ticket{
 			ID:          "ticket-shared-governance",
 			WorkspaceID: workspaceID,
 			RunID:       "run-shared-governance",
@@ -217,7 +72,7 @@ func TestWorkspaceScopedGovernanceGetRequiresUniqueUnscopedID(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("create ticket %s: %v", workspaceID, err)
 		}
-		if err := repos.Approvals.Create(ctx, &approvalmodel.Approval{
+		if err := repos.Approvals.Create(ctx, &governancemodel.Approval{
 			ID:          "approval-shared-governance",
 			WorkspaceID: workspaceID,
 			RunID:       "run-shared-governance",
@@ -264,7 +119,7 @@ func TestWorkspaceScopedFileApprovalRepositoryAddressesExactRunScope(t *testing.
 		if err := repos.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
 			t.Fatalf("create run %s: %v", runID, err)
 		}
-		if err := repos.Approvals.Create(ctx, &approvalmodel.Approval{
+		if err := repos.Approvals.Create(ctx, &governancemodel.Approval{
 			ID: approvalID, WorkspaceID: workspaceID, RunID: runID,
 			State: common.ApprovalStatePending, Reason: "run-scoped file approval",
 		}); err != nil {
@@ -297,7 +152,7 @@ func TestWorkspaceScopedFileApprovalRepositoryAddressesExactRunScope(t *testing.
 	if err != nil || first.State != common.ApprovalStatePending {
 		t.Fatalf("approval after rejected cross-scope update = %+v err=%v", first, err)
 	}
-	if err := repos.Approvals.Create(wrongWorkspaceCtx, &approvalmodel.Approval{
+	if err := repos.Approvals.Create(wrongWorkspaceCtx, &governancemodel.Approval{
 		ID: "approval-wrong-context-create", WorkspaceID: workspaceID, RunID: "run-file-approval-a",
 		State: common.ApprovalStatePending, Reason: "must not cross workspace context",
 	}); !errors.Is(err, common.ErrConflict) {
@@ -516,7 +371,7 @@ func TestWorkspaceScopedRunRejectsRawBootstrapBeforeAllocatingGeneration(t *test
 	if invalid.ID != "" || invalid.WorkspaceRunGeneration != 0 {
 		t.Fatalf("rejected Run consumed identity: id=%q generation=%d", invalid.ID, invalid.WorkspaceRunGeneration)
 	}
-	headPath := filepath.Join(dataRoot, "system", workspaceScopedRunGenerationDir, string(workspaceID)+".json")
+	headPath := filepath.Join(dataRoot, "internal", "workspaces", string(workspaceID), workspaceScopedRunGenerationFile)
 	if _, err := os.Stat(headPath); !os.IsNotExist(err) {
 		t.Fatalf("rejected Run persisted generation head: %v", err)
 	}
@@ -631,22 +486,22 @@ func TestWorkspaceScopedPreSealDecisionPathSupportsWorkspaceCRUDAndReopen(t *tes
 	workspaceID := common.WorkspaceID("ws-preseal-decision-crud")
 	ticketID := common.TicketID("ticket-preseal-decision-crud")
 	scoped := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	ticket := &decisionmodel.Ticket{
+	ticket := &governancemodel.Ticket{
 		ID:          ticketID,
 		WorkspaceID: workspaceID,
 		State:       common.DecisionTicketStateOpen,
-		DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{
-			Class: decisionmodel.DefinitionClarificationWorkspacePreSeal,
+		DefinitionClarification: &governancemodel.DefinitionClarificationBinding{
+			Class: governancemodel.DefinitionClarificationWorkspacePreSeal,
 		},
 	}
 	if err := repositories.Tickets.Create(scoped, ticket); err != nil {
 		t.Fatalf("create workspace-scoped pre-seal ticket: %v", err)
 	}
-	if err := repositories.Tickets.Create(scoped, &decisionmodel.Ticket{
+	if err := repositories.Tickets.Create(scoped, &governancemodel.Ticket{
 		ID:          "ticket-runtime-without-run",
 		WorkspaceID: workspaceID,
-		DefinitionClarification: &decisionmodel.DefinitionClarificationBinding{
-			Class: decisionmodel.DefinitionClarificationRuntime,
+		DefinitionClarification: &governancemodel.DefinitionClarificationBinding{
+			Class: governancemodel.DefinitionClarificationRuntime,
 		},
 	}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("create runless Runtime clarification err=%v, want invalid argument", err)
@@ -656,7 +511,7 @@ func TestWorkspaceScopedPreSealDecisionPathSupportsWorkspaceCRUDAndReopen(t *tes
 		t.Fatalf("workspace ticket list = %+v err=%v", listed, err)
 	}
 
-	resolution := &decisionmodel.Resolution{
+	resolution := &governancemodel.Resolution{
 		ID:         "resolution-preseal-decision-crud",
 		TicketID:   ticketID,
 		ResolvedAt: "2026-08-30T00:00:00Z",
@@ -665,7 +520,7 @@ func TestWorkspaceScopedPreSealDecisionPathSupportsWorkspaceCRUDAndReopen(t *tes
 	if err := repositories.Resolutions.Create(scoped, resolution); err != nil {
 		t.Fatalf("create workspace-scoped resolution: %v", err)
 	}
-	resolved := decisionmodel.CloneTicket(ticket)
+	resolved := governancemodel.CloneTicket(ticket)
 	resolved.State = common.DecisionTicketStateResolved
 	resolved.ResolvedAt = resolution.ResolvedAt
 	resolved.DefinitionClarification.ResolutionID = resolution.ID
@@ -742,7 +597,7 @@ func TestWorkspaceScopedEventRecordListHonorsRunScopeCursorAndLimit(t *testing.T
 		}
 	}
 
-	firstPage, err := repos.EventRecords.List(scoped, workorchquerycontract.EventRecordQuery{
+	firstPage, err := repos.EventRecords.List(scoped, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID: workspaceID,
 		RunID:       "run-a",
 		Limit:       1,
@@ -753,7 +608,7 @@ func TestWorkspaceScopedEventRecordListHonorsRunScopeCursorAndLimit(t *testing.T
 	if len(firstPage) != 1 || firstPage[0].ID != "evt-run-a-002" {
 		t.Fatalf("first run page = %+v, want latest evt-run-a-002", firstPage)
 	}
-	nextPage, err := repos.EventRecords.List(scoped, workorchquerycontract.EventRecordQuery{
+	nextPage, err := repos.EventRecords.List(scoped, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID:   workspaceID,
 		RunID:         "run-a",
 		CursorAfterID: "evt-run-a-001",
@@ -765,7 +620,7 @@ func TestWorkspaceScopedEventRecordListHonorsRunScopeCursorAndLimit(t *testing.T
 	if len(nextPage) != 1 || nextPage[0].ID != "evt-run-a-002" {
 		t.Fatalf("next run page = %+v, want only evt-run-a-002", nextPage)
 	}
-	workspaceLatest, err := repos.EventRecords.List(scoped, workorchquerycontract.EventRecordQuery{
+	workspaceLatest, err := repos.EventRecords.List(scoped, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID: workspaceID,
 		Limit:       2,
 	})
@@ -827,7 +682,7 @@ func TestWorkspaceScopedEventRecordWorkspaceLatestUsesBoundedPerRunLists(t *test
 	}
 	corruptFirstJSONLLine(t, filepath.Join(root, "internal", "workspaces", string(workspaceID), "runs", "run-a", "events", "events-000001.jsonl"))
 
-	workspaceLatest, err := repos.EventRecords.List(scoped, workorchquerycontract.EventRecordQuery{
+	workspaceLatest, err := repos.EventRecords.List(scoped, workorchprojectioncontract.EventRecordQuery{
 		WorkspaceID: workspaceID,
 		Limit:       1,
 	})
@@ -836,67 +691,6 @@ func TestWorkspaceScopedEventRecordWorkspaceLatestUsesBoundedPerRunLists(t *test
 	}
 	if len(workspaceLatest) != 1 || workspaceLatest[0].ID != "evt-run-b-001" {
 		t.Fatalf("workspace latest = %+v, want newest run-b event without scanning corrupt old run-a event", workspaceLatest)
-	}
-}
-
-func TestWorkspaceScopedEventPurgePreservesOwnerFilesAndGlobalPosition(t *testing.T) {
-	ctx := context.Background()
-	repos := NewWorkspaceScopedFileRepositorySet(t.TempDir())
-	workspaceID := common.WorkspaceID("ws-event-purge-files")
-	runID := common.RunID("run-event-purge-files")
-	scoped := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	if err := repos.Workspaces.Create(scoped, &workspacemodel.Workspace{ID: workspaceID, Title: "preserve me", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repos.Runs.Create(scoped, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatal(err)
-	}
-	positions := make([]int64, 2)
-	for index := range positions {
-		position, err := repos.EventRecords.ReserveEventRecordStreamPosition(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		positions[index] = position
-	}
-	for _, item := range []*eventstreammodel.EventRecord{
-		{ID: "event-purge-system", Topic: "/test", OccurredAt: "2026-08-25T00:04:00Z", WorkspaceID: workspaceID, StreamPosition: positions[0], Revision: 1},
-		{ID: "event-purge-run", Topic: "/test", OccurredAt: "2026-08-25T00:04:01Z", WorkspaceID: workspaceID, RunID: runID, StreamPosition: positions[1], Revision: 2},
-	} {
-		if err := repos.EventRecords.Append(scoped, item); err != nil {
-			t.Fatal(err)
-		}
-	}
-	scope := deletioncontract.Scope{
-		WorkspaceID: workspaceID, DeletionID: "delete-event-purge-files", DeletionGeneration: 1,
-		Mode: deletioncontract.ModePurge, QuiescenceID: "quiescence-event-purge-files",
-	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	fence := &eventstreammodel.WorkspaceDeletion{
-		WorkspaceID: workspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration,
-		Mode: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash,
-		FenceID: "eventstream-fence-event-purge-files", Phase: eventstreammodel.WorkspaceDeletionPhaseFenced,
-		Revision: 1, SealAckHash: "eventstream-seal-ack-event-purge-files", RequestedAt: now, UpdatedAt: now,
-	}
-	if err := repos.EventStreamDeletions.Create(scoped, fence); err != nil {
-		t.Fatal(err)
-	}
-	if deleted, err := repos.EventStreamPurger.PurgeWorkspaceEventRecords(scoped, *fence); err != nil || deleted != 2 {
-		t.Fatalf("purge deleted=%d err=%v", deleted, err)
-	}
-	if workspace, err := repos.Workspaces.Get(scoped, workspaceID); err != nil || workspace.Title != "preserve me" {
-		t.Fatalf("workspace after event purge = %+v err=%v", workspace, err)
-	}
-	if run, err := repos.Runs.Get(scoped, runID); err != nil || run.State != common.RunStateActive {
-		t.Fatalf("run after event purge = %+v err=%v", run, err)
-	}
-	if items, err := repos.EventRecords.List(scoped, workorchquerycontract.EventRecordQuery{WorkspaceID: workspaceID}); err != nil || len(items) != 0 {
-		t.Fatalf("events after purge = %+v err=%v", items, err)
-	}
-	thirdPosition, err := repos.EventRecords.ReserveEventRecordStreamPosition(ctx)
-	if err != nil || thirdPosition <= positions[1] {
-		t.Fatalf("post-purge position=%d err=%v, want > %d", thirdPosition, err, positions[1])
 	}
 }
 
@@ -955,7 +749,7 @@ func TestWorkspaceScopedEventRecordDuplicateAppendPreservesGlobalPosition(t *tes
 		t.Fatalf("HasEventRecord = %v, %v", exists, err)
 	}
 
-	globalPosPath := filepath.Join(dataRoot, "system", ".eventstream-position", ".eventstream-stream-position.json")
+	globalPosPath := filepath.Join(dataRoot, "meta", "eventstream", ".eventstream-position", ".eventstream-stream-position.json")
 	runPosPath := filepath.Join(dataRoot, "internal", "workspaces", string(ws.ID), "runs", "run-1", ".eventstream-stream-position.json")
 	globalBefore, err := os.ReadFile(globalPosPath)
 	if err != nil {

@@ -176,7 +176,7 @@ func TestRuntimeBootstrapCloneAndEqualityPreserveTypedContract(t *testing.T) {
 	if len(facts.DefinitionFocuses) != 2 {
 		t.Fatalf("initial facts definition focus count = %d", len(facts.DefinitionFocuses))
 	}
-	invalidAllOfPrerequisite := cloneRuntimeFactsRaw(facts)
+	invalidAllOfPrerequisite := genCloneRuntimeFacts(facts)
 	invalidAllOfPrerequisite.Prerequisites.Pending = append(invalidAllOfPrerequisite.Prerequisites.Pending, RuntimePrerequisite{
 		ID: "prerequisite-invalid-all-of", Kind: PrerequisiteKindTargetSelection, OwnerModuleID: RuntimeModuleFile,
 		ProspectiveTargetAllOfConstraintRefs: []string{"workspace-relative-path"},
@@ -184,7 +184,7 @@ func TestRuntimeBootstrapCloneAndEqualityPreserveTypedContract(t *testing.T) {
 	if err := invalidAllOfPrerequisite.Validate(); err == nil {
 		t.Fatal("runtime facts accepted a prospective target all-of prerequisite without a complete selector")
 	}
-	invalidAllOfFocus := cloneRuntimeFactsRaw(facts)
+	invalidAllOfFocus := genCloneRuntimeFacts(facts)
 	invalidAllOfFocus.Focus.ProspectiveTargetAllOfConstraintRefs = []string{"workspace-relative-path"}
 	if err := invalidAllOfFocus.Validate(); err == nil {
 		t.Fatal("runtime facts accepted a prospective target all-of focus without grounding and a complete selector")

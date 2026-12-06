@@ -12,7 +12,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -117,7 +116,7 @@ func TestRunWorkspaceOwnedIngressRejectsForgedSourcesWithoutRetirementOrSuccesso
 		ctx, owner, ownerSet := newRunPrivilegedSourceTestOwner(t, "workspace-source-prepare")
 		command := runevents.PrepareWorkspaceRetirementCommand{
 			WorkspaceID: "workspace-source-prepare", DeletionID: "deletion-source-prepare", DeletionGeneration: 1,
-			DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent-source-prepare",
+			DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent-source-prepare",
 		}
 		if err := command.Validate(); err != nil {
 			t.Fatalf("production-valid prepare command: %v", err)
@@ -135,7 +134,7 @@ func TestRunWorkspaceOwnedIngressRejectsForgedSourcesWithoutRetirementOrSuccesso
 		ctx, owner, ownerSet := newRunPrivilegedSourceTestOwner(t, "workspace-source-finalize")
 		fence, err := ownerSet.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 			WorkspaceID: "workspace-source-finalize", DeletionID: "deletion-source-finalize", DeletionGeneration: 1,
-			DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent-source-finalize",
+			DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent-source-finalize",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -155,60 +154,11 @@ func TestRunWorkspaceOwnedIngressRejectsForgedSourcesWithoutRetirementOrSuccesso
 		}
 	})
 
-	t.Run("purge retirement", func(t *testing.T) {
-		workspaceID := common.WorkspaceID("workspace-source-purge")
-		ctx, owner, ownerSet := newRunPrivilegedSourceTestOwner(t, workspaceID)
-		run := &runmodel.Run{WorkspaceID: workspaceID, State: common.RunStateCompleted}
-		if err := ownerSet.Runs().CreateNextWorkspaceRun(ctx, run); err != nil {
-			t.Fatal(err)
-		}
-		if err := ownerSet.Steps().Create(ctx, &runmodel.Step{ID: common.StepID(string(run.ID) + "/step-source"), RunID: run.ID, State: common.StepStateSucceeded}); err != nil {
-			t.Fatal(err)
-		}
-		if err := ownerSet.Checkpoints().Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-source-purge", WorkspaceID: workspaceID, RunID: run.ID, RunStateSnapshot: common.RunStateCompleted}); err != nil {
-			t.Fatal(err)
-		}
-		fence, err := ownerSet.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
-			WorkspaceID: workspaceID, DeletionID: "deletion-source-purge", DeletionGeneration: 1,
-			DataDispositionIntent: deletioncontract.ModePurge, WorkspaceIntentHash: "workspace-intent-source-purge",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		current, err := ownerSet.Runs().GetByWorkspaceID(ctx, workspaceID, run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		token := runSourceTestQuiescenceToken(*fence, []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
-			RunID: current.ID, WorkspaceRunGeneration: current.WorkspaceRunGeneration, RunRevision: current.Revision, RunState: current.State,
-		}})
-		retired, err := ownerSet.Runs().FinalizeWorkspaceRetirement(ctx, token)
-		if err != nil {
-			t.Fatal(err)
-		}
-		command := runevents.PurgeWorkspaceRunsCommand{
-			WorkspaceID: retired.WorkspaceID, DeletionID: retired.DeletionID, DeletionGeneration: retired.DeletionGeneration,
-			DataDispositionIntent: retired.DataDispositionIntent, WorkspaceIntentHash: retired.WorkspaceIntentHash,
-			FenceRevision: retired.FenceRevision, WorkspaceRunGeneration: retired.WorkspaceRunGeneration,
-			RuntimeInventoryHash: retired.RuntimeInventoryHash, QuiescenceID: retired.QuiescenceID,
-		}
-		if err := command.Validate(); err != nil {
-			t.Fatalf("production-valid purge command: %v", err)
-		}
-		event := magicevent.NewEventWithContext(runevents.TopicRunCommandPurgeWorkspace, "application/workorchd", runevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-		if _, err := owner.executeWorkspaceRetirementCommand(ctx, event); !errors.Is(err, common.ErrInvalidArgument) {
-			t.Fatalf("forged purge source error = %v, want invalid argument", err)
-		}
-		if _, err := ownerSet.Runs().GetByWorkspaceID(ctx, workspaceID, run.ID); err != nil {
-			t.Fatalf("forged purge removed seeded Run: %v", err)
-		}
-	})
-
 	t.Run("retirement fact query", func(t *testing.T) {
 		ctx, owner, ownerSet := newRunPrivilegedSourceTestOwner(t, "workspace-source-query")
 		fence, err := ownerSet.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 			WorkspaceID: "workspace-source-query", DeletionID: "deletion-source-query", DeletionGeneration: 1,
-			DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent-source-query",
+			DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent-source-query",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -313,14 +263,14 @@ func newRunPrivilegedSourceTestOwner(t *testing.T, workspaceID common.WorkspaceI
 	return ctx, owner, ownerSet
 }
 
-func runSourceTestQuiescenceToken(fence runmodel.WorkspaceRetirementFence, runs []deletioncontract.WorkspaceRuntimeQuiescenceRun) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func runSourceTestQuiescenceToken(fence runmodel.WorkspaceRetirementFence, runs []runtimecontract.WorkspaceRuntimeQuiescenceRun) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
-		OrchestratorQuiescenceRevision: 2, Runs: append([]deletioncontract.WorkspaceRuntimeQuiescenceRun(nil), runs...),
+		OrchestratorQuiescenceRevision: 2, Runs: append([]runtimecontract.WorkspaceRuntimeQuiescenceRun(nil), runs...),
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }

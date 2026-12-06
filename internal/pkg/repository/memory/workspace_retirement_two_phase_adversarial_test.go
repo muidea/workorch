@@ -10,13 +10,12 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestMemoryWorkspaceRetirementDrainingAllowsPendingTerminalAckCAS(t *testing.T) {
 	runs, ctx, workspaceID := newMemoryTwoPhaseRetirementFixture(t, "pending-ack")
-	fence := prepareMemoryTwoPhaseRetirement(t, runs, ctx, workspaceID, deletioncontract.ModeRetain)
+	fence := prepareMemoryTwoPhaseRetirement(t, runs, ctx, workspaceID, runtimecontract.WorkspaceDeletionModeRetain)
 	if !fence.IsDraining() {
 		t.Fatalf("prepare phase = %q, want draining", fence.Phase)
 	}
@@ -45,7 +44,7 @@ func TestMemoryWorkspaceRetirementDrainingAllowsPendingTerminalAckCAS(t *testing
 func TestMemoryWorkspaceRetirementCASAndFinalizeLinearize(t *testing.T) {
 	for iteration := 0; iteration < 50; iteration++ {
 		runs, ctx, workspaceID := newMemoryTwoPhaseRetirementFixture(t, fmt.Sprintf("linearize-%d", iteration))
-		fence := prepareMemoryTwoPhaseRetirement(t, runs, ctx, workspaceID, deletioncontract.ModeRetain)
+		fence := prepareMemoryTwoPhaseRetirement(t, runs, ctx, workspaceID, runtimecontract.WorkspaceDeletionModeRetain)
 		current := getMemoryTwoPhaseRun(t, runs, ctx, workspaceID)
 		token := memoryTwoPhaseQuiescenceToken(*fence, current)
 		updated := cloneMemoryTwoPhaseRun(current)
@@ -111,7 +110,7 @@ func TestMemoryWorkspaceRetirementTokenIsScopedWithDuplicateRunID(t *testing.T) 
 			t.Fatalf("create %s: %v", fixture.workspaceID, err)
 		}
 	}
-	leftFence := prepareMemoryTwoPhaseRetirement(t, runs, leftCtx, leftWorkspace, deletioncontract.ModeRetain)
+	leftFence := prepareMemoryTwoPhaseRetirement(t, runs, leftCtx, leftWorkspace, runtimecontract.WorkspaceDeletionModeRetain)
 	left := getMemoryTwoPhaseRun(t, runs, leftCtx, leftWorkspace)
 	leftToken := memoryTwoPhaseQuiescenceToken(*leftFence, left)
 	if _, err := runs.FinalizeWorkspaceRetirement(leftCtx, leftToken); err != nil {
@@ -130,13 +129,10 @@ func TestMemoryRunOwnerBundleRejectsMixedRepositorySets(t *testing.T) {
 	second := NewRunOwnerRepositorySet()
 	for name, build := range map[string]func() (repository.RunOwnerRepositories, error){
 		"foreign steps": func() (repository.RunOwnerRepositories, error) {
-			return repository.NewRunOwnerRepositories(first.Runs(), second.Steps(), first.Checkpoints(), first.WorkspacePurger())
+			return repository.NewRunOwnerRepositories(first.Runs(), second.Steps(), first.Checkpoints())
 		},
 		"foreign checkpoints": func() (repository.RunOwnerRepositories, error) {
-			return repository.NewRunOwnerRepositories(first.Runs(), first.Steps(), second.Checkpoints(), first.WorkspacePurger())
-		},
-		"foreign purger": func() (repository.RunOwnerRepositories, error) {
-			return repository.NewRunOwnerRepositories(first.Runs(), first.Steps(), first.Checkpoints(), second.WorkspacePurger())
+			return repository.NewRunOwnerRepositories(first.Runs(), first.Steps(), second.Checkpoints())
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,98 +140,6 @@ func TestMemoryRunOwnerBundleRejectsMixedRepositorySets(t *testing.T) {
 				t.Fatalf("mixed Run-owner bundle = %+v err=%v, want empty conflict", mixed, err)
 			}
 		})
-	}
-}
-
-func TestMemoryRunOwnerPurgeCountsOrphansAndNoopRetryCannotHideResidue(t *testing.T) {
-	owner := NewRunOwnerRepositorySet()
-	runs := owner.Runs()
-	steps := owner.Steps()
-	checkpoints := owner.Checkpoints()
-	workspaceID := common.WorkspaceID("ws-memory-purge-orphans")
-	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
-	orphan := &runmodel.Run{ID: "run-orphan", WorkspaceID: workspaceID, State: common.RunStateCompleted}
-	if err := runs.Create(ctx, orphan); err != nil {
-		t.Fatal(err)
-	}
-	if err := steps.Create(ctx, &runmodel.Step{ID: "step-orphan", RunID: orphan.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkpoints.Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-orphan", WorkspaceID: workspaceID, RunID: orphan.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := runs.Delete(ctx, orphan.ID); err != nil {
-		t.Fatalf("delete parent Run while retaining orphan child fixtures: %v", err)
-	}
-	current := &runmodel.Run{WorkspaceID: workspaceID, State: common.RunStateCompleted}
-	if err := runs.CreateNextWorkspaceRun(ctx, current); err != nil {
-		t.Fatal(err)
-	}
-	if current.WorkspaceRunGeneration != 2 {
-		t.Fatalf("current generation = %d, want legal gap at generation 1", current.WorkspaceRunGeneration)
-	}
-	if err := steps.Create(ctx, &runmodel.Step{ID: "step-current", RunID: current.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkpoints.Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-current", WorkspaceID: workspaceID, RunID: current.ID}); err != nil {
-		t.Fatal(err)
-	}
-	fence := prepareMemoryTwoPhaseRetirement(t, runs.(*RunRepository), ctx, workspaceID, deletioncontract.ModePurge)
-	persisted, err := runs.GetByWorkspaceID(ctx, workspaceID, current.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retired, err := runs.FinalizeWorkspaceRetirement(ctx, memoryNoRuntimeQuiescenceToken(*fence, persisted))
-	if err != nil {
-		t.Fatalf("finalize retirement with legal generation gap: %v", err)
-	}
-	receipt, err := owner.WorkspacePurger().PurgeWorkspaceResources(ctx, *retired)
-	if err != nil || receipt.ValidateFor(*retired) != nil {
-		t.Fatalf("atomic Run-owner purge receipt=%+v err=%v", receipt, err)
-	}
-	want := []runmodel.WorkspaceRetirementPurgeObservation{
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceRuns, ObservedBefore: 1, DeletedCount: 1},
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceSteps, ObservedBefore: 2, DeletedCount: 2},
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceCheckpoints, ObservedBefore: 2, DeletedCount: 2},
-	}
-	if fmt.Sprint(receipt.Observations) != fmt.Sprint(want) {
-		t.Fatalf("purge observations = %+v, want %+v", receipt.Observations, want)
-	}
-	for _, runID := range []common.RunID{orphan.ID, current.ID} {
-		if items, listErr := steps.ListByRun(ctx, runID); listErr != nil || len(items) != 0 {
-			t.Fatalf("post-purge steps run=%s items=%+v err=%v", runID, items, listErr)
-		}
-		if items, listErr := checkpoints.ListByRun(ctx, runID); listErr != nil || len(items) != 0 {
-			t.Fatalf("post-purge checkpoints run=%s items=%+v err=%v", runID, items, listErr)
-		}
-	}
-	if _, err := runs.GetByWorkspaceID(ctx, workspaceID, current.ID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("post-purge current Run error=%v, want not found", err)
-	}
-	if replayed, err := runs.GetWorkspaceRetirement(ctx, workspaceID); err != nil || !runmodel.SameWorkspaceRetirementFence(*replayed, *retired) {
-		t.Fatalf("post-purge retirement head=%+v err=%v", replayed, err)
-	}
-
-	// A response-loss retry must replay the original owner-authored receipt. A
-	// newly invented all-zero receipt would conceal the orphan residue that the
-	// first transaction actually observed and deleted.
-	retry, err := owner.WorkspacePurger().PurgeWorkspaceResources(ctx, *retired)
-	if err != nil || retry.ValidateFor(*retired) != nil {
-		t.Fatalf("response-loss retry receipt=%+v err=%v", retry, err)
-	}
-	if retry.ProofHash != receipt.ProofHash || fmt.Sprint(retry.Observations) != fmt.Sprint(receipt.Observations) || !runmodel.SameWorkspaceRetirementFence(retry.Fence, receipt.Fence) {
-		t.Fatalf("response-loss retry invented a new receipt: first=%+v retry=%+v", receipt, retry)
-	}
-	corrupt := receipt
-	corrupt.Observations = append([]runmodel.WorkspaceRetirementPurgeObservation(nil), receipt.Observations...)
-	corrupt.Observations[1].RemainingCount = 1
-	if err := corrupt.ValidateFor(*retired); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("corrupt non-empty receipt error=%v, want conflict", err)
-	}
-	corrupt = receipt
-	corrupt.ProofHash += ":forged"
-	if err := corrupt.ValidateFor(*retired); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("forged proof hash error=%v, want conflict", err)
 	}
 }
 
@@ -251,7 +155,7 @@ func newMemoryTwoPhaseRetirementFixture(t *testing.T, suffix string) (*RunReposi
 	return runs, ctx, workspaceID
 }
 
-func prepareMemoryTwoPhaseRetirement(t *testing.T, runs *RunRepository, ctx context.Context, workspaceID common.WorkspaceID, mode deletioncontract.Mode) *runmodel.WorkspaceRetirementFence {
+func prepareMemoryTwoPhaseRetirement(t *testing.T, runs *RunRepository, ctx context.Context, workspaceID common.WorkspaceID, mode runtimecontract.WorkspaceDeletionMode) *runmodel.WorkspaceRetirementFence {
 	t.Helper()
 	intent := runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-" + string(workspaceID), DeletionGeneration: 1,
@@ -301,13 +205,13 @@ func advanceMemoryTwoPhaseRuntime(item *runmodel.Run) {
 	}
 }
 
-func memoryTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func memoryTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 			RuntimeStatePresent: true, RuntimeStateRevision: item.RuntimeState.StateRevision,
 			RuntimeStateRef:    fmt.Sprintf("runtime-state/%s/%s/%d", item.WorkspaceID, item.ID, item.RuntimeState.StateRevision),
@@ -315,22 +219,22 @@ func memoryTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item
 			TerminalDeliveryID: item.TerminalDelivery.TerminalDeliveryID, TerminalDeliveryAcked: true,
 		}},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }
 
-func memoryNoRuntimeQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func memoryNoRuntimeQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 		}},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }

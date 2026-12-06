@@ -16,7 +16,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -370,10 +369,10 @@ func (f fakeWorkspaceSnapshotResultReader) ListByRun(_ context.Context, runID co
 
 type recordingWorkspaceEventReader struct {
 	mu      sync.Mutex
-	queries []workorchquerycontract.EventRecordQuery
+	queries []projectioncontract.EventRecordQuery
 }
 
-func (r *recordingWorkspaceEventReader) List(_ context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (r *recordingWorkspaceEventReader) List(_ context.Context, query projectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.queries = append(r.queries, query)
@@ -385,7 +384,7 @@ type workspaceEventReaderByQuery struct {
 	runRecords       map[common.RunID][]*eventstreammodel.EventRecord
 }
 
-func (r *workspaceEventReaderByQuery) List(_ context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (r *workspaceEventReaderByQuery) List(_ context.Context, query projectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	if query.RunID != "" {
 		return r.runRecords[query.RunID], nil
 	}

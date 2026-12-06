@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	memorycommon "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/common"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorycommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 

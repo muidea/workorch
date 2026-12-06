@@ -20,8 +20,9 @@ func normalizedEvidenceLineageFacts(facts runtimecontract.RuntimeFacts) runtimec
 		CWILedgerSchemaVersion: facts.CWILedgerSchemaVersion,
 		Coverage:               facts.Coverage, Focus: facts.Focus,
 	}).Normalized()
-	// Callers read EvidenceApplicabilityObservations without mutating them; keeping
-	// the caller's slice avoids cloning >1 MB of observations on every lineage check.
+	// Callers read EvidenceApplicabilityDependencyPool and EvidenceApplicabilityObservations
+	// without mutating them; keeping the caller's slices avoids cloning >1 MB on every lineage check.
+	normalized.EvidenceApplicabilityDependencyPool = facts.EvidenceApplicabilityDependencyPool
 	normalized.EvidenceApplicabilityObservations = facts.EvidenceApplicabilityObservations
 	return normalized
 }
@@ -107,7 +108,7 @@ func evidenceAppliesToCoverageWorkItemWithNormalizedFacts(
 }
 
 func evidenceHasCurrentProofApplicability(facts runtimecontract.RuntimeFacts, evidence runtimecontract.EvidenceFact) bool {
-	return runtimecontract.RuntimeEvidenceIsHistoricalEffect(evidence) || !runtimecontract.RuntimeEvidenceHasStaleApplicability(evidence, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision)
+	return runtimecontract.RuntimeEvidenceIsHistoricalEffect(evidence) || !runtimecontract.RuntimeEvidenceHasStaleApplicability(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision)
 }
 
 func focusMayMatchEvidence(focus runtimecontract.CoverageFocus, evidence runtimecontract.EvidenceFact) bool {
@@ -237,7 +238,7 @@ func EvidenceAppliesToCurrentCoverageWithLineage(facts runtimecontract.RuntimeFa
 // reducer-derived CWI credit remains diagnostic lineage only and cannot
 // satisfy a required kind, stale an assessment, or close a repair directive.
 func AcceptedEvidenceCreditsCurrentFocusWithLineage(facts runtimecontract.RuntimeFacts, evidence runtimecontract.EvidenceFact, lineage []runtimecontract.RuntimeCoverageProofLineage) bool {
-	if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+	if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
 		return false
 	}
 	return EvidenceAppliesToCurrentCoverageWithLineage(facts, evidence, lineage)

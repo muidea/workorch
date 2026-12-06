@@ -10,9 +10,25 @@ import (
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubTemplatePortWorkspaceReadView struct {
+	workorchprojectioncontract.WorkspaceReadView
+	getTemplate   func(context.Context, string) (workorchprojectioncontract.WorkspaceTemplateRecord, error)
+	listTemplates func(context.Context) ([]workorchprojectioncontract.WorkspaceTemplateRecord, error)
+}
+
+func (s stubTemplatePortWorkspaceReadView) GetTemplate(ctx context.Context, templateID string) (workorchprojectioncontract.WorkspaceTemplateRecord, error) {
+	return s.getTemplate(ctx, templateID)
+}
+
+func (s stubTemplatePortWorkspaceReadView) ListTemplates(ctx context.Context) ([]workorchprojectioncontract.WorkspaceTemplateRecord, error) {
+	return s.listTemplates(ctx)
+}
 
 func TestWorkspaceTemplateViewUsesOwnerPorts(t *testing.T) {
 	ctx := context.Background()
@@ -23,21 +39,23 @@ func TestWorkspaceTemplateViewUsesOwnerPorts(t *testing.T) {
 		templates[cmd.TemplateID] = workspaceTemplateRecordFromCommand(workspaceevents.CreateWorkspaceTemplateCommand(cmd))
 		return workspaceevents.WorkspaceTemplateResult{Template: workspaceeventmapping.TemplateDTO(templates[cmd.TemplateID])}, nil
 	})
-	testHub.subscribe(workspaceevents.CommandDestination, workspaceevents.TopicWorkspaceTemplateCommandList, func(any) (any, error) {
-		items := make([]*workspacemodel.WorkspaceTemplate, 0, len(templates))
-		for _, item := range templates {
-			items = append(items, item)
-		}
-		return workspaceevents.WorkspaceTemplateListResult{Templates: workspaceeventmapping.TemplateDTOs(items)}, nil
+	workorchdeps.RegisterWorkspaceReadView(testHub.raw, stubTemplatePortWorkspaceReadView{
+		listTemplates: func(context.Context) ([]workorchprojectioncontract.WorkspaceTemplateRecord, error) {
+			out := make([]workorchprojectioncontract.WorkspaceTemplateRecord, 0, len(templates))
+			for _, item := range templates {
+				out = append(out, templateRecordFromModel(item))
+			}
+			return out, nil
+		},
+		getTemplate: func(_ context.Context, templateID string) (workorchprojectioncontract.WorkspaceTemplateRecord, error) {
+			item := templates[templateID]
+			if item == nil {
+				return workorchprojectioncontract.WorkspaceTemplateRecord{}, common.ErrNotFound
+			}
+			return templateRecordFromModel(item), nil
+		},
 	})
-	testHub.subscribe(workspaceevents.CommandDestination, workspaceevents.TopicWorkspaceTemplateCommandGet, func(data any) (any, error) {
-		cmd := data.(workspaceevents.GetWorkspaceTemplateCommand)
-		item := templates[cmd.TemplateID]
-		if item == nil {
-			return nil, common.ErrNotFound
-		}
-		return workspaceevents.WorkspaceTemplateResult{Template: workspaceeventmapping.TemplateDTO(item)}, nil
-	})
+	t.Cleanup(func() { workorchdeps.UnregisterWorkspaceReadView(testHub.raw) })
 	testHub.subscribe(workspaceevents.CommandDestination, workspaceevents.TopicWorkspaceTemplateCommandUpdate, func(data any) (any, error) {
 		cmd := data.(workspaceevents.UpdateWorkspaceTemplateCommand)
 		templates[cmd.TemplateID] = workspaceTemplateRecordFromCommand(workspaceevents.CreateWorkspaceTemplateCommand(cmd))
@@ -50,7 +68,7 @@ func TestWorkspaceTemplateViewUsesOwnerPorts(t *testing.T) {
 	})
 	hub := testHub.raw
 
-	created, err := CreateWorkspaceTemplate(ctx, hub, workorchmanagementcontract.WorkspaceTemplate{
+	created, err := CreateWorkspaceTemplate(ctx, hub, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       " template-port ",
 		Name:     " Template Port ",
 		GoalText: "ship it",
@@ -82,7 +100,7 @@ func TestWorkspaceTemplateViewUsesOwnerPorts(t *testing.T) {
 		t.Fatalf("read = %+v, want template-port", read)
 	}
 
-	updated, err := UpdateWorkspaceTemplate(ctx, hub, " template-port ", workorchmanagementcontract.WorkspaceTemplate{
+	updated, err := UpdateWorkspaceTemplate(ctx, hub, " template-port ", workorchdefinitioncontract.WorkspaceTemplate{
 		Name:        "Updated Template",
 		Description: "updated",
 	})
@@ -105,6 +123,30 @@ func TestWorkspaceTemplateViewUsesOwnerPorts(t *testing.T) {
 	}
 }
 
+func templateRecordFromModel(item *workspacemodel.WorkspaceTemplate) workorchprojectioncontract.WorkspaceTemplateRecord {
+	var sources []workorchdefinitioncontract.TemplateSource
+	if item.EffectiveSources != nil {
+		sources = make([]workorchdefinitioncontract.TemplateSource, len(item.EffectiveSources))
+		for i, s := range item.EffectiveSources {
+			sources[i] = workorchdefinitioncontract.TemplateSource{TemplateID: s.TemplateID, ContentHash: s.ContentHash}
+		}
+	}
+	return workorchprojectioncontract.WorkspaceTemplateRecord{
+		Builtin:           item.Builtin,
+		ID:                item.ID,
+		ParentTemplateIDs: append([]string(nil), item.ParentTemplateIDs...),
+		EffectiveSources:  sources,
+		Name:              item.Name,
+		Description:       item.Description,
+		GoalText:          item.GoalText,
+		DoDItems:          append([]string(nil), item.DoDItems...),
+		DefaultSoulID:     item.DefaultSoulID,
+		SoulBindings:      soulbinding.FromStringMap(item.SoulBindings),
+		ContextHints:      item.ContextHints.Clone(),
+		EvidencePolicies:  workorcheventpayload.CloneSlice(item.EvidencePolicies),
+	}
+}
+
 func workspaceTemplateRecordFromCommand(cmd workspaceevents.CreateWorkspaceTemplateCommand) *workspacemodel.WorkspaceTemplate {
 	return &workspacemodel.WorkspaceTemplate{
 		ID:               cmd.TemplateID,
@@ -119,7 +161,7 @@ func workspaceTemplateRecordFromCommand(cmd workspaceevents.CreateWorkspaceTempl
 	}
 }
 
-func workspaceTemplateListContains(items []workorchmanagementcontract.WorkspaceTemplate, id string) bool {
+func workspaceTemplateListContains(items []workorchdefinitioncontract.WorkspaceTemplate, id string) bool {
 	for _, item := range items {
 		if item.ID == id {
 			return true

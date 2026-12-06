@@ -14,15 +14,11 @@ type workspaceCommandFamily uint8
 // command families to share implementation helpers without leaking a tagged-
 // by-populated-field union through EventHub.
 type workspaceCommandResponse struct {
-	Workspace  *workspaceevents.Workspace
-	Workspaces []*workspaceevents.Workspace
-	Changed    bool
-	Goal       *workspacemodel.Goal
-	Goals      []*workspacemodel.Goal
-	DoD        *workspacemodel.DoD
-	DoDs       []*workspacemodel.DoD
-	Template   *workspaceevents.WorkspaceTemplate
-	Templates  []*workspaceevents.WorkspaceTemplate
+	Workspace *workspaceevents.Workspace
+	Changed   bool
+	Goal      *workspacemodel.Goal
+	DoD       *workspacemodel.DoD
+	Template  *workspaceevents.WorkspaceTemplate
 }
 
 const (
@@ -36,7 +32,6 @@ func workspaceCommandTopics() []string {
 	return []string{
 		workspaceevents.TopicWorkspaceCommandCreate,
 		workspaceevents.TopicWorkspaceCommandGet,
-		workspaceevents.TopicWorkspaceCommandList,
 		workspaceevents.TopicWorkspaceCommandUpdate,
 		workspaceevents.TopicWorkspaceCommandUpdateLLMSelection,
 		workspaceevents.TopicWorkspaceCommandDelete,
@@ -44,15 +39,11 @@ func workspaceCommandTopics() []string {
 		workspaceevents.TopicWorkspaceCommandUpdateGoal,
 		workspaceevents.TopicWorkspaceCommandDeleteGoal,
 		workspaceevents.TopicWorkspaceCommandGetGoal,
-		workspaceevents.TopicWorkspaceCommandListGoalsByWS,
 		workspaceevents.TopicWorkspaceCommandDefineDoD,
 		workspaceevents.TopicWorkspaceCommandUpdateDoD,
 		workspaceevents.TopicWorkspaceCommandDeleteDoD,
 		workspaceevents.TopicWorkspaceCommandGetDoD,
-		workspaceevents.TopicWorkspaceCommandListDoDsByWS,
 		workspaceevents.TopicWorkspaceTemplateCommandCreate,
-		workspaceevents.TopicWorkspaceTemplateCommandGet,
-		workspaceevents.TopicWorkspaceTemplateCommandList,
 		workspaceevents.TopicWorkspaceTemplateCommandUpdate,
 		workspaceevents.TopicWorkspaceTemplateCommandDelete,
 	}
@@ -62,7 +53,6 @@ func workspaceCommandFamilyForTopic(topic string) (workspaceCommandFamily, bool)
 	switch topic {
 	case workspaceevents.TopicWorkspaceCommandCreate,
 		workspaceevents.TopicWorkspaceCommandGet,
-		workspaceevents.TopicWorkspaceCommandList,
 		workspaceevents.TopicWorkspaceCommandUpdate,
 		workspaceevents.TopicWorkspaceCommandUpdateLLMSelection,
 		workspaceevents.TopicWorkspaceCommandDelete:
@@ -70,18 +60,14 @@ func workspaceCommandFamilyForTopic(topic string) (workspaceCommandFamily, bool)
 	case workspaceevents.TopicWorkspaceCommandDefineGoal,
 		workspaceevents.TopicWorkspaceCommandUpdateGoal,
 		workspaceevents.TopicWorkspaceCommandDeleteGoal,
-		workspaceevents.TopicWorkspaceCommandGetGoal,
-		workspaceevents.TopicWorkspaceCommandListGoalsByWS:
+		workspaceevents.TopicWorkspaceCommandGetGoal:
 		return workspaceCommandFamilyGoal, true
 	case workspaceevents.TopicWorkspaceCommandDefineDoD,
 		workspaceevents.TopicWorkspaceCommandUpdateDoD,
 		workspaceevents.TopicWorkspaceCommandDeleteDoD,
-		workspaceevents.TopicWorkspaceCommandGetDoD,
-		workspaceevents.TopicWorkspaceCommandListDoDsByWS:
+		workspaceevents.TopicWorkspaceCommandGetDoD:
 		return workspaceCommandFamilyDoD, true
 	case workspaceevents.TopicWorkspaceTemplateCommandCreate,
-		workspaceevents.TopicWorkspaceTemplateCommandGet,
-		workspaceevents.TopicWorkspaceTemplateCommandList,
 		workspaceevents.TopicWorkspaceTemplateCommandUpdate,
 		workspaceevents.TopicWorkspaceTemplateCommandDelete:
 		return workspaceCommandFamilyTemplate, true
@@ -185,8 +171,6 @@ func workspaceScopeFromCommand(ev magicevent.Event) (common.WorkspaceID, error) 
 		return cmd.WorkspaceID, nil
 	case workspaceevents.GetGoalCommand:
 		return cmd.WorkspaceID, nil
-	case workspaceevents.ListGoalsByWorkspaceCommand:
-		return cmd.WorkspaceID, nil
 	case workspaceevents.DefineDoDCommand:
 		return cmd.WorkspaceID, nil
 	case workspaceevents.UpdateDoDCommand:
@@ -194,8 +178,6 @@ func workspaceScopeFromCommand(ev magicevent.Event) (common.WorkspaceID, error) 
 	case workspaceevents.DeleteDoDCommand:
 		return cmd.WorkspaceID, nil
 	case workspaceevents.GetDoDCommand:
-		return cmd.WorkspaceID, nil
-	case workspaceevents.ListDoDsByWorkspaceCommand:
 		return cmd.WorkspaceID, nil
 	default:
 		if ev.ID() == "" {
@@ -228,14 +210,6 @@ func setWorkspaceMagicResult(result magicevent.Result, ev magicevent.Event, data
 			return
 		}
 		result.Set(response, nil)
-	case workspaceevents.TopicWorkspaceCommandList:
-		command, ok := ev.Data().(workspaceevents.ListWorkspacesCommand)
-		response := workspaceevents.WorkspaceListResult{Workspaces: data.Workspaces}
-		if !ok || response.ValidateFor(command) != nil {
-			setWorkspaceCommandError(result, common.ErrInvalidArgument)
-			return
-		}
-		result.Set(response, nil)
 	case workspaceevents.TopicWorkspaceCommandUpdateLLMSelection:
 		command, ok := ev.Data().(workspaceevents.UpdateWorkspaceLLMSelectionCommand)
 		response := workspaceevents.WorkspaceLLMSelectionResult{Workspace: data.Workspace, Changed: data.Changed}
@@ -249,14 +223,6 @@ func setWorkspaceMagicResult(result magicevent.Result, ev magicevent.Event, data
 		workspaceevents.TopicWorkspaceCommandGetGoal:
 		command, ok := ev.Data().(workspaceevents.GoalResultCommand)
 		response := workspaceevents.GoalResult{Goal: data.Goal}
-		if !ok || response.ValidateFor(command) != nil {
-			setWorkspaceCommandError(result, common.ErrInvalidArgument)
-			return
-		}
-		result.Set(response, nil)
-	case workspaceevents.TopicWorkspaceCommandListGoalsByWS:
-		command, ok := ev.Data().(workspaceevents.ListGoalsByWorkspaceCommand)
-		response := workspaceevents.GoalListResult{Goals: data.Goals}
 		if !ok || response.ValidateFor(command) != nil {
 			setWorkspaceCommandError(result, common.ErrInvalidArgument)
 			return
@@ -280,14 +246,6 @@ func setWorkspaceMagicResult(result magicevent.Result, ev magicevent.Event, data
 			return
 		}
 		result.Set(response, nil)
-	case workspaceevents.TopicWorkspaceCommandListDoDsByWS:
-		command, ok := ev.Data().(workspaceevents.ListDoDsByWorkspaceCommand)
-		response := workspaceevents.DoDListResult{DoDs: data.DoDs}
-		if !ok || response.ValidateFor(command) != nil {
-			setWorkspaceCommandError(result, common.ErrInvalidArgument)
-			return
-		}
-		result.Set(response, nil)
 	case workspaceevents.TopicWorkspaceCommandDeleteDoD:
 		command, ok := ev.Data().(workspaceevents.DeleteDoDCommand)
 		response := workspaceevents.DeleteDoDResult{WorkspaceID: command.WorkspaceID, DoDID: command.DoDID}
@@ -297,18 +255,9 @@ func setWorkspaceMagicResult(result magicevent.Result, ev magicevent.Event, data
 		}
 		result.Set(response, nil)
 	case workspaceevents.TopicWorkspaceTemplateCommandCreate,
-		workspaceevents.TopicWorkspaceTemplateCommandGet,
 		workspaceevents.TopicWorkspaceTemplateCommandUpdate:
 		command, ok := ev.Data().(workspaceevents.WorkspaceTemplateResultCommand)
 		response := workspaceevents.WorkspaceTemplateResult{Template: data.Template}
-		if !ok || response.ValidateFor(command) != nil {
-			setWorkspaceCommandError(result, common.ErrInvalidArgument)
-			return
-		}
-		result.Set(response, nil)
-	case workspaceevents.TopicWorkspaceTemplateCommandList:
-		command, ok := ev.Data().(workspaceevents.ListWorkspaceTemplatesCommand)
-		response := workspaceevents.WorkspaceTemplateListResult{Templates: data.Templates}
 		if !ok || response.ValidateFor(command) != nil {
 			setWorkspaceCommandError(result, common.ErrInvalidArgument)
 			return

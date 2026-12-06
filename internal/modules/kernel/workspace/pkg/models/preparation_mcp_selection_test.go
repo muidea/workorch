@@ -10,12 +10,11 @@ import (
 	"testing"
 	"time"
 
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	payload "github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func preparationMCPSelectionFixture(t *testing.T) (PreparationMCPSelectionDefinition, WorkspacePreparationMCPRegistryEvidence, WorkspacePreparationSkillRegistryEvidence) {
@@ -23,8 +22,8 @@ func preparationMCPSelectionFixture(t *testing.T) (PreparationMCPSelectionDefini
 	d, skills, souls, effects := preparationSelectionFixture(t)
 	skill := skills.Facts.Catalog.Skills[0]
 	skill.RequiredMCPServerRefs, skill.RequiredCapabilityRefs = []string{"server"}, []string{"capability"}
-	skill.Provenance.ContentHash = workorchskillcontract.StableContentHash(skill.Content())
-	skills.Facts.Catalog.CatalogHash, _ = skillmodel.RegistryCatalogHash(skills.Facts.Catalog.Skills)
+	skill.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(skill.Content())
+	skills.Facts.Catalog.CatalogHash, _ = catalogmodel.RegistryCatalogHash(skills.Facts.Catalog.Skills)
 	skills.Facts.ReobservedCatalog = skills.Facts.Catalog.Clone()
 	selection := CompilePreparationSkillSelection(d, skills, &souls, &effects)
 	if selection.FailureCode != "" {
@@ -33,8 +32,8 @@ func preparationMCPSelectionFixture(t *testing.T) (PreparationMCPSelectionDefini
 	skills.Selection, skills.ContentHash = &selection, ""
 	skills.ContentHash = skills.Hash()
 	server := &mcpevents.MCPServer{ID: "server", Name: "original", Transport: "stdio", Command: "never-start", Args: []string{"original\r\n"}, Enabled: true, AllowedTools: []string{"tool"}}
-	capability := &mcpmodel.Capability{ID: "capability", ServerID: server.ID, Kind: "tool", Name: "tool", DisplayName: "original", Description: "原文\r\n", Enabled: true, Revision: 1, Source: "user", SourceRef: "user:capability"}
-	r := mcpevents.RegistrySnapshotResult{Servers: []*mcpevents.MCPServer{server}, Capabilities: []*mcpmodel.Capability{capability}}
+	capability := &catalogmodel.Capability{ID: "capability", ServerID: server.ID, Kind: "tool", Name: "tool", DisplayName: "original", Description: "原文\r\n", Enabled: true, Revision: 1, Source: "user", SourceRef: "user:capability"}
+	r := mcpevents.RegistrySnapshotResult{Servers: []*mcpevents.MCPServer{server}, Capabilities: []*catalogmodel.Capability{capability}}
 	sealPreparationMCPTestSnapshot(t, &r)
 	now := time.Now().UTC()
 	f := PreparationMCPObservationFacts{Version: PreparationMCPRegistryEvidenceVersion, WorkspaceID: d.WorkspaceID, WorkspaceRevision: skills.Facts.WorkspaceRevision, SnapshotHash: d.SnapshotHash, ReobservedSnapshotHash: d.SnapshotHash, Before: r, After: r.Clone(), StartedAt: now, CompletedAt: now}
@@ -45,7 +44,7 @@ func preparationMCPSelectionFixture(t *testing.T) (PreparationMCPSelectionDefini
 
 func sealPreparationMCPTestSnapshot(t *testing.T, r *mcpevents.RegistrySnapshotResult) {
 	t.Helper()
-	s := &mcpmodel.RegistrySnapshot{Capabilities: r.Capabilities}
+	s := &catalogmodel.RegistrySnapshot{Capabilities: r.Capabilities}
 	for _, server := range r.Servers {
 		v, err := server.Model()
 		if err != nil {

@@ -12,7 +12,6 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
-	executioncontract "github.com/muidea/workorch/internal/pkg/workorchexecutioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -77,11 +76,11 @@ func TestWorkspaceExecutionHTTPUnresolvedIsNotAcceptedOrRejected(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	newMuxWithState(state).ServeHTTP(rec, req)
-	var response executioncontract.WorkspaceExecutionAdmissionResponse
+	var response runtimecontract.WorkspaceExecutionAdmissionResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusConflict || response.Accepted || response.State != executioncontract.AdmissionDisplayPending || response.RequestID != "current-request" || response.PendingRequestID != "original-request" || response.RunID != "" || len(port.calls) != 1 {
+	if rec.Code != http.StatusConflict || response.Accepted || response.State != runtimecontract.AdmissionDisplayPending || response.RequestID != "current-request" || response.PendingRequestID != "original-request" || response.RunID != "" || len(port.calls) != 1 {
 		t.Fatalf("lost pending facts: status=%d response=%+v calls=%d", rec.Code, response, len(port.calls))
 	}
 	if _, err := response.Admission(); err != nil {
@@ -96,13 +95,13 @@ func TestWorkspaceExecutionHTTPClassifiesAllOwnerOutcomesWithoutLosingIdentity(t
 		status  int
 		state   string
 	}{
-		{runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonCurrentRunContinuationAccepted, http.StatusAccepted, executioncontract.AdmissionDisplayAccepted},
-		{runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart, http.StatusAccepted, executioncontract.AdmissionDisplayAccepted},
-		{runtimecontract.RuntimeExecutionIntentRestartRequired, runtimecontract.RuntimeExecutionIntentReasonRunNotResumable, http.StatusConflict, executioncontract.AdmissionDisplayRejected},
-		{runtimecontract.RuntimeExecutionIntentFreshActivationRequired, runtimecontract.RuntimeExecutionIntentReasonRuntimeBootstrapMissing, http.StatusConflict, executioncontract.AdmissionDisplayRejected},
-		{runtimecontract.RuntimeExecutionIntentDefinitionChanged, runtimecontract.RuntimeExecutionIntentReasonDefinitionChanged, http.StatusConflict, executioncontract.AdmissionDisplayRejected},
-		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonGovernancePending, http.StatusConflict, executioncontract.AdmissionDisplayRejected},
-		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending, http.StatusConflict, executioncontract.AdmissionDisplayRejected},
+		{runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonCurrentRunContinuationAccepted, http.StatusAccepted, runtimecontract.AdmissionDisplayAccepted},
+		{runtimecontract.RuntimeExecutionIntentReplacementPending, runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart, http.StatusAccepted, runtimecontract.AdmissionDisplayAccepted},
+		{runtimecontract.RuntimeExecutionIntentRestartRequired, runtimecontract.RuntimeExecutionIntentReasonRunNotResumable, http.StatusConflict, runtimecontract.AdmissionDisplayRejected},
+		{runtimecontract.RuntimeExecutionIntentFreshActivationRequired, runtimecontract.RuntimeExecutionIntentReasonRuntimeBootstrapMissing, http.StatusConflict, runtimecontract.AdmissionDisplayRejected},
+		{runtimecontract.RuntimeExecutionIntentDefinitionChanged, runtimecontract.RuntimeExecutionIntentReasonDefinitionChanged, http.StatusConflict, runtimecontract.AdmissionDisplayRejected},
+		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonGovernancePending, http.StatusConflict, runtimecontract.AdmissionDisplayRejected},
+		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending, http.StatusConflict, runtimecontract.AdmissionDisplayRejected},
 	}
 	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
 	admissionPort := &fixedWorkspaceExecutionAdmission{}
@@ -120,7 +119,7 @@ func TestWorkspaceExecutionHTTPClassifiesAllOwnerOutcomesWithoutLosingIdentity(t
 			if rec.Code != test.status {
 				t.Fatalf("status = %d, want %d, body=%s", rec.Code, test.status, rec.Body.String())
 			}
-			var response executioncontract.WorkspaceExecutionAdmissionResponse
+			var response runtimecontract.WorkspaceExecutionAdmissionResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	gitevents "github.com/muidea/workorch/internal/modules/blocks/git/pkg/events"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
@@ -16,6 +14,7 @@ import (
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	sshevents "github.com/muidea/workorch/internal/modules/blocks/ssh/pkg/events"
 	webevents "github.com/muidea/workorch/internal/modules/blocks/web/pkg/events"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
@@ -325,10 +324,8 @@ func AcquireAndCommitRuntimeCapabilitiesPrerequisite(ctx context.Context, hub ma
 
 func sendRuntimeCapabilityOwnerCommand(ctx context.Context, hub magicevent.Hub, command runtimecontract.RuntimeCapabilityAcquisitionRequest) (magicevent.Result, string) {
 	switch command.OwnerModuleID {
-	case runtimecontract.RuntimeModuleApproval:
-		return hub.Send(magicevent.NewEventWithContext(approvalevents.TopicAcquireRuntimeCapabilities, ModuleID, command.OwnerModuleID, magicevent.NewHeader(), ctx, approvalevents.AcquireRuntimeCapabilitiesCommand(command))), runtimecontract.RuntimeModuleApproval
-	case runtimecontract.RuntimeModuleDecision:
-		return hub.Send(magicevent.NewEventWithContext(decisionevents.TopicAcquireRuntimeCapabilities, ModuleID, command.OwnerModuleID, magicevent.NewHeader(), ctx, decisionevents.AcquireRuntimeCapabilitiesCommand(command))), runtimecontract.RuntimeModuleDecision
+	case runtimecontract.RuntimeModuleGovernance:
+		return hub.Send(magicevent.NewEventWithContext(governanceevents.TopicAcquireRuntimeCapabilities, ModuleID, command.OwnerModuleID, magicevent.NewHeader(), ctx, governanceevents.AcquireRuntimeCapabilitiesCommand(command))), runtimecontract.RuntimeModuleGovernance
 	case runtimecontract.RuntimeModuleFile:
 		return hub.Send(magicevent.NewEventWithContext(fileevents.TopicAcquireRuntimeCapabilities, ModuleID, command.OwnerModuleID, magicevent.NewHeader(), ctx, fileevents.AcquireRuntimeCapabilitiesCommand(command))), runtimecontract.RuntimeModuleFile
 	case runtimecontract.RuntimeModuleGit:
@@ -350,11 +347,8 @@ func sendRuntimeCapabilityOwnerCommand(ctx context.Context, hub magicevent.Hub, 
 
 func normalizeRuntimeCapabilityOwnerResult(ownerModuleID string, data any) (runtimecontract.RuntimeCapabilityAcquisition, bool) {
 	switch ownerModuleID {
-	case runtimecontract.RuntimeModuleApproval:
-		value, ok := data.(approvalevents.AcquireRuntimeCapabilitiesResult)
-		return value.Acquisition, ok
-	case runtimecontract.RuntimeModuleDecision:
-		value, ok := data.(decisionevents.AcquireRuntimeCapabilitiesResult)
+	case runtimecontract.RuntimeModuleGovernance:
+		value, ok := data.(governanceevents.AcquireRuntimeCapabilitiesResult)
 		return value.Acquisition, ok
 	case runtimecontract.RuntimeModuleFile:
 		value, ok := data.(fileevents.AcquireRuntimeCapabilitiesResult)

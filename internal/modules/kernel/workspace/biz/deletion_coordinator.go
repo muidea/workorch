@@ -10,11 +10,6 @@ import (
 	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
-	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	modulecommon "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/common"
@@ -22,7 +17,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const workspaceDeletionMaxDriveSteps = 64
@@ -100,31 +95,22 @@ func (m *Biz) driveWorkspaceDeletionLocked(ctx context.Context, workspaceID comm
 				return nil, err
 			}
 		case workspacemodel.WorkspaceDeletionPhaseOwnerSealing:
-			if err := m.driveWorkspaceDeletionNextSeal(boundCtx, record, workspaceID, false); err != nil {
+			if err := m.driveWorkspaceDeletionNextSeal(boundCtx, record, workspaceID); err != nil {
 				return nil, err
 			}
 		case workspacemodel.WorkspaceDeletionPhaseOwnerPurging:
-			if err := m.driveWorkspaceDeletionNextPurge(boundCtx, record, workspaceID, false); err != nil {
+			if err := m.driveWorkspaceDeletionNextPurge(boundCtx, record, workspaceID); err != nil {
 				return nil, err
 			}
 		case workspacemodel.WorkspaceDeletionPhaseDirectoryCleanup:
-			if err := m.driveWorkspaceDeletionDirectoryCleanup(boundCtx, record, workspaceID); err != nil {
+			completed, err := m.driveWorkspaceDeletionDirectoryCleanup(boundCtx, record, workspaceID)
+			if err != nil {
 				return nil, err
 			}
-		case workspacemodel.WorkspaceDeletionPhaseEventStreamFinalizing:
-			if len(record.OwnerSealAcks) < len(workspaceDeletionSealOwners) {
-				if err := m.driveWorkspaceDeletionNextSeal(boundCtx, record, workspaceID, true); err != nil {
-					return nil, err
-				}
-				continue
+			if err := m.publishWorkspaceDeleted(boundCtx, completed); err != nil {
+				return nil, err
 			}
-			if record.Mode == deletioncontract.ModePurge && len(record.OwnerPurgeAcks) < len(workspaceDeletionPurgeOwners) {
-				if err := m.driveWorkspaceDeletionNextPurge(boundCtx, record, workspaceID, true); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			return nil, common.ErrConflict
+			return completed, nil
 		case workspacemodel.WorkspaceDeletionPhaseCompleted:
 			if err := m.publishWorkspaceDeleted(boundCtx, item); err != nil {
 				return nil, err
@@ -160,7 +146,7 @@ func (m *Biz) driveWorkspaceDeletionQuiescence(ctx context.Context, record works
 	if record.RunDrainingAck == nil {
 		return common.ErrConflict
 	}
-	intent := deletioncontract.WorkspaceRuntimeQuiescenceIntent{
+	intent := runtimecontract.WorkspaceRuntimeQuiescenceIntent{
 		WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
 		RunDrainingRevision: record.RunDrainingAck.FenceRevision, WorkspaceRunGeneration: record.RunDrainingAck.WorkspaceRunGeneration,
@@ -213,215 +199,84 @@ func (m *Biz) driveWorkspaceDeletionRunRetired(ctx context.Context, record works
 	return err
 }
 
-func workspaceDeletionScope(record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) (deletioncontract.Scope, error) {
+func workspaceDeletionScope(record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) (runtimecontract.WorkspaceDeletionScope, error) {
 	if record.RuntimeQuiescenceAck == nil || record.RunRetiredAck == nil {
-		return deletioncontract.Scope{}, common.ErrConflict
+		return runtimecontract.WorkspaceDeletionScope{}, common.ErrConflict
 	}
-	scope := deletioncontract.Scope{
+	scope := runtimecontract.WorkspaceDeletionScope{
 		WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
 		Mode: record.Mode, QuiescenceID: record.RuntimeQuiescenceAck.Token.QuiescenceID,
 	}
-	scope.RequestHash = deletioncontract.StableRequestHash(scope)
+	scope.RequestHash = runtimecontract.StableWorkspaceDeletionRequestHash(scope)
 	if err := scope.Validate(); err != nil {
-		return deletioncontract.Scope{}, err
+		return runtimecontract.WorkspaceDeletionScope{}, err
 	}
 	return scope, nil
 }
 
-func (m *Biz) driveWorkspaceDeletionNextSeal(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID, eventStream bool) error {
+func (m *Biz) driveWorkspaceDeletionNextSeal(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) error {
 	scope, err := workspaceDeletionScope(record, workspaceID)
 	if err != nil {
 		return err
 	}
-	owners := workspaceDeletionPreCleanupSealOwners
-	if eventStream {
-		owners = workspaceDeletionSealOwners
-	}
-	if len(record.OwnerSealAcks) >= len(owners) {
+	if len(record.OwnerSealAcks) >= len(workspaceDeletionSealOwners) {
 		return common.ErrConflict
 	}
-	owner := owners[len(record.OwnerSealAcks)]
-	var fact workspaceDeletionOwnerSealFact
-	switch owner {
-	case "kernel/orchestrator":
-		command := orchestratorevents.SealWorkspaceOrchestratorDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[orchestratorevents.SealWorkspaceOrchestratorDeletionResult](m, ctx, orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion, orchestratorevents.CommandDestination, orchestratorevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	case "blocks/result":
-		command := resultevents.SealWorkspaceResultDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[resultevents.SealWorkspaceResultDeletionResult](m, ctx, resultevents.TopicResultCommandSealWorkspaceDeletion, resultevents.CommandDestination, resultevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	case "blocks/memory":
-		command := memoryevents.SealWorkspaceMemoryDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[memoryevents.SealWorkspaceMemoryDeletionResult](m, ctx, memoryevents.TopicMemoryCommandSealWorkspaceDeletion, memoryevents.CommandDestination, memoryevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	case "blocks/decision":
-		command := decisionevents.SealWorkspaceDecisionDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[decisionevents.SealWorkspaceDecisionDeletionResult](m, ctx, decisionevents.TopicDecisionCommandSealWorkspaceDeletion, decisionevents.CommandDestination, decisionevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	case "blocks/approval":
-		command := approvalevents.SealWorkspaceApprovalDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[approvalevents.SealWorkspaceApprovalDeletionResult](m, ctx, approvalevents.TopicApprovalCommandSealWorkspaceDeletion, approvalevents.CommandDestination, approvalevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	case "blocks/eventstream":
-		command := eventstreamevents.SealWorkspaceEventStreamDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[eventstreamevents.SealWorkspaceEventStreamDeletionResult](m, ctx, eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion, eventstreamevents.CommandDestination, eventstreamevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash}
-	default:
+	owner := workspaceDeletionSealOwners[len(record.OwnerSealAcks)]
+	if owner != "kernel/orchestrator" {
 		return fmt.Errorf("%w: Workspace deletion seal owner %s is not ready", common.ErrConflict, owner)
 	}
-	fact.OccurredAt = time.Now().UTC()
+	command := orchestratorevents.SealWorkspaceOrchestratorDeletionCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, DataDispositionIntent: scope.Mode, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
+	result, sendErr := sendWorkspaceDeletionOwnerCommand[orchestratorevents.SealWorkspaceOrchestratorDeletionResult](m, ctx, orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion, orchestratorevents.CommandDestination, orchestratorevents.Contracts(), command)
+	if sendErr != nil {
+		return sendErr
+	}
+	if result.ValidateFor(command) != nil {
+		return common.ErrConflict
+	}
+	fact := workspaceDeletionOwnerSealFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, FenceID: result.FenceID, Revision: result.Revision, AckHash: result.AckHash, OccurredAt: time.Now().UTC()}
 	_, err = m.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerSealObserved, OwnerSeal: &fact})
 	return err
 }
 
-func (m *Biz) driveWorkspaceDeletionNextPurge(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID, eventStream bool) error {
+func (m *Biz) driveWorkspaceDeletionNextPurge(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) error {
 	scope, err := workspaceDeletionScope(record, workspaceID)
 	if err != nil {
 		return err
 	}
-	owners := workspaceDeletionPreEventStreamPurgeOwners
-	if eventStream {
-		owners = workspaceDeletionPurgeOwners
-	}
-	if len(record.OwnerPurgeAcks) >= len(owners) {
+	if len(record.OwnerPurgeAcks) >= len(workspaceDeletionPurgeOwners) {
 		return common.ErrConflict
 	}
-	owner := owners[len(record.OwnerPurgeAcks)]
-	var fact workspaceDeletionOwnerPurgeFact
-	switch owner {
-	case "kernel/orchestrator":
-		command := orchestratorevents.PurgeWorkspaceOrchestratorEvidenceCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[orchestratorevents.PurgeWorkspaceOrchestratorEvidenceResult](m, ctx, orchestratorevents.TopicOrchestratorCommandPurgeWorkspaceEvidence, orchestratorevents.CommandDestination, orchestratorevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/result":
-		command := resultevents.PurgeWorkspaceResultsCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[resultevents.PurgeWorkspaceResultsResult](m, ctx, resultevents.TopicResultCommandPurgeWorkspace, resultevents.CommandDestination, resultevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/memory":
-		command := memoryevents.PurgeWorkspaceMemoryCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[memoryevents.PurgeWorkspaceMemoryResult](m, ctx, memoryevents.TopicMemoryCommandPurgeWorkspace, memoryevents.CommandDestination, memoryevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/decision":
-		command := decisionevents.PurgeWorkspaceDecisionsCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[decisionevents.PurgeWorkspaceDecisionsResult](m, ctx, decisionevents.TopicDecisionCommandPurgeWorkspace, decisionevents.CommandDestination, decisionevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/approval":
-		command := approvalevents.PurgeWorkspaceApprovalsCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[approvalevents.PurgeWorkspaceApprovalsResult](m, ctx, approvalevents.TopicApprovalCommandPurgeWorkspace, approvalevents.CommandDestination, approvalevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/run":
-		if record.RunRetiredAck == nil {
-			return common.ErrConflict
-		}
-		command := runevents.PurgeWorkspaceRunsCommand{
-			WorkspaceID: workspaceID, DeletionID: record.DeletionID, DeletionGeneration: record.DeletionGeneration,
-			DataDispositionIntent: record.Mode, WorkspaceIntentHash: record.IntentHash,
-			FenceRevision: record.RunRetiredAck.FenceRevision, WorkspaceRunGeneration: record.RunRetiredAck.WorkspaceRunGeneration,
-			RuntimeInventoryHash: record.RunRetiredAck.RuntimeInventoryHash, QuiescenceID: record.RunRetiredAck.QuiescenceID,
-		}.Normalized()
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[runevents.PurgeWorkspaceRunsResult](m, ctx, runevents.TopicRunCommandPurgeWorkspace, runevents.CommandDestination, runevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.FenceRevision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	case "blocks/eventstream":
-		command := eventstreamevents.PurgeWorkspaceCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
-		result, sendErr := sendWorkspaceDeletionOwnerCommand[eventstreamevents.PurgeWorkspaceResult](m, ctx, eventstreamevents.TopicEventStreamCommandPurgeWorkspace, eventstreamevents.CommandDestination, eventstreamevents.Contracts(), command)
-		if sendErr != nil {
-			return sendErr
-		}
-		if result.ValidateFor(command) != nil {
-			return common.ErrConflict
-		}
-		fact = workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash}
-	default:
+	owner := workspaceDeletionPurgeOwners[len(record.OwnerPurgeAcks)]
+	if owner != "kernel/orchestrator" {
 		return fmt.Errorf("%w: Workspace deletion purge owner %s is not ready", common.ErrConflict, owner)
 	}
-	fact.OccurredAt = time.Now().UTC()
+	command := orchestratorevents.PurgeWorkspaceOrchestratorEvidenceCommand{WorkspaceID: scope.WorkspaceID, DeletionID: scope.DeletionID, DeletionGeneration: scope.DeletionGeneration, QuiescenceID: scope.QuiescenceID, RequestHash: scope.RequestHash}
+	result, sendErr := sendWorkspaceDeletionOwnerCommand[orchestratorevents.PurgeWorkspaceOrchestratorEvidenceResult](m, ctx, orchestratorevents.TopicOrchestratorCommandPurgeWorkspaceEvidence, orchestratorevents.CommandDestination, orchestratorevents.Contracts(), command)
+	if sendErr != nil {
+		return sendErr
+	}
+	if result.ValidateFor(command) != nil {
+		return common.ErrConflict
+	}
+	fact := workspaceDeletionOwnerPurgeFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, OwnerModuleID: owner, PurgeID: result.PurgeID, Revision: result.Revision, AckHash: result.AckHash, PurgeProofHash: result.PurgeProofHash, OccurredAt: time.Now().UTC()}
 	_, err = m.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{Kind: workspaceDeletionInternalEventOwnerPurgeObserved, OwnerPurge: &fact})
 	return err
 }
 
-func (m *Biz) driveWorkspaceDeletionDirectoryCleanup(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) error {
+func (m *Biz) driveWorkspaceDeletionDirectoryCleanup(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) (*workspacemodel.Workspace, error) {
 	cleanupID := stableWorkspaceDeletionCleanupID(record)
 	if cleanupID == "" {
-		return common.ErrConflict
+		return nil, common.ErrConflict
 	}
-	_, err := m.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{
+	transition, err := m.submitWorkspaceDeletionInternalEvent(ctx, workspaceDeletionInternalEvent{
 		Kind:             workspaceDeletionInternalEventDirectoryCleanupRequested,
 		DirectoryCleanup: &workspaceDeletionDirectoryCleanupFact{WorkspaceID: workspaceID, DeletionID: record.DeletionID, CleanupID: cleanupID, OccurredAt: time.Now().UTC()},
 	})
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return transition.Next, nil
 }
 
 func (m *Biz) cleanupWorkspaceOwnedDeletionMaterial(ctx context.Context, record workspacemodel.WorkspaceDeletionRecord, workspaceID common.WorkspaceID) error {
@@ -556,20 +411,10 @@ func bindWorkspaceDeletionOwnerLane(event magicevent.Event, topic string, worksp
 	}
 	scope := eventcontract.LaneScope{SubjectType: "workspace", SubjectID: string(workspaceID), WorkspaceID: string(workspaceID)}
 	switch topic {
-	case runevents.TopicRunCommandPrepareWorkspaceRetirement, runevents.TopicRunCommandFinalizeWorkspaceRetirement, runevents.TopicRunCommandPurgeWorkspace:
+	case runevents.TopicRunCommandPrepareWorkspaceRetirement, runevents.TopicRunCommandFinalizeWorkspaceRetirement:
 		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(runevents.Contracts(), topic, scope))
 	case orchestratorevents.TopicOrchestratorCommandBeginWorkspaceRuntimeQuiescence, orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence, orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion, orchestratorevents.TopicOrchestratorCommandPurgeWorkspaceEvidence:
 		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(orchestratorevents.Contracts(), topic, scope))
-	case resultevents.TopicResultCommandSealWorkspaceDeletion, resultevents.TopicResultCommandPurgeWorkspace:
-		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(resultevents.Contracts(), topic, scope))
-	case memoryevents.TopicMemoryCommandSealWorkspaceDeletion, memoryevents.TopicMemoryCommandPurgeWorkspace:
-		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(memoryevents.Contracts(), topic, scope))
-	case decisionevents.TopicDecisionCommandSealWorkspaceDeletion, decisionevents.TopicDecisionCommandPurgeWorkspace:
-		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), topic, scope))
-	case approvalevents.TopicApprovalCommandSealWorkspaceDeletion, approvalevents.TopicApprovalCommandPurgeWorkspace:
-		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(approvalevents.Contracts(), topic, scope))
-	case eventstreamevents.TopicEventStreamCommandSealWorkspaceDeletion, eventstreamevents.TopicEventStreamCommandPurgeWorkspace:
-		event.BindLaneKey(workorchevents.EventHubLaneKeyFor(eventstreamevents.Contracts(), topic, scope))
 	default:
 		return fmt.Errorf("%w: deletion owner topic %s is not adjudicated", common.ErrConflict, topic)
 	}

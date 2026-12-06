@@ -9,10 +9,10 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	magicevent "github.com/muidea/magicCommon/event"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -1171,7 +1171,7 @@ func (m *Biz) bindRuntimeClarificationReplacement(ctx context.Context, predecess
 	if intent.Recovery.State != runmodel.ReplacementRecoveryRunning || intent.Recovery.Stage != runmodel.ReplacementRecoveryClarificationResolution || intent.Recovery.Generation != generation {
 		return common.ErrConflict
 	}
-	cmd := decisionevents.ResolveRuntimeDefinitionClarificationByReplacementCommand{
+	cmd := governanceevents.ResolveRuntimeDefinitionClarificationByReplacementCommand{
 		TicketID: intent.ClarificationTicketID, WorkspaceID: intent.WorkspaceID, PredecessorRunID: predecessor.ID,
 		ReplacementIntentID: intent.ReplacementIntentID, PredecessorDefinitionRevision: predecessor.DefinitionRevision,
 		PredecessorStartupInputHash: intent.PredecessorStartupInputHash, SuccessorDefinitionRevision: intent.DefinitionRevision,
@@ -1180,8 +1180,8 @@ func (m *Biz) bindRuntimeClarificationReplacement(ctx context.Context, predecess
 	if err := cmd.Validate(); err != nil {
 		return err
 	}
-	event := magicevent.NewEventWithContext(decisionevents.TopicResolveRuntimeDefinitionClarificationByReplacement, ModuleID, decisionevents.CommandDestination, magicevent.NewHeader(), ctx, cmd)
-	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(decisionevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "ticket", SubjectID: string(cmd.TicketID), WorkspaceID: string(cmd.WorkspaceID), RunID: string(cmd.PredecessorRunID)}))
+	event := magicevent.NewEventWithContext(governanceevents.TopicResolveRuntimeDefinitionClarificationByReplacement, ModuleID, governanceevents.CommandDestination, magicevent.NewHeader(), ctx, cmd)
+	event.BindLaneKey(workorchevents.EventHubLaneKeyFor(governanceevents.Contracts(), event.ID(), eventcontract.LaneScope{SubjectType: "ticket", SubjectID: string(cmd.TicketID), WorkspaceID: string(cmd.WorkspaceID), RunID: string(cmd.PredecessorRunID)}))
 	response := m.SendEvent(event)
 	if response == nil {
 		return common.ErrConflict
@@ -1196,11 +1196,11 @@ func (m *Biz) bindRuntimeClarificationReplacement(ctx context.Context, predecess
 	if err != nil {
 		return err
 	}
-	result, ok := data.(decisionevents.ResolveRuntimeDefinitionClarificationByReplacementResult)
+	result, ok := data.(governanceevents.ResolveRuntimeDefinitionClarificationByReplacementResult)
 	if !ok || result.ValidateFor(cmd) != nil {
 		return common.ErrConflict
 	}
-	if result.ConflictKind == decisionevents.RuntimeDefinitionClarificationNoConflict {
+	if result.ConflictKind == governanceevents.RuntimeDefinitionClarificationNoConflict {
 		observedAt := time.Now().UTC().Format(time.RFC3339Nano)
 		_, err := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
 			Kind: replacementInternalEventClarificationResolutionObserved, WorkspaceID: predecessor.WorkspaceID, RunID: predecessor.ID,

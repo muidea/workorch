@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
@@ -26,7 +26,7 @@ type approvalEvaluation struct {
 	evidenceRefs      []string
 }
 
-func (s *Service) evaluateApproval(ctx context.Context, approval *approvalmodel.Approval, goal *workspace.Goal, dod *workspace.DoD, governanceCfg workorchconfig.GovernanceConfig) approvalEvaluation {
+func (s *Biz) evaluateApproval(ctx context.Context, approval *governancemodel.Approval, goal *workspace.Goal, dod *workspace.DoD, governanceCfg workorchconfig.GovernanceConfig) approvalEvaluation {
 	ret := approvalEvaluation{
 		canAutoApprove: false,
 		riskLevel:      "L3",
@@ -132,7 +132,7 @@ func (s *Service) evaluateApproval(ctx context.Context, approval *approvalmodel.
 	return ret
 }
 
-func classifyApprovalRisk(approval *approvalmodel.Approval) (string, []string) {
+func classifyApprovalRisk(approval *governancemodel.Approval) (string, []string) {
 	if approval == nil {
 		return "L4", []string{"invalid_approval"}
 	}
@@ -158,7 +158,7 @@ func classifyApprovalRisk(approval *approvalmodel.Approval) (string, []string) {
 	return "L3", signals
 }
 
-func collectApprovalSignals(approval *approvalmodel.Approval) []string {
+func collectApprovalSignals(approval *governancemodel.Approval) []string {
 	signals := make([]string, 0, 8)
 	actionText := normalize(approval.Action + " " + approval.Reason)
 	contextText := normalize(flattenApprovalContextText(approval.Context))
@@ -212,7 +212,7 @@ func collectApprovalSignals(approval *approvalmodel.Approval) []string {
 	return compactUniqueStrings(signals)
 }
 
-func appendRuntimeGovernanceSignals(signals []string, approval *approvalmodel.Approval) []string {
+func appendRuntimeGovernanceSignals(signals []string, approval *governancemodel.Approval) []string {
 	if approval == nil {
 		return signals
 	}
@@ -254,7 +254,7 @@ func hasSensitivePathSegment(clean, prefix string) bool {
 	return clean == prefix || strings.HasPrefix(clean, prefix+"/") || strings.Contains(clean, "/"+prefix+"/") || strings.HasSuffix(clean, "/"+prefix)
 }
 
-func declaresLowRiskWorkspaceDependencyMetadata(approval *approvalmodel.Approval, actionText string, contextText string) bool {
+func declaresLowRiskWorkspaceDependencyMetadata(approval *governancemodel.Approval, actionText string, contextText string) bool {
 	if approval == nil {
 		return false
 	}
@@ -360,7 +360,7 @@ func requiresHumanByPolicy(signals []string, requireHumanFor []string) bool {
 	return false
 }
 
-func withinDoDBoundary(approval *approvalmodel.Approval, goal *workspace.Goal, dod *workspace.DoD) bool {
+func withinDoDBoundary(approval *governancemodel.Approval, goal *workspace.Goal, dod *workspace.DoD) bool {
 	if approval == nil {
 		return false
 	}

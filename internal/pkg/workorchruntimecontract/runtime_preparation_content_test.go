@@ -82,10 +82,10 @@ func TestPreparationLineageAssertionsNormalizedCloneHashAndDriftRejected(t *test
 	if withAssertionsHash == legacyHash {
 		t.Fatal("preparation LineageAssertions did not enter catalog SnapshotID")
 	}
-	rawCloned := cloneRuntimeValidationProofPreparationRaw(*p)
+	rawCloned := p.CloneRaw()
 	rawCloned.LineageAssertions[0].Rule.Ref = "tampered"
 	if p.LineageAssertions[0].Rule.Ref != rule.Ref {
-		t.Fatal("cloneRuntimeValidationProofPreparationRaw aliased LineageAssertions")
+		t.Fatal("genCloneRuntimeValidationProofPreparation aliased LineageAssertions")
 	}
 	wrongCWI := p.Clone()
 	wrongCWI.LineageAssertions[0].CoverageWorkItemID = "cwi-999"

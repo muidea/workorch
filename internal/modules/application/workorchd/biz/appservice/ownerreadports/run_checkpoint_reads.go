@@ -4,11 +4,10 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
-
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func ReadRuntimeCheckpointByOwnerCommand(ctx context.Context, hub magicevent.Hub, checkpointID common.CheckpointID) (*runmodel.RuntimeCheckpoint, error) {
@@ -17,19 +16,18 @@ func ReadRuntimeCheckpointByOwnerCommand(ctx context.Context, hub magicevent.Hub
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandGetRuntimeCheckpoint, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.GetRuntimeCheckpointCommand{
-		WorkspaceID:  workspaceID,
-		CheckpointID: checkpointID,
-	})
-	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandGetRuntimeCheckpoint, "runtime_checkpoint", string(checkpointID), workspaceID, "", "")
-	response, err := ownerevent.Run[runevents.GetRuntimeCheckpointResult](hub.Send(event), runevents.TopicRunCommandGetRuntimeCheckpoint)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	if response.Checkpoint == nil {
-		return nil, common.ErrInvalidArgument
+	if views.Run == nil {
+		return nil, common.ErrNotFound
 	}
-	return response.Checkpoint, nil
+	item, err := views.Run.GetRuntimeCheckpoint(commandCtx, workspaceID, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	return checkpointModelFromRecord(item), nil
 }
 
 func ListRuntimeCheckpointsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*runmodel.RuntimeCheckpoint, error) {
@@ -38,14 +36,44 @@ func ListRuntimeCheckpointsByRunOwnerCommand(ctx context.Context, hub magicevent
 	}
 	workspaceID := workspaceScopeFromContext(ctx)
 	commandCtx := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
-	event := magicevent.NewEventWithContext(runevents.TopicRunCommandListCheckpointsByRun, sourceModule, runevents.CommandDestination, magicevent.NewHeader(), commandCtx, runevents.ListRuntimeCheckpointsByRunCommand{
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-	})
-	ownerevent.BindLane(event, runevents.Contracts(), runevents.TopicRunCommandListCheckpointsByRun, "run", string(runID), workspaceID, runID, "")
-	response, err := ownerevent.Run[runevents.ListRuntimeCheckpointsByRunResult](hub.Send(event), runevents.TopicRunCommandListCheckpointsByRun)
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
 	if err != nil {
 		return nil, err
 	}
-	return response.Checkpoints, nil
+	if views.Run == nil {
+		return nil, common.ErrNotFound
+	}
+	items, err := views.Run.ListCheckpointsByRun(commandCtx, workspaceID, runID)
+	if err != nil {
+		return nil, err
+	}
+	return checkpointModelsFromRecords(items), nil
+}
+
+func checkpointModelFromRecord(item workorchprojectioncontract.RuntimeCheckpointRecord) *runmodel.RuntimeCheckpoint {
+	return &runmodel.RuntimeCheckpoint{
+		ID:                 item.ID,
+		WorkspaceID:        item.WorkspaceID,
+		RunID:              item.RunID,
+		CheckpointType:     item.CheckpointType,
+		CurrentStepID:      item.CurrentStepID,
+		RunStateSnapshot:   item.RunStateSnapshot,
+		BlockingTicketID:   item.BlockingTicketID,
+		BlockingApprovalID: item.BlockingApprovalID,
+		ThreadRef:          item.ThreadRef,
+		OccurredAt:         item.OccurredAt,
+		RestorableUntil:    item.RestorableUntil,
+		Data:               item.Data.Clone(),
+	}
+}
+
+func checkpointModelsFromRecords(items []workorchprojectioncontract.RuntimeCheckpointRecord) []*runmodel.RuntimeCheckpoint {
+	if items == nil {
+		return nil
+	}
+	ret := make([]*runmodel.RuntimeCheckpoint, 0, len(items))
+	for _, item := range items {
+		ret = append(ret, checkpointModelFromRecord(item))
+	}
+	return ret
 }

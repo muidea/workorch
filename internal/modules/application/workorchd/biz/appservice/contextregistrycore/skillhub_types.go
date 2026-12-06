@@ -3,14 +3,14 @@ package contextregistrycore
 import (
 	"context"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const (
-	SkillSourceSkillHub    = workorchskillcontract.SourceSkillHub
-	SkillScopeGlobal       = workorchskillcontract.ScopeGlobal
-	SkillScopeWorkspace    = workorchskillcontract.ScopeWorkspace
+	SkillSourceSkillHub    = workorchgovernancecontract.SourceSkillHub
+	SkillScopeGlobal       = workorchgovernancecontract.ScopeGlobal
+	SkillScopeWorkspace    = workorchgovernancecontract.ScopeWorkspace
 	SkillManagedBySkillHub = "skill-hub"
 )
 
@@ -54,6 +54,6 @@ type SkillHubStatusItem struct {
 }
 
 type SkillHubSkillCatalog interface {
-	ListGlobalSkills(ctx context.Context) ([]workorchmanagementcontract.Skill, error)
-	ListWorkspaceSkills(ctx context.Context, workspaceID string) ([]workorchmanagementcontract.Skill, error)
+	ListGlobalSkills(ctx context.Context) ([]workorchdefinitioncontract.Skill, error)
+	ListWorkspaceSkills(ctx context.Context, workspaceID string) ([]workorchdefinitioncontract.Skill, error)
 }

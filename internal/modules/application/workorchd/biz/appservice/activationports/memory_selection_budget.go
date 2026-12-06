@@ -2,9 +2,9 @@ package activationports
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationcore"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/runtimeprojection"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 func applyRuntimeMemorySelectionBudget(candidates []*memorymodel.MemoryItem, evidence *runtimeprojection.MemorySelectionEvidence) ([]*memorymodel.MemoryItem, *runtimeprojection.MemorySelectionEvidence, error) {
@@ -19,8 +19,8 @@ func applyRuntimeMemorySelectionBudget(candidates []*memorymodel.MemoryItem, evi
 	evidence.SelectedMemoryIDs = activationcore.MemoryItemIDs(selection.Selected)
 	evidence.ExcludedMemoryIDs = activationcore.MemoryItemIDs(selection.Excluded)
 	evidence.RetrievedMemoryIDs = append([]string(nil), evidence.SelectedMemoryIDs...)
-	evidence.TypeQuota = append([]workorchmemorycontract.TypeQuotaEntry(nil), selection.TypeQuota...)
-	evidence.SelectionScores = append([]workorchmemorycontract.RecallSelectionScore(nil), selection.SelectionScores...)
+	evidence.TypeQuota = append([]workorchgovernancecontract.TypeQuotaEntry(nil), selection.TypeQuota...)
+	evidence.SelectionScores = append([]workorchgovernancecontract.RecallSelectionScore(nil), selection.SelectionScores...)
 	evidence.ContextBudget = selection.ContextBudget
 	evidence.SelectionPolicyVersion = activationcore.RuntimeMemorySelectionPolicyVersion
 	evidence.RetrievedMemoryHits = make([]runtimeprojection.MemorySelectionHit, 0, len(selection.RetrievedHits))

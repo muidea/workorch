@@ -10,11 +10,8 @@ echo "-> AG-E2E-01/02/03/04/05/06/07: auto governance ticket/approval/doD/budget
 go test ./internal/modules/kernel/governance/biz -count=1
 
 echo "-> Governance owners: typed ticket/approval transitions and idempotency"
-run_go_test ./internal/modules/blocks/decision/biz \
-  -run '^(TestService_RuntimeGovernanceProposalStaysOpenUntilFinalize|TestService_RuntimeGovernanceCommittedProposalReplaysExactResolution|TestService_RuntimeGovernanceRejectsUnallowedActionBeforeProposal)$' \
-  -count=1
-run_go_test ./internal/modules/blocks/approval/biz \
-  -run '^(TestService_EnsureApproval_IsIdempotentAndRejectsBindingMismatch|TestService_EnsureApprovalResolution_IsIdempotentAndRejectsOppositeTerminalState)$' \
+run_go_test ./internal/modules/kernel/governance/biz \
+  -run '^(TestService_RuntimeGovernanceProposalStaysOpenUntilFinalize|TestService_RuntimeGovernanceCommittedProposalReplaysExactResolution|TestService_RuntimeGovernanceRejectsUnallowedActionBeforeProposal|TestService_EnsureApproval_IsIdempotentAndRejectsBindingMismatch|TestService_EnsureApprovalResolution_IsIdempotentAndRejectsOppositeTerminalState)$' \
   -count=1
 
 echo "-> SM-2/SM-4: committed governance facts drive only Orchestrator-owned continuation"

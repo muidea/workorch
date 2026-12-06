@@ -14,11 +14,9 @@ import (
 	"testing"
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
-	approvalevents "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/events"
-	decisionevents "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/events"
+	catalogevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
-	memoryevents "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/events"
 	resultevents "github.com/muidea/workorch/internal/modules/blocks/result/pkg/events"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 	governanceevents "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/events"
@@ -446,27 +444,27 @@ func auditRootTypeKey(expr ast.Expr, pkgPath string, imports map[string]string) 
 func TestEventHubPostSitesRemainNotificationOnly(t *testing.T) {
 	repositoryRoot := auditRepositoryRoot(t)
 	wantSites := map[string]int{
-		"internal/modules/application/workorchd/biz/owner.go:publishServiceStopped":                    1,
-		"internal/modules/application/workorchd/biz/owner.go:publishWorkspaceProjectionChanged":        1,
-		"internal/modules/blocks/approval/biz/approval_notification.go:publishApprovalChanged":         1,
-		"internal/modules/blocks/decision/biz/decision_notification.go:publishTicketCreated":           1,
-		"internal/modules/blocks/decision/biz/decision_notification.go:recordAndPublishResolvedTicket": 1,
-		"internal/modules/blocks/eventstream/biz/event_stream_service.go:publishRecordAppended":        1,
-		"internal/modules/blocks/llm/biz/owner.go:publishLLMUsageRecorded":                             1,
-		"internal/modules/blocks/memory/biz/memory_notification.go:publishMemoryChanged":               1,
-		"internal/modules/blocks/memory/biz/memory_notification.go:publishMemoryRecallRecorded":        1,
-		"internal/modules/blocks/result/biz/owner.go:publishResultChanged":                             1,
-		"internal/modules/blocks/run/biz/lifecycle_handler.go:publishContinuationRequested":            1,
-		"internal/modules/blocks/run/biz/lifecycle_handler.go:publishLifecycleTransition":              2,
-		"internal/modules/blocks/run/biz/owner.go:publishRuntimeCommandsReady":                         1,
-		"internal/modules/blocks/run/biz/run_service.go:PublishRunState":                               1,
-		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishDoDEvent":                    1,
-		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishGoalEvent":                   1,
-		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishWorkspaceEvent":              1,
-		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishWorkspaceDeleted":            1,
-		"internal/modules/kernel/workspace/biz/owner.go:publishWorkspaceUpdated":                       1,
-		"internal/modules/kernel/governance/biz/governance_support.go:publishGovernanceEvent":          1,
-		"internal/modules/kernel/orchestrator/biz/runtime_observability.go:observeRuntimeDrive":        1,
+		"internal/modules/application/workorchd/biz/owner.go:publishServiceStopped":                      1,
+		"internal/modules/application/workorchd/biz/owner.go:publishWorkspaceProjectionChanged":          1,
+		"internal/modules/kernel/governance/biz/approval_notification.go:publishApprovalChanged":         1,
+		"internal/modules/kernel/governance/biz/decision_notification.go:publishTicketCreated":           1,
+		"internal/modules/kernel/governance/biz/decision_notification.go:recordAndPublishResolvedTicket": 1,
+		"internal/modules/blocks/eventstream/biz/event_stream_service.go:publishRecordAppended":          1,
+		"internal/modules/blocks/llm/biz/owner.go:publishLLMUsageRecorded":                               1,
+		"internal/modules/blocks/catalog/biz/memory_notification.go:publishMemoryChanged":                1,
+		"internal/modules/blocks/catalog/biz/memory_notification.go:publishMemoryRecallRecorded":         1,
+		"internal/modules/blocks/result/biz/owner.go:publishResultChanged":                               1,
+		"internal/modules/blocks/run/biz/lifecycle_handler.go:publishContinuationRequested":              1,
+		"internal/modules/blocks/run/biz/lifecycle_handler.go:publishLifecycleTransition":                2,
+		"internal/modules/blocks/run/biz/owner.go:publishRuntimeCommandsReady":                           1,
+		"internal/modules/blocks/run/biz/run_service.go:PublishRunState":                                 1,
+		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishDoDEvent":                      1,
+		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishGoalEvent":                     1,
+		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishWorkspaceEvent":                1,
+		"internal/modules/kernel/workspace/biz/goal_dod_manager.go:publishWorkspaceDeleted":              1,
+		"internal/modules/kernel/workspace/biz/owner.go:publishWorkspaceUpdated":                         1,
+		"internal/modules/kernel/governance/biz/governance_support.go:publishGovernanceEvent":            1,
+		"internal/modules/kernel/orchestrator/biz/runtime_observability.go:observeRuntimeDrive":          1,
 	}
 	gotSites := auditEventHubPostSites(t, repositoryRoot)
 	if !reflectStringIntMapEqual(gotSites, wantSites) {
@@ -476,11 +474,11 @@ func TestEventHubPostSitesRemainNotificationOnly(t *testing.T) {
 	contracts, _ := testContractCatalog(t)
 	postTopics := []string{
 		workorchdevents.TopicWorkorchDServiceStopped, workorchdevents.TopicWorkspaceProjectionChanged,
-		approvalevents.TopicApprovalResolved,
-		decisionevents.TopicTicketCreated, decisionevents.TopicTicketResolved,
+		governanceevents.TopicApprovalResolved,
+		governanceevents.TopicTicketCreated, governanceevents.TopicTicketResolved,
 		eventstreamevents.TopicEventStreamRecordAppended,
 		llmevents.TopicLLMUsageRecorded,
-		memoryevents.TopicMemoryCreated, memoryevents.TopicMemoryUpdated, memoryevents.TopicMemoryDeleted, memoryevents.TopicMemoryRecallRecorded,
+		catalogevents.TopicMemoryCreated, catalogevents.TopicMemoryUpdated, catalogevents.TopicMemoryDeleted, catalogevents.TopicMemoryRecallRecorded,
 		resultevents.TopicResultCreated, resultevents.TopicResultAccepted, resultevents.TopicResultRejected, resultevents.TopicResultSuperseded,
 		runevents.TopicRunCreated, runevents.TopicRunStarted, runevents.TopicRunBlockedOnDecision, runevents.TopicRunBlockedOnApproval,
 		runevents.TopicRunCompleted, runevents.TopicRunFailed, runevents.TopicRunCancelled, runevents.TopicRunSuperseded, runevents.TopicRunStateChanged,

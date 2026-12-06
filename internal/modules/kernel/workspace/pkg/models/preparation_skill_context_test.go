@@ -9,13 +9,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
 )
 
 func preparationContextSkill(id, instruction string) PreparationSelectedSkill {
-	c := workorchskillcontract.Content{ID: id, Name: "go", Instruction: instruction, TriggerRules: []string{"go"}, ReferenceRefs: []string{"refs/a.md"}, RequiredToolKinds: []string{"shell"}, RequiredMCPServerRefs: []string{"mcp-a"}, RequiredCapabilityRefs: []string{"cap-a"}, Constraints: []string{"original"}}
-	return PreparationSelectedSkill{Content: c, Provenance: workorchskillcontract.Provenance{Source: workorchskillcontract.SourceWorkOrchRegistry, Scope: workorchskillcontract.ScopeGlobal, ContentHash: workorchskillcontract.StableContentHash(c)}}
+	c := workorchgovernancecontract.Content{ID: id, Name: "go", Instruction: instruction, TriggerRules: []string{"go"}, ReferenceRefs: []string{"refs/a.md"}, RequiredToolKinds: []string{"shell"}, RequiredMCPServerRefs: []string{"mcp-a"}, RequiredCapabilityRefs: []string{"cap-a"}, Constraints: []string{"original"}}
+	return PreparationSelectedSkill{Content: c, Provenance: workorchgovernancecontract.Provenance{Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal, ContentHash: workorchgovernancecontract.StableContentHash(c)}}
 }
 
 func TestPreparationSkillContextUsesExistingBudgetWithoutReplacingOriginals(t *testing.T) {
@@ -63,7 +63,7 @@ func TestPreparationSkillContextRejectsInvalidOrExcessMaterialAndRetainsDiagnost
 		"invalid_utf8":       {preparationContextSkill("s", "\xff")},
 		"duplicate":          {preparationContextSkill("s", "a"), preparationContextSkill("s", "b")},
 		"too_many":           {preparationContextSkill("1", "a"), preparationContextSkill("2", "a"), preparationContextSkill("3", "a"), preparationContextSkill("4", "a"), preparationContextSkill("5", "a"), preparationContextSkill("6", "a")},
-		"missing_provenance": {{Content: workorchskillcontract.Content{ID: "s", Instruction: "a"}}},
+		"missing_provenance": {{Content: workorchgovernancecontract.Content{ID: "s", Instruction: "a"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			value := CompilePreparationSkillContext(selected)
@@ -79,7 +79,7 @@ func TestPreparationSkillContextRejectsInvalidOrExcessMaterialAndRetainsDiagnost
 	}
 	large := preparationContextSkill("s", "a")
 	large.Content.Description = strings.Repeat("d", 16*1024+1)
-	large.Provenance.ContentHash = workorchskillcontract.StableContentHash(large.Content)
+	large.Provenance.ContentHash = workorchgovernancecontract.StableContentHash(large.Content)
 	if CompilePreparationSkillContext([]PreparationSelectedSkill{large}).Summary() != "rejected" {
 		t.Fatal("metadata ceiling widened")
 	}

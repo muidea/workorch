@@ -9,24 +9,32 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
-	soulcommon "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/common"
-	soulevents "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/events"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulcommon "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/common"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
+
+type stubPreparationSoulReadView struct {
+	workorchprojectioncontract.CatalogReadView
+	getSoul func(context.Context, common.SoulID) (workorchprojectioncontract.SoulRecord, error)
+}
+
+func (s stubPreparationSoulReadView) GetSoul(ctx context.Context, soulID common.SoulID) (workorchprojectioncontract.SoulRecord, error) {
+	return s.getSoul(ctx, soulID)
+}
 
 func TestPreparationSoulPlanMatchesExistingActivationPriorityWithoutRun(t *testing.T) {
 	hub := magicevent.NewHub(32)
 	defer hub.Terminate(context.Background())
-	owner := magicevent.NewSimpleObserver(soulevents.CommandDestination, hub)
-	if err := owner.Subscribe(soulevents.TopicSoulCommandGet, func(ev magicevent.Event, result magicevent.Result) {
-		cmd := ev.Data().(soulevents.GetSoulCommand)
-		result.Set(soulevents.GetSoulResult{Soul: &soulmodel.Soul{ID: cmd.SoulID, Name: "soul", SoulMD: "instruction\n"}}, nil)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Unsubscribe(soulevents.TopicSoulCommandGet)
+	workorchdeps.RegisterCatalogReadView(hub, stubPreparationSoulReadView{
+		getSoul: func(_ context.Context, soulID common.SoulID) (workorchprojectioncontract.SoulRecord, error) {
+			return workorchprojectioncontract.SoulRecord{ID: soulID, Name: "soul", SoulMD: "instruction\n"}, nil
+		},
+	})
+	defer workorchdeps.UnregisterCatalogReadView(hub)
 	for _, scenario := range []string{"unbound", "system", "workspace", "stage_partial", "stage_all", "no_system_stage"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := &workspace.Workspace{}

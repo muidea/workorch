@@ -6,29 +6,29 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistryports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func CreateSoulWithSession(ctx context.Context, session *runtimecore.Session, cmd workorchmanagementcontract.SoulMutation) (ret workorchmanagementcontract.Soul, err error) {
-	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.Soul, error) {
+func CreateSoulWithSession(ctx context.Context, session *runtimecore.Session, cmd workorchdefinitioncontract.SoulMutation) (ret workorchdefinitioncontract.Soul, err error) {
+	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.Soul, error) {
 		return contextregistryports.CreateSoul(ctx, hub, cmd)
 	})
 }
 
-func CreateSoulWithBackend(ctx context.Context, backend string, dataRoot string, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchmanagementcontract.Soul, error) {
+func CreateSoulWithBackend(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
+	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.Soul, error) {
 		return CreateSoulWithSession(ctx, session, cmd)
 	})
 }
 
-func UpdateSoulWithSession(ctx context.Context, session *runtimecore.Session, soulID string, cmd workorchmanagementcontract.SoulMutation) (ret workorchmanagementcontract.Soul, err error) {
-	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchmanagementcontract.Soul, error) {
+func UpdateSoulWithSession(ctx context.Context, session *runtimecore.Session, soulID string, cmd workorchdefinitioncontract.SoulMutation) (ret workorchdefinitioncontract.Soul, err error) {
+	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.Soul, error) {
 		return contextregistryports.UpdateSoulByID(ctx, hub, soulID, cmd)
 	})
 }
 
-func UpdateSoulWithBackend(ctx context.Context, backend string, dataRoot string, soulID string, cmd workorchmanagementcontract.SoulMutation) (workorchmanagementcontract.Soul, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchmanagementcontract.Soul, error) {
+func UpdateSoulWithBackend(ctx context.Context, backend string, dataRoot string, soulID string, cmd workorchdefinitioncontract.SoulMutation) (workorchdefinitioncontract.Soul, error) {
+	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.Soul, error) {
 		return UpdateSoulWithSession(ctx, session, soulID, cmd)
 	})
 }

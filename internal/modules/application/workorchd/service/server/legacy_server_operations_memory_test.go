@@ -5,16 +5,15 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 // Memory CRUD/search/recall adapters stay isolated from registry and Runtime
 // lifecycle concerns.
 func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
-	s.createMemoryItem = func(ctx context.Context, _, _, workspaceID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
-		var ret workorchmanagementcontract.MemoryItem
+	s.createMemoryItem = func(ctx context.Context, _, _, workspaceID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
+		var ret workorchdefinitioncontract.MemoryItem
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.CreateMemoryItemWithSession(ctx, session, workspaceID, cmd)
@@ -22,8 +21,8 @@ func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.readMemoryItem = func(ctx context.Context, _, _, memoryID string) (workorchmanagementcontract.MemoryItem, error) {
-		var ret workorchmanagementcontract.MemoryItem
+	s.readMemoryItem = func(ctx context.Context, _, _, memoryID string) (workorchdefinitioncontract.MemoryItem, error) {
+		var ret workorchdefinitioncontract.MemoryItem
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ReadMemoryItemWithSession(ctx, session, memoryID)
@@ -31,8 +30,8 @@ func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.updateMemoryItem = func(ctx context.Context, _, _, memoryID string, cmd workorchmanagementcontract.MemoryMutation) (workorchmanagementcontract.MemoryItem, error) {
-		var ret workorchmanagementcontract.MemoryItem
+	s.updateMemoryItem = func(ctx context.Context, _, _, memoryID string, cmd workorchdefinitioncontract.MemoryMutation) (workorchdefinitioncontract.MemoryItem, error) {
+		var ret workorchdefinitioncontract.MemoryItem
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.UpdateMemoryItemWithSession(ctx, session, memoryID, cmd)
@@ -45,8 +44,8 @@ func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
 			return appservice.DeleteMemoryItemWithSession(ctx, session, memoryID)
 		})
 	}
-	s.listMemoryByWorkspace = func(ctx context.Context, _, _, workspaceID string, query string) ([]workorchmanagementcontract.MemoryItem, error) {
-		var ret []workorchmanagementcontract.MemoryItem
+	s.listMemoryByWorkspace = func(ctx context.Context, _, _, workspaceID string, query string) ([]workorchdefinitioncontract.MemoryItem, error) {
+		var ret []workorchdefinitioncontract.MemoryItem
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ListMemoryByWorkspaceWithSession(ctx, session, workspaceID, query)
@@ -54,8 +53,8 @@ func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.searchMemory = func(ctx context.Context, _, _ string, query workorchquerycontract.MemorySearchQuery) ([]workorchmanagementcontract.MemoryItem, error) {
-		var ret []workorchmanagementcontract.MemoryItem
+	s.searchMemory = func(ctx context.Context, _, _ string, query projectioncontract.MemorySearchQuery) ([]workorchdefinitioncontract.MemoryItem, error) {
+		var ret []workorchdefinitioncontract.MemoryItem
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.SearchMemoryWithSession(ctx, session, query)
@@ -63,7 +62,7 @@ func (s *serverState) configureMemoryOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listMemoryRecallTraces = func(ctx context.Context, _, _ string, query workorchquerycontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
+	s.listMemoryRecallTraces = func(ctx context.Context, _, _ string, query projectioncontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
 		var ret []projectioncontract.MemoryRecallTrace
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error

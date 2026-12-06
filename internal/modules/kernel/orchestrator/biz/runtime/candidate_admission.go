@@ -313,6 +313,7 @@ func rejectCandidateMissingValidationGap(aggregate RuntimeAggregate, candidate w
 
 func candidateValidationGapFacts(aggregate RuntimeAggregate) candidateadmission.ValidationGapFacts {
 	trimmed := aggregate.Facts
+	trimmed.EvidenceApplicabilityDependencyPool = nil
 	trimmed.EvidenceApplicabilityObservations = nil
 	trimmed.DefinitionSeed = workorchruntimecontract.RuntimeDefinitionSeed{}
 	trimmed.DefinitionFocuses = nil

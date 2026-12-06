@@ -15,6 +15,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -735,32 +736,25 @@ func TestRunStepReadCommandsHonorWorkspaceScope(t *testing.T) {
 		}
 	})
 
-	_, err := sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandGetStep, runevents.GetStepCommand{
-		WorkspaceID: "ws-step-read-b",
-		StepID:      stepID,
-	})
-	if !errors.Is(err, common.ErrNotFound) {
+	views, err := workorchdeps.ResolveDisplayReadViews(rawHub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Run == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
+	}
+
+	if _, err := views.Run.GetStep(ctx, "ws-step-read-b", stepID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("wrong workspace get step err = %v, want not found", err)
 	}
 
-	_, err = sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandListStepsByRun, runevents.ListStepsByRunCommand{
-		WorkspaceID: "ws-step-read-b",
-		RunID:       runID,
-	})
-	if !errors.Is(err, common.ErrNotFound) {
+	if _, err := views.Run.ListStepsByRun(ctx, "ws-step-read-b", runID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("wrong workspace list steps err = %v, want not found", err)
 	}
 
-	response, err := sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandGetStep, runevents.GetStepCommand{
-		WorkspaceID: "ws-step-read-a",
-		StepID:      stepID,
-	})
+	item, err := views.Run.GetStep(ctx, "ws-step-read-a", stepID)
 	if err != nil {
 		t.Fatalf("scoped get step err = %v, want response", err)
 	}
-	item := response.Step
-	if item == nil || item.ID != stepID || item.RunID != runID {
-		t.Fatalf("response step = %+v, want scoped step", response.Step)
+	if item.ID != stepID || item.RunID != runID {
+		t.Fatalf("response step = %+v, want scoped step", item)
 	}
 }
 
@@ -799,31 +793,24 @@ func TestRunCheckpointReadCommandsHonorWorkspaceScope(t *testing.T) {
 		}
 	})
 
-	_, err := sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandGetRuntimeCheckpoint, runevents.GetRuntimeCheckpointCommand{
-		WorkspaceID:  "ws-checkpoint-read-b",
-		CheckpointID: checkpointID,
-	})
-	if !errors.Is(err, common.ErrNotFound) {
+	views, err := workorchdeps.ResolveDisplayReadViews(rawHub, workorchdeps.ConsumerWorkorchD)
+	if err != nil || views.Run == nil {
+		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
+	}
+
+	if _, err := views.Run.GetRuntimeCheckpoint(ctx, "ws-checkpoint-read-b", checkpointID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("wrong workspace get checkpoint err = %v, want not found", err)
 	}
 
-	_, err = sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandListCheckpointsByRun, runevents.ListRuntimeCheckpointsByRunCommand{
-		WorkspaceID: "ws-checkpoint-read-b",
-		RunID:       runID,
-	})
-	if !errors.Is(err, common.ErrNotFound) {
+	if _, err := views.Run.ListCheckpointsByRun(ctx, "ws-checkpoint-read-b", runID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("wrong workspace list checkpoints err = %v, want not found", err)
 	}
 
-	response, err := sendRunTestCommand(ctx, rawHub, runevents.TopicRunCommandGetRuntimeCheckpoint, runevents.GetRuntimeCheckpointCommand{
-		WorkspaceID:  "ws-checkpoint-read-a",
-		CheckpointID: checkpointID,
-	})
+	item, err := views.Run.GetRuntimeCheckpoint(ctx, "ws-checkpoint-read-a", checkpointID)
 	if err != nil {
 		t.Fatalf("scoped get checkpoint err = %v, want response", err)
 	}
-	item := response.Checkpoint
-	if item == nil || item.ID != checkpointID || item.RunID != runID || item.WorkspaceID != "ws-checkpoint-read-a" {
-		t.Fatalf("response checkpoint = %+v, want scoped checkpoint", response.Checkpoint)
+	if item.ID != checkpointID || item.RunID != runID || item.WorkspaceID != "ws-checkpoint-read-a" {
+		t.Fatalf("response checkpoint = %+v, want scoped checkpoint", item)
 	}
 }

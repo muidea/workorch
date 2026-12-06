@@ -1591,7 +1591,7 @@ func confirmedRepairFreshValidationConsumed(aggregate RuntimeAggregate, directiv
 		return true
 	}
 	for index, observation := range facts.EvidenceApplicabilityObservations {
-		if observation.Missing || observation.CurrentDependencies == nil {
+		if observation.Missing || observation.DependenciesPoolIndex == nil {
 			continue
 		}
 		if err := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(observation, facts, aggregate.OperationReceipts); err != nil {

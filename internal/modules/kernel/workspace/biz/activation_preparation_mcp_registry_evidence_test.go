@@ -12,12 +12,12 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	applicationbiz "github.com/muidea/workorch/internal/modules/application/workorchd/biz"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
-	mcpowner "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/biz"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
+	mcpowner "github.com/muidea/workorch/internal/modules/blocks/catalog/biz"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
-	management "github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestPreparationMCPRegistryOriginalCutsAndReopen(t *testing.T) {
@@ -32,16 +32,13 @@ func TestPreparationMCPRegistryOriginalCutsAndReopen(t *testing.T) {
 			}
 			var reads atomic.Int32
 			registry := memoryrepo.NewMCPRegistryRepository()
-			mcp, err := mcpowner.New(owners.hub, nil, mcpowner.Dependencies{Registry: registry, EventHub: owners.hub})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mcp := openTestCatalogOwner(t, owners.hub, func(d *mcpowner.Dependencies) { d.MCPRegistry = registry })
 			if err := mcp.Start(); err != nil {
 				t.Fatal(err)
 			}
 			defer mcp.Teardown(ctx)
 			if scenario != "empty" {
-				ev := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandEnsureDefaults, "kernel/system", mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.EnsureDefaultsCommand{})
+				ev := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandEnsureDefaults, "application/workorchd/startup-defaults", mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.EnsureMCPDefaultsCommand{})
 				if r := owners.hub.Send(ev); r == nil || r.Error() != nil {
 					t.Fatal("fixture defaults")
 				}
@@ -93,7 +90,7 @@ func TestPreparationMCPRegistryOriginalCutsAndReopen(t *testing.T) {
 				owners.workspace.workspaces = &preparationDirectoryDriftRepository{WorkspaceRepository: owners.workspace.workspaces}
 			}
 			app := &applicationbiz.Biz{Base: basebiz.New(applicationbiz.ModuleID, owners.hub, nil)}
-			intent := management.PreparationCheckRequest{RequestID: "original-mcp", ExpectedWorkspaceRevision: w.Revision}
+			intent := workorchdefinitioncontract.PreparationCheckRequest{RequestID: "original-mcp", ExpectedWorkspaceRevision: w.Revision}
 			first, err := app.CheckStartupPreparation(ctx, w.ID, intent, false)
 			if (err != nil) != (scenario == "write_failed" || scenario == "reply_lost") {
 				t.Fatal("settlement", err)
@@ -182,10 +179,7 @@ func readPreparationMCPFixture(t *testing.T, registry repository.MCPRegistryRepo
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(ctx)
-	owner, err := mcpowner.New(hub, nil, mcpowner.Dependencies{Registry: registry, EventHub: hub})
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := openTestCatalogOwner(t, hub, func(d *mcpowner.Dependencies) { d.MCPRegistry = registry })
 	if err := owner.Start(); err != nil {
 		t.Fatal(err)
 	}

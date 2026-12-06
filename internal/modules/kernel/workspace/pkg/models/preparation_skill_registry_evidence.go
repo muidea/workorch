@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	skillmodel "github.com/muidea/workorch/internal/modules/blocks/skill/pkg/models"
+	skillmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/fileobservation"
 	"github.com/muidea/workorch/internal/pkg/skillhubpreparation"

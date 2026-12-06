@@ -34,7 +34,7 @@ func (m *Biz) driveRuntimeEvidenceApplicability(ctx context.Context, aggregate r
 	if err != nil {
 		return runtime.RuntimeAggregate{}, false, err // failed read is never a missing observation
 	}
-	observation := runtimecontract.RuntimeEvidenceApplicabilityObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, Missing: !observed, CurrentDependencies: current}
+	observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, Missing: !observed, CurrentDependencies: current}
 	updated, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{Kind: runtime.RuntimeInternalEventEvidenceApplicabilityObserved, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &runtime.RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}})
 	return updated.Aggregate, err == nil, err
 }

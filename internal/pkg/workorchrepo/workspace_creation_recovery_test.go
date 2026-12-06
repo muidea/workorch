@@ -31,7 +31,7 @@ func TestAuthoringCreationPersistenceRecoversRealFileCutpoints(t *testing.T) {
 			item := creationPersistenceFixture(stage)
 			obstacle := filepath.Join(repo.store.workspaceRoot(item.ID), workspaceScopedConfigDir)
 			if stage == "index" {
-				obstacle = filepath.Join(root, "system")
+				obstacle = filepath.Join(root, "meta")
 			}
 			if err := os.MkdirAll(filepath.Dir(obstacle), 0o755); err != nil {
 				t.Fatal(err)

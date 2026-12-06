@@ -13,6 +13,7 @@ import (
 	sshevents "github.com/muidea/workorch/internal/modules/blocks/ssh/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -463,20 +464,12 @@ func sshAdmissibilityStale(observation *runtimecontract.RuntimePrerequisiteObser
 // only the exact Orchestrator source may reach remote-session, policy, receipt,
 // or command execution paths.
 func sshRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.Result) (T, bool) {
-	var zero T
-	if result == nil {
-		return zero, false
-	}
-	if event == nil || event.Source() != runtimecontract.RuntimeModuleOrchestrator {
-		setSSHRuntimeIngressInvalid(result, "runtime SSH ingress requires exact Orchestrator source")
-		return zero, false
-	}
-	command, ok := event.Data().(T)
-	if !ok {
-		setSSHRuntimeIngressInvalid(result, "runtime SSH ingress payload has an invalid concrete type")
-		return zero, false
-	}
-	return command, true
+	return eventcontract.UnpackCommand[T](event, result, func(source string) error {
+		if source != runtimecontract.RuntimeModuleOrchestrator {
+			return fmt.Errorf("runtime SSH ingress requires exact Orchestrator source")
+		}
+		return nil
+	})
 }
 
 func setSSHRuntimeIngressInvalid(result magicevent.Result, message string) {

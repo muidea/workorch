@@ -70,8 +70,7 @@ func (h *runLifecycleHub) Unsubscribe(topic string, observer magicevent.Observer
 func TestRunLifecyclePartialSubscriptionsRemainReachableAndReleaseInReverse(t *testing.T) {
 	// Every setup/start acquisition cut, including the first command and final
 	// execution ingress, must retain precisely the successful release prefix.
-	// Complete history and exact original-receipt queries add two to 22.
-	for failAt := 1; failAt <= 24; failAt++ {
+	for failAt := 1; failAt <= 19; failAt++ {
 		t.Run(string(rune('A'+failAt-1)), func(t *testing.T) {
 			hub := &runLifecycleHub{Hub: newRunModuleTestHub(t), failSubscribe: failAt}
 			module := New()
@@ -139,13 +138,13 @@ func TestRunLifecycleFailedUnsubscribeKeepsOwnerAndResumesLedger(t *testing.T) {
 		}
 		seen[topic] = true
 	}
-	if len(seen) != 25 || !seen[runevents.TopicObserveWorkspacePreparationHistory] || !seen[runevents.TopicQueryWorkspaceExecutionIntentReceipt] || hub.unsubscribeCalls != 26 {
+	if len(seen) != 19 || !seen[runevents.TopicObserveWorkspacePreparationHistory] || !seen[runevents.TopicQueryWorkspaceExecutionIntentReceipt] || hub.unsubscribeCalls != 20 {
 		t.Fatalf("release ledger: topics=%d calls=%d", len(seen), hub.unsubscribeCalls)
 	}
 	if err := manager.TeardownChecked(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if hub.unsubscribeCalls != 26 {
+	if hub.unsubscribeCalls != 20 {
 		t.Fatal("duplicate manager teardown repeated release")
 	}
 }

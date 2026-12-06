@@ -12,7 +12,7 @@ func assertAssessmentPreimageCopyEquivalent(t testing.TB, ledger RuntimeSemantic
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	original := genCloneRuntimeSemanticPlanningLedger(ledger)
 	want, wantErr := referenceAssessmentPurposePreimagesFromSemanticGeneration(ledger)
 	for range 2 {
 		got, gotErr := runtimeAssessmentPurposePreimagesFromSemanticGeneration(ledger)
@@ -37,7 +37,7 @@ func TestAssessmentPreimageIntermediateCopiesKeepOriginalOutput(t *testing.T) {
 	original := semanticBindingIndexedMultiBatchFixture(t, 4)
 	for _, scenario := range []string{"valid", "document_space", "document_negative_sequence", "duplicate_document", "document_hash", "owner", "batch"} {
 		t.Run(scenario, func(t *testing.T) {
-			ledger := cloneRuntimeSemanticPlanningLedgerRaw(original)
+			ledger := genCloneRuntimeSemanticPlanningLedger(original)
 			switch scenario {
 			case "document_space":
 				ledger.BatchDocuments[0].SchemaVersion = " " + ledger.BatchDocuments[0].SchemaVersion + " "
@@ -85,7 +85,7 @@ func FuzzAssessmentPreimageIntermediateCopiesMatchOriginal(f *testing.F) {
 		f.Add(selector, " 原文\r\n ")
 	}
 	f.Fuzz(func(t *testing.T, selector uint8, value string) {
-		ledger := cloneRuntimeSemanticPlanningLedgerRaw(base)
+		ledger := genCloneRuntimeSemanticPlanningLedger(base)
 		switch selector % 5 {
 		case 0:
 			ledger.BatchDocuments[0].SchemaVersion = value

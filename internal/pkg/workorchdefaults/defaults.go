@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 //go:embed defaults/templates.json defaults/souls.json defaults/souls/*/*.md defaults/mcp_servers.json defaults/mcp_capabilities.json
@@ -50,12 +50,12 @@ type embeddedMCPCapability struct {
 	ApprovalPolicy               string         `json:"approvalPolicy,omitempty"`
 }
 
-func loadEmbeddedTemplates() ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func loadEmbeddedTemplates() ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	data, err := embeddedDefaults.ReadFile("defaults/templates.json")
 	if err != nil {
 		return nil, err
 	}
-	var items []workorchmanagementcontract.WorkspaceTemplate
+	var items []workorchdefinitioncontract.WorkspaceTemplate
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, err
 	}
@@ -126,12 +126,12 @@ func loadEmbeddedSouls() ([]embeddedSoul, error) {
 	return items, nil
 }
 
-func loadEmbeddedMCPServers() ([]workorchmanagementcontract.MCPServer, error) {
+func loadEmbeddedMCPServers() ([]workorchdefinitioncontract.MCPServer, error) {
 	data, err := embeddedDefaults.ReadFile("defaults/mcp_servers.json")
 	if err != nil {
 		return nil, err
 	}
-	var items []workorchmanagementcontract.MCPServer
+	var items []workorchdefinitioncontract.MCPServer
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, err
 	}
@@ -152,27 +152,27 @@ func loadEmbeddedMCPCapabilities() ([]embeddedMCPCapability, error) {
 
 // BuiltinSoulDefaults returns immutable owner-neutral management DTOs. Each
 // resource owner remains responsible for typed IDs, validation and persistence.
-func BuiltinSoulDefaults() ([]workorchmanagementcontract.Soul, error) {
+func BuiltinSoulDefaults() ([]workorchdefinitioncontract.Soul, error) {
 	items, err := loadEmbeddedSouls()
 	if err != nil {
 		return nil, err
 	}
-	defaults := make([]workorchmanagementcontract.Soul, 0, len(items))
+	defaults := make([]workorchdefinitioncontract.Soul, 0, len(items))
 	for _, item := range items {
 		if item.ID == "" {
 			continue
 		}
-		defaults = append(defaults, workorchmanagementcontract.Soul{ID: item.ID, Name: item.Name, Description: item.Description, BusinessDomains: append([]string(nil), item.BusinessDomains...), SoulMD: item.SoulMD, AllowedSkillRefs: append([]string(nil), item.AllowedSkillRefs...), AllowedMCPServerRefs: append([]string(nil), item.AllowedMCPServerRefs...), AllowedCapabilityRefs: append([]string(nil), item.AllowedCapabilityRefs...), AllowedCapabilityCategories: append([]string(nil), item.AllowedCapabilityCategories...), AllowedToolKinds: append([]string(nil), item.AllowedToolKinds...)})
+		defaults = append(defaults, workorchdefinitioncontract.Soul{ID: item.ID, Name: item.Name, Description: item.Description, BusinessDomains: append([]string(nil), item.BusinessDomains...), SoulMD: item.SoulMD, AllowedSkillRefs: append([]string(nil), item.AllowedSkillRefs...), AllowedMCPServerRefs: append([]string(nil), item.AllowedMCPServerRefs...), AllowedCapabilityRefs: append([]string(nil), item.AllowedCapabilityRefs...), AllowedCapabilityCategories: append([]string(nil), item.AllowedCapabilityCategories...), AllowedToolKinds: append([]string(nil), item.AllowedToolKinds...)})
 	}
 	return defaults, nil
 }
 
-func BuiltinWorkspaceTemplateDefaults() ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func BuiltinWorkspaceTemplateDefaults() ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	items, err := loadEmbeddedTemplates()
 	if err != nil {
 		return nil, err
 	}
-	defaults := make([]workorchmanagementcontract.WorkspaceTemplate, 0, len(items))
+	defaults := make([]workorchdefinitioncontract.WorkspaceTemplate, 0, len(items))
 	for _, item := range items {
 		if item.ID == "" {
 			continue
@@ -186,12 +186,12 @@ func BuiltinWorkspaceTemplateDefaults() ([]workorchmanagementcontract.WorkspaceT
 	return defaults, nil
 }
 
-func BuiltinMCPServerDefaults() ([]workorchmanagementcontract.MCPServer, error) {
+func BuiltinMCPServerDefaults() ([]workorchdefinitioncontract.MCPServer, error) {
 	items, err := loadEmbeddedMCPServers()
 	if err != nil {
 		return nil, err
 	}
-	defaults := make([]workorchmanagementcontract.MCPServer, 0, len(items))
+	defaults := make([]workorchdefinitioncontract.MCPServer, 0, len(items))
 	for _, item := range items {
 		if item.ID == "" {
 			continue
@@ -212,17 +212,17 @@ func BuiltinMCPServerDefaults() ([]workorchmanagementcontract.MCPServer, error) 
 	return defaults, nil
 }
 
-func BuiltinMCPCapabilityDefaults() ([]workorchmanagementcontract.MCPCapability, error) {
+func BuiltinMCPCapabilityDefaults() ([]workorchdefinitioncontract.MCPCapability, error) {
 	items, err := loadEmbeddedMCPCapabilities()
 	if err != nil {
 		return nil, err
 	}
-	defaults := make([]workorchmanagementcontract.MCPCapability, 0, len(items))
+	defaults := make([]workorchdefinitioncontract.MCPCapability, 0, len(items))
 	for _, item := range items {
 		if item.ID == "" {
 			continue
 		}
-		defaults = append(defaults, workorchmanagementcontract.MCPCapability{
+		defaults = append(defaults, workorchdefinitioncontract.MCPCapability{
 			ID: item.ID, ServerID: item.ServerID, Kind: strings.TrimSpace(item.Kind), Name: strings.TrimSpace(item.Name),
 			DisplayName: strings.TrimSpace(item.DisplayName), Description: strings.TrimSpace(item.Description), Category: strings.TrimSpace(item.Category),
 			Tags: filterEmptyStrings(item.Tags), UsageHint: strings.TrimSpace(item.UsageHint), InputSummary: strings.TrimSpace(item.InputSummary),

@@ -8,19 +8,17 @@ import (
 	"testing"
 	"time"
 
-	approvalbiz "github.com/muidea/workorch/internal/modules/blocks/approval/biz"
-
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
-	approvalmodule "github.com/muidea/workorch/internal/modules/blocks/approval"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func TestReadApprovalWithSessionReturnsInvalidArgumentWhenSessionMissing(t *testing.T) {
@@ -94,7 +92,7 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("update approval context: %v", err)
 	}
 
-	page, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchquerycontract.RunResourcePageQuery{
+	page, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchprojectioncontract.RunResourcePageQuery{
 		Limit: 1,
 	})
 	if err != nil {
@@ -111,7 +109,7 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("projected approval carries large context: %+v", page.Approvals[0])
 	}
 
-	next, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchquerycontract.RunResourcePageQuery{
+	next, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchprojectioncontract.RunResourcePageQuery{
 		CursorAfterID: page.NextCursorAfterID,
 		Limit:         1,
 	})
@@ -324,7 +322,7 @@ func TestApproveApprovalWithSessionReusesReturnedApproval(t *testing.T) {
 	ctx := context.Background()
 	repo := newAppserviceCountingApprovalRepository()
 	approvalID := common.ApprovalID("approval-appservice-approve-loaded")
-	if err := repo.Create(ctx, &approvalmodel.Approval{
+	if err := repo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
 		WorkspaceID: common.WorkspaceID("ws-appservice-approval"),
 		RunID:       common.RunID("run-appservice-approval"),
@@ -357,7 +355,7 @@ func TestBatchResolveApprovalsWithSessionReusesReturnedApprovals(t *testing.T) {
 	for idx, id := range []common.ApprovalID{firstID, secondID} {
 		workspaceID := common.WorkspaceID(fmt.Sprintf("ws-appservice-approval-%d", idx))
 		runID := common.RunID(fmt.Sprintf("run-appservice-approval-%d", idx))
-		if err := repo.Create(ctx, &approvalmodel.Approval{
+		if err := repo.Create(ctx, &governancemodel.Approval{
 			ID:          id,
 			WorkspaceID: workspaceID,
 			RunID:       runID,
@@ -512,37 +510,37 @@ func newAppserviceCountingApprovalRepository() *appserviceCountingApprovalReposi
 	return &appserviceCountingApprovalRepository{inner: memory.NewApprovalRepository()}
 }
 
-func (r *appserviceCountingApprovalRepository) Create(ctx context.Context, item *approvalmodel.Approval) error {
+func (r *appserviceCountingApprovalRepository) Create(ctx context.Context, item *governancemodel.Approval) error {
 	return r.inner.Create(ctx, item)
 }
 
-func (r *appserviceCountingApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) Get(ctx context.Context, id common.ApprovalID) (*governancemodel.Approval, error) {
 	r.getCount.Add(1)
 	return r.inner.Get(ctx, id)
 }
 
-func (r *appserviceCountingApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) GetScoped(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, id common.ApprovalID) (*governancemodel.Approval, error) {
 	r.getCount.Add(1)
 	return r.inner.GetScoped(ctx, workspaceID, runID, id)
 }
 
-func (r *appserviceCountingApprovalRepository) List(ctx context.Context) ([]*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) List(ctx context.Context) ([]*governancemodel.Approval, error) {
 	return r.inner.List(ctx)
 }
 
-func (r *appserviceCountingApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) ListByRunID(ctx context.Context, runID common.RunID) ([]*governancemodel.Approval, error) {
 	return r.inner.ListByRunID(ctx, runID)
 }
 
-func (r *appserviceCountingApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) ListByRunScope(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]*governancemodel.Approval, error) {
 	return r.inner.ListByRunScope(ctx, workspaceID, runID)
 }
 
-func (r *appserviceCountingApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*approvalmodel.Approval, error) {
+func (r *appserviceCountingApprovalRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*governancemodel.Approval, error) {
 	return r.inner.ListByWorkspaceID(ctx, workspaceID)
 }
 
-func (r *appserviceCountingApprovalRepository) Update(ctx context.Context, item *approvalmodel.Approval) error {
+func (r *appserviceCountingApprovalRepository) Update(ctx context.Context, item *governancemodel.Approval) error {
 	return r.inner.Update(ctx, item)
 }
 
@@ -573,16 +571,23 @@ func newApprovalOnlySession(t *testing.T, repo *appserviceCountingApprovalReposi
 		}
 		return nil, common.ErrNotFound
 	})
-	approvalModule := approvalmodule.New()
-	if err := approvalModule.Configure(approvalbiz.Dependencies{OwnerRepositories: appserviceTestApprovalOwnerRepositories(repo, memory.NewApprovalWorkspaceDeletionRepository()), EventHub: rawHub}); err != nil {
-		t.Fatalf("setup approval module: %v", err)
+	decSet := memory.NewDecisionOwnerRepositorySet()
+	governanceModule := governancemodule.New()
+	if err := governanceModule.Configure(governancebiz.Dependencies{
+		DecisionOwner:        decSet.OwnerRepositories(),
+		ApprovalOwner:        appserviceTestApprovalOwnerRepositories(repo),
+		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
+		EventHub:             rawHub,
+		LoadConfig:           disabledGovernanceTestConfig,
+	}); err != nil {
+		t.Fatalf("setup governance module: %v", err)
 	}
-	if err := approvalModule.Start(); err != nil {
-		t.Fatalf("run approval module: %v", err)
+	if err := governanceModule.Start(); err != nil {
+		t.Fatalf("run governance module: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := approvalModule.Stop(context.Background()); err != nil {
-			t.Errorf("teardown approval module: %v", err)
+		if err := governanceModule.Stop(context.Background()); err != nil {
+			t.Errorf("teardown governance module: %v", err)
 		}
 	})
 	exports := bootstrap.Exports{
@@ -591,7 +596,6 @@ func newApprovalOnlySession(t *testing.T, repo *appserviceCountingApprovalReposi
 		},
 	}
 	exports = completeAppserviceTestExports(exports)
-	startFocusedGovernanceModule(t, exports, rawHub)
 	session, err := NewRuntimeSessionFromExports(exports)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionFromExports: %v", err)

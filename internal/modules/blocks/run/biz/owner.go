@@ -17,6 +17,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 )
 
 type runtimeStateSnapshotRepository interface {
@@ -52,7 +53,6 @@ type Biz struct {
 	runs                   repository.RunRepository
 	steps                  repository.StepRepository
 	checkpoints            repository.RuntimeCheckpointRepository
-	workspacePurger        repository.RunWorkspaceResourcePurger
 	topics                 []string
 	recoveryReady          bool
 	started                bool
@@ -89,7 +89,6 @@ func (m *Biz) Configure(deps Dependencies) error {
 	m.runs = deps.OwnerRepositories.Runs()
 	m.steps = deps.OwnerRepositories.Steps()
 	m.checkpoints = deps.OwnerRepositories.Checkpoints()
-	m.workspacePurger = deps.OwnerRepositories.WorkspacePurger()
 	m.stopping = false
 	m.Base = basebiz.New(modulecommon.ModuleID, deps.EventHub, deps.BackgroundRoutine)
 	m.notifier = eventRunStateNotifier{post: m.PostEvent}
@@ -147,6 +146,7 @@ func (m *Biz) Start() error {
 	if err := m.subscribeOwnerTopic(runevents.TopicRunCommandWorkspaceExecutionIntent, m.handleWorkspaceExecutionIntent); err != nil {
 		return err
 	}
+	workorchdeps.RegisterRunReadView(m.EventHub(), m.ReadView())
 	m.commandMu.Lock()
 	m.started = true
 	m.commandMu.Unlock()
@@ -483,6 +483,7 @@ func (m *Biz) Stop(ctx context.Context) error {
 		return nil
 	}
 	m.BeginShutdown()
+	workorchdeps.UnregisterRunReadView(m.EventHub())
 	if err := m.Quiesce(ctx); err != nil {
 		return err
 	}
@@ -527,7 +528,6 @@ func (m *Biz) Stop(ctx context.Context) error {
 	m.runs = nil
 	m.steps = nil
 	m.checkpoints = nil
-	m.workspacePurger = nil
 	m.notifier = nil
 	m.commandMu.Unlock()
 	return nil

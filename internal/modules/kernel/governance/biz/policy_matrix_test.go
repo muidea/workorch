@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
@@ -38,7 +36,7 @@ func TestGovernancePerRunBudgetBoundaries(t *testing.T) {
 		t.Run("ticket-used-"+string(rune('0'+used)), func(t *testing.T) {
 			repo := seedResolvedGovernanceTraces(t, used, "ticket", "answer")
 			enabled := true
-			svc := &Service{
+			svc := &Biz{
 				traces: repo,
 				loadConfig: func() (workorchconfig.Config, error) {
 					return workorchconfig.Config{Governance: workorchconfig.GovernanceConfig{AutoTicket: workorchconfig.GovernanceAutoTicketConfig{
@@ -46,7 +44,7 @@ func TestGovernancePerRunBudgetBoundaries(t *testing.T) {
 					}}}, nil
 				},
 			}
-			eval := svc.evaluateTicket(ctx, &decisionmodel.Ticket{
+			eval := svc.evaluateTicket(ctx, &governancemodel.Ticket{
 				ID: "ticket-current", WorkspaceID: "ws-policy-matrix", RunID: "run-policy-matrix",
 				DecisionKind: "provide_missing_info", State: common.DecisionTicketStateOpen,
 				Context: workorcheventpayload.New(workorcheventpayload.StringField("answer", "value")),
@@ -61,9 +59,9 @@ func TestGovernancePerRunBudgetBoundaries(t *testing.T) {
 
 		t.Run("approval-used-"+string(rune('0'+used)), func(t *testing.T) {
 			repo := seedResolvedGovernanceTraces(t, used, "approval", "approve")
-			svc := &Service{traces: repo}
+			svc := &Biz{traces: repo}
 			allowReadOnly := true
-			eval := svc.evaluateApproval(ctx, &approvalmodel.Approval{
+			eval := svc.evaluateApproval(ctx, &governancemodel.Approval{
 				ID: "approval-current", WorkspaceID: "ws-policy-matrix", RunID: "run-policy-matrix",
 				Action: "read configuration", State: common.ApprovalStatePending,
 				Context: workorcheventpayload.New(workorcheventpayload.StringField("risk", "read_only")),
@@ -93,7 +91,7 @@ func TestGovernanceConfidenceAndHumanPermissionBoundaries(t *testing.T) {
 		{name: "above", ticketMin: 0.970001, approvalMin: 0.960001, wantAllowed: false},
 	} {
 		t.Run(threshold.name, func(t *testing.T) {
-			ticketService := &Service{
+			ticketService := &Biz{
 				traces: memory.NewAutoGovernanceTraceRepository(),
 				loadConfig: func() (workorchconfig.Config, error) {
 					return workorchconfig.Config{Governance: workorchconfig.GovernanceConfig{AutoTicket: workorchconfig.GovernanceAutoTicketConfig{
@@ -101,7 +99,7 @@ func TestGovernanceConfidenceAndHumanPermissionBoundaries(t *testing.T) {
 					}}}, nil
 				},
 			}
-			ticketEval := ticketService.evaluateTicket(ctx, &decisionmodel.Ticket{
+			ticketEval := ticketService.evaluateTicket(ctx, &governancemodel.Ticket{
 				ID: "ticket-confidence", WorkspaceID: "ws-confidence", RunID: "run-confidence",
 				DecisionKind: "provide_missing_info", State: common.DecisionTicketStateOpen,
 				Context: workorcheventpayload.New(workorcheventpayload.StringField("answer", "value")),
@@ -111,8 +109,8 @@ func TestGovernanceConfidenceAndHumanPermissionBoundaries(t *testing.T) {
 			}
 
 			allowReadOnly := true
-			approvalService := &Service{traces: memory.NewAutoGovernanceTraceRepository()}
-			approvalEval := approvalService.evaluateApproval(ctx, &approvalmodel.Approval{
+			approvalService := &Biz{traces: memory.NewAutoGovernanceTraceRepository()}
+			approvalEval := approvalService.evaluateApproval(ctx, &governancemodel.Approval{
 				ID: "approval-confidence", WorkspaceID: "ws-confidence", RunID: "run-confidence",
 				Action: "read configuration", State: common.ApprovalStatePending,
 				Context: workorcheventpayload.New(workorcheventpayload.StringField("risk", "read_only")),
@@ -126,7 +124,7 @@ func TestGovernanceConfidenceAndHumanPermissionBoundaries(t *testing.T) {
 	}
 
 	allowWorkspaceWrite := true
-	permissionEval := (&Service{traces: memory.NewAutoGovernanceTraceRepository()}).evaluateApproval(ctx, &approvalmodel.Approval{
+	permissionEval := (&Biz{traces: memory.NewAutoGovernanceTraceRepository()}).evaluateApproval(ctx, &governancemodel.Approval{
 		ID: "approval-human", WorkspaceID: "ws-confidence", RunID: "run-confidence",
 		Action: "edit secret configuration", State: common.ApprovalStatePending,
 		Context: workorcheventpayload.New(workorcheventpayload.StringField("risk", "secret_access")),
@@ -174,7 +172,7 @@ func TestGovernanceSharedBudgetConsecutiveAndPromptMatrices(t *testing.T) {
 				for left, right := 0, len(items)-1; left < right; left, right = left+1, right-1 {
 					items[left], items[right] = items[right], items[left]
 				}
-				svc := &Service{traces: &staticGovernanceTraceInventory{items: items}}
+				svc := &Biz{traces: &staticGovernanceTraceInventory{items: items}}
 				reason, blocked, err := svc.blockedBySharedBudgetPolicy(ctx, workorchconfig.GovernanceConfig{Budget: test.budget}, "ws-shared-budget", "run-shared-budget", itemType, test.currentID, "same")
 				if err != nil {
 					t.Fatalf("evaluate shared budget: %v", err)
@@ -282,8 +280,8 @@ func TestGovernanceRuntimeApprovalRiskAndSensitiveSubjectAlignment(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &Service{traces: memory.NewAutoGovernanceTraceRepository()}
-			approval := &approvalmodel.Approval{
+			svc := &Biz{traces: memory.NewAutoGovernanceTraceRepository()}
+			approval := &governancemodel.Approval{
 				ID:          "approval-risk",
 				WorkspaceID: "ws-risk",
 				RunID:       "run-risk",
@@ -294,7 +292,7 @@ func TestGovernanceRuntimeApprovalRiskAndSensitiveSubjectAlignment(t *testing.T)
 					workorcheventpayload.StringField("targetRef", tc.subjectRef),
 					workorcheventpayload.StringField("operationKind", tc.action),
 				),
-				RuntimeGovernance: &approvalmodel.RuntimeGovernanceBinding{
+				RuntimeGovernance: &governancemodel.RuntimeGovernanceBinding{
 					RiskLevel:       tc.runtimeRisk,
 					SubjectRef:      tc.subjectRef,
 					RequestedAction: tc.action,

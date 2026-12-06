@@ -10,9 +10,9 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -99,18 +99,18 @@ func TestBuildActivationMemoryRecallTrace(t *testing.T) {
 			{ID: "mem-001", Summary: "first", VectorScore: 0.25},
 			{ID: "mem-002", Summary: "second", VectorScore: 0.5},
 		},
-		MemorySelection: &workorchmemorycontract.RecallSelectionEvidence{
+		MemorySelection: &workorchgovernancecontract.RecallSelectionEvidence{
 			Policy:             "test_selection",
 			Status:             "selected",
 			CandidateMemoryIDs: []common.MemoryID{"mem-001", "mem-002"},
 			SelectedMemoryIDs:  []common.MemoryID{"mem-001", "mem-002"},
 			RetrievedMemoryIDs: []common.MemoryID{"mem-001", "mem-002"},
-			SelectionScores: []workorchmemorycontract.RecallSelectionScore{
+			SelectionScores: []workorchgovernancecontract.RecallSelectionScore{
 				{ID: "mem-001", Score: 1, Reason: "selected_within_context_budget"},
 				{ID: "mem-002", Score: 2, Reason: "selected_within_context_budget"},
 			},
-			RetrievedMemoryHits: []workorchmemorycontract.RecallHit{{ID: "mem-001", Summary: "first"}, {ID: "mem-002", Summary: "second"}},
-			ContextBudget: workorchmemorycontract.RecallContextBudget{
+			RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "mem-001", Summary: "first"}, {ID: "mem-002", Summary: "second"}},
+			ContextBudget: workorchgovernancecontract.RecallContextBudget{
 				MaxItems: 8, MaxBytes: 16 * 1024, MaxEstimatedTokens: 4096,
 				UsedItems: 2, UsedBytes: 11, EstimatedTokens: 4,
 			},
@@ -178,7 +178,7 @@ func TestWorkspaceMCPSelectionContextAutoBindsRequiredRefs(t *testing.T) {
 		[]string{"server-default", "server-a"},
 		[]string{"cap-a"},
 		[]string{"cap-default", "cap-a"},
-		[]workorchmanagementcontract.Skill{{
+		[]workorchdefinitioncontract.Skill{{
 			RequiredMCPServerRefs: []string{"server-required", "server-a"},
 			RequiredCapabilityRefs: []string{
 				"cap-required",

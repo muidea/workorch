@@ -64,11 +64,11 @@ func TestHistoricalAcceptanceSourceReachesSemanticAndBindingWithoutCredit(t *tes
 	}
 	clone := binding.Clone()
 	clone.HistoricalAcceptance.AcceptanceItemRef = "changed"
-	raw := cloneCoverageEvidenceBindingRaw(binding)
+	raw := genCloneCoverageEvidenceBinding(binding)
 	raw.HistoricalAcceptance.InventoryHash = "changed"
-	obligation := cloneRuntimeSemanticProofObligationRaw(manifest.ProofObligations[0])
+	obligation := genCloneRuntimeSemanticProofObligation(manifest.ProofObligations[0])
 	obligation.HistoricalAcceptance.AcceptanceChecksHash = "changed"
-	item := cloneRuntimeCoverageItemRaw(manifest.CoverageItems[0])
+	item := genCloneRuntimeCoverageItem(manifest.CoverageItems[0])
 	item.HistoricalAcceptance.AcceptanceTargetTextHash = "changed"
 	after, _ := json.Marshal(manifest)
 	if !reflect.DeepEqual(before, after) || binding.HistoricalAcceptance.AcceptanceItemRef != "acceptance" {
@@ -201,7 +201,7 @@ func TestHistoricalAcceptancePurposeAndEquivalentIdentityRetainOriginalSource(t 
 	}
 	clone := identity.Clone()
 	clone.HistoricalAcceptance.InventoryHash = "changed"
-	raw := cloneCoverageEvidenceProofIdentityRaw(identity)
+	raw := genCloneCoverageEvidenceProofIdentity(identity)
 	raw.HistoricalAcceptance.AcceptanceItemRef = "changed"
 	if identity.HistoricalAcceptance.InventoryHash != binding.HistoricalAcceptance.InventoryHash || identity.HistoricalAcceptance.AcceptanceItemRef != "acceptance" {
 		t.Fatal("proof identity clone aliases original declaration")

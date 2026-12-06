@@ -20,10 +20,9 @@ import (
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	modulecommon "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/common"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -74,7 +73,7 @@ type Biz struct {
 	// Run owner's durable retirement head. It is rebuilt before startup
 	// recovery and never becomes a second persisted deletion authority.
 	retiredWorkspaces   map[common.WorkspaceID]runevents.RunWorkspaceRetirementFence
-	quiescingWorkspaces map[common.WorkspaceID]deletioncontract.WorkspaceRuntimeQuiescenceIntent
+	quiescingWorkspaces map[common.WorkspaceID]runtimecontract.WorkspaceRuntimeQuiescenceIntent
 	// persistedLeaseMounts is a process-local generation latch used only when
 	// an SM-4 lifecycle delivery lease is persisted while another worker owns
 	// the run-scoped drive gate. The persisted RuntimeDriveLease remains the
@@ -241,7 +240,7 @@ func (m *Biz) StartContext(ctx context.Context) error {
 	}
 	m.driveMu.Lock()
 	m.retiredWorkspaces = make(map[common.WorkspaceID]runevents.RunWorkspaceRetirementFence)
-	m.quiescingWorkspaces = make(map[common.WorkspaceID]deletioncontract.WorkspaceRuntimeQuiescenceIntent)
+	m.quiescingWorkspaces = make(map[common.WorkspaceID]runtimecontract.WorkspaceRuntimeQuiescenceIntent)
 	m.driveMu.Unlock()
 	// Durable Orchestrator gates are restored before either Run retirement
 	// inventory or ordinary SM-4 recovery is classified. A fresh process must
@@ -263,6 +262,7 @@ func (m *Biz) StartContext(ctx context.Context) error {
 	if err := lifecycleCtx.Err(); err != nil {
 		return err
 	}
+	workorchdeps.RegisterOrchestratorReadView(m.EventHub(), m.ReadView())
 	m.started = true
 	startupSucceeded = true
 	return nil
@@ -281,11 +281,6 @@ func (m *Biz) subscribeRuntimeIngress() error {
 		orchestratorevents.TopicOrchestratorCommandConfirmWorkspaceRuntimeQuiescence,
 		orchestratorevents.TopicOrchestratorCommandSealWorkspaceDeletion,
 		orchestratorevents.TopicOrchestratorCommandPurgeWorkspaceEvidence,
-		orchestratorevents.TopicOrchestratorCommandListToolCallsByRun,
-		orchestratorevents.TopicOrchestratorCommandListPatchesByRun,
-		orchestratorevents.TopicOrchestratorCommandListValidationResultsByRun,
-		orchestratorevents.TopicOrchestratorCommandListCoverageWorkItemsByRun,
-		orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun,
 	}
 	for _, topic := range topics {
 		switch topic {
@@ -299,19 +294,12 @@ func (m *Biz) subscribeRuntimeIngress() error {
 			if err := m.subscribeOwner(topic, m.handleWorkspaceDeletion, false); err != nil {
 				return err
 			}
-		default:
-			if err := m.subscribeOwner(topic, m.handleMagicCommand, false); err != nil {
-				return err
-			}
 		}
 	}
 	if err := m.subscribeOwner(orchestratorevents.TopicOrchestratorDriveRuntime, m.handleRuntimeDrive, false); err != nil {
 		return err
 	}
 	if err := m.subscribeOwner(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, m.handleRuntimeOperationReceipt, false); err != nil {
-		return err
-	}
-	if err := m.subscribeOwner(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, m.handleRuntimeValidationOutput, false); err != nil {
 		return err
 	}
 	if err := m.subscribeOwner(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt, m.handleRuntimeOperationReceipt, false); err != nil {
@@ -1126,6 +1114,7 @@ func (m *Biz) Stop(ctx context.Context) error {
 		return err
 	}
 	defer m.lifecycleMu.Unlock()
+	workorchdeps.UnregisterOrchestratorReadView(m.EventHub())
 	if err := m.unsubscribeRuntimeIngress(ctx); err != nil {
 		return err
 	}
@@ -1214,50 +1203,6 @@ func (m *Biz) handleRunContinuationRequested(ev magicevent.Event, _ magicevent.R
 	if err := m.scheduleRuntimeDriveWithReconciliation(ctx, data.WorkspaceID, data.RunID, "run_continuation_requested", data.RequestID, 0); err != nil && !errors.Is(err, context.Canceled) && !runtimeDriveScheduleSettlementWasRetained(err) {
 		slog.Warn("workorch Runtime continuation drive scheduling rejected", "workspaceID", data.WorkspaceID, "runID", data.RunID, "err", err)
 	}
-}
-
-func (m *Biz) handleMagicCommand(ev magicevent.Event, result magicevent.Result) {
-	response, err := m.executeMagicCommand(ev)
-	setOrchestratorCommandResult(result, response, err)
-}
-
-func (m *Biz) executeMagicCommand(ev magicevent.Event) (orchestratorevents.OrchestratorCommandResult, error) {
-	if m == nil {
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-	// Command handlers can race with framework teardown after their EventHub
-	// subscription was already queued. Keep the owner dependencies live for the
-	// full typed command; this does not grant SM-1 authority to choose an action.
-	m.lifecycleMu.RLock()
-	defer m.lifecycleMu.RUnlock()
-	return m.executeMagicCommandLocked(ev)
-}
-
-func (m *Biz) executeMagicCommandLocked(ev magicevent.Event) (orchestratorevents.OrchestratorCommandResult, error) {
-	if m == nil {
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-	switch ev.ID() {
-	case orchestratorevents.TopicOrchestratorCommandListToolCallsByRun,
-		orchestratorevents.TopicOrchestratorCommandListPatchesByRun,
-		orchestratorevents.TopicOrchestratorCommandListValidationResultsByRun,
-		orchestratorevents.TopicOrchestratorCommandListCoverageWorkItemsByRun,
-		orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun:
-		return m.readEvidenceMagicCommand(ev)
-	default:
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-}
-
-func setOrchestratorCommandResult(result magicevent.Result, data orchestratorevents.OrchestratorCommandResult, err error) {
-	if result == nil {
-		return
-	}
-	if err != nil {
-		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})
-		return
-	}
-	result.Set(data, nil)
 }
 
 func setOrchestratorAck(result magicevent.Result, err error) {
@@ -3617,79 +3562,6 @@ func (m *Biz) orchestratorBackgroundContext(ctx context.Context, workspaceID com
 	}
 
 	return bgCtx
-}
-
-func (m *Biz) readEvidenceMagicCommand(ev magicevent.Event) (orchestratorevents.OrchestratorCommandResult, error) {
-	if m == nil {
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-	cmd, ok := listRunEvidenceCommand(ev.ID(), ev.Data())
-	if !ok || cmd.WorkspaceID == "" || cmd.RunID == "" {
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-	ctx := ev.Context()
-	var err error
-	ctx, err = common.BindRuntimeWorkspaceContext(ctx, cmd.WorkspaceID)
-	if err != nil {
-		return orchestratorevents.OrchestratorCommandResult{}, err
-	}
-	evidence := m.evidence
-	switch ev.ID() {
-	case orchestratorevents.TopicOrchestratorCommandListToolCallsByRun:
-		if evidence.ToolCalls == nil {
-			return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-		}
-		items, err := evidence.ToolCalls.ListByRun(ctx, cmd.RunID)
-		return orchestratorevents.OrchestratorCommandResult{ToolCalls: runtimeevidencemodel.CloneToolCalls(items)}, err
-	case orchestratorevents.TopicOrchestratorCommandListPatchesByRun:
-		if evidence.Patches == nil {
-			return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-		}
-		items, err := evidence.Patches.ListByRun(ctx, cmd.RunID)
-		return orchestratorevents.OrchestratorCommandResult{Patches: runtimeevidencemodel.ClonePatches(items)}, err
-	case orchestratorevents.TopicOrchestratorCommandListValidationResultsByRun:
-		if evidence.ValidationResults == nil {
-			return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-		}
-		items, err := evidence.ValidationResults.ListByRun(ctx, cmd.RunID)
-		return orchestratorevents.OrchestratorCommandResult{ValidationResults: runtimeevidencemodel.CloneValidationResults(items)}, err
-	case orchestratorevents.TopicOrchestratorCommandListCoverageWorkItemsByRun:
-		if evidence.CoverageWorkItems == nil {
-			return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-		}
-		items, err := evidence.CoverageWorkItems.ListByRun(ctx, cmd.RunID)
-		return orchestratorevents.OrchestratorCommandResult{CoverageWorkItems: runtimecontract.CloneCoverageWorkItems(items)}, err
-	case orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun:
-		if evidence.ArtifactContinuations == nil {
-			return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-		}
-		items, err := evidence.ArtifactContinuations.ListByRun(ctx, cmd.RunID)
-		return orchestratorevents.OrchestratorCommandResult{ArtifactContinuations: orchestratorevents.ArtifactContinuationsFromModels(items)}, err
-	default:
-		return orchestratorevents.OrchestratorCommandResult{}, common.ErrInvalidArgument
-	}
-}
-
-func listRunEvidenceCommand(topic string, data any) (orchestratorevents.ListRunEvidenceCommand, bool) {
-	switch topic {
-	case orchestratorevents.TopicOrchestratorCommandListToolCallsByRun:
-		cmd, ok := data.(orchestratorevents.ListToolCallsByRunCommand)
-		return orchestratorevents.ListRunEvidenceCommand(cmd), ok
-	case orchestratorevents.TopicOrchestratorCommandListPatchesByRun:
-		cmd, ok := data.(orchestratorevents.ListPatchesByRunCommand)
-		return orchestratorevents.ListRunEvidenceCommand(cmd), ok
-	case orchestratorevents.TopicOrchestratorCommandListValidationResultsByRun:
-		cmd, ok := data.(orchestratorevents.ListValidationResultsByRunCommand)
-		return orchestratorevents.ListRunEvidenceCommand(cmd), ok
-	case orchestratorevents.TopicOrchestratorCommandListCoverageWorkItemsByRun:
-		cmd, ok := data.(orchestratorevents.ListCoverageWorkItemsByRunCommand)
-		return orchestratorevents.ListRunEvidenceCommand(cmd), ok
-	case orchestratorevents.TopicOrchestratorCommandListArtifactContinuationsByRun:
-		cmd, ok := data.(orchestratorevents.ListArtifactContinuationsByRunCommand)
-		return orchestratorevents.ListRunEvidenceCommand(cmd), ok
-	default:
-		return orchestratorevents.ListRunEvidenceCommand{}, false
-	}
 }
 
 func runtimeRunIsTerminal(state common.RunState) bool {

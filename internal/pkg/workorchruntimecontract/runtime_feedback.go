@@ -427,7 +427,7 @@ func (d *RuntimeOriginalDiagnostic) CloneOriginal() *RuntimeOriginalDiagnostic {
 	}
 	// Reuse the aggregate's raw clone: nil/empty, producer order and nested
 	// diagnostic bytes must not change merely because a view was copied.
-	clone := cloneRuntimeOriginalDiagnosticRaw(*d)
+	clone := genCloneRuntimeOriginalDiagnostic(*d)
 	return &clone
 }
 

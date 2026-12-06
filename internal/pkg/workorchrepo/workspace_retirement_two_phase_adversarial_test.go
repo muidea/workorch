@@ -9,7 +9,6 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	deletioncontract "github.com/muidea/workorch/internal/pkg/workorchdeletioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -98,97 +97,9 @@ func TestWorkspaceScopedFileRunOwnerBundleRejectsMixedStores(t *testing.T) {
 	first := NewWorkspaceScopedFileRepositorySet(t.TempDir())
 	second := NewWorkspaceScopedFileRepositorySet(t.TempDir())
 	if mixed, err := repository.NewRunOwnerRepositories(
-		first.RunOwner.Runs(), second.RunOwner.Steps(), first.RunOwner.Checkpoints(), first.RunOwner.WorkspacePurger(),
+		first.RunOwner.Runs(), second.RunOwner.Steps(), first.RunOwner.Checkpoints(),
 	); !errors.Is(err, common.ErrConflict) || mixed.Present() {
 		t.Fatalf("mixed file-store Run-owner bundle=%+v err=%v, want empty conflict", mixed, err)
-	}
-}
-
-func TestWorkspaceScopedFileRunOwnerPurgeReopensAndCountsOrphans(t *testing.T) {
-	dataRoot := t.TempDir()
-	workspaceID := common.WorkspaceID("ws-file-purge-orphans")
-	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
-	first := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	orphan := &runmodel.Run{ID: "run-orphan", WorkspaceID: workspaceID, State: common.RunStateCompleted}
-	if err := first.Runs.Create(ctx, orphan); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Steps.Create(ctx, &runmodel.Step{ID: "step-orphan", RunID: orphan.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-orphan", WorkspaceID: workspaceID, RunID: orphan.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Runs.Delete(ctx, orphan.ID); err != nil {
-		t.Fatalf("delete parent Run while retaining orphan child fixtures: %v", err)
-	}
-	current := &runmodel.Run{WorkspaceID: workspaceID, State: common.RunStateCompleted}
-	if err := first.Runs.CreateNextWorkspaceRun(ctx, current); err != nil {
-		t.Fatal(err)
-	}
-	if current.WorkspaceRunGeneration != 2 {
-		t.Fatalf("current generation=%d, want legal gap at generation 1", current.WorkspaceRunGeneration)
-	}
-	if err := first.Steps.Create(ctx, &runmodel.Step{ID: "step-current", RunID: current.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{ID: "checkpoint-current", WorkspaceID: workspaceID, RunID: current.ID}); err != nil {
-		t.Fatal(err)
-	}
-	fence, err := first.Runs.PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
-		WorkspaceID: workspaceID, DeletionID: "deletion-file-purge-orphans", DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModePurge, WorkspaceIntentHash: "workspace-intent:file-purge-orphans",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	persisted, err := first.Runs.GetByWorkspaceID(ctx, workspaceID, current.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retired, err := first.Runs.FinalizeWorkspaceRetirement(ctx, fileNoRuntimeQuiescenceToken(*fence, persisted))
-	if err != nil {
-		t.Fatalf("finalize retirement with legal generation gap: %v", err)
-	}
-
-	// Execute through a freshly reopened repository set so the purger must scan
-	// durable roots, including the deleted parent Run's orphan child surfaces.
-	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	receipt, err := reopened.RunOwner.WorkspacePurger().PurgeWorkspaceResources(ctx, *retired)
-	if err != nil || receipt.ValidateFor(*retired) != nil {
-		t.Fatalf("reopened atomic purge receipt=%+v err=%v", receipt, err)
-	}
-	want := []runmodel.WorkspaceRetirementPurgeObservation{
-		// File storage counts the deleted parent's still-present run.json
-		// container as physical residue even though logical lookup is empty.
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceRuns, ObservedBefore: 2, DeletedCount: 2},
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceSteps, ObservedBefore: 2, DeletedCount: 2},
-		{Surface: runmodel.WorkspaceRetirementPurgeSurfaceCheckpoints, ObservedBefore: 2, DeletedCount: 2},
-	}
-	if fmt.Sprint(receipt.Observations) != fmt.Sprint(want) {
-		t.Fatalf("purge observations=%+v, want %+v", receipt.Observations, want)
-	}
-	third := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	for _, runID := range []common.RunID{orphan.ID, current.ID} {
-		if items, listErr := third.Steps.ListByRun(ctx, runID); listErr != nil || len(items) != 0 {
-			t.Fatalf("post-reopen steps run=%s items=%+v err=%v", runID, items, listErr)
-		}
-		if items, listErr := third.RuntimeCheckpoints.ListByRun(ctx, runID); listErr != nil || len(items) != 0 {
-			t.Fatalf("post-reopen checkpoints run=%s items=%+v err=%v", runID, items, listErr)
-		}
-	}
-	if _, err := third.Runs.GetByWorkspaceID(ctx, workspaceID, current.ID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("post-reopen current Run error=%v, want not found", err)
-	}
-	if replayed, err := third.Runs.GetWorkspaceRetirement(ctx, workspaceID); err != nil || !runmodel.SameWorkspaceRetirementFence(*replayed, *retired) {
-		t.Fatalf("post-reopen retirement head=%+v err=%v", replayed, err)
-	}
-	retry, err := third.RunOwner.WorkspacePurger().PurgeWorkspaceResources(ctx, *retired)
-	if err != nil || retry.ValidateFor(*retired) != nil {
-		t.Fatalf("reopened response-loss retry receipt=%+v err=%v", retry, err)
-	}
-	if retry.ProofHash != receipt.ProofHash || fmt.Sprint(retry.Observations) != fmt.Sprint(receipt.Observations) || !runmodel.SameWorkspaceRetirementFence(retry.Fence, receipt.Fence) {
-		t.Fatalf("response-loss retry invented a new receipt: first=%+v retry=%+v", receipt, retry)
 	}
 }
 
@@ -196,7 +107,7 @@ func prepareFileTwoPhaseRetirement(t *testing.T, repositories WorkspaceScopedFil
 	t.Helper()
 	intent := runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-" + string(workspaceID), DeletionGeneration: 1,
-		DataDispositionIntent: deletioncontract.ModeRetain, WorkspaceIntentHash: "workspace-intent-hash:" + string(workspaceID),
+		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent-hash:" + string(workspaceID),
 	}
 	fence, err := repositories.Runs.PrepareWorkspaceRetirement(ctx, intent)
 	if err != nil {
@@ -242,13 +153,13 @@ func advanceFileTwoPhaseRuntime(item *runmodel.Run) {
 	}
 }
 
-func fileTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func fileTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 			RuntimeStatePresent: true, RuntimeStateRevision: item.RuntimeState.StateRevision,
 			RuntimeStateRef:    fmt.Sprintf("runtime-state/%s/%s/%d", item.WorkspaceID, item.ID, item.RuntimeState.StateRevision),
@@ -256,22 +167,22 @@ func fileTwoPhaseQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *
 			TerminalDeliveryID: item.TerminalDelivery.TerminalDeliveryID, TerminalDeliveryAcked: true,
 		}},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }
 
-func fileNoRuntimeQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) deletioncontract.WorkspaceRuntimeQuiescenceToken {
-	token := deletioncontract.WorkspaceRuntimeQuiescenceToken{
+func fileNoRuntimeQuiescenceToken(fence runmodel.WorkspaceRetirementFence, item *runmodel.Run) runtimecontract.WorkspaceRuntimeQuiescenceToken {
+	token := runtimecontract.WorkspaceRuntimeQuiescenceToken{
 		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
 		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash,
 		RunDrainingRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
 		OrchestratorQuiescenceRevision: 2,
-		Runs: []deletioncontract.WorkspaceRuntimeQuiescenceRun{{
+		Runs: []runtimecontract.WorkspaceRuntimeQuiescenceRun{{
 			RunID: item.ID, WorkspaceRunGeneration: item.WorkspaceRunGeneration, RunRevision: item.Revision, RunState: item.State,
 		}},
 	}
-	token.RuntimeInventoryHash = deletioncontract.StableWorkspaceRuntimeInventoryHash(token)
-	token.QuiescenceID = deletioncontract.StableWorkspaceRuntimeQuiescenceID(token)
+	token.RuntimeInventoryHash = runtimecontract.StableWorkspaceRuntimeInventoryHash(token)
+	token.QuiescenceID = runtimecontract.StableWorkspaceRuntimeQuiescenceID(token)
 	return token
 }

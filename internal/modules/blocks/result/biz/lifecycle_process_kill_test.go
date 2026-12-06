@@ -142,7 +142,7 @@ func resultLifecycleCrashProcessHelper(t *testing.T) {
 	artifacts := &resultLifecycleCrashArtifactRepository{ArtifactRepository: repositories.Artifacts, cutAfter: cutAfter, marker: marker}
 	hub := magicevent.NewHub(16)
 	owner, err := New(hub, nil, Dependencies{
-		OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts, repositories.ResultDeletions),
+		OwnerRepositories: resultBizTestOwnerRepositories(results, artifacts),
 		EventHub:          hub,
 	})
 	if err != nil {

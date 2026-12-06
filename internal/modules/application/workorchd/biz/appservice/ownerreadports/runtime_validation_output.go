@@ -2,10 +2,8 @@ package ownerreadports
 
 import (
 	"context"
-	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -14,19 +12,36 @@ func ReadRuntimeValidationOutput(ctx context.Context, hub magicevent.Hub, comman
 	if hub == nil || command.Validate() != nil || workspaceScopeFromContext(ctx) != command.WorkspaceID {
 		return orchestratorevents.QueryRuntimeValidationOutputResult{}, common.ErrInvalidArgument
 	}
-	event := magicevent.NewEventWithContext(orchestratorevents.TopicOrchestratorQueryRuntimeValidationOutput, orchestratorevents.RuntimeValidationOutputReadSource, orchestratorevents.CommandDestination, magicevent.NewHeader(), ctx, command)
-	ownerevent.BindLane(event, orchestratorevents.Contracts(), event.ID(), "operation", command.ExecutionKey, command.WorkspaceID, command.RunID, "")
-	response := hub.Send(event)
-	if response == nil {
-		return orchestratorevents.QueryRuntimeValidationOutputResult{}, fmt.Errorf("runtime validation output query returned no result")
-	}
-	data, err := response.Get()
+	view, err := resolveOrchestratorReadView(hub)
 	if err != nil {
 		return orchestratorevents.QueryRuntimeValidationOutputResult{}, err
 	}
-	value, ok := data.(orchestratorevents.QueryRuntimeValidationOutputResult)
-	if !ok {
-		return orchestratorevents.QueryRuntimeValidationOutputResult{}, fmt.Errorf("runtime validation output query returned invalid result type %T", data)
+	record, err := view.ReadRuntimeValidationOutput(
+		ctx,
+		command.WorkspaceID,
+		command.RunID,
+		command.DispatchID,
+		command.OperationID,
+		command.ExecutionKey,
+		command.Fence,
+		command.SourceReceiptHash,
+		command.StageID,
+		command.Stream,
+		command.Offset,
+		0,
+	)
+	if err != nil {
+		return orchestratorevents.QueryRuntimeValidationOutputResult{}, err
+	}
+	value := orchestratorevents.QueryRuntimeValidationOutputResult{
+		Offset:            record.Offset,
+		ChunkSHA256:       record.ChunkSHA256,
+		SourceReceiptHash: record.SourceReceiptHash,
+		StageID:           record.StageID,
+		Stream:            record.Stream,
+		Identity:          record.Identity.Clone(),
+		SavedSHA256:       record.SavedSHA256,
+		Raw:               append([]byte(nil), record.Raw...),
 	}
 	if err := value.ValidateFor(command); err != nil {
 		return orchestratorevents.QueryRuntimeValidationOutputResult{}, err

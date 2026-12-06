@@ -8,8 +8,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const TopicWorkspaceAuthoringDiagnosticQuery = "/workspace/definition-authoring/diagnostic/query"
-
 type QueryAuthoringDiagnosticCommand struct {
 	WorkspaceID common.WorkspaceID
 	PermitID    string

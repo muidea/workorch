@@ -7,10 +7,10 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/skillselectcore"
-	soulmodel "github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models"
+	soulmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type WorkspaceSkillSelectionRequest struct {
@@ -24,7 +24,7 @@ type WorkspaceSkillSelectionRequest struct {
 }
 
 type WorkspaceSkillSelectionResult struct {
-	Skills   []workorchmanagementcontract.Skill
+	Skills   []workorchdefinitioncontract.Skill
 	IDs      []string
 	Evidence skillselectcore.Evidence
 }

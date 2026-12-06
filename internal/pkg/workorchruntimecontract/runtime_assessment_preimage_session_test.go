@@ -119,7 +119,7 @@ func TestAssessmentPreimageSessionRejectsMutatedSameHashWithinCall(t *testing.T)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("合法原始前像数量=%d err=%v", len(entries), err)
 	}
-	changed := cloneRuntimeSemanticPlanningLedgerRaw(ledger)
+	changed := genCloneRuntimeSemanticPlanningLedger(ledger)
 	changed.History = nil
 	changed.Manifest.OwnerCatalogs[0].ObservedRevision = "same-hash-drift"
 	if _, err := runtimeAssessmentPurposePreimagesFromSemanticGenerationInSession(changed, session); err == nil {

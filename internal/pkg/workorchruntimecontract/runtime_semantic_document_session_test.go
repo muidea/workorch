@@ -30,7 +30,7 @@ func TestSemanticDocumentSessionRequiresExactRawInputAndManifest(t *testing.T) {
 	}
 	for _, scenario := range []string{"exact", "reload", "declaration", "duplicate_member", "empty_member", "unknown_coverage", "manifest_hash", "manifest_body", "raw_whitespace", "failed_then_corrected"} {
 		t.Run(scenario, func(t *testing.T) {
-			document := cloneRuntimeSemanticPlanDocumentRaw(original)
+			document := genCloneRuntimeSemanticPlanDocument(original)
 			current := validated
 			switch scenario {
 			case "reload":
@@ -49,7 +49,7 @@ func TestSemanticDocumentSessionRequiresExactRawInputAndManifest(t *testing.T) {
 			case "manifest_hash":
 				current.manifest.Hash = "changed"
 			case "manifest_body":
-				current.manifest = cloneRuntimeSemanticPlanManifestRaw(current.manifest)
+				current.manifest = genCloneRuntimeSemanticPlanManifest(current.manifest)
 				current.manifest.AllowedOperationKinds = nil
 			case "raw_whitespace":
 				document.Proposals[0].DeclarationRef = " " + document.Proposals[0].DeclarationRef + " "
@@ -68,7 +68,7 @@ func TestSemanticDocumentSessionRequiresExactRawInputAndManifest(t *testing.T) {
 				t.Fatal("同次成功集合改写原 document")
 			}
 			if scenario == "failed_then_corrected" {
-				document = cloneRuntimeSemanticPlanDocumentRaw(original)
+				document = genCloneRuntimeSemanticPlanDocument(original)
 				if err := validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(document, current); err != nil {
 					t.Fatalf("失败污染后续完整校验: %v", err)
 				}
@@ -79,7 +79,7 @@ func TestSemanticDocumentSessionRequiresExactRawInputAndManifest(t *testing.T) {
 	if err != nil || fresh.documents == validated.documents || len(fresh.documents.values) != 0 {
 		t.Fatal("成功结果跨顶层调用共享")
 	}
-	changed := cloneRuntimeSemanticPlanDocumentRaw(original)
+	changed := genCloneRuntimeSemanticPlanDocument(original)
 	changed.Proposals[0].DeclarationRef = "after-success"
 	if validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(changed, validated) == nil {
 		t.Fatal("成功后的原值变化借用旧校验")
@@ -95,8 +95,8 @@ func TestSemanticDocumentSessionDetachesCallerValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := cloneRuntimeSemanticPlanDocumentRaw(ledger.BatchDocuments[0])
-	original := cloneRuntimeSemanticPlanDocumentRaw(document)
+	document := genCloneRuntimeSemanticPlanDocument(ledger.BatchDocuments[0])
+	original := genCloneRuntimeSemanticPlanDocument(document)
 	if err := validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(document, validated); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +121,8 @@ func TestSemanticDocumentSessionKeepsCompilerOwnerFactGates(t *testing.T) {
 	uncached.documents = nil
 	for _, scenario := range []string{"valid", "missing_owner", "duplicate_owner", "wrong_owner", "unsupported_owner", "document_after_success"} {
 		t.Run(scenario, func(t *testing.T) {
-			current := cloneRuntimeSemanticPlanDocumentRaw(document)
-			facts := cloneRuntimeSemanticPlanningLedgerRaw(ledger).Feasibilities
+			current := genCloneRuntimeSemanticPlanDocument(document)
+			facts := genCloneRuntimeSemanticPlanningLedger(ledger).Feasibilities
 			switch scenario {
 			case "missing_owner":
 				facts = nil
@@ -228,7 +228,7 @@ func FuzzSemanticDocumentSessionMatchesFullValidation(f *testing.F) {
 		if err := validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(original, validated); err != nil {
 			t.Fatal(err)
 		}
-		document := cloneRuntimeSemanticPlanDocumentRaw(original)
+		document := genCloneRuntimeSemanticPlanDocument(original)
 		switch mode % 5 {
 		case 0:
 			document.Proposals[0].DeclarationRef = value

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 type fakeSkillHubRunner struct {
@@ -102,7 +102,7 @@ func TestListSkillHubSkillsSkipsNilRunner(t *testing.T) {
 	}
 }
 
-func skillHubRunnerSkillIDs(items []workorchmanagementcontract.Skill) []string {
+func skillHubRunnerSkillIDs(items []workorchdefinitioncontract.Skill) []string {
 	ret := make([]string, 0, len(items))
 	for _, item := range items {
 		ret = append(ret, item.ID)

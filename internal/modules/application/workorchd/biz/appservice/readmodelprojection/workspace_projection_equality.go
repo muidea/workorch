@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchresultcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 // Identity equality helpers compare ordered typed projection facts by stable
@@ -232,11 +232,11 @@ func memoryRecallEqual(a, b projectioncontract.MemoryRecallTrace) bool {
 		strings.TrimSpace(a.EvidenceRef) == strings.TrimSpace(b.EvidenceRef)
 }
 
-func recallSelectionEvidenceEqual(a, b *workorchmemorycontract.RecallSelectionEvidence) bool {
+func recallSelectionEvidenceEqual(a, b *workorchgovernancecontract.RecallSelectionEvidence) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return workorchmemorycontract.SameRecallSelectionEvidence(*a, *b)
+	return workorchgovernancecontract.SameRecallSelectionEvidence(*a, *b)
 }
 
 func llmUsageIdentitiesEqual(a, b []projectioncontract.LLMUsageTrace) bool {
@@ -375,7 +375,7 @@ func autoGovernanceEqual(a, b *projectioncontract.AutoGovernanceSummary) bool {
 		strings.TrimSpace(a.OccurredAt) == strings.TrimSpace(b.OccurredAt)
 }
 
-func doDAssessmentEqual(a, b *workorchresultcontract.DoDAssessment) bool {
+func doDAssessmentEqual(a, b *workorchruntimecontract.DoDAssessment) bool {
 	if a == nil && b == nil {
 		return true
 	}
@@ -393,7 +393,7 @@ func doDAssessmentEqual(a, b *workorchresultcontract.DoDAssessment) bool {
 		doDCoverageEqual(a.DeliverableCoverage, b.DeliverableCoverage)
 }
 
-func doDAssessmentItemsEqual(a, b []workorchresultcontract.DoDAssessmentItem) bool {
+func doDAssessmentItemsEqual(a, b []workorchruntimecontract.DoDAssessmentItem) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -410,7 +410,7 @@ func doDAssessmentItemsEqual(a, b []workorchresultcontract.DoDAssessmentItem) bo
 	return true
 }
 
-func doDCoverageEqual(a, b *workorchresultcontract.DoDCoverage) bool {
+func doDCoverageEqual(a, b *workorchruntimecontract.DoDCoverage) bool {
 	if a == nil && b == nil {
 		return true
 	}
@@ -441,7 +441,7 @@ func doDCoverageEqual(a, b *workorchresultcontract.DoDCoverage) bool {
 	return true
 }
 
-func resultSummaryEqual(a, b *workorchresultcontract.ResultSummary) bool {
+func resultSummaryEqual(a, b *workorchruntimecontract.ResultSummary) bool {
 	if a == nil && b == nil {
 		return true
 	}
@@ -472,7 +472,7 @@ func artifactIDSliceEqual(a, b []common.ArtifactID) bool {
 	return true
 }
 
-func memorySelectionScoresEqual(a, b []workorchmemorycontract.RecallSelectionScore) bool {
+func memorySelectionScoresEqual(a, b []workorchgovernancecontract.RecallSelectionScore) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -486,7 +486,7 @@ func memorySelectionScoresEqual(a, b []workorchmemorycontract.RecallSelectionSco
 	return true
 }
 
-func memoryHitsEqual(a, b []workorchmemorycontract.RecallHit) bool {
+func memoryHitsEqual(a, b []workorchgovernancecontract.RecallHit) bool {
 	if len(a) != len(b) {
 		return false
 	}

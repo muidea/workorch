@@ -3,7 +3,7 @@ package readmodelports
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -27,8 +27,8 @@ func WorkspaceSnapshotProjection(snapshot readmodelcore.WorkspaceSnapshotState) 
 		TaskDecompositions:      projectioncontract.CloneTaskDecompositions(snapshot.TaskDecompositions),
 		TaskPlans:               projectioncontract.CloneTaskPlans(snapshot.TaskPlans),
 		ExecutionSections:       projectioncontract.CloneExecutionSections(snapshot.ExecutionSections),
-		Goals:                   workorchmanagementcontract.CloneGoals(snapshot.Goals),
-		DoDs:                    workorchmanagementcontract.CloneDoDs(snapshot.DoDs),
+		Goals:                   workorchdefinitioncontract.CloneGoals(snapshot.Goals),
+		DoDs:                    workorchdefinitioncontract.CloneDoDs(snapshot.DoDs),
 		Runs:                    appmodelcore.ProjectRuns(snapshot.Runs),
 		Results:                 projectioncontract.CloneResults(snapshot.Results),
 		Artifacts:               projectioncontract.CloneArtifacts(snapshot.Artifacts),

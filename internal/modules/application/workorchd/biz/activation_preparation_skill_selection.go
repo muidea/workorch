@@ -11,7 +11,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/skillselection"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // PreparationSkillSelectionObservation is restricted source/selection material,
@@ -33,7 +33,7 @@ type PreparationSkillSelectionObservation struct {
 	Global             contextregistryports.SkillHubPreparationCatalog
 	Workspace          contextregistryports.SkillHubPreparationCatalog
 	Selection          skillselection.TypedSelection
-	SelectedSkills     []workorchmanagementcontract.Skill
+	SelectedSkills     []workorchdefinitioncontract.Skill
 	StartedAt          time.Time
 	CompletedAt        time.Time
 	FailureCode        string
@@ -106,7 +106,7 @@ func (b *Biz) observePreparationSkillSelection(ctx context.Context, command work
 	if err != nil {
 		return fail("workspace_skillhub_observation_failed", err)
 	}
-	catalog := make([]workorchmanagementcontract.Skill, 0, len(value.Registry.Catalog.Skills)+len(value.Global.Skills)+len(value.Workspace.Skills))
+	catalog := make([]workorchdefinitioncontract.Skill, 0, len(value.Registry.Catalog.Skills)+len(value.Global.Skills)+len(value.Workspace.Skills))
 	for _, item := range value.Registry.Catalog.Skills {
 		catalog = append(catalog, contextregistrycore.MapRepositorySkill(item))
 	}
@@ -118,7 +118,7 @@ func (b *Biz) observePreparationSkillSelection(ctx context.Context, command work
 	}
 	// AutoSelectTyped checked full-catalog uniqueness. Materialize every match
 	// in exact selection order; missing rows are errors, never silently skipped.
-	byID := make(map[string]workorchmanagementcontract.Skill, len(catalog))
+	byID := make(map[string]workorchdefinitioncontract.Skill, len(catalog))
 	for _, item := range catalog {
 		byID[item.ID] = item
 	}
@@ -144,7 +144,7 @@ func (b *Biz) observePreparationSkillSelection(ctx context.Context, command work
 	return value, nil
 }
 
-func clonePreparationSelectedSkill(item workorchmanagementcontract.Skill) workorchmanagementcontract.Skill {
+func clonePreparationSelectedSkill(item workorchdefinitioncontract.Skill) workorchdefinitioncontract.Skill {
 	item.TriggerRules = slices.Clone(item.TriggerRules)
 	item.ReferenceRefs = slices.Clone(item.ReferenceRefs)
 	item.RequiredToolKinds = slices.Clone(item.RequiredToolKinds)

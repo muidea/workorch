@@ -6,17 +6,16 @@ import (
 	"sync"
 	"testing"
 
+	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -283,11 +282,11 @@ func (fakeRunSnapshotArtifactContinuationReader) ListByRun(context.Context, comm
 type fakeRunSnapshotEventReader struct {
 	mu      sync.Mutex
 	calls   int
-	queries []workorchquerycontract.EventRecordQuery
+	queries []workorchprojectioncontract.EventRecordQuery
 	records []*eventstreammodel.EventRecord
 }
 
-func (f *fakeRunSnapshotEventReader) List(_ context.Context, query workorchquerycontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+func (f *fakeRunSnapshotEventReader) List(_ context.Context, query workorchprojectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
 	f.mu.Lock()
 	f.calls++
 	f.queries = append(f.queries, query)
@@ -323,12 +322,12 @@ func (f *fakeRunSnapshotEventReader) List(_ context.Context, query workorchquery
 
 type fakeRunSnapshotMemoryRecallReader struct{}
 
-func (fakeRunSnapshotMemoryRecallReader) List(context.Context, workorchquerycontract.MemoryRecallTraceQuery) ([]*memorymodel.MemoryRecallTrace, error) {
+func (fakeRunSnapshotMemoryRecallReader) List(context.Context, workorchprojectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
 	return nil, nil
 }
 
 type fakeRunSnapshotMCPCapabilityReader struct{}
 
-func (fakeRunSnapshotMCPCapabilityReader) List(context.Context) ([]*mcpmodel.Capability, error) {
+func (fakeRunSnapshotMCPCapabilityReader) List(context.Context) ([]*catalogmodel.Capability, error) {
 	return nil, nil
 }

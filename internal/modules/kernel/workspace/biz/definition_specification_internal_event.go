@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -17,7 +17,7 @@ import (
 type definitionSpecificationInternalEvent struct {
 	WorkspaceID             common.WorkspaceID
 	DefinitionChange        *workspaceevents.PrepareDefinitionChangeCommand
-	ObservedChangeProposal  *decisionmodel.ContractChangeProposal
+	ObservedChangeProposal  *governancemodel.ContractChangeProposal
 	ObservedChangeInputHash string
 	Authoring               *workspaceevents.SaveDefinitionAuthoringCommand
 	DeriveReserve           *workspaceevents.ReserveDefinitionDerivationCommand
@@ -125,7 +125,7 @@ func (m *Biz) submitDefinitionSpecificationInternalEvent(ctx context.Context, ev
 	if err := event.validate(); err != nil {
 		return definitionSpecificationTransition{}, err
 	}
-	var changeProposal *decisionmodel.ContractChangeProposal
+	var changeProposal *governancemodel.ContractChangeProposal
 	if event.DefinitionChange != nil {
 		proposal, err := m.observeDefinitionChangeProposal(ctx, *event.DefinitionChange)
 		if err != nil {

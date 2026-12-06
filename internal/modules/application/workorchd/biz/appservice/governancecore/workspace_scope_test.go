@@ -4,13 +4,12 @@ import (
 	"errors"
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func TestEnsureApprovalWorkspaceScope(t *testing.T) {
-	item := &approvalmodel.Approval{WorkspaceID: "ws-001"}
+	item := &governancemodel.Approval{WorkspaceID: "ws-001"}
 	if err := EnsureApprovalWorkspaceScope("", item); err != nil {
 		t.Fatalf("unscoped approval err = %v", err)
 	}
@@ -26,7 +25,7 @@ func TestEnsureApprovalWorkspaceScope(t *testing.T) {
 }
 
 func TestEnsureDecisionTicketWorkspaceScope(t *testing.T) {
-	item := &decisionmodel.Ticket{WorkspaceID: "ws-001"}
+	item := &governancemodel.Ticket{WorkspaceID: "ws-001"}
 	if err := EnsureDecisionTicketWorkspaceScope("", item); err != nil {
 		t.Fatalf("unscoped decision err = %v", err)
 	}

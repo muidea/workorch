@@ -21,16 +21,19 @@ func historicalEffectPurposeFixture() EvidenceFact {
 
 func TestHistoricalEffectPurposeDoesNotPromotePostimageToCurrent(t *testing.T) {
 	fact := historicalEffectPurposeFixture()
-	original := cloneEvidenceFactRaw(fact)
+	original := genCloneEvidenceFact(fact)
 	current := CloneRuntimeOwnerRevisionSet(&fact.ApplicabilityDependencies.OwnerRevisionSet)
 	current.Entries[0].Revision = "second-actual-postimage"
 	*current = current.WithHash()
+	digest := StableRuntimeOwnerRevisionSetPoolDigest(*current)
+	pool := []RuntimeOwnerRevisionSetPoolEntry{{Digest: digest, RevisionSet: *current}}
+	idx := 0
 	observation := RuntimeEvidenceApplicabilityObservation{Request: RuntimeEvidenceApplicabilityRequest{
-		SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2"}, CurrentDependencies: current}
+		SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2"}, DependenciesPoolIndex: &idx, DependenciesDigest: digest}
 	observations := []RuntimeEvidenceApplicabilityObservation{observation}
-	if !RuntimeEvidenceIsHistoricalEffect(fact) || !RuntimeEvidenceHasStaleApplicability(fact, observations, "2") ||
-		RuntimeEvidenceHasFreshApplicability(fact, observations, "2", "") ||
-		!RuntimeEvidenceHasFreshProofApplicability(fact, observations, "2", "") {
+	if !RuntimeEvidenceIsHistoricalEffect(fact) || !RuntimeEvidenceHasStaleApplicability(fact, pool, observations, "2") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "2", "") ||
+		!RuntimeEvidenceHasFreshProofApplicability(fact, pool, observations, "2", "") {
 		t.Fatal("historical behavior eligibility altered original resource currentness")
 	}
 	if RuntimeHistoricalEffectsHaveCurrentAcceptanceProof([]EvidenceFact{fact}) {
@@ -53,9 +56,9 @@ func TestHistoricalEffectPurposeDoesNotPromotePostimageToCurrent(t *testing.T) {
 	if json.Unmarshal(body, &reload) != nil || !reflect.DeepEqual(reload, fact) || !RuntimeEvidenceIsHistoricalEffect(reload) || !reflect.DeepEqual(fact, original) {
 		t.Fatal("purpose reload changed historical input/postcondition")
 	}
-	legacy := cloneEvidenceFactRaw(fact)
+	legacy := genCloneEvidenceFact(fact)
 	legacy.ApplicabilityDependencies = &RuntimeEvidenceApplicabilityDependencies{ProtocolRef: RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: fact.ApplicabilityDependencies.OwnerRevisionSet}
-	if RuntimeEvidenceIsHistoricalEffect(legacy) || RuntimeEvidenceHasFreshProofApplicability(legacy, nil, "2", "") {
+	if RuntimeEvidenceIsHistoricalEffect(legacy) || RuntimeEvidenceHasFreshProofApplicability(legacy, nil, nil, "2", "") {
 		t.Fatal("old receipt was silently upgraded or stale credit restored")
 	}
 }
@@ -64,7 +67,7 @@ func TestHistoricalEffectPurposeRejectsWrongOwnerKindProtocolAndSource(t *testin
 	fact := historicalEffectPurposeFixture()
 	for _, name := range []string{"owner", "kind", "purpose", "contract", "protocol", "reads", "definition", "hash", "evidence_kind"} {
 		t.Run(name, func(t *testing.T) {
-			changed := cloneEvidenceFactRaw(fact)
+			changed := genCloneEvidenceFact(fact)
 			value := changed.ApplicabilityDependencies
 			switch name {
 			case "owner":

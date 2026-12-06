@@ -3,31 +3,29 @@ package readmodelcore
 import (
 	"context"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type AutoGovernanceTraceReader interface {
-	List(context.Context, workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error)
+	List(context.Context, workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error)
 }
 
 type DecisionTicketReader interface {
-	Get(context.Context, common.TicketID) (*decisionmodel.Ticket, error)
-	List(context.Context) ([]*decisionmodel.Ticket, error)
-	ListByRunID(context.Context, common.RunID) ([]*decisionmodel.Ticket, error)
-	ListByWorkspaceID(context.Context, common.WorkspaceID) ([]*decisionmodel.Ticket, error)
+	Get(context.Context, common.TicketID) (*governancemodel.Ticket, error)
+	List(context.Context) ([]*governancemodel.Ticket, error)
+	ListByRunID(context.Context, common.RunID) ([]*governancemodel.Ticket, error)
+	ListByWorkspaceID(context.Context, common.WorkspaceID) ([]*governancemodel.Ticket, error)
 }
 
 type DecisionResolutionReader interface {
-	GetByTicketID(context.Context, common.TicketID) (*decisionmodel.Resolution, error)
+	GetByTicketID(context.Context, common.TicketID) (*governancemodel.Resolution, error)
 }
 
 type ApprovalReader interface {
-	Get(context.Context, common.ApprovalID) (*approvalmodel.Approval, error)
-	List(context.Context) ([]*approvalmodel.Approval, error)
-	ListByRunID(context.Context, common.RunID) ([]*approvalmodel.Approval, error)
-	ListByWorkspaceID(context.Context, common.WorkspaceID) ([]*approvalmodel.Approval, error)
+	Get(context.Context, common.ApprovalID) (*governancemodel.Approval, error)
+	List(context.Context) ([]*governancemodel.Approval, error)
+	ListByRunID(context.Context, common.RunID) ([]*governancemodel.Approval, error)
+	ListByWorkspaceID(context.Context, common.WorkspaceID) ([]*governancemodel.Approval, error)
 }

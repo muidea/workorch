@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
-	"github.com/muidea/workorch/internal/pkg/workorchconfigurationcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchruntimepolicy"
 )
 
@@ -27,7 +27,7 @@ func repositoryConfiguration(cfg workorchconfig.Config) workorchconfig.Repositor
 	}
 }
 
-func runtimeConfiguration(cfg workorchconfig.Config) workorchconfigurationcontract.RuntimeConfiguration {
+func runtimeConfiguration(cfg workorchconfig.Config) workorchprojectioncontract.RuntimeConfiguration {
 	policy := workorchruntimepolicy.NormalizeRuntimePolicy(workorchruntimepolicy.RuntimePolicy{
 		MaxRuntimeRepairAttempts:                     cfg.Runtime.MaxRuntimeRepairAttempts,
 		MaxProviderRetryAttempts:                     cfg.Runtime.MaxProviderRetryAttempts,
@@ -36,7 +36,7 @@ func runtimeConfiguration(cfg workorchconfig.Config) workorchconfigurationcontra
 		MaxRepeatedContractViolationSignature:        cfg.Runtime.MaxRepeatedContractViolationSignature,
 		MaxConsecutiveContractViolationNoShapeChange: cfg.Runtime.MaxConsecutiveContractViolationNoShapeChange,
 	})
-	return workorchconfigurationcontract.RuntimeConfiguration{
+	return workorchprojectioncontract.RuntimeConfiguration{
 		DefaultSoulID:                                strings.TrimSpace(cfg.Runtime.DefaultSoulID),
 		MaxRuntimeRepairAttempts:                     policy.MaxRuntimeRepairAttempts,
 		MaxProviderRetryAttempts:                     policy.MaxProviderRetryAttempts,
@@ -50,14 +50,14 @@ func runtimeConfiguration(cfg workorchconfig.Config) workorchconfigurationcontra
 	}
 }
 
-func governanceConfiguration(cfg workorchconfig.Config) workorchconfigurationcontract.GovernanceConfiguration {
-	return workorchconfigurationcontract.GovernanceConfiguration{
-		AutoTicket: workorchconfigurationcontract.GovernanceAutoTicketConfiguration{
+func governanceConfiguration(cfg workorchconfig.Config) workorchprojectioncontract.GovernanceConfiguration {
+	return workorchprojectioncontract.GovernanceConfiguration{
+		AutoTicket: workorchprojectioncontract.GovernanceAutoTicketConfiguration{
 			Enabled:       isEnabled(cfg.Governance.AutoTicket.Enabled),
 			MinConfidence: cfg.Governance.AutoTicket.MinConfidence,
 			MaxPerRun:     cfg.Governance.AutoTicket.MaxPerRun,
 		},
-		AutoApproval: workorchconfigurationcontract.GovernanceAutoApprovalConfiguration{
+		AutoApproval: workorchprojectioncontract.GovernanceAutoApprovalConfiguration{
 			Enabled:             isEnabled(cfg.Governance.AutoApproval.Enabled),
 			MinConfidence:       cfg.Governance.AutoApproval.MinConfidence,
 			MaxPerRun:           cfg.Governance.AutoApproval.MaxPerRun,

@@ -39,7 +39,7 @@ func mutateWorkScopeSession(r *RuntimeImplementationWorkScopeRequest, s *Runtime
 	case 10:
 		r.RequestID = value
 	case 11:
-		s.Focuses = append(s.Focuses, cloneRuntimeDefinitionFocusRaw(s.Focuses[0]))
+		s.Focuses = append(s.Focuses, genCloneRuntimeDefinitionFocus(s.Focuses[0]))
 	case 12:
 		s.Seed.CoverageItems = nil
 	}

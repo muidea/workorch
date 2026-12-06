@@ -42,15 +42,12 @@ func TestPreparationPureCompilationBoundary(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"time": true, "errors": true,
-		"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract":                   true,
+		"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract":                   true,
 		"github.com/muidea/workorch/internal/pkg/bootstrapcompiler":                            true,
 		"github.com/muidea/workorch/internal/pkg/runtimeprojection":                            true,
 		"github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/preparationcompiler": true,
-		"github.com/muidea/workorch/internal/modules/blocks/soul/pkg/models":                   true,
-		"github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models":            true,
-		"github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models":                 true,
-		"github.com/muidea/workorch/internal/pkg/workorchskillcontract":                        true,
-		"github.com/muidea/workorch/internal/pkg/workorchmemorycontract":                       true,
+		"github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models":                true,
+		"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract":                   true,
 		"github.com/muidea/workorch/internal/pkg/memoryselection":                              true,
 		"github.com/muidea/workorch/internal/pkg/definitionconfiguration":                      true,
 		"github.com/muidea/workorch/internal/pkg/runtimeprofiledecode":                         true,

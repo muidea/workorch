@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
 )
 
 func TestReplayPersistedEventStreamReadsEveryBoundedPage(t *testing.T) {
@@ -23,7 +22,7 @@ func TestReplayPersistedEventStreamReadsEveryBoundedPage(t *testing.T) {
 	state := &serverState{
 		config: Config{Backend: "memory"},
 		applicationOperations: applicationOperations{runOperations: runOperations{
-			listEventRecords: func(_ context.Context, _, _ string, query workorchquerycontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
+			listEventRecords: func(_ context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 				pageCalls++
 				start := 0
 				if query.CursorAfterID != "" {

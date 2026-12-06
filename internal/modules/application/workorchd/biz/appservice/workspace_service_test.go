@@ -16,7 +16,7 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestCreateWorkspaceWithSessionReturnsInvalidArgumentWhenSessionMissing(t *testing.T) {
@@ -28,7 +28,7 @@ func TestCreateWorkspaceWithSessionReturnsInvalidArgumentWhenSessionMissing(t *t
 func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-git-init",
 		Name:     "git init template",
 		DoDItems: []string{"git repo available"},
@@ -43,7 +43,7 @@ func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "git initialized workspace",
 		TemplateID: "template-git-init",
 	})
@@ -61,7 +61,7 @@ func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing
 func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-managed-config",
 		Name:     "managed config template",
 		DoDItems: []string{"managed config available"},
@@ -85,7 +85,7 @@ func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "managed config workspace",
 		TemplateID: "template-managed-config",
 	})
@@ -106,7 +106,7 @@ func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing
 func TestCreateWorkspaceWithTemplateCopiesTemplateStagePolicies(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-stage-policy",
 		Name:     "stage policy template",
 		DoDItems: []string{"stage policy available"},
@@ -142,7 +142,7 @@ func TestCreateWorkspaceWithTemplateCopiesTemplateStagePolicies(t *testing.T) {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "stage policy workspace",
 		TemplateID: "template-stage-policy",
 	})
@@ -197,7 +197,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
 	for _, id := range []string{"soul-template-default", "soul-template-planning", "soul-template-execution"} {
-		if _, err := CreateSoulWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.SoulMutation{
+		if _, err := CreateSoulWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.SoulMutation{
 			ID:     id,
 			Name:   id,
 			SoulMD: "test soul",
@@ -205,7 +205,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 			t.Fatalf("CreateSoulWithBackend %s: %v", id, err)
 		}
 	}
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:            "template-code-agent",
 		Name:          "code agent",
 		DefaultSoulID: "soul-template-default",
@@ -227,7 +227,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:                "software workspace",
 		DeliverableDirectory: "workspaces/software",
 		TemplateID:           "template-code-agent",
@@ -263,7 +263,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-policy-refresh",
 		Name:     "policy refresh template",
 		DoDItems: []string{"evidence is available"},
@@ -279,7 +279,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 	}); err != nil {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
-	workspace, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{
+	workspace, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:                "template policy refresh workspace",
 		DeliverableDirectory: "workspaces/template-policy-refresh",
 		TemplateID:           "template-policy-refresh",
@@ -291,7 +291,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 		t.Fatalf("created workspace contextHints = %+v, want v1", workspace.ContextHints)
 	}
 
-	if _, err := UpdateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, "template-policy-refresh", workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := UpdateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, "template-policy-refresh", workorchdefinitioncontract.WorkspaceTemplate{
 		Name:     "policy refresh template updated",
 		DoDItems: []string{"evidence is available"},
 		ContextHints: map[string]any{
@@ -449,7 +449,6 @@ func TestCreateWorkspaceWithBackendCreatesExplicitDeliverableDirectory(t *testin
 	for _, dir := range []string{
 		filepath.Join(dataRoot, "internal", "workspaces", item.ID, "runs"),
 		filepath.Join(dataRoot, "internal", "workspaces", item.ID, "artifacts"),
-		filepath.Join(dataRoot, "internal", "workspaces", item.ID, "events"),
 		filepath.Join(dataRoot, "internal", "workspaces", item.ID, "llm-calls"),
 		filepath.Join(dataRoot, "internal", "workspaces", item.ID, "indexes"),
 	} {
@@ -473,7 +472,7 @@ func TestWorkspaceSetupDefersPrivateDirectoriesUntilFirstOwnerWrite(t *testing.T
 	}
 	workspaceID := common.WorkspaceID(item.ID)
 	workspaceRoot := filepath.Join(dataRoot, "internal", "workspaces", item.ID)
-	for _, dir := range []string{"runs", "artifacts", "events", "llm-calls", "indexes"} {
+	for _, dir := range []string{"runs", "artifacts", "llm-calls", "indexes"} {
 		if _, err := os.Stat(filepath.Join(workspaceRoot, dir)); !os.IsNotExist(err) {
 			t.Fatalf("owner-private directory %q stat err = %v, want absent before owner write", dir, err)
 		}
@@ -599,7 +598,7 @@ func TestDeleteWorkspaceWithBackendRetiresWorkspaceAndPreservesDeliverableByDefa
 func TestDeleteWorkspaceWithBackendPurgesWorkspaceData(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
 		ID:   "template-purge-runtime",
 		Name: "purge Runtime workspace",
 		ContextHints: map[string]any{
@@ -621,7 +620,7 @@ func TestDeleteWorkspaceWithBackendPurgesWorkspaceData(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
-	created, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchmanagementcontract.WorkspaceCreateRequest{Title: "purge workspace", TemplateID: "template-purge-runtime"})
+	created, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{Title: "purge workspace", TemplateID: "template-purge-runtime"})
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
@@ -631,8 +630,8 @@ func TestDeleteWorkspaceWithBackendPurgesWorkspaceData(t *testing.T) {
 	if _, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, created.ID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("ReadWorkspaceWithBackend err = %v, want not found", err)
 	}
-	if info, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", created.ID)); err != nil || !info.IsDir() {
-		t.Fatalf("workspace tombstone/journal root = %v/%v, want retained directory", info, err)
+	if _, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", created.ID)); !os.IsNotExist(err) {
+		t.Fatalf("workspace root stat err = %v, want not exist", err)
 	}
 	if _, err := os.Stat(created.DeliverableDirectory); !os.IsNotExist(err) {
 		t.Fatalf("workspace deliverable root stat err = %v, want not exist", err)

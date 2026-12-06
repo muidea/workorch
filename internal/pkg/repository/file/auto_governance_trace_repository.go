@@ -4,54 +4,47 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync"
 
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/repository"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type AutoGovernanceTraceRepository struct {
-	mu   sync.RWMutex
-	path string
+	table *FileMapTable[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace, governancemodel.AutoGovernanceTrace]
 }
 
 func NewAutoGovernanceTraceRepository(path string) *AutoGovernanceTraceRepository {
-	return &AutoGovernanceTraceRepository{path: path}
+	return &AutoGovernanceTraceRepository{
+		table: NewFileMapTable(path, repository.IdentityEntityCodec(
+			func(item governancemodel.AutoGovernanceTrace) common.AutoGovernanceTraceID { return item.ID },
+			func(item governancemodel.AutoGovernanceTrace) governancemodel.AutoGovernanceTrace {
+				return *repository.CloneAutoGovernanceTrace(&item)
+			},
+			0o644,
+		)),
+	}
 }
 
 func (r *AutoGovernanceTraceRepository) Create(_ context.Context, item *governancemodel.AutoGovernanceTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" || strings.TrimSpace(item.ItemType) == "" || strings.TrimSpace(item.ItemID) == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	items, err := loadMap[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace](r.path)
-	if err != nil {
-		return err
-	}
-	if _, ok := items[item.ID]; ok {
-		return common.ErrConflict
-	}
-	items[item.ID] = *cloneAutoGovernanceTrace(item)
-	return saveMap(r.path, items)
+	return r.table.Create(*item)
 }
 
 func (r *AutoGovernanceTraceRepository) Upsert(_ context.Context, item *governancemodel.AutoGovernanceTrace) error {
 	if item == nil || item.ID == "" || item.WorkspaceID == "" || item.RunID == "" || strings.TrimSpace(item.ItemType) == "" || strings.TrimSpace(item.ItemID) == "" {
 		return common.ErrInvalidArgument
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	items, err := loadMap[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace](r.path)
-	if err != nil {
-		return err
-	}
-	if existing, ok := items[item.ID]; ok && !sameAutoGovernanceTraceIdentity(&existing, item) {
-		return common.ErrConflict
-	}
-	items[item.ID] = *cloneAutoGovernanceTrace(item)
-	return saveMap(r.path, items)
+	return r.table.Mutate(func(items map[common.AutoGovernanceTraceID]governancemodel.AutoGovernanceTrace) error {
+		if existing, ok := items[item.ID]; ok && !sameAutoGovernanceTraceIdentity(&existing, item) {
+			return common.ErrConflict
+		}
+		items[item.ID] = *repository.CloneAutoGovernanceTrace(item)
+		return nil
+	})
 }
 
 func sameAutoGovernanceTraceIdentity(left *governancemodel.AutoGovernanceTrace, right *governancemodel.AutoGovernanceTrace) bool {
@@ -65,32 +58,27 @@ func sameAutoGovernanceTraceIdentity(left *governancemodel.AutoGovernanceTrace, 
 }
 
 func (r *AutoGovernanceTraceRepository) Get(_ context.Context, id common.AutoGovernanceTraceID) (*governancemodel.AutoGovernanceTrace, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	items, err := loadMap[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace](r.path)
+	item, ok, err := r.table.Get(id)
 	if err != nil {
 		return nil, err
 	}
-	item, ok := items[id]
 	if !ok {
 		return nil, common.ErrNotFound
 	}
-	return cloneAutoGovernanceTrace(&item), nil
+	return &item, nil
 }
 
-func (r *AutoGovernanceTraceRepository) List(_ context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	items, err := loadMap[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace](r.path)
+func (r *AutoGovernanceTraceRepository) List(_ context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+	items, err := r.table.List(func(item governancemodel.AutoGovernanceTrace) bool {
+		return autoGovernanceTraceMatches(&item, query)
+	})
 	if err != nil {
 		return nil, err
 	}
 	ret := make([]*governancemodel.AutoGovernanceTrace, 0, len(items))
-	for _, item := range items {
-		if !autoGovernanceTraceMatches(&item, query) {
-			continue
-		}
-		ret = append(ret, cloneAutoGovernanceTrace(&item))
+	for i := range items {
+		item := items[i]
+		ret = append(ret, &item)
 	}
 	sortAutoGovernanceTraces(ret)
 	if query.Limit > 0 && len(ret) > query.Limit {
@@ -100,21 +88,10 @@ func (r *AutoGovernanceTraceRepository) List(_ context.Context, query workorchqu
 }
 
 func (r *AutoGovernanceTraceRepository) Delete(_ context.Context, id common.AutoGovernanceTraceID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return deleteMapItem[common.AutoGovernanceTraceID, governancemodel.AutoGovernanceTrace](r.path, id)
+	return r.table.Delete(id)
 }
 
-func cloneAutoGovernanceTrace(item *governancemodel.AutoGovernanceTrace) *governancemodel.AutoGovernanceTrace {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.EvidenceRefs = append([]string(nil), item.EvidenceRefs...)
-	return &cloned
-}
-
-func autoGovernanceTraceMatches(item *governancemodel.AutoGovernanceTrace, query workorchquerycontract.AutoGovernanceTraceQuery) bool {
+func autoGovernanceTraceMatches(item *governancemodel.AutoGovernanceTrace, query workorchprojectioncontract.AutoGovernanceTraceQuery) bool {
 	if item == nil {
 		return false
 	}

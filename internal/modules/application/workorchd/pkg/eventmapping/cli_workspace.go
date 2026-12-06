@@ -11,9 +11,9 @@ import (
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/soulbinding"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
-	"github.com/muidea/workorch/internal/pkg/workorchmemorycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -108,7 +108,7 @@ func WorkspaceViewModelProjection(item workorchdevents.CLIWorkspaceViewModelInfo
 	return projectioncontract.WorkspaceViewModel{WorkspaceID: string(item.WorkspaceID), State: item.State, PromptMode: item.PromptMode, Revision: item.Revision, StreamGeneration: item.StreamGeneration, GlobalRevision: item.GlobalRevision, WorkspaceRevision: item.WorkspaceRevision, SourceEventRevision: item.SourceEventRevision, ProjectedSourceRevision: item.ProjectedSourceRevision, UpdatedAt: item.UpdatedAt, RebuiltAt: item.RebuiltAt, Degraded: item.Degraded, StaleReason: item.StaleReason, Error: item.Error, FailedWorkspaceIds: slices.Clone(item.FailedWorkspaceIds), DegradedSince: item.DegradedSince, Sections: sections}, nil
 }
 
-func TemplateDTO(item workorchmanagementcontract.WorkspaceTemplate) (workorchdevents.CLITemplateInfo, error) {
+func TemplateDTO(item workorchdefinitioncontract.WorkspaceTemplate) (workorchdevents.CLITemplateInfo, error) {
 	hints, err := workorcheventpayload.FromMap(item.ContextHints)
 	if err != nil {
 		return workorchdevents.CLITemplateInfo{}, err
@@ -120,7 +120,7 @@ func TemplateDTO(item workorchmanagementcontract.WorkspaceTemplate) (workorchdev
 	return workorchdevents.CLITemplateInfo{ID: item.ID, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: append([]string(nil), item.DoDItems...), DefaultSoulID: common.SoulID(item.DefaultSoulID), SoulBindings: cliSoulBindingsFromStringMap(item.SoulBindings), ContextHints: hints, EvidencePolicies: policies}, nil
 }
 
-func TemplateDTOs(items []workorchmanagementcontract.WorkspaceTemplate) ([]workorchdevents.CLITemplateInfo, error) {
+func TemplateDTOs(items []workorchdefinitioncontract.WorkspaceTemplate) ([]workorchdevents.CLITemplateInfo, error) {
 	if items == nil {
 		return nil, nil
 	}
@@ -135,18 +135,18 @@ func TemplateDTOs(items []workorchmanagementcontract.WorkspaceTemplate) ([]worko
 	return ret, nil
 }
 
-func TemplateManagement(item workorchdevents.CLITemplateInfo) (workorchmanagementcontract.WorkspaceTemplate, error) {
+func TemplateManagement(item workorchdevents.CLITemplateInfo) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 	if err := soulbinding.Validate(item.SoulBindings); err != nil {
-		return workorchmanagementcontract.WorkspaceTemplate{}, err
+		return workorchdefinitioncontract.WorkspaceTemplate{}, err
 	}
-	return workorchmanagementcontract.WorkspaceTemplate{ID: item.ID, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: append([]string(nil), item.DoDItems...), DefaultSoulID: string(item.DefaultSoulID), SoulBindings: soulbinding.StringMap(item.SoulBindings), ContextHints: item.ContextHints.Map(), EvidencePolicies: workorcheventpayload.MapSlice(item.EvidencePolicies)}, nil
+	return workorchdefinitioncontract.WorkspaceTemplate{ID: item.ID, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: append([]string(nil), item.DoDItems...), DefaultSoulID: string(item.DefaultSoulID), SoulBindings: soulbinding.StringMap(item.SoulBindings), ContextHints: item.ContextHints.Map(), EvidencePolicies: workorcheventpayload.MapSlice(item.EvidencePolicies)}, nil
 }
 
-func TemplateManagements(items []workorchdevents.CLITemplateInfo) ([]workorchmanagementcontract.WorkspaceTemplate, error) {
+func TemplateManagements(items []workorchdevents.CLITemplateInfo) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
 	if items == nil {
 		return nil, nil
 	}
-	ret := make([]workorchmanagementcontract.WorkspaceTemplate, 0, len(items))
+	ret := make([]workorchdefinitioncontract.WorkspaceTemplate, 0, len(items))
 	for _, item := range items {
 		template, err := TemplateManagement(item)
 		if err != nil {
@@ -208,7 +208,7 @@ func SnapshotDTO(item projectioncontract.WorkspaceSnapshot) (workorchdevents.CLI
 		DisplayOutcome: projectioncontract.CloneWorkspaceDisplayOutcome(item.DisplayOutcome), GovernanceDisplay: item.GovernanceDisplay, ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic), TaskProgress: progress, RunHeartbeat: item.RunHeartbeat, ConvergenceStatus: projectioncontract.CloneConvergenceStatus(item.ConvergenceStatus),
 		RunCommand: projectioncontract.CloneRunCommandStatus(item.RunCommand), ContextBundle: contextBundleDTO(item.ContextBundle), CoverageSummary: coverageSummary, GapBaseline: gap, AuthorityDiagnostics: projectioncontract.CloneGapDiagnostics(item.AuthorityDiagnostics),
 		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance), TaskDecompositions: decompositions, TaskPlans: plans, ExecutionSections: projectioncontract.CloneExecutionSections(item.ExecutionSections),
-		Goals: workorchmanagementcontract.CloneGoals(item.Goals), DoDs: workorchmanagementcontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
+		Goals: workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
 		Results: projectioncontract.CloneResults(item.Results), Artifacts: artifacts, ArtifactContinuations: continuations,
 		Patches: patches, MemoryRecallTraces: memoryRecallTraceDTOs(item.MemoryRecallTraces), WebSources: projectioncontract.CloneWebSourceTraces(item.WebSources),
 		LLMContextBudgets: projectioncontract.CloneLLMContextBudgetTraces(item.LLMContextBudgets), LLMContextBudgetSummary: item.LLMContextBudgetSummary,
@@ -231,7 +231,7 @@ func SnapshotPort(item workorchdevents.CLIWorkspaceSnapshotInfo) (projectioncont
 		Workspace: workspace, ViewModel: view, Run: cloneRunProjection(item.Run), Step: stepViewProjection(item.Step), Result: cloneResultInfo(item.Result), DisplayOutcome: projectioncontract.CloneWorkspaceDisplayOutcome(item.DisplayOutcome), GovernanceDisplay: item.GovernanceDisplay, ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic), TaskProgress: taskProgressProjection(item.TaskProgress), RunHeartbeat: item.RunHeartbeat,
 		ConvergenceStatus: projectioncontract.CloneConvergenceStatus(item.ConvergenceStatus), RunCommand: projectioncontract.CloneRunCommandStatus(item.RunCommand), ContextBundle: contextBundlePort(item.ContextBundle), CoverageSummary: item.CoverageSummary.Map(), GapBaseline: gapBaselineProjection(item.GapBaseline), AuthorityDiagnostics: projectioncontract.CloneGapDiagnostics(item.AuthorityDiagnostics),
 		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance), TaskDecompositions: taskDecompositionProjections(item.TaskDecompositions), TaskPlans: taskPlanProjections(item.TaskPlans), ExecutionSections: projectioncontract.CloneExecutionSections(item.ExecutionSections),
-		Goals: workorchmanagementcontract.CloneGoals(item.Goals), DoDs: workorchmanagementcontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
+		Goals: workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
 		Results: projectioncontract.CloneResults(item.Results), Artifacts: artifactProjections(item.Artifacts), ArtifactContinuations: artifactContinuationProjections(item.ArtifactContinuations),
 		Patches: patchProjections(item.Patches), MemoryRecallTraces: memoryRecallTraceProjections(item.MemoryRecallTraces), WebSources: projectioncontract.CloneWebSourceTraces(item.WebSources),
 		LLMContextBudgets: projectioncontract.CloneLLMContextBudgetTraces(item.LLMContextBudgets), LLMContextBudgetSummary: item.LLMContextBudgetSummary,
@@ -332,9 +332,9 @@ func memoryRecallTraceDTOs(items []projectioncontract.MemoryRecallTrace) []worko
 	}
 	ret := make([]workorchdevents.CLIMemoryRecallTraceInfo, 0, len(items))
 	for _, item := range items {
-		quotas := make([]workorchmemorycontract.TypeQuotaEntry, 0, len(item.TypeQuota))
+		quotas := make([]workorchgovernancecontract.TypeQuotaEntry, 0, len(item.TypeQuota))
 		for key, value := range item.TypeQuota {
-			quotas = append(quotas, workorchmemorycontract.TypeQuotaEntry{Type: key, Quota: value})
+			quotas = append(quotas, workorchgovernancecontract.TypeQuotaEntry{Type: key, Quota: value})
 		}
 		sort.Slice(quotas, func(i, j int) bool { return quotas[i].Type < quotas[j].Type })
 		ret = append(ret, workorchdevents.CLIMemoryRecallTraceInfo{
@@ -345,7 +345,7 @@ func memoryRecallTraceDTOs(items []projectioncontract.MemoryRecallTrace) []worko
 			RefreshSource: item.RefreshSource, SelectionPolicyVersion: item.SelectionPolicyVersion,
 			CandidateMemoryIDs: memoryIDsFromStrings(item.CandidateMemoryIDs), SelectedMemoryIDs: memoryIDsFromStrings(item.SelectedMemoryIDs), ExcludedMemoryIDs: memoryIDsFromStrings(item.ExcludedMemoryIDs),
 			TypeQuota: quotas, SelectionScores: slices.Clone(item.SelectionScores), RetrievedMemoryIDs: memoryIDsFromStrings(item.RetrievedMemoryIDs), RetrievedMemoryHits: slices.Clone(item.RetrievedMemoryHits),
-			ContextBudget: item.ContextBudget, SemanticRecall: workorchmemorycontract.CloneRecallSelectionEvidence(item.SemanticRecall), FallbackFrom: item.FallbackFrom,
+			ContextBudget: item.ContextBudget, SemanticRecall: workorchgovernancecontract.CloneRecallSelectionEvidence(item.SemanticRecall), FallbackFrom: item.FallbackFrom,
 			Reason: item.Reason, OccurredAt: item.OccurredAt, EvidenceRef: item.EvidenceRef,
 		})
 	}
@@ -373,7 +373,7 @@ func memoryRecallTraceProjections(items []workorchdevents.CLIMemoryRecallTraceIn
 			RefreshSource: item.RefreshSource, SelectionPolicyVersion: item.SelectionPolicyVersion,
 			CandidateMemoryIDs: memoryIDStrings(item.CandidateMemoryIDs), SelectedMemoryIDs: memoryIDStrings(item.SelectedMemoryIDs), ExcludedMemoryIDs: memoryIDStrings(item.ExcludedMemoryIDs),
 			TypeQuota: quotas, SelectionScores: slices.Clone(item.SelectionScores), RetrievedMemoryIDs: memoryIDStrings(item.RetrievedMemoryIDs), RetrievedMemoryHits: slices.Clone(item.RetrievedMemoryHits),
-			ContextBudget: item.ContextBudget, SemanticRecall: workorchmemorycontract.CloneRecallSelectionEvidence(item.SemanticRecall), FallbackFrom: item.FallbackFrom,
+			ContextBudget: item.ContextBudget, SemanticRecall: workorchgovernancecontract.CloneRecallSelectionEvidence(item.SemanticRecall), FallbackFrom: item.FallbackFrom,
 			Reason: item.Reason, OccurredAt: item.OccurredAt, EvidenceRef: item.EvidenceRef,
 		})
 	}

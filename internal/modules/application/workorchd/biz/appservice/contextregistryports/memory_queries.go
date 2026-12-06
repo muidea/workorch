@@ -5,9 +5,9 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerreadports"
-	memorymodel "github.com/muidea/workorch/internal/modules/blocks/memory/pkg/models"
+	memorymodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func ReadMemoryItem(ctx context.Context, hub magicevent.Hub, memoryID string) (*memorymodel.MemoryItem, error) {
@@ -18,6 +18,6 @@ func ListMemoryByWorkspace(ctx context.Context, hub magicevent.Hub, workspaceID 
 	return ownerreadports.ListMemoryItemsByWorkspaceOwnerCommand(ctx, hub, common.WorkspaceID(workspaceID))
 }
 
-func SearchMemory(ctx context.Context, hub magicevent.Hub, query workorchquerycontract.MemorySearchQuery) ([]*memorymodel.MemoryItem, error) {
+func SearchMemory(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.MemorySearchQuery) ([]*memorymodel.MemoryItem, error) {
 	return ownerreadports.SearchMemoryByOwnerCommand(ctx, hub, query)
 }

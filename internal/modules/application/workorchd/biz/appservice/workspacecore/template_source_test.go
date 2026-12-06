@@ -4,11 +4,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 func TestNormalizeTemplatePreservesExactOrderedDoDSourceInventory(t *testing.T) {
-	input := workorchmanagementcontract.WorkspaceTemplate{ID: "project", Name: "project", DoDItems: []string{
+	input := workorchdefinitioncontract.WorkspaceTemplate{ID: "project", Name: "project", DoDItems: []string{
 		"build/test 通过；无法执行时保留原诊断", "# 原文标题\n- 原文条目", "保留重复", "保留重复",
 	}, ContextHints: map[string]any{"templateProofBindings": map[string]any{"protocolRef": "workorch.template-source-proof/v1"}}}
 	want := append([]string(nil), input.DoDItems...)

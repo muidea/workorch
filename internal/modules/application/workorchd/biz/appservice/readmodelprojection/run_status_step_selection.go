@@ -1,9 +1,8 @@
 package readmodelprojection
 
 import (
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -11,7 +10,7 @@ import (
 
 // source: run_step_governance_blockers.go
 
-func blockingDecisionRunStatusStep(run *runmodel.Run, decisions []*decisionmodel.Ticket, byID map[common.StepID]*runmodel.Step) *runmodel.Step {
+func blockingDecisionRunStatusStep(run *runmodel.Run, decisions []*governancemodel.Ticket, byID map[common.StepID]*runmodel.Step) *runmodel.Step {
 	if run == nil || run.BlockingTicketID == "" {
 		return nil
 	}
@@ -25,7 +24,7 @@ func blockingDecisionRunStatusStep(run *runmodel.Run, decisions []*decisionmodel
 	return nil
 }
 
-func blockingApprovalRunStatusStep(run *runmodel.Run, approvals []*approvalmodel.Approval, byID map[common.StepID]*runmodel.Step) *runmodel.Step {
+func blockingApprovalRunStatusStep(run *runmodel.Run, approvals []*governancemodel.Approval, byID map[common.StepID]*runmodel.Step) *runmodel.Step {
 	if run == nil || run.BlockingApprovalID == "" {
 		return nil
 	}
@@ -41,7 +40,7 @@ func blockingApprovalRunStatusStep(run *runmodel.Run, approvals []*approvalmodel
 
 // source: run_step_selection.go
 
-func currentRunStatusStep(run *runmodel.Run, steps []*runmodel.Step, checkpoints []*runmodel.RuntimeCheckpoint, decisions []*decisionmodel.Ticket, approvals []*approvalmodel.Approval) *runmodel.Step {
+func currentRunStatusStep(run *runmodel.Run, steps []*runmodel.Step, checkpoints []*runmodel.RuntimeCheckpoint, decisions []*governancemodel.Ticket, approvals []*governancemodel.Approval) *runmodel.Step {
 	if len(steps) == 0 {
 		return nil
 	}

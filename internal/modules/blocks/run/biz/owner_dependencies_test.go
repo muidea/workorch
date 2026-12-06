@@ -46,18 +46,6 @@ func (r runBizTestBoundCheckpoints) RunOwnerRepositoryBinding() repository.RunOw
 	return r.binding
 }
 
-type runBizTestPurger struct {
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (p runBizTestPurger) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return p.binding
-}
-
-func (runBizTestPurger) PurgeWorkspaceResources(context.Context, runmodel.WorkspaceRetirementFence) (repository.RunWorkspaceResourcePurgeReceipt, error) {
-	return repository.RunWorkspaceResourcePurgeReceipt{}, common.ErrInvalidArgument
-}
-
 func runBizTestDependencies(
 	runs repository.RunRepository,
 	steps repository.StepRepository,
@@ -76,7 +64,6 @@ func runBizTestDependencies(
 		runBizTestBoundRuns{RunRepository: runs, binding: binding},
 		runBizTestBoundSteps{StepRepository: steps, binding: binding},
 		runBizTestBoundCheckpoints{RuntimeCheckpointRepository: checkpoints, binding: binding},
-		runBizTestPurger{binding: binding},
 	)
 	if err != nil {
 		panic(err)

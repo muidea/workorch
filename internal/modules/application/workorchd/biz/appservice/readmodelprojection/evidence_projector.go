@@ -5,18 +5,18 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 // evidenceProjector is a typed, stateless read-only facade table.
 type evidenceProjector struct {
-	PageResults           func([]*resultmodel.Result, workorchquerycontract.RunResourcePageQuery) readmodelcore.ResultPage
-	PagePatches           func([]*runtimeevidencemodel.Patch, workorchquerycontract.RunResourcePageQuery) readmodelcore.PatchPage
-	PageValidationResults func([]*runtimeevidencemodel.ValidationResult, workorchquerycontract.RunResourcePageQuery) readmodelcore.ValidationResultPage
-	PageArtifacts         func([]*resultmodel.Artifact, workorchquerycontract.RunResourcePageQuery) readmodelcore.ArtifactPage
-	PageToolCalls         func([]*runtimeevidencemodel.ToolCall, workorchquerycontract.RunResourcePageQuery) readmodelcore.ToolCallPage
-	PageSteps             func([]*runmodel.Step, workorchquerycontract.RunResourcePageQuery) readmodelcore.StepPage
-	PageCheckpoints       func([]*runmodel.RuntimeCheckpoint, workorchquerycontract.RunResourcePageQuery) readmodelcore.RuntimeCheckpointPage
+	PageResults           func([]*resultmodel.Result, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ResultPage
+	PagePatches           func([]*runtimeevidencemodel.Patch, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.PatchPage
+	PageValidationResults func([]*runtimeevidencemodel.ValidationResult, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ValidationResultPage
+	PageArtifacts         func([]*resultmodel.Artifact, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ArtifactPage
+	PageToolCalls         func([]*runtimeevidencemodel.ToolCall, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.ToolCallPage
+	PageSteps             func([]*runmodel.Step, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.StepPage
+	PageCheckpoints       func([]*runmodel.RuntimeCheckpoint, workorchprojectioncontract.RunResourcePageQuery) readmodelcore.RuntimeCheckpointPage
 }
 
 // EvidenceProjection returns the one typed application-facing evidence page

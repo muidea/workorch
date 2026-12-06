@@ -3,7 +3,7 @@ package workspace
 import (
 	"slices"
 
-	"github.com/muidea/workorch/internal/pkg/workorchskillcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 )
 
 const PreparationSkillReferencesVersion = "workorch-preparation-skill-reference-compilation/v1"
@@ -34,13 +34,13 @@ func CompilePreparationSkillReferences(s PreparationSkillSelectionCompilation, e
 	for _, selected := range s.Selected {
 		for _, ref := range selected.Content.ReferenceRefs {
 			e := PreparationSelectedSkillReference{SkillID: selected.Content.ID, Ref: ref, State: "sources_incomplete"}
-			if selected.Provenance.Source == workorchskillcontract.SourceWorkOrchRegistry {
+			if selected.Provenance.Source == workorchgovernancecontract.SourceWorkOrchRegistry {
 				// Registry content has no owner-defined filesystem root. Never
 				// guess the Workspace, process cwd or SkillHub counterpart.
 				e.State = "source_unresolved"
-			} else if selected.Provenance.Source == workorchskillcontract.SourceSkillHub {
+			} else if selected.Provenance.Source == workorchgovernancecontract.SourceSkillHub {
 				facts := effects.Global
-				if selected.Provenance.Scope == workorchskillcontract.ScopeWorkspace {
+				if selected.Provenance.Scope == workorchgovernancecontract.ScopeWorkspace {
 					facts = effects.Project
 				}
 				if facts != nil && facts.Installed != nil {

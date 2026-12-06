@@ -9,13 +9,9 @@ import (
 	"testing"
 	"time"
 
-	governancebiz "github.com/muidea/workorch/internal/modules/kernel/governance/biz"
-
 	magicevent "github.com/muidea/magicCommon/event"
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
-	decisionmodel "github.com/muidea/workorch/internal/modules/blocks/decision/pkg/models"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/events"
-	governancemodule "github.com/muidea/workorch/internal/modules/kernel/governance"
+	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
+	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
@@ -29,10 +25,9 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	"github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
 )
 
 func mustAppserviceEventPayload(t *testing.T, input map[string]any) workorcheventpayload.Payload {
@@ -65,7 +60,7 @@ func mustAppserviceGovernancePayload(t *testing.T, input map[string]any) workorc
 // runtimeTestTemplate seals the same explicit policy required by production
 // activation. Test fixtures may add their own contracts, but must not rely on a
 // removed implicit acceptance-slice default.
-func runtimeTestTemplate(template workorchmanagementcontract.WorkspaceTemplate) workorchmanagementcontract.WorkspaceTemplate {
+func runtimeTestTemplate(template workorchdefinitioncontract.WorkspaceTemplate) workorchdefinitioncontract.WorkspaceTemplate {
 	if template.ContextHints == nil {
 		template.ContextHints = map[string]any{}
 	}
@@ -82,14 +77,14 @@ func runtimeTestTemplate(template workorchmanagementcontract.WorkspaceTemplate) 
 
 func runtimeTestContextHints(t *testing.T) workorcheventpayload.Payload {
 	t.Helper()
-	payload, err := workorcheventpayload.FromMap(runtimeTestTemplate(workorchmanagementcontract.WorkspaceTemplate{ContextHints: map[string]any{}}).ContextHints)
+	payload, err := workorcheventpayload.FromMap(runtimeTestTemplate(workorchdefinitioncontract.WorkspaceTemplate{ContextHints: map[string]any{}}).ContextHints)
 	if err != nil {
 		t.Fatalf("Runtime test context hints: %v", err)
 	}
 	return payload
 }
 
-func createRuntimeTestTemplateWithBackend(ctx context.Context, backend string, dataRoot string, template workorchmanagementcontract.WorkspaceTemplate) (workorchmanagementcontract.WorkspaceTemplate, error) {
+func createRuntimeTestTemplateWithBackend(ctx context.Context, backend string, dataRoot string, template workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 	return CreateWorkspaceTemplateWithBackend(ctx, backend, dataRoot, runtimeTestTemplate(template))
 }
 
@@ -140,26 +135,12 @@ func completeAppserviceTestExports(value any) bootstrap.Exports {
 	return bootstrap.Exports{Infrastructure: infrastructure}
 }
 
-func startFocusedGovernanceModule(t *testing.T, exports bootstrap.Exports, rawHub magicevent.Hub) {
-	t.Helper()
-	module := governancemodule.New()
-	if err := module.Configure(governancebiz.EventDependencies{
-		AutoGovernanceTraces: memory.NewAutoGovernanceTraceRepository(),
-		EventHub:             rawHub,
-		LoadConfig: func() (workorchconfig.Config, error) {
-			return workorchconfig.Config{}, nil
-		},
-	}); err != nil {
-		t.Fatalf("configure focused governance module: %v", err)
-	}
-	if err := module.Start(); err != nil {
-		t.Fatalf("start focused governance module: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := module.Stop(context.Background()); err != nil {
-			t.Errorf("stop focused governance module: %v", err)
-		}
-	})
+func disabledGovernanceTestConfig() (workorchconfig.Config, error) {
+	cfg := workorchconfig.Config{}
+	disabled := false
+	cfg.Governance.AutoTicket.Enabled = &disabled
+	cfg.Governance.AutoApproval.Enabled = &disabled
+	return cfg, nil
 }
 
 func testRuntimeExports(runtime *bootstrap.Runtime) testkit.Exports {
@@ -291,7 +272,7 @@ func createWorkspaceWithIDWithSession(ctx context.Context, session *runtimecore.
 	// or activates a Runtime appmodelcore.Run; production must not regain an implicit
 	// acceptance-slice default for this fixture convenience.
 	templateID := "runtime-test-policy-" + string(id)
-	template := workorchmanagementcontract.WorkspaceTemplate{
+	template := workorchdefinitioncontract.WorkspaceTemplate{
 		ID:   templateID,
 		Name: "Runtime test acceptance policy",
 		ContextHints: map[string]any{
@@ -598,7 +579,7 @@ func prepareDecisionRun(t *testing.T, dataRoot string, workspaceID string, runID
 	}); err != nil {
 		t.Fatalf("Create decision step: %v", err)
 	}
-	if err := exports.Repositories.Tickets.Create(ctx, &decisionmodel.Ticket{
+	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 		ID: ticketID, WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), StepID: stepID,
 		Reason: "test decision gate", DecisionKind: "provide_missing_info", Question: "provide test decision input",
 		Context: mustAppserviceGovernancePayload(t, map[string]any{"requiredFields": []any{"input"}}), State: common.DecisionTicketStateOpen,
@@ -656,7 +637,7 @@ func prepareApprovalRun(t *testing.T, dataRoot string, workspaceID string, runID
 	}); err != nil {
 		t.Fatalf("Create approval step: %v", err)
 	}
-	if err := exports.Repositories.Approvals.Create(ctx, &approvalmodel.Approval{ID: approvalID, WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), StepID: stepID, Reason: "test approval gate", State: common.ApprovalStatePending}); err != nil {
+	if err := exports.Repositories.Approvals.Create(ctx, &governancemodel.Approval{ID: approvalID, WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), StepID: stepID, Reason: "test approval gate", State: common.ApprovalStatePending}); err != nil {
 		t.Fatalf("CreateApproval: %v", err)
 	}
 	// See prepareDecisionRun: this is a read-model fixture, not an authority

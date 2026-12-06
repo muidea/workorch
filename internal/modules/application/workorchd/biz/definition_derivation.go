@@ -13,7 +13,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
 	workorchevents "github.com/muidea/workorch/internal/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
 // DeriveDefinitionAcceptance 仅处理派生阶段；结果仍需规格审查与用户确认。
@@ -25,7 +25,7 @@ func (b *Biz) deriveDefinitionAcceptance(ctx context.Context, id common.Workspac
 	return b.deriveDefinitionAcceptanceBound(ctx, id, inputHash, nil)
 }
 
-func (b *Biz) deriveDefinitionAcceptanceBound(ctx context.Context, id common.WorkspaceID, inputHash string, expected *workorchmanagementcontract.DefinitionAuthoringCompile) (workspace.DefinitionDerivedAcceptance, error) {
+func (b *Biz) deriveDefinitionAcceptanceBound(ctx context.Context, id common.WorkspaceID, inputHash string, expected *workorchdefinitioncontract.DefinitionAuthoringCompile) (workspace.DefinitionDerivedAcceptance, error) {
 	ctx, release, err := b.authoringTasks.accept(ctx)
 	if err != nil {
 		return workspace.DefinitionDerivedAcceptance{}, err

@@ -41,9 +41,9 @@ func validateRuntimeWorkDefinitionSourcesInSession(seed RuntimeDefinitionSeed, f
 	}
 	if session != nil {
 		session.workDefinitions = append(session.workDefinitions, runtimeWorkDefinitionValidationEntry{
-			seed:     cloneRuntimeDefinitionSeedRaw(seed),
-			focuses:  cloneRuntimeStateRawSlice(focuses, cloneRuntimeDefinitionFocusRaw),
-			profiles: cloneRuntimeStateRawSlice(profiles, cloneRuntimeProfileContractRaw),
+			seed:     genCloneRuntimeDefinitionSeed(seed),
+			focuses:  cloneRuntimeStateRawSlice(focuses, genCloneRuntimeDefinitionFocus),
+			profiles: cloneRuntimeStateRawSlice(profiles, genCloneRuntimeProfileContract),
 		})
 	}
 	return nil
@@ -75,9 +75,9 @@ func validateRuntimeWorkScopeInSession(r RuntimeImplementationWorkScopeRequest, 
 	}
 	raw := sources
 	raw.InputRevision = sources.InputRevision.Clone()
-	raw.Seed = cloneRuntimeDefinitionSeedRaw(sources.Seed)
-	raw.Focuses = cloneRuntimeStateRawSlice(sources.Focuses, cloneRuntimeDefinitionFocusRaw)
-	raw.Profiles = cloneRuntimeStateRawSlice(sources.Profiles, cloneRuntimeProfileContractRaw)
+	raw.Seed = genCloneRuntimeDefinitionSeed(sources.Seed)
+	raw.Focuses = cloneRuntimeStateRawSlice(sources.Focuses, genCloneRuntimeDefinitionFocus)
+	raw.Profiles = cloneRuntimeStateRawSlice(sources.Profiles, genCloneRuntimeProfileContract)
 	raw.ManifestBinding.Manifest.TargetRefs = slices.Clone(sources.ManifestBinding.Manifest.TargetRefs)
 	raw.ManifestBinding.Observation.Dependencies = slices.Clone(sources.ManifestBinding.Observation.Dependencies)
 	session.workScopes = append(session.workScopes, runtimeWorkScopeValidationEntry{raw: raw, request: expected.Clone()})

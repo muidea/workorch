@@ -5,33 +5,35 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	applicationcommon "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/common"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-type eventstreamSourceCaptureHub struct {
-	magicevent.Hub
-	source      string
-	destination string
+type stubEventStreamOwnerReadView struct {
+	workorchprojectioncontract.EventStreamReadView
+	called  bool
+	queries []workorchprojectioncontract.EventRecordQuery
 }
 
-func (h *eventstreamSourceCaptureHub) Send(event magicevent.Event) magicevent.Result {
-	h.source = event.Source()
-	h.destination = event.Destination()
-	result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
-	result.Set(eventstreamevents.ListEventsResult{}, nil)
-	return result
+func (s *stubEventStreamOwnerReadView) ListEvents(_ context.Context, query workorchprojectioncontract.EventRecordQuery) ([]workorchprojectioncontract.Record, error) {
+	s.called = true
+	s.queries = append(s.queries, query)
+	return []workorchprojectioncontract.Record{{ID: common.EventRecordID("evt-1")}}, nil
 }
 
-func TestListEventRecordsUsesCanonicalApplicationOwnerSource(t *testing.T) {
-	base := magicevent.NewHub(4)
-	t.Cleanup(func() { base.Terminate(context.Background()) })
-	hub := &eventstreamSourceCaptureHub{Hub: base}
-	if _, err := ListEventRecordsByOwnerCommand(context.Background(), hub, workorchquerycontract.EventRecordQuery{}); err != nil {
+func TestListEventRecordsUsesDisplayReadView(t *testing.T) {
+	hub := magicevent.NewHub(4)
+	t.Cleanup(func() { hub.Terminate(context.Background()) })
+	stub := &stubEventStreamOwnerReadView{}
+	workorchdeps.RegisterEventStreamReadView(hub, stub)
+	t.Cleanup(func() { workorchdeps.UnregisterEventStreamReadView(hub) })
+
+	items, err := ListEventRecordsByOwnerCommand(context.Background(), hub, workorchprojectioncontract.EventRecordQuery{WorkspaceID: "ws-1"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if hub.source != applicationcommon.ModuleID || hub.destination != eventstreamevents.CommandDestination {
-		t.Fatalf("Eventstream query source/destination = %q/%q", hub.source, hub.destination)
+	if !stub.called || len(items) != 1 || items[0].ID != "evt-1" {
+		t.Fatalf("read view called=%v items=%+v", stub.called, items)
 	}
 }

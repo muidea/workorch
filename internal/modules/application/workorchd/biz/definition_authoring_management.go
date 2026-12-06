@@ -10,19 +10,19 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/workorchmanagementcontract"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
 
-func (b *Biz) SaveDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID, request workorchmanagementcontract.DefinitionAuthoringSave) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+func (b *Biz) SaveDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID, request workorchdefinitioncontract.DefinitionAuthoringSave) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 	if strings.TrimSpace(request.TemplateID) == "" {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
 	}
 	view, err := b.QueryDefinitionAuthoring(ctx, workspaceevents.QueryDefinitionAuthoringCommand{WorkspaceID: id})
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	if view.WorkspaceRevision != request.ExpectedWorkspaceRevision && view.Record == nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrConflict
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrConflict
 	}
 	input := workspace.DefinitionAuthoringInput{
 		Version: workspace.DefinitionAuthoringInputVersionCurrent, WorkspaceID: id,
@@ -33,11 +33,11 @@ func (b *Biz) SaveDefinitionAuthoringView(ctx context.Context, id common.Workspa
 	if request.DeliverableDirectory != nil {
 		value := strings.TrimSpace(*request.DeliverableDirectory)
 		if value == "" {
-			return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
+			return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
 		}
 		layout, err := workspacecore.ResolveDirectoryLayout("memory", "", string(id), value)
 		if err != nil {
-			return workorchmanagementcontract.DefinitionAuthoringView{}, err
+			return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 		}
 		value = layout.DeliverableDirectory
 		directory = &value
@@ -49,62 +49,62 @@ func (b *Biz) SaveDefinitionAuthoringView(ctx context.Context, id common.Workspa
 		}
 	} else {
 		if request.ExpectedInputHash != "" {
-			return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrConflict
+			return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrConflict
 		}
 
 	}
 	if input.Validate() != nil || input.Revision == 0 {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrInvalidArgument
 	}
 	saved, err := b.SaveDefinitionAuthoring(ctx, workspaceevents.SaveDefinitionAuthoringCommand{RequestID: request.RequestID, ExpectedInputHash: request.ExpectedInputHash, Input: input, ExpectedWorkspaceRevision: request.ExpectedWorkspaceRevision, DeliverableDirectory: directory})
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	// 原回执可供 owner 重放，但不能将被后续修订替代的保存冒充当前成功。
 	if saved.Receipt.InputHash != saved.Record.InputHash || saved.Receipt.TemplateSnapshotHash != saved.Record.TemplateSnapshotHash {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrConflict
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrConflict
 	}
 	current, err := b.QueryDefinitionAuthoring(ctx, workspaceevents.QueryDefinitionAuthoringCommand{WorkspaceID: id})
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	if current.Record == nil || current.Record.InputHash != saved.Receipt.InputHash || current.Record.TemplateSnapshotHash != saved.Receipt.TemplateSnapshotHash || current.WorkspaceRevision < saved.Receipt.WorkspaceRevision {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, common.ErrConflict
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, common.ErrConflict
 	}
 	return definitionAuthoringView(current)
 }
 
-func (b *Biz) DeriveDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+func (b *Biz) DeriveDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 	if _, err := b.DeriveDefinitionAcceptance(ctx, id); err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	return b.ReadDefinitionAuthoringView(ctx, id)
 }
 
-func (b *Biz) CompileDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+func (b *Biz) CompileDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 	if _, err := b.CompileAuthoringSpecification(ctx, id); err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	return b.ReadDefinitionAuthoringView(ctx, id)
 }
 
-func (b *Biz) ConfirmDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID, request workorchmanagementcontract.DefinitionAuthoringConfirm) (workorchmanagementcontract.DefinitionAuthoringView, error) {
+func (b *Biz) ConfirmDefinitionAuthoringView(ctx context.Context, id common.WorkspaceID, request workorchdefinitioncontract.DefinitionAuthoringConfirm) (workorchdefinitioncontract.DefinitionAuthoringView, error) {
 	command := workspaceevents.ConfirmDefinitionAuthoringCommand{
 		WorkspaceID: id, InputHash: request.InputHash, DerivationPermitID: request.DerivationPermitID,
 		ProposalHash: request.ProposalHash, SpecificationHash: request.SpecificationHash,
 		ExpectedWorkspaceRevision: request.ExpectedWorkspaceRevision,
 	}
 	if _, err := b.ConfirmAndAdmitDefinitionAuthoring(ctx, command); err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringView{}, err
 	}
 	return b.ReadDefinitionAuthoringView(ctx, id)
 }
 
-func (b *Biz) ReadDefinitionAuthoringPreparationDiagnosticView(ctx context.Context, id common.WorkspaceID, diagnosticID string) (workorchmanagementcontract.DefinitionAuthoringPreparationDiagnosticView, error) {
+func (b *Biz) ReadDefinitionAuthoringPreparationDiagnosticView(ctx context.Context, id common.WorkspaceID, diagnosticID string) (workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView, error) {
 	command := workspaceevents.QueryPreparationDiagnosticCommand{WorkspaceID: id, DiagnosticID: diagnosticID}
 	queried, err := b.QueryPreparationDiagnostic(ctx, command)
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringPreparationDiagnosticView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{}, err
 	}
 	metadata := authoringPreparationDiagnosticMetadata(queried.Diagnostic, false)
 	// Current 只是可变展示提示，不属于诊断身份。
@@ -116,26 +116,26 @@ func (b *Biz) ReadDefinitionAuthoringPreparationDiagnosticView(ctx context.Conte
 			}
 		}
 	}
-	raw := workorchmanagementcontract.DefinitionAuthoringPreparationDiagnosticView{DefinitionAuthoringPreparationDiagnosticMetadata: metadata}
+	raw := workorchdefinitioncontract.DefinitionAuthoringPreparationDiagnosticView{DefinitionAuthoringPreparationDiagnosticMetadata: metadata}
 	if queried.Diagnostic.CauseSaved {
 		raw.CauseBase64 = base64.StdEncoding.EncodeToString(queried.Diagnostic.Cause)
 	}
 	return raw, nil
 }
 
-func (b *Biz) ReadDefinitionAuthoringDiagnosticView(ctx context.Context, id common.WorkspaceID, permit string) (workorchmanagementcontract.DefinitionAuthoringDiagnosticView, error) {
+func (b *Biz) ReadDefinitionAuthoringDiagnosticView(ctx context.Context, id common.WorkspaceID, permit string) (workorchdefinitioncontract.DefinitionAuthoringDiagnosticView, error) {
 	command := workspaceevents.QueryAuthoringDiagnosticCommand{WorkspaceID: id, PermitID: permit}
 	result, err := b.QueryAuthoringDiagnostic(ctx, command)
 	if err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringDiagnosticView{}, err
+		return workorchdefinitioncontract.DefinitionAuthoringDiagnosticView{}, err
 	}
 	if err := result.ValidateFor(command); err != nil {
-		return workorchmanagementcontract.DefinitionAuthoringDiagnosticView{}, common.ErrConflict
+		return workorchdefinitioncontract.DefinitionAuthoringDiagnosticView{}, common.ErrConflict
 	}
 	d := result.Diagnostic
 	payload := ""
 	if d.PayloadSaved {
 		payload = base64.StdEncoding.EncodeToString(d.Payload)
 	}
-	return workorchmanagementcontract.DefinitionAuthoringDiagnosticView{WorkspaceID: string(result.WorkspaceID), PermitID: result.PermitID, Phase: string(result.Phase), FailureCode: result.FailureCode, ParseError: d.ParseError, ParseErrorSHA256: d.ParseErrorSHA256, ParseErrorBytes: d.ParseErrorBytes, ParseErrorSaved: d.ParseErrorSaved, PayloadBase64: payload, PayloadSHA256: d.PayloadSHA256, PayloadBytes: d.PayloadBytes, PayloadSaved: d.PayloadSaved, NotSavedReason: d.NotSavedReason, ProviderCode: d.ProviderCode, ProviderFailureClass: d.ProviderFailureClass, ProviderDocument: authoringProviderObservationView(d.ProviderDocument), ProviderWire: authoringProviderObservationView(d.ProviderWire), ProviderCause: authoringProviderObservationView(d.ProviderCause)}, nil
+	return workorchdefinitioncontract.DefinitionAuthoringDiagnosticView{WorkspaceID: string(result.WorkspaceID), PermitID: result.PermitID, Phase: string(result.Phase), FailureCode: result.FailureCode, ParseError: d.ParseError, ParseErrorSHA256: d.ParseErrorSHA256, ParseErrorBytes: d.ParseErrorBytes, ParseErrorSaved: d.ParseErrorSaved, PayloadBase64: payload, PayloadSHA256: d.PayloadSHA256, PayloadBytes: d.PayloadBytes, PayloadSaved: d.PayloadSaved, NotSavedReason: d.NotSavedReason, ProviderCode: d.ProviderCode, ProviderFailureClass: d.ProviderFailureClass, ProviderDocument: authoringProviderObservationView(d.ProviderDocument), ProviderWire: authoringProviderObservationView(d.ProviderWire), ProviderCause: authoringProviderObservationView(d.ProviderCause)}, nil
 }

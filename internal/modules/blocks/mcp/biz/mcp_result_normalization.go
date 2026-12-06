@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	blockcommon "github.com/muidea/workorch/internal/modules/blocks/mcp/pkg/common"
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 

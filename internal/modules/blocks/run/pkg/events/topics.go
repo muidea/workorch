@@ -38,15 +38,9 @@ const (
 	TopicRunCommandRuntimeStateRecordReadiness = "/run/command/runtime-state-record-readiness"
 	TopicRunCommandRuntimeLifecycle            = "/run/command/runtime-lifecycle"
 	TopicRunCommandRuntimeStateRecord          = "/run/command/runtime-state-record"
-	TopicRunCommandGetStep                     = "/run/command/get-step"
-	TopicRunCommandListStepsByRun              = "/run/command/list-steps-by-run"
-	TopicRunCommandListStepSummariesByRun      = "/run/command/list-step-summaries-by-run"
-	TopicRunCommandGetRuntimeCheckpoint        = "/run/command/get-runtime-checkpoint"
-	TopicRunCommandListCheckpointsByRun        = "/run/command/list-runtime-checkpoints-by-run"
 	TopicRunCommandStoreRuntimeStateRecord     = "/run/command/store-runtime-state-record"
 	TopicRunCommandPrepareWorkspaceRetirement  = "/run/command/prepare-workspace-retirement"
 	TopicRunCommandFinalizeWorkspaceRetirement = "/run/command/finalize-workspace-retirement"
-	TopicRunCommandPurgeWorkspace              = "/run/command/purge-workspace"
 
 	// RUNTIME-SMO owner-local lifecycle commands. External inputs never carry a
 	// target RunState; only Run Biz may transition SM-1.

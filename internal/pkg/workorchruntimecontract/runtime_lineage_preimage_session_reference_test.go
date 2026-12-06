@@ -599,7 +599,7 @@ func referenceLineagePreimageDeriveRuntimeAssessmentAdjudication(
 			result.Disposition = AssessmentDispositionRepairableGap
 			continue
 		}
-		coverageProofs, complete := deriveAssessmentCoverageProofs(dispatch, authority.Purpose, authority.Focus, binding, facts.Evidence.Accepted, observations, completed, lineage)
+		coverageProofs, complete := deriveAssessmentCoverageProofs(dispatch, authority.Purpose, authority.Focus, binding, facts.Evidence.Accepted, facts.EvidenceApplicabilityDependencyPool, observations, completed, lineage)
 		if authority.Purpose == RuntimeAssessmentPurposeDefinitionProof {
 			if !reflect.DeepEqual(lineageSources.Facts, facts) {
 				return RuntimeAssessmentAdjudication{}, fmt.Errorf("lineage assertion facts differ from assessment source")

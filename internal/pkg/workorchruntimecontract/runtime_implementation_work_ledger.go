@@ -176,11 +176,11 @@ func (r RuntimeImplementationWorkRound) Clone() RuntimeImplementationWorkRound {
 func (b RuntimeImplementationWorkingBinding) Clone() RuntimeImplementationWorkingBinding {
 	b.IntentBinding = b.IntentBinding.Clone()
 	b.InputRevision = b.InputRevision.Clone()
-	b.Proposals = cloneRuntimeStateRawSlice(b.Proposals, cloneRuntimeSemanticProofProposalRaw)
-	b.Feasibilities = cloneRuntimeStateRawSlice(b.Feasibilities, cloneRuntimeSemanticProofFeasibilityRaw)
+	b.Proposals = cloneRuntimeStateRawSlice(b.Proposals, genCloneRuntimeSemanticProofProposal)
+	b.Feasibilities = cloneRuntimeStateRawSlice(b.Feasibilities, genCloneRuntimeSemanticProofFeasibility)
 	b.OwnerCatalog = b.OwnerCatalog.Clone()
 	b.CatalogObservation.Dependencies = slices.Clone(b.CatalogObservation.Dependencies)
-	b.MutationInputCatalogs = cloneRuntimeStateRawSlice(b.MutationInputCatalogs, cloneRuntimeOperationAdmissibilityRaw)
+	b.MutationInputCatalogs = cloneRuntimeStateRawSlice(b.MutationInputCatalogs, genCloneRuntimeOperationAdmissibility)
 	b.ExcludedTargetRefs = slices.Clone(b.ExcludedTargetRefs)
 	return b
 }

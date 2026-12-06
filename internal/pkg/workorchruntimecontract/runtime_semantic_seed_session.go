@@ -11,6 +11,6 @@ func validateRuntimeSemanticSeedInSession(seed RuntimeDefinitionSeed, session *r
 	if err := seed.Validate(); err != nil {
 		return err
 	}
-	session.seeds = append(session.seeds, cloneRuntimeDefinitionSeedRaw(seed))
+	session.seeds = append(session.seeds, seed.CloneRaw())
 	return nil
 }

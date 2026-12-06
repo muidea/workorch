@@ -8,7 +8,6 @@ import (
 )
 
 const TopicWorkspacePreparationDiagnosticRecord = "/workspace/definition-authoring/preparation-diagnostic/record"
-const TopicWorkspacePreparationDiagnosticQuery = "/workspace/definition-authoring/preparation-diagnostic/query"
 
 // Cause 仅供 detached owner-local typed 校验。常规 JSON 回执只公开 metadata；
 // 原始 bytes 必须通过独立 scoped query 获取。

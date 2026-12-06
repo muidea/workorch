@@ -236,7 +236,7 @@ func sameGovernanceTraceIdentity(left, right *governancemodel.AutoGovernanceTrac
 	return left != nil && right != nil && left.ID == right.ID && left.WorkspaceID == right.WorkspaceID && left.RunID == right.RunID && left.StepID == right.StepID && strings.EqualFold(strings.TrimSpace(left.ItemType), strings.TrimSpace(right.ItemType)) && strings.TrimSpace(left.ItemID) == strings.TrimSpace(right.ItemID)
 }
 
-func (s *Service) submitGovernanceTraceInternalEvent(ctx context.Context, event governanceTraceInternalEvent) (*governancemodel.AutoGovernanceTrace, bool, error) {
+func (s *Biz) submitGovernanceTraceInternalEvent(ctx context.Context, event governanceTraceInternalEvent) (*governancemodel.AutoGovernanceTrace, bool, error) {
 	if s == nil || s.traces == nil {
 		return nil, false, common.ErrInvalidArgument
 	}
@@ -273,7 +273,7 @@ func (s *Service) submitGovernanceTraceInternalEvent(ctx context.Context, event 
 	return governancemodel.CloneAutoGovernanceTrace(transition.Next), true, nil
 }
 
-func (s *Service) persistEvaluatedGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace) (*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) persistEvaluatedGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace) (*governancemodel.AutoGovernanceTrace, error) {
 	if trace == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -283,7 +283,7 @@ func (s *Service) persistEvaluatedGovernanceTrace(ctx context.Context, trace *go
 	return value, err
 }
 
-func (s *Service) escalateGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, policyBlocked string) (*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) escalateGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, policyBlocked string) (*governancemodel.AutoGovernanceTrace, error) {
 	if trace == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -294,7 +294,7 @@ func (s *Service) escalateGovernanceTrace(ctx context.Context, trace *governance
 	return value, err
 }
 
-func (s *Service) startGovernanceTraceResolution(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, action string, policyMatched string, budgetAfter int, reason string) (*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) startGovernanceTraceResolution(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, action string, policyMatched string, budgetAfter int, reason string) (*governancemodel.AutoGovernanceTrace, error) {
 	if trace == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -305,7 +305,7 @@ func (s *Service) startGovernanceTraceResolution(ctx context.Context, trace *gov
 	return value, err
 }
 
-func (s *Service) blockGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, policyBlocked string, reason string) (*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) blockGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, policyBlocked string, reason string) (*governancemodel.AutoGovernanceTrace, error) {
 	if trace == nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -316,7 +316,7 @@ func (s *Service) blockGovernanceTrace(ctx context.Context, trace *governancemod
 	return value, err
 }
 
-func (s *Service) resolveGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, action string, fallbackReason string) (*governancemodel.AutoGovernanceTrace, error) {
+func (s *Biz) resolveGovernanceTrace(ctx context.Context, trace *governancemodel.AutoGovernanceTrace, action string, fallbackReason string) (*governancemodel.AutoGovernanceTrace, error) {
 	if trace == nil {
 		return nil, common.ErrInvalidArgument
 	}

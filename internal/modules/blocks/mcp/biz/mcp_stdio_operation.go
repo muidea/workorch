@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/mcpregistry/pkg/models"
+	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 )
 
 func (a *RuntimeAdapter) executeStdioOperation(ctx context.Context, request RuntimeOperationRequest, server *mcpmodel.Server, spec operationSpec) (RuntimeOperationResult, error) {

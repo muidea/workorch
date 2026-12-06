@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	approvalmodel "github.com/muidea/workorch/internal/modules/blocks/approval/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -15,7 +14,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchquerycontract"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 var errGovernanceTraceStoreUnavailable = errors.New("governance trace store unavailable")
@@ -44,7 +43,7 @@ func (r *faultingAutoGovernanceTraceRepository) Get(ctx context.Context, id comm
 	return r.inner.Get(ctx, id)
 }
 
-func (r *faultingAutoGovernanceTraceRepository) List(ctx context.Context, query workorchquerycontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
+func (r *faultingAutoGovernanceTraceRepository) List(ctx context.Context, query workorchprojectioncontract.AutoGovernanceTraceQuery) ([]*governancemodel.AutoGovernanceTrace, error) {
 	call := r.listCalls.Add(1)
 	if r.failListAt > 0 && call == r.failListAt {
 		return nil, errGovernanceTraceStoreUnavailable
@@ -57,7 +56,7 @@ func (r *faultingAutoGovernanceTraceRepository) Delete(ctx context.Context, id c
 }
 
 type governanceApprovalReliabilityFixture struct {
-	service      *Service
+	service      *Biz
 	context      context.Context
 	approvalRepo repository.ApprovalRepository
 	traceRepo    *faultingAutoGovernanceTraceRepository
@@ -93,7 +92,7 @@ func newGovernanceApprovalReliabilityFixture(t *testing.T, traceRepo *faultingAu
 		ID: runID, WorkspaceID: workspaceID, GoalID: goalID, DoDID: dodID,
 		State: common.RunStateBlockedOnApproval, BlockingApprovalID: approvalID,
 	}))
-	mustNoErr(t, approvalRepo.Create(ctx, &approvalmodel.Approval{
+	mustNoErr(t, approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID: approvalID, WorkspaceID: workspaceID, RunID: runID,
 		StepID: "run-governance-reliability/step-1", Reason: "read configuration",
 		Action: "read configuration and list files", State: common.ApprovalStatePending,
@@ -103,7 +102,7 @@ func newGovernanceApprovalReliabilityFixture(t *testing.T, traceRepo *faultingAu
 		context: ctx, approvalRepo: approvalRepo, traceRepo: traceRepo,
 		workspaceID: workspaceID, runID: runID, approvalID: approvalID,
 	}
-	fixture.service = NewService(servicePorts{
+	fixture.service = newTestGovernanceBiz(servicePorts{
 		Tickets:              memory.NewDecisionTicketRepository(),
 		Approvals:            approvalRepo,
 		Runs:                 runRepo,
@@ -211,12 +210,12 @@ func TestGovernanceKeepsApprovalTraceResolvingWhileOwnerDeliveryRecovers(t *test
 		if err != nil {
 			return err
 		}
-		item.ResolutionProposal = &approvalmodel.ResolutionProposal{
+		item.ResolutionProposal = &governancemodel.ResolutionProposal{
 			ResolutionID: "resolution-recovery-pending", TargetState: common.ApprovalStateApproved,
-			Principal: approvalmodel.ApprovalResolutionPrincipal{
-				Kind: approvalmodel.ApprovalResolutionPrincipalAutoGovernance, SubjectID: "kernel/governance",
+			Principal: governancemodel.ApprovalResolutionPrincipal{
+				Kind: governancemodel.ApprovalResolutionPrincipalAutoGovernance, SubjectID: "kernel/governance",
 			},
-			State: approvalmodel.ResolutionProposalPending,
+			State: governancemodel.ResolutionProposalPending,
 		}
 		if err := fixture.approvalRepo.Update(resolveCtx, item); err != nil {
 			return err
@@ -246,8 +245,8 @@ func TestGovernanceKeepsApprovalTraceResolvingWhileOwnerDeliveryRecovers(t *test
 		t.Fatal(err)
 	}
 	item.State = common.ApprovalStateApproved
-	item.ResolutionPrincipal = approvalmodel.ApprovalResolutionPrincipal{
-		Kind: approvalmodel.ApprovalResolutionPrincipalAutoGovernance, SubjectID: "kernel/governance",
+	item.ResolutionPrincipal = governancemodel.ApprovalResolutionPrincipal{
+		Kind: governancemodel.ApprovalResolutionPrincipalAutoGovernance, SubjectID: "kernel/governance",
 	}
 	item.EvidenceRecordedAt = "2026-08-19T00:00:00Z"
 	item.ResolutionNotificationPublishedAt = "2026-08-19T00:00:01Z"
@@ -266,7 +265,7 @@ func TestGovernanceKeepsApprovalTraceResolvingWhileOwnerDeliveryRecovers(t *test
 func TestGovernanceTraceIdentityAndBudgetAreWorkspaceScoped(t *testing.T) {
 	ctx := context.Background()
 	traces := memory.NewAutoGovernanceTraceRepository()
-	service := NewService(servicePorts{AutoGovernanceTraces: traces})
+	service := newTestGovernanceBiz(servicePorts{AutoGovernanceTraces: traces})
 	workspaceA := common.WorkspaceID("ws-governance-a")
 	workspaceB := common.WorkspaceID("ws-governance-b")
 	runID := common.RunID("run-workspace-local")

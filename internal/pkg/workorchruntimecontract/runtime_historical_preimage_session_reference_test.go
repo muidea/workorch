@@ -264,7 +264,7 @@ func referenceHistoricalAcceptanceBeforePreimageSession(sources RuntimeLineageAs
 		}
 		if matches != 1 || fact.Validation == nil || fact.OwnerRevisionSet == nil || fact.ApplicabilityDependencies == nil || RuntimeEvidenceIsHistoricalEffect(fact) || assessmentEvidenceWeak(fact) ||
 			!RuntimeValidationObservationSatisfiesCoverageProof(proof, *fact.Validation) ||
-			!RuntimeEvidenceHasFreshProofApplicability(fact, observations, dispatch.Transaction.EvidenceRevision, dispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) {
+			!RuntimeEvidenceHasFreshProofApplicability(fact, sources.Facts.EvidenceApplicabilityDependencyPool, observations, dispatch.Transaction.EvidenceRevision, dispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) {
 			return invalid()
 		}
 		var operationDispatch RuntimeDispatchRecord

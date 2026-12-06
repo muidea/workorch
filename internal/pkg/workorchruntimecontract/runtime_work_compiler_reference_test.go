@@ -60,7 +60,7 @@ func referenceWorkManifestCompiler(workspace common.WorkspaceID, run common.RunI
 		}
 		kinds = append(kinds, operation.Kind)
 	}
-	inputCatalogs := cloneRuntimeStateRawSlice(catalogs, cloneRuntimeOperationAdmissibilityRaw)
+	inputCatalogs := cloneRuntimeStateRawSlice(catalogs, genCloneRuntimeOperationAdmissibility)
 	work := RuntimeSemanticImplementationWork{RoundHash: round.Hash, Ordinal: round.Ordinal, PrecedingReceiptSetHash: round.PrecedingReceiptSetHash, PolicyHash: round.PolicyHash, Scope: round.ScopeObservation.Clone(), MutationInputCatalogs: inputCatalogs}
 	work.ExcludedTargetRefs = runtimeValidationInputMutationExclusions(policy.OwnerModuleID, RuntimeCandidateManifestOwnerFacts{OperationAdmissibilities: inputCatalogs}, RequiredOutputContract{}, nil)
 	obligation.ImplementationWork = &work

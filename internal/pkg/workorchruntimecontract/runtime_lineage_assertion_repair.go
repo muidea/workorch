@@ -433,7 +433,7 @@ func compileRuntimeBindingValidationInputReviewInSession(binding CoverageEvidenc
 		return RuntimeValidationProofRequirementBinding{}, fmt.Errorf("input review requires unique original consistent report")
 	}
 	if session != nil {
-		session.reviews = append(session.reviews, runtimeHistoricalInputReviewPreimage{binding: cloneCoverageEvidenceBindingRaw(binding), result: result.Clone()})
+		session.reviews = append(session.reviews, runtimeHistoricalInputReviewPreimage{binding: genCloneCoverageEvidenceBinding(binding), result: result.Clone()})
 	}
 	return result, nil
 }

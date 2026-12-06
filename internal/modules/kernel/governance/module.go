@@ -16,14 +16,20 @@ const ModuleID = modulecommon.ModuleID
 // Module 只桥接生命周期；Hub 与 owner 状态仍由 Biz 持有。
 type Module struct {
 	mu     sync.Mutex
-	bizPtr *governancebiz.Service
+	bizPtr *governancebiz.Biz
 }
 
 func New() *Module           { return &Module{} }
 func (m *Module) ID() string { return ModuleID }
-func (m *Module) Configure(deps governancebiz.EventDependencies) error {
+func (m *Module) Configure(deps governancebiz.Dependencies) error {
 	if m == nil || deps.AutoGovernanceTraces == nil || deps.EventHub == nil {
 		return common.ErrInvalidArgument
+	}
+	if err := deps.DecisionOwner.Validate(); err != nil {
+		return err
+	}
+	if err := deps.ApprovalOwner.Validate(); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -33,10 +39,14 @@ func (m *Module) Configure(deps governancebiz.EventDependencies) error {
 	if deps.LoadConfig == nil {
 		deps.LoadConfig = workorchconfig.Current
 	}
-	m.bizPtr = governancebiz.NewEventServiceWithDependencies(deps)
+	biz, err := governancebiz.New(deps)
+	if err != nil {
+		return err
+	}
+	m.bizPtr = biz
 	return nil
 }
-func (m *Module) owner() *governancebiz.Service {
+func (m *Module) owner() *governancebiz.Biz {
 	if m == nil {
 		return nil
 	}
