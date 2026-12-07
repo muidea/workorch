@@ -999,3 +999,67 @@ func TestRuntimeSemanticProofBatchNarrowsInapplicableOwnersAndCatalogs(t *testin
 		}
 	})
 }
+
+func TestRuntimeSemanticPlanPayloadEmptyProspectiveTargetRefsHandling(t *testing.T) {
+	// Non-prospective policy (exact_target / existing_owner_scope) treats empty
+	// prospectiveTargetRefs identically to null under strict Responses JSON Schema,
+	// whereas prospective_owner_target with [] still fails closed.
+	baseManifest := semanticContractTestManifest(t)
+
+	exactManifest := baseManifest.Clone()
+	exactManifest.AllowedTargetPolicies = []RuntimeOperationTargetPolicy{RuntimeOperationTargetPolicyExactTarget}
+	exactManifest = sealSemanticTestManifest(t, exactManifest)
+	exactPayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + exactManifest.Hash + `","definitionSeedHash":"` + exactManifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/file","operationKind":"file/write","target":{"policy":"exact_target","exactTargetRefs":["main.go"],"prospectiveTargetRefs":[]},"requiredEvidenceKinds":["state_change"],"declarationRef":"definition/dodItem/dod-001"}]}`
+	doc, err := DecodeRuntimeSemanticPlanPayloadWithManifest(exactManifest, []byte(exactPayload))
+	if err != nil {
+		t.Fatalf("expected non-prospective empty prospectiveTargetRefs to decode cleanly, got err=%v", err)
+	}
+	if len(doc.Proposals) != 1 || len(doc.Proposals[0].Target.ProspectiveTargetRefs) != 0 {
+		t.Fatalf("unexpected decoded proposal = %+v", doc.Proposals)
+	}
+
+	// Non-empty duplicate/invalid prospectiveTargetRefs must still fail closed even
+	// on a non-prospective policy.
+	badNonProspectivePayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + exactManifest.Hash + `","definitionSeedHash":"` + exactManifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/file","operationKind":"file/write","target":{"policy":"exact_target","exactTargetRefs":["main.go"],"prospectiveTargetRefs":["a.go","a.go"]},"requiredEvidenceKinds":["state_change"],"declarationRef":"definition/dodItem/dod-001"}]}`
+	var diag *RuntimeCandidatePayloadDiagnostic
+	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(exactManifest, []byte(badNonProspectivePayload)); !errors.As(err, &diag) || diag.Actual != "empty_duplicate_or_out_of_bound" {
+		t.Fatalf("expected duplicate prospectiveTargetRefs rejection on exact_target, got diag=%+v err=%v", diag, err)
+	}
+
+	// existing_owner_scope with prospectiveTargetRefs: [] must also decode cleanly.
+	existingManifest := baseManifest.Clone()
+	existingManifest.AllowedTargetPolicies = []RuntimeOperationTargetPolicy{RuntimeOperationTargetPolicyExistingOwnerScope}
+	existingManifest = sealSemanticTestManifest(t, existingManifest)
+	existingPayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + existingManifest.Hash + `","definitionSeedHash":"` + existingManifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/file","operationKind":"file/write","target":{"policy":"existing_owner_scope","ownerScopeTargetRefs":["main.go"],"prospectiveTargetRefs":[]},"requiredEvidenceKinds":["state_change"],"declarationRef":"definition/dodItem/dod-001"}]}`
+	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(existingManifest, []byte(existingPayload)); err != nil {
+		t.Fatalf("expected existing_owner_scope empty prospectiveTargetRefs to decode cleanly, got err=%v", err)
+	}
+
+	// prospective_owner_target with [] must still fail closed with
+	// empty_duplicate_or_out_of_bound and fail compiled JSON Schema validation.
+	prospectiveSchemaText, err := RuntimeSemanticPlanJSONSchemaForRequest(baseManifest, RuntimeSemanticPlanStepProofBatch, "batch-1", 0, []common.CoverageWorkItemID{"cwi-001"})
+	if err != nil {
+		t.Fatalf("RuntimeSemanticPlanJSONSchemaForRequest(prospective): %v", err)
+	}
+	prospectiveSchemaDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(prospectiveSchemaText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prospectiveCompiler := jsonschema.NewCompiler()
+	if err := prospectiveCompiler.AddResource("https://workorch.invalid/prospective-empty.json", prospectiveSchemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	compiledProspectiveSchema, err := prospectiveCompiler.Compile("https://workorch.invalid/prospective-empty.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prospectiveEmptyPayload := `{"documentKind":"semantic_plan","schemaVersion":"` + RuntimeSemanticPlanDocumentSchemaCurrent + `","manifestHash":"` + baseManifest.Hash + `","definitionSeedHash":"` + baseManifest.DefinitionSeedHash + `","planStep":"proof_batch","batchId":"batch-1","batchSequence":0,"batchCoverageWorkItemIds":["cwi-001"],"proposals":[{"coverageWorkItemId":"cwi-001","ownerModuleId":"blocks/file","operationKind":"file/write","target":{"policy":"prospective_owner_target","ownerSelectorRefs":["file/workspace-relative-create"],"prospectiveConstraintRefs":["workspace-relative-path"],"prospectiveTargetRefs":[]},"requiredEvidenceKinds":["state_change"],"declarationRef":"definition/dodItem/dod-001"}]}`
+	diag = nil
+	if _, err := DecodeRuntimeSemanticPlanPayloadWithManifest(baseManifest, []byte(prospectiveEmptyPayload)); !errors.As(err, &diag) || diag.Path != "$.proposals[0].target.prospectiveTargetRefs" || diag.Actual != "empty_duplicate_or_out_of_bound" {
+		t.Fatalf("expected empty prospectiveTargetRefs rejection on prospective_owner_target, got diag=%+v err=%v", diag, err)
+	}
+	prospectiveBadDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(prospectiveEmptyPayload))
+	if err != nil || compiledProspectiveSchema.Validate(prospectiveBadDoc) == nil {
+		t.Fatalf("expected prospective_owner_target with empty prospectiveTargetRefs to fail JSON schema, err=%v", err)
+	}
+}

@@ -401,18 +401,24 @@ func validateRuntimeSemanticPayloadFields(payload []byte) error {
 		if err := validateRuntimeSemanticObjectFields(fmt.Sprintf("$.proposals[%d].target", idx), target, runtimeSemanticTargetFields, []string{"policy"}); err != nil {
 			return err
 		}
+		var targetPolicy string
+		if rawPolicy, hasPolicy := target["policy"]; hasPolicy {
+			_ = json.Unmarshal(rawPolicy, &targetPolicy)
+		}
 		if rawRefs, found := target["prospectiveTargetRefs"]; found && !isRawJSONNull(rawRefs) {
 			var refs []string
 			if err := json.Unmarshal(rawRefs, &refs); err != nil {
 				return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs", idx), Actual: "non_string_array", Allowed: []string{"bounded unique string array"}, Cause: err}
 			}
-			normalized := normalizeStrings(refs)
-			if len(refs) == 0 || len(refs) > RuntimeProspectiveTargetRefsMaxCount || len(normalized) != len(refs) {
-				return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs", idx), Actual: "empty_duplicate_or_out_of_bound", Allowed: []string{fmt.Sprintf("1..%d unique non-empty target refs", RuntimeProspectiveTargetRefsMaxCount)}, Cause: fmt.Errorf("runtime semantic prospective target set is invalid")}
-			}
-			for refIndex, ref := range refs {
-				if strings.TrimSpace(ref) != ref || !runtimeProspectiveTargetRefValid(ref) {
-					return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs[%d]", idx, refIndex), Actual: ref, Allowed: []string{"canonical workspace-relative target ref"}, Cause: fmt.Errorf("runtime semantic prospective target ref is invalid")}
+			if len(refs) > 0 || strings.TrimSpace(targetPolicy) == string(RuntimeOperationTargetPolicyProspectiveOwnerTarget) {
+				normalized := normalizeStrings(refs)
+				if len(refs) == 0 || len(refs) > RuntimeProspectiveTargetRefsMaxCount || len(normalized) != len(refs) {
+					return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs", idx), Actual: "empty_duplicate_or_out_of_bound", Allowed: []string{fmt.Sprintf("1..%d unique non-empty target refs", RuntimeProspectiveTargetRefsMaxCount)}, Cause: fmt.Errorf("runtime semantic prospective target set is invalid")}
+				}
+				for refIndex, ref := range refs {
+					if strings.TrimSpace(ref) != ref || !runtimeProspectiveTargetRefValid(ref) {
+						return &RuntimeCandidatePayloadDiagnostic{Path: fmt.Sprintf("$.proposals[%d].target.prospectiveTargetRefs[%d]", idx, refIndex), Actual: ref, Allowed: []string{"canonical workspace-relative target ref"}, Cause: fmt.Errorf("runtime semantic prospective target ref is invalid")}
+					}
 				}
 			}
 		}

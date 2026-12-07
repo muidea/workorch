@@ -300,9 +300,15 @@ func TestRuntimeSemanticWorkPurposeNativeAndPromptRemainEquivalent(t *testing.T)
 
 func TestRuntimeSemanticContractRequiresCompleteCompactOutput(t *testing.T) {
 	contract := runtimeSemanticPlanContractCatalog()
-	for _, required := range []string{"exactly one complete compact JSON object", "finish", "unknown fields", "unrequested proposals", "preface", "suffix", "markdown fences", "repeated Goal", "RequiredOwnerFacts", "postcondition, not a current owner fact", "same ownerCatalog fact", "prospective/create-only authority cannot be used for an existing owner target", "prerequisiteClaims", "ownerModuleId", "factKind", "operationKind", "never call a requirement undeclared"} {
+	for _, required := range []string{"exactly one complete compact JSON object", "finish", "unknown fields", "unrequested proposals", "preface", "suffix", "markdown fences", "repeated Goal", "RequiredOwnerFacts", "postcondition, not a current owner fact", "same ownerCatalog fact", "prospective/create-only authority cannot be used for an existing owner target", "prerequisiteClaims", "ownerModuleId", "factKind", "operationKind", "never call a requirement undeclared", "never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema"} {
 		if !strings.Contains(contract, required) {
 			t.Fatalf("runtime semantic contract lost %q: %s", required, contract)
+		}
+	}
+	candidateContract := runtimeCandidateContractCatalog()
+	for _, required := range []string{"never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema"} {
+		if !strings.Contains(candidateContract, required) {
+			t.Fatalf("runtime candidate contract lost %q: %s", required, candidateContract)
 		}
 	}
 }
