@@ -750,6 +750,23 @@ func runtimeCWIFocusQueue(facts RuntimeFacts) []CoverageFocus {
 	return ret
 }
 
+// RuntimeCWIIsDeferredRevalidation reports whether item is a previously settled
+// CWI reopened for deferred revalidation (whose latest ReopenLineage trigger is
+// recorded in ReopenedByEvidenceRefs), as opposed to an in-flight active-focus
+// rebinding (such as owner-fact acquisition or validation-failure repair).
+// Synthetic Reopened rows with empty ReopenLineage are treated as deferred.
+func RuntimeCWIIsDeferredRevalidation(item RuntimeCoverageItemFact) bool {
+	item = normalizeRuntimeCoverageItemFact(item)
+	if item.CWIConvergenceState != RuntimeCWIConvergenceStateReopened {
+		return false
+	}
+	if len(item.ReopenLineage) == 0 {
+		return true
+	}
+	latestTrigger := strings.TrimSpace(item.ReopenLineage[len(item.ReopenLineage)-1].TriggerRef)
+	return latestTrigger != "" && slices.Contains(item.ReopenedByEvidenceRefs, latestTrigger)
+}
+
 // RuntimeCWIsEligibleForPlanning returns the exact rows SM-2 may present to a
 // new semantic generation. It is a pure projection and deliberately excludes
 // settled CWI unless an explicit owner-local reopen changed their state. A
@@ -813,10 +830,10 @@ func RuntimeCWIsEligibleForPlanning(facts RuntimeFacts) []common.CoverageWorkIte
 		order[item.ID] = value
 	}
 	sort.SliceStable(ret, func(i, j int) bool {
-		leftReopened := byID[ret[i]].CWIConvergenceState == RuntimeCWIConvergenceStateReopened
-		rightReopened := byID[ret[j]].CWIConvergenceState == RuntimeCWIConvergenceStateReopened
-		if leftReopened != rightReopened {
-			return !leftReopened
+		leftDeferred := RuntimeCWIIsDeferredRevalidation(byID[ret[i]])
+		rightDeferred := RuntimeCWIIsDeferredRevalidation(byID[ret[j]])
+		if leftDeferred != rightDeferred {
+			return !leftDeferred
 		}
 		left, leftFound := order[ret[i]]
 		right, rightFound := order[ret[j]]

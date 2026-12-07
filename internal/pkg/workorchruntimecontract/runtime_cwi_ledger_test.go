@@ -167,6 +167,117 @@ func TestRuntimeCWIsEligibleForPlanningForwardFirstDefersNonBlockingReopened(t *
 	}
 }
 
+func TestRuntimeCWIsEligibleForPlanningKeepsActiveFocusRebindingInForwardTier(t *testing.T) {
+	settledBinding := RuntimeCWIBindingRef{
+		BindingID:            "binding-prior",
+		BindingHash:          "hash-prior",
+		FocusID:              "focus-prior",
+		SemanticManifestHash: "manifest-prior",
+	}
+	facts := RuntimeFacts{
+		DefinitionSeed: RuntimeDefinitionSeed{CoverageItems: []RuntimeCoverageItem{
+			{ID: "cwi-deferred-settled-reopen", Order: 1},
+			{ID: "cwi-active-owner-fact-rebind", Order: 2},
+			{ID: "cwi-active-validation-repair", Order: 3},
+			{ID: "cwi-unbound-next", Order: 4},
+			{ID: "cwi-blocked-by-deferred", Order: 5},
+		}},
+		Coverage: []RuntimeCoverageItemFact{
+			{
+				ID:                     "cwi-deferred-settled-reopen",
+				State:                  RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:    RuntimeCWIConvergenceStateReopened,
+				ReopenedByEvidenceRefs: []string{"obs-stale-1"},
+				ReopenLineage: []RuntimeCWIReopenLineage{{
+					PreviousBindingRef: settledBinding,
+					TriggerRef:         "obs-stale-1",
+					Reason:             "owner dependency observation no longer matches original evidence applicability",
+				}},
+			},
+			{
+				ID:                  "cwi-active-owner-fact-rebind",
+				State:               RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+				// Assessment-only acquisition reopen stays in-flight (not in ReopenedByEvidenceRefs)
+				// even if an older settled-credit reopen trigger is retained in audit lineage.
+				ReopenedByEvidenceRefs: []string{"obs-stale-older"},
+				ReopenLineage: []RuntimeCWIReopenLineage{
+					{
+						PreviousBindingRef: settledBinding,
+						TriggerRef:         "obs-stale-older",
+						Reason:             "owner dependency observation no longer matches original evidence applicability",
+					},
+					{
+						PreviousBindingRef: settledBinding,
+						TriggerRef:         "dispatch-assess-1",
+						Reason:             "assessment_owner_fact_acquisition_settled",
+					},
+				},
+			},
+			{
+				ID:                  "cwi-active-validation-repair",
+				State:               RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+				ReopenLineage: []RuntimeCWIReopenLineage{{
+					PreviousBindingRef: settledBinding,
+					TriggerRef:         "evidence-val-fail-1",
+					Reason:             "validation_failure_repair",
+				}},
+			},
+			{
+				ID:                  "cwi-unbound-next",
+				State:               RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: RuntimeCWIConvergenceStateUnbound,
+			},
+			{
+				ID:                              "cwi-blocked-by-deferred",
+				State:                           RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:             RuntimeCWIConvergenceStateUnbound,
+				PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-deferred-settled-reopen"},
+			},
+		},
+	}
+
+	if !RuntimeCWIIsDeferredRevalidation(facts.Coverage[0]) {
+		t.Fatal("expected settled-credit reopen backed by ReopenedByEvidenceRefs to be deferred")
+	}
+	if RuntimeCWIIsDeferredRevalidation(facts.Coverage[1]) {
+		t.Fatal("expected in-flight owner-fact rebinding NOT to be treated as deferred")
+	}
+	if RuntimeCWIIsDeferredRevalidation(facts.Coverage[2]) {
+		t.Fatal("expected in-flight validation-failure repair NOT to be treated as deferred")
+	}
+	if !RuntimeCWIIsDeferredRevalidation(RuntimeCoverageItemFact{CWIConvergenceState: RuntimeCWIConvergenceStateReopened}) {
+		t.Fatal("expected synthetic Reopened row with empty ReopenLineage to be deferred")
+	}
+	if RuntimeCWIIsDeferredRevalidation(RuntimeCoverageItemFact{CWIConvergenceState: RuntimeCWIConvergenceStatePlanning}) {
+		t.Fatal("expected non-Reopened row not to be deferred")
+	}
+
+	eligible := RuntimeCWIsEligibleForPlanning(facts)
+	want := []common.CoverageWorkItemID{
+		"cwi-active-owner-fact-rebind",
+		"cwi-active-validation-repair",
+		"cwi-unbound-next",
+		"cwi-deferred-settled-reopen",
+	}
+	if len(eligible) != len(want) {
+		t.Fatalf("eligible = %+v, want %+v", eligible, want)
+	}
+	for i := range want {
+		if eligible[i] != want[i] {
+			t.Fatalf("eligible[%d] = %q, want %q (full=%+v)", i, eligible[i], want[i], eligible)
+		}
+	}
+
+	// Blocking deferred prerequisite still gates its downstream dependent.
+	blockingOnly := facts
+	blockingOnly.Coverage = []RuntimeCoverageItemFact{facts.Coverage[0], facts.Coverage[4]}
+	if got := RuntimeCWIsEligibleForPlanning(blockingOnly); len(got) != 1 || got[0] != "cwi-deferred-settled-reopen" {
+		t.Fatalf("blocking deferred reopened prerequisite did not exclude downstream consumer: %+v", got)
+	}
+}
+
 func TestProjectRuntimeCWIEligibilityKeepsBlockedQueueHeadBehindEligibleClosure(t *testing.T) {
 	settled := RuntimeCWIBindingRef{BindingID: "binding-source", BindingHash: "hash-source", FocusID: "focus-source", SemanticManifestHash: "manifest-source"}
 	facts := RuntimeFacts{

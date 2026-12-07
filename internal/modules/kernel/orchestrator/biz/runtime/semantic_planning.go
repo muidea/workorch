@@ -536,15 +536,63 @@ func retireSemanticPlanningGenerationForEligibilityChange(aggregate *RuntimeAggr
 
 // retireSemanticPlanningForCurrentReopenedCWIs defers a CWI-triggered
 // semantic reset until no immutable sealed dispatch remains. It is invoked by
-// the same Orchestrator CAS that finishes receipt/reconciliation processing.
+// the same Orchestrator CAS that finishes receipt/reconciliation processing, and
+// retires an active sealed generation only for reopened CWIs that affect the
+// current manifest, current focus, their declared prerequisites, or active
+// suspensions (preserving non-blocking forward frontiers against unrelated
+// deferred revalidations).
 func retireSemanticPlanningForCurrentReopenedCWIs(aggregate *RuntimeAggregate) error {
 	if aggregate == nil || aggregate.ActiveDispatch != nil {
 		return nil
 	}
+	if aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningRequired {
+		return nil
+	}
 	reopened := make([]common.CoverageWorkItemID, 0)
+	if aggregate.SemanticPlanning.Manifest == nil {
+		for _, item := range aggregate.Facts.Coverage {
+			if item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateReopened {
+				reopened = append(reopened, item.ID)
+			}
+		}
+		return retireSemanticPlanningGenerationForCWIReopen(aggregate, reopened)
+	}
+	coverageByID := runtimeCoverageByID(aggregate.Facts.Coverage)
+	relevant := make(map[common.CoverageWorkItemID]struct{}, len(aggregate.SemanticPlanning.Manifest.CoverageItems)+len(aggregate.Facts.Focus.CoverageWorkItemIDs))
+	addWithPrerequisites := func(id common.CoverageWorkItemID) {
+		if id == "" {
+			return
+		}
+		relevant[id] = struct{}{}
+		if row, found := coverageByID[id]; found {
+			for _, prereqID := range row.PrerequisiteCoverageWorkItemIDs {
+				if prereqID != "" {
+					relevant[prereqID] = struct{}{}
+				}
+			}
+		}
+	}
+	for _, item := range aggregate.SemanticPlanning.Manifest.CoverageItems {
+		addWithPrerequisites(item.ID)
+	}
+	for _, id := range aggregate.Facts.Focus.CoverageWorkItemIDs {
+		addWithPrerequisites(id)
+	}
+	for _, pause := range aggregate.Facts.CWISuspensions {
+		if !pause.Active() {
+			continue
+		}
+		for _, consumer := range pause.Consumers {
+			if consumer.ResumeBinding == nil {
+				addWithPrerequisites(consumer.PredecessorID)
+			}
+		}
+	}
 	for _, item := range aggregate.Facts.Coverage {
 		if item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateReopened {
-			reopened = append(reopened, item.ID)
+			if _, ok := relevant[item.ID]; ok {
+				reopened = append(reopened, item.ID)
+			}
 		}
 	}
 	return retireSemanticPlanningGenerationForCWIReopen(aggregate, reopened)

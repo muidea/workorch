@@ -30,6 +30,14 @@ func runtimeSemanticPlanningFrontier(facts rc.RuntimeFacts) []common.CoverageWor
 		}
 		seen[id] = true
 	}
+	byID := runtimeCoverageByID(facts.Coverage)
+	focusDeferred := false
+	for _, id := range members {
+		if rc.RuntimeCWIIsDeferredRevalidation(byID[id]) {
+			focusDeferred = true
+			break
+		}
+	}
 	for _, slice := range facts.Slices {
 		if slice.ID != facts.Focus.SliceID {
 			continue
@@ -45,7 +53,7 @@ func runtimeSemanticPlanningFrontier(facts rc.RuntimeFacts) []common.CoverageWor
 		}
 		var frontier []common.CoverageWorkItemID
 		for _, id := range eligible {
-			if group[id] {
+			if group[id] && rc.RuntimeCWIIsDeferredRevalidation(byID[id]) == focusDeferred {
 				frontier = append(frontier, id)
 			}
 		}
