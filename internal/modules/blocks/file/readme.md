@@ -242,9 +242,10 @@ lost-receipt recovery 若确认 sealed 后像，只保留本次实际读取的 `
 | provider / external network | 不适用 | 不适用 |
 
 阶段修订 `validation/input-revision/v1` 使用原 File owner feasibility/dispatch 入口，不增加资源 owner。
-仅在完整 candidate authorization 携带同一 ordinary working revision 时，File 的 file/edit 额外进行 side-effect-free PreviewPatch，
-返回现有 ReplayProof 并核对 exact reviewed before hash 与变化后像。错配为
-`validation_input_revision_preimage_mismatch / policy_disallowed`，零写入。普通未 opt-in file/edit 保留原 probe 行为。
+仅在完整 candidate authorization 携带同一 ordinary working revision、`InputPreparation` 或显式 `RuntimeInputStructureConstraint` 时，
+File 的 `file/edit`（或绑定上述输入结构检查的 `file/write` `CreateOnly` 预览）额外进行 side-effect-free `PreviewPatch`，
+返回现有 `ReplayProof` 并核对 exact reviewed before/after hash 与变化后像；错配为
+`validation_input_revision_preimage_mismatch` / `validation_input_preparation_postimage_mismatch`（`policy_disallowed`），零写入。普通未 opt-in `file/edit` 与 `file/write` 保留原 probe 行为。
 实际执行复用原 replay/fence 机制；新 effect 不产生 validation verdict 或 terminal credit，后续独立复审由 Orchestrator 收敛。
 
 ### 原 File 变更结果输送 v1（SM-3 / SM-4）

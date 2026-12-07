@@ -793,8 +793,14 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 		return
 	}
 	operation := command.Operation.Normalized()
+	_, structureRequired, structureErr := runtimecontract.RuntimeInputStructureConstraintForOperation(operation, command.OperationAuthorization)
+	if structureErr != nil {
+		setPrerequisiteError(result, structureErr)
+		return
+	}
 	revisesInput := command.OperationAuthorization.InputRevision.TargetsInput(operation.TargetRefs)
-	failure, stale, replayProof, preimage, preview := m.runtimeAdapter.probeRuntimeOperationFeasibility(command.WorkspaceDeliverableDirectory, command.Admissibility, operation, command.Observation, revisesInput)
+	preparesInput := command.OperationAuthorization.InputPreparation.TargetsInput(operation.TargetRefs)
+	failure, stale, replayProof, preimage, preview := m.runtimeAdapter.probeRuntimeOperationFeasibility(command.WorkspaceDeliverableDirectory, command.Admissibility, operation, command.Observation, revisesInput || preparesInput || structureRequired)
 	if repair := command.OperationAuthorization.InputRepair; repair != nil && failure == nil && stale == nil && !repair.MatchesReplayProof(replayProof) {
 		failure = fileOperationInfeasible(operation, "validation_input_postimage_mismatch", "candidate does not preserve the sealed validation input delta", operation.TargetRefs)
 		replayProof = nil
@@ -807,12 +813,13 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 		preimage = nil
 		preview = nil
 	}
-	var postimage *runtimecontract.RuntimeValidationInputReviewFile
-	_, structureRequired, structureErr := runtimecontract.RuntimeInputStructureConstraintForOperation(operation, command.OperationAuthorization)
-	if structureErr != nil {
-		setPrerequisiteError(result, structureErr)
-		return
+	if preparation := command.OperationAuthorization.InputPreparation; preparesInput && failure == nil && stale == nil && !preparation.MatchesReplayProof(replayProof) {
+		failure = fileOperationInfeasible(operation, "validation_input_preparation_postimage_mismatch", "candidate does not produce a valid preparation postimage", operation.TargetRefs)
+		replayProof = nil
+		preimage = nil
+		preview = nil
 	}
+	var postimage *runtimecontract.RuntimeValidationInputReviewFile
 	if structureRequired && failure == nil && stale == nil && replayProof != nil {
 		if preview == nil || preview.BeforeHash != replayProof.BeforeHash || preview.AfterHash != replayProof.AfterHash {
 			setPrerequisiteError(result, common.ErrConflict)

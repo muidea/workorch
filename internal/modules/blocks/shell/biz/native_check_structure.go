@@ -255,7 +255,7 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 			return shellNativeCheckInspection{Code: "native_check_signature_invalid", CheckRef: raw.NativeCheckRef, TargetRefs: []string{entry.targetRef}}
 		}
 		walk := shellNativeCheckWalk{functions: functions, visiting: make(map[*ast.FuncDecl]bool)}
-		if !walk.function(entry, map[*ast.Object]bool{parameters[0].Obj: true}) || walk.limitExceeded {
+		if !walk.function(entry, map[*ast.Object]nativeCheckTestingParamKind{parameters[0].Obj: nativeCheckParamT}) || walk.limitExceeded {
 			code := "native_check_assertion_unresolved"
 			if walk.limitExceeded {
 				code = "native_check_analysis_limit"
@@ -266,35 +266,85 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 	return shellNativeCheckInspection{}
 }
 
+type nativeCheckTestingParamKind uint8
+
+const (
+	nativeCheckParamNone nativeCheckTestingParamKind = iota
+	nativeCheckParamT
+	nativeCheckParamTB
+)
+
+type nativeCheckBoundTestingParam struct {
+	ident *ast.Ident
+	kind  nativeCheckTestingParamKind
+}
+
 // Keep positional nil entries: only a real *testing.T passed from a known
 // testing object may reach a helper. An ident named "t" is not enough.
 func nativeCheckTestingParameters(kind *ast.FuncType, alias string) []*ast.Ident {
-	var parameters []*ast.Ident
+	bound := nativeCheckTestingParametersWithTB(kind, alias, false)
+	parameters := make([]*ast.Ident, 0, len(bound))
+	for _, entry := range bound {
+		parameters = append(parameters, entry.ident)
+	}
+	return parameters
+}
+
+// Helper functions called from tests/subtests may accept testing.TB in
+// addition to *testing.T. Test entrypoints and t.Run callbacks must still use
+// nativeCheckTestingParameters (*testing.T only).
+func nativeCheckHelperTestingParameters(kind *ast.FuncType, alias string) []nativeCheckBoundTestingParam {
+	return nativeCheckTestingParametersWithTB(kind, alias, true)
+}
+
+func nativeCheckTestingParametersWithTB(kind *ast.FuncType, alias string, allowTB bool) []nativeCheckBoundTestingParam {
+	var parameters []nativeCheckBoundTestingParam
 	if kind == nil || kind.Params == nil {
 		return parameters
 	}
 	for _, field := range kind.Params.List {
-		pointer, pointerOK := field.Type.(*ast.StarExpr)
-		valid := false
-		if pointerOK {
-			selector, ok := pointer.X.(*ast.SelectorExpr)
-			if ok {
-				base, ok := selector.X.(*ast.Ident)
-				valid = ok && alias != "" && alias != "." && alias != "_" && base.Name == alias && selector.Sel.Name == "T"
-			}
-		}
+		paramKind := nativeCheckFieldTestingParamKind(field.Type, alias, allowTB)
 		if len(field.Names) == 0 {
-			parameters = append(parameters, nil)
+			parameters = append(parameters, nativeCheckBoundTestingParam{})
 		}
 		for _, name := range field.Names {
-			if valid {
-				parameters = append(parameters, name)
+			if paramKind != nativeCheckParamNone {
+				parameters = append(parameters, nativeCheckBoundTestingParam{ident: name, kind: paramKind})
 			} else {
-				parameters = append(parameters, nil)
+				parameters = append(parameters, nativeCheckBoundTestingParam{})
 			}
 		}
 	}
 	return parameters
+}
+
+func nativeCheckFieldTestingParamKind(expr ast.Expr, alias string, allowTB bool) nativeCheckTestingParamKind {
+	if alias == "" || alias == "." || alias == "_" {
+		return nativeCheckParamNone
+	}
+	switch typed := expr.(type) {
+	case *ast.StarExpr:
+		selector, ok := typed.X.(*ast.SelectorExpr)
+		if !ok {
+			return nativeCheckParamNone
+		}
+		base, ok := selector.X.(*ast.Ident)
+		if ok && base.Name == alias && selector.Sel.Name == "T" {
+			return nativeCheckParamT
+		}
+		return nativeCheckParamNone
+	case *ast.SelectorExpr:
+		if !allowTB {
+			return nativeCheckParamNone
+		}
+		base, ok := typed.X.(*ast.Ident)
+		if ok && base.Name == alias && typed.Sel.Name == "TB" {
+			return nativeCheckParamTB
+		}
+		return nativeCheckParamNone
+	default:
+		return nativeCheckParamNone
+	}
 }
 
 type shellNativeCheckWalk struct {
@@ -305,7 +355,7 @@ type shellNativeCheckWalk struct {
 	limitExceeded bool
 }
 
-func (w *shellNativeCheckWalk) function(fn shellNativeCheckFunction, objects map[*ast.Object]bool) bool {
+func (w *shellNativeCheckWalk) function(fn shellNativeCheckFunction, objects map[*ast.Object]nativeCheckTestingParamKind) bool {
 	if w.visiting[fn.decl] || len(objects) == 0 {
 		return false
 	}
@@ -320,7 +370,7 @@ func (w *shellNativeCheckWalk) function(fn shellNativeCheckFunction, objects map
 	return w.body(fn, fn.decl.Body, objects)
 }
 
-func (w *shellNativeCheckWalk) body(fn shellNativeCheckFunction, body *ast.BlockStmt, objects map[*ast.Object]bool) bool {
+func (w *shellNativeCheckWalk) body(fn shellNativeCheckFunction, body *ast.BlockStmt, objects map[*ast.Object]nativeCheckTestingParamKind) bool {
 	found := false
 	ast.Inspect(body, func(node ast.Node) bool {
 		w.nodes++
@@ -340,16 +390,29 @@ func (w *shellNativeCheckWalk) body(fn shellNativeCheckFunction, body *ast.Block
 			return true
 		}
 		if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
-			if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Obj != nil && objects[receiver.Obj] {
+			if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Obj != nil && objects[receiver.Obj] != nativeCheckParamNone {
+				receiverKind := objects[receiver.Obj]
 				switch selector.Sel.Name {
 				case "Error", "Errorf", "Fatal", "Fatalf", "Fail", "FailNow":
 					found = true
 				case "Run":
-					if len(call.Args) == 2 {
-						if child, ok := call.Args[1].(*ast.FuncLit); ok {
+					if receiverKind == nativeCheckParamT && len(call.Args) == 2 {
+						switch child := call.Args[1].(type) {
+						case *ast.FuncLit:
 							params := nativeCheckTestingParameters(child.Type, fn.testingAlias)
-							if len(params) == 1 && params[0] != nil {
-								found = w.body(fn, child.Body, map[*ast.Object]bool{params[0].Obj: true})
+							if child.Type != nil && (child.Type.Results == nil || child.Type.Results.NumFields() == 0) && child.Type.Params != nil && child.Type.Params.NumFields() == 1 && len(params) == 1 && params[0] != nil {
+								found = w.body(fn, child.Body, map[*ast.Object]nativeCheckTestingParamKind{params[0].Obj: nativeCheckParamT})
+							}
+						case *ast.Ident:
+							if child.Obj == nil || child.Obj.Kind == ast.Fun {
+								subtests := w.functions[fn.packageKey+"\x00"+child.Name]
+								if len(subtests) == 1 {
+									subtest := subtests[0]
+									params := nativeCheckTestingParameters(subtest.decl.Type, subtest.testingAlias)
+									if (subtest.decl.Type.Results == nil || subtest.decl.Type.Results.NumFields() == 0) && subtest.decl.Type.Params != nil && subtest.decl.Type.Params.NumFields() == 1 && len(params) == 1 && params[0] != nil {
+										found = w.function(subtest, map[*ast.Object]nativeCheckTestingParamKind{params[0].Obj: nativeCheckParamT})
+									}
+								}
 							}
 						}
 					}
@@ -360,13 +423,20 @@ func (w *shellNativeCheckWalk) body(fn shellNativeCheckFunction, body *ast.Block
 			helpers := w.functions[fn.packageKey+"\x00"+name.Name]
 			if len(helpers) == 1 && (name.Obj == nil || name.Obj.Kind == ast.Fun) {
 				helper := helpers[0]
-				bound := make(map[*ast.Object]bool)
-				for index, parameter := range nativeCheckTestingParameters(helper.decl.Type, helper.testingAlias) {
-					if parameter == nil || index >= len(call.Args) {
+				bound := make(map[*ast.Object]nativeCheckTestingParamKind)
+				for index, parameter := range nativeCheckHelperTestingParameters(helper.decl.Type, helper.testingAlias) {
+					if parameter.ident == nil || index >= len(call.Args) {
 						continue
 					}
-					if argument, ok := call.Args[index].(*ast.Ident); ok && argument.Obj != nil && objects[argument.Obj] {
-						bound[parameter.Obj] = true
+					if argument, ok := call.Args[index].(*ast.Ident); ok && argument.Obj != nil {
+						argKind := objects[argument.Obj]
+						if argKind == nativeCheckParamNone {
+							continue
+						}
+						if parameter.kind == nativeCheckParamT && argKind != nativeCheckParamT {
+							continue
+						}
+						bound[parameter.ident.Obj] = parameter.kind
 					}
 				}
 				found = found || w.function(helper, bound)

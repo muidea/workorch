@@ -4,10 +4,17 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	filemodule "github.com/muidea/workorch/internal/modules/blocks/file"
+	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
+	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -191,5 +198,142 @@ func TestProbeRuntimeOperationFeasibilityAcceptsManifestBoundCandidateApplicabil
 	})
 	if _, err := ProbeRuntimeOperationFeasibility(ctx, hub, command); err == nil {
 		t.Fatal("candidate applicability adapter accepted a forged owner revision")
+	}
+}
+
+func TestProbeRuntimeOperationFeasibilityPreCommitInputPreparationZeroDiskWrite(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+
+	fileOwner := filemodule.New()
+	if err := fileOwner.Configure(filebiz.Dependencies{EventHub: hub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileOwner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fileOwner.Stop(ctx) })
+
+	shellObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleShell, hub)
+	shellCalls := 0
+	shellObserver.Subscribe(shellevents.TopicInspectRuntimeValidationInputStructure, func(event magicevent.Event, result magicevent.Result) {
+		shellCalls++
+		cmd := event.Data().(shellevents.InspectRuntimeValidationInputStructureCommand)
+		req := runtimecontract.RuntimeValidationInputStructureRequest(cmd)
+		if req.Preparation == nil || req.Revision != nil {
+			t.Fatalf("expected InputPreparation structure request, got %+v", req)
+		}
+		if err := req.Validate(); err != nil {
+			t.Fatalf("invalid structure request: %v", err)
+		}
+		code := ""
+		checkRef := ""
+		var targetRefs []string
+		if req.Postimage.Content == "invalid body\n" {
+			code = "native_check_assertion_unresolved"
+			checkRef = "NativeCheck_Prep"
+			targetRefs = []string{req.Postimage.TargetRef}
+		}
+		result.Set(shellevents.InspectRuntimeValidationInputStructureResult{
+			Observation: runtimecontract.RuntimeValidationInputStructureObservation{
+				RequestHash:   req.Hash(),
+				OwnerModuleID: runtimecontract.RuntimeModuleShell,
+				Code:          code,
+				CheckRef:      checkRef,
+				TargetRefs:    targetRefs,
+				Proof:         req.Proof,
+				Postimage:     req.Postimage,
+			},
+		}, nil)
+	})
+	t.Cleanup(func() { shellObserver.Unsubscribe(shellevents.TopicInspectRuntimeValidationInputStructure) })
+
+	workspace := t.TempDir()
+	acquired, err := AcquireRuntimeOperationAdmissibilityPrerequisite(ctx, hub, runtimecontract.RuntimeOperationAdmissibilityRequest{
+		WorkspaceID: "ws-prep", RunID: "run-prep", AuthoritySnapshotID: "snap-prep", PrerequisiteID: "file-cat",
+		OwnerModuleID: runtimecontract.RuntimeModuleFile, WorkspaceDeliverableDirectory: workspace,
+		RequiredKinds: []string{runtimecontract.StepKindFileWrite}, MaxItems: 8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := acquired.Admissibility
+	targetRef := "checks/prep/input.case"
+	contract, _ := runtimecontract.RuntimeOperationContractForKind(runtimecontract.StepKindFileWrite)
+	descriptor, _ := runtimecontract.RuntimeOperationDescriptorForKind(runtimecontract.StepKindFileWrite)
+	prep := &runtimecontract.RuntimeValidationInputPreparation{
+		RequirementHash:         "req-prep",
+		DefinitionRevision:      "def-prep",
+		CoverageWorkItemID:      "cwi-prep",
+		ValidationOwnerModuleID: runtimecontract.RuntimeModuleShell,
+		TargetOwnerModuleID:     runtimecontract.RuntimeModuleFile,
+		TargetRef:               targetRef,
+		CheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{
+			RequiredCheckRef: "check/1", ObservationProtocolRef: "owner/v1", NativeCheckRef: "NativeCheck_Prep",
+		}},
+		MaxBytes: runtimecontract.RuntimeValidationDiagnosticSourceMaxBytes,
+	}
+	auth := runtimecontract.RuntimeCandidateOperationManifest{
+		Kind: contract.Kind, OwnerModuleID: descriptor.OwnerModuleID,
+		OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		InputPreparation:          prep,
+		Parameters:                contract.Parameters,
+		CandidateConstraints:      []runtimecontract.RuntimeOperationCandidateConstraint{runtimecontract.RuntimeInputStructureConstraint("content")},
+		Target: runtimecontract.RuntimeOperationTargetAuthorization{
+			Policy:                runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+			OwnerSelectorRefs:     inventory.SelectorRefs,
+			ProspectiveTargetRefs: []string{targetRef},
+		},
+	}.Normalized()
+
+	runProbe := func(opID, content string) runtimecontract.RuntimeOperationFeasibilityObservation {
+		c := content
+		obs, probeErr := ProbeRuntimeOperationFeasibility(ctx, hub, runtimecontract.RuntimeOperationFeasibilityRequest{
+			WorkspaceID: "ws-prep", RunID: "run-prep",
+			Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "snap-prep"},
+			WorkspaceDeliverableDirectory: workspace,
+			Operation: runtimecontract.RuntimeOperation{
+				ID: opID, Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{targetRef},
+				Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &c}},
+			},
+			Admissibility:          inventory,
+			CandidateManifestHash:  "manifest-prep",
+			OperationAuthorization: auth,
+		})
+		if probeErr != nil {
+			t.Fatalf("probe %s failed: %v", opID, probeErr)
+		}
+		return obs
+	}
+
+	attempt0 := runProbe("write-0", "invalid body\n")
+	if attempt0.Outcome != runtimecontract.RuntimeOwnerFeasibilityCandidateConstraintViolated ||
+		attempt0.CandidateConstraintViolation == nil ||
+		attempt0.CandidateConstraintViolation.RequiredShape != runtimecontract.RuntimeOperationCandidateRequiredShapeInputStructure ||
+		attempt0.CandidateConstraintViolation.ActualShape != runtimecontract.RuntimeOperationCandidateActualShapeInputStructureInvalid ||
+		attempt0.InputStructure == nil || attempt0.InputStructure.Code != "native_check_assertion_unresolved" ||
+		attempt0.Postimage != nil || attempt0.ReplayProof != nil {
+		t.Fatalf("attempt 0 invalid preparation did not return correctable constraint violation: %+v", attempt0)
+	}
+	if _, statErr := os.Stat(filepath.Join(workspace, targetRef)); !os.IsNotExist(statErr) {
+		t.Fatalf("pre-commit rejection polluted disk: err=%v", statErr)
+	}
+
+	validContent := "valid asserting body\n"
+	sum := sha256.Sum256([]byte(validContent))
+	wantHash := hex.EncodeToString(sum[:])
+	attempt1 := runProbe("write-1", validContent)
+	if attempt1.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible ||
+		attempt1.InputStructure == nil || attempt1.InputStructure.Code != "" ||
+		attempt1.ReplayProof == nil || attempt1.ReplayProof.AfterHash != wantHash ||
+		attempt1.Postimage != nil {
+		t.Fatalf("attempt 1 valid preparation did not pass pre-commit gate cleanly: %+v", attempt1)
+	}
+	if _, statErr := os.Stat(filepath.Join(workspace, targetRef)); !os.IsNotExist(statErr) {
+		t.Fatalf("side-effect-free feasibility wrote file to disk: err=%v", statErr)
+	}
+	if shellCalls != 2 {
+		t.Fatalf("shellCalls = %d, want 2", shellCalls)
 	}
 }

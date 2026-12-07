@@ -854,19 +854,30 @@ func runtimeCandidateParameterEntryEncodingProjections(values []runtimecontract.
 
 func runtimeCandidateInputCapacityCorrectionGuidance(manifest runtimecontract.RuntimeCandidateContractManifest, witness runtimecontract.RuntimeCandidateCorrectionWitness) string {
 	msg := " The capability owner rejected the candidate edit because the resulting protected input postimage would exceed the sealed validation input corpus capacity bound."
-	if operation, found := runtimeCandidateOperationManifestForKind(manifest.Operations, witness.OperationKind); found && operation.InputRevision != nil {
-		capInfo := operation.InputRevision.Capacity()
-		targetLimits := make([]string, 0, len(capInfo.Targets))
-		for _, target := range capInfo.Targets {
-			targetLimits = append(targetLimits, fmt.Sprintf("%s (currentBytes=%d, maxPostimageBytes=%d)", target.TargetRef, target.Bytes, target.MaxPostimageBytes))
+	hasRevision := false
+	if operation, found := runtimeCandidateOperationManifestForKind(manifest.Operations, witness.OperationKind); found {
+		if operation.InputRevision != nil {
+			hasRevision = true
+			capInfo := operation.InputRevision.Capacity()
+			targetLimits := make([]string, 0, len(capInfo.Targets))
+			for _, target := range capInfo.Targets {
+				targetLimits = append(targetLimits, fmt.Sprintf("%s (currentBytes=%d, maxPostimageBytes=%d)", target.TargetRef, target.Bytes, target.MaxPostimageBytes))
+			}
+			targetText := strings.Join(targetLimits, "; ")
+			if targetText == "" {
+				targetText = "none"
+			}
+			msg += fmt.Sprintf(" Sealed corpus capacity: currentBytes=%d, maxCorpusBytes=%d, remainingBytes=%d, targetPostimageLimits=[%s].", capInfo.Bytes, capInfo.MaxBytes, capInfo.RemainingBytes, targetText)
+		} else if operation.InputPreparation != nil {
+			prep := operation.InputPreparation.Normalized()
+			msg += fmt.Sprintf(" Sealed preparation target %s maxPostimageBytes=%d.", prep.TargetRef, prep.MaxBytes)
 		}
-		targetText := strings.Join(targetLimits, "; ")
-		if targetText == "" {
-			targetText = "none"
-		}
-		msg += fmt.Sprintf(" Sealed corpus capacity: currentBytes=%d, maxCorpusBytes=%d, remainingBytes=%d, targetPostimageLimits=[%s].", capInfo.Bytes, capInfo.MaxBytes, capInfo.RemainingBytes, targetText)
 	}
-	msg += " Consolidate or deduplicate redundant helpers, tables, or repeated setup/cases and shorten the candidate postimage, preserving every required criterion so its total size stays within maxPostimageBytes (at most remainingBytes of net growth); do not delete required coverage criteria or copy the rejected value or diagnostic text."
+	if hasRevision {
+		msg += " Consolidate or deduplicate redundant helpers, tables, or repeated setup/cases and shorten the candidate postimage, preserving every required criterion so its total size stays within maxPostimageBytes (at most remainingBytes of net growth); do not delete required coverage criteria or copy the rejected value or diagnostic text."
+	} else {
+		msg += " Consolidate or deduplicate redundant helpers, tables, or repeated setup/cases and shorten the candidate postimage, preserving every required criterion so its total size stays within maxPostimageBytes; do not delete required coverage criteria or copy the rejected value or diagnostic text."
+	}
 	return msg
 }
 

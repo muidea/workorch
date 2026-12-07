@@ -7815,6 +7815,11 @@ func genCloneRuntimeCandidateOperationManifest(in RuntimeCandidateOperationManif
 		v0 = genCloneRuntimeValidationInputRevision(*in.InputRevision)
 		out.InputRevision = &v0
 	}
+	if in.InputPreparation != nil {
+		var v0 RuntimeValidationInputPreparation
+		v0 = genCloneRuntimeValidationInputPreparation(*in.InputPreparation)
+		out.InputPreparation = &v0
+	}
 	if in.InputRepair != nil {
 		var v0 RuntimeValidationInputRepair
 		v0 = genCloneRuntimeValidationInputRepair(*in.InputRepair)
@@ -7931,6 +7936,9 @@ func genCloneRuntimeCandidateOperationManifest(in RuntimeCandidateOperationManif
 
 func genEqualRuntimeCandidateOperationManifest(a, b RuntimeCandidateOperationManifest) bool {
 	if !(a.InputRevision == b.InputRevision || (a.InputRevision != nil && b.InputRevision != nil && genEqualRuntimeValidationInputRevision(*a.InputRevision, *b.InputRevision))) {
+		return false
+	}
+	if !(a.InputPreparation == b.InputPreparation || (a.InputPreparation != nil && b.InputPreparation != nil && genEqualRuntimeValidationInputPreparation(*a.InputPreparation, *b.InputPreparation))) {
 		return false
 	}
 	if !(a.InputRepair == b.InputRepair || (a.InputRepair != nil && b.InputRepair != nil && genEqualRuntimeValidationInputRepair(*a.InputRepair, *b.InputRepair))) {
@@ -8114,6 +8122,12 @@ func genWriteHashRuntimeCandidateOperationManifest(h hash.Hash, v RuntimeCandida
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeValidationInputRevision(h, *v.InputRevision)
+	}
+	if v.InputPreparation == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeValidationInputPreparation(h, *v.InputPreparation)
 	}
 	if v.InputRepair == nil {
 		_, _ = h.Write([]byte{0})
@@ -32620,6 +32634,89 @@ func (v RuntimeValidationInputObligationReview) Clone() RuntimeValidationInputOb
 	return v.CloneRaw()
 }
 func (v RuntimeValidationInputObligationReview) Equal(other RuntimeValidationInputObligationReview) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimeValidationInputPreparation(in RuntimeValidationInputPreparation) RuntimeValidationInputPreparation {
+	out := in
+	if in.CheckAttestations != nil {
+		s0 := make([]RuntimeValidationCheckAttestationBinding, len(in.CheckAttestations))
+		copy(s0, in.CheckAttestations)
+		out.CheckAttestations = s0
+	}
+	return out
+}
+
+func genEqualRuntimeValidationInputPreparation(a, b RuntimeValidationInputPreparation) bool {
+	if !(a.RequirementHash == b.RequirementHash) {
+		return false
+	}
+	if !(a.DefinitionRevision == b.DefinitionRevision) {
+		return false
+	}
+	if !(a.CoverageWorkItemID == b.CoverageWorkItemID) {
+		return false
+	}
+	if !(a.ValidationOwnerModuleID == b.ValidationOwnerModuleID) {
+		return false
+	}
+	if !(a.TargetOwnerModuleID == b.TargetOwnerModuleID) {
+		return false
+	}
+	if !(a.TargetRef == b.TargetRef) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.CheckAttestations) != len(b.CheckAttestations) || (a.CheckAttestations == nil) != (b.CheckAttestations == nil) {
+			return false
+		}
+		if len(a.CheckAttestations) == 0 || &a.CheckAttestations[0] == &b.CheckAttestations[0] {
+			return true
+		}
+		for i0 := range a.CheckAttestations {
+			if !(genEqualRuntimeValidationCheckAttestationBinding(a.CheckAttestations[i0], b.CheckAttestations[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
+		return false
+	}
+	if !(a.MaxBytes == b.MaxBytes) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeValidationInputPreparation(h hash.Hash, v RuntimeValidationInputPreparation) {
+	genHashString(h, string(v.RequirementHash))
+	genHashString(h, string(v.DefinitionRevision))
+	genHashString(h, string(v.CoverageWorkItemID))
+	genHashString(h, string(v.ValidationOwnerModuleID))
+	genHashString(h, string(v.TargetOwnerModuleID))
+	genHashString(h, string(v.TargetRef))
+	if v.CheckAttestations == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.CheckAttestations)))
+		for i0 := range v.CheckAttestations {
+			genWriteHashRuntimeValidationCheckAttestationBinding(h, v.CheckAttestations[i0])
+		}
+	}
+	genHashInt64(h, int64(v.MaxBytes))
+}
+
+func (v RuntimeValidationInputPreparation) CloneRaw() RuntimeValidationInputPreparation {
+	return genCloneRuntimeValidationInputPreparation(v)
+}
+func (v RuntimeValidationInputPreparation) EqualRaw(other RuntimeValidationInputPreparation) bool {
+	return genEqualRuntimeValidationInputPreparation(v, other)
+}
+func (v RuntimeValidationInputPreparation) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeValidationInputPreparation(h, v)
+}
+func (v RuntimeValidationInputPreparation) Equal(other RuntimeValidationInputPreparation) bool {
 	return v.EqualRaw(other)
 }
 

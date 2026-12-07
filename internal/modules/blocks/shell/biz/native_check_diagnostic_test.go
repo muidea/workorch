@@ -64,3 +64,183 @@ func TestNativeCheckDiagnosticBoundsTargetsWithoutExportingSource(t *testing.T) 
 		t.Fatalf("unbounded diagnostic: %+v", diagnostic)
 	}
 }
+
+func TestNativeCheckAcceptsNamedSubtestAndTestingTBHelperAndRejectsNonAssertingNegativeCases(t *testing.T) {
+	recipe := runtimecontract.RuntimeValidationRecipe{
+		ID:                     "project-native",
+		Command:                "go",
+		Args:                   []string{"test", "-v", "./..."},
+		AdapterRef:             modulecommon.ValidationRecipeAdapterProjectConjunction,
+		InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+	}
+	requirement := shellValidationProofRequirementForTest(t, recipe.ID, "cwi-named-subtest")
+	attestations, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok || len(attestations) != 1 {
+		t.Fatalf("missing conjunctive project native-check fixture: ok=%t len=%d", ok, len(attestations))
+	}
+	check := attestations[0].NativeCheckRef
+	pkg := shellProjectNativePackage(check)
+	targetRef := pkg + "/input_test.go"
+	runCheck := func(t *testing.T, source string) shellNativeCheckInspection {
+		t.Helper()
+		return inspectShellNativeValidationSources([]string{targetRef}, attestations, func(ref string) ([]byte, error) {
+			if ref != targetRef {
+				return nil, fmt.Errorf("unexpected target %s", ref)
+			}
+			return []byte(source), nil
+		})
+	}
+
+	t.Run("named subtest and testing.TB helper pass", func(t *testing.T) {
+		source := fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t *testing.T) {
+	t.Run("fallback_success_records_actual_provider", testFallbackSuccess)
+	t.Run("second_case", testSecondCase)
+}
+
+func testFallbackSuccess(t *testing.T) {
+	assertProviderRecorded(t, "ok")
+}
+
+func testSecondCase(t *testing.T) {
+	t.Log("secondary path")
+}
+
+func assertProviderRecorded(tb testing.TB, got string) {
+	tb.Helper()
+	if got == "" {
+		tb.Fatalf("expected non-empty provider")
+	}
+}
+`, check)
+		got := runCheck(t, source)
+		if got.Code != "" {
+			t.Fatalf("expected named subtest + testing.TB helper to pass structural inspection, got %+v", got)
+		}
+	})
+
+	t.Run("named subtest without assertions is rejected", func(t *testing.T) {
+		source := fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t *testing.T) {
+	t.Run("no_assert", testNoAssert)
+}
+
+func testNoAssert(t *testing.T) {
+	t.Helper()
+	t.Log("only logs")
+}
+`, check)
+		got := runCheck(t, source)
+		if got.Code != "native_check_assertion_unresolved" {
+			t.Fatalf("expected native_check_assertion_unresolved, got %+v", got)
+		}
+	})
+
+	t.Run("named subtest with wrong signature is rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			sig  string
+		}{
+			{name: "returns value", sig: "func testWrong(t *testing.T) bool { t.Fatalf(\"x\"); return true }"},
+			{name: "extra param", sig: "func testWrong(t *testing.T, extra int) { t.Fatalf(\"x\") }"},
+			{name: "testing.TB subtest", sig: "func testWrong(t testing.TB) { t.Fatalf(\"x\") }"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				source := fmt.Sprintf("package fixture_test\n\nimport \"testing\"\n\nfunc %s(t *testing.T) {\n\tt.Run(\"wrong\", testWrong)\n}\n\n%s\n", check, tc.sig)
+				got := runCheck(t, source)
+				if got.Code != "native_check_assertion_unresolved" {
+					t.Fatalf("expected native_check_assertion_unresolved for %s, got %+v", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("entrypoint with testing.TB parameter is rejected", func(t *testing.T) {
+		source := fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t testing.TB) {
+	t.Fatalf("must not pass with testing.TB entrypoint")
+}
+`, check)
+		got := runCheck(t, source)
+		if got.Code != "native_check_signature_invalid" {
+			t.Fatalf("expected native_check_signature_invalid, got %+v", got)
+		}
+	})
+
+	t.Run("testing.TB helper calling Run or *testing.T helper is rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			source string
+		}{
+			{
+				name: "testing.TB calls Run",
+				source: fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t *testing.T) {
+	helperTB(t)
+}
+
+func helperTB(tb testing.TB) {
+	tb.Run("illegal", func(inner *testing.T) { inner.Fatalf("bad") })
+}
+`, check),
+			},
+			{
+				name: "testing.TB passed to *testing.T helper",
+				source: fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t *testing.T) {
+	helperTB(t)
+}
+
+func helperTB(tb testing.TB) {
+	needT(tb)
+}
+
+func needT(inner *testing.T) {
+	inner.Fatalf("bad")
+}
+`, check),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := runCheck(t, tc.source)
+				if got.Code != "native_check_assertion_unresolved" {
+					t.Fatalf("expected native_check_assertion_unresolved for %s, got %+v", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("uninvoked helper or closure holding assertion is rejected", func(t *testing.T) {
+		source := fmt.Sprintf(`package fixture_test
+
+import "testing"
+
+func %s(t *testing.T) {
+	_ = func(inner *testing.T) { inner.Fatalf("uninvoked") }
+}
+
+func uninvokedHelper(tb testing.TB) {
+	tb.Fatalf("uninvoked helper")
+}
+`, check)
+		got := runCheck(t, source)
+		if got.Code != "native_check_assertion_unresolved" {
+			t.Fatalf("expected native_check_assertion_unresolved, got %+v", got)
+		}
+	})
+}

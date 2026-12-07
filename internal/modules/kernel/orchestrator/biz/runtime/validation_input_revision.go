@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -78,8 +79,48 @@ func retainRuntimeOwnerInputRevision(a RuntimeAggregate) (RuntimeAggregate, bool
 			permitted = p.InputRevisionProtocolRef == runtimecontract.RuntimeValidationInputRevisionProtocolV1 && p.OwnerModuleID == v.OwnerModuleID
 		}
 	}
-	if !runtimeOwnerInputRevisionCoversUnavailable(a.Facts, v) || !permitted || !slices.Contains(runtimecontract.RuntimeCWIsEligibleForPlanning(a.Facts), v.Binding.CoverageWorkItemID) {
+	if !runtimeOwnerInputRevisionCoversUnavailable(a.Facts, v) || !permitted {
 		return a, false, nil
+	}
+	var needsAcquisitionReopen bool
+	var carriedRepair runtimecontract.RuntimeRepairLedger
+	if !slices.Contains(runtimecontract.RuntimeCWIsEligibleForPlanning(a.Facts), v.Binding.CoverageWorkItemID) {
+		if len(a.Facts.Focus.CoverageWorkItemIDs) != 1 || a.Facts.Focus.CoverageWorkItemIDs[0] != v.Binding.CoverageWorkItemID {
+			return a, false, nil
+		}
+		index := runtimeCWICoverageIndex(a.Facts.Coverage, v.Binding.CoverageWorkItemID)
+		if index < 0 {
+			return a, false, nil
+		}
+		item := a.Facts.Coverage[index]
+		if item.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound || item.CurrentBindingRef == nil ||
+			item.State == runtimecontract.RuntimeCoverageItemStateSatisfied ||
+			len(item.ReopenLineage) >= runtimecontract.RuntimeCWIReopenLineageLimit {
+			return a, false, nil
+		}
+		acquisition, hasAcquisition, acqErr := currentRuntimeSemanticOwnerFactAcquisition(a)
+		if acqErr != nil || !hasAcquisition {
+			return a, false, nil
+		}
+		if acquisition.Requirement.OwnerModuleID != v.OwnerObservation.Catalog.OwnerModuleID ||
+			acquisition.Requirement.ValidationProofRequirementHash != v.Binding.RequirementHash {
+			return a, false, nil
+		}
+		if acquisition.MaxAcquisitionAttempts != 1 || runtimeOwnerFactAcquisitionAttemptRecorded(a.Facts, acquisition.Requirement, acquisition.AcquisitionOperationKind) {
+			return a, false, nil
+		}
+		var recorded bool
+		carriedRepair, recorded = recordAcceptedOwnerFactAcquisitionShapesWithReason(
+			a,
+			a.Facts.Repair,
+			acquisition,
+			runtimeCWIReopenReasonOwnerFactAcquisitionInputMaintenance,
+			"accepted owner-fact acquisition produced a structurally unavailable validation input; reopened for bounded input maintenance",
+		)
+		if !recorded {
+			return a, false, nil
+		}
+		needsAcquisitionReopen = true
 	}
 	for _, r := range a.ImplementationWork.Rounds {
 		if r.CoverageWorkItemID == v.Binding.CoverageWorkItemID && (r.CompletedReceiptSetHash == "" || r.FailedReceiptHash != "") {
@@ -104,6 +145,18 @@ func retainRuntimeOwnerInputRevision(a RuntimeAggregate) (RuntimeAggregate, bool
 		}
 		if runtimecontract.RuntimeInputRevisionSamePhysicalState(previous, v) {
 			return a, false, nil
+		}
+	}
+	if needsAcquisitionReopen {
+		reopened, reopenErr := reopenRuntimeCWIForOwnerFactAssessment(&a, v.OwnerObservation.Observation.ObservationID, runtimeCWIReopenReasonOwnerFactAcquisitionInputMaintenance, carriedRepair)
+		if reopenErr != nil {
+			return a, false, reopenErr
+		}
+		if !reopened {
+			return a, false, nil
+		}
+		if !slices.Contains(runtimecontract.RuntimeCWIsEligibleForPlanning(a.Facts), v.Binding.CoverageWorkItemID) {
+			return a, false, fmt.Errorf("%w: reopened CWI is not eligible for maintenance planning", common.ErrConflict)
 		}
 	}
 	g := runtimecontract.RuntimeSemanticPlanningGeneration{Reason: runtimecontract.RuntimeSemanticPlanningRetirementInputRevision, RetiredAtStateRevision: a.StateRevision + 1, OwnerInputRevision: v, Snapshot: a.SemanticPlanning.WithoutHistory().CloneRaw()}

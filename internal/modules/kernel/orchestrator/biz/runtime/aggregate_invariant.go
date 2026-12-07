@@ -583,7 +583,7 @@ func validateRuntimeCandidateAttemptFeasibilityBindings(a RuntimeAggregate, atte
 				return fmt.Errorf("runtime candidate feasibility operation %q prerequisite request has the wrong identity", operation.ID)
 			}
 		}
-		if err := validateCandidateFeasibilityObservationBinding(catalogs, operation, feasibility, manifest, attempt.Transaction); err != nil {
+		if err := validateCandidateFeasibilityObservationBinding(string(a.Facts.WorkspaceID), string(a.Facts.RunID), catalogs, operation, feasibility, manifest, attempt.Transaction); err != nil {
 			return err
 		}
 		if feasibility.ReplayProof != nil {

@@ -31,6 +31,8 @@ func implementationWorkingOperationManifest(operation RuntimeCandidateOperationM
 	if operation.InputRevision != nil {
 		if operation.Kind == StepKindFileEdit {
 			operation.CandidateConstraints = append(operation.CandidateConstraints, RuntimeInputStructureConstraint("newText"))
+		} else if operation.Kind == StepKindFileWrite {
+			operation.CandidateConstraints = append(operation.CandidateConstraints, RuntimeInputStructureConstraint("content"))
 		} else if operation.Kind == RuntimeBlockKindPatchApply {
 			for i := range operation.Variants {
 				parameter := ""

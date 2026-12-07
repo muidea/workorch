@@ -480,7 +480,7 @@ func (c *candidateDispatchComponent) recordCandidateFeasibilities(ctx context.Co
 		if record.CandidateManifestHash != attemptRecord.ManifestHash {
 			return RuntimeAggregate{}, fmt.Errorf("%w: candidate feasibility operation %q does not match the pending manifest", common.ErrConflict, record.OperationID)
 		}
-		if err := validateCandidateFeasibilityObservationBinding(aggregate.Facts.Resources.OperationAdmissibilities, operation, record, manifest, attemptRecord.Transaction); err != nil {
+		if err := validateCandidateFeasibilityObservationBinding(string(aggregate.Facts.WorkspaceID), string(aggregate.Facts.RunID), aggregate.Facts.Resources.OperationAdmissibilities, operation, record, manifest, attemptRecord.Transaction); err != nil {
 			return RuntimeAggregate{}, err
 		}
 		alreadyPersisted := false
@@ -615,13 +615,16 @@ func duplicateCandidateFeasibilityDisposition(attempts []runtimecontract.Runtime
 	return false
 }
 
-func validateCandidateFeasibilityObservationBinding(catalogs []runtimecontract.RuntimeOperationAdmissibility, operation runtimecontract.RuntimeOperation, record runtimecontract.RuntimeCandidateFeasibilityRecord, manifest runtimecontract.RuntimeCandidateContractManifest, transaction runtimecontract.AuthorityTransaction) error {
-	if err := runtimecontract.ValidateRuntimeInputStructureRecord(manifest, operation, record, transaction); err != nil {
+func validateCandidateFeasibilityObservationBinding(workspaceID, runID string, catalogs []runtimecontract.RuntimeOperationAdmissibility, operation runtimecontract.RuntimeOperation, record runtimecontract.RuntimeCandidateFeasibilityRecord, manifest runtimecontract.RuntimeCandidateContractManifest, transaction runtimecontract.AuthorityTransaction) error {
+	if err := runtimecontract.ValidateRuntimeInputStructureRecord(workspaceID, runID, manifest, operation, record, transaction); err != nil {
 		return err
 	}
 	for _, authorization := range manifest.Operations {
 		if authorization.Kind == operation.Kind && authorization.InputRevision.TargetsInput(operation.TargetRefs) && record.Observation != nil && record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && !authorization.InputRevision.MatchesReplayProof(record.ReplayProof) {
 			return fmt.Errorf("%w: input revision feasibility lost exact reviewed preimage", common.ErrConflict)
+		}
+		if authorization.Kind == operation.Kind && authorization.InputPreparation.TargetsInput(operation.TargetRefs) && record.Observation != nil && record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && !authorization.InputPreparation.MatchesReplayProof(record.ReplayProof) {
+			return fmt.Errorf("%w: input preparation feasibility lost exact postimage proof", common.ErrConflict)
 		}
 		if authorization.Kind == operation.Kind && authorization.InputRepair != nil && record.Observation != nil &&
 			record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && !authorization.InputRepair.MatchesReplayProof(record.ReplayProof) {

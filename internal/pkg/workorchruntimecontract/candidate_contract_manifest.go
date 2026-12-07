@@ -141,9 +141,10 @@ func (p RuntimeCandidateOperationSetPolicy) Validate(state ConvergenceState) err
 // parameter/variant contract, effect/coverage/dependency constraints, one
 // TargetPolicy, and snapshot/revision identity. It is not a second state object.
 type RuntimeCandidateOperationManifest struct {
-	InputRevision           *RuntimeValidationInputRevision `json:",omitempty"`
-	InputRepair             *RuntimeValidationInputRepair   `json:",omitempty"`
-	TargetParameterBindings []RuntimeTargetParameterBinding `json:",omitempty"`
+	InputRevision           *RuntimeValidationInputRevision    `json:",omitempty"`
+	InputPreparation        *RuntimeValidationInputPreparation `json:",omitempty"`
+	InputRepair             *RuntimeValidationInputRepair      `json:",omitempty"`
+	TargetParameterBindings []RuntimeTargetParameterBinding    `json:",omitempty"`
 	Kind                    string
 	OwnerModuleID           string
 	AllowedOperationFields  []string
@@ -387,7 +388,7 @@ func BuildRuntimeCandidateContractManifest(decision RuntimeDecision, ownerFacts 
 			return RuntimeCandidateContractManifest{}, fmt.Errorf("candidate manifest state %q has no allowed operation kinds", decision.State)
 		}
 		for _, kind := range kinds {
-			operation, err := runtimeCandidateOperationManifestForKind(kind, decision.State, required, ownerFacts, contractRevision, bindings)
+			operation, err := runtimeCandidateOperationManifestForKind(kind, decision, required, ownerFacts, contractRevision, bindings)
 			if err != nil {
 				return RuntimeCandidateContractManifest{}, err
 			}
@@ -637,6 +638,7 @@ func (m RuntimeCandidateContractManifest) Normalized() RuntimeCandidateContractM
 
 func (m RuntimeCandidateOperationManifest) Normalized() RuntimeCandidateOperationManifest {
 	m.InputRevision = m.InputRevision.Clone()
+	m.InputPreparation = m.InputPreparation.Clone()
 	m.InputRepair = m.InputRepair.Clone()
 	m.Kind = CanonicalRuntimeBlockKind(m.Kind)
 	m.OwnerModuleID = strings.TrimSpace(m.OwnerModuleID)
@@ -763,6 +765,14 @@ func validateRuntimeCandidateManifestRawCanonical(manifest RuntimeCandidateContr
 		return runtimeValidatedCandidateManifest{}, err
 	}
 	for _, operation := range manifest.Operations {
+		if operation.InputRevision != nil && operation.InputPreparation != nil {
+			return runtimeValidatedCandidateManifest{}, fmt.Errorf("operation %q cannot carry both input revision and input preparation", operation.Kind)
+		}
+		if operation.InputPreparation != nil {
+			if err := operation.InputPreparation.Validate(); err != nil {
+				return runtimeValidatedCandidateManifest{}, err
+			}
+		}
 		if operation.InputRepair != nil {
 			if err := operation.InputRepair.Validate(); err != nil {
 				return runtimeValidatedCandidateManifest{}, err
@@ -931,6 +941,9 @@ func encodeRuntimeCandidateContractManifestHashNormalized(manifest RuntimeCandid
 		if operation.InputRevision != nil {
 			writeHashString(h, implementationWorkRawHash("input-revision:", operation.InputRevision))
 		}
+		if operation.InputPreparation != nil {
+			writeHashString(h, implementationWorkRawHash("input-preparation:", operation.InputPreparation))
+		}
 		writeRuntimeValidationInputRepairHash(h, operation.InputRepair)
 		writeHashStrings(h, operation.AllowedOperationFields)
 		writeHashStrings(h, operation.RequiredOperationFields)
@@ -1038,7 +1051,8 @@ func runtimeCandidateEnvelopeFields(state ConvergenceState) (required, allowed, 
 	}
 }
 
-func runtimeCandidateOperationManifestForKind(kind string, state ConvergenceState, required RequiredOutputContract, ownerFacts RuntimeCandidateManifestOwnerFacts, contractRevision string, bindings []CoverageEvidenceBinding) (RuntimeCandidateOperationManifest, error) {
+func runtimeCandidateOperationManifestForKind(kind string, decision RuntimeDecision, required RequiredOutputContract, ownerFacts RuntimeCandidateManifestOwnerFacts, contractRevision string, bindings []CoverageEvidenceBinding) (RuntimeCandidateOperationManifest, error) {
+	state := decision.State
 	ownerFacts = ownerFacts.Normalized()
 	contract, ok := RuntimeOperationContractForKind(kind)
 	if !ok {
@@ -1141,6 +1155,22 @@ func runtimeCandidateOperationManifestForKind(kind string, state ConvergenceStat
 			return RuntimeCandidateOperationManifest{}, err
 		}
 	}
+	if operationManifest.InputRevision == nil {
+		if prep := runtimeCandidateInputPreparationForOperation(decision, operationManifest.Kind, operationManifest.OwnerModuleID, operationManifest.Target, ownerFacts); prep != nil {
+			operationManifest.InputPreparation = prep
+			switch operationManifest.Kind {
+			case StepKindFileWrite:
+				operationManifest.CandidateConstraints = append(operationManifest.CandidateConstraints, RuntimeInputStructureConstraint("content"))
+			case RuntimeBlockKindPatchApply:
+				for i := range operationManifest.Variants {
+					if operationManifest.Variants[i].ID == "file_write" {
+						operationManifest.Variants[i].CandidateConstraints = append(operationManifest.Variants[i].CandidateConstraints, RuntimeInputStructureConstraint("content"))
+					}
+				}
+			}
+			operationManifest = operationManifest.Normalized()
+		}
+	}
 	operationManifest.RequiredOperationFields = runtimeCandidateRequiredOperationFields(operationManifest)
 	if err := validateRuntimeCandidateTargetParameterBindings(operationManifest); err != nil {
 		return RuntimeCandidateOperationManifest{}, err
@@ -1149,6 +1179,77 @@ func runtimeCandidateOperationManifestForKind(kind string, state ConvergenceStat
 		return RuntimeCandidateOperationManifest{}, fmt.Errorf("candidate manifest operation kind %q correction metadata: %w", kind, err)
 	}
 	return operationManifest, nil
+}
+
+// runtimeCandidateInputPreparationForOperation binds an owner-declared
+// ProofRequirementPreparation when a prospective file creation targets its exact
+// declared path for the current focus CWI, definition revision, and declared
+// owner-fact requirement. All domain/path semantics stay inside the validation owner.
+func runtimeCandidateInputPreparationForOperation(decision RuntimeDecision, operationKind, targetOwnerModuleID string, target RuntimeOperationTargetAuthorization, ownerFacts RuntimeCandidateManifestOwnerFacts) *RuntimeValidationInputPreparation {
+	if decision.State != ConvergenceStateNeedStateChange || ownerFacts.InputRepair != nil ||
+		(operationKind != StepKindFileWrite && operationKind != RuntimeBlockKindPatchApply) ||
+		target.Policy != RuntimeOperationTargetPolicyProspectiveOwnerTarget || len(target.ProspectiveTargetRefs) != 1 ||
+		len(decision.Focus.CoverageWorkItemIDs) != 1 {
+		return nil
+	}
+	focusCWI := strings.TrimSpace(string(decision.Focus.CoverageWorkItemIDs[0]))
+	definitionRevision := strings.TrimSpace(decision.AuthoritySnapshot.DefinitionRevision)
+	targetRef := strings.TrimSpace(target.ProspectiveTargetRefs[0])
+	if focusCWI == "" || definitionRevision == "" || targetRef == "" {
+		return nil
+	}
+	type requiredProofKey struct {
+		owner string
+		hash  string
+	}
+	requiredProofHashes := make(map[requiredProofKey]struct{})
+	for _, req := range decision.Focus.RequiredOwnerFacts {
+		hash := strings.TrimSpace(req.ValidationProofRequirementHash)
+		if hash == "" {
+			continue
+		}
+		requiredProofHashes[requiredProofKey{owner: strings.TrimSpace(req.OwnerModuleID), hash: hash}] = struct{}{}
+	}
+	var matched *RuntimeValidationInputPreparation
+	for _, catalog := range ownerFacts.OperationAdmissibilities {
+		catalogOwner := strings.TrimSpace(catalog.OwnerModuleID)
+		for _, surface := range catalog.ValidationSurfaces {
+			if surface.InputTargetOwnerModuleID != targetOwnerModuleID {
+				continue
+			}
+			for _, prep := range surface.ProofRequirementPreparations {
+				if strings.TrimSpace(prep.TargetRef) != targetRef || len(prep.CheckAttestations) == 0 ||
+					strings.TrimSpace(string(prep.CoverageWorkItemID)) != focusCWI ||
+					strings.TrimSpace(prep.DefinitionRevision) != definitionRevision {
+					continue
+				}
+				if len(requiredProofHashes) != 0 {
+					if _, ok := requiredProofHashes[requiredProofKey{owner: catalogOwner, hash: strings.TrimSpace(prep.RequirementHash)}]; !ok {
+						continue
+					}
+				}
+				candidate := RuntimeValidationInputPreparation{
+					RequirementHash:         prep.RequirementHash,
+					DefinitionRevision:      prep.DefinitionRevision,
+					CoverageWorkItemID:      prep.CoverageWorkItemID,
+					ValidationOwnerModuleID: catalog.OwnerModuleID,
+					TargetOwnerModuleID:     surface.InputTargetOwnerModuleID,
+					TargetRef:               prep.TargetRef,
+					CheckAttestations:       append([]RuntimeValidationCheckAttestationBinding(nil), prep.CheckAttestations...),
+					MaxBytes:                RuntimeValidationDiagnosticSourceMaxBytes,
+				}.Normalized()
+				if candidate.Validate() != nil {
+					return nil
+				}
+				if matched != nil && !reflect.DeepEqual(*matched, candidate) {
+					return nil
+				}
+				value := candidate
+				matched = &value
+			}
+		}
+	}
+	return matched
 }
 
 func runtimeCandidateOperationBindingAuthorizations(required RequiredOutputContract, contract RuntimeOperationContract, bindings []CoverageEvidenceBinding, evidenceKind string) ([]RuntimeOperationBindingAuthorization, error) {

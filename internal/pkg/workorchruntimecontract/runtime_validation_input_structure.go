@@ -10,10 +10,90 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 const RuntimeValidationInputStructureConstraintRef = "validation/input-revision/postimage-structure"
 const RuntimeOperationCandidateRequiredShapeInputStructure RuntimeOperationCandidateRequiredShape = "authorized_input_owner_structure"
+
+// RuntimeValidationInputStructureTransportMaxBytes bounds the IPC payload so
+// postimages exceeding RuntimeValidationDiagnosticSourceMaxBytes (256 KiB)
+// still reach the validation owner intact without truncation and return a
+// correctable validation_input_review_capacity_exceeded observation instead of
+// failing transport validation.
+const RuntimeValidationInputStructureTransportMaxBytes = 2 * RuntimeValidationDiagnosticSourceMaxBytes
+
+// RuntimeValidationInputPreparation binds the exact owner-declared proof
+// requirement being prepared by a prospective create operation. It carries no
+// WorkspaceID/RunID so compiled manifest hashes remain workspace-agnostic.
+type RuntimeValidationInputPreparation struct {
+	RequirementHash         string
+	DefinitionRevision      string
+	CoverageWorkItemID      common.CoverageWorkItemID
+	ValidationOwnerModuleID string
+	TargetOwnerModuleID     string
+	TargetRef               string
+	CheckAttestations       []RuntimeValidationCheckAttestationBinding
+	MaxBytes                int
+}
+
+func (p RuntimeValidationInputPreparation) Normalized() RuntimeValidationInputPreparation {
+	p.RequirementHash = strings.TrimSpace(p.RequirementHash)
+	p.DefinitionRevision = strings.TrimSpace(p.DefinitionRevision)
+	p.CoverageWorkItemID = common.CoverageWorkItemID(strings.TrimSpace(string(p.CoverageWorkItemID)))
+	p.ValidationOwnerModuleID = strings.TrimSpace(p.ValidationOwnerModuleID)
+	p.TargetOwnerModuleID = strings.TrimSpace(p.TargetOwnerModuleID)
+	p.TargetRef = strings.TrimSpace(p.TargetRef)
+	p.CheckAttestations = NormalizeRuntimeValidationCheckAttestationBindings(p.CheckAttestations)
+	return p
+}
+
+func (p *RuntimeValidationInputPreparation) Clone() *RuntimeValidationInputPreparation {
+	if p == nil {
+		return nil
+	}
+	c := p.Normalized()
+	return &c
+}
+
+func (p RuntimeValidationInputPreparation) Validate() error {
+	p = p.Normalized()
+	if p.RequirementHash == "" || p.DefinitionRevision == "" || p.CoverageWorkItemID == "" ||
+		p.ValidationOwnerModuleID == "" || p.TargetOwnerModuleID == "" ||
+		p.TargetRef == "" || !runtimeProspectiveTargetRefValid(p.TargetRef) || len(p.CheckAttestations) == 0 {
+		return fmt.Errorf("input preparation requires exact owner, target and check attestations")
+	}
+	required := make([]string, 0, len(p.CheckAttestations))
+	for _, attestation := range p.CheckAttestations {
+		required = append(required, attestation.RequiredCheckRef)
+	}
+	if err := ValidateRuntimeValidationCheckAttestationBindings(p.CheckAttestations, required); err != nil {
+		return fmt.Errorf("input preparation check attestations: %w", err)
+	}
+	if p.MaxBytes <= 0 || p.MaxBytes > RuntimeValidationDiagnosticSourceMaxBytes {
+		return fmt.Errorf("input preparation capacity bound %d out of range", p.MaxBytes)
+	}
+	return nil
+}
+
+func (p *RuntimeValidationInputPreparation) TargetsInput(targetRefs []string) bool {
+	if p == nil || len(targetRefs) != 1 {
+		return false
+	}
+	return strings.TrimSpace(targetRefs[0]) == strings.TrimSpace(p.TargetRef)
+}
+
+func (p *RuntimeValidationInputPreparation) MatchesReplayProof(proof *RuntimeOperationReplayProof) bool {
+	if p == nil || proof == nil || proof.Validate() != nil {
+		return false
+	}
+	n := p.Normalized()
+	pr := proof.Normalized()
+	return pr.OwnerModuleID == n.TargetOwnerModuleID &&
+		len(pr.TargetRefs) == 1 && pr.TargetRefs[0] == n.TargetRef &&
+		pr.BeforeHash == "" && pr.AfterHash != ""
+}
 
 // File supplies exact postimage bytes; the validation owner supplies only a
 // structural observation. Neither fact is a review, receipt or acceptance.
@@ -24,6 +104,7 @@ type RuntimeValidationInputStructureRequest struct {
 	CandidateManifestHash string
 	Operation             RuntimeOperation
 	Revision              *RuntimeValidationInputRevision
+	Preparation           *RuntimeValidationInputPreparation `json:",omitempty"`
 	Proof                 RuntimeOperationReplayProof
 	Postimage             RuntimeValidationInputReviewFile
 }
@@ -39,11 +120,28 @@ type RuntimeValidationInputStructureObservation struct {
 }
 
 func (r RuntimeValidationInputStructureRequest) Validate() error {
-	if r.Revision == nil || r.Revision.Validate() != nil || r.WorkspaceID != string(r.Revision.WorkspaceID) || r.RunID != string(r.Revision.RunID) || r.Transaction.AuthoritySnapshotID == "" || r.CandidateManifestHash == "" || r.Operation.ID != r.Proof.OperationID || !r.Revision.MatchesReplayProof(&r.Proof) || len(r.Operation.TargetRefs) != 1 || !reflect.DeepEqual(r.Operation.TargetRefs, r.Proof.TargetRefs) || r.Postimage.TargetRef != r.Proof.TargetRefs[0] || r.Postimage.ContentHash != r.Proof.AfterHash {
+	hasRevision := r.Revision != nil
+	hasPreparation := r.Preparation != nil
+	if hasRevision == hasPreparation {
+		return fmt.Errorf("input structure request requires exactly one of revision or preparation")
+	}
+	if r.WorkspaceID == "" || r.RunID == "" || r.Transaction.AuthoritySnapshotID == "" || r.CandidateManifestHash == "" ||
+		r.Operation.ID == "" || r.Operation.ID != r.Proof.OperationID ||
+		len(r.Operation.TargetRefs) != 1 || !reflect.DeepEqual(r.Operation.TargetRefs, r.Proof.TargetRefs) ||
+		r.Postimage.TargetRef != r.Proof.TargetRefs[0] || r.Postimage.ContentHash != r.Proof.AfterHash {
 		return fmt.Errorf("input structure request lost exact candidate/revision/File postimage")
 	}
+	if hasRevision {
+		if r.Revision.Validate() != nil || r.WorkspaceID != string(r.Revision.WorkspaceID) || r.RunID != string(r.Revision.RunID) || !r.Revision.MatchesReplayProof(&r.Proof) {
+			return fmt.Errorf("input structure request lost exact candidate/revision/File postimage")
+		}
+	} else {
+		if err := r.Preparation.Validate(); err != nil || !r.Preparation.MatchesReplayProof(&r.Proof) {
+			return fmt.Errorf("input structure request lost exact preparation/File postimage")
+		}
+	}
 	h := sha256.Sum256([]byte(r.Postimage.Content))
-	if !utf8.ValidString(r.Postimage.Content) || hex.EncodeToString(h[:]) != r.Postimage.ContentHash || len(r.Postimage.Content) > RuntimeValidationDiagnosticSourceMaxBytes {
+	if !utf8.ValidString(r.Postimage.Content) || hex.EncodeToString(h[:]) != r.Postimage.ContentHash || len(r.Postimage.Content) > RuntimeValidationInputStructureTransportMaxBytes {
 		return fmt.Errorf("input structure postimage bytes/hash/transport capacity invalid")
 	}
 	return nil
@@ -141,7 +239,11 @@ func (o RuntimeValidationInputStructureObservation) ValidateForRequest(r Runtime
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	if o.OwnerModuleID != RuntimeModuleShell || o.RequestHash != r.Hash() || !reflect.DeepEqual(o.Proof, r.Proof) || o.Postimage != r.Postimage || (o.Code == "" && (o.CheckRef != "" || len(o.TargetRefs) != 0)) {
+	expectedOwner := RuntimeModuleShell
+	if r.Preparation != nil {
+		expectedOwner = r.Preparation.Normalized().ValidationOwnerModuleID
+	}
+	if o.OwnerModuleID != expectedOwner || o.RequestHash != r.Hash() || !reflect.DeepEqual(o.Proof, r.Proof) || o.Postimage != r.Postimage || (o.Code == "" && (o.CheckRef != "" || len(o.TargetRefs) != 0)) {
 		return fmt.Errorf("input structure observation is not bound to original request")
 	}
 	return nil
@@ -149,6 +251,10 @@ func (o RuntimeValidationInputStructureObservation) ValidateForRequest(r Runtime
 
 func RuntimeInputStructureRequest(workspaceID, runID string, transaction AuthorityTransaction, manifestHash string, operation RuntimeOperation, revision *RuntimeValidationInputRevision, proof RuntimeOperationReplayProof, postimage RuntimeValidationInputReviewFile) RuntimeValidationInputStructureRequest {
 	return RuntimeValidationInputStructureRequest{WorkspaceID: workspaceID, RunID: runID, Transaction: transaction, CandidateManifestHash: manifestHash, Operation: operation.Normalized(), Revision: revision.Clone(), Proof: proof.Clone(), Postimage: postimage}
+}
+
+func RuntimeInputStructureRequestForPreparation(workspaceID, runID string, transaction AuthorityTransaction, manifestHash string, operation RuntimeOperation, preparation *RuntimeValidationInputPreparation, proof RuntimeOperationReplayProof, postimage RuntimeValidationInputReviewFile) RuntimeValidationInputStructureRequest {
+	return RuntimeValidationInputStructureRequest{WorkspaceID: workspaceID, RunID: runID, Transaction: transaction, CandidateManifestHash: manifestHash, Operation: operation.Normalized(), Preparation: preparation.Clone(), Proof: proof.Clone(), Postimage: postimage}
 }
 
 func RuntimeInputStructureConstraint(parameter string) RuntimeOperationCandidateConstraint {
@@ -183,23 +289,37 @@ func RuntimeInputStructureConstraintForOperation(operation RuntimeOperation, aut
 			result = c
 		}
 	}
-	if result.Ref != "" && authorization.InputRevision == nil {
-		return result, false, fmt.Errorf("input structure constraint lacks original revision")
-	}
-	if !authorization.InputRevision.TargetsInput(operation.TargetRefs) {
+	if result.Ref == "" {
 		return RuntimeOperationCandidateConstraint{}, false, nil
 	}
-	return result, result.Ref != "", nil
+	if authorization.InputRevision != nil && authorization.InputPreparation != nil {
+		return result, false, fmt.Errorf("ambiguous input structure authority")
+	}
+	if authorization.InputRevision != nil {
+		if !authorization.InputRevision.TargetsInput(operation.TargetRefs) {
+			return RuntimeOperationCandidateConstraint{}, false, nil
+		}
+		return result, true, nil
+	}
+	if authorization.InputPreparation != nil {
+		if !authorization.InputPreparation.TargetsInput(operation.TargetRefs) {
+			return RuntimeOperationCandidateConstraint{}, false, nil
+		}
+		return result, true, nil
+	}
+	return result, false, fmt.Errorf("input structure constraint lacks original revision or preparation")
 }
 
 // Fresh-load and admission share the same reverse join. Absence is not a PASS;
 // failed structural candidates retain the File/Shell fact but no replay grant.
-func ValidateRuntimeInputStructureRecord(m RuntimeCandidateContractManifest, operation RuntimeOperation, record RuntimeCandidateFeasibilityRecord, transaction AuthorityTransaction) error {
+func ValidateRuntimeInputStructureRecord(workspaceID, runID string, m RuntimeCandidateContractManifest, operation RuntimeOperation, record RuntimeCandidateFeasibilityRecord, transaction AuthorityTransaction) error {
 	var revision *RuntimeValidationInputRevision
+	var preparation *RuntimeValidationInputPreparation
 	var required bool
 	for _, a := range m.Operations {
 		if a.Kind == operation.Kind {
 			revision = a.InputRevision
+			preparation = a.InputPreparation
 			var err error
 			_, required, err = RuntimeInputStructureConstraintForOperation(operation, a)
 			if err != nil {
@@ -228,9 +348,14 @@ func ValidateRuntimeInputStructureRecord(m RuntimeCandidateContractManifest, ope
 	}
 	fact := record.InputStructure
 	if fact == nil {
-		return fmt.Errorf("input revision lost frozen File/Shell structure observation")
+		return fmt.Errorf("input structure lost frozen File/Shell structure observation")
 	}
-	request := RuntimeInputStructureRequest(string(revision.WorkspaceID), string(revision.RunID), transaction, m.Hash, operation, revision, fact.Proof, fact.Postimage)
+	var request RuntimeValidationInputStructureRequest
+	if revision != nil {
+		request = RuntimeInputStructureRequest(workspaceID, runID, transaction, m.Hash, operation, revision, fact.Proof, fact.Postimage)
+	} else {
+		request = RuntimeInputStructureRequestForPreparation(workspaceID, runID, transaction, m.Hash, operation, preparation, fact.Proof, fact.Postimage)
+	}
 	if err := fact.ValidateForRequest(request); err != nil {
 		return err
 	}

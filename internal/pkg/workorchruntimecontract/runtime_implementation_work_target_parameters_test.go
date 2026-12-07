@@ -103,7 +103,7 @@ func TestImplementationWorkTargetParametersFollowFinalKindTarget(t *testing.T) {
 				variant = "text_replace"
 			}
 			decision, owner := targetParameterTestInputs(t, kind, variant, []string{"session.txt", "session_manager.txt"})
-			operation, err := runtimeCandidateOperationManifestForKind(kind, decision.State, decision.RequiredOutput, owner, RuntimeOperationContractRevision(), decision.Focus.CoverageEvidenceBindings)
+			operation, err := runtimeCandidateOperationManifestForKind(kind, decision, decision.RequiredOutput, owner, RuntimeOperationContractRevision(), decision.Focus.CoverageEvidenceBindings)
 			if err != nil {
 				t.Fatal(err)
 			}

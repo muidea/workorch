@@ -2709,3 +2709,104 @@ func TestRuntimeAdapterAcquiresOver32TargetsWithoutAmbiguousFailure(t *testing.T
 		t.Fatalf("selection(80 files) = %+v, want complete %d targets without ambiguous failure", selection, fileCount)
 	}
 }
+
+func TestFileOwnerProbeFileWriteProducesPostimageOnlyWhenDeclared(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	owner, err := New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Teardown(ctx) })
+
+	workspace := t.TempDir()
+	inventory, err := owner.runtimeAdapter.AcquireRuntimeOperationAdmissibility(
+		workspace, "admissibility-write-prep", []string{runtimecontract.StepKindFileWrite}, nil, 8,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRef := "checks/prep/input.case"
+	content := "check body\n"
+	wantHash := sha256Hex([]byte(content))
+	op := runtimecontract.RuntimeOperation{
+		ID: "write-prep", Kind: runtimecontract.StepKindFileWrite, TargetRefs: []string{targetRef},
+		Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &content}},
+	}
+	probe := func(auth runtimecontract.RuntimeCandidateOperationManifest) fileevents.ProbeRuntimeOperationFeasibilityResult {
+		cmd := fileevents.ProbeRuntimeOperationFeasibilityCommand{
+			WorkspaceID: "ws-file", RunID: "run-file",
+			Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "snap"},
+			WorkspaceDeliverableDirectory: workspace,
+			Operation:                     op,
+			Admissibility:                 inventory,
+			CandidateManifestHash:         "manifest",
+			OperationAuthorization:        auth,
+		}
+		ev := magicevent.NewEventWithContext(fileevents.TopicProbeRuntimeOperationFeasibility, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, cmd)
+		res := hub.Send(ev)
+		if res == nil {
+			t.Fatal("nil result")
+		}
+		data, magicErr := res.Get()
+		if magicErr != nil {
+			t.Fatalf("probe error: %v", magicErr)
+		}
+		return data.(fileevents.ProbeRuntimeOperationFeasibilityResult)
+	}
+
+	prep := &runtimecontract.RuntimeValidationInputPreparation{
+		RequirementHash:         "req-hash",
+		DefinitionRevision:      "def-1",
+		CoverageWorkItemID:      "cwi-1",
+		ValidationOwnerModuleID: runtimecontract.RuntimeModuleShell,
+		TargetOwnerModuleID:     ModuleID,
+		TargetRef:               targetRef,
+		CheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{
+			RequiredCheckRef: "check/1", ObservationProtocolRef: "owner/v1", NativeCheckRef: "Check1",
+		}},
+		MaxBytes: runtimecontract.RuntimeValidationDiagnosticSourceMaxBytes,
+	}
+	contract, ok := runtimecontract.RuntimeOperationContractForKind(runtimecontract.StepKindFileWrite)
+	if !ok {
+		t.Fatal("missing file/write contract")
+	}
+	withPrep := probe(runtimecontract.RuntimeCandidateOperationManifest{
+		Kind: runtimecontract.StepKindFileWrite, OwnerModuleID: ModuleID,
+		OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		InputPreparation:          prep,
+		Parameters:                contract.Parameters,
+		CandidateConstraints:      []runtimecontract.RuntimeOperationCandidateConstraint{runtimecontract.RuntimeInputStructureConstraint("content")},
+		Target: runtimecontract.RuntimeOperationTargetAuthorization{
+			Policy:                runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+			OwnerSelectorRefs:     inventory.SelectorRefs,
+			ProspectiveTargetRefs: []string{targetRef},
+		},
+	}.Normalized())
+	if withPrep.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || withPrep.ReplayProof == nil || withPrep.Postimage == nil {
+		t.Fatalf("InputPreparation file/write probe did not return ReplayProof + Postimage: %+v", withPrep)
+	}
+	if withPrep.ReplayProof.BeforeHash != "" || withPrep.ReplayProof.AfterHash != wantHash || withPrep.Postimage.Content != content || withPrep.Postimage.ContentHash != wantHash {
+		t.Fatalf("InputPreparation postimage/proof mismatch: proof=%+v post=%+v", withPrep.ReplayProof, withPrep.Postimage)
+	}
+	if _, statErr := os.Stat(filepath.Join(workspace, targetRef)); !os.IsNotExist(statErr) {
+		t.Fatalf("side-effect-free feasibility wrote file to disk: err=%v", statErr)
+	}
+
+	ordinary := probe(runtimecontract.RuntimeCandidateOperationManifest{
+		Kind: runtimecontract.StepKindFileWrite, OwnerModuleID: ModuleID,
+		OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+		Target: runtimecontract.RuntimeOperationTargetAuthorization{
+			Policy:                runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+			OwnerSelectorRefs:     inventory.SelectorRefs,
+			ProspectiveTargetRefs: []string{targetRef},
+		},
+	}.Normalized())
+	if ordinary.Outcome != runtimecontract.RuntimeOwnerFeasibilityFeasible || ordinary.ReplayProof != nil || ordinary.Postimage != nil {
+		t.Fatalf("ordinary file/write unexpectedly produced ReplayProof/Postimage: %+v", ordinary)
+	}
+}

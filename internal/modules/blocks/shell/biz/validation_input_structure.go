@@ -21,6 +21,23 @@ func inspectShellValidationInputPostimage(r rc.RuntimeValidationInputStructureRe
 		return rc.RuntimeValidationInputStructureObservation{}, err
 	}
 	fact := rc.RuntimeValidationInputStructureObservation{RequestHash: r.Hash(), OwnerModuleID: ModuleID, Proof: r.Proof.Clone(), Postimage: r.Postimage}
+	if r.Preparation != nil {
+		prep := r.Preparation.Normalized()
+		if len(r.Postimage.Content) > prep.MaxBytes {
+			fact.Code = "validation_input_review_capacity_exceeded"
+			fact.TargetRefs = []string{r.Postimage.TargetRef}
+			return fact, nil
+		}
+		// Pure declaration and assertion readiness only, never semantic consistency.
+		inspection := inspectShellNativeValidationSources([]string{r.Postimage.TargetRef}, prep.CheckAttestations, func(ref string) ([]byte, error) {
+			if filepath.IsAbs(ref) || strings.Contains(ref, "\\") || ref != r.Postimage.TargetRef {
+				return nil, common.ErrInvalidArgument
+			}
+			return []byte(r.Postimage.Content), nil
+		})
+		fact.Code, fact.CheckRef, fact.TargetRefs = inspection.Code, inspection.CheckRef, inspection.TargetRefs
+		return fact, nil
+	}
 	if !r.Revision.Capacity().PostimageFits(r.Postimage) {
 		fact.Code = "validation_input_review_capacity_exceeded"
 		fact.TargetRefs = []string{r.Postimage.TargetRef}
@@ -165,12 +182,12 @@ func inspectShellProjectTestPostimagePreservation(ref, preimageBody string, post
 			return "native_check_signature_invalid", name
 		}
 		preWalk := shellNativeCheckWalk{functions: preFuncs, visiting: make(map[*ast.FuncDecl]bool)}
-		hadAssertion := preWalk.function(preEntry, map[*ast.Object]bool{preParam: true}) && !preWalk.limitExceeded
+		hadAssertion := preWalk.function(preEntry, map[*ast.Object]nativeCheckTestingParamKind{preParam: nativeCheckParamT}) && !preWalk.limitExceeded
 		if !hadAssertion {
 			continue
 		}
 		postWalk := shellNativeCheckWalk{functions: postFuncs, visiting: make(map[*ast.FuncDecl]bool)}
-		if !postWalk.function(postEntry, map[*ast.Object]bool{postParam: true}) || postWalk.limitExceeded {
+		if !postWalk.function(postEntry, map[*ast.Object]nativeCheckTestingParamKind{postParam: nativeCheckParamT}) || postWalk.limitExceeded {
 			if postWalk.limitExceeded {
 				return "native_check_analysis_limit", name
 			}

@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	runtimeCWIReopenReasonOwnerFactPostcondition      = "assessment_owner_fact_postcondition_unmet"
-	runtimeCWIReopenReasonOwnerFactAcquisitionSettled = "assessment_owner_fact_acquisition_settled"
-	runtimeOwnerFactAcquisitionAttemptSignaturePrefix = "owner_fact_acquisition_attempt/"
+	runtimeCWIReopenReasonOwnerFactPostcondition               = "assessment_owner_fact_postcondition_unmet"
+	runtimeCWIReopenReasonOwnerFactAcquisitionSettled          = "assessment_owner_fact_acquisition_settled"
+	runtimeCWIReopenReasonOwnerFactAcquisitionInputMaintenance = "owner_fact_acquisition_input_maintenance"
+	runtimeOwnerFactAcquisitionAttemptSignaturePrefix          = "owner_fact_acquisition_attempt/"
 )
 
 // currentRuntimeSemanticOwnerFactAcquisition identifies the intermediate
@@ -110,6 +111,16 @@ func settleRuntimeOwnerFactAcquisition(aggregate *RuntimeAggregate, assessmentID
 }
 
 func recordAcceptedOwnerFactAcquisitionShapes(aggregate RuntimeAggregate, ledger runtimecontract.RuntimeRepairLedger, acquisition runtimecontract.RuntimeSemanticOwnerFactAcquisition) (runtimecontract.RuntimeRepairLedger, bool) {
+	return recordAcceptedOwnerFactAcquisitionShapesWithReason(
+		aggregate,
+		ledger,
+		acquisition,
+		runtimeCWIReopenReasonOwnerFactAcquisitionSettled,
+		"accepted operation settled the bounded owner-fact acquisition but is not terminal Definition proof",
+	)
+}
+
+func recordAcceptedOwnerFactAcquisitionShapesWithReason(aggregate RuntimeAggregate, ledger runtimecontract.RuntimeRepairLedger, acquisition runtimecontract.RuntimeSemanticOwnerFactAcquisition, failureCode, failureMessage string) (runtimecontract.RuntimeRepairLedger, bool) {
 	recorded := false
 	signature := runtimeOwnerFactAcquisitionFailureSignature(acquisition.Requirement)
 	for _, evidence := range aggregate.Facts.Evidence.Accepted {
@@ -125,9 +136,9 @@ func recordAcceptedOwnerFactAcquisitionShapes(aggregate RuntimeAggregate, ledger
 			Operation:        operation,
 			EvidenceID:       evidence.ID,
 			FailureClass:     runtimecontract.FailureClassCoverageAssessmentIncomplete,
-			FailureCode:      runtimeCWIReopenReasonOwnerFactAcquisitionSettled,
+			FailureCode:      failureCode,
 			FailureSignature: signature,
-			FailureMessage:   "accepted operation settled the bounded owner-fact acquisition but is not terminal Definition proof",
+			FailureMessage:   failureMessage,
 		})
 		recorded = true
 	}

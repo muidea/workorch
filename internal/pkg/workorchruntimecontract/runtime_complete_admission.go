@@ -220,7 +220,7 @@ func evaluateRuntimeCompleteAdmissionFeasibility(facts RuntimeFacts, manifest Ru
 		if observation.AcquisitionBinding != inventory.AcquisitionBinding {
 			return completeAdmissionFailure(RuntimeCompleteAdmissionOwnerStale, "owner_feasibility_catalog_stale", fmt.Errorf("candidate operation %q feasibility acquisition binding is stale", operation.ID))
 		}
-		if err := ValidateRuntimeInputStructureRecord(manifest, operation, observation, transaction); err != nil {
+		if err := ValidateRuntimeInputStructureRecord(string(facts.WorkspaceID), string(facts.RunID), manifest, operation, observation, transaction); err != nil {
 			return completeAdmissionFailure(RuntimeCompleteAdmissionTerminalContractFailure, "input_structure_invalid", err)
 		}
 		if observation.ReplayProof != nil {

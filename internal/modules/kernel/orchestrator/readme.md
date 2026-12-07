@@ -2130,6 +2130,8 @@ SM-4 的 Result 错误可保留 receiving-owner typed TerminalDeliveryFailure �
 SM-3 原 feasibility 接点读取 File 精确拟写入 bytes/replay proof，再以 Shell receiver-owned typed query
 复用其结构规则。Core 不解析 Go，不直连能力 service/repository。结构结论与完整后像保存在原候选
 feasibility record；成功封存继续按原规则消费预封存事实，失败候选保留原事实。未声明要求的冻结事务不追加 File 后像读取或 Shell query。
+对于面向 `ProofRequirementPreparation` 的新建验证输入操作（`file/write`、`patch/apply:file_write`），manifest 编译器在纯 owner-neutral 边界绑定对应的 `InputPreparation` 与 `RuntimeInputStructureConstraint("content")`，并沿同一 File 后像 Preview 与 Shell `TopicInspectRuntimeValidationInputStructure` 预检通道收敛；结构失败沿原一次候选纠正处理，零磁盘写入，不伪造成执行失败或语义审查。
+同样地，当已处于 `bound` 态的 `owner_fact_acquisition` 在 accepted effect 后收到 Shell `ProofRequirementUnavailabilities` 携带的 `Maintenance` 时，SM-2 `retainRuntimeOwnerInputRevision` 在核对当前 acquisition 绑定与一次性消耗条件后，于同一 CAS 内原子重开该 CWI（`owner_fact_acquisition_input_maintenance`）、记录本次 `NoProgressOperationShapes` 并保留该 `OwnerInputRevision` 进入有序结构维护；不符合原条件或物理状态重复时 fail-closed 收口为 `owner_fact_convergence_exhausted`。
 manifest 声明的 `authorized_input_owner_structure` 不合格时沿原一次候选纠正，
 不伪造成运行失败/语义审查，不产生 File effect。final admission 与 aggregate fresh-load 反查同一
 transaction/manifest/operation/原 revision/前后像；丢失、篡改或跨 Workspace 事实拒绝。

@@ -23,11 +23,23 @@ func inspectRuntimeInputRevisionPostimage(ctx context.Context, hub magicevent.Hu
 	if response.ReplayProof == nil || response.Postimage == nil {
 		return rc.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("input revision lacks File postimage")
 	}
-	request := rc.RuntimeInputStructureRequest(string(c.WorkspaceID), string(c.RunID), c.Transaction, c.CandidateManifestHash, c.Operation, c.OperationAuthorization.InputRevision, *response.ReplayProof, *response.Postimage)
+	var (
+		request   rc.RuntimeValidationInputStructureRequest
+		targetMod = rc.RuntimeModuleShell
+	)
+	switch {
+	case c.OperationAuthorization.InputRevision != nil:
+		request = rc.RuntimeInputStructureRequest(string(c.WorkspaceID), string(c.RunID), c.Transaction, c.CandidateManifestHash, c.Operation, c.OperationAuthorization.InputRevision, *response.ReplayProof, *response.Postimage)
+	case c.OperationAuthorization.InputPreparation != nil:
+		targetMod = c.OperationAuthorization.InputPreparation.Normalized().ValidationOwnerModuleID
+		request = rc.RuntimeInputStructureRequestForPreparation(string(c.WorkspaceID), string(c.RunID), c.Transaction, c.CandidateManifestHash, c.Operation, c.OperationAuthorization.InputPreparation, *response.ReplayProof, *response.Postimage)
+	default:
+		return rc.RuntimeOperationFeasibilityObservation{}, fmt.Errorf("input structure constraint lacks revision or preparation")
+	}
 	if err := request.Validate(); err != nil {
 		return rc.RuntimeOperationFeasibilityObservation{}, err
 	}
-	result := hub.Send(magicevent.NewEventWithContext(shellevents.TopicInspectRuntimeValidationInputStructure, ModuleID, rc.RuntimeModuleShell, magicevent.NewHeader(), ctx, shellevents.InspectRuntimeValidationInputStructureCommand(request)))
+	result := hub.Send(magicevent.NewEventWithContext(shellevents.TopicInspectRuntimeValidationInputStructure, ModuleID, targetMod, magicevent.NewHeader(), ctx, shellevents.InspectRuntimeValidationInputStructureCommand(request)))
 	if result == nil {
 		return rc.RuntimeOperationFeasibilityObservation{}, common.ErrInvalidArgument
 	}

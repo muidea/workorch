@@ -32,24 +32,51 @@ func (a *RuntimeAdapter) probeRuntimeOperationFeasibilityWithReplayProof(workspa
 	return failure, stale, proof
 }
 
-func (a *RuntimeAdapter) probeRuntimeOperationFeasibility(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation, reviewedEdit bool) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale, *runtimemodel.RuntimeOperationReplayProof, *runtimemodel.RuntimeValidationInputReviewFile, *PatchPreviewResult) {
+func (a *RuntimeAdapter) probeRuntimeOperationFeasibility(workspaceDirectory string, inventory runtimemodel.RuntimeOperationAdmissibility, operation runtimemodel.RuntimeOperation, observation *runtimemodel.RuntimePrerequisiteObservation, requireReplayProof bool) (*runtimemodel.FailureFact, *runtimemodel.RuntimePrerequisiteStale, *runtimemodel.RuntimeOperationReplayProof, *runtimemodel.RuntimeValidationInputReviewFile, *PatchPreviewResult) {
 	failure, stale, preview := a.probeRuntimeOperationFeasibilityCore(workspaceDirectory, inventory, operation, observation)
 	if failure != nil || stale != nil {
 		return failure, stale, nil, nil, nil
 	}
 	normalized := operation.Normalized()
-	if normalized.Kind != runtimemodel.RuntimeBlockKindPatchApply && normalized.Kind != runtimemodel.StepKindFileEdit {
+	fileWriteProof := normalized.Kind == runtimemodel.StepKindFileWrite && requireReplayProof
+	if normalized.Kind != runtimemodel.RuntimeBlockKindPatchApply && normalized.Kind != runtimemodel.StepKindFileEdit && !fileWriteProof {
 		return nil, nil, nil, nil, nil
 	}
+	if fileWriteProof {
+		targetRef := fileOperationTargetRef(normalized)
+		if targetRef == "" {
+			return fileOperationInfeasible(operation, "operation_target_missing", "runtime file operation requires a concrete workspace-relative target", nil), nil, nil, nil, nil
+		}
+		writePreview, err := a.PreviewPatch(PatchApplyRequest{
+			WorkspaceDirectory: workspaceDirectory,
+			TargetRef:          targetRef,
+			PatchType:          patchTypeFileWrite,
+			Content:            runtimeOperationParameterString(normalized, "content"),
+			ContentPresent:     runtimeOperationHasStringParameter(normalized, "content"),
+			CreateOnly:         true,
+		})
+		if err != nil {
+			code := strings.TrimSpace(writePreview.FailureCode)
+			if code == "" {
+				code = "patch_infeasible"
+			}
+			message := strings.TrimSpace(writePreview.FailureMessage)
+			if message == "" {
+				message = err.Error()
+			}
+			return fileOperationInfeasible(operation, code, message, []string{targetRef}), nil, nil, nil, nil
+		}
+		preview = &writePreview
+	}
 	if preview == nil {
-		if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || reviewedEdit {
+		if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || requireReplayProof {
 			return fileOperationInfeasible(operation, "operation_replay_proof_invalid", "runtime patch operation cannot form an owner replay proof", operation.TargetRefs), nil, nil, nil, nil
 		}
 		return fileOperationInfeasible(operation, "operation_preimage_unavailable", "runtime file edit cannot form an owner preimage", operation.TargetRefs), nil, nil, nil, nil
 	}
 
 	var proof *runtimemodel.RuntimeOperationReplayProof
-	if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || reviewedEdit {
+	if normalized.Kind == runtimemodel.RuntimeBlockKindPatchApply || requireReplayProof {
 		if preview.BeforeHash == preview.AfterHash || strings.TrimSpace(preview.AfterHash) == "" {
 			return fileOperationInfeasible(operation, "operation_replay_proof_unavailable", "runtime patch operation cannot prove a durable postcondition", operation.TargetRefs), nil, nil, nil, nil
 		}

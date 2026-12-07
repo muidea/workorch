@@ -435,3 +435,106 @@ func TestFailedSourceInputPostimagePreservesProjectTestContractAndIsolatesWorkor
 		}
 	})
 }
+
+func TestPreparationPostimageInspectionWithoutWriting(t *testing.T) {
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	checks, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok {
+		t.Fatal("checks")
+	}
+	target := shellValidationNativeCheckTargetRef(requirement, checks...)
+	prep := &rc.RuntimeValidationInputPreparation{
+		RequirementHash:         requirement.Hash,
+		DefinitionRevision:      requirement.DefinitionRevision,
+		CoverageWorkItemID:      requirement.CoverageWorkItemID,
+		ValidationOwnerModuleID: ModuleID,
+		TargetOwnerModuleID:     rc.RuntimeModuleFile,
+		TargetRef:               target,
+		CheckAttestations:       checks,
+		MaxBytes:                4096,
+	}
+	makeReq := func(content string) rc.RuntimeValidationInputStructureRequest {
+		post := rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: content, ContentHash: rc.RuntimeValidationInputContentHash(content)}
+		proof := rc.RuntimeOperationReplayProof{
+			OwnerModuleID:           rc.RuntimeModuleFile,
+			OperationID:             "write-prep",
+			TargetRefs:              []string{target},
+			BeforeHash:              "",
+			AfterHash:               post.ContentHash,
+			AdmissibilitySnapshotID: "file-catalog",
+			AcquisitionBinding:      "file-acquisition",
+		}
+		return rc.RuntimeInputStructureRequestForPreparation(
+			"ws-prep",
+			"run-prep",
+			rc.AuthorityTransaction{AuthoritySnapshotID: "authority"},
+			"manifest",
+			rc.RuntimeOperation{ID: "write-prep", Kind: rc.StepKindFileWrite, TargetRefs: []string{target}},
+			prep,
+			proof,
+			post,
+		)
+	}
+
+	t.Run("valid named subtest and testing.TB helper accepted", func(t *testing.T) {
+		var body strings.Builder
+		body.WriteString("package project_test\nimport \"testing\"\n")
+		for _, c := range checks {
+			fmt.Fprintf(&body, "func %s(t *testing.T) { t.Run(\"sub\", subCheck) }\n", c.NativeCheckRef)
+		}
+		body.WriteString("func subCheck(t *testing.T) { assertPrep(t) }\nfunc assertPrep(tb testing.TB) { tb.Helper(); if 1+1 != 2 { tb.Fatalf(\"bad\") } }\n")
+		obs, err := inspectShellValidationInputPostimage(makeReq(body.String()))
+		if err != nil || obs.Code != "" {
+			t.Fatalf("expected valid preparation postimage, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	t.Run("missing assertion rejected", func(t *testing.T) {
+		var body strings.Builder
+		body.WriteString("package project_test\nimport \"testing\"\n")
+		for _, c := range checks {
+			fmt.Fprintf(&body, "func %s(t *testing.T) { t.Log(\"no assert\") }\n", c.NativeCheckRef)
+		}
+		obs, err := inspectShellValidationInputPostimage(makeReq(body.String()))
+		if err != nil || obs.Code != "native_check_assertion_unresolved" {
+			t.Fatalf("expected native_check_assertion_unresolved, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	t.Run("oversized postimage rejected as capacity exceeded", func(t *testing.T) {
+		valid := conjunctiveSourceInput(checks, "", "")
+		oversized := valid + "\n//" + strings.Repeat("a", prep.MaxBytes)
+		obs, err := inspectShellValidationInputPostimage(makeReq(oversized))
+		if err != nil || obs.Code != "validation_input_review_capacity_exceeded" {
+			t.Fatalf("expected validation_input_review_capacity_exceeded, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	t.Run("production max bytes oversized postimage passes transport validation and returns capacity exceeded", func(t *testing.T) {
+		prodPrep := prep.Clone()
+		prodPrep.MaxBytes = rc.RuntimeValidationDiagnosticSourceMaxBytes
+		oversized := "//" + strings.Repeat("b", rc.RuntimeValidationDiagnosticSourceMaxBytes+128)
+		post := rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: oversized, ContentHash: rc.RuntimeValidationInputContentHash(oversized)}
+		proof := rc.RuntimeOperationReplayProof{
+			OwnerModuleID: rc.RuntimeModuleFile, OperationID: "write-prep-oversized", TargetRefs: []string{target},
+			BeforeHash: "", AfterHash: post.ContentHash, AdmissibilitySnapshotID: "file-catalog", AcquisitionBinding: "file-acquisition",
+		}
+		prodReq := rc.RuntimeInputStructureRequestForPreparation(
+			"ws-prep", "run-prep", rc.AuthorityTransaction{AuthoritySnapshotID: "authority"}, "manifest",
+			rc.RuntimeOperation{ID: "write-prep-oversized", Kind: rc.StepKindFileWrite, TargetRefs: []string{target}},
+			prodPrep, proof, post,
+		)
+		obs, err := inspectShellValidationInputPostimage(prodReq)
+		if err != nil || obs.Code != "validation_input_review_capacity_exceeded" {
+			t.Fatalf("expected validation_input_review_capacity_exceeded for production max bytes, got obs=%+v err=%v", obs, err)
+		}
+	})
+
+	t.Run("invalid go syntax rejected", func(t *testing.T) {
+		obs, err := inspectShellValidationInputPostimage(makeReq("package project_test\nfunc broken("))
+		if err != nil || obs.Code != "native_check_source_invalid" {
+			t.Fatalf("expected native_check_source_invalid, got obs=%+v err=%v", obs, err)
+		}
+	})
+}
