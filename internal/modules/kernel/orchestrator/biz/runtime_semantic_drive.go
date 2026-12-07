@@ -602,15 +602,11 @@ func runtimeSemanticCorrectionDiagnostic(diagnostic runtimecontract.RuntimeOrigi
 	if len(diagnostic.SemanticViolations) != 0 {
 		return diagnostic
 	}
-	path := "$"
-	actual := "invalid_document"
-	if len(diagnostic.FieldViolations) != 0 && strings.TrimSpace(diagnostic.FieldViolations[0].Path) != "" {
-		path = diagnostic.FieldViolations[0].Path
-		if strings.TrimSpace(diagnostic.FieldViolations[0].Actual) != "" {
-			actual = diagnostic.FieldViolations[0].Actual
-		}
+	fieldViolations := diagnostic.FieldViolations
+	if len(fieldViolations) == 0 {
+		fieldViolations = []runtimecontract.RuntimeFieldViolation{{Path: "$", Actual: "invalid_document"}}
 	}
-	var violation runtimecontract.RuntimeSemanticContractViolation
+	var makeViolation func(path, actual string) (runtimecontract.RuntimeSemanticContractViolation, bool)
 	switch expected.PlanStep {
 	case runtimecontract.RuntimeSemanticPlanStepCoverageOrder:
 		requiredIDs := make([]common.CoverageWorkItemID, 0, len(manifest.CoverageItems))
@@ -620,22 +616,47 @@ func runtimeSemanticCorrectionDiagnostic(diagnostic runtimecontract.RuntimeOrigi
 		if len(requiredIDs) == 0 {
 			return diagnostic
 		}
-		violation = runtimecontract.RuntimeSemanticContractViolation{
-			Kind: runtimecontract.RuntimeSemanticContractViolationCoverageOrderDocument, Path: path, Actual: actual,
-			RequiredCoverageWorkItemIDs: requiredIDs,
+		makeViolation = func(path, actual string) (runtimecontract.RuntimeSemanticContractViolation, bool) {
+			return runtimecontract.RuntimeSemanticContractViolation{
+				Kind: runtimecontract.RuntimeSemanticContractViolationCoverageOrderDocument, Path: path, Actual: actual,
+				RequiredCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), requiredIDs...),
+			}, true
 		}
 	case runtimecontract.RuntimeSemanticPlanStepProofBatch:
 		if len(expected.BatchCoverageWorkItemIDs) == 0 {
 			return diagnostic
 		}
-		violation = runtimecontract.RuntimeSemanticContractViolation{
-			Kind: runtimecontract.RuntimeSemanticContractViolationProofBatchDocument, Path: path, Actual: actual,
-			RequiredCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), expected.BatchCoverageWorkItemIDs...),
+		batchIDs := append([]common.CoverageWorkItemID(nil), expected.BatchCoverageWorkItemIDs...)
+		makeViolation = func(path, actual string) (runtimecontract.RuntimeSemanticContractViolation, bool) {
+			return runtimecontract.RuntimeSemanticContractViolation{
+				Kind: runtimecontract.RuntimeSemanticContractViolationProofBatchDocument, Path: path, Actual: actual,
+				RequiredCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), batchIDs...),
+			}, true
 		}
 	default:
 		return diagnostic
 	}
-	diagnostic.SemanticViolations = []runtimecontract.RuntimeSemanticContractViolation{violation}
+	violations := make([]runtimecontract.RuntimeSemanticContractViolation, 0, len(fieldViolations))
+	for _, field := range fieldViolations {
+		path := strings.TrimSpace(field.Path)
+		if path == "" {
+			path = "$"
+		}
+		actual := strings.TrimSpace(field.Actual)
+		if actual == "" {
+			actual = "invalid_document"
+		}
+		if violation, ok := makeViolation(path, actual); ok {
+			violations = append(violations, violation)
+			if len(violations) == 32 {
+				break
+			}
+		}
+	}
+	if len(violations) == 0 {
+		return diagnostic
+	}
+	diagnostic.SemanticViolations = violations
 	return diagnostic
 }
 
@@ -963,19 +984,39 @@ func (m *Biz) failRuntimeSemanticContract(ctx context.Context, aggregate runtime
 	return updated.Aggregate, err
 }
 
+func collectRuntimeCandidatePayloadDiagnostics(err error, out *[]*runtimecontract.RuntimeCandidatePayloadDiagnostic) {
+	if err == nil {
+		return
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, item := range joined.Unwrap() {
+			collectRuntimeCandidatePayloadDiagnostics(item, out)
+		}
+		return
+	}
+	var payloadDiagnostic *runtimecontract.RuntimeCandidatePayloadDiagnostic
+	if errors.As(err, &payloadDiagnostic) && payloadDiagnostic != nil {
+		*out = append(*out, payloadDiagnostic)
+	}
+}
+
 func runtimeSemanticPayloadDiagnostic(err error) runtimecontract.RuntimeOriginalDiagnostic {
 	diagnostic := runtimecontract.RuntimeOriginalDiagnostic{
 		SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
 		OwnerModuleID: runtimecontract.RuntimeModuleOrchestrator, OriginalClass: "semantic_plan_rejection",
 		OriginalCode: "semantic_plan_invalid", OriginalMessage: err.Error(), Signature: "semantic-plan/invalid-document",
 	}
-	var payloadDiagnostic *runtimecontract.RuntimeCandidatePayloadDiagnostic
-	if errors.As(err, &payloadDiagnostic) {
-		diagnostic.FieldViolations = []runtimecontract.RuntimeFieldViolation{{
-			Path: payloadDiagnostic.Path, Actual: payloadDiagnostic.Actual,
-			Allowed: append([]string(nil), payloadDiagnostic.Allowed...), Required: append([]string(nil), payloadDiagnostic.Required...), Forbidden: append([]string(nil), payloadDiagnostic.Forbidden...),
-		}}
-		diagnostic.SemanticViolations = append([]runtimecontract.RuntimeSemanticContractViolation(nil), payloadDiagnostic.SemanticViolations...)
+	var collected []*runtimecontract.RuntimeCandidatePayloadDiagnostic
+	collectRuntimeCandidatePayloadDiagnostics(err, &collected)
+	if len(collected) != 0 {
+		diagnostic.FieldViolations = make([]runtimecontract.RuntimeFieldViolation, 0, len(collected))
+		for _, payloadDiagnostic := range collected {
+			diagnostic.FieldViolations = append(diagnostic.FieldViolations, runtimecontract.RuntimeFieldViolation{
+				Path: payloadDiagnostic.Path, Actual: payloadDiagnostic.Actual,
+				Allowed: append([]string(nil), payloadDiagnostic.Allowed...), Required: append([]string(nil), payloadDiagnostic.Required...), Forbidden: append([]string(nil), payloadDiagnostic.Forbidden...),
+			})
+			diagnostic.SemanticViolations = append(diagnostic.SemanticViolations, payloadDiagnostic.SemanticViolations...)
+		}
 	}
 	return diagnostic
 }

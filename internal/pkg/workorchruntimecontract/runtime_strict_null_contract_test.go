@@ -90,6 +90,45 @@ func TestRuntimeStrictNullContractSemanticPlanAndGap(t *testing.T) {
 		}
 	}
 
+	for _, tc := range []struct {
+		name string
+	}{
+		{name: "simultaneous non-null cross-branch and diagnosticMessage violations"},
+	} {
+		mutated := cloneJSONMap(t, orderWire)
+		mutated["batchCoverageWorkItemIds"] = []string{"cwi-001"}
+		mutated["diagnosticMessage"] = "No definition clarification required."
+		raw := mustJSONBytes(t, mutated)
+		rawBefore := bytes.Clone(raw)
+		_, err := DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, raw)
+		if err == nil {
+			t.Fatalf("%s unexpectedly accepted", tc.name)
+		}
+		if !bytes.Equal(rawBefore, raw) {
+			t.Fatalf("%s mutated raw bytes", tc.name)
+		}
+		var firstDiag *RuntimeCandidatePayloadDiagnostic
+		if !errors.As(err, &firstDiag) || firstDiag.Path != "$.batchCoverageWorkItemIds" || firstDiag.Actual != "must_be_null_for_plan_step" {
+			t.Fatalf("%s expected first sorted diagnostic $.batchCoverageWorkItemIds, got %+v (err=%v)", tc.name, firstDiag, err)
+		}
+		joined, ok := err.(interface{ Unwrap() []error })
+		if !ok {
+			t.Fatalf("%s expected joined error preserving all null-only violations, got %T", tc.name, err)
+		}
+		unwrapped := joined.Unwrap()
+		if len(unwrapped) != 2 {
+			t.Fatalf("%s expected 2 unwrapped diagnostics, got %d (%v)", tc.name, len(unwrapped), unwrapped)
+		}
+		wantPaths := []string{"$.batchCoverageWorkItemIds", "$.diagnosticMessage"}
+		for idx, itemErr := range unwrapped {
+			var diag *RuntimeCandidatePayloadDiagnostic
+			if !errors.As(itemErr, &diag) || diag.Path != wantPaths[idx] || diag.Actual != "must_be_null_for_plan_step" ||
+				!reflect.DeepEqual(diag.Required, []string{"null"}) || !reflect.DeepEqual(diag.Allowed, []string{"null"}) {
+				t.Fatalf("%s unwrapped[%d] = %+v (err=%v), want path=%q must_be_null_for_plan_step", tc.name, idx, diag, itemErr, wantPaths[idx])
+			}
+		}
+	}
+
 	// 2. proof_batch accepts null coverageOrder/gap & optional proposal/target fields.
 	proofWire := map[string]any{
 		"documentKind":             RuntimeProviderDocumentSemanticPlan,

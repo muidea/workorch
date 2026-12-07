@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/requestcontent"
 	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/semanticplan"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -2330,4 +2332,101 @@ func TestRuntimeSemanticImplementationIntentCorrectionConvergesAttempt1(t *testi
 
 	t.Run("converges_after_implementation_intent_correction", func(t *testing.T) { runLoop(t, false) })
 	t.Run("attempt1_still_invalid_fails_closed", func(t *testing.T) { runLoop(t, true) })
+}
+
+func TestRuntimeSemanticCorrectionPreservesMultipleNullOnlyFieldViolations(t *testing.T) {
+	bootstrap := runtimeBootstrap()
+	facts, err := bootstrap.InitialFacts("ws-multi-null", "run-multi-null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID:   "semantic-file",
+		OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+		OperationKinds:   []string{runtimecontract.StepKindFileEdit},
+		TargetRefs:       []string{"target.txt"},
+		ObservedRevision: "file-revision-1",
+	}
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
+	manifest, err := runtimecontract.CompileRuntimeSemanticPlanManifest(
+		facts.WorkspaceID,
+		facts.RunID,
+		bootstrap.Definition,
+		bootstrap.DefinitionSeed,
+		bootstrap.DefinitionFocuses,
+		bootstrap.Activation.ExecutionContract,
+		[]runtimecontract.RuntimeOperationAdmissibility{catalog},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+		"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		"manifestHash":             manifest.Hash,
+		"definitionSeedHash":       manifest.DefinitionSeedHash,
+		"planStep":                 runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		"coverageOrder":            []common.CoverageWorkItemID{manifest.CoverageItems[0].ID},
+		"proposals":                []any{},
+		"batchId":                  nil,
+		"batchSequence":            nil,
+		"batchCoverageWorkItemIds": []string{string(manifest.CoverageItems[0].ID)},
+		"implementationPurpose":    nil,
+		"implementationIntent":     nil,
+		"resultKind":               nil,
+		"gapKind":                  nil,
+		"offendingItemRefs":        nil,
+		"prerequisiteClaims":       nil,
+		"diagnosticMessage":        "No definition clarification required.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore := bytes.Clone(payload)
+	_, decodeErr := runtimecontract.DecodeRuntimeSemanticPlanPayloadWithManifest(manifest, payload)
+	if decodeErr == nil {
+		t.Fatal("expected invalid multi-violation coverage_order payload to be rejected")
+	}
+	if !bytes.Equal(rawBefore, payload) {
+		t.Fatal("decode mutated raw payload bytes")
+	}
+
+	expected := runtimecontract.RuntimeExpectedDocumentContract{
+		SchemaVersion:       runtimecontract.RuntimeExpectedDocumentSchemaCurrent,
+		DocumentKind:        runtimecontract.RuntimeProviderDocumentSemanticPlan,
+		PlanStep:            runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		ManifestHash:        manifest.Hash,
+		DefinitionSeedHash:  manifest.DefinitionSeedHash,
+		LogicalRequestID:    "semantic-multi-null-test",
+		StablePrefixHash:    "stable-prefix-multi-null",
+		CorrectionAttempt:   1,
+		MaxOutputTokens:     4096,
+		MaxRecoveryAttempts: 1,
+	}
+	expected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expected)
+
+	diagnostic := runtimeSemanticPayloadDiagnostic(decodeErr)
+	diagnostic = runtimeSemanticCorrectionDiagnostic(diagnostic, manifest, expected)
+	if len(diagnostic.FieldViolations) != 2 || len(diagnostic.SemanticViolations) != 2 {
+		t.Fatalf("expected 2 field and semantic violations, got field=%d semantic=%d (%+v)", len(diagnostic.FieldViolations), len(diagnostic.SemanticViolations), diagnostic)
+	}
+
+	observation, obsErr := requestcontent.ProjectRuntimeSemanticCorrectionObservation(&diagnostic)
+	if obsErr != nil {
+		t.Fatalf("ProjectRuntimeSemanticCorrectionObservation: %v", obsErr)
+	}
+	directive, dirErr := runtimecontract.DeriveRuntimeSemanticCorrectionDirective(manifest, expected, expected.StablePrefixHash, *observation)
+	if dirErr != nil {
+		t.Fatalf("DeriveRuntimeSemanticCorrectionDirective: %v", dirErr)
+	}
+	if len(directive.Violations) != 2 {
+		t.Fatalf("expected 2 directive violations, got %d (%+v)", len(directive.Violations), directive.Violations)
+	}
+	wantPaths := []string{"$.batchCoverageWorkItemIds", "$.diagnosticMessage"}
+	for idx, v := range directive.Violations {
+		if v.Kind != runtimecontract.RuntimeSemanticContractViolationCoverageOrderDocument ||
+			v.Path != wantPaths[idx] || v.Actual != "must_be_null_for_plan_step" {
+			t.Fatalf("directive.Violations[%d] = %+v, want kind=coverage_order_document path=%q actual=must_be_null_for_plan_step", idx, v, wantPaths[idx])
+		}
+	}
 }

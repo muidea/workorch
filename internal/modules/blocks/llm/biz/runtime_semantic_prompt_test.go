@@ -300,7 +300,7 @@ func TestRuntimeSemanticWorkPurposeNativeAndPromptRemainEquivalent(t *testing.T)
 
 func TestRuntimeSemanticContractRequiresCompleteCompactOutput(t *testing.T) {
 	contract := runtimeSemanticPlanContractCatalog()
-	for _, required := range []string{"exactly one complete compact JSON object", "finish", "unknown fields", "unrequested proposals", "preface", "suffix", "markdown fences", "repeated Goal", "RequiredOwnerFacts", "postcondition, not a current owner fact", "same ownerCatalog fact", "prospective/create-only authority cannot be used for an existing owner target", "prerequisiteClaims", "ownerModuleId", "factKind", "operationKind", "never call a requirement undeclared", "never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema"} {
+	for _, required := range []string{"exactly one complete compact JSON object", "finish", "unknown fields", "unrequested proposals", "preface", "suffix", "markdown fences", "repeated Goal", "RequiredOwnerFacts", "postcondition, not a current owner fact", "same ownerCatalog fact", "prospective/create-only authority cannot be used for an existing owner target", "prerequisiteClaims", "ownerModuleId", "factKind", "operationKind", "never call a requirement undeclared", "never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema", "batchCoverageWorkItemIds", "diagnosticMessage", "No definition clarification required."} {
 		if !strings.Contains(contract, required) {
 			t.Fatalf("runtime semantic contract lost %q: %s", required, contract)
 		}
@@ -309,6 +309,35 @@ func TestRuntimeSemanticContractRequiresCompleteCompactOutput(t *testing.T) {
 	for _, required := range []string{"never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema"} {
 		if !strings.Contains(candidateContract, required) {
 			t.Fatalf("runtime candidate contract lost %q: %s", required, candidateContract)
+		}
+	}
+}
+
+func TestRuntimeSemanticBaseInstructionEnumeratesBranchNullFields(t *testing.T) {
+	batchReq := runtimeSemanticProviderTestRequest(t)
+	batchInstruction := runtimeSemanticBaseOutputInstruction(batchReq.SemanticContext, batchReq.SemanticManifest)
+	for _, required := range []string{"On a normal proof_batch response", "coverageOrder", "implementationPurpose", "implementationIntent", "resultKind", "diagnosticMessage"} {
+		if !strings.Contains(batchInstruction, required) {
+			t.Fatalf("proof_batch instruction lost %q: %s", required, batchInstruction)
+		}
+	}
+
+	orderReq := runtimeSemanticProviderTestRequest(t)
+	orderReq.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepCoverageOrder
+	orderReq.SemanticContext.BatchID = ""
+	orderReq.SemanticContext.BatchCoverageWorkItemIDs = nil
+	orderInstruction := runtimeSemanticBaseOutputInstruction(orderReq.SemanticContext, orderReq.SemanticManifest)
+	for _, required := range []string{"On a normal coverage_order response", "batchId", "batchSequence", "batchCoverageWorkItemIds", "resultKind", "diagnosticMessage"} {
+		if !strings.Contains(orderInstruction, required) {
+			t.Fatalf("regular coverage_order instruction lost %q: %s", required, orderInstruction)
+		}
+	}
+
+	purposeReq := runtimeSemanticWorkProviderRequestForTest(t, true)
+	purposeInstruction := runtimeSemanticBaseOutputInstruction(purposeReq.SemanticContext, purposeReq.SemanticManifest)
+	for _, required := range []string{"On a normal coverage_order response", "batchId", "batchSequence", "batchCoverageWorkItemIds", "resultKind", "diagnosticMessage"} {
+		if !strings.Contains(purposeInstruction, required) {
+			t.Fatalf("purpose-choice coverage_order instruction lost %q: %s", required, purposeInstruction)
 		}
 	}
 }

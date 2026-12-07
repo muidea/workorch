@@ -145,6 +145,14 @@ func nullableSchema(inner map[string]any) map[string]any {
 	}
 }
 
+func nullableSchemaWithDescription(inner map[string]any, description string) map[string]any {
+	schema := nullableSchema(inner)
+	if trimmed := strings.TrimSpace(description); trimmed != "" {
+		schema["description"] = trimmed
+	}
+	return schema
+}
+
 func runtimeSemanticPlanStrictResponsesSchema() map[string]any {
 	reviewRefItemSchema := strictObjectSchema(map[string]any{
 		"requirementRef": strictStringSchema(),
@@ -234,27 +242,27 @@ func runtimeSemanticPlanStrictResponsesSchema() map[string]any {
 	})
 
 	return strictObjectSchema(map[string]any{
-		"batchCoverageWorkItemIds": nullableSchema(strictStringArraySchema()),
-		"batchId":                  nullableSchema(strictStringSchema()),
-		"batchSequence":            nullableSchema(strictIntegerSchema()),
-		"coverageOrder":            nullableSchema(strictStringArraySchema()),
+		"batchCoverageWorkItemIds": nullableSchemaWithDescription(strictStringArraySchema(), "Required exact batch CWI IDs when planStep=proof_batch; MUST be null when planStep=coverage_order."),
+		"batchId":                  nullableSchemaWithDescription(strictStringSchema(), "Required exact batchId when planStep=proof_batch; MUST be null when planStep=coverage_order."),
+		"batchSequence":            nullableSchemaWithDescription(strictIntegerSchema(), "Required exact batchSequence when planStep=proof_batch; MUST be null when planStep=coverage_order."),
+		"coverageOrder":            nullableSchemaWithDescription(strictStringArraySchema(), "Required complete ordered CWI list when planStep=coverage_order on a normal plan; MUST be null when planStep=proof_batch or resultKind=definition_clarification_required."),
 		"definitionSeedHash":       strictStringSchema(),
-		"diagnosticMessage":        nullableSchema(strictStringSchema()),
+		"diagnosticMessage":        nullableSchemaWithDescription(strictStringSchema(), "MUST be null unless resultKind=definition_clarification_required. Never write prose such as 'No definition clarification required.' or empty string when resultKind is null."),
 		"documentKind":             strictStringEnumSchema(string(runtimecontract.RuntimeProviderDocumentSemanticPlan)),
-		"gapKind":                  nullableSchema(strictStringEnumSchema(runtimecontract.RuntimeDefinitionClarificationGapKinds()...)),
-		"implementationIntent":     nullableSchema(implementationIntentSchema),
-		"implementationPurpose": nullableSchema(strictStringEnumSchema(
+		"gapKind":                  nullableSchemaWithDescription(strictStringEnumSchema(runtimecontract.RuntimeDefinitionClarificationGapKinds()...), "MUST be null unless resultKind=definition_clarification_required."),
+		"implementationIntent":     nullableSchemaWithDescription(implementationIntentSchema, "Allowed only when planStep=coverage_order with C3 implementationPurpose; MUST be null when planStep=proof_batch or resultKind=definition_clarification_required."),
+		"implementationPurpose": nullableSchemaWithDescription(strictStringEnumSchema(
 			string(runtimecontract.RuntimeImplementationWorkPurposeEffect),
 			string(runtimecontract.RuntimeImplementationWorkPurposeTerminal),
 			string(runtimecontract.RuntimeImplementationWorkPurposeStalled),
 			string(runtimecontract.RuntimeImplementationWorkPurposeInconclusive),
-		)),
+		), "Allowed only when planStep=coverage_order with C3 implementationPurpose; MUST be null when planStep=proof_batch or resultKind=definition_clarification_required."),
 		"manifestHash":       strictStringSchema(),
-		"offendingItemRefs":  nullableSchema(strictStringArraySchema()),
+		"offendingItemRefs":  nullableSchemaWithDescription(strictStringArraySchema(), "MUST be null unless resultKind=definition_clarification_required."),
 		"planStep":           strictStringEnumSchema(string(runtimecontract.RuntimeSemanticPlanStepCoverageOrder), string(runtimecontract.RuntimeSemanticPlanStepProofBatch)),
-		"prerequisiteClaims": nullableSchema(strictArraySchema(claimSchema)),
-		"proposals":          nullableSchema(strictArraySchema(proposalSchema)),
-		"resultKind":         nullableSchema(strictStringEnumSchema(runtimecontract.RuntimeDefinitionGapResultKind)),
+		"prerequisiteClaims": nullableSchemaWithDescription(strictArraySchema(claimSchema), "MUST be null unless resultKind=definition_clarification_required and gapKind=undeclared_prerequisite."),
+		"proposals":          nullableSchemaWithDescription(strictArraySchema(proposalSchema), "Required array (empty [] for coverage_order, non-empty proofs for proof_batch) on normal plan documents; MUST be null when resultKind=definition_clarification_required."),
+		"resultKind":         nullableSchemaWithDescription(strictStringEnumSchema(runtimecontract.RuntimeDefinitionGapResultKind), "MUST be null on normal plan documents; set to definition_clarification_required ONLY for a genuine Definition gap."),
 		"schemaVersion":      strictStringEnumSchema(runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent),
 	})
 }

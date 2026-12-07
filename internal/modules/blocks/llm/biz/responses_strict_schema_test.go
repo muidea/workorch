@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -254,4 +255,41 @@ func responsesWireSchemaHashForRequest(t *testing.T, caps llmmodels.ProviderCapa
 		t.Fatal("observeResponsesCacheWire produced empty WireSchemaHash")
 	}
 	return budget.WireSchemaHash
+}
+
+func TestResponsesStrictSchemaSemanticPlanCrossBranchNullDescriptions(t *testing.T) {
+	schema := runtimeSemanticPlanStrictResponsesSchema()
+	if err := validateStrictResponsesJSONSchema(schema); err != nil {
+		t.Fatalf("runtimeSemanticPlanStrictResponsesSchema strict validation failed: %v", err)
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing properties map in semantic_plan strict schema")
+	}
+	for _, field := range []string{
+		"batchCoverageWorkItemIds",
+		"batchId",
+		"batchSequence",
+		"coverageOrder",
+		"diagnosticMessage",
+		"gapKind",
+		"implementationIntent",
+		"implementationPurpose",
+		"offendingItemRefs",
+		"prerequisiteClaims",
+		"proposals",
+		"resultKind",
+	} {
+		prop, ok := props[field].(map[string]any)
+		if !ok {
+			t.Fatalf("property %q missing from semantic_plan strict schema", field)
+		}
+		desc, _ := prop["description"].(string)
+		if desc == "" {
+			t.Fatalf("property %q missing cross-branch null-only description", field)
+		}
+		if field == "diagnosticMessage" && (!strings.Contains(desc, "No definition clarification required.") || !strings.Contains(desc, "resultKind=definition_clarification_required")) {
+			t.Fatalf("diagnosticMessage description did not warn against filler prose: %q", desc)
+		}
+	}
 }

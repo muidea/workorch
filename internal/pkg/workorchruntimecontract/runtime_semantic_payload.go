@@ -460,7 +460,15 @@ func validateRuntimeSemanticObjectFieldsWithNullOnly(path string, object map[str
 	}
 	if len(nullOnlyViolations) != 0 {
 		sort.Strings(nullOnlyViolations)
-		return &RuntimeCandidatePayloadDiagnostic{Path: path + "." + nullOnlyViolations[0], Actual: "must_be_null_for_plan_step", Required: []string{"null"}, Allowed: []string{"null"}, Cause: fmt.Errorf("runtime semantic document field %q must be null for this plan step", nullOnlyViolations[0])}
+		if len(nullOnlyViolations) == 1 {
+			field := nullOnlyViolations[0]
+			return &RuntimeCandidatePayloadDiagnostic{Path: path + "." + field, Actual: "must_be_null_for_plan_step", Required: []string{"null"}, Allowed: []string{"null"}, Cause: fmt.Errorf("runtime semantic document field %q must be null for this plan step", field)}
+		}
+		diags := make([]error, 0, len(nullOnlyViolations))
+		for _, field := range nullOnlyViolations {
+			diags = append(diags, &RuntimeCandidatePayloadDiagnostic{Path: path + "." + field, Actual: "must_be_null_for_plan_step", Required: []string{"null"}, Allowed: []string{"null"}, Cause: fmt.Errorf("runtime semantic document field %q must be null for this plan step", field)})
+		}
+		return errors.Join(diags...)
 	}
 	missing := make([]string, 0)
 	for _, field := range required {
