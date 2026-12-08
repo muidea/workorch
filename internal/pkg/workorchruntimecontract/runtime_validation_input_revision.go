@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -513,6 +514,44 @@ func RuntimeImplementationWorkTerminalPurposeSelected(w RuntimeImplementationWor
 		last = p.Purpose
 	}
 	return last == RuntimeImplementationWorkPurposeTerminal
+}
+
+// RuntimeImplementationWorkAwaitingTerminalProofAfterEffect reports whether cwi
+// has an accepted implementation_effect round since its latest ImplementationWork
+// reopen and subsequently selected terminal_proof, so ordinary validation must
+// bind and run on cwi itself without being preempted by multi-CWI ordering.
+func RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(w RuntimeImplementationWorkLedger, s RuntimeSemanticPlanningLedger, cwi common.CoverageWorkItemID) bool {
+	if !RuntimeImplementationWorkTerminalPurposeSelected(w, s, cwi) {
+		return false
+	}
+	reopenedAfter := 0
+	for _, reopen := range w.Reopens {
+		if reopen.CoverageWorkItemID == cwi && reopen.AfterPurposeChoiceCount > reopenedAfter {
+			reopenedAfter = reopen.AfterPurposeChoiceCount
+		}
+	}
+	completedEffectScopes := make(map[string]struct{})
+	for _, r := range w.Rounds {
+		if r.CoverageWorkItemID == cwi && r.CompletedReceiptSetHash != "" && r.FailedReceiptHash == "" {
+			if reqID := strings.TrimSpace(r.ScopeRequest.RequestID); reqID != "" {
+				completedEffectScopes[reqID] = struct{}{}
+			}
+		}
+	}
+	if len(completedEffectScopes) == 0 {
+		return false
+	}
+	for idx, p := range w.PurposeChoices {
+		if idx < reopenedAfter || p.CoverageWorkItemID != cwi || p.Purpose != RuntimeImplementationWorkPurposeEffect {
+			continue
+		}
+		if reqID := strings.TrimSpace(p.ScopeRequestID); reqID != "" {
+			if _, completed := completedEffectScopes[reqID]; completed {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateRuntimeInputRevisionState(def RuntimeDefinitionContext, facts RuntimeFacts, w RuntimeImplementationWorkLedger, s RuntimeSemanticPlanningLedger, session *runtimeSemanticValidationSession) error {

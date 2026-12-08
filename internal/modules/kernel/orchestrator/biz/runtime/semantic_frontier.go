@@ -19,24 +19,29 @@ func runtimeSemanticPlanningFrontier(facts rc.RuntimeFacts) []common.CoverageWor
 	for _, id := range eligible {
 		ready[id] = true
 	}
+	byID := runtimeCoverageByID(facts.Coverage)
 	members := facts.Focus.CoverageWorkItemIDs
 	if len(members) == 0 {
-		return eligible
+		return runtimeEligibleMinWaveMembers(eligible, byID)
 	}
 	seen := make(map[common.CoverageWorkItemID]bool, len(members))
 	for _, id := range members {
 		if !ready[id] || seen[id] {
-			return eligible
+			return runtimeEligibleMinWaveMembers(eligible, byID)
 		}
 		seen[id] = true
 	}
-	byID := runtimeCoverageByID(facts.Coverage)
-	focusDeferred := false
+	focusWave := 0
 	for _, id := range members {
-		if rc.RuntimeCWIIsDeferredRevalidation(byID[id]) {
-			focusDeferred = true
-			break
+		if wave := rc.RuntimeCWIDeferredReopenWave(byID[id]); wave > focusWave {
+			focusWave = wave
 		}
+	}
+	if focusWave > 0 && len(eligible) != 0 && rc.RuntimeCWIDeferredReopenWave(byID[eligible[0]]) < focusWave {
+		// Current focus was reached via yielding to a blocking reopened predecessor
+		// while lower-wave forward work still remains; isolate revalidation to
+		// the predecessor itself rather than pulling its deferred slice siblings.
+		return append([]common.CoverageWorkItemID(nil), members...)
 	}
 	for _, slice := range facts.Slices {
 		if slice.ID != facts.Focus.SliceID {
@@ -48,18 +53,32 @@ func runtimeSemanticPlanningFrontier(facts rc.RuntimeFacts) []common.CoverageWor
 		}
 		for _, id := range members {
 			if !group[id] {
-				return eligible
+				return runtimeEligibleMinWaveMembers(eligible, byID)
 			}
 		}
 		var frontier []common.CoverageWorkItemID
 		for _, id := range eligible {
-			if group[id] && rc.RuntimeCWIIsDeferredRevalidation(byID[id]) == focusDeferred {
+			if group[id] && rc.RuntimeCWIDeferredReopenWave(byID[id]) == focusWave {
 				frontier = append(frontier, id)
 			}
 		}
 		return frontier
 	}
 	return append([]common.CoverageWorkItemID(nil), members...)
+}
+
+func runtimeEligibleMinWaveMembers(eligible []common.CoverageWorkItemID, byID map[common.CoverageWorkItemID]rc.RuntimeCoverageItemFact) []common.CoverageWorkItemID {
+	if len(eligible) == 0 {
+		return eligible
+	}
+	minWave := rc.RuntimeCWIDeferredReopenWave(byID[eligible[0]])
+	ret := make([]common.CoverageWorkItemID, 0, len(eligible))
+	for _, id := range eligible {
+		if rc.RuntimeCWIDeferredReopenWave(byID[id]) == minWave {
+			ret = append(ret, id)
+		}
+	}
+	return ret
 }
 
 // A sealed ordinary frontier remains scoped while any member is planning or

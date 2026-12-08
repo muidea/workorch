@@ -208,13 +208,31 @@ func TestSemanticFrontierIsolatesDeferredReopenedFromForwardSliceAndRetainedOrde
 		t.Fatalf("forward frontier = %v, want %v", gotFrontier, wantForward)
 	}
 
-	// Verify CompileRuntimeRetainedCoverageOrder against a manifest built from forward
-	// frontier never pulls cwi-001 back in even when history contains prior slice order
-	// ["cwi-001", "cwi-002", "cwi-003"].
+	// Active focus semantic rebinding (cwi-002 with RuntimeCWISemanticRebindingPending) pins
+	// CompileRuntimeSemanticManifest to singleton ["cwi-002"] so it compiles deterministically
+	// via CompileRuntimeSingletonCoverageOrder without being preempted by multi-CWI ordering.
 	agg := RuntimeAggregate{Definition: controllerDefinition(), Facts: facts}
-	forwardManifest, err := CompileRuntimeSemanticManifest(agg)
+	rebindingManifest, err := CompileRuntimeSemanticManifest(agg)
 	if err != nil {
-		t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+		t.Fatalf("CompileRuntimeSemanticManifest(rebinding): %v", err)
+	}
+	if len(rebindingManifest.CoverageItems) != 1 || rebindingManifest.CoverageItems[0].ID != "cwi-002" {
+		t.Fatalf("active rebinding manifest items = %+v, want singleton [cwi-002]", rebindingManifest.CoverageItems)
+	}
+	if _, ok := rc.CompileRuntimeSingletonCoverageOrder(rebindingManifest); !ok {
+		t.Fatal("expected active rebinding singleton manifest to compile deterministically")
+	}
+
+	// For an ordinary forward focus without pending single-CWI rebinding (cwi-002 Planning),
+	// CompileRuntimeSemanticManifest includes the forward slice closure ["cwi-002", "cwi-003"],
+	// and CompileRuntimeRetainedCoverageOrder never pulls deferred cwi-001 back in even when
+	// history contains prior slice order ["cwi-001", "cwi-002", "cwi-003"].
+	forwardAgg := agg.CloneRaw()
+	forwardAgg.Facts.Coverage[1].CWIConvergenceState = rc.RuntimeCWIConvergenceStatePlanning
+	forwardAgg.Facts.Coverage[1].ReopenLineage = nil
+	forwardManifest, err := CompileRuntimeSemanticManifest(forwardAgg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(ordinary): %v", err)
 	}
 	priorFullManifest, err := rc.CompileRuntimeSemanticPlanManifestForCoverage(
 		facts.WorkspaceID, facts.RunID, agg.Definition, facts.DefinitionSeed, facts.DefinitionFocuses,
@@ -415,5 +433,205 @@ func TestRetireSemanticPlanningForCurrentReopenedCWIsIgnoresUnrelatedDeferredReo
 	}
 	if memberReopened.SemanticPlanning.Phase != rc.RuntimeSemanticPlanningRequired || len(memberReopened.SemanticPlanning.History) != 1 {
 		t.Fatalf("reopened manifest member failed to retire generation: phase=%s history=%d", memberReopened.SemanticPlanning.Phase, len(memberReopened.SemanticPlanning.History))
+	}
+}
+
+func TestSemanticManifestAndFrontierOutputValidateWaveClosureAndReloadIdempotency(t *testing.T) {
+	ctx := context.Background()
+	catalog, prerequisite, observation := semanticPlanningCatalogFixture()
+	settledBinding1 := rc.RuntimeCWIBindingRef{BindingID: "b-old-1", BindingHash: "h-old-1", FocusID: "f-old-1", SemanticManifestHash: "m-old-1"}
+	settledBinding2 := rc.RuntimeCWIBindingRef{BindingID: "b-old-2", BindingHash: "h-old-2", FocusID: "f-old-2", SemanticManifestHash: "m-old-2"}
+
+	facts := controllerFacts()
+	slice1 := facts.Slices[0].ID
+	facts.DefinitionSeed.CoverageItems = []rc.RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", Order: 2},
+		{ID: "cwi-003", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", Order: 3},
+		{ID: "cwi-004", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-004", TargetText: "four", Order: 4},
+	}
+	facts.Slices = []rc.RuntimeAcceptanceSlice{{
+		ID: slice1, Title: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001", "cwi-002", "cwi-003", "cwi-004"},
+	}}
+	facts.DefinitionSeed.Slices = facts.Slices
+	facts.DefinitionSeed.Hash = rc.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+	facts.Coverage = []rc.RuntimeCoverageItemFact{
+		{
+			ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one",
+			State: rc.RuntimeCoverageItemStateOpen, CWIConvergenceState: rc.RuntimeCWIConvergenceStatePlanning, FocusID: "semantic-pending/cwi-001",
+		},
+		{
+			ID: "cwi-002", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two",
+			State: rc.RuntimeCoverageItemStateOpen, CWIConvergenceState: rc.RuntimeCWIConvergenceStateUnbound, FocusID: "focus-002",
+		},
+		{
+			ID: "cwi-003", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three",
+			State: rc.RuntimeCoverageItemStateOpen, CWIConvergenceState: rc.RuntimeCWIConvergenceStateReopened, FocusID: "semantic-pending/cwi-003",
+			BindingLineage:         []rc.RuntimeCWIBindingRef{settledBinding1},
+			ReopenedByEvidenceRefs: []string{"obs-w1"},
+			ReopenLineage: []rc.RuntimeCWIReopenLineage{{
+				PreviousBindingRef: settledBinding1, TriggerRef: "obs-w1", Reason: "owner dependency observation no longer matches original evidence applicability",
+			}},
+		},
+		{
+			ID: "cwi-004", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-004", TargetText: "four",
+			State: rc.RuntimeCoverageItemStateOpen, CWIConvergenceState: rc.RuntimeCWIConvergenceStateReopened, FocusID: "semantic-pending/cwi-004",
+			BindingLineage:         []rc.RuntimeCWIBindingRef{settledBinding1, settledBinding2},
+			ReopenedByEvidenceRefs: []string{"obs-w1", "obs-w2"},
+			ReopenLineage: []rc.RuntimeCWIReopenLineage{
+				{PreviousBindingRef: settledBinding1, TriggerRef: "obs-w1", Reason: "owner dependency observation no longer matches original evidence applicability"},
+				{PreviousBindingRef: settledBinding2, TriggerRef: "obs-w2", Reason: "owner dependency observation no longer matches original evidence applicability"},
+			},
+		},
+	}
+	facts.Focus = rc.CoverageFocus{
+		ID: "semantic-pending/cwi-001", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"},
+		RequiredEvidenceKinds: []string{rc.EvidenceKindStateChange}, AcceptedStepKinds: []string{rc.StepKindFileWrite}, TargetRefs: []string{"target.txt"},
+	}
+	facts.RemainingFocuses = []rc.CoverageFocus{
+		{ID: "focus-002", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002"}, RequiredEvidenceKinds: []string{rc.EvidenceKindStateChange}, AcceptedStepKinds: []string{rc.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+		{ID: "semantic-pending/cwi-003", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-003"}, RequiredEvidenceKinds: []string{rc.EvidenceKindStateChange}, AcceptedStepKinds: []string{rc.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+		{ID: "semantic-pending/cwi-004", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-004"}, RequiredEvidenceKinds: []string{rc.EvidenceKindStateChange}, AcceptedStepKinds: []string{rc.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+	}
+	facts.CompletedFocuses = nil
+	facts.CWILedgerSchemaVersion = rc.RuntimeCWILedgerSchemaCurrent
+	facts.Activation.ExecutionContract.OperationContractRevision = rc.RuntimeOperationContractRevision()
+	facts.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{catalog}
+	facts.Resources.PrerequisiteObservations = []rc.RuntimePrerequisiteObservation{observation}
+	facts.Prerequisites.Satisfied = []rc.RuntimePrerequisite{prerequisite}
+	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
+
+	// 1. Direct terminal_proof with 0 effect rounds keeps multi-CWI forward slice closure [cwi-001, cwi-002].
+	zeroEffectAgg := RuntimeAggregate{
+		Definition: controllerDefinition(),
+		Facts:      facts,
+		ImplementationWork: rc.RuntimeImplementationWorkLedger{
+			PurposeChoices: []rc.RuntimeImplementationWorkPurposeChoice{{
+				CoverageWorkItemID: "cwi-001", ScopeRequestID: "scope-0", Purpose: rc.RuntimeImplementationWorkPurposeTerminal,
+			}},
+		},
+	}
+	mZero, err := CompileRuntimeSemanticManifest(zeroEffectAgg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(zero effect): %v", err)
+	}
+	if len(mZero.CoverageItems) != 2 || mZero.CoverageItems[0].ID != "cwi-001" || mZero.CoverageItems[1].ID != "cwi-002" {
+		t.Fatalf("zero-round terminal_proof manifest = %+v, want [cwi-001, cwi-002]", mZero.CoverageItems)
+	}
+
+	// 2. Completed implementation_effect round + terminal_proof pins singleton [cwi-001] -> deterministic 0-LLM order.
+	effectAgg := zeroEffectAgg.CloneRaw()
+	effectAgg.ImplementationWork = rc.RuntimeImplementationWorkLedger{
+		PurposeChoices: []rc.RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: "cwi-001", ScopeRequestID: "scope-effect", Purpose: rc.RuntimeImplementationWorkPurposeEffect},
+			{CoverageWorkItemID: "cwi-001", ScopeRequestID: "scope-term", Purpose: rc.RuntimeImplementationWorkPurposeTerminal},
+		},
+		Rounds: []rc.RuntimeImplementationWorkRound{{
+			WorkspaceID: facts.WorkspaceID, RunID: facts.RunID, StartupInputHash: effectAgg.Definition.StartupInputHash,
+			DefinitionSeedHash: facts.DefinitionSeed.Hash, CoverageWorkItemID: "cwi-001", PolicyHash: "policy-1", Ordinal: 1,
+			ScopeRequest:            rc.RuntimeImplementationWorkScopeRequest{RequestID: "scope-effect"},
+			CompletedReceiptSetHash: "receipt-set-effect",
+		}},
+	}
+	mEffect, err := CompileRuntimeSemanticManifest(effectAgg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(after effect): %v", err)
+	}
+	if len(mEffect.CoverageItems) != 1 || mEffect.CoverageItems[0].ID != "cwi-001" {
+		t.Fatalf("post-effect terminal_proof manifest = %+v, want singleton [cwi-001]", mEffect.CoverageItems)
+	}
+	if doc, ok := rc.CompileRuntimeSingletonCoverageOrder(mEffect); !ok || !reflect.DeepEqual(doc.CoverageOrder, []common.CoverageWorkItemID{"cwi-001"}) {
+		t.Fatalf("expected deterministic singleton order [cwi-001], ok=%t doc=%+v", ok, doc)
+	}
+
+	// 3. Yielded deferred blocking predecessor (focus on wave 1 while wave 0 exists) isolates to [focus] only.
+	yieldedFacts := facts
+	yieldedFacts.Focus = facts.RemainingFocuses[1] // cwi-003 (wave 1)
+	yieldedFacts.RemainingFocuses = []rc.CoverageFocus{facts.Focus, facts.RemainingFocuses[0], facts.RemainingFocuses[2]}
+	if got := runtimeSemanticPlanningFrontier(yieldedFacts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-003"}) {
+		t.Fatalf("yielded deferred frontier while wave 0 exists = %v, want [cwi-003]", got)
+	}
+
+	// 4. Same-slice regression wave isolation (only wave 1 and wave 2 remain -> frontier contains only wave 1).
+	waveFacts := facts.Normalized()
+	waveFacts.Coverage[0].CWIConvergenceState = rc.RuntimeCWIConvergenceStateSettled
+	waveFacts.Coverage[0].State = rc.RuntimeCoverageItemStateSatisfied
+	waveFacts.Coverage[0].CurrentBindingRef = &settledBinding1
+	waveFacts.Coverage[1].CWIConvergenceState = rc.RuntimeCWIConvergenceStateSettled
+	waveFacts.Coverage[1].State = rc.RuntimeCoverageItemStateSatisfied
+	waveFacts.Coverage[1].CurrentBindingRef = &settledBinding2
+	waveFacts.Focus = facts.RemainingFocuses[1] // cwi-003 (wave 1)
+	waveFacts.RemainingFocuses = []rc.CoverageFocus{facts.RemainingFocuses[2]}
+	if got := runtimeSemanticPlanningFrontier(waveFacts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-003"}) {
+		t.Fatalf("same-slice wave 1 vs wave 2 frontier = %v, want [cwi-003]", got)
+	}
+
+	// 4b. Fallback branches (empty focus, malformed/unready multi-member focus, focus outside slice) still isolate wave 0 from wave 1+.
+	emptyFocusFacts := facts
+	emptyFocusFacts.Focus = rc.CoverageFocus{}
+	if got := runtimeSemanticPlanningFrontier(emptyFocusFacts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-001", "cwi-002"}) {
+		t.Fatalf("empty focus fallback frontier = %v, want wave-0 only [cwi-001 cwi-002]", got)
+	}
+	malformedMultiFacts := facts
+	malformedMultiFacts.Focus = rc.CoverageFocus{
+		ID: "malformed-multi", SliceID: slice1,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001", "missing-cwi"},
+	}
+	if got := runtimeSemanticPlanningFrontier(malformedMultiFacts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-001", "cwi-002"}) {
+		t.Fatalf("malformed multi-member fallback frontier = %v, want wave-0 only [cwi-001 cwi-002]", got)
+	}
+	outsideSliceFacts := facts
+	outsideSliceFacts.Focus.SliceID = "slice-mismatch"
+	outsideSliceFacts.Slices = append([]rc.RuntimeAcceptanceSlice(nil), facts.Slices...)
+	outsideSliceFacts.Slices = append(outsideSliceFacts.Slices, rc.RuntimeAcceptanceSlice{ID: "slice-mismatch", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-other"}})
+	if got := runtimeSemanticPlanningFrontier(outsideSliceFacts); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-001", "cwi-002"}) {
+		t.Fatalf("outside-slice focus fallback frontier = %v, want wave-0 only [cwi-001 cwi-002]", got)
+	}
+
+	// 5. Fresh-load / restart idempotency on a genuine sealed -> settled -> reopened lineage.
+	c5, repo5, a5, m5, order5, props5, feas5 := newTwoItemSemanticBatchFixture(t)
+	a5 = sealFirstTwoItemSemanticBatch(t, c5, a5, m5, order5, props5[:1], feas5[:1])
+	firstID := m5.CoverageItems[0].ID
+	if err := runtimeTestCommitSemanticStateChangeReceipt(t, repo5, &a5); err != nil {
+		t.Fatalf("commit first CWI receipt: %v", err)
+	}
+	if _, err := applyRuntimeCWIReopen(&a5, []runtimeCWIReopenTrigger{{
+		CoverageWorkItemID: firstID,
+		TriggerRef:         "obs-stale-wave1",
+		Reason:             "owner dependency observation no longer matches original evidence applicability",
+	}}); err != nil {
+		t.Fatalf("applyRuntimeCWIReopen: %v", err)
+	}
+	expectedRev5 := a5.StateRevision
+	a5.StateRevision++
+	if err := repo5.Save(ctx, a5, expectedRev5); err != nil {
+		t.Fatalf("repo5.Save: %v", err)
+	}
+	expectedBeforeReload, err := CompileRuntimeSemanticManifest(a5)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(before reload): %v", err)
+	}
+	expectedEligible := rc.RuntimeCWIsEligibleForPlanning(a5.Facts)
+	expectedFrontier := runtimeSemanticPlanningFrontier(a5.Facts)
+	restarted, err := NewRuntimeController(repo5)
+	if err != nil {
+		t.Fatalf("NewRuntimeController: %v", err)
+	}
+	reloaded, err := restarted.Load(ctx, a5.Facts.WorkspaceID, a5.Facts.RunID)
+	if err != nil {
+		t.Fatalf("restarted.Load: %v", err)
+	}
+	if !reflect.DeepEqual(rc.RuntimeCWIsEligibleForPlanning(reloaded.Facts), expectedEligible) {
+		t.Fatalf("reload eligible drifted: got %v want %v", rc.RuntimeCWIsEligibleForPlanning(reloaded.Facts), expectedEligible)
+	}
+	if !reflect.DeepEqual(runtimeSemanticPlanningFrontier(reloaded.Facts), expectedFrontier) {
+		t.Fatalf("reload frontier drifted: got %v want %v", runtimeSemanticPlanningFrontier(reloaded.Facts), expectedFrontier)
+	}
+	reloadedManifest, err := CompileRuntimeSemanticManifest(reloaded)
+	if err != nil {
+		t.Fatalf("reloaded CompileRuntimeSemanticManifest: %v", err)
+	}
+	if reloadedManifest.Hash != expectedBeforeReload.Hash {
+		t.Fatalf("reload manifest hash drifted: got %s want %s", reloadedManifest.Hash, expectedBeforeReload.Hash)
 	}
 }

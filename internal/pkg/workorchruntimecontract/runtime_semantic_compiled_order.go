@@ -39,12 +39,18 @@ func (o RuntimeSemanticCompiledOrder) Clone() RuntimeSemanticCompiledOrder {
 }
 
 func CompileRuntimeSingletonCoverageOrder(m RuntimeSemanticPlanManifest) (RuntimeSemanticPlanDocument, bool) {
-	if len(m.CoverageItems) != 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) {
+	m = m.Normalized()
+	if len(m.CoverageItems) != 1 || m.Hash == "" || m.DefinitionSeedHash == "" ||
+		m.CoverageItems[0].ID == "" || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) {
 		return RuntimeSemanticPlanDocument{}, false
 	}
-	return RuntimeSemanticPlanDocument{SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent,
-		ManifestHash: m.Hash, DefinitionSeedHash: m.DefinitionSeedHash, PlanStep: RuntimeSemanticPlanStepCoverageOrder,
-		CoverageOrder: []common.CoverageWorkItemID{m.CoverageItems[0].ID}}, true
+	return RuntimeSemanticPlanDocument{
+		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       m.Hash,
+		DefinitionSeedHash: m.DefinitionSeedHash,
+		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{m.CoverageItems[0].ID},
+	}, true
 }
 
 func CompileRuntimeRetainedCoverageOrder(m RuntimeSemanticPlanManifest, history []RuntimeSemanticPlanningGeneration) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledOrder, bool) {
@@ -72,7 +78,9 @@ func CompileRuntimeRetainedCoverageOrder(m RuntimeSemanticPlanManifest, history 
 }
 
 func compileRuntimeRetainedCoverageOrderFromSource(m RuntimeSemanticPlanManifest, sourceOrder []common.CoverageWorkItemID) (RuntimeSemanticPlanDocument, bool) {
-	if len(m.CoverageItems) <= 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) || m.FailureInputReview != nil || len(sourceOrder) == 0 {
+	m = m.Normalized()
+	if len(m.CoverageItems) <= 1 || m.Hash == "" || m.DefinitionSeedHash == "" ||
+		RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) || m.FailureInputReview != nil || len(sourceOrder) == 0 {
 		return RuntimeSemanticPlanDocument{}, false
 	}
 	wanted := make(map[common.CoverageWorkItemID]struct{}, len(m.CoverageItems))
@@ -104,17 +112,25 @@ func compileRuntimeRetainedCoverageOrderFromSource(m RuntimeSemanticPlanManifest
 	if len(projected) != len(wanted) {
 		return RuntimeSemanticPlanDocument{}, false
 	}
-	return RuntimeSemanticPlanDocument{
+	doc := RuntimeSemanticPlanDocument{
 		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
-		ManifestHash:       strings.TrimSpace(m.Hash),
-		DefinitionSeedHash: strings.TrimSpace(m.DefinitionSeedHash),
+		ManifestHash:       m.Hash,
+		DefinitionSeedHash: m.DefinitionSeedHash,
 		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
 		CoverageOrder:      projected,
-	}, true
+	}
+	if err := doc.ValidateAgainstManifest(m); err != nil {
+		return RuntimeSemanticPlanDocument{}, false
+	}
+	return doc, true
 }
 
 func NewRuntimeSemanticCompiledOrder(m RuntimeSemanticPlanManifest, d RuntimeSemanticPlanDocument) *RuntimeSemanticCompiledOrder {
-	return &RuntimeSemanticCompiledOrder{Rule: runtimeSingletonOrderRule, ManifestHash: m.Hash, DocumentHash: StableRuntimeSemanticPlanDocumentHash(d)}
+	return &RuntimeSemanticCompiledOrder{
+		Rule:         runtimeSingletonOrderRule,
+		ManifestHash: strings.TrimSpace(m.Hash),
+		DocumentHash: StableRuntimeSemanticPlanDocumentHash(d),
+	}
 }
 
 func (o *RuntimeSemanticCompiledOrder) Validate(m *RuntimeSemanticPlanManifest, d *RuntimeSemanticPlanDocument) error {
@@ -124,11 +140,12 @@ func (o *RuntimeSemanticCompiledOrder) Validate(m *RuntimeSemanticPlanManifest, 
 	if m == nil || d == nil {
 		return fmt.Errorf("compiled semantic order requires original manifest/order")
 	}
+	manifest := m.Normalized()
 	normalized := o.Normalized()
 	switch normalized.Rule {
 	case runtimeSingletonOrderRule:
-		expected, ok := CompileRuntimeSingletonCoverageOrder(*m)
-		if !ok || normalized.ManifestHash != m.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
+		expected, ok := CompileRuntimeSingletonCoverageOrder(manifest)
+		if !ok || normalized.ManifestHash != manifest.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
 			normalized.SourceOrderHash != "" || len(normalized.SourceCoverageOrder) != 0 || !reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
 			return fmt.Errorf("compiled semantic order differs from exact singleton rule")
 		}
@@ -137,8 +154,8 @@ func (o *RuntimeSemanticCompiledOrder) Validate(m *RuntimeSemanticPlanManifest, 
 		if normalized.SourceOrderHash == "" || len(normalized.SourceCoverageOrder) == 0 {
 			return fmt.Errorf("retained compiled semantic order requires source order lineage")
 		}
-		expected, ok := compileRuntimeRetainedCoverageOrderFromSource(*m, normalized.SourceCoverageOrder)
-		if !ok || normalized.ManifestHash != m.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
+		expected, ok := compileRuntimeRetainedCoverageOrderFromSource(manifest, normalized.SourceCoverageOrder)
+		if !ok || normalized.ManifestHash != manifest.Hash || normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(expected) ||
 			!reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
 			return fmt.Errorf("compiled semantic order differs from exact retained order rule")
 		}

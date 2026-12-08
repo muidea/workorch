@@ -275,3 +275,149 @@ func TestRuntimeSemanticRetainedOrderAppendHistory(t *testing.T) {
 		t.Fatal("expected ledgerWithoutPriorOrdinary.AppendHistory to fail with provenance error")
 	}
 }
+
+func TestCompileRuntimeSingletonAndRetainedCoverageOrderValidation(t *testing.T) {
+	items := []RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}, Order: 2},
+	}
+	singletonManifest := retainedOrderMultiItemManifest(t, items[:1])
+	// Un-trimmed manifest fields normalize cleanly and validate.
+	untrimmed := singletonManifest.Clone()
+	untrimmed.Hash = " " + untrimmed.Hash + " "
+	untrimmed.DefinitionSeedHash = " " + untrimmed.DefinitionSeedHash + " "
+	doc, ok := CompileRuntimeSingletonCoverageOrder(untrimmed)
+	if !ok {
+		t.Fatal("expected singleton order compile to normalize trimmed fields")
+	}
+	if err := NewRuntimeSemanticCompiledOrder(singletonManifest, doc).Validate(&singletonManifest, &doc); err != nil {
+		t.Fatalf("singleton compiled order Validate: %v", err)
+	}
+	missingHash := singletonManifest.Clone()
+	missingHash.Hash = ""
+	if _, ok := CompileRuntimeSingletonCoverageOrder(missingHash); ok {
+		t.Fatal("expected CompileRuntimeSingletonCoverageOrder to reject empty manifest hash")
+	}
+	missingSeedHash := singletonManifest.Clone()
+	missingSeedHash.DefinitionSeedHash = ""
+	if _, ok := CompileRuntimeSingletonCoverageOrder(missingSeedHash); ok {
+		t.Fatal("expected CompileRuntimeSingletonCoverageOrder to reject empty definition seed hash")
+	}
+
+	// Prior order that puts dependent cwi-002 ahead of prerequisite cwi-001 must fail manifest validation.
+	m2 := retainedOrderMultiItemManifest(t, items)
+	badOrder := RuntimeSemanticPlanDocument{
+		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       m2.Hash,
+		DefinitionSeedHash: m2.DefinitionSeedHash,
+		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{"cwi-002", "cwi-001"},
+	}
+	badHistory := []RuntimeSemanticPlanningGeneration{{
+		RetiredAtStateRevision: 10,
+		Reason:                 RuntimeSemanticPlanningRetirementCatalogRefresh,
+		Snapshot: RuntimeSemanticPlanningLedger{
+			SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:                 RuntimeSemanticPlanningOrderAccepted,
+			DefinitionSeedHash:    m2.DefinitionSeedHash,
+			Manifest:              &m2,
+			CoverageOrderDocument: &badOrder,
+			Document:              &badOrder,
+			DocumentHash:          StableRuntimeSemanticPlanDocumentHash(badOrder),
+		},
+	}}
+	if _, _, ok := CompileRuntimeRetainedCoverageOrder(m2, badHistory); ok {
+		t.Fatal("expected CompileRuntimeRetainedCoverageOrder to reject prior order violating manifest prerequisite ordering")
+	}
+}
+
+func TestRuntimeImplementationWorkAwaitingTerminalProofAfterEffect(t *testing.T) {
+	cwi := common.CoverageWorkItemID("cwi-impl")
+	// 1. Direct terminal_proof with zero implementation_effect rounds -> false.
+	noEffect := RuntimeImplementationWorkLedger{
+		PurposeChoices: []RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-1", Purpose: RuntimeImplementationWorkPurposeTerminal},
+		},
+	}
+	if RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(noEffect, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected zero-round terminal_proof NOT to report awaiting effect validation")
+	}
+
+	// 2. Completed effect round followed by terminal_proof -> true.
+	withEffect := RuntimeImplementationWorkLedger{
+		PurposeChoices: []RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-1", Purpose: RuntimeImplementationWorkPurposeEffect},
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-2", Purpose: RuntimeImplementationWorkPurposeTerminal},
+		},
+		Rounds: []RuntimeImplementationWorkRound{
+			{
+				CoverageWorkItemID:      cwi,
+				ScopeRequest:            RuntimeImplementationWorkScopeRequest{RequestID: "scope-1"},
+				CompletedReceiptSetHash: "receipt-set-1",
+			},
+		},
+	}
+	if !RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(withEffect, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected completed effect + terminal_proof to report awaiting effect validation")
+	}
+
+	// 3. Reopened implementation work watermark resets until a fresh post-reopen effect + terminal_proof occurs.
+	reopened := withEffect
+	reopened.Reopens = []RuntimeImplementationWorkReopen{
+		{CoverageWorkItemID: cwi, AfterPurposeChoiceCount: 2},
+	}
+	reopened.PurposeChoices = append(reopened.PurposeChoices, RuntimeImplementationWorkPurposeChoice{
+		CoverageWorkItemID: cwi, ScopeRequestID: "scope-3", Purpose: RuntimeImplementationWorkPurposeTerminal,
+	})
+	if RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(reopened, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected post-reopen watermark to exclude pre-reopen effect round")
+	}
+
+	// 4. Empty ScopeRequest.RequestID / ScopeRequestID must never falsely match.
+	emptyReqID := RuntimeImplementationWorkLedger{
+		PurposeChoices: []RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: cwi, ScopeRequestID: "", Purpose: RuntimeImplementationWorkPurposeEffect},
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-term", Purpose: RuntimeImplementationWorkPurposeTerminal},
+		},
+		Rounds: []RuntimeImplementationWorkRound{
+			{
+				CoverageWorkItemID:      cwi,
+				ScopeRequest:            RuntimeImplementationWorkScopeRequest{RequestID: ""},
+				CompletedReceiptSetHash: "receipt-set-empty",
+			},
+		},
+	}
+	if RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(emptyReqID, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected empty RequestID NOT to match completed effect scope")
+	}
+
+	// 5. Completed InputRevision effect round after direct terminal_proof -> true (until later reopen).
+	inputRevEffect := RuntimeImplementationWorkLedger{
+		PurposeChoices: []RuntimeImplementationWorkPurposeChoice{
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-term-1", Purpose: RuntimeImplementationWorkPurposeTerminal},
+			{CoverageWorkItemID: cwi, ScopeRequestID: "scope-rev-effect", Purpose: RuntimeImplementationWorkPurposeEffect},
+		},
+		Rounds: []RuntimeImplementationWorkRound{
+			{
+				CoverageWorkItemID: cwi,
+				ScopeRequest: RuntimeImplementationWorkScopeRequest{
+					RequestID:     "scope-rev-effect",
+					InputRevision: &RuntimeValidationInputRevision{SourceManifestHash: "rev-manifest-1", Binding: RuntimeValidationProofRequirementBinding{CoverageWorkItemID: cwi}},
+				},
+				CompletedReceiptSetHash: "receipt-set-rev",
+			},
+		},
+	}
+	if !RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(inputRevEffect, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected completed InputRevision effect round after terminal_proof to report awaiting effect validation")
+	}
+	inputRevEffect.Reopens = []RuntimeImplementationWorkReopen{
+		{CoverageWorkItemID: cwi, AfterPurposeChoiceCount: 2},
+	}
+	inputRevEffect.PurposeChoices = append(inputRevEffect.PurposeChoices, RuntimeImplementationWorkPurposeChoice{
+		CoverageWorkItemID: cwi, ScopeRequestID: "scope-term-2", Purpose: RuntimeImplementationWorkPurposeTerminal,
+	})
+	if RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(inputRevEffect, RuntimeSemanticPlanningLedger{}, cwi) {
+		t.Fatal("expected later reopen watermark to exclude earlier InputRevision effect round")
+	}
+}

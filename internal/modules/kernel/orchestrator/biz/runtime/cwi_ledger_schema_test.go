@@ -498,3 +498,336 @@ func TestReplaceRuntimeCWIFocusProjectionAppendsRequeuedBehindRemaining(t *testi
 		t.Fatalf("RemainingFocuses order = %+v, want [cwi-forward-1, cwi-reopened]", projected.RemainingFocuses)
 	}
 }
+
+func TestSealRuntimeCWIBindingsPreservesUnselectedReopenedAndOutOfScopeUnbound(t *testing.T) {
+	base := stateChangeAggregate(t)
+	facts := base.Facts.Normalized()
+	oldBinding := facts.Focus.CoverageEvidenceBindings[0].Clone()
+	// Make cwi-1 Unbound/Open as the active focus ready to receive a new sealed binding,
+	// while adding:
+	// - cwi-pending: Unbound, included in generation pending focuses -> transitions to Planning
+	// - cwi-reopened: Reopened (deferred), not selected -> MUST remain Reopened
+	// - cwi-later-slice: Unbound, outside pending focuses -> MUST remain Unbound
+	facts.Coverage[0].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStatePlanning
+	facts.Coverage[0].State = runtimecontract.RuntimeCoverageItemStateOpen
+	facts.Coverage[0].CurrentBindingRef = nil
+	facts.Coverage[0].BindingLineage = nil
+	facts.Focus = runtimecontract.CoverageFocus{
+		ID:                    "semantic-pending/cwi-1",
+		SliceID:               "slice-1",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-1"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+		AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindPatchApply},
+		TargetRefs:            []string{"main.go"},
+	}
+
+	reopenedPriorRef := runtimecontract.RuntimeCWIBindingRef{
+		BindingID: "binding-reopened-prior", BindingHash: "hash-reopened-prior",
+		FocusID: "focus-reopened-prior", SemanticManifestHash: "manifest-prior",
+	}
+	facts.Coverage = append(facts.Coverage,
+		runtimecontract.RuntimeCoverageItemFact{
+			ID: "cwi-pending", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-pending",
+			State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateUnbound,
+			FocusID: "focus-pending",
+		},
+		runtimecontract.RuntimeCoverageItemFact{
+			ID: "cwi-reopened", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-reopened",
+			State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateReopened,
+			FocusID:                "semantic-pending/cwi-reopened",
+			BindingLineage:         []runtimecontract.RuntimeCWIBindingRef{reopenedPriorRef},
+			ReopenedByEvidenceRefs: []string{"obs-stale-reopen"},
+			ReopenLineage: []runtimecontract.RuntimeCWIReopenLineage{{
+				PreviousBindingRef: reopenedPriorRef,
+				TriggerRef:         "obs-stale-reopen",
+				Reason:             "owner dependency observation no longer matches original evidence applicability",
+			}},
+		},
+		runtimecontract.RuntimeCoverageItemFact{
+			ID: "cwi-later-slice", SliceID: "slice-2", SourceScope: "dodItem", SourceID: "dod-later",
+			State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateUnbound,
+			FocusID: "focus-later-slice",
+		},
+	)
+	facts.RemainingFocuses = []runtimecontract.CoverageFocus{
+		{ID: "focus-pending", SliceID: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-pending"}},
+		{ID: "semantic-pending/cwi-reopened", SliceID: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-reopened"}},
+		{ID: "focus-later-slice", SliceID: "slice-2", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-later-slice"}},
+	}
+
+	newBinding := oldBinding.Clone()
+	newBinding.ID = "binding/test/runtime/semantic-focus-cwi-1/cwi-1"
+	newBinding.FocusID = "semantic-focus-cwi-1"
+	newBinding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(newBinding)
+	sealedFocus := runtimecontract.CoverageFocus{
+		ID: "semantic-focus-cwi-1", SliceID: "slice-1",
+		CoverageWorkItemIDs:      []common.CoverageWorkItemID{"cwi-1"},
+		RequiredEvidenceKinds:    []string{runtimecontract.EvidenceKindStateChange},
+		AcceptedStepKinds:        []string{runtimecontract.RuntimeBlockKindPatchApply},
+		TargetRefs:               []string{"main.go"},
+		CoverageEvidenceBindings: []runtimecontract.CoverageEvidenceBinding{newBinding},
+	}
+	pendingFocuses := []runtimecontract.CoverageFocus{
+		{ID: "semantic-pending/cwi-pending", SliceID: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-pending"}},
+	}
+
+	sealed, err := sealRuntimeCWIBindings(facts, "manifest-new", []runtimecontract.CoverageFocus{sealedFocus}, pendingFocuses)
+	if err != nil {
+		t.Fatalf("sealRuntimeCWIBindings: %v", err)
+	}
+	byID := runtimeCoverageByID(sealed.Coverage)
+	if byID["cwi-1"].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound {
+		t.Fatalf("selected cwi-1 state = %s, want bound", byID["cwi-1"].CWIConvergenceState)
+	}
+	if byID["cwi-pending"].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStatePlanning {
+		t.Fatalf("pending cwi-pending state = %s, want planning", byID["cwi-pending"].CWIConvergenceState)
+	}
+	if byID["cwi-reopened"].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened {
+		t.Fatalf("unselected cwi-reopened state = %s, want reopened (must never be washed to planning)", byID["cwi-reopened"].CWIConvergenceState)
+	}
+	if byID["cwi-later-slice"].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateUnbound {
+		t.Fatalf("out-of-scope cwi-later-slice state = %s, want unbound", byID["cwi-later-slice"].CWIConvergenceState)
+	}
+}
+
+func TestAdvanceRuntimeCWIFocusAfterSingletonAlignsWithRetainedSliceOrder(t *testing.T) {
+	ctx := context.Background()
+	catalog, prerequisite, observation := semanticPlanningCatalogFixture()
+	facts := controllerFacts()
+	slice1 := "slice-1"
+	slice2 := "slice-2"
+	facts.DefinitionSeed.CoverageItems = []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: slice2, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", Order: 2},
+		{ID: "cwi-003", SliceID: slice2, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", Order: 3},
+	}
+	facts.Slices = []runtimecontract.RuntimeAcceptanceSlice{
+		{ID: slice1, Title: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}},
+		{ID: slice2, Title: "slice-2", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002", "cwi-003"}},
+	}
+	facts.DefinitionSeed.Slices = facts.Slices
+	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+
+	facts.Focus = runtimecontract.CoverageFocus{
+		ID: "focus-001", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite},
+		TargetRefs: []string{"target.txt"},
+	}
+	facts.RemainingFocuses = []runtimecontract.CoverageFocus{
+		{ID: "focus-002", SliceID: slice2, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+		{ID: "focus-003", SliceID: slice2, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-003"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+	}
+	facts.CompletedFocuses = nil
+	facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{
+		{ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-001"},
+		{ID: "cwi-002", SliceID: slice2, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-002"},
+		{ID: "cwi-003", SliceID: slice2, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-003"},
+	}
+	facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{catalog}
+	facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{observation}
+	facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{prerequisite}
+	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
+
+	repo := &controllerRepository{}
+	controller, err := NewRuntimeController(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := controllerDefinition()
+	agg, err := controller.initialize(ctx, facts, def, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singletonManifest, err := CompileRuntimeSemanticManifest(agg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(singleton): %v", err)
+	}
+	singletonOrder, ok := runtimecontract.CompileRuntimeSingletonCoverageOrder(singletonManifest)
+	if !ok {
+		t.Fatal("expected singleton order compile")
+	}
+	proposal := runtimecontract.RuntimeSemanticProofProposal{
+		CoverageWorkItemID: "cwi-001", OwnerModuleID: runtimecontract.RuntimeModuleFile, OperationKind: runtimecontract.StepKindFileWrite,
+		Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"target.txt"}},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, RequiredEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+		DeclarationRef: runtimeTestSemanticDeclarationRef(singletonManifest, "cwi-001"),
+	}
+	feasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+		SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: singletonManifest.Hash, DefinitionSeedHash: singletonManifest.DefinitionSeedHash,
+		CoverageWorkItemID: "cwi-001", ProposalHash: runtimecontract.StableRuntimeSemanticProofProposalHash(proposal),
+		OwnerModuleID: runtimecontract.RuntimeModuleFile, CatalogSnapshotID: catalog.SnapshotID, Status: runtimecontract.RuntimeSemanticFeasibilityFeasible,
+		ObservedRevision: catalog.ObservedRevision, TargetRefs: []string{"target.txt"},
+	}
+	agg = sealFirstTwoItemSemanticBatch(t, controller, agg, singletonManifest, singletonOrder, []runtimecontract.RuntimeSemanticProofProposal{proposal}, []runtimecontract.RuntimeSemanticProofFeasibility{feasibility})
+
+	// Record a historical ordinary order for slice-2 that intentionally ranks cwi-003 ahead of cwi-002.
+	priorSlice2Manifest, err := runtimecontract.CompileRuntimeSemanticPlanManifestForCoverage(
+		agg.Facts.WorkspaceID, agg.Facts.RunID, def, agg.Facts.DefinitionSeed, agg.Facts.DefinitionFocuses,
+		agg.Facts.Activation.ExecutionContract, agg.Facts.Resources.OperationAdmissibilities,
+		[]common.CoverageWorkItemID{"cwi-002", "cwi-003"},
+	)
+	if err != nil {
+		t.Fatalf("priorSlice2Manifest: %v", err)
+	}
+	priorSlice2Order := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:  priorSlice2Manifest.Hash, DefinitionSeedHash: priorSlice2Manifest.DefinitionSeedHash,
+		PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-003", "cwi-002"},
+	}
+	agg.SemanticPlanning.History = []runtimecontract.RuntimeSemanticPlanningGeneration{{
+		RetiredAtStateRevision: 1,
+		Reason:                 runtimecontract.RuntimeSemanticPlanningRetirementCatalogRefresh,
+		InvalidationSignatures: []string{"catalog-refresh-prior"},
+		PrerequisiteIDs:        []string{prerequisite.ID},
+		Snapshot: runtimecontract.RuntimeSemanticPlanningLedger{
+			SchemaVersion:         runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:                 runtimecontract.RuntimeSemanticPlanningOrderAccepted,
+			DefinitionSeedHash:    priorSlice2Manifest.DefinitionSeedHash,
+			Manifest:              &priorSlice2Manifest,
+			StablePrefixHash:      "prior-slice2-prefix",
+			LogicalRequestID:      "prior-slice2-req",
+			CoverageOrderDocument: &priorSlice2Order,
+			Document:              &priorSlice2Order,
+			DocumentHash:          runtimecontract.StableRuntimeSemanticPlanDocumentHash(priorSlice2Order),
+			PendingCoverageIDs:    []common.CoverageWorkItemID{"cwi-003", "cwi-002"},
+		},
+	}}
+
+	// Satisfy singleton cwi-001 and advance focus.
+	agg.Facts.Coverage[0].State = runtimecontract.RuntimeCoverageItemStateSatisfied
+	agg.Facts.Evidence.Accepted = []runtimecontract.EvidenceFact{{
+		ID: "ev-001", FocusID: agg.Facts.Focus.ID, Kind: runtimecontract.EvidenceKindStateChange,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}, BindingRefs: []string{agg.Facts.Coverage[0].CurrentBindingRef.BindingID},
+		TargetRefs: []string{"target.txt"}, OperationID: "op-1", Revision: "rev-1", Quality: common.EvidenceQualityValid,
+	}}
+	if err := advanceRuntimeCWIFocusWithSemanticPlanning(&agg); err != nil {
+		t.Fatalf("advanceRuntimeCWIFocusWithSemanticPlanning: %v", err)
+	}
+	if len(agg.Facts.Focus.CoverageWorkItemIDs) != 1 || agg.Facts.Focus.CoverageWorkItemIDs[0] != "cwi-003" {
+		t.Fatalf("next focus after singleton = %v, want [cwi-003] aligned with retained slice-2 order", agg.Facts.Focus.CoverageWorkItemIDs)
+	}
+	if agg.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired {
+		t.Fatalf("expected retired semantic phase after singleton completion, got %s", agg.SemanticPlanning.Phase)
+	}
+	nextManifest, err := CompileRuntimeSemanticManifest(agg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+	}
+	retainedDoc, _, retainedOK := runtimecontract.CompileRuntimeRetainedCoverageOrder(nextManifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(agg.SemanticPlanning))
+	if !retainedOK || retainedDoc.CoverageOrder[0] != agg.Facts.Focus.CoverageWorkItemIDs[0] {
+		t.Fatalf("focus (%v) diverged from CompileRuntimeRetainedCoverageOrder (%v, ok=%t)", agg.Facts.Focus.CoverageWorkItemIDs, retainedDoc.CoverageOrder, retainedOK)
+	}
+}
+
+func TestAdvanceRuntimeCWIFocusFirstGenStaleCatalogAlignsWithRetainedOrder(t *testing.T) {
+	ctx := context.Background()
+	catalog, prerequisite, observation := semanticPlanningCatalogFixture()
+	facts := controllerFacts()
+	slice1 := facts.Slices[0].ID
+	facts.DefinitionSeed.CoverageItems = []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", Order: 2},
+		{ID: "cwi-003", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", Order: 3},
+	}
+	facts.Slices = []runtimecontract.RuntimeAcceptanceSlice{
+		{ID: slice1, Title: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001", "cwi-002", "cwi-003"}},
+	}
+	facts.DefinitionSeed.Slices = facts.Slices
+	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
+
+	facts.Focus = runtimecontract.CoverageFocus{
+		ID: "focus-001", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite},
+		TargetRefs: []string{"target.txt"},
+	}
+	facts.RemainingFocuses = []runtimecontract.CoverageFocus{
+		{ID: "focus-002", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+		{ID: "focus-003", SliceID: slice1, CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-003"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
+	}
+	facts.CompletedFocuses = nil
+	facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{
+		{ID: "cwi-001", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-001"},
+		{ID: "cwi-002", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-002"},
+		{ID: "cwi-003", SliceID: slice1, SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", State: runtimecontract.RuntimeCoverageItemStateOpen, FocusID: "focus-003"},
+	}
+	facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{catalog}
+	facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{observation}
+	facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{prerequisite}
+	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
+
+	repo := &controllerRepository{}
+	controller, err := NewRuntimeController(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, err := controller.initialize(ctx, facts, controllerDefinition(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := CompileRuntimeSemanticManifest(agg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+	}
+	orderDoc := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:  manifest.Hash, DefinitionSeedHash: manifest.DefinitionSeedHash,
+		PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-001", "cwi-003", "cwi-002"},
+	}
+	proposal := runtimecontract.RuntimeSemanticProofProposal{
+		CoverageWorkItemID: "cwi-001", OwnerModuleID: runtimecontract.RuntimeModuleFile, OperationKind: runtimecontract.StepKindFileWrite,
+		Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"target.txt"}},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, RequiredEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+		DeclarationRef: runtimeTestSemanticDeclarationRef(manifest, "cwi-001"),
+	}
+	feasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+		SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: manifest.Hash, DefinitionSeedHash: manifest.DefinitionSeedHash,
+		CoverageWorkItemID: "cwi-001", ProposalHash: runtimecontract.StableRuntimeSemanticProofProposalHash(proposal),
+		OwnerModuleID: runtimecontract.RuntimeModuleFile, CatalogSnapshotID: catalog.SnapshotID, Status: runtimecontract.RuntimeSemanticFeasibilityFeasible,
+		ObservedRevision: catalog.ObservedRevision, TargetRefs: []string{"target.txt"},
+	}
+	agg = sealFirstTwoItemSemanticBatch(t, controller, agg, manifest, orderDoc, []runtimecontract.RuntimeSemanticProofProposal{proposal}, []runtimecontract.RuntimeSemanticProofFeasibility{feasibility})
+	if len(agg.SemanticPlanning.History) != 0 {
+		t.Fatalf("expected empty semantic history for first-gen test, got %d", len(agg.SemanticPlanning.History))
+	}
+
+	// Simulate catalog refresh before cwi-001 focus advances so the active first-gen catalog is stale.
+	newCatalog := catalog
+	newCatalog.ObservedRevision = catalog.ObservedRevision + "-v2"
+	newCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(newCatalog)
+	newObs := observation
+	newObs.ContentHash = newCatalog.SnapshotID
+	for idx := range newObs.Dependencies {
+		newObs.Dependencies[idx].Revision = newCatalog.ObservedRevision
+	}
+	newObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(newObs)
+	agg.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{newCatalog}
+	agg.Facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{newObs}
+
+	cwi1Idx := runtimeCWICoverageIndex(agg.Facts.Coverage, "cwi-001")
+	if cwi1Idx < 0 {
+		t.Fatal("missing cwi-001 coverage row")
+	}
+	agg.Facts.Coverage[cwi1Idx].State = runtimecontract.RuntimeCoverageItemStateSatisfied
+	agg.Facts.Evidence.Accepted = []runtimecontract.EvidenceFact{{
+		ID: "ev-001", FocusID: agg.Facts.Focus.ID, Kind: runtimecontract.EvidenceKindStateChange,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}, BindingRefs: []string{agg.Facts.Coverage[cwi1Idx].CurrentBindingRef.BindingID},
+		TargetRefs: []string{"target.txt"}, OperationID: "op-1", Revision: "rev-1", Quality: common.EvidenceQualityValid,
+	}}
+	if err := advanceRuntimeCWIFocusWithSemanticPlanning(&agg); err != nil {
+		t.Fatalf("advanceRuntimeCWIFocusWithSemanticPlanning: %v", err)
+	}
+	if len(agg.Facts.Focus.CoverageWorkItemIDs) != 1 || agg.Facts.Focus.CoverageWorkItemIDs[0] != "cwi-003" {
+		t.Fatalf("next focus after first-gen stale catalog = %v, want [cwi-003] instead of bouncing to Definition-order cwi-002", agg.Facts.Focus.CoverageWorkItemIDs)
+	}
+	if agg.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired {
+		t.Fatalf("expected retired semantic phase after stale catalog advancement, got %s", agg.SemanticPlanning.Phase)
+	}
+	nextManifest, err := CompileRuntimeSemanticManifest(agg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest(next): %v", err)
+	}
+	retainedDoc, _, retainedOK := runtimecontract.CompileRuntimeRetainedCoverageOrder(nextManifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(agg.SemanticPlanning))
+	if !retainedOK || retainedDoc.CoverageOrder[0] != agg.Facts.Focus.CoverageWorkItemIDs[0] {
+		t.Fatalf("focus (%v) diverged from CompileRuntimeRetainedCoverageOrder (%v, ok=%t)", agg.Facts.Focus.CoverageWorkItemIDs, retainedDoc.CoverageOrder, retainedOK)
+	}
+}

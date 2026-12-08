@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,6 +105,18 @@ func semanticManifestIdentity(aggregate RuntimeAggregate) (semanticplan.Manifest
 		identity.ImplementationPurposePreview = preview
 		identity.ImplementationWorkRounds = aggregate.ImplementationWork.Rounds
 		identity.EligibleCoverage = []common.CoverageWorkItemID{preview.Request.CoverageWorkItemID}
+		return identity, nil
+	}
+	if !repairRequired && identity.ImplementationWork == nil && len(aggregate.Facts.Focus.CoverageWorkItemIDs) == 1 {
+		focusID := aggregate.Facts.Focus.CoverageWorkItemIDs[0]
+		focusRow, found := runtimeCoverageByID(aggregate.Facts.Coverage)[focusID]
+		if found && slices.Contains(runtimecontract.RuntimeCWIsEligibleForPlanning(aggregate.Facts), focusID) {
+			awaitingEffectValidation := !runtimecontract.RuntimeCWIIsDeferredRevalidation(focusRow) &&
+				runtimecontract.RuntimeImplementationWorkAwaitingTerminalProofAfterEffect(aggregate.ImplementationWork, aggregate.SemanticPlanning, focusID)
+			if awaitingEffectValidation || RuntimeCWISemanticRebindingPending(aggregate.Facts) {
+				identity.EligibleCoverage = []common.CoverageWorkItemID{focusID}
+			}
+		}
 	}
 	return identity, nil
 }

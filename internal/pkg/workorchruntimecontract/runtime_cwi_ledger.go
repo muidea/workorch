@@ -767,12 +767,37 @@ func RuntimeCWIIsDeferredRevalidation(item RuntimeCoverageItemFact) bool {
 	return latestTrigger != "" && slices.Contains(item.ReopenedByEvidenceRefs, latestTrigger)
 }
 
+// RuntimeCWIDeferredReopenWave classifies the regression wave of a CWI for
+// forward-first and wave-ordered planning:
+//   - 0: Forward tier (Unbound, Planning, or active-focus in-flight rebinding)
+//   - k >= 1: Deferred revalidation wave k, equal to the count of
+//     ReopenedByEvidenceRefs-backed reopen triggers on the item (or 1 when a
+//     synthetic Reopened row has empty ReopenLineage).
+func RuntimeCWIDeferredReopenWave(item RuntimeCoverageItemFact) int {
+	item = normalizeRuntimeCoverageItemFact(item)
+	if !RuntimeCWIIsDeferredRevalidation(item) {
+		return 0
+	}
+	count := 0
+	for _, entry := range item.ReopenLineage {
+		trigger := strings.TrimSpace(entry.TriggerRef)
+		if trigger != "" && slices.Contains(item.ReopenedByEvidenceRefs, trigger) {
+			count++
+		}
+	}
+	if count == 0 {
+		return 1
+	}
+	return count
+}
+
 // RuntimeCWIsEligibleForPlanning returns the exact rows SM-2 may present to a
 // new semantic generation. It is a pure projection and deliberately excludes
 // settled CWI unless an explicit owner-local reopen changed their state. A
 // dependent is admitted only after every declared prerequisite has current
-// settled credit. Definition order remains authoritative; slice priority and
-// lexical CWI identity cannot bypass admission.
+// settled credit. Forward tier (wave 0) and lower regression waves precede
+// higher deferred-revalidation waves; Definition order remains authoritative
+// within each wave.
 func RuntimeCWIsEligibleForPlanning(facts RuntimeFacts) []common.CoverageWorkItemID {
 	var suspendedConsumers map[common.CoverageWorkItemID]bool
 	for _, pause := range facts.CWISuspensions {
@@ -830,10 +855,10 @@ func RuntimeCWIsEligibleForPlanning(facts RuntimeFacts) []common.CoverageWorkIte
 		order[item.ID] = value
 	}
 	sort.SliceStable(ret, func(i, j int) bool {
-		leftDeferred := RuntimeCWIIsDeferredRevalidation(byID[ret[i]])
-		rightDeferred := RuntimeCWIIsDeferredRevalidation(byID[ret[j]])
-		if leftDeferred != rightDeferred {
-			return !leftDeferred
+		leftWave := RuntimeCWIDeferredReopenWave(byID[ret[i]])
+		rightWave := RuntimeCWIDeferredReopenWave(byID[ret[j]])
+		if leftWave != rightWave {
+			return leftWave < rightWave
 		}
 		left, leftFound := order[ret[i]]
 		right, rightFound := order[ret[j]]

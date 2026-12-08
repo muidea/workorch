@@ -628,7 +628,7 @@ func sealRuntimeCWIBindings(
 	if err := applySelectedRuntimeCWIBindings(&facts, byID, selected, semanticManifestHash); err != nil {
 		return runtimecontract.RuntimeFacts{}, err
 	}
-	if err := normalizeUnselectedRuntimeCWIs(&facts, selected); err != nil {
+	if err := normalizeUnselectedRuntimeCWIs(&facts, selected, pending); err != nil {
 		return runtimecontract.RuntimeFacts{}, err
 	}
 	focuses = appendRetainedRuntimeCWIFocuses(facts, focuses, byID, selected)
@@ -761,7 +761,15 @@ func applySelectedRuntimeCWIBindings(facts *runtimecontract.RuntimeFacts, byID m
 	return nil
 }
 
-func normalizeUnselectedRuntimeCWIs(facts *runtimecontract.RuntimeFacts, selected map[common.CoverageWorkItemID]runtimecontract.CoverageEvidenceBinding) error {
+func normalizeUnselectedRuntimeCWIs(facts *runtimecontract.RuntimeFacts, selected map[common.CoverageWorkItemID]runtimecontract.CoverageEvidenceBinding, pending []runtimecontract.CoverageFocus) error {
+	pendingSet := make(map[common.CoverageWorkItemID]struct{}, len(pending))
+	for _, focus := range pending {
+		for _, id := range focus.Normalized().CoverageWorkItemIDs {
+			if id != "" {
+				pendingSet[id] = struct{}{}
+			}
+		}
+	}
 	for index := range facts.Coverage {
 		item := &facts.Coverage[index]
 		if _, sealed := selected[item.ID]; sealed || item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled {
@@ -776,8 +784,18 @@ func normalizeUnselectedRuntimeCWIs(facts *runtimecontract.RuntimeFacts, selecte
 			// add bindings only for eligible rows; it cannot replace this one.
 			continue
 		}
-		item.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStatePlanning
-		item.CurrentBindingRef = nil
+		if item.CurrentBindingRef != nil {
+			return fmt.Errorf("runtime CWI %q in state %q retains an unexpected current binding", item.ID, item.CWIConvergenceState)
+		}
+		switch item.CWIConvergenceState {
+		case runtimecontract.RuntimeCWIConvergenceStateReopened, runtimecontract.RuntimeCWIConvergenceStatePlanning:
+			// Preserve SM-2 Reopened (for deferred revalidation wave tracking)
+			// and existing Planning state instead of clobbering across seals.
+		case runtimecontract.RuntimeCWIConvergenceStateUnbound:
+			if _, inGeneration := pendingSet[item.ID]; inGeneration {
+				item.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStatePlanning
+			}
+		}
 	}
 	return nil
 }
@@ -946,42 +964,123 @@ func advanceRuntimeCWIFocusCore(facts runtimecontract.RuntimeFacts, aggregate *R
 
 func retainedSemanticOrderForAdvancedFocus(aggregate RuntimeAggregate, settled runtimecontract.RuntimeFacts) ([]common.CoverageWorkItemID, []common.CoverageWorkItemID) {
 	ledger := aggregate.SemanticPlanning
-	if ledger.Phase != runtimecontract.RuntimeSemanticPlanningSealed ||
-		ledger.Manifest == nil ||
-		ledger.CoverageOrderDocument == nil ||
-		ledger.FailureInputReview != nil {
+	if ledger.Phase == runtimecontract.RuntimeSemanticPlanningSealed &&
+		ledger.Manifest != nil &&
+		ledger.CoverageOrderDocument != nil &&
+		ledger.FailureInputReview == nil {
+		checked := aggregate
+		checked.Facts = settled
+		if _, current := semanticPlanningCatalogsCurrent(checked, *ledger.Manifest); current {
+			order, closureChanged, err := currentRuntimeCWIOrderFromSemanticLineage(settled, *ledger.Manifest, ledger.CoverageOrderDocument.CoverageOrder)
+			if err == nil && len(closureChanged) == 0 && len(order) != 0 {
+				generationEligible, err := runtimeSemanticGenerationEligibleClosure(settled, *ledger.Manifest)
+				if err == nil {
+					coverage := runtimeCoverageByID(settled.Coverage)
+					if firstRow, found := coverage[order[0]]; found {
+						firstBound := runtimeCWIBoundBySemanticLineage(settled, firstRow, ledger.Manifest.Hash, coverage)
+						if firstBound || slices.Contains(ledger.PendingCoverageIDs, order[0]) {
+							planningOrder := runtimeCWIPlanningMembersOfSemanticOrder(settled, order)
+							if len(order) == len(planningOrder) {
+								if len(planningOrder) != 0 {
+									return planningOrder, generationEligible
+								}
+							} else {
+								return order, nil
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return retainedHistoricalSliceOrderForNextFocus(aggregate, settled)
+}
+
+// retainedHistoricalSliceOrderForNextFocus aligns SM-2 focus advancement
+// after a completed/retired (e.g. singleton) generation with the historical
+// ordinary order that CompileRuntimeRetainedCoverageOrder will project for the
+// next slice frontier, preventing focus oscillation between Definition order
+// and retained semantic order.
+func retainedHistoricalSliceOrderForNextFocus(aggregate RuntimeAggregate, settled runtimecontract.RuntimeFacts) ([]common.CoverageWorkItemID, []common.CoverageWorkItemID) {
+	nextEligible := runtimecontract.RuntimeCWIsEligibleForPlanning(settled)
+	if len(nextEligible) <= 1 {
 		return nil, nil
 	}
-	checked := aggregate
-	checked.Facts = settled
-	if _, current := semanticPlanningCatalogsCurrent(checked, *ledger.Manifest); !current {
-		return nil, nil
-	}
-	order, closureChanged, err := currentRuntimeCWIOrderFromSemanticLineage(settled, *ledger.Manifest, ledger.CoverageOrderDocument.CoverageOrder)
-	if err != nil || len(closureChanged) != 0 || len(order) == 0 {
-		return nil, nil
-	}
-	generationEligible, err := runtimeSemanticGenerationEligibleClosure(settled, *ledger.Manifest)
-	if err != nil {
-		return nil, nil
-	}
-	coverage := runtimeCoverageByID(settled.Coverage)
-	firstRow, found := coverage[order[0]]
+	byID := runtimeCoverageByID(settled.Coverage)
+	head := nextEligible[0]
+	headRow, found := byID[head]
 	if !found {
 		return nil, nil
 	}
-	firstBound := runtimeCWIBoundBySemanticLineage(settled, firstRow, ledger.Manifest.Hash, coverage)
-	if !firstBound && !slices.Contains(ledger.PendingCoverageIDs, order[0]) {
+	headWave := runtimecontract.RuntimeCWIDeferredReopenWave(headRow)
+	headSliceID := strings.TrimSpace(headRow.SliceID)
+	var sliceMembers map[common.CoverageWorkItemID]bool
+	for _, slice := range settled.Slices {
+		if headSliceID != "" && slice.ID != headSliceID {
+			continue
+		}
+		if !slices.Contains(slice.CoverageWorkItemIDs, head) {
+			continue
+		}
+		sliceMembers = make(map[common.CoverageWorkItemID]bool, len(slice.CoverageWorkItemIDs))
+		for _, id := range slice.CoverageWorkItemIDs {
+			sliceMembers[id] = true
+		}
+		break
+	}
+	if len(sliceMembers) == 0 {
 		return nil, nil
 	}
-	planningOrder := runtimeCWIPlanningMembersOfSemanticOrder(settled, order)
-	if len(order) == len(planningOrder) {
-		if len(planningOrder) == 0 {
-			return nil, nil
+	nextSliceFrontier := make([]common.CoverageWorkItemID, 0, len(sliceMembers))
+	frontierSet := make(map[common.CoverageWorkItemID]struct{}, len(sliceMembers))
+	for _, id := range nextEligible {
+		if sliceMembers[id] && runtimecontract.RuntimeCWIDeferredReopenWave(byID[id]) == headWave {
+			nextSliceFrontier = append(nextSliceFrontier, id)
+			frontierSet[id] = struct{}{}
 		}
-		return planningOrder, generationEligible
 	}
-	return order, nil
+	if len(nextSliceFrontier) <= 1 {
+		return nil, nil
+	}
+	if aggregate.SemanticPlanning.FailureInputReview == nil {
+		if activeDoc := aggregate.SemanticPlanning.CoverageOrderDocument; activeDoc != nil && activeDoc.ImplementationPurpose == "" && len(activeDoc.CoverageOrder) != 0 {
+			projected := projectSubsetCoverageOrder(frontierSet, activeDoc.CoverageOrder)
+			if len(projected) == len(nextSliceFrontier) {
+				return projected, nextSliceFrontier
+			}
+		}
+	}
+	history := runtimecontract.CollectRuntimeSemanticPlanningHistory(aggregate.SemanticPlanning)
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		priorDoc := history[idx].Snapshot.CoverageOrderDocument
+		if priorDoc == nil || priorDoc.ImplementationPurpose != "" || len(priorDoc.CoverageOrder) == 0 {
+			continue
+		}
+		projected := projectSubsetCoverageOrder(frontierSet, priorDoc.CoverageOrder)
+		if len(projected) == len(nextSliceFrontier) {
+			return projected, nextSliceFrontier
+		}
+	}
+	return nil, nil
+}
+
+func projectSubsetCoverageOrder(wanted map[common.CoverageWorkItemID]struct{}, sourceOrder []common.CoverageWorkItemID) []common.CoverageWorkItemID {
+	projected := make([]common.CoverageWorkItemID, 0, len(wanted))
+	seen := make(map[common.CoverageWorkItemID]struct{}, len(sourceOrder))
+	for _, raw := range sourceOrder {
+		id := common.CoverageWorkItemID(strings.TrimSpace(string(raw)))
+		if id == "" {
+			return nil
+		}
+		if _, dup := seen[id]; dup {
+			return nil
+		}
+		seen[id] = struct{}{}
+		if _, ok := wanted[id]; ok {
+			projected = append(projected, id)
+		}
+	}
+	return projected
 }
 
 // projectRuntimeCWIExecutionFocus applies the detached eligibility decision to

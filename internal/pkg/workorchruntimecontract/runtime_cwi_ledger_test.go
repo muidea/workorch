@@ -726,3 +726,99 @@ func TestValidateRuntimeCWIBindingRetirementConfirmedRepairCausationRules(t *tes
 		t.Fatal("expected missing repair acceptance evidence to block retirement")
 	}
 }
+
+func TestRuntimeCWIDeferredReopenWaveAndMultiWaveOrdering(t *testing.T) {
+	b1 := RuntimeCWIBindingRef{BindingID: "b-1", BindingHash: "h-1", FocusID: "f-1", SemanticManifestHash: "m-1"}
+	b2 := RuntimeCWIBindingRef{BindingID: "b-2", BindingHash: "h-2", FocusID: "f-2", SemanticManifestHash: "m-2"}
+	facts := RuntimeFacts{
+		DefinitionSeed: RuntimeDefinitionSeed{CoverageItems: []RuntimeCoverageItem{
+			{ID: "cwi-wave2-early", Order: 1},
+			{ID: "cwi-wave1-mid", Order: 2},
+			{ID: "cwi-wave1-synthetic", Order: 3},
+			{ID: "cwi-active-rebind", Order: 4},
+			{ID: "cwi-forward-late", Order: 5},
+			{ID: "cwi-blocked-by-wave1", Order: 6},
+		}},
+		Coverage: []RuntimeCoverageItemFact{
+			{
+				ID:                     "cwi-wave2-early",
+				State:                  RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:    RuntimeCWIConvergenceStateReopened,
+				ReopenedByEvidenceRefs: []string{"obs-w1", "obs-w2"},
+				ReopenLineage: []RuntimeCWIReopenLineage{
+					{PreviousBindingRef: b1, TriggerRef: "obs-w1", Reason: "owner dependency observation no longer matches original evidence applicability"},
+					{PreviousBindingRef: b2, TriggerRef: "dispatch-active-repair", Reason: "validation_failure_repair"},
+					{PreviousBindingRef: b2, TriggerRef: "obs-w2", Reason: "owner dependency observation no longer matches original evidence applicability"},
+				},
+			},
+			{
+				ID:                     "cwi-wave1-mid",
+				State:                  RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:    RuntimeCWIConvergenceStateReopened,
+				ReopenedByEvidenceRefs: []string{"obs-w1"},
+				ReopenLineage: []RuntimeCWIReopenLineage{
+					{PreviousBindingRef: b1, TriggerRef: "obs-w1", Reason: "owner dependency observation no longer matches original evidence applicability"},
+				},
+			},
+			{
+				ID:                  "cwi-wave1-synthetic",
+				State:               RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+			},
+			{
+				ID:                     "cwi-active-rebind",
+				State:                  RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:    RuntimeCWIConvergenceStateReopened,
+				ReopenedByEvidenceRefs: []string{"obs-old"},
+				ReopenLineage: []RuntimeCWIReopenLineage{
+					{PreviousBindingRef: b1, TriggerRef: "obs-old", Reason: "owner dependency observation no longer matches original evidence applicability"},
+					{PreviousBindingRef: b2, TriggerRef: "dispatch-assess-active", Reason: "assessment_owner_fact_acquisition_settled"},
+				},
+			},
+			{
+				ID:                  "cwi-forward-late",
+				State:               RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: RuntimeCWIConvergenceStateUnbound,
+			},
+			{
+				ID:                              "cwi-blocked-by-wave1",
+				State:                           RuntimeCoverageItemStateOpen,
+				CWIConvergenceState:             RuntimeCWIConvergenceStateUnbound,
+				PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-wave1-mid"},
+			},
+		},
+	}
+
+	if got := RuntimeCWIDeferredReopenWave(facts.Coverage[0]); got != 2 {
+		t.Fatalf("wave2 row = %d, want 2", got)
+	}
+	if got := RuntimeCWIDeferredReopenWave(facts.Coverage[1]); got != 1 {
+		t.Fatalf("wave1 row = %d, want 1", got)
+	}
+	if got := RuntimeCWIDeferredReopenWave(facts.Coverage[2]); got != 1 {
+		t.Fatalf("synthetic reopened row = %d, want 1", got)
+	}
+	if got := RuntimeCWIDeferredReopenWave(facts.Coverage[3]); got != 0 {
+		t.Fatalf("active rebind row = %d, want 0", got)
+	}
+	if got := RuntimeCWIDeferredReopenWave(facts.Coverage[4]); got != 0 {
+		t.Fatalf("unbound row = %d, want 0", got)
+	}
+
+	eligible := RuntimeCWIsEligibleForPlanning(facts)
+	want := []common.CoverageWorkItemID{
+		"cwi-active-rebind",
+		"cwi-forward-late",
+		"cwi-wave1-mid",
+		"cwi-wave1-synthetic",
+		"cwi-wave2-early",
+	}
+	if len(eligible) != len(want) {
+		t.Fatalf("eligible = %+v, want %+v", eligible, want)
+	}
+	for i := range want {
+		if eligible[i] != want[i] {
+			t.Fatalf("eligible[%d] = %q, want %q (full=%+v)", i, eligible[i], want[i], eligible)
+		}
+	}
+}
