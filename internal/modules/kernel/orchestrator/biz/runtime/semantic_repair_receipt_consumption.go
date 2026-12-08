@@ -25,14 +25,7 @@ func consumeSemanticRepairFreshValidationReceipt(aggregate *RuntimeAggregate, di
 	if index < 0 || facts.Coverage[index].CurrentBindingRef == nil || !containsString(fact.BindingRefs, facts.Coverage[index].CurrentBindingRef.BindingID) {
 		return nil
 	}
-	manifests := 0
-	for _, session := range aggregate.CandidateRequestSessions {
-		m := session.CandidateManifest
-		if m != nil && m.Hash == dispatch.CandidateManifestHash && session.Transaction == dispatch.Transaction &&
-			m.RepairClosureID == directive.Closure.ID && m.RepairPurpose == "" {
-			manifests++
-		}
-	}
+	manifests := countOrdinaryRepairValidationManifests(*aggregate, dispatch, directive.Closure.ID)
 	if manifests != 1 {
 		return fmt.Errorf("semantic repair receipt consumption lacks exact ordinary validation manifest")
 	}

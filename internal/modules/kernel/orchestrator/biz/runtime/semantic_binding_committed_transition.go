@@ -89,7 +89,9 @@ func runtimeSemanticBindingProjectionsUnchanged(previous *RuntimeAggregate, curr
 		}
 	}
 	for _, a := range current.CandidateAttempts {
-		if a.State == rc.RuntimeCandidateAttemptStateAccepted && runtimeSemanticBindingProjectionState(a.Transaction.State) && !matches(a.Transaction.FocusID, a.AdmissionCoverageBindings) {
+		acceptedMismatch := a.State == rc.RuntimeCandidateAttemptStateAccepted && runtimeSemanticBindingProjectionState(a.Transaction.State) && !matches(a.Transaction.FocusID, a.AdmissionCoverageBindings)
+		compiledMismatch := a.CompiledValidation != nil && a.CompiledValidation.CandidateManifest != nil && runtimeSemanticBindingProjectionState(a.CompiledValidation.CandidateManifest.State) && !matches(a.Transaction.FocusID, a.CompiledValidation.CandidateManifest.Bindings)
+		if acceptedMismatch || compiledMismatch {
 			found := false
 			for _, old := range previous.CandidateAttempts {
 				if old.LogicalRequestID == a.LogicalRequestID && old.Attempt == a.Attempt && rc.RuntimeRawEqual(old, a) {

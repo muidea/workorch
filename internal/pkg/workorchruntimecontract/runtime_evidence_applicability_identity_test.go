@@ -505,3 +505,100 @@ func TestDependencySnapshotPoolDeduplicatesAndRejectsTampering(t *testing.T) {
 		t.Fatal("missing observation with pool reference passed ValidateRaw")
 	}
 }
+
+func TestValidateRuntimeEvidenceApplicabilityObservationsSameCASBatch(t *testing.T) {
+	set := (RuntimeOwnerRevisionSet{
+		DefinitionRevision: "definition",
+		Entries: []RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "blocks/shell/ws", ResourceKind: "workspace_target",
+			ResourceID: "pkg/a.go", Revision: "rev-1", DependencyHash: "sel-1",
+		}},
+	}).WithHash()
+	deps := &RuntimeEvidenceApplicabilityDependencies{
+		ProtocolRef:      RuntimeEvidenceApplicabilityDependenciesProtocol,
+		OwnerRevisionSet: set,
+	}
+	makeReceiptAndFact := func(suffix string) (RuntimeOperationReceipt, EvidenceFact) {
+		receipt := RuntimeOperationReceipt{
+			ExecutionKey: "exec-" + suffix,
+			OperationID:  "op-" + suffix,
+			Outcome:      RuntimeOperationOutcomeAccepted,
+			Evidence: RuntimeOperationEvidence{
+				OwnerRevisionSet:          CloneRuntimeOwnerRevisionSet(&set),
+				ApplicabilityDependencies: deps,
+			},
+		}
+		receiptHash := StableRuntimeOperationReceiptHash(receipt)
+		fact := EvidenceFact{
+			ID:                        common.EvidenceRecordID("runtime-receipt|" + receiptHash),
+			Kind:                      EvidenceKindValidation,
+			SourceRef:                 "runtime-receipt/" + receipt.ExecutionKey,
+			DispatchID:                "dispatch-" + suffix,
+			OperationID:               receipt.OperationID,
+			Revision:                  "1",
+			OwnerRevisionSet:          CloneRuntimeOwnerRevisionSet(&set),
+			ApplicabilityDependencies: deps,
+		}
+		return receipt, fact
+	}
+	r1, f1 := makeReceiptAndFact("1")
+	r2, f2 := makeReceiptAndFact("2")
+	facts := RuntimeFacts{
+		DefinitionRevision: "definition",
+		EvidenceRevision:   "2",
+		Evidence:           EvidenceLedger{Accepted: []EvidenceFact{f1, f2}},
+	}
+	receipts := []RuntimeOperationReceipt{r1, r2}
+	makeEventObs := func(receipt RuntimeOperationReceipt, fact EvidenceFact, issuedAt uint64) RuntimeEvidenceApplicabilityEventObservation {
+		req := (RuntimeEvidenceApplicabilityRequest{
+			ProtocolRef:           RuntimeEvidenceApplicabilityObservationV1,
+			IssuedAtStateRevision: issuedAt,
+			EvidenceRevision:      "2",
+			SourceEvidenceID:      fact.ID,
+			SourceEvidenceHash:    StableRuntimeEvidenceFactHash(fact),
+			SourceReceiptHash:     StableRuntimeOperationReceiptHash(receipt),
+			DispatchID:            fact.DispatchID,
+			OperationID:           fact.OperationID,
+		}).WithID()
+		return RuntimeEvidenceApplicabilityEventObservation{
+			Request:                 req,
+			RecordedAtStateRevision: issuedAt + 1,
+			CurrentDependencies:     CloneRuntimeOwnerRevisionSet(&set),
+		}
+	}
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&facts, makeEventObs(r1, f1, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&facts, makeEventObs(r2, f2, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRuntimeEvidenceApplicabilityObservations(facts, receipts, 11, RuntimeCWIReconciliationLedger{}); err != nil {
+		t.Fatalf("distinct SourceEvidenceIDs in same CAS batch rejected: %v", err)
+	}
+
+	dupFacts := facts
+	dupFacts.EvidenceApplicabilityObservations = append([]RuntimeEvidenceApplicabilityObservation(nil), facts.EvidenceApplicabilityObservations...)
+	// Second observation for f1 at the exact same RecordedAtStateRevision=11 (different RequestID via ReconciliationRequestHash) must fail.
+	dupObs := makeEventObs(r1, f1, 10)
+	dupObs.Request.ReconciliationRequestHash = "gen-2"
+	dupObs.Request = dupObs.Request.WithID()
+	ledger := RuntimeCWIReconciliationLedger{
+		History: []RuntimeCWIReconciliationGeneration{{RequestHash: "gen-2"}},
+	}
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&dupFacts, dupObs); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRuntimeEvidenceApplicabilityObservations(dupFacts, receipts, 11, ledger); err == nil {
+		t.Fatal("duplicate SourceEvidenceID at same RecordedAtStateRevision passed validation")
+	}
+
+	reordered := facts
+	reordered.EvidenceApplicabilityDependencyPool = CloneRuntimeOwnerRevisionSetPool(facts.EvidenceApplicabilityDependencyPool)
+	reordered.EvidenceApplicabilityObservations = append([]RuntimeEvidenceApplicabilityObservation(nil), facts.EvidenceApplicabilityObservations...)
+	if _, err := AppendRuntimeEvidenceApplicabilityObservation(&reordered, makeEventObs(r1, f1, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRuntimeEvidenceApplicabilityObservations(reordered, receipts, 11, RuntimeCWIReconciliationLedger{}); err == nil {
+		t.Fatal("out-of-order RecordedAtStateRevision passed validation")
+	}
+}

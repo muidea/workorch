@@ -67,10 +67,10 @@ scope 冲突、损坏或部分库存都拒绝，不能 fallback 为普通列表�
   lifecycle fence 与 RuntimeStateHash 消费该缓冲区中完全相同的原值 bytes。其余 Run 保留完整正文，
   JSON 字段顺序、转义、nil/empty、存储格式与 hash 含义不变。原子发布、rename 后 durability 失败的
   cache invalidation 和冷恢复完整性门禁共用原实现；不引入持久引用、成功缓存或历史格式选择。
-  物理文件边界对 `>= 2048` bytes 的原始 JSON string literal 值执行 Run 目录级内容寻址 SHA-256 外部去重：
-  仅替换字符串值字面量为 `{"$workorch_blob":"<sha256>","bytes":<N>}` 并先以 `0600` 原子写入
-  `<runDir>/blobs/<sha256>.blob`（目录 `0700`，拒绝符号链接；不外部化 object key、不创建空 `blobs/`）；
-  历史纯 JSON `run.json` 保持原样且零改写可读，冷读取逐块校验非符号链接、精确字节数、SHA-256 及单字符串字面量后无损还原原值，任一校验失败均以 `common.ErrConflict` fail closed。Workspace directory cleanup 同步原子移除所属 Workspace 目录。
+  物理文件边界对 `>= 2048` bytes 的 JSON 字符串值、数组元素（含嵌套数组/对象）、不可变配置快照对象（`RuntimeBootstrap`/`DefinitionSeed`/`Definition`/`Manifest`/`ReconciliationContract`/`CoverageOrderDocument`/`MergedDocument`/`Activation`）以及满足总字节 `>= 2048` 的每 `64` 个连续小数组元素块执行 Run 目录级内容寻址 SHA-256 外部去重：
+  分别替换为 `{"$workorch_blob":"<sha256>","bytes":<N>}` 与 `{"$workorch_blob_chunk":"<sha256>","bytes":<N>}`，并先以 `0600` 原子写入
+  `<runDir>/blobs/<sha256>.blob`（目录 `0700`，拒绝符号链接；不外部化 object key、不创建空 `blobs/`）；warm CAS 通过 preimage span 缓存跳过未变化快照与 append-only 前缀段的重复扫描和散列，且与全量外部化逐字节等价；
+  历史纯 JSON `run.json` 保持原样且零改写可读，冷读取与 warm CAS 均逐块校验非符号链接、精确字节数、SHA-256 及单 JSON 值或数组片段语法完整性后无损还原原值，任一校验失败均以 `common.ErrConflict` fail closed。Workspace directory cleanup 同步原子移除所属 Workspace 目录。
 - replacement 是 SM-1 subordinate transaction，不是第二个状态机 owner；successor 只能在 predecessor 的 exact termination/clarification binding 后物化。
 - Restart 的 termination handoff 携带已 claim 的 `ReplacementRequestID + ReplacementIntentHash + RecoveryGeneration`。
   predecessor 的 Runtime 已有 convergence terminal 而 Run 尚未收尾时，Orchestrator 只交付原 terminal，不能增加第二个

@@ -102,6 +102,7 @@ const (
 	RuntimeInternalEventCandidateRequestStaleObserved            RuntimeInternalEventKind = "candidate_request_stale_observed"
 	RuntimeInternalEventProviderRequestTerminalCoordinated       RuntimeInternalEventKind = "provider_request_terminal_coordinated"
 	RuntimeInternalEventCandidateDocumentRejected                RuntimeInternalEventKind = "candidate_document_rejected"
+	RuntimeInternalEventValidationCandidateCompiled              RuntimeInternalEventKind = "validation_candidate_compiled"
 	RuntimeInternalEventCandidateProposalObserved                RuntimeInternalEventKind = "candidate_proposal_observed"
 	RuntimeInternalEventCandidateConformanceObserved             RuntimeInternalEventKind = "candidate_conformance_observed"
 	RuntimeInternalEventCandidateFeasibilityObserved             RuntimeInternalEventKind = "candidate_feasibility_observed"

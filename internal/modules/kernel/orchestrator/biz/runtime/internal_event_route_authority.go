@@ -12,7 +12,7 @@ import (
 func (c *RuntimeController) applyAuthorityInternalEvent(ctx context.Context, event RuntimeInternalEvent) (RuntimeInternalEventResult, error) {
 	switch event.Kind {
 	case RuntimeInternalEventEvidenceApplicabilityObserved:
-		aggregate, err := c.authority.recordEvidenceApplicability(ctx, event.Scope.WorkspaceID, event.Scope.RunID, *event.Authority.EvidenceApplicability)
+		aggregate, err := c.authority.recordEvidenceApplicability(ctx, event.Scope.WorkspaceID, event.Scope.RunID, event.Authority.EvidenceApplicabilityBatch)
 		return RuntimeInternalEventResult{Aggregate: aggregate}, err
 	case RuntimeInternalEventImplementationWorkScopeRequired:
 		if event.Authority.ImplementationWorkScopeRequest == nil || event.Authority.ImplementationWorkScopeObservation != nil {

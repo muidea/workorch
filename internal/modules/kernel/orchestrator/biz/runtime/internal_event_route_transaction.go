@@ -26,6 +26,7 @@ func (c *RuntimeController) applyTransactionInternalEvent(ctx context.Context, e
 		RuntimeInternalEventProviderRequestTerminalCoordinated:
 		return c.applyPlanningTransactionInternalEvent(ctx, event)
 	case RuntimeInternalEventCandidateDocumentRejected,
+		RuntimeInternalEventValidationCandidateCompiled,
 		RuntimeInternalEventCandidateProposalObserved,
 		RuntimeInternalEventCandidateConformanceObserved,
 		RuntimeInternalEventCandidateFeasibilityObserved,
@@ -151,6 +152,11 @@ func (c *RuntimeController) applyCandidateDispatchTransactionInternalEvent(ctx c
 		}
 		aggregate, err := c.candidateDispatch.rejectCompletedCandidateDocument(ctx, event.Scope.WorkspaceID, event.Scope.RunID, event.Transaction.Attempt, event.Transaction.StablePrefixHash, *event.Transaction.Manifest, event.Transaction.LogicalRequestID, event.Transaction.Candidate, *event.Transaction.CandidateFailure)
 		result.Aggregate = aggregate
+		return result, err
+	case RuntimeInternalEventValidationCandidateCompiled:
+		admission, err := c.candidateDispatch.compileDeterministicValidationCandidate(ctx, event.Scope.WorkspaceID, event.Scope.RunID, event.Transaction.StablePrefixHash)
+		result.Aggregate = admission.Aggregate
+		result.Admission = &admission
 		return result, err
 	case RuntimeInternalEventCandidateProposalObserved:
 		if event.Transaction.Manifest == nil || event.Transaction.Candidate == nil {

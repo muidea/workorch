@@ -72,7 +72,7 @@ func runCWISuspensionProcessRecovery(t *testing.T, multiple bool) {
 				resumed.Consumers = resumed.Consumers[:len(pause.Consumers)]
 				for i, original := range pause.Consumers {
 					if original.ResumeBinding == nil {
-						resumed.Consumers[i].ResumeBinding, resumed.Consumers[i].ResumeAssessmentID, resumed.Consumers[i].ResumeEvidenceRevision, resumed.Consumers[i].ResumeObservationCount = nil, "", "", 0
+						resumed.Consumers[i].ResumeBinding, resumed.Consumers[i].ResumeAssessmentID, resumed.Consumers[i].ResumeEvidenceRevision, resumed.Consumers[i].ResumeResourceMutationEvidenceRevision, resumed.Consumers[i].ResumeObservationCount = nil, "", "", "", 0
 					}
 				}
 			}

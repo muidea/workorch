@@ -27,6 +27,7 @@ func validateAssessmentApplicabilitySealTransition(previous, next RuntimeAggrega
 		expectedPrefixHash := runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(previous.Facts.EvidenceApplicabilityDependencyPool, previous.Facts.EvidenceApplicabilityObservations)
 		if authority == nil ||
 			authority.ApplicabilityReconciliationRequestHash != previous.Reconciliation.RequestHash ||
+			authority.ApplicabilityResourceMutationEvidenceRevision != previous.Facts.ResourceMutationEvidenceRevision ||
 			authority.ApplicabilityObservationCount != expectedCount ||
 			authority.ApplicabilityObservationPrefixHash != expectedPrefixHash {
 			return fmt.Errorf("%w: assessment applicability seal differs from independent current-generation preimage", common.ErrConflict)

@@ -367,6 +367,7 @@ func equalRuntimeCandidateAttemptRecord(a, b *RuntimeCandidateAttemptRecord) boo
 	}
 	return equalPtr(a.AdmissionRepairCommitment, b.AdmissionRepairCommitment) &&
 		equalPtr(a.AdmissionImplementationWorkCommitment, b.AdmissionImplementationWorkCommitment) &&
+		equalPtr(a.CompiledValidation, b.CompiledValidation) &&
 		equalPtr(a.Proposal, b.Proposal) &&
 		equalPtr(a.Failure, b.Failure) &&
 		equalPtr(a.Correction, b.Correction) &&

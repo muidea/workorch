@@ -892,10 +892,11 @@ func assertRuntimeExportedMethods(t *testing.T, methods map[string][]string, rec
 func TestApplicabilityReadsConsumeCommittedOwnerResults(t *testing.T) {
 	want := map[string]map[string]int{
 		"CompileRuntimeOperationReadSource":          {"CompileRuntimeValidationInputSnapshotSource": 1, "compileRuntimeEvidenceApplicabilitySource": 1, "ReconciliationValidationResultSource": 1},
-		"compileRuntimeEvidenceApplicabilitySource":  {"compileRuntimeEvidenceApplicabilityRequest": 1, "compileRuntimeEvidenceApplicabilityRead": 1},
+		"compileRuntimeEvidenceApplicabilitySource":  {"compileRuntimeEvidenceApplicabilityRequest": 1, "compileRuntimeEvidenceApplicabilityReads": 1},
+		"compileRuntimeEvidenceApplicabilityReads":   {"EvidenceApplicabilityRead": 1, "compileRuntimeEvidenceApplicabilityRead": 1},
 		"compileRuntimeEvidenceApplicabilityRequest": {"recordEvidenceApplicability": 1},
 		"nextRuntimeEvidenceApplicabilityRequest":    {"admitRuntimeDispatch": 1, "validateAssessmentApplicabilitySealTransition": 1, "validateCandidateAttemptBeginAuthority": 1},
-		"compileRuntimeEvidenceApplicabilityRead":    {"EvidenceApplicabilityRead": 1, "nextRuntimeEvidenceApplicabilityRequest": 1},
+		"compileRuntimeEvidenceApplicabilityRead":    {"nextRuntimeEvidenceApplicabilityRequest": 1},
 	}
 	actual := map[string]map[string]int{}
 	gates := map[string]int{}

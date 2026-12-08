@@ -39,7 +39,21 @@ func estimateRunPhysicalJSONSize(written *run.Run) int {
 		2_097_152
 }
 
-func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *run.Run) ([]byte, error) {
+type runPhysicalWriteMeta struct {
+	writtenID       common.RunID
+	writtenStart    int
+	writtenEnd      int
+	bootstrapStart  int
+	bootstrapEnd    int
+	bootstrapReused bool
+	stateStart      int
+	stateEnd        int
+	stateSpans      *rc.RuntimeStateJSONSpans
+	prevDiskCache   *runPhysicalDiskSpanCache
+	isTerminal      bool
+}
+
+func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *run.Run) ([]byte, runPhysicalWriteMeta, error) {
 	keys := make([]string, 0, len(images))
 	estimatedSize := 64
 	for key, img := range images {
@@ -85,14 +99,14 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		e.value(key)
 		e.text(":")
 		if e.err != nil {
-			return nil, e.err
+			return nil, runPhysicalWriteMeta{}, e.err
 		}
 		id := common.RunID(key)
 		if id == written.ID {
 			writtenStart = e.out.Len()
 			e.run(written)
 			if e.err != nil {
-				return nil, e.err
+				return nil, runPhysicalWriteMeta{}, e.err
 			}
 			writtenEnd = e.out.Len()
 			continue
@@ -105,7 +119,7 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		if img.aggregate != nil {
 			raw, err := marshalRunPhysicalSingle(img.aggregate, false)
 			if err != nil {
-				return nil, err
+				return nil, runPhysicalWriteMeta{}, err
 			}
 			img.raw = raw
 			img.rawCanonical = true
@@ -115,11 +129,11 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 			continue
 		}
 		if len(img.raw) == 0 {
-			return nil, fmt.Errorf("run %q physical image is empty", key)
+			return nil, runPhysicalWriteMeta{}, fmt.Errorf("run %q physical image is empty", key)
 		}
 		var compacted bytes.Buffer
 		if err := json.Compact(&compacted, img.raw); err != nil {
-			return nil, err
+			return nil, runPhysicalWriteMeta{}, err
 		}
 		img.raw = compacted.Bytes()
 		img.rawCanonical = true
@@ -128,7 +142,7 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 	}
 	e.text("}")
 	if e.err != nil {
-		return nil, e.err
+		return nil, runPhysicalWriteMeta{}, e.err
 	}
 	body := e.out.Bytes()
 	if writtenStart >= 0 {
@@ -199,7 +213,20 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 		writtenImg.aggregate = written
 		images[written.ID] = writtenImg
 	}
-	return body, nil
+	meta := runPhysicalWriteMeta{
+		writtenID:       written.ID,
+		writtenStart:    writtenStart,
+		writtenEnd:      writtenEnd,
+		bootstrapStart:  e.frozenBootstrapStart,
+		bootstrapEnd:    e.frozenBootstrapEnd,
+		bootstrapReused: e.frozenBootstrapReused,
+		stateStart:      e.frozenStateStart,
+		stateEnd:        e.frozenStateEnd,
+		stateSpans:      e.frozenStateSpans,
+		prevDiskCache:   prevImg.diskCache,
+		isTerminal:      fileRunStateIsTerminal(written.State),
+	}
+	return body, meta, nil
 }
 
 // marshalRunRuntimeWrite keeps the physical representation identical to
@@ -242,6 +269,7 @@ type runPhysicalJSONEncoder struct {
 	frozenPrevBootstrapRaw []byte
 	frozenBootstrapStart   int
 	frozenBootstrapEnd     int
+	frozenBootstrapReused  bool
 	frozenPrevState        *rc.RuntimeStateRecord
 	frozenPrevStateRaw     []byte
 	frozenPrevStateSpans   *rc.RuntimeStateJSONSpans
@@ -275,8 +303,10 @@ func (e *runPhysicalJSONEncoder) bootstrap(v *run.Run) {
 		if e.frozenPrevBootstrap != nil && len(e.frozenPrevBootstrapRaw) > 0 &&
 			rc.RuntimeRawEqual(*v.RuntimeBootstrap, *e.frozenPrevBootstrap) {
 			e.out.Write(e.frozenPrevBootstrapRaw)
+			e.frozenBootstrapReused = true
 		} else {
 			e.value(v.RuntimeBootstrap)
+			e.frozenBootstrapReused = false
 		}
 		e.frozenBootstrapStart, e.frozenBootstrapEnd = start, e.out.Len()
 		return

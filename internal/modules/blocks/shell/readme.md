@@ -48,8 +48,8 @@ Prospective satisfaction 是 Shell-owner 的纯 factual query：它只校验一�
 ### 实际复制输入依赖
 
 非空实际复制集合另以 `evidence-applicability-dependencies/v1` 保留独立快照，不是 currentness certificate。
-`QueryRuntimeValidationReadDependenciesCommand/Result` 只重读原复制文件 selector 的完整 bytes、size 与 mode；
-接收端反查原 persisted receipt 与完整 `ReadSource`（transaction、operation hash、execution key/fence），再由
+`QueryRuntimeValidationReadDependenciesCommand/Result` 支持同一 `(WorkspaceID, RunID)` 下多条原复制文件 selector 的批量只读重读（`Items`，单批内按相对路径复用文件 bytes/size/mode 缓存而不跨越该次调用边界）；
+接收端对批内每项独立反查原 persisted receipt 与完整 `ReadSource`（transaction、operation hash、execution key/fence），再由
 Workspace typed read 取得目录，不使用 caller directory。读取以原文件数／总字节边界执行，拒绝 symlink、特殊
 对象和越界 selector；实际 missing 与读取错误分开，部分集合不能冒完整观察。返回 exact request/state revision/
 receipt hash 与完整 raw-canonical set，零进程、session、effect、receipt 或预算消费。

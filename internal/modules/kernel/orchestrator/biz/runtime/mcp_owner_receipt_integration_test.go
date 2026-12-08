@@ -1479,7 +1479,7 @@ func testObserveActualFileMutationApplicability(t *testing.T, ctx context.Contex
 }
 
 func applicabilityInternalEventForScope(aggregate RuntimeAggregate, observation runtimecontract.RuntimeEvidenceApplicabilityEventObservation) RuntimeInternalEvent {
-	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
+	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}}
 }
 
 func sendObservedManifest(t *testing.T, ctx context.Context, hub magicevent.Hub, aggregate RuntimeAggregate, prerequisite runtimecontract.RuntimePrerequisite, directory string) fileevents.AcquireWorkspaceManifestResult {

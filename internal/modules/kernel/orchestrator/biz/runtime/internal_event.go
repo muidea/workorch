@@ -130,6 +130,7 @@ func (c *RuntimeController) ApplyInternalEvent(ctx context.Context, event Runtim
 		RuntimeInternalEventCandidateRequestStaleObserved,
 		RuntimeInternalEventProviderRequestTerminalCoordinated,
 		RuntimeInternalEventCandidateDocumentRejected,
+		RuntimeInternalEventValidationCandidateCompiled,
 		RuntimeInternalEventCandidateProposalObserved,
 		RuntimeInternalEventCandidateConformanceObserved,
 		RuntimeInternalEventCandidateFeasibilityObserved,

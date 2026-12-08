@@ -272,12 +272,20 @@ func TestRunPhysicalBlobsFailClosedIntegrity(t *testing.T) {
 		assertReadFailsConflict(t, path)
 	})
 
-	t.Run("non_string_json_in_blob", func(t *testing.T) {
-		for _, nonString := range [][]byte{[]byte("123"), []byte(`{"a":1}`)} {
+	t.Run("invalid_json_value_in_blob", func(t *testing.T) {
+		nestedBlob := []byte(fmt.Sprintf(`{"%s":"%s","bytes":%d}`, runPhysicalBlobKey, digestHex, len(rawLiteral)))
+		for _, badBlob := range [][]byte{
+			[]byte("123"),
+			[]byte("true"),
+			[]byte("null"),
+			[]byte(`{"a":1}{"b":2}`),
+			nestedBlob,
+			[]byte(`{"a":`),
+		} {
 			path, blobsDir, _ := setupRepo(t)
-			fakeDigest := sha256.Sum256(nonString)
+			fakeDigest := sha256.Sum256(badBlob)
 			fakeHex := hex.EncodeToString(fakeDigest[:])
-			if err := os.WriteFile(filepath.Join(blobsDir, fakeHex+".blob"), nonString, 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(blobsDir, fakeHex+".blob"), badBlob, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			diskBytes, err := os.ReadFile(path)
@@ -285,13 +293,146 @@ func TestRunPhysicalBlobsFailClosedIntegrity(t *testing.T) {
 				t.Fatal(err)
 			}
 			oldRef := fmt.Sprintf(`{"%s":"%s","bytes":%d}`, runPhysicalBlobKey, digestHex, len(rawLiteral))
-			newRef := fmt.Sprintf(`{"%s":"%s","bytes":%d}`, runPhysicalBlobKey, fakeHex, len(nonString))
+			newRef := fmt.Sprintf(`{"%s":"%s","bytes":%d}`, runPhysicalBlobKey, fakeHex, len(badBlob))
 			updated := bytes.ReplaceAll(diskBytes, []byte(oldRef), []byte(newRef))
 			if err := os.WriteFile(path, updated, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			assertReadFailsConflict(t, path)
 		}
+	})
+
+	t.Run("chunk_fail_closed", func(t *testing.T) {
+		makeChunkRepo := func(t *testing.T) (string, string, string, string, []byte) {
+			t.Helper()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "run.json")
+			t.Cleanup(func() { EvictMapFileCache(path) })
+			repo := NewRunRepository(path)
+			allocs := make([]rc.RuntimeBudgetAllocation, 70)
+			for i := range allocs {
+				allocs[i] = rc.RuntimeBudgetAllocation{
+					AllocationID:         fmt.Sprintf("alloc-%03d-%s", i, strings.Repeat("x", 32)),
+					Dimension:            "semantic_planning",
+					Unit:                 "calls",
+					LogicalConsumptionID: fmt.Sprintf("call-%03d", i),
+					ScopeRef:             "test-scope",
+					ReservedAmount:       100,
+				}
+			}
+			item := &run.Run{
+				ID:          "run-chunk",
+				WorkspaceID: "ws-chunk",
+				State:       common.RunStateActive,
+				RuntimeState: &rc.RuntimeStateRecord{
+					StateRevision:   1,
+					ExecutionBudget: rc.RuntimeExecutionBudgetLedger{Allocations: allocs},
+				},
+			}
+			if err := repo.Create(ctx, item); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			diskBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			markerIdx := bytes.Index(diskBytes, runPhysicalBlobChunkMarker)
+			if markerIdx < 0 {
+				t.Fatalf("expected chunk marker in run.json")
+			}
+			braceStart := bytes.LastIndexByte(diskBytes[:markerIdx], '{')
+			objEnd, ok := scanJSONObjectEnd(diskBytes, braceStart)
+			if !ok {
+				t.Fatalf("unterminated chunk ref in test fixture")
+			}
+			refBytes := diskBytes[braceStart:objEnd]
+			ref, err := decodeStrictRunPhysicalBlobChunkRef(refBytes)
+			if err != nil {
+				t.Fatalf("decodeStrictRunPhysicalBlobChunkRef: %v", err)
+			}
+			blobsDir := filepath.Join(dir, runPhysicalBlobsDirName)
+			chunkPath := filepath.Join(blobsDir, ref.Digest+".blob")
+			chunkRaw, err := os.ReadFile(chunkPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return path, blobsDir, chunkPath, string(refBytes), chunkRaw
+		}
+		assertChunkReadConflict := func(t *testing.T, path string) {
+			t.Helper()
+			EvictMapFileCache(path)
+			repo := NewRunRepository(path)
+			if _, err := repo.GetByWorkspaceID(ctx, "ws-chunk", "run-chunk"); !errors.Is(err, common.ErrConflict) {
+				t.Fatalf("GetByWorkspaceID err = %v, want common.ErrConflict", err)
+			}
+			if _, err := loadRunMap(path); !errors.Is(err, common.ErrConflict) {
+				t.Fatalf("loadRunMap err = %v, want common.ErrConflict", err)
+			}
+		}
+
+		// Object-property position rejection
+		if _, err := expandRunPhysicalBlobs(filepath.Join(t.TempDir(), "run.json"), []byte(fmt.Sprintf(`{"field":{"%s":"%s","bytes":10}}`, runPhysicalBlobChunkKey, strings.Repeat("a", 64)))); !errors.Is(err, common.ErrConflict) {
+			t.Fatalf("chunk in object property err = %v, want common.ErrConflict", err)
+		}
+
+		// Empty / comma / invalid chunk interior
+		for _, badChunk := range [][]byte{
+			[]byte(" "),
+			[]byte(","),
+			[]byte(`{"a":1},`),
+			[]byte(`,{"a":1}`),
+			[]byte(`{"a":1}{"b":2}`),
+			[]byte(`{"broken"`),
+		} {
+			path, blobsDir, _, refStr, _ := makeChunkRepo(t)
+			sum := sha256.Sum256(badChunk)
+			badHex := hex.EncodeToString(sum[:])
+			if err := os.WriteFile(filepath.Join(blobsDir, badHex+".blob"), badChunk, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			diskBytes, _ := os.ReadFile(path)
+			newRef := fmt.Sprintf(`{"%s":"%s","bytes":%d}`, runPhysicalBlobChunkKey, badHex, len(badChunk))
+			if err := os.WriteFile(path, bytes.ReplaceAll(diskBytes, []byte(refStr), []byte(newRef)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			assertChunkReadConflict(t, path)
+		}
+
+		// Missing, tampered, truncated, symlink chunk blob
+		{
+			path, _, chunkPath, _, _ := makeChunkRepo(t)
+			_ = os.Remove(chunkPath)
+			assertChunkReadConflict(t, path)
+		}
+		{
+			path, _, chunkPath, _, raw := makeChunkRepo(t)
+			tampered := append([]byte(nil), raw...)
+			tampered[len(tampered)-2] ^= 0x01
+			_ = os.WriteFile(chunkPath, tampered, 0o600)
+			assertChunkReadConflict(t, path)
+		}
+		{
+			path, _, chunkPath, _, raw := makeChunkRepo(t)
+			_ = os.WriteFile(chunkPath, raw[:len(raw)-5], 0o600)
+			assertChunkReadConflict(t, path)
+		}
+		{
+			path, _, chunkPath, _, raw := makeChunkRepo(t)
+			outside := filepath.Join(t.TempDir(), "sym.blob")
+			_ = os.WriteFile(outside, raw, 0o600)
+			_ = os.Remove(chunkPath)
+			if err := os.Symlink(outside, chunkPath); err == nil {
+				assertChunkReadConflict(t, path)
+			}
+		}
+
+		// Malformed chunk ref
+		path, _, _, refStr, chunkRaw := makeChunkRepo(t)
+		ref, _ := decodeStrictRunPhysicalBlobChunkRef([]byte(refStr))
+		badRef := fmt.Sprintf(`{"%s":"%s","bytes":%d,"extra":1}`, runPhysicalBlobChunkKey, ref.Digest, len(chunkRaw))
+		diskBytes, _ := os.ReadFile(path)
+		_ = os.WriteFile(path, bytes.ReplaceAll(diskBytes, []byte(refStr), []byte(badRef)), 0o644)
+		assertChunkReadConflict(t, path)
 	})
 
 	t.Run("malformed_blob_ref_in_run_json", func(t *testing.T) {
@@ -496,5 +637,242 @@ func TestScanJSONStringEndAndPooledPublishBytes(t *testing.T) {
 	gotCanonical2, err := readRunPhysicalFile(path2)
 	if err != nil || !bytes.Equal(gotCanonical2, canonical2) {
 		t.Fatalf("rehydrate canonical2 err=%v equal=%v", err, bytes.Equal(gotCanonical2, canonical2))
+	}
+}
+
+func TestRunPhysicalBlobsStructuredObjectsArrayChunksAndSpanCacheEquivalence(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "run.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+
+	dispatches := make([]rc.RuntimeDispatchRecord, 4)
+	for i := range dispatches {
+		dispatches[i] = rc.RuntimeDispatchRecord{
+			ID: fmt.Sprintf("dispatch-%d", i),
+			Candidate: rc.RuntimeCandidate{
+				Assessment: &rc.AssessmentCandidate{
+					FocusID: fmt.Sprintf("focus-%d", i),
+					Summary: strings.Repeat(fmt.Sprintf("dispatch-%d-summary-", i), 150),
+				},
+			},
+		}
+	}
+	segments := make([][]rc.RuntimeSemanticPlanningGeneration, 2)
+	for i := range segments {
+		segments[i] = []rc.RuntimeSemanticPlanningGeneration{{
+			RetiredAtStateRevision: uint64(i + 1),
+			InvalidationSignatures: []string{fmt.Sprintf("manifest-%d-%s", i, strings.Repeat("s", 3000))},
+		}}
+	}
+	allocs := make([]rc.RuntimeBudgetAllocation, 150)
+	consumptions := make([]rc.RuntimeBudgetConsumptionFact, 150)
+	for i := range allocs {
+		allocs[i] = rc.RuntimeBudgetAllocation{
+			AllocationID:         fmt.Sprintf("alloc-%03d-%s", i, strings.Repeat("a", 32)),
+			Dimension:            "validation",
+			Unit:                 "calls",
+			LogicalConsumptionID: fmt.Sprintf("lcons-%03d", i),
+			ScopeRef:             "scope",
+			ReservedAmount:       10,
+		}
+		consumptions[i] = rc.RuntimeBudgetConsumptionFact{
+			ConsumptionID:        fmt.Sprintf("cons-%03d-%s", i, strings.Repeat("c", 32)),
+			AllocationID:         allocs[i].AllocationID,
+			LogicalConsumptionID: allocs[i].LogicalConsumptionID,
+			ConfirmedAmount:      10,
+		}
+	}
+	obs := make([]rc.RuntimeEvidenceApplicabilityObservation, 130)
+	for i := range obs {
+		obs[i] = rc.RuntimeEvidenceApplicabilityObservation{
+			Request: rc.RuntimeEvidenceApplicabilityRequest{
+				ProtocolRef:      "evidence-applicability-observation/v1",
+				RequestID:        fmt.Sprintf("req-%03d-%s", i, strings.Repeat("o", 40)),
+				SourceEvidenceID: common.EvidenceRecordID(fmt.Sprintf("ev-%03d", i)),
+				EvidenceRevision: "rev-1",
+			},
+		}
+	}
+	boot := &rc.RuntimeBootstrap{
+		Definition: rc.RuntimeDefinitionContext{
+			GoalDefinition: strings.Repeat("goal-text-", 300),
+		},
+	}
+
+	item := &run.Run{
+		ID:               "run-struct",
+		WorkspaceID:      "ws-struct",
+		State:            common.RunStateActive,
+		RuntimeBootstrap: boot,
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:       1,
+			CompletedDispatches: dispatches,
+			SemanticPlanning: rc.RuntimeSemanticPlanningLedger{
+				HistoryArchive: &rc.RuntimeSemanticHistoryArchive{
+					ProtocolRef:     "semantic-archive/v1",
+					GenerationCount: 2,
+					Segments:        segments,
+				},
+			},
+			ExecutionBudget: rc.RuntimeExecutionBudgetLedger{
+				Allocations:  allocs,
+				Consumptions: consumptions,
+			},
+			Facts: rc.RuntimeFacts{
+				WorkspaceID:                       "ws-struct",
+				RunID:                             "run-struct",
+				EvidenceApplicabilityObservations: obs,
+			},
+		},
+	}
+	if err := repo.Create(ctx, item); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	canonical1, err := marshalRunRuntimeWrite(map[common.RunID]run.Run{item.ID: *cloneRun(item)}, cloneRun(item))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk1, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if float64(len(disk1)) >= float64(len(canonical1))*0.20 {
+		t.Fatalf("expected >80%% disk savings: disk=%d canonical=%d", len(disk1), len(canonical1))
+	}
+	if !bytes.Contains(disk1, runPhysicalBlobMarker) || !bytes.Contains(disk1, runPhysicalBlobChunkMarker) {
+		t.Fatalf("expected both $workorch_blob and $workorch_blob_chunk in run.json")
+	}
+
+	blobsDir := filepath.Join(dir, runPhysicalBlobsDirName)
+	entriesBefore, err := os.ReadDir(blobsDir)
+	if err != nil || len(entriesBefore) == 0 {
+		t.Fatalf("ReadDir blobs: %v", err)
+	}
+	blobStatsBefore := make(map[string]os.FileInfo, len(entriesBefore))
+	for _, entry := range entriesBefore {
+		info, statErr := os.Lstat(filepath.Join(blobsDir, entry.Name()))
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		blobStatsBefore[entry.Name()] = info
+	}
+
+	// Cold reload exact equality
+	EvictMapFileCache(path)
+	coldGot, err := NewRunRepository(path).GetByWorkspaceID(ctx, "ws-struct", item.ID)
+	if err != nil {
+		t.Fatalf("cold GetByWorkspaceID: %v", err)
+	}
+	if coldGot.RuntimeStateHash != item.RuntimeStateHash || !reflect.DeepEqual(*coldGot.RuntimeState, *item.RuntimeState) || !reflect.DeepEqual(coldGot.RuntimeBootstrap, item.RuntimeBootstrap) {
+		t.Fatalf("cold structured reload mismatch")
+	}
+
+	// Warm CAS appending 1 dispatch + 1 allocation
+	next := cloneRun(coldGot)
+	next.RuntimeState.StateRevision = 2
+	next.RuntimeState.CompletedDispatches = append(next.RuntimeState.CompletedDispatches, rc.RuntimeDispatchRecord{
+		ID: "dispatch-new",
+		Candidate: rc.RuntimeCandidate{
+			Assessment: &rc.AssessmentCandidate{
+				FocusID: "focus-new",
+				Summary: strings.Repeat("new-dispatch-summary-", 150),
+			},
+		},
+	})
+	next.RuntimeState.ExecutionBudget.Allocations = append(next.RuntimeState.ExecutionBudget.Allocations, rc.RuntimeBudgetAllocation{
+		AllocationID:         "alloc-150-" + strings.Repeat("n", 32),
+		Dimension:            "validation",
+		Unit:                 "calls",
+		LogicalConsumptionID: "lcons-150",
+		ScopeRef:             "scope",
+		ReservedAmount:       10,
+	})
+	if err := repo.CompareAndSwapRuntimeState(ctx, next, coldGot.Revision, coldGot.RuntimeState.StateRevision); err != nil {
+		t.Fatalf("warm CAS: %v", err)
+	}
+
+	// Verify previously committed blobs were untouched (zero write amplification)
+	for name, prevInfo := range blobStatsBefore {
+		afterInfo, statErr := os.Lstat(filepath.Join(blobsDir, name))
+		if statErr != nil {
+			t.Fatalf("blob %s missing after CAS: %v", name, statErr)
+		}
+		if afterInfo.ModTime() != prevInfo.ModTime() || afterInfo.Size() != prevInfo.Size() {
+			t.Fatalf("existing blob %s was rewritten on warm CAS", name)
+		}
+	}
+
+	// Verify span-cached on-disk bytes are 100% byte-for-byte identical to full-scan externalizeRunPhysicalBlobs
+	disk2, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical2, err := readRunPhysicalFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oracleDir := t.TempDir()
+	oraclePath := filepath.Join(oracleDir, "run.json")
+	oracleDisk, err := externalizeRunPhysicalBlobs(oraclePath, canonical2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(disk2, oracleDisk) {
+		t.Fatalf("span-cached disk bytes (%d B) differ from full-scan oracle (%d B)", len(disk2), len(oracleDisk))
+	}
+
+	// Deleting a cached blob between two warm CAS steps fails closed
+	{
+		victimName := entriesBefore[0].Name()
+		victimPath := filepath.Join(blobsDir, victimName)
+		victimBytes, _ := os.ReadFile(victimPath)
+		_ = os.Remove(victimPath)
+		third := cloneRun(next)
+		third.RuntimeState.StateRevision = 3
+		if casErr := repo.CompareAndSwapRuntimeState(ctx, third, next.Revision, next.RuntimeState.StateRevision); !errors.Is(casErr, common.ErrConflict) {
+			t.Fatalf("warm CAS after deleting cached blob err = %v, want common.ErrConflict", casErr)
+		}
+		// Restore deleted blob, replace another cached blob with a symlink -> still fails closed
+		_ = os.WriteFile(victimPath, victimBytes, 0o600)
+		symTarget := filepath.Join(t.TempDir(), "sym.blob")
+		_ = os.WriteFile(symTarget, victimBytes, 0o600)
+		_ = os.Remove(victimPath)
+		if symErr := os.Symlink(symTarget, victimPath); symErr == nil {
+			if casErr := repo.CompareAndSwapRuntimeState(ctx, third, next.Revision, next.RuntimeState.StateRevision); !errors.Is(casErr, common.ErrConflict) {
+				t.Fatalf("warm CAS with symlinked cached blob err = %v, want common.ErrConflict", casErr)
+			}
+		}
+	}
+}
+
+func TestRecordVerifiedWriteBlobBoundedCapacity(t *testing.T) {
+	verifiedWriteBlobsMu.Lock()
+	saved := verifiedWriteBlobs
+	verifiedWriteBlobs = make(map[string]runPhysicalBlobStat)
+	verifiedWriteBlobsMu.Unlock()
+	t.Cleanup(func() {
+		verifiedWriteBlobsMu.Lock()
+		verifiedWriteBlobs = saved
+		verifiedWriteBlobsMu.Unlock()
+	})
+
+	for i := 0; i <= maxVerifiedWriteBlobsEntries+50; i++ {
+		path := fmt.Sprintf("/tmp/test-blob-cap/%06d.blob", i)
+		recordVerifiedWriteBlob(path, runPhysicalBlobStat{size: int64(i), modTimeUnixNano: int64(i)})
+	}
+	latestPath := fmt.Sprintf("/tmp/test-blob-cap/%06d.blob", maxVerifiedWriteBlobsEntries+50)
+	verifiedWriteBlobsMu.RLock()
+	count := len(verifiedWriteBlobs)
+	stat, ok := verifiedWriteBlobs[latestPath]
+	verifiedWriteBlobsMu.RUnlock()
+	if count > maxVerifiedWriteBlobsEntries {
+		t.Fatalf("verifiedWriteBlobs grew beyond cap: count=%d max=%d", count, maxVerifiedWriteBlobsEntries)
+	}
+	if !ok || stat.size != int64(maxVerifiedWriteBlobsEntries+50) {
+		t.Fatalf("latest recorded blob entry missing or mismatched: ok=%t stat=%+v", ok, stat)
 	}
 }

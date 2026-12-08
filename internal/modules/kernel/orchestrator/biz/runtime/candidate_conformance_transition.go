@@ -195,6 +195,22 @@ func candidateOperationAndIndexByID(candidate runtimecontract.RuntimeCandidate, 
 }
 
 func persistedCandidateAttemptManifest(aggregate RuntimeAggregate, attempt runtimecontract.RuntimeCandidateAttemptRecord) (runtimecontract.RuntimeCandidateContractManifest, error) {
+	if attempt.CompiledValidation != nil {
+		if attempt.Attempt != 0 || strings.TrimSpace(attempt.LogicalRequestID) != "" || attempt.Transaction.State != runtimecontract.ConvergenceStateNeedValidation {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled validation attempt has invalid identity", common.ErrConflict)
+		}
+		if err := attempt.CompiledValidation.Validate(); err != nil {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled validation attempt: %v", common.ErrConflict, err)
+		}
+		if attempt.CompiledValidation.ManifestHash != attempt.ManifestHash {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled validation manifest hash mismatch", common.ErrConflict)
+		}
+		manifest := attempt.CompiledValidation.CandidateManifest.Clone()
+		if manifest.Hash != attempt.ManifestHash || manifest.Hash != runtimecontract.StableRuntimeCandidateContractManifestHash(manifest) {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled validation manifest body is stale", common.ErrConflict)
+		}
+		return manifest, nil
+	}
 	_, session, found := runtimeCandidateRequestSessionByID(aggregate.CandidateRequestSessions, attempt.LogicalRequestID)
 	if !found || session.CandidateManifest == nil || session.ManifestHash != attempt.ManifestHash {
 		return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: candidate attempt has no persisted manifest body", common.ErrConflict)

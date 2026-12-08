@@ -769,21 +769,21 @@ func ValidateRuntimeEvidenceApplicabilityObservationSource(o RuntimeEvidenceAppl
 // owner admission or credit. One pass joins the original fact to all applicable
 // observations. A later current observation cannot erase an earlier stale one.
 type runtimeEvidenceApplicability struct {
-	stale, observed, atRevision, fresh bool
+	stale, observed, sinceRevision, fresh bool
 }
 
 func queryRuntimeEvidenceApplicability(
 	fact EvidenceFact,
 	pool []RuntimeOwnerRevisionSetPoolEntry,
 	observations []RuntimeEvidenceApplicabilityObservation,
-	cutoff, reconciliationRequestHash string,
+	minRevision, cutoff, reconciliationRequestHash string,
 ) runtimeEvidenceApplicability {
 	var result runtimeEvidenceApplicability
 	var factHash string
 	dependenciesValidated := false
 	validatedPool := make(map[int]bool, len(pool))
 	for _, observation := range observations {
-		if observation.Request.SourceEvidenceID != fact.ID || (cutoff != "" && observation.Request.EvidenceRevision > cutoff) {
+		if observation.Request.SourceEvidenceID != fact.ID || (cutoff != "" && EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff)) {
 			continue
 		}
 		// Hash the complete original fact once, only if an observation can
@@ -820,8 +820,10 @@ func queryRuntimeEvidenceApplicability(
 			return result
 		}
 		result.observed = true
-		if observation.Request.EvidenceRevision == cutoff {
-			result.atRevision = true
+		if observation.Request.EvidenceRevision != "" &&
+			!EvidenceRevisionAfter(minRevision, observation.Request.EvidenceRevision) &&
+			(cutoff == "" || !EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff)) {
+			result.sinceRevision = true
 			if observation.Request.ReconciliationRequestHash == reconciliationRequestHash {
 				result.fresh = true
 			}
@@ -842,7 +844,7 @@ func RuntimeEvidenceHasStaleApplicability(
 	if fact.ApplicabilityDependencies == nil {
 		return false
 	}
-	return queryRuntimeEvidenceApplicability(fact, pool, observations, cutoff, "").stale
+	return queryRuntimeEvidenceApplicability(fact, pool, observations, "", cutoff, "").stale
 }
 
 // Evidence with resource dependencies requires an actual matching SM-2 owner
@@ -857,30 +859,34 @@ func RuntimeEvidenceHasObservedCurrentApplicability(
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
-	result := queryRuntimeEvidenceApplicability(fact, pool, observations, cutoff, "")
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, "", cutoff, "")
 	return !result.stale && result.observed
 }
 
 // RuntimeEvidenceHasFreshApplicability is the consumption fence, not the
-// historical audit predicate above. A matching old observation cannot satisfy
-// another evidence revision or Resume/reconciliation generation. Historical
-// assessment consumers pass their immutable pre-seal generation and prefix.
+// historical audit predicate above. A matching observation remains fresh across
+// read-only evidence revisions as long as it was recorded at or after minRevision
+// (ResourceMutationEvidenceRevision), at or before cutoff, and matches the active
+// Resume/reconciliation generation. Historical assessment consumers pass their
+// immutable pre-seal mutation floor, cutoff revision, and generation.
 func RuntimeEvidenceHasFreshApplicability(
 	fact EvidenceFact,
 	pool []RuntimeOwnerRevisionSetPoolEntry,
 	observations []RuntimeEvidenceApplicabilityObservation,
-	evidenceRevision, reconciliationRequestHash string,
+	minRevision, cutoff, reconciliationRequestHash string,
 ) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
-	if evidenceRevision == "" {
+	if cutoff == "" || EvidenceRevisionAfter(minRevision, cutoff) {
 		return false
 	}
 	required := false
 	for _, observation := range observations {
 		if observation.Request.SourceEvidenceID == fact.ID &&
-			observation.Request.EvidenceRevision == evidenceRevision &&
+			observation.Request.EvidenceRevision != "" &&
+			!EvidenceRevisionAfter(minRevision, observation.Request.EvidenceRevision) &&
+			!EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff) &&
 			observation.Request.ReconciliationRequestHash == reconciliationRequestHash {
 			required = true
 			break
@@ -889,30 +895,33 @@ func RuntimeEvidenceHasFreshApplicability(
 	if !required {
 		return false
 	}
-	result := queryRuntimeEvidenceApplicability(fact, pool, observations, evidenceRevision, reconciliationRequestHash)
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, minRevision, cutoff, reconciliationRequestHash)
 	return !result.stale && result.fresh
 }
 
 // Facts-only proof predicates have no reconciliation ledger authority. Require
-// an exact evidence revision here; aggregate admission additionally checks the
-// exact reconciliation generation with RuntimeEvidenceHasFreshApplicability.
-func RuntimeEvidenceHasObservedApplicabilityAtRevision(
+// an observation within [minRevision, cutoff] here; aggregate admission checks
+// the exact reconciliation generation with RuntimeEvidenceHasFreshApplicability.
+func RuntimeEvidenceHasObservedApplicabilitySince(
 	fact EvidenceFact,
 	pool []RuntimeOwnerRevisionSetPoolEntry,
 	observations []RuntimeEvidenceApplicabilityObservation,
-	evidenceRevision string,
+	minRevision, cutoff string,
 ) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
-	if evidenceRevision == "" {
+	if cutoff == "" || EvidenceRevisionAfter(minRevision, cutoff) {
 		return false
 	}
-	// No exact-revision candidate means this query cannot succeed. Preserve
+	// No in-window candidate means this query cannot succeed. Preserve
 	// the original cheap negative path before hashing any earlier evidence.
 	required := false
 	for _, observation := range observations {
-		if observation.Request.SourceEvidenceID == fact.ID && observation.Request.EvidenceRevision == evidenceRevision {
+		if observation.Request.SourceEvidenceID == fact.ID &&
+			observation.Request.EvidenceRevision != "" &&
+			!EvidenceRevisionAfter(minRevision, observation.Request.EvidenceRevision) &&
+			!EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff) {
 			required = true
 			break
 		}
@@ -920,8 +929,8 @@ func RuntimeEvidenceHasObservedApplicabilityAtRevision(
 	if !required {
 		return false
 	}
-	result := queryRuntimeEvidenceApplicability(fact, pool, observations, evidenceRevision, "")
-	return !result.stale && result.atRevision
+	result := queryRuntimeEvidenceApplicability(fact, pool, observations, minRevision, cutoff, "")
+	return !result.stale && result.sinceRevision
 }
 
 func ValidateRuntimeEvidenceApplicabilityObservations(facts RuntimeFacts, receipts []RuntimeOperationReceipt, stateRevision uint64, ledger RuntimeCWIReconciliationLedger) error {
@@ -956,9 +965,15 @@ func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFact
 	}
 	referencedPool := make([]bool, len(facts.EvidenceApplicabilityDependencyPool))
 	seen := make(map[string]bool)
+	type revisionSourceKey struct {
+		revision uint64
+		sourceID common.EvidenceRecordID
+	}
+	seenAtRevision := make(map[revisionSourceKey]bool)
 	var prior uint64
 	for index, observation := range facts.EvidenceApplicabilityObservations {
-		if observation.RecordedAtStateRevision <= prior || observation.RecordedAtStateRevision > stateRevision || observation.Request.EvidenceRevision > facts.EvidenceRevision || seen[observation.Request.RequestID] {
+		sourceKey := revisionSourceKey{revision: observation.RecordedAtStateRevision, sourceID: observation.Request.SourceEvidenceID}
+		if observation.RecordedAtStateRevision < prior || observation.RecordedAtStateRevision > stateRevision || EvidenceRevisionAfter(observation.Request.EvidenceRevision, facts.EvidenceRevision) || seen[observation.Request.RequestID] || seenAtRevision[sourceKey] {
 			return fmt.Errorf("evidence applicability observation ledger has stale/duplicate/reordered fence")
 		}
 		if err := observation.ValidateRaw(); err != nil {
@@ -996,6 +1011,7 @@ func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFact
 			}
 		}
 		seen[observation.Request.RequestID] = true
+		seenAtRevision[sourceKey] = true
 		prior = observation.RecordedAtStateRevision
 	}
 	for _, used := range referencedPool {

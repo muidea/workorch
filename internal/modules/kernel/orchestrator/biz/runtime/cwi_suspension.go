@@ -341,7 +341,7 @@ func resumeRuntimeSuspendedSuccessor(facts runtimecontract.RuntimeFacts) (runtim
 		ref := predecessor.CurrentBindingRef.Clone()
 		c := &facts.CWISuspensions[index].Consumers[consumerIndex]
 		c.ResumeBinding, c.ResumeAssessmentID = &ref, predecessor.LastAssessmentID
-		c.ResumeEvidenceRevision, c.ResumeObservationCount = facts.EvidenceRevision, len(facts.EvidenceApplicabilityObservations)
+		c.ResumeEvidenceRevision, c.ResumeResourceMutationEvidenceRevision, c.ResumeObservationCount = facts.EvidenceRevision, facts.ResourceMutationEvidenceRevision, len(facts.EvidenceApplicabilityObservations)
 		pending := false
 		for _, other := range facts.CWISuspensions[index].Consumers {
 			pending = pending || other.ResumeBinding == nil
@@ -437,10 +437,13 @@ func validateRuntimeCWISuspensionTransition(previous, next RuntimeAggregate) err
 		if !original.Active() || len(original.Consumers) > len(after[i].Consumers) {
 			return fmt.Errorf("%w: CWI suspension source cannot be rewritten", common.ErrConflict)
 		}
-		if previous.ActiveDispatch != nil || runtimeApplicabilityHasUnsettledProvider(previous) || previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) {
+		if runtimeApplicabilityHasUnsettledProvider(previous) || previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) {
 			return fmt.Errorf("%w: CWI suspension change crossed in-flight responsibility", common.ErrConflict)
 		}
 		if len(original.Consumers) < len(after[i].Consumers) {
+			if previous.ActiveDispatch != nil {
+				return fmt.Errorf("%w: CWI suspension change crossed in-flight responsibility", common.ErrConflict)
+			}
 			rows := runtimeCoverageByID(next.Facts.Coverage)
 			observed, err := runtimeSuspensionConsumers(next.Facts, next.Reconciliation, rows[original.FrozenFocus.CoverageWorkItemIDs[0]], next.StateRevision)
 			if err != nil {
@@ -460,6 +463,8 @@ func validateRuntimeCWISuspensionTransition(previous, next RuntimeAggregate) err
 		copy := after[i].CloneRaw()
 		copy.ResumedEvidenceRevision = original.ResumedEvidenceRevision
 		changed := 0
+		resumedAssessmentID := ""
+		var resumedPredecessorID common.CoverageWorkItemID
 		for j, old := range original.Consumers {
 			current := after[i].Consumers[j]
 			if runtimecontract.RuntimeRawEqual(old, current) {
@@ -468,13 +473,16 @@ func validateRuntimeCWISuspensionTransition(previous, next RuntimeAggregate) err
 			if old.ResumeBinding != nil || current.ResumeBinding == nil || len(previous.Facts.Focus.CoverageWorkItemIDs) != 1 || previous.Facts.Focus.CoverageWorkItemIDs[0] != old.PredecessorID {
 				return fmt.Errorf("%w: CWI consumer proof may be committed once for the exact current consumer", common.ErrConflict)
 			}
-			copy.Consumers[j].ResumeBinding, copy.Consumers[j].ResumeAssessmentID, copy.Consumers[j].ResumeEvidenceRevision, copy.Consumers[j].ResumeObservationCount = nil, "", "", 0
+			resumedAssessmentID = current.ResumeAssessmentID
+			resumedPredecessorID = old.PredecessorID
+			copy.Consumers[j].ResumeBinding, copy.Consumers[j].ResumeAssessmentID, copy.Consumers[j].ResumeEvidenceRevision, copy.Consumers[j].ResumeResourceMutationEvidenceRevision, copy.Consumers[j].ResumeObservationCount = nil, "", "", "", 0
 			changed++
 		}
 		if changed != 1 || !runtimecontract.RuntimeRawEqual(copy, original) {
 			return fmt.Errorf("%w: CWI resume rewrote original source", common.ErrConflict)
 		}
-		if previous.ActiveDispatch != nil || runtimeApplicabilityHasUnsettledProvider(previous) || previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) {
+		assessmentResume := previous.ActiveDispatch != nil && previous.ActiveDispatch.Candidate.Assessment != nil && next.ActiveDispatch == nil && resumedAssessmentID == previous.ActiveDispatch.ID
+		if (previous.ActiveDispatch != nil && !assessmentResume) || runtimeApplicabilityHasUnsettledProvider(previous) || previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) {
 			return fmt.Errorf("%w: CWI resume crossed in-flight responsibility", common.ErrConflict)
 		}
 		if !after[i].Active() {
@@ -484,6 +492,19 @@ func validateRuntimeCWISuspensionTransition(previous, next RuntimeAggregate) err
 		} else {
 			projection := previous.Facts.Normalized()
 			projection.CWISuspensions[i] = after[i].CloneRaw()
+			if assessmentResume {
+				if settledRow, ok := runtimeCoverageByID(next.Facts.Coverage)[resumedPredecessorID]; ok &&
+					settledRow.LastAssessmentID == previous.ActiveDispatch.ID &&
+					settledRow.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
+					settledRow.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+					for idx := range projection.Coverage {
+						if projection.Coverage[idx].ID == resumedPredecessorID {
+							projection.Coverage[idx] = settledRow.CloneRaw()
+							break
+						}
+					}
+				}
+			}
 			eligible := runtimecontract.RuntimeCWIsEligibleForPlanning(projection)
 			allowed := len(eligible) != 0 && len(next.Facts.Focus.CoverageWorkItemIDs) == 1 && next.Facts.Focus.CoverageWorkItemIDs[0] == eligible[0]
 			if !allowed {
@@ -501,7 +522,7 @@ func validateRuntimeCWISuspensionTransition(previous, next RuntimeAggregate) err
 			return fmt.Errorf("%w: CWI suspension cannot append a pre-resumed source", common.ErrConflict)
 		}
 		for _, consumer := range added.Consumers {
-			if consumer.ResumeBinding != nil || consumer.ResumeAssessmentID != "" || consumer.ResumeEvidenceRevision != "" || consumer.ResumeObservationCount != 0 {
+			if consumer.ResumeBinding != nil || consumer.ResumeAssessmentID != "" || consumer.ResumeEvidenceRevision != "" || consumer.ResumeResourceMutationEvidenceRevision != "" || consumer.ResumeObservationCount != 0 {
 				return fmt.Errorf("%w: appended consumer is already completed", common.ErrConflict)
 			}
 		}

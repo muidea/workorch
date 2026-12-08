@@ -734,13 +734,30 @@ class Harness:
     def snapshot(self, workspace_id: str) -> dict[str, Any]:
         return self.get(f"/api/v1/workorch/workspaces/{workspace_id}/snapshot")
 
+    def _expand_run_value(self, blobs_dir: Path, value: Any) -> Any:
+        if isinstance(value, dict):
+            if set(value.keys()) == {"$workorch_blob", "bytes"}:
+                blob_bytes = (blobs_dir / f"{value['$workorch_blob']}.blob").read_bytes()
+                return json.loads(blob_bytes.decode("utf-8"))
+            return {k: self._expand_run_value(blobs_dir, v) for k, v in value.items()}
+        if isinstance(value, list):
+            out: list[Any] = []
+            for item in value:
+                if isinstance(item, dict) and set(item.keys()) == {"$workorch_blob_chunk", "bytes"}:
+                    chunk_bytes = (blobs_dir / f"{item['$workorch_blob_chunk']}.blob").read_bytes()
+                    out.extend(json.loads("[" + chunk_bytes.decode("utf-8") + "]"))
+                else:
+                    out.append(self._expand_run_value(blobs_dir, item))
+            return out
+        return value
+
     def persisted_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
         path = self.data_dir / "internal" / "workspaces" / workspace_id / "runs" / run_id / "run.json"
         values = json.loads(path.read_text(encoding="utf-8"))
         run = values.get(run_id)
         if not isinstance(run, dict):
             raise RuntimeError(f"persisted Run {workspace_id}/{run_id} is missing")
-        return run
+        return self._expand_run_value(path.parent / "blobs", run)
 
     def details(self, fixture: dict[str, str]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         snapshot = self.snapshot(fixture["workspaceId"])

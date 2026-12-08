@@ -32,9 +32,11 @@ type RuntimeAssessmentAuthorityInput struct {
 	// and prefix elements cannot be replaced without breaking dispatch authority.
 	ApplicabilityObservationCount      int    `json:",omitempty"`
 	ApplicabilityObservationPrefixHash string `json:",omitempty"`
-	// Original generation at assessment admission; later Resume cannot upgrade
-	// old observations, while historical classification retains this fence.
-	ApplicabilityReconciliationRequestHash string `json:",omitempty"`
+	// Original generation and resource-mutation floor at assessment admission;
+	// later Resume or durable mutations cannot upgrade old observations, while
+	// historical classification retains this fence.
+	ApplicabilityReconciliationRequestHash        string `json:",omitempty"`
+	ApplicabilityResourceMutationEvidenceRevision string `json:",omitempty"`
 }
 
 // RuntimeAssessmentRequiredOperationAdmissibilities returns clones of only
@@ -95,6 +97,7 @@ func (a RuntimeAssessmentAuthorityInput) Normalized() RuntimeAssessmentAuthority
 	a.OperationAdmissibilities = NormalizeRuntimeOperationAdmissibilities(a.OperationAdmissibilities)
 	a.ApplicabilityObservationPrefixHash = strings.TrimSpace(a.ApplicabilityObservationPrefixHash)
 	a.ApplicabilityReconciliationRequestHash = strings.TrimSpace(a.ApplicabilityReconciliationRequestHash)
+	a.ApplicabilityResourceMutationEvidenceRevision = strings.TrimSpace(a.ApplicabilityResourceMutationEvidenceRevision)
 	return a
 }
 
@@ -149,6 +152,9 @@ func validateAndNormalizeRuntimeAssessmentAuthorityInput(a RuntimeAssessmentAuth
 		}
 	} else if a.ApplicabilityObservationPrefixHash == "" {
 		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input requires applicability prefix hash")
+	}
+	if EvidenceRevisionAfter(a.ApplicabilityResourceMutationEvidenceRevision, transaction.EvidenceRevision) {
+		return RuntimeAssessmentAuthorityInput{}, fmt.Errorf("runtime assessment authority input resource mutation revision exceeds transaction evidence revision")
 	}
 	return a, nil
 }
@@ -855,7 +861,7 @@ func deriveAssessmentCoverageProofs(
 	byKind := make(map[string][]EvidenceFact)
 	for _, fact := range normalizeEvidenceFacts(accepted) {
 		if fact.Revision > assessmentDispatch.Transaction.EvidenceRevision || assessmentEvidenceWeak(fact) ||
-			!RuntimeEvidenceHasFreshProofApplicability(fact, pool, observations, assessmentDispatch.Transaction.EvidenceRevision, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) ||
+			!RuntimeEvidenceHasFreshProofApplicability(fact, pool, observations, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityResourceMutationEvidenceRevision, assessmentDispatch.Transaction.EvidenceRevision, assessmentDispatch.AssessmentAuthorityInput.ApplicabilityReconciliationRequestHash) ||
 			!coverageWorkItemIDInAssessment(fact.CoverageWorkItemIDs, binding.CoverageWorkItemID) {
 			continue
 		}

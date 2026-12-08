@@ -141,7 +141,7 @@ func TestHistoricalAuditPreservesOrdinaryCandidateAcrossCASAndRestart(t *testing
 				}
 				fact := after.Facts.Evidence.Accepted[0]
 				if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
-					runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
+					runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.ResourceMutationEvidenceRevision, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
 					t.Fatal("audit promoted historical bytes to current")
 				}
 				reloaded := runtimeTestEvidenceAggregateRoundTrip(t, after)
@@ -218,7 +218,7 @@ func TestHistoricalAuditMissingResourcePreservesOrdinaryCandidate(t *testing.T) 
 	}
 	fact := after.Facts.Evidence.Accepted[0]
 	if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision) ||
-		runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
+		runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, after.Facts.EvidenceApplicabilityDependencyPool, after.Facts.EvidenceApplicabilityObservations, after.Facts.ResourceMutationEvidenceRevision, after.Facts.EvidenceRevision, after.Reconciliation.RequestHash) {
 		t.Fatal("missing historical resource became current")
 	}
 }

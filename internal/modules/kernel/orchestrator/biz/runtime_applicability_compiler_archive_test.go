@@ -49,13 +49,14 @@ func TestRuntimePublicArchiveApplicabilityDebtDrainsOnUnchangedDependencies(t *t
 			t.Fatal(err)
 		}
 		for {
-			request, source, required, err := current.EvidenceApplicabilityRead()
+			items, err := current.EvidenceApplicabilityRead()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !required {
+			if len(items) == 0 {
 				break
 			}
+			request, source := items[0].Request, items[0].Source
 			if seen[string(request.SourceEvidenceID)] || len(seen) >= len(before.Facts.Evidence.Accepted) {
 				t.Fatal("unchanged observation lane repeated a source or failed to drain")
 			}
@@ -66,7 +67,7 @@ func TestRuntimePublicArchiveApplicabilityDebtDrainsOnUnchangedDependencies(t *t
 			}
 			event := runtime.RuntimeInternalEvent{Kind: runtime.RuntimeInternalEventEvidenceApplicabilityObserved,
 				Scope:     runtime.RuntimeInternalEventScope{WorkspaceID: current.Facts.WorkspaceID, RunID: current.Facts.RunID},
-				Authority: &runtime.RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
+				Authority: &runtime.RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}}
 			result, err := controller.ApplyInternalEvent(context.Background(), event)
 			if err != nil {
 				t.Fatal(err)
@@ -156,7 +157,11 @@ func TestRuntimePublicArchiveApplicabilityReadOracle(t *testing.T) {
 				var source runtime.RuntimeOperationReadSource
 				var required bool
 				if err == nil {
-					got, source, required, err = admitted.EvidenceApplicabilityRead()
+					var items []runtime.RuntimeEvidenceApplicabilityReadItem
+					items, err = admitted.EvidenceApplicabilityRead()
+					if err == nil && len(items) > 0 {
+						got, source, required = items[0].Request, items[0].Source, true
+					}
 				}
 				if (err == nil) != (wantErr == nil) || required != wantRequired || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(source, wantSource) || !reflect.DeepEqual(a, before) {
 					t.Fatalf("public archive cold/owner result differs: %v / %v", err, wantErr)
@@ -206,10 +211,10 @@ func BenchmarkRuntimePublicArchiveApplicabilityRead(b *testing.B) {
 						var value runtime.RuntimeAggregate
 						value, err = runtime.AdmitRuntimeOwnerStateRecord(run.RuntimeState)
 						if err == nil {
-							_, _, _, err = value.EvidenceApplicabilityRead()
+							_, err = value.EvidenceApplicabilityRead()
 						}
 					default:
-						_, _, _, err = admitted.EvidenceApplicabilityRead()
+						_, err = admitted.EvidenceApplicabilityRead()
 					}
 					if err != nil {
 						b.Fatal(err)
@@ -239,8 +244,11 @@ func runtimeNextEvidenceApplicabilityRequestForTest(a runtime.RuntimeAggregate) 
 	if err != nil {
 		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, false, err
 	}
-	request, _, required, err := admitted.EvidenceApplicabilityRead()
-	return request, required, err
+	items, err := admitted.EvidenceApplicabilityRead()
+	if err != nil || len(items) == 0 {
+		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, false, err
+	}
+	return items[0].Request, true, nil
 }
 
 // Historical effects never request a current next-read. This independent

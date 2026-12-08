@@ -205,7 +205,7 @@ func ComputeRuntimeStateTransitionDiff(previous, next RuntimeStateRecord) Runtim
 		FactsScope:                  previous.Facts.WorkspaceID != next.Facts.WorkspaceID || previous.Facts.RunID != next.Facts.RunID,
 		FactsDefinitionRevision:     previous.Facts.DefinitionRevision != next.Facts.DefinitionRevision,
 		FactsCWILedgerSchemaVersion: previous.Facts.CWILedgerSchemaVersion != next.Facts.CWILedgerSchemaVersion,
-		FactsEvidenceRevision:       previous.Facts.EvidenceRevision != next.Facts.EvidenceRevision,
+		FactsEvidenceRevision:       previous.Facts.EvidenceRevision != next.Facts.EvidenceRevision || previous.Facts.ResourceMutationEvidenceRevision != next.Facts.ResourceMutationEvidenceRevision,
 		FactsDefinitionSeed:         !runtimeRawEqual(previous.Facts.DefinitionSeed, next.Facts.DefinitionSeed),
 		FactsDefinitionFocuses:      !runtimeRawEqual(previous.Facts.DefinitionFocuses, next.Facts.DefinitionFocuses),
 		FactsCapabilities:           !runtimeRawEqual(previous.Facts.Capabilities, next.Facts.Capabilities),

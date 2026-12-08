@@ -857,7 +857,8 @@ func testObserveActualShellCopiedInputs(t *testing.T, ctx context.Context, hub m
 		if err != nil {
 			t.Fatal(err)
 		}
-		command := shellevents.QueryRuntimeValidationReadDependenciesCommand{RuntimeOperationExecutionContext: source.Context, Operation: source.Operation, RequestID: request.RequestID, IssuedAtStateRevision: request.IssuedAtStateRevision, SourceReceiptHash: request.SourceReceiptHash, OriginalDependencies: source.OriginalDependencies, ApplicabilitySource: source.ApplicabilitySource}
+		item := shellevents.QueryRuntimeValidationReadDependenciesItem{RuntimeOperationExecutionContext: source.Context, Operation: source.Operation, RequestID: request.RequestID, IssuedAtStateRevision: request.IssuedAtStateRevision, SourceReceiptHash: request.SourceReceiptHash, OriginalDependencies: source.OriginalDependencies, ApplicabilitySource: source.ApplicabilitySource}
+		command := shellevents.QueryRuntimeValidationReadDependenciesCommand{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID, Items: []shellevents.QueryRuntimeValidationReadDependenciesItem{item}}
 		data, queryErr := hub.Send(magicevent.NewEventWithContext(shellevents.TopicQueryRuntimeValidationReadDependencies, runtimecontract.RuntimeModuleOrchestrator, runtimecontract.RuntimeModuleShell, magicevent.NewHeader(), ctx, command)).Get()
 		if queryErr != nil {
 			t.Fatal(queryErr)
@@ -866,12 +867,12 @@ func testObserveActualShellCopiedInputs(t *testing.T, ctx context.Context, hub m
 		if !ok {
 			t.Fatalf("invalid copied-input owner response %T", data)
 		}
-		current, observed, err := response.ValidateFor(command)
-		if err != nil || !observed {
+		validated, err := response.ValidateFor(command)
+		if err != nil || len(validated) != 1 || validated[0].Missing {
 			t.Fatalf("actual current copy unavailable: %v", err)
 		}
-		observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: current}
-		result, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}})
+		observation := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{Request: request, RecordedAtStateRevision: request.IssuedAtStateRevision + 1, CurrentDependencies: validated[0].CurrentDependencies}
+		result, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2841,13 +2841,13 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 	// consume this exact frozen value; only the target Run is serialized.
 	stored := cloneRunWithSharedRuntimeHistoryAndStoredBootstrap(item, &current)
 	stored.Revision = expectedRevision + 1
-	body, err := marshalRunInventoryPhysicalWrite(images, stored)
+	body, meta, err := marshalRunInventoryPhysicalWrite(images, stored)
 	if err != nil {
 		return err
 	}
 	compactTerminalRunPhysicalMap(images)
 	item.RuntimeStateHash, item.Revision = stored.RuntimeStateHash, stored.Revision
-	return publishRunPhysicalBytes(r.path, images, body, 0o644, commitFileAtomically)
+	return publishRunInventoryPhysicalBytes(r.path, images, body, meta, 0o644, commitFileAtomically)
 }
 
 func (r *RunRepository) Delete(_ context.Context, id common.RunID) error {

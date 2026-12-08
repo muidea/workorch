@@ -32,8 +32,8 @@ func TestHistoricalEffectPurposeDoesNotPromotePostimageToCurrent(t *testing.T) {
 		SourceEvidenceID: fact.ID, SourceEvidenceHash: StableRuntimeEvidenceFactHash(fact), EvidenceRevision: "2"}, DependenciesPoolIndex: &idx, DependenciesDigest: digest}
 	observations := []RuntimeEvidenceApplicabilityObservation{observation}
 	if !RuntimeEvidenceIsHistoricalEffect(fact) || !RuntimeEvidenceHasStaleApplicability(fact, pool, observations, "2") ||
-		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "2", "") ||
-		!RuntimeEvidenceHasFreshProofApplicability(fact, pool, observations, "2", "") {
+		RuntimeEvidenceHasFreshApplicability(fact, pool, observations, "", "2", "") ||
+		!RuntimeEvidenceHasFreshProofApplicability(fact, pool, observations, "", "2", "") {
 		t.Fatal("historical behavior eligibility altered original resource currentness")
 	}
 	if RuntimeHistoricalEffectsHaveCurrentAcceptanceProof([]EvidenceFact{fact}) {
@@ -58,7 +58,7 @@ func TestHistoricalEffectPurposeDoesNotPromotePostimageToCurrent(t *testing.T) {
 	}
 	legacy := genCloneEvidenceFact(fact)
 	legacy.ApplicabilityDependencies = &RuntimeEvidenceApplicabilityDependencies{ProtocolRef: RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: fact.ApplicabilityDependencies.OwnerRevisionSet}
-	if RuntimeEvidenceIsHistoricalEffect(legacy) || RuntimeEvidenceHasFreshProofApplicability(legacy, nil, nil, "2", "") {
+	if RuntimeEvidenceIsHistoricalEffect(legacy) || RuntimeEvidenceHasFreshProofApplicability(legacy, nil, nil, "", "2", "") {
 		t.Fatal("old receipt was silently upgraded or stale credit restored")
 	}
 }

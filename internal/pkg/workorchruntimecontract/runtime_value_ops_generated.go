@@ -3981,6 +3981,9 @@ func genEqualRuntimeAssessmentAuthorityInput(a, b RuntimeAssessmentAuthorityInpu
 	if !(a.ApplicabilityReconciliationRequestHash == b.ApplicabilityReconciliationRequestHash) {
 		return false
 	}
+	if !(a.ApplicabilityResourceMutationEvidenceRevision == b.ApplicabilityResourceMutationEvidenceRevision) {
+		return false
+	}
 	return true
 }
 
@@ -4013,6 +4016,7 @@ func genWriteHashRuntimeAssessmentAuthorityInput(h hash.Hash, v RuntimeAssessmen
 	genHashInt64(h, int64(v.ApplicabilityObservationCount))
 	genHashString(h, string(v.ApplicabilityObservationPrefixHash))
 	genHashString(h, string(v.ApplicabilityReconciliationRequestHash))
+	genHashString(h, string(v.ApplicabilityResourceMutationEvidenceRevision))
 }
 
 func (v RuntimeAssessmentAuthorityInput) CloneRaw() RuntimeAssessmentAuthorityInput {
@@ -6123,6 +6127,9 @@ func genEqualRuntimeCWISuspendedConsumer(a, b RuntimeCWISuspendedConsumer) bool 
 	if !(a.ResumeEvidenceRevision == b.ResumeEvidenceRevision) {
 		return false
 	}
+	if !(a.ResumeResourceMutationEvidenceRevision == b.ResumeResourceMutationEvidenceRevision) {
+		return false
+	}
 	if !(a.ResumeObservationCount == b.ResumeObservationCount) {
 		return false
 	}
@@ -6141,6 +6148,7 @@ func genWriteHashRuntimeCWISuspendedConsumer(h hash.Hash, v RuntimeCWISuspendedC
 	}
 	genHashString(h, string(v.ResumeAssessmentID))
 	genHashString(h, string(v.ResumeEvidenceRevision))
+	genHashString(h, string(v.ResumeResourceMutationEvidenceRevision))
 	genHashInt64(h, int64(v.ResumeObservationCount))
 }
 
@@ -6412,6 +6420,11 @@ func (v RuntimeCandidate) Equal(other RuntimeCandidate) bool { return v.EqualRaw
 
 func genCloneRuntimeCandidateAttemptRecord(in RuntimeCandidateAttemptRecord) RuntimeCandidateAttemptRecord {
 	out := in
+	if in.CompiledValidation != nil {
+		var v0 RuntimeCompiledValidationAttempt
+		v0 = genCloneRuntimeCompiledValidationAttempt(*in.CompiledValidation)
+		out.CompiledValidation = &v0
+	}
 	if in.AdmissionTargetAuthorizations != nil {
 		s0 := make([]RuntimeDispatchOperationTargetAuthorization, len(in.AdmissionTargetAuthorizations))
 		for i0 := range in.AdmissionTargetAuthorizations {
@@ -6520,6 +6533,9 @@ func genEqualRuntimeCandidateAttemptRecord(a, b RuntimeCandidateAttemptRecord) b
 		return false
 	}
 	if !(a.LogicalRequestID == b.LogicalRequestID) {
+		return false
+	}
+	if !(a.CompiledValidation == b.CompiledValidation || (a.CompiledValidation != nil && b.CompiledValidation != nil && genEqualRuntimeCompiledValidationAttempt(*a.CompiledValidation, *b.CompiledValidation))) {
 		return false
 	}
 	if !(a.State == b.State) {
@@ -6682,6 +6698,12 @@ func genWriteHashRuntimeCandidateAttemptRecord(h hash.Hash, v RuntimeCandidateAt
 	genHashString(h, string(v.StablePrefixHash))
 	genHashString(h, string(v.ManifestHash))
 	genHashString(h, string(v.LogicalRequestID))
+	if v.CompiledValidation == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCompiledValidationAttempt(h, *v.CompiledValidation)
+	}
 	genHashString(h, string(v.State))
 	genHashString(h, string(v.CandidateHash))
 	genHashString(h, string(v.DispatchID))
@@ -9490,6 +9512,65 @@ func (v RuntimeCapabilityUsagePolicy) WriteCanonicalHash(h hash.Hash) {
 }
 func (v RuntimeCapabilityUsagePolicy) Clone() RuntimeCapabilityUsagePolicy { return v.CloneRaw() }
 func (v RuntimeCapabilityUsagePolicy) Equal(other RuntimeCapabilityUsagePolicy) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimeCompiledValidationAttempt(in RuntimeCompiledValidationAttempt) RuntimeCompiledValidationAttempt {
+	out := in
+	if in.CandidateManifest != nil {
+		var v0 RuntimeCandidateContractManifest
+		v0 = genCloneRuntimeCandidateContractManifest(*in.CandidateManifest)
+		out.CandidateManifest = &v0
+	}
+	return out
+}
+
+func genEqualRuntimeCompiledValidationAttempt(a, b RuntimeCompiledValidationAttempt) bool {
+	if !(a.Rule == b.Rule) {
+		return false
+	}
+	if !(a.ManifestHash == b.ManifestHash) {
+		return false
+	}
+	if !(a.CandidateHash == b.CandidateHash) {
+		return false
+	}
+	if !(a.BindingID == b.BindingID) {
+		return false
+	}
+	if !(a.ValidationRecipeID == b.ValidationRecipeID) {
+		return false
+	}
+	if !(a.CandidateManifest == b.CandidateManifest || (a.CandidateManifest != nil && b.CandidateManifest != nil && genEqualRuntimeCandidateContractManifest(*a.CandidateManifest, *b.CandidateManifest))) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeCompiledValidationAttempt(h hash.Hash, v RuntimeCompiledValidationAttempt) {
+	genHashString(h, string(v.Rule))
+	genHashString(h, string(v.ManifestHash))
+	genHashString(h, string(v.CandidateHash))
+	genHashString(h, string(v.BindingID))
+	genHashString(h, string(v.ValidationRecipeID))
+	if v.CandidateManifest == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCandidateContractManifest(h, *v.CandidateManifest)
+	}
+}
+
+func (v RuntimeCompiledValidationAttempt) CloneRaw() RuntimeCompiledValidationAttempt {
+	return genCloneRuntimeCompiledValidationAttempt(v)
+}
+func (v RuntimeCompiledValidationAttempt) EqualRaw(other RuntimeCompiledValidationAttempt) bool {
+	return genEqualRuntimeCompiledValidationAttempt(v, other)
+}
+func (v RuntimeCompiledValidationAttempt) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeCompiledValidationAttempt(h, v)
+}
+func (v RuntimeCompiledValidationAttempt) Equal(other RuntimeCompiledValidationAttempt) bool {
 	return v.EqualRaw(other)
 }
 
@@ -14264,6 +14345,9 @@ func genEqualRuntimeFacts(a, b RuntimeFacts) bool {
 	if !(a.EvidenceRevision == b.EvidenceRevision) {
 		return false
 	}
+	if !(a.ResourceMutationEvidenceRevision == b.ResourceMutationEvidenceRevision) {
+		return false
+	}
 	if !(genEqualCoverageFocus(a.Focus, b.Focus)) {
 		return false
 	}
@@ -14385,6 +14469,7 @@ func genWriteHashRuntimeFacts(h hash.Hash, v RuntimeFacts) {
 	genWriteHashRuntimeResourceFacts(h, v.Resources)
 	genWriteHashPrerequisiteState(h, v.Prerequisites)
 	genHashString(h, string(v.EvidenceRevision))
+	genHashString(h, string(v.ResourceMutationEvidenceRevision))
 	genWriteHashCoverageFocus(h, v.Focus)
 	if v.Feasibility == nil {
 		_, _ = h.Write([]byte{0})
@@ -24475,6 +24560,12 @@ func genEqualRuntimeSemanticCompiledProofBatch(a, b RuntimeSemanticCompiledProof
 	if !(a.ReusedInputReviewSubjectHash == b.ReusedInputReviewSubjectHash) {
 		return false
 	}
+	if !(a.ReusedTargetManifestHash == b.ReusedTargetManifestHash) {
+		return false
+	}
+	if !(a.ReusedTargetDocumentHash == b.ReusedTargetDocumentHash) {
+		return false
+	}
 	return true
 }
 
@@ -24486,6 +24577,8 @@ func genWriteHashRuntimeSemanticCompiledProofBatch(h hash.Hash, v RuntimeSemanti
 	genHashString(h, string(v.ReusedInputReviewManifestHash))
 	genHashString(h, string(v.ReusedInputReviewDocumentHash))
 	genHashString(h, string(v.ReusedInputReviewSubjectHash))
+	genHashString(h, string(v.ReusedTargetManifestHash))
+	genHashString(h, string(v.ReusedTargetDocumentHash))
 }
 
 func (v RuntimeSemanticCompiledProofBatch) CloneRaw() RuntimeSemanticCompiledProofBatch {

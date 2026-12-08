@@ -15,6 +15,10 @@ func testConfirmedRepairValidationConsumptionHistory(t *testing.T, original Runt
 	advanced := original.CloneRaw()
 	advanced.EvidenceSequence++
 	advanced.Facts.EvidenceRevision = nextEvidenceRevision(advanced.EvidenceSequence)
+	if !repairDirectiveEvidenceSatisfied(advanced.Facts, directive, advanced.CoverageProofLineage) {
+		t.Fatal("read-only evidence revision advance invalidated repair directive observation")
+	}
+	advanced.Facts.ResourceMutationEvidenceRevision = advanced.Facts.EvidenceRevision
 	before := advanced.CloneRaw()
 	if repairDirectiveEvidenceSatisfied(advanced.Facts, directive, advanced.CoverageProofLineage) {
 		t.Fatal("historical observation satisfied a new current sampling window")

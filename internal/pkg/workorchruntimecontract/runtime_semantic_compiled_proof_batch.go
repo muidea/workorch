@@ -12,6 +12,7 @@ const (
 	RuntimeSemanticCompiledProofBatchRuleSingletonExactOwnerFactAcquisition                 = "singleton_exact_owner_fact_acquisition"
 	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurface             = "singleton_unique_direct_validation_surface"
 	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview = "singleton_unique_direct_validation_surface_reused_review"
+	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget = "singleton_unique_direct_validation_surface_reused_target"
 )
 
 // RuntimeSemanticCompiledProofBatch records deterministic code origin for a
@@ -25,6 +26,8 @@ type RuntimeSemanticCompiledProofBatch struct {
 	ReusedInputReviewManifestHash string `json:",omitempty"`
 	ReusedInputReviewDocumentHash string `json:",omitempty"`
 	ReusedInputReviewSubjectHash  string `json:",omitempty"`
+	ReusedTargetManifestHash      string `json:",omitempty"`
+	ReusedTargetDocumentHash      string `json:",omitempty"`
 }
 
 func (c RuntimeSemanticCompiledProofBatch) Normalized() RuntimeSemanticCompiledProofBatch {
@@ -35,6 +38,8 @@ func (c RuntimeSemanticCompiledProofBatch) Normalized() RuntimeSemanticCompiledP
 	c.ReusedInputReviewManifestHash = strings.TrimSpace(c.ReusedInputReviewManifestHash)
 	c.ReusedInputReviewDocumentHash = strings.TrimSpace(c.ReusedInputReviewDocumentHash)
 	c.ReusedInputReviewSubjectHash = strings.TrimSpace(c.ReusedInputReviewSubjectHash)
+	c.ReusedTargetManifestHash = strings.TrimSpace(c.ReusedTargetManifestHash)
+	c.ReusedTargetDocumentHash = strings.TrimSpace(c.ReusedTargetDocumentHash)
 	return c
 }
 
@@ -78,10 +83,13 @@ func (c *RuntimeSemanticCompiledProofBatch) ValidateWithHistory(
 		return fmt.Errorf("compiled semantic proof batch requires original manifest, batch and document")
 	}
 	normalized := c.Normalized()
-	if normalized.Rule == RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview {
+	switch normalized.Rule {
+	case RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview:
 		if normalized.ReusedInputReviewManifestHash == "" ||
 			normalized.ReusedInputReviewDocumentHash == "" ||
-			normalized.ReusedInputReviewSubjectHash == "" {
+			normalized.ReusedInputReviewSubjectHash == "" ||
+			normalized.ReusedTargetManifestHash != "" ||
+			normalized.ReusedTargetDocumentHash != "" {
 			return fmt.Errorf("compiled semantic proof batch reused review requires complete source provenance")
 		}
 		sourceGen, found := findCompiledProofBatchSourceGeneration(
@@ -99,11 +107,36 @@ func (c *RuntimeSemanticCompiledProofBatch) ValidateWithHistory(
 			return fmt.Errorf("compiled semantic proof batch differs from exact reused-review singleton rule")
 		}
 		return nil
+	case RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget:
+		if normalized.ReusedTargetManifestHash == "" ||
+			normalized.ReusedTargetDocumentHash == "" ||
+			normalized.ReusedInputReviewManifestHash != "" ||
+			normalized.ReusedInputReviewDocumentHash != "" ||
+			normalized.ReusedInputReviewSubjectHash != "" {
+			return fmt.Errorf("compiled semantic proof batch reused target requires complete target provenance")
+		}
+		sourceGen, found := findCompiledProofBatchSourceGeneration(
+			precedingHistory,
+			normalized.ReusedTargetManifestHash,
+			normalized.ReusedTargetDocumentHash,
+		)
+		if !found {
+			return fmt.Errorf("compiled semantic proof batch reused target lacks matching original generation")
+		}
+		expected, expectedCompiled, ok := CompileRuntimeSingletonProofBatchWithHistory(*m, *batch, []RuntimeSemanticPlanningGeneration{sourceGen})
+		if !ok || expectedCompiled == nil ||
+			*expectedCompiled != normalized ||
+			!reflect.DeepEqual(expected.Normalized(), d.Normalized()) {
+			return fmt.Errorf("compiled semantic proof batch differs from exact reused-target singleton rule")
+		}
+		return nil
 	}
 	if normalized.ReusedInputReviewManifestHash != "" ||
 		normalized.ReusedInputReviewDocumentHash != "" ||
-		normalized.ReusedInputReviewSubjectHash != "" {
-		return fmt.Errorf("non-reused compiled semantic proof batch cannot carry reused review provenance")
+		normalized.ReusedInputReviewSubjectHash != "" ||
+		normalized.ReusedTargetManifestHash != "" ||
+		normalized.ReusedTargetDocumentHash != "" {
+		return fmt.Errorf("non-reused compiled semantic proof batch cannot carry reused provenance")
 	}
 	expected, expectedCompiled, ok := CompileRuntimeSingletonProofBatchWithHistory(*m, *batch, nil)
 	if !ok || expectedCompiled == nil ||
@@ -279,7 +312,9 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 			}
 			var matchedReview *RuntimeValidationInputReview
 			var sourceManifestHash, sourceDocHash string
+			var sourceTarget RuntimeOperationTargetAuthorization
 			matchedBindings := 0
+			hasInputReviewBinding := false
 			for _, binding := range surface.ProofRequirementBindings {
 				if binding.CoverageWorkItemID != obligation.CoverageWorkItemID || binding.DeclarationRef != declarationRef {
 					continue
@@ -288,10 +323,11 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 				if binding.InputReview == nil {
 					continue
 				}
+				hasInputReviewBinding = true
 				if matchedReview != nil || len(precedingHistory) == 0 {
 					return RuntimeSemanticPlanDocument{}, nil, false
 				}
-				review, srcManifest, srcDoc, found := findCommittedConsistentValidationInputReview(
+				review, srcManifest, srcDoc, srcTarget, found := findCommittedConsistentValidationInputReview(
 					precedingHistory,
 					obligation.CoverageWorkItemID,
 					declarationRef,
@@ -304,6 +340,7 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 				matchedReview = review
 				sourceManifestHash = srcManifest
 				sourceDocHash = srcDoc
+				sourceTarget = srcTarget
 			}
 			if matchedReview != nil && matchedBindings > 1 {
 				return RuntimeSemanticPlanDocument{}, nil, false
@@ -313,6 +350,33 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 				return RuntimeSemanticPlanDocument{}, nil, false
 			}
 			target, ok := compileRuntimeSingletonValidationTarget(m, catalog, obligation, surface.OperationKind, variantID)
+			if !ok && matchedReview != nil && reusedValidationTargetAdmissible(m, catalog, surface.OperationKind, variantID, sourceTarget) {
+				target = sourceTarget.Normalized()
+				ok = true
+			}
+			var reusedTargetManifestHash, reusedTargetDocHash string
+			if !ok && matchedReview == nil && !hasInputReviewBinding && len(precedingHistory) > 0 {
+				requirementHash := ""
+				if obligation.ValidationProofRequirement != nil {
+					requirementHash = StableRuntimeValidationProofRequirementHash(*obligation.ValidationProofRequirement)
+				}
+				srcTarget, srcManifest, srcDoc, found := findCommittedValidationProofTarget(
+					precedingHistory,
+					obligation.CoverageWorkItemID,
+					declarationRef,
+					surface.OwnerModuleID,
+					surface.OperationKind,
+					variantID,
+					surface.ID,
+					requirementHash,
+				)
+				if found && reusedValidationTargetAdmissible(m, catalog, surface.OperationKind, variantID, srcTarget) {
+					target = srcTarget.Normalized()
+					reusedTargetManifestHash = srcManifest
+					reusedTargetDocHash = srcDoc
+					ok = true
+				}
+			}
 			if !ok {
 				return RuntimeSemanticPlanDocument{}, nil, false
 			}
@@ -336,6 +400,12 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 					ReusedInputReviewManifestHash: sourceManifestHash,
 					ReusedInputReviewDocumentHash: sourceDocHash,
 					ReusedInputReviewSubjectHash:  matchedReview.SubjectHash,
+				}
+			} else if reusedTargetManifestHash != "" {
+				reusedMeta = &RuntimeSemanticCompiledProofBatch{
+					Rule:                     RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget,
+					ReusedTargetManifestHash: reusedTargetManifestHash,
+					ReusedTargetDocumentHash: reusedTargetDocHash,
 				}
 			}
 			candidates = append(candidates, proposal)
@@ -397,18 +467,67 @@ func findCompiledProofBatchSourceGeneration(
 	return RuntimeSemanticPlanningGeneration{}, false
 }
 
+func reusedValidationTargetAdmissible(
+	m RuntimeSemanticPlanManifest,
+	catalog RuntimeOperationAdmissibility,
+	kind string,
+	variantID string,
+	target RuntimeOperationTargetAuthorization,
+) bool {
+	target = target.Normalized()
+	if err := validateRuntimeSemanticProposalTarget(target); err != nil {
+		return false
+	}
+	if !compiledProofBatchManifestAllowsTargetPolicy(m.AllowedTargetPolicies, target.Policy) {
+		return false
+	}
+	allowed, selectorRefs, _, _, err := runtimeOperationAdmissibilityAllowsTargetPolicyNormalized(catalog, kind, variantID, target.Policy)
+	if err != nil || !allowed {
+		return false
+	}
+	switch target.Policy {
+	case RuntimeOperationTargetPolicyExactTarget:
+		if len(target.ExactTargetRefs) == 0 {
+			return false
+		}
+		for _, ref := range target.ExactTargetRefs {
+			if !containsString(catalog.TargetRefs, ref) {
+				return false
+			}
+		}
+		return true
+	case RuntimeOperationTargetPolicyExistingOwnerScope:
+		if len(target.OwnerSelectorRefs)+len(target.OwnerScopeTargetRefs) == 0 {
+			return false
+		}
+		for _, sel := range target.OwnerSelectorRefs {
+			if !containsString(selectorRefs, sel) {
+				return false
+			}
+		}
+		for _, ref := range target.OwnerScopeTargetRefs {
+			if !containsString(catalog.TargetRefs, ref) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func findCommittedConsistentValidationInputReview(
 	history []RuntimeSemanticPlanningGeneration,
 	coverageID common.CoverageWorkItemID,
 	declarationRef string,
 	requirementHash string,
 	subjectHash string,
-) (*RuntimeValidationInputReview, string, string, bool) {
+) (*RuntimeValidationInputReview, string, string, RuntimeOperationTargetAuthorization, bool) {
 	if coverageID == "" || declarationRef == "" || requirementHash == "" || subjectHash == "" {
-		return nil, "", "", false
+		return nil, "", "", RuntimeOperationTargetAuthorization{}, false
 	}
-	for _, generation := range history {
-		snap := generation.Snapshot
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		snap := history[idx].Snapshot
 		if snap.Manifest == nil || snap.Phase == RuntimeSemanticPlanningRequired || snap.Phase == RuntimeSemanticPlanningFailed {
 			continue
 		}
@@ -450,11 +569,114 @@ func findCommittedConsistentValidationInputReview(
 					continue
 				}
 				cloned := proposal.ValidationInputReview.Clone()
-				return &cloned, snap.Manifest.Hash, docHash, true
+				return &cloned, snap.Manifest.Hash, docHash, proposal.Target.Normalized(), true
 			}
 		}
 	}
-	return nil, "", "", false
+	return nil, "", "", RuntimeOperationTargetAuthorization{}, false
+}
+
+func findCommittedValidationProofTarget(
+	history []RuntimeSemanticPlanningGeneration,
+	coverageID common.CoverageWorkItemID,
+	declarationRef string,
+	ownerModuleID string,
+	operationKind string,
+	variantID string,
+	validationRecipeID string,
+	requirementHash string,
+) (RuntimeOperationTargetAuthorization, string, string, bool) {
+	if coverageID == "" || declarationRef == "" || ownerModuleID == "" || operationKind == "" || validationRecipeID == "" {
+		return RuntimeOperationTargetAuthorization{}, "", "", false
+	}
+	requirementHash = strings.TrimSpace(requirementHash)
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		snap := history[idx].Snapshot
+		if snap.Manifest == nil || snap.Phase == RuntimeSemanticPlanningRequired || snap.Phase == RuntimeSemanticPlanningFailed {
+			continue
+		}
+		var histRequirementHash string
+		histObligationFound := false
+		for _, histObligation := range snap.Manifest.ProofObligations {
+			if histObligation.CoverageWorkItemID == coverageID && RuntimeSemanticCurrentDeclarationRef(histObligation) == declarationRef {
+				histObligationFound = true
+				if histObligation.ValidationProofRequirement != nil {
+					histRequirementHash = StableRuntimeValidationProofRequirementHash(*histObligation.ValidationProofRequirement)
+				}
+				break
+			}
+		}
+		if !histObligationFound || histRequirementHash != requirementHash {
+			continue
+		}
+		if requirementHash != "" && historicalValidationBindingHasMismatchedRequirementHash(snap.Manifest.OwnerCatalogs, ownerModuleID, operationKind, validationRecipeID, coverageID, declarationRef, requirementHash) {
+			continue
+		}
+		compiledBatchIDs := make(map[string]struct{}, len(snap.CompiledProofBatches))
+		for _, compiled := range snap.CompiledProofBatches {
+			compiledBatchIDs[compiled.BatchID] = struct{}{}
+		}
+		for _, doc := range snap.BatchDocuments {
+			if _, isCompiled := compiledBatchIDs[doc.BatchID]; isCompiled {
+				continue
+			}
+			batch, batchFound := runtimeSemanticPlanningBatch(snap.Batches, doc.BatchID)
+			if !batchFound ||
+				batch.State == RuntimeSemanticPlanBatchPending ||
+				batch.State == RuntimeSemanticPlanBatchRequesting ||
+				batch.State == RuntimeSemanticPlanBatchFailed {
+				continue
+			}
+			docHash := StableRuntimeSemanticPlanDocumentHash(doc)
+			if batch.DocumentHash != docHash {
+				continue
+			}
+			for _, proposal := range doc.Proposals {
+				proposal = proposal.Normalized()
+				if proposal.CoverageWorkItemID != coverageID ||
+					proposal.DeclarationRef != declarationRef ||
+					proposal.OwnerModuleID != ownerModuleID ||
+					proposal.OperationKind != operationKind ||
+					proposal.OperationVariantID != variantID ||
+					proposal.ValidationRecipeID != validationRecipeID ||
+					proposal.ValidationInputReview != nil {
+					continue
+				}
+				return proposal.Target.Normalized(), snap.Manifest.Hash, docHash, true
+			}
+		}
+	}
+	return RuntimeOperationTargetAuthorization{}, "", "", false
+}
+
+func historicalValidationBindingHasMismatchedRequirementHash(
+	catalogs []RuntimeOperationAdmissibility,
+	ownerModuleID string,
+	operationKind string,
+	validationRecipeID string,
+	coverageID common.CoverageWorkItemID,
+	declarationRef string,
+	requirementHash string,
+) bool {
+	for _, catalog := range catalogs {
+		if catalog.OwnerModuleID != ownerModuleID {
+			continue
+		}
+		for _, surface := range catalog.ValidationSurfaces {
+			if surface.ID != validationRecipeID || surface.OperationKind != operationKind {
+				continue
+			}
+			for _, binding := range surface.ProofRequirementBindings {
+				if binding.CoverageWorkItemID != coverageID || binding.DeclarationRef != declarationRef {
+					continue
+				}
+				if strings.TrimSpace(binding.RequirementHash) != "" && strings.TrimSpace(binding.RequirementHash) != requirementHash {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func compiledProofBatchManifestAllowsTargetPolicy(allowed []RuntimeOperationTargetPolicy, want RuntimeOperationTargetPolicy) bool {

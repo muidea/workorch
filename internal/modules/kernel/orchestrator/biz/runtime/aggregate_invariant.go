@@ -618,6 +618,36 @@ func sameRuntimeStrings(left, right []string) bool {
 
 func validateRuntimeCandidateAttemptSessionBindings(attempts []runtimecontract.RuntimeCandidateAttemptRecord, sessions []runtimecontract.RuntimeCandidateRequestSession) error {
 	for _, attempt := range attempts {
+		if attempt.CompiledValidation != nil {
+			if attempt.Attempt != 0 || strings.TrimSpace(attempt.LogicalRequestID) != "" || attempt.Transaction.State != runtimecontract.ConvergenceStateNeedValidation {
+				return fmt.Errorf("compiled runtime validation attempt has invalid attempt or request identity")
+			}
+			if err := attempt.CompiledValidation.Validate(); err != nil {
+				return fmt.Errorf("compiled runtime validation attempt: %w", err)
+			}
+			if attempt.CompiledValidation.ManifestHash != attempt.ManifestHash {
+				return fmt.Errorf("compiled runtime validation attempt manifest hash mismatch")
+			}
+			manifest := attempt.CompiledValidation.CandidateManifest.Clone()
+			if err := runtimecontract.ValidateRuntimeCandidateContractManifestRawCanonical(manifest); err != nil {
+				return fmt.Errorf("compiled runtime validation manifest is not raw-canonical: %w", err)
+			}
+			if attempt.Proposal != nil {
+				if attempt.CompiledValidation.CandidateHash != runtimecontract.StableRuntimeCandidateHash(*attempt.Proposal) {
+					return fmt.Errorf("compiled runtime validation proposal hash mismatch")
+				}
+				if err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(manifest, *attempt.Proposal); err != nil {
+					return fmt.Errorf("compiled runtime validation proposal does not match manifest: %w", err)
+				}
+			}
+			if attempt.Failure != nil && runtimecontract.RuntimeCandidateFailureDiagnosticRequiresWireRule(attempt.Failure.Class, attempt.Failure.Diagnostic) {
+				return fmt.Errorf("compiled runtime validation attempt cannot carry rule-selected wire schema diagnostic")
+			}
+			if attempt.Failure != nil && attempt.Failure.Diagnostic != nil && attempt.Failure.Diagnostic.WireRule != nil {
+				return fmt.Errorf("compiled runtime validation attempt cannot carry wire rule diagnostic")
+			}
+			continue
+		}
 		matched := false
 		for _, session := range sessions {
 			if session.LogicalRequestID != attempt.LogicalRequestID {

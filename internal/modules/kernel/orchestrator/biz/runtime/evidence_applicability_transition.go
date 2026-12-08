@@ -19,15 +19,30 @@ func (event RuntimeInternalEvent) validateEvidenceApplicabilityEnvelope() error 
 		return nil
 	}
 	payload := *event.Authority
-	observation := payload.EvidenceApplicability
-	payload.EvidenceApplicability = nil
+	batch := payload.EvidenceApplicabilityBatch
+	payload.EvidenceApplicabilityBatch = nil
 	if event.Kind == RuntimeInternalEventEvidenceApplicabilityObserved {
-		if observation == nil || !runtimecontract.RuntimeRawEqual(payload, RuntimeInternalAuthorityPayload{}) {
-			return fmt.Errorf("%w: evidence applicability accepts exactly one owner observation", common.ErrInvalidArgument)
+		if len(batch) == 0 || !runtimecontract.RuntimeRawEqual(payload, RuntimeInternalAuthorityPayload{}) {
+			return fmt.Errorf("%w: evidence applicability requires a non-empty owner observation batch", common.ErrInvalidArgument)
 		}
-		return observation.ValidateRaw()
+		seenReq := make(map[string]struct{}, len(batch))
+		seenSource := make(map[common.EvidenceRecordID]struct{}, len(batch))
+		for _, observation := range batch {
+			if err := observation.ValidateRaw(); err != nil {
+				return err
+			}
+			if _, dup := seenReq[observation.Request.RequestID]; dup {
+				return fmt.Errorf("%w: applicability batch repeats RequestID %q", common.ErrInvalidArgument, observation.Request.RequestID)
+			}
+			if _, dup := seenSource[observation.Request.SourceEvidenceID]; dup {
+				return fmt.Errorf("%w: applicability batch repeats SourceEvidenceID %q", common.ErrInvalidArgument, observation.Request.SourceEvidenceID)
+			}
+			seenReq[observation.Request.RequestID] = struct{}{}
+			seenSource[observation.Request.SourceEvidenceID] = struct{}{}
+		}
+		return nil
 	}
-	if observation != nil {
+	if len(batch) > 0 {
 		return fmt.Errorf("%w: unrelated private event cannot carry applicability observation", common.ErrInvalidArgument)
 	}
 	return nil
@@ -67,40 +82,75 @@ func evidenceApplicabilityObservationChangesSemanticSet(
 	return runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(beforePool, before) != runtimecontract.StableRuntimeEvidenceApplicabilitySemanticHash(afterPool, after)
 }
 
+func firstSemanticChangingApplicabilityRequest(
+	before []runtimecontract.RuntimeEvidenceApplicabilityObservation,
+	afterPool []runtimecontract.RuntimeOwnerRevisionSetPoolEntry,
+	added []runtimecontract.RuntimeEvidenceApplicabilityObservation,
+) (runtimecontract.RuntimeEvidenceApplicabilityRequest, bool) {
+	running := slices.Clone(before)
+	for _, item := range added {
+		if evidenceApplicabilityObservationChangesSemanticSet(afterPool, running, afterPool, item) {
+			return item.Request, true
+		}
+		running = append(running, item)
+	}
+	return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, false
+}
+
 func validateEvidenceApplicabilityObservationTransition(previous, next RuntimeAggregate) error {
+	before, after := previous.Facts.EvidenceApplicabilityObservations, next.Facts.EvidenceApplicabilityObservations
+	if len(after) < len(before) {
+		return fmt.Errorf("%w: applicability observations are append-only facts", common.ErrConflict)
+	}
+	addedCount := len(after) - len(before)
 	beforePool, afterPool := previous.Facts.EvidenceApplicabilityDependencyPool, next.Facts.EvidenceApplicabilityDependencyPool
-	if len(afterPool) < len(beforePool) || len(afterPool) > len(beforePool)+1 {
+	if len(afterPool) < len(beforePool) || len(afterPool) > len(beforePool)+addedCount {
 		return fmt.Errorf("%w: applicability dependency pool is append-only single-CAS", common.ErrConflict)
 	}
 	if len(beforePool) > 0 && !runtimecontract.RuntimeRawEqual(beforePool, afterPool[:len(beforePool)]) {
 		return fmt.Errorf("%w: original applicability dependency pool entry cannot be rewritten", common.ErrConflict)
 	}
-	before, after := previous.Facts.EvidenceApplicabilityObservations, next.Facts.EvidenceApplicabilityObservations
-	if len(after) < len(before) || len(after) > len(before)+1 {
-		return fmt.Errorf("%w: applicability observations are append-only single-CAS facts", common.ErrConflict)
-	}
-	if len(after) == len(before) && len(afterPool) != len(beforePool) {
+	if addedCount == 0 && len(afterPool) != len(beforePool) {
 		return fmt.Errorf("%w: applicability dependency pool cannot grow without an observation", common.ErrConflict)
 	}
 	if len(before) > 0 && !runtimecontract.RuntimeRawEqual(before, after[:len(before)]) {
 		return fmt.Errorf("%w: original applicability observation cannot be rewritten", common.ErrConflict)
 	}
-	if len(after) == len(before)+1 {
-		added := after[len(before)]
-		if added.Missing && len(afterPool) != len(beforePool) {
-			return fmt.Errorf("%w: missing applicability observation cannot append to pool", common.ErrConflict)
-		}
-		if !added.Missing && len(afterPool) == len(beforePool)+1 && (added.DependenciesPoolIndex == nil || *added.DependenciesPoolIndex != len(beforePool)) {
-			return fmt.Errorf("%w: new applicability pool entry must be referenced by the added observation", common.ErrConflict)
-		}
-		if previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) || previous.ActiveDispatch != nil ||
-			added.Request.IssuedAtStateRevision != previous.StateRevision || added.RecordedAtStateRevision != next.StateRevision || added.Request.EvidenceRevision != previous.Facts.EvidenceRevision {
+	if addedCount > 0 {
+		added := after[len(before):]
+		if previous.Termination != nil || previous.TerminalMaterialSeal != nil || isTerminalConvergenceState(previous.Decision.State) || previous.ActiveDispatch != nil {
 			return fmt.Errorf("%w: applicability observation crossed its original authority window", common.ErrConflict)
 		}
 		if runtimeApplicabilityHasUnsettledProvider(previous) {
 			return fmt.Errorf("%w: applicability cannot retire unsettled provider responsibility", common.ErrConflict)
 		}
-		if added.Request.PurposeRef == runtimecontract.RuntimeHistoricalEffectProofV1 {
+		seenSource := make(map[common.EvidenceRecordID]struct{}, addedCount)
+		referencedNewPool := make(map[int]bool)
+		allHistorical := added[0].Request.PurposeRef == runtimecontract.RuntimeHistoricalEffectProofV1
+		for _, item := range added {
+			if item.Request.IssuedAtStateRevision != previous.StateRevision || item.RecordedAtStateRevision != next.StateRevision || item.Request.EvidenceRevision != previous.Facts.EvidenceRevision {
+				return fmt.Errorf("%w: applicability observation crossed its original authority window", common.ErrConflict)
+			}
+			if _, dup := seenSource[item.Request.SourceEvidenceID]; dup {
+				return fmt.Errorf("%w: applicability batch repeats SourceEvidenceID", common.ErrConflict)
+			}
+			seenSource[item.Request.SourceEvidenceID] = struct{}{}
+			if (item.Request.PurposeRef == runtimecontract.RuntimeHistoricalEffectProofV1) != allHistorical {
+				return fmt.Errorf("%w: applicability batch cannot mix historical and ordinary observations", common.ErrConflict)
+			}
+			if !item.Missing && item.DependenciesPoolIndex != nil && *item.DependenciesPoolIndex >= len(beforePool) {
+				if *item.DependenciesPoolIndex >= len(afterPool) {
+					return fmt.Errorf("%w: new applicability pool index out of range", common.ErrConflict)
+				}
+				referencedNewPool[*item.DependenciesPoolIndex] = true
+			}
+		}
+		for idx := len(beforePool); idx < len(afterPool); idx++ {
+			if !referencedNewPool[idx] {
+				return fmt.Errorf("%w: new applicability pool entry must be referenced by an added observation", common.ErrConflict)
+			}
+		}
+		if allHistorical {
 			expected := snapshotRuntimeAggregateWithSharedHistory(previous)
 			expected.StateRevision = next.StateRevision
 			expected.Facts.EvidenceApplicabilityDependencyPool = runtimecontract.CloneRuntimeOwnerRevisionSetPool(afterPool)
@@ -108,16 +158,17 @@ func validateEvidenceApplicabilityObservationTransition(previous, next RuntimeAg
 			if !runtimecontract.RuntimeRawEqual(expected, next) {
 				return fmt.Errorf("%w: historical audit can only append its original observation", common.ErrConflict)
 			}
+			return nil
 		}
 		// Historical effect audit observations are ignored by StableRuntimeEvidenceApplicabilitySemanticHash,
 		// so only non-historical observations can alter the semantic applicability hash.
-		if evidenceApplicabilityObservationChangesSemanticSet(beforePool, before, afterPool, added) {
+		if changeReq, changed := firstSemanticChangingApplicabilityRequest(before, afterPool, added); changed {
 			expected := RuntimeAggregate{
 				CandidateAttempts:        slices.Clone(previous.CandidateAttempts),
 				CandidateRequestSessions: slices.Clone(previous.CandidateRequestSessions),
 			}
 			transaction := previous.Decision.AuthorityTransaction()
-			retireUnsealedCandidateForApplicability(&expected, transaction, added.Request)
+			retireUnsealedCandidateForApplicability(&expected, transaction, changeReq)
 			if len(next.CandidateAttempts) != len(expected.CandidateAttempts) || len(next.CandidateRequestSessions) != len(expected.CandidateRequestSessions) {
 				return fmt.Errorf("%w: applicability retirement cannot add or discard candidate history", common.ErrConflict)
 			}
@@ -185,45 +236,50 @@ func compileRuntimeEvidenceApplicabilitySource(aggregate RuntimeAggregate, evide
 	return request, source, nil
 }
 
+type RuntimeEvidenceApplicabilityReadItem struct {
+	Request runtimecontract.RuntimeEvidenceApplicabilityRequest
+	Source  RuntimeOperationReadSource
+}
+
 // Only complete cold/owner-local gates may enter this pure continuation.
-func compileRuntimeEvidenceApplicabilityRead(aggregate RuntimeAggregate) (runtimecontract.RuntimeEvidenceApplicabilityRequest, RuntimeOperationReadSource, bool, error) {
+func compileRuntimeEvidenceApplicabilityReads(aggregate RuntimeAggregate) ([]RuntimeEvidenceApplicabilityReadItem, error) {
 	if aggregate.ActiveDispatch != nil || aggregate.Termination != nil || aggregate.TerminalMaterialSeal != nil || isTerminalConvergenceState(aggregate.Decision.State) {
-		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, nil
+		return nil, nil
 	}
 	if runtimeApplicabilityHasUnsettledProvider(aggregate) {
-		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, nil
+		return nil, nil
 	}
 	if RuntimeImplementationWorkPurposePending(aggregate) {
-		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, nil
+		return nil, nil
 	}
+	var items []RuntimeEvidenceApplicabilityReadItem
 	for _, fact := range aggregate.Facts.Evidence.Accepted {
 		if fact.ApplicabilityDependencies == nil || runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) {
 			continue
 		}
-		observed := false
-		sourceHash := ""
-		for _, observation := range aggregate.Facts.EvidenceApplicabilityObservations {
-			if observation.Request.SourceEvidenceID != fact.ID || observation.Request.EvidenceRevision != aggregate.Facts.EvidenceRevision || observation.Request.ReconciliationRequestHash != aggregate.Reconciliation.RequestHash {
-				continue
-			}
-			if sourceHash == "" {
-				sourceHash = runtimecontract.StableRuntimeEvidenceFactHash(fact)
-			}
-			if observation.Request.SourceEvidenceHash == sourceHash {
-				observed = true
-				break
-			}
-		}
-		if observed || runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision) {
+		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.ResourceMutationEvidenceRevision, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
+			runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision) {
 			continue
 		}
 		if !runtimeApplicabilityEvidenceAttributable(aggregate.Facts, fact, aggregate.CoverageProofLineage) {
 			continue
 		}
 		request, source, err := compileRuntimeEvidenceApplicabilitySource(aggregate, fact.ID)
-		return request, source, err == nil, err
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, RuntimeEvidenceApplicabilityReadItem{Request: request, Source: source})
 	}
-	return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, nil
+	return items, nil
+}
+
+// Only complete cold/owner-local gates may enter this pure continuation.
+func compileRuntimeEvidenceApplicabilityRead(aggregate RuntimeAggregate) (runtimecontract.RuntimeEvidenceApplicabilityRequest, RuntimeOperationReadSource, bool, error) {
+	items, err := compileRuntimeEvidenceApplicabilityReads(aggregate)
+	if err != nil || len(items) == 0 {
+		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, err
+	}
+	return items[0].Request, items[0].Source, true, nil
 }
 
 // Only complete cold/owner-local gates may consume this request-only result.
@@ -237,13 +293,13 @@ func runtimeApplicabilityEvidenceAttributable(facts runtimecontract.RuntimeFacts
 }
 
 // A current-focus proof cannot close the Run while another current binding's
-// versioned source still awaits this evidence revision. This is a facts-only
-// reducer fence; aggregate admission and the query planner additionally bind
-// the exact Resume/reconciliation generation.
+// versioned source still awaits a fresh observation since ResourceMutationEvidenceRevision.
+// This is a facts-only reducer fence; aggregate admission and the query planner
+// additionally bind the exact Resume/reconciliation generation.
 func runtimeApplicabilityRevisionPending(facts runtimecontract.RuntimeFacts, lineage []runtimecontract.RuntimeCoverageProofLineage) bool {
 	for _, fact := range facts.Evidence.Accepted {
 		if fact.ApplicabilityDependencies != nil && !runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) &&
-			!runtimecontract.RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) &&
+			!runtimecontract.RuntimeEvidenceHasObservedApplicabilitySince(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision) &&
 			!runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) &&
 			runtimeApplicabilityEvidenceAttributable(facts, fact, lineage) {
 			return true
@@ -258,7 +314,7 @@ func runtimeApplicabilityRevisionPending(facts runtimecontract.RuntimeFacts, lin
 func runtimeApplicabilityGenerationPending(facts runtimecontract.RuntimeFacts, lineage []runtimecontract.RuntimeCoverageProofLineage, reconciliationRequestHash string) bool {
 	for _, fact := range facts.Evidence.Accepted {
 		if fact.ApplicabilityDependencies != nil && !runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) &&
-			!runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision, reconciliationRequestHash) &&
+			!runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision, reconciliationRequestHash) &&
 			!runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) &&
 			runtimeApplicabilityEvidenceAttributable(facts, fact, lineage) {
 			return true
@@ -283,9 +339,9 @@ func runtimeApplicabilityPrerequisiteDecision(base runtimecontract.RuntimeDecisi
 		generation := ""
 		if lineage != nil {
 			generation = lineage.Reconciliation.RequestHash
-			fresh = runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision, generation)
+			fresh = runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision, generation)
 		} else {
-			fresh = runtimecontract.RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision)
+			fresh = runtimecontract.RuntimeEvidenceHasObservedApplicabilitySince(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision)
 		}
 		if fresh || runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
 			continue
@@ -343,18 +399,39 @@ func validateRuntimeApplicabilityPrerequisiteProjection(aggregate RuntimeAggrega
 	return nil
 }
 
-// The owner-private transaction retains the observation (interning CurrentDependencies
-// into the append-only dependency pool) and invalidates only the exact source CWI's
-// existing credit. It cannot manufacture another receipt, erase effect/unknown/budget
-// responsibility or reopen a delivered terminal.
-func (c *authorityComponent) recordEvidenceApplicability(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, observation runtimecontract.RuntimeEvidenceApplicabilityEventObservation) (RuntimeAggregate, error) {
+// The owner-private transaction retains the observation batch (interning
+// CurrentDependencies into the append-only dependency pool) in one CAS and
+// invalidates only the affected CWIs' existing credit. It cannot manufacture
+// another receipt, erase effect/unknown/budget responsibility, or reopen a
+// delivered terminal.
+func (c *authorityComponent) recordEvidenceApplicability(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, observations []runtimecontract.RuntimeEvidenceApplicabilityEventObservation) (RuntimeAggregate, error) {
+	if len(observations) == 0 {
+		return RuntimeAggregate{}, fmt.Errorf("%w: applicability observation batch cannot be empty", common.ErrInvalidArgument)
+	}
+	seenReq := make(map[string]struct{}, len(observations))
+	seenSource := make(map[common.EvidenceRecordID]struct{}, len(observations))
+	for _, observation := range observations {
+		if _, dup := seenReq[observation.Request.RequestID]; dup {
+			return RuntimeAggregate{}, fmt.Errorf("%w: applicability batch repeats RequestID %q", common.ErrInvalidArgument, observation.Request.RequestID)
+		}
+		if _, dup := seenSource[observation.Request.SourceEvidenceID]; dup {
+			return RuntimeAggregate{}, fmt.Errorf("%w: applicability batch repeats SourceEvidenceID %q", common.ErrInvalidArgument, observation.Request.SourceEvidenceID)
+		}
+		seenReq[observation.Request.RequestID] = struct{}{}
+		seenSource[observation.Request.SourceEvidenceID] = struct{}{}
+	}
 	aggregate, err := c.load(ctx, workspaceID, runID)
 	if err != nil {
 		return RuntimeAggregate{}, err
 	}
 
+	existingByReqID := make(map[string]runtimecontract.RuntimeEvidenceApplicabilityObservation, len(aggregate.Facts.EvidenceApplicabilityObservations))
 	for _, existing := range aggregate.Facts.EvidenceApplicabilityObservations {
-		if existing.Request.RequestID == observation.Request.RequestID {
+		existingByReqID[existing.Request.RequestID] = existing
+	}
+	matchedCount := 0
+	for _, observation := range observations {
+		if existing, ok := existingByReqID[observation.Request.RequestID]; ok {
 			existingDeps, resolveErr := runtimecontract.ResolveRuntimeEvidenceApplicabilityDependencies(aggregate.Facts.EvidenceApplicabilityDependencyPool, existing)
 			if resolveErr != nil ||
 				existing.Request != observation.Request ||
@@ -363,46 +440,66 @@ func (c *authorityComponent) recordEvidenceApplicability(ctx context.Context, wo
 				!runtimecontract.RuntimeRawEqual(existingDeps, observation.CurrentDependencies) {
 				return RuntimeAggregate{}, fmt.Errorf("%w: duplicate applicability result changed body", common.ErrConflict)
 			}
-			return aggregate, nil
+			matchedCount++
 		}
+	}
+	if matchedCount == len(observations) {
+		return aggregate, nil
+	}
+	if matchedCount > 0 {
+		return RuntimeAggregate{}, fmt.Errorf("%w: partial duplicate applicability batch", common.ErrConflict)
 	}
 	if aggregate.Termination != nil || aggregate.TerminalMaterialSeal != nil || isTerminalConvergenceState(aggregate.Decision.State) || aggregate.ActiveDispatch != nil ||
-		runtimeApplicabilityHasUnsettledProvider(aggregate) ||
-		observation.Request.IssuedAtStateRevision != aggregate.StateRevision || observation.Request.EvidenceRevision != aggregate.Facts.EvidenceRevision {
+		runtimeApplicabilityHasUnsettledProvider(aggregate) {
 		return RuntimeAggregate{}, fmt.Errorf("%w: applicability observation has stale authority window", common.ErrConflict)
 	}
-	// The complete owner gate above admitted this unchanged image. Reuse its
-	// private continuation; independent callers still enter the public gate.
-	expected, err := compileRuntimeEvidenceApplicabilityRequest(aggregate, observation.Request.SourceEvidenceID)
-	if err != nil || !runtimecontract.RuntimeRawEqual(expected, observation.Request) {
-		return RuntimeAggregate{}, fmt.Errorf("%w: applicability request does not match original source: %v", common.ErrConflict, err)
-	}
-	if len(aggregate.Facts.EvidenceApplicabilityObservations) >= runtimecontract.RuntimeEvidenceApplicabilityObservationLimit {
+	if len(aggregate.Facts.EvidenceApplicabilityObservations)+len(observations) > runtimecontract.RuntimeEvidenceApplicabilityObservationLimit {
 		return RuntimeAggregate{}, fmt.Errorf("%w: applicability observation ledger exhausted", common.ErrConflict)
 	}
-	beforePool := runtimecontract.CloneRuntimeOwnerRevisionSetPool(aggregate.Facts.EvidenceApplicabilityDependencyPool)
 	beforeObs := runtimecontract.CloneRuntimeEvidenceApplicabilityObservations(aggregate.Facts.EvidenceApplicabilityObservations)
-	persistedObs, err := runtimecontract.AppendRuntimeEvidenceApplicabilityObservation(&aggregate.Facts, observation)
-	if err != nil {
-		return RuntimeAggregate{}, err
-	}
-	if err := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(persistedObs, aggregate.Facts, aggregate.OperationReceipts); err != nil {
-		return RuntimeAggregate{}, err
-	}
 	expectedRevision := aggregate.StateRevision
 	previousTransaction := aggregate.Decision.AuthorityTransaction()
-	if persistedObs.Request.PurposeRef != runtimecontract.RuntimeHistoricalEffectProofV1 {
-		if evidenceApplicabilityObservationChangesSemanticSet(beforePool, beforeObs, aggregate.Facts.EvidenceApplicabilityDependencyPool, persistedObs) {
-			retireUnsealedCandidateForApplicability(&aggregate, previousTransaction, persistedObs.Request)
+	persistedBatch := make([]runtimecontract.RuntimeEvidenceApplicabilityObservation, 0, len(observations))
+	for _, observation := range observations {
+		if observation.Request.IssuedAtStateRevision != expectedRevision || observation.Request.EvidenceRevision != aggregate.Facts.EvidenceRevision {
+			return RuntimeAggregate{}, fmt.Errorf("%w: applicability observation has stale authority window", common.ErrConflict)
+		}
+		// The complete owner gate above admitted this unchanged image. Reuse its
+		// private continuation; independent callers still enter the public gate.
+		expected, reqErr := compileRuntimeEvidenceApplicabilityRequest(aggregate, observation.Request.SourceEvidenceID)
+		if reqErr != nil || !runtimecontract.RuntimeRawEqual(expected, observation.Request) {
+			return RuntimeAggregate{}, fmt.Errorf("%w: applicability request does not match original source: %v", common.ErrConflict, reqErr)
+		}
+		persistedObs, appendErr := runtimecontract.AppendRuntimeEvidenceApplicabilityObservation(&aggregate.Facts, observation)
+		if appendErr != nil {
+			return RuntimeAggregate{}, appendErr
+		}
+		if validateErr := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(persistedObs, aggregate.Facts, aggregate.OperationReceipts); validateErr != nil {
+			return RuntimeAggregate{}, validateErr
+		}
+		persistedBatch = append(persistedBatch, persistedObs)
+	}
+	allHistorical := true
+	anyHistorical := false
+	persistedFacts := make([]runtimecontract.EvidenceFact, len(persistedBatch))
+	for i, persistedObs := range persistedBatch {
+		isHist := persistedObs.Request.PurposeRef == runtimecontract.RuntimeHistoricalEffectProofV1
+		allHistorical = allHistorical && isHist
+		anyHistorical = anyHistorical || isHist
+		for _, value := range aggregate.Facts.Evidence.Accepted {
+			if value.ID == persistedObs.Request.SourceEvidenceID {
+				persistedFacts[i] = value
+				break
+			}
+		}
+		if runtimecontract.RuntimeEvidenceIsHistoricalEffect(persistedFacts[i]) != isHist {
+			return RuntimeAggregate{}, fmt.Errorf("%w: applicability historical flag mismatch", common.ErrConflict)
 		}
 	}
-	var fact runtimecontract.EvidenceFact
-	for _, value := range aggregate.Facts.Evidence.Accepted {
-		if value.ID == persistedObs.Request.SourceEvidenceID {
-			fact = value
-		}
+	if anyHistorical && !allHistorical {
+		return RuntimeAggregate{}, fmt.Errorf("%w: applicability batch cannot mix historical and ordinary observations", common.ErrConflict)
 	}
-	if runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) {
+	if allHistorical {
 		// Audit-only facts must not re-run focus advancement or decision sealing:
 		// even an otherwise equivalent reduction increments the action attempt,
 		// which would strand an ordinary request on its original transaction.
@@ -412,11 +509,25 @@ func (c *authorityComponent) recordEvidenceApplicability(ctx context.Context, wo
 		}
 		return aggregate, nil
 	}
-	if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision) {
-		var triggers []runtimeCWIReopenTrigger
-		for _, coverageID := range fact.CoverageWorkItemIDs {
-			triggers = append(triggers, runtimeCWIReopenTrigger{CoverageWorkItemID: coverageID, TriggerRef: observation.Request.RequestID, Reason: "owner dependency observation no longer matches original evidence applicability"})
+	if changeReq, changed := firstSemanticChangingApplicabilityRequest(beforeObs, aggregate.Facts.EvidenceApplicabilityDependencyPool, persistedBatch); changed {
+		retireUnsealedCandidateForApplicability(&aggregate, previousTransaction, changeReq)
+	}
+	var triggers []runtimeCWIReopenTrigger
+	seenTrigger := make(map[string]struct{})
+	for i, persistedObs := range persistedBatch {
+		fact := persistedFacts[i]
+		if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.EvidenceRevision) {
+			for _, coverageID := range fact.CoverageWorkItemIDs {
+				key := string(coverageID) + "\x00" + persistedObs.Request.RequestID
+				if _, ok := seenTrigger[key]; ok {
+					continue
+				}
+				seenTrigger[key] = struct{}{}
+				triggers = append(triggers, runtimeCWIReopenTrigger{CoverageWorkItemID: coverageID, TriggerRef: persistedObs.Request.RequestID, Reason: "owner dependency observation no longer matches original evidence applicability"})
+			}
 		}
+	}
+	if len(triggers) > 0 {
 		if _, err := applyRuntimeCWIReopen(&aggregate, triggers); err != nil {
 			return RuntimeAggregate{}, err
 		}

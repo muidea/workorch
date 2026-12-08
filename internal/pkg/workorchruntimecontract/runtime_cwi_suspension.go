@@ -32,13 +32,14 @@ type RuntimeCWISuspension struct {
 // fresh ordinary proof. This is source evidence in the existing pause, not a
 // second scheduler or task queue. Eligibility retains the Definition order.
 type RuntimeCWISuspendedConsumer struct {
-	RecordedAtStateRevision uint64
-	PredecessorID           common.CoverageWorkItemID
-	ReopenSource            RuntimeCWIReopenLineage
-	ResumeBinding           *RuntimeCWIBindingRef `json:",omitempty"`
-	ResumeAssessmentID      string                `json:",omitempty"`
-	ResumeEvidenceRevision  string                `json:",omitempty"`
-	ResumeObservationCount  int                   `json:",omitempty"`
+	RecordedAtStateRevision                uint64
+	PredecessorID                          common.CoverageWorkItemID
+	ReopenSource                           RuntimeCWIReopenLineage
+	ResumeBinding                          *RuntimeCWIBindingRef `json:",omitempty"`
+	ResumeAssessmentID                     string                `json:",omitempty"`
+	ResumeEvidenceRevision                 string                `json:",omitempty"`
+	ResumeResourceMutationEvidenceRevision string                `json:",omitempty"`
+	ResumeObservationCount                 int                   `json:",omitempty"`
 }
 
 func (s RuntimeCWISuspension) Active() bool { return s.ResumedEvidenceRevision == "" }
@@ -274,14 +275,14 @@ func ValidateRuntimeCWISuspensionSources(facts RuntimeFacts, completed []Runtime
 			}
 			seenSources[key] = true
 			if c.ResumeBinding == nil {
-				if pendingConsumers[c.PredecessorID] || !s.Active() || c.ResumeAssessmentID != "" || c.ResumeEvidenceRevision != "" || c.ResumeObservationCount != 0 {
+				if pendingConsumers[c.PredecessorID] || !s.Active() || c.ResumeAssessmentID != "" || c.ResumeEvidenceRevision != "" || c.ResumeResourceMutationEvidenceRevision != "" || c.ResumeObservationCount != 0 {
 					return fmt.Errorf("runtime CWI suspension dropped ordinary consumer proof")
 				}
 				pendingConsumers[c.PredecessorID] = true
 				currentConsumer = currentConsumer || len(facts.Focus.CoverageWorkItemIDs) == 1 && facts.Focus.CoverageWorkItemIDs[0] == c.PredecessorID
 				continue
 			}
-			if c.ResumeEvidenceRevision == "" || c.ResumeAssessmentID == "" || c.ResumeObservationCount <= 0 || c.ResumeObservationCount > len(facts.EvidenceApplicabilityObservations) || SameRuntimeCWIBindingRef(*c.ResumeBinding, c.ReopenSource.PreviousBindingRef) {
+			if c.ResumeEvidenceRevision == "" || c.ResumeAssessmentID == "" || c.ResumeObservationCount <= 0 || c.ResumeObservationCount > len(facts.EvidenceApplicabilityObservations) || EvidenceRevisionAfter(c.ResumeResourceMutationEvidenceRevision, c.ResumeEvidenceRevision) || SameRuntimeCWIBindingRef(*c.ResumeBinding, c.ReopenSource.PreviousBindingRef) {
 				return fmt.Errorf("runtime CWI suspension resume proof is incomplete or reused")
 			}
 			assessmentFound := false
@@ -307,7 +308,7 @@ func ValidateRuntimeCWISuspensionSources(facts RuntimeFacts, completed []Runtime
 							selected = selected || proof.EvidenceFactID == fact.ID && proof.EvidenceFactHash == StableRuntimeEvidenceFactHash(fact) && proof.CoverageWorkItemID == c.PredecessorID
 						}
 						if selected && fact.ApplicabilityDependencies != nil && fact.Kind == EvidenceKindValidation && containsStringValue(fact.BindingRefs, b.ID) && !EvidenceRevisionAfter(fact.Revision, c.ResumeEvidenceRevision) &&
-							RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations[:c.ResumeObservationCount], c.ResumeEvidenceRevision, facts.EvidenceApplicabilityObservations[c.ResumeObservationCount-1].Request.ReconciliationRequestHash) {
+							RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations[:c.ResumeObservationCount], c.ResumeResourceMutationEvidenceRevision, c.ResumeEvidenceRevision, facts.EvidenceApplicabilityObservations[c.ResumeObservationCount-1].Request.ReconciliationRequestHash) {
 							proofFound = true
 						}
 					}

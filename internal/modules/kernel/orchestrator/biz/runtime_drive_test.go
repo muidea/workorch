@@ -810,13 +810,23 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 	// A reopen does not require a fresh state-change request if the original
 	// effect has exact equivalent-binding lineage. Count only causally justified
 	// original dispatches, rather than assuming every reopen executes all phases.
-	wantProviderCalls := len(state.CompletedDispatches)
 	dispatchRequests := map[string]bool{}
 	bindingActions := map[string]bool{}
+	compiledValidationDispatches := 0
 	for _, dispatch := range state.CompletedDispatches {
 		requestID := ""
+		compiled := false
 		for _, attempt := range state.CandidateAttempts {
 			if attempt.DispatchID == dispatch.ID && attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.Transaction == dispatch.Transaction {
+				if attempt.CompiledValidation != nil {
+					if attempt.LogicalRequestID != "" || compiled {
+						t.Fatal("compiled validation dispatch has non-empty request id or duplicate attempt")
+					}
+					compiled = true
+					compiledValidationDispatches++
+					requestID = "compiled:" + dispatch.ID
+					continue
+				}
 				if requestID != "" {
 					t.Fatal("dispatch has more than one original accepted request")
 				}
@@ -840,6 +850,7 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 			t.Fatal("completed operations request has no ordinary proof phase")
 		}
 	}
+	wantProviderCalls := len(state.CompletedDispatches) - compiledValidationDispatches
 	operationSessions := 0
 	for _, session := range state.CandidateRequestSessions {
 		if session.DocumentKind != runtimecontract.RuntimeProviderDocumentOperations {
@@ -855,8 +866,8 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 		}
 		operationSessions++
 	}
-	if providerCalls != wantProviderCalls || operationSessions != providerCalls {
-		t.Fatalf("provider calls=%d sessions=%d, want %d from original requirements and exact stale/reopen lineage", providerCalls, operationSessions, wantProviderCalls)
+	if compiledValidationDispatches == 0 || providerCalls != wantProviderCalls || operationSessions != providerCalls {
+		t.Fatalf("provider calls=%d sessions=%d compiledValidations=%d, want %d from original requirements and exact stale/reopen lineage", providerCalls, operationSessions, compiledValidationDispatches, wantProviderCalls)
 	}
 	if len(state.Facts.Focus.CoverageWorkItemIDs) != 1 || len(state.Facts.Resources.TargetSnapshots) != 1 {
 		t.Fatal("terminal current focus must retain one exact target snapshot")
@@ -1112,11 +1123,21 @@ func TestRuntimeFileBackedGroundedTargetStateSequenceRestartsAtCommittedBoundari
 				// C4 persists the complete provider document before C5 allocates or
 				// proposes an attempt. A proposal-CAS crash therefore reloads the
 				// same document_complete session and must not ask the provider to
-				// regenerate the candidate. Other boundaries have the same or a
-				// stronger persisted fact to consume.
-				wantProviderCalls := 3
+				// regenerate the candidate. Single-recipe need_validation compiles
+				// deterministically without calling the provider (want 2: state_change
+				// + assessment, plus 1 compiled validation dispatch).
+				wantProviderCalls := 2
 				if providerCalls != wantProviderCalls {
 					t.Fatalf("provider calls=%d, want %d", providerCalls, wantProviderCalls)
+				}
+				compiledValidations := 0
+				for _, attempt := range state.CandidateAttempts {
+					if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledValidation != nil {
+						compiledValidations++
+					}
+				}
+				if compiledValidations != 1 {
+					t.Fatalf("compiled validation attempts=%d, want 1", compiledValidations)
 				}
 				if content, err := os.ReadFile(filepath.Join(deliverable, "implementation.txt")); err != nil || string(content) != "after\n" {
 					t.Fatalf("target durable effect=%q err=%v", content, err)
@@ -1613,7 +1634,7 @@ func TestRuntimeFileBackedWorkspaceScopeExecutesTargetBoundShellOperation(t *tes
 	// replay the Shell operation. One pre-refresh validation request may be
 	// invalidated without an owner receipt, so the proof counts receipts rather
 	// than treating request count as a side-effect count.
-	if err != nil || completed.Terminal == nil || completed.State != runtimecontract.ConvergenceStateComplete || candidateCalls != 3 {
+	if err != nil || completed.Terminal == nil || completed.State != runtimecontract.ConvergenceStateComplete || candidateCalls != 2 {
 		t.Fatalf("target-bound Shell completion=%+v candidateCalls=%d actions=%v err=%v", completed, candidateCalls, candidateActions, err)
 	}
 	content, err := os.ReadFile(filepath.Join(deliverable, "go.sum"))
@@ -1629,6 +1650,15 @@ func TestRuntimeFileBackedWorkspaceScopeExecutesTargetBoundShellOperation(t *tes
 			t.Fatalf("target-bound Shell runtime state=%+v err=%v", persisted, err)
 		}
 		t.Fatalf("target-bound Shell state=%s selection=%+v receipts=%d accepted=%d err=%v", state.Decision.State, state.Facts.Resources.TargetSelection, len(state.OperationReceipts), len(state.Facts.Evidence.Accepted), err)
+	}
+	compiledValidations := 0
+	for _, attempt := range persisted.RuntimeState.CandidateAttempts {
+		if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledValidation != nil {
+			compiledValidations++
+		}
+	}
+	if compiledValidations != 1 {
+		t.Fatalf("target-bound Shell expected 1 compiled validation dispatch, got %d", compiledValidations)
 	}
 	stateChangeCalls := 0
 	for _, action := range candidateActions {
@@ -6179,7 +6209,7 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 		coverageKey := string(command.Decision.Focus.CoverageWorkItemIDs[0])
 		candidateAttempts[coverageKey+"/"+string(action)] = append(candidateAttempts[coverageKey+"/"+string(action)], command.CandidateAttempt)
 		candidate, candidateErr := runtimeFileShellGitCandidate(command)
-		if fourWorkRounds && !checkedWorkBoundary && coverageKey == "cwi-edit" && action == runtimecontract.ConvergenceStateNeedValidation {
+		if fourWorkRounds && !checkedWorkBoundary && coverageKey == "cwi-edit" && action == runtimecontract.ConvergenceStateNeedAssessment {
 			checkedWorkBoundary = true
 			original, err := runs.GetByWorkspaceID(ctx, "ws-v2", "run-v2")
 			if err != nil || original.RuntimeState == nil {
@@ -6188,6 +6218,10 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 			st := original.RuntimeState
 			if workCalls != 4 || len(st.ImplementationWork.Rounds) != 4 {
 				t.Fatal("ordinary validation preceded four effects")
+			}
+			workDispatchIDs := make(map[string]struct{}, len(st.ImplementationWork.Rounds))
+			for _, round := range st.ImplementationWork.Rounds {
+				workDispatchIDs[round.DispatchID] = struct{}{}
 			}
 			for _, row := range st.Facts.Coverage {
 				if row.State == runtimecontract.RuntimeCoverageItemStateSatisfied || row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled || len(row.HistoricalAcceptanceProofs) > 0 {
@@ -6198,7 +6232,7 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 				}
 			}
 			for _, e := range st.Facts.Evidence.Accepted {
-				if e.Validation != nil || e.Kind == runtimecontract.EvidenceKindValidation {
+				if _, fromWork := workDispatchIDs[e.DispatchID]; fromWork && (e.Validation != nil || e.Kind == runtimecontract.EvidenceKindValidation) {
 					t.Fatal("work substituted ordinary proof")
 				}
 			}
@@ -6392,7 +6426,7 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 	if attempts := candidateAttempts["cwi-git/"+string(runtimecontract.ConvergenceStateNeedStateChange)]; len(attempts) != 1 {
 		t.Fatalf("Git sequence did not remain one sealed transaction: %+v", candidateAttempts)
 	}
-	for _, key := range []string{"cwi-file/" + string(runtimecontract.ConvergenceStateNeedStateChange), "cwi-edit/" + string(runtimecontract.ConvergenceStateNeedStateChange), "cwi-edit/" + string(runtimecontract.ConvergenceStateNeedValidation)} {
+	for _, key := range []string{"cwi-file/" + string(runtimecontract.ConvergenceStateNeedStateChange), "cwi-edit/" + string(runtimecontract.ConvergenceStateNeedStateChange)} {
 		want := 1
 		if fourWorkRounds && key == "cwi-edit/"+string(runtimecontract.ConvergenceStateNeedStateChange) {
 			want = 4
@@ -6400,12 +6434,25 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 		if processStage == "resume" && strings.HasPrefix(key, "cwi-file/") {
 			want = 0
 		}
-		if (cut == "after_validation_stale" || cut == "after_acceptance_stale") && key == "cwi-edit/"+string(runtimecontract.ConvergenceStateNeedValidation) {
-			want = 2
-		}
 		if len(candidateAttempts[key]) != want {
-			t.Fatalf("recovery repeated historical effect or ordinary validation: %s=%v", key, candidateAttempts[key])
+			t.Fatalf("recovery repeated historical effect: %s=%v", key, candidateAttempts[key])
 		}
+	}
+	if len(candidateAttempts["cwi-edit/"+string(runtimecontract.ConvergenceStateNeedValidation)]) != 0 {
+		t.Fatalf("deterministic need_validation unexpectedly called LLM: %v", candidateAttempts["cwi-edit/"+string(runtimecontract.ConvergenceStateNeedValidation)])
+	}
+	wantValidations := 1
+	if cut == "after_validation_stale" || cut == "after_acceptance_stale" {
+		wantValidations = 2
+	}
+	observedValidations := 0
+	for _, d := range state.CompletedDispatches {
+		if d.Transaction.State == runtimecontract.ConvergenceStateNeedValidation && len(d.CoverageBindings) > 0 && d.CoverageBindings[0].CoverageWorkItemID == "cwi-edit" {
+			observedValidations++
+		}
+	}
+	if observedValidations != wantValidations {
+		t.Fatalf("recovery repeated or missed ordinary validation dispatches: got=%d want=%d", observedValidations, wantValidations)
 	}
 	for _, receipt := range state.OperationReceipts {
 		if receipt.PrerequisiteStale != nil || receipt.Outcome == runtimecontract.RuntimeOperationOutcomeRejected {
@@ -9873,8 +9920,6 @@ func (r *runtimeTwoFocusCandidateTrace) assertComplete(t *testing.T) {
 		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-2", decision: runtimecontract.ConvergenceStateNeedStateChange, acquisition: true},
 		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-1", decision: runtimecontract.ConvergenceStateNeedStateChange},
 		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-2", decision: runtimecontract.ConvergenceStateNeedStateChange},
-		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-1", decision: runtimecontract.ConvergenceStateNeedValidation},
-		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-2", decision: runtimecontract.ConvergenceStateNeedValidation},
 		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-1", decision: runtimecontract.ConvergenceStateNeedAssessment},
 		{documentKind: runtimecontract.RuntimeProviderDocumentOperations, coverageID: "cwi-2", decision: runtimecontract.ConvergenceStateNeedAssessment},
 	}

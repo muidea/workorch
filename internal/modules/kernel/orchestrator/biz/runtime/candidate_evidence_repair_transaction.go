@@ -1599,12 +1599,37 @@ func confirmedRepairFreshValidationConsumed(aggregate RuntimeAggregate, directiv
 		}
 		original := facts
 		original.EvidenceRevision = observation.Request.EvidenceRevision
+		if runtimecontract.EvidenceRevisionAfter(original.ResourceMutationEvidenceRevision, original.EvidenceRevision) {
+			original.ResourceMutationEvidenceRevision = original.EvidenceRevision
+		}
 		original.EvidenceApplicabilityObservations = facts.EvidenceApplicabilityObservations[:index+1]
 		if repairDirectiveEvidenceSatisfied(original, directive, aggregate.CoverageProofLineage) {
 			return true
 		}
 	}
 	return false
+}
+
+func countOrdinaryRepairValidationManifests(aggregate RuntimeAggregate, dispatch runtimecontract.RuntimeDispatchRecord, closureID string) int {
+	count := 0
+	for _, session := range aggregate.CandidateRequestSessions {
+		manifest := session.CandidateManifest
+		if manifest != nil && session.Transaction == dispatch.Transaction && manifest.Hash == dispatch.CandidateManifestHash &&
+			manifest.RepairClosureID == closureID && manifest.RepairPurpose == "" {
+			count++
+		}
+	}
+	for _, attempt := range aggregate.CandidateAttempts {
+		if attempt.CompiledValidation == nil || attempt.CompiledValidation.CandidateManifest == nil {
+			continue
+		}
+		manifest := attempt.CompiledValidation.CandidateManifest
+		if attempt.DispatchID == dispatch.ID && attempt.Transaction == dispatch.Transaction && manifest.Hash == dispatch.CandidateManifestHash &&
+			manifest.RepairClosureID == closureID && manifest.RepairPurpose == "" {
+			count++
+		}
+	}
+	return count
 }
 
 // History proves consumption of a specific fresh-validation handoff, not new
@@ -1615,14 +1640,7 @@ func confirmedRepairFreshValidationRejected(aggregate RuntimeAggregate, complete
 		if dispatch.State != DispatchStateCommitted || dispatch.Candidate.Validation == nil || dispatch.RepairCommitment != nil {
 			continue
 		}
-		matchingManifests := 0
-		for _, session := range aggregate.CandidateRequestSessions {
-			manifest := session.CandidateManifest
-			if manifest != nil && session.Transaction == dispatch.Transaction && manifest.Hash == dispatch.CandidateManifestHash &&
-				manifest.RepairClosureID == completed.transaction.closure.ID && manifest.RepairPurpose == "" {
-				matchingManifests++
-			}
-		}
+		matchingManifests := countOrdinaryRepairValidationManifests(aggregate, dispatch, completed.transaction.closure.ID)
 		if matchingManifests != 1 {
 			continue
 		}

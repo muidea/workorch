@@ -130,7 +130,7 @@ func TestRuntimeTerminalOwnerReadUnionUsesObservedApplicabilityNotHistoricalMuta
 }
 
 func TestRuntimeTerminalApplicabilityRequiresExactRevisionAndResumeGeneration(t *testing.T) {
-	for _, name := range []string{"matching", "old_revision", "old_generation", "missing", "stale_then_restored"} {
+	for _, name := range []string{"matching", "readonly_revision_advance", "old_revision", "old_generation", "missing", "stale_then_restored"} {
 		t.Run(name, func(t *testing.T) {
 			source := terminalSourceObligationFixture(t)
 			fact := &source.Facts.Evidence.Accepted[0]
@@ -147,8 +147,11 @@ func TestRuntimeTerminalApplicabilityRequiresExactRevisionAndResumeGeneration(t 
 				DependenciesDigest:    digest,
 			}
 			switch name {
+			case "readonly_revision_advance":
+				source.Facts.EvidenceRevision = fact.Revision + "1"
 			case "old_revision":
 				source.Facts.EvidenceRevision = fact.Revision + "1"
+				source.Facts.ResourceMutationEvidenceRevision = fact.Revision + "1"
 			case "old_generation":
 				observation.Request.ReconciliationRequestHash = "old-resume-generation"
 			case "missing":
@@ -172,7 +175,7 @@ func TestRuntimeTerminalApplicabilityRequiresExactRevisionAndResumeGeneration(t 
 				t.Fatal(err)
 			}
 			material, materialErr := DeriveRuntimeTerminalResultMaterialFromState(source)
-			if name == "matching" {
+			if name == "matching" || name == "readonly_revision_advance" {
 				if materialErr != nil || !reflect.DeepEqual(union, *fact.OwnerRevisionSet) || material.RuntimeCloseout.RequirementOutcomes[0].EvidenceItems[0].State != RuntimeRequirementEvidenceAccepted {
 					t.Fatalf("exact current source rejected: %v", materialErr)
 				}

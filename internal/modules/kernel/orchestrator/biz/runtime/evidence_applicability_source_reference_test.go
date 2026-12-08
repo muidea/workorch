@@ -63,7 +63,12 @@ func referenceBeforeSingleSourceNextRuntimeEvidenceApplicabilityRequest(aggregat
 		}
 		observed := false
 		for _, observation := range aggregate.Facts.EvidenceApplicabilityObservations {
-			if observation.Request.SourceEvidenceID == fact.ID && observation.Request.SourceEvidenceHash == runtimecontract.StableRuntimeEvidenceFactHash(fact) && observation.Request.EvidenceRevision == aggregate.Facts.EvidenceRevision && observation.Request.ReconciliationRequestHash == aggregate.Reconciliation.RequestHash {
+			if observation.Request.SourceEvidenceID == fact.ID &&
+				observation.Request.SourceEvidenceHash == runtimecontract.StableRuntimeEvidenceFactHash(fact) &&
+				observation.Request.EvidenceRevision != "" &&
+				!runtimecontract.EvidenceRevisionAfter(aggregate.Facts.ResourceMutationEvidenceRevision, observation.Request.EvidenceRevision) &&
+				!runtimecontract.EvidenceRevisionAfter(observation.Request.EvidenceRevision, aggregate.Facts.EvidenceRevision) &&
+				observation.Request.ReconciliationRequestHash == aggregate.Reconciliation.RequestHash {
 				observed = true
 			}
 		}
@@ -82,7 +87,7 @@ func referenceBeforeSingleSourceNextRuntimeEvidenceApplicabilityRequest(aggregat
 func referenceBeforeSingleSourceCompileRuntimeEvidenceApplicabilityRead(aggregate RuntimeAggregate) (runtimecontract.RuntimeEvidenceApplicabilityRequest, RuntimeOperationReadSource, bool, error) {
 	request, required, err := referenceBeforeSingleSourceNextRuntimeEvidenceApplicabilityRequest(aggregate)
 	if err != nil || !required {
-		return request, RuntimeOperationReadSource{}, false, err
+		return runtimecontract.RuntimeEvidenceApplicabilityRequest{}, RuntimeOperationReadSource{}, false, err
 	}
 	source, err := CompileRuntimeOperationReadSource(aggregate, request.DispatchID, request.OperationID, request.SourceReceiptHash)
 	if err != nil {

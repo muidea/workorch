@@ -191,6 +191,7 @@ func TestWriteRuntimeStateRecordJSONSchemaFieldGuards(t *testing.T) {
 		{"Resources", ""},
 		{"Prerequisites", ""},
 		{"EvidenceRevision", ""},
+		{"ResourceMutationEvidenceRevision", ",omitempty"},
 		{"Focus", ""},
 		{"Feasibility", ""},
 		{"Failure", ""},

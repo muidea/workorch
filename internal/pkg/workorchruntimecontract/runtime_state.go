@@ -143,7 +143,11 @@ type RuntimeCandidateAttemptRecord struct {
 	// manifest against the sealed decision before it can admit or seal.
 	ManifestHash     string
 	LogicalRequestID string
-	State            RuntimeCandidateAttemptState
+	// CompiledValidation records deterministic code origin and pre-seal
+	// manifest lineage for a single-recipe need_validation candidate compiled
+	// without calling an LLM provider. When set, LogicalRequestID must be empty.
+	CompiledValidation *RuntimeCompiledValidationAttempt `json:",omitempty"`
+	State              RuntimeCandidateAttemptState
 	// Accepted attempts retain the exact immutable dispatch seal they produced.
 	// Pending/failed/invalidated attempts must not carry these fields.
 	CandidateHash string
@@ -222,6 +226,10 @@ func (r RuntimeCandidateAttemptRecord) Normalized() RuntimeCandidateAttemptRecor
 	r.StablePrefixHash = strings.TrimSpace(r.StablePrefixHash)
 	r.ManifestHash = strings.TrimSpace(r.ManifestHash)
 	r.LogicalRequestID = strings.TrimSpace(r.LogicalRequestID)
+	if r.CompiledValidation != nil {
+		value := r.CompiledValidation.Normalized()
+		r.CompiledValidation = &value
+	}
 	r.State = RuntimeCandidateAttemptState(strings.TrimSpace(string(r.State)))
 	r.CandidateHash = strings.TrimSpace(r.CandidateHash)
 	r.DispatchID = strings.TrimSpace(r.DispatchID)
@@ -249,6 +257,10 @@ func (r RuntimeCandidateAttemptRecord) Normalized() RuntimeCandidateAttemptRecor
 // fresh load.
 func (r RuntimeCandidateAttemptRecord) Clone() RuntimeCandidateAttemptRecord {
 	r = r.Normalized()
+	if r.CompiledValidation != nil {
+		value := r.CompiledValidation.Clone()
+		r.CompiledValidation = &value
+	}
 	r.AdmissionTargetAuthorizations = CloneRuntimeDispatchOperationTargetAuthorizations(r.AdmissionTargetAuthorizations)
 	r.AdmissionCoverageBindings = CloneCoverageEvidenceBindings(r.AdmissionCoverageBindings)
 	r.AdmissionValidationRecipes = CloneRuntimeValidationRecipes(r.AdmissionValidationRecipes)
@@ -1137,8 +1149,27 @@ func validateRuntimeCandidateAttemptRecordsTransition(values []RuntimeCandidateA
 	seen := map[string]struct{}{}
 	bySnapshot := map[string][]RuntimeCandidateAttemptRecord{}
 	for _, value := range values {
-		if value.Attempt < 0 || value.Attempt > 1 || strings.TrimSpace(value.Transaction.AuthoritySnapshotID) == "" || strings.TrimSpace(value.StablePrefixHash) == "" || strings.TrimSpace(value.ManifestHash) == "" || strings.TrimSpace(value.LogicalRequestID) == "" {
-			return fmt.Errorf("runtime candidate attempt requires sealed transaction, stable prefix, manifest, request session and attempt 0 or 1")
+		if value.Attempt < 0 || value.Attempt > 1 || strings.TrimSpace(value.Transaction.AuthoritySnapshotID) == "" || strings.TrimSpace(value.StablePrefixHash) == "" || strings.TrimSpace(value.ManifestHash) == "" {
+			return fmt.Errorf("runtime candidate attempt requires sealed transaction, stable prefix, manifest and attempt 0 or 1")
+		}
+		if value.CompiledValidation != nil {
+			if value.Attempt != 0 || strings.TrimSpace(value.LogicalRequestID) != "" || value.Transaction.State != ConvergenceStateNeedValidation {
+				return fmt.Errorf("compiled runtime validation attempt requires attempt 0, empty request session and need_validation state")
+			}
+			if err := value.CompiledValidation.Validate(); err != nil {
+				return fmt.Errorf("compiled runtime validation attempt: %w", err)
+			}
+			if value.CompiledValidation.ManifestHash != value.ManifestHash {
+				return fmt.Errorf("compiled runtime validation attempt manifest hash mismatch")
+			}
+			if value.Proposal != nil && StableRuntimeCandidateHash(*value.Proposal) != value.CompiledValidation.CandidateHash {
+				return fmt.Errorf("compiled runtime validation attempt proposal hash mismatch")
+			}
+			if value.State == RuntimeCandidateAttemptStateAccepted && value.CandidateHash != value.CompiledValidation.CandidateHash {
+				return fmt.Errorf("compiled runtime validation attempt accepted candidate hash mismatch")
+			}
+		} else if strings.TrimSpace(value.LogicalRequestID) == "" {
+			return fmt.Errorf("runtime candidate attempt requires request session")
 		}
 		key := value.Transaction.AuthoritySnapshotID + "|" + fmt.Sprintf("%d", value.Attempt)
 		if _, ok := seen[key]; ok {

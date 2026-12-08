@@ -41,8 +41,8 @@ func runtimeAssertHistoricalEffectActualReadRemainsStale(t *testing.T, ctx conte
 		}
 		if runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision) {
 			stale++
-			if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
-				!runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) {
+			if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.ResourceMutationEvidenceRevision, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
+				!runtimecontract.RuntimeEvidenceHasFreshProofApplicability(fact, checkFacts.EvidenceApplicabilityDependencyPool, []runtimecontract.RuntimeEvidenceApplicabilityObservation{persisted}, aggregate.Facts.ResourceMutationEvidenceRevision, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) {
 				t.Fatal("actual obsolete postimage was revived or original behavior was lost")
 			}
 		}

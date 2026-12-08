@@ -21,11 +21,20 @@ import (
 // Inventory consumers never receive a Run assembled from these projections.
 type runInventoryPhysicalMap map[common.RunID]runInventoryPhysicalImage
 
+type runPhysicalDiskSpanCache struct {
+	path            string
+	bootstrapBytes  []byte
+	bootstrapBlobs  []string
+	stateFieldBytes [30][]byte
+	stateFieldBlobs [30][]string
+}
+
 type runInventoryPhysicalImage struct {
 	raw                  json.RawMessage
 	bootstrapRaw         json.RawMessage
 	stateRaw             json.RawMessage
 	stateSpans           *rc.RuntimeStateJSONSpans
+	diskCache            *runPhysicalDiskSpanCache
 	alloc                []byte
 	prevAlloc            []byte
 	rawCanonical         bool
@@ -254,6 +263,7 @@ func compactTerminalRunPhysicalMap(images runInventoryPhysicalMap) {
 			img.bootstrapRaw = nil
 			img.stateRaw = nil
 			img.stateSpans = nil
+			img.diskCache = nil
 			img.alloc = nil
 			img.rawCanonical = false
 		}
@@ -593,12 +603,12 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 		img.aggregate = cloneRun(&otherCopy)
 		physical[id] = img
 	}
-	body, err := marshalRunInventoryPhysicalWrite(physical, written)
+	body, meta, err := marshalRunInventoryPhysicalWrite(physical, written)
 	if err != nil {
 		return err
 	}
 	compactTerminalRunPhysicalMap(physical)
-	return publishRunPhysicalBytes(path, physical, body, 0o644, commitFileAtomically)
+	return publishRunInventoryPhysicalBytes(path, physical, body, meta, 0o644, commitFileAtomically)
 }
 
 func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {

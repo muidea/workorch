@@ -106,8 +106,32 @@ func (m *Biz) requestAndSealRuntimeCandidate(
 		})
 	}
 	// The LLM owner renders and freezes C0-C5 in requestRuntimeCandidateDocument
-	// before the request-session CAS. A persisted proposal bypasses that boundary.
+	// before the request-session CAS. Unambiguous single-recipe need_validation
+	// transactions compile deterministically through an SM-3 private transition
+	// instead of spending a provider request session. A persisted proposal
+	// bypasses both lanes.
 	candidate, proposalPersisted := runtimePendingCandidateProposal(aggregate, candidateAttempt)
+	if !proposalPersisted &&
+		candidateAttempt == 0 &&
+		aggregate.Decision.State == runtimecontract.ConvergenceStateNeedValidation &&
+		!hasRuntimeOperationsRequestSessionForTransaction(aggregate, aggregate.Decision.AuthorityTransaction()) {
+		if _, _, canCompile := runtimecontract.CompileRuntimeDeterministicValidationCandidate(aggregate.Facts, aggregate.Decision, manifest); canCompile {
+			compiledResult, compileErr := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
+				Kind:  runtime.RuntimeInternalEventValidationCandidateCompiled,
+				Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID},
+				Transaction: &runtime.RuntimeInternalTransactionPayload{
+					StablePrefixHash: stablePrefixHash,
+				},
+			})
+			if compileErr != nil {
+				return runtime.RuntimeAggregate{}, compileErr
+			}
+			if compiledResult.Admission != nil && compiledResult.Admission.Admission.Accepted() {
+				aggregate = compiledResult.Aggregate
+				candidate, proposalPersisted = runtimePendingCandidateProposal(aggregate, candidateAttempt)
+			}
+		}
+	}
 	if !proposalPersisted {
 		var candidateReady bool
 		var requestErr error
@@ -177,7 +201,7 @@ func (m *Biz) validateRuntimeCandidateConformance(ctx context.Context, aggregate
 		return aggregate, false, err
 	}
 	attemptRecord, bound := runtimeCandidateAttemptRecord(aggregate, candidateAttempt)
-	if !bound || strings.TrimSpace(attemptRecord.LogicalRequestID) == "" {
+	if !bound || (strings.TrimSpace(attemptRecord.LogicalRequestID) == "" && attemptRecord.CompiledValidation == nil) {
 		return aggregate, false, fmt.Errorf("candidate conformance has no persisted request-session binding")
 	}
 	wave := make([]runtimecontract.RuntimeCandidateConformanceRecord, 0, len(operations))
@@ -616,6 +640,16 @@ func runtimeCandidateRequestSession(aggregate runtime.RuntimeAggregate, logicalR
 		}
 	}
 	return runtimecontract.RuntimeCandidateRequestSession{}, false
+}
+
+func hasRuntimeOperationsRequestSessionForTransaction(aggregate runtime.RuntimeAggregate, transaction runtimecontract.AuthorityTransaction) bool {
+	for _, session := range aggregate.CandidateRequestSessions {
+		if session.DocumentKind == runtimecontract.RuntimeProviderDocumentOperations &&
+			runtimecontract.SameAuthorityContract(session.Transaction, transaction) {
+			return true
+		}
+	}
+	return false
 }
 
 // runtimeCurrentOperationsCandidateRequestSessionPersisted recognizes only the

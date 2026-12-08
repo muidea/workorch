@@ -194,7 +194,7 @@ func repairDirectiveEvidenceSatisfied(facts runtimecontract.RuntimeFacts, direct
 	accepted := map[string]struct{}{}
 	baseline := strings.TrimSpace(directive.SupersedesEvidenceRevision)
 	for _, evidence := range facts.Evidence.Accepted {
-		if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+		if !runtimecontract.RuntimeEvidenceHasProofApplicabilitySince(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision) {
 			continue
 		}
 		if len(evidence.CoverageWorkItemIDs) == 0 {

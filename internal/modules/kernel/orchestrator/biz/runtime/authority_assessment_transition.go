@@ -161,6 +161,11 @@ func (c *authorityComponent) commitAssessment(ctx context.Context, workspaceID c
 	aggregate.CompletedDispatches = append(aggregate.CompletedDispatches, dispatch)
 	aggregate.ActiveDispatch = nil
 	if canonicalDisposition == runtimecontract.AssessmentDispositionSatisfied && !hasOwnerFactAcquisition {
+		// Satisfied Definition-proof settlement requires a fresh applicability check
+		// before advancing focus or closing the Run so external workspace mutations
+		// during the assessment call (or across a post-assessment crash) reopen the
+		// settling CWI in place instead of advancing prematurely.
+		aggregate.Facts.ResourceMutationEvidenceRevision = assessmentRevision
 		if err := settleHistoricalAcceptanceConsumers(&aggregate, dispatch.ID); err != nil {
 			return RuntimeAggregate{}, err
 		}

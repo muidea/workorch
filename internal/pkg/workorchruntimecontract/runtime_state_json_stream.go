@@ -20,10 +20,11 @@ type runtimeStateSHA256Checkpoint struct {
 // [Start, End) relative to the beginning of a canonical RuntimeStateRecord JSON
 // payload. It is an encoding optimization boundary only, never business state.
 type RuntimeStateJSONByteSpan struct {
-	Start            int
-	End              int
-	LastElementStart int
-	Present          bool
+	Start              int
+	End                int
+	LastElementStart   int
+	Present            bool
+	ReusedFromPreimage bool
 }
 
 // RuntimeStateJSONSpans captures top-level field, large-ledger slice value
@@ -302,7 +303,7 @@ func writeSubfieldWithPreimage[T any](s *runtimeStateStreamEncoder, first *bool,
 	start := s.written
 	if prevVal != nil && s.prev != nil && s.prevSpans != nil && s.canReuseSpan(prevSpan) && runtimeRawEqual(curr, prevVal) {
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
-		return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil}
+		return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil, ReusedFromPreimage: s.err == nil}
 	}
 	s.writeValue(curr)
 	return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil}
@@ -322,7 +323,7 @@ func writePtrSubfieldWithPreimage[T any](s *runtimeStateStreamEncoder, first *bo
 	if hasPrev && s.canReuseSpan(prevSpan) &&
 		((curr == nil && prevVal == nil) || (curr != nil && prevVal != nil && runtimeRawEqual(curr, prevVal))) {
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
-		return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil}
+		return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil, ReusedFromPreimage: s.err == nil}
 	}
 	s.writeValue(curr)
 	return RuntimeStateJSONByteSpan{Start: start, End: s.written, Present: s.err == nil}
@@ -375,7 +376,9 @@ func writeSliceWithPreimage[T any](s *runtimeStateStreamEncoder, items []T, prev
 			if s.err != nil {
 				return RuntimeStateJSONByteSpan{}
 			}
-			return shiftSpan(prevSpan, start-prevSpan.Start)
+			shifted := shiftSpan(prevSpan, start-prevSpan.Start)
+			shifted.ReusedFromPreimage = true
+			return shifted
 		}
 		if len(prevItems) > 0 && len(items) > len(prevItems) &&
 			prevSpan.End-prevSpan.Start >= 2 &&
@@ -449,6 +452,7 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 
 	s.writeFieldPrefix(&first, "Reconciliation")
 	recStart := s.written
+	recReused := false
 	if hasPrev && s.canReuseSpan(s.prevSpans.Fields[5]) && runtimeRawEqual(&state.Reconciliation, &prev.Reconciliation) {
 		prevSpan := s.prevSpans.Fields[5]
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
@@ -458,10 +462,11 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.ReconciliationBatch = shiftSpan(s.prevSpans.ReconciliationBatch, delta)
 		s.spans.ReconciliationResults = shiftSpan(s.prevSpans.ReconciliationResults, delta)
 		s.spans.ReconciliationReopened = shiftSpan(s.prevSpans.ReconciliationReopened, delta)
+		recReused = s.err == nil
 	} else {
 		s.writeCWIReconciliationLedger(&state.Reconciliation)
 	}
-	s.spans.Fields[5] = RuntimeStateJSONByteSpan{Start: recStart, End: s.written, Present: s.err == nil}
+	s.spans.Fields[5] = RuntimeStateJSONByteSpan{Start: recStart, End: s.written, Present: s.err == nil, ReusedFromPreimage: recReused}
 
 	if hasPrev {
 		s.spans.Fields[6] = writeSliceFieldSpan(s, &first, "CandidateAttempts", state.CandidateAttempts, prev.CandidateAttempts, true, s.prevSpans.Fields[6])
@@ -473,6 +478,7 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 
 	s.writeFieldPrefix(&first, "SemanticPlanning")
 	semStart := s.written
+	semReused := false
 	if hasPrev && s.canReuseSpan(s.prevSpans.Fields[8]) && runtimeRawEqual(&state.SemanticPlanning, &prev.SemanticPlanning) {
 		prevSpan := s.prevSpans.Fields[8]
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
@@ -487,13 +493,15 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.SemanticFeasibilities = shiftSpan(s.prevSpans.SemanticFeasibilities, delta)
 		s.spans.SemanticHistory = shiftSpan(s.prevSpans.SemanticHistory, delta)
 		s.spans.SemanticHistoryArchive = shiftSpan(s.prevSpans.SemanticHistoryArchive, delta)
+		semReused = s.err == nil
 	} else {
 		s.writeSemanticPlanningLedger(&state.SemanticPlanning)
 	}
-	s.spans.Fields[8] = RuntimeStateJSONByteSpan{Start: semStart, End: s.written, Present: s.err == nil}
+	s.spans.Fields[8] = RuntimeStateJSONByteSpan{Start: semStart, End: s.written, Present: s.err == nil, ReusedFromPreimage: semReused}
 
 	s.writeFieldPrefix(&first, "Facts")
 	factsStart := s.written
+	factsReused := false
 	if hasPrev && s.canReuseSpan(s.prevSpans.Fields[9]) && runtimeRawEqual(&state.Facts, &prev.Facts) {
 		prevSpan := s.prevSpans.Fields[9]
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
@@ -515,13 +523,15 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.FactsCoverage = shiftSpan(s.prevSpans.FactsCoverage, delta)
 		s.spans.FactsCWISuspensions = shiftSpan(s.prevSpans.FactsCWISuspensions, delta)
 		s.spans.FactsSlices = shiftSpan(s.prevSpans.FactsSlices, delta)
+		factsReused = s.err == nil
 	} else {
 		s.writeRuntimeFacts(&state.Facts)
 	}
-	s.spans.Fields[9] = RuntimeStateJSONByteSpan{Start: factsStart, End: s.written, Present: s.err == nil}
+	s.spans.Fields[9] = RuntimeStateJSONByteSpan{Start: factsStart, End: s.written, Present: s.err == nil, ReusedFromPreimage: factsReused}
 
 	s.writeFieldPrefix(&first, "ExecutionBudget")
 	budStart := s.written
+	budReused := false
 	if hasPrev && s.canReuseSpan(s.prevSpans.Fields[10]) && runtimeRawEqual(&state.ExecutionBudget, &prev.ExecutionBudget) {
 		prevSpan := s.prevSpans.Fields[10]
 		s.writePreimageSpan(prevSpan.Start, prevSpan.End)
@@ -530,10 +540,11 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.BudgetAllocations = shiftSpan(s.prevSpans.BudgetAllocations, delta)
 		s.spans.BudgetConsumptions = shiftSpan(s.prevSpans.BudgetConsumptions, delta)
 		s.spans.BudgetReconciliations = shiftSpan(s.prevSpans.BudgetReconciliations, delta)
+		budReused = s.err == nil
 	} else {
 		s.writeExecutionBudgetLedger(&state.ExecutionBudget)
 	}
-	s.spans.Fields[10] = RuntimeStateJSONByteSpan{Start: budStart, End: s.written, Present: s.err == nil}
+	s.spans.Fields[10] = RuntimeStateJSONByteSpan{Start: budStart, End: s.written, Present: s.err == nil, ReusedFromPreimage: budReused}
 
 	if hasPrev {
 		s.spans.Fields[11] = writeSliceFieldSpan(s, &first, "RepairSurfaceConfirmations", state.RepairSurfaceConfirmations, prev.RepairSurfaceConfirmations, true, s.prevSpans.Fields[11])
@@ -743,11 +754,17 @@ func (s *runtimeStateStreamEncoder) writeRuntimeFacts(facts *RuntimeFacts) {
 		s.spans.FactsResources = writeSubfieldWithPreimage(s, &first, "Resources", &facts.Resources, &prevFacts.Resources, prevSpans.FactsResources)
 		s.spans.FactsPrerequisites = writeSubfieldWithPreimage(s, &first, "Prerequisites", &facts.Prerequisites, &prevFacts.Prerequisites, prevSpans.FactsPrerequisites)
 		s.writeField(&first, "EvidenceRevision", &facts.EvidenceRevision)
+		if facts.ResourceMutationEvidenceRevision != "" {
+			s.writeField(&first, "ResourceMutationEvidenceRevision", &facts.ResourceMutationEvidenceRevision)
+		}
 		s.spans.FactsFocus = writeSubfieldWithPreimage(s, &first, "Focus", &facts.Focus, &prevFacts.Focus, prevSpans.FactsFocus)
 	} else {
 		s.spans.FactsResources = s.writeField(&first, "Resources", &facts.Resources)
 		s.spans.FactsPrerequisites = s.writeField(&first, "Prerequisites", &facts.Prerequisites)
 		s.writeField(&first, "EvidenceRevision", &facts.EvidenceRevision)
+		if facts.ResourceMutationEvidenceRevision != "" {
+			s.writeField(&first, "ResourceMutationEvidenceRevision", &facts.ResourceMutationEvidenceRevision)
+		}
 		s.spans.FactsFocus = s.writeField(&first, "Focus", &facts.Focus)
 	}
 	s.writeField(&first, "Feasibility", facts.Feasibility)

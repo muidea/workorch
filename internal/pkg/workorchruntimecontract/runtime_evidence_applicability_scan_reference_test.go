@@ -48,20 +48,23 @@ func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedCurrentAppl
 }
 
 // referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability is the consumption fence, not the
-// historical audit predicate above. A matching old observation cannot satisfy
-// another evidence revision or Resume/reconciliation generation. Historical
-// assessment consumers pass their immutable pre-seal generation and prefix.
-func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, evidenceRevision, reconciliationRequestHash string) bool {
+// historical audit predicate above. A matching observation remains fresh across
+// read-only revisions as long as it falls in [minRevision, cutoff] and matches the
+// active Resume/reconciliation generation.
+func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, minRevision, cutoff, reconciliationRequestHash string) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
-	if evidenceRevision == "" || referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, pool, observations, evidenceRevision) {
+	if cutoff == "" || EvidenceRevisionAfter(minRevision, cutoff) || referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff) {
 		return false
 	}
 	for _, observation := range observations {
 		deps, err := ResolveRuntimeEvidenceApplicabilityDependencies(pool, observation)
 		if err == nil && observation.Request.SourceEvidenceID == fact.ID && observation.Request.SourceEvidenceHash == StableRuntimeEvidenceFactHash(fact) &&
-			observation.Request.EvidenceRevision == evidenceRevision && observation.Request.ReconciliationRequestHash == reconciliationRequestHash &&
+			observation.Request.EvidenceRevision != "" &&
+			!EvidenceRevisionAfter(minRevision, observation.Request.EvidenceRevision) &&
+			!EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff) &&
+			observation.Request.ReconciliationRequestHash == reconciliationRequestHash &&
 			!observation.Missing && deps != nil {
 			matches, matchErr := RuntimeOwnerRevisionSetMatchesCurrent(fact.ApplicabilityDependencies.OwnerRevisionSet, *deps)
 			if matchErr == nil && matches {
@@ -73,15 +76,21 @@ func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(
 }
 
 // Facts-only proof predicates have no reconciliation ledger authority. Require
-// an exact evidence revision here; aggregate admission additionally checks the
-// exact reconciliation generation with referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability.
-func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, evidenceRevision string) bool {
+// an observation within [minRevision, cutoff] here; aggregate admission checks
+// the exact reconciliation generation with referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability.
+func referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilitySince(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, minRevision, cutoff string) bool {
 	if fact.ApplicabilityDependencies == nil {
 		return true
 	}
+	if cutoff == "" || EvidenceRevisionAfter(minRevision, cutoff) {
+		return false
+	}
 	for _, observation := range observations {
-		if observation.Request.SourceEvidenceID == fact.ID && observation.Request.EvidenceRevision == evidenceRevision &&
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, observations, evidenceRevision, observation.Request.ReconciliationRequestHash) {
+		if observation.Request.SourceEvidenceID == fact.ID &&
+			observation.Request.EvidenceRevision != "" &&
+			!EvidenceRevisionAfter(minRevision, observation.Request.EvidenceRevision) &&
+			!EvidenceRevisionAfter(observation.Request.EvidenceRevision, cutoff) &&
+			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, observations, minRevision, cutoff, observation.Request.ReconciliationRequestHash) {
 			return true
 		}
 	}

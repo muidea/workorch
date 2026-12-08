@@ -39,7 +39,7 @@ func TestApplicabilitySingleSourceMatchesOriginalComposition(t *testing.T) {
 	if _, _, required, err := compileRuntimeEvidenceApplicabilityRead(base); err != nil || !required {
 		t.Fatalf("fixture needs a real pending source: %v", err)
 	}
-	for _, name := range []string{"original", "reload", "duplicate", "missing-receipt", "receipt-body", "missing-dispatch", "dependency", "no-dependency", "observed", "old-revision", "old-generation", "wrong-hash", "many-observations", "stale", "wrong-workspace", "empty-revision", "empty-source", "empty"} {
+	for _, name := range []string{"original", "reload", "duplicate", "missing-receipt", "receipt-body", "missing-dispatch", "dependency", "no-dependency", "observed", "readonly-revision", "old-revision", "old-generation", "wrong-hash", "many-observations", "stale", "wrong-workspace", "empty-revision", "empty-source", "empty"} {
 		t.Run(name, func(t *testing.T) {
 			a := base.CloneRaw()
 			switch name {
@@ -57,7 +57,7 @@ func TestApplicabilitySingleSourceMatchesOriginalComposition(t *testing.T) {
 				a.Facts.Evidence.Accepted[0].ApplicabilityDependencies.OwnerRevisionSet.Entries[0].Revision = "changed"
 			case "no-dependency":
 				a.Facts.Evidence.Accepted[0].ApplicabilityDependencies = nil
-			case "observed", "old-revision", "old-generation", "wrong-hash", "many-observations", "stale":
+			case "observed", "readonly-revision", "old-revision", "old-generation", "wrong-hash", "many-observations", "stale":
 				idx, digest, err := runtimecontract.InternRuntimeEvidenceApplicabilityDependencies(&a.Facts.EvidenceApplicabilityDependencyPool, observation.CurrentDependencies)
 				if err != nil {
 					t.Fatal(err)
@@ -70,7 +70,10 @@ func TestApplicabilitySingleSourceMatchesOriginalComposition(t *testing.T) {
 					DependenciesDigest:      digest,
 				}
 				switch name {
+				case "readonly-revision":
+					o.Request.EvidenceRevision = "earlier-revision"
 				case "old-revision":
+					a.Facts.ResourceMutationEvidenceRevision = a.Facts.EvidenceRevision
 					o.Request.EvidenceRevision = "earlier-revision"
 				case "old-generation":
 					o.Request.ReconciliationRequestHash = "earlier-generation"

@@ -16,22 +16,24 @@ func compareApplicabilityScan(t testing.TB, fact EvidenceFact, pool []RuntimeOwn
 	beforePool := CloneRuntimeOwnerRevisionSetPool(pool)
 	beforeObservations := CloneRuntimeEvidenceApplicabilityObservations(observations)
 	for _, cutoff := range cutoffs {
-		got := []bool{
-			RuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
-			RuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
-			RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, cutoff),
-		}
-		want := []bool{
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
-			referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, cutoff),
-		}
-		for _, fence := range []string{"", "generation-a", "generation-b"} {
-			got = append(got, RuntimeEvidenceHasFreshApplicability(fact, pool, observations, cutoff, fence))
-			want = append(want, referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, observations, cutoff, fence))
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("cutoff %q: predicates %v != original %v", cutoff, got, want)
+		for _, minRev := range []string{"", "1", cutoff} {
+			got := []bool{
+				RuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
+				RuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
+				RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, observations, minRev, cutoff),
+			}
+			want := []bool{
+				referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasStaleApplicability(fact, pool, observations, cutoff),
+				referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedCurrentApplicability(fact, pool, observations, cutoff),
+				referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilitySince(fact, pool, observations, minRev, cutoff),
+			}
+			for _, fence := range []string{"", "generation-a", "generation-b"} {
+				got = append(got, RuntimeEvidenceHasFreshApplicability(fact, pool, observations, minRev, cutoff, fence))
+				want = append(want, referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, observations, minRev, cutoff, fence))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("minRev %q cutoff %q: predicates %v != original %v", minRev, cutoff, got, want)
+			}
 		}
 	}
 	if !reflect.DeepEqual(before, fact) || !reflect.DeepEqual(beforePool, pool) || !reflect.DeepEqual(beforeObservations, observations) {
@@ -136,14 +138,16 @@ func TestEvidenceApplicabilitySingleScanPreservesStaleAndFreshFences(t *testing.
 	stale.Missing = true
 	values := []RuntimeEvidenceApplicabilityObservation{current, stale, current}
 	if !RuntimeEvidenceHasStaleApplicability(fact, pool, values, "2") || RuntimeEvidenceHasObservedCurrentApplicability(fact, pool, values, "2") ||
-		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "2") || RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-a") {
+		RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, values, "2", "2") || RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "2", "generation-a") {
 		t.Fatal("byte restoration or repeated query revived stale evidence")
 	}
 	values = []RuntimeEvidenceApplicabilityObservation{current}
-	if !RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-a") || !RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "2") ||
-		RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "generation-b") || RuntimeEvidenceHasFreshApplicability(fact, pool, values, "3", "generation-a") ||
-		RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "") {
-		t.Fatal("current query lost exact revision/reconciliation fence")
+	if !RuntimeEvidenceHasFreshApplicability(fact, pool, values, "", "2", "generation-a") || !RuntimeEvidenceHasFreshApplicability(fact, pool, values, "2", "3", "generation-a") ||
+		!RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, values, "2", "2") || !RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, values, "2", "3") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, values, "3", "3", "generation-a") ||
+		RuntimeEvidenceHasFreshApplicability(fact, pool, values, "", "2", "generation-b") ||
+		RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, values, "", "") {
+		t.Fatal("current query lost mutation-floor/revision/reconciliation fence")
 	}
 }
 
@@ -195,9 +199,9 @@ func BenchmarkEvidenceApplicabilitySingleScan(b *testing.B) {
 				for b.Loop() {
 					var got bool
 					if original {
-						got = referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, "2")
+						got = referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasObservedApplicabilitySince(fact, pool, observations, "2", "2")
 					} else {
-						got = RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, "2")
+						got = RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, observations, "2", "2")
 					}
 					if !got {
 						b.Fatal("current fixture rejected")
@@ -212,8 +216,8 @@ func TestEvidenceApplicabilityRevisionWithoutConsumerDoesNotExpandFact(t *testin
 	fact, pool, observation := applicabilityScanFixture()
 	values := []RuntimeEvidenceApplicabilityObservation{observation}
 	allocations := testing.AllocsPerRun(20, func() {
-		if RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, values, "3") {
-			t.Fatal("earlier observation supplied exact-revision proof")
+		if RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, values, "3", "3") {
+			t.Fatal("earlier observation supplied post-mutation proof")
 		}
 	})
 	if allocations != 0 {
@@ -252,7 +256,7 @@ func FuzzEvidenceApplicabilitySingleScanOracle(f *testing.F) {
 			fact.ApplicabilityDependencies = nil
 		}
 		compareApplicabilityScan(t, fact, pool, values, []string{cutoff})
-		if RuntimeEvidenceHasFreshApplicability(fact, pool, values, cutoff, generation) != referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, values, cutoff, generation) {
+		if RuntimeEvidenceHasFreshApplicability(fact, pool, values, "", cutoff, generation) != referenceApplicabilityBeforeSingleScanRuntimeEvidenceHasFreshApplicability(fact, pool, values, "", cutoff, generation) {
 			t.Fatal("arbitrary source/fence changed fresh proof")
 		}
 	})

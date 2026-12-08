@@ -229,13 +229,7 @@ func runtimeRepairThenFreshValidationInSession(binding CoverageEvidenceBinding, 
 				if !found {
 					continue
 				}
-				freshManifestMatches := 0
-				for _, session := range sources.Sessions {
-					if session.CandidateManifest != nil && session.CandidateManifest.Hash == dispatch.CandidateManifestHash && session.Transaction == dispatch.Transaction && session.CandidateManifest.RepairClosureID == closure.ID && session.CandidateManifest.RepairPurpose == "" && RuntimeCoverageEvidenceBindingProjectionsEqual(session.CandidateManifest.Bindings, []CoverageEvidenceBinding{binding}) {
-						freshManifestMatches++
-					}
-				}
-				if freshManifestMatches != 1 {
+				if countRuntimeOrdinaryRepairValidationManifests(sources.Sessions, sources.Attempts, dispatch, closure.ID, binding) != 1 {
 					continue
 				}
 				repairRevision, err := runtimeRepairHistoryEvidenceRevisionInSession(sources, binding.CoverageWorkItemID, lineage, closure, cutoff, session)

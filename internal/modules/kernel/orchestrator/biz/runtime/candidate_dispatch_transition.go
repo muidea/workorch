@@ -192,6 +192,7 @@ func applyCandidateAttemptBegin(aggregate *RuntimeAggregate, plan candidateAttem
 	recycled.OwnerFeasibility = nil
 	recycled.BindingContradiction = nil
 	recycled.ApplicabilityInvalidationRequest = nil
+	recycled.CompiledValidation = nil
 	return plan.recycleIndex
 }
 
@@ -732,14 +733,102 @@ func candidateProposalContainsOperation(candidate runtimecontract.RuntimeCandida
 	return false
 }
 
+// compileDeterministicValidationCandidate compiles and commits pending attempt 0
+// for an unambiguous single-recipe need_validation decision without creating an
+// operations CandidateRequestSession. Only the subsequent feasibility probes and
+// CandidateSealed transition advance it into an ActiveDispatch.
+//
+// When the current authority does not qualify for deterministic single-recipe
+// compilation or fails pre-commit admission, this returns a non-accepted
+// Admission (Admission.Accepted() == false) with err == nil and no state
+// mutation so the mainline falls back to the standard LLM CandidateRequestSession
+// lane. common.ErrConflict is reserved for genuine state/authority/CAS
+// conflicts (wrong phase, active dispatch, non-raw-canonical manifest,
+// conflicting pending attempt 0, or c.transitions.Commit CAS conflict).
+func (c *candidateDispatchComponent) compileDeterministicValidationCandidate(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, stablePrefixHash string) (CandidateAdmissionCommitResult, error) {
+	stablePrefixHash = strings.TrimSpace(stablePrefixHash)
+	if c == nil || c.repository == nil || workspaceID == "" || runID == "" || stablePrefixHash == "" {
+		return CandidateAdmissionCommitResult{}, common.ErrInvalidArgument
+	}
+	aggregate, err := c.load(ctx, workspaceID, runID)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := rejectRuntimeProgressAfterTermination(aggregate); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := validateCandidateAttemptBeginAuthority(aggregate); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if aggregate.Decision.State != runtimecontract.ConvergenceStateNeedValidation || aggregate.ActiveDispatch != nil {
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: deterministic validation compilation requires need_validation with no active dispatch", common.ErrConflict)
+	}
+	transaction := aggregate.Decision.AuthorityTransaction()
+	if operationRequestSessionExistsForAuthority(aggregate.CandidateRequestSessions, transaction) {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	manifest, err := BuildRuntimeCandidateContractManifestForAggregate(aggregate)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := runtimecontract.ValidateRuntimeCandidateContractManifestRawCanonical(manifest); err != nil {
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: validation manifest is not raw-canonical: %v", common.ErrConflict, err)
+	}
+	candidate, compiled, ok := runtimecontract.CompileRuntimeDeterministicValidationCandidate(aggregate.Facts, aggregate.Decision, manifest)
+	if !ok || compiled == nil {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	repairCommitment, err := deriveConfirmedRepairAdmissionCommitment(aggregate, manifest, candidate)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if repairCommitment != nil {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	contractID := runtimecontract.StableAuthorityContractID(workspaceID, runID, transaction)
+	if _, existing, pending := pendingCandidateAttempt(aggregate.CandidateAttempts, workspaceID, runID, contractID, 0); pending {
+		if existing.CompiledValidation != nil &&
+			strings.TrimSpace(existing.LogicalRequestID) == "" &&
+			existing.ManifestHash == manifest.Hash &&
+			existing.Proposal != nil &&
+			runtimecontract.StableRuntimeCandidateHash(*existing.Proposal) == compiled.CandidateHash &&
+			existing.CompiledValidation.Validate() == nil {
+			return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: acceptedCandidateAdmission()}, nil
+		}
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: conflicting pending candidate attempt 0 already exists", common.ErrConflict)
+	}
+	current := candidateAttemptsForContract(aggregate.CandidateAttempts, workspaceID, runID, contractID)
+	plan, err := planCandidateAttemptBegin(aggregate, workspaceID, runID, 0, stablePrefixHash, manifest.Hash, "", contractID, transaction, current)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	admission := EvaluateCandidateAdmissionWithManifest(aggregate, manifest, candidate)
+	if !admission.Accepted() {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: admission}, nil
+	}
+	expectedRevision := aggregate.StateRevision
+	idx := applyCandidateAttemptBegin(&aggregate, plan, contractID, transaction, 0, stablePrefixHash, manifest.Hash, "")
+	proposal := candidate
+	compiledCopy := compiled.Clone()
+	aggregate.CandidateAttempts[idx].Proposal = &proposal
+	aggregate.CandidateAttempts[idx].CompiledValidation = &compiledCopy
+	aggregate.StateRevision++
+
+	if err := c.transitions.Commit(ctx, aggregate, expectedRevision); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: admission}, nil
+}
+
 // admitAndSealCandidateAttempt is the final SM-3 admission fence. It atomically
 // closes an expected rejection or atomically accepts the attempt and seals its
 // dispatch. Feasibility/invariant defects remain ordinary errors because they
 // are not provider-correctable candidate outcomes.
 func (c *candidateDispatchComponent) admitAndSealCandidateAttempt(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, attempt int, manifest runtimecontract.RuntimeCandidateContractManifest, logicalRequestID string, candidate runtimecontract.RuntimeCandidate) (CandidateAdmissionCommitResult, error) {
-	if c == nil || c.repository == nil || workspaceID == "" || runID == "" || (attempt != 0 && attempt != 1) || strings.TrimSpace(logicalRequestID) == "" {
+	if c == nil || c.repository == nil || workspaceID == "" || runID == "" || (attempt != 0 && attempt != 1) {
 		return CandidateAdmissionCommitResult{}, common.ErrInvalidArgument
 	}
+	logicalRequestID = strings.TrimSpace(logicalRequestID)
 	aggregate, err := c.load(ctx, workspaceID, runID)
 	if err != nil {
 		return CandidateAdmissionCommitResult{}, err
@@ -758,15 +847,41 @@ func (c *candidateDispatchComponent) admitAndSealCandidateAttempt(ctx context.Co
 		}
 		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: candidate attempt %d is not pending", common.ErrConflict, attempt)
 	}
-	if err := validateCandidateAttemptSessionBinding(aggregate, "", manifest, logicalRequestID); err != nil {
-		return CandidateAdmissionCommitResult{}, err
-	}
-	if record.ManifestHash != manifest.Hash || record.LogicalRequestID != logicalRequestID {
-		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: candidate seal does not match pending request-session binding", common.ErrConflict)
-	}
-	sessionIndex, err := candidateRequestSessionManifestBinding(aggregate, logicalRequestID, manifest)
-	if err != nil {
-		return CandidateAdmissionCommitResult{}, err
+	var repairCommitment *runtimecontract.RuntimeDispatchRepairCommitment
+	wantRepairCommitmentHash := ""
+	if record.CompiledValidation != nil {
+		if logicalRequestID != "" || strings.TrimSpace(record.LogicalRequestID) != "" || attempt != 0 || record.Transaction.State != runtimecontract.ConvergenceStateNeedValidation {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled validation seal has invalid request or attempt identity", common.ErrConflict)
+		}
+		if err := record.CompiledValidation.Validate(); err != nil {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled validation metadata: %v", common.ErrConflict, err)
+		}
+		if record.ManifestHash != manifest.Hash || record.CompiledValidation.ManifestHash != manifest.Hash || !reflect.DeepEqual(*record.CompiledValidation.CandidateManifest, manifest) {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled validation seal manifest mismatch", common.ErrConflict)
+		}
+	} else {
+		if logicalRequestID == "" {
+			return CandidateAdmissionCommitResult{}, common.ErrInvalidArgument
+		}
+		if err := validateCandidateAttemptSessionBinding(aggregate, "", manifest, logicalRequestID); err != nil {
+			return CandidateAdmissionCommitResult{}, err
+		}
+		if record.ManifestHash != manifest.Hash || record.LogicalRequestID != logicalRequestID {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: candidate seal does not match pending request-session binding", common.ErrConflict)
+		}
+		sessionIndex, err := candidateRequestSessionManifestBinding(aggregate, logicalRequestID, manifest)
+		if err != nil {
+			return CandidateAdmissionCommitResult{}, err
+		}
+		// This source was derived and committed with the original proposal.
+		session := aggregate.CandidateRequestSessions[sessionIndex]
+		repairCommitment = session.RepairCommitment
+		if repairCommitment != nil {
+			wantRepairCommitmentHash = runtimecontract.StableRuntimeDispatchRepairCommitmentHash(*repairCommitment)
+		}
+		if session.RepairCommitmentHash != wantRepairCommitmentHash {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: final candidate repair commitment hash does not match its pre-seal request session", common.ErrConflict)
+		}
 	}
 	// Sealing consumes the formal proposal admission; restart follows this same
 	// persisted transaction and cannot introduce an alternate admission lane.
@@ -776,16 +891,6 @@ func (c *candidateDispatchComponent) admitAndSealCandidateAttempt(ctx context.Co
 	admission := acceptedCandidateAdmission()
 	if err := validateCandidateConformanceAdmission(record, manifest, candidate); err != nil {
 		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: candidate conformance admission: %v", common.ErrConflict, err)
-	}
-	// This source was derived and committed with the original proposal.
-	session := aggregate.CandidateRequestSessions[sessionIndex]
-	repairCommitment := session.RepairCommitment
-	wantRepairCommitmentHash := ""
-	if repairCommitment != nil {
-		wantRepairCommitmentHash = runtimecontract.StableRuntimeDispatchRepairCommitmentHash(*repairCommitment)
-	}
-	if session.RepairCommitmentHash != wantRepairCommitmentHash {
-		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: final candidate repair commitment hash does not match its pre-seal request session", common.ErrConflict)
 	}
 	// Persist the accepted admission's target and managed-validation recipe
 	// projections from the exact manifest/candidate preimage before constructing
@@ -987,6 +1092,7 @@ func admitRuntimeDispatch(aggregate RuntimeAggregate, manifest runtimecontract.R
 			ApplicabilityObservationCount:          len(aggregate.Facts.EvidenceApplicabilityObservations),
 			ApplicabilityObservationPrefixHash:     runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations),
 			ApplicabilityReconciliationRequestHash: aggregate.Reconciliation.RequestHash,
+			ApplicabilityResourceMutationEvidenceRevision: aggregate.Facts.ResourceMutationEvidenceRevision,
 		}.Normalized()
 		preSealAuthority.AssessmentAuthorityInput = &value
 	}
@@ -1318,6 +1424,9 @@ func duplicateRejectedCandidateAdmission(aggregate RuntimeAggregate, attempt int
 	candidateHash := runtimecontract.StableRuntimeCandidateHash(candidate)
 	candidateShape := runtimecontract.StableRuntimeCandidateSemanticShape(candidate)
 	for _, record := range aggregate.CandidateAttempts {
+		if (logicalRequestID == "") != (record.CompiledValidation != nil) {
+			continue
+		}
 		if record.Attempt != attempt || record.ManifestHash != manifestHash || record.LogicalRequestID != logicalRequestID || record.State != runtimecontract.RuntimeCandidateAttemptStateFailed || record.Failure == nil {
 			continue
 		}
@@ -1370,6 +1479,9 @@ func acceptedCandidateAdmissionDuplicate(aggregate RuntimeAggregate, attempt int
 	}
 	wanted := runtimecontract.StableRuntimeCandidateHash(candidate)
 	for _, record := range aggregate.CandidateAttempts {
+		if (logicalRequestID == "") != (record.CompiledValidation != nil) {
+			continue
+		}
 		if record.Attempt != attempt || record.ManifestHash != manifestHash || record.LogicalRequestID != logicalRequestID || record.State != runtimecontract.RuntimeCandidateAttemptStateAccepted {
 			continue
 		}

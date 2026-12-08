@@ -9,11 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
 	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -537,5 +540,324 @@ func TestDriveRuntimeFileApplicabilityReusesUnchangedPoolAndAppendsMutation(t *t
 	}
 	if !runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, third.Facts.EvidenceApplicabilityDependencyPool, third.Facts.EvidenceApplicabilityObservations, third.Facts.EvidenceRevision) {
 		t.Fatal("expected mutated dependency pool entry to trigger stale applicability")
+	}
+}
+
+type runtimeBatchCASOnlyTestRepo struct {
+	aggregate runtime.RuntimeAggregate
+	saves     int
+}
+
+func (r *runtimeBatchCASOnlyTestRepo) Load(_ context.Context, workspaceID common.WorkspaceID, runID common.RunID) (runtime.RuntimeAggregate, error) {
+	if r.aggregate.Facts.WorkspaceID != workspaceID || r.aggregate.Facts.RunID != runID {
+		return runtime.RuntimeAggregate{}, common.ErrNotFound
+	}
+	return runtimeAggregateFromRecord(runtimeStateRecordFromAggregate(r.aggregate)), nil
+}
+
+func (r *runtimeBatchCASOnlyTestRepo) Save(_ context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if r.aggregate.StateRevision != expectedRevision {
+		return common.ErrConflict
+	}
+	r.aggregate = runtimeAggregateFromRecord(runtimeStateRecordFromAggregate(aggregate))
+	r.saves++
+	return nil
+}
+
+// Verifies SM-4 batched Shell query + single-CAS SM-2 batch commit, 0 queries/0 CAS on
+// read-only EvidenceRevision advances, and full batched re-observation on Resume.
+func TestDriveRuntimeEvidenceApplicabilityBatchAndReadOnlyFloor(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+
+	queryCalls := 0
+	lastBatchSize := 0
+	shellObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleShell, hub)
+	if err := shellObserver.Subscribe(shellevents.TopicQueryRuntimeValidationReadDependencies, func(event magicevent.Event, result magicevent.Result) {
+		cmd := event.Data().(shellevents.QueryRuntimeValidationReadDependenciesCommand)
+		if err := cmd.Validate(); err != nil {
+			t.Errorf("invalid batched shell dependency command: %v", err)
+			return
+		}
+		queryCalls++
+		lastBatchSize = len(cmd.Items)
+		items := make([]shellevents.QueryRuntimeValidationReadDependenciesItemResult, len(cmd.Items))
+		for i, item := range cmd.Items {
+			items[i] = shellevents.QueryRuntimeValidationReadDependenciesItemResult{
+				RequestID:             item.RequestID,
+				IssuedAtStateRevision: item.IssuedAtStateRevision,
+				SourceReceiptHash:     item.SourceReceiptHash,
+				CurrentDependencies:   runtimecontract.CloneRuntimeOwnerRevisionSet(&item.OriginalDependencies),
+			}
+		}
+		result.Set(shellevents.QueryRuntimeValidationReadDependenciesResult{Items: items}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shellObserver.Unsubscribe(shellevents.TopicQueryRuntimeValidationReadDependencies) })
+
+	aggregate := runtimeAggregate(t, 1)
+	aggregate.StateRevision = 10
+	aggregate.EvidenceSequence = 2
+	defRev := aggregate.Facts.DefinitionRevision
+	wsID := aggregate.Facts.WorkspaceID
+	runID := aggregate.Facts.RunID
+
+	set := (runtimecontract.RuntimeOwnerRevisionSet{
+		DefinitionRevision: defRev,
+		Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/" + string(wsID),
+			ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "main.go",
+			Revision: "rev-a", DependencyHash: "sel-a",
+		}},
+	}).WithHash()
+	deps := &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+		ProtocolRef:      runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol,
+		OwnerRevisionSet: set,
+	}
+	focus1 := runtimecontract.CoverageFocus{
+		ID:                    "focus-batch-1",
+		SliceID:               "slice-1",
+		AssessmentScope:       "dodItem",
+		AssessmentID:          "dod-1",
+		AssessmentText:        "verify main 1",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-1"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		CoverageEvidenceBindings: []runtimecontract.CoverageEvidenceBinding{{
+			ID:                 "b-1",
+			FocusID:            "focus-batch-1",
+			DefinitionRevision: defRev,
+			CoverageWorkItemID: "cwi-1",
+			Proofs:             []runtimecontract.CoverageEvidenceProof{{EvidenceKind: runtimecontract.EvidenceKindValidation}},
+		}},
+	}.Normalized()
+	focus1.CoverageEvidenceBindings[0].Hash = runtimecontract.StableCoverageEvidenceBindingHash(focus1.CoverageEvidenceBindings[0])
+
+	focus2 := runtimecontract.CoverageFocus{
+		ID:                    "focus-batch-2",
+		SliceID:               "slice-1",
+		AssessmentScope:       "dodItem",
+		AssessmentID:          "dod-2",
+		AssessmentText:        "verify main 2",
+		CoverageWorkItemIDs:   []common.CoverageWorkItemID{"cwi-2"},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		RequireAssessment:     true,
+		CoverageEvidenceBindings: []runtimecontract.CoverageEvidenceBinding{{
+			ID:                 "b-2",
+			FocusID:            "focus-batch-2",
+			DefinitionRevision: defRev,
+			CoverageWorkItemID: "cwi-2",
+			Proofs:             []runtimecontract.CoverageEvidenceProof{{EvidenceKind: runtimecontract.EvidenceKindValidation}},
+		}},
+	}.Normalized()
+	focus2.CoverageEvidenceBindings[0].Hash = runtimecontract.StableCoverageEvidenceBindingHash(focus2.CoverageEvidenceBindings[0])
+
+	makeValidationEntry := func(suffix string, targetFocus runtimecontract.CoverageFocus, cwiID common.CoverageWorkItemID, bindingID, prevRev, curRev string) (runtimecontract.RuntimeOperationReceipt, runtimecontract.EvidenceFact, runtimecontract.RuntimeDispatchRecord) {
+		recipeID := "recipe-1"
+		op := runtimecontract.RuntimeOperation{
+			ID:                  "op-" + suffix,
+			Kind:                runtimecontract.RuntimeBlockKindManagedValidationSession,
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{cwiID},
+			BindingRefs:         []string{bindingID},
+			TargetRefs:          []string{"main.go"},
+			Parameters:          []runtimecontract.OperationParameter{{Name: "recipeId", String: &recipeID}},
+		}
+		candidate := runtimecontract.RuntimeCandidate{
+			Validation: &runtimecontract.ValidationCandidate{Operations: []runtimecontract.ValidationOperation{{Operation: op}}},
+		}
+		candidateHash := runtimecontract.StableRuntimeCandidateHash(candidate)
+		tx := runtimecontract.AuthorityTransaction{
+			FocusID:            targetFocus.ID,
+			DefinitionRevision: defRev,
+			EvidenceRevision:   prevRev,
+		}
+		tx.AuthoritySnapshotID = runtimecontract.StableAuthoritySnapshotIDForTransaction(wsID, runID, tx)
+		dispatchID := runtimecontract.StableRuntimeDispatchID(tx, candidateHash)
+		receipt := runtimecontract.RuntimeOperationReceipt{
+			ExecutionKey: runtimecontract.StableRuntimeOperationExecutionKey(wsID, runID, dispatchID, op.ID),
+			Fence:        1,
+			OperationID:  op.ID,
+			Outcome:      runtimecontract.RuntimeOperationOutcomeAccepted,
+			TargetRefs:   []string{"main.go"},
+			Evidence: runtimecontract.RuntimeOperationEvidence{
+				OwnerRevisionSet:          runtimecontract.CloneRuntimeOwnerRevisionSet(&set),
+				ApplicabilityDependencies: deps,
+				Validation: &runtimecontract.RuntimeValidationObservation{
+					ExecutedChecks: []string{"check-1"},
+					PassedChecks:   []string{"check-1"},
+				},
+			},
+		}
+		rHash := runtimecontract.StableRuntimeOperationReceiptHash(receipt)
+		fact := runtimecontract.EvidenceFact{
+			ID:                        common.EvidenceRecordID("runtime-receipt|" + rHash),
+			Kind:                      runtimecontract.EvidenceKindValidation,
+			FocusID:                   targetFocus.ID,
+			SourceRef:                 "runtime-receipt/" + receipt.ExecutionKey,
+			DispatchID:                dispatchID,
+			OperationID:               op.ID,
+			BindingRefs:               []string{bindingID},
+			TargetRefs:                []string{"main.go"},
+			CoverageWorkItemIDs:       []common.CoverageWorkItemID{cwiID},
+			Revision:                  curRev,
+			OwnerRevisionSet:          runtimecontract.CloneRuntimeOwnerRevisionSet(&set),
+			ApplicabilityDependencies: deps,
+			Validation:                receipt.Evidence.Validation,
+		}
+		fact.AuthoritySnapshotID = tx.AuthoritySnapshotID
+		execRec := runtimecontract.RuntimeOperationExecutionRecord{
+			OperationID:         op.ID,
+			OperationHash:       runtimecontract.StableRuntimeOperationHash(op),
+			ExecutionKey:        receipt.ExecutionKey,
+			Fence:               1,
+			ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession,
+			IdempotencyClass:    runtimecontract.ResolveOperationIdempotencyClass(op, nil),
+			OwnerReceiptRef:     fact.SourceRef,
+			OwnerReceiptHash:    rHash,
+			EvidenceFactID:      fact.ID,
+			EvidenceFactHash:    runtimecontract.StableRuntimeEvidenceFactHash(fact),
+			State:               runtimecontract.OperationExecutionEvidenceCommitted,
+		}
+		execRec.AuthorityHash = runtimecontract.StableRuntimeOperationExecutionAuthorityHash(execRec)
+		dispatch := runtimecontract.RuntimeDispatchRecord{
+			ID:                     dispatchID,
+			WorkspaceID:            wsID,
+			RunID:                  runID,
+			State:                  runtimecontract.RuntimeDispatchStateCommitted,
+			Transaction:            tx,
+			Candidate:              candidate,
+			CandidateHash:          candidateHash,
+			CoverageBindings:       targetFocus.CoverageEvidenceBindings,
+			CoverageBindingHash:    runtimecontract.StableRuntimeCoverageEvidenceBindingSnapshotHash(targetFocus.CoverageEvidenceBindings),
+			CompletedOperationIDs:  []string{op.ID},
+			OperationExecutions:    []runtimecontract.RuntimeOperationExecutionRecord{execRec},
+			OperationAuthorityHash: runtimecontract.StableRuntimeOperationExecutionAuthoritiesHash([]runtimecontract.RuntimeOperationExecutionRecord{execRec}),
+		}
+		dispatch.DispatchAuthorityHash = runtimecontract.StableRuntimeDispatchAuthorityHash(dispatch)
+		return receipt, fact, dispatch
+	}
+
+	r1, f1, d1 := makeValidationEntry("1", focus1, "cwi-1", "b-1", "", "runtime-evidence-00000000000000000001")
+	r2, f2, d2 := makeValidationEntry("2", focus2, "cwi-2", "b-2", "runtime-evidence-00000000000000000001", "runtime-evidence-00000000000000000002")
+
+	ref1 := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(focus1.CoverageEvidenceBindings[0], "manifest-batch")
+	ref2 := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(focus2.CoverageEvidenceBindings[0], "manifest-batch")
+
+	aggregate.Facts.CWILedgerSchemaVersion = runtimecontract.RuntimeCWILedgerSchemaCurrent
+	aggregate.Facts.EvidenceRevision = "runtime-evidence-00000000000000000002"
+	aggregate.Facts.DefinitionSeed = runtimecontract.RuntimeDefinitionSeed{
+		CoverageItems: []runtimecontract.RuntimeCoverageItem{
+			{ID: "cwi-1", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-1", TargetText: "verify main 1"},
+			{ID: "cwi-2", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-2", TargetText: "verify main 2"},
+		},
+	}
+	aggregate.Facts.DefinitionFocuses = []runtimecontract.RuntimeDefinitionFocus{
+		{
+			ID:                     "def-focus-batch-1",
+			SliceID:                "slice-1",
+			AssessmentScope:        "dodItem",
+			AssessmentID:           "dod-1",
+			AssessmentText:         "verify main 1",
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{"cwi-1"},
+			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			EvidenceDeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-1"),
+		},
+		{
+			ID:                     "def-focus-batch-2",
+			SliceID:                "slice-1",
+			AssessmentScope:        "dodItem",
+			AssessmentID:           "dod-2",
+			AssessmentText:         "verify main 2",
+			CoverageWorkItemIDs:    []common.CoverageWorkItemID{"cwi-2"},
+			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			EvidenceDeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-2"),
+		},
+	}
+	aggregate.Facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{
+		{
+			ID:                  "cwi-1",
+			SliceID:             "slice-1",
+			SourceScope:         "dodItem",
+			SourceID:            "dod-1",
+			TargetText:          "verify main 1",
+			State:               runtimecontract.RuntimeCoverageItemStateSatisfied,
+			CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled,
+			FocusID:             focus1.ID,
+			CurrentBindingRef:   &ref1,
+		},
+		{
+			ID:                  "cwi-2",
+			SliceID:             "slice-1",
+			SourceScope:         "dodItem",
+			SourceID:            "dod-2",
+			TargetText:          "verify main 2",
+			State:               runtimecontract.RuntimeCoverageItemStateOpen,
+			CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateBound,
+			FocusID:             focus2.ID,
+			CurrentBindingRef:   &ref2,
+		},
+	}
+	aggregate.Facts.CompletedFocuses = []runtimecontract.CoverageFocus{focus1}
+	aggregate.Facts.Focus = focus2
+	accepted := []runtimecontract.EvidenceFact{f1, f2}
+	slices.SortFunc(accepted, func(a, b runtimecontract.EvidenceFact) int {
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
+	aggregate.Facts.Evidence = runtimecontract.EvidenceLedger{Accepted: accepted}
+	aggregate.OperationReceipts = []runtimecontract.RuntimeOperationReceipt{r1, r2}
+	aggregate.CompletedDispatches = []runtimecontract.RuntimeDispatchRecord{d1, d2}
+	aggregate.ProcessedEventIDs = append(aggregate.ProcessedEventIDs, string(f1.ID), string(f2.ID))
+	aggregate.Decision = runtimecontract.RuntimeDecision{
+		State: runtimecontract.ConvergenceStateNeedAssessment,
+		AuthoritySnapshot: runtimecontract.AuthoritySnapshot{
+			ID:                 "snap-batch",
+			WorkspaceID:        wsID,
+			RunID:              runID,
+			DefinitionRevision: defRev,
+			EvidenceRevision:   "runtime-evidence-00000000000000000002",
+		},
+		Focus: focus2,
+	}
+
+	repo := &runtimeBatchCASOnlyTestRepo{aggregate: aggregate}
+	controller, err := runtime.NewRuntimeController(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := newTestBiz(newRuntimeTestOwner(), hub, nil)
+	owner.runtimeController = controller
+
+	// 1. Both Shell validation facts are queried in 1 Hub call (2 items) and persisted in 1 CAS.
+	afterBatch, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, aggregate)
+	if err != nil || !changed {
+		t.Fatalf("batched driveRuntimeEvidenceApplicability failed: err=%v changed=%v", err, changed)
+	}
+	if queryCalls != 1 || lastBatchSize != 2 || repo.saves != 1 || len(afterBatch.Facts.EvidenceApplicabilityObservations) != 2 || afterBatch.StateRevision != aggregate.StateRevision+1 {
+		t.Fatalf("expected 1 batch query (2 items) + 1 CAS, got calls=%d size=%d saves=%d obs=%d rev=%d", queryCalls, lastBatchSize, repo.saves, len(afterBatch.Facts.EvidenceApplicabilityObservations), afterBatch.StateRevision)
+	}
+
+	// 2. Read-only EvidenceRevision advance (ResourceMutationEvidenceRevision unchanged) triggers 0 queries & 0 CAS.
+	readOnly := afterBatch.CloneRaw()
+	readOnly.EvidenceSequence++
+	readOnly.Facts.EvidenceRevision = "runtime-evidence-00000000000000000003"
+	repo.aggregate = readOnly
+	afterReadOnly, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, readOnly)
+	if err != nil || changed || queryCalls != 1 || repo.saves != 1 || len(afterReadOnly.Facts.EvidenceApplicabilityObservations) != 2 {
+		t.Fatalf("read-only EvidenceRevision advance caused extra query/CAS: err=%v changed=%v calls=%d saves=%d", err, changed, queryCalls, repo.saves)
+	}
+
+	// 3. New reconciliation generation (Resume) forces 1 batched query (2 items) & 1 CAS.
+	resumed := readOnly.CloneRaw()
+	resumed.Reconciliation.RequestHash = "resume-gen-2"
+	resumed.Reconciliation.History = append(resumed.Reconciliation.History, runtimecontract.RuntimeCWIReconciliationGeneration{RequestHash: "resume-gen-2"})
+	repo.aggregate = resumed
+	afterResume, changed, err := owner.driveRuntimeEvidenceApplicability(ctx, resumed)
+	if err != nil || !changed || queryCalls != 2 || lastBatchSize != 2 || repo.saves != 2 || len(afterResume.Facts.EvidenceApplicabilityObservations) != 4 {
+		t.Fatalf("resume generation did not batch re-observe cleanly: err=%v changed=%v calls=%d size=%d saves=%d obs=%d", err, changed, queryCalls, lastBatchSize, repo.saves, len(afterResume.Facts.EvidenceApplicabilityObservations))
 	}
 }

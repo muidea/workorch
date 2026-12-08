@@ -155,6 +155,18 @@ func prepareShellNativeRunner(ctx context.Context, scratch string, env []string)
 	return binary, nil
 }
 
+func shellNativeChildArgs(ctx context.Context, native string) ([]string, bool) {
+	if ctx == nil || ctx.Err() != nil || strings.TrimSpace(native) == "" {
+		return nil, false
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	remaining := time.Until(deadline)
+	if !hasDeadline || remaining <= 0 {
+		return nil, false
+	}
+	return []string{"-test.v=true", "-test.count=1", "-test.run=^" + regexp.QuoteMeta(native) + "$", "-test.timeout=" + remaining.String()}, true
+}
+
 type shellNativeExecutionFact struct {
 	Identity       rc.RuntimeValidationNativeExecution
 	Stdout, Stderr shellProjectRawFact
@@ -366,8 +378,11 @@ func (c *shellNativeChannel) observe(conn *net.UnixConn) {
 	c.mu.Unlock()
 	stdout, stderr := newShellProjectRawBuffer(), newShellProjectRawBuffer()
 	stdout.budget, stderr.budget = c.budget, c.budget
-	deadline, _ := c.ctx.Deadline()
-	args := []string{"-test.v=true", "-test.count=1", "-test.run=^" + regexp.QuoteMeta(native) + "$", "-test.timeout=" + time.Until(deadline).String()}
+	args, ok := shellNativeChildArgs(c.ctx, native)
+	if !ok {
+		c.reject("validation_native_source_execution_incomplete")
+		return
+	}
 	// A covered test executable publishes its final in-process counters only
 	// with the test flag as well as GOCOVERDIR. Use this stage's owner-created
 	// directory, never a caller-supplied artifact or another source's profile.
@@ -459,11 +474,30 @@ type shellResolvedGoTools struct {
 }
 
 var resolvedGoToolPaths = sync.OnceValue(func() shellResolvedGoTools {
-	out, err := exec.Command("go", "env", "GOTOOLDIR").Output()
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "env", "GOTOOLDIR")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		return terminateShellProcessGroup(cmd.Process.Pid)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	out := newLimitedOutputBuffer(MaxCommandOutputBytes)
+	cmd.Stdout, cmd.Stderr = out, io.Discard
+	err := cmd.Start()
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if cmd.Process != nil {
+		_ = terminateShellProcessGroup(cmd.Process.Pid)
+	}
+	if err != nil || ctx.Err() != nil || out.Truncated() {
 		return shellResolvedGoTools{}
 	}
-	toolDir := strings.TrimSpace(string(out))
+	toolDir := strings.TrimSpace(out.String())
 	if toolDir == "" {
 		return shellResolvedGoTools{}
 	}

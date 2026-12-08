@@ -10,7 +10,7 @@ import (
 // may carry only its exact SM-4 successor template, committed with SM-2/SM-3
 // retirement to close the owner-delivery crash cut.
 type RuntimeInternalAuthorityPayload struct {
-	EvidenceApplicability              *runtimecontract.RuntimeEvidenceApplicabilityEventObservation
+	EvidenceApplicabilityBatch         []runtimecontract.RuntimeEvidenceApplicabilityEventObservation
 	ReconciliationBatch                *runtimecontract.RuntimeCWIReconciliationBatch
 	ImplementationWorkScopeRequest     *runtimecontract.RuntimeImplementationWorkScopeRequest
 	ImplementationWorkScopeObservation *runtimecontract.RuntimeImplementationWorkScopeObservation

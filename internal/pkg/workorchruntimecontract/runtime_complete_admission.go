@@ -105,7 +105,9 @@ func EvaluateRuntimeCompleteAdmission(input RuntimeCompleteAdmissionInput) Runti
 	}
 	contractID := StableAuthorityContractID(input.Facts.WorkspaceID, input.Facts.RunID, transaction)
 	if input.Attempt.AuthorityContractID != contractID || !SameAuthorityContract(input.Attempt.Transaction, transaction) ||
-		input.Attempt.ManifestHash != input.Manifest.Hash || strings.TrimSpace(input.Attempt.LogicalRequestID) == "" ||
+		input.Attempt.ManifestHash != input.Manifest.Hash ||
+		(input.Attempt.CompiledValidation == nil && strings.TrimSpace(input.Attempt.LogicalRequestID) == "") ||
+		(input.Attempt.CompiledValidation != nil && (strings.TrimSpace(input.Attempt.LogicalRequestID) != "" || input.Attempt.CompiledValidation.ManifestHash != input.Manifest.Hash)) ||
 		strings.TrimSpace(input.Attempt.StablePrefixHash) == "" || input.Attempt.Attempt < 0 || input.Attempt.Attempt > 1 {
 		return completeAdmissionFailure(RuntimeCompleteAdmissionStaleConflict, "candidate_attempt_identity_mismatch", fmt.Errorf("runtime candidate attempt does not match current authority"))
 	}

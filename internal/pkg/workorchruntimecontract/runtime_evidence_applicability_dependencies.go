@@ -157,12 +157,12 @@ func ValidateRuntimeEvidencePurposeKind(value *RuntimeEvidenceApplicabilityDepen
 	return ValidateRuntimeEvidencePurposeForOperation(value, value.OperationKind, kind)
 }
 
-func RuntimeEvidenceHasProofApplicabilityAtRevision(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, revision string) bool {
-	return RuntimeEvidenceIsHistoricalEffect(fact) || RuntimeEvidenceHasObservedApplicabilityAtRevision(fact, pool, observations, revision)
+func RuntimeEvidenceHasProofApplicabilitySince(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, minRevision, cutoff string) bool {
+	return RuntimeEvidenceIsHistoricalEffect(fact) || RuntimeEvidenceHasObservedApplicabilitySince(fact, pool, observations, minRevision, cutoff)
 }
 
-func RuntimeEvidenceHasFreshProofApplicability(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, revision, generation string) bool {
-	return RuntimeEvidenceIsHistoricalEffect(fact) || RuntimeEvidenceHasFreshApplicability(fact, pool, observations, revision, generation)
+func RuntimeEvidenceHasFreshProofApplicability(fact EvidenceFact, pool []RuntimeOwnerRevisionSetPoolEntry, observations []RuntimeEvidenceApplicabilityObservation, minRevision, cutoff, generation string) bool {
+	return RuntimeEvidenceIsHistoricalEffect(fact) || RuntimeEvidenceHasFreshApplicability(fact, pool, observations, minRevision, cutoff, generation)
 }
 
 // Input must contain only exact-binding ordinary proof candidates already

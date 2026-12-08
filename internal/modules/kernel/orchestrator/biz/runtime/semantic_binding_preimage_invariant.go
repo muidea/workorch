@@ -77,8 +77,12 @@ func validateRuntimeSemanticBindingPreimagesTransitionInGate(
 	}
 	var changedAttempts []int
 	for i, attempt := range a.CandidateAttempts {
-		if attempt.State != runtimecontract.RuntimeCandidateAttemptStateAccepted ||
-			!runtimeSemanticBindingProjectionState(attempt.Transaction.State) {
+		acceptedProjection := attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted &&
+			runtimeSemanticBindingProjectionState(attempt.Transaction.State)
+		compiledProjection := attempt.CompiledValidation != nil &&
+			attempt.CompiledValidation.CandidateManifest != nil &&
+			runtimeSemanticBindingProjectionState(attempt.CompiledValidation.CandidateManifest.State)
+		if !acceptedProjection && !compiledProjection {
 			continue
 		}
 		if i < len(previous.CandidateAttempts) && runtimecontract.RuntimeRawEqual(attempt, previous.CandidateAttempts[i]) {
@@ -112,10 +116,7 @@ func validateRuntimeSemanticBindingPreimagesTransitionInGate(
 		}
 	}
 	for _, index := range changedAttempts {
-		attempt := a.CandidateAttempts[index]
-		if err := validateRuntimeSemanticBindingProjectionPreimage(
-			fmt.Sprintf("accepted candidate attempt %d", index), attempt.Transaction.FocusID, attempt.AdmissionCoverageBindings, inventory,
-		); err != nil {
+		if err := validateCandidateAttemptBindingPreimage(index, a.CandidateAttempts[index], inventory); err != nil {
 			return runtimeSemanticBindingPreimageViolation(err)
 		}
 	}
@@ -132,6 +133,28 @@ func validateRuntimeSemanticBindingPreimagesTransitionInGate(
 			fmt.Sprintf("completed dispatch %d", index), dispatch.Transaction.FocusID, dispatch.CoverageBindings, inventory,
 		); err != nil {
 			return runtimeSemanticBindingPreimageViolation(err)
+		}
+	}
+	return nil
+}
+
+func validateCandidateAttemptBindingPreimage(index int, attempt runtimecontract.RuntimeCandidateAttemptRecord, inventory runtimeSemanticBindingPreimageInventory) error {
+	if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted &&
+		runtimeSemanticBindingProjectionState(attempt.Transaction.State) {
+		if err := validateRuntimeSemanticBindingProjectionPreimage(
+			fmt.Sprintf("accepted candidate attempt %d", index), attempt.Transaction.FocusID, attempt.AdmissionCoverageBindings, inventory,
+		); err != nil {
+			return err
+		}
+	}
+	if attempt.CompiledValidation != nil && attempt.CompiledValidation.CandidateManifest != nil {
+		manifest := attempt.CompiledValidation.CandidateManifest.Normalized()
+		if runtimeSemanticBindingProjectionState(manifest.State) {
+			if err := validateRuntimeSemanticBindingProjectionPreimage(
+				fmt.Sprintf("compiled validation attempt %d", index), attempt.Transaction.FocusID, manifest.Bindings, inventory,
+			); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -183,13 +206,7 @@ func validateRuntimeSemanticBindingPreimagesInGate(a RuntimeAggregate, gate *run
 		}
 	}
 	for index, attempt := range a.CandidateAttempts {
-		if attempt.State != runtimecontract.RuntimeCandidateAttemptStateAccepted ||
-			!runtimeSemanticBindingProjectionState(attempt.Transaction.State) {
-			continue
-		}
-		if err := validateRuntimeSemanticBindingProjectionPreimage(
-			fmt.Sprintf("accepted candidate attempt %d", index), attempt.Transaction.FocusID, attempt.AdmissionCoverageBindings, inventory,
-		); err != nil {
+		if err := validateCandidateAttemptBindingPreimage(index, attempt, inventory); err != nil {
 			return runtimeSemanticBindingPreimageViolation(err)
 		}
 	}

@@ -27,6 +27,9 @@ func finalizeExecutionEvidence(
 	}
 	aggregate.EvidenceSequence++
 	aggregate.Facts.EvidenceRevision = nextEvidenceRevision(aggregate.EvidenceSequence)
+	if evidence.Receipt != nil && runtimeReceiptMutatedResources(*evidence.Receipt) {
+		aggregate.Facts.ResourceMutationEvidenceRevision = aggregate.Facts.EvidenceRevision
+	}
 	aggregate.Facts = aggregate.Facts.Normalized()
 	aggregate.ProcessedEventIDs = appendNormalizedString(aggregate.ProcessedEventIDs, evidence.EventID)
 	dispatch := *aggregate.ActiveDispatch
@@ -73,6 +76,14 @@ func finalizeExecutionEvidence(
 		return false, err
 	}
 	return true, nil
+}
+
+func runtimeReceiptMutatedResources(receipt runtimecontract.RuntimeOperationReceipt) bool {
+	if receipt.Changed || len(receipt.ResourceChanges) != 0 {
+		return true
+	}
+	scope := runtimecontract.NormalizeRuntimeEffectScope(receipt.ObservedEffectScope)
+	return runtimecontract.RuntimeEffectIsDurable(scope) || scope == runtimecontract.RuntimeEffectUnknown
 }
 
 func runtimeRejectedEvidenceFactForEvent(values []runtimecontract.EvidenceFact, eventID string) (runtimecontract.EvidenceFact, bool) {

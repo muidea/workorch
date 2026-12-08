@@ -11,6 +11,7 @@ import (
 // observations without reducer-derived CWI credit never satisfy this gate.
 func MissingRequiredEvidenceKinds(facts RuntimeFacts) []string {
 	facts.EvidenceRevision = strings.TrimSpace(facts.EvidenceRevision)
+	facts.ResourceMutationEvidenceRevision = strings.TrimSpace(facts.ResourceMutationEvidenceRevision)
 	facts.Focus = facts.Focus.Normalized()
 	facts.Evidence.Accepted = NormalizeEvidenceFactsPreservingEqual(facts.Evidence.Accepted)
 	missing := make([]string, 0, len(facts.Focus.RequiredEvidenceKinds))
@@ -31,7 +32,7 @@ func currentFocusHasEvidenceKind(facts RuntimeFacts, evidenceKind string) bool {
 		return false
 	}
 	for _, evidence := range facts.Evidence.Accepted {
-		if strings.TrimSpace(evidence.Kind) != evidenceKind || !RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+		if strings.TrimSpace(evidence.Kind) != evidenceKind || !RuntimeEvidenceHasProofApplicabilitySince(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision) {
 			continue
 		}
 		for _, coverageID := range facts.Focus.CoverageWorkItemIDs {

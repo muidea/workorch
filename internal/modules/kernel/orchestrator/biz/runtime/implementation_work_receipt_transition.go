@@ -68,6 +68,9 @@ func settleImplementationWorkReceipt(a *RuntimeAggregate, operation runtimecontr
 	slices.SortFunc(a.Facts.Evidence.Accepted, func(a, b runtimecontract.EvidenceFact) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	a.EvidenceSequence++
 	a.Facts.EvidenceRevision = nextEvidenceRevision(a.EvidenceSequence)
+	if runtimeReceiptMutatedResources(receipt) {
+		a.Facts.ResourceMutationEvidenceRevision = a.Facts.EvidenceRevision
+	}
 	a.ProcessedEventIDs = appendNormalizedString(a.ProcessedEventIDs, evidence.EventID)
 	if _, err := applyReceiptResourceChangeInvalidation(a, dispatch.ID, operation.ID, receipt); err != nil {
 		return err
@@ -152,6 +155,9 @@ func settleImplementationWorkRejectedReceipt(a *RuntimeAggregate, dispatch runti
 	dispatch.CompletedOperationIDs = appendNormalizedString(dispatch.CompletedOperationIDs, admission.Operation.ID)
 	a.EvidenceSequence++
 	a.Facts.EvidenceRevision = nextEvidenceRevision(a.EvidenceSequence)
+	if runtimeReceiptMutatedResources(receipt) {
+		a.Facts.ResourceMutationEvidenceRevision = a.Facts.EvidenceRevision
+	}
 	a.ProcessedEventIDs = appendNormalizedString(a.ProcessedEventIDs, admission.Evidence.EventID)
 	if _, err := applyReceiptResourceChangeInvalidation(a, dispatch.ID, admission.Operation.ID, receipt); err != nil {
 		return err

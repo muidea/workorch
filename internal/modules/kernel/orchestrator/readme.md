@@ -41,7 +41,7 @@ Run 只负责生命周期及 opaque CAS；SM-2 决定范围、适用性、credit
 | 正式 owner 原件读取与恢复 | Run 物理存储完整性入口 + `ReadCommittedRuntimeOwnerStateRecord` | 检查 scope/revision、原件完整性和交付 ledger；不重新裁决历史业务，不将任意外部 struct 当正式结果 |
 | 精确转换与独有 aggregate 关联 | `owner_state_record.go` 原值转换；`validateOwnerAggregateJoins` | 原件与转换逐值不等明确拒绝；独有 Definition、binding、repair、receipt-evidence joins 保留 |
 | 事件前像 | private `ownerStateTransaction` | 从正式 owner 查询取得隔离原件；同次事件保留精确前像，后像验证不可改写原结果，Run CAS 原子核验并发 revision；未接纳 repository 输入仍走完整 admission |
-| 证据适用性下一次读取 | owner 接纳/事件结果边界 `withOwnerReadProjection` | drive 只消费 `EvidenceApplicabilityRead` 普通 detached 查询数据；新 revision 由 owner 重建，不重入全图校验 |
+| 证据适用性下一次读取 | owner 接纳/事件结果边界 `withOwnerReadProjection` | drive 消费 `EvidenceApplicabilityRead` 普通 detached 批量查询数据；新 revision/资源变更由 owner 重建，不重入全图校验 |
 | semantic generation 范围及适用输入 | `semanticManifestIdentity` / `CompileRuntimeSemanticManifest` | drive 运输 owner 编译结果；seal 在当前前像绑定同一规则。未证明可拆分的 all-eligible 合取仍保留 |
 | 原始业务证据与 effect | 原 capability owner receipt、SM-3 dispatch/executionKey/fence | 查询投影无执行/验收权；重复、响应丢失与恢复不得再次执行来证明原结果 |
 
@@ -581,16 +581,16 @@ receipt miss 不授执行；current bytes 按原 range/MaxBytes selector 重读�
 失败不作为 missing。回应 exact echo request/state revision/source receipt hash，adapter 完整校验并 detached 返回。
 新查询在 BeginShutdown 后拒绝，已接纳 query 连同 nested source read 等真实结束；原 receipt replay 的 drain 不变。
 非空 `ApplicabilitySource` 显式选择原 File mutation receipt 的实际后像双集合协议；SM-4 的
-`driveRuntimeEvidenceApplicability` 从有效 aggregate 编译一项 exact obligation，只执行 concrete owner query，
-随后提交 SM-2 private `EvidenceApplicabilityObserved`。Shell managed-validation 的非空复制快照同样通过独立
+`driveRuntimeEvidenceApplicability` 从有效 aggregate 批量编译当前需要观察的全部 obligations（`EvidenceApplicabilityRead`），按 owner 分组执行 concrete owner query（其中 Shell 经 `QueryRuntimeValidationReadDependencies` 单次批量携带多条 selector 并复用调用内文件摘要缓存），
+随后在单次 CAS 提交 SM-2 private `EvidenceApplicabilityObserved`（`EvidenceApplicabilityBatch`）。Shell managed-validation 的非空复制快照同样通过独立
 `QueryRuntimeValidationReadDependencies` 重读原 selector；Core 不解释 File/Shell 的 selector 或 bytes grammar。
 query 错误零 observation，missing 是 owner 事实。writer 重验原 fact/receipt/body、state/evidence/reconciliation
 fence，在单 CAS 追加观察；stale 精确 reopen 原 CWI，退休相应 semantic/reconciliation authority，不改原 effect/预算。
 相同结果重复 query 不漂移 equivalent-authority identity，已 stale 的 source 不因 bytes 恢复而复活。
-新 evidence revision 或 Resume/reconciliation request generation 要求 fresh query；versioned proof 未观察不得用于
+仅在发生 durable 资源变更（`Changed || len(ResourceChanges) != 0 || Durable/Unknown effect`）或 satisfied Definition-proof assessment 结算时推进 `Facts.ResourceMutationEvidenceRevision`；只读 validation、非变更操作及非 satisfied/owner-fact assessment 推进 `EvidenceRevision` 时，现有 `[ResourceMutationEvidenceRevision, EvidenceRevision]` 区间内的观察继续有效，不再对未变更的既有证据重复触发全量重读；仅在新资源变更／结算门槛、新 accepted 证据尚未采样或 Resume/reconciliation request generation 变更时要求 fresh query；versioned proof 未观察不得用于
 assessment、无 assessment credit 或消费 fresh-validation continuation。历史 assessment 与
 `RuntimeAssessmentAuthorityInput` 通过紧凑前缀栅栏（`ApplicabilityObservationCount` + 链式
-`ApplicabilityObservationPrefixHash` + `ApplicabilityObservationHash`）绑定其 append-only 原观察 prefix，
+`ApplicabilityObservationPrefixHash` + `ApplicabilityObservationHash` + `ApplicabilityResourceMutationEvidenceRevision`）绑定其 append-only 原观察 prefix，
 去重后的依赖后像集中存于 append-only `Facts.EvidenceApplicabilityDependencyPool`（观察项仅保存
 `DependenciesPoolIndex` 与 `DependenciesDigest`），在单遍 $O(M)$ checkpoint 中完成完整反查而不随每次 dispatch
 或重复采样复制依赖快照或观察切片（单 Run 观察账本上限 `65536`），同 EvidenceRevision 的未来观察不能污染旧前像。
@@ -637,7 +637,7 @@ File adapter 在原 read 或显式 versioned mutation owner 边界封装 query�
 实际 File 组合回归对照原执行 request，覆盖 completed dispatch、来源篡改、返回隔离与 owner 重建后重编。
 source compiler 和 query 自身不写 CAS/credit/预算；只有 SM-2 private applicability event 可提交观察与裁决。
 owner 结果边界统一编译适用性 request 与 detached 原 receipt 读取来源，drive 通过
-`RuntimeAggregate.EvidenceApplicabilityRead` 消费该 revision 的普通查询数据。旧 combined raw compiler 仅保留测试 oracle，
+`RuntimeAggregate.EvidenceApplicabilityRead` 消费当前 `[ResourceMutationEvidenceRevision, EvidenceRevision]` 窗口的普通查询数据。旧 combined raw compiler 仅保留测试 oracle，
 仅有独立生产调用方的 operation source 入口仍用于原件边界；无生产用途的 request/next raw wrappers 已撤出生产。私有查询产物不授予 writer 权限；File/Shell typed query 仍核验原
 receipt/key/fence，SM-2 观察写入仍核对来源、当前版本及 CAS。SM-4 不重入完整 aggregate 准入，预算、credit 与恢复权威不变。
 `runtime_file_applicability_mainline_test.go` 配对真实 File mutation/query 与 SM-2；
@@ -761,7 +761,7 @@ SM-2 内部归约/decision seal 只推导本次决定，完整 facts 接纳归�
 controller 不保留跨事件历史编译器、保留额度或查询影子权威。旧 raw-node 对照算法只存在于显式离线审计测试，
 生产 lexical compiler 的临时产物随本次接纳结束释放。完整离线重放不在正式 Load/recovery 的前置路径。
 `EvidenceApplicabilityRead` 仅在 drive 实际需要时计算本次 typed 查询；返回值不保存到 aggregate，
-不授 receipt/预算/credit，后继 observation 仍由原 private event 接纳。
+不授 receipt/预算/credit，后继 observation batch 仍由原 private event 在单次 CAS 内接纳。
 
 `CompileRuntimeOperationReadSource` 是同一 committed aggregate 的操作来源读取入口，File/Shell/Git 查询、
 validation input snapshot 和 reconciliation 共用它；不再以 `aggregate.Validate()` 冷准入重判完整历史。
@@ -981,6 +981,8 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
 `TestDriveRuntimeCWISuspensionProcessRecovery` 在暂停／恢复 CAS 后真实退出进程，新 Hub/owners 续驱原 JSON，
 保全 pause/receipt/原分配和消费；仍不是公开 authoring fullflow 或 live 模型验证。
 `TestDriveRuntimeDurableDispatchBudgetRejectsUndeclaredPredecessorRevalidation` 保留原无普通来源输入作为明确失败负例。
+
+- `RuntimeInternalEventValidationCandidateCompiled`（SM-3 私有事件）：当 `need_validation` 事务的已封存候选契约仅授权单一 `validation/managed_session` 配方、无歧义绑定与目标、无附加必填参数且零参数 conformance 约束时，确定性编译并持久化待核查的 `attempt 0`（记录 `CompiledValidation` 与原始 canonical `CandidateManifest` 前像，不创建 LLM `CandidateRequestSession`）；后续仍完整经过真实 owner feasibility 探针、`RuntimeInternalEventCandidateSealed`、`EvaluateRuntimeCompleteAdmission`、真实 Shell 执行及独立 LLM `need_assessment`，含任何歧义、多配方或已有 operations 会话则回退常规 LLM `need_validation` 路径。同时 `CompileRuntimeSingletonProofBatchWithHistory` 在多文件工作区下（即使 `catalog.TargetRefs` 含多个目标）只要存在单个 `OwnerSelectorRefs` 且与历史已接受的同要求 `consistent` `ValidationInputReview` 匹配，即可复用原审核目标而不触发重复 LLM `proof_batch` 调用；对无 `ValidationInputReview` 要求的已重开普通验证 CWI，当历史非编译 `proof_batch` 已在同声明／配方／操作下选定当前仍合乎边界的目标时，亦可通过 `singleton_unique_direct_validation_surface_reused_target` 确定性复用原目标；首次 `ValidationInputReview` 仍由 LLM 独立完成。
 
 - 输入维护的可执行范围以 Shell 的 [input-maintenance contracts](../../blocks/shell/readme.md#executable-input-maintenance-contracts)
   为准：已有 addition/repair 合同不授权通用验证实现替换。检查身份一致、普通 approval resolution 或外部测试通过

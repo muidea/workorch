@@ -777,7 +777,7 @@ func %s(t *testing.T) {
 						}
 					}
 				}
-				if mode == "input_revision_after_failure" && validationCalls == 0 {
+				if mode == "input_revision_after_failure" && persistedValidationDispatchCount(ctx, runs) == 0 {
 					conclusion = runtimecontract.RuntimeValidationInputConsistent
 				}
 				if options.IncrementalNativeSources {
@@ -1613,20 +1613,28 @@ func %s(t *testing.T) {
 	if options.SequentialProjectFailures {
 		expectedValidations = 5
 	}
-	if success && validationCalls != expectedValidations || !success && !submissionUnknown && mode != "source_B_failure" && mode != "project_history_failure" && validationCalls != 0 || (mode == "source_B_failure" || submissionUnknown) && validationCalls != 1 {
-		t.Fatalf("unexpected validation calls: %d; state=%s terminal=%+v failure=%+v evidenceRevision=%s observations=%+v", validationCalls, completed.Decision.State, completed.Decision.Terminal, completed.Facts.Failure, completed.Facts.EvidenceRevision, completed.Facts.EvidenceApplicabilityObservations)
+	executedValidations := executedValidationDispatchesCount(completed)
+	wantValidationLLMCalls := 0
+	if mode == "project_history_failure" && options.Adapter != shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic {
+		wantValidationLLMCalls = 1
+	}
+	if validationCalls != wantValidationLLMCalls {
+		t.Fatalf("expected need_validation LLM calls=%d, got %d (executed=%d)", wantValidationLLMCalls, validationCalls, executedValidations)
+	}
+	if success && executedValidations != expectedValidations || !success && !submissionUnknown && mode != "source_B_failure" && mode != "project_history_failure" && executedValidations != 0 || (mode == "source_B_failure" || submissionUnknown) && executedValidations != 1 {
+		t.Fatalf("unexpected executed validations: %d (want %d); state=%s terminal=%+v failure=%+v evidenceRevision=%s observations=%+v", executedValidations, expectedValidations, completed.Decision.State, completed.Decision.Terminal, completed.Facts.Failure, completed.Facts.EvidenceRevision, completed.Facts.EvidenceApplicabilityObservations)
 	}
 	if mode == "project_history_failure" {
 		if options.Adapter == shellcommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic {
 			// Complete native assertions can be reviewed independently of
 			// implementation attribution. A consistent input report cannot
 			// manufacture missing behavior or issue another validation.
-			if validationCalls != 1 || completed.Facts.Failure == nil || completed.Facts.Failure.Code != "validation_failure_diagnostic_unavailable" || len(completed.Facts.Evidence.Rejected) != 1 || completed.Facts.Failure.ValidationDiagnostic == nil || completed.Facts.Failure.ValidationDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
-				t.Fatalf("unattributed failure repeated validation or lost its exact cause: calls=%d failure=%+v", validationCalls, completed.Facts.Failure)
+			if executedValidations != 1 || completed.Facts.Failure == nil || completed.Facts.Failure.Code != "validation_failure_diagnostic_unavailable" || len(completed.Facts.Evidence.Rejected) != 1 || completed.Facts.Failure.ValidationDiagnostic == nil || completed.Facts.Failure.ValidationDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
+				t.Fatalf("unattributed failure repeated validation or lost its exact cause: executed=%d failure=%+v", executedValidations, completed.Facts.Failure)
 			}
 			assertFailureInputReviewCommittedResult(t, completed, false)
-		} else if validationCalls != 2 || completed.Facts.Failure == nil || completed.Facts.Failure.Code != "candidate_authority_exhausted" || len(completed.Facts.Evidence.Rejected) != 1 {
-			t.Fatal("original project failure retried owner execution or lost bounded candidate rejection")
+		} else if executedValidations != 1 || completed.Facts.Failure == nil || completed.Facts.Failure.Code != "candidate_authority_exhausted" || len(completed.Facts.Evidence.Rejected) != 1 {
+			t.Fatalf("original project failure retried owner execution or lost bounded candidate rejection: executed=%d failure=%+v rejected=%d", executedValidations, completed.Facts.Failure, len(completed.Facts.Evidence.Rejected))
 		}
 	}
 	if options.SourceObligations {
@@ -2109,4 +2117,26 @@ func %s(t *testing.T) {
 		}
 	}
 	return calls.Load()
+}
+
+func persistedValidationDispatchCount(ctx context.Context, runs repository.RunRepository) int {
+	runRecord, err := runs.GetByWorkspaceID(ctx, "ws-v2", "run-v2")
+	if err != nil || runRecord.RuntimeState == nil {
+		return 0
+	}
+	return executedValidationDispatchesFromDispatches(runRecord.RuntimeState.CompletedDispatches)
+}
+
+func executedValidationDispatchesCount(a runtime.RuntimeAggregate) int {
+	return executedValidationDispatchesFromDispatches(a.CompletedDispatches)
+}
+
+func executedValidationDispatchesFromDispatches(dispatches []runtimecontract.RuntimeDispatchRecord) int {
+	count := 0
+	for _, dispatch := range dispatches {
+		if dispatch.Candidate.Validation != nil && dispatch.State == runtime.DispatchStateCommitted && len(dispatch.CompletedOperationIDs) > 0 {
+			count++
+		}
+	}
+	return count
 }

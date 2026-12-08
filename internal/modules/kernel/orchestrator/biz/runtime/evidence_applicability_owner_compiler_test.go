@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestEvidenceApplicabilityOwnerProjectionAdmissionAndDetachedConsumers(t *testing.T) {
@@ -16,7 +18,13 @@ func TestEvidenceApplicabilityOwnerProjectionAdmissionAndDetachedConsumers(t *te
 	}
 	want, wantSource, wantRequired, wantErr := CompileRuntimeEvidenceApplicabilityRead(base)
 	for range 2 {
-		got, source, required, e := a.EvidenceApplicabilityRead()
+		items, e := a.EvidenceApplicabilityRead()
+		required := len(items) > 0
+		var got runtimecontract.RuntimeEvidenceApplicabilityRequest
+		var source RuntimeOperationReadSource
+		if required {
+			got, source = items[0].Request, items[0].Source
+		}
 		if e != wantErr || got != want || required != wantRequired || !reflect.DeepEqual(source, wantSource) {
 			t.Fatal("owner projection differs from independent compiler", e, wantErr)
 		}
@@ -32,13 +40,14 @@ func TestEvidenceApplicabilityOwnerProjectionAdmissionAndDetachedConsumers(t *te
 	if err := json.Unmarshal(wire, &restored); err != nil {
 		t.Fatal(err)
 	}
-	got, _, required, e := restored.EvidenceApplicabilityRead()
-	if e != nil || got != want || required != wantRequired {
+	restoredItems, e := restored.EvidenceApplicabilityRead()
+	if e != nil || len(restoredItems) == 0 || restoredItems[0].Request != want {
 		t.Fatal("restored projection differs", e)
 	}
+	got := restoredItems[0].Request
 	a.StateRevision++
-	newer, _, _, e := a.EvidenceApplicabilityRead()
-	if e != nil || newer == got {
+	newerItems, e := a.EvidenceApplicabilityRead()
+	if e != nil || len(newerItems) == 0 || newerItems[0].Request == got {
 		t.Fatal("new revision reused old query", e)
 	}
 
@@ -98,8 +107,8 @@ func TestEvidenceApplicabilityControllerLoadAndEventReturnSameOwnerProjection(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, _, required, err := loaded.EvidenceApplicabilityRead()
-	if err != nil || !required || q != observation.Request {
+	items, err := loaded.EvidenceApplicabilityRead()
+	if err != nil || len(items) == 0 || items[0].Request != observation.Request {
 		t.Fatal("Load omitted owner projection", err)
 	}
 	// A read view never authorizes a receipt/budget/CAS. Original writer still
@@ -109,19 +118,19 @@ func TestEvidenceApplicabilityControllerLoadAndEventReturnSameOwnerProjection(t 
 	}
 	event := RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved,
 		Scope:     RuntimeInternalEventScope{WorkspaceID: base.Facts.WorkspaceID, RunID: base.Facts.RunID},
-		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}}
 	result, err := controller.ApplyInternalEvent(context.Background(), event)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, required, err := result.Aggregate.EvidenceApplicabilityRead(); err != nil || required {
+	if remaining, err := result.Aggregate.EvidenceApplicabilityRead(); err != nil || len(remaining) != 0 {
 		t.Fatal("event omitted drained owner result", err)
 	}
 	duplicate, err := controller.ApplyInternalEvent(context.Background(), event)
 	if err != nil || !reflect.DeepEqual(ownerStateRecord(result.Aggregate), ownerStateRecord(duplicate.Aggregate)) {
 		t.Fatal("duplicate changed owner state", err)
 	}
-	if _, _, required, err := duplicate.Aggregate.EvidenceApplicabilityRead(); err != nil || required {
+	if remaining, err := duplicate.Aggregate.EvidenceApplicabilityRead(); err != nil || len(remaining) != 0 {
 		t.Fatal("duplicate omitted read result", err)
 	}
 	if !reflect.DeepEqual(base.ExecutionBudget, result.Aggregate.ExecutionBudget) || !reflect.DeepEqual(base.OperationReceipts, result.Aggregate.OperationReceipts) {
@@ -142,7 +151,7 @@ func TestOwnerReadResultNeverAuthorizesCorruptWriter(t *testing.T) {
 	controller, _ := NewRuntimeController(repo)
 	event := RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved,
 		Scope:     RuntimeInternalEventScope{WorkspaceID: base.Facts.WorkspaceID, RunID: base.Facts.RunID},
-		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}}
 	before := ownerStateRecord(*repo.aggregate).Clone()
 	if _, err := controller.ApplyInternalEvent(context.Background(), event); err == nil {
 		t.Fatal("read projection bypassed writer admission")

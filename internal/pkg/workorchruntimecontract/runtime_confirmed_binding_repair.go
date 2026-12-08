@@ -147,13 +147,7 @@ func runtimeConfirmedBindingFreshValidation(binding CoverageEvidenceBinding, sou
 		if dispatch.State != RuntimeDispatchStateCommitted || dispatch.Candidate.Validation == nil || dispatch.RepairCommitment != nil || dispatch.ImplementationWorkCommitment != nil || !RuntimeCoverageEvidenceBindingProjectionsEqual(dispatch.CoverageBindings, []CoverageEvidenceBinding{binding}) {
 			continue
 		}
-		manifests := 0
-		for _, session := range sources.Sessions {
-			if session.CandidateManifest != nil && session.Transaction == dispatch.Transaction && session.CandidateManifest.Hash == dispatch.CandidateManifestHash && session.CandidateManifest.RepairClosureID == c.Closure.ID && session.CandidateManifest.RepairPurpose == "" && RuntimeCoverageEvidenceBindingProjectionsEqual(session.CandidateManifest.Bindings, []CoverageEvidenceBinding{binding}) {
-				manifests++
-			}
-		}
-		if manifests != 1 {
+		if countRuntimeOrdinaryRepairValidationManifests(sources.Sessions, sources.Attempts, dispatch, c.Closure.ID, binding) != 1 {
 			continue
 		}
 		operations := runtimeCandidateAdmissionOperations(dispatch.Candidate)

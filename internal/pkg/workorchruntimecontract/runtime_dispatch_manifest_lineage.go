@@ -81,19 +81,38 @@ func validateRuntimeAcceptedCandidateManifestLineageInSession(active *RuntimeDis
 		if !found || dispatchCounts[attempt.DispatchID] != 1 {
 			return fmt.Errorf("accepted runtime candidate attempt has no unique dispatch for manifest reverse proof")
 		}
-		session, found := sessionByRequest[attempt.LogicalRequestID]
-		if !found || sessionCounts[attempt.LogicalRequestID] != 1 || session.DocumentKind != RuntimeProviderDocumentOperations ||
-			session.CandidateManifest == nil || session.Transaction != attempt.Transaction ||
-			session.StablePrefixHash != attempt.StablePrefixHash || session.ManifestHash != attempt.ManifestHash {
-			return fmt.Errorf("accepted runtime candidate attempt has no exact pre-seal operations manifest")
-		}
-		validated := validatedByRequest[session.LogicalRequestID]
-		manifest := validated.manifest
-		if manifest.Hash != attempt.ManifestHash || manifest.Hash != dispatch.CandidateManifestHash {
-			return fmt.Errorf("accepted runtime candidate attempt manifest body/hash mismatch")
-		}
-		if err := validateRuntimeCandidateAgainstValidatedManifest(validated, dispatch.Candidate); err != nil {
-			return fmt.Errorf("accepted runtime candidate attempt candidate/manifest mismatch: %w", err)
+		var (
+			validated  runtimeValidatedCandidateManifest
+			manifest   RuntimeCandidateContractManifest
+			session    RuntimeCandidateRequestSession
+			hasSession bool
+		)
+		if attempt.CompiledValidation != nil {
+			if err := ValidateRuntimeCompiledValidationAttempt(attempt, dispatch); err != nil {
+				return err
+			}
+			var valErr error
+			validated, valErr = validateRuntimeCandidateManifestRawCanonical(*attempt.CompiledValidation.CandidateManifest)
+			if valErr != nil {
+				return fmt.Errorf("accepted compiled runtime validation attempt pre-seal manifest is not raw-canonical: %w", valErr)
+			}
+			manifest = validated.manifest
+		} else {
+			session, found = sessionByRequest[attempt.LogicalRequestID]
+			if !found || sessionCounts[attempt.LogicalRequestID] != 1 || session.DocumentKind != RuntimeProviderDocumentOperations ||
+				session.CandidateManifest == nil || session.Transaction != attempt.Transaction ||
+				session.StablePrefixHash != attempt.StablePrefixHash || session.ManifestHash != attempt.ManifestHash {
+				return fmt.Errorf("accepted runtime candidate attempt has no exact pre-seal operations manifest")
+			}
+			hasSession = true
+			validated = validatedByRequest[session.LogicalRequestID]
+			manifest = validated.manifest
+			if manifest.Hash != attempt.ManifestHash || manifest.Hash != dispatch.CandidateManifestHash {
+				return fmt.Errorf("accepted runtime candidate attempt manifest body/hash mismatch")
+			}
+			if err := validateRuntimeCandidateAgainstValidatedManifest(validated, dispatch.Candidate); err != nil {
+				return fmt.Errorf("accepted runtime candidate attempt candidate/manifest mismatch: %w", err)
+			}
 		}
 		if dispatch.Candidate.Assessment != nil {
 			if dispatch.AssessmentAuthorityInput == nil ||
@@ -117,27 +136,31 @@ func validateRuntimeAcceptedCandidateManifestLineageInSession(active *RuntimeDis
 		if dispatch.CandidateHash != attempt.CandidateHash || dispatch.CandidateHash != StableRuntimeCandidateHash(dispatch.Candidate) {
 			return fmt.Errorf("accepted runtime candidate attempt candidate hash mismatch")
 		}
-		if session.RepairCommitmentHash != attempt.RepairCommitmentHash ||
-			session.RepairCommitmentHash != dispatch.RepairCommitmentHash ||
-			!SameRuntimeDispatchRepairCommitment(session.RepairCommitment, attempt.AdmissionRepairCommitment) ||
-			!SameRuntimeDispatchRepairCommitment(session.RepairCommitment, dispatch.RepairCommitment) {
-			return fmt.Errorf("accepted runtime candidate attempt repair commitment does not match pre-seal request session")
+		if hasSession {
+			if session.RepairCommitmentHash != attempt.RepairCommitmentHash ||
+				session.RepairCommitmentHash != dispatch.RepairCommitmentHash ||
+				!SameRuntimeDispatchRepairCommitment(session.RepairCommitment, attempt.AdmissionRepairCommitment) ||
+				!SameRuntimeDispatchRepairCommitment(session.RepairCommitment, dispatch.RepairCommitment) {
+				return fmt.Errorf("accepted runtime candidate attempt repair commitment does not match pre-seal request session")
+			}
+		} else if attempt.RepairCommitmentHash != "" || attempt.AdmissionRepairCommitment != nil || dispatch.RepairCommitmentHash != "" || dispatch.RepairCommitment != nil {
+			return fmt.Errorf("accepted compiled runtime validation attempt cannot carry a repair commitment")
 		}
 		repairRequired := manifest.State == ConvergenceStateNeedStateChange &&
 			manifest.RepairPurpose == RuntimeDispatchRepairPurposeConfirmedValidation
 		if repairRequired {
-			if session.RepairCommitment == nil || attempt.AdmissionRepairCommitment == nil || dispatch.RepairCommitment == nil ||
+			if !hasSession || session.RepairCommitment == nil || attempt.AdmissionRepairCommitment == nil || dispatch.RepairCommitment == nil ||
 				dispatch.RepairCommitment.Normalized().Closure.ID != manifest.RepairClosureID ||
 				dispatch.RepairCommitment.Normalized().FocusID != attempt.Transaction.FocusID ||
 				dispatch.RepairCommitment.Normalized().OriginDispatchID != dispatch.ID {
-				return fmt.Errorf("accepted runtime candidate attempt %q omitted its manifest-required repair commitment (session=%t attempt=%t dispatch=%t)", attempt.DispatchID, session.RepairCommitment != nil, attempt.AdmissionRepairCommitment != nil, dispatch.RepairCommitment != nil)
+				return fmt.Errorf("accepted runtime candidate attempt %q omitted its manifest-required repair commitment (session=%t attempt=%t dispatch=%t)", attempt.DispatchID, hasSession && session.RepairCommitment != nil, attempt.AdmissionRepairCommitment != nil, dispatch.RepairCommitment != nil)
 			}
 			for _, authorization := range manifest.Operations {
 				if !SameRuntimeValidationInputRepair(authorization.InputRepair, dispatch.RepairCommitment.InputRepair) {
 					return fmt.Errorf("accepted input repair manifest differs from sealed source commitment")
 				}
 			}
-		} else if session.RepairCommitment != nil || attempt.AdmissionRepairCommitment != nil || dispatch.RepairCommitment != nil {
+		} else if (hasSession && session.RepairCommitment != nil) || attempt.AdmissionRepairCommitment != nil || dispatch.RepairCommitment != nil {
 			return fmt.Errorf("accepted runtime candidate attempt carries a repair commitment without manifest purpose")
 		}
 		targets, err := runtimeOperationTargetAuthorizationsFromNormalizedManifest(manifest, dispatch.Candidate)

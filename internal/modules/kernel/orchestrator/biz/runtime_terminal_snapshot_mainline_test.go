@@ -250,7 +250,13 @@ func assertRuntimeTerminalSnapshotProof(t *testing.T, source runtimecontract.Run
 			}
 			reads = nil
 			for _, observation := range source.Facts.EvidenceApplicabilityObservations {
-				if observation.Request.SourceEvidenceID == fact.ID && observation.Request.SourceEvidenceHash == runtimecontract.StableRuntimeEvidenceFactHash(*fact) && observation.Request.SourceReceiptHash == runtimecontract.StableRuntimeOperationReceiptHash(receipt) && observation.Request.EvidenceRevision == source.Facts.EvidenceRevision && observation.Request.ReconciliationRequestHash == source.Reconciliation.RequestHash && !observation.Missing {
+				if observation.Request.SourceEvidenceID == fact.ID &&
+					observation.Request.SourceEvidenceHash == runtimecontract.StableRuntimeEvidenceFactHash(*fact) &&
+					observation.Request.SourceReceiptHash == runtimecontract.StableRuntimeOperationReceiptHash(receipt) &&
+					observation.Request.EvidenceRevision != "" &&
+					!runtimecontract.EvidenceRevisionAfter(source.Facts.ResourceMutationEvidenceRevision, observation.Request.EvidenceRevision) &&
+					!runtimecontract.EvidenceRevisionAfter(observation.Request.EvidenceRevision, source.Facts.EvidenceRevision) &&
+					observation.Request.ReconciliationRequestHash == source.Reconciliation.RequestHash && !observation.Missing {
 					resolved, err := runtimecontract.ResolveRuntimeEvidenceApplicabilityDependencies(source.Facts.EvidenceApplicabilityDependencyPool, observation)
 					if err != nil {
 						t.Fatalf("resolve terminal-generation current observation: %v", err)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -50,7 +52,7 @@ func TestEvidenceApplicabilityResumeGenerationRequiresFreshObservationWithoutSem
 			t.Fatalf("fresh generation reused old observation: required=%v err=%v", required, err)
 		}
 		fact := reloaded.Facts.Evidence.Accepted[0]
-		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, reloaded.Facts.EvidenceApplicabilityDependencyPool, reloaded.Facts.EvidenceApplicabilityObservations, reloaded.Facts.EvidenceRevision, reloaded.Reconciliation.RequestHash) {
+		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, reloaded.Facts.EvidenceApplicabilityDependencyPool, reloaded.Facts.EvidenceApplicabilityObservations, reloaded.Facts.ResourceMutationEvidenceRevision, reloaded.Facts.EvidenceRevision, reloaded.Reconciliation.RequestHash) {
 			t.Fatal("pure consumer accepted old-generation observation")
 		}
 		_, decision, err := reduceRuntimeAggregateWithDirective(reloaded, reloaded.Facts, &reloaded.Decision.AuthoritySnapshot)
@@ -77,7 +79,7 @@ func TestEvidenceApplicabilityResumeGenerationRequiresFreshObservationWithoutSem
 		if _, required, err := NextRuntimeEvidenceApplicabilityRequest(result.Aggregate); err != nil || required {
 			t.Fatalf("committed generation repeated query: %v", err)
 		}
-		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.EvidenceRevision, result.Aggregate.Reconciliation.RequestHash) {
+		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, result.Aggregate.Facts.EvidenceApplicabilityDependencyPool, result.Aggregate.Facts.EvidenceApplicabilityObservations, result.Aggregate.Facts.ResourceMutationEvidenceRevision, result.Aggregate.Facts.EvidenceRevision, result.Aggregate.Reconciliation.RequestHash) {
 			t.Fatal("fresh matching owner result was not consumable")
 		}
 	}
@@ -104,7 +106,7 @@ func applicabilityTransitionFixture(t *testing.T) (RuntimeAggregate, runtimecont
 }
 
 func applicabilityInternalEvent(observation runtimecontract.RuntimeEvidenceApplicabilityEventObservation) RuntimeInternalEvent {
-	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: "ws-v2", RunID: "run-v2"}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicability: &observation}}
+	return RuntimeInternalEvent{Kind: RuntimeInternalEventEvidenceApplicabilityObserved, Scope: RuntimeInternalEventScope{WorkspaceID: "ws-v2", RunID: "run-v2"}, Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{observation}}}
 }
 
 func TestCommittedApplicabilitySourceConsumptionKeepsCurrentAndOriginalGuards(t *testing.T) {
@@ -245,8 +247,12 @@ func TestApplicabilityRevisionFenceIncludesCompletedFocusBeforeCurrentClosure(t 
 		t.Fatal("exact observed completed-focus source remained pending")
 	}
 	facts.EvidenceRevision += "1"
+	if runtimeApplicabilityRevisionPending(facts, aggregate.CoverageProofLineage) {
+		t.Fatal("read-only evidence revision advance invalidated existing completed-focus observation")
+	}
+	facts.ResourceMutationEvidenceRevision = facts.EvidenceRevision
 	if !runtimeApplicabilityRevisionPending(facts, aggregate.CoverageProofLineage) {
-		t.Fatal("old completed-focus observation became fresh for a later revision")
+		t.Fatal("old completed-focus observation became fresh after durable resource mutation revision")
 	}
 	facts.CompletedFocuses = nil
 	if runtimeApplicabilityRevisionPending(facts, aggregate.CoverageProofLineage) {
@@ -640,5 +646,214 @@ func TestEvidenceApplicabilityDeferredDuringImplementationWorkPurpose(t *testing
 	}
 	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withRepair); err != nil || !required {
 		t.Fatalf("RepairDirective did not restore cross-CWI applicability check: required=%t err=%v", required, err)
+	}
+}
+
+func TestEvidenceApplicabilityBatchAndReadOnlyMutationFloor(t *testing.T) {
+	before, obsTemplate := applicabilityTransitionFixture(t)
+	origFact := before.Facts.Evidence.Accepted[0]
+	var origReceipt runtimecontract.RuntimeOperationReceipt
+	for _, r := range before.OperationReceipts {
+		if origFact.SourceRef == "runtime-receipt/"+r.ExecutionKey && r.OperationID == origFact.OperationID {
+			origReceipt = r
+			break
+		}
+	}
+	var origDispatch runtimecontract.RuntimeDispatchRecord
+	origDispatchIdx := -1
+	for idx, d := range before.CompletedDispatches {
+		if d.ID == origFact.DispatchID {
+			origDispatch = d
+			origDispatchIdx = idx
+			break
+		}
+	}
+	if origDispatchIdx < 0 {
+		t.Fatal("fixture missing original completed dispatch")
+	}
+
+	// Add a second distinct accepted fact + receipt + dispatch so two attributable facts require EAO reads.
+	secondReceipt := origReceipt.Clone()
+	secondReceiptHash := runtimecontract.StableRuntimeOperationReceiptHash(secondReceipt)
+
+	baselineRev := nextEvidenceRevision(before.EvidenceSequence)
+	before.EvidenceSequence++
+	secondRev := nextEvidenceRevision(before.EvidenceSequence)
+	before.Facts.EvidenceRevision = secondRev
+
+	secondDispatch := origDispatch.Clone()
+	secondDispatch.Transaction.EvidenceRevision = baselineRev
+	secondDispatch.Transaction.AuthoritySnapshotID = runtimecontract.StableAuthoritySnapshotIDForTransaction(secondDispatch.WorkspaceID, secondDispatch.RunID, secondDispatch.Transaction)
+	secondDispatch.ID = runtimecontract.StableRuntimeDispatchID(secondDispatch.Transaction, secondDispatch.CandidateHash)
+	secondReceipt.ExecutionKey = runtimecontract.StableRuntimeOperationExecutionKey(secondDispatch.WorkspaceID, secondDispatch.RunID, secondDispatch.ID, secondReceipt.OperationID)
+	secondReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(secondReceipt)
+
+	secondFact := origFact
+	secondFact.ID = common.EvidenceRecordID("runtime-receipt|" + secondReceiptHash)
+	secondFact.SourceRef = "runtime-receipt/" + secondReceipt.ExecutionKey
+	secondFact.DispatchID = secondDispatch.ID
+	secondFact.Revision = secondRev
+	secondFact.AuthoritySnapshotID = secondDispatch.Transaction.AuthoritySnapshotID
+	secondFactHash := runtimecontract.StableRuntimeEvidenceFactHash(secondFact)
+	if len(secondDispatch.OperationExecutions) > 0 {
+		secondDispatch.OperationExecutions[0].ExecutionKey = secondReceipt.ExecutionKey
+		secondDispatch.OperationExecutions[0].OwnerReceiptRef = secondFact.SourceRef
+		secondDispatch.OperationExecutions[0].OwnerReceiptHash = secondReceiptHash
+		secondDispatch.OperationExecutions[0].EvidenceFactID = secondFact.ID
+		secondDispatch.OperationExecutions[0].EvidenceFactHash = secondFactHash
+		secondDispatch.OperationExecutions[0].AuthorityHash = runtimecontract.StableRuntimeOperationExecutionAuthorityHash(secondDispatch.OperationExecutions[0])
+	}
+	secondDispatch.OperationAuthorityHash = runtimecontract.StableRuntimeOperationExecutionAuthoritiesHash(secondDispatch.OperationExecutions)
+	secondDispatch.DispatchAuthorityHash = runtimecontract.StableRuntimeDispatchAuthorityHash(secondDispatch)
+	for _, b := range before.OperationGovernanceBindings {
+		if b.OperationDispatchID == origDispatch.ID && b.OperationID == origFact.OperationID {
+			clonedBinding := b
+			clonedBinding.OperationDispatchID = secondDispatch.ID
+			clonedBinding.ExecutionKey = secondReceipt.ExecutionKey
+			if len(secondDispatch.OperationExecutions) > 0 {
+				clonedBinding.ExecutionAuthorityHash = secondDispatch.OperationExecutions[0].AuthorityHash
+			}
+			before.OperationGovernanceBindings = append(before.OperationGovernanceBindings, clonedBinding)
+		}
+	}
+	for _, attempt := range before.CandidateAttempts {
+		if attempt.DispatchID == origDispatch.ID {
+			clonedAttempt := attempt
+			clonedAttempt.Transaction = secondDispatch.Transaction
+			clonedAttempt.AuthorityContractID = runtimecontract.StableAuthorityContractID(secondDispatch.WorkspaceID, secondDispatch.RunID, secondDispatch.Transaction)
+			clonedAttempt.DispatchID = secondDispatch.ID
+			clonedAttempt.DispatchAuthorityHash = secondDispatch.DispatchAuthorityHash
+			if clonedAttempt.LogicalRequestID != "" {
+				origReqID := clonedAttempt.LogicalRequestID
+				clonedAttempt.LogicalRequestID += "-second"
+				for _, session := range before.CandidateRequestSessions {
+					if session.LogicalRequestID == origReqID {
+						clonedSession := session
+						clonedSession.LogicalRequestID = clonedAttempt.LogicalRequestID
+						clonedSession.Transaction = secondDispatch.Transaction
+						if clonedSession.ExpectedDocument != nil {
+							expectedCopy := *clonedSession.ExpectedDocument
+							expectedCopy.LogicalRequestID = clonedAttempt.LogicalRequestID
+							expectedCopy.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expectedCopy)
+							clonedSession.ExpectedDocument = &expectedCopy
+							if clonedSession.LastDocumentFraming != nil {
+								framingCopy := *clonedSession.LastDocumentFraming
+								framingCopy.ExpectedDocumentHash = expectedCopy.Hash
+								clonedSession.LastDocumentFraming = &framingCopy
+							}
+						}
+						before.CandidateRequestSessions = append(before.CandidateRequestSessions, clonedSession)
+						break
+					}
+				}
+			}
+			before.CandidateAttempts = append(before.CandidateAttempts, clonedAttempt)
+			break
+		}
+	}
+
+	before.OperationReceipts = append(before.OperationReceipts, secondReceipt)
+	before.CompletedDispatches = append(before.CompletedDispatches, secondDispatch)
+	before.ProcessedEventIDs = appendNormalizedString(before.ProcessedEventIDs, string(secondFact.ID))
+	before.Facts.Evidence.Accepted = append(before.Facts.Evidence.Accepted, secondFact)
+	slices.SortFunc(before.Facts.Evidence.Accepted, func(a, b runtimecontract.EvidenceFact) int {
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
+	if err := before.Validate(); err != nil {
+		t.Fatalf("multi-fact fixture invalid: %v", err)
+	}
+
+	reads, err := before.EvidenceApplicabilityRead()
+	if err != nil || len(reads) != 2 {
+		t.Fatalf("expected 2 attributable EAO read items, got len=%d err=%v", len(reads), err)
+	}
+	obs1 := obsTemplate.CloneRaw()
+	obs1.Request = reads[0].Request
+	obs1.RecordedAtStateRevision = obs1.Request.IssuedAtStateRevision + 1
+	obs2 := obsTemplate.CloneRaw()
+	obs2.Request = reads[1].Request
+	obs2.RecordedAtStateRevision = obs2.Request.IssuedAtStateRevision + 1
+
+	repository := &implementationWorkDetachedRepository{controllerRepository: controllerRepository{aggregate: &before}}
+	controller, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Fail-closed: empty batch, duplicate SourceEvidenceID in batch, partial duplicate batch.
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventEvidenceApplicabilityObserved,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: before.Facts.WorkspaceID, RunID: before.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: nil},
+	}); err == nil || repository.saves != 0 {
+		t.Fatalf("empty applicability batch was not rejected: %v", err)
+	}
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventEvidenceApplicabilityObserved,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: before.Facts.WorkspaceID, RunID: before.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{obs1, obs1}},
+	}); err == nil || repository.saves != 0 {
+		t.Fatalf("duplicate SourceEvidenceID applicability batch was not rejected: %v", err)
+	}
+
+	// Valid single-CAS batch commit for both facts.
+	batchEvent := RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventEvidenceApplicabilityObserved,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: before.Facts.WorkspaceID, RunID: before.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{obs1, obs2}},
+	}
+	committed, err := controller.ApplyInternalEvent(ctx, batchEvent)
+	if err != nil {
+		t.Fatalf("single-CAS batch EAO failed: %v", err)
+	}
+	if repository.saves != 1 || committed.Aggregate.StateRevision != before.StateRevision+1 || len(committed.Aggregate.Facts.EvidenceApplicabilityObservations) != 2 {
+		t.Fatalf("batch commit did not land in 1 CAS: saves=%d rev=%d->%d obs=%d", repository.saves, before.StateRevision, committed.Aggregate.StateRevision, len(committed.Aggregate.Facts.EvidenceApplicabilityObservations))
+	}
+
+	// Idempotent batch replay performs 0 additional CAS saves.
+	replayed, err := controller.ApplyInternalEvent(ctx, batchEvent)
+	if err != nil || repository.saves != 1 || !reflect.DeepEqual(ownerStateRecord(replayed.Aggregate), ownerStateRecord(committed.Aggregate)) {
+		t.Fatalf("idempotent batch replay failed or saved: err=%v saves=%d", err, repository.saves)
+	}
+
+	// Partial duplicate batch (1 old RequestID + 1 new request) fails closed with 0 saves.
+	obs2Changed := obs2.CloneRaw()
+	obs2Changed.Request.IssuedAtStateRevision = committed.Aggregate.StateRevision
+	obs2Changed.Request = obs2Changed.Request.WithID()
+	obs2Changed.RecordedAtStateRevision = obs2Changed.Request.IssuedAtStateRevision + 1
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventEvidenceApplicabilityObserved,
+		Scope:     RuntimeInternalEventScope{WorkspaceID: before.Facts.WorkspaceID, RunID: before.Facts.RunID},
+		Authority: &RuntimeInternalAuthorityPayload{EvidenceApplicabilityBatch: []runtimecontract.RuntimeEvidenceApplicabilityEventObservation{obs1, obs2Changed}},
+	}); err == nil || repository.saves != 1 {
+		t.Fatalf("partial duplicate batch was not rejected: %v", err)
+	}
+
+	// Read-only EvidenceRevision advance without advancing ResourceMutationEvidenceRevision
+	// keeps both existing observations fresh and requires 0 EAO reads.
+	readOnly := committed.Aggregate.CloneRaw()
+	readOnly.EvidenceSequence += 3
+	readOnly.Facts.EvidenceRevision = nextEvidenceRevision(readOnly.EvidenceSequence)
+	if pending, err := readOnly.EvidenceApplicabilityRead(); err != nil || len(pending) != 0 {
+		t.Fatalf("read-only EvidenceRevision advance re-triggered EAO reads: len=%d err=%v", len(pending), err)
+	}
+	for i, fact := range readOnly.Facts.Evidence.Accepted {
+		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, readOnly.Facts.EvidenceApplicabilityDependencyPool, readOnly.Facts.EvidenceApplicabilityObservations, readOnly.Facts.ResourceMutationEvidenceRevision, readOnly.Facts.EvidenceRevision, readOnly.Reconciliation.RequestHash) {
+			t.Fatalf("fact %d lost freshness on read-only EvidenceRevision advance", i)
+		}
+	}
+
+	// Durable mutation advancing ResourceMutationEvidenceRevision invalidates prior observations
+	// and requires re-observing both facts.
+	mutated := readOnly.CloneRaw()
+	mutated.Facts.ResourceMutationEvidenceRevision = mutated.Facts.EvidenceRevision
+	if pending, err := mutated.EvidenceApplicabilityRead(); err != nil || len(pending) != 2 {
+		t.Fatalf("durable ResourceMutationEvidenceRevision advance did not require 2 EAO reads: len=%d err=%v", len(pending), err)
+	}
+	for i, fact := range mutated.Facts.Evidence.Accepted {
+		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, mutated.Facts.EvidenceApplicabilityDependencyPool, mutated.Facts.EvidenceApplicabilityObservations, mutated.Facts.ResourceMutationEvidenceRevision, mutated.Facts.EvidenceRevision, mutated.Reconciliation.RequestHash) {
+			t.Fatalf("fact %d remained fresh after durable ResourceMutationEvidenceRevision advance", i)
+		}
 	}
 }

@@ -28,8 +28,13 @@ func TestOwnerFactAssessmentSameCASPreimageRejectsDrift(t *testing.T) {
 	boundary.CompletedDispatches = append(boundary.CompletedDispatches, cloneSealedDispatchRaw(completed.CompletedDispatches[len(completed.CompletedDispatches)-1]))
 	boundary.Facts.Assessments = append(boundary.Facts.Assessments, completed.Facts.Assessments[len(completed.Facts.Assessments)-1])
 	boundary.ActiveDispatch = nil
-	if canonicalAssessmentProofCompleteWithoutOwnerFacts(boundary) {
-		t.Fatal("assessment sequence increment manufactured fresh owner sampling")
+	if !canonicalAssessmentProofCompleteWithoutOwnerFacts(boundary) {
+		t.Fatal("read-only assessment sequence increment invalidated existing owner sampling")
+	}
+	mutated := boundary.CloneRaw()
+	mutated.Facts.ResourceMutationEvidenceRevision = mutated.Facts.EvidenceRevision
+	if canonicalAssessmentProofCompleteWithoutOwnerFacts(mutated) {
+		t.Fatal("durable resource mutation revision reused prior owner sampling")
 	}
 	id := before.ActiveDispatch.ID
 	if err := validateRuntimeOwnerFactAssessmentPreimage(boundary, id, before); err != nil {

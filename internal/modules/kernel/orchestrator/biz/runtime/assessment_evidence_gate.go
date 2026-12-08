@@ -142,7 +142,7 @@ func runtimeEvidenceBindingForCoverageWithLineage(facts runtimecontract.RuntimeF
 	if focus.ID == "" || focus.ID != currentFocus.ID {
 		return runtimecontract.CoverageEvidenceBinding{}, false
 	}
-	if !runtimecontract.RuntimeEvidenceHasProofApplicabilityAtRevision(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) {
+	if !runtimecontract.RuntimeEvidenceHasProofApplicabilitySince(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision) {
 		return runtimecontract.CoverageEvidenceBinding{}, false
 	}
 	if !runtimeEvidenceAppliesToCoverageWorkItemWithLineage(facts, evidence, coverageID, proofLineage) {

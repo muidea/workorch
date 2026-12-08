@@ -651,4 +651,295 @@ func TestCompileRuntimeSingletonProofBatchReusesCommittedConsistentInputReview(t
 	if forged.ValidateWithHistory(&manifest2, &batch2, &doc2, []RuntimeSemanticPlanningGeneration{gen1}) == nil {
 		t.Fatal("accepted forged ReusedInputReviewDocumentHash")
 	}
+
+	// Multi-file catalog with SelectorRefs must reuse prior committed selector target when consistent review matches.
+	multiTarget := manifest2.Clone()
+	multiTarget.OwnerCatalogs[0].TargetRefs = []string{"a.go", "b.go", "c.go"}
+	multiTarget.OwnerCatalogs[0].SelectorRefs = []string{"workspace-validation-target"}
+	multiTarget.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(multiTarget.OwnerCatalogs[0])
+	multiTarget.Hash = StableRuntimeSemanticPlanManifestHash(multiTarget)
+	multiBatch := compiledProofBatchForManifest(multiTarget, cwi)
+	multiBatch.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(orderDoc2)
+
+	// Without prior review (1st time), multi-file catalog still requires LLM.
+	if _, _, compiledNoHist := CompileRuntimeSingletonProofBatchWithHistory(multiTarget, multiBatch, nil); compiledNoHist {
+		t.Fatal("multi-file catalog compiled without prior committed review")
+	}
+	// With matching gen1 review (whose Target uses OwnerSelectorRefs: ["workspace-validation-target"]), deterministically reuse!
+	gen1Selector := gen1.Clone()
+	selManifest := gen1Selector.Snapshot.Manifest.Clone()
+	selManifest.OwnerCatalogs[0].TargetRefs = []string{"a.go", "b.go", "c.go"}
+	selManifest.OwnerCatalogs[0].SelectorRefs = []string{"workspace-validation-target"}
+	selManifest.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(selManifest.OwnerCatalogs[0])
+	selManifest.Hash = StableRuntimeSemanticPlanManifestHash(selManifest)
+	gen1Selector.Snapshot.Manifest = &selManifest
+	selOrder := gen1Selector.Snapshot.CoverageOrderDocument.Clone()
+	selOrder.ManifestHash = selManifest.Hash
+	gen1Selector.Snapshot.CoverageOrderDocument = &selOrder
+	selDoc := gen1Selector.Snapshot.BatchDocuments[0].Clone()
+	selDoc.ManifestHash = selManifest.Hash
+	selDoc.Proposals[0].Target = RuntimeOperationTargetAuthorization{
+		Policy:            RuntimeOperationTargetPolicyExistingOwnerScope,
+		OwnerSelectorRefs: []string{"workspace-validation-target"},
+	}
+	selDoc = selDoc.Normalized()
+	gen1Selector.Snapshot.BatchDocuments[0] = selDoc
+	gen1Selector.Snapshot.Batches[0].ManifestHash = selManifest.Hash
+	gen1Selector.Snapshot.Batches[0].DocumentHash = StableRuntimeSemanticPlanDocumentHash(selDoc)
+	gen1Selector.Snapshot.Batches[0].Hash = StableRuntimeSemanticPlanBatchHash(gen1Selector.Snapshot.Batches[0])
+
+	docMulti, compiledMulti, ok := CompileRuntimeSingletonProofBatchWithHistory(multiTarget, multiBatch, []RuntimeSemanticPlanningGeneration{gen1Selector})
+	if !ok || compiledMulti == nil {
+		t.Fatal("expected deterministic reuse of selector target in multi-file catalog with matching consistent review")
+	}
+	if compiledMulti.Rule != RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview ||
+		!reflect.DeepEqual(docMulti.Proposals[0].Target, selDoc.Proposals[0].Target) {
+		t.Fatalf("unexpected multi-file reused proposal: target=%+v compiled=%+v", docMulti.Proposals[0].Target, compiledMulti)
+	}
+	if err := compiledMulti.ValidateWithHistory(&multiTarget, &multiBatch, &docMulti, []RuntimeSemanticPlanningGeneration{gen1Selector}); err != nil {
+		t.Fatalf("multi-file ValidateWithHistory failed: %v", err)
+	}
+
+	// Negative: removing the selector from current catalog rejects reuse.
+	removedSelector := multiTarget.Clone()
+	removedSelector.OwnerCatalogs[0].SelectorRefs = []string{"different-selector"}
+	removedSelector.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(removedSelector.OwnerCatalogs[0])
+	removedSelector.Hash = StableRuntimeSemanticPlanManifestHash(removedSelector)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(removedSelector, compiledProofBatchForManifest(removedSelector, cwi), []RuntimeSemanticPlanningGeneration{gen1Selector}); ok {
+		t.Fatal("reused selector target absent from current catalog")
+	}
+}
+
+func TestCompileRuntimeSingletonProofBatchReusesCommittedValidationTarget(t *testing.T) {
+	// Multi-file catalog with NO ValidationInputReview (ordinary regression re-bind).
+	manifest1 := validationSingletonTestManifest(t, []string{"a_test.go", "b_test.go"}, []string{"workspace-validation-target"}, false, nil)
+	cwi := manifest1.CoverageItems[0].ID
+	orderDoc1 := RuntimeSemanticPlanDocument{
+		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       manifest1.Hash,
+		DefinitionSeedHash: manifest1.DefinitionSeedHash,
+		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{cwi},
+	}
+	batch1 := compiledProofBatchForManifest(manifest1, cwi)
+	batch1.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(orderDoc1)
+	batch1.State = RuntimeSemanticPlanBatchRequesting
+	batch1.Hash = StableRuntimeSemanticPlanBatchHash(batch1)
+
+	// Without prior history, multi-file catalog cannot compile deterministically.
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(manifest1, batch1, nil); ok {
+		t.Fatal("multi-file catalog compiled without prior committed target")
+	}
+
+	variant1, ok := compileRuntimeSingletonVariantID(manifest1.OwnerCatalogs[0], RuntimeBlockKindManagedValidationSession)
+	if !ok {
+		t.Fatal("missing singleton variant")
+	}
+	doc1 := RuntimeSemanticPlanDocument{
+		SchemaVersion:            RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:             manifest1.Hash,
+		DefinitionSeedHash:       manifest1.DefinitionSeedHash,
+		PlanStep:                 RuntimeSemanticPlanStepProofBatch,
+		BatchID:                  batch1.BatchID,
+		BatchSequence:            0,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{cwi},
+		Proposals: []RuntimeSemanticProofProposal{{
+			CoverageWorkItemID:    cwi,
+			OwnerModuleID:         RuntimeModuleShell,
+			OperationKind:         RuntimeBlockKindManagedValidationSession,
+			OperationVariantID:    variant1,
+			Target:                RuntimeOperationTargetAuthorization{Policy: RuntimeOperationTargetPolicyExistingOwnerScope, OwnerScopeTargetRefs: []string{"a_test.go"}},
+			RequiredEvidenceKinds: []string{EvidenceKindValidation},
+			RequiredEffectScopes:  []RuntimeEffectScope{RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    manifest1.OwnerCatalogs[0].ValidationSurfaces[0].ID,
+			DeclarationRef:        RuntimeSemanticCurrentDeclarationRef(manifest1.ProofObligations[0]),
+		}},
+	}.Normalized()
+	if err := doc1.ValidateAgainstManifest(manifest1); err != nil {
+		t.Fatalf("source doc1 invalid: %v", err)
+	}
+	batch1.DocumentHash = StableRuntimeSemanticPlanDocumentHash(doc1)
+	batch1.State = RuntimeSemanticPlanBatchFeasibilityPending
+	batch1.Hash = StableRuntimeSemanticPlanBatchHash(batch1)
+	gen1 := RuntimeSemanticPlanningGeneration{
+		RetiredAtStateRevision: 10,
+		Reason:                 RuntimeSemanticPlanningRetirementCWIReopened,
+		ReopenedCoverageIDs:    []common.CoverageWorkItemID{cwi},
+		ReopenTriggerRefs:      []string{"receipt/source-edited"},
+		Snapshot: RuntimeSemanticPlanningLedger{
+			SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+			DefinitionSeedHash:    manifest1.DefinitionSeedHash,
+			Manifest:              &manifest1,
+			StablePrefixHash:      "prefix-1",
+			LogicalRequestID:      "req-gen-1",
+			CoverageOrderDocument: &orderDoc1,
+			Document:              &orderDoc1,
+			DocumentHash:          StableRuntimeSemanticPlanDocumentHash(orderDoc1),
+			Batches:               []RuntimeSemanticPlanBatch{batch1},
+			BatchDocuments:        []RuntimeSemanticPlanDocument{doc1},
+			ActiveBatchID:         batch1.BatchID,
+			NextBatchSequence:     1,
+			FeasibilityBatchID:    StableRuntimeSemanticFeasibilityBatchID(manifest1, doc1),
+			Phase:                 RuntimeSemanticPlanningFeasibilityRequired,
+		},
+	}
+
+	// Reopened generation in multi-file workspace reuses prior target deterministically.
+	manifest2 := validationSingletonTestManifest(t, []string{"a_test.go", "b_test.go"}, []string{"workspace-validation-target"}, false, nil)
+	manifest2.OwnerCatalogs[0].ObservedRevision = "shell-policy-v2"
+	manifest2.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(manifest2.OwnerCatalogs[0])
+	manifest2.Hash = StableRuntimeSemanticPlanManifestHash(manifest2)
+	orderDoc2 := RuntimeSemanticPlanDocument{
+		SchemaVersion:      RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:       manifest2.Hash,
+		DefinitionSeedHash: manifest2.DefinitionSeedHash,
+		PlanStep:           RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder:      []common.CoverageWorkItemID{cwi},
+	}
+	batch2 := compiledProofBatchForManifest(manifest2, cwi)
+	batch2.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(orderDoc2)
+	batch2.RequestLogicalID = "req-gen-2"
+
+	doc2, compiled2, ok := CompileRuntimeSingletonProofBatchWithHistory(manifest2, batch2, []RuntimeSemanticPlanningGeneration{gen1})
+	if !ok || compiled2 == nil {
+		t.Fatal("expected deterministic reuse of committed validation target")
+	}
+	if compiled2.Rule != RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget ||
+		compiled2.ReusedTargetManifestHash != manifest1.Hash ||
+		compiled2.ReusedTargetDocumentHash != StableRuntimeSemanticPlanDocumentHash(doc1) ||
+		!reflect.DeepEqual(doc2.Proposals[0].Target, doc1.Proposals[0].Target) {
+		t.Fatalf("unexpected compiled reused-target metadata/doc: compiled=%+v doc=%+v", compiled2, doc2)
+	}
+	if err := compiled2.ValidateWithHistory(&manifest2, &batch2, &doc2, []RuntimeSemanticPlanningGeneration{gen1}); err != nil {
+		t.Fatalf("ValidateWithHistory failed: %v", err)
+	}
+
+	// Active ledger validate + cold JSON round-trip.
+	batch2.DocumentHash = StableRuntimeSemanticPlanDocumentHash(doc2)
+	batch2.State = RuntimeSemanticPlanBatchFeasibilityPending
+	batch2.Hash = StableRuntimeSemanticPlanBatchHash(batch2)
+	ledger2 := RuntimeSemanticPlanningLedger{
+		SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+		DefinitionSeedHash:    manifest2.DefinitionSeedHash,
+		History:               []RuntimeSemanticPlanningGeneration{gen1},
+		Manifest:              &manifest2,
+		StablePrefixHash:      "prefix-2",
+		LogicalRequestID:      "req-gen-2",
+		CoverageOrderDocument: &orderDoc2,
+		Document:              &orderDoc2,
+		DocumentHash:          StableRuntimeSemanticPlanDocumentHash(orderDoc2),
+		Batches:               []RuntimeSemanticPlanBatch{batch2},
+		BatchDocuments:        []RuntimeSemanticPlanDocument{doc2},
+		CompiledProofBatches:  []RuntimeSemanticCompiledProofBatch{*compiled2},
+		ActiveBatchID:         batch2.BatchID,
+		NextBatchSequence:     1,
+		FeasibilityBatchID:    StableRuntimeSemanticFeasibilityBatchID(manifest2, doc2),
+		Phase:                 RuntimeSemanticPlanningFeasibilityRequired,
+	}
+	if err := ledger2.Validate(); err != nil {
+		t.Fatalf("active ledger with reused-target compiled batch failed Validate: %v", err)
+	}
+	raw, err := json.Marshal(ledger2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reloaded RuntimeSemanticPlanningLedger
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if err := reloaded.Validate(); err != nil {
+		t.Fatalf("cold-reloaded reused-target ledger failed Validate: %v", err)
+	}
+
+	// Anti-chaining: compiled batch gen2 cannot serve as sole reuse source for gen3.
+	gen2Compiled := RuntimeSemanticPlanningGeneration{
+		RetiredAtStateRevision: 20,
+		Reason:                 RuntimeSemanticPlanningRetirementCWIReopened,
+		ReopenedCoverageIDs:    []common.CoverageWorkItemID{cwi},
+		Snapshot:               ledger2.WithoutHistory().CloneRaw(),
+	}
+	manifest3 := manifest2.Clone()
+	manifest3.OwnerCatalogs[0].ObservedRevision = "shell-policy-v3"
+	manifest3.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(manifest3.OwnerCatalogs[0])
+	manifest3.Hash = StableRuntimeSemanticPlanManifestHash(manifest3)
+	batch3 := compiledProofBatchForManifest(manifest3, cwi)
+	batch3.RequestLogicalID = "req-gen-3"
+	if _, _, chained := CompileRuntimeSingletonProofBatchWithHistory(manifest3, batch3, []RuntimeSemanticPlanningGeneration{gen2Compiled}); chained {
+		t.Fatal("reused target chained from already-compiled proof batch")
+	}
+
+	// Negative: removed target from current catalog rejects reuse.
+	removedTarget := manifest2.Clone()
+	removedTarget.OwnerCatalogs[0].TargetRefs = []string{"b_test.go", "c_test.go"}
+	removedTarget.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(removedTarget.OwnerCatalogs[0])
+	removedTarget.Hash = StableRuntimeSemanticPlanManifestHash(removedTarget)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(removedTarget, compiledProofBatchForManifest(removedTarget, cwi), []RuntimeSemanticPlanningGeneration{gen1}); ok {
+		t.Fatal("reused target missing from current catalog")
+	}
+
+	// Negative: changed recipe rejects reuse.
+	changedRecipe := manifest2.Clone()
+	changedRecipe.OwnerCatalogs[0].ValidationSurfaces[0].ID = "recipe/other"
+	changedRecipe.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].ValidationRecipeID = "recipe/other"
+	changedRecipe.OwnerCatalogs[0].ValidationRecipeRefs = []string{"recipe/other"}
+	changedRecipe.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(changedRecipe.OwnerCatalogs[0])
+	changedRecipe.ProofObligations[0].ValidationProofRequirement.ValidationRecipeID = "recipe/other"
+	changedRecipe.Hash = StableRuntimeSemanticPlanManifestHash(changedRecipe)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(changedRecipe, compiledProofBatchForManifest(changedRecipe, cwi), []RuntimeSemanticPlanningGeneration{gen1}); ok {
+		t.Fatal("reused target across recipe change")
+	}
+
+	// Negative: changed DeclarationRef rejects reuse.
+	changedDecl := manifest2.Clone()
+	changedDecl.ProofObligations[0].DeclarationRef = "definition/dodItem/changed"
+	changedDecl.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].DeclarationRef = "definition/dodItem/changed"
+	changedDecl.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(changedDecl.OwnerCatalogs[0])
+	changedDecl.Hash = StableRuntimeSemanticPlanManifestHash(changedDecl)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(changedDecl, compiledProofBatchForManifest(changedDecl, cwi), []RuntimeSemanticPlanningGeneration{gen1}); ok {
+		t.Fatal("reused target across DeclarationRef change")
+	}
+
+	// Negative: manifest with InputReview != nil must NEVER fall into ReusedTarget when gen1 had nil review.
+	reviewManifest, _, _, _ := reusedReviewSingletonManifestFixture(t, "package checks\n")
+	reviewManifest.OwnerCatalogs[0].TargetRefs = []string{"a_test.go", "b_test.go"}
+	reviewManifest.OwnerCatalogs[0].SelectorRefs = []string{"workspace-validation-target"}
+	reviewManifest.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(reviewManifest.OwnerCatalogs[0])
+	reviewManifest.Hash = StableRuntimeSemanticPlanManifestHash(reviewManifest)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(reviewManifest, compiledProofBatchForManifest(reviewManifest, reviewManifest.CoverageItems[0].ID), []RuntimeSemanticPlanningGeneration{gen1}); ok {
+		t.Fatal("InputReview-required manifest fell back to ReusedTarget")
+	}
+
+	// Negative: tampered provenance fails ValidateWithHistory.
+	tampered := *compiled2
+	tampered.ReusedTargetDocumentHash = "forged-doc-hash"
+	if tampered.ValidateWithHistory(&manifest2, &batch2, &doc2, []RuntimeSemanticPlanningGeneration{gen1}) == nil {
+		t.Fatal("accepted forged ReusedTargetDocumentHash")
+	}
+	tamperedManifest := *compiled2
+	tamperedManifest.ReusedTargetManifestHash = "forged-manifest-hash"
+	if tamperedManifest.ValidateWithHistory(&manifest2, &batch2, &doc2, []RuntimeSemanticPlanningGeneration{gen1}) == nil {
+		t.Fatal("accepted forged ReusedTargetManifestHash")
+	}
+	mixedProvenance := *compiled2
+	mixedProvenance.ReusedInputReviewSubjectHash = "unexpected-subject-hash"
+	if mixedProvenance.ValidateWithHistory(&manifest2, &batch2, &doc2, []RuntimeSemanticPlanningGeneration{gen1}) == nil {
+		t.Fatal("accepted ReusedTarget carrying ReusedInputReviewSubjectHash")
+	}
+
+	// Negative: changed ValidationProofRequirement (RequirementHash mismatch) rejects target reuse.
+	changedReq := manifest2.Clone()
+	reqCopy := changedReq.ProofObligations[0].ValidationProofRequirement.Clone()
+	reqCopy.RequiredCheckRefs = append(reqCopy.RequiredCheckRefs, "check-extra")
+	changedReq.ProofObligations[0].ValidationProofRequirement = &reqCopy
+	newReqHash := StableRuntimeValidationProofRequirementHash(reqCopy)
+	changedReq.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].RequirementHash = newReqHash
+	changedReq.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].RequiredCheckRefs = append(
+		changedReq.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].RequiredCheckRefs,
+		"check-extra",
+	)
+	changedReq.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(changedReq.OwnerCatalogs[0])
+	changedReq.Hash = StableRuntimeSemanticPlanManifestHash(changedReq)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistory(changedReq, compiledProofBatchForManifest(changedReq, cwi), []RuntimeSemanticPlanningGeneration{gen1}); ok {
+		t.Fatal("reused target across ValidationProofRequirement / RequirementHash change")
+	}
 }

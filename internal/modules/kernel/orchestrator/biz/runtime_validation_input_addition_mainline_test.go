@@ -691,9 +691,34 @@ func %s(t *testing.T) { assertDelivery(t) }
 	t.Cleanup(func() { llm.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
 
 	module := newRuntimeDriveTestModule(t, hub)
+	observeRepo := &runtimeSaveObserveRepository{
+		delegate: runtimeStateRepository{hub: hub},
+		onSave: func(aggregate runtime.RuntimeAggregate) {
+			hasPendingAttempt := false
+			tx := aggregate.Decision.AuthorityTransaction()
+			for _, attempt := range aggregate.CandidateAttempts {
+				if attempt.State == runtimecontract.RuntimeCandidateAttemptStatePending && attempt.Transaction == tx {
+					hasPendingAttempt = true
+					break
+				}
+			}
+			if addition.TargetRef != "" &&
+				aggregate.Decision.State == runtimecontract.ConvergenceStateNeedValidation &&
+				aggregate.ActiveDispatch == nil &&
+				aggregate.SemanticPlanning.Phase == runtimecontract.RuntimeSemanticPlanningSealed &&
+				len(aggregate.Facts.Focus.CoverageEvidenceBindings) > 0 &&
+				hasPendingAttempt &&
+				(!mode.BehaviorRepair || freshValidation.StateRevision == 0) {
+				freshValidation = runtimeAggregateFromRecord(runtimeStateRecordFromAggregate(aggregate))
+			}
+		},
+	}
+	if err := module.ConfigureRuntimeRepository(observeRepo); err != nil {
+		t.Fatal(err)
+	}
 	command := orchestratorevents.DriveRuntimeCommand{WorkspaceID: "ws-v2", RunID: "run-v2"}
 	if cut != "uninterrupted" {
-		crash := &runtimeSaveCrashRepository{delegate: runtimeStateRepository{hub: hub}, after: !strings.HasPrefix(cut, "before_"), marker: cut, match: func(aggregate runtime.RuntimeAggregate) bool {
+		crash := &runtimeSaveCrashRepository{delegate: observeRepo, after: !strings.HasPrefix(cut, "before_"), marker: cut, match: func(aggregate runtime.RuntimeAggregate) bool {
 			if cut == "before_revalidation_terminal" || cut == "after_revalidation_terminal" {
 				return aggregate.Decision.Terminal != nil && aggregate.Decision.Terminal.Code == "cwi_revalidation_source_unavailable"
 			}
@@ -775,6 +800,9 @@ func %s(t *testing.T) { assertDelivery(t) }
 			}
 		}
 		module = newRuntimeDriveTestModule(t, hub)
+		if err := module.ConfigureRuntimeRepository(observeRepo); err != nil {
+			t.Fatal(err)
+		}
 	}
 	completed, err := module.driveRuntime(ctx, command)
 	if mode.ProofBudgetExhaustion || mode.DurableBudgetExhaustion {
@@ -1387,4 +1415,38 @@ func validationInputAdditionMainlineSemanticDocument(command llmevents.RequestRu
 		}
 	}
 	return document
+}
+
+type runtimeSaveObserveRepository struct {
+	delegate runtime.RuntimeStateRepository
+	onSave   func(runtime.RuntimeAggregate)
+}
+
+func (r *runtimeSaveObserveRepository) Load(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (runtime.RuntimeAggregate, error) {
+	return r.delegate.Load(ctx, workspaceID, runID)
+}
+
+func (r *runtimeSaveObserveRepository) Save(ctx context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if err := r.delegate.Save(ctx, aggregate, expectedRevision); err != nil {
+		return err
+	}
+	if r.onSave != nil {
+		r.onSave(aggregate)
+	}
+	return nil
+}
+
+func (r *runtimeSaveObserveRepository) SaveValidated(ctx context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if delegate, ok := r.delegate.(interface {
+		SaveValidated(context.Context, runtime.RuntimeAggregate, uint64) error
+	}); ok {
+		if err := delegate.SaveValidated(ctx, aggregate, expectedRevision); err != nil {
+			return err
+		}
+		if r.onSave != nil {
+			r.onSave(aggregate)
+		}
+		return nil
+	}
+	return r.Save(ctx, aggregate, expectedRevision)
 }

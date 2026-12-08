@@ -6,11 +6,11 @@ import (
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// EvidenceApplicabilityRead compiles only the next required owner query from
-// current facts, when the drive actually asks for it. Loading or committing a
-// state does not eagerly rebuild this unused projection.
-func (a RuntimeAggregate) EvidenceApplicabilityRead() (rc.RuntimeEvidenceApplicabilityRequest, RuntimeOperationReadSource, bool, error) {
-	return compileRuntimeEvidenceApplicabilityRead(a)
+// EvidenceApplicabilityRead compiles all pending attributable owner queries
+// from current facts, when the drive actually asks for them. Loading or
+// committing a state does not eagerly rebuild this unused projection.
+func (a RuntimeAggregate) EvidenceApplicabilityRead() ([]RuntimeEvidenceApplicabilityReadItem, error) {
+	return compileRuntimeEvidenceApplicabilityReads(a)
 }
 
 // AdmitRuntimeOwnerStateRecord is the single standalone raw-record admission

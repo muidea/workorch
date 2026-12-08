@@ -19,6 +19,11 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+type cachedShellCopiedInput struct {
+	input   shellValidationCopiedInput
+	missing bool
+}
+
 func (m *Biz) handleRuntimeValidationReadDependencies(event magicevent.Event, result magicevent.Result) {
 	command, ok := shellRuntimeIngressCommand[shellevents.QueryRuntimeValidationReadDependenciesCommand](event, result)
 	if !ok {
@@ -28,38 +33,62 @@ func (m *Biz) handleRuntimeValidationReadDependencies(event magicevent.Event, re
 		setCapabilityError(result, common.ErrInvalidArgument)
 		return
 	}
-	receipt, found, err := m.queryRuntimeOperationReceiptWithSource(event.Context(), command.WorkspaceID, command.RunID, command.DispatchID, command.OperationID, command.Execution, &command.RuntimeOperationExecutionContext)
-	if err != nil {
-		setCapabilityError(result, err)
-		return
-	}
-	if !found || runtimecontract.StableRuntimeOperationReceiptHash(receipt) != command.SourceReceiptHash ||
-		(receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted && receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected) ||
-		!reflect.DeepEqual(receipt.Evidence.OwnerRevisionSet, &command.OriginalDependencies) || !reflect.DeepEqual(receipt.Evidence.ApplicabilityDependencies, command.ApplicabilitySource) ||
-		!reflect.DeepEqual(receipt.TargetRefs, command.Operation.TargetRefs) {
-		setCapabilityError(result, fmt.Errorf("%w: Shell copied-input source receipt mismatch", common.ErrConflict))
-		return
+	for _, item := range command.Items {
+		receipt, found, err := m.queryRuntimeOperationReceiptWithSource(event.Context(), item.WorkspaceID, item.RunID, item.DispatchID, item.OperationID, item.Execution, &item.RuntimeOperationExecutionContext)
+		if err != nil {
+			setCapabilityError(result, err)
+			return
+		}
+		if !found || runtimecontract.StableRuntimeOperationReceiptHash(receipt) != item.SourceReceiptHash ||
+			(receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted && receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected) ||
+			!reflect.DeepEqual(receipt.Evidence.OwnerRevisionSet, &item.OriginalDependencies) || !reflect.DeepEqual(receipt.Evidence.ApplicabilityDependencies, item.ApplicabilitySource) ||
+			!reflect.DeepEqual(receipt.TargetRefs, item.Operation.TargetRefs) {
+			setCapabilityError(result, fmt.Errorf("%w: Shell copied-input source receipt mismatch", common.ErrConflict))
+			return
+		}
 	}
 	directory, err := m.runtimeValidationWorkspaceDirectory(event.Context(), command.WorkspaceID)
 	if err != nil {
 		setCapabilityError(result, err)
 		return
 	}
-	inputs, missing, err := observeShellValidationCopiedInputs(event.Context(), directory, command.OriginalDependencies)
+	if directory == "" || !filepath.IsAbs(directory) {
+		setCapabilityError(result, common.ErrInvalidArgument)
+		return
+	}
+	root, err := os.OpenRoot(directory)
 	if err != nil {
 		setCapabilityError(result, err)
 		return
 	}
-	output := shellevents.QueryRuntimeValidationReadDependenciesResult{RequestID: command.RequestID, IssuedAtStateRevision: command.IssuedAtStateRevision, SourceReceiptHash: command.SourceReceiptHash, Missing: missing}
-	if !missing {
-		set, err := shellValidationOwnerDependencies(command.Transaction.DefinitionRevision, RuntimeCommandRequest{WorkspaceID: command.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
+	defer root.Close()
+
+	fileCache := make(map[string]cachedShellCopiedInput)
+	results := make([]shellevents.QueryRuntimeValidationReadDependenciesItemResult, 0, len(command.Items))
+	for _, item := range command.Items {
+		inputs, missing, err := observeShellValidationCopiedInputsWithRoot(event.Context(), root, item.OriginalDependencies, fileCache)
 		if err != nil {
 			setCapabilityError(result, err)
 			return
 		}
-		output.CurrentDependencies = &set
+		itemResult := shellevents.QueryRuntimeValidationReadDependenciesItemResult{
+			RequestID:             item.RequestID,
+			IssuedAtStateRevision: item.IssuedAtStateRevision,
+			SourceReceiptHash:     item.SourceReceiptHash,
+			Missing:               missing,
+		}
+		if !missing {
+			set, err := shellValidationOwnerDependencies(item.Transaction.DefinitionRevision, RuntimeCommandRequest{WorkspaceID: item.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
+			if err != nil {
+				setCapabilityError(result, err)
+				return
+			}
+			itemResult.CurrentDependencies = &set
+		}
+		results = append(results, itemResult)
 	}
-	if _, _, err := output.ValidateFor(command); err != nil {
+	output := shellevents.QueryRuntimeValidationReadDependenciesResult{Items: results}
+	if _, err := output.ValidateFor(command); err != nil {
 		setCapabilityError(result, err)
 		return
 	}
@@ -69,7 +98,7 @@ func (m *Biz) handleRuntimeValidationReadDependencies(event magicevent.Event, re
 // Re-read only the exact originally copied selector. This is not a new tree
 // inventory, an atomic cross-file snapshot, or tracing all child-process reads.
 func observeShellValidationCopiedInputs(ctx context.Context, directory string, original runtimecontract.RuntimeOwnerRevisionSet) ([]shellValidationCopiedInput, bool, error) {
-	if directory == "" || !filepath.IsAbs(directory) || len(original.Entries) == 0 || len(original.Entries) > maxObservedWorkspaceFiles {
+	if directory == "" || !filepath.IsAbs(directory) {
 		return nil, false, common.ErrInvalidArgument
 	}
 	root, err := os.OpenRoot(directory)
@@ -77,6 +106,13 @@ func observeShellValidationCopiedInputs(ctx context.Context, directory string, o
 		return nil, false, err
 	}
 	defer root.Close()
+	return observeShellValidationCopiedInputsWithRoot(ctx, root, original, make(map[string]cachedShellCopiedInput))
+}
+
+func observeShellValidationCopiedInputsWithRoot(ctx context.Context, root *os.Root, original runtimecontract.RuntimeOwnerRevisionSet, fileCache map[string]cachedShellCopiedInput) ([]shellValidationCopiedInput, bool, error) {
+	if root == nil || len(original.Entries) == 0 || len(original.Entries) > maxObservedWorkspaceFiles {
+		return nil, false, common.ErrInvalidArgument
+	}
 	inputs := make([]shellValidationCopiedInput, 0, len(original.Entries))
 	var total int64
 	for _, entry := range original.Entries {
@@ -87,12 +123,24 @@ func observeShellValidationCopiedInputs(ctx context.Context, directory string, o
 		if !filepath.IsLocal(ref) || filepath.ToSlash(filepath.Clean(ref)) != ref || managedValidationSandboxPathExcluded(ref) {
 			return nil, false, common.ErrInvalidArgument
 		}
+		if cached, ok := fileCache[ref]; ok {
+			if cached.missing {
+				return nil, true, nil
+			}
+			if total+cached.input.Size > maxObservedWorkspaceBytes {
+				return nil, false, fmt.Errorf("Shell copied-input observation exceeds bounded bytes")
+			}
+			total += cached.input.Size
+			inputs = append(inputs, cached.input)
+			continue
+		}
 		// Reject symlink/special selectors; Root also prevents concurrent links
 		// from escaping the owner-supplied deliverable tree during open.
 		parts := strings.Split(ref, "/")
 		for index := range parts {
 			info, err := root.Lstat(filepath.Join(parts[:index+1]...))
 			if os.IsNotExist(err) {
+				fileCache[ref] = cachedShellCopiedInput{missing: true}
 				return nil, true, nil
 			}
 			if err != nil {
@@ -104,6 +152,7 @@ func observeShellValidationCopiedInputs(ctx context.Context, directory string, o
 		}
 		file, err := openShellDependencySelector(ctx, root, ref)
 		if os.IsNotExist(err) {
+			fileCache[ref] = cachedShellCopiedInput{missing: true}
 			return nil, true, nil
 		}
 		if err != nil {
@@ -117,6 +166,7 @@ func observeShellValidationCopiedInputs(ctx context.Context, directory string, o
 		if closeErr != nil {
 			return nil, false, closeErr
 		}
+		fileCache[ref] = cachedShellCopiedInput{input: input}
 		total += input.Size
 		inputs = append(inputs, input)
 	}

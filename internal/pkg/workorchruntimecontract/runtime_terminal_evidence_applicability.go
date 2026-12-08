@@ -28,7 +28,7 @@ func runtimeTerminalCurrentCoverageBinding(facts RuntimeFacts, coverage RuntimeC
 
 // runtimeTerminalEvidenceMatchesCurrentProof 区分当前证明与历史 accepted 审计，不授予 CWI credit。
 func runtimeTerminalEvidenceMatchesCurrentProof(source RuntimeStateRecord, evidence EvidenceFact, binding CoverageEvidenceBinding) bool {
-	if !RuntimeEvidenceHasFreshProofApplicability(evidence, source.Facts.EvidenceApplicabilityDependencyPool, source.Facts.EvidenceApplicabilityObservations, source.Facts.EvidenceRevision, source.Reconciliation.RequestHash) {
+	if !RuntimeEvidenceHasFreshProofApplicability(evidence, source.Facts.EvidenceApplicabilityDependencyPool, source.Facts.EvidenceApplicabilityObservations, source.Facts.ResourceMutationEvidenceRevision, source.Facts.EvidenceRevision, source.Reconciliation.RequestHash) {
 		return false
 	}
 	return runtimeTerminalEvidenceMatchesProofSource(source, evidence, binding)
@@ -136,7 +136,7 @@ func validateRuntimeTerminalEvidenceApplicability(source RuntimeStateRecord) err
 					continue
 				}
 				versioned = versioned || fact.ApplicabilityDependencies != nil
-				fresh = fresh || RuntimeEvidenceHasFreshProofApplicability(fact, source.Facts.EvidenceApplicabilityDependencyPool, source.Facts.EvidenceApplicabilityObservations, source.Facts.EvidenceRevision, source.Reconciliation.RequestHash)
+				fresh = fresh || RuntimeEvidenceHasFreshProofApplicability(fact, source.Facts.EvidenceApplicabilityDependencyPool, source.Facts.EvidenceApplicabilityObservations, source.Facts.ResourceMutationEvidenceRevision, source.Facts.EvidenceRevision, source.Reconciliation.RequestHash)
 			}
 			if versioned && !fresh {
 				return fmt.Errorf("terminal current proof %q/%q lacks exact-generation applicability observation", coverage.ID, proof.EvidenceKind)

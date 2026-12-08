@@ -716,10 +716,15 @@ type RuntimeFacts struct {
 	Resources              RuntimeResourceFacts
 	Prerequisites          PrerequisiteState
 	EvidenceRevision       string
-	Focus                  CoverageFocus
-	Feasibility            *RuntimeFeasibilityFact
-	Failure                *FailureFact
-	Repair                 RuntimeRepairLedger
+	// ResourceMutationEvidenceRevision records the floor of the applicability
+	// freshness window; it advances only on mutating/durable/unknown receipts or
+	// satisfied Definition-proof assessment settlement, so read-only validation and
+	// non-satisfied assessment advances preserve prior observations.
+	ResourceMutationEvidenceRevision string `json:",omitempty"`
+	Focus                            CoverageFocus
+	Feasibility                      *RuntimeFeasibilityFact
+	Failure                          *FailureFact
+	Repair                           RuntimeRepairLedger
 	// RepairDirective is the single persisted next-action authority for the current
 	// focus. When set it overrides raw MissingRequiredEvidenceKinds for candidate
 	// action selection (INV-05).
@@ -1954,6 +1959,7 @@ func (f RuntimeFacts) normalize(preserveEqual bool) RuntimeFacts {
 	f.DefinitionSeed = pickNormalizedValue(f.DefinitionSeed, f.DefinitionSeed.Clone(), preserveEqual)
 	f.DefinitionFocuses = pickNormalizedSlice(f.DefinitionFocuses, NormalizeRuntimeDefinitionFocuses(f.DefinitionFocuses), preserveEqual)
 	f.EvidenceRevision = strings.TrimSpace(f.EvidenceRevision)
+	f.ResourceMutationEvidenceRevision = strings.TrimSpace(f.ResourceMutationEvidenceRevision)
 	f.Focus = f.Focus.Normalized()
 	f.RemainingFocuses = pickNormalizedSlice(f.RemainingFocuses, normalizeCoverageFocusQueue(f.RemainingFocuses), preserveEqual)
 	f.CompletedFocuses = pickNormalizedSlice(f.CompletedFocuses, normalizeCoverageFocusQueue(f.CompletedFocuses), preserveEqual)
@@ -2176,6 +2182,9 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 	}
 	if f.DefinitionRevision == "" || f.EvidenceRevision == "" {
 		return fmt.Errorf("runtime facts require definition and evidence revisions")
+	}
+	if EvidenceRevisionAfter(f.ResourceMutationEvidenceRevision, f.EvidenceRevision) {
+		return fmt.Errorf("runtime facts resource mutation revision %q exceeds evidence revision %q", f.ResourceMutationEvidenceRevision, f.EvidenceRevision)
 	}
 	if raw.CWILedgerSchemaVersion != "" && !sameCWIComponents {
 		if err := ValidateRuntimeCWILedger(raw); err != nil {

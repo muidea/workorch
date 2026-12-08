@@ -12,53 +12,80 @@ func TestShellCopiedInputQueryResultRequiresExactCompleteSource(t *testing.T) {
 	context.Transaction = runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority", DefinitionRevision: "definition"}
 	context.EvidenceKind = runtimecontract.EvidenceKindValidation
 	set := (runtimecontract.RuntimeOwnerRevisionSet{DefinitionRevision: context.Transaction.DefinitionRevision, Entries: []runtimecontract.RuntimeOwnerRevisionRef{{OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/" + string(context.WorkspaceID), ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "input.go", Revision: "actual-bytes", DependencyHash: "actual-selector"}}}).WithHash()
-	command := QueryRuntimeValidationReadDependenciesCommand{RuntimeOperationExecutionContext: context, Operation: op, RequestID: "query", IssuedAtStateRevision: 7, SourceReceiptHash: "original-receipt", OriginalDependencies: set, ApplicabilitySource: &runtimecontract.RuntimeEvidenceApplicabilityDependencies{ProtocolRef: runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: set}}
+	item := QueryRuntimeValidationReadDependenciesItem{RuntimeOperationExecutionContext: context, Operation: op, RequestID: "query", IssuedAtStateRevision: 7, SourceReceiptHash: "original-receipt", OriginalDependencies: set, ApplicabilitySource: &runtimecontract.RuntimeEvidenceApplicabilityDependencies{ProtocolRef: runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: set}}
+	command := QueryRuntimeValidationReadDependenciesCommand{WorkspaceID: context.WorkspaceID, RunID: context.RunID, Items: []QueryRuntimeValidationReadDependenciesItem{item}}
 	if err := command.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	result := QueryRuntimeValidationReadDependenciesResult{RequestID: command.RequestID, IssuedAtStateRevision: command.IssuedAtStateRevision, SourceReceiptHash: command.SourceReceiptHash, CurrentDependencies: runtimecontract.CloneRuntimeOwnerRevisionSet(&set)}
-	current, observed, err := result.ValidateFor(command)
-	if err != nil || !observed || !reflect.DeepEqual(current, &set) {
+	itemResult := QueryRuntimeValidationReadDependenciesItemResult{RequestID: item.RequestID, IssuedAtStateRevision: item.IssuedAtStateRevision, SourceReceiptHash: item.SourceReceiptHash, CurrentDependencies: runtimecontract.CloneRuntimeOwnerRevisionSet(&set)}
+	result := QueryRuntimeValidationReadDependenciesResult{Items: []QueryRuntimeValidationReadDependenciesItemResult{itemResult}}
+	validated, err := result.ValidateFor(command)
+	if err != nil || len(validated) != 1 || validated[0].Missing || !reflect.DeepEqual(validated[0].CurrentDependencies, &set) {
 		t.Fatalf("exact result: %v", err)
 	}
-	current.Entries[0].Revision = "caller-mutation"
-	if result.CurrentDependencies.Entries[0].Revision != "actual-bytes" {
+	validated[0].CurrentDependencies.Entries[0].Revision = "caller-mutation"
+	if result.Items[0].CurrentDependencies.Entries[0].Revision != "actual-bytes" {
 		t.Fatal("result shared entries with caller")
 	}
-	for _, name := range []string{"request", "revision", "receipt", "missing-set", "empty", "definition", "resource", "hash", "raw"} {
+	for _, name := range []string{"request", "revision", "receipt", "missing-set", "empty", "definition", "resource", "hash", "raw", "item-count"} {
 		t.Run(name, func(t *testing.T) {
-			bad := result
-			bad.CurrentDependencies = runtimecontract.CloneRuntimeOwnerRevisionSet(result.CurrentDependencies)
+			badItem := itemResult
+			badItem.CurrentDependencies = runtimecontract.CloneRuntimeOwnerRevisionSet(itemResult.CurrentDependencies)
+			bad := QueryRuntimeValidationReadDependenciesResult{Items: []QueryRuntimeValidationReadDependenciesItemResult{badItem}}
 			switch name {
 			case "request":
-				bad.RequestID = "wrong"
+				bad.Items[0].RequestID = "wrong"
 			case "revision":
-				bad.IssuedAtStateRevision++
+				bad.Items[0].IssuedAtStateRevision++
 			case "receipt":
-				bad.SourceReceiptHash = "wrong"
+				bad.Items[0].SourceReceiptHash = "wrong"
 			case "missing-set":
-				bad.Missing = true
+				bad.Items[0].Missing = true
 			case "empty":
-				bad.CurrentDependencies.Entries = nil
-				*bad.CurrentDependencies = bad.CurrentDependencies.WithHash()
+				bad.Items[0].CurrentDependencies.Entries = nil
+				*bad.Items[0].CurrentDependencies = bad.Items[0].CurrentDependencies.WithHash()
 			case "definition":
-				bad.CurrentDependencies.DefinitionRevision = "other"
-				*bad.CurrentDependencies = bad.CurrentDependencies.WithHash()
+				bad.Items[0].CurrentDependencies.DefinitionRevision = "other"
+				*bad.Items[0].CurrentDependencies = bad.Items[0].CurrentDependencies.WithHash()
 			case "resource":
-				bad.CurrentDependencies.Entries[0].ResourceID = "other.go"
-				*bad.CurrentDependencies = bad.CurrentDependencies.WithHash()
+				bad.Items[0].CurrentDependencies.Entries[0].ResourceID = "other.go"
+				*bad.Items[0].CurrentDependencies = bad.Items[0].CurrentDependencies.WithHash()
 			case "hash":
-				bad.CurrentDependencies.SetHash = "wrong"
+				bad.Items[0].CurrentDependencies.SetHash = "wrong"
 			case "raw":
-				bad.CurrentDependencies.Entries[0].Revision = " actual-bytes"
+				bad.Items[0].CurrentDependencies.Entries[0].Revision = " actual-bytes"
+			case "item-count":
+				bad.Items = append(bad.Items, itemResult)
 			}
-			if _, _, err := bad.ValidateFor(command); err == nil {
+			if _, err := bad.ValidateFor(command); err == nil {
 				t.Fatal("malformed response accepted")
 			}
 		})
 	}
-	result.Missing, result.CurrentDependencies = true, nil
-	if current, observed, err := result.ValidateFor(command); err != nil || current != nil || observed {
+	result.Items[0].Missing, result.Items[0].CurrentDependencies = true, nil
+	if validated, err := result.ValidateFor(command); err != nil || len(validated) != 1 || !validated[0].Missing || validated[0].CurrentDependencies != nil {
 		t.Fatalf("actual missing: %v", err)
+	}
+
+	// Batch command validation failures: empty items, duplicate RequestID, cross-workspace item.
+	for _, name := range []string{"empty-items", "dup-request-id", "cross-workspace"} {
+		t.Run(name, func(t *testing.T) {
+			badCmd := command
+			switch name {
+			case "empty-items":
+				badCmd.Items = nil
+			case "dup-request-id":
+				second := item
+				second.OperationID = "other-op"
+				badCmd.Items = []QueryRuntimeValidationReadDependenciesItem{item, second}
+			case "cross-workspace":
+				other := item
+				other.WorkspaceID = "other-ws"
+				badCmd.Items = []QueryRuntimeValidationReadDependenciesItem{other}
+			}
+			if err := badCmd.Validate(); err == nil {
+				t.Fatalf("invalid batch command %s accepted", name)
+			}
+		})
 	}
 }

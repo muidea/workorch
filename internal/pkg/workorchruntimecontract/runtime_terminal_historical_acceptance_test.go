@@ -102,9 +102,13 @@ func TestTerminalHistoricalAcceptanceRejectsUnsettledStaleAndGenerationBorrowing
 	for name, mutate := range map[string]func(*RuntimeStateRecord){
 		"no settlement":     func(s *RuntimeStateRecord) { s.Facts.Coverage[0].HistoricalAcceptanceProofs = nil },
 		"consumer reopened": func(s *RuntimeStateRecord) { s.Facts.Coverage[1].State = RuntimeCoverageItemStateOpen },
-		"new revision":      func(s *RuntimeStateRecord) { s.Facts.EvidenceRevision = runtimeEvidenceRevisionForSequence(4) },
-		"new generation":    func(s *RuntimeStateRecord) { s.Reconciliation.RequestHash = "new-resume-generation" },
+		"new revision": func(s *RuntimeStateRecord) {
+			s.Facts.EvidenceRevision = runtimeEvidenceRevisionForSequence(4)
+			s.Facts.ResourceMutationEvidenceRevision = runtimeEvidenceRevisionForSequence(4)
+		},
+		"new generation": func(s *RuntimeStateRecord) { s.Reconciliation.RequestHash = "new-resume-generation" },
 		"missing current observation": func(s *RuntimeStateRecord) {
+			s.Facts.ResourceMutationEvidenceRevision = s.Facts.EvidenceRevision
 			s.Facts.EvidenceApplicabilityObservations = s.Facts.EvidenceApplicabilityObservations[:1]
 		},
 		"changed actual bytes": func(s *RuntimeStateRecord) {

@@ -267,43 +267,51 @@ func TestShellValidationOwnerPersistsCopiedDependenciesAndReplaysOriginalReceipt
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { workspaceObserver.Unsubscribe(workspaceevents.TopicWorkspaceCommandGet) })
-	query := shellevents.QueryRuntimeValidationReadDependenciesCommand{
+	item := shellevents.QueryRuntimeValidationReadDependenciesItem{
 		RuntimeOperationExecutionContext: command.RuntimeOperationExecutionContext, Operation: command.SealedOperation.Operation,
 		RequestID: "copy-current", IssuedAtStateRevision: 7, SourceReceiptHash: runtimecontract.StableRuntimeOperationReceiptHash(response.Receipt),
 		OriginalDependencies: *runtimecontract.CloneRuntimeOwnerRevisionSet(dependencies), ApplicabilitySource: runtimecontract.CloneRuntimeEvidenceApplicabilityDependencies(response.Receipt.Evidence.ApplicabilityDependencies),
 	}
 	// Deliberately wrong caller directory: owner must obtain Workspace's directory.
-	query.WorkspaceDeliverableDirectory = t.TempDir()
-	sendQuery := func(c shellevents.QueryRuntimeValidationReadDependenciesCommand) (shellevents.QueryRuntimeValidationReadDependenciesResult, error) {
+	item.WorkspaceDeliverableDirectory = t.TempDir()
+	query := shellevents.QueryRuntimeValidationReadDependenciesCommand{
+		WorkspaceID: command.WorkspaceID,
+		RunID:       command.RunID,
+		Items:       []shellevents.QueryRuntimeValidationReadDependenciesItem{item},
+	}
+	sendQuery := func(c shellevents.QueryRuntimeValidationReadDependenciesCommand) (shellevents.QueryRuntimeValidationReadDependenciesItemResult, error) {
 		data, err := hub.Send(magicevent.NewEventWithContext(shellevents.TopicQueryRuntimeValidationReadDependencies, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, c)).Get()
 		if err != nil {
-			return shellevents.QueryRuntimeValidationReadDependenciesResult{}, err
+			return shellevents.QueryRuntimeValidationReadDependenciesItemResult{}, err
 		}
 		value, ok := data.(shellevents.QueryRuntimeValidationReadDependenciesResult)
-		if !ok {
+		if !ok || len(value.Items) != len(c.Items) || len(value.Items) == 0 {
 			t.Fatalf("invalid dependency query response %T", data)
 		}
-		return value, nil
+		return value.Items[0], nil
 	}
 	current, err := sendQuery(query)
 	if err != nil || !reflect.DeepEqual(current.CurrentDependencies, dependencies) || current.Missing || commits != 1 {
 		t.Fatalf("actual unchanged observation: %v %+v", err, current)
 	}
 	for _, kind := range []string{"receipt", "definition", "resource", "pair"} {
-		invalid := query
-		invalid.OriginalDependencies = *runtimecontract.CloneRuntimeOwnerRevisionSet(&query.OriginalDependencies)
-		invalid.ApplicabilitySource = runtimecontract.CloneRuntimeEvidenceApplicabilityDependencies(query.ApplicabilitySource)
+		badItem := item
+		badItem.OriginalDependencies = *runtimecontract.CloneRuntimeOwnerRevisionSet(&item.OriginalDependencies)
+		badItem.ApplicabilitySource = runtimecontract.CloneRuntimeEvidenceApplicabilityDependencies(item.ApplicabilitySource)
 		switch kind {
 		case "receipt":
-			invalid.SourceReceiptHash = "wrong"
+			badItem.SourceReceiptHash = "wrong"
 		case "definition":
-			invalid.Transaction.DefinitionRevision = "wrong"
+			badItem.Transaction.DefinitionRevision = "wrong"
 		case "resource":
-			invalid.OriginalDependencies.Entries[0].ResourceID = "../outside"
-			invalid.OriginalDependencies = invalid.OriginalDependencies.WithHash()
-			invalid.ApplicabilitySource.OwnerRevisionSet = invalid.OriginalDependencies
+			badItem.OriginalDependencies.Entries[0].ResourceID = "../outside"
+			badItem.OriginalDependencies = badItem.OriginalDependencies.WithHash()
+			badItem.ApplicabilitySource.OwnerRevisionSet = badItem.OriginalDependencies
 		case "pair":
-			invalid.ApplicabilitySource = nil
+			badItem.ApplicabilitySource = nil
+		}
+		invalid := shellevents.QueryRuntimeValidationReadDependenciesCommand{
+			WorkspaceID: query.WorkspaceID, RunID: query.RunID, Items: []shellevents.QueryRuntimeValidationReadDependenciesItem{badItem},
 		}
 		if _, err := sendQuery(invalid); err == nil || commits != 1 {
 			t.Fatalf("invalid %s source reached successful read/write", kind)
@@ -354,5 +362,126 @@ func TestShellValidationOwnerPersistsCopiedDependenciesAndReplaysOriginalReceipt
 	response.Receipt.Evidence.OwnerRevisionSet.Entries[0].Revision = "caller-change"
 	if persisted.Evidence.OwnerRevisionSet.Entries[0].Revision != originalRevision {
 		t.Fatal("response 与原保存集合共享可变 entries")
+	}
+}
+
+func TestShellValidationReadDependenciesBatchesMultipleReceiptsWithPerItemOutcomes(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	owner := &Biz{Base: basebiz.New(ModuleID, hub, nil), runtimeAdapter: NewRuntimeAdapter()}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := owner.Teardown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+
+	persistedByKey := map[string]runtimecontract.RuntimeOperationReceipt{}
+	observer := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	observer.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		query := event.Data().(orchestratorevents.QueryRuntimeOperationReceiptCommand)
+		receipt, ok := persistedByKey[query.ExecutionKey]
+		var receiptPtr *runtimecontract.RuntimeOperationReceipt
+		if ok {
+			copy := receipt
+			receiptPtr = &copy
+		}
+		result.Set(orchestratorevents.QueryRuntimeOperationReceiptResult{Found: ok, Receipt: receiptPtr}, nil)
+	})
+	observer.Subscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(orchestratorevents.CommitRuntimeOperationReceiptCommand)
+		persistedByKey[command.Receipt.ExecutionKey] = command.Receipt
+		result.Set(orchestratorevents.CommitRuntimeOperationReceiptResult{Receipt: command.Receipt}, nil)
+	})
+	t.Cleanup(func() {
+		observer.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt)
+		observer.Unsubscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt)
+	})
+
+	workspace := newGoValidationWorkspace(t, "package fixture\nimport \"testing\"\nfunc TestWorkOrchCWI_SHELLBATCH(t *testing.T) {}\n")
+	if err := os.WriteFile(filepath.Join(workspace, "keep.txt"), []byte("keep-v1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workspaceObserver := magicevent.NewSimpleObserver(workspaceevents.CommandDestination, hub)
+	if err := workspaceObserver.Subscribe(workspaceevents.TopicWorkspaceCommandGet, func(event magicevent.Event, result magicevent.Result) {
+		query := event.Data().(workspaceevents.GetWorkspaceCommand)
+		result.Set(workspaceevents.WorkspaceResult{Workspace: &workspaceevents.Workspace{ID: query.WorkspaceID, DeliverableDirectory: workspace}}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { workspaceObserver.Unsubscribe(workspaceevents.TopicWorkspaceCommandGet) })
+
+	recipe := runtimecontract.RuntimeValidationRecipe{ID: "batch-recipe", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000}
+	executeOp := func(opID string, copied []string) (shellevents.ExecuteOperationCommand, shellevents.ExecuteOperationResult) {
+		cmd := sealedShellTestCommand(t, owner.runtimeAdapter, runtimecontract.RuntimeOperationExecutionContext{
+			WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: opID,
+			Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority", DefinitionRevision: "definition"},
+			Execution:   runtimecontract.RuntimeOperationExecutionEnvelope{ExecutionKey: "exec/ws/run/dispatch/" + opID, Fence: 1, ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession},
+			TargetRefs:  []string{"fixture_test.go"}, EvidenceKind: runtimecontract.EvidenceKindValidation, WorkspaceDeliverableDirectory: workspace,
+		}, runtimecontract.RuntimeBlockKindManagedValidationSession, shellevents.OperationData{ValidationRecipeID: recipe.ID}, "implementation", []runtimecontract.RuntimeValidationRecipe{recipe}, copied)
+		data, err := hub.Send(magicevent.NewEventWithContext(shellevents.TopicExecuteOperation, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, cmd)).Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd, data.(shellevents.ExecuteOperationResult)
+	}
+
+	cMatch, rMatch := executeOp("op-match", []string{"fixture.go", "fixture_test.go", "go.mod", "keep.txt"})
+	if err := os.WriteFile(filepath.Join(workspace, "mod.txt"), []byte("mod-v1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cMod, rMod := executeOp("op-mod", []string{"fixture.go", "fixture_test.go", "go.mod", "keep.txt", "mod.txt"})
+	if err := os.WriteFile(filepath.Join(workspace, "gone.txt"), []byte("gone-v1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cMiss, rMiss := executeOp("op-miss", []string{"fixture.go", "fixture_test.go", "go.mod", "keep.txt", "mod.txt", "gone.txt"})
+
+	if err := os.WriteFile(filepath.Join(workspace, "mod.txt"), []byte("mod-v2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(workspace, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	makeItem := func(reqID string, cmd shellevents.ExecuteOperationCommand, res shellevents.ExecuteOperationResult) shellevents.QueryRuntimeValidationReadDependenciesItem {
+		return shellevents.QueryRuntimeValidationReadDependenciesItem{
+			RuntimeOperationExecutionContext: cmd.RuntimeOperationExecutionContext,
+			Operation:                        cmd.SealedOperation.Operation,
+			RequestID:                        reqID,
+			IssuedAtStateRevision:            11,
+			SourceReceiptHash:                runtimecontract.StableRuntimeOperationReceiptHash(res.Receipt),
+			OriginalDependencies:             *runtimecontract.CloneRuntimeOwnerRevisionSet(res.Receipt.Evidence.OwnerRevisionSet),
+			ApplicabilitySource:              runtimecontract.CloneRuntimeEvidenceApplicabilityDependencies(res.Receipt.Evidence.ApplicabilityDependencies),
+		}
+	}
+	batchCmd := shellevents.QueryRuntimeValidationReadDependenciesCommand{
+		WorkspaceID: "ws",
+		RunID:       "run",
+		Items: []shellevents.QueryRuntimeValidationReadDependenciesItem{
+			makeItem("req-match", cMatch, rMatch),
+			makeItem("req-mod", cMod, rMod),
+			makeItem("req-miss", cMiss, rMiss),
+		},
+	}
+	data, err := hub.Send(magicevent.NewEventWithContext(shellevents.TopicQueryRuntimeValidationReadDependencies, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, batchCmd)).Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchResult := data.(shellevents.QueryRuntimeValidationReadDependenciesResult)
+	validated, validateErr := batchResult.ValidateFor(batchCmd)
+	if validateErr != nil || len(validated) != 3 {
+		t.Fatalf("batch validate failed: %v", validateErr)
+	}
+	if validated[0].Missing || !reflect.DeepEqual(validated[0].CurrentDependencies, rMatch.Receipt.Evidence.OwnerRevisionSet) {
+		t.Fatalf("matching batch item altered: %+v", validated[0])
+	}
+	if validated[1].Missing || validated[1].CurrentDependencies.SetHash == rMod.Receipt.Evidence.OwnerRevisionSet.SetHash {
+		t.Fatalf("modified batch item was not detected: %+v", validated[1])
+	}
+	if !validated[2].Missing || validated[2].CurrentDependencies != nil {
+		t.Fatalf("missing batch item was not marked missing: %+v", validated[2])
 	}
 }

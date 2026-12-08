@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -234,12 +235,32 @@ func workspaceStateChangeFingerprint(ctx context.Context, deliverableDirectory s
 }
 
 func gitCommandOutput(ctx context.Context, dir string, args ...string) string {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if ctx.Err() != nil {
 		return ""
 	}
-	return string(out)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		return terminateShellProcessGroup(cmd.Process.Pid)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	stdout := newLimitedOutputBuffer(MaxCommandOutputBytes)
+	stderr := newLimitedOutputBuffer(MaxCommandOutputBytes)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Start()
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if cmd.Process != nil {
+		_ = terminateShellProcessGroup(cmd.Process.Pid)
+	}
+	if err != nil || ctx.Err() != nil || stdout.Truncated() {
+		return ""
+	}
+	return stdout.String()
 }
 
 func attachManagedValidationResources(output *RuntimeCommandResult, request RuntimeCommandRequest, pid int, startedAt time.Time, finishedAt time.Time, processStatus string) {
