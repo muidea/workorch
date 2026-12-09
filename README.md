@@ -2,7 +2,7 @@
 
 Status: active
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-09
 
 WorkOrch 是 local-first 的 Workspace 编排服务。正常 Web 创建输入为 Template、Goal、Resources 和可选用户验收要求；
 系统持久化创作输入，派生 DoD，完成六类独立审查，再由用户精确确认并通过 Workspace owner 准入，形成正式 Goal/DoD。

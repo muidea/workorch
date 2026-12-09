@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-09
 
 ## Purpose
 
@@ -25,7 +25,7 @@ owner implementation detail；HTTP pagination、wait、raw-content 由 [Service 
 
 ### Current Physical File Layout
 
-File-backed repositories rooted at configured `DataDir`（默认 `.workorch-data`）保持单层受控目录划分：`catalog/` 保存全局 `WorkspaceTemplate` 与目录静态资源；`meta/` 保存 `workspace_index.json`、`eventstream` 与 `workspace-deletions` 全局协调账本；`system/` 保存受管运行期配置/端点元数据（如 `mcp-endpoints`）；`internal/workspaces/<ws_id>/` 保存单个 Workspace 的 `workspace.json`、`config/`、`goals.json`、`dods.json`、`memory_item.json`、`memory_recall_trace.json`、`runs/<run_id>/...`（含 `run.json` 快照、`events/events-*.jsonl` 与运行产物）及 `.trash/` 原子迁移待回收目录。Workspace 删除在完成 `Run draining -> retired` 与 `Orchestrator quiescing -> purged` 围栏后由单次原子 `os.Rename` 移入 `.trash/` 并在启动扫描时清理。
+File-backed repositories rooted at configured `DataDir`（默认 `.workorch-data`）保持单层受控目录划分：`catalog/` 保存全局 `WorkspaceTemplate` 与目录静态资源；`meta/` 保存 `workspace_index.json`、`eventstream` 与 `workspace-deletions` 全局协调账本；`system/` 保存受管运行期配置/端点元数据（如 `mcp-endpoints`）；`internal/workspaces/<ws_id>/` 保存单个 Workspace 的 `workspace.json`、`config/`、`goals.json`、`dods.json`、`memory_item.json`、`memory_recall_trace.json`、`runs/<run_id>/...`（含 `run.json` 快照、`blobs/` 内容寻址分块存储、`events/events-*.jsonl` 与运行产物；具体外部化与分块格式见 [Run README](../../internal/modules/blocks/run/readme.md)）及 `.trash/` 原子迁移待回收目录。Workspace 删除在完成 `Run draining -> retired` 与 `Orchestrator quiescing -> purged` 围栏后由单次原子 `os.Rename` 移入 `.trash/` 并在启动扫描时清理。
 
 Initiator provides repository factories/groups only；it does not expose EventHub、bootstrap、Runtime policy or a cross-owner
 repository container。Owner Biz receives only its repository group；sibling Module/Block cannot query it directly。

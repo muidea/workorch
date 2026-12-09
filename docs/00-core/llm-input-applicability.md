@@ -4,7 +4,7 @@ Status: normative
 
 Type: core-contract
 
-Last Verified: 2026-11-02
+Last Verified: 2026-12-09
 
 ## 目标与适用范围
 
