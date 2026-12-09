@@ -25,7 +25,6 @@ type runtimeInputRevisionProjection struct {
 	Binding                rc.RuntimeValidationProofRequirementBinding
 	Recipe                 *rc.RuntimeValidationRecipe                `json:",omitempty"`
 	Report                 *rc.RuntimeValidationInputReview           `json:"report,omitempty"`
-	FailedSourceInputs     []rc.RuntimeValidationInputReviewFile      `json:"failedSourceInputs,omitempty"`
 	Observation            *runtimeInputRevisionObservationProjection `json:"ownerObservation,omitempty"`
 	FileRefs               []runtimeInputRevisionFileRef              `json:"fileRefs,omitempty"`
 	FileReferenceRule      string                                     `json:"fileReferenceRule,omitempty"`
@@ -57,7 +56,6 @@ func inputRevisionForProvider(v *rc.RuntimeValidationInputRevision) *runtimeInpu
 	} else {
 		r := v.Report.Clone()
 		p.Report = &r
-		p.FailedSourceInputs = slices.Clone(v.FailedSourceInputs)
 	}
 	return p
 }
@@ -76,22 +74,12 @@ func (p *runtimeInputRevisionProjection) inputFileSlots() []*rc.RuntimeValidatio
 		}
 		return slots
 	}
-	var count int
-	if p.Binding.InputReview != nil {
-		count += len(p.Binding.InputReview.Files)
-	}
-	count += len(p.FailedSourceInputs)
-	if count == 0 {
+	if p.Binding.InputReview == nil || len(p.Binding.InputReview.Files) == 0 {
 		return nil
 	}
-	slots := make([]*rc.RuntimeValidationInputReviewFile, 0, count)
-	if p.Binding.InputReview != nil {
-		for i := range p.Binding.InputReview.Files {
-			slots = append(slots, &p.Binding.InputReview.Files[i])
-		}
-	}
-	for i := range p.FailedSourceInputs {
-		slots = append(slots, &p.FailedSourceInputs[i])
+	slots := make([]*rc.RuntimeValidationInputReviewFile, 0, len(p.Binding.InputReview.Files))
+	for i := range p.Binding.InputReview.Files {
+		slots = append(slots, &p.Binding.InputReview.Files[i])
 	}
 	return slots
 }

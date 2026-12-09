@@ -79,7 +79,7 @@ func projectExecutionFixtureWithFiles(t *testing.T, adapter string, extraFiles m
 	return request, execution, binding
 }
 
-func TestProjectTestGoVetFailureOnDeliverableTestRoutesToInputCompileFailed(t *testing.T) {
+func TestProjectTestGoVetFailureOnDeliverableTestRoutesToSourceCompileFailed(t *testing.T) {
 	proxyTestBody := "package delivery\nimport (\"fmt\"; \"testing\")\nfunc TestProxy(t *testing.T){ if fmt.Sprint(string(10)) == \"\" { t.Fatal(\"empty\") } }\n"
 	request, execution, binding := projectExecutionFixtureWithFiles(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, map[string]string{
 		"delivery/proxy_test.go": proxyTestBody,
@@ -90,38 +90,36 @@ func TestProjectTestGoVetFailureOnDeliverableTestRoutesToInputCompileFailed(t *t
 	}
 	diag := result.Result.ValidationFailureDiagnostic
 	if diag == nil || diag.Class != runtimecontract.ValidationDiagnosticBuildFailed ||
-		diag.OwnerCode != modulecommon.ValidationDiagnosticCodeInputCompileFailed ||
-		diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationInput ||
-		diag.Stage != "project-test" || len(diag.TargetRefs) != 0 || diag.TargetRejection != nil {
-		t.Fatalf("unexpected diagnostic for protected test vet failure: %+v", diag)
+		diag.OwnerCode != modulecommon.ValidationDiagnosticCodeSourceCompileFailed ||
+		diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
+		diag.Stage != "project-test" || !reflect.DeepEqual(diag.TargetRefs, []string{"delivery/proxy_test.go"}) || diag.TargetRejection != nil {
+		t.Fatalf("unexpected diagnostic for deliverable test vet failure: %+v", diag)
 	}
 	if len(diag.FailureLocations) == 0 || diag.FailureLocations[0].TargetRef != "delivery/proxy_test.go" || diag.FailureLocations[0].Line != 3 {
 		t.Fatalf("expected FailureLocations for delivery/proxy_test.go:3, got %+v", diag.FailureLocations)
 	}
 	refs, valid, rejection := shellFailureTargetCandidateUnion(result.Result, "deliverable_implementation", request.ValidationScopeTargetRefs)
-	if !valid || len(refs) != 0 || rejection != nil {
-		t.Fatalf("protected test compile failure leaked candidate targets or rejected union: refs=%v valid=%t rejection=%+v", refs, valid, rejection)
+	if !valid || !reflect.DeepEqual(refs, []string{"delivery/proxy_test.go"}) || rejection != nil {
+		t.Fatalf("deliverable test compile failure lost candidate targets: refs=%v valid=%t rejection=%+v", refs, valid, rejection)
 	}
 	ctx := runtimecontract.RuntimeOperationExecutionContext{
 		WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
 		Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority"},
 	}
-	if obs := shellValidationFailureObservation(ctx, shellevents.RuntimeExecutionAuthorization{TargetRole: "deliverable_implementation", ValidationScopeTargetRefs: request.ValidationScopeTargetRefs}, *diag); obs != nil {
-		t.Fatalf("protected test compile failure produced repair observation: %+v", obs)
+	obs := shellValidationFailureObservation(ctx, shellevents.RuntimeExecutionAuthorization{TargetRole: "deliverable_implementation", ValidationScopeTargetRefs: request.ValidationScopeTargetRefs}, *diag)
+	if obs == nil || !reflect.DeepEqual(obs.CandidateTargetRefs, []string{"delivery/proxy_test.go"}) {
+		t.Fatalf("deliverable test compile failure missing repair observation: %+v", obs)
 	}
 	conj := result.Result.ValidationObservation.ExecutionConjunction
-	if conj == nil || len(conj.Stages) != 2 || !reflect.DeepEqual(conj.Stages[1].FailedBuildInputRefs, []string{"delivery/proxy_test.go"}) {
-		t.Fatalf("missing FailedBuildInputRefs on project-test stage: %+v", conj)
+	if conj == nil || len(conj.Stages) != 2 || len(conj.Stages[1].FailedBuildInputRefs) != 0 {
+		t.Fatalf("deliverable test unexpectedly populated FailedBuildInputRefs: %+v", conj)
 	}
-	if len(conj.FailedSourceInputs) != 1 || conj.FailedSourceInputs[0].TargetRef != "delivery/proxy_test.go" || conj.FailedSourceInputs[0].Content != proxyTestBody {
-		t.Fatalf("missing FailedSourceInputs snapshot for proxy_test.go: %+v", conj.FailedSourceInputs)
-	}
-	if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(result.Result.Evidence.Validation, binding, request.ValidationScopeTargetRefs, nil, diag); err != nil {
-		t.Fatalf("contract rejected project-test build input diagnostic: %v", err)
+	if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(result.Result.Evidence.Validation, binding, request.ValidationScopeTargetRefs, obs, diag); err != nil {
+		t.Fatalf("contract rejected deliverable test build diagnostic: %v", err)
 	}
 }
 
-func TestProjectTestHelperOnlyTestFileCompileFailureCapturesFailedBuildInputAndBody(t *testing.T) {
+func TestProjectTestHelperOnlyTestFileCompileFailureRoutesToSourceCompileFailed(t *testing.T) {
 	helperBody := "package delivery\nfunc helperValue() int { return missingHelperSymbol }\n"
 	okTestBody := "package delivery\nimport \"testing\"\nfunc TestOK(t *testing.T){ if Value() != 4 { t.Fatal(\"bad\") } }\n"
 	request, execution, binding := projectExecutionFixtureWithFiles(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, map[string]string{
@@ -133,20 +131,22 @@ func TestProjectTestHelperOnlyTestFileCompileFailureCapturesFailedBuildInputAndB
 		t.Fatalf("expected helper_test compile failure, got err=%v", err)
 	}
 	diag := result.Result.ValidationFailureDiagnostic
-	if diag == nil || diag.OwnerCode != modulecommon.ValidationDiagnosticCodeInputCompileFailed ||
-		diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationInput ||
-		len(diag.TargetRefs) != 0 || len(diag.FailureLocations) == 0 || diag.FailureLocations[0].TargetRef != "delivery/helper_test.go" {
+	if diag == nil || diag.OwnerCode != modulecommon.ValidationDiagnosticCodeSourceCompileFailed ||
+		diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
+		!reflect.DeepEqual(diag.TargetRefs, []string{"delivery/helper_test.go"}) || len(diag.FailureLocations) == 0 || diag.FailureLocations[0].TargetRef != "delivery/helper_test.go" {
 		t.Fatalf("unexpected helper_test diagnostic: %+v", diag)
 	}
 	conj := result.Result.ValidationObservation.ExecutionConjunction
-	if conj == nil || !reflect.DeepEqual(conj.Stages[1].FailedBuildInputRefs, []string{"delivery/helper_test.go"}) {
-		t.Fatalf("missing helper_test.go in FailedBuildInputRefs: %+v", conj)
+	if conj == nil || len(conj.Stages[1].FailedBuildInputRefs) != 0 {
+		t.Fatalf("deliverable helper_test.go unexpectedly populated FailedBuildInputRefs: %+v", conj)
 	}
-	if len(conj.FailedSourceInputs) != 1 || conj.FailedSourceInputs[0].TargetRef != "delivery/helper_test.go" || conj.FailedSourceInputs[0].Content != helperBody {
-		t.Fatalf("missing helper_test.go in FailedSourceInputs: %+v", conj.FailedSourceInputs)
+	ctx := runtimecontract.RuntimeOperationExecutionContext{
+		WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
+		Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority"},
 	}
-	if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(result.Result.Evidence.Validation, binding, request.ValidationScopeTargetRefs, nil, diag); err != nil {
-		t.Fatalf("contract rejected helper-only FailedBuildInputRefs: %v", err)
+	obs := shellValidationFailureObservation(ctx, shellevents.RuntimeExecutionAuthorization{TargetRole: "deliverable_implementation", ValidationScopeTargetRefs: request.ValidationScopeTargetRefs}, *diag)
+	if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(result.Result.Evidence.Validation, binding, request.ValidationScopeTargetRefs, obs, diag); err != nil {
+		t.Fatalf("contract rejected helper_test source build diagnostic: %v", err)
 	}
 }
 
@@ -203,8 +203,8 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	d := mixedOut.ValidationFailureDiagnostic
 	if d == nil || d.OwnerCode != modulecommon.ValidationDiagnosticCodeSourceCompileFailed ||
 		d.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
-		!reflect.DeepEqual(d.TargetRefs, []string{"delivery/value.go"}) || len(mixedOut.protectedBuildInputTargetRefs) != 0 {
-		t.Fatalf("mixed build diagnostic did not prioritize deliverable.go cleanly: %+v protected=%v", d, mixedOut.protectedBuildInputTargetRefs)
+		!reflect.DeepEqual(d.TargetRefs, []string{"delivery/proxy_test.go", "delivery/value.go"}) || len(mixedOut.protectedBuildInputTargetRefs) != 0 {
+		t.Fatalf("mixed build diagnostic did not isolate workorch_validation cleanly: %+v protected=%v", d, mixedOut.protectedBuildInputTargetRefs)
 	}
 
 	// 2. Over-capacity deliverable build errors (>16) under project protocol -> validation_output + FailureLocations (no TargetRejection).
@@ -294,7 +294,7 @@ func TestProjectMultiFailureOverCapacityPreservesFailureLocations(t *testing.T) 
 	}
 }
 
-func TestBuildDiagnosticsOverCapacityProtectedInputsReportsCapacityExceeded(t *testing.T) {
+func TestBuildDiagnosticsOverCapacityDeliverableTestsDegradesCleanly(t *testing.T) {
 	extra := map[string]string{}
 	for i := 1; i <= runtimecontract.RuntimeFailureTargetObservationMaxTargetRefs+1; i++ {
 		extra[fmt.Sprintf("delivery/vetfail_%02d_test.go", i)] = fmt.Sprintf(
@@ -305,20 +305,19 @@ func TestBuildDiagnosticsOverCapacityProtectedInputsReportsCapacityExceeded(t *t
 	req, execCtx, _ := projectExecutionFixtureWithFiles(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, extra)
 	result, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), req, execCtx)
 	if err == nil {
-		t.Fatal("expected over-capacity protected test build failure")
+		t.Fatal("expected over-capacity deliverable test build failure")
 	}
 	d := result.Result.ValidationFailureDiagnostic
 	if d == nil ||
-		d.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
-		d.Unavailability != runtimecontract.ValidationDiagnosticCapacityExceeded ||
-		d.OwnerCode != "validation_failure_sources_over_capacity" ||
+		d.Class != runtimecontract.ValidationDiagnosticBuildFailed ||
+		d.OwnerCode != modulecommon.ValidationDiagnosticCodeSourceCompileFailed ||
 		d.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput {
-		t.Fatalf("expected explicit capacity_exceeded diagnostic instead of truncated validation_input_compile_failed, got %+v", d)
+		t.Fatalf("expected validation_source_compile_failed with validation_output for >16 deliverable test files, got %+v", d)
 	}
 	if len(d.TargetRefs) != 0 || len(result.Result.protectedBuildInputTargetRefs) != 0 {
 		t.Fatalf("over-capacity build diagnostic leaked targets: targetRefs=%v protected=%v", d.TargetRefs, result.Result.protectedBuildInputTargetRefs)
 	}
 	if len(d.FailureLocations) == 0 || len(d.FailureLocations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
-		t.Fatalf("expected bounded non-empty FailureLocations on over-capacity protected build failure, got %+v", d.FailureLocations)
+		t.Fatalf("expected bounded non-empty FailureLocations on over-capacity deliverable test build failure, got %+v", d.FailureLocations)
 	}
 }

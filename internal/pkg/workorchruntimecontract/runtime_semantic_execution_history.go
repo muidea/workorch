@@ -136,10 +136,11 @@ func (s RuntimeSemanticValidationReceiptSummary) Validate() error {
 	return nil
 }
 
-// Ordinary ordering consumes coverage progress and budget, not receipt history.
-// Purpose choice and proof tasks retain their complete causal input contract.
+// Ordinary ordering and failure input review consume dedicated inputs, not
+// receipt history. Purpose choice and ordinary proof tasks retain their
+// complete causal input contract.
 func RuntimeSemanticExecutionHistoryApplicable(c RuntimeSemanticPlanRequestContext, m RuntimeSemanticPlanManifest) bool {
-	return c.PlanStep != RuntimeSemanticPlanStepCoverageOrder || RuntimeSemanticPurposeChoice(m, c.PlanStep)
+	return m.FailureInputReview == nil && (c.PlanStep != RuntimeSemanticPlanStepCoverageOrder || RuntimeSemanticPurposeChoice(m, c.PlanStep))
 }
 
 const (
@@ -219,7 +220,7 @@ func StableRuntimeSemanticExecutionHistoryHash(h RuntimeSemanticExecutionHistory
 func BuildRuntimeSemanticExecutionHistory(c RuntimeSemanticPlanRequestContext, m RuntimeSemanticPlanManifest, total int, receipts []RuntimeSemanticReceiptObservation) (RuntimeSemanticExecutionHistory, error) {
 	if !RuntimeSemanticExecutionHistoryApplicable(c, m) {
 		if total != 0 || len(receipts) != 0 {
-			return RuntimeSemanticExecutionHistory{}, fmt.Errorf("receipt history is not applicable to ordinary ordering")
+			return RuntimeSemanticExecutionHistory{}, fmt.Errorf("receipt history is not applicable to this semantic stage")
 		}
 		return RuntimeSemanticExecutionHistory{}, nil
 	}
@@ -236,7 +237,7 @@ func BuildRuntimeSemanticExecutionHistory(c RuntimeSemanticPlanRequestContext, m
 func (h RuntimeSemanticExecutionHistory) Validate(c RuntimeSemanticPlanRequestContext, m RuntimeSemanticPlanManifest) error {
 	if !RuntimeSemanticExecutionHistoryApplicable(c, m) {
 		if !reflect.DeepEqual(h, RuntimeSemanticExecutionHistory{}) {
-			return fmt.Errorf("ordinary ordering must not carry receipt history")
+			return fmt.Errorf("non-applicable semantic stage must not carry receipt history")
 		}
 		return nil
 	}
@@ -318,6 +319,9 @@ func (h RuntimeSemanticExecutionHistory) Validate(c RuntimeSemanticPlanRequestCo
 		}
 		if !needFull && r.Validation != nil {
 			return fmt.Errorf("out-of-scope or superseded validation receipt must carry summary only")
+		}
+		if !needFull && r.Diagnostic != nil && r.Diagnostic.ValidationDiagnostic != nil && len(r.Diagnostic.ValidationDiagnostic.FailureLocations) != 0 {
+			return fmt.Errorf("out-of-scope or superseded validation receipt must omit raw failureLocations")
 		}
 	}
 	data, err := json.Marshal(h)

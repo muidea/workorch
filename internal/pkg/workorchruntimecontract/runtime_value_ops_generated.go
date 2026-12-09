@@ -7837,6 +7837,11 @@ func genCloneRuntimeCandidateOperationManifest(in RuntimeCandidateOperationManif
 		v0 = genCloneRuntimeValidationInputRevision(*in.InputRevision)
 		out.InputRevision = &v0
 	}
+	if in.RejectedInputRevisionContents != nil {
+		s0 := make([]RuntimeValidationInputRejectedContent, len(in.RejectedInputRevisionContents))
+		copy(s0, in.RejectedInputRevisionContents)
+		out.RejectedInputRevisionContents = s0
+	}
 	if in.InputPreparation != nil {
 		var v0 RuntimeValidationInputPreparation
 		v0 = genCloneRuntimeValidationInputPreparation(*in.InputPreparation)
@@ -7958,6 +7963,22 @@ func genCloneRuntimeCandidateOperationManifest(in RuntimeCandidateOperationManif
 
 func genEqualRuntimeCandidateOperationManifest(a, b RuntimeCandidateOperationManifest) bool {
 	if !(a.InputRevision == b.InputRevision || (a.InputRevision != nil && b.InputRevision != nil && genEqualRuntimeValidationInputRevision(*a.InputRevision, *b.InputRevision))) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.RejectedInputRevisionContents) != len(b.RejectedInputRevisionContents) || (a.RejectedInputRevisionContents == nil) != (b.RejectedInputRevisionContents == nil) {
+			return false
+		}
+		if len(a.RejectedInputRevisionContents) == 0 || &a.RejectedInputRevisionContents[0] == &b.RejectedInputRevisionContents[0] {
+			return true
+		}
+		for i0 := range a.RejectedInputRevisionContents {
+			if !(genEqualRuntimeValidationInputRejectedContent(a.RejectedInputRevisionContents[i0], b.RejectedInputRevisionContents[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
 		return false
 	}
 	if !(a.InputPreparation == b.InputPreparation || (a.InputPreparation != nil && b.InputPreparation != nil && genEqualRuntimeValidationInputPreparation(*a.InputPreparation, *b.InputPreparation))) {
@@ -8144,6 +8165,15 @@ func genWriteHashRuntimeCandidateOperationManifest(h hash.Hash, v RuntimeCandida
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeValidationInputRevision(h, *v.InputRevision)
+	}
+	if v.RejectedInputRevisionContents == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.RejectedInputRevisionContents)))
+		for i0 := range v.RejectedInputRevisionContents {
+			genWriteHashRuntimeValidationInputRejectedContent(h, v.RejectedInputRevisionContents[i0])
+		}
 	}
 	if v.InputPreparation == nil {
 		_, _ = h.Write([]byte{0})
@@ -16670,6 +16700,11 @@ func genCloneRuntimeImplementationWorkingBinding(in RuntimeImplementationWorking
 		v0 = genCloneRuntimeValidationInputRevision(*in.InputRevision)
 		out.InputRevision = &v0
 	}
+	if in.RejectedInputRevisionContents != nil {
+		s0 := make([]RuntimeValidationInputRejectedContent, len(in.RejectedInputRevisionContents))
+		copy(s0, in.RejectedInputRevisionContents)
+		out.RejectedInputRevisionContents = s0
+	}
 	if in.Proposals != nil {
 		s0 := make([]RuntimeSemanticProofProposal, len(in.Proposals))
 		for i0 := range in.Proposals {
@@ -16706,6 +16741,22 @@ func genEqualRuntimeImplementationWorkingBinding(a, b RuntimeImplementationWorki
 		return false
 	}
 	if !(a.InputRevision == b.InputRevision || (a.InputRevision != nil && b.InputRevision != nil && genEqualRuntimeValidationInputRevision(*a.InputRevision, *b.InputRevision))) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.RejectedInputRevisionContents) != len(b.RejectedInputRevisionContents) || (a.RejectedInputRevisionContents == nil) != (b.RejectedInputRevisionContents == nil) {
+			return false
+		}
+		if len(a.RejectedInputRevisionContents) == 0 || &a.RejectedInputRevisionContents[0] == &b.RejectedInputRevisionContents[0] {
+			return true
+		}
+		for i0 := range a.RejectedInputRevisionContents {
+			if !(genEqualRuntimeValidationInputRejectedContent(a.RejectedInputRevisionContents[i0], b.RejectedInputRevisionContents[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
 		return false
 	}
 	if !(a.SemanticGenerationID == b.SemanticGenerationID) {
@@ -16795,6 +16846,15 @@ func genWriteHashRuntimeImplementationWorkingBinding(h hash.Hash, v RuntimeImple
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeValidationInputRevision(h, *v.InputRevision)
+	}
+	if v.RejectedInputRevisionContents == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.RejectedInputRevisionContents)))
+		for i0 := range v.RejectedInputRevisionContents {
+			genWriteHashRuntimeValidationInputRejectedContent(h, v.RejectedInputRevisionContents[i0])
+		}
 	}
 	genHashString(h, string(v.SemanticGenerationID))
 	genHashUint64(h, uint64(v.BindingGeneration))
@@ -24903,6 +24963,13 @@ func genCloneRuntimeSemanticExecutionFeedback(in RuntimeSemanticExecutionFeedbac
 		v0 = genCloneRuntimeValidationInputReviewFeedback(*in.PreviousInputReview)
 		out.PreviousInputReview = &v0
 	}
+	if in.PriorInputRevisions != nil {
+		s0 := make([]RuntimeValidationPriorInputRevision, len(in.PriorInputRevisions))
+		for i0 := range in.PriorInputRevisions {
+			s0[i0] = genCloneRuntimeValidationPriorInputRevision(in.PriorInputRevisions[i0])
+		}
+		out.PriorInputRevisions = s0
+	}
 	if in.Validation != nil {
 		var v0 RuntimeValidationExecutionFeedback
 		v0 = genCloneRuntimeValidationExecutionFeedback(*in.Validation)
@@ -24918,6 +24985,22 @@ func genCloneRuntimeSemanticExecutionFeedback(in RuntimeSemanticExecutionFeedbac
 
 func genEqualRuntimeSemanticExecutionFeedback(a, b RuntimeSemanticExecutionFeedback) bool {
 	if !(a.PreviousInputReview == b.PreviousInputReview || (a.PreviousInputReview != nil && b.PreviousInputReview != nil && genEqualRuntimeValidationInputReviewFeedback(*a.PreviousInputReview, *b.PreviousInputReview))) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.PriorInputRevisions) != len(b.PriorInputRevisions) || (a.PriorInputRevisions == nil) != (b.PriorInputRevisions == nil) {
+			return false
+		}
+		if len(a.PriorInputRevisions) == 0 || &a.PriorInputRevisions[0] == &b.PriorInputRevisions[0] {
+			return true
+		}
+		for i0 := range a.PriorInputRevisions {
+			if !(genEqualRuntimeValidationPriorInputRevision(a.PriorInputRevisions[i0], b.PriorInputRevisions[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
 		return false
 	}
 	if !(a.WorkspaceID == b.WorkspaceID) {
@@ -24986,6 +25069,15 @@ func genWriteHashRuntimeSemanticExecutionFeedback(h hash.Hash, v RuntimeSemantic
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeValidationInputReviewFeedback(h, *v.PreviousInputReview)
+	}
+	if v.PriorInputRevisions == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.PriorInputRevisions)))
+		for i0 := range v.PriorInputRevisions {
+			genWriteHashRuntimeValidationPriorInputRevision(h, v.PriorInputRevisions[i0])
+		}
 	}
 	genHashString(h, string(v.WorkspaceID))
 	genHashString(h, string(v.RunID))
@@ -31173,6 +31265,9 @@ func genEqualRuntimeValidationExecutionEnvironment(a, b RuntimeValidationExecuti
 	if !(a.ExternalExecutionScope == b.ExternalExecutionScope) {
 		return false
 	}
+	if !(a.WorkspaceMutation == b.WorkspaceMutation) {
+		return false
+	}
 	return true
 }
 
@@ -31186,6 +31281,7 @@ func genWriteHashRuntimeValidationExecutionEnvironment(h hash.Hash, v RuntimeVal
 	genHashString(h, string(v.BehaviorCoverageObservation))
 	genHashString(h, string(v.ProcessEnvironment))
 	genHashString(h, string(v.ExternalExecutionScope))
+	genHashString(h, string(v.WorkspaceMutation))
 }
 
 func (v RuntimeValidationExecutionEnvironment) CloneRaw() RuntimeValidationExecutionEnvironment {
@@ -32813,6 +32909,42 @@ func (v RuntimeValidationInputPreparation) Equal(other RuntimeValidationInputPre
 	return v.EqualRaw(other)
 }
 
+func genCloneRuntimeValidationInputRejectedContent(in RuntimeValidationInputRejectedContent) RuntimeValidationInputRejectedContent {
+	out := in
+	return out
+}
+
+func genEqualRuntimeValidationInputRejectedContent(a, b RuntimeValidationInputRejectedContent) bool {
+	if !(a.TargetRef == b.TargetRef) {
+		return false
+	}
+	if !(a.ContentHash == b.ContentHash) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeValidationInputRejectedContent(h hash.Hash, v RuntimeValidationInputRejectedContent) {
+	genHashString(h, string(v.TargetRef))
+	genHashString(h, string(v.ContentHash))
+}
+
+func (v RuntimeValidationInputRejectedContent) CloneRaw() RuntimeValidationInputRejectedContent {
+	return genCloneRuntimeValidationInputRejectedContent(v)
+}
+func (v RuntimeValidationInputRejectedContent) EqualRaw(other RuntimeValidationInputRejectedContent) bool {
+	return genEqualRuntimeValidationInputRejectedContent(v, other)
+}
+func (v RuntimeValidationInputRejectedContent) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeValidationInputRejectedContent(h, v)
+}
+func (v RuntimeValidationInputRejectedContent) Clone() RuntimeValidationInputRejectedContent {
+	return v.CloneRaw()
+}
+func (v RuntimeValidationInputRejectedContent) Equal(other RuntimeValidationInputRejectedContent) bool {
+	return v.EqualRaw(other)
+}
+
 func genCloneRuntimeValidationInputRepair(in RuntimeValidationInputRepair) RuntimeValidationInputRepair {
 	out := in
 	if in.Corrections != nil {
@@ -33320,11 +33452,6 @@ func genCloneRuntimeValidationInputRevision(in RuntimeValidationInputRevision) R
 		out.Recipe = &v0
 	}
 	out.Report = genCloneRuntimeValidationInputReview(in.Report)
-	if in.FailedSourceInputs != nil {
-		s0 := make([]RuntimeValidationInputReviewFile, len(in.FailedSourceInputs))
-		copy(s0, in.FailedSourceInputs)
-		out.FailedSourceInputs = s0
-	}
 	if in.OwnerObservation != nil {
 		var v0 RuntimeValidationInputRevisionObservation
 		v0 = genCloneRuntimeValidationInputRevisionObservation(*in.OwnerObservation)
@@ -33367,22 +33494,6 @@ func genEqualRuntimeValidationInputRevision(a, b RuntimeValidationInputRevision)
 	if !(genEqualRuntimeValidationInputReview(a.Report, b.Report)) {
 		return false
 	}
-	if !(func() bool {
-		if len(a.FailedSourceInputs) != len(b.FailedSourceInputs) || (a.FailedSourceInputs == nil) != (b.FailedSourceInputs == nil) {
-			return false
-		}
-		if len(a.FailedSourceInputs) == 0 || &a.FailedSourceInputs[0] == &b.FailedSourceInputs[0] {
-			return true
-		}
-		for i0 := range a.FailedSourceInputs {
-			if !(genEqualRuntimeValidationInputReviewFile(a.FailedSourceInputs[i0], b.FailedSourceInputs[i0])) {
-				return false
-			}
-		}
-		return true
-	}()) {
-		return false
-	}
 	if !(a.OwnerObservation == b.OwnerObservation || (a.OwnerObservation != nil && b.OwnerObservation != nil && genEqualRuntimeValidationInputRevisionObservation(*a.OwnerObservation, *b.OwnerObservation))) {
 		return false
 	}
@@ -33414,15 +33525,6 @@ func genWriteHashRuntimeValidationInputRevision(h hash.Hash, v RuntimeValidation
 		genWriteHashRuntimeValidationRecipe(h, *v.Recipe)
 	}
 	genWriteHashRuntimeValidationInputReview(h, v.Report)
-	if v.FailedSourceInputs == nil {
-		_, _ = h.Write([]byte{0})
-	} else {
-		_, _ = h.Write([]byte{1})
-		genHashUint64(h, uint64(len(v.FailedSourceInputs)))
-		for i0 := range v.FailedSourceInputs {
-			genWriteHashRuntimeValidationInputReviewFile(h, v.FailedSourceInputs[i0])
-		}
-	}
 	if v.OwnerObservation == nil {
 		_, _ = h.Write([]byte{0})
 	} else {
@@ -34201,6 +34303,55 @@ func (v RuntimeValidationPolicy) WriteCanonicalHash(h hash.Hash) {
 }
 func (v RuntimeValidationPolicy) Clone() RuntimeValidationPolicy           { return v.CloneRaw() }
 func (v RuntimeValidationPolicy) Equal(other RuntimeValidationPolicy) bool { return v.EqualRaw(other) }
+
+func genCloneRuntimeValidationPriorInputRevision(in RuntimeValidationPriorInputRevision) RuntimeValidationPriorInputRevision {
+	out := in
+	if in.TargetRefs != nil {
+		s0 := make([]string, len(in.TargetRefs))
+		copy(s0, in.TargetRefs)
+		out.TargetRefs = s0
+	}
+	return out
+}
+
+func genEqualRuntimeValidationPriorInputRevision(a, b RuntimeValidationPriorInputRevision) bool {
+	if !(genEqualComparableSlice[string](a.TargetRefs, b.TargetRefs)) {
+		return false
+	}
+	if !(a.Reason == b.Reason) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeValidationPriorInputRevision(h hash.Hash, v RuntimeValidationPriorInputRevision) {
+	if v.TargetRefs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.TargetRefs)))
+		for i0 := range v.TargetRefs {
+			genHashString(h, string(v.TargetRefs[i0]))
+		}
+	}
+	genHashString(h, string(v.Reason))
+}
+
+func (v RuntimeValidationPriorInputRevision) CloneRaw() RuntimeValidationPriorInputRevision {
+	return genCloneRuntimeValidationPriorInputRevision(v)
+}
+func (v RuntimeValidationPriorInputRevision) EqualRaw(other RuntimeValidationPriorInputRevision) bool {
+	return genEqualRuntimeValidationPriorInputRevision(v, other)
+}
+func (v RuntimeValidationPriorInputRevision) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeValidationPriorInputRevision(h, v)
+}
+func (v RuntimeValidationPriorInputRevision) Clone() RuntimeValidationPriorInputRevision {
+	return v.CloneRaw()
+}
+func (v RuntimeValidationPriorInputRevision) Equal(other RuntimeValidationPriorInputRevision) bool {
+	return v.EqualRaw(other)
+}
 
 func genCloneRuntimeValidationProofCatalogScope(in RuntimeValidationProofCatalogScope) RuntimeValidationProofCatalogScope {
 	out := in

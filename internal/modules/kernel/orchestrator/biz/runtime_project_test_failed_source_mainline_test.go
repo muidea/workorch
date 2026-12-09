@@ -29,16 +29,15 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// Full Plan A end-to-end mainline with real Run, Workspace, Receipt, File, Shell,
-// Result, Decision, and Orchestrator owners:
-//   - Broken unrelated orphan workorch_validation harness stays write-protected and
-//     isolated from sandbox execution and InputRevision unlocking.
-//   - Failing project-owned lint_test.go populates FailedSourceInputs ->
-//     FailureInputReview conflict -> InputRevision unlocks lint_test.go -> File edit
-//     fixes lint_test.go -> immediate fresh InputReview settles lint_test.go ->
+// Full mainline with real Run, Workspace, Receipt, File, Shell, Result,
+// Decision, and Orchestrator owners:
+//   - Broken unrelated orphan workorch_validation harness stays write-protected
+//     and isolated from sandbox execution.
+//   - Failing deliverable lint_test.go stays writable (NOT in InputTargetRefs
+//     or ExcludedTargetRefs) -> repaired directly as ordinary deliverable ->
 //     fresh validation exposes subject.go formatting defect -> FailureInputReview
-//     consistent -> ReopenImplementationWork fixes subject.go -> fresh validation
-//     and assessment satisfy CWI without deadlock or extra recovery calls.
+//     consistent -> ReopenImplementationWork fixes subject.go -> fresh
+//     validation and assessment satisfy CWI without deadlock.
 func TestDriveRuntimeProjectTestFailedSourceInputClosureAndOrphanIsolation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -78,6 +77,22 @@ func TestDriveRuntimeProjectTestFailedSourceInputClosureAndOrphanIsolation(t *te
 		RequireFreshValidation: true,
 		MaxAttempts:            2,
 		Routes: []runtimecontract.RuntimeValidationFailureRepairRoute{{
+			ID:                                        "artifact-validation-failure-to-file-edit",
+			TriggerOwnerModuleID:                      runtimecontract.RuntimeModuleShell,
+			TriggerOperationKind:                      runtimecontract.RuntimeBlockKindManagedValidationSession,
+			TriggerDiagnosticClass:                    runtimecontract.ValidationDiagnosticTestFailed,
+			TriggerEvidenceTargetType:                 runtimecontract.ValidationEvidenceTargetFailureSurface,
+			TriggerOwnerDiagnosticCode:                shellcommon.ValidationDiagnosticCodeArtifactValidationFailed,
+			RepairEvidenceKind:                        runtimecontract.EvidenceKindStateChange,
+			RepairOwnerModuleID:                       runtimecontract.RuntimeModuleFile,
+			RepairOperationKinds:                      []string{runtimecontract.StepKindFileEdit},
+			RepairTargetPolicy:                        runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope,
+			RepairTargetRole:                          "deliverable_implementation",
+			RepairDeclarationTargetSelectorRef:        runtimecontract.RuntimeImplementationWorkFileWorkspaceDeliverableSelectorRef,
+			RepairDeclarationTargetSelectorOwnerRef:   "mainline-profile",
+			RepairDeclarationTargetSelectorSubjectRef: "dodItem_implementation",
+			RepairOperationTargetSelectorRef:          "workspace-relative-existing-file-target",
+		}, {
 			ID:                                        "artifact-validation-failure-to-implementation-work",
 			TriggerOwnerModuleID:                      runtimecontract.RuntimeModuleShell,
 			TriggerOperationKind:                      runtimecontract.RuntimeBlockKindManagedValidationSession,
@@ -286,23 +301,14 @@ func checkSubjectFormatted(t *testing.T) {
 						}
 						document.ImplementationIntent = intent
 						if rev := w.Scope.Request.InputRevision; rev != nil {
-							if len(rev.FailedSourceInputs) != 1 || rev.FailedSourceInputs[0].TargetRef != "lint_test.go" || !slices.Contains(rev.InputTargetRefs, "lint_test.go") {
-								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision lost FailedSourceInputs lint_test.go: %+v", rev)))
-								return
-							}
-							if !slices.Contains(w.ExcludedTargetRefs, orphanTarget) || slices.Contains(w.ExcludedTargetRefs, "lint_test.go") {
-								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("unexpected ExcludedTargetRefs: %v", w.ExcludedTargetRefs)))
-								return
-							}
-							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
-						} else if !editedLintTest {
-							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeTerminal
-							document.ImplementationIntent.SelectedRequirementRefs = nil
-							document.ImplementationIntent.RemainingWork = "No remaining implementation; initial validation must independently test project."
-							for i := range document.ImplementationIntent.RequirementReviews {
-								document.ImplementationIntent.RequirementReviews[i].WorkRequired = false
-							}
-						} else if !subjectFixed {
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("deliverable lint_test.go unexpectedly triggered InputRevision: %+v", rev)))
+							return
+						}
+						if !slices.Contains(w.ExcludedTargetRefs, orphanTarget) || slices.Contains(w.ExcludedTargetRefs, "lint_test.go") {
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("unexpected ExcludedTargetRefs: %v", w.ExcludedTargetRefs)))
+							return
+						}
+						if !subjectFixed && editedLintTest {
 							seenArtifactRejection := false
 							for _, obs := range command.SemanticContext.ExecutionHistory.Receipts {
 								if obs.ObservedState == runtimecontract.RuntimeOperationOutcomeRejected &&
@@ -320,6 +326,13 @@ func checkSubjectFormatted(t *testing.T) {
 								return
 							}
 							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
+						} else if !editedLintTest {
+							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeTerminal
+							document.ImplementationIntent.SelectedRequirementRefs = nil
+							document.ImplementationIntent.RemainingWork = "No remaining implementation; initial validation must independently test project."
+							for i := range document.ImplementationIntent.RequirementReviews {
+								document.ImplementationIntent.RequirementReviews[i].WorkRequired = false
+							}
 						} else {
 							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeTerminal
 							document.ImplementationIntent.SelectedRequirementRefs = nil
@@ -363,16 +376,7 @@ func checkSubjectFormatted(t *testing.T) {
 				var depTargets []string
 				if failureReview != nil {
 					failureInputReviewCalls++
-					if !editedLintTest {
-						if failureReview.Feedback.Validation == nil || len(failureReview.Feedback.Validation.FailedSourceInputs) != 1 || failureReview.Feedback.Validation.FailedSourceInputs[0].TargetRef != "lint_test.go" {
-							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("expected FailedSourceInputs[lint_test.go] in FailureInputReview #1, got %+v", failureReview.Feedback.Validation)))
-							return
-						}
-						conclusion = runtimecontract.RuntimeValidationInputConflict
-						finding = runtimecontract.RuntimeValidationInputConflicting
-						reason = "lint_test.go fails unconditionally on stale lint assertion and conflicts with accepting deliverable behavior."
-						depTargets = []string{"lint_test.go"}
-					} else if failureReview.Feedback.Validation != nil && len(failureReview.Feedback.Validation.FailedSourceInputs) != 0 {
+					if editedLintTest && failureReview.Feedback.Validation != nil && len(failureReview.Feedback.Validation.FailedSourceInputs) != 0 {
 						result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("did not expect FailedSourceInputs after fixing lint_test.go, got %+v", failureReview.Feedback.Validation.FailedSourceInputs)))
 						return
 					}
@@ -435,14 +439,14 @@ func checkSubjectFormatted(t *testing.T) {
 		switch command.Decision.State {
 		case runtimecontract.ConvergenceStateNeedStateChange:
 			target, oldText, newText := "helper.go", "return 2", "return 4"
-			if b := command.CandidateManifest.ImplementationWorkingBinding; b != nil && b.InputRevision != nil {
+			if b := command.CandidateManifest.ImplementationWorkingBinding; b != nil {
+				target, oldText, newText = "subject.go", "return   4", "return 4"
+				subjectFixed = true
+			} else if len(command.CandidateManifest.Operations) > 0 && slices.Contains(command.CandidateManifest.Operations[0].Target.AllowedTargetRefs(), "lint_test.go") {
 				target = "lint_test.go"
 				oldText = "\tt.Fatal(\"stale project lint rule\")"
 				newText = "\tif DeliveredValue() != 4 { t.Fatal(\"unexpected value\") }"
 				editedLintTest = true
-			} else if b != nil {
-				target, oldText, newText = "subject.go", "return   4", "return 4"
-				subjectFixed = true
 			}
 			candidate.StateChange = &runtimecontract.StateChangeCandidate{
 				Operations: []runtimecontract.StateChangingOperation{{
@@ -489,7 +493,11 @@ func checkSubjectFormatted(t *testing.T) {
 		t.Fatalf("final aggregate invalid: %v", err)
 	}
 	if state.Decision.State != runtimecontract.ConvergenceStateComplete {
-		t.Fatalf("expected completed state, got %s failure=%+v terminal=%+v", state.Decision.State, state.Facts.Failure, state.Decision.Terminal)
+		var orig any
+		if state.Facts.Failure != nil {
+			orig = state.Facts.Failure.OriginalDiagnostic
+		}
+		t.Fatalf("expected completed state, got %s failure=%+v orig=%+v terminal=%+v", state.Decision.State, state.Facts.Failure, orig, state.Decision.Terminal)
 	}
 	if state.Facts.Failure != nil {
 		t.Fatalf("expected cleared failure after completion, got %+v", state.Facts.Failure)
@@ -497,20 +505,17 @@ func checkSubjectFormatted(t *testing.T) {
 	if len(state.ImplementationWork.Reopens) != 1 || state.ImplementationWork.Reopens[0].RouteID != "artifact-validation-failure-to-implementation-work" {
 		t.Fatalf("expected 1 implementation work reopen, got %+v", state.ImplementationWork.Reopens)
 	}
-	if len(state.ImplementationWork.Rounds) != 2 || state.ImplementationWork.Rounds[0].CompletedReceiptSetHash == "" || state.ImplementationWork.Rounds[1].CompletedReceiptSetHash == "" {
-		t.Fatalf("expected 2 completed implementation work rounds (lint_test.go revision + subject.go reopen), got %+v", state.ImplementationWork.Rounds)
+	if len(state.ImplementationWork.Rounds) != 1 || state.ImplementationWork.Rounds[0].CompletedReceiptSetHash == "" || state.ImplementationWork.Rounds[0].ScopeRequest.InputRevision != nil {
+		t.Fatalf("expected 1 reopened implementation work round without InputRevision, got %+v", state.ImplementationWork.Rounds)
 	}
-	if state.ImplementationWork.Rounds[0].ScopeRequest.InputRevision == nil || len(state.ImplementationWork.Rounds[0].ScopeRequest.InputRevision.FailedSourceInputs) != 1 {
-		t.Fatalf("round 0 did not preserve FailedSourceInputs InputRevision: %+v", state.ImplementationWork.Rounds[0].ScopeRequest.InputRevision)
+	if len(state.RepairSurfaceConfirmations) != 1 || !editedLintTest {
+		t.Fatalf("expected 1 repair surface confirmation for deliverable lint_test.go (edited=%t), got %+v", editedLintTest, state.RepairSurfaceConfirmations)
 	}
-	if len(state.RepairSurfaceConfirmations) != 0 {
-		t.Fatalf("expected no repair surface confirmation, got %+v", state.RepairSurfaceConfirmations)
-	}
-	if purposeCalls != 4 {
-		t.Fatalf("expected 4 purpose calls (terminal -> InputRevision effect -> reopened effect -> terminal), got %d", purposeCalls)
+	if purposeCalls != 3 {
+		t.Fatalf("expected 3 purpose calls (terminal -> reopened effect -> terminal), got %d", purposeCalls)
 	}
 	if failureInputReviewCalls != 2 {
-		t.Fatalf("expected 2 FailureInputReview calls (conflict on lint_test.go -> consistent on subject.go), got %d", failureInputReviewCalls)
+		t.Fatalf("expected 2 FailureInputReview calls (consistent on lint_test.go -> file/edit, then consistent on subject.go -> reopen), got %d", failureInputReviewCalls)
 	}
 
 	orphanDisk, err := os.ReadFile(filepath.Join(directory, orphanTarget))

@@ -3,12 +3,12 @@ package shell
 import (
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/common"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -107,19 +107,21 @@ func TestProjectMethodMaintenanceIncludesOnlyAffectedNeighbor(t *testing.T) {
 	root := t.TempDir()
 	target := shellValidationNativeCheckTargetRef(requirement, checks...)
 	current := conjunctiveSourceInput(checks, "", "")
-	neighbor := "historical_test.go"
-	original := "package fixture\nimport(\"os\";\"os/exec\";\"testing\")\nfunc TestHistorical(t *testing.T){ p,_:=os.Executable(); if err:=exec.Command(p).Run();err!=nil{t.Fatal(err)} }\n"
+	neighbor := filepath.ToSlash(filepath.Join(filepath.Dir(target), "helper_test.go"))
+	original := "package checks\nimport(\"os\";\"os/exec\";\"testing\")\nfunc TestHistorical(t *testing.T){ p,_:=os.Executable(); if err:=exec.Command(p).Run();err!=nil{t.Fatal(err)} }\n"
+	deliverableTest := "historical_test.go"
 	writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
 	writeNativeStructureSource(t, root, target, current)
 	writeNativeStructureSource(t, root, neighbor, original)
-	// Another completed package is still executed, but its full body must not
-	// consume the current CWI's independent semantic review/maintenance envelope.
+	writeNativeStructureSource(t, root, deliverableTest, original)
+	// Another completed package and deliverable *_test.go stay isolated from
+	// this CWI's structural readiness and semantic review/maintenance envelope.
 	other := "workorch_validation/other/other_test.go"
 	writeNativeStructureSource(t, root, other, "package other\nimport \"testing\"\nfunc TestOther(t *testing.T){t.Fatal(\"independent\")}\n/*"+strings.Repeat("x", rc.RuntimeValidationDiagnosticSourceMaxBytes)+"*/")
-	refs := []string{"go.mod", target, neighbor, other}
+	refs := []string{"go.mod", target, neighbor, deliverableTest, other}
 	inspection := inspectShellNativeValidationChecks(root, refs, checks)
 	if inspection.Code != "native_check_unmanaged_self_execution" || len(inspection.TargetRefs) != 1 || inspection.TargetRefs[0] != neighbor {
-		t.Fatalf("lost executed neighbor method: %+v", inspection)
+		t.Fatalf("lost affected helper method: %+v", inspection)
 	}
 	maintenance := shellValidationInputMaintenance(root, refs, inspection, requirement, recipe, checks)
 	if maintenance == nil || maintenance.Validate(requirement, recipe.ID) != nil {
@@ -127,8 +129,8 @@ func TestProjectMethodMaintenanceIncludesOnlyAffectedNeighbor(t *testing.T) {
 	}
 	found := false
 	for _, f := range maintenance.Files {
-		if f.TargetRef == other {
-			t.Fatal("unaffected history entered maintenance")
+		if f.TargetRef == other || f.TargetRef == deliverableTest {
+			t.Fatal("unaffected history or deliverable test entered maintenance")
 		}
 		if f.TargetRef == neighbor {
 			found = f.Content == original
@@ -146,8 +148,8 @@ func TestProjectMethodMaintenanceIncludesOnlyAffectedNeighbor(t *testing.T) {
 		t.Fatal(code)
 	}
 	for _, f := range subject.Files {
-		if f.TargetRef == neighbor || f.TargetRef == other {
-			t.Fatal("execution method expanded semantic review")
+		if f.TargetRef == deliverableTest || f.TargetRef == other {
+			t.Fatal("unrelated test entered semantic review")
 		}
 	}
 	// Pure postimage inspection uses exactly the same rule and frozen corpus.
@@ -182,18 +184,20 @@ func TestProjectMethodMaintenanceProtectionCoversEachProjectRecipe(t *testing.T)
 			}
 			root := t.TempDir()
 			current := shellValidationNativeCheckTargetRef(requirement, checks...)
+			neighbor := filepath.ToSlash(filepath.Join(filepath.Dir(current), "helper_test.go"))
+			deliverableTest := "historical_test.go"
 			writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
 			writeNativeStructureSource(t, root, current, conjunctiveSourceInput(checks, "", ""))
-			neighbor := "historical_test.go"
-			writeNativeStructureSource(t, root, neighbor, "package fixture\nimport(\"os\";\"testing\")\nfunc TestOriginal(t *testing.T){_,err:=os.Executable();if err!=nil{t.Fatal(err)}}\n")
-			binding := shellTestWorkspaceManifestBinding("project-method", []string{"go.mod", current, neighbor})
+			writeNativeStructureSource(t, root, neighbor, "package checks\nimport(\"os\";\"testing\")\nfunc TestOriginal(t *testing.T){_,err:=os.Executable();if err!=nil{t.Fatal(err)}}\n")
+			writeNativeStructureSource(t, root, deliverableTest, "package fixture\nimport(\"os\";\"testing\")\nfunc TestDeliverable(t *testing.T){_,err:=os.Executable();if err!=nil{t.Fatal(err)}}\n")
+			binding := shellTestWorkspaceManifestBinding("project-method", []string{"go.mod", current, neighbor, deliverableTest})
 			surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, binding, "tree", root)
 			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementUnavailabilities) != 1 {
 				t.Fatalf("lost method failure: %+v", surfaces)
 			}
 			m := surfaces[0].ProofRequirementUnavailabilities[0].Maintenance
-			if m == nil || !slices.Contains(surfaces[0].InputTargetRefs, neighbor) || !slices.Equal(m.TargetRefs, []string{neighbor}) {
-				t.Fatal("maintenance escaped protected actual execution inputs")
+			if m == nil || slices.Contains(surfaces[0].InputTargetRefs, deliverableTest) || !slices.Contains(surfaces[0].InputTargetRefs, neighbor) || !slices.Equal(m.TargetRefs, []string{neighbor}) {
+				t.Fatal("maintenance escaped protected actual execution inputs or blocked deliverable test")
 			}
 		})
 	}
@@ -236,47 +240,11 @@ func TestProjectNeighborMethodMaintenanceAllowsAbsentCurrentSubjectPackage(t *te
 			root := t.TempDir()
 			writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
 			writeNativeStructureSource(t, root, neighbor, tc.body)
-			// Note: current CWI's own package file does NOT exist on disk yet!
 			refs := []string{"go.mod", neighbor}
-			binding := shellTestWorkspaceManifestBinding("absent-subject-neighbor", refs)
+			binding := shellTestWorkspaceManifestBinding("absent-subject-deliverable-test", refs)
 			surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, binding, "tree", root)
-			if tc.wantCode == "native_check_trimpath_caller_path" {
-				if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 1 || len(surfaces[0].ProofRequirementUnavailabilities) != 0 {
-					t.Fatalf("project-owned test with runtime.Caller must not trigger trimpath_caller_path blocking: %+v", surfaces)
-				}
-				return
-			}
-			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 0 || len(surfaces[0].ProofRequirementUnavailabilities) != 1 {
-				t.Fatalf("unexpected surface state when neighbor method defect blocks uncreated CWI: %+v", surfaces)
-			}
-			u := surfaces[0].ProofRequirementUnavailabilities[0]
-			if u.OriginalDiagnostic == nil || u.OriginalDiagnostic.OriginalCode != tc.wantCode {
-				t.Fatalf("unexpected unavailability code: %+v", u.OriginalDiagnostic)
-			}
-			if u.Maintenance == nil || u.Maintenance.Validate(requirement, recipe.ID) != nil || !slices.Equal(u.Maintenance.TargetRefs, []string{neighbor}) {
-				t.Fatalf("neighbor maintenance unavailable when current CWI subject is absent: %+v", u.Maintenance)
-			}
-			catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
-			catalog.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
-			observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
-			observation.ObservationID = rc.StableRuntimePrerequisiteObservationID(observation)
-			facts := rc.RuntimeFacts{WorkspaceID: "ws-absent", RunID: "run-absent", DefinitionSeed: rc.RuntimeDefinitionSeed{Hash: "seed"}, Focus: rc.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{requirement.CoverageWorkItemID}}, Resources: rc.RuntimeResourceFacts{OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{catalog}, PrerequisiteObservations: []rc.RuntimePrerequisiteObservation{observation}}}
-			revision, err := rc.CompileRuntimeOwnerInputRevision(facts)
-			if err != nil {
-				t.Fatalf("CompileRuntimeOwnerInputRevision failed for absent-subject neighbor maintenance: %v", err)
-			}
-			badPost := rc.RuntimeValidationInputReviewFile{TargetRef: neighbor, Content: tc.body + "// unfixed\n"}
-			badPost.ContentHash = rc.RuntimeValidationInputContentHash(badPost.Content)
-			badProof := rc.RuntimeOperationReplayProof{OwnerModuleID: rc.RuntimeModuleFile, OperationID: "edit", TargetRefs: []string{neighbor}, BeforeHash: rc.RuntimeValidationInputContentHash(tc.body), AfterHash: badPost.ContentHash, AdmissibilitySnapshotID: "file-catalog", AcquisitionBinding: "acquisition"}
-			badReq := rc.RuntimeInputStructureRequest(string(facts.WorkspaceID), string(facts.RunID), rc.AuthorityTransaction{AuthoritySnapshotID: "authority"}, "manifest", rc.RuntimeOperation{ID: "edit", Kind: rc.StepKindFileEdit, TargetRefs: []string{neighbor}}, revision, badProof, badPost)
-			if obs, err := inspectShellValidationInputPostimage(badReq); err != nil || obs.Code != tc.wantCode {
-				t.Fatalf("unfixed neighbor postimage not rejected: %+v err=%v", obs, err)
-			}
-			goodPost := rc.RuntimeValidationInputReviewFile{TargetRef: neighbor, Content: tc.fixed, ContentHash: rc.RuntimeValidationInputContentHash(tc.fixed)}
-			goodProof := rc.RuntimeOperationReplayProof{OwnerModuleID: rc.RuntimeModuleFile, OperationID: "edit", TargetRefs: []string{neighbor}, BeforeHash: rc.RuntimeValidationInputContentHash(tc.body), AfterHash: goodPost.ContentHash, AdmissibilitySnapshotID: "file-catalog", AcquisitionBinding: "acquisition"}
-			goodReq := rc.RuntimeInputStructureRequest(string(facts.WorkspaceID), string(facts.RunID), rc.AuthorityTransaction{AuthoritySnapshotID: "authority"}, "manifest", rc.RuntimeOperation{ID: "edit", Kind: rc.StepKindFileEdit, TargetRefs: []string{neighbor}}, revision, goodProof, goodPost)
-			if obs, err := inspectShellValidationInputPostimage(goodReq); err != nil || obs.Code != "" {
-				t.Fatalf("fixed neighbor postimage rejected: %+v err=%v", obs, err)
+			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementPreparations) != 1 || len(surfaces[0].ProofRequirementUnavailabilities) != 0 || slices.Contains(surfaces[0].InputTargetRefs, neighbor) {
+				t.Fatalf("deliverable *_test.go must stay writable and not trigger OwnerInputRevision blocking: %+v", surfaces)
 			}
 		})
 	}

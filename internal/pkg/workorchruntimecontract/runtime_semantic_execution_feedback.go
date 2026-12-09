@@ -7,11 +7,21 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const RuntimeSemanticExecutionFeedbackMaxBytes = 64 * 1024
+const (
+	RuntimeSemanticExecutionFeedbackMaxBytes     = 64 * 1024
+	RuntimeValidationPriorInputRevisionsMaxCount = 8
+)
+
+type RuntimeValidationPriorInputRevision struct {
+	TargetRefs []string `json:"targetRefs"`
+	Reason     string   `json:"reason"`
+}
 
 // RuntimeExecutionFeedbackCapacityError preserves the rejected envelope's
 // actual byte count. It is a deterministic input boundary, not missing facts,
@@ -40,6 +50,7 @@ func ValidateRuntimeExecutionFeedbackCapacity(values []RuntimeSemanticExecutionF
 // travel here; unrelated logs, operation parameters and credit do not.
 type RuntimeSemanticExecutionFeedback struct {
 	PreviousInputReview *RuntimeValidationInputReviewFeedback `json:"previousInputReview,omitempty"`
+	PriorInputRevisions []RuntimeValidationPriorInputRevision `json:"priorInputRevisions,omitempty"`
 	WorkspaceID         common.WorkspaceID                    `json:"workspaceId"`
 	RunID               common.RunID                          `json:"runId"`
 	DefinitionRevision  string                                `json:"definitionRevision"`
@@ -66,6 +77,16 @@ func (f RuntimeSemanticExecutionFeedback) Clone() RuntimeSemanticExecutionFeedba
 	if f.PreviousInputReview != nil {
 		v := f.PreviousInputReview.Clone()
 		f.PreviousInputReview = &v
+	}
+	if len(f.PriorInputRevisions) != 0 {
+		cloned := make([]RuntimeValidationPriorInputRevision, len(f.PriorInputRevisions))
+		for i, item := range f.PriorInputRevisions {
+			cloned[i] = RuntimeValidationPriorInputRevision{
+				TargetRefs: slices.Clone(item.TargetRefs),
+				Reason:     item.Reason,
+			}
+		}
+		f.PriorInputRevisions = cloned
 	}
 	if f.Validation != nil {
 		v := f.Validation.Clone()
@@ -133,6 +154,12 @@ func ValidateRuntimeSemanticExecutionFeedback(c RuntimeSemanticPlanRequestContex
 		if m.FailureInputReview == nil && f.PreviousInputReview != nil {
 			return fmt.Errorf("previous input review is inapplicable outside failure input review")
 		}
+		if m.FailureInputReview == nil && len(f.PriorInputRevisions) != 0 {
+			return fmt.Errorf("prior input revisions are inapplicable outside failure input review")
+		}
+		if err := validateRuntimeValidationPriorInputRevisions(f.PriorInputRevisions); err != nil {
+			return err
+		}
 		if f.Validation != nil {
 			if err := f.Validation.Validate(); err != nil {
 				return err
@@ -145,6 +172,21 @@ func ValidateRuntimeSemanticExecutionFeedback(c RuntimeSemanticPlanRequestContex
 			return err
 		}
 		delete(expected, f.CoverageWorkItemID)
+	}
+	return nil
+}
+
+func validateRuntimeValidationPriorInputRevisions(entries []RuntimeValidationPriorInputRevision) error {
+	if len(entries) > RuntimeValidationPriorInputRevisionsMaxCount {
+		return fmt.Errorf("prior input revisions exceed capacity")
+	}
+	for _, entry := range entries {
+		if len(entry.TargetRefs) == 0 || !slices.Equal(entry.TargetRefs, normalizeStrings(entry.TargetRefs)) {
+			return fmt.Errorf("prior input revision requires non-empty canonical targetRefs")
+		}
+		if entry.Reason == "" || strings.TrimSpace(entry.Reason) != entry.Reason || !utf8.ValidString(entry.Reason) || len(entry.Reason) > RuntimeValidationInputReviewMaxReasonBytes {
+			return fmt.Errorf("prior input revision requires valid bounded reason")
+		}
 	}
 	return nil
 }

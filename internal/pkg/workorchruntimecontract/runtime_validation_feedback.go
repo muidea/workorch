@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -356,6 +357,106 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	return ""
+}
+
+func canonicalValidationCheckLocationKeys(checkFailures []RuntimeValidationCheckFailure, failureLocations []RuntimeValidationFailureLocation) []string {
+	if len(checkFailures) > 0 {
+		keys := make([]string, 0, len(checkFailures))
+		for _, detail := range checkFailures {
+			keys = append(keys, strings.Join([]string{
+				"check:" + strings.TrimSpace(detail.CheckRef),
+				strings.TrimSpace(detail.CaseRef),
+				strings.TrimSpace(detail.PackageRef),
+				strings.TrimSpace(detail.TargetRef),
+				strconv.Itoa(detail.Line),
+			}, "\x00"))
+		}
+		slices.Sort(keys)
+		return slices.Compact(keys)
+	}
+	if len(failureLocations) > 0 {
+		keys := make([]string, 0, len(failureLocations))
+		for _, loc := range failureLocations {
+			target := strings.TrimSpace(loc.TargetRef)
+			if target == "" && loc.Line == 0 {
+				continue
+			}
+			keys = append(keys, "loc:"+target+"\x00"+strconv.Itoa(loc.Line))
+		}
+		slices.Sort(keys)
+		return slices.Compact(keys)
+	}
+	return nil
+}
+
+// RuntimeValidationFailureCheckLocationSet returns the canonical sorted unique
+// check/location keys for a validation evidence fact and diagnostic without
+// including runtime-variable assertion output text or hashes.
+func RuntimeValidationFailureCheckLocationSet(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic) []string {
+	var checkFailures []RuntimeValidationCheckFailure
+	if fact.Validation != nil {
+		checkFailures = fact.Validation.CheckFailures
+	}
+	var failureLocations []RuntimeValidationFailureLocation
+	if diagnostic != nil {
+		failureLocations = diagnostic.FailureLocations
+	}
+	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations)
+}
+
+// RuntimeValidationFailureCheckLocationSetFromFeedback returns the canonical
+// sorted unique check/location keys from projected semantic feedback.
+func RuntimeValidationFailureCheckLocationSetFromFeedback(validation *RuntimeValidationExecutionFeedback, diagnostic *RuntimeSemanticExecutionDiagnostic) []string {
+	var checkFailures []RuntimeValidationCheckFailure
+	if validation != nil {
+		checkFailures = validation.CheckFailures
+	}
+	var failureLocations []RuntimeValidationFailureLocation
+	if diagnostic != nil && diagnostic.ValidationDiagnostic != nil {
+		failureLocations = diagnostic.ValidationDiagnostic.FailureLocations
+	}
+	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations)
+}
+
+// RuntimeValidationFailureStructuralFingerprint compares failure cause by
+// owner-neutral check/target/line and closed reported-assertion shape,
+// excluding volatile assertion output hashes/text so runtime metrics/timestamps
+// cannot disguise repeated no-progress failures.
+func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
+	coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
+	if fact.Kind == EvidenceKindValidation && fact.Validation != nil && len(coverageIDs) > 0 {
+		o := fact.Validation.Normalized()
+		if o.RecipeID != "" && o.ObservationProtocolRef != "" && len(o.FailedChecks) > 0 && len(o.CheckFailures) > 0 && o.ValidateFailureDetails() == nil {
+			h := sha256.New()
+			writeHashString(h, "validation-failure-structural/v1")
+			for _, id := range coverageIDs {
+				writeHashString(h, string(id))
+			}
+			writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef})
+			writeHashStrings(h, normalizeStrings(o.FailedChecks))
+			writeHashStrings(h, normalizeStrings(o.IncompleteChecks))
+			writeHashString(h, fmt.Sprint(o.FailureDetailsTruncated))
+			writeHashString(h, fmt.Sprint(o.OutputTruncated))
+			structural := make([]string, 0, len(o.CheckFailures))
+			for _, detail := range o.CheckFailures {
+				structural = append(structural, strings.Join([]string{
+					strings.TrimSpace(detail.CheckRef),
+					strings.TrimSpace(detail.CaseRef),
+					strings.TrimSpace(detail.PackageRef),
+					strings.TrimSpace(detail.TargetRef),
+					strconv.Itoa(detail.Line),
+					detail.ReportedAssertion.Code,
+					detail.ReportedAssertion.ExpectedShape,
+					detail.ReportedAssertion.ObservedShape,
+				}, "\x00"))
+			}
+			slices.Sort(structural)
+			structural = slices.Compact(structural)
+			writeHashStrings(h, structural)
+			return hex.EncodeToString(h.Sum(nil))
+		}
+	}
+	return RuntimeValidationFailureFingerprintForDiagnostic(fact, diagnostic, bindings...)
 }
 
 // Rejected evidence deliberately has no CWI credit. Resolve its diagnostic

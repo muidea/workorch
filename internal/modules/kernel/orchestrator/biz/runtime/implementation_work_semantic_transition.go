@@ -185,9 +185,10 @@ func (c *planningTransactionComponent) sealImplementationWorkingBinding(ctx cont
 		return RuntimeAggregate{}, err
 	}
 	binding := runtimecontract.RuntimeImplementationWorkingBinding{
-		IntentBinding:        intent,
-		InputRevision:        round.ScopeRequest.InputRevision.Clone(),
-		SemanticManifestHash: ledger.Manifest.Hash, LogicalRequestID: batch.RequestLogicalID,
+		IntentBinding:                 intent,
+		InputRevision:                 round.ScopeRequest.InputRevision.Clone(),
+		RejectedInputRevisionContents: runtimecontract.RuntimeValidationInputRevisionRejectedContents(a.SemanticPlanning, round.ScopeRequest.InputRevision),
+		SemanticManifestHash:          ledger.Manifest.Hash, LogicalRequestID: batch.RequestLogicalID,
 		BindingGeneration: uint64(round.Ordinal), Proposals: ledger.Document.Proposals, Feasibilities: ledger.Feasibilities,
 		MutationInputCatalogs: work.MutationInputCatalogs, ExcludedTargetRefs: work.ExcludedTargetRefs,
 	}

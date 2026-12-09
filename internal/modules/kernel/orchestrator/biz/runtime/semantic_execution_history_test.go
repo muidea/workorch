@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -358,5 +359,88 @@ func TestSemanticExecutionHistoryVisibleLatestAndSummaryProjection(t *testing.T)
 	}
 	if h.Receipts[2].Validation == nil || h.Receipts[2].ValidationSummary != nil || len(h.Receipts[2].Validation.CheckFailures) != 1 || len(h.Receipts[2].Validation.FailedSourceInputs) != 1 {
 		t.Fatalf("latest visible receipt did not retain full validation: %+v", h.Receipts[2])
+	}
+
+	// FailureInputReview excludes ExecutionHistory cleanly.
+	_, firCoord, firEv, _ := runtimeFailureInputReviewFixture(t, false, true)
+	firRes, err := firCoord.commitEvidence(context.Background(), firEv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firManifest, err := CompileRuntimeSemanticManifest(firRes.Aggregate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firRes.Aggregate.SemanticPlanning.Manifest = &firManifest
+	firReqCtx := runtimecontract.RuntimeSemanticPlanRequestContext{
+		WorkspaceID:              firRes.Aggregate.Facts.WorkspaceID,
+		RunID:                    firRes.Aggregate.Facts.RunID,
+		Definition:               firRes.Aggregate.Definition,
+		DefinitionSeed:           firRes.Aggregate.Facts.DefinitionSeed,
+		Activation:               firRes.Aggregate.Facts.Activation,
+		PlanStep:                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+		BatchID:                  "batch-fir",
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{firManifest.FailureInputReview.Feedback.CoverageWorkItemID},
+	}
+	firReqCtx.CoverageProgress, err = runtimecontract.BuildRuntimeSemanticCoverageProgress(firReqCtx, firManifest, firRes.Aggregate.Facts, firRes.Aggregate.StateRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firH, err := SemanticExecutionHistory(firRes.Aggregate, firReqCtx, firManifest)
+	if err != nil || !reflect.DeepEqual(firH, runtimecontract.RuntimeSemanticExecutionHistory{}) {
+		t.Fatalf("expected zero ExecutionHistory for FailureInputReview, got %+v err=%v", firH, err)
+	}
+
+	// 16 rejected validation receipts with multi-KiB FailureLocations stay well under 64 KiB
+	// because superseded receipts omit FailureLocations while latest keeps full locations.
+	dispatches16 := make([]runtimecontract.RuntimeDispatchRecord, 0, 16)
+	receipts16 := make([]runtimecontract.RuntimeOperationReceipt, 0, 16)
+	longMsg := strings.Repeat("metric=0 ", 50) // ~450B per location * 12 = ~5.4 KiB per receipt (>86 KiB across 16 if uncompacted)
+	var locations12 []runtimecontract.RuntimeValidationFailureLocation
+	for locLine := 1; locLine <= 12; locLine++ {
+		locations12 = append(locations12, runtimecontract.RuntimeValidationFailureLocation{TargetRef: "target.go", Line: locLine, Message: longMsg})
+	}
+	for seq := 1; seq <= 16; seq++ {
+		d, r := mkDispatch(seq, "cwi-visible", validationObs(fmt.Sprintf("s%02d", seq), "target.go"))
+		d.ID = fmt.Sprintf("dispatch-%02d", seq)
+		r.ExecutionKey = fmt.Sprintf("exec-%02d", seq)
+		r.Feedback = &runtimecontract.RuntimeFeedback{
+			Domain: runtimecontract.RuntimeFeedbackDomainOperation, StableCategory: runtimecontract.RuntimeFeedbackCategorySemanticRejection,
+			WorkspaceID: facts.WorkspaceID, RunID: facts.RunID, DispatchID: d.ID,
+			OriginalDiagnostic: &runtimecontract.RuntimeOriginalDiagnostic{
+				SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+				OperationID: r.OperationID, OriginalClass: "execution_failure", OriginalCode: "validation_failed", OriginalMessage: "validation failed", Signature: "sig",
+				ValidationDiagnostic: &runtimecontract.ValidationFailureDiagnostic{
+					Class: runtimecontract.ValidationDiagnosticTestFailed, OwnerCode: "validation_failed",
+					FailureLocations: locations12,
+				},
+			},
+		}
+		d.OperationExecutions[0].ExecutionKey = r.ExecutionKey
+		d.OperationExecutions[0].OwnerReceiptRef = "runtime-receipt/" + r.ExecutionKey
+		d.OperationExecutions[0].OwnerReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(r)
+		dispatches16 = append(dispatches16, d)
+		receipts16 = append(receipts16, r)
+	}
+	a16 := a
+	a16.CompletedDispatches = dispatches16
+	a16.OperationReceipts = receipts16
+	h16, err := SemanticExecutionHistory(a16, reqCtx, manifest)
+	if err != nil {
+		t.Fatalf("16 rejected validation receipts exceeded 64 KiB cap or failed: %v", err)
+	}
+	for i := 0; i < 15; i++ {
+		if h16.Receipts[i].Diagnostic == nil || h16.Receipts[i].Diagnostic.ValidationDiagnostic == nil ||
+			len(h16.Receipts[i].Diagnostic.ValidationDiagnostic.FailureLocations) != 0 {
+			t.Fatalf("superseded receipt %d retained FailureLocations: %+v", i, h16.Receipts[i].Diagnostic)
+		}
+	}
+	if h16.Receipts[15].Diagnostic == nil || h16.Receipts[15].Diagnostic.ValidationDiagnostic == nil ||
+		len(h16.Receipts[15].Diagnostic.ValidationDiagnostic.FailureLocations) != 12 {
+		t.Fatalf("latest receipt lost full FailureLocations: %+v", h16.Receipts[15].Diagnostic)
+	}
+	encoded16, _ := json.Marshal(h16)
+	if len(encoded16) >= runtimecontract.RuntimeSemanticExecutionHistoryMaxBytes {
+		t.Fatalf("16-receipt history still exceeded limit: %d", len(encoded16))
 	}
 }

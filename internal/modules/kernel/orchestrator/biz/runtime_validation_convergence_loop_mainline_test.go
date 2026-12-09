@@ -168,11 +168,17 @@ func assertDelivery(t *testing.T) {
 
 	switch scenario {
 	case "multi_stage_output_validate_converge_regress_loop":
-		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int {\n\t_ = string(10)\n\treturn 3\n}\n"
+		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int { return 3 }\n"
 		initialFiles["proxy_test.go"] = "package fixture\nimport \"testing\"\nfunc TestProxyVetAndBehavior(t *testing.T) {\n\t_ = string(10)\n\tif DeliveredValue() != 4 {\n\t\tt.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3\")\n\t}\n}\n"
 	case "protected_input_compile_failed_consistent_reopens_implementation_work":
 		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int { return 4 }\n"
-		initialFiles["proxy_test.go"] = "package fixture\nimport \"testing\"\nfunc TestDeliveredLabel(t *testing.T) {\n\tif DeliveredLabel() != \"delivered\" {\n\t\tt.Fatal(\"wrong label\")\n\t}\n}\n"
+		var labelCheckBuilder strings.Builder
+		labelCheckBuilder.WriteString(ownCheckBody)
+		for _, check := range preparation.CheckAttestations {
+			fmt.Fprintf(&labelCheckBuilder, "func %s(t *testing.T) { assertDelivery(t); if subject.DeliveredLabel() != \"delivered\" { t.Fatal(\"wrong label\") } }\n", check.NativeCheckRef)
+		}
+		initialFiles[ownInputTarget] = labelCheckBuilder.String()
+		initialFiles["cmd/delivery/label_helper.go"] = "package main\n"
 	case "sources_over_capacity_reopens_implementation_work":
 		initialFiles["subject.go"] = "// pending\npackage fixture\nfunc DeliveredValue() int { return 3 }\n"
 		for i := 1; i <= 6; i++ {
@@ -335,13 +341,8 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
 							document.ImplementationIntent.DependencyTargetRefs = nil
 						} else {
-							if len(rev.FailedSourceInputs) != 1 || rev.FailedSourceInputs[0].TargetRef != "proxy_test.go" || !slices.Contains(rev.InputTargetRefs, "proxy_test.go") {
-								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("InputRevision missing proxy_test.go FailedSourceInputs: %+v", rev)))
-								return
-							}
-							sawInputConflictRevision = true
-							document.ImplementationPurpose = runtimecontract.RuntimeImplementationWorkPurposeEffect
-							document.ImplementationIntent.DependencyTargetRefs = []string{"proxy_test.go"}
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("unexpected InputRevision in scenario %s: %+v", scenario, rev)))
+							return
 						}
 					case w.PreviousRound != nil && w.Scope.Request.InputRevision == nil:
 						// Already ran a work round; if reopen triggered a follow-up work round, check whether subject.go still needs fixing.
@@ -368,12 +369,12 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 							}
 						}
 						if hasRejectedValidation {
-							if scenario == "protected_input_compile_failed_consistent_reopens_implementation_work" && !slices.Contains(w.ExcludedTargetRefs, "proxy_test.go") {
-								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("reopened consistent work did not keep proxy_test.go write-protected: excluded=%v", w.ExcludedTargetRefs)))
+							if scenario == "protected_input_compile_failed_consistent_reopens_implementation_work" && !slices.Contains(w.ExcludedTargetRefs, ownInputTarget) {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("reopened consistent work did not keep workorch_validation write-protected: excluded=%v", w.ExcludedTargetRefs)))
 								return
 							}
-							if scenario == "sources_over_capacity_reopens_implementation_work" && !slices.Contains(w.ExcludedTargetRefs, "extra1_test.go") {
-								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("reopened over-capacity work did not keep test inputs write-protected: excluded=%v", w.ExcludedTargetRefs)))
+							if scenario == "sources_over_capacity_reopens_implementation_work" && (!slices.Contains(w.ExcludedTargetRefs, ownInputTarget) || slices.Contains(w.ExcludedTargetRefs, "extra1_test.go")) {
+								result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("reopened over-capacity work did not keep workorch_validation protected and deliverable tests writable: excluded=%v", w.ExcludedTargetRefs)))
 								return
 							}
 							sawPostReopenExclusions = true
@@ -515,17 +516,9 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 						reason = "validation test overrides GOFLAGS and passes bare -cover producing mode: set; revise in place to inherit owner GOFLAGS and GOCOVERDIR cleanly"
 					} else if diag.OwnerCode == shellcommon.ValidationDiagnosticCodeInputCompileFailed {
 						sawProtectedInputReview = true
-						if len(diag.FailureLocations) == 0 || failureReview.Feedback.Validation == nil || len(failureReview.Feedback.Validation.FailedSourceInputs) == 0 {
-							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("build input review missing FailureLocations or FailedSourceInputs: %+v", failureReview.Feedback)))
+						if len(diag.FailureLocations) == 0 || !strings.HasPrefix(diag.FailureLocations[0].TargetRef, "workorch_validation/") {
+							result.Set(nil, cd.NewError(cd.Unexpected, fmt.Sprintf("protected build input review missing workorch_validation FailureLocations: %+v", diag)))
 							return
-						}
-						for _, src := range failureReview.Feedback.Validation.FailedSourceInputs {
-							if src.TargetRef == "proxy_test.go" && strings.Contains(src.Content, "string(10)") {
-								conclusion = runtimecontract.RuntimeValidationInputConflict
-								depTargets = []string{"proxy_test.go"}
-								finding = runtimecontract.RuntimeValidationInputConflicting
-								reason = "proxy_test.go fails go vet on string(10); revise the test input cleanly while preserving assertions."
-							}
 						}
 					}
 				}
@@ -678,16 +671,27 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 				}
 			default:
 				target = "subject.go"
-				body, _ := os.ReadFile(filepath.Join(directory, "subject.go"))
-				if strings.Contains(string(body), "// pending") {
-					oldText = "// pending"
-					newText = "// delivered"
-				} else if strings.Contains(string(body), "\t_ = string(10)\n") {
+				if len(command.CandidateManifest.Operations) > 0 {
+					allowed := command.CandidateManifest.Operations[0].Target.AllowedTargetRefs()
+					if slices.Contains(allowed, "proxy_test.go") {
+						target = "proxy_test.go"
+					}
+				}
+				if target == "proxy_test.go" {
 					oldText = "\t_ = string(10)\n"
 					newText = ""
-				} else if strings.Contains(string(body), "return 3") {
-					oldText = "return 3"
-					newText = "return 4"
+				} else {
+					body, _ := os.ReadFile(filepath.Join(directory, "subject.go"))
+					if strings.Contains(string(body), "// pending") {
+						oldText = "// pending"
+						newText = "// delivered"
+					} else if strings.Contains(string(body), "\t_ = string(10)\n") {
+						oldText = "\t_ = string(10)\n"
+						newText = ""
+					} else if strings.Contains(string(body), "return 3") {
+						oldText = "return 3"
+						newText = "return 4"
+					}
 				}
 			}
 			candidate.StateChange = &runtimecontract.StateChangeCandidate{
@@ -746,14 +750,9 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 
 	switch scenario {
 	case "multi_stage_output_validate_converge_regress_loop":
-		if !sawProtectedInputReview || !sawInputConflictRevision {
-			t.Fatalf("expected protected-input FailureInputReview and InputRevision conflict path: review=%t revision=%t", sawProtectedInputReview, sawInputConflictRevision)
-		}
-		if len(state.ImplementationWork.Rounds) != 1 || state.ImplementationWork.Rounds[0].ScopeRequest.InputRevision == nil {
-			t.Fatalf("expected 1 InputRevision round fixing proxy_test.go, got %+v", state.ImplementationWork.Rounds)
-		}
-		if len(state.ImplementationWork.Reopens) != 0 {
-			t.Fatalf("did not expect ReopenImplementationWork on conflict path, got %+v", state.ImplementationWork.Reopens)
+		if sawProtectedInputReview || sawInputConflictRevision || len(state.ImplementationWork.Rounds) != 0 || len(state.ImplementationWork.Reopens) != 0 {
+			t.Fatalf("deliverable proxy_test.go/subject.go repairs unexpectedly invoked InputRevision or Reopen: review=%t revision=%t rounds=%+v reopens=%+v",
+				sawProtectedInputReview, sawInputConflictRevision, state.ImplementationWork.Rounds, state.ImplementationWork.Reopens)
 		}
 		var valRejected, valAccepted, confirmedRepairs int
 		for _, r := range state.OperationReceipts {
@@ -770,8 +769,8 @@ func assertDeliveryWithGOFLAGSOverride(t *testing.T) {
 				confirmedRepairs++
 			}
 		}
-		if valRejected != 3 || valAccepted != 1 || confirmedRepairs != 2 {
-			t.Fatalf("expected 3 rejected validations + 2 confirmed repairs + 1 InputRevision + 1 accepted regression, got rejected=%d accepted=%d confirmedRepairs=%d",
+		if valRejected != 2 || valAccepted != 1 || confirmedRepairs != 2 {
+			t.Fatalf("expected 2 rejected validations + 2 confirmed repairs (proxy_test.go + subject.go) + 1 accepted regression, got rejected=%d accepted=%d confirmedRepairs=%d",
 				valRejected, valAccepted, confirmedRepairs)
 		}
 	case "protected_input_compile_failed_consistent_reopens_implementation_work":

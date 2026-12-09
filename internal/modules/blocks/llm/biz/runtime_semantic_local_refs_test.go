@@ -24,8 +24,10 @@ func TestSemanticLocalAliasesPreserveConflictBeforeContentAndIntent(t *testing.T
 	var wire runtimeSemanticAuthoritySectionWire
 	_ = json.Unmarshal(sharedRaw, &sharedWire)
 	_ = json.Unmarshal(authRaw, &wire)
-	if len(sharedWire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 4 || len(wire.IntentRefs) != 1 || !strings.Contains(string(authRaw), "different preimage") {
-		t.Fatalf("did not share exact sources or discarded original preimage: shared=%d refs=%d intent=%d", len(sharedWire.SharedFiles), len(wire.SharedFileRefs), len(wire.IntentRefs))
+	if len(sharedWire.SharedFiles) != 1 || len(wire.SharedFileRefs) != 3 || len(wire.IntentRefs) != 1 ||
+		!strings.Contains(string(authRaw), "different preimage") || !strings.Contains(string(authRaw), "old-hash") ||
+		strings.Contains(string(sharedRaw), "old-hash") {
+		t.Fatalf("did not isolate per-CWI inputRevision or share exact corpus: shared=%d refs=%d intent=%d", len(sharedWire.SharedFiles), len(wire.SharedFileRefs), len(wire.IntentRefs))
 	}
 	_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
 	if err != nil || !reflect.DeepEqual(p, expanded) {
@@ -159,6 +161,29 @@ func TestGenerationAliasesRetainExactReviewAndEarlierGenerationSources(t *testin
 	}
 	if len(sw.SharedFiles) != 3 || len(w.SharedFileRefs) != 5 {
 		t.Fatalf("exact sources were not shared via sharedFiles: shared=%d refs=%d", len(sw.SharedFiles), len(w.SharedFileRefs))
+	}
+	// Switching per-CWI input_review to a non-corpus file must leave C3.semantic-shared-files byte-identical.
+	switchedReview := p
+	switchedReview.Manifest.ProofObligations = []runtimeSemanticProofObligationProjection{{
+		ValidationProofRequirement: &runtimeSemanticValidationProofRequirementProjection{
+			InputReviews: []runtimeSemanticInputReviewProjection{{
+				Files: []rc.RuntimeValidationInputReviewFile{{
+					TargetRef:   "checks/cwi_only_review_test.go",
+					ContentHash: "cwi-only-hash",
+					Content:     first.Content + "cwi-only",
+				}},
+			}},
+		},
+	}}
+	switchedSharedRaw, switchedAuthRaw, err := marshalRuntimeSemanticC3(switchedReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(switchedSharedRaw) != string(sharedRaw) {
+		t.Fatalf("per-CWI input_review change mutated C3.semantic-shared-files")
+	}
+	if _, switchedExpanded, err := unmarshalRuntimeSemanticC3(switchedSharedRaw, switchedAuthRaw); err != nil || !reflect.DeepEqual(switchedReview, switchedExpanded) {
+		t.Fatalf("switched per-CWI inline input_review roundtrip failed: err=%v", err)
 	}
 	_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
 	if err != nil || !reflect.DeepEqual(p, expanded) {

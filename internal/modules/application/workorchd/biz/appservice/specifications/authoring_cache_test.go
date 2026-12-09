@@ -118,6 +118,7 @@ func TestAuthoringCapabilityEnvironmentsPartitionInC2AndSharedAcrossCritics(t *t
 		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 		ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+		WorkspaceMutation:           runtimecontract.RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 	}
 	capEnv := AuthoringCapabilityEnvironment{
 		OwnerModuleID:      runtimecontract.RuntimeModuleShell,

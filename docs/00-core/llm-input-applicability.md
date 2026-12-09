@@ -66,7 +66,7 @@ Last Verified: 2026-11-02
 | 独立输入审查/证明方案 | 绑定 recipe/subject 的全文、原判据/全部合取责任/lineage；必要实现 corpus | 不因已有 input 文件就省掉必需实现语义；不能把 future delivery 误当当前输入缺项 |
 | 普通 validation 执行 | capability owner 按已封存操作读取正式输入并执行 | 执行本身不新增模型重审、重新生成或共享成功缓存 |
 | evidence assessment | 当前完整原验收依据、精确 fresh receipts/observations、证据及真实缺项 | 无关工作历史、其它 CWI 全文或仅因同 CWI 存在而加入的 generation corpus；语义确需原文时仍保留 |
-| validation repair | 原失败/validation observation、exact route/confirmation、允许目标和原文/前像、适用旧报告 | 无关历史失败、重选 repair authority、回填权限或改验收 |
+| validation repair | 原失败/validation observation、exact route/confirmation、允许目标、failure-reviewed 只读 `existingInputFiles`、适用旧报告 | 无关历史失败、非失败 check 的输入、重选 repair authority、回填权限或改验收；`latestRejectedEvidence` 当前失败通过 `validationRef` 引用 `currentValidationFailure.validation`，旧失败仅留 `validationSummary` |
 | governance proposal | 原阻塞/未决问题、适用选项、证据引用和必要来源 | 其它任务的完整实现语料；票据不授 execution/acceptance credit |
 | correction/recovery/delivery | 原冻结输入和该合同允许的 detached 反馈，或无需模型的 owner 重投 | 因布局优化重新渲染旧请求、自动重发 unknown、为 ACK 新增模型判断 |
 

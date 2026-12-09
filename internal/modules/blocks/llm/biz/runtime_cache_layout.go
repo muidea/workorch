@@ -110,8 +110,8 @@ func cacheLayoutOrder(path string) (first, last []string) {
 	case "semantic-shared-files/sharedFiles/[]":
 		return []string{"targetRef", "content"}, []string{"contentHash"}
 	case "semantic-authority":
-		return []string{"workContext", "manifest", "referenceRule"},
-			[]string{"planStep", "outputInstruction", "sharedFileRefs", "intentRefs", "schema", "batchId", "batchSequence", "batchCoverageWorkItemIds"}
+		return []string{"referenceRule", "workContext", "manifest"},
+			[]string{"planStep", "outputInstruction", "schema", "sharedFileRefs", "intentRefs", "batchId", "batchSequence", "batchCoverageWorkItemIds"}
 	case "semantic-authority/workContext/content":
 		return []string{"ProtocolRef", "Snapshots", "reviewSnapshots"}, []string{"SnapshotObservations", "reviewSnapshotObservations", "ManifestRevision"}
 	case "semantic-authority/workContext/content/Snapshots/[]", "semantic-authority/workContext/content/reviewSnapshots/[]":
@@ -119,23 +119,26 @@ func cacheLayoutOrder(path string) (first, last []string) {
 	case "semantic-authority/manifest":
 		return []string{"schemaVersion", "definitionRevision", "definitionSeedHash", "operationContractRevision", "allowedOwnerModuleIds", "allowedOperationKinds", "allowedTargetPolicies", "ownerCatalogs", "validationGenerationContexts"},
 			[]string{"coverageItems", "failureInputReviewSubjectHash", "hash", "proofObligations", "implementationPurpose"}
-	case "semantic-authority/manifest/validationGenerationContexts/[]", "operations-shared/validationGenerationContexts/[]":
+	case "semantic-authority/manifest/validationGenerationContexts/[]", "operations/context/validationGenerationContexts/[]":
 		return []string{"coverageInstruction", "ownerModuleId", "validationRecipeId", "context"}, []string{"requiredCoverage", "catalogSnapshotId", "requirementHashes", "fileRefs"}
-	case "semantic-authority/manifest/validationGenerationContexts/[]/context", "operations-shared/validationGenerationContexts/[]/context":
+	case "semantic-authority/manifest/validationGenerationContexts/[]/context", "operations/context/validationGenerationContexts/[]/context":
 		return nil, []string{"ObservedRevision"}
-	case "semantic-authority/manifest/validationGenerationContexts/[]/context/Files/[]", "operations-shared/validationGenerationContexts/[]/context/Files/[]":
+	case "semantic-authority/manifest/validationGenerationContexts/[]/context/Files/[]", "operations/context/validationGenerationContexts/[]/context/Files/[]":
 		return []string{"targetRef", "content"}, []string{"contentHash"}
 	case "operations-shared":
-		return []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "validationGenerationContexts", "changeReview"}, nil
+		return []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "changeReview"}, nil
 	case "operations-shared/sharedFiles/[]":
 		return []string{"targetRef", "content"}, []string{"contentHash"}
 	case "operations-shared/changeReview":
 		return []string{"workspaceId", "runId", "definitionRevision", "current"}, []string{"changes", "changeReviewBaselineRefs", "changeReviewValueRefs"}
 	case "operations":
-		return []string{"context", "outputContract"}, []string{"decision", "transaction"}
+		return []string{"outputContract"}, []string{"context", "decision", "transaction"}
+	case "operations/outputContract":
+		return []string{"state", "effectPolicy", "maxOperationCount", "operationSetPolicy", "structuredOutputInstruction", "canonicalWireLayout", "wireRules", "forbiddenTopLevelFields", "operationContracts", "schema"},
+			[]string{"requiredOperationSequence", "manifestHash", "wireContractHash"}
 	case "operations/context":
-		return []string{"requiredEffectScopes", "requiredEvidenceKinds", "implementationIntent", "validationProofPreparations", "allowedAcceptedEvidenceRefs"},
-			[]string{"resources", "evidenceRevision", "focus"}
+		return []string{"requiredEffectScopes", "requiredEvidenceKinds", "implementationIntent", "validationProofPreparations", "allowedAcceptedEvidenceRefs", "targetSelectionInstruction"},
+			[]string{"validationGenerationContexts", "repairDirective", "resources", "evidenceRevision", "focus"}
 	}
 	if strings.Contains(path, "/schema/") && strings.HasSuffix(path, "/properties") {
 		return nil, []string{"manifestHash", "wireContractHash", "requiredOperationRef", "batchId", "batchSequence", "prospectiveConstraintRefs"}

@@ -46,12 +46,9 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 	var targetRefs []string
 	var rawTargetRefs []string
 	var locationSourceRefs []string
-	var protectedBuildInputTargetRefs []string
 	var implementationRefs []string
 	var protectedInputRefs []string
-	var projectTestBuildRefs []string
 	var isolatedBuildProtocol bool
-	var projectTestBuildOverCapacity bool
 	var targetRejection *runtimemodel.RuntimeValidationFailureTargetRejection
 	targetCandidatesValid := true
 	workspaceBehavior := class == runtimemodel.ValidationDiagnosticTestFailed && shellRequiresWorkspaceBehavior(request)
@@ -68,7 +65,7 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 	if artifactProject {
 		deliverables := make([]string, 0, len(targetRefs))
 		for _, ref := range targetRefs {
-			if !strings.HasSuffix(ref, "_test.go") && !strings.HasPrefix(ref, "workorch_validation/") {
+			if !strings.HasPrefix(ref, "workorch_validation/") {
 				deliverables = append(deliverables, ref)
 			}
 		}
@@ -119,20 +116,17 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 		isolatedPkg, _ := shellIsolatedValidationPackage(request.ValidationCheckAttestations)
 		implementationRefs = make([]string, 0, len(rawTargetRefs))
 		protectedInputRefs = make([]string, 0, len(rawTargetRefs))
-		projectTestBuildRefs = make([]string, 0, len(rawTargetRefs))
 		for _, ref := range rawTargetRefs {
-			if !strings.HasSuffix(ref, "_test.go") && !strings.HasPrefix(ref, "workorch_validation/") {
+			if !strings.HasPrefix(ref, "workorch_validation/") {
 				implementationRefs = append(implementationRefs, ref)
-			} else if (!strings.HasPrefix(ref, "workorch_validation/") && strings.HasSuffix(ref, "_test.go")) || (isolatedPkg != "" && strings.HasPrefix(ref, isolatedPkg+"/")) {
+			} else if isolatedPkg != "" && strings.HasPrefix(ref, isolatedPkg+"/") {
 				protectedInputRefs = append(protectedInputRefs, ref)
-				if !strings.HasPrefix(ref, "workorch_validation/") && strings.HasSuffix(ref, "_test.go") {
-					projectTestBuildRefs = append(projectTestBuildRefs, ref)
-				}
 			}
 		}
-		// Deliverable implementation defects take repair priority, while
-		// protected-input compile/vet failures route exclusively to independent
-		// input review without bypassing target exclusions.
+		// Deliverable implementation defects (including deliverable *_test.go)
+		// take repair priority, while protected workorch_validation/ compile/vet
+		// failures route exclusively to independent input review without
+		// bypassing target exclusions.
 		switch {
 		case len(implementationRefs) > 0 && len(implementationRefs) <= runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs:
 			targetRefs = implementationRefs
@@ -150,11 +144,6 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 				targetRejection = nil
 				targetCandidatesValid = true
 				locationSourceRefs = protectedInputRefs
-				if len(projectTestBuildRefs) > runtimemodel.RuntimeFailureTargetObservationMaxTargetRefs {
-					projectTestBuildOverCapacity = true
-				} else if len(projectTestBuildRefs) > 0 {
-					protectedBuildInputTargetRefs = projectTestBuildRefs
-				}
 			}
 		}
 	}
@@ -233,21 +222,11 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 				}
 				locRefs = append(locRefs, locationSourceRefs...)
 				locationSourceRefs = normalizeShellStrings(locRefs)
-				if isolatedBuildProtocol && len(implementationRefs) == 0 && projectTestBuildOverCapacity {
-					markProtectedBuildInputOverCapacity(diagnostic)
-				} else if isolatedBuildProtocol && len(implementationRefs) == 0 && len(protectedBuildInputTargetRefs) > 0 {
-					output.protectedBuildInputTargetRefs = protectedBuildInputTargetRefs
-				}
 			}
 		} else if isolatedBuildProtocol && !output.OutputTruncated && len(implementationRefs) == 0 && len(protectedInputRefs) > 0 {
-			if projectTestBuildOverCapacity {
-				markProtectedBuildInputOverCapacity(diagnostic)
-			} else {
-				diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationInput
-				diagnostic.OwnerCode = shellcommon.ValidationDiagnosticCodeInputCompileFailed
-				diagnostic.TargetRefs = nil
-				output.protectedBuildInputTargetRefs = protectedBuildInputTargetRefs
-			}
+			diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationInput
+			diagnostic.OwnerCode = shellcommon.ValidationDiagnosticCodeInputCompileFailed
+			diagnostic.TargetRefs = nil
 		}
 	}
 	// The importing source location is not the dependency repair surface. The

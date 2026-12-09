@@ -1176,13 +1176,34 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 		t.Fatalf("orphan workorch_validation harness should stay write-protected without blocking unrelated dod-005: %+v", orphanSurface)
 	}
 
-	neighborTarget := "historical_test.go"
-	badNeighbor := "package project_test\nimport (\"os\";\"testing\")\nfunc TestOld(t *testing.T){if _,err:=os.Executable();err!=nil{t.Fatal(err)}}\n"
-	writeFile("bad-neighbor", neighborTarget, badNeighbor)
+	deliverableTarget := "historical_test.go"
+	badDeliverable := "package project_test\nimport (\"os\";\"testing\")\nfunc TestOld(t *testing.T){if _,err:=os.Executable();err!=nil{t.Fatal(err)}}\n"
+	writeFile("bad-deliverable-test", deliverableTarget, badDeliverable)
 
-	// Observe real File manifest + real Shell admissibility while dod-005's own artifact input is absent.
+	// Deliverable *_test.go must stay writable and never trigger OwnerInputRevision blocking on absent CWI.
 	m1 := sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
 	c1 := acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, m1, nil, requirements)
+	surfaceDeliverable, foundDeliverable := runtimecontract.RuntimeValidationSurfaceForID(c1.Acquisition.Admissibility.ValidationSurfaces, "software-dev-artifact-validation-evidence")
+	if !foundDeliverable || slices.Contains(surfaceDeliverable.InputTargetRefs, deliverableTarget) || len(surfaceDeliverable.ProofRequirementUnavailabilities) != 0 || len(surfaceDeliverable.ProofRequirementPreparations) != 1 {
+		t.Fatalf("deliverable *_test.go leaked into InputTargetRefs or blocked absent CWI: %+v", surfaceDeliverable)
+	}
+
+	// Current CWI workorch_validation/ file with unmanaged os.Executable triggers OwnerInputRevision and clears cleanly once fixed.
+	prep := orphanSurface.ProofRequirementPreparations[0]
+	neighborTarget := prep.TargetRef
+	var checkDecls strings.Builder
+	checkDecls.WriteString("package project_test\nimport (\"os\";\"testing\")\n")
+	for i, check := range prep.CheckAttestations {
+		if i == 0 {
+			fmt.Fprintf(&checkDecls, "func %s(t *testing.T){if _,err:=os.Executable();err!=nil{t.Fatal(err)}}\n", check.NativeCheckRef)
+		} else {
+			fmt.Fprintf(&checkDecls, "func %s(t *testing.T){if false{t.Fatal(\"ok\")}}\n", check.NativeCheckRef)
+		}
+	}
+	badNeighbor := checkDecls.String()
+	writeFile("bad-cwi-input", neighborTarget, badNeighbor)
+	m1 = sendObservedManifest(t, ctx, hub, aggregate, manifestPrerequisite, workspaceDirectory)
+	c1 = acquireObservedShellValidationCatalog(t, ctx, hub, aggregate, shellPrerequisite, workspaceDirectory, m1, nil, requirements)
 	aggregate.Facts.Resources.Manifest = &m1.Manifest
 	aggregate.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{c1.Acquisition.Admissibility}
 	aggregate.Facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{m1.Observation, c1.Acquisition.Observation}
@@ -1193,7 +1214,7 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	}
 	retained, changed, err := retainRuntimeOwnerInputRevision(aggregate)
 	if err != nil || !changed || !pendingRuntimeOwnerInputRevision(&retained, retained.Facts) {
-		t.Fatalf("retainRuntimeOwnerInputRevision failed for absent-subject neighbor defect: changed=%v err=%v", changed, err)
+		t.Fatalf("retainRuntimeOwnerInputRevision failed for current CWI input defect: changed=%v err=%v", changed, err)
 	}
 	rev := retained.SemanticPlanning.History[0].OwnerInputRevision
 	if !slices.Equal(rev.InputTargetRefs, []string{neighborTarget}) {
@@ -1201,7 +1222,16 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	}
 
 	// Verify Shell pre-write structure check rejects bad postimage and accepts os.Getwd fix.
-	fixedNeighbor := "package project_test\nimport (\"os\";\"testing\")\nfunc TestOld(t *testing.T){if _,err:=os.Getwd();err!=nil{t.Fatal(err)}}\n"
+	var fixedDecls strings.Builder
+	fixedDecls.WriteString("package project_test\nimport (\"os\";\"testing\")\n")
+	for i, check := range prep.CheckAttestations {
+		if i == 0 {
+			fmt.Fprintf(&fixedDecls, "func %s(t *testing.T){if _,err:=os.Getwd();err!=nil{t.Fatal(err)}}\n", check.NativeCheckRef)
+		} else {
+			fmt.Fprintf(&fixedDecls, "func %s(t *testing.T){if false{t.Fatal(\"ok\")}}\n", check.NativeCheckRef)
+		}
+	}
+	fixedNeighbor := fixedDecls.String()
 	for _, tc := range []struct {
 		content, wantCode string
 	}{
@@ -1287,11 +1317,11 @@ func TestShellTrimpathCallerPathNeighborMaintenanceUnblocksAbsentArtifactCWI(t *
 	retained.Facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{m2.Observation, c2.Acquisition.Observation}
 
 	surface2, found2 := runtimecontract.RuntimeValidationSurfaceForID(c2.Acquisition.Admissibility.ValidationSurfaces, "software-dev-artifact-validation-evidence")
-	if !found2 || len(surface2.ProofRequirementUnavailabilities) != 0 || len(surface2.ProofRequirementPreparations) != 1 || surface2.ProofRequirementPreparations[0].RequirementHash != reqBuildTest.Hash {
-		t.Fatalf("after neighbor repair, expected clean create-only Preparation for dod-005, got %+v", surface2)
+	if !found2 || len(surface2.ProofRequirementUnavailabilities) != 0 || len(surface2.ProofRequirementBindings) != 1 || surface2.ProofRequirementBindings[0].RequirementHash != reqBuildTest.Hash {
+		t.Fatalf("after CWI input repair, expected clean InputReview binding for dod-005, got %+v", surface2)
 	}
-	if need, err := currentImplementationInputReview(retained); err != nil || need != nil {
-		t.Fatalf("after out-of-subject neighbor repair cleared, dod-005 still blocked by currentImplementationInputReview: need=%v err=%v", need, err)
+	if need, err := currentImplementationInputReview(retained); err != nil || need == nil {
+		t.Fatalf("expected fresh InputReview required after editing subject %s: need=%v err=%v", neighborTarget, need, err)
 	}
 }
 

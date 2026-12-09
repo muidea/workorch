@@ -65,7 +65,7 @@ func inspectShellValidationInputPostimage(r rc.RuntimeValidationInputStructureRe
 	if err != nil {
 		return rc.RuntimeValidationInputStructureObservation{}, err
 	}
-	if pkg != "" && !strings.HasPrefix(r.Postimage.TargetRef, pkg+"/") && (r.Revision.OwnerObservation != nil || len(r.Revision.FailedSourceInputs) != 0) {
+	if pkg != "" && !strings.HasPrefix(r.Postimage.TargetRef, pkg+"/") && r.Revision.OwnerObservation != nil {
 		if strings.HasPrefix(r.Postimage.TargetRef, "workorch_validation/") {
 			fact.Code = "native_check_source_out_of_scope"
 			fact.TargetRefs = []string{r.Postimage.TargetRef}

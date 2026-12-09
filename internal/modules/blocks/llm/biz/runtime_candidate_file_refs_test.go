@@ -17,7 +17,7 @@ import (
 // and renderer admission paths have their own contract fixtures.
 func setCandidateFixtureSections(p *models.ProviderRequest, authCtx runtimeCandidateAuthorityProjection, output runtimeCandidateOutputContractProjection, tailJSON string) {
 	shared, volatile := splitRuntimeCandidateAuthorityContext(authCtx)
-	compactRuntimeCandidateSharedFiles(&shared, &output)
+	compactRuntimeCandidateSharedFiles(&shared, &volatile, &output, nil)
 	compactRuntimeCandidateVolatileTargetSnapshots(&volatile, runtimeCandidateSharedFileBodySources(shared.SharedFiles))
 	sharedJSON, _ := json.Marshal(shared)
 	authority, _ := json.Marshal(struct {
@@ -69,16 +69,16 @@ func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.Runtim
 		Focus: rc.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi"}}, ImplementationWorkContent: source,
 	}
 	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
-	c.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", SnapshotID: "snapshot", OwnerModuleID: "owner", ValidationSurfaces: []rc.RuntimeValidationSurface{{ID: "recipe", GenerationContext: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{files[0]}}, ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{{CoverageWorkItemID: "cwi", RequirementHash: "requirement", RequiredCheckRefs: []string{"check"}}}}}}}
+	c.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", SnapshotID: "snapshot", OwnerModuleID: "owner", ValidationSurfaces: []rc.RuntimeValidationSurface{{ID: "recipe", GenerationContext: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{files[0], files[1]}}, ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{{CoverageWorkItemID: "cwi", RequirementHash: "requirement", RequiredCheckRefs: []string{"check"}}}}}}}
 	m := rc.RuntimeCandidateContractManifest{Hash: "manifest", RequiredOperationSequence: []rc.RuntimeRequiredOperationVariant{{RequirementID: "one", TargetRef: "reviewed"}, {RequirementID: "two", TargetRef: "work-only"}},
 		ImplementationWorkingBinding: &rc.RuntimeImplementationWorkingBinding{IntentBinding: &rc.RuntimeImplementationWorkIntentBinding{Source: rc.RuntimeImplementationWorkPurposeChoice{ScopeRequestID: "scope"}, Intent: &rc.RuntimeImplementationIntent{ContentHash: source.Hash()}}},
 		Operations:                   []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: projectedRevision}}}
 	authCtx := runtimeCandidateAuthorityContextProjection(c, m)
-	sharedForSources, _ := splitRuntimeCandidateAuthorityContext(authCtx)
+	sharedForSources, volatileForSources := splitRuntimeCandidateAuthorityContext(authCtx)
 	outputForSources := output
-	compactRuntimeCandidateSharedFiles(&sharedForSources, &outputForSources)
+	compactRuntimeCandidateSharedFiles(&sharedForSources, &volatileForSources, &outputForSources, nil)
 	tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
 	before, _ := json.Marshal(tail)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateSharedFileBodySources(sharedForSources.SharedFiles))
@@ -150,9 +150,9 @@ func candidateAssessmentChangeReviewFixture(t *testing.T) (models.RuntimeCandida
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: projectedRevision}}}
 	authCtx := runtimeCandidateAuthorityContextProjection(c, m)
-	sharedForSources, _ := splitRuntimeCandidateAuthorityContext(authCtx)
+	sharedForSources, volatileForSources := splitRuntimeCandidateAuthorityContext(authCtx)
 	outputForSources := output
-	compactRuntimeCandidateSharedFiles(&sharedForSources, &outputForSources)
+	compactRuntimeCandidateSharedFiles(&sharedForSources, &volatileForSources, &outputForSources, nil)
 	tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
 	before, _ := json.Marshal(tail)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateSharedFileBodySources(sharedForSources.SharedFiles))
@@ -652,116 +652,56 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 	}
 }
 
-func TestCandidateFailedSourceInputsBodyRefRoundtripAndOperationRule(t *testing.T) {
-	r, p, _ := candidateBodyReferenceFixture(t, false)
-	failedTarget := "delivery/lint_test.go"
-	failedBody := strings.Repeat("package delivery\n// failed project lint source\r\n", 10)
-	failedFile := rc.RuntimeValidationInputReviewFile{
-		TargetRef:   failedTarget,
-		Content:     failedBody,
-		ContentHash: rc.RuntimeValidationInputContentHash(failedBody),
+func TestCandidateInputRevisionBodyRefRoundtripAndAntiRevertRule(t *testing.T) {
+	r, _, _ := candidateBodyReferenceFixture(t, false)
+	rev := r.CandidateManifest.Operations[0].InputRevision.Clone()
+	target := rev.Binding.InputReview.Files[0].TargetRef
+	if len(rev.InputTargetRefs) != 0 {
+		target = rev.InputTargetRefs[0]
+	} else {
+		rev.InputTargetRefs = []string{target}
 	}
-
-	withoutFailed := runtimeCandidateOperationContractsForManifest(r.CandidateManifest.Operations, rc.RuntimeCandidateWireContract{})
-	for _, rule := range withoutFailed[0].Rules {
-		if strings.Contains(rule, "inputRevision.failedSourceInputs") {
-			t.Fatalf("unexpected failedSourceInputs rule when FailedSourceInputs is empty: %s", rule)
+	for oi := range r.CandidateManifest.Operations {
+		if r.CandidateManifest.Operations[oi].InputRevision != nil && len(r.CandidateManifest.Operations[oi].InputRevision.InputTargetRefs) == 0 {
+			r.CandidateManifest.Operations[oi].InputRevision.InputTargetRefs = []string{target}
 		}
 	}
 
-	revWithFailed := r.CandidateManifest.Operations[0].InputRevision.Clone()
-	revWithFailed.FailedSourceInputs = []rc.RuntimeValidationInputReviewFile{failedFile}
-	revWithFailed.InputTargetRefs = append(revWithFailed.InputTargetRefs, failedTarget)
-	revWithFailed.Report.Checks = []rc.RuntimeValidationInputCheckReview{{
-		RequiredCheckRef:     "check-1",
-		Conclusion:           rc.RuntimeValidationInputConflict,
-		Reason:               "project test failed",
-		InputTargetRefs:      []string{revWithFailed.Binding.InputReview.Files[0].TargetRef},
-		DependencyTargetRefs: []string{failedTarget},
-	}}
-	manifests := []rc.RuntimeCandidateOperationManifest{{
-		Kind:          r.CandidateManifest.Operations[0].Kind,
-		OwnerModuleID: r.CandidateManifest.Operations[0].OwnerModuleID,
-		Target:        r.CandidateManifest.Operations[0].Target,
-		InputRevision: revWithFailed,
-	}}
+	withoutRejected := runtimeCandidateOperationContractsForManifest(r.CandidateManifest.Operations, rc.RuntimeCandidateWireContract{})
+	for _, rule := range withoutRejected[0].Rules {
+		if strings.Contains(rule, "previously rejected") {
+			t.Fatalf("unexpected anti-revert rule when RejectedInputRevisionContents is empty: %s", rule)
+		}
+	}
 
-	withFailed := runtimeCandidateOperationContractsForManifest(manifests, rc.RuntimeCandidateWireContract{})
+	op := r.CandidateManifest.Operations[0]
+	op.RejectedInputRevisionContents = []rc.RuntimeValidationInputRejectedContent{{
+		TargetRef:   target,
+		ContentHash: rc.RuntimeValidationInputContentHash("rejected-prior-body"),
+	}}
+	withRejected := runtimeCandidateOperationContractsForManifest([]rc.RuntimeCandidateOperationManifest{op}, rc.RuntimeCandidateWireContract{})
 	hasRule := false
-	for _, rule := range withFailed[0].Rules {
-		if strings.Contains(rule, "inputRevision.failedSourceInputs") {
+	for _, rule := range withRejected[0].Rules {
+		if strings.Contains(rule, "previously rejected") {
 			hasRule = true
 		}
 	}
 	if !hasRule {
-		t.Fatal("missing inputRevision.failedSourceInputs rule when FailedSourceInputs is non-empty")
+		t.Fatal("missing anti-revert rule when RejectedInputRevisionContents is non-empty")
 	}
-
-	output := runtimeCandidateOutputContractProjection{OperationContracts: withFailed}
-	sharedForFailed := runtimeCandidateSharedContextProjection{}
-	outputCompacted := output
-	compactRuntimeCandidateSharedFiles(&sharedForFailed, &outputCompacted)
-	sources := runtimeCandidateSharedFileBodySources(sharedForFailed.SharedFiles)
-	foundSource := ""
-	for _, src := range sources {
-		if reflect.DeepEqual(src.file, failedFile) {
-			foundSource = src.ref
-		}
-	}
-	if foundSource == "" {
-		t.Fatalf("sharedFiles omitted FailedSourceInputs file %+v: %+v", failedFile, sources)
-	}
-
-	r.CandidateContext.ImplementationWorkContent.Snapshots = []rc.TargetSnapshot{{
-		TargetRef:    failedFile.TargetRef,
-		ContentHash:  failedFile.ContentHash,
-		Content:      failedFile.Content,
-		ContentState: rc.SnapshotContentStateComplete,
-		Size:         int64(len(failedFile.Content)),
-	}}
-	bindingCopy := r.CandidateManifest.ImplementationWorkingBinding.Clone()
-	intentCopy := bindingCopy.IntentBinding.Intent.Clone()
-	intentCopy.ContentHash = r.CandidateContext.ImplementationWorkContent.Hash()
-	bindingCopy.IntentBinding.Intent = intentCopy
-	manifestForTail := r.CandidateManifest
-	manifestForTail.ImplementationWorkingBinding = &bindingCopy
-	manifestForTail.RequiredOperationSequence = []rc.RuntimeRequiredOperationVariant{{RequirementID: "one", TargetRef: failedFile.TargetRef}}
-	compactTail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, manifestForTail, nil)
-	compactRuntimeCandidateFiles(&compactTail, sources)
-	if len(compactTail.WorkFileRefs) != 1 || compactTail.WorkFileRefs[0].Source != foundSource || compactTail.ImplementationWorkContent.Snapshots[0].Content != "" {
-		t.Fatalf("WorkFileRefs did not compact against sharedFiles source: %+v", compactTail.WorkFileRefs)
-	}
-
-	// Render updated C3 shared-context + C3 outputContract + C4 compacted tail, verify lossless expand and integrity match.
-	c4Raw, _ := json.Marshal(compactTail)
-	authorityContext := runtimeCandidateAuthorityContextProjection(r.CandidateContext, manifestForTail)
-	authorityContext.ValidationGenerationContexts = nil
-	promptCopy := *p.PromptContext
-	promptCopy.Sections = append([]models.PromptSection(nil), p.PromptContext.Sections...)
-	pCopy := models.ProviderRequest{PromptContext: &promptCopy}
-	setCandidateFixtureSections(&pCopy, authorityContext, output, string(c4Raw))
-
-	var decodedTail runtimeCandidateExecutionTailProjection
-	_ = json.Unmarshal(c4Raw, &decodedTail)
-	if err := expandRuntimeCandidateFiles(&decodedTail, pCopy.PromptContext); err != nil {
-		t.Fatalf("expandRuntimeCandidateFiles failed on FailedSourceInputs source: %v", err)
-	}
-	if decodedTail.ImplementationWorkContent.Snapshots[0].Content != failedFile.Content {
-		t.Fatal("expanded WorkSnapshot content differs from original FailedSourceInputs bytes")
-	}
-
+	output := runtimeCandidateOutputContractProjection{OperationContracts: withRejected}
 	tempManifest := r.CandidateManifest
-	tempManifest.Operations = manifests
+	tempManifest.Operations = []rc.RuntimeCandidateOperationManifest{op}
 	if !runtimeCandidateInputRevisionSourcesMatch(tempManifest, output.OperationContracts) {
-		t.Fatal("runtimeCandidateInputRevisionSourcesMatch rejected matching FailedSourceInputs")
+		t.Fatal("runtimeCandidateInputRevisionSourcesMatch rejected matching InputRevision")
 	}
 	tamperedContracts := append([]runtimeCandidateOperationContractProjection(nil), output.OperationContracts...)
-	tamperedRev := inputRevisionForProvider(revWithFailed)
-	tamperedRev.FailedSourceInputs[0].Content += "tampered"
-	tamperedRev.FailedSourceInputs[0].ContentHash = rc.RuntimeValidationInputContentHash(tamperedRev.FailedSourceInputs[0].Content)
+	tamperedRev := inputRevisionForProvider(rev)
+	tamperedRev.Binding.InputReview.Files[0].Content += "tampered"
+	tamperedRev.Binding.InputReview.Files[0].ContentHash = rc.RuntimeValidationInputContentHash(tamperedRev.Binding.InputReview.Files[0].Content)
 	tamperedContracts[0].InputRevision = tamperedRev
 	if runtimeCandidateInputRevisionSourcesMatch(tempManifest, tamperedContracts) {
-		t.Fatal("runtimeCandidateInputRevisionSourcesMatch accepted tampered FailedSourceInputs")
+		t.Fatal("runtimeCandidateInputRevisionSourcesMatch accepted tampered InputRevision")
 	}
 }
 
@@ -910,9 +850,9 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 			InputRevision: inputRevisionForProvider(rev),
 		}},
 	}
-	sharedForCompact, _ := splitRuntimeCandidateAuthorityContext(authorityContext)
+	sharedForCompact, volatileForCompact := splitRuntimeCandidateAuthorityContext(authorityContext)
 	outputForCompact := outputContract
-	compactRuntimeCandidateSharedFiles(&sharedForCompact, &outputForCompact)
+	compactRuntimeCandidateSharedFiles(&sharedForCompact, &volatileForCompact, &outputForCompact, nil)
 
 	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
 	compactRuntimeCandidateFiles(&tail, runtimeCandidateSharedFileBodySources(sharedForCompact.SharedFiles))
@@ -929,10 +869,6 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	if renderedShared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(renderedShared.SharedFiles) != 2 {
 		t.Fatalf("expected C3.runtime-shared-context.sharedFiles with 2 entries, got rule=%q files=%d", renderedShared.SharedFileReferenceRule, len(renderedShared.SharedFiles))
 	}
-	if len(renderedShared.ValidationGenerationContexts) != 1 || len(renderedShared.ValidationGenerationContexts[0].FileRefs) != 1 ||
-		renderedShared.ValidationGenerationContexts[0].Context.Files[0].Content != "" {
-		t.Fatalf("expected generation file compacted via fileRefs, got %+v", renderedShared.ValidationGenerationContexts)
-	}
 
 	var c3 struct {
 		Context        runtimeCandidateVolatileContextProjection `json:"context"`
@@ -940,6 +876,11 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	}
 	if err := json.Unmarshal([]byte(p.PromptContext.Sections[4].Content), &c3); err != nil {
 		t.Fatal(err)
+	}
+	if len(c3.Context.ValidationGenerationContexts) != 1 || len(c3.Context.ValidationGenerationContexts[0].FileRefs) != 2 ||
+		c3.Context.ValidationGenerationContexts[0].Context.Files[0].Content != "" ||
+		c3.Context.ValidationGenerationContexts[0].Context.Files[1].Content != "" {
+		t.Fatalf("expected generation files in C3.runtime-authority.context compacted via fileRefs, got %+v", c3.Context.ValidationGenerationContexts)
 	}
 	projRev := c3.OutputContract.OperationContracts[0].InputRevision
 	if projRev == nil || len(projRev.FileRefs) != 2 || projRev.FileRefs[0].Slot != 0 || projRev.FileRefs[1].Slot != 1 || projRev.FileReferenceRule != runtimeCandidateInputRevisionFileReferenceRule {
@@ -950,12 +891,12 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	}
 
 	sharedMetrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
-	if sharedMetrics.LocalReferences < 1 || sharedMetrics.ExpandedBytes <= sharedMetrics.BodyBytes {
-		t.Fatalf("expected C3 shared-context metrics to account for generation fileRefs expansion, got %+v", sharedMetrics)
+	if sharedMetrics.LocalReferences != 0 {
+		t.Fatalf("expected C3.runtime-shared-context metrics without ValidationGenerationContexts local refs, got %+v", sharedMetrics)
 	}
 	metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
-	if metrics.LocalReferences < 2 || metrics.ExpandedBytes <= metrics.BodyBytes {
-		t.Fatalf("expected C3 metrics to account for inputRevision fileRefs expansion, got %+v", metrics)
+	if metrics.LocalReferences < 4 || metrics.ExpandedBytes <= metrics.BodyBytes {
+		t.Fatalf("expected C3 metrics to account for generation + inputRevision fileRefs expansion, got %+v", metrics)
 	}
 
 	if err := validateRuntimeCandidateContextIntegrity(r.DefinitionContext, r.CandidateContext, r.CandidateManifest, 0, nil, p.ContextBudget, p.PromptContext); err != nil {
@@ -1021,8 +962,14 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 		{"wrong sharedFileReferenceRule", func(shared *runtimeCandidateSharedContextProjection, _ map[string]json.RawMessage) {
 			shared.SharedFileReferenceRule = "tampered-rule"
 		}},
-		{"tampered generation fileRefs", func(shared *runtimeCandidateSharedContextProjection, _ map[string]json.RawMessage) {
-			shared.ValidationGenerationContexts[0].FileRefs[0].Source = "C3.runtime-shared-context.sharedFiles[1].content"
+		{"tampered generation fileRefs", func(shared *runtimeCandidateSharedContextProjection, rawAuth map[string]json.RawMessage) {
+			var authCtx runtimeCandidateVolatileContextProjection
+			_ = json.Unmarshal(rawAuth["context"], &authCtx)
+			authCtx.ValidationGenerationContexts[0].FileRefs[0].Source = "C3.runtime-shared-context.sharedFiles[1].content"
+			rawAuth["context"], _ = json.Marshal(authCtx)
+		}},
+		{"validationGenerationContexts in shared", func(_ *runtimeCandidateSharedContextProjection, rawAuth map[string]json.RawMessage) {
+			rawAuth["context"] = json.RawMessage(`{"evidenceRevision":"ev-1"}`)
 		}},
 		{"hoisted sharedFiles in authority.context", func(shared *runtimeCandidateSharedContextProjection, rawAuth map[string]json.RawMessage) {
 			var authCtx map[string]json.RawMessage
@@ -1048,5 +995,12 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 				t.Fatalf("tampered sharedFiles case %q passed integrity", tc.name)
 			}
 		})
+	}
+	var sharedObj map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &sharedObj)
+	sharedObj["validationGenerationContexts"] = json.RawMessage(`[]`)
+	badSharedGen, _ := json.Marshal(sharedObj)
+	if _, _, _, err := unmarshalRuntimeCandidateC3(badSharedGen, []byte(p.PromptContext.Sections[4].Content)); err == nil {
+		t.Fatal("validationGenerationContexts in C3.runtime-shared-context passed admission")
 	}
 }

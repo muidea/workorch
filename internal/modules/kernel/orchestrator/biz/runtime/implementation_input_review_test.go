@@ -268,7 +268,7 @@ func TestImplementationInputPostimageReviewSkipsOutOfSubjectNeighborMaintenanceO
 	}
 }
 
-func TestImplementationInputPostimageReviewSettlesOutOfSubjectFailedSourceInputs(t *testing.T) {
+func TestImplementationInputPostimageReviewSettlesOutOfSubjectDependencyTargets(t *testing.T) {
 	base := implementationInputPostimageFixture(t)
 	failedTarget := "delivery/lint_test.go"
 	ownTarget := "workorch_validation/project/own/input_test.go"
@@ -301,8 +301,7 @@ func TestImplementationInputPostimageReviewSettlesOutOfSubjectFailedSourceInputs
 			DependencyTargetRefs: []string{failedTarget},
 		}},
 	}
-	v.FailedSourceInputs = []rc.RuntimeValidationInputReviewFile{failedFile}
-	v.InputTargetRefs = []string{failedTarget, ownTarget}
+	v.InputTargetRefs = []string{ownTarget}
 
 	base.SemanticPlanning.History = []rc.RuntimeSemanticPlanningGeneration{
 		{

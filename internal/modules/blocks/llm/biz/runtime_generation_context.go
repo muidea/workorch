@@ -22,7 +22,7 @@ type runtimeValidationGenerationContextProjection struct {
 	CatalogSnapshotID     string                                              `json:"catalogSnapshotId"`
 	ValidationRecipeID    string                                              `json:"validationRecipeId"`
 	RequirementHashes     []string                                            `json:"requirementHashes"`
-	Context               *runtimecontract.RuntimeValidationGenerationContext `json:"context"`
+	Context               *runtimecontract.RuntimeValidationGenerationContext `json:"context,omitempty"`
 	ExistingInputFiles    []runtimecontract.RuntimeValidationInputReviewFile  `json:"existingInputFiles,omitempty"`
 	FileRefs              []runtimeInputRevisionFileRef                       `json:"fileRefs,omitempty"`
 	ExistingInputFileRefs []runtimeInputRevisionFileRef                       `json:"existingInputFileRefs,omitempty"`
@@ -37,6 +37,8 @@ func runtimePreparationSourceObligation(p runtimecontract.RuntimeValidationProof
 	}
 	return nil
 }
+
+const runtimeValidationGenerationCoverageInstruction = "Prepare actual assertions for every exact required check against its entire original C1 Goal/DoD criterion and source declaration, using the complete current owner corpus. Preserve all original conjuncts and existing compatible assertions. Source inventory, generic checks, compilation, self-claims and deferred receipt consumers do not establish behavioral coverage. If context or an assertion is missing, state that gap; do not claim complete coverage. Fresh independent input review and ordinary validation remain mandatory."
 
 func runtimeValidationGenerationContexts(ids []common.CoverageWorkItemID, targets []string, catalogs []runtimecontract.RuntimeOperationAdmissibility) []runtimeValidationGenerationContextProjection {
 	selected := make(map[common.CoverageWorkItemID]bool, len(ids))
@@ -73,7 +75,7 @@ func runtimeValidationGenerationContexts(ids []common.CoverageWorkItemID, target
 			}
 			sort.Strings(hashes)
 			hashes = slices.Compact(hashes)
-			result = append(result, runtimeValidationGenerationContextProjection{OwnerModuleID: catalog.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID, ValidationRecipeID: surface.ID, RequirementHashes: hashes, RequiredCoverage: coverage, CoverageInstruction: "Prepare actual assertions for every exact required check against its entire original C1 Goal/DoD criterion and source declaration, using the complete current owner corpus. Preserve all original conjuncts and existing compatible assertions. Source inventory, generic checks, compilation, self-claims and deferred receipt consumers do not establish behavioral coverage. If context or an assertion is missing, state that gap; do not claim complete coverage. Fresh independent input review and ordinary validation remain mandatory.", Context: surface.GenerationContext.Clone()})
+			result = append(result, runtimeValidationGenerationContextProjection{OwnerModuleID: catalog.OwnerModuleID, CatalogSnapshotID: catalog.SnapshotID, ValidationRecipeID: surface.ID, RequirementHashes: hashes, RequiredCoverage: coverage, CoverageInstruction: runtimeValidationGenerationCoverageInstruction, Context: surface.GenerationContext.Clone()})
 		}
 	}
 	return result

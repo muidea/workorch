@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -57,8 +58,14 @@ func validateRuntimeManifestInputProtection(manifest RuntimeCandidateContractMan
 				return fmt.Errorf("input revision lacks exact ordinary working commitment")
 			}
 			want = runtimeTargetsWithoutExcluded(want, v.TargetRefs())
+			wantRejected := NormalizeRuntimeValidationInputRejectedContents(manifest.ImplementationWorkingBinding.RejectedInputRevisionContents)
+			if !slices.Equal(NormalizeRuntimeValidationInputRejectedContents(operation.RejectedInputRevisionContents), wantRejected) {
+				return fmt.Errorf("input revision rejected contents differ from working binding")
+			}
 		} else if manifest.ImplementationWorkingBinding != nil && manifest.ImplementationWorkingBinding.InputRevision != nil {
 			return fmt.Errorf("operation omitted working input revision")
+		} else if len(operation.RejectedInputRevisionContents) != 0 {
+			return fmt.Errorf("rejected input revision contents require active input revision")
 		}
 		if !sameStrings(want, operation.Target.ExcludedTargetRefs) {
 			return fmt.Errorf("mutation exclusions do not match exact owner input preimages")

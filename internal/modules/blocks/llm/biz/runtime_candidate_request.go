@@ -184,7 +184,7 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
 	sharedContext, volatileContext := splitRuntimeCandidateAuthorityContext(authorityContext)
-	compactRuntimeCandidateSharedFiles(&sharedContext, &outputContract)
+	compactRuntimeCandidateSharedFiles(&sharedContext, &volatileContext, &outputContract, runtimeCandidateVolatileEditTargetSet(candidateContext, manifest))
 	sharedBodySources := runtimeCandidateSharedFileBodySources(sharedContext.SharedFiles)
 	compactRuntimeCandidateVolatileTargetSnapshots(&volatileContext, sharedBodySources)
 	sharedContextJSON, err := json.Marshal(sharedContext)
@@ -504,13 +504,14 @@ func validateRuntimeCandidateContextIntegrity(
 // Verify new content and its exact references without rendering that source
 // again through the current projection implementation.
 func validateRuntimeCandidateExecutionTail(context runtimecontract.RuntimeCandidateContext, manifest runtimecontract.RuntimeCandidateContractManifest, prompt *llmmodels.PromptContext) error {
+	context = context.Normalized()
 	tail, err := runtimeCandidateExecutionTailForIntegrity(context, manifest, prompt)
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(tail.ChangeReview, context.ChangeReview) || tail.ChangeReviewResponsibility != runtimeCandidateChangeReviewInstruction(context.ChangeReview) ||
 		!reflect.DeepEqual(tail.AcceptedEvidence, runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Accepted))) ||
-		!reflect.DeepEqual(tail.RejectedEvidence, runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Rejected))) ||
+		!reflect.DeepEqual(tail.RejectedEvidence, runtimeCandidateExpectedExpandedRejectedEvidence(context, runtimeCurrentValidationFailure(context))) ||
 		!reflect.DeepEqual(tail.Assessments, runtimeProviderSafeAssessments(runtimeCandidateRelevantAssessments(context))) {
 		return fmt.Errorf("P4.causal_execution_tail")
 	}

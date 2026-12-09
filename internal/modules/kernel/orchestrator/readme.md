@@ -469,7 +469,7 @@ consumer 依赖失效时撤销前驱当前 credit，保留原行为及全部验�
 
 `RuntimeValidationCheckAttestationBinding.ExecutionStagesHash` 可由 validation owner 显式封存有序的
 `ID + Scope + RequireTests + RequireBehavior` all-of 合同；空值保持既有 native mapping 语义和旧 hash。
-`RuntimeValidationExecutionEnvironment` 扩展为 9 项中立闭合枚举（`ProcessPrivilege`、`WorkspaceIsolation`、`UnprivilegedUserNamespace`、`NetworkScope`、`VCSMetadata`、`NestedCommandScope`、`BehaviorCoverageObservation`、`ProcessEnvironment`、`ExternalExecutionScope`），除参与 `InputReview.ExecutionPlan` 外亦可直接附着于 `RuntimeValidationSurface.ExecutionEnvironment` 并进入 `RuntimeOperationAdmissibility` 确定性准入 hash。
+`RuntimeValidationExecutionEnvironment` 扩展为 10 项中立闭合枚举（`ProcessPrivilege`、`WorkspaceIsolation`、`UnprivilegedUserNamespace`、`NetworkScope`、`VCSMetadata`、`NestedCommandScope`、`BehaviorCoverageObservation`、`ProcessEnvironment`、`ExternalExecutionScope`、`WorkspaceMutation=read_only_ephemeral_copy`），除参与 `InputReview.ExecutionPlan` 外亦可直接附着于 `RuntimeValidationSurface.ExecutionEnvironment` 并进入 `RuntimeOperationAdmissibility` 确定性准入 hash。
 非空声明的准确 native PASS 还必须匹配同 protocol、同 stage hash 的完整
 `RuntimeValidationObservation.ExecutionConjunction`。Core 只验证中立身份、完整成员、执行完成、测试计数（任何阶段均强制 `PassedTests == Tests`，仅当 `RequireTests == true` 时再拒绝 `Tests == 0`）、
 输出完整性、source 前后／跨阶段一致性和实际行为要求，不识别 Shell、Go 或软件开发准则。
@@ -1810,8 +1810,7 @@ receipt、retirement、validation receipt、Result persistence 恢复切点零�
 新请求只评审受影响单 CWI 的原完整 Definition 义务、owner exact 输入和适用失败；不是重新执行旧评审。
 完整结果由原 `SemanticFeasibilityRequired` 私有事件分类：consistent 以
 `validation_failure_input_reviewed` 保存正式报告：已有完整归因则继续原 repair；owner 已明确诊断不可用则以
-`validation_failure_diagnostic_unavailable` 终止，不把一致报告当作实现归因。同 subject/fingerprint 消费已有结果，真实新失败
-才开新审查。conflict 退休原 binding，按 `input_review_revision` 进入已有受保护输入维护；inconclusive 仅能
+`validation_failure_diagnostic_unavailable` 终止，不把一致报告当作实现归因。同 `subjectHash`/`bindingRef` 下当当前 check/location 集合及 failed checks 为已有 `consistent` 报告的子集（即使易变运行时诊断输出如计数/uptime 导致精确 `FailureFingerprint` 变化），`openRuntimeFailureInputReview` 直接复用已有 `consistent` 报告避免重复重审，仅当 `subjectHash`/`bindingRef` 改变或出现未审新行/新 check 才开新审查；同因重复计数器（`runtimeValidationFailureSameCauseRepeatCount`）同时匹配精确 `FailureFingerprint` 与结构指纹 `RuntimeValidationFailureStructuralFingerprint` 以保证修停耗尽门禁收敛。conflict 退休原 binding，按 `input_review_revision` 进入已有受保护输入维护；inconclusive 仅能
 走既有有界事实 Decision，补充信息保留原 failure source 并产生新请求。缺权限、歧义或不可处理冲突继续明确失败。
 本重审不编译 execution binding、不授 validation/assessment/CWI credit，不能把失败断言本身当作输入或实现归因。
 
@@ -1850,7 +1849,7 @@ SM-2 的 exact complete input-review conflict 私有事件保留旧 generation�
 唯一原 CWI、同一 resource owner 继续使用原普通实施 policy/scope；冲突 findings/owner protected targets/实际读取输入
 三者交集只决定额外开放哪些受保护输入，不把整轮限制为只能修改验证输入。缺失交付依赖可按原 prospective
 owner 分支创建，已有交付依赖可在原 existing scope 修正；原 findings 和仍未满足的义务继续保留。
-若来源为 `FailureInputReview` 且其 `Feedback.Validation.SourceInputFailure == ""` 时带有越出当前 `Binding.InputReview.Files` 的 `FailedSourceInputs`，则仅当目标同时满足 validation `surface.InputTargetRefs`、`FailedSourceInputs` 与 `FailureInputReview` 冲突检查 `DependencyTargetRefs` 三重交集时，方编译为 `RuntimeValidationInputRevision.FailedSourceInputs` 并在本轮 `InputTargetRefs` 内按受保护输入协议解锁；主审查语料与 `FailedSourceInputs` 的容量上界分别核算且不可由 `OwnerObservation` 维护途径携带。
+受保护输入仅限 validation owner 声明的 `surface.InputTargetRefs`（不含普通可写交付 `*_test.go`），且 `CompileRuntimeValidationInputRevision` 不再通过 `FailedSourceInputs` 解锁主体 `Binding.InputReview.Files` 之外的目标；`RuntimeSemanticExecutionFeedback.PriorInputRevisions` 在 `FailureInputReview` 中按时间顺序携带同 CWI 最多 8 条最近历史修订摘要供独立重审避免重复/震荡，`RuntimeImplementationWorkingBinding.RejectedInputRevisionContents` 与 `RuntimeCandidateOperationManifest.RejectedInputRevisionContents` 携带同 CWI 先前已拒受保护输入的内容 hash 并在 `blocks/file`（`validation_input_revision_reverts_rejected_content`）及 Orchestrator dispatch/commit 边界阻止回退至历史被拒状态。
 对于 `RuntimeValidationDiagnosticIsProtectedInputCompileFailure` 判定的受保护输入编译/静态检查失败（`Class = validation_build_failed`、`RecommendedEvidenceTargetType = validation_input`、`OwnerCode = validation_input_compile_failed`、`InputRepair == nil`、带非空 `FailureLocations` 且 `!TimedOut`），即使 `len(FailedChecks) == 0`，SM-2 仍通过 `RuntimeValidationFailureFingerprintForDiagnostic` 打开 `FailureInputReview`（并在 `runtimeFailureInputReviewSource` 按同一指纹反证原 receipt）：若审查结论为 `conflict`，按上述 `InputRevision` 仅解锁受牵连输入；若结论为 `consistent`，则沿 Profile `reopenImplementationWork: true` 路由重开交付实现并保持受保护测试输入处于 `ExcludedTargetRefs`。
 新 `RuntimeValidationInputRevision` 保留完整原 binding/input/report 或 typed owner 结构观察，随 scope→semantic work→working binding→candidate manifest
 →dispatch 封存；fresh load 反查原拒绝 generation 与 request/session，历史消费不能前向引用。旧 terminal purpose 留存，
@@ -2209,7 +2208,7 @@ SM-1 生命周期不变；SM-2 裁决当前 credit/focus；SM-3 负责封存操�
 failure-input-review 继续各自原事务。该需求只由现有工作、原来源及失效记录派生，不新增 pending 队列、
 已校验标记、预算或写权限，也不重开旧授权。scope 入口和 semantic manifest 消费同一 owner 内部投影。
 
-需要审查的新后像沿普通 semantic/input-review 路径取得 fresh owner subject。若该轮修改目标仅为经 `FailedSourceInputs` 解锁但不在当前 `subjectTargets` 中的既有受影响来源，则 `currentImplementationInputReview` 在编辑完成后立即要求一次新的普通独立 `InputReview`；当对应工作轮次绑定的生成 `(SemanticManifestHash, LogicalRequestID)` 退场之后已产生至少一次新的已封存普通一致报告（`FailureInputReview == nil` 且 `Manifest.FailureInputReview == nil`）且当前 owner 目录无待决或不可用前提时，确认该非主体输入变更已在正常闭环中完成重验并不再阻塞后续推进（如 `ReopenImplementationWork`），同时保留对 `subjectTargets` 内文件后像 `ContentHash` 的精确校验。新 conflict 才产生新 exact
+需要审查的新后像沿普通 semantic/input-review 路径取得 fresh owner subject 并保留对 `subjectTargets` 内文件后像 `ContentHash` 的精确校验。新 conflict 才产生新 exact
 维护来源；consistent 在同一普通证明事务内继续 feasibility、all-of 和独立 assessment，不先退休报告再
 发 purpose 请求重判同一输入。SM-3 原冻结/纠正保持原输入，SM-4 从正式聚合恢复；SM-1 和三 ACK 不变。
 `TestDriveRuntimeIncrementalNativeMaintenanceAndRecovery` 使用真实 File/Shell/Run/Workspace/Result owners，
@@ -2292,7 +2291,7 @@ credit/reopen 与终态裁决不由该投影替代，SM-1 不变。完整性/来
 
 ### Semantic request history applicability
 
-普通 coverage order 不适用 receipt history：`SemanticExecutionHistory` 在确认本次scope/manifest/progress身份后返回精确零值，不扫描和组装整个receipt/dispatch ledger再让LLM隐藏。共同typed contract拒绝非零history混入；purpose choice和proof仍保留完整适用receipt来源校验与原有限suffix，完整priorRounds及changeReview版本链不受该suffix裁剪。对带 `Validation` 的历史回执，仅与当前请求可见 CWI（`RuntimeSemanticVisibleCoverageWorkItemIDs`）相交且属该 CWI 最新序列号的回执保留完整 `Validation`；out-of-scope 或同 CWI 已被更新验证回执替代的历史验证回执只投影有界 `ValidationSummary`（`RuntimeSemanticValidationReceiptSummary`，保留 checks、`DiagnosticComparisons`、`FailedSourceInputRefs` 与 explicit 缺失/截断标记，省略 `CheckFailures` 与 `FailedSourceInputs` 文件正文），两者在合同中互斥且严格校验。主Loop仍只调用现有owner编译入口，不新增调度/缓存或历史业务重判。此变化只作用于新SM-3请求；SM-1/SM-2及SM-4原冻结恢复和交付合同不变。
+普通 coverage order 及 `FailureInputReview` 均不适用 receipt history：`SemanticExecutionHistory` 与 `RuntimeSemanticExecutionHistoryApplicable` 在 `m.FailureInputReview != nil` 时返回精确零值并拒绝非零 `executionHistory` 注入，不扫描和组装整个 receipt/dispatch ledger 再让 LLM 隐藏；purpose choice 和 proof 仍保留完整适用 receipt 来源校验与原有限 suffix，完整 `priorRounds` 及 `changeReview` 版本链不受该 suffix 裁剪。对带 `Validation` 的历史回执，仅与当前请求可见 CWI（`RuntimeSemanticVisibleCoverageWorkItemIDs`）相交且属该 CWI 最新序列号的回执保留完整 `Validation` 与完整 `Diagnostic`（含 `FailureLocations`）；out-of-scope 或同 CWI 已被更新验证回执替代的历史验证回执只投影有界 `ValidationSummary`（`RuntimeSemanticValidationReceiptSummary`，保留 checks、`DiagnosticComparisons`、`FailedSourceInputRefs` 与 explicit 缺失/截断标记，省略 `CheckFailures` 与 `FailedSourceInputs` 文件正文）及 `ProjectRuntimeSemanticExecutionDiagnosticSummary`（省略历史重复 `FailureLocations` 以避免 64 KiB 容量耗尽），两者在合同中互斥且严格校验。主 Loop 仍只调用现有 owner 编译入口，不新增调度/缓存或历史业务重判。此变化只作用于新 SM-3 请求；SM-1/SM-2 及 SM-4 原冻结恢复和交付合同不变。
 
 ### 验证执行语义与不可用诊断收敛
 

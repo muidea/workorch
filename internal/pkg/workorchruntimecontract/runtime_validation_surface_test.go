@@ -68,6 +68,7 @@ func TestRuntimeValidationSurfaceReadinessContract(t *testing.T) {
 				BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 				ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 				ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+				WorkspaceMutation:           RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 			}
 		}},
 		{name: "invalid execution environment", mutate: func(value *RuntimeValidationSurface) {
@@ -189,6 +190,7 @@ func TestRuntimeOperationAdmissibilityExposesOnlyReadyValidationSurfaces(t *test
 		BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 		ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+		WorkspaceMutation:           RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 	}
 	baseSnapshot := StableRuntimeOperationAdmissibilitySnapshotID(withEnv)
 	changedEnv := withEnv

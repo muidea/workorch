@@ -35,20 +35,15 @@ func sectionLogicalC3PrefixEnds(sectionID, content string) []int {
 	// Used for local wire-prefix observation; wire items stay unsplit for implicit prefix caching.
 	ends := []int{}
 	if sectionID == "C3.semantic-authority" {
-		if end := semanticContentPrefixEnd(content); end > 0 {
-			ends = append(ends, end)
-		}
-		if end := semanticWorkPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
-			ends = append(ends, end)
-		}
-		if len(ends) == 0 {
-			if end := semanticManifestPrefixEnd(content); end > 0 {
-				ends = append(ends, end)
-			}
-			if end := semanticManifestGenerationPrefixEnd(content); end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
+		appendEnd := func(end int) {
+			if end > 0 && (len(ends) == 0 || end > ends[len(ends)-1]) {
 				ends = append(ends, end)
 			}
 		}
+		appendEnd(semanticManifestPrefixEnd(content))
+		appendEnd(semanticContentPrefixEnd(content))
+		appendEnd(semanticWorkPrefixEnd(content))
+		appendEnd(semanticManifestGenerationPrefixEnd(content))
 	} else {
 		if end := operationsAuthorityPrefixEnd(content); end > 0 {
 			ends = append(ends, end)
@@ -261,7 +256,7 @@ func semanticContentPrefixEnd(content string) int {
 }
 
 func semanticManifestPrefixEnd(content string) int {
-	return jsonPrefixEndBeforeKeys(content, "manifest", "batchId", "batchSequence", "batchCoverageWorkItemIds")
+	return jsonPrefixEndBeforeKeys(content, "workContext", "manifest", "batchId", "batchSequence", "batchCoverageWorkItemIds")
 }
 
 func semanticManifestGenerationPrefixEnd(content string) int {
@@ -277,7 +272,7 @@ func semanticManifestGenerationPrefixEnd(content string) int {
 }
 
 func operationsAuthorityPrefixEnd(content string) int {
-	return jsonPrefixEndBeforeKeys(content, "decision", "transaction")
+	return jsonPrefixEndBeforeKeys(content, "context", "decision", "transaction")
 }
 
 func jsonPrefixEndBeforeKeys(content string, stopKeys ...string) int {

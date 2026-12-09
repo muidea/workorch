@@ -30,6 +30,7 @@ func TestInputReviewExecutionMethodIsExactDynamicFrozenInput(t *testing.T) {
 			BehaviorCoverageObservation: rc.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 			ProcessEnvironment:          rc.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 			ExternalExecutionScope:      rc.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+			WorkspaceMutation:           rc.RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 		},
 	}
 	for i := range binding.CheckAttestations {

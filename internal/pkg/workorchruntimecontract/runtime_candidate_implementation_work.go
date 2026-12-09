@@ -28,6 +28,7 @@ func implementationWorkingOperationManifest(operation RuntimeCandidateOperationM
 	}
 	target.ExcludedTargetRefs = slices.Clone(binding.ExcludedTargetRefs)
 	operation.InputRevision = binding.InputRevision.Clone()
+	operation.RejectedInputRevisionContents = NormalizeRuntimeValidationInputRejectedContents(binding.RejectedInputRevisionContents)
 	if operation.InputRevision != nil {
 		if operation.Kind == StepKindFileEdit {
 			operation.CandidateConstraints = append(operation.CandidateConstraints, RuntimeInputStructureConstraint("newText"))

@@ -127,3 +127,39 @@ func TestAssertionFeedbackIsBoundedDetachedAndFullyHashed(t *testing.T) {
 		})
 	}
 }
+
+func TestValidationFailureStructuralFingerprintAndCheckLocationSet(t *testing.T) {
+	first := validationAssertionFeedbackFixture()
+	first.Validation.CheckFailures = append(first.Validation.CheckFailures, RuntimeValidationCheckFailure{
+		CheckRef: first.Validation.FailedChecks[0], TargetRef: "checks/a.test", Line: 55,
+		DiagnosticHash: strings.Repeat("b", 64), ComparisonHash: strings.Repeat("d", 64),
+	})
+	second := first
+	second.ID, second.Revision, second.DispatchID = "failure-2", "evidence-2", "dispatch-2"
+	second.Validation = first.Validation.ClonePointerForTest()
+	second.Validation.CheckFailures[0].DiagnosticHash = strings.Repeat("e", 64)
+	second.Validation.CheckFailures[0].ComparisonHash = strings.Repeat("f", 64)
+
+	fp1 := RuntimeValidationFailureStructuralFingerprint(first, nil)
+	fp2 := RuntimeValidationFailureStructuralFingerprint(second, nil)
+	if fp1 == "" || fp1 != fp2 {
+		t.Fatalf("volatile output hashes changed structural fingerprint: fp1=%q fp2=%q", fp1, fp2)
+	}
+	if RuntimeValidationFailureFingerprint(first) == RuntimeValidationFailureFingerprint(second) {
+		t.Fatal("exact assertion fingerprint must still distinguish changed hashes")
+	}
+
+	partialFix := second
+	partialFix.Validation = second.Validation.ClonePointerForTest()
+	partialFix.Validation.CheckFailures = partialFix.Validation.CheckFailures[:1]
+	if RuntimeValidationFailureStructuralFingerprint(partialFix, nil) == fp1 {
+		t.Fatal("partial progress removing one failure line retained same structural fingerprint")
+	}
+
+	locFact := RuntimeValidationFailureCheckLocationSet(first, nil)
+	fb := ProjectRuntimeValidationExecutionFeedback(first.Validation)
+	locFeedback := RuntimeValidationFailureCheckLocationSetFromFeedback(fb, nil)
+	if len(locFact) != 2 || fmt.Sprint(locFact) != fmt.Sprint(locFeedback) {
+		t.Fatalf("check location set mismatch: fact=%v feedback=%v", locFact, locFeedback)
+	}
+}

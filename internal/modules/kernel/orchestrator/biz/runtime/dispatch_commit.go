@@ -218,7 +218,7 @@ func SealDispatchWithManifestAndPreSealAuthority(
 				}
 				matches := 0
 				for _, f := range feasibilities {
-					if f.OperationID == op.Operation.ID && f.Observation != nil && f.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && v.MatchesReplayProof(f.ReplayProof) {
+					if f.OperationID == op.Operation.ID && f.Observation != nil && f.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && v.MatchesReplayProof(f.ReplayProof) && !authorization.RevertsRejectedInputRevision(f.ReplayProof) {
 						matches++
 					}
 				}

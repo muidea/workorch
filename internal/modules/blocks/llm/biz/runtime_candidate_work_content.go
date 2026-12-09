@@ -31,6 +31,9 @@ func runtimeCandidateExecutionTailForIntegrity(c contract.RuntimeCandidateContex
 		if err := expandRuntimeCandidateFiles(&actual, prompt); err != nil {
 			return actual, fmt.Errorf("P4.request_local_files: %w", err)
 		}
+		if err := expandRuntimeCandidateTailValidationRefs(&actual); err != nil {
+			return actual, fmt.Errorf("P4.causal_execution_tail: %w", err)
+		}
 		if !reflect.DeepEqual(actual.ImplementationWorkContent, expected) {
 			return actual, fmt.Errorf("P4.implementation_work_content: rendered source differs from frozen scope")
 		}

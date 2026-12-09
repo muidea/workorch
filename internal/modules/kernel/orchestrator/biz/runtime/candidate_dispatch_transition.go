@@ -621,8 +621,8 @@ func validateCandidateFeasibilityObservationBinding(workspaceID, runID string, c
 		return err
 	}
 	for _, authorization := range manifest.Operations {
-		if authorization.Kind == operation.Kind && authorization.InputRevision.TargetsInput(operation.TargetRefs) && record.Observation != nil && record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && !authorization.InputRevision.MatchesReplayProof(record.ReplayProof) {
-			return fmt.Errorf("%w: input revision feasibility lost exact reviewed preimage", common.ErrConflict)
+		if authorization.Kind == operation.Kind && authorization.InputRevision.TargetsInput(operation.TargetRefs) && record.Observation != nil && record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && (!authorization.InputRevision.MatchesReplayProof(record.ReplayProof) || authorization.RevertsRejectedInputRevision(record.ReplayProof)) {
+			return fmt.Errorf("%w: input revision feasibility lost exact reviewed preimage or reverted rejected content", common.ErrConflict)
 		}
 		if authorization.Kind == operation.Kind && authorization.InputPreparation.TargetsInput(operation.TargetRefs) && record.Observation != nil && record.Observation.Outcome == runtimecontract.RuntimeOwnerFeasibilityFeasible && !authorization.InputPreparation.MatchesReplayProof(record.ReplayProof) {
 			return fmt.Errorf("%w: input preparation feasibility lost exact postimage proof", common.ErrConflict)

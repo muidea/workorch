@@ -12,7 +12,7 @@ func TestCacheBreakpointAuditSeparatesBodyMetadataAndRemoteFacts(t *testing.T) {
 	render := func(observation, tail string) *models.ProviderContextBudget {
 		r := sectionCacheRequest("ws-exact", "work")
 		r.PromptContext.Sections[3].ID = "C3.semantic-authority"
-		r.PromptContext.Sections[3].Content = `{"workspaceId":"ws-exact","workContext":{"content":{"Snapshots":[{"TargetRef":"a","Content":"原文\\r\\n"}],"SnapshotObservations":[{"TargetRef":"a","ObservedAt":"` + observation + `"}],"ManifestRevision":"revision"},"priorRounds":null},"manifest":"current"}`
+		r.PromptContext.Sections[3].Content = `{"workContext":{"content":{"Snapshots":[{"TargetRef":"a","Content":"原文\\r\\n"}],"SnapshotObservations":[{"TargetRef":"a","ObservedAt":"` + observation + `"}],"ManifestRevision":"revision"},"priorRounds":null},"manifest":"current"}`
 		r.PromptContext.Sections = append(r.PromptContext.Sections, models.PromptSection{ID: "C4.tail", Role: "user", Content: tail})
 		wireInstructions, wireInput := responsesWirePayloadForRequest(&r)
 		wire := responsesRequest{Model: "model", Instructions: wireInstructions, Input: wireInput, PromptCacheKey: responsesPromptCacheKey(r)}

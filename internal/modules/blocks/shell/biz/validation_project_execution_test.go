@@ -602,10 +602,11 @@ func TestHelper(t *testing.T) {}
 			switch scenario {
 			case "zero-deliverable-targets":
 				files["delivery/value.go"] = "package delivery\nfunc Value() int { return 4 }\n"
-				assertionBody = `t.Fatalf("formatting mismatch in delivery/value.go without line number and %s:1: ignored", "delivery/value_test.go")`
+				assertionBody = `t.Fatalf("formatting mismatch in delivery/value.go without line number and %s:1: ignored", "workorch_validation/ignored_test.go")`
 			case "bounded-deliverable-targets":
 				files["delivery/value.go"] = "package delivery\nfunc Value() int { return 4 }\n"
-				assertionBody = `t.Fatalf("lint issue at delivery/value.go:1:1: unformatted\nalso ignore delivery/value_test.go:1:1: helper\nalso ignore workorch_validation/ignored.go:1:1:")`
+				files["delivery/value_test.go"] = "package delivery\nimport \"testing\"\nfunc TestValueDeliverable(t *testing.T){ if Value()!=4 { t.Fatal(\"bad\") } }\n"
+				assertionBody = `t.Fatalf("lint issue at delivery/value.go:1:1: unformatted\nalso include delivery/value_test.go:1:1: helper\nalso ignore workorch_validation/ignored.go:1:1:")`
 			case "over-capacity-deliverable-targets":
 				var msg strings.Builder
 				for i := 0; i < 18; i++ {
@@ -682,7 +683,7 @@ func TestHelper(t *testing.T) {}
 			}, *diag)
 			if scenario == "bounded-deliverable-targets" {
 				if diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
-					!reflect.DeepEqual(diag.TargetRefs, []string{"delivery/value.go"}) || obs == nil || !reflect.DeepEqual(obs.CandidateTargetRefs, []string{"delivery/value.go"}) {
+					!reflect.DeepEqual(diag.TargetRefs, []string{"delivery/value.go", "delivery/value_test.go"}) || obs == nil || !reflect.DeepEqual(obs.CandidateTargetRefs, []string{"delivery/value.go", "delivery/value_test.go"}) {
 					t.Fatalf("bounded deliverable diagnostic = %+v obs=%+v", diag, obs)
 				}
 			} else {

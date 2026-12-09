@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -130,10 +132,20 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 	if fingerprint == "" {
 		return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_assertions_unavailable", "native failure has no complete exact assertion identity")
 	}
+	currentCheckLocations := runtimecontract.RuntimeValidationFailureCheckLocationSet(fact, trigger.failure.ValidationDiagnostic)
 	for _, g := range a.SemanticPlanning.AllHistory() {
 		s := g.Snapshot.FailureInputReview
-		if g.Reason == runtimecontract.RuntimeSemanticPlanningRetirementFailureInputReviewed && s != nil && s.SubjectHash == input.InputReview.Hash && s.FailureFingerprint == fingerprint && s.Feedback.CoverageWorkItemID == trigger.coverageID {
-			return false, nil
+		if g.Reason == runtimecontract.RuntimeSemanticPlanningRetirementFailureInputReviewed && s != nil && s.SubjectHash == input.InputReview.Hash && s.Feedback.CoverageWorkItemID == trigger.coverageID {
+			if s.FailureFingerprint == fingerprint {
+				return false, nil
+			}
+			if runtimecontract.SameRuntimeCWIBindingRef(s.BindingRef, ref) && len(currentCheckLocations) > 0 &&
+				runtimeValidationCheckLocationsSubset(currentCheckLocations, runtimecontract.RuntimeValidationFailureCheckLocationSetFromFeedback(s.Feedback.Validation, s.Feedback.Diagnostic)) &&
+				runtimeValidationFailedChecksSubset(fact.Validation, s.Feedback.Validation) &&
+				runtimeValidationIncompleteChecksSubset(fact.Validation, s.Feedback.Validation) &&
+				runtimeValidationDiagnosticClassCompatible(trigger.failure.ValidationDiagnostic, s.Feedback.Diagnostic) {
+				return false, nil
+			}
 		}
 	}
 	dispatch, _, found := operationReceiptDispatch(*a, fact.DispatchID)
@@ -172,6 +184,7 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 		return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_input_snapshot_unavailable", err.Error())
 	}
 	feedback.PreviousInputReview = previous
+	feedback.PriorInputRevisions = runtimeFailurePriorInputRevisions(*a, trigger.coverageID, nil)
 	feedback.FailedFocusID = declaration.ID
 	feedback.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(feedback)
 	source := &runtimecontract.RuntimeValidationFailureInputReview{BindingRef: ref, SubjectHash: input.InputReview.Hash, FailureFingerprint: fingerprint, EvidenceHash: runtimecontract.StableRuntimeEvidenceFactHash(fact), Feedback: feedback}
@@ -204,6 +217,67 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 	}
 	a.SemanticPlanning = next
 	return true, nil
+}
+
+func runtimeValidationCheckLocationsSubset(subset, superset []string) bool {
+	if len(subset) == 0 || len(subset) > len(superset) {
+		return false
+	}
+	for _, item := range subset {
+		if !slices.Contains(superset, item) {
+			return false
+		}
+	}
+	return true
+}
+
+func runtimeValidationChecksSubset(current []string, prior []string, hasPrior bool) bool {
+	if len(current) == 0 {
+		return true
+	}
+	if !hasPrior {
+		return false
+	}
+	for _, check := range current {
+		if !slices.Contains(prior, check) {
+			return false
+		}
+	}
+	return true
+}
+
+func runtimeValidationFailedChecksSubset(current *runtimecontract.RuntimeValidationObservation, prior *runtimecontract.RuntimeValidationExecutionFeedback) bool {
+	if current == nil {
+		return true
+	}
+	var priorChecks []string
+	if prior != nil {
+		priorChecks = prior.FailedChecks
+	}
+	return runtimeValidationChecksSubset(current.FailedChecks, priorChecks, prior != nil)
+}
+
+func runtimeValidationIncompleteChecksSubset(current *runtimecontract.RuntimeValidationObservation, prior *runtimecontract.RuntimeValidationExecutionFeedback) bool {
+	if current == nil {
+		return true
+	}
+	var priorChecks []string
+	if prior != nil {
+		priorChecks = prior.IncompleteChecks
+	}
+	return runtimeValidationChecksSubset(current.IncompleteChecks, priorChecks, prior != nil)
+}
+
+func runtimeValidationDiagnosticClassCompatible(current *runtimecontract.ValidationFailureDiagnostic, prior *runtimecontract.RuntimeSemanticExecutionDiagnostic) bool {
+	currentClass := ""
+	if current != nil {
+		currentClass = strings.TrimSpace(current.Class)
+	}
+	priorClass := ""
+	if prior != nil && prior.ValidationDiagnostic != nil {
+		priorClass = strings.TrimSpace(prior.ValidationDiagnostic.Class)
+	}
+	return currentClass == priorClass
 }
 
 func runtimeFailureInputReviewRequiredLedger(l runtimecontract.RuntimeSemanticPlanningLedger, source *runtimecontract.RuntimeValidationFailureInputReview) runtimecontract.RuntimeSemanticPlanningLedger {
@@ -394,6 +468,9 @@ func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.Runti
 	if err != nil || !reflect.DeepEqual(previous, f.PreviousInputReview) {
 		return emptyFact, emptyOp, emptyReceipt, fmt.Errorf("failure input review prior report missing or changed")
 	}
+	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, f.CoverageWorkItemID, &s), f.PriorInputRevisions) {
+		return emptyFact, emptyOp, emptyReceipt, fmt.Errorf("failure input review prior input revisions missing or changed")
+	}
 	subjectFound := 0
 	var originalManifest *runtimecontract.RuntimeSemanticPlanManifest
 	for _, ledger := range runtimeFailureInputReviewLedgers(a.SemanticPlanning) {
@@ -468,4 +545,94 @@ func runtimeFailurePreviousInputReview(a RuntimeAggregate, ref runtimecontract.R
 		return nil, fmt.Errorf("failure input review lost original accepted report")
 	}
 	return result, nil
+}
+
+func runtimeFailurePriorInputRevisions(a RuntimeAggregate, cwi common.CoverageWorkItemID, before *runtimecontract.RuntimeValidationFailureInputReview) []runtimecontract.RuntimeValidationPriorInputRevision {
+	var revisions []runtimecontract.RuntimeValidationPriorInputRevision
+	for _, g := range a.SemanticPlanning.AllHistory() {
+		if g.Reason != runtimecontract.RuntimeSemanticPlanningRetirementInputRevision {
+			continue
+		}
+		if before != nil && g.Snapshot.FailureInputReview != nil &&
+			g.Snapshot.FailureInputReview.SubjectHash == before.SubjectHash &&
+			g.Snapshot.FailureInputReview.EvidenceHash == before.EvidenceHash &&
+			g.Snapshot.FailureInputReview.FailureFingerprint == before.FailureFingerprint &&
+			g.Snapshot.FailureInputReview.Feedback.ManifestHash == before.Feedback.ManifestHash {
+			break
+		}
+		rev, err := runtimecontract.CompileRuntimeValidationInputRevisionGeneration(g)
+		if err != nil || rev == nil || rev.Binding.CoverageWorkItemID != cwi || len(rev.InputTargetRefs) == 0 {
+			continue
+		}
+		reason := ""
+		if o := rev.OwnerObservation; o != nil {
+			for _, surface := range o.Catalog.ValidationSurfaces {
+				for _, u := range surface.ProofRequirementUnavailabilities {
+					if u.Requirement.Hash == rev.Binding.RequirementHash && u.OriginalDiagnostic != nil {
+						reason = strings.TrimSpace(u.OriginalDiagnostic.OriginalMessage)
+						if reason == "" {
+							reason = strings.TrimSpace(u.OriginalDiagnostic.OriginalCode)
+						}
+						break
+					}
+				}
+				if reason != "" {
+					break
+				}
+			}
+		}
+		if reason == "" {
+			for _, check := range rev.Report.Checks {
+				if check.Conclusion == runtimecontract.RuntimeValidationInputConflict && strings.TrimSpace(check.Reason) != "" {
+					reason = strings.TrimSpace(check.Reason)
+					break
+				}
+			}
+		}
+		if reason == "" {
+			for _, src := range rev.Report.DiagnosticSources {
+				if src.Conclusion == runtimecontract.RuntimeValidationInputConflict && strings.TrimSpace(src.Reason) != "" {
+					reason = strings.TrimSpace(src.Reason)
+					break
+				}
+			}
+		}
+		if reason == "" {
+			reason = "prior input conflict revision"
+		}
+		if len(reason) > 512 {
+			// Trim cleanly on UTF-8 rune boundary.
+			for len(reason) > 512 {
+				_, size := utf8.DecodeLastRuneInString(reason)
+				if size <= 0 {
+					break
+				}
+				reason = reason[:len(reason)-size]
+			}
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				reason = "prior input conflict revision"
+			}
+		}
+		if !utf8.ValidString(reason) {
+			reason = "prior input conflict revision"
+		}
+		targets := rev.TargetRefs()
+		slices.Sort(targets)
+		targets = slices.Compact(targets)
+		if len(targets) == 0 {
+			continue
+		}
+		revisions = append(revisions, runtimecontract.RuntimeValidationPriorInputRevision{
+			TargetRefs: targets,
+			Reason:     reason,
+		})
+	}
+	if len(revisions) == 0 {
+		return nil
+	}
+	if len(revisions) > runtimecontract.RuntimeValidationPriorInputRevisionsMaxCount {
+		revisions = revisions[len(revisions)-runtimecontract.RuntimeValidationPriorInputRevisionsMaxCount:]
+	}
+	return revisions
 }

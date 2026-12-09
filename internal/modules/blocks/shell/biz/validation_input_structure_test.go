@@ -182,11 +182,11 @@ func TestNeighborPostimageRepairsOnlyExactObservedMethod(t *testing.T) {
 	}
 	root := t.TempDir()
 	current := shellValidationNativeCheckTargetRef(requirement, checks...)
-	neighbor := "historical_test.go"
-	original := "package fixture\nimport(\"os\";\"testing\")\nfunc TestOriginal(t *testing.T){_,err:=os.Executable();if err!=nil{t.Fatal(err)}}\n"
-	repaired := "package fixture\nimport \"testing\"\nfunc TestOriginal(t *testing.T){t.Fatal(\"original criterion\")}\n"
+	neighbor := filepath.ToSlash(filepath.Join(filepath.Dir(current), "helper_test.go"))
+	original := "package checks\nimport(\"os\";\"testing\")\nfunc TestOriginal(t *testing.T){_,err:=os.Executable();if err!=nil{t.Fatal(err)}}\n"
+	repaired := "package checks\nimport \"testing\"\nfunc TestOriginal(t *testing.T){t.Fatal(\"original criterion\")}\n"
 	writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
-	writeNativeStructureSource(t, root, current, conjunctiveSourceInput(checks, "", "")+"func init(){}\n")
+	writeNativeStructureSource(t, root, current, conjunctiveSourceInput(checks, "", ""))
 	writeNativeStructureSource(t, root, neighbor, original)
 	binding := shellTestWorkspaceManifestBinding("neighbor", []string{"go.mod", current, neighbor})
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, binding, "tree", root)
@@ -227,14 +227,15 @@ func TestNeighborPostimageRepairsOnlyExactObservedMethod(t *testing.T) {
 	if err != nil || invalid.Code != "native_check_unmanaged_self_execution" {
 		t.Fatalf("unrepaired method admitted: %+v %v", invalid, err)
 	}
-	// Fresh owner observation still reports the independent current-package defect.
+	// Writing repaired helper leaves any concurrent defect in current package observable.
 	writeNativeStructureSource(t, root, neighbor, repaired)
+	writeNativeStructureSource(t, root, current, conjunctiveSourceInput(checks, "", "")+"func init(){}\n")
 	if got := inspectShellNativeValidationChecks(root, binding.Manifest.TargetRefs, checks); got.Code != "native_check_versioned_contract_invalid" {
 		t.Fatalf("other defect disappeared: %+v", got)
 	}
 }
 
-func shellFailedSourcePostimageRevision(t *testing.T, extraFailedTarget, extraFailedContent string) (*rc.RuntimeValidationInputRevision, string) {
+func shellProjectSurfaceAndRevision(t *testing.T, extraTarget, extraContent string) (*rc.RuntimeValidationInputRevision, rc.RuntimeValidationSurface, string) {
 	t.Helper()
 	recipe, requirement, _ := conjunctiveSourceRequirement(t)
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
@@ -250,16 +251,17 @@ func shellFailedSourcePostimageRevision(t *testing.T, extraFailedTarget, extraFa
 	writeNativeStructureSource(t, root, current, conjunctiveSourceInput(checks, "", ""))
 	writeNativeStructureSource(t, root, lintTarget, lintBody)
 	refs := []string{"go.mod", current, lintTarget}
-	if extraFailedTarget != "" {
-		writeNativeStructureSource(t, root, extraFailedTarget, extraFailedContent)
-		refs = append(refs, extraFailedTarget)
+	if extraTarget != "" {
+		writeNativeStructureSource(t, root, extraTarget, extraContent)
+		refs = append(refs, extraTarget)
 	}
 	manifest := shellTestWorkspaceManifestBinding("failed-source-postimage", refs)
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, manifest, "tree", root)
 	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
 		t.Fatalf("expected 1 ready binding, got %+v", surfaces)
 	}
-	binding := surfaces[0].ProofRequirementBindings[0].Normalized()
+	surface := surfaces[0]
+	binding := surface.ProofRequirementBindings[0].Normalized()
 	var diagnosticReviews []rc.RuntimeValidationDiagnosticSourceReview
 	for _, src := range binding.InputReview.DiagnosticSources {
 		diagnosticReviews = append(diagnosticReviews, rc.RuntimeValidationDiagnosticSourceReview{
@@ -269,44 +271,23 @@ func shellFailedSourcePostimageRevision(t *testing.T, extraFailedTarget, extraFa
 			InputTargetRefs: []string{src.InputTargetRef},
 		})
 	}
-	depRefs := []string{lintTarget}
-	failedInputs := []rc.RuntimeValidationInputReviewFile{{
-		TargetRef:   lintTarget,
-		Content:     lintBody,
-		ContentHash: rc.RuntimeValidationInputContentHash(lintBody),
-	}}
-	inputTargets := []string{current, lintTarget}
-	if extraFailedTarget != "" {
-		depRefs = append(depRefs, extraFailedTarget)
-		failedInputs = append(failedInputs, rc.RuntimeValidationInputReviewFile{
-			TargetRef:   extraFailedTarget,
-			Content:     extraFailedContent,
-			ContentHash: rc.RuntimeValidationInputContentHash(extraFailedContent),
-		})
-		inputTargets = append(inputTargets, extraFailedTarget)
-	}
-	slices.Sort(depRefs)
-	slices.Sort(inputTargets)
 	var checkReviews []rc.RuntimeValidationInputCheckReview
 	for i, ref := range binding.RequiredCheckRefs {
 		conclusion := rc.RuntimeValidationInputConsistent
 		finding := rc.RuntimeValidationInputCovered
-		var deps []string
 		if i == 0 {
 			conclusion = rc.RuntimeValidationInputConflict
 			finding = rc.RuntimeValidationInputConflicting
-			deps = depRefs
 		}
 		checkReviews = append(checkReviews, rc.RuntimeValidationInputCheckReview{
-			RequiredCheckRef:     ref,
-			Conclusion:           conclusion,
-			Reason:               "lint check rejects valid deliverable",
-			InputTargetRefs:      []string{current},
-			DependencyTargetRefs: deps,
+			RequiredCheckRef: ref,
+			Conclusion:       conclusion,
+			Reason:           "protected validation input conflict",
+			InputTargetRefs:  []string{current},
 			Obligations: []rc.RuntimeValidationInputObligationReview{{
 				CriterionText:   fmt.Sprintf("criterion-%d", i),
 				Finding:         finding,
-				Reason:          "conflict cites project test",
+				Reason:          "conflict in current validation input",
 				InputTargetRefs: []string{current},
 			}},
 		})
@@ -324,22 +305,29 @@ func shellFailedSourcePostimageRevision(t *testing.T, extraFailedTarget, extraFa
 		SourceLogicalRequestID: "req-1",
 		SourceDocumentHash:     "doc-1",
 		OwnerModuleID:          rc.RuntimeModuleFile,
-		InputTargetRefs:        inputTargets,
+		InputTargetRefs:        []string{current},
 		Binding:                binding,
 		Recipe:                 binding.InputReview.Recipe,
 		Report:                 report,
-		FailedSourceInputs:     failedInputs,
 	}
 	if err := revision.Validate(); err != nil {
-		t.Fatalf("failed-source revision invalid: %v", err)
+		t.Fatalf("revision invalid: %v", err)
 	}
-	return revision, current
+	return revision, surface, current
 }
 
-func TestFailedSourceInputPostimagePreservesProjectTestContractAndIsolatesWorkorchValidation(t *testing.T) {
-	lintTarget := "delivery/lint_test.go"
-	lintOrig := "package delivery\nimport \"testing\"\nfunc TestLint(t *testing.T){if true{t.Fatal(\"stale lint check\")}}\n"
-	revision, current := shellFailedSourcePostimageRevision(t, "", "")
+func TestProjectTestDeliverableNotInProtectedSurfaceAndWorkorchValidationIsolated(t *testing.T) {
+	otherHarness := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
+	otherBody := "package project_test\nimport \"testing\"\nfunc TestOther(t *testing.T){t.Fatal(\"other\")}\n"
+	revision, surface, current := shellProjectSurfaceAndRevision(t, otherHarness, otherBody)
+
+	// Deliverable *_test.go must NOT enter surface.InputTargetRefs; only workorch_validation/ inputs are write-protected.
+	if slices.Contains(surface.InputTargetRefs, "delivery/lint_test.go") {
+		t.Fatalf("deliverable *_test.go unexpectedly added to protected InputTargetRefs: %v", surface.InputTargetRefs)
+	}
+	if !slices.Contains(surface.InputTargetRefs, current) || !slices.Contains(surface.InputTargetRefs, otherHarness) {
+		t.Fatalf("workorch_validation/ harness missing from protected InputTargetRefs: %v", surface.InputTargetRefs)
+	}
 
 	makeReq := func(rev *rc.RuntimeValidationInputRevision, target, before, after string) rc.RuntimeValidationInputStructureRequest {
 		post := rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: after, ContentHash: rc.RuntimeValidationInputContentHash(after)}
@@ -351,72 +339,7 @@ func TestFailedSourceInputPostimagePreservesProjectTestContractAndIsolatesWorkor
 		return req
 	}
 
-	t.Run("valid project test postimage accepted", func(t *testing.T) {
-		good := "package delivery\nimport \"testing\"\nfunc TestLint(t *testing.T){if 1+1!=2{t.Fatal(\"real lint failure\")}}\n"
-		obs, err := inspectShellValidationInputPostimage(makeReq(revision, lintTarget, lintOrig, good))
-		if err != nil || obs.Code != "" {
-			t.Fatalf("valid project test edit rejected: obs=%+v err=%v", obs, err)
-		}
-	})
-
-	for _, tc := range []struct {
-		name, body, wantCode, wantCheck string
-	}{
-		{
-			name:      "deleted or renamed TestLint rejected",
-			body:      "package delivery\nimport \"testing\"\nfunc TestRenamed(t *testing.T){t.Fatal(\"ok\")}\n",
-			wantCode:  "native_check_missing",
-			wantCheck: "TestLint",
-		},
-		{
-			name:      "duplicated TestLint rejected",
-			body:      "package delivery\nimport \"testing\"\nfunc TestLint(t *testing.T){t.Fatal(\"a\")}\nfunc TestLint(t *testing.T){t.Fatal(\"b\")}\n",
-			wantCode:  "native_check_ambiguous",
-			wantCheck: "TestLint",
-		},
-		{
-			name:      "broken signature rejected",
-			body:      "package delivery\nfunc TestLint(){}\n",
-			wantCode:  "native_check_signature_invalid",
-			wantCheck: "TestLint",
-		},
-		{
-			name:      "hollowed assertion body rejected",
-			body:      "package delivery\nimport \"testing\"\nfunc TestLint(t *testing.T){ _ = t }\n",
-			wantCode:  "native_check_assertion_unresolved",
-			wantCheck: "TestLint",
-		},
-		{
-			name:     "package rename rejected",
-			body:     "package other\nimport \"testing\"\nfunc TestLint(t *testing.T){t.Fatal(\"ok\")}\n",
-			wantCode: "native_check_versioned_contract_invalid",
-		},
-		{
-			name:     "os.Executable rejected",
-			body:     "package delivery\nimport (\"os\";\"testing\")\nfunc TestLint(t *testing.T){if _,err:=os.Executable();err!=nil{t.Fatal(err)}}\n",
-			wantCode: "native_check_unmanaged_self_execution",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			obs, err := inspectShellValidationInputPostimage(makeReq(revision, lintTarget, lintOrig, tc.body))
-			if err != nil || obs.Code != tc.wantCode || obs.CheckRef != tc.wantCheck {
-				t.Fatalf("got code=%q check=%q err=%v, want code=%q check=%q", obs.Code, obs.CheckRef, err, tc.wantCode, tc.wantCheck)
-			}
-		})
-	}
-
-	t.Run("cross-CWI workorch_validation target rejected", func(t *testing.T) {
-		otherHarness := "workorch_validation/project/2d63f640cf1d727b6bceef65dab88c74e2cb579c53f3ca7189917f62b3f8f572/input_test.go"
-		otherBody := "package project_test\nimport \"testing\"\nfunc TestOther(t *testing.T){t.Fatal(\"other\")}\n"
-		otherRev, _ := shellFailedSourcePostimageRevision(t, otherHarness, otherBody)
-		goodEdit := "package project_test\nimport \"testing\"\nfunc TestOther(t *testing.T){t.Fatal(\"edited\")}\n"
-		obs, err := inspectShellValidationInputPostimage(makeReq(otherRev, otherHarness, otherBody, goodEdit))
-		if err != nil || obs.Code != "native_check_source_out_of_scope" {
-			t.Fatalf("cross-CWI workorch_validation target not rejected: obs=%+v err=%v", obs, err)
-		}
-	})
-
-	t.Run("current CWI package file edit allowed alongside FailedSourceInputs", func(t *testing.T) {
+	t.Run("current CWI package file edit preserves checks and blocks init", func(t *testing.T) {
 		var currentBefore string
 		for _, f := range revision.Binding.InputReview.Files {
 			if f.TargetRef == current {
@@ -426,12 +349,26 @@ func TestFailedSourceInputPostimagePreservesProjectTestContractAndIsolatesWorkor
 		currentAfter := currentBefore + "\nfunc TestAdditive(t *testing.T){t.Fatal(\"additive\")}\n"
 		obs, err := inspectShellValidationInputPostimage(makeReq(revision, current, currentBefore, currentAfter))
 		if err != nil || obs.Code != "" {
-			t.Fatalf("editing current CWI package alongside FailedSourceInputs rejected: obs=%+v err=%v", obs, err)
+			t.Fatalf("editing current CWI package rejected: obs=%+v err=%v", obs, err)
 		}
 		badAfter := currentBefore + "\nfunc init(){}\n"
 		badObs, err := inspectShellValidationInputPostimage(makeReq(revision, current, currentBefore, badAfter))
 		if err != nil || badObs.Code != "native_check_versioned_contract_invalid" {
-			t.Fatalf("forbidden init in current CWI not caught alongside FailedSourceInputs: obs=%+v err=%v", badObs, err)
+			t.Fatalf("forbidden init in current CWI not caught: obs=%+v err=%v", badObs, err)
+		}
+	})
+
+	t.Run("cross-CWI workorch_validation target stays isolated from revision and postimage", func(t *testing.T) {
+		if revision.TargetsInput([]string{otherHarness}) {
+			t.Fatalf("cross-CWI workorch_validation target entered InputRevision targets: %v", revision.InputTargetRefs)
+		}
+		post := rc.RuntimeValidationInputReviewFile{TargetRef: otherHarness, Content: otherBody + "// edit\n"}
+		post.ContentHash = rc.RuntimeValidationInputContentHash(post.Content)
+		proof := rc.RuntimeOperationReplayProof{OwnerModuleID: rc.RuntimeModuleFile, OperationID: "edit", TargetRefs: []string{otherHarness}, BeforeHash: rc.RuntimeValidationInputContentHash(otherBody), AfterHash: post.ContentHash, AdmissibilitySnapshotID: "file-catalog", AcquisitionBinding: "file-acquisition"}
+		req := rc.RuntimeInputStructureRequest(string(revision.WorkspaceID), string(revision.RunID), rc.AuthorityTransaction{AuthoritySnapshotID: "authority"}, "manifest", rc.RuntimeOperation{ID: "edit", Kind: rc.StepKindFileEdit, TargetRefs: []string{otherHarness}}, revision, proof, post)
+		obs, err := inspectShellValidationInputPostimage(req)
+		if err == nil && obs.Code == "" {
+			t.Fatalf("cross-CWI workorch_validation target unexpectedly admitted: obs=%+v", obs)
 		}
 	})
 }

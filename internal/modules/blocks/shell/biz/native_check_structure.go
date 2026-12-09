@@ -110,10 +110,10 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 	fileCount, sourceBytes := 0, int64(0)
 	for _, ref := range normalizeShellStrings(targetRefs) {
 		outsideSubject := isolatedPackage != "" && !strings.HasPrefix(ref, isolatedPackage+"/")
-		// Project methods execute project-owned tests too, excluding other CWIs'
-		// and orphaned workorch_validation/ harnesses from this CWI's sandbox
-		// and readiness inventory. Cross-CWI regressions use SM-2 reopen.
-		if outsideSubject && (!shellProjectObservationProtocol(attestations[0].ObservationProtocolRef) || strings.HasPrefix(ref, "workorch_validation/") || !strings.HasSuffix(ref, "_test.go")) {
+		// Deliverable *_test.go are ordinary writable deliverables, while
+		// other CWIs' and orphaned workorch_validation/ harnesses stay isolated
+		// from this CWI's readiness inventory and structural maintenance.
+		if outsideSubject {
 			continue
 		}
 		if !strings.HasSuffix(ref, ".go") || managedValidationSandboxPathExcluded(ref) {
@@ -140,12 +140,6 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 			// Compilation has its own owner diagnostic. Do not infer a native
 			// declaration from a partial AST or export raw parser text.
 			invalidSources = append(invalidSources, ref)
-			continue
-		}
-		if outsideSubject {
-			if code := shellProjectInputMethodCode(ref, file); code != "" {
-				return shellNativeCheckInspection{Code: code, TargetRefs: []string{ref}}
-			}
 			continue
 		}
 		for _, check := range attestations {

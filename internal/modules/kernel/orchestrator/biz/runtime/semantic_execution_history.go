@@ -72,6 +72,8 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 	type pendingValidation struct {
 		obsIndex int
 		raw      *runtimecontract.RuntimeValidationObservation
+		feedback *runtimecontract.RuntimeFeedback
+		owner    string
 	}
 	var validations []pendingValidation
 	latestValidationSeq := make(map[common.CoverageWorkItemID]int)
@@ -103,7 +105,12 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 			}
 		}
 		if receipt.Evidence.Validation != nil {
-			validations = append(validations, pendingValidation{obsIndex: len(observations), raw: receipt.Evidence.Validation})
+			validations = append(validations, pendingValidation{
+				obsIndex: len(observations),
+				raw:      receipt.Evidence.Validation,
+				feedback: receipt.Feedback,
+				owner:    descriptor.OwnerModuleID,
+			})
 		}
 		observations = append(observations, runtimecontract.RuntimeSemanticReceiptObservation{
 			ReceiptSequence: seq, DispatchID: s.dispatch.ID, OperationID: s.operation.ID, OperationKind: s.operation.Kind, OwnerModuleID: descriptor.OwnerModuleID,
@@ -126,6 +133,11 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 			obs.Validation = runtimecontract.ProjectRuntimeValidationExecutionFeedback(pv.raw)
 		} else {
 			obs.ValidationSummary = runtimecontract.ProjectRuntimeSemanticValidationReceiptSummary(pv.raw)
+			diag, diagErr := runtimecontract.ProjectRuntimeSemanticExecutionDiagnosticSummary(pv.feedback, pv.owner)
+			if diagErr != nil {
+				return invalid, diagErr
+			}
+			obs.Diagnostic = diag
 		}
 	}
 	return runtimecontract.BuildRuntimeSemanticExecutionHistory(c, m, len(a.OperationReceipts), observations)

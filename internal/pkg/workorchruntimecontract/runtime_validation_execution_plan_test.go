@@ -39,6 +39,7 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 		BehaviorCoverageObservation: RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 		ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+		WorkspaceMutation:           RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 	}
 	withEnv.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*withEnv.InputReview, withEnv)
 	if withEnv.InputReview.Hash == baseHash {
@@ -57,7 +58,7 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 	if withEnv.InputReview.ExecutionPlan.ExecutionEnvironment.UnprivilegedUserNamespace != RuntimeValidationUserNamespaceRestricted {
 		t.Fatal("ExecutionPlan.Clone aliased ExecutionEnvironment")
 	}
-	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation", "env-privilege", "env-userns", "env-vcs", "env-nested", "env-coverage", "env-process-env", "env-process-env-empty", "env-external-scope", "env-external-scope-empty"} {
+	for _, arm := range []string{"timeout", "unbound-deadline", "missing-check", "unknown-check", "duplicate-stage", "weaken-stage", "command", "instrumentation", "env-privilege", "env-userns", "env-vcs", "env-nested", "env-coverage", "env-process-env", "env-process-env-empty", "env-external-scope", "env-external-scope-empty", "env-workspace-mutation", "env-workspace-mutation-empty"} {
 		t.Run(arm, func(t *testing.T) {
 			v := b.Clone()
 			if strings.HasPrefix(arm, "env-") {
@@ -99,6 +100,10 @@ func TestExecutionPlanBindsMethodDeadlineChecksAndFrozenSubject(t *testing.T) {
 				p.ExecutionEnvironment.ExternalExecutionScope = "bogus"
 			case "env-external-scope-empty":
 				p.ExecutionEnvironment.ExternalExecutionScope = ""
+			case "env-workspace-mutation":
+				p.ExecutionEnvironment.WorkspaceMutation = "bogus"
+			case "env-workspace-mutation-empty":
+				p.ExecutionEnvironment.WorkspaceMutation = ""
 			}
 			if v.InputReview.ValidateAgainstBinding(v) == nil {
 				t.Fatal("changed method retained original subject identity")

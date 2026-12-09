@@ -123,6 +123,7 @@ func runtimeValidationFailureSameCauseRepeatCount(
 	if currentFP == "" {
 		return 0
 	}
+	currentStructuralFP := runtimecontract.RuntimeValidationFailureStructuralFingerprint(currentFact, currentDiagnostic, bindings...)
 	coverageIDs := runtimeEvidenceFactCoverageIDs(currentFact, bindings)
 	if len(coverageIDs) == 0 {
 		return 0
@@ -154,7 +155,9 @@ func runtimeValidationFailureSameCauseRepeatCount(
 		if resolvedAt != "" && !runtimecontract.EvidenceRevisionAfter(fact.Revision, resolvedAt) {
 			continue
 		}
-		if runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, runtimeValidationFailureReceiptDiagnostic(aggregate, fact), bindings...) == currentFP {
+		prevDiag := runtimeValidationFailureReceiptDiagnostic(aggregate, fact)
+		prevFP := runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, prevDiag, bindings...)
+		if prevFP == currentFP || (currentStructuralFP != "" && runtimecontract.RuntimeValidationFailureStructuralFingerprint(fact, prevDiag, bindings...) == currentStructuralFP) {
 			seen[string(fact.ID)] = struct{}{}
 		}
 	}

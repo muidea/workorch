@@ -120,7 +120,7 @@ func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T
 			t.Fatalf("read %s: %v", path, err)
 		}
 		content := string(raw)
-		for _, want := range []string{"-buildvcs=false", "vcsMetadata", "nestedCommandScope", "workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only"} {
+		for _, want := range []string{"-buildvcs=false", "vcsMetadata", "nestedCommandScope", "workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only", "workspaceMutation=read_only_ephemeral_copy", "gofmt -d"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("%s missing %q topology/environment guidance", path, want)
 			}
@@ -131,7 +131,7 @@ func TestSoftwareDevSoulsGuideExecutionTopologyAndEnvironmentBounds(t *testing.T
 		t.Fatal(err)
 	}
 	valContent := string(valRaw)
-	for _, want := range []string{"workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only", "逐条派生", "模板聚合"} {
+	for _, want := range []string{"workorch_validation/", "processEnvironment", "externalExecutionScope", "sanitized_allowlist_ephemeral_home", "local_workspace_only", "workspaceMutation=read_only_ephemeral_copy", "gofmt -d", "逐条派生", "模板聚合"} {
 		if !strings.Contains(valContent, want) {
 			t.Fatalf("software-dev validation soul missing %q boundary guidance", want)
 		}

@@ -54,8 +54,13 @@ func assertRuntimeCacheLayoutOperations(t *testing.T, input llmmodels.RuntimeCan
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("v4 lost or changed authority, constraint, source body or binding")
 	}
-	if !strings.HasPrefix(modern.PromptContext.Sections[4].Content, `{"context":`) {
-		t.Fatal("volatile decision precedes reusable context")
+	if !strings.HasPrefix(modern.PromptContext.Sections[4].Content, `{"outputContract":`) {
+		t.Fatal("static outputContract does not lead C3.runtime-authority")
+	}
+	idxCtx := strings.Index(modern.PromptContext.Sections[4].Content, `,"context":`)
+	idxDec := strings.Index(modern.PromptContext.Sections[4].Content, `,"decision":`)
+	if idxCtx <= 0 || idxDec <= idxCtx {
+		t.Fatalf("volatile decision precedes reusable context: ctx=%d dec=%d", idxCtx, idxDec)
 	}
 	for _, i := range []int{0, 1, 2, 3, 5, 6} {
 		if modern.PromptContext.Sections[i].Content != old.PromptContext.Sections[i].Content {
@@ -321,8 +326,8 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 	idxProofObl := bytes.Index(laidOut, []byte(`"proofObligations":`))
 	idxFileContent := bytes.Index(laidOut, []byte(`"content":"package p\nfunc F() {}\n"`))
 	idxReqCov := bytes.Index(laidOut, []byte(`"requiredCoverage":`))
-	if !(idxManifest > 0 && idxManifest < idxRule && idxRule < idxPlanStep && idxPlanStep < idxOutputInstr && idxOutputInstr < idxSchema) {
-		t.Fatalf("unexpected semantic-authority top key order: manifest=%d rule=%d step=%d instr=%d schema=%d", idxManifest, idxRule, idxPlanStep, idxOutputInstr, idxSchema)
+	if !(idxRule > 0 && idxRule < idxManifest && idxManifest < idxPlanStep && idxPlanStep < idxOutputInstr && idxOutputInstr < idxSchema) {
+		t.Fatalf("unexpected semantic-authority top key order: rule=%d manifest=%d step=%d instr=%d schema=%d", idxRule, idxManifest, idxPlanStep, idxOutputInstr, idxSchema)
 	}
 	if !(idxOwnerCatalogs > idxManifest && idxOwnerCatalogs < idxVGC && idxVGC < idxCoverageItems && idxCoverageItems < idxFailureSubj && idxFailureSubj < idxManifestHash && idxManifestHash < idxProofObl) {
 		t.Fatalf("unexpected semantic manifest key order: cats=%d vgc=%d cov=%d subj=%d hash=%d obl=%d", idxOwnerCatalogs, idxVGC, idxCoverageItems, idxFailureSubj, idxManifestHash, idxProofObl)
@@ -359,7 +364,7 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 }
 
 func TestCacheLayoutP15OperationsContextPlacesVGCBeforeIntentAndResources(t *testing.T) {
-	baseShared := []byte(`{"changeReview":{"changeReviewValueRefs":[{"change":0}],"changes":[{"targetRef":"main.go"}],"definitionRevision":"def-1","workspaceId":"ws-1","runId":"run-1","current":[{"content":"current body","targetRef":"main.go"}]},"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"cat-snap-old","requiredCoverage":["cwi-old"],"validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","context":{"ObservedRevision":"obs-old","Files":[{"contentHash":"fh-old","content":"package main\nfunc main() {}\n","targetRef":"main.go"}]}}],"activation":{"contract":"stable"},"requiredState":"need_state_change","definitionRevision":"def-1","runId":"run-1","workspaceId":"ws-1"}`)
+	baseShared := []byte(`{"changeReview":{"changeReviewValueRefs":[{"change":0}],"changes":[{"targetRef":"main.go","id":"chg-old"}],"definitionRevision":"def-1","workspaceId":"ws-1","runId":"run-1","current":[{"content":"current body","targetRef":"main.go"}]},"activation":{"contract":"stable"},"requiredState":"need_state_change","definitionRevision":"def-1","runId":"run-1","workspaceId":"ws-1"}`)
 
 	laidOutShared, err := cacheLayoutJSON(baseShared, "operations-shared")
 	if err != nil {
@@ -369,40 +374,25 @@ func TestCacheLayoutP15OperationsContextPlacesVGCBeforeIntentAndResources(t *tes
 		t.Fatal("operations-shared layout changed JSON values or encoded length")
 	}
 	idxAct := bytes.Index(laidOutShared, []byte(`"activation":`))
-	idxVGC := bytes.Index(laidOutShared, []byte(`"validationGenerationContexts":`))
 	idxCR := bytes.Index(laidOutShared, []byte(`"changeReview":`))
 	idxCRCurrent := bytes.Index(laidOutShared, []byte(`"current":`))
 	idxCRChanges := bytes.Index(laidOutShared, []byte(`"changes":`))
-	idxFileContent := bytes.Index(laidOutShared, []byte(`"content":"package main\nfunc main() {}\n"`))
-	idxReqCov := bytes.Index(laidOutShared, []byte(`"requiredCoverage":`))
-	if !(idxAct > 0 && idxAct < idxVGC && idxVGC < idxCR) {
-		t.Fatalf("unexpected operations-shared key order: act=%d vgc=%d cr=%d", idxAct, idxVGC, idxCR)
-	}
-	if !(idxFileContent > idxVGC && idxFileContent < idxReqCov && idxCRCurrent > idxCR && idxCRCurrent < idxCRChanges) {
-		t.Fatalf("unexpected VGC/changeReview inner order: vgcFile=%d reqCov=%d cur=%d chg=%d", idxFileContent, idxReqCov, idxCRCurrent, idxCRChanges)
+	if !(idxAct > 0 && idxAct < idxCR && idxCRCurrent > idxCR && idxCRCurrent < idxCRChanges) {
+		t.Fatalf("unexpected operations-shared key order: act=%d cr=%d cur=%d chg=%d", idxAct, idxCR, idxCRCurrent, idxCRChanges)
 	}
 
-	mutatedShared := string(baseShared)
-	for oldVal, newVal := range map[string]string{
-		"cat-snap-old": "cat-snap-new",
-		"cwi-old":      "cwi-new",
-		"req-old":      "req-new",
-		"obs-old":      "obs-new",
-		"fh-old":       "fh-new",
-	} {
-		mutatedShared = strings.ReplaceAll(mutatedShared, oldVal, newVal)
-	}
+	mutatedShared := strings.ReplaceAll(string(baseShared), "chg-old", "chg-new")
 	laidOutMutatedShared, err := cacheLayoutJSON([]byte(mutatedShared), "operations-shared")
 	if err != nil {
 		t.Fatalf("cacheLayoutJSON mutated operations-shared: %v", err)
 	}
 	sharedBytes := sharedCacheBytes(laidOutShared, laidOutMutatedShared)
-	wantStableThrough := idxFileContent + len(`"content":"package main\nfunc main() {}\n"`)
+	wantStableThrough := idxCRCurrent + len(`"current":[{"targetRef":"main.go","content":"current body"}]`)
 	if sharedBytes < wantStableThrough {
 		t.Fatalf("operations-shared prefix diverged at %d, want >= %d", sharedBytes, wantStableThrough)
 	}
 
-	baseAuth := []byte(`{"transaction":{"authoritySnapshotId":"snap-1"},"decision":{"State":"need_state_change"},"outputContract":{"kind":"ops"},"context":{"focus":{"id":"focus-old"},"evidenceRevision":"ev-old","resources":{"budget":"b-old"},"allowedAcceptedEvidenceRefs":["ref-old"],"validationProofPreparations":[{"check":"prep-old"}],"implementationIntent":{"remainingWork":"work-old"},"requiredEvidenceKinds":["state_change"],"requiredEffectScopes":["workspace_durable"]}}`)
+	baseAuth := []byte(`{"transaction":{"authoritySnapshotId":"snap-1"},"decision":{"State":"need_state_change"},"outputContract":{"manifestHash":"mh-1","wireContractHash":"wh-1","state":"need_state_change","schema":{"type":"object"},"forbiddenTopLevelFields":["foo"]},"context":{"focus":{"id":"focus-old"},"evidenceRevision":"ev-old","resources":{"budget":"b-old"},"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"cat-snap-old","requiredCoverage":["cwi-old"],"validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","context":{"ObservedRevision":"obs-old","Files":[{"contentHash":"fh-old","content":"package main\nfunc main() {}\n","targetRef":"main.go"}]}}],"targetSelectionInstruction":"select-target","allowedAcceptedEvidenceRefs":["ref-old"],"validationProofPreparations":[{"check":"prep-old"}],"implementationIntent":{"remainingWork":"work-old"},"requiredEvidenceKinds":["state_change"],"requiredEffectScopes":["workspace_durable"]}}`)
 	laidOutAuth, err := cacheLayoutJSON(baseAuth, "operations")
 	if err != nil {
 		t.Fatalf("cacheLayoutJSON operations: %v", err)
@@ -410,15 +400,28 @@ func TestCacheLayoutP15OperationsContextPlacesVGCBeforeIntentAndResources(t *tes
 	if !reflect.DeepEqual(cacheJSONValue(t, baseAuth), cacheJSONValue(t, laidOutAuth)) || len(laidOutAuth) != len(baseAuth) {
 		t.Fatal("operations layout changed JSON values or encoded length")
 	}
+	idxOutputContract := bytes.Index(laidOutAuth, []byte(`"outputContract":`))
+	idxOutState := bytes.Index(laidOutAuth, []byte(`"state":`))
+	idxOutManifestHash := bytes.Index(laidOutAuth, []byte(`"manifestHash":`))
+	idxContext := bytes.Index(laidOutAuth, []byte(`"context":`))
+	idxDecision := bytes.Index(laidOutAuth, []byte(`"decision":`))
+	idxTx := bytes.Index(laidOutAuth, []byte(`"transaction":`))
+	if !(idxOutputContract > 0 && idxOutputContract < idxOutState && idxOutState < idxOutManifestHash && idxOutManifestHash < idxContext && idxContext < idxDecision && idxDecision < idxTx) {
+		t.Fatalf("unexpected operations top/outputContract order: out=%d state=%d mhash=%d ctx=%d dec=%d tx=%d", idxOutputContract, idxOutState, idxOutManifestHash, idxContext, idxDecision, idxTx)
+	}
 	idxReqScopes := bytes.Index(laidOutAuth, []byte(`"requiredEffectScopes":`))
 	idxReqKinds := bytes.Index(laidOutAuth, []byte(`"requiredEvidenceKinds":`))
 	idxIntent := bytes.Index(laidOutAuth, []byte(`"implementationIntent":`))
 	idxPreps := bytes.Index(laidOutAuth, []byte(`"validationProofPreparations":`))
 	idxAllowedRefs := bytes.Index(laidOutAuth, []byte(`"allowedAcceptedEvidenceRefs":`))
+	idxSelInstr := bytes.Index(laidOutAuth, []byte(`"targetSelectionInstruction":`))
+	idxVGC := bytes.Index(laidOutAuth, []byte(`"validationGenerationContexts":`))
+	idxFileContent := bytes.Index(laidOutAuth, []byte(`"content":"package main\nfunc main() {}\n"`))
+	idxReqCov := bytes.Index(laidOutAuth, []byte(`"requiredCoverage":`))
 	idxResources := bytes.Index(laidOutAuth, []byte(`"resources":`))
 	idxEvRev := bytes.Index(laidOutAuth, []byte(`"evidenceRevision":`))
 	idxFocus := bytes.Index(laidOutAuth, []byte(`"focus":`))
-	if !(idxReqScopes > 0 && idxReqScopes < idxReqKinds && idxReqKinds < idxIntent && idxIntent < idxPreps && idxPreps < idxAllowedRefs && idxAllowedRefs < idxResources && idxResources < idxEvRev && idxEvRev < idxFocus) {
-		t.Fatalf("unexpected operations/context key order: scopes=%d kinds=%d intent=%d preps=%d refs=%d res=%d ev=%d focus=%d", idxReqScopes, idxReqKinds, idxIntent, idxPreps, idxAllowedRefs, idxResources, idxEvRev, idxFocus)
+	if !(idxReqScopes > idxContext && idxReqScopes < idxReqKinds && idxReqKinds < idxIntent && idxIntent < idxPreps && idxPreps < idxAllowedRefs && idxAllowedRefs < idxSelInstr && idxSelInstr < idxVGC && idxVGC < idxFileContent && idxFileContent < idxReqCov && idxReqCov < idxResources && idxResources < idxEvRev && idxEvRev < idxFocus) {
+		t.Fatalf("unexpected operations/context key order: scopes=%d kinds=%d intent=%d preps=%d refs=%d sel=%d vgc=%d file=%d reqCov=%d res=%d ev=%d focus=%d", idxReqScopes, idxReqKinds, idxIntent, idxPreps, idxAllowedRefs, idxSelInstr, idxVGC, idxFileContent, idxReqCov, idxResources, idxEvRev, idxFocus)
 	}
 }

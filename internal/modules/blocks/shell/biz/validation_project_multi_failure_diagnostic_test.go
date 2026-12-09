@@ -42,8 +42,8 @@ func TestProjectMultiFailureSourcePublicationIsExactAndProtectsOriginalTests(t *
 	if binding.Validate() != nil || binding.InputReview.DiagnosticSourceContractRef != runtimecontract.RuntimeValidationDiagnosticSourceReviewV1 {
 		t.Fatal("source publication not version bound")
 	}
-	if !slices.Contains(surfaces[0].InputTargetRefs, "delivery/production_test.go") || slices.Contains(surfaces[0].InputTargetRefs, "delivery/value.go") {
-		t.Fatal("original test protection or implementation role lost")
+	if slices.Contains(surfaces[0].InputTargetRefs, "delivery/production_test.go") || slices.Contains(surfaces[0].InputTargetRefs, "delivery/value.go") || !slices.Contains(surfaces[0].InputTargetRefs, target) {
+		t.Fatal("workorch_validation protection or deliverable role lost")
 	}
 	for _, file := range binding.InputReview.Files {
 		if file.TargetRef == "delivery/value.go" {

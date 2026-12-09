@@ -23,6 +23,7 @@ const (
 	RuntimeValidationProcessEnvironmentSanitizedEphemeralHome = "sanitized_allowlist_ephemeral_home"
 	RuntimeValidationProcessEnvironmentInheritedHost          = "inherited_host"
 	RuntimeValidationExternalExecutionLocalWorkspaceOnly      = "local_workspace_only"
+	RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy   = "read_only_ephemeral_copy"
 )
 
 // RuntimeValidationExecutionEnvironment records the validation owner's observed
@@ -40,6 +41,7 @@ type RuntimeValidationExecutionEnvironment struct {
 	BehaviorCoverageObservation string `json:",omitempty"`
 	ProcessEnvironment          string `json:",omitempty"`
 	ExternalExecutionScope      string `json:",omitempty"`
+	WorkspaceMutation           string `json:",omitempty"`
 }
 
 func (e *RuntimeValidationExecutionEnvironment) Clone() *RuntimeValidationExecutionEnvironment {
@@ -91,9 +93,14 @@ func (e RuntimeValidationExecutionEnvironment) Validate() error {
 	}
 	switch e.ExternalExecutionScope {
 	case RuntimeValidationExternalExecutionLocalWorkspaceOnly:
-		return nil
 	default:
 		return fmt.Errorf("validation execution environment has unsupported external execution scope")
+	}
+	switch e.WorkspaceMutation {
+	case RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy:
+		return nil
+	default:
+		return fmt.Errorf("validation execution environment has unsupported workspace mutation mode")
 	}
 }
 

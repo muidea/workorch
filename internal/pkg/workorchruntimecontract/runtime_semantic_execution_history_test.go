@@ -228,4 +228,33 @@ func TestSemanticExecutionHistoryVisibleLatestValidationAndSummaryBoundaries(t *
 	if err != nil || ph.Validate(purposeCtx, purposeManifest) != nil {
 		t.Fatalf("purpose choice visible CWI validation failed: %v", err)
 	}
+
+	// FailureInputReview excludes ExecutionHistory (returns zero and rejects injected history).
+	firManifest := m.Clone()
+	firManifest.FailureInputReview = &RuntimeValidationFailureInputReview{SubjectHash: "subj-1"}
+	if RuntimeSemanticExecutionHistoryApplicable(c, firManifest) {
+		t.Fatal("FailureInputReview must not be applicable to ExecutionHistory")
+	}
+	firH, err := BuildRuntimeSemanticExecutionHistory(c, firManifest, 0, nil)
+	if err != nil || !reflect.DeepEqual(firH, RuntimeSemanticExecutionHistory{}) {
+		t.Fatalf("expected zero history for FailureInputReview, got %+v err=%v", firH, err)
+	}
+	if h.Validate(c, firManifest) == nil {
+		t.Fatal("FailureInputReview accepted non-empty ExecutionHistory")
+	}
+
+	// Superseded validation receipt retaining FailureLocations must be rejected.
+	withLocs := h.Clone()
+	withLocs.Receipts[1].Diagnostic = &RuntimeSemanticExecutionDiagnostic{
+		FeedbackHash: "fb-1", OwnerModuleID: RuntimeModuleFile,
+		OriginalClass: "execution_failure", OriginalCode: "test_failed", Signature: "sig-1", SummaryOnly: true,
+		ValidationDiagnostic: &RuntimeValidationDiagnosticFeedback{
+			Class: ValidationDiagnosticTestFailed, OwnerCode: "test_failed", CommandKind: "go", ReportedExitCode: 1,
+			FailureLocations: []RuntimeValidationFailureLocation{{TargetRef: "a.go", Line: 10, Message: "multi-kb output"}},
+		},
+	}
+	withLocs.Hash = StableRuntimeSemanticExecutionHistoryHash(withLocs)
+	if withLocs.Validate(c, m) == nil {
+		t.Fatal("superseded validation receipt with raw FailureLocations was accepted")
+	}
 }

@@ -109,16 +109,17 @@ type RuntimeImplementationWorkRound struct {
 // consumer must seal it through the semantic proposal/owner feasibility private
 // transaction and copy its hash into the candidate manifest and dispatch.
 type RuntimeImplementationWorkingBinding struct {
-	IntentBinding        *RuntimeImplementationWorkIntentBinding
-	InputRevision        *RuntimeValidationInputRevision `json:",omitempty"`
-	SemanticGenerationID string
-	BindingGeneration    uint64
-	SemanticManifestHash string
-	LogicalRequestID     string
-	Proposals            []RuntimeSemanticProofProposal
-	Feasibilities        []RuntimeSemanticProofFeasibility
-	OwnerCatalog         RuntimeOperationAdmissibility
-	CatalogObservation   RuntimePrerequisiteObservation
+	IntentBinding                 *RuntimeImplementationWorkIntentBinding
+	InputRevision                 *RuntimeValidationInputRevision         `json:",omitempty"`
+	RejectedInputRevisionContents []RuntimeValidationInputRejectedContent `json:",omitempty"`
+	SemanticGenerationID          string
+	BindingGeneration             uint64
+	SemanticManifestHash          string
+	LogicalRequestID              string
+	Proposals                     []RuntimeSemanticProofProposal
+	Feasibilities                 []RuntimeSemanticProofFeasibility
+	OwnerCatalog                  RuntimeOperationAdmissibility
+	CatalogObservation            RuntimePrerequisiteObservation
 	// These complete owner preimages only protect input targets. They never
 	// add selectable operations or replace the working resource owner's scope.
 	MutationInputCatalogs []RuntimeOperationAdmissibility
@@ -176,6 +177,7 @@ func (r RuntimeImplementationWorkRound) Clone() RuntimeImplementationWorkRound {
 func (b RuntimeImplementationWorkingBinding) Clone() RuntimeImplementationWorkingBinding {
 	b.IntentBinding = b.IntentBinding.Clone()
 	b.InputRevision = b.InputRevision.Clone()
+	b.RejectedInputRevisionContents = slices.Clone(b.RejectedInputRevisionContents)
 	b.Proposals = cloneRuntimeStateRawSlice(b.Proposals, genCloneRuntimeSemanticProofProposal)
 	b.Feasibilities = cloneRuntimeStateRawSlice(b.Feasibilities, genCloneRuntimeSemanticProofFeasibility)
 	b.OwnerCatalog = b.OwnerCatalog.Clone()
@@ -357,6 +359,19 @@ func (b RuntimeImplementationWorkingBinding) validateForRoundInSemanticSession(r
 	}
 	if !reflect.DeepEqual(b.InputRevision, r.ScopeRequest.InputRevision) {
 		return fmt.Errorf("working revision differs from original scope")
+	}
+	if b.InputRevision == nil && len(b.RejectedInputRevisionContents) != 0 {
+		return fmt.Errorf("rejected input revision contents require active input revision")
+	}
+	if len(b.RejectedInputRevisionContents) != 0 {
+		if !slices.Equal(b.RejectedInputRevisionContents, NormalizeRuntimeValidationInputRejectedContents(b.RejectedInputRevisionContents)) {
+			return fmt.Errorf("rejected input revision contents are not canonical")
+		}
+		for _, rejected := range b.RejectedInputRevisionContents {
+			if !slices.Contains(b.InputRevision.InputTargetRefs, rejected.TargetRef) {
+				return fmt.Errorf("rejected input revision content escapes active input revision targets")
+			}
+		}
 	}
 	excluded := runtimeWorkInputExclusions(catalog.OwnerModuleID, b.MutationInputCatalogs, b.InputRevision)
 	if !reflect.DeepEqual(excluded, b.ExcludedTargetRefs) {

@@ -543,7 +543,7 @@ func %s(t *testing.T) {
 	if options.NativeProjectSources {
 		for ref, content := range initialFiles {
 			if strings.HasSuffix(ref, "_test.go") {
-				if options.IncrementalNativeSources {
+				if options.IncrementalNativeSources && strings.HasPrefix(ref, "workorch_validation/") {
 					nativeFinalInputs[ref] = incrementalNativeInput(t, content, "wired")
 					initialFiles[ref] = incrementalNativeInput(t, content, "legacy")
 				} else {
@@ -1709,7 +1709,9 @@ func %s(t *testing.T) {
 					t.Fatal("growth did not reproduce live postimage size", len(expectedInput))
 				}
 			} else if mode == "input_revision_cycle" {
-				// Two visits to each full physical preimage are allowed; the next is blocked.
+				// Monotonic anti-revert fence commits round 1 (`!="5" -> !="4"`)
+				// and rejects reverting back to rejected `!="5"` without mutating disk.
+				expectedInput = strings.Replace(expectedInput, `!="5"`, `!="4"`, 1)
 			} else if mode == "input_revision_structure" {
 				expectedInput = strings.Replace(expectedInput, "func init() {}\n", "", 1)
 			} else if mode == "input_revision_omission" {
@@ -1986,17 +1988,10 @@ func %s(t *testing.T) {
 	}
 	if options.SequentialProjectFailures {
 		if options.IncrementalNativeSources {
-			// Current-package semantic adoption keeps its three partial rounds.
-			// Neighboring method maintenance performs one complete real edit and
-			// never creates extra semantic reviews of unrelated original criteria.
-			neighbors := 0
-			for target := range nativeFinalInputs {
-				if !strings.HasPrefix(target, "workorch_validation/") {
-					neighbors++
-				}
-			}
+			// Current-package semantic adoption keeps its three partial rounds while
+			// deliverable *_test.go stays outside OwnerInputRevision maintenance.
 			assertSequentialProjectFailureClosure(t, *stored.RuntimeState, behaviorRepairs, reviewCalls,
-				len(nativeFinalInputs)*3+1-neighbors*2, 5+(len(nativeFinalInputs)-neighbors)*2)
+				len(nativeFinalInputs)*3+1, 4+len(nativeFinalInputs)*2)
 		} else {
 			assertSequentialProjectFailureClosure(t, *stored.RuntimeState, behaviorRepairs, reviewCalls)
 		}

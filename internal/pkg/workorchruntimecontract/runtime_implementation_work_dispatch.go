@@ -50,7 +50,7 @@ func validateRuntimeImplementationWorkDispatchCommitmentInSession(d RuntimeDispa
 		if v := round.ScopeRequest.InputRevision; v.TargetsInput(operation.TargetRefs) {
 			matches := 0
 			for _, f := range d.OperationExecutions {
-				if f.OperationID == operation.ID && v.MatchesReplayProof(f.ReplayProof) {
+				if f.OperationID == operation.ID && v.MatchesReplayProof(f.ReplayProof) && !(RuntimeCandidateOperationManifest{RejectedInputRevisionContents: round.WorkingBinding.RejectedInputRevisionContents}).RevertsRejectedInputRevision(f.ReplayProof) {
 					matches++
 				}
 			}

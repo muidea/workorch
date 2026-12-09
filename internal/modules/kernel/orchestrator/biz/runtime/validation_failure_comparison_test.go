@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,5 +126,69 @@ func TestRejectedValidationRepairDebtSurvivesNewTransactionIdentity(t *testing.T
 	}
 	if len(facts.Repair.SignatureCounts) != 3 || facts.Repair.RepairAttempts != 3 {
 		t.Fatal("transaction repair accounting changed")
+	}
+}
+
+func TestValidationFailureSameCauseRepeatCountUsesStructuralFingerprintAndExhaustsAtLimit(t *testing.T) {
+	aggregate := RuntimeAggregate{
+		Facts: runtimecontract.RuntimeFacts{
+			WorkspaceID:       "ws",
+			RunID:             "run",
+			Focus:             runtimecontract.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-026"}, CoverageEvidenceBindings: []runtimecontract.CoverageEvidenceBinding{{ID: "binding-cwi", CoverageWorkItemID: "cwi-026"}}},
+			ConvergencePolicy: runtimecontract.RuntimeConvergencePolicy{MaxRepairAttemptsPerFocus: 10},
+		},
+	}
+	convergence := runtimecontract.RuntimeValidationFailureRepairConvergence{ID: "conv-1", MaxAttempts: 10}
+	diag := &runtimecontract.ValidationFailureDiagnostic{SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion, Class: runtimecontract.ValidationDiagnosticTestFailed}
+	makeFact := func(idx int, lines []int) runtimecontract.EvidenceFact {
+		failures := make([]runtimecontract.RuntimeValidationCheckFailure, 0, len(lines))
+		for li, line := range lines {
+			ch := byte('a' + idx + li)
+			failures = append(failures, runtimecontract.RuntimeValidationCheckFailure{
+				CheckRef: "check-metrics", TargetRef: "workorch_validation/input_test.go", Line: line,
+				DiagnosticHash: strings.Repeat(string(ch), 64), ComparisonHash: strings.Repeat(string(byte('0'+idx+li)), 64),
+			})
+		}
+		return runtimecontract.EvidenceFact{
+			ID: common.EvidenceRecordID(strings.Repeat(string(byte('x'+idx)), 4)), Kind: runtimecontract.EvidenceKindValidation,
+			Revision: fmt.Sprintf("evidence-%04d", idx+1), FocusID: "focus", BindingRefs: []string{"binding-cwi"},
+			FailureClass: runtimecontract.FailureClassExecutionFailure, FailureCode: "validation_project_stage_failed",
+			FailureSignature: strings.Repeat(string(byte('a'+idx)), 16),
+			Validation: &runtimecontract.RuntimeValidationObservation{
+				RecipeID: "recipe", ObservationProtocolRef: "owner/checks/v1",
+				FailureDetailProtocolRef: runtimecontract.RuntimeValidationFailureDetailProtocol,
+				FailedChecks:             []string{"check-metrics"},
+				CheckFailures:            failures,
+			},
+		}
+	}
+
+	f0 := makeFact(0, []int{125, 130})
+	aggregate.Facts.Evidence.Rejected = append(aggregate.Facts.Evidence.Rejected, f0)
+	f1 := makeFact(1, []int{125, 130})
+	if got := runtimeValidationFailureSameCauseRepeatCount(aggregate, f1, diag); got != 1 {
+		t.Fatalf("expected structural same-cause count=1, got %d", got)
+	}
+	aggregate.Facts.Evidence.Rejected = append(aggregate.Facts.Evidence.Rejected, f1)
+	f2 := makeFact(2, []int{125, 130})
+	if got := runtimeValidationFailureSameCauseRepeatCount(aggregate, f2, diag); got != 2 {
+		t.Fatalf("expected structural same-cause count=2, got %d", got)
+	}
+	if validationFailureRepairBudgetExhaustedForEvidence(aggregate, f2, diag, convergence) {
+		t.Fatal("exhausted prematurely before reaching 3 prior same-cause failures")
+	}
+	aggregate.Facts.Evidence.Rejected = append(aggregate.Facts.Evidence.Rejected, f2)
+	f3 := makeFact(3, []int{125, 130})
+	if got := runtimeValidationFailureSameCauseRepeatCount(aggregate, f3, diag); got != 3 {
+		t.Fatalf("expected structural same-cause count=3, got %d", got)
+	}
+	if !validationFailureRepairBudgetExhaustedForEvidence(aggregate, f3, diag, convergence) {
+		t.Fatal("expected exhaustion once 3 prior same-cause failures occurred")
+	}
+
+	// Progressing by eliminating line 130 changes the structural fingerprint and resets repeat count.
+	progressed := makeFact(4, []int{125})
+	if got := runtimeValidationFailureSameCauseRepeatCount(aggregate, progressed, diag); got != 0 {
+		t.Fatalf("expected partial fix reducing failing lines to have repeat count=0, got %d", got)
 	}
 }

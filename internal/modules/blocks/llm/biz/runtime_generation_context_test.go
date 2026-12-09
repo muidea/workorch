@@ -37,6 +37,7 @@ func TestRuntimePreparationContextIsOwnerNeutralScopedAndShared(t *testing.T) {
 				BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 				ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 				ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+				WorkspaceMutation:           runtimecontract.RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 			}
 			catalogs := []runtimecontract.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", OwnerModuleID: owner, ObservedRevision: "r1", SnapshotID: "snapshot", ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{ID: "recipe", GenerationContext: c, ExecutionEnvironment: surfaceEnv, ProofRequirementPreparations: []runtimecontract.RuntimeValidationProofPreparation{p}, PreparationContentContracts: []runtimecontract.RuntimeValidationContentContract{contentContract}}}}}
 			focus := runtimecontract.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}, ProspectiveTargetRefs: []string{p.TargetRef}}
@@ -143,6 +144,7 @@ func TestSurfaceExecutionEnvironmentProjectsIntoC3AndKeepsStablePrefixFixed(t *t
 		BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild,
 		ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
 		ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+		WorkspaceMutation:           runtimecontract.RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
 	}
 	withEnv, err := runtimeProviderRequest(makeReq(env))
 	if err != nil {

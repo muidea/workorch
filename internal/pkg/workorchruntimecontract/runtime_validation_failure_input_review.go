@@ -39,6 +39,9 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 	if f.PreviousInputReview == nil || f.PreviousInputReview.Validate() != nil || f.PreviousInputReview.Report.SubjectHash != s.SubjectHash || f.PreviousInputReview.CoverageWorkItemID != f.CoverageWorkItemID {
 		return fmt.Errorf("failure input review requires the exact previous formal report")
 	}
+	if err := validateRuntimeValidationPriorInputRevisions(f.PriorInputRevisions); err != nil {
+		return err
+	}
 	if err := ValidateRuntimeExecutionFeedbackCapacity([]RuntimeSemanticExecutionFeedback{f}); err != nil {
 		return err
 	}

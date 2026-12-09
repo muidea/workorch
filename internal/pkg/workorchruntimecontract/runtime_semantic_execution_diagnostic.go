@@ -78,6 +78,17 @@ func (d RuntimeSemanticExecutionDiagnostic) Validate(owner string) error {
 // Raw message, reason, previews, field values, input-maintenance authorization,
 // governance and owner-private detail references deliberately do not cross.
 func ProjectRuntimeSemanticExecutionDiagnostic(feedback *RuntimeFeedback, owner string) (*RuntimeSemanticExecutionDiagnostic, error) {
+	return projectRuntimeSemanticExecutionDiagnostic(feedback, owner, true)
+}
+
+// ProjectRuntimeSemanticExecutionDiagnosticSummary projects the bounded diagnostic
+// header and status for superseded/out-of-scope validation history without
+// duplicating multi-KiB FailureLocations messages.
+func ProjectRuntimeSemanticExecutionDiagnosticSummary(feedback *RuntimeFeedback, owner string) (*RuntimeSemanticExecutionDiagnostic, error) {
+	return projectRuntimeSemanticExecutionDiagnostic(feedback, owner, false)
+}
+
+func projectRuntimeSemanticExecutionDiagnostic(feedback *RuntimeFeedback, owner string, includeLocations bool) (*RuntimeSemanticExecutionDiagnostic, error) {
 	if feedback == nil {
 		return nil, nil
 	}
@@ -97,10 +108,14 @@ func ProjectRuntimeSemanticExecutionDiagnostic(feedback *RuntimeFeedback, owner 
 	}
 	if d.ValidationDiagnostic != nil {
 		v := d.ValidationDiagnostic
+		var locations []RuntimeValidationFailureLocation
+		if includeLocations {
+			locations = normalizeRuntimeValidationFailureLocations(v.FailureLocations)
+		}
 		ret.ValidationDiagnostic = &RuntimeValidationDiagnosticFeedback{
 			Unavailability: v.Unavailability, Class: v.Class, OwnerCode: v.OwnerCode,
 			CommandKind: v.CommandKind, ReportedExitCode: v.ExitCode, TimedOut: v.TimedOut,
-			FailureLocations: normalizeRuntimeValidationFailureLocations(v.FailureLocations),
+			FailureLocations: locations,
 		}
 	}
 	return ret, ret.Validate(owner)

@@ -813,6 +813,12 @@ func (m *Biz) handleRuntimeOperationFeasibility(event magicevent.Event, result m
 		preimage = nil
 		preview = nil
 	}
+	if revisesInput && failure == nil && stale == nil && command.OperationAuthorization.RevertsRejectedInputRevision(replayProof) {
+		failure = fileOperationInfeasible(operation, "validation_input_revision_reverts_rejected_content", "candidate reverts validation input to a previously rejected content hash", operation.TargetRefs)
+		replayProof = nil
+		preimage = nil
+		preview = nil
+	}
 	if preparation := command.OperationAuthorization.InputPreparation; preparesInput && failure == nil && stale == nil && !preparation.MatchesReplayProof(replayProof) {
 		failure = fileOperationInfeasible(operation, "validation_input_preparation_postimage_mismatch", "candidate does not produce a valid preparation postimage", operation.TargetRefs)
 		replayProof = nil

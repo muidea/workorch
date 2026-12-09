@@ -772,3 +772,428 @@ func TestFailureInputReviewProtectedContractViolationDuplicateFingerprintDoesNot
 		t.Fatalf("duplicate fingerprint contract violation reopened review: opened=%v review=%+v failure=%+v terminal=%+v", opened, recheck.SemanticPlanning.FailureInputReview, recheck.Facts.Failure, recheck.Decision.Terminal)
 	}
 }
+
+func TestFailureInputReviewPriorRevisionsAndCandidateAntiRevertGuard(t *testing.T) {
+	_, coordinator, evidence, _ := runtimeFailureInputReviewFixture(t, false)
+	got, commitErr := coordinator.commitEvidence(context.Background(), evidence)
+	if commitErr != nil {
+		t.Fatal(commitErr)
+	}
+	a := got.Aggregate
+	source := a.SemanticPlanning.FailureInputReview.Clone()
+	rev := a.Facts.Resources.OperationAdmissibilities[0].ValidationSurfaces[0].ProofRequirementBindings[0]
+	priorChecks := make([]rc.RuntimeValidationInputCheckReview, 0, len(rev.RequiredCheckRefs))
+	for _, checkRef := range rev.RequiredCheckRefs {
+		priorChecks = append(priorChecks, rc.RuntimeValidationInputCheckReview{
+			RequiredCheckRef: checkRef,
+			Conclusion:       rc.RuntimeValidationInputConflict,
+			Reason:           "mutating command altered ephemeral copy",
+			InputTargetRefs:  []string{rev.InputReview.Files[0].TargetRef},
+			Obligations: []rc.RuntimeValidationInputObligationReview{{
+				CriterionText:   "criterion",
+				Finding:         rc.RuntimeValidationInputConflicting,
+				Reason:          "conflict",
+				InputTargetRefs: []string{rev.InputReview.Files[0].TargetRef},
+			}},
+		})
+	}
+	v := &rc.RuntimeValidationInputRevision{
+		WorkspaceID:            a.Facts.WorkspaceID,
+		RunID:                  a.Facts.RunID,
+		DefinitionSeedHash:     a.Facts.DefinitionSeed.Hash,
+		SourceManifestHash:     "prior-manifest",
+		SourceLogicalRequestID: "prior-req",
+		SourceDocumentHash:     "prior-doc",
+		OwnerModuleID:          rc.RuntimeModuleFile,
+		InputTargetRefs:        []string{rev.InputReview.Files[0].TargetRef},
+		Binding:                rev,
+		Recipe:                 rev.InputReview.Recipe,
+		Report: rc.RuntimeValidationInputReview{
+			SubjectHash: rev.InputReview.Hash,
+			Checks:      priorChecks,
+		},
+	}
+	if err := v.Validate(); err != nil {
+		t.Fatalf("prior revision invalid: %v", err)
+	}
+	priorSnap := a.SemanticPlanning.WithoutHistory().CloneRaw()
+	priorSnap.FailureInputReview = &rc.RuntimeValidationFailureInputReview{
+		BindingRef:         source.BindingRef,
+		SubjectHash:        "other-subject",
+		FailureFingerprint: "other-fp",
+		EvidenceHash:       "other-ev",
+		Feedback: rc.RuntimeSemanticExecutionFeedback{
+			ManifestHash: "prior-manifest",
+		},
+	}
+	a.SemanticPlanning.History = append(a.SemanticPlanning.History, rc.RuntimeSemanticPlanningGeneration{
+		Reason:                 rc.RuntimeSemanticPlanningRetirementInputRevision,
+		RetiredAtStateRevision: 2,
+		OwnerInputRevision:     v.Clone(),
+		Snapshot:               priorSnap,
+	})
+	gotPriors := runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, nil)
+	if len(gotPriors) != 1 || gotPriors[0].Reason != "mutating command altered ephemeral copy" {
+		t.Fatalf("runtimeFailurePriorInputRevisions missed history entry: %+v", gotPriors)
+	}
+	// Self-exclusion cutoff guarantees validating `source` inside history doesn't include `source` itself.
+	source.Feedback.PriorInputRevisions = gotPriors
+	source.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(source.Feedback)
+	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, source), gotPriors) {
+		t.Fatal("cutoff before distinct source failed")
+	}
+	tampered := source.Clone()
+	tampered.Feedback.PriorInputRevisions = nil
+	tampered.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(tampered.Feedback)
+	if _, _, _, err := runtimeFailureInputReviewSource(a, *tampered); err == nil {
+		t.Fatal("runtimeFailureInputReviewSource accepted missing PriorInputRevisions")
+	}
+
+	// Orchestrator feasibility & dispatch guards block reverting to a rejected content hash even if File check were bypassed.
+	rejectedHash := rev.InputReview.Files[0].ContentHash
+	opManifest := rc.RuntimeCandidateOperationManifest{
+		Kind:          rc.StepKindFileEdit,
+		OwnerModuleID: rc.RuntimeModuleFile,
+		InputRevision: v.Clone(),
+		RejectedInputRevisionContents: []rc.RuntimeValidationInputRejectedContent{{
+			TargetRef:   rev.InputReview.Files[0].TargetRef,
+			ContentHash: rejectedHash,
+		}},
+	}
+	proof := &rc.RuntimeOperationReplayProof{
+		OwnerModuleID:           rc.RuntimeModuleFile,
+		OperationID:             "op-1",
+		TargetRefs:              []string{rev.InputReview.Files[0].TargetRef},
+		BeforeHash:              rejectedHash,
+		AfterHash:               rejectedHash,
+		AdmissibilitySnapshotID: "cat-1",
+	}
+	if !opManifest.RevertsRejectedInputRevision(proof) {
+		t.Fatal("RevertsRejectedInputRevision missed reverted postimage hash")
+	}
+	candManifest := rc.RuntimeCandidateContractManifest{
+		Operations: []rc.RuntimeCandidateOperationManifest{opManifest},
+	}
+	candOp := rc.RuntimeOperation{ID: "op-1", Kind: rc.StepKindFileEdit, TargetRefs: []string{rev.InputReview.Files[0].TargetRef}}
+	record := rc.RuntimeCandidateFeasibilityRecord{
+		OperationID: "op-1",
+		Observation: &rc.RuntimeOwnerFeasibilityObservation{Outcome: rc.RuntimeOwnerFeasibilityFeasible},
+		ReplayProof: proof,
+	}
+	if err := validateCandidateFeasibilityObservationBinding(string(a.Facts.WorkspaceID), string(a.Facts.RunID), nil, candOp, record, candManifest, rc.AuthorityTransaction{AuthoritySnapshotID: "auth"}); err == nil {
+		t.Fatal("validateCandidateFeasibilityObservationBinding accepted replay proof reverting rejected content hash")
+	}
+}
+
+func TestFailureInputReviewReusesConsistentReportAcrossVolatileRuntimeOutput(t *testing.T) {
+	repo, coordinator, evidence, _ := runtimeFailureInputReviewFixture(t, false, false, true)
+	o := evidence.Receipt.Evidence.Validation
+	check := o.ExecutedChecks[0]
+	body1, body2 := "expected 15, got 13 (uptime=0.001)", "expected 0.3, got 0 (uptime=0.001)"
+	sum1, sum2 := sha256.Sum256([]byte(body1)), sha256.Sum256([]byte(body2))
+	o.CheckFailures = []rc.RuntimeValidationCheckFailure{
+		{
+			CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 125,
+			DiagnosticHash: hex.EncodeToString(sum1[:]), ComparisonHash: hex.EncodeToString(sum1[:]), AssertionText: body1,
+		},
+		{
+			CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 130,
+			DiagnosticHash: hex.EncodeToString(sum2[:]), ComparisonHash: hex.EncodeToString(sum2[:]), AssertionText: body2,
+		},
+	}
+	for i := range repo.aggregate.OperationReceipts {
+		if repo.aggregate.OperationReceipts[i].ExecutionKey == evidence.Receipt.ExecutionKey {
+			repo.aggregate.OperationReceipts[i] = evidence.Receipt.Clone()
+		}
+	}
+	for i := range repo.aggregate.ActiveDispatch.OperationExecutions {
+		repo.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*evidence.Receipt)
+	}
+	got, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatal("expected initial FailureInputReview to open")
+	}
+	_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+	if settled.SemanticPlanning.FailureInputReview != nil || settled.Facts.Coverage[0].CurrentBindingRef == nil {
+		t.Fatalf("expected FailureInputReview to settle while retaining current binding: review=%v binding=%v",
+			settled.SemanticPlanning.FailureInputReview, settled.Facts.Coverage[0].CurrentBindingRef)
+	}
+
+	op := settled.CompletedDispatches[len(settled.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	prepareCheckUpdate := func(base RuntimeAggregate, failures []rc.RuntimeValidationCheckFailure) (RuntimeAggregate, rc.EvidenceFact) {
+		clone := base.CloneRaw()
+		clone.Decision.Terminal = nil
+		clone.Facts.Repair.RepairAttempts = 1
+		clone.Facts.Repair.NoProgressCount = 0
+		clone.Facts.Repair.Exhausted = false
+		failureCopy := got.Aggregate.Facts.Failure.Clone()
+		clone.Facts.Failure = &failureCopy
+
+		fact := clone.Facts.Evidence.Rejected[0]
+		oldEventID := string(fact.ID)
+		valCopy := fact.Validation.Clone()
+		valCopy.CheckFailures = failures
+		fact.Validation = &valCopy
+
+		for ri := range clone.OperationReceipts {
+			if clone.OperationReceipts[ri].OperationID != op.ID {
+				continue
+			}
+			receipt := clone.OperationReceipts[ri].Clone()
+			rVal := valCopy.Clone()
+			receipt.Evidence.Validation = &rVal
+			clone.OperationReceipts[ri] = receipt
+			receiptHash := rc.StableRuntimeOperationReceiptHash(receipt)
+			newEventID := common.EvidenceRecordID("runtime-receipt|" + receiptHash)
+			fact.ID = newEventID
+			clone.Facts.Evidence.Rejected[0] = fact
+			factHash := rc.StableRuntimeEvidenceFactHash(fact)
+			for pi, pid := range clone.ProcessedEventIDs {
+				if pid == oldEventID {
+					clone.ProcessedEventIDs[pi] = string(newEventID)
+				}
+			}
+			for di := range clone.CompletedDispatches {
+				if clone.CompletedDispatches[di].ID != fact.DispatchID {
+					continue
+				}
+				for ei := range clone.CompletedDispatches[di].OperationExecutions {
+					if clone.CompletedDispatches[di].OperationExecutions[ei].OperationID == op.ID {
+						clone.CompletedDispatches[di].OperationExecutions[ei].OwnerReceiptHash = receiptHash
+						clone.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactID = newEventID
+						clone.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactHash = factHash
+					}
+				}
+			}
+		}
+		return clone, fact
+	}
+
+	// Subset check location (line 130 fixed, line 125 still failing) with new volatile hashes -> reuse consistent review.
+	body1b := "expected 15, got 13 (uptime=0.999)"
+	sum1b := sha256.Sum256([]byte(body1b))
+	subset, subsetFact := prepareCheckUpdate(settled, []rc.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 125,
+		DiagnosticHash: hex.EncodeToString(sum1b[:]), ComparisonHash: hex.EncodeToString(sum1b[:]), AssertionText: body1b,
+	}})
+	opened, err := openRuntimeFailureInputReview(&subset, subsetFact, op)
+	if err != nil || opened || subset.SemanticPlanning.FailureInputReview != nil {
+		t.Fatalf("expected consistent review reuse for subset check locations with changed hashes: opened=%v err=%v", opened, err)
+	}
+
+	// New unreviewed failure line -> must open fresh FailureInputReview.
+	body3 := "expected new check on line 145"
+	sum3 := sha256.Sum256([]byte(body3))
+	newLine, newFact := prepareCheckUpdate(settled, []rc.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 145,
+		DiagnosticHash: hex.EncodeToString(sum3[:]), ComparisonHash: hex.EncodeToString(sum3[:]), AssertionText: body3,
+	}})
+	openedNew, err := openRuntimeFailureInputReview(&newLine, newFact, op)
+	if err != nil || !openedNew || newLine.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected new unreviewed line to open fresh FailureInputReview: opened=%v err=%v", openedNew, err)
+	}
+}
+
+func TestFailureInputReviewDoesNotSuppressNewIncompleteChecksOrDifferentDiagnosticClass(t *testing.T) {
+	// Subcase 1: prior consistent review with empty IncompleteChecks must NOT suppress a new IncompleteChecks entry.
+	repo, coordinator, evidence, _ := runtimeFailureInputReviewFixture(t, false, false, true)
+	o := evidence.Receipt.Evidence.Validation
+	check := o.ExecutedChecks[0]
+	body1 := "expected 15, got 13"
+	sum1 := sha256.Sum256([]byte(body1))
+	o.CheckFailures = []rc.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 125,
+		DiagnosticHash: hex.EncodeToString(sum1[:]), ComparisonHash: hex.EncodeToString(sum1[:]), AssertionText: body1,
+	}}
+	for i := range repo.aggregate.OperationReceipts {
+		if repo.aggregate.OperationReceipts[i].ExecutionKey == evidence.Receipt.ExecutionKey {
+			repo.aggregate.OperationReceipts[i] = evidence.Receipt.Clone()
+		}
+	}
+	for i := range repo.aggregate.ActiveDispatch.OperationExecutions {
+		repo.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*evidence.Receipt)
+	}
+	got, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil || got.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected initial FailureInputReview to open: err=%v", err)
+	}
+	_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+
+	op := settled.CompletedDispatches[len(settled.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	prepareUpdate := func(base RuntimeAggregate, mutate func(*RuntimeAggregate, *rc.EvidenceFact, *rc.RuntimeOperationReceipt)) (RuntimeAggregate, rc.EvidenceFact) {
+		clone := base.CloneRaw()
+		clone.Decision.Terminal = nil
+		clone.Facts.Repair.RepairAttempts = 1
+		clone.Facts.Repair.NoProgressCount = 0
+		clone.Facts.Repair.Exhausted = false
+		failureCopy := got.Aggregate.Facts.Failure.Clone()
+		clone.Facts.Failure = &failureCopy
+
+		fact := clone.Facts.Evidence.Rejected[0]
+		oldEventID := string(fact.ID)
+		for ri := range clone.OperationReceipts {
+			if clone.OperationReceipts[ri].OperationID != op.ID {
+				continue
+			}
+			receipt := clone.OperationReceipts[ri].Clone()
+			mutate(&clone, &fact, &receipt)
+			clone.OperationReceipts[ri] = receipt
+			receiptHash := rc.StableRuntimeOperationReceiptHash(receipt)
+			newEventID := common.EvidenceRecordID("runtime-receipt|" + receiptHash)
+			fact.ID = newEventID
+			clone.Facts.Evidence.Rejected[0] = fact
+			factHash := rc.StableRuntimeEvidenceFactHash(fact)
+			for pi, pid := range clone.ProcessedEventIDs {
+				if pid == oldEventID {
+					clone.ProcessedEventIDs[pi] = string(newEventID)
+				}
+			}
+			for di := range clone.CompletedDispatches {
+				if clone.CompletedDispatches[di].ID != fact.DispatchID {
+					continue
+				}
+				for ei := range clone.CompletedDispatches[di].OperationExecutions {
+					if clone.CompletedDispatches[di].OperationExecutions[ei].OperationID == op.ID {
+						clone.CompletedDispatches[di].OperationExecutions[ei].OwnerReceiptHash = receiptHash
+						clone.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactID = newEventID
+						clone.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactHash = factHash
+					}
+				}
+			}
+		}
+		return clone, fact
+	}
+
+	incAgg, incFact := prepareUpdate(settled, func(_ *RuntimeAggregate, f *rc.EvidenceFact, r *rc.RuntimeOperationReceipt) {
+		val := f.Validation.Clone()
+		val.IncompleteChecks = []string{"check-incomplete"}
+		f.Validation = &val
+		rVal := val.Clone()
+		r.Evidence.Validation = &rVal
+	})
+	if opened, openErr := openRuntimeFailureInputReview(&incAgg, incFact, op); openErr != nil || !opened || incAgg.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("new IncompleteChecks entry was suppressed by prior consistent review: opened=%v err=%v", opened, openErr)
+	}
+
+	// Subcase 2: prior consistent review with one ValidationDiagnostic.Class (ValidationDiagnosticContractViolation, empty FailedChecks)
+	// must NOT suppress a new failure with a different ValidationDiagnostic.Class (ValidationDiagnosticBuildFailed) at the same location.
+	repo2, coordinator2, evidence2, _ := runtimeFailureInputReviewFixture(t, false, false, false)
+	contractDiagValue := evidence2.Failure.ValidationDiagnostic.Clone()
+	contractDiagValue.Class = rc.ValidationDiagnosticContractViolation
+	contractDiagValue.OwnerCode = "protected_input_contract_violation"
+	contractDiagValue.RecommendedEvidenceTargetType = rc.ValidationEvidenceTargetValidationInput
+	contractDiagValue.FailureLocations = []rc.RuntimeValidationFailureLocation{{TargetRef: "input.go", Line: 125, Message: "protected input violated"}}
+	contractDiag := &contractDiagValue
+	evidence2.Failure.ValidationDiagnostic = contractDiag
+	evidence2.Receipt.Evidence.Validation.FailedChecks = nil
+	evidence2.Receipt.Evidence.Validation.CheckFailures = nil
+	evidence2.Receipt.Evidence.Validation.IncompleteChecks = []string{"check-contract"}
+	evidence2.Receipt.Evidence.Validation.FailureDetailProtocolRef = ""
+	contractDiagCopy := contractDiag.Clone()
+	evidence2.Receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &contractDiagCopy
+	for i := range repo2.aggregate.OperationReceipts {
+		if repo2.aggregate.OperationReceipts[i].ExecutionKey == evidence2.Receipt.ExecutionKey {
+			repo2.aggregate.OperationReceipts[i] = evidence2.Receipt.Clone()
+		}
+	}
+	for i := range repo2.aggregate.ActiveDispatch.OperationExecutions {
+		repo2.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*evidence2.Receipt)
+	}
+	got2, err := coordinator2.commitEvidence(context.Background(), evidence2)
+	if err != nil || got2.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected contract-violation FailureInputReview to open: err=%v review=%v", err, got2.Aggregate.SemanticPlanning.FailureInputReview)
+	}
+	_, settled2 := runtimeSubmitFailureInputReportForTest(t, repo2, rc.RuntimeValidationInputConsistent)
+
+	// First verify matching Class + superset IncompleteChecks/locations IS reused cleanly.
+	supersetAgg := settled2.CloneRaw()
+	supersetAgg.Decision.Terminal = nil
+	supersetAgg.Facts.Repair.RepairAttempts = 1
+	supersetAgg.Facts.Repair.NoProgressCount = 0
+	supersetAgg.Facts.Repair.Exhausted = false
+	f2Copy := got2.Aggregate.Facts.Failure.Clone()
+	supersetAgg.Facts.Failure = &f2Copy
+	if openedSame, sameErr := openRuntimeFailureInputReview(&supersetAgg, supersetAgg.Facts.Evidence.Rejected[0], settled2.CompletedDispatches[len(settled2.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation); sameErr != nil || openedSame {
+		t.Fatalf("expected matching class and location set to reuse consistent review: opened=%v err=%v", openedSame, sameErr)
+	}
+
+	// Now change Class to ValidationDiagnosticBuildFailed at the exact same location with empty FailedChecks -> must NOT reuse!
+	op2 := settled2.CompletedDispatches[len(settled2.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	diffAgg, diffFact := func() (RuntimeAggregate, rc.EvidenceFact) {
+		c := supersetAgg.CloneRaw()
+		buildRoute := c.Facts.DefinitionFocuses[0].ValidationFailureRepairConvergence.Routes[0]
+		buildRoute.ID = "build-failed-route"
+		buildRoute.TriggerDiagnosticClass = rc.ValidationDiagnosticBuildFailed
+		buildRoute.TriggerEvidenceTargetType = rc.ValidationEvidenceTargetValidationInput
+		buildRoute.TriggerOwnerDiagnosticCode = "build_failed"
+		c.Facts.DefinitionFocuses[0].ValidationFailureRepairConvergence.Routes = append(
+			c.Facts.DefinitionFocuses[0].ValidationFailureRepairConvergence.Routes,
+			buildRoute,
+		)
+		buildDiag := contractDiag.Clone()
+		buildDiag.Class = rc.ValidationDiagnosticBuildFailed
+		buildDiag.OwnerCode = "build_failed"
+		buildDiag.CommandKind = "go_test"
+		buildDiag.ExitCode = 2
+		b1, b2, b3 := buildDiag.Clone(), buildDiag.Clone(), buildDiag.Clone()
+		c.Facts.Failure.ValidationDiagnostic = &b1
+		c.Facts.Failure.OriginalDiagnostic.ValidationDiagnostic = &b2
+
+		fact := c.Facts.Evidence.Rejected[0]
+		oldEventID := string(fact.ID)
+		val := fact.Validation.Clone()
+		val.IncompleteChecks = nil
+		fact.Validation = &val
+
+		receipt := c.OperationReceipts[0].Clone()
+		rVal := val.Clone()
+		receipt.Evidence.Validation = &rVal
+		receipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &b3
+		c.OperationReceipts[0] = receipt
+		receiptHash := rc.StableRuntimeOperationReceiptHash(receipt)
+		newEventID := common.EvidenceRecordID("runtime-receipt|" + receiptHash)
+		fact.ID = newEventID
+		c.Facts.Evidence.Rejected[0] = fact
+		factHash := rc.StableRuntimeEvidenceFactHash(fact)
+		for pi, pid := range c.ProcessedEventIDs {
+			if pid == oldEventID {
+				c.ProcessedEventIDs[pi] = string(newEventID)
+			}
+		}
+		for di := range c.CompletedDispatches {
+			for ei := range c.CompletedDispatches[di].OperationExecutions {
+				if c.CompletedDispatches[di].OperationExecutions[ei].OperationID == op2.ID {
+					c.CompletedDispatches[di].OperationExecutions[ei].OwnerReceiptHash = receiptHash
+					c.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactID = newEventID
+					c.CompletedDispatches[di].OperationExecutions[ei].EvidenceFactHash = factHash
+				}
+			}
+		}
+		return c, fact
+	}()
+	if openedDiff, diffErr := openRuntimeFailureInputReview(&diffAgg, diffFact, op2); diffErr != nil || !openedDiff || diffAgg.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("different ValidationDiagnostic.Class at same location was wrongly suppressed: opened=%v err=%v", openedDiff, diffErr)
+	}
+
+	// Subcase 3: prior consistent review with superset IncompleteChecks + FailedChecks + Class DOES reuse subset IncompleteChecks.
+	settledSuperset := settled.CloneRaw()
+	for idx := range settledSuperset.SemanticPlanning.History {
+		s := settledSuperset.SemanticPlanning.History[idx].Snapshot.FailureInputReview
+		if settledSuperset.SemanticPlanning.History[idx].Reason == rc.RuntimeSemanticPlanningRetirementFailureInputReviewed && s != nil && s.Feedback.Validation != nil {
+			s.Feedback.Validation.IncompleteChecks = []string{"check-incomplete", "check-extra"}
+		}
+	}
+	subIncAgg, subIncFact := prepareUpdate(settledSuperset, func(_ *RuntimeAggregate, f *rc.EvidenceFact, r *rc.RuntimeOperationReceipt) {
+		val := f.Validation.Clone()
+		val.IncompleteChecks = []string{"check-incomplete"}
+		f.Validation = &val
+		rVal := val.Clone()
+		r.Evidence.Validation = &rVal
+	})
+	if openedSub, subErr := openRuntimeFailureInputReview(&subIncAgg, subIncFact, op); subErr != nil || openedSub || subIncAgg.SemanticPlanning.FailureInputReview != nil {
+		t.Fatalf("expected superset IncompleteChecks + FailedChecks + matching Class to reuse consistent review: opened=%v err=%v", openedSub, subErr)
+	}
+}

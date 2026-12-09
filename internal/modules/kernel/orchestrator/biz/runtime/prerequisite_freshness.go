@@ -647,10 +647,14 @@ func validatePrerequisiteResultFreshness(result PrerequisiteResult, invalidation
 	if prerequisiteID == "" {
 		return common.ErrInvalidArgument
 	}
-	// A completed, independently validated receipt can return a resource to an
-	// earlier content hash. Its latest after-image supersedes earlier invalidated
-	// *values*, but never reauthorizes the retired observation itself. A later
-	// read-only stale finding still wins. No wall clock or model claim is used.
+	// RuntimePrerequisiteObservation.ObservationID is strictly content-addressed
+	// (StableRuntimePrerequisiteObservationID), so when a verified durable
+	// receipt returns all dependencies invalidated at an earlier record to
+	// their previous content hash, that later receipt-proven after-image
+	// supersedes both the earlier dependency invalidation and its retired
+	// canonical observation ID. Unproven invalidations, non-restored
+	// dependencies, un-superseded retired observations, and any later read-only
+	// stale finding or subsequent change still fail closed.
 	latestAfter := map[runtimecontract.RuntimeFreshnessDependency]int{}
 	// Local reverse index only: hash each complete owner receipt once per gate.
 	// No result, observation or validation credential survives the invocation.
@@ -699,7 +703,8 @@ func validatePrerequisiteResultFreshness(result PrerequisiteResult, invalidation
 		}
 		observation := result.Observation.Normalized()
 		supersededScopeMismatch := isRuntimeSemanticCatalogScopeInvalidation(invalidation) && index < latestScopeMismatchForPrereq
-		if !supersededScopeMismatch && containsFreshnessString(invalidation.ObservationIDs, observation.ObservationID) {
+		supersededByReceiptAfterImage := prerequisiteInvalidationSupersededByReceiptAfterImage(invalidation, index, observation, latestAfter)
+		if !supersededScopeMismatch && !supersededByReceiptAfterImage && containsFreshnessString(invalidation.ObservationIDs, observation.ObservationID) {
 			return fmt.Errorf("%w: prerequisite %q reuses a retired owner observation", common.ErrConflict, prerequisiteID)
 		}
 		for _, dependency := range observation.Dependencies {
@@ -729,6 +734,59 @@ func validatePrerequisiteResultFreshness(result PrerequisiteResult, invalidation
 		}
 	}
 	return nil
+}
+
+func invalidationAffectsFreshnessDependency(invalidation runtimecontract.RuntimePrerequisiteInvalidationRecord, dependency runtimecontract.RuntimeFreshnessDependency) bool {
+	dependency = dependency.Normalized()
+	for _, invalidatedDependency := range invalidation.InvalidatedDependencies {
+		if dependency == invalidatedDependency.Normalized() {
+			return true
+		}
+	}
+	if invalidation.Stale != nil {
+		stale := invalidation.Stale.Normalized()
+		if dependency.Domain == stale.Domain && dependency.OwnerModuleID == stale.OwnerModuleID &&
+			dependency.SubjectRef == stale.SubjectRef && dependency.Revision == stale.ExpectedRevision {
+			return true
+		}
+	}
+	for _, change := range invalidation.ResourceChanges {
+		if runtimecontract.RuntimeFreshnessDependencyIntersectsChange(dependency, change) &&
+			dependency.Revision == change.BeforeRevision {
+			return true
+		}
+	}
+	return false
+}
+
+func prerequisiteInvalidationSupersededByReceiptAfterImage(
+	invalidation runtimecontract.RuntimePrerequisiteInvalidationRecord,
+	invalidationIndex int,
+	observation runtimecontract.RuntimePrerequisiteObservation,
+	latestAfter map[runtimecontract.RuntimeFreshnessDependency]int,
+) bool {
+	if invalidation.RefreshDiagnostic != nil {
+		return false
+	}
+	observation = observation.Normalized()
+	if len(observation.Dependencies) == 0 || len(latestAfter) == 0 {
+		return false
+	}
+	if observation.ObservationID == "" || observation.ObservationID != runtimecontract.StableRuntimePrerequisiteObservationID(observation) {
+		return false
+	}
+	matchedAny := false
+	for _, dependency := range observation.Dependencies {
+		if !invalidationAffectsFreshnessDependency(invalidation, dependency) {
+			continue
+		}
+		matchedAny = true
+		latest, found := latestAfter[dependency]
+		if !found || latest <= invalidationIndex {
+			return false
+		}
+	}
+	return matchedAny
 }
 
 // An invalidation is an index, never independent receipt authority. The enclosing

@@ -88,51 +88,51 @@ func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire
 }
 
 type runtimeCandidateSharedContextProjection struct {
-	WorkspaceID                  common.WorkspaceID                             `json:"workspaceId"`
-	RunID                        common.RunID                                   `json:"runId"`
-	DefinitionRevision           string                                         `json:"definitionRevision"`
-	RequiredState                runtimecontract.ConvergenceState               `json:"requiredState"`
-	Activation                   runtimeCandidateActivationProjection           `json:"activation"`
-	SharedFiles                  []runtimeSemanticSharedFile                    `json:"sharedFiles,omitempty"`
-	SharedFileReferenceRule      string                                         `json:"sharedFileReferenceRule,omitempty"`
-	ValidationGenerationContexts []runtimeValidationGenerationContextProjection `json:"validationGenerationContexts,omitempty"`
-	ChangeReview                 *runtimeCandidateChangeReviewWire              `json:"changeReview,omitempty"`
+	WorkspaceID             common.WorkspaceID                   `json:"workspaceId"`
+	RunID                   common.RunID                         `json:"runId"`
+	DefinitionRevision      string                               `json:"definitionRevision"`
+	RequiredState           runtimecontract.ConvergenceState     `json:"requiredState"`
+	Activation              runtimeCandidateActivationProjection `json:"activation"`
+	SharedFiles             []runtimeSemanticSharedFile          `json:"sharedFiles,omitempty"`
+	SharedFileReferenceRule string                               `json:"sharedFileReferenceRule,omitempty"`
+	ChangeReview            *runtimeCandidateChangeReviewWire    `json:"changeReview,omitempty"`
 }
 
 type runtimeCandidateVolatileContextProjection struct {
-	ImplementationIntent        *runtimecontract.RuntimeImplementationWorkIntentBinding `json:"implementationIntent,omitempty"`
-	EvidenceRevision            string                                                  `json:"evidenceRevision"`
-	Focus                       runtimecontract.CoverageFocus                           `json:"focus"`
-	RequiredEffectScopes        []runtimecontract.RuntimeEffectScope                    `json:"requiredEffectScopes,omitempty"`
-	RequiredEvidenceKinds       []string                                                `json:"requiredEvidenceKinds,omitempty"`
-	RepairDirective             *runtimeCandidateRepairAuthorityProjection              `json:"repairDirective,omitempty"`
-	AllowedEvidenceRefs         []string                                                `json:"allowedAcceptedEvidenceRefs,omitempty"`
-	ValidationProofPreparations []runtimeSemanticNativeCheckAttestationProjection       `json:"validationProofPreparations,omitempty"`
-	Resources                   runtimeCandidateAuthorityResourceProjection             `json:"resources"`
-	TargetSelectionInstruction  string                                                  `json:"targetSelectionInstruction,omitempty"`
+	ImplementationIntent         *runtimecontract.RuntimeImplementationWorkIntentBinding `json:"implementationIntent,omitempty"`
+	ValidationGenerationContexts []runtimeValidationGenerationContextProjection          `json:"validationGenerationContexts,omitempty"`
+	EvidenceRevision             string                                                  `json:"evidenceRevision"`
+	Focus                        runtimecontract.CoverageFocus                           `json:"focus"`
+	RequiredEffectScopes         []runtimecontract.RuntimeEffectScope                    `json:"requiredEffectScopes,omitempty"`
+	RequiredEvidenceKinds        []string                                                `json:"requiredEvidenceKinds,omitempty"`
+	RepairDirective              *runtimeCandidateRepairAuthorityProjection              `json:"repairDirective,omitempty"`
+	AllowedEvidenceRefs          []string                                                `json:"allowedAcceptedEvidenceRefs,omitempty"`
+	ValidationProofPreparations  []runtimeSemanticNativeCheckAttestationProjection       `json:"validationProofPreparations,omitempty"`
+	Resources                    runtimeCandidateAuthorityResourceProjection             `json:"resources"`
+	TargetSelectionInstruction   string                                                  `json:"targetSelectionInstruction,omitempty"`
 }
 
 func splitRuntimeCandidateAuthorityContext(p runtimeCandidateAuthorityProjection) (runtimeCandidateSharedContextProjection, runtimeCandidateVolatileContextProjection) {
 	shared := runtimeCandidateSharedContextProjection{
-		WorkspaceID:                  p.WorkspaceID,
-		RunID:                        p.RunID,
-		DefinitionRevision:           p.DefinitionRevision,
-		RequiredState:                p.RequiredState,
-		Activation:                   p.Activation,
-		ValidationGenerationContexts: p.ValidationGenerationContexts,
-		ChangeReview:                 p.ChangeReview,
+		WorkspaceID:        p.WorkspaceID,
+		RunID:              p.RunID,
+		DefinitionRevision: p.DefinitionRevision,
+		RequiredState:      p.RequiredState,
+		Activation:         p.Activation,
+		ChangeReview:       p.ChangeReview,
 	}
 	volatile := runtimeCandidateVolatileContextProjection{
-		ImplementationIntent:        p.ImplementationIntent,
-		EvidenceRevision:            p.EvidenceRevision,
-		Focus:                       p.Focus,
-		RequiredEffectScopes:        p.RequiredEffectScopes,
-		RequiredEvidenceKinds:       p.RequiredEvidenceKinds,
-		RepairDirective:             p.RepairDirective,
-		AllowedEvidenceRefs:         p.AllowedEvidenceRefs,
-		ValidationProofPreparations: p.ValidationProofPreparations,
-		Resources:                   p.Resources,
-		TargetSelectionInstruction:  p.TargetSelectionInstruction,
+		ImplementationIntent:         p.ImplementationIntent,
+		ValidationGenerationContexts: p.ValidationGenerationContexts,
+		EvidenceRevision:             p.EvidenceRevision,
+		Focus:                        p.Focus,
+		RequiredEffectScopes:         p.RequiredEffectScopes,
+		RequiredEvidenceKinds:        p.RequiredEvidenceKinds,
+		RepairDirective:              p.RepairDirective,
+		AllowedEvidenceRefs:          p.AllowedEvidenceRefs,
+		ValidationProofPreparations:  p.ValidationProofPreparations,
+		Resources:                    p.Resources,
+		TargetSelectionInstruction:   p.TargetSelectionInstruction,
 	}
 	return shared, volatile
 }
@@ -140,7 +140,7 @@ func splitRuntimeCandidateAuthorityContext(p runtimeCandidateAuthorityProjection
 func mergeRuntimeCandidateAuthorityContext(shared runtimeCandidateSharedContextProjection, volatile runtimeCandidateVolatileContextProjection) runtimeCandidateAuthorityProjection {
 	return runtimeCandidateAuthorityProjection{
 		ImplementationIntent:         volatile.ImplementationIntent,
-		ValidationGenerationContexts: shared.ValidationGenerationContexts,
+		ValidationGenerationContexts: volatile.ValidationGenerationContexts,
 		ChangeReview:                 shared.ChangeReview,
 		WorkspaceID:                  shared.WorkspaceID,
 		RunID:                        shared.RunID,
@@ -192,6 +192,7 @@ type runtimeCandidateExecutionTailProjection struct {
 	ChangeReview               *runtimecontract.RuntimeChangeReviewContext            `json:"changeReview,omitempty"`
 	WorkFileRefs               []runtimeCandidateWorkFileRef                          `json:"workFileRefs,omitempty"`
 	ReferenceRule              string                                                 `json:"referenceRule,omitempty"`
+	ValidationReferenceRule    string                                                 `json:"validationReferenceRule,omitempty"`
 	ImplementationWorkContent  *runtimecontract.RuntimeCandidateWorkContent           `json:"implementationWorkContent,omitempty"`
 	Attempt                    int                                                    `json:"candidateAttempt"`
 	Retry                      *runtimeCandidateRetryProjection                       `json:"retry,omitempty"`
@@ -256,24 +257,26 @@ type runtimeCandidateValidationDiagnosticProjection struct {
 }
 
 type runtimeCandidateProviderSafeEvidenceProjection struct {
-	ID                  common.EvidenceRecordID                             `json:"id,omitempty"`
-	Kind                string                                              `json:"kind,omitempty"`
-	SubjectRef          string                                              `json:"subjectRef,omitempty"`
-	AuthoritySnapshotID string                                              `json:"authoritySnapshotId,omitempty"`
-	DispatchID          string                                              `json:"dispatchId,omitempty"`
-	OperationID         string                                              `json:"operationId,omitempty"`
-	Revision            string                                              `json:"revision,omitempty"`
-	FailureClass        runtimecontract.FailureClass                        `json:"failureClass,omitempty"`
-	FailureCode         string                                              `json:"failureCode,omitempty"`
-	FailureSignature    string                                              `json:"failureSignature,omitempty"`
-	ContentHash         string                                              `json:"contentHash,omitempty"`
-	ExitCode            *int64                                              `json:"exitCode,omitempty"`
-	EvidenceRefs        []string                                            `json:"evidenceRefs,omitempty"`
-	TargetRefs          []string                                            `json:"targetRefs,omitempty"`
-	CoverageWorkItemIDs []common.CoverageWorkItemID                         `json:"coverageWorkItemIds,omitempty"`
-	Quality             common.EvidenceQuality                              `json:"quality,omitempty"`
-	ZeroWork            bool                                                `json:"zeroWork,omitempty"`
-	Validation          *runtimecontract.RuntimeValidationExecutionFeedback `json:"validation,omitempty"`
+	ID                  common.EvidenceRecordID                                  `json:"id,omitempty"`
+	Kind                string                                                   `json:"kind,omitempty"`
+	SubjectRef          string                                                   `json:"subjectRef,omitempty"`
+	AuthoritySnapshotID string                                                   `json:"authoritySnapshotId,omitempty"`
+	DispatchID          string                                                   `json:"dispatchId,omitempty"`
+	OperationID         string                                                   `json:"operationId,omitempty"`
+	Revision            string                                                   `json:"revision,omitempty"`
+	FailureClass        runtimecontract.FailureClass                             `json:"failureClass,omitempty"`
+	FailureCode         string                                                   `json:"failureCode,omitempty"`
+	FailureSignature    string                                                   `json:"failureSignature,omitempty"`
+	ContentHash         string                                                   `json:"contentHash,omitempty"`
+	ExitCode            *int64                                                   `json:"exitCode,omitempty"`
+	EvidenceRefs        []string                                                 `json:"evidenceRefs,omitempty"`
+	TargetRefs          []string                                                 `json:"targetRefs,omitempty"`
+	CoverageWorkItemIDs []common.CoverageWorkItemID                              `json:"coverageWorkItemIds,omitempty"`
+	Quality             common.EvidenceQuality                                   `json:"quality,omitempty"`
+	ZeroWork            bool                                                     `json:"zeroWork,omitempty"`
+	Validation          *runtimecontract.RuntimeValidationExecutionFeedback      `json:"validation,omitempty"`
+	ValidationRef       string                                                   `json:"validationRef,omitempty"`
+	ValidationSummary   *runtimecontract.RuntimeSemanticValidationReceiptSummary `json:"validationSummary,omitempty"`
 }
 
 type runtimeCandidateProviderSafeAssessmentProjection struct {
@@ -671,17 +674,20 @@ func buildRuntimeCandidateExecutionTailProjection(
 	if context.ChangeReview != nil {
 		changeReviewRef = candidateChangeReviewRef
 	}
+	currentFailure := runtimeCurrentValidationFailure(context)
+	rejectedEvidence, validationReferenceRule := runtimeCandidateTailRejectedEvidence(context, currentFailure)
 	return runtimeCandidateExecutionTailProjection{
 		ImplementationWorkContent:  content,
 		ChangeReviewRef:            changeReviewRef,
 		ChangeReviewResponsibility: runtimeCandidateChangeReviewInstruction(context.ChangeReview),
 		ChangeReview:               nil,
+		ValidationReferenceRule:    validationReferenceRule,
 		Attempt:                    attempt,
 		Retry:                      runtimeCandidateRetryForManifest(attempt, previousFailure, manifest, correction),
 		Failure:                    runtimeProviderSafeFailure(failure),
-		CurrentValidationFailure:   runtimeCurrentValidationFailure(context),
+		CurrentValidationFailure:   currentFailure,
 		AcceptedEvidence:           runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Accepted)),
-		RejectedEvidence:           runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Rejected)),
+		RejectedEvidence:           rejectedEvidence,
 		Assessments:                runtimeProviderSafeAssessments(runtimeCandidateRelevantAssessments(context)),
 		RejectedOperationShapes:    runtimeProviderSafeOperationShapes(context.RejectedOperationShapes),
 		NoProgressOperationShapes:  runtimeProviderSafeOperationShapes(context.NoProgressOperationShapes),
@@ -706,6 +712,45 @@ func runtimeProviderSafeFailure(value *runtimecontract.FailureFact) *runtimeCand
 			ExitCode: d.ExitCode, TimedOut: d.TimedOut, UnavailableCommand: d.UnavailableCommand, TargetRefs: append([]string(nil), d.TargetRefs...)}
 	}
 	return ret
+}
+
+func runtimeCandidateTailRejectedEvidence(context runtimecontract.RuntimeCandidateContext, currentFailure *runtimeCandidateValidationFailureProjection) ([]runtimeCandidateProviderSafeEvidenceProjection, string) {
+	relevant := runtimeCandidateRelevantEvidence(context, context.Evidence.Rejected)
+	items := runtimeProviderSafeEvidence(relevant)
+	usedRef := false
+	for i := range items {
+		if items[i].Validation == nil {
+			continue
+		}
+		if currentFailure != nil && currentFailure.EvidenceID == items[i].ID && currentFailure.Validation != nil {
+			items[i].Validation = nil
+			items[i].ValidationRef = runtimeCandidateTailValidationRef
+			usedRef = true
+			continue
+		}
+		items[i].Validation = nil
+		items[i].ValidationSummary = runtimecontract.ProjectRuntimeSemanticValidationReceiptSummary(relevant[i].Validation)
+	}
+	if usedRef {
+		return items, runtimeCandidateTailValidationReferenceRule
+	}
+	return items, ""
+}
+
+func runtimeCandidateExpectedExpandedRejectedEvidence(context runtimecontract.RuntimeCandidateContext, currentFailure *runtimeCandidateValidationFailureProjection) []runtimeCandidateProviderSafeEvidenceProjection {
+	relevant := runtimeCandidateRelevantEvidence(context, context.Evidence.Rejected)
+	items := runtimeProviderSafeEvidence(relevant)
+	for i := range items {
+		if items[i].Validation == nil {
+			continue
+		}
+		if currentFailure != nil && currentFailure.EvidenceID == items[i].ID && currentFailure.Validation != nil {
+			continue
+		}
+		items[i].Validation = nil
+		items[i].ValidationSummary = runtimecontract.ProjectRuntimeSemanticValidationReceiptSummary(relevant[i].Validation)
+	}
+	return items
 }
 
 func runtimeProviderSafeEvidence(values []runtimecontract.EvidenceFact) []runtimeCandidateProviderSafeEvidenceProjection {

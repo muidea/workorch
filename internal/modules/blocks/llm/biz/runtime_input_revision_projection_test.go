@@ -3,11 +3,9 @@ package llm
 import (
 	"encoding/json"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -186,216 +184,14 @@ func TestInputRevisionCapacityIsExactC3AndTamperingIsRejected(t *testing.T) {
 	}
 }
 
-func TestFailedSourceInputsProjectionCompactExpandAndRenderedIntegrity(t *testing.T) {
-	failedBody := strings.Repeat("package delivery\n// failed project lint source\n", 50)
-	failedFile := runtimecontract.RuntimeValidationInputReviewFile{
-		TargetRef:   "delivery/lint_test.go",
-		Content:     failedBody,
-		ContentHash: runtimecontract.RuntimeValidationInputContentHash(failedBody),
+func TestInputRevisionAntiOscillationC3RuleAndStablePrefix(t *testing.T) {
+	req := runtimeSemanticWorkProviderRequestForTest(t, false, inputRevisionProviderFixture(t))
+	provider, err := runtimeSemanticPlanProviderRequest(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	t.Run("projection isolation and FileRefs in-place roundtrip", func(t *testing.T) {
-		v := inputRevisionProviderFixture(t)
-		v.FailedSourceInputs = []runtimecontract.RuntimeValidationInputReviewFile{failedFile}
-		v.InputTargetRefs = append(v.InputTargetRefs, failedFile.TargetRef)
-		slices.Sort(v.InputTargetRefs)
-		v.Report.Checks[0].DependencyTargetRefs = []string{failedFile.TargetRef}
-		if err := v.Validate(); err != nil {
-			t.Fatal(err)
-		}
-
-		p := inputRevisionForProvider(v)
-		if !reflect.DeepEqual(p.FailedSourceInputs, v.FailedSourceInputs) {
-			t.Fatal("inputRevisionForProvider lost FailedSourceInputs")
-		}
-		p.FailedSourceInputs[0].Content = "mutated"
-		if v.FailedSourceInputs[0].Content == "mutated" {
-			t.Fatal("inputRevisionForProvider aliases FailedSourceInputs")
-		}
-
-		// Keep primary file short so MarshalJSON compacts FailedSourceInputs[0] at slot index len(Files).
-		shortPrimary := "package checks\n"
-		p = inputRevisionForProvider(v)
-		p.Binding.InputReview.Files[0].Content = shortPrimary
-		p.Binding.InputReview.Files[0].ContentHash = runtimecontract.RuntimeValidationInputContentHash(shortPrimary)
-		primaryLen := len(p.Binding.InputReview.Files)
-
-		proj := runtimeSemanticAuthorityProjection{
-			Schema: json.RawMessage(`{}`),
-			WorkContext: &runtimeSemanticWorkProjection{
-				Content: &runtimecontract.RuntimeImplementationWorkContent{
-					Snapshots: []runtimecontract.TargetSnapshot{{
-						TargetRef:    failedFile.TargetRef,
-						ContentHash:  failedFile.ContentHash,
-						Content:      failedFile.Content,
-						ContentState: runtimecontract.SnapshotContentStateComplete,
-						Size:         int64(len(failedFile.Content)),
-					}},
-				},
-			},
-			Manifest: runtimeSemanticManifestProjection{
-				ImplementationPurpose: &runtimeSemanticImplementationWorkProjection{InputRevision: p},
-			},
-		}
-		inline, err := json.Marshal(runtimeSemanticAuthorityInline(proj))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sharedRaw, authRaw, err := marshalRuntimeSemanticC3(proj)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var sharedWire runtimeSemanticSharedFilesWire
-		if err := json.Unmarshal(sharedRaw, &sharedWire); err != nil {
-			t.Fatal(err)
-		}
-		var wire runtimeSemanticAuthoritySectionWire
-		if err := json.Unmarshal(authRaw, &wire); err != nil {
-			t.Fatal(err)
-		}
-		foundFailedRef := false
-		for _, ref := range wire.SharedFileRefs {
-			if ref.Scope == semanticSharedFileScopeInputRevision && ref.Owner == -1 && ref.Slot == primaryLen &&
-				sharedWire.SharedFiles[ref.Shared].TargetRef == failedFile.TargetRef && sharedWire.SharedFiles[ref.Shared].ContentHash == failedFile.ContentHash {
-				foundFailedRef = true
-			}
-		}
-		if len(sharedWire.SharedFiles) != 2 || len(wire.SharedFileRefs) != 3 || !foundFailedRef || len(sharedRaw)+len(authRaw) >= len(inline) {
-			t.Fatalf("FailedSourceInputs not compacted via SharedFileRefs in-place: shared=%d refs=%+v raw=%d inline=%d", len(sharedWire.SharedFiles), wire.SharedFileRefs, len(sharedRaw)+len(authRaw), len(inline))
-		}
-		_, expanded, err := unmarshalRuntimeSemanticC3(sharedRaw, authRaw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(proj, expanded) {
-			t.Fatal("FileRefs expansion on FailedSourceInputs differs from original")
-		}
-
-		for _, tamper := range []string{"wrong hash", "wrong target", "mixed inline"} {
-			t.Run(tamper, func(t *testing.T) {
-				var bad runtimeSemanticAuthoritySectionWire
-				_ = json.Unmarshal(authRaw, &bad)
-				switch tamper {
-				case "wrong hash":
-					bad.WorkContext.Content.Snapshots[0].ContentHash = "wrong-hash"
-				case "wrong target":
-					bad.WorkContext.Content.Snapshots[0].TargetRef = "other/file_test.go"
-				case "mixed inline":
-					bad.Manifest.ImplementationPurpose.InputRevision.FailedSourceInputs[0].Content = "inline"
-				}
-				badBytes, _ := json.Marshal(bad)
-				if _, _, err := unmarshalRuntimeSemanticC3(sharedRaw, badBytes); err == nil {
-					t.Fatalf("tampered FileRefs for FailedSourceInputs (%s) accepted", tamper)
-				}
-			})
-		}
-	})
-
-	for _, purpose := range []bool{true, false} {
-		t.Run("rendered integrity "+map[bool]string{true: "purpose", false: "work"}[purpose], func(t *testing.T) {
-			baseReq := runtimeSemanticWorkProviderRequestForTest(t, purpose, inputRevisionProviderFixture(t))
-			baseProvider, err := runtimeSemanticPlanProviderRequest(baseReq)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			req := runtimeSemanticWorkProviderRequestForTest(t, purpose, inputRevisionProviderFixture(t))
-			ctx := &req.SemanticContext
-			work := req.SemanticManifest.ProofObligations[0].ImplementationWork
-			scope := work.Scope.Clone()
-			rev := scope.Request.InputRevision.Clone()
-			rev.FailedSourceInputs = []runtimecontract.RuntimeValidationInputReviewFile{failedFile}
-			rev.InputTargetRefs = []string{failedFile.TargetRef, "main.go"}
-			slices.Sort(rev.InputTargetRefs)
-			rev.Report.Checks[0].DependencyTargetRefs = []string{failedFile.TargetRef}
-			item := ctx.DefinitionSeed.CoverageItems[0]
-			focus := runtimecontract.RuntimeDefinitionFocus{
-				ID: "focus-work", SliceID: item.SliceID, AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
-				CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}, EvidenceDeclarationRef: "definition/dodItem/" + item.SourceID,
-				RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation}, AcceptedStepKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
-				ImplementationWorkPolicy: ctx.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements[0].ImplementationWorkPolicy,
-			}
-			focuses := []runtimecontract.RuntimeDefinitionFocus{focus}
-			sources := runtimecontract.RuntimeImplementationWorkScopeSources{
-				WorkspaceID:         ctx.WorkspaceID,
-				RunID:               ctx.RunID,
-				AuthoritySnapshotID: scope.Request.AuthoritySnapshotID,
-				Seed:                ctx.DefinitionSeed,
-				Focuses:             focuses,
-				Profiles:            ctx.Activation.ExecutionContract.ProfileContracts,
-				CoverageWorkItemID:  scope.Request.CoverageWorkItemID,
-				ManifestBinding:     scope.Request.ManifestBinding,
-				InputRevision:       rev,
-			}
-			scopeRequest, err := sources.Compile()
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope.Request = scopeRequest
-			scope.Selection.PrerequisiteID = scopeRequest.RequestID
-			scope.Selection.SnapshotID = runtimecontract.StableRuntimeTargetSelectionSnapshotID(scope.Selection)
-			scope.Observation.PrerequisiteID = scopeRequest.RequestID
-			scope.Observation.ContentHash = scope.Selection.SnapshotID
-			scope.Observation.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(scope.Observation)
-
-			var manifest runtimecontract.RuntimeSemanticPlanManifest
-			if purpose {
-				manifest, err = runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(ctx.WorkspaceID, ctx.RunID, ctx.Definition, ctx.DefinitionSeed, focuses, ctx.Activation.ExecutionContract, req.SemanticManifest.OwnerCatalogs, runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scope}, nil)
-			} else {
-				round := runtimecontract.RuntimeImplementationWorkRound{
-					WorkspaceID: ctx.WorkspaceID, RunID: ctx.RunID,
-					StartupInputHash: ctx.Definition.StartupInputHash, DefinitionSeedHash: ctx.DefinitionSeed.Hash,
-					CoverageWorkItemID: scopeRequest.CoverageWorkItemID, PolicyHash: runtimecontract.StableRuntimeImplementationWorkPolicyHash(scopeRequest.Policy),
-					Ordinal: 1, ScopeRequest: scopeRequest, ScopeObservation: &scope,
-				}
-				round.Hash = runtimecontract.StableRuntimeImplementationWorkRoundHash(round)
-				manifest, err = runtimecontract.CompileRuntimeSemanticPlanManifestForImplementationWork(ctx.WorkspaceID, ctx.RunID, ctx.Definition, ctx.DefinitionSeed, focuses, ctx.Activation.ExecutionContract, req.SemanticManifest.OwnerCatalogs, round)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.SemanticManifest = manifest
-			ctx.WorkContext.Content = scope.Content.Clone()
-			ctx.CoverageProgress, err = runtimecontract.BuildRuntimeSemanticCoverageProgress(*ctx, manifest, runtimecontract.RuntimeFacts{WorkspaceID: ctx.WorkspaceID, RunID: ctx.RunID, DefinitionRevision: ctx.Definition.Revision, DefinitionSeed: ctx.DefinitionSeed, EvidenceRevision: "evidence-1", Coverage: runtimecontract.InitialRuntimeCoverageFacts(ctx.DefinitionSeed.CoverageItems)}, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx.ExecutionHistory, err = runtimecontract.BuildRuntimeSemanticExecutionHistory(*ctx, manifest, 0, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			budget, err := runtimecontract.BuildRuntimeExecutionBudgetView(ctx.WorkspaceID, ctx.RunID, 1, runtimecontract.RuntimeExecutionBudgetLedger{Policy: runtimecontract.DefaultRuntimeExecutionBudgetPolicy()}, "", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx.ExecutionBudget, err = runtimecontract.BuildRuntimeSemanticExecutionBudget(*ctx, manifest, budget, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			provider, err := runtimeSemanticPlanProviderRequest(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := validateRuntimeSemanticContextIntegrity(req.SemanticContext, req.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext); err != nil {
-				t.Fatalf("Rendered integrity failed with FailedSourceInputs: %v", err)
-			}
-			for i := 0; i < 3; i++ {
-				if provider.PromptContext.Sections[i].Content != baseProvider.PromptContext.Sections[i].Content {
-					t.Fatalf("FailedSourceInputs drifted stable section C%d", i)
-				}
-			}
-
-			authority := mustParseSemanticC3(t, provider.PromptContext)
-			if purpose {
-				authority.Manifest.ImplementationPurpose.InputRevision.FailedSourceInputs[0].Content += "tampered"
-			} else {
-				authority.Manifest.ProofObligations[0].ImplementationWork.InputRevision.FailedSourceInputs[0].Content += "tampered"
-			}
-			setSemanticC3(t, provider.PromptContext, authority)
-			if validateRuntimeSemanticContextIntegrity(req.SemanticContext, req.SemanticManifest, 0, nil, nil, provider.ContextBudget, provider.PromptContext) == nil {
-				t.Fatal("mutated FailedSourceInputs in C3 passed integrity check")
-			}
-		})
+	authority := mustParseSemanticC3(t, provider.PromptContext)
+	if !strings.Contains(authority.OutputInstruction, "read_only_ephemeral_copy") || !strings.Contains(authority.OutputInstruction, "read-only diff diagnostics") {
+		t.Fatalf("C3 outputInstruction missing WorkspaceMutation/diff-diagnostic guidance: %q", authority.OutputInstruction)
 	}
 }

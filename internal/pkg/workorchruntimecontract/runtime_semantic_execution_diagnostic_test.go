@@ -86,4 +86,19 @@ func TestSemanticExecutionDiagnosticPreservesFactsWithoutRawOrAuthority(t *testi
 	if missing, err := ProjectRuntimeSemanticExecutionDiagnostic(nil, RuntimeModuleShell); err != nil || missing != nil {
 		t.Fatal("missing feedback became an invented diagnostic")
 	}
+
+	f.OriginalDiagnostic.ValidationDiagnostic = &ValidationFailureDiagnostic{
+		Class: ValidationDiagnosticTestFailed, OwnerCode: "validation_project_stage_failed",
+		CommandKind: "managed_validation", ExitCode: 1,
+		FailureLocations: []RuntimeValidationFailureLocation{{TargetRef: "input_test.go", Line: 125, Message: strings.Repeat("metric line ", 16)}},
+	}
+	fullDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&f, RuntimeModuleShell)
+	if err != nil || len(fullDiag.ValidationDiagnostic.FailureLocations) != 1 {
+		t.Fatalf("expected full diagnostic locations, got %v err=%v", fullDiag, err)
+	}
+	summaryDiag, err := ProjectRuntimeSemanticExecutionDiagnosticSummary(&f, RuntimeModuleShell)
+	if err != nil || summaryDiag == nil || summaryDiag.ValidationDiagnostic == nil || len(summaryDiag.ValidationDiagnostic.FailureLocations) != 0 ||
+		summaryDiag.FeedbackHash != fullDiag.FeedbackHash || summaryDiag.ValidationDiagnostic.OwnerCode != "validation_project_stage_failed" {
+		t.Fatalf("expected compact summary diagnostic without FailureLocations: %+v err=%v", summaryDiag, err)
+	}
 }

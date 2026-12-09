@@ -192,10 +192,44 @@ func assertRuntimeInputRevisionMainline(t *testing.T, a runtime.RuntimeAggregate
 		}
 	}
 	if mode == "input_revision_cycle" {
-		wantRounds = 4
-		if a.Decision.Terminal == nil || a.Decision.Terminal.Code != "implementation_work_repeated_state_exhausted" {
-			t.Fatalf("cycle lost exact terminal: %+v", a.Decision.Terminal)
+		if a.Decision.Terminal == nil || a.Decision.Terminal.Code != "target_grounding_unresolved" {
+			t.Fatalf("cycle lost anti-revert candidate exhaustion terminal: %+v", a.Decision.Terminal)
 		}
+		reverts := 0
+		var codes []string
+		for _, attempt := range a.CandidateAttempts {
+			if attempt.Failure != nil {
+				codes = append(codes, "attempt_fail:"+attempt.Failure.Code)
+			}
+			checkObs := func(obs *runtimecontract.RuntimeOwnerFeasibilityObservation, proof *runtimecontract.RuntimeOperationReplayProof) {
+				if obs == nil {
+					return
+				}
+				if obs.Feedback != nil && obs.Feedback.OriginalDiagnostic != nil {
+					code := obs.Feedback.OriginalDiagnostic.OriginalCode
+					codes = append(codes, code)
+					if code == "validation_input_revision_reverts_rejected_content" && proof == nil {
+						reverts++
+					}
+				} else {
+					codes = append(codes, string(obs.Outcome))
+				}
+			}
+			checkObs(attempt.OwnerFeasibility, nil)
+			for _, f := range attempt.Feasibilities {
+				checkObs(f.Observation, f.ReplayProof)
+			}
+		}
+		if reverts == 0 {
+			t.Fatalf("anti-revert fence did not reject attempt to revert protected input to prior rejected content: reviews=%d rounds=%d attempts=%d codes=%v", reviews, len(a.ImplementationWork.Rounds), len(a.CandidateAttempts), codes)
+		}
+		if reviews != 2 || len(a.GovernanceRequests) != 0 || len(a.ImplementationWork.Rounds) != 2 || a.ImplementationWork.Rounds[0].CompletedReceiptSetHash == "" || a.ImplementationWork.Rounds[1].CompletedReceiptSetHash != "" {
+			t.Fatalf("expected 1 completed revision + 1 blocked revert round across 2 reviews, got reviews=%d rounds=%+v tickets=%d", reviews, a.ImplementationWork.Rounds, len(a.GovernanceRequests))
+		}
+		if err := runtimecontract.ValidateRuntimeInputRevisionSource(a.ImplementationWork.Rounds[0].ScopeRequest.InputRevision, a.SemanticPlanning); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	wantReviews := wantRounds + 1
 	if mode == "input_revision_after_failure" {

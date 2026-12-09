@@ -760,7 +760,10 @@ func TestShellValidationAdmissibilityPublishesValidationProofScopeAndPreservesAl
 	if surfaceEmpty.GenerationContext == nil || surfaceEmpty.GenerationContext.Outcome != runtimecontract.RuntimeValidationGenerationContextComplete || len(surfaceEmpty.GenerationContext.Files) == 0 {
 		t.Fatalf("empty scope with existing protected input targets dropped GenerationContext: %+v", surfaceEmpty.GenerationContext)
 	}
-	for _, protected := range []string{"main_test.go", "workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
+	if slices.Contains(surfaceEmpty.InputTargetRefs, "main_test.go") {
+		t.Fatalf("deliverable main_test.go unexpectedly added to protected InputTargetRefs=%+v", surfaceEmpty.InputTargetRefs)
+	}
+	for _, protected := range []string{"workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
 		if !slices.Contains(surfaceEmpty.InputTargetRefs, protected) {
 			t.Fatalf("empty validation scope dropped protected input %q from InputTargetRefs=%+v", protected, surfaceEmpty.InputTargetRefs)
 		}
@@ -785,7 +788,10 @@ func TestShellValidationAdmissibilityPublishesValidationProofScopeAndPreservesAl
 			t.Fatalf("scoped catalog leaked unavailability for %q", unavail.Requirement.CoverageWorkItemID)
 		}
 	}
-	for _, protected := range []string{"main_test.go", "workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
+	if slices.Contains(surfaceScoped.InputTargetRefs, "main_test.go") {
+		t.Fatalf("deliverable main_test.go unexpectedly added to protected InputTargetRefs=%+v", surfaceScoped.InputTargetRefs)
+	}
+	for _, protected := range []string{"workorch_validation/cwi_1/input_test.go", "workorch_validation/cwi_2/input_test.go"} {
 		if !slices.Contains(surfaceScoped.InputTargetRefs, protected) {
 			t.Fatalf("scoped catalog dropped protected input %q from InputTargetRefs=%+v", protected, surfaceScoped.InputTargetRefs)
 		}

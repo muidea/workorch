@@ -155,12 +155,6 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 		var shared runtimeCandidateSharedContextProjection
 		if json.Unmarshal([]byte(s.Content), &shared) == nil {
 			recomputeExpanded := false
-			for _, g := range shared.ValidationGenerationContexts {
-				m.LocalReferences += len(g.FileRefs) + len(g.ExistingInputFileRefs)
-			}
-			if len(shared.SharedFiles) > 0 && expandRuntimeCandidateGenerationFileRefs(shared.ValidationGenerationContexts, runtimeCandidateSharedFileBodySources(shared.SharedFiles), nil) == nil {
-				recomputeExpanded = true
-			}
 			if shared.ChangeReview != nil {
 				refsCount := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
 				if refsCount != 0 {
@@ -178,14 +172,6 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 					m.ExpandedBytes = len(raw)
 				}
 			}
-			work := shared.RequiredState == rc.ConvergenceStateNeedStateChange
-			corpusReason := "sealed_state_change_source_and_dependencies"
-			if !work {
-				corpusReason = "sealed_task_consumes_bindings_and_observations_not_generation"
-			} else if len(shared.ValidationGenerationContexts) == 0 {
-				corpusReason = "no_matching_owner_generation_declaration"
-			}
-			add("validationGenerationContexts", "owner.operationAdmissibilities.validationSurfaces", corpusReason, len(shared.ValidationGenerationContexts) > 0, shared.ValidationGenerationContexts)
 			add("activation.memories", "owner.activation.memories", "explicit_activation_snapshot_no_stage_selector", len(shared.Activation.Memories) > 0, shared.Activation.Memories)
 		}
 	case "C3.runtime-authority":
@@ -204,6 +190,14 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			}
 			sharedSources := runtimeCandidateSharedFileBodySources(sharedFiles)
 			recomputeExpanded := false
+			genRefs := 0
+			for _, g := range p.Context.ValidationGenerationContexts {
+				genRefs += len(g.FileRefs) + len(g.ExistingInputFileRefs)
+			}
+			m.LocalReferences += genRefs
+			if genRefs != 0 && len(sharedSources) > 0 && expandRuntimeCandidateGenerationFileRefs(p.Context.ValidationGenerationContexts, sharedSources, nil) == nil {
+				recomputeExpanded = true
+			}
 			inputRevRefs := 0
 			for oi := range p.OutputContract.OperationContracts {
 				if rev := p.OutputContract.OperationContracts[oi].InputRevision; rev != nil {
@@ -228,6 +222,13 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			}
 			if hasMerged {
 				work := merged.RequiredState == rc.ConvergenceStateNeedStateChange
+				corpusReason := "sealed_state_change_source_and_dependencies"
+				if !work {
+					corpusReason = "sealed_task_consumes_bindings_and_observations_not_generation"
+				} else if len(p.Context.ValidationGenerationContexts) == 0 {
+					corpusReason = "no_matching_owner_generation_declaration"
+				}
+				add("context.validationGenerationContexts", "owner.operationAdmissibilities.validationSurfaces", corpusReason, len(p.Context.ValidationGenerationContexts) > 0, p.Context.ValidationGenerationContexts)
 				preparationReason := "sealed_state_change_source_and_dependencies"
 				if !work {
 					preparationReason = "sealed_task_consumes_bindings_and_observations_not_generation"
@@ -274,7 +275,12 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			if tail.ChangeReviewRef != "" {
 				m.LocalReferences++
 			}
-			if expandRuntimeCandidateFiles(&tail, prompt) == nil {
+			for _, ev := range tail.RejectedEvidence {
+				if ev.ValidationRef != "" {
+					m.LocalReferences++
+				}
+			}
+			if expandRuntimeCandidateFiles(&tail, prompt) == nil && expandRuntimeCandidateTailValidationRefs(&tail) == nil {
 				tail.WorkFileRefs, tail.ReferenceRule, tail.ChangeReviewRef = nil, "", ""
 				raw, _ := json.Marshal(tail)
 				m.ExpandedBytes = len(raw)

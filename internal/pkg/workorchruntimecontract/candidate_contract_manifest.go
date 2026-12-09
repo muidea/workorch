@@ -141,13 +141,14 @@ func (p RuntimeCandidateOperationSetPolicy) Validate(state ConvergenceState) err
 // parameter/variant contract, effect/coverage/dependency constraints, one
 // TargetPolicy, and snapshot/revision identity. It is not a second state object.
 type RuntimeCandidateOperationManifest struct {
-	InputRevision           *RuntimeValidationInputRevision    `json:",omitempty"`
-	InputPreparation        *RuntimeValidationInputPreparation `json:",omitempty"`
-	InputRepair             *RuntimeValidationInputRepair      `json:",omitempty"`
-	TargetParameterBindings []RuntimeTargetParameterBinding    `json:",omitempty"`
-	Kind                    string
-	OwnerModuleID           string
-	AllowedOperationFields  []string
+	InputRevision                 *RuntimeValidationInputRevision         `json:",omitempty"`
+	RejectedInputRevisionContents []RuntimeValidationInputRejectedContent `json:",omitempty"`
+	InputPreparation              *RuntimeValidationInputPreparation      `json:",omitempty"`
+	InputRepair                   *RuntimeValidationInputRepair           `json:",omitempty"`
+	TargetParameterBindings       []RuntimeTargetParameterBinding         `json:",omitempty"`
+	Kind                          string
+	OwnerModuleID                 string
+	AllowedOperationFields        []string
 	// RequiredOperationFields is the single wire-level required-field source
 	// consumed by schema, prompt and strict payload validation. Authority fields
 	// such as operation ID and dependencies are deliberately absent: the
@@ -638,6 +639,7 @@ func (m RuntimeCandidateContractManifest) Normalized() RuntimeCandidateContractM
 
 func (m RuntimeCandidateOperationManifest) Normalized() RuntimeCandidateOperationManifest {
 	m.InputRevision = m.InputRevision.Clone()
+	m.RejectedInputRevisionContents = NormalizeRuntimeValidationInputRejectedContents(m.RejectedInputRevisionContents)
 	m.InputPreparation = m.InputPreparation.Clone()
 	m.InputRepair = m.InputRepair.Clone()
 	m.Kind = CanonicalRuntimeBlockKind(m.Kind)
@@ -682,6 +684,25 @@ func (m RuntimeCandidateOperationManifest) Normalized() RuntimeCandidateOperatio
 	m.ValidationRecipes = NormalizeRuntimeValidationRecipes(m.ValidationRecipes)
 	m.OperationContractRevision = strings.TrimSpace(m.OperationContractRevision)
 	return m
+}
+
+// RevertsRejectedInputRevision reports whether proof writes a postimage matching
+// a previously rejected revision content hash on the same protected input target.
+func (m RuntimeCandidateOperationManifest) RevertsRejectedInputRevision(proof *RuntimeOperationReplayProof) bool {
+	if proof == nil || len(proof.TargetRefs) != 1 || len(m.RejectedInputRevisionContents) == 0 {
+		return false
+	}
+	target := strings.TrimSpace(proof.TargetRefs[0])
+	after := strings.TrimSpace(proof.AfterHash)
+	if target == "" || after == "" {
+		return false
+	}
+	for _, entry := range m.RejectedInputRevisionContents {
+		if entry.TargetRef == target && entry.ContentHash == after {
+			return true
+		}
+	}
+	return false
 }
 
 func (t RuntimeOperationTargetAuthorization) Normalized() RuntimeOperationTargetAuthorization {

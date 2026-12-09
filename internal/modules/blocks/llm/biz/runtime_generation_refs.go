@@ -172,9 +172,14 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 	}
 	seen := make(map[runtimeSemanticSharedFile]int, len(slots))
 	shared := make([]runtimeSemanticSharedFile, 0, len(slots))
-	active := make([]semanticSharedFileSlot, 0, len(slots))
+	corpusSlots := make([]semanticSharedFileSlot, 0, len(slots))
+	var reviewSlots []semanticSharedFileSlot
 	for _, slot := range slots {
 		if slot.targetRef == "" || *slot.content == "" {
+			continue
+		}
+		if slot.scope == semanticSharedFileScopeInputReview || slot.scope == semanticSharedFileScopeInputRevision {
+			reviewSlots = append(reviewSlots, slot)
 			continue
 		}
 		key := runtimeSemanticSharedFile{
@@ -186,9 +191,9 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 			seen[key] = 1
 			shared = append(shared, key)
 		}
-		active = append(active, slot)
+		corpusSlots = append(corpusSlots, slot)
 	}
-	if len(active) == 0 {
+	if len(corpusSlots) == 0 {
 		return nil, nil
 	}
 	slices.SortFunc(shared, func(a, b runtimeSemanticSharedFile) int {
@@ -204,8 +209,8 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 	for i, item := range shared {
 		indexByFile[item] = i
 	}
-	refs := make([]runtimeSemanticSharedFileRef, 0, len(active))
-	for _, slot := range active {
+	refs := make([]runtimeSemanticSharedFileRef, 0, len(corpusSlots)+len(reviewSlots))
+	for _, slot := range corpusSlots {
 		key := runtimeSemanticSharedFile{
 			TargetRef:   slot.targetRef,
 			Content:     *slot.content,
@@ -219,6 +224,23 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 			Slot:   slot.slot,
 			Shared: indexByFile[key],
 		})
+	}
+	for _, slot := range reviewSlots {
+		key := runtimeSemanticSharedFile{
+			TargetRef:   slot.targetRef,
+			Content:     *slot.content,
+			ContentHash: slot.contentHash,
+		}
+		if sharedIdx, ok := indexByFile[key]; ok {
+			*slot.content = ""
+			refs = append(refs, runtimeSemanticSharedFileRef{
+				Scope:  slot.scope,
+				Owner:  slot.owner,
+				Group:  slot.group,
+				Slot:   slot.slot,
+				Shared: sharedIdx,
+			})
+		}
 	}
 	for _, wi := range semanticLocalWorkIndexes(p) {
 		w := semanticLocalWork(p, wi)

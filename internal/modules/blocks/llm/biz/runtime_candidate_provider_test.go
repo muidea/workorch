@@ -2028,6 +2028,118 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			t.Fatal("missing assertion details silently appeared complete")
 		}
 	})
+	t.Run("execution tail deduplicates current validation and summarizes superseded receipts", func(t *testing.T) {
+		feedbackContext := candidateContext.Normalized()
+		feedbackContext.Failure = &runtimecontract.FailureFact{Class: runtimecontract.FailureClassExecutionFailure, Signature: "current-check-failure"}
+		largeAssertion := "unique-assertion-body-" + strings.Repeat("x", 200)
+		largeDigest := sha256.Sum256([]byte(largeAssertion))
+		mkObs := func(checkRef, srcTarget string) *runtimecontract.RuntimeValidationObservation {
+			return &runtimecontract.RuntimeValidationObservation{
+				RecipeID:                 "recipe",
+				ObservationProtocolRef:   "owner/checks/v1",
+				FailureDetailProtocolRef: runtimecontract.RuntimeValidationFailureDetailProtocol,
+				FailedChecks:             []string{checkRef},
+				CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{{
+					CheckRef: checkRef, TargetRef: srcTarget, Line: 47,
+					AssertionText: largeAssertion, DiagnosticHash: hex.EncodeToString(largeDigest[:]),
+					ComparisonHash: strings.Repeat("c", 64),
+					ReportedAssertion: runtimecontract.RuntimeValidationReportedAssertion{
+						Code: "shape_mismatch", ExpectedShape: "object", ObservedShape: "array",
+					},
+				}},
+			}
+		}
+		superseded := runtimecontract.EvidenceFact{
+			ID: "superseded-validation-receipt", Kind: runtimecontract.EvidenceKindValidation,
+			FocusID: feedbackContext.Focus.ID, CoverageWorkItemIDs: feedbackContext.Focus.CoverageWorkItemIDs,
+			BindingRefs: []string{feedbackContext.Focus.CoverageEvidenceBindings[0].ID}, FailureSignature: "old-check-failure",
+			Validation: mkObs("check-old", "checks/old.test"),
+		}
+		current := runtimecontract.EvidenceFact{
+			ID: "causal-validation-receipt", Kind: runtimecontract.EvidenceKindValidation,
+			FocusID: feedbackContext.Focus.ID, CoverageWorkItemIDs: feedbackContext.Focus.CoverageWorkItemIDs,
+			BindingRefs: []string{feedbackContext.Focus.CoverageEvidenceBindings[0].ID}, FailureSignature: "current-check-failure",
+			Validation: mkObs("check-A", "checks/a.test"),
+		}
+		feedbackContext.Evidence.Rejected = []runtimecontract.EvidenceFact{superseded, current}
+		rendered, renderErr := runtimeProviderRequest(llmmodels.RuntimeCandidateRequest{
+			DocumentKind: runtimecontract.RuntimeProviderDocumentOperations,
+			Decision:     decision, Transaction: decision.AuthorityTransaction(),
+			StablePrefixHash: prefix, CandidateManifest: manifest, DefinitionContext: definition, CandidateContext: feedbackContext,
+		})
+		if renderErr != nil {
+			t.Fatal(renderErr)
+		}
+		for i := 0; i < 5; i++ {
+			if rendered.PromptContext.Sections[i].Content != request.PromptContext.Sections[i].Content {
+				t.Fatalf("validation tail deduplication drifted C%d", i)
+			}
+		}
+		var wireTail runtimeCandidateExecutionTailProjection
+		c4Section := rendered.PromptContext.Sections[5]
+		if err := json.Unmarshal([]byte(c4Section.Content), &wireTail); err != nil {
+			t.Fatal(err)
+		}
+		if wireTail.ValidationReferenceRule != runtimeCandidateTailValidationReferenceRule || len(wireTail.RejectedEvidence) != 2 {
+			t.Fatalf("unexpected C4 tail validation ref projection: %+v", wireTail)
+		}
+		byID := map[common.EvidenceRecordID]int{}
+		for idx, item := range wireTail.RejectedEvidence {
+			byID[item.ID] = idx
+		}
+		supIdx := byID["superseded-validation-receipt"]
+		curIdx := byID["causal-validation-receipt"]
+		if wireTail.RejectedEvidence[supIdx].Validation != nil || wireTail.RejectedEvidence[supIdx].ValidationRef != "" || wireTail.RejectedEvidence[supIdx].ValidationSummary == nil {
+			t.Fatalf("superseded rejected evidence did not project validationSummary only: %+v", wireTail.RejectedEvidence[supIdx])
+		}
+		if wireTail.RejectedEvidence[curIdx].Validation != nil || wireTail.RejectedEvidence[curIdx].ValidationRef != runtimeCandidateTailValidationRef || wireTail.RejectedEvidence[curIdx].ValidationSummary != nil {
+			t.Fatalf("current rejected evidence did not deduplicate via validationRef: %+v", wireTail.RejectedEvidence[curIdx])
+		}
+		curBody := ""
+		if wireTail.CurrentValidationFailure != nil && wireTail.CurrentValidationFailure.Validation != nil && len(wireTail.CurrentValidationFailure.Validation.CheckFailures) > 0 {
+			curBody = wireTail.CurrentValidationFailure.Validation.CheckFailures[0].AssertionText
+		}
+		if curBody == "" || strings.Count(c4Section.Content, curBody) != 1 {
+			t.Fatalf("expected assertion body once in C4, got len=%d count=%d", len(curBody), strings.Count(c4Section.Content, curBody))
+		}
+		if err := validateRuntimeCandidateExecutionTail(feedbackContext, manifest, rendered.PromptContext); err != nil {
+			t.Fatalf("valid deduplicated C4 tail rejected: %v", err)
+		}
+		metrics := runtimeProviderContextSectionMetrics(c4Section, rendered.PromptContext)
+		if metrics.LocalReferences < 1 || metrics.ExpandedBytes <= metrics.BodyBytes {
+			t.Fatalf("C4 validationRef metrics did not expand: %+v", metrics)
+		}
+		for _, mutate := range []func(*runtimeCandidateExecutionTailProjection){
+			func(p *runtimeCandidateExecutionTailProjection) { p.ValidationReferenceRule = "" },
+			func(p *runtimeCandidateExecutionTailProjection) {
+				p.RejectedEvidence[curIdx].ValidationRef = "other.path"
+			},
+			func(p *runtimeCandidateExecutionTailProjection) {
+				v := p.CurrentValidationFailure.Validation.Clone()
+				p.RejectedEvidence[curIdx].ValidationRef = ""
+				p.RejectedEvidence[curIdx].Validation = &v
+			},
+			func(p *runtimeCandidateExecutionTailProjection) {
+				p.RejectedEvidence[supIdx].ValidationSummary.RecipeID = "tampered"
+			},
+		} {
+			var bad runtimeCandidateExecutionTailProjection
+			if err := json.Unmarshal([]byte(c4Section.Content), &bad); err != nil {
+				t.Fatal(err)
+			}
+			mutate(&bad)
+			badRaw, err := json.Marshal(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			badPrompt := *rendered.PromptContext
+			badPrompt.Sections = append([]llmmodels.PromptSection(nil), rendered.PromptContext.Sections...)
+			badPrompt.Sections[5].Content = string(badRaw)
+			if validateRuntimeCandidateExecutionTail(feedbackContext, manifest, &badPrompt) == nil {
+				t.Fatalf("tampered C4 validationRef/validationSummary passed integrity")
+			}
+		}
+	})
 	if request.PromptContext.Sections[3].Content == "" || request.PromptContext.Sections[4].Content == "" || request.PromptContext.Sections[5].Content == "" || request.Schema == "" {
 		t.Fatalf("provider request lost dynamic context: %+v", request)
 	}

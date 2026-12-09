@@ -97,7 +97,7 @@ func assertSequentialProjectFailureClosure(t *testing.T, state runtimecontract.R
 	if err := state.Validate(); err != nil {
 		t.Fatal("sequence lost persisted owner invariants", err)
 	}
-	wantRounds, wantReviews := 1, 5
+	wantRounds, wantReviews := 1, 4
 	if len(maintenanceRounds) != 0 {
 		wantRounds = maintenanceRounds[0]
 		// First structural source has no model report; subsequent changed
@@ -201,13 +201,16 @@ func assertSequentialProjectFailureClosure(t *testing.T, state runtimecontract.R
 		}
 		reviewed[source.Feedback.ReceiptHash] = true
 	}
-	for _, index := range []int{0, 1, 3} {
+	for _, index := range []int{0, 1} {
 		if !reviewed[runtimecontract.StableRuntimeOperationReceiptHash(validations[index])] {
 			t.Fatal("a new native failure bypassed independent input review")
 		}
 	}
-	if len(reviewed) != 3 {
-		t.Fatal("build-only failure manufactured a native assertion review")
+	if reviewed[runtimecontract.StableRuntimeOperationReceiptHash(validations[3])] {
+		t.Fatal("unchanged subject/location failure reopened redundant input review")
+	}
+	if len(reviewed) != 2 {
+		t.Fatal("unexpected number of failure input reviews opened")
 	}
 	commitments := map[string]bool{}
 	for _, dispatch := range state.CompletedDispatches {

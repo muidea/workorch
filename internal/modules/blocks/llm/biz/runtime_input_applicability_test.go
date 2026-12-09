@@ -101,15 +101,16 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 	source := runtimeCandidateExecutionTailProjection{ImplementationWorkContent: &rc.RuntimeCandidateWorkContent{Snapshots: []rc.TargetSnapshot{{TargetRef: "a", ContentHash: hash, Content: body}}}}
 	compactedSources := func() []runtimeChangeReviewBodySource {
 		var s runtimeCandidateSharedContextProjection
-		s.ValidationGenerationContexts = contexts
-		compactRuntimeCandidateSharedFiles(&s, nil)
+		var v runtimeCandidateVolatileContextProjection
+		v.ValidationGenerationContexts = contexts
+		compactRuntimeCandidateSharedFiles(&s, &v, nil, nil)
 		return runtimeCandidateSharedFileBodySources(s.SharedFiles)
 	}
 	makePrompt := func() *models.PromptContext {
 		var p runtimeCandidateAuthorityProjection
 		p.ValidationGenerationContexts = contexts
 		shared, volatile := splitRuntimeCandidateAuthorityContext(p)
-		compactRuntimeCandidateSharedFiles(&shared, nil)
+		compactRuntimeCandidateSharedFiles(&shared, &volatile, nil, nil)
 		sharedRaw, _ := json.Marshal(shared)
 		authRaw, _ := json.Marshal(struct {
 			Context        runtimeCandidateVolatileContextProjection `json:"context"`
@@ -222,7 +223,7 @@ func TestCandidateInputAdditionGenerationContextIncludesSiblingFilesAndCompactsC
 	unrelatedRootDoc := makeTestReviewFile("PRD.md", "# Unrelated root doc\n")
 	otherDirFile := makeTestReviewFile("workorch_validation/project/other/other_test.go", "package other\n")
 	otherCWIFile := makeTestReviewFile("workorch_validation/project/pkg1/other_cwi_test.go", "package pkg1\nfunc foreignCWI() {}\n")
-	genCorpusFile := makeTestReviewFile("pkg/deliverable/app.go", "package deliverable\nfunc Run() int { return 4 }\n")
+	genCorpusFile := makeTestReviewFile("pkg/deliverable/app.go", "package deliverable\nfunc Run() int { return 4 }\n"+strings.Repeat("// deliverable source padding\n", 10))
 
 	shellAdmissibility := baseRevReq.SemanticManifest.OwnerCatalogs[0].Clone()
 	binding := shellAdmissibility.ValidationSurfaces[0].ProofRequirementBindings[0].Clone()
@@ -463,32 +464,374 @@ func TestCandidateInputAdditionGenerationContextIncludesSiblingFilesAndCompactsC
 		}
 	}
 
+	if pWithout.PromptContext.Sections[3].Content != pWith.PromptContext.Sections[3].Content {
+		t.Fatalf("ExistingInputFiles mutated C3.runtime-shared-context: without=%s with=%s", pWithout.PromptContext.Sections[3].Content, pWith.PromptContext.Sections[3].Content)
+	}
+
 	var shared runtimeCandidateSharedContextProjection
 	if err := json.Unmarshal([]byte(pWith.PromptContext.Sections[3].Content), &shared); err != nil {
 		t.Fatal(err)
 	}
-	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 3 {
-		t.Fatalf("unexpected sharedFiles count/rule for ExistingInputFiles: rule=%q count=%d", shared.SharedFileReferenceRule, len(shared.SharedFiles))
+	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 1 || shared.SharedFiles[0].TargetRef != genCorpusFile.TargetRef {
+		t.Fatalf("unexpected sharedFiles count/rule for ExistingInputFiles: rule=%q files=%+v", shared.SharedFileReferenceRule, shared.SharedFiles)
 	}
-	gen := shared.ValidationGenerationContexts[0]
-	if len(gen.ExistingInputFileRefs) != 2 || len(gen.ExistingInputFiles) != 2 ||
-		gen.ExistingInputFiles[0].Content != "" || gen.ExistingInputFiles[1].Content != "" {
-		t.Fatalf("ExistingInputFiles were not compacted into ExistingInputFileRefs: %+v", gen)
+	var auth struct {
+		Context runtimeCandidateVolatileContextProjection `json:"context"`
+	}
+	if err := json.Unmarshal([]byte(pWith.PromptContext.Sections[4].Content), &auth); err != nil {
+		t.Fatal(err)
+	}
+	if len(auth.Context.ValidationGenerationContexts) != 1 {
+		t.Fatalf("expected C3.runtime-authority.context.validationGenerationContexts, got %+v", auth.Context)
+	}
+	gen := auth.Context.ValidationGenerationContexts[0]
+	if len(gen.FileRefs) != 1 || gen.Context.Files[0].Content != "" {
+		t.Fatalf("corpus file was not compacted into FileRefs: %+v", gen)
+	}
+	if len(gen.ExistingInputFileRefs) != 0 || len(gen.ExistingInputFiles) != 2 ||
+		gen.ExistingInputFiles[0].Content == "" || gen.ExistingInputFiles[1].Content == "" {
+		t.Fatalf("non-corpus ExistingInputFiles did not remain inline in C3.runtime-authority: %+v", gen)
 	}
 	if err := validateRuntimeCandidateContextIntegrity(reqWith.DefinitionContext, reqWith.CandidateContext, reqWith.CandidateManifest, 0, nil, pWith.ContextBudget, pWith.PromptContext); err != nil {
-		t.Fatalf("candidate context integrity rejected compacted ExistingInputFiles: %v", err)
+		t.Fatalf("candidate context integrity rejected ExistingInputFiles in C3.runtime-authority: %v", err)
 	}
-	metrics := runtimeProviderContextSectionMetrics(pWith.PromptContext.Sections[3], pWith.PromptContext)
-	if metrics.LocalReferences != len(gen.FileRefs)+len(gen.ExistingInputFileRefs) || metrics.ExpandedBytes <= metrics.BodyBytes {
-		t.Fatalf("metrics did not account for ExistingInputFileRefs expansion: %+v", metrics)
+	metrics := runtimeProviderContextSectionMetrics(pWith.PromptContext.Sections[4], pWith.PromptContext)
+	if metrics.LocalReferences < len(gen.FileRefs) || metrics.ExpandedBytes <= metrics.BodyBytes {
+		t.Fatalf("metrics did not account for C3.runtime-authority FileRefs expansion: %+v", metrics)
 	}
 
-	// Tampering an ExistingInputFileRef hash must be rejected cleanly by expandRuntimeCandidateGenerationFileRefs.
-	sources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
-	tampered := slices.Clone(shared.ValidationGenerationContexts)
-	tampered[0].ExistingInputFiles = slices.Clone(gen.ExistingInputFiles)
-	tampered[0].ExistingInputFiles[0].ContentHash = strings.Repeat("e", 64)
-	if err := expandRuntimeCandidateGenerationFileRefs(tampered, sources, nil); err == nil {
-		t.Fatal("tampered ExistingInputFiles ContentHash passed expansion")
+	// Tampering ExistingInputFiles[0].ContentHash in C3.runtime-authority must be rejected by integrity on its own.
+	var rawAuth map[string]any
+	if err := json.Unmarshal([]byte(pWith.PromptContext.Sections[4].Content), &rawAuth); err != nil {
+		t.Fatal(err)
 	}
+	tamperedContextMap := rawAuth["context"].(map[string]any)
+	genList := tamperedContextMap["validationGenerationContexts"].([]any)
+	gen0 := genList[0].(map[string]any)
+	existingList := gen0["existingInputFiles"].([]any)
+	existing0 := existingList[0].(map[string]any)
+	existing0["contentHash"] = strings.Repeat("e", 64)
+	tamperedAuthBytes, err := json.Marshal(rawAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tamperedPrompt := *pWith.PromptContext
+	tamperedPrompt.Sections = slices.Clone(pWith.PromptContext.Sections)
+	tamperedPrompt.Sections[4].Content = string(tamperedAuthBytes)
+	if err := validateRuntimeCandidateContextIntegrity(reqWith.DefinitionContext, reqWith.CandidateContext, reqWith.CandidateManifest, 0, nil, pWith.ContextBudget, &tamperedPrompt); err == nil || !strings.Contains(err.Error(), "P4.validation_preparation_context") {
+		t.Fatalf("expected P4.validation_preparation_context rejection for tampered ExistingInputFiles hash, got: %v", err)
+	}
+
+	// Tampering FileRefs[0].Source on its own (without modifying ExistingInputFiles) must be rejected by expansion.
+	tamperedRefs := slices.Clone(auth.Context.ValidationGenerationContexts)
+	tamperedRefs[0].FileRefs = slices.Clone(gen.FileRefs)
+	tamperedRefs[0].FileRefs[0].Source = "C3.runtime-shared-context.sharedFiles[9].content"
+	sources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
+	if err := expandRuntimeCandidateGenerationFileRefs(tamperedRefs, sources, nil); err == nil {
+		t.Fatal("tampered FileRefs source passed expansion")
+	}
+}
+
+func TestCandidateRepairSurfacesReadOnlyFailureReviewedInputFilesAndExcludesUnrelated(t *testing.T) {
+	baseRevReq := runtimeInputReviewProviderFixture(t)
+	definition := baseRevReq.SemanticContext.Definition
+	definition.Revision = baseRevReq.SemanticManifest.DefinitionRevision
+	if definition.StartupInputHash == "" {
+		definition.StartupInputHash = "startup-input-test"
+	}
+	definition.CapabilityContract = []string{rc.StepKindFileWrite}
+	execution := baseRevReq.SemanticContext.Activation.ExecutionContract
+	execution.StateChangePolicy = rc.RuntimeStateChangeMustProduce
+	prefix := rc.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, execution)
+
+	editableTarget := "pkg/server.go"
+	editableWork := "package pkg\nfunc Server() {}\n"
+	failingInput := makeTestReviewFile("checks/failing_input_test.go", "package checks\nfunc TestExpect(t *testing.T) { /* expects X */ }\n")
+	unrelatedInput := makeTestReviewFile("checks/unrelated_input_test.go", "package checks\nfunc TestUnrelated(t *testing.T) {}\n")
+	editableFile := makeTestReviewFile(editableTarget, editableWork)
+	corpusFile := makeTestReviewFile("pkg/helper.go", "package pkg\nfunc Helper() {}\n")
+
+	shellAdmissibility := baseRevReq.SemanticManifest.OwnerCatalogs[0].Clone()
+	binding1 := shellAdmissibility.ValidationSurfaces[0].ProofRequirementBindings[0].Clone()
+	cwi := binding1.CoverageWorkItemID
+	recipeID := shellAdmissibility.ValidationSurfaces[0].ID
+	att := binding1.CheckAttestations[0]
+	binding1.InputReview = &rc.RuntimeValidationInputReviewSubject{
+		ProtocolRef:     rc.RuntimeValidationInputReviewProtocol,
+		EvaluationScope: rc.RuntimeValidationInputSemantics,
+		Files:           []rc.RuntimeValidationInputReviewFile{failingInput, unrelatedInput, editableFile},
+	}
+	binding1.InputReview.Hash = rc.StableRuntimeValidationInputReviewSubjectHash(*binding1.InputReview, binding1)
+
+	otherReq := runtimeValidationProofRequirementForLLMTest(
+		t,
+		baseRevReq.SemanticManifest.DefinitionRevision,
+		"cwi-other",
+		"dod-other",
+		"other criterion",
+		rc.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-other"),
+		recipeID,
+	)
+	bindingOther, err := rc.RuntimeValidationProofRequirementBindingForRecipe(
+		otherReq,
+		recipeID,
+		rc.RuntimeValidationCheckAttestationBinding{
+			RequiredCheckRef:       otherReq.RequiredCheckRefs[0],
+			ObservationProtocolRef: att.ObservationProtocolRef,
+			NativeCheckRef:         "TestOtherNative",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindingOther.InputReview = &rc.RuntimeValidationInputReviewSubject{
+		ProtocolRef:     rc.RuntimeValidationInputReviewProtocol,
+		EvaluationScope: rc.RuntimeValidationInputSemantics,
+		Files:           []rc.RuntimeValidationInputReviewFile{unrelatedInput},
+	}
+	bindingOther.InputReview.Hash = rc.StableRuntimeValidationInputReviewSubjectHash(*bindingOther.InputReview, bindingOther)
+
+	shellAdmissibility.ValidationSurfaces[0].CheckRefs = append(append([]string(nil), binding1.RequiredCheckRefs...), bindingOther.RequiredCheckRefs...)
+	shellAdmissibility.ValidationSurfaces[0].GenerationContext = &rc.RuntimeValidationGenerationContext{
+		Version:          rc.RuntimeValidationGenerationContextVersion,
+		ContractRef:      "owner/project-context/v1",
+		ObservedRevision: shellAdmissibility.ObservedRevision,
+		Outcome:          rc.RuntimeValidationGenerationContextComplete,
+		Files:            []rc.RuntimeValidationInputReviewFile{corpusFile},
+	}
+	shellAdmissibility.ValidationSurfaces[0].ProofRequirementBindings = []rc.RuntimeValidationProofRequirementBinding{binding1, bindingOther}
+	shellAdmissibility.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(shellAdmissibility)
+
+	selection := rc.RuntimeTargetSelection{
+		PrerequisiteID: "target-selection-1", OwnerModuleID: rc.RuntimeModuleFile,
+		TargetRole: "deliverable", SelectorRef: "workspace-relative-existing-file-target", SelectorOwnerRef: rc.RuntimeModuleFile, SelectorSubjectRef: "deliverable",
+		SelectorCandidateRefs: []string{editableTarget},
+		Disposition:           rc.RuntimeTargetSelectionCreate, ProspectiveTargetRef: editableTarget, CandidateCount: 0, ObservedRevision: "workspace-v1",
+	}
+	selection.SnapshotID = rc.StableRuntimeTargetSelectionSnapshotID(selection)
+	fileCatalog := rc.RuntimeOperationAdmissibility{
+		PrerequisiteID: "file-admissibility-1", OwnerModuleID: rc.RuntimeModuleFile,
+		OperationKinds: []string{rc.StepKindFileWrite},
+		OperationVariants: []rc.RuntimeOperationAdmissibilityVariant{{
+			Kind: rc.StepKindFileWrite,
+			AllowedTargetPolicies: []rc.RuntimeOperationTargetPolicy{
+				rc.RuntimeOperationTargetPolicyExactTarget,
+				rc.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+			},
+			SelectorRefs:   []string{"workspace-relative-existing-file-target"},
+			ConstraintRefs: []string{"workspace-relative-path"},
+		}},
+		SelectorRefs: []string{"workspace-relative-existing-file-target"}, ConstraintRefs: []string{"workspace-relative-path"}, ObservedRevision: "file-rev-1",
+	}
+	fileCatalog.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+
+	facts := rc.RuntimeFacts{
+		WorkspaceID:        baseRevReq.SemanticContext.WorkspaceID,
+		RunID:              baseRevReq.SemanticContext.RunID,
+		DefinitionRevision: definition.Revision,
+		EvidenceRevision:   rc.InitialRuntimeEvidenceRevision,
+		Focus: rc.CoverageFocus{
+			ID:                    "focus-1",
+			CoverageWorkItemIDs:   []common.CoverageWorkItemID{cwi},
+			TargetRefs:            []string{editableTarget},
+			ProspectiveTargetRefs: []string{editableTarget},
+			TargetRole:            "deliverable",
+		},
+		Coverage:     []rc.RuntimeCoverageItemFact{{ID: cwi, State: rc.RuntimeCoverageItemStateOpen}},
+		Capabilities: rc.RuntimeCapabilities{StateChangeKinds: []string{rc.StepKindFileWrite}},
+		Resources: rc.RuntimeResourceFacts{
+			ProviderCeiling:          baseRevReq.SemanticContext.ProviderCeiling,
+			TargetSelection:          &selection,
+			OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{shellAdmissibility, fileCatalog},
+			TargetSnapshots: []rc.TargetSnapshot{{
+				TargetRef: editableTarget, Content: editableWork, ContentHash: editableFile.ContentHash,
+				ContentState: rc.SnapshotContentStateComplete, Size: int64(len(editableWork)),
+			}},
+		},
+		Activation: rc.RuntimeActivationContext{
+			ProviderSelection: baseRevReq.SemanticContext.ProviderCeiling.Selection,
+			ExecutionContract: execution,
+		},
+		Failure: &rc.FailureFact{Class: rc.FailureClassExecutionFailure, Signature: "sig-fail-1"},
+	}
+	sealRuntimeProviderTestPolicies(&facts)
+	bindRuntimeCandidateTestSelection(&facts, selection)
+	bindRuntimeCandidateTestFocus(t, &facts, rc.ConvergenceStateNeedStateChange, []string{rc.StepKindFileWrite})
+	facts.Evidence.Rejected = []rc.EvidenceFact{{
+		ID:               "ev-fail-1",
+		Kind:             rc.EvidenceKindValidation,
+		BindingRefs:      []string{facts.Focus.CoverageEvidenceBindings[0].ID},
+		FailureSignature: "sig-fail-1",
+		Validation: &rc.RuntimeValidationObservation{
+			RecipeID:               recipeID,
+			ObservationProtocolRef: att.ObservationProtocolRef,
+			FailedChecks:           []string{att.NativeCheckRef},
+			CheckFailures: []rc.RuntimeValidationCheckFailure{{
+				CheckRef:       att.NativeCheckRef,
+				TargetRef:      failingInput.TargetRef,
+				Line:           125,
+				DiagnosticHash: strings.Repeat("a", 64),
+			}},
+		},
+	}}
+	decision, err := rc.SealRuntimeDecision(facts, rc.RuntimeDecision{
+		State: rc.ConvergenceStateNeedStateChange,
+		Focus: facts.Focus,
+		RequiredOutput: rc.RequiredOutputContract{
+			AcceptedKinds:        []string{rc.StepKindFileWrite},
+			AcceptedEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  facts.Focus.CoverageWorkItemIDs,
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := rc.RuntimeCandidateContextForDecision(facts, decision, nil)
+	m := runtimeCandidateManifestForRequest(t, decision, c)
+
+	got := runtimeCandidateApplicableGenerationContexts(c, m)
+	if len(got) != 1 || len(got[0].ExistingInputFiles) != 1 {
+		t.Fatalf("expected exactly 1 read-only failing input file, got %+v", got)
+	}
+	if got[0].ExistingInputFiles[0] != failingInput {
+		t.Fatalf("unexpected ExistingInputFiles: %+v, want %+v", got[0].ExistingInputFiles, failingInput)
+	}
+	if !strings.Contains(got[0].CoverageInstruction, "read-only failing validation inputs") {
+		t.Fatalf("missing read-only instruction clarification: %q", got[0].CoverageInstruction)
+	}
+
+	req := models.RuntimeCandidateRequest{
+		DocumentKind:      rc.RuntimeProviderDocumentOperations,
+		Decision:          decision,
+		Transaction:       decision.AuthorityTransaction(),
+		StablePrefixHash:  prefix,
+		CandidateManifest: m,
+		DefinitionContext: definition,
+		CandidateContext:  c,
+	}
+	rendered, err := runtimeProviderRequest(req)
+	if err != nil {
+		t.Fatalf("runtimeProviderRequest failed with surfaced failure input: %v", err)
+	}
+	if err := validateRuntimeCandidateContextIntegrity(req.DefinitionContext, req.CandidateContext, req.CandidateManifest, 0, nil, rendered.ContextBudget, rendered.PromptContext); err != nil {
+		t.Fatalf("validateRuntimeCandidateContextIntegrity failed: %v", err)
+	}
+
+	// Case A: c.Failure == nil, FailureLocations carried solely on c.RepairDirective.CurrentFailure.
+	t.Run("repair_directive_current_failure_locations", func(t *testing.T) {
+		factsLoc := facts.Clone()
+		factsLoc.Failure = nil
+		factsLoc.Evidence.Rejected[0].Validation = &rc.RuntimeValidationObservation{
+			RecipeID:               recipeID,
+			ObservationProtocolRef: att.ObservationProtocolRef,
+		}
+		directive := &rc.RuntimeRepairDirective{
+			ID:      "dir-1",
+			FocusID: factsLoc.Focus.ID,
+			CurrentFailure: &rc.FailureFact{
+				Class:     rc.FailureClassExecutionFailure,
+				Signature: "sig-fail-1",
+				ValidationDiagnostic: &rc.ValidationFailureDiagnostic{
+					Class: rc.ValidationDiagnosticBuildFailed,
+					FailureLocations: []rc.RuntimeValidationFailureLocation{{
+						TargetRef: failingInput.TargetRef,
+						Line:      42,
+						Message:   "undefined helper",
+					}},
+				},
+			},
+		}
+		decisionLoc := decision.Clone()
+		cLoc := rc.RuntimeCandidateContextForDecision(factsLoc, decisionLoc, nil)
+		cLoc.Failure = nil
+		cLoc.RepairDirective = directive
+		mLoc := runtimeCandidateManifestForRequest(t, decisionLoc, cLoc)
+
+		gotLoc := runtimeCandidateApplicableGenerationContexts(cLoc, mLoc)
+		if len(gotLoc) != 1 || len(gotLoc[0].ExistingInputFiles) != 1 || gotLoc[0].ExistingInputFiles[0] != failingInput {
+			t.Fatalf("expected RepairDirective.CurrentFailure FailureLocations to surface failingInput, got %+v", gotLoc)
+		}
+		reqLoc := models.RuntimeCandidateRequest{
+			DocumentKind:      rc.RuntimeProviderDocumentOperations,
+			Decision:          decisionLoc,
+			Transaction:       decisionLoc.AuthorityTransaction(),
+			StablePrefixHash:  prefix,
+			CandidateManifest: mLoc,
+			DefinitionContext: definition,
+			CandidateContext:  cLoc,
+		}
+		renderedLoc, err := runtimeProviderRequest(reqLoc)
+		if err != nil {
+			t.Fatalf("runtimeProviderRequest failed: %v", err)
+		}
+		if err := validateRuntimeCandidateContextIntegrity(reqLoc.DefinitionContext, reqLoc.CandidateContext, reqLoc.CandidateManifest, 0, nil, renderedLoc.ContextBudget, renderedLoc.PromptContext); err != nil {
+			t.Fatalf("validateRuntimeCandidateContextIntegrity failed: %v", err)
+		}
+	})
+
+	// Case B: surface with GenerationContext == nil still surfaces read-only ExistingInputFiles.
+	t.Run("surface_without_generation_context", func(t *testing.T) {
+		factsNoGen := facts.Clone()
+		for i := range factsNoGen.Resources.OperationAdmissibilities {
+			if factsNoGen.Resources.OperationAdmissibilities[i].OwnerModuleID == rc.RuntimeModuleShell {
+				factsNoGen.Resources.OperationAdmissibilities[i].ValidationSurfaces[0].GenerationContext = nil
+				factsNoGen.Resources.OperationAdmissibilities[i].SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(factsNoGen.Resources.OperationAdmissibilities[i])
+			}
+		}
+		decisionNoGen, err := rc.SealRuntimeDecision(factsNoGen, rc.RuntimeDecision{
+			State: rc.ConvergenceStateNeedStateChange,
+			Focus: factsNoGen.Focus,
+			RequiredOutput: rc.RequiredOutputContract{
+				AcceptedKinds:        []string{rc.StepKindFileWrite},
+				AcceptedEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+				RequiredEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+				CoverageWorkItemIDs:  factsNoGen.Focus.CoverageWorkItemIDs,
+			},
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cNoGen := rc.RuntimeCandidateContextForDecision(factsNoGen, decisionNoGen, nil)
+		mNoGen := runtimeCandidateManifestForRequest(t, decisionNoGen, cNoGen)
+
+		gotNoGen := runtimeCandidateApplicableGenerationContexts(cNoGen, mNoGen)
+		if len(gotNoGen) != 1 || gotNoGen[0].Context != nil || len(gotNoGen[0].ExistingInputFiles) != 1 || gotNoGen[0].ExistingInputFiles[0] != failingInput {
+			t.Fatalf("expected surface without GenerationContext to surface read-only failingInput, got %+v", gotNoGen)
+		}
+		if !strings.Contains(gotNoGen[0].CoverageInstruction, "read-only failing validation inputs") {
+			t.Fatalf("missing read-only instruction clarification: %q", gotNoGen[0].CoverageInstruction)
+		}
+		reqNoGen := models.RuntimeCandidateRequest{
+			DocumentKind:      rc.RuntimeProviderDocumentOperations,
+			Decision:          decisionNoGen,
+			Transaction:       decisionNoGen.AuthorityTransaction(),
+			StablePrefixHash:  prefix,
+			CandidateManifest: mNoGen,
+			DefinitionContext: definition,
+			CandidateContext:  cNoGen,
+		}
+		renderedNoGen, err := runtimeProviderRequest(reqNoGen)
+		if err != nil {
+			t.Fatalf("runtimeProviderRequest without GenerationContext failed: %v", err)
+		}
+		if err := validateRuntimeCandidateContextIntegrity(reqNoGen.DefinitionContext, reqNoGen.CandidateContext, reqNoGen.CandidateManifest, 0, nil, renderedNoGen.ContextBudget, renderedNoGen.PromptContext); err != nil {
+			t.Fatalf("validateRuntimeCandidateContextIntegrity without GenerationContext failed: %v", err)
+		}
+
+		// When GenerationContext == nil and generate == true (e.g. matching ImplementationWorkingBinding InputRevision),
+		// CoverageInstruction defaults to runtimeValidationGenerationCoverageInstruction instead of "".
+		mGenMode := mNoGen
+		mGenMode.ImplementationWorkingBinding = &rc.RuntimeImplementationWorkingBinding{
+			InputRevision: &rc.RuntimeValidationInputRevision{
+				Binding: rc.RuntimeValidationProofRequirementBinding{
+					ValidationRecipeID: gotNoGen[0].ValidationRecipeID,
+				},
+			},
+		}
+		gotGenMode := runtimeCandidateApplicableGenerationContexts(cNoGen, mGenMode)
+		if len(gotGenMode) != 1 || gotGenMode[0].Context != nil || gotGenMode[0].CoverageInstruction != runtimeValidationGenerationCoverageInstruction {
+			t.Fatalf("expected generation coverage instruction when GenerationContext == nil and generate == true, got %+v", gotGenMode)
+		}
+	})
 }

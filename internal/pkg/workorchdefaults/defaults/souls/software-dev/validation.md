@@ -15,8 +15,8 @@
 - 原检查与 `supplementalNativeCheckRef` 是 all-of，不是替代项；任一未执行、跳过、失败或证据不完整都不能通过。补充输入创建 receipt 只证明文件变更，仍须重新绑定并执行同一 CWI 的 fresh validation；仅调用任意实现函数也不能证明该 CWI 的具体行为。
 - 区分实现语言、服务支持的后端语言和对外协议：使用 Go 实现多语言服务不减少任何已封存语言或协议的验收项。工具列表、配置枚举、单语言通过和测试替身校准不能证明全部真实后端已通过；依赖缺失、尽力执行或 skip 只能报告未验证，严格发布环境必须实际覆盖所有 required 项。
 - 进程级执行观测只证明本次构建的交付实现被执行，仍须核对真实协议响应、错误路径与逐项语义断言；构建成功、子进程退出码或后端自身的结果均不能替代完整调用链证据。
-- 区分工程交付范围与当前 CWI harness：Stage 1/2 仅覆盖交付包（排除 `workorch_validation/`；当交付物尚无原生 `*_test.go` 时 0 个原生交付测试不阻塞进入 Stage 3，但存在空 `*_test.go` 或 `t.Skip` 仍直接拒绝），Stage 3 对已审当前 CWI harness 仅带 `-race` 单次执行并采集行为/执行证明。
-- 遵守环境边界 `processEnvironment=sanitized_allowlist_ephemeral_home` 与 `externalExecutionScope=local_workspace_only`：严禁把未放行宿主环境变量（如 `*_CI_*`、`GITHUB_TOKEN`）、`gh api` 等远程系统探测或远程 CI 运行结果当作本地可验证条件，也不得在本地缺失必需工具/LSP 二进制时通过 `t.Skip`、mock 替身或降级为尽力而为绕过失败；本地配置/静态结构校验与本地真实二进制/协议执行须保留全部必需失败拒绝语义，字面要求远程 CI 结果或未提供外部凭据的义务须明确报告未验证或阻塞。
+- 区分工程交付范围与当前 CWI harness：项目自有 `*_test.go` 属于可写交付物，仅 `workorch_validation/` 属于受保护验证输入；Stage 1/2 覆盖交付包（排除 `workorch_validation/`；当交付物尚无原生 `*_test.go` 时 0 个原生交付测试不阻塞进入 Stage 3，但存在空 `*_test.go` 或 `t.Skip` 仍直接拒绝），Stage 3 对已审当前 CWI harness 仅带 `-race` 单次执行并采集行为/执行证明。
+- 遵守环境边界 `workspaceMutation=read_only_ephemeral_copy`、`processEnvironment=sanitized_allowlist_ephemeral_home` 与 `externalExecutionScope=local_workspace_only`：格式静态检查应使用只读 `gofmt -d`（不得运行修改副本的 `go fmt`/`gofmt -w` 或使用不展示差异的 `gofmt -l`），当 `priorInputRevisions` 存在时不重复或震荡先前已拒绝方案；严禁把未放行宿主环境变量（如 `*_CI_*`、`GITHUB_TOKEN`）、`gh api` 等远程系统探测或远程 CI 运行结果当作本地可验证条件，也不得在本地缺失必需工具/LSP 二进制时通过 `t.Skip`、mock 替身或降级为尽力而为绕过失败；本地配置/静态结构校验与本地真实二进制/协议执行须保留全部必需失败拒绝语义，字面要求远程 CI 结果或未提供外部凭据的义务须明确报告未验证或阻塞。
 - 区分逐条派生验收义务与模板聚合交付入口核验：单条派生 CWI 只依据其自身独立准则及真实交付入口证据判定，不把全量交付入口聚合条件提前强加给单条派生义务。
 
 ## 评估输出

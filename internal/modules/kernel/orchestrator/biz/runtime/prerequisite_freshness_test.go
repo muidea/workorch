@@ -4,11 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	magicevent "github.com/muidea/magicCommon/event"
+	filebiz "github.com/muidea/workorch/internal/modules/blocks/file/biz"
+	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -2070,14 +2076,29 @@ func addFreshFileAdmissibilityObservation(t *testing.T, aggregate *RuntimeAggreg
 }
 
 func TestPrerequisiteFreshnessReceiptProvenRollbackDoesNotReviveRetiredObservation(t *testing.T) {
-	const id = "file-scope"
+	const id = "target_snapshot:focus:focus-1:blocks/file:target.txt::::::::::0"
+	makeObs := func(rev string, extra ...runtimecontract.RuntimeFreshnessDependency) *runtimecontract.RuntimePrerequisiteObservation {
+		deps := append([]runtimecontract.RuntimeFreshnessDependency{{
+			Domain: runtimecontract.RuntimeResourceWorkspaceTarget, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			SubjectRef: "target.txt", Revision: rev,
+		}}, extra...)
+		obs := runtimecontract.RuntimePrerequisiteObservation{
+			PrerequisiteID: id, Kind: runtimecontract.PrerequisiteKindTargetSnapshot,
+			OwnerModuleID: runtimecontract.RuntimeModuleFile, ContentHash: "snap-" + rev,
+			Dependencies: deps,
+		}
+		obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+		return &obs
+	}
 	dependency := runtimecontract.RuntimeFreshnessDependency{Domain: runtimecontract.RuntimeResourceWorkspaceTarget, OwnerModuleID: runtimecontract.RuntimeModuleFile, SubjectRef: "target.txt", Revision: "A"}
 	change := func(before, after string) runtimecontract.RuntimeResourceChange {
 		return runtimecontract.RuntimeResourceChange{Domain: dependency.Domain, OwnerModuleID: dependency.OwnerModuleID, SubjectRef: dependency.SubjectRef, BeforeRevision: before, AfterRevision: after}
 	}
+	obsA := makeObs("A")
+	obsB := makeObs("B")
 	invalidations := []runtimecontract.RuntimePrerequisiteInvalidationRecord{
-		{Signature: "z-first", PrerequisiteIDs: []string{id}, ObservationIDs: []string{"retired-A"}, ResourceChanges: []runtimecontract.RuntimeResourceChange{change("A", "B")}},
-		{Signature: "a-second", PrerequisiteIDs: []string{id}, ObservationIDs: []string{"retired-B"}, ResourceChanges: []runtimecontract.RuntimeResourceChange{change("B", "A")}},
+		{Signature: "z-first", PrerequisiteIDs: []string{id}, ObservationIDs: []string{obsA.ObservationID}, ResourceChanges: []runtimecontract.RuntimeResourceChange{change("A", "B")}},
+		{Signature: "a-second", PrerequisiteIDs: []string{id}, ObservationIDs: []string{obsB.ObservationID}, ResourceChanges: []runtimecontract.RuntimeResourceChange{change("B", "A")}},
 	}
 	var receipts []runtimecontract.RuntimeOperationReceipt
 	for index := range invalidations {
@@ -2091,32 +2112,79 @@ func TestPrerequisiteFreshnessReceiptProvenRollbackDoesNotReviveRetiredObservati
 	if invalidations[0].Signature != "z-first" {
 		t.Fatal("persistence sorted receipt chronology by random signature")
 	}
-	result := PrerequisiteResult{PrerequisiteID: id, Observation: &runtimecontract.RuntimePrerequisiteObservation{ObservationID: "fresh-after-receipt", Dependencies: []runtimecontract.RuntimeFreshnessDependency{dependency}}}
-	if err := validatePrerequisiteResultFreshness(result, invalidations, receipts); err != nil {
-		t.Fatal("latest trusted after-image was treated as ancient before-image", err)
+
+	// Receipt A -> B -> A proves target.txt is back at content hash A, so the
+	// content-addressed canonical observation for A must be accepted on re-acquisition.
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invalidations, receipts); err != nil {
+		t.Fatal("canonical observation for receipt-restored after-image was rejected:", err)
 	}
+
 	// A Shell catalog may remain pending throughout a multi-operation batch.
 	// The second receipt then retires only the File observations acquired in
 	// between; its resource after-image is still authoritative for Shell.
 	invalidations[1].PrerequisiteIDs = []string{"other-file-observation"}
-	if err := validatePrerequisiteResultFreshness(result, invalidations, receipts); err != nil {
-		t.Fatal("pending cross-owner prerequisite lost the latest receipt after-image", err)
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invalidations, receipts); err != nil {
+		t.Fatal("pending cross-owner prerequisite lost the latest receipt after-image:", err)
 	}
 	invalidations[1].PrerequisiteIDs = []string{id}
-	if err := validatePrerequisiteResultFreshness(result, invalidations, nil); !errors.Is(err, common.ErrConflict) {
-		t.Fatal("unproven invalidation after-image authorized freshness", err)
+
+	// Unproven invalidations (missing receipts) must remain closed.
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invalidations, nil); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("unproven invalidation after-image authorized freshness")
 	}
-	result.Observation.ObservationID = "retired-A"
-	if err := validatePrerequisiteResultFreshness(result, invalidations, receipts); !errors.Is(err, common.ErrConflict) {
-		t.Fatal("retired ABA observation revived", err)
+	// Un-restored B must stay rejected.
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsB}, invalidations, receipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("un-restored retired obsB was allowed")
 	}
-	result.Observation.ObservationID = "fresh-after-receipt"
+	// Non-canonical arbitrary observation IDs cannot bypass retired observation guards.
+	nonCanonicalA := *obsA
+	nonCanonicalA.ObservationID = "retired-A"
+	invsNonCanonical := append([]runtimecontract.RuntimePrerequisiteInvalidationRecord(nil), invalidations...)
+	invsNonCanonical[0].ObservationIDs = []string{"retired-A"}
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: &nonCanonicalA}, invsNonCanonical, receipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("non-canonical retired observation ID was revived")
+	}
+
+	// Partial restoration across multiple dependencies (file@A restored, tree@T1 -> T2 -> T3 not restored) must stay rejected.
+	treeDep := func(rev string) runtimecontract.RuntimeFreshnessDependency {
+		return runtimecontract.RuntimeFreshnessDependency{Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: rev}
+	}
+	multiObsA := makeObs("A", treeDep("T1"))
+	multiChange := func(tBefore, tAfter string) runtimecontract.RuntimeResourceChange {
+		return runtimecontract.RuntimeResourceChange{Domain: runtimecontract.RuntimeResourceWorkspaceTree, OwnerModuleID: runtimecontract.RuntimeModuleFile, SubjectRef: "workspace_deliverable", BeforeRevision: tBefore, AfterRevision: tAfter}
+	}
+	multiInvs := []runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		{Signature: "m-1", PrerequisiteIDs: []string{id}, ObservationIDs: []string{multiObsA.ObservationID}, OperationID: "op-m1", InvalidatedDependencies: []runtimecontract.RuntimeFreshnessDependency{dependency, treeDep("T1")}, ResourceChanges: []runtimecontract.RuntimeResourceChange{change("A", "B"), multiChange("T1", "T2")}},
+		{Signature: "m-2", PrerequisiteIDs: []string{id}, ObservationIDs: []string{"obs-m2"}, OperationID: "op-m2", ResourceChanges: []runtimecontract.RuntimeResourceChange{change("B", "A"), multiChange("T2", "T3")}},
+	}
+	var multiReceipts []runtimecontract.RuntimeOperationReceipt
+	for idx := range multiInvs {
+		rec := runtimecontract.RuntimeOperationReceipt{OperationID: multiInvs[idx].OperationID, ResourceChanges: multiInvs[idx].ResourceChanges}
+		multiInvs[idx].ReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(rec)
+		multiReceipts = append(multiReceipts, rec)
+	}
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: multiObsA}, multiInvs, multiReceipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("partial multi-dependency restoration revived multiObsA")
+	}
+
+	// A subsequent receipt moving A -> C invalidates obsA again.
+	invsAfterMove := append(append([]runtimecontract.RuntimePrerequisiteInvalidationRecord(nil), invalidations...), runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		Signature: "z-third", PrerequisiteIDs: []string{id}, ObservationIDs: []string{obsA.ObservationID}, OperationID: "op-2",
+		ResourceChanges: []runtimecontract.RuntimeResourceChange{change("A", "C")},
+	})
+	receiptMove := runtimecontract.RuntimeOperationReceipt{OperationID: "op-2", ResourceChanges: invsAfterMove[2].ResourceChanges}
+	invsAfterMove[2].ReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(receiptMove)
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invsAfterMove, append(slices.Clone(receipts), receiptMove)); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("later receipt A -> C did not retire obsA")
+	}
+
+	// A later read-only Stale finding must still reject obsA before and after JSON restart.
 	stale := runtimecontract.RuntimePrerequisiteStale{Domain: dependency.Domain, OwnerModuleID: dependency.OwnerModuleID, SubjectRef: dependency.SubjectRef, ExpectedRevision: "A", ObservedRevision: "C"}
-	invalidations = append(invalidations, runtimecontract.RuntimePrerequisiteInvalidationRecord{PrerequisiteIDs: []string{id}, Stale: &stale})
-	if err := validatePrerequisiteResultFreshness(result, invalidations, receipts); !errors.Is(err, common.ErrConflict) {
-		t.Fatal("later stale finding ignored", err)
+	invsStale := append(append([]runtimecontract.RuntimePrerequisiteInvalidationRecord(nil), invalidations...), runtimecontract.RuntimePrerequisiteInvalidationRecord{Signature: "stale-later", PrerequisiteIDs: []string{id}, Stale: &stale})
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invsStale, receipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("later stale finding ignored")
 	}
-	raw, err := json.Marshal(invalidations)
+	raw, err := json.Marshal(invsStale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2124,8 +2192,206 @@ func TestPrerequisiteFreshnessReceiptProvenRollbackDoesNotReviveRetiredObservati
 	if err = json.Unmarshal(raw, &reopened); err != nil {
 		t.Fatal(err)
 	}
-	if err = validatePrerequisiteResultFreshness(result, reopened, receipts); !errors.Is(err, common.ErrConflict) {
-		t.Fatal("restart lost stale barrier", err)
+	if err = validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, reopened, receipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("restart lost stale barrier")
+	}
+
+	// A subsequent scope_mismatch retiring obsA must still reject obsA, even if paired with InvalidatedDependencies.
+	invsScope := append(append([]runtimecontract.RuntimePrerequisiteInvalidationRecord(nil), invalidations...), runtimecontract.RuntimePrerequisiteInvalidationRecord{
+		Signature: "scope-later", PrerequisiteIDs: []string{id}, ObservationIDs: []string{obsA.ObservationID},
+		InvalidatedDependencies: obsA.Dependencies,
+		RefreshDiagnostic: &runtimecontract.RuntimeOriginalDiagnostic{
+			SchemaVersion: runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID: runtimecontract.RuntimeModuleOrchestrator,
+			OriginalClass: "semantic_catalog_focus_scope",
+			OriginalCode:  "semantic_catalog_focus_scope_mismatch",
+		},
+	})
+	if err := validatePrerequisiteResultFreshness(PrerequisiteResult{PrerequisiteID: id, Observation: obsA}, invsScope, receipts); !errors.Is(err, common.ErrConflict) {
+		t.Fatal("later scope_mismatch retirement of obsA was bypassed")
+	}
+}
+
+func TestTargetSnapshotReceiptProvenRollbackReacquiresCanonicalObservation(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	file, err := filebiz.New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Teardown(ctx) })
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "target.txt"), []byte("v1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := &implementationWorkRealFileFixture{
+		hub:               hub,
+		directory:         directory,
+		maxRepeatedStates: 5,
+		contentForRound: func(round int) string {
+			switch round {
+			case 1:
+				return "v2\n"
+			case 2:
+				return "v3\n"
+			default:
+				return "v2\n"
+			}
+		},
+	}
+
+	// Seed real File owner + target_snapshot prerequisite on initial controller aggregate.
+	_, _, initial := implementationWorkPurposeControllerWithLineage(t, []string{"target.txt"}, nil, 5)
+	_, repo, a0 := owner.current(t, initial)
+	snapPrereq := runtimecontract.RuntimePrerequisite{
+		ID: runtimePrerequisiteID(runtimecontract.RuntimeRequirement{
+			Kind:          runtimecontract.PrerequisiteKindTargetSnapshot,
+			OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			SubjectRef:    "target.txt",
+			Reason:        "target snapshot freshness across rollback",
+		}),
+		Kind:          runtimecontract.PrerequisiteKindTargetSnapshot,
+		OwnerModuleID: runtimecontract.RuntimeModuleFile,
+		SubjectRef:    "target.txt",
+		Reason:        "target snapshot freshness across rollback",
+	}
+	respV1 := sendObservedTargetSnapshot(t, ctx, hub, a0, snapPrereq, directory)
+	a0.Facts.Resources.TargetSnapshots = []runtimecontract.TargetSnapshot{respV1.Snapshot}
+	a0.Facts.Resources.PrerequisiteObservations = append(a0.Facts.Resources.PrerequisiteObservations, respV1.Observation)
+	a0.Facts.Prerequisites.Satisfied = append(a0.Facts.Prerequisites.Satisfied, snapPrereq)
+	a0.Facts, a0.Decision, err = reduceRuntimeAggregateWithDirective(a0, a0.Facts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a0.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	repo.aggregate = &a0
+	owner.aggregate = &a0
+
+	findPendingTargetSnapshot := func(a RuntimeAggregate) (runtimecontract.RuntimePrerequisite, bool) {
+		for _, p := range a.Facts.Prerequisites.Pending {
+			if p.Kind == runtimecontract.PrerequisiteKindTargetSnapshot && p.SubjectRef == "target.txt" {
+				return p, true
+			}
+		}
+		return runtimecontract.RuntimePrerequisite{}, false
+	}
+
+	commitTargetSnapshot := func(a RuntimeAggregate, prereq runtimecontract.RuntimePrerequisite, resp fileevents.AcquireTargetSnapshotResult) (RuntimeAggregate, error) {
+		res, cErr := owner.controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+			Kind:  RuntimeInternalEventPrerequisiteObserved,
+			Scope: RuntimeInternalEventScope{WorkspaceID: a.Facts.WorkspaceID, RunID: a.Facts.RunID},
+			Authority: &RuntimeInternalAuthorityPayload{
+				PrerequisiteResults: []PrerequisiteResult{{
+					PrerequisiteID: prereq.ID,
+					TargetSnapshot: &resp.Snapshot,
+					Observation:    &resp.Observation,
+				}},
+			},
+		})
+		if cErr != nil {
+			return a, cErr
+		}
+		return res.Aggregate, nil
+	}
+
+	refreshRemaining := func(a RuntimeAggregate) RuntimeAggregate {
+		owner.aggregate = &a
+		return refreshImplementationHistoryTestOwners(t, owner, a)
+	}
+
+	// Round 1: v1 -> v2, capture and commit obsV2 for target_snapshot.
+	a := implementationWorkPrivatePipeline(t, runtimecontract.RuntimeImplementationWorkPurposeEffect, []string{"target.txt"}, owner)
+	snapPending1, ok := findPendingTargetSnapshot(a)
+	if !ok {
+		t.Fatalf("expected pending target_snapshot prerequisite after round 1, got %+v", a.Facts.Prerequisites.Pending)
+	}
+	respV2 := sendObservedTargetSnapshot(t, ctx, hub, a, snapPending1, directory)
+	if respV2.Observation.ObservationID == respV1.Observation.ObservationID {
+		t.Fatalf("expected distinct canonical observation IDs for v1 vs v2, both were %s", respV1.Observation.ObservationID)
+	}
+	a, err = commitTargetSnapshot(a, snapPending1, respV2)
+	if err != nil {
+		t.Fatalf("commit target_snapshot v2 failed: %v", err)
+	}
+	a = refreshRemaining(a)
+
+	// Round 2: v2 -> v3, retires respV2.Observation.ObservationID, capture and commit obsV3.
+	a = implementationWorkPrivatePipeline(t, runtimecontract.RuntimeImplementationWorkPurposeEffect, []string{"target.txt"}, owner)
+	snapPending2, ok := findPendingTargetSnapshot(a)
+	if !ok {
+		t.Fatalf("expected pending target_snapshot prerequisite after round 2, got %+v", a.Facts.Prerequisites.Pending)
+	}
+	respV3 := sendObservedTargetSnapshot(t, ctx, hub, a, snapPending2, directory)
+	if respV3.Observation.ObservationID == respV2.Observation.ObservationID {
+		t.Fatalf("expected distinct canonical observation IDs for v2 vs v3, both were %s", respV2.Observation.ObservationID)
+	}
+	a, err = commitTargetSnapshot(a, snapPending2, respV3)
+	if err != nil {
+		t.Fatalf("commit target_snapshot v3 failed: %v", err)
+	}
+	a = refreshRemaining(a)
+
+	// Round 3: v3 -> v2 (durable receipt rollback to v2), retiring obsV3 while restoring v2.
+	a = implementationWorkPrivatePipeline(t, runtimecontract.RuntimeImplementationWorkPurposeEffect, []string{"target.txt"}, owner)
+	snapPending3, ok := findPendingTargetSnapshot(a)
+	if !ok {
+		t.Fatalf("expected pending target_snapshot prerequisite after round 3, got %+v", a.Facts.Prerequisites.Pending)
+	}
+
+	hasRetiredObservation := func(obsID string) bool {
+		for _, inv := range a.PrerequisiteInvalidations {
+			if slices.Contains(inv.ObservationIDs, obsID) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasRetiredObservation(respV1.Observation.ObservationID) {
+		t.Fatalf("expected %s to be retired in PrerequisiteInvalidations", respV1.Observation.ObservationID)
+	}
+	if !hasRetiredObservation(respV2.Observation.ObservationID) {
+		t.Fatalf("expected %s to be retired in PrerequisiteInvalidations", respV2.Observation.ObservationID)
+	}
+	if !hasRetiredObservation(respV3.Observation.ObservationID) {
+		t.Fatalf("expected %s to be retired in PrerequisiteInvalidations", respV3.Observation.ObservationID)
+	}
+
+	// Retired obsV3 and obsV1 (neither restored by Round 3 receipt) must still fail with ErrConflict.
+	if _, err := commitTargetSnapshot(a, snapPending3, respV3); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("retired obsV3 unexpectedly succeeded after rollback v3 -> v2: %v", err)
+	}
+	if _, err := commitTargetSnapshot(a, snapPending3, respV1); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("retired obsV1 unexpectedly succeeded after rollback v3 -> v2: %v", err)
+	}
+
+	// Re-observing current workspace ("v2\n") via real blocks/file must emit the exact
+	// canonical ObservationID retired in Round 2 and succeed via RuntimeInternalEventPrerequisiteObserved.
+	reobservedV2 := sendObservedTargetSnapshot(t, ctx, hub, a, snapPending3, directory)
+	if reobservedV2.Observation.ObservationID != respV2.Observation.ObservationID {
+		t.Fatalf("re-observed rollback target_snapshot observation ID = %s, want %s", reobservedV2.Observation.ObservationID, respV2.Observation.ObservationID)
+	}
+	a, err = commitTargetSnapshot(a, snapPending3, reobservedV2)
+	if err != nil {
+		t.Fatalf("canonical obsV2 failed after receipt-proven rollback v3 -> v2: %v", err)
+	}
+	if err := a.Validate(); err != nil {
+		t.Fatalf("restored aggregate failed Validate(): %v", err)
+	}
+	a = refreshRemaining(a)
+	if len(a.Facts.Prerequisites.Pending) != 0 {
+		t.Fatalf("expected all pending prerequisites satisfied after rollback refresh, got %+v", a.Facts.Prerequisites.Pending)
+	}
+	if len(a.Facts.Resources.TargetSnapshots) != 1 || a.Facts.Resources.TargetSnapshots[0].ContentHash != respV2.Snapshot.ContentHash {
+		t.Fatalf("unexpected target snapshot after rollback refresh: %+v", a.Facts.Resources.TargetSnapshots)
+	}
+	if err := a.Validate(); err != nil {
+		t.Fatalf("final aggregate failed Validate(): %v", err)
 	}
 }
 
