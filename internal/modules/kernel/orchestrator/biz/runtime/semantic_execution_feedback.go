@@ -2,10 +2,47 @@ package runtime
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
+
+func runtimeFailureInputReviewManifestCutoff(l runtimecontract.RuntimeSemanticPlanningLedger, m runtimecontract.RuntimeSemanticPlanManifest) (int, error) {
+	if l.Manifest != nil && l.Manifest.Hash == m.Hash {
+		return l.HistoryCount(), nil
+	}
+	// Pre-seal semantic manifest compilation runs while Phase == Required and
+	// Manifest == nil against the active FailureInputReview.
+	if l.Manifest == nil && l.FailureInputReview != nil && m.FailureInputReview != nil &&
+		reflect.DeepEqual(*l.FailureInputReview, *m.FailureInputReview) {
+		return l.HistoryCount(), nil
+	}
+	matchedIdx := -1
+	var matchedReview *runtimecontract.RuntimeValidationFailureInputReview
+	sawInputRevisionSinceMatch := false
+	for idx, g := range l.AllHistory() {
+		if matchedIdx >= 0 && g.Reason == runtimecontract.RuntimeSemanticPlanningRetirementInputRevision {
+			sawInputRevisionSinceMatch = true
+		}
+		if g.Snapshot.Manifest == nil || g.Snapshot.Manifest.Hash != m.Hash {
+			continue
+		}
+		if matchedIdx < 0 {
+			matchedIdx = idx
+			matchedReview = g.Snapshot.FailureInputReview
+			continue
+		}
+		if sawInputRevisionSinceMatch || !reflect.DeepEqual(matchedReview, g.Snapshot.FailureInputReview) {
+			return 0, common.ErrConflict
+		}
+	}
+	if matchedIdx >= 0 {
+		return matchedIdx, nil
+	}
+	return 0, fmt.Errorf("%w: semantic execution feedback manifest %s not found in semantic planning lineage", common.ErrConflict, m.Hash)
+}
 
 // SemanticExecutionFeedback is a read-only projection of committed execution
 // facts for the sealed repair batch. It neither selects work nor awards credit.
@@ -15,7 +52,11 @@ func SemanticExecutionFeedback(a RuntimeAggregate, c runtimecontract.RuntimeSema
 		return nil, fmt.Errorf("semantic execution feedback aggregate scope mismatch")
 	}
 	if m.FailureInputReview != nil && c.PlanStep == runtimecontract.RuntimeSemanticPlanStepProofBatch {
-		if _, _, _, err := runtimeFailureInputReviewSource(a, *m.FailureInputReview); err != nil {
+		historyCutoff, err := runtimeFailureInputReviewManifestCutoff(a.SemanticPlanning, m)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, _, err := runtimeFailureInputReviewSource(a, *m.FailureInputReview, historyCutoff); err != nil {
 			return nil, err
 		}
 		feedback := m.FailureInputReview.Feedback.Clone()

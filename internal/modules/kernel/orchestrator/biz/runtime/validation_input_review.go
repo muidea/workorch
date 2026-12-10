@@ -359,11 +359,16 @@ func RuntimeInputReviewInformation(a RuntimeAggregate) ([]runtimecontract.Runtim
 }
 
 func validateRuntimeInputReviewAggregate(a RuntimeAggregate) error {
-	for _, l := range runtimeFailureInputReviewLedgers(a.SemanticPlanning) {
-		if l.FailureInputReview != nil {
-			if _, _, _, err := runtimeFailureInputReviewSource(a, *l.FailureInputReview); err != nil {
+	for idx, g := range a.SemanticPlanning.AllHistory() {
+		if g.Snapshot.FailureInputReview != nil {
+			if _, _, _, err := runtimeFailureInputReviewSource(a, *g.Snapshot.FailureInputReview, idx); err != nil {
 				return err
 			}
+		}
+	}
+	if s := a.SemanticPlanning.FailureInputReview; s != nil {
+		if _, _, _, err := runtimeFailureInputReviewSource(a, *s, a.SemanticPlanning.HistoryCount()); err != nil {
+			return err
 		}
 	}
 	if s := a.SemanticPlanning.FailureInputReview; s != nil {

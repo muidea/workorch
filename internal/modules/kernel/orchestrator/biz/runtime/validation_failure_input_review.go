@@ -84,7 +84,7 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 	matches := 0
 	proof, proved := runtimecontract.CoverageEvidenceProofForKind(binding, runtimecontract.EvidenceKindValidation)
 	var originalManifest *runtimecontract.RuntimeSemanticPlanManifest
-	for _, l := range runtimeFailureInputReviewLedgers(a.SemanticPlanning) {
+	for _, l := range runtimeFailureInputReviewLedgersUpTo(a.SemanticPlanning, a.SemanticPlanning.HistoryCount()) {
 		if l.Manifest == nil || l.Manifest.Hash != ref.SemanticManifestHash {
 			continue
 		}
@@ -179,12 +179,13 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 	if err != nil {
 		return false, err
 	}
-	previous, err := runtimeFailurePreviousInputReview(*a, ref, input.InputReview.Hash, trigger.coverageID)
+	historyCutoff := a.SemanticPlanning.HistoryCount()
+	previous, err := runtimeFailurePreviousInputReview(*a, ref, input.InputReview.Hash, trigger.coverageID, historyCutoff)
 	if err != nil {
 		return true, markRuntimeFailureInputReviewUnavailable(a, "validation_failure_input_snapshot_unavailable", err.Error())
 	}
 	feedback.PreviousInputReview = previous
-	feedback.PriorInputRevisions = runtimeFailurePriorInputRevisions(*a, trigger.coverageID, nil)
+	feedback.PriorInputRevisions = runtimeFailurePriorInputRevisions(*a, trigger.coverageID, historyCutoff)
 	feedback.FailedFocusID = declaration.ID
 	feedback.Hash = runtimecontract.StableRuntimeSemanticExecutionFeedbackHash(feedback)
 	source := &runtimecontract.RuntimeValidationFailureInputReview{BindingRef: ref, SubjectHash: input.InputReview.Hash, FailureFingerprint: fingerprint, EvidenceHash: runtimecontract.StableRuntimeEvidenceFactHash(fact), Feedback: feedback}
@@ -286,9 +287,22 @@ func runtimeFailureInputReviewRequiredLedger(l runtimecontract.RuntimeSemanticPl
 		FailureInputReview: source.Clone(), History: l.History, HistoryArchive: l.HistoryArchive}
 }
 
-func runtimeFailureInputReviewLedgers(l runtimecontract.RuntimeSemanticPlanningLedger) []runtimecontract.RuntimeSemanticPlanningLedger {
-	out := []runtimecontract.RuntimeSemanticPlanningLedger{l.WithoutHistory()}
-	for _, g := range l.AllHistory() {
+// runtimeFailureInputReviewLedgersUpTo returns the active/historical ledgers up
+// to and including historyCutoff in AllHistory(), appending the active ledger
+// only when historyCutoff equals l.HistoryCount().
+func runtimeFailureInputReviewLedgersUpTo(l runtimecontract.RuntimeSemanticPlanningLedger, historyCutoff int) []runtimecontract.RuntimeSemanticPlanningLedger {
+	histCount := l.HistoryCount()
+	if historyCutoff < 0 || historyCutoff > histCount {
+		return nil
+	}
+	var out []runtimecontract.RuntimeSemanticPlanningLedger
+	if historyCutoff == histCount {
+		out = append(out, l.WithoutHistory())
+	}
+	for idx, g := range l.AllHistory() {
+		if idx > historyCutoff {
+			break
+		}
 		out = append(out, g.Snapshot)
 	}
 	return out
@@ -350,7 +364,7 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 	if s == nil {
 		return a, false, nil
 	}
-	fact, op, receipt, err := runtimeFailureInputReviewSource(a, *s)
+	fact, op, receipt, err := runtimeFailureInputReviewSource(a, *s, a.SemanticPlanning.HistoryCount())
 	if err != nil {
 		return a, false, err
 	}
@@ -427,10 +441,16 @@ func settleRuntimeFailureInputReview(a RuntimeAggregate, l runtimecontract.Runti
 
 // Source validation checks identities and committed receipt/fact integrity;
 // it does not replay the original review's business judgment on Load/recovery.
-func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.RuntimeValidationFailureInputReview) (runtimecontract.EvidenceFact, runtimecontract.RuntimeOperation, runtimecontract.RuntimeOperationReceipt, error) {
+// historyCutoff bounds prior-history inspection to the generation at
+// AllHistory()[historyCutoff] (or a.SemanticPlanning.HistoryCount() for the
+// active ledger), ensuring future generations never leak into historical checks.
+func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.RuntimeValidationFailureInputReview, historyCutoff int) (runtimecontract.EvidenceFact, runtimecontract.RuntimeOperation, runtimecontract.RuntimeOperationReceipt, error) {
 	var emptyFact runtimecontract.EvidenceFact
 	var emptyOp runtimecontract.RuntimeOperation
 	var emptyReceipt runtimecontract.RuntimeOperationReceipt
+	if historyCutoff < 0 || historyCutoff > a.SemanticPlanning.HistoryCount() {
+		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
+	}
 	if err := s.Validate(); err != nil {
 		return emptyFact, emptyOp, emptyReceipt, err
 	}
@@ -464,16 +484,16 @@ func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.Runti
 	if err != nil || !reflect.DeepEqual(f.Validation, runtimecontract.ProjectRuntimeValidationExecutionFeedback(receipt.Evidence.Validation)) || !reflect.DeepEqual(f.Diagnostic, diagnostic) {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
-	previous, err := runtimeFailurePreviousInputReview(a, s.BindingRef, s.SubjectHash, f.CoverageWorkItemID)
+	previous, err := runtimeFailurePreviousInputReview(a, s.BindingRef, s.SubjectHash, f.CoverageWorkItemID, historyCutoff)
 	if err != nil || !reflect.DeepEqual(previous, f.PreviousInputReview) {
 		return emptyFact, emptyOp, emptyReceipt, fmt.Errorf("failure input review prior report missing or changed")
 	}
-	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, f.CoverageWorkItemID, &s), f.PriorInputRevisions) {
+	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, f.CoverageWorkItemID, historyCutoff), f.PriorInputRevisions) {
 		return emptyFact, emptyOp, emptyReceipt, fmt.Errorf("failure input review prior input revisions missing or changed")
 	}
 	subjectFound := 0
 	var originalManifest *runtimecontract.RuntimeSemanticPlanManifest
-	for _, ledger := range runtimeFailureInputReviewLedgers(a.SemanticPlanning) {
+	for _, ledger := range runtimeFailureInputReviewLedgersUpTo(a.SemanticPlanning, historyCutoff) {
 		if ledger.Manifest == nil || ledger.Manifest.Hash != s.BindingRef.SemanticManifestHash {
 			continue
 		}
@@ -509,9 +529,9 @@ func markRuntimeFailureInputReviewUnavailable(a *RuntimeAggregate, code, message
 
 // Consume the original accepted batch body, without replaying its semantic
 // judgment. A retained copy of the same formal batch is the same source.
-func runtimeFailurePreviousInputReview(a RuntimeAggregate, ref runtimecontract.RuntimeCWIBindingRef, subject string, cwi common.CoverageWorkItemID) (*runtimecontract.RuntimeValidationInputReviewFeedback, error) {
+func runtimeFailurePreviousInputReview(a RuntimeAggregate, ref runtimecontract.RuntimeCWIBindingRef, subject string, cwi common.CoverageWorkItemID, historyCutoff int) (*runtimecontract.RuntimeValidationInputReviewFeedback, error) {
 	var result *runtimecontract.RuntimeValidationInputReviewFeedback
-	for _, l := range runtimeFailureInputReviewLedgers(a.SemanticPlanning) {
+	for _, l := range runtimeFailureInputReviewLedgersUpTo(a.SemanticPlanning, historyCutoff) {
 		if l.Manifest == nil || l.Manifest.Hash != ref.SemanticManifestHash {
 			continue
 		}
@@ -547,18 +567,14 @@ func runtimeFailurePreviousInputReview(a RuntimeAggregate, ref runtimecontract.R
 	return result, nil
 }
 
-func runtimeFailurePriorInputRevisions(a RuntimeAggregate, cwi common.CoverageWorkItemID, before *runtimecontract.RuntimeValidationFailureInputReview) []runtimecontract.RuntimeValidationPriorInputRevision {
+func runtimeFailurePriorInputRevisions(a RuntimeAggregate, cwi common.CoverageWorkItemID, historyCutoff int) []runtimecontract.RuntimeValidationPriorInputRevision {
 	var revisions []runtimecontract.RuntimeValidationPriorInputRevision
-	for _, g := range a.SemanticPlanning.AllHistory() {
+	for idx, g := range a.SemanticPlanning.AllHistory() {
+		if idx >= historyCutoff {
+			break
+		}
 		if g.Reason != runtimecontract.RuntimeSemanticPlanningRetirementInputRevision {
 			continue
-		}
-		if before != nil && g.Snapshot.FailureInputReview != nil &&
-			g.Snapshot.FailureInputReview.SubjectHash == before.SubjectHash &&
-			g.Snapshot.FailureInputReview.EvidenceHash == before.EvidenceHash &&
-			g.Snapshot.FailureInputReview.FailureFingerprint == before.FailureFingerprint &&
-			g.Snapshot.FailureInputReview.Feedback.ManifestHash == before.Feedback.ManifestHash {
-			break
 		}
 		rev, err := runtimecontract.CompileRuntimeValidationInputRevisionGeneration(g)
 		if err != nil || rev == nil || rev.Binding.CoverageWorkItemID != cwi || len(rev.InputTargetRefs) == 0 {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -272,7 +273,7 @@ func TestFailureInputReviewPriorReportUsesExactAcceptedBinding(t *testing.T) {
 		}
 	}
 	a.SemanticPlanning.History = append(a.SemanticPlanning.History, rc.RuntimeSemanticPlanningGeneration{Snapshot: unrelated})
-	actual, err := runtimeFailurePreviousInputReview(a, source.BindingRef, source.SubjectHash, source.Feedback.CoverageWorkItemID)
+	actual, err := runtimeFailurePreviousInputReview(a, source.BindingRef, source.SubjectHash, source.Feedback.CoverageWorkItemID, a.SemanticPlanning.HistoryCount())
 	if err != nil || !reflect.DeepEqual(want, actual) {
 		t.Fatal("unrelated accepted report displaced original source", err)
 	}
@@ -280,12 +281,12 @@ func TestFailureInputReviewPriorReportUsesExactAcceptedBinding(t *testing.T) {
 	changed.Feedback.PreviousInputReview.Report.Checks[0].Reason = "replacement report"
 	changed.Feedback.PreviousInputReview.ReportHash = rc.StableRuntimeValidationInputReviewHash(changed.Feedback.PreviousInputReview.Report)
 	changed.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(changed.Feedback)
-	if _, _, _, err := runtimeFailureInputReviewSource(a, *changed); err == nil {
+	if _, _, _, err := runtimeFailureInputReviewSource(a, *changed, a.SemanticPlanning.HistoryCount()); err == nil {
 		t.Fatal("self-consistent changed report accepted as original source")
 	}
 	a.SemanticPlanning.History = nil
 	a.SemanticPlanning.HistoryArchive = nil
-	if _, err := runtimeFailurePreviousInputReview(a, source.BindingRef, source.SubjectHash, source.Feedback.CoverageWorkItemID); err == nil {
+	if _, err := runtimeFailurePreviousInputReview(a, source.BindingRef, source.SubjectHash, source.Feedback.CoverageWorkItemID, 0); err == nil {
 		t.Fatal("missing original report filled from feedback copy")
 	}
 }
@@ -832,20 +833,23 @@ func TestFailureInputReviewPriorRevisionsAndCandidateAntiRevertGuard(t *testing.
 		OwnerInputRevision:     v.Clone(),
 		Snapshot:               priorSnap,
 	})
-	gotPriors := runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, nil)
+	gotPriors := runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, a.SemanticPlanning.HistoryCount())
 	if len(gotPriors) != 1 || gotPriors[0].Reason != "mutating command altered ephemeral copy" {
 		t.Fatalf("runtimeFailurePriorInputRevisions missed history entry: %+v", gotPriors)
 	}
-	// Self-exclusion cutoff guarantees validating `source` inside history doesn't include `source` itself.
+	// Strict index cutoff excludes the generation at historyCutoff itself and anything after it.
+	if beforeSelf := runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, a.SemanticPlanning.HistoryCount()-1); len(beforeSelf) != 0 {
+		t.Fatalf("strict index cutoff leaked entry at or after cutoff: %+v", beforeSelf)
+	}
 	source.Feedback.PriorInputRevisions = gotPriors
 	source.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(source.Feedback)
-	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, source), gotPriors) {
-		t.Fatal("cutoff before distinct source failed")
+	if !reflect.DeepEqual(runtimeFailurePriorInputRevisions(a, source.Feedback.CoverageWorkItemID, a.SemanticPlanning.HistoryCount()), gotPriors) {
+		t.Fatal("cutoff on active ledger failed")
 	}
 	tampered := source.Clone()
 	tampered.Feedback.PriorInputRevisions = nil
 	tampered.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(tampered.Feedback)
-	if _, _, _, err := runtimeFailureInputReviewSource(a, *tampered); err == nil {
+	if _, _, _, err := runtimeFailureInputReviewSource(a, *tampered, a.SemanticPlanning.HistoryCount()); err == nil {
 		t.Fatal("runtimeFailureInputReviewSource accepted missing PriorInputRevisions")
 	}
 
@@ -1195,5 +1199,711 @@ func TestFailureInputReviewDoesNotSuppressNewIncompleteChecksOrDifferentDiagnost
 	})
 	if openedSub, subErr := openRuntimeFailureInputReview(&subIncAgg, subIncFact, op); subErr != nil || openedSub || subIncAgg.SemanticPlanning.FailureInputReview != nil {
 		t.Fatalf("expected superset IncompleteChecks + FailedChecks + matching Class to reuse consistent review: opened=%v err=%v", openedSub, subErr)
+	}
+}
+
+func runtimeFailureReviewAppendRejectedFailureForTest(
+	base RuntimeAggregate,
+	initialFailure *rc.FailureFact,
+	op rc.RuntimeOperation,
+	failures []rc.RuntimeValidationCheckFailure,
+) (RuntimeAggregate, rc.EvidenceFact) {
+	clone := base.CloneRaw()
+	clone.Decision.Terminal = nil
+	clone.Facts.Repair.RepairAttempts = 1
+	clone.Facts.Repair.NoProgressCount = 0
+	clone.Facts.Repair.Exhausted = false
+
+	// Clone the latest dispatch containing op and append a brand-new round so all
+	// earlier FailureInputReview dispatches, receipts, and rejected facts remain intact.
+	srcDispatchIdx := -1
+	for di := len(clone.CompletedDispatches) - 1; di >= 0; di-- {
+		for _, exec := range clone.CompletedDispatches[di].OperationExecutions {
+			if exec.OperationID == op.ID {
+				srcDispatchIdx = di
+				break
+			}
+		}
+		if srcDispatchIdx >= 0 {
+			break
+		}
+	}
+	roundNum := len(clone.CompletedDispatches) + 1
+	srcDispatch := clone.CompletedDispatches[srcDispatchIdx]
+	newDispatch := srcDispatch.Clone()
+	newDispatch.Transaction.Attempt += roundNum
+	newDispatch.Transaction.EvidenceRevision = clone.Facts.EvidenceRevision
+	newDispatch.Transaction.AuthoritySnapshotID = rc.StableAuthoritySnapshotIDForTransaction(
+		clone.Facts.WorkspaceID, clone.Facts.RunID, newDispatch.Transaction,
+	)
+	newDispatch.ID = rc.StableRuntimeDispatchID(newDispatch.Transaction, newDispatch.CandidateHash)
+	newDispatch.DispatchAuthorityHash = rc.StableRuntimeDispatchAuthorityHash(newDispatch)
+
+	for ai := len(clone.CandidateAttempts) - 1; ai >= 0; ai-- {
+		if clone.CandidateAttempts[ai].DispatchID != srcDispatch.ID {
+			continue
+		}
+		newAttempt := clone.CandidateAttempts[ai].Clone()
+		newAttempt.Transaction = newDispatch.Transaction
+		newAttempt.AuthorityContractID = rc.StableAuthorityContractID(
+			clone.Facts.WorkspaceID, clone.Facts.RunID, newDispatch.Transaction,
+		)
+		newAttempt.DispatchID = newDispatch.ID
+		newAttempt.DispatchAuthorityHash = newDispatch.DispatchAuthorityHash
+		for si := len(clone.CandidateRequestSessions) - 1; si >= 0; si-- {
+			if clone.CandidateRequestSessions[si].LogicalRequestID != newAttempt.LogicalRequestID {
+				continue
+			}
+			newSession := clone.CandidateRequestSessions[si].Clone()
+			newSession.Transaction = newDispatch.Transaction
+			newSession.LogicalRequestID = rc.StableRuntimeCandidateRequestSessionID(
+				newSession.DocumentKind,
+				clone.Facts.WorkspaceID,
+				clone.Facts.RunID,
+				newDispatch.Transaction,
+				newSession.StablePrefixHash,
+				newSession.ManifestHash,
+				newSession.CorrectionHash,
+			)
+			newSession.LastPhysicalCallID = rc.StableRuntimeCandidatePhysicalCallID(newSession.LogicalRequestID, 1)
+			if newSession.ExpectedDocument != nil {
+				exp := *newSession.ExpectedDocument
+				exp.LogicalRequestID = newSession.LogicalRequestID
+				exp.Hash = rc.StableRuntimeExpectedDocumentHash(exp)
+				newSession.ExpectedDocument = &exp
+			}
+			clone.CandidateRequestSessions = append(clone.CandidateRequestSessions, newSession)
+			newAttempt.LogicalRequestID = newSession.LogicalRequestID
+			break
+		}
+		clone.CandidateAttempts = append(clone.CandidateAttempts, newAttempt)
+		break
+	}
+
+	var srcFact rc.EvidenceFact
+	for _, rf := range clone.Facts.Evidence.Rejected {
+		if rf.DispatchID == srcDispatch.ID && rf.OperationID == op.ID {
+			srcFact = rf.Clone()
+			break
+		}
+	}
+	valCopy := srcFact.Validation.Clone()
+	valCopy.CheckFailures = failures
+
+	failureCopy := initialFailure.Clone()
+	failureCopy.ValidationDiagnostic = nil
+	if len(failures) > 0 {
+		diagCopy := initialFailure.ValidationDiagnostic.Clone()
+		diagCopy.TargetRefs = []string{"main.go"}
+		diagCopy.FailureLocations = []rc.RuntimeValidationFailureLocation{{
+			TargetRef: failures[0].TargetRef,
+			Line:      failures[0].Line,
+			Message:   failures[0].AssertionText,
+		}}
+		failureCopy.ValidationDiagnostic = &diagCopy
+		if failureCopy.OriginalDiagnostic != nil {
+			origDiag := diagCopy.Clone()
+			failureCopy.OriginalDiagnostic.ValidationDiagnostic = &origDiag
+		}
+		if failureCopy.ValidationFailureObservation != nil {
+			obs := failureCopy.ValidationFailureObservation.Clone()
+			obs.AuthoritySnapshotID = newDispatch.Transaction.AuthoritySnapshotID
+			obs.DispatchID = newDispatch.ID
+			obs.DiagnosticHash = rc.StableRuntimeValidationFailureObservationDiagnosticHash(
+				diagCopy, obs.ValidationScopeTargetRefs,
+			)
+			failureCopy.ValidationFailureObservation = &obs
+			if failureCopy.OriginalDiagnostic != nil {
+				obsCopy := obs.Clone()
+				failureCopy.OriginalDiagnostic.ValidationFailureObservation = &obsCopy
+			}
+		}
+	}
+	clone.Facts.Failure = &failureCopy
+	clone.Facts.RepairDirective = nil
+
+	var oldExecKey string
+	for _, exec := range newDispatch.OperationExecutions {
+		if exec.OperationID == op.ID {
+			oldExecKey = exec.ExecutionKey
+			break
+		}
+	}
+	var newReceipt rc.RuntimeOperationReceipt
+	for ri := len(clone.OperationReceipts) - 1; ri >= 0; ri-- {
+		if clone.OperationReceipts[ri].ExecutionKey == oldExecKey {
+			newReceipt = clone.OperationReceipts[ri].Clone()
+			break
+		}
+	}
+	newExecKey := rc.StableRuntimeOperationExecutionKey(
+		clone.Facts.WorkspaceID, clone.Facts.RunID, newDispatch.ID, op.ID,
+	)
+	newReceipt.ExecutionKey = newExecKey
+	rVal := valCopy.Clone()
+	newReceipt.Evidence.Validation = &rVal
+	if newReceipt.Feedback != nil {
+		newReceipt.Feedback.DispatchID = newDispatch.ID
+		newReceipt.Feedback.AuthoritySnapshotID = newDispatch.Transaction.AuthoritySnapshotID
+		if newReceipt.Feedback.OriginalDiagnostic != nil && failureCopy.ValidationDiagnostic != nil {
+			origDiag := failureCopy.ValidationDiagnostic.Clone()
+			newReceipt.Feedback.OriginalDiagnostic.ValidationDiagnostic = &origDiag
+			if failureCopy.ValidationFailureObservation != nil {
+				obsCopy := failureCopy.ValidationFailureObservation.Clone()
+				newReceipt.Feedback.OriginalDiagnostic.ValidationFailureObservation = &obsCopy
+			}
+		}
+	}
+	clone.OperationReceipts = append(clone.OperationReceipts, newReceipt)
+	receiptHash := rc.StableRuntimeOperationReceiptHash(newReceipt)
+
+	clone.EvidenceSequence++
+	newEventID := common.EvidenceRecordID("runtime-receipt|" + receiptHash)
+	nextEvidenceRev := fmt.Sprintf("runtime-evidence-%020d", clone.EvidenceSequence)
+	newFact := srcFact.Clone()
+	newFact.ID = newEventID
+	newFact.SourceRef = "runtime-receipt/" + newExecKey
+	newFact.AuthoritySnapshotID = newDispatch.Transaction.AuthoritySnapshotID
+	newFact.DispatchID = newDispatch.ID
+	newFact.Revision = nextEvidenceRev
+	newFact.Validation = &valCopy
+	if normalized := rc.NormalizeEvidenceFacts([]rc.EvidenceFact{newFact}); len(normalized) == 1 {
+		newFact = normalized[0]
+	}
+	clone.Facts.Evidence.Rejected = rc.NormalizeEvidenceFacts(append(clone.Facts.Evidence.Rejected, newFact))
+	clone.Facts.EvidenceRevision = nextEvidenceRev
+	clone.ProcessedEventIDs = append(clone.ProcessedEventIDs, string(newEventID))
+
+	factHash := rc.StableRuntimeEvidenceFactHash(newFact)
+	for ei := range newDispatch.OperationExecutions {
+		if newDispatch.OperationExecutions[ei].OperationID == op.ID {
+			newDispatch.OperationExecutions[ei].ExecutionKey = newExecKey
+			newDispatch.OperationExecutions[ei].AuthorityHash = rc.StableRuntimeOperationExecutionAuthorityHash(
+				newDispatch.OperationExecutions[ei],
+			)
+			newDispatch.OperationExecutions[ei].OwnerReceiptRef = "runtime-receipt/" + newExecKey
+			newDispatch.OperationExecutions[ei].OwnerReceiptHash = receiptHash
+			newDispatch.OperationExecutions[ei].EvidenceFactID = newEventID
+			newDispatch.OperationExecutions[ei].EvidenceFactHash = factHash
+		}
+	}
+	newDispatch.OperationAuthorityHash = rc.StableRuntimeOperationExecutionAuthoritiesHash(newDispatch.OperationExecutions)
+	newDispatch.DispatchAuthorityHash = rc.StableRuntimeDispatchAuthorityHash(newDispatch)
+	if len(clone.CandidateAttempts) > 0 {
+		last := &clone.CandidateAttempts[len(clone.CandidateAttempts)-1]
+		if last.DispatchID == newDispatch.ID {
+			last.DispatchAuthorityHash = newDispatch.DispatchAuthorityHash
+		}
+	}
+	clone.CompletedDispatches = append(clone.CompletedDispatches, newDispatch)
+	return clone, newFact
+}
+
+type runtimeFailureReviewStageSnapshot struct {
+	aggregate RuntimeAggregate
+	manifest  rc.RuntimeSemanticPlanManifest
+	reqCtx    rc.RuntimeSemanticPlanRequestContext
+}
+
+func runtimeFailureReviewConsistentThenConflictForTest(t *testing.T) (
+	conflicted RuntimeAggregate,
+	fir1Stage runtimeFailureReviewStageSnapshot,
+	fir2Stage runtimeFailureReviewStageSnapshot,
+) {
+	t.Helper()
+	repo, coordinator, evidence, _ := runtimeFailureInputReviewFixture(t, false, true, true)
+	o := evidence.Receipt.Evidence.Validation
+	check := o.ExecutedChecks[0]
+	body1 := "by_provider missing \"solo\""
+	sum1 := sha256.Sum256([]byte(body1))
+	o.CheckFailures = []rc.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 103,
+		DiagnosticHash: hex.EncodeToString(sum1[:]), ComparisonHash: hex.EncodeToString(sum1[:]), AssertionText: body1,
+	}}
+	for i := range repo.aggregate.OperationReceipts {
+		if repo.aggregate.OperationReceipts[i].ExecutionKey == evidence.Receipt.ExecutionKey {
+			repo.aggregate.OperationReceipts[i] = evidence.Receipt.Clone()
+		}
+	}
+	for i := range repo.aggregate.ActiveDispatch.OperationExecutions {
+		repo.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*evidence.Receipt)
+	}
+	got1, err := coordinator.commitEvidence(context.Background(), evidence)
+	if err != nil || got1.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FIR_1 to open: err=%v review=%v", err, got1.Aggregate.SemanticPlanning.FailureInputReview)
+	}
+	m1, err := CompileRuntimeSemanticManifest(got1.Aggregate)
+	if err != nil {
+		t.Fatalf("compile FIR_1 manifest: %v", err)
+	}
+	c1 := rc.RuntimeSemanticPlanRequestContext{
+		WorkspaceID: got1.Aggregate.Facts.WorkspaceID, RunID: got1.Aggregate.Facts.RunID,
+		Definition: got1.Aggregate.Definition, PlanStep: rc.RuntimeSemanticPlanStepProofBatch,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{m1.CoverageItems[0].ID},
+	}
+
+	// Settle FIR_1 as consistent (archives History generation with Reason=validation_failure_input_reviewed).
+	_, settled1 := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+	fir1HistManifest := settled1.SemanticPlanning.History[len(settled1.SemanticPlanning.History)-1].Snapshot.Manifest.Clone()
+	fir1Stage = runtimeFailureReviewStageSnapshot{aggregate: settled1.CloneRaw(), manifest: fir1HistManifest, reqCtx: c1}
+
+	// Fresh validation advances past line 103 and fails on a new assertion at line 109.
+	op := settled1.CompletedDispatches[len(settled1.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	body2 := "by_provider_status missing \"direct|200\""
+	sum2 := sha256.Sum256([]byte(body2))
+	nextAgg, nextFact := runtimeFailureReviewAppendRejectedFailureForTest(
+		settled1, got1.Aggregate.Facts.Failure, op,
+		[]rc.RuntimeValidationCheckFailure{{
+			CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 109,
+			DiagnosticHash: hex.EncodeToString(sum2[:]), ComparisonHash: hex.EncodeToString(sum2[:]), AssertionText: body2,
+		}},
+	)
+	opened2, err := openRuntimeFailureInputReview(&nextAgg, nextFact, op)
+	if err != nil || !opened2 || nextAgg.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FIR_2 to open after line 103 repair: opened=%v err=%v", opened2, err)
+	}
+	repo2 := &durableRuntimeStateRepository{aggregate: nextAgg}
+	m2, err := CompileRuntimeSemanticManifest(nextAgg)
+	if err != nil {
+		t.Fatalf("compile FIR_2 manifest: %v", err)
+	}
+	c2 := rc.RuntimeSemanticPlanRequestContext{
+		WorkspaceID: nextAgg.Facts.WorkspaceID, RunID: nextAgg.Facts.RunID,
+		Definition: nextAgg.Definition, PlanStep: rc.RuntimeSemanticPlanStepProofBatch,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{m2.CoverageItems[0].ID},
+	}
+
+	// Settle FIR_2 as input_conflict -> retires into History with Reason=input_review_revision.
+	_, conflicted = runtimeSubmitFailureInputReportForTest(t, repo2, rc.RuntimeValidationInputConflict)
+	fir2HistManifest := conflicted.SemanticPlanning.History[len(conflicted.SemanticPlanning.History)-1].Snapshot.Manifest.Clone()
+	fir2Stage = runtimeFailureReviewStageSnapshot{aggregate: nextAgg.CloneRaw(), manifest: fir2HistManifest, reqCtx: c2}
+	return conflicted, fir1Stage, fir2Stage
+}
+
+func TestFailureInputReviewConsistentFollowedByConflictRetainsHistoricalCutoff(t *testing.T) {
+	conflicted, fir1Stage, fir2Stage := runtimeFailureReviewConsistentThenConflictForTest(t)
+
+	if err := validateRuntimeInputReviewAggregate(conflicted); err != nil {
+		t.Fatalf("validateRuntimeInputReviewAggregate failed after consistent->input_conflict: %v", err)
+	}
+	if err := conflicted.Validate(); err != nil {
+		t.Fatalf("Aggregate.Validate failed after consistent->input_conflict: %v", err)
+	}
+	raw, err := json.Marshal(conflicted)
+	if err != nil {
+		t.Fatalf("marshal conflicted aggregate: %v", err)
+	}
+	var reloaded RuntimeAggregate
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatalf("unmarshal conflicted aggregate: %v", err)
+	}
+	if err := reloaded.Validate(); err != nil {
+		t.Fatalf("reloaded Validate failed: %v", err)
+	}
+
+	var seenReasons []rc.RuntimeSemanticPlanningRetirementReason
+	for _, g := range reloaded.SemanticPlanning.AllHistory() {
+		if g.Snapshot.FailureInputReview == nil {
+			continue
+		}
+		seenReasons = append(seenReasons, g.Reason)
+		if len(g.Snapshot.FailureInputReview.Feedback.PriorInputRevisions) != 0 {
+			t.Fatalf("expected nil PriorInputRevisions before first revision settled, reason=%s got=%+v",
+				g.Reason, g.Snapshot.FailureInputReview.Feedback.PriorInputRevisions)
+		}
+	}
+	wantReasons := []rc.RuntimeSemanticPlanningRetirementReason{
+		rc.RuntimeSemanticPlanningRetirementFailureInputReviewed,
+		rc.RuntimeSemanticPlanningRetirementInputRevision,
+	}
+	if !reflect.DeepEqual(seenReasons, wantReasons) {
+		t.Fatalf("unexpected FailureInputReview history reasons: got=%v want=%v", seenReasons, wantReasons)
+	}
+
+	pending, err := rc.PendingRuntimeValidationInputRevision(
+		reloaded.SemanticPlanning, reloaded.ImplementationWork, reloaded.Facts.Focus.CoverageWorkItemIDs[0],
+	)
+	if err != nil || pending == nil || !reflect.DeepEqual(pending.InputTargetRefs, []string{"input.go"}) {
+		t.Fatalf("expected active input revision pending after FIR_2 conflict, got pending=%+v err=%v", pending, err)
+	}
+
+	fb1, err := SemanticExecutionFeedback(reloaded, fir1Stage.reqCtx, fir1Stage.manifest)
+	if err != nil || len(fb1) != 1 || fb1[0].Validation.CheckFailures[0].Line != 103 {
+		t.Fatalf("historical replay of FIR_1 feedback failed: fb=%+v err=%v", fb1, err)
+	}
+	fb2, err := SemanticExecutionFeedback(reloaded, fir2Stage.reqCtx, fir2Stage.manifest)
+	if err != nil || len(fb2) != 1 || fb2[0].Validation.CheckFailures[0].Line != 109 {
+		t.Fatalf("historical replay of FIR_2 feedback failed: fb=%+v err=%v", fb2, err)
+	}
+}
+
+func TestFailureInputReviewMultiRoundRevisionChainAndHistoricalCutoff(t *testing.T) {
+	base, fir1Stage, fir2Stage := runtimeFailureReviewConsistentThenConflictForTest(t)
+
+	// Starting from conflicted (which holds FIR_1 consistent + FIR_2 input_review_revision),
+	// seal a fresh validation generation with a distinct Shell catalog prerequisite ID, run a
+	// genuine sealCandidateForTest -> commitEvidence cycle to open FIR_3 (consistent), and then
+	// open active FIR_4 (line 209), asserting PriorInputRevisions counts [0, 0, 1, 1] and full Validate().
+	next := base.CloneRaw()
+	next.Decision.Terminal = nil
+	next.Facts.Failure = nil
+	next.Facts.RepairDirective = nil
+	next.Facts.Repair.RepairAttempts = 1
+	next.Facts.Repair.NoProgressCount = 0
+	next.Facts.Repair.Exhausted = false
+	next.Facts.Coverage[0].CurrentBindingRef = nil
+	next.Facts.Coverage[0].CWIConvergenceState = rc.RuntimeCWIConvergenceStateUnbound
+	next.Facts.ReconciliationContract = rc.RuntimeCWIReconciliationContract{}
+
+	savedHistory := next.SemanticPlanning.History
+	savedArchive := next.SemanticPlanning.HistoryArchive
+	for i := range next.Facts.Resources.OperationAdmissibilities {
+		c := &next.Facts.Resources.OperationAdmissibilities[i]
+		if c.OwnerModuleID != rc.RuntimeModuleShell {
+			continue
+		}
+		c.PrerequisiteID = "shell-validation-round-2"
+		c.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(*c)
+	}
+	rebuiltLedger, err := runtimeTestBuildSealedSemanticPlanning(next)
+	if err != nil {
+		t.Fatalf("runtimeTestBuildSealedSemanticPlanning(round2): %v", err)
+	}
+	next.SemanticPlanning = rebuiltLedger
+	next.Facts = runtimeTestProjectSemanticOwnerCatalogFacts(next.Facts, rebuiltLedger)
+	next.SemanticPlanning.History = savedHistory
+	next.SemanticPlanning.HistoryArchive = savedArchive
+	priorLineage := slices.Clone(next.Facts.Coverage[0].BindingLineage)
+	priorRetirements := slices.Clone(next.Facts.Coverage[0].BindingRetirementLineage)
+	next.Facts.Coverage[0].BindingRetirementLineage = nil
+	runtimeTestProjectSemanticBindingPreimages(t, &next)
+	runtimeTestSealCanonicalCWILedger(t, &next)
+	next.Facts.Coverage[0].BindingLineage = append(priorLineage, next.Facts.Coverage[0].BindingLineage...)
+	next.Facts.Coverage[0].BindingRetirementLineage = priorRetirements
+	next.Decision = mustReduceRuntimeState(t, next.Facts)
+
+	repo3 := &durableRuntimeStateRepository{aggregate: next}
+	coord3, err := NewDispatchCoordinator(repo3)
+	if err != nil {
+		t.Fatalf("NewDispatchCoordinator(round2): %v", err)
+	}
+	sealed3 := sealCandidateForTest(t, repo3, validationCandidate())
+	ev3 := runtimeRejectedValidationEvidenceForTest(t, sealed3, "fir3-rejection", rc.ValidationDiagnosticTestFailed)
+	sealedScope3, err := runtimeValidationScopeTargetRefs(*sealed3.ActiveDispatch, sealed3.ActiveDispatch.Candidate.Validation.Operations[0].Operation)
+	if err != nil {
+		t.Fatalf("scope refs round2: %v", err)
+	}
+	obs3 := rc.RuntimeValidationFailureObservation{
+		WorkspaceID: sealed3.Facts.WorkspaceID, RunID: sealed3.Facts.RunID,
+		AuthoritySnapshotID: sealed3.ActiveDispatch.Transaction.AuthoritySnapshotID,
+		DispatchID:          sealed3.ActiveDispatch.ID, OperationID: ev3.OperationID,
+		FailureSignature: ev3.Failure.Signature, TargetRole: sealed3.ActiveDispatch.FocusTargetRole,
+		DiagnosticClass: rc.ValidationDiagnosticTestFailed, CandidateTargetRefs: []string{"main.go"},
+		ValidationScopeTargetRefs: sealedScope3,
+	}
+	ev3.Failure.ValidationDiagnostic.TargetRefs = obs3.CandidateTargetRefs
+	obs3.DiagnosticHash = rc.StableRuntimeValidationFailureObservationDiagnosticHash(*ev3.Failure.ValidationDiagnostic, obs3.ValidationScopeTargetRefs)
+	ev3.Failure.ValidationFailureObservation = &obs3
+	attachRuntimeTestOwnerReceipt(t, &repo3.aggregate, &ev3)
+	o3 := ev3.Receipt.Evidence.Validation
+	check := o3.ExecutedChecks[0]
+	o3.PassedChecks = nil
+	o3.FailedChecks = []string{check}
+	o3.FailureDetailProtocolRef = rc.RuntimeValidationFailureDetailProtocol
+	body3 := "post-revision assertion on line 201"
+	sum3 := sha256.Sum256([]byte(body3))
+	o3.CheckFailures = []rc.RuntimeValidationCheckFailure{{
+		CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 201,
+		DiagnosticHash: hex.EncodeToString(sum3[:]), ComparisonHash: hex.EncodeToString(sum3[:]), AssertionText: body3,
+	}}
+	deps3 := rc.CloneRuntimeOwnerRevisionSet(ev3.Receipt.Evidence.OwnerRevisionSet)
+	if deps3 == nil {
+		deps3 = &rc.RuntimeOwnerRevisionSet{DefinitionRevision: repo3.aggregate.Definition.Revision}
+	}
+	deps3.Entries = append(deps3.Entries, rc.RuntimeOwnerRevisionRef{
+		OwnerKind: "capability", OwnerInstanceID: rc.RuntimeModuleShell + "/" + string(repo3.aggregate.Facts.WorkspaceID),
+		ResourceKind: string(rc.RuntimeResourceWorkspaceTarget), ResourceID: "input.go",
+		Revision: rc.RuntimeValidationInputContentHash("original exact independent input\r\n"), DependencyHash: strings.Repeat("a", 64),
+	})
+	*deps3 = deps3.WithHash()
+	ev3.Receipt.Evidence.OwnerRevisionSet = deps3
+	for i := range repo3.aggregate.OperationReceipts {
+		if repo3.aggregate.OperationReceipts[i].ExecutionKey == ev3.Receipt.ExecutionKey {
+			repo3.aggregate.OperationReceipts[i] = ev3.Receipt.Clone()
+		}
+	}
+	for i := range repo3.aggregate.ActiveDispatch.OperationExecutions {
+		repo3.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*ev3.Receipt)
+	}
+
+	got3, err := coord3.commitEvidence(context.Background(), ev3)
+	if err != nil || got3.Aggregate.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FIR_3 to open after FIR_2 revision: err=%v review=%v", err, got3.Aggregate.SemanticPlanning.FailureInputReview)
+	}
+	fir3Agg := got3.Aggregate
+	if len(fir3Agg.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions) != 1 {
+		t.Fatalf("expected FIR_3 to capture exactly 1 prior input revision (FIR_2), got=%+v",
+			fir3Agg.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions)
+	}
+	m3, err := CompileRuntimeSemanticManifest(fir3Agg)
+	if err != nil {
+		t.Fatalf("compile FIR_3 manifest: %v", err)
+	}
+	c3 := rc.RuntimeSemanticPlanRequestContext{
+		WorkspaceID: fir3Agg.Facts.WorkspaceID, RunID: fir3Agg.Facts.RunID,
+		Definition: fir3Agg.Definition, PlanStep: rc.RuntimeSemanticPlanStepProofBatch,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{m3.CoverageItems[0].ID},
+	}
+
+	_, settled3 := runtimeSubmitFailureInputReportForTest(t, repo3, rc.RuntimeValidationInputConsistent)
+	if err := validateRuntimeInputReviewAggregate(settled3); err != nil {
+		t.Fatalf("validateRuntimeInputReviewAggregate failed after FIR_3 consistent: %v", err)
+	}
+	if err := settled3.Validate(); err != nil {
+		t.Fatalf("Aggregate.Validate failed after FIR_3 consistent: %v", err)
+	}
+	fir3HistManifest := settled3.SemanticPlanning.History[len(settled3.SemanticPlanning.History)-1].Snapshot.Manifest.Clone()
+
+	// FIR_4 at line 209 (active opened on post-revision lineage; sees FIR_2 prior revision).
+	op := settled3.CompletedDispatches[len(settled3.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	body4 := "post-revision assertion on line 209"
+	sum4 := sha256.Sum256([]byte(body4))
+	fir4Agg, fir4Fact := runtimeFailureReviewAppendRejectedFailureForTest(
+		settled3, fir3Agg.Facts.Failure, op,
+		[]rc.RuntimeValidationCheckFailure{{
+			CheckRef: check, CaseRef: check, TargetRef: "input.go", Line: 209,
+			DiagnosticHash: hex.EncodeToString(sum4[:]), ComparisonHash: hex.EncodeToString(sum4[:]), AssertionText: body4,
+		}},
+	)
+	opened4, err := openRuntimeFailureInputReview(&fir4Agg, fir4Fact, op)
+	if err != nil || !opened4 || fir4Agg.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected FIR_4 to open after FIR_3: opened=%v err=%v", opened4, err)
+	}
+	if len(fir4Agg.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions) != 1 {
+		t.Fatalf("expected FIR_4 to capture exactly 1 prior input revision (FIR_2), got=%+v",
+			fir4Agg.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions)
+	}
+	if err := validateRuntimeInputReviewAggregate(fir4Agg); err != nil {
+		t.Fatalf("validateRuntimeInputReviewAggregate failed with active FIR_4: %v", err)
+	}
+	if err := fir4Agg.Validate(); err != nil {
+		t.Fatalf("Aggregate.Validate failed with active FIR_4: %v", err)
+	}
+
+	var priorCounts []int
+	for _, g := range fir4Agg.SemanticPlanning.AllHistory() {
+		if g.Snapshot.FailureInputReview != nil {
+			priorCounts = append(priorCounts, len(g.Snapshot.FailureInputReview.Feedback.PriorInputRevisions))
+		}
+	}
+	priorCounts = append(priorCounts, len(fir4Agg.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions))
+	if !reflect.DeepEqual(priorCounts, []int{0, 0, 1, 1}) {
+		t.Fatalf("unexpected PriorInputRevisions counts across [FIR_1, FIR_2, FIR_3, active FIR_4]: got=%v", priorCounts)
+	}
+
+	m4, err := CompileRuntimeSemanticManifest(fir4Agg)
+	if err != nil {
+		t.Fatalf("compile FIR_4 pre-seal manifest: %v", err)
+	}
+	c4 := rc.RuntimeSemanticPlanRequestContext{
+		WorkspaceID: fir4Agg.Facts.WorkspaceID, RunID: fir4Agg.Facts.RunID,
+		Definition: fir4Agg.Definition, PlanStep: rc.RuntimeSemanticPlanStepProofBatch,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{m4.CoverageItems[0].ID},
+	}
+
+	for name, tc := range map[string]struct {
+		ctx      rc.RuntimeSemanticPlanRequestContext
+		manifest rc.RuntimeSemanticPlanManifest
+		wantLine int
+	}{
+		"FIR_1": {ctx: fir1Stage.reqCtx, manifest: fir1Stage.manifest, wantLine: 103},
+		"FIR_2": {ctx: fir2Stage.reqCtx, manifest: fir2Stage.manifest, wantLine: 109},
+		"FIR_3": {ctx: c3, manifest: fir3HistManifest, wantLine: 201},
+		"FIR_4": {ctx: c4, manifest: m4, wantLine: 209},
+	} {
+		fb, err := SemanticExecutionFeedback(fir4Agg, tc.ctx, tc.manifest)
+		if err != nil || len(fb) != 1 || fb[0].Validation.CheckFailures[0].Line != tc.wantLine {
+			t.Fatalf("replay of %s failed: fb=%+v err=%v", name, fb, err)
+		}
+	}
+
+	// Negative tamper check: clearing PriorInputRevisions on historical FIR_3 or active FIR_4 must fail.
+	tamperHist := fir4Agg.CloneRaw()
+	fir3HistIdx := -1
+	for i := len(tamperHist.SemanticPlanning.History) - 1; i >= 0; i-- {
+		g := tamperHist.SemanticPlanning.History[i]
+		if g.Reason == rc.RuntimeSemanticPlanningRetirementFailureInputReviewed && g.Snapshot.FailureInputReview != nil {
+			fir3HistIdx = i
+			break
+		}
+	}
+	if fir3HistIdx < 0 {
+		t.Fatal("missing historical FIR_3")
+	}
+	r3 := tamperHist.SemanticPlanning.History[fir3HistIdx].Snapshot.FailureInputReview
+	r3.Feedback.PriorInputRevisions = nil
+	r3.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(r3.Feedback)
+	if err := validateRuntimeInputReviewAggregate(tamperHist); err == nil {
+		t.Fatal("validateRuntimeInputReviewAggregate accepted cleared PriorInputRevisions on historical FIR_3")
+	}
+	if err := tamperHist.Validate(); err == nil {
+		t.Fatal("Validate accepted cleared PriorInputRevisions on historical FIR_3")
+	}
+
+	tamperActive := fir4Agg.CloneRaw()
+	tamperActive.SemanticPlanning.FailureInputReview.Feedback.PriorInputRevisions = nil
+	tamperActive.SemanticPlanning.FailureInputReview.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(tamperActive.SemanticPlanning.FailureInputReview.Feedback)
+	if err := validateRuntimeInputReviewAggregate(tamperActive); err == nil {
+		t.Fatal("validateRuntimeInputReviewAggregate accepted cleared PriorInputRevisions on active FIR_4")
+	}
+	if err := tamperActive.Validate(); err == nil {
+		t.Fatal("Validate accepted cleared PriorInputRevisions on active FIR_4")
+	}
+}
+
+func TestFailureInputReviewHistoryArchiveRolloverCutoff(t *testing.T) {
+	conflicted, fir1Stage, _ := runtimeFailureReviewConsistentThenConflictForTest(t)
+
+	// Rebuild history inserting benign resource-invalidated generations before FIR_1/FIR_2
+	// so total history count exceeds RuntimeSemanticPlanningHistoryLimit and FIR_1 rolls into
+	// HistoryArchive.Segments[0], while FIR_2's input_review_revision stays in the History tail.
+	originalHistory := make([]rc.RuntimeSemanticPlanningGeneration, 0, conflicted.SemanticPlanning.HistoryCount())
+	for _, g := range conflicted.SemanticPlanning.AllHistory() {
+		originalHistory = append(originalHistory, g)
+	}
+	baseSnap := originalHistory[0].Snapshot.CloneRaw()
+	baseSnap.FailureInputReview = nil
+	var rev uint64
+
+	archived := conflicted.CloneRaw()
+	archived.SemanticPlanning.History = nil
+	archived.SemanticPlanning.HistoryArchive = nil
+	for _, rawGen := range originalHistory {
+		g := rawGen
+		if g.RetiredAtStateRevision <= rev {
+			rev++
+			g.RetiredAtStateRevision = rev
+		} else {
+			rev = g.RetiredAtStateRevision
+		}
+		var err error
+		archived.SemanticPlanning, err = archived.SemanticPlanning.AppendHistory(g)
+		if err != nil {
+			t.Fatalf("AppendHistory(original): %v", err)
+		}
+		if g.Reason == rc.RuntimeSemanticPlanningRetirementFailureInputReviewed {
+			// Insert enough resource_invalidated entries between FIR_1 and FIR_2's
+			// input_review_revision to force FIR_1 into HistoryArchive on the next rollover.
+			for k := 0; k < rc.RuntimeSemanticPlanningHistoryLimit; k++ {
+				rev++
+				padSnap := baseSnap.CloneRaw()
+				padSnap.Phase = rc.RuntimeSemanticPlanningOrderAccepted
+				padSnap.LogicalRequestID = fmt.Sprintf("pad-req-%d", k)
+				padSnap.Batches = nil
+				padSnap.BatchDocuments = nil
+				padSnap.BatchFeasibilityResults = nil
+				if padSnap.CoverageOrderDocument != nil {
+					orderDoc := padSnap.CoverageOrderDocument.Clone()
+					padSnap.Document = &orderDoc
+					padSnap.DocumentHash = rc.StableRuntimeSemanticPlanDocumentHash(orderDoc)
+					padSnap.PendingCoverageIDs = append([]common.CoverageWorkItemID(nil), orderDoc.CoverageOrder...)
+				}
+				padSnap.MergedDocument = nil
+				padSnap.MergedDocumentHash = ""
+				padSnap.SealedBindingSetHash = ""
+				padSnap.SealedLineageRefs = nil
+				padSnap.CompletedBatchIDs = nil
+				padSnap.NextBatchSequence = 0
+				padSnap.ActiveBatchID = ""
+				padSnap.FeasibilityBatchID = ""
+				padSnap.Feasibilities = nil
+				padSnap.FeasibilitySetHash = ""
+				gen := rc.RuntimeSemanticPlanningGeneration{
+					Reason:                 rc.RuntimeSemanticPlanningRetirementResourceInvalidated,
+					RetiredAtStateRevision: rev,
+					InvalidationSignatures: []string{fmt.Sprintf("pad-inv-%d", k)},
+					PrerequisiteIDs:        []string{padSnap.Manifest.OwnerCatalogs[0].PrerequisiteID},
+					Snapshot:               padSnap,
+				}
+				archived.SemanticPlanning, err = archived.SemanticPlanning.AppendHistory(gen)
+				if err != nil {
+					t.Fatalf("AppendHistory(pad %d): %v", k, err)
+				}
+			}
+		}
+	}
+	if archived.StateRevision <= rev {
+		archived.StateRevision = rev + 1
+	}
+	if archived.SemanticPlanning.HistoryCount() <= rc.RuntimeSemanticPlanningHistoryLimit || archived.SemanticPlanning.HistoryArchive == nil {
+		t.Fatalf("expected HistoryArchive rollover: count=%d archive=%v",
+			archived.SemanticPlanning.HistoryCount(), archived.SemanticPlanning.HistoryArchive != nil)
+	}
+	if err := validateRuntimeInputReviewAggregate(archived); err != nil {
+		t.Fatalf("validateRuntimeInputReviewAggregate failed across HistoryArchive rollover: %v", err)
+	}
+	if err := archived.Validate(); err != nil {
+		t.Fatalf("Aggregate.Validate failed across HistoryArchive rollover: %v", err)
+	}
+	fb1, err := SemanticExecutionFeedback(archived, fir1Stage.reqCtx, fir1Stage.manifest)
+	if err != nil || len(fb1) != 1 || fb1[0].Validation.CheckFailures[0].Line != 103 {
+		t.Fatalf("archived FIR_1 replay failed: fb=%+v err=%v", fb1, err)
+	}
+}
+
+func TestFailureInputReviewHistoryCutoffRejectsTamperingAndInvalidBounds(t *testing.T) {
+	conflicted, fir1Stage, _ := runtimeFailureReviewConsistentThenConflictForTest(t)
+
+	// Locate FIR_1 in History for negative tamper mutations.
+	fir1Idx := -1
+	for i, g := range conflicted.SemanticPlanning.History {
+		if g.Reason == rc.RuntimeSemanticPlanningRetirementFailureInputReviewed && g.Snapshot.FailureInputReview != nil {
+			fir1Idx = i
+			break
+		}
+	}
+	if fir1Idx < 0 {
+		t.Fatal("missing FIR_1 in History")
+	}
+	fir1Copy := conflicted.SemanticPlanning.History[fir1Idx].Snapshot.FailureInputReview.Clone()
+
+	// Out-of-bounds historyCutoff must fail deterministically.
+	if _, _, _, err := runtimeFailureInputReviewSource(conflicted, *fir1Copy, -1); err == nil {
+		t.Fatal("negative historyCutoff was accepted")
+	}
+	if _, _, _, err := runtimeFailureInputReviewSource(conflicted, *fir1Copy, conflicted.SemanticPlanning.HistoryCount()+1); err == nil {
+		t.Fatal("out-of-range historyCutoff was accepted")
+	}
+
+	// Tamper 1: Inject future PriorInputRevisions into historical FIR_1 -> must reject.
+	tamperedPrior := conflicted.CloneRaw()
+	r1 := tamperedPrior.SemanticPlanning.History[fir1Idx].Snapshot.FailureInputReview
+	r1.Feedback.PriorInputRevisions = []rc.RuntimeValidationPriorInputRevision{{TargetRefs: []string{"input.go"}, Reason: "leaked future"}}
+	r1.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(r1.Feedback)
+	if err := validateRuntimeInputReviewAggregate(tamperedPrior); err == nil {
+		t.Fatal("tampered future PriorInputRevisions in historical FIR_1 was accepted")
+	}
+	if err := tamperedPrior.Validate(); err == nil {
+		t.Fatal("Validate accepted tampered future PriorInputRevisions in historical FIR_1")
+	}
+
+	// Tamper 2: Alter PreviousInputReview on historical FIR_1 -> must reject.
+	tamperedPrev := conflicted.CloneRaw()
+	r2 := tamperedPrev.SemanticPlanning.History[fir1Idx].Snapshot.FailureInputReview
+	r2.Feedback.PreviousInputReview.Report.Checks[0].Reason = "tampered historical report"
+	r2.Feedback.PreviousInputReview.ReportHash = rc.StableRuntimeValidationInputReviewHash(r2.Feedback.PreviousInputReview.Report)
+	r2.Feedback.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(r2.Feedback)
+	if err := validateRuntimeInputReviewAggregate(tamperedPrev); err == nil {
+		t.Fatal("tampered PreviousInputReview in historical FIR_1 was accepted")
+	}
+	if err := tamperedPrev.Validate(); err == nil {
+		t.Fatal("Validate accepted tampered PreviousInputReview in historical FIR_1")
+	}
+
+	// Tamper 3: Unknown manifest hash in SemanticExecutionFeedback must reject.
+	unknownManifest := fir1Stage.manifest.Clone()
+	unknownManifest.Hash = "non-existent-manifest-hash"
+	if _, err := SemanticExecutionFeedback(conflicted, fir1Stage.reqCtx, unknownManifest); err == nil {
+		t.Fatal("SemanticExecutionFeedback accepted manifest absent from semantic planning lineage")
 	}
 }
