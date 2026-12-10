@@ -278,3 +278,26 @@ func RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic *Va
 		!o.OutputTruncated &&
 		!o.FailureDetailsTruncated
 }
+
+// RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded reports
+// whether an incomplete validation failure exceeded the bounded native assertion
+// capacity solely at protected validation input location(s) while raw
+// execution streams remained complete and untruncated.
+func RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic *ValidationFailureDiagnostic, observation *RuntimeValidationObservation) bool {
+	if diagnostic == nil || observation == nil {
+		return false
+	}
+	d := diagnostic.Normalized()
+	o := observation.Normalized()
+	return d.Class == ValidationDiagnosticOutputInconclusive &&
+		d.Unavailability == ValidationDiagnosticCapacityExceeded &&
+		d.OwnerCode != "" &&
+		d.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationInput &&
+		d.InputRepair == nil &&
+		d.InputAddition == (RuntimeValidationInputAddition{}) &&
+		!d.TimedOut &&
+		len(d.FailureLocations) > 0 &&
+		len(o.FailedChecks) > 0 &&
+		!o.OutputTruncated &&
+		o.FailureDetailsTruncated
+}

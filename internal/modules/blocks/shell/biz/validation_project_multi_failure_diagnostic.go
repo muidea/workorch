@@ -125,7 +125,7 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 		observation.ObservationProtocolRef = protocol
 		baseline.ValidationObservation = &observation
 	}
-	reject := func(unavailability runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string) ([]shellProjectStageFact, []shellProjectStageSpec, *RuntimeCommandResult) {
+	reject := func(unavailability runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string, extraLocations ...runtimecontract.RuntimeValidationFailureLocation) ([]shellProjectStageFact, []shellProjectStageSpec, *RuntimeCommandResult) {
 		if ctx.Err() == context.DeadlineExceeded {
 			unavailability = runtimecontract.ValidationDiagnosticDeadlineExceeded
 			code, reason = "validation_failure_deadline_exceeded", "independent diagnostic could not complete within the original operation context: "+ctx.Err().Error()
@@ -134,14 +134,22 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 			code, reason = "validation_failure_execution_unavailable", "independent diagnostic was cancelled: "+ctx.Err().Error()
 		}
 		baseline.workspaceBehaviorTargetRefs = nil
-		var locations []runtimecontract.RuntimeValidationFailureLocation
+		var allLocations []runtimecontract.RuntimeValidationFailureLocation
 		if baseline.ValidationObservation != nil && len(baseline.ValidationObservation.CheckFailures) > 0 {
-			locations = shellValidationTestFailureLocations(baseline.ValidationObservation.CheckFailures)
+			allLocations = append(allLocations, shellValidationTestFailureLocations(baseline.ValidationObservation.CheckFailures)...)
 		}
+		if len(extraLocations) > 0 {
+			allLocations = append(allLocations, extraLocations...)
+		}
+		recommendedTargetType := runtimecontract.ValidationEvidenceTargetValidationOutput
+		if shellIsProtectedInputAssertionCapacityOverflow(unavailability, code, baseline, request, allLocations, ctx) {
+			recommendedTargetType = runtimecontract.ValidationEvidenceTargetValidationInput
+		}
+		locations := finalizeShellValidationFailureLocations(allLocations)
 		baseline.ValidationFailureDiagnostic = &runtimecontract.ValidationFailureDiagnostic{
 			SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion,
 			Class:         runtimecontract.ValidationDiagnosticOutputInconclusive, Unavailability: unavailability,
-			OwnerCode: code, Reason: reason, RecommendedEvidenceTargetType: runtimecontract.ValidationEvidenceTargetValidationOutput,
+			OwnerCode: code, Reason: reason, RecommendedEvidenceTargetType: recommendedTargetType,
 			Stage: original.ID, Operation: shellDiagnosticOperationKind(request), CommandKind: "go", ExitCode: original.ExitCode,
 			FailureLocations: locations,
 		}
@@ -171,7 +179,7 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 		return reject(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_sources_over_capacity", "failed source union exceeds the bounded independent diagnostic execution capacity")
 	}
 	if issue := baseline.validationFailureDetailIssue; issue != nil {
-		return reject(issue.unavailability(), issue.code, issue.reason)
+		return reject(issue.unavailability(), issue.code, issue.reason, issue.overflowLocations...)
 	}
 	if baseline.ValidationObservation == nil || baseline.ValidationObservation.ValidateFailureDetails() != nil || baseline.ValidationObservation.FailureDetailsTruncated {
 		return reject(runtimecontract.ValidationDiagnosticAssertionsUnavailable, "validation_failure_assertions_unavailable", "native source-bound assertion bodies are missing, invalid, ambiguous or over capacity")
@@ -227,7 +235,7 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 		result.workspaceBehaviorTargetRefs = append(result.workspaceBehaviorTargetRefs, job.targets...)
 	}
 	if first != nil {
-		return reject(first.unavailability, first.code, first.reason)
+		return reject(first.unavailability, first.code, first.reason, first.overflowLocations...)
 	}
 	if len(stages) != len(want) || !shellProjectDiagnosticInputCurrent(directory, request) || ctx.Err() != nil {
 		return reject(runtimecontract.ValidationDiagnosticInputChanged, "validation_failure_input_changed", "independent source union or original input is no longer complete and current")
@@ -248,16 +256,18 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 // A source result is private to this operation; it is neither a scheduler nor
 // another authority/receipt. Only a complete source union can authorize repair.
 type shellSourceDiagnosticResult struct {
-	stage          *shellProjectStageFact
-	spec           *shellProjectStageSpec
-	targets        []string
-	unavailability runtimecontract.RuntimeValidationDiagnosticUnavailability
-	code, reason   string
+	stage             *shellProjectStageFact
+	spec              *shellProjectStageSpec
+	targets           []string
+	unavailability    runtimecontract.RuntimeValidationDiagnosticUnavailability
+	code, reason      string
+	overflowLocations []runtimecontract.RuntimeValidationFailureLocation
 }
 
 func runShellProjectFailureSourceIsolated(ctx context.Context, directory string, env []string, request RuntimeCommandRequest, original shellProjectStageFact, baseline RuntimeCommandResult, source runtimecontract.RuntimeValidationDiagnosticSource, cases []string, coveragePackages string, requireBehavior bool) (result shellSourceDiagnosticResult) {
-	fail := func(kind runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string) shellSourceDiagnosticResult {
+	fail := func(kind runtimecontract.RuntimeValidationDiagnosticUnavailability, code, reason string, extraLocations ...runtimecontract.RuntimeValidationFailureLocation) shellSourceDiagnosticResult {
 		result.unavailability, result.code, result.reason = kind, code, reason
+		result.overflowLocations = append([]runtimecontract.RuntimeValidationFailureLocation(nil), extraLocations...)
 		result.targets = nil
 		return result
 	}
@@ -351,11 +361,18 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 	output := shellBaseOutput(request, "go", args, directory, "", "go")
 	output.Status, output.ExitCode = "failed", int64(stage.ExitCode)
 	output.Stdout, output.Stderr = string(stage.Stdout.Raw), string(stage.Stderr.Raw)
+	output.StdoutTruncated, output.StderrTruncated = !stage.Stdout.Complete, !stage.Stderr.Complete
+	output.OutputTruncated = output.StdoutTruncated || output.StderrTruncated
 	attachShellValidationObservation(&output, "go", args, request.ValidationRecipeID, true)
 	attachShellNativeExecutionFacts(&output, stage)
 	attachShellValidationCheckFailures(&output, request)
 	if issue := output.validationFailureDetailIssue; issue != nil {
-		return fail(issue.unavailability(), issue.code, "independent source "+source.SourceRef+": "+issue.reason)
+		var extraLocations []runtimecontract.RuntimeValidationFailureLocation
+		if output.ValidationObservation != nil && len(output.ValidationObservation.CheckFailures) > 0 {
+			extraLocations = append(extraLocations, shellValidationTestFailureLocations(output.ValidationObservation.CheckFailures)...)
+		}
+		extraLocations = append(extraLocations, issue.overflowLocations...)
+		return fail(issue.unavailability(), issue.code, "independent source "+source.SourceRef+": "+issue.reason, extraLocations...)
 	}
 	stage.DiagnosticReproduction = runtimecontract.ValidationReproductionAbsent
 	if stage.ExitCode != 0 {
@@ -437,4 +454,47 @@ func shellDiagnosticSourceCasesComplete(stage shellProjectStageFact, cases []str
 		}
 	}
 	return len(cases) > 0
+}
+
+func shellIsProtectedInputAssertionCapacityOverflow(
+	unavailability runtimecontract.RuntimeValidationDiagnosticUnavailability,
+	code string,
+	baseline RuntimeCommandResult,
+	request RuntimeCommandRequest,
+	locations []runtimecontract.RuntimeValidationFailureLocation,
+	ctx context.Context,
+) bool {
+	if unavailability != runtimecontract.ValidationDiagnosticCapacityExceeded ||
+		baseline.OutputTruncated || baseline.StdoutTruncated || baseline.StderrTruncated ||
+		baseline.ValidationObservation == nil || !baseline.ValidationObservation.FailureDetailsTruncated ||
+		baseline.validationFailureDetailIssue == nil || !baseline.validationFailureDetailIssue.capacity ||
+		baseline.validationFailureDetailIssue.overflowUnattributed ||
+		ctx.Err() != nil || len(locations) == 0 {
+		return false
+	}
+	switch code {
+	case "validation_failure_assertion_body_exceeded",
+		"validation_failure_assertions_bytes_exceeded",
+		"validation_failure_assertion_count_exceeded":
+	default:
+		return false
+	}
+	isolatedPkg, pkgErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations)
+	if pkgErr != nil || isolatedPkg == "" {
+		return false
+	}
+	prefix := isolatedPkg + "/"
+	for _, loc := range locations {
+		ref := strings.TrimSpace(loc.TargetRef)
+		if ref == "" || !strings.HasPrefix(ref, prefix) {
+			return false
+		}
+	}
+	for ref := range baseline.validationFailureDetailIssue.overflowTargetRefs {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" || !strings.HasPrefix(trimmed, prefix) {
+			return false
+		}
+	}
+	return true
 }

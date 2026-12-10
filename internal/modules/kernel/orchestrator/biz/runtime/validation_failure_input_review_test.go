@@ -1907,3 +1907,162 @@ func TestFailureInputReviewHistoryCutoffRejectsTamperingAndInvalidBounds(t *test
 		t.Fatal("SemanticExecutionFeedback accepted manifest absent from semantic planning lineage")
 	}
 }
+
+func TestFailureInputReviewProtectedInputAssertionCapacityExceededConvergence(t *testing.T) {
+	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
+	newFixture := func(t *testing.T, targetType string) (*durableRuntimeStateRepository, *DispatchCoordinator, ExecutionEvidence) {
+		t.Helper()
+		diag := rc.ValidationFailureDiagnostic{
+			SchemaVersion:                 rc.ValidationFailureDiagnosticSchemaVersion,
+			Class:                         rc.ValidationDiagnosticOutputInconclusive,
+			Unavailability:                rc.ValidationDiagnosticCapacityExceeded,
+			OwnerCode:                     "validation_failure_assertion_body_exceeded",
+			Reason:                        "native assertion body reached bytes=16419 above limit=16384",
+			RecommendedEvidenceTargetType: targetType,
+			Stage:                         "reviewed-cwi-behavior",
+			Operation:                     rc.RuntimeBlockKindManagedValidationSession,
+			CommandKind:                   "go",
+			ExitCode:                      1,
+			FailureLocations: []rc.RuntimeValidationFailureLocation{{
+				TargetRef: "input.go",
+				Line:      14,
+				Message:   "native assertion body reached bytes=16419 above limit=16384",
+			}},
+		}
+		repo, coordinator, e := validationMatrixFixture(t, convergence, implPolicy, &diag, false, true, false, false, false, false)
+		// Real overflow drops truncated CheckFailures while keeping FailedChecks + FailureDetailsTruncated=true.
+		obs := e.Receipt.Evidence.Validation
+		obs.CheckFailures = nil
+		obs.FailureDetailsTruncated = true
+		obs.IncompleteChecks = append([]string(nil), obs.FailedChecks...)
+		for i := range repo.aggregate.OperationReceipts {
+			if repo.aggregate.OperationReceipts[i].ExecutionKey == e.Receipt.ExecutionKey {
+				repo.aggregate.OperationReceipts[i] = e.Receipt.Clone()
+			}
+		}
+		for i := range repo.aggregate.ActiveDispatch.OperationExecutions {
+			repo.aggregate.ActiveDispatch.OperationExecutions[i].OwnerReceiptHash = rc.StableRuntimeOperationReceiptHash(*e.Receipt)
+		}
+		return repo, coordinator, e
+	}
+
+	// 1. Wrong target type (validation_output) must stay fail-closed terminal.
+	t.Run("non_protected_target_fails_closed", func(t *testing.T) {
+		_, coordinator, e := newFixture(t, rc.ValidationEvidenceTargetValidationOutput)
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := got.Aggregate
+		if a.Decision.Terminal == nil || a.Decision.Terminal.Code != runtimeValidationFailureDiagnosticUnavailable || a.SemanticPlanning.FailureInputReview != nil {
+			t.Fatalf("expected fail-closed terminal for validation_output target, got decision=%+v review=%v", a.Decision, a.SemanticPlanning.FailureInputReview != nil)
+		}
+	})
+
+	// 2. Protected input target opens FailureInputReview; conflict enters input_review_revision.
+	t.Run("conflict_routes_to_input_review_revision", func(t *testing.T) {
+		repo, coordinator, e := newFixture(t, rc.ValidationEvidenceTargetValidationInput)
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := got.Aggregate
+		if a.SemanticPlanning.Phase != rc.RuntimeSemanticPlanningRequired || a.SemanticPlanning.FailureInputReview == nil {
+			t.Fatalf("expected FailureInputReview to open, got phase=%s review=%v failure=%+v", a.SemanticPlanning.Phase, a.SemanticPlanning.FailureInputReview != nil, a.Facts.Failure)
+		}
+		if !a.SemanticPlanning.FailureInputReview.Feedback.Validation.FailureDetailsIncomplete {
+			t.Fatal("expected FailureDetailsIncomplete=true on capacity FailureInputReview")
+		}
+		if err := a.Validate(); err != nil {
+			t.Fatalf("aggregate Validate failed with open capacity FailureInputReview: %v", err)
+		}
+
+		// Duplicate receipt must be idempotent.
+		dup, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil || dup.Aggregate.StateRevision != a.StateRevision {
+			t.Fatalf("duplicate capacity evidence modified state: err=%v gotRev=%d wantRev=%d", err, dup.Aggregate.StateRevision, a.StateRevision)
+		}
+
+		// Tampering receipt RecommendedEvidenceTargetType to validation_output must fail Validate().
+		tampered := a.CloneRaw()
+		for i := range tampered.OperationReceipts {
+			if tampered.OperationReceipts[i].Feedback != nil && tampered.OperationReceipts[i].Feedback.OriginalDiagnostic != nil && tampered.OperationReceipts[i].Feedback.OriginalDiagnostic.ValidationDiagnostic != nil {
+				tampered.OperationReceipts[i].Feedback.OriginalDiagnostic.ValidationDiagnostic.RecommendedEvidenceTargetType = rc.ValidationEvidenceTargetValidationOutput
+			}
+		}
+		if err := tampered.Validate(); err == nil {
+			t.Fatal("tampered receipt with validation_output target passed aggregate Validate for incomplete FailureInputReview")
+		}
+
+		attempts := a.Facts.Repair.RepairAttempts
+		_, updated := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConflict)
+		rev, err := rc.PendingRuntimeValidationInputRevision(updated.SemanticPlanning, updated.ImplementationWork, updated.Facts.Focus.CoverageWorkItemIDs[0])
+		if err != nil || rev == nil || len(rev.InputTargetRefs) != 1 || rev.InputTargetRefs[0] != "input.go" {
+			t.Fatalf("conflict did not enter protected input_review_revision: rev=%+v err=%v", rev, err)
+		}
+		if updated.Facts.Repair.RepairAttempts != attempts || updated.Facts.Failure != nil || updated.Facts.RepairDirective != nil {
+			t.Fatalf("conflict altered repair budget or retained failure/directive: repair=%+v failure=%+v", updated.Facts.Repair, updated.Facts.Failure)
+		}
+		if err := runtimeTestEvidenceAggregateRoundTrip(t, updated).Validate(); err != nil {
+			t.Fatalf("revised aggregate round-trip Validate failed: %v", err)
+		}
+	})
+
+	// 3. consistent conclusion fails closed (never guesses deliverable edits).
+	t.Run("consistent_fails_closed_without_repair", func(t *testing.T) {
+		repo, coordinator, e := newFixture(t, rc.ValidationEvidenceTargetValidationInput)
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := got.Aggregate.ActiveDispatch
+		_ = op
+		_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+		if settled.Decision.Terminal == nil || settled.Decision.Terminal.Code != runtimeValidationFailureDiagnosticUnavailable || settled.SemanticPlanning.FailureInputReview != nil || settled.Facts.RepairDirective != nil || settled.Facts.Resources.FailureTarget != nil {
+			t.Fatalf("consistent capacity review failed to terminate closed without repair: %+v", settled.Decision)
+		}
+		if err := settled.Validate(); err != nil {
+			t.Fatalf("consistent terminal Validate failed: %v", err)
+		}
+
+		// Re-evaluating identical receipt with budget cleared must not reopen duplicate FIR.
+		recheck := settled.CloneRaw()
+		recheck.Decision.Terminal = nil
+		recheck.Facts.Repair.RepairAttempts = 0
+		recheck.Facts.Repair.NoProgressCount = 0
+		recheck.Facts.Repair.Exhausted = false
+		var origOp rc.RuntimeOperation
+		for _, cd := range recheck.CompletedDispatches {
+			origOp = cd.Candidate.Validation.Operations[0].Operation
+		}
+		opened, openErr := openRuntimeFailureInputReview(&recheck, recheck.Facts.Evidence.Rejected[0], origOp)
+		if openErr != nil || opened || recheck.SemanticPlanning.FailureInputReview != nil {
+			t.Fatalf("duplicate capacity fingerprint reopened review: opened=%v err=%v", opened, openErr)
+		}
+	})
+
+	// 4. inconclusive conclusion routes to governance.
+	t.Run("inconclusive_routes_to_governance", func(t *testing.T) {
+		repo, coordinator, e := newFixture(t, rc.ValidationEvidenceTargetValidationInput)
+		if _, err := coordinator.commitEvidence(context.Background(), e); err != nil {
+			t.Fatal(err)
+		}
+		_, updated := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputInconclusive)
+		if updated.Decision.State != rc.ConvergenceStateNeedGovernance || updated.Facts.Failure == nil || updated.Facts.Failure.Code != "validation_input_review_inconclusive" {
+			t.Fatalf("inconclusive capacity review did not enter governance: state=%s failure=%+v", updated.Decision.State, updated.Facts.Failure)
+		}
+	})
+
+	// 5. exhausted repair budget stops before reopening FailureInputReview.
+	t.Run("exhausted_repair_budget_stops", func(t *testing.T) {
+		repo, coordinator, e := newFixture(t, rc.ValidationEvidenceTargetValidationInput)
+		repo.aggregate.Facts.Repair.RepairAttempts = convergence.MaxAttempts
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Aggregate.Decision.Terminal == nil || got.Aggregate.SemanticPlanning.FailureInputReview != nil || !got.Aggregate.Facts.Repair.Exhausted {
+			t.Fatalf("exhausted budget reopened review instead of stopping: terminal=%+v review=%v repair=%+v", got.Aggregate.Decision.Terminal, got.Aggregate.SemanticPlanning.FailureInputReview != nil, got.Aggregate.Facts.Repair)
+		}
+	})
+}

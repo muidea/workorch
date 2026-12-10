@@ -675,6 +675,14 @@ func finalizeShellValidationFailureLocations(ret []runtimemodel.RuntimeValidatio
 		}
 		return ret[i].Message < ret[j].Message
 	})
+	deduped := ret[:0]
+	for _, loc := range ret {
+		if len(deduped) > 0 && deduped[len(deduped)-1] == loc {
+			continue
+		}
+		deduped = append(deduped, loc)
+	}
+	ret = deduped
 	if len(ret) > runtimemodel.RuntimeValidationFailureLocationMaxCount {
 		ret = ret[:runtimemodel.RuntimeValidationFailureLocationMaxCount]
 	}

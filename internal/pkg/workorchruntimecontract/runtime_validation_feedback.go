@@ -296,9 +296,38 @@ func RuntimeValidationDiagnosticIsUnobservedSupplementInput(diagnostic *Validati
 
 // RuntimeValidationFailureFingerprintForDiagnostic returns a comparison
 // fingerprint for native check failures, complete bounded build failures on
-// protected validation inputs, or incomplete/unverifiable behavior observations
-// on existing or supplemented validation inputs.
+// protected validation inputs, protected-input assertion capacity overflows,
+// or incomplete/unverifiable behavior observations on existing or supplemented
+// validation inputs.
 func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
+	if RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation) {
+		if fact.Kind != EvidenceKindValidation || fact.Validation == nil {
+			return ""
+		}
+		o := fact.Validation.Normalized()
+		if o.RecipeID == "" || o.ObservationProtocolRef == "" || o.OutputTruncated {
+			return ""
+		}
+		coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
+		if len(coverageIDs) == 0 {
+			return ""
+		}
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-input-assertion-capacity-exceeded-comparison/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, string(d.Unavailability), d.OwnerCode})
+		locations := make([]string, 0, len(d.FailureLocations))
+		for _, loc := range d.FailureLocations {
+			locations = append(locations, loc.TargetRef+"\x00"+strconv.Itoa(loc.Line)+"\x00"+loc.Message)
+		}
+		writeHashStrings(h, normalizeStrings(locations))
+		writeHashStrings(h, o.FailedChecks)
+		writeHashStrings(h, o.IncompleteChecks)
+		return hex.EncodeToString(h.Sum(nil))
+	}
 	if fingerprint := RuntimeValidationFailureFingerprint(fact, bindings...); fingerprint != "" {
 		return fingerprint
 	}
@@ -359,9 +388,9 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 	return ""
 }
 
-func canonicalValidationCheckLocationKeys(checkFailures []RuntimeValidationCheckFailure, failureLocations []RuntimeValidationFailureLocation) []string {
+func canonicalValidationCheckLocationKeys(checkFailures []RuntimeValidationCheckFailure, failureLocations []RuntimeValidationFailureLocation, includeFailureLocations bool) []string {
+	var keys []string
 	if len(checkFailures) > 0 {
-		keys := make([]string, 0, len(checkFailures))
 		for _, detail := range checkFailures {
 			keys = append(keys, strings.Join([]string{
 				"check:" + strings.TrimSpace(detail.CheckRef),
@@ -371,11 +400,8 @@ func canonicalValidationCheckLocationKeys(checkFailures []RuntimeValidationCheck
 				strconv.Itoa(detail.Line),
 			}, "\x00"))
 		}
-		slices.Sort(keys)
-		return slices.Compact(keys)
 	}
-	if len(failureLocations) > 0 {
-		keys := make([]string, 0, len(failureLocations))
+	if (len(checkFailures) == 0 || includeFailureLocations) && len(failureLocations) > 0 {
 		for _, loc := range failureLocations {
 			target := strings.TrimSpace(loc.TargetRef)
 			if target == "" && loc.Line == 0 {
@@ -383,10 +409,12 @@ func canonicalValidationCheckLocationKeys(checkFailures []RuntimeValidationCheck
 			}
 			keys = append(keys, "loc:"+target+"\x00"+strconv.Itoa(loc.Line))
 		}
-		slices.Sort(keys)
-		return slices.Compact(keys)
 	}
-	return nil
+	if len(keys) == 0 {
+		return nil
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // RuntimeValidationFailureCheckLocationSet returns the canonical sorted unique
@@ -401,21 +429,23 @@ func RuntimeValidationFailureCheckLocationSet(fact EvidenceFact, diagnostic *Val
 	if diagnostic != nil {
 		failureLocations = diagnostic.FailureLocations
 	}
-	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations)
+	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations, RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation))
 }
 
 // RuntimeValidationFailureCheckLocationSetFromFeedback returns the canonical
 // sorted unique check/location keys from projected semantic feedback.
 func RuntimeValidationFailureCheckLocationSetFromFeedback(validation *RuntimeValidationExecutionFeedback, diagnostic *RuntimeSemanticExecutionDiagnostic) []string {
 	var checkFailures []RuntimeValidationCheckFailure
+	includeFailureLocations := false
 	if validation != nil {
 		checkFailures = validation.CheckFailures
+		includeFailureLocations = validation.FailureDetailsIncomplete
 	}
 	var failureLocations []RuntimeValidationFailureLocation
 	if diagnostic != nil && diagnostic.ValidationDiagnostic != nil {
 		failureLocations = diagnostic.ValidationDiagnostic.FailureLocations
 	}
-	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations)
+	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations, includeFailureLocations)
 }
 
 // RuntimeValidationFailureStructuralFingerprint compares failure cause by
@@ -423,6 +453,9 @@ func RuntimeValidationFailureCheckLocationSetFromFeedback(validation *RuntimeVal
 // excluding volatile assertion output hashes/text so runtime metrics/timestamps
 // cannot disguise repeated no-progress failures.
 func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
+	if RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation) {
+		return RuntimeValidationFailureFingerprintForDiagnostic(fact, diagnostic, bindings...)
+	}
 	coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
 	if fact.Kind == EvidenceKindValidation && fact.Validation != nil && len(coverageIDs) > 0 {
 		o := fact.Validation.Normalized()

@@ -136,3 +136,135 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 		})
 	}
 }
+
+func TestFailureInputReviewProtectedInputAssertionCapacityProjection(t *testing.T) {
+	request := runtimeInputReviewProviderFixture(t)
+	before, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, c := &request.SemanticManifest, &request.SemanticContext
+	input := m.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0].InputReview
+	binding := m.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0]
+	report := rc.RuntimeValidationInputReview{SubjectHash: input.Hash}
+	for _, check := range binding.RequiredCheckRefs {
+		report.Checks = append(report.Checks, rc.RuntimeValidationInputCheckReview{
+			RequiredCheckRef: check,
+			Conclusion:       rc.RuntimeValidationInputConsistent,
+			Reason:           "previous formal input review",
+			InputTargetRefs:  []string{input.Files[0].TargetRef},
+			Obligations: []rc.RuntimeValidationInputObligationReview{{
+				CriterionText:   m.CoverageItems[0].TargetText,
+				Finding:         rc.RuntimeValidationInputCovered,
+				Reason:          "original criterion preserved",
+				InputTargetRefs: []string{input.Files[0].TargetRef},
+			}},
+		})
+	}
+	previous, err := rc.ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-original", binding, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := &rc.RuntimeValidationObservation{
+		RecipeID:                 "review-recipe",
+		ObservationProtocolRef:   "shell/go-test-json/project-multi-failure-artifact",
+		FailureDetailProtocolRef: rc.RuntimeValidationFailureDetailProtocol,
+		FailedChecks:             []string{"check"},
+		IncompleteChecks:         []string{"check"},
+		FailureDetailsTruncated:  true,
+	}
+	f := rc.RuntimeSemanticExecutionFeedback{
+		PreviousInputReview: &previous,
+		WorkspaceID:         c.WorkspaceID,
+		RunID:               c.RunID,
+		DefinitionRevision:  c.Definition.Revision,
+		StartupInputHash:    c.Definition.StartupInputHash,
+		ManifestHash:        m.Hash,
+		CoverageWorkItemID:  m.CoverageItems[0].ID,
+		FailedFocusID:       "original-focus",
+		FailureSignature:    "failure-cap",
+		OwnerModuleID:       rc.RuntimeModuleShell,
+		OperationKind:       rc.RuntimeBlockKindManagedValidationSession,
+		EvidenceID:          "failure-cap-event",
+		EvidenceRevision:    "evidence:1",
+		DispatchID:          "dispatch",
+		OperationID:         "operation",
+		ReceiptRef:          "receipt",
+		ReceiptHash:         "receipt-hash",
+		Diagnostic: &rc.RuntimeSemanticExecutionDiagnostic{
+			FeedbackHash:  "owner-feedback-cap",
+			OwnerModuleID: rc.RuntimeModuleShell,
+			OriginalClass: "execution_failure",
+			OriginalCode:  "validation_project_stage_failed",
+			Signature:     "failure-cap",
+			SummaryOnly:   true,
+			ValidationDiagnostic: &rc.RuntimeValidationDiagnosticFeedback{
+				Unavailability:   rc.ValidationDiagnosticCapacityExceeded,
+				Class:            rc.ValidationDiagnosticOutputInconclusive,
+				OwnerCode:        "validation_failure_assertion_body_exceeded",
+				CommandKind:      "go",
+				ReportedExitCode: 1,
+				FailureLocations: []rc.RuntimeValidationFailureLocation{{
+					TargetRef: input.Files[0].TargetRef,
+					Line:      14,
+					Message:   "native assertion body reached bytes=16419 above limit=16384",
+				}},
+			},
+		},
+		Validation: rc.ProjectRuntimeValidationExecutionFeedback(obs),
+	}
+	f.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(f)
+	m.FailureInputReview = &rc.RuntimeValidationFailureInputReview{
+		BindingRef:         rc.RuntimeCWIBindingRef{BindingID: "binding", BindingHash: "binding-hash", FocusID: "original-focus", SemanticManifestHash: m.Hash},
+		SubjectHash:        input.Hash,
+		FailureFingerprint: "fingerprint-cap",
+		EvidenceHash:       "evidence-hash-cap",
+		Feedback:           f,
+	}
+	m.Hash = rc.StableRuntimeSemanticPlanManifestHash(*m)
+	f.ManifestHash = m.Hash
+	f.Hash = rc.StableRuntimeSemanticExecutionFeedbackHash(f)
+	c.ExecutionFeedback = []rc.RuntimeSemanticExecutionFeedback{f}
+	refreshSemanticProgressForTest(t, &request)
+
+	rendered, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if before.PromptContext.Sections[i].Content != rendered.PromptContext.Sections[i].Content {
+			t.Fatalf("capacity failure review changed stable C%d", i)
+		}
+	}
+	var projected runtimeSemanticTailProjection
+	if err := json.Unmarshal([]byte(rendered.PromptContext.Sections[5].Content), &projected); err != nil {
+		t.Fatal(err)
+	}
+	if len(projected.ExecutionFeedback) != 1 || projected.ExecutionFeedback[0].Validation == nil || !projected.ExecutionFeedback[0].Validation.FailureDetailsIncomplete || len(projected.ExecutionFeedback[0].Validation.CheckFailures) != 0 {
+		t.Fatalf("unexpected projected capacity feedback: %+v", projected.ExecutionFeedback)
+	}
+	diag := projected.ExecutionFeedback[0].Diagnostic.ValidationDiagnostic
+	if diag == nil || diag.Unavailability != rc.ValidationDiagnosticCapacityExceeded || diag.OwnerCode != "validation_failure_assertion_body_exceeded" || len(diag.FailureLocations) != 1 {
+		t.Fatalf("unexpected projected ValidationDiagnostic: %+v", diag)
+	}
+	instruction := runtimeSemanticBaseOutputInstruction(request.SemanticContext, request.SemanticManifest)
+	if !strings.Contains(instruction, "unavailability=capacity_exceeded with recommendedEvidenceTargetType=validation_input") {
+		t.Fatalf("missing capacity_exceeded guidance in instruction: %s", instruction)
+	}
+	if !strings.Contains(instruction, "bounded read-only checks") || !strings.Contains(instruction, "unbounded multi-file diffs") {
+		t.Fatalf("missing bounded diagnostic guidance in instruction: %s", instruction)
+	}
+	for _, forbidden := range []string{"read-only diff diagnostics", "instead of mutating commands or filename-only checks"} {
+		if strings.Contains(instruction, forbidden) {
+			t.Fatalf("FailureInputReview instruction retained contradictory clause %q: %s", forbidden, instruction)
+		}
+	}
+	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "GOCOVERDIR", "gofmt", "go build", "make build", "t.TempDir", "t.Skip"} {
+		if strings.Contains(instruction, domainToken) {
+			t.Fatalf("LLM instruction violated neutrality with %q", domainToken)
+		}
+	}
+	if err := validateRuntimeSemanticContextIntegrity(*c, *m, 0, nil, nil, rendered.ContextBudget, rendered.PromptContext); err != nil {
+		t.Fatalf("rendered integrity failed for capacity FailureInputReview: %v", err)
+	}
+}

@@ -185,13 +185,22 @@ func TestInputRevisionCapacityIsExactC3AndTamperingIsRejected(t *testing.T) {
 }
 
 func TestInputRevisionAntiOscillationC3RuleAndStablePrefix(t *testing.T) {
-	req := runtimeSemanticWorkProviderRequestForTest(t, false, inputRevisionProviderFixture(t))
-	provider, err := runtimeSemanticPlanProviderRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	authority := mustParseSemanticC3(t, provider.PromptContext)
-	if !strings.Contains(authority.OutputInstruction, "read_only_ephemeral_copy") || !strings.Contains(authority.OutputInstruction, "read-only diff diagnostics") {
-		t.Fatalf("C3 outputInstruction missing WorkspaceMutation/diff-diagnostic guidance: %q", authority.OutputInstruction)
+	for _, purposeOnly := range []bool{false, true} {
+		req := runtimeSemanticWorkProviderRequestForTest(t, purposeOnly, inputRevisionProviderFixture(t))
+		provider, err := runtimeSemanticPlanProviderRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authority := mustParseSemanticC3(t, provider.PromptContext)
+		if !strings.Contains(authority.OutputInstruction, "read_only_ephemeral_copy") ||
+			!strings.Contains(authority.OutputInstruction, "bounded read-only checks") ||
+			!strings.Contains(authority.OutputInstruction, "unbounded multi-file diffs") {
+			t.Fatalf("C3 outputInstruction missing WorkspaceMutation/bounded-diagnostic guidance (purposeOnly=%v): %q", purposeOnly, authority.OutputInstruction)
+		}
+		for _, forbidden := range []string{"read-only diff diagnostics", "instead of filename-only"} {
+			if strings.Contains(authority.OutputInstruction, forbidden) {
+				t.Fatalf("C3 outputInstruction retained contradictory clause %q (purposeOnly=%v): %q", forbidden, purposeOnly, authority.OutputInstruction)
+			}
+		}
 	}
 }

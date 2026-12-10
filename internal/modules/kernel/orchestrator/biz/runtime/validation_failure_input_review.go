@@ -38,7 +38,8 @@ func matchRuntimeFailureInputReviewTrigger(a RuntimeAggregate, fact runtimecontr
 	case runtimecontract.ValidationDiagnosticReproductionUnavailable, runtimecontract.ValidationDiagnosticBehaviorUnobserved,
 		runtimecontract.ValidationDiagnosticExecutionUnavailable, runtimecontract.ValidationDiagnosticDeadlineExceeded:
 	default:
-		if !runtimecontract.RuntimeValidationDiagnosticIsProtectedInputContractViolation(f.Failure.ValidationDiagnostic, fact.Validation) {
+		if !runtimecontract.RuntimeValidationDiagnosticIsProtectedInputContractViolation(f.Failure.ValidationDiagnostic, fact.Validation) &&
+			!runtimecontract.RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(f.Failure.ValidationDiagnostic, fact.Validation) {
 			return empty, false, nil
 		}
 	}
@@ -478,6 +479,9 @@ func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.Runti
 	}
 	binding, bound := runtimecontract.CoverageEvidenceBindingForRef(dispatch.CoverageBindings, s.BindingRef.BindingID)
 	if !bound || binding.Hash != s.BindingRef.BindingHash || binding.FocusID != s.BindingRef.FocusID || binding.CoverageWorkItemID != f.CoverageWorkItemID || runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, validationDiag, binding) != s.FailureFingerprint {
+		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
+	}
+	if f.Validation != nil && f.Validation.FailureDetailsIncomplete && !runtimecontract.RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(validationDiag, fact.Validation) {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
 	diagnostic, err := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(receipt.Feedback, f.OwnerModuleID)

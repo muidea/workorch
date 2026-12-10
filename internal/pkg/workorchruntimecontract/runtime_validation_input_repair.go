@@ -139,8 +139,12 @@ func validateRuntimeValidationInputDiagnostic(d ValidationFailureDiagnostic) err
 	if err := d.Unavailability.Validate(); err != nil {
 		return err
 	}
+	validUnavailableTarget := d.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationOutput ||
+		(d.Unavailability == ValidationDiagnosticCapacityExceeded &&
+			d.RecommendedEvidenceTargetType == ValidationEvidenceTargetValidationInput &&
+			len(d.FailureLocations) > 0 && !d.TimedOut)
 	if d.Unavailability != "" && (d.Class != ValidationDiagnosticOutputInconclusive ||
-		d.RecommendedEvidenceTargetType != ValidationEvidenceTargetValidationOutput ||
+		!validUnavailableTarget ||
 		d.OwnerCode == "" || d.Stage == "" || len(d.TargetRefs) != 0 || d.TargetRejection != nil ||
 		d.InputRepair != nil || len(d.InputLocations) != 0 || d.InputAddition != (RuntimeValidationInputAddition{})) {
 		return fmt.Errorf("unavailable validation diagnostic cannot grant repair or input authority")

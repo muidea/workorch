@@ -1,7 +1,10 @@
 package workorchruntimecontract
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -714,5 +717,242 @@ func TestRuntimeValidationFailureFingerprintAndInputReviewForProtectedInputContr
 	emptyOwnerCode.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyOwnerCode.Feedback)
 	if emptyOwnerCode.Validate() == nil {
 		t.Fatal("empty OwnerCode accepted for contract-violation review")
+	}
+}
+
+func TestProtectedInputAssertionCapacityExceededPredicateFingerprintAndReview(t *testing.T) {
+	diag := ValidationFailureDiagnostic{
+		SchemaVersion:                 ValidationFailureDiagnosticSchemaVersion,
+		Class:                         ValidationDiagnosticOutputInconclusive,
+		Unavailability:                ValidationDiagnosticCapacityExceeded,
+		OwnerCode:                     "validation_failure_assertion_body_exceeded",
+		Reason:                        "native assertion body reached bytes=16419 above limit=16384",
+		RecommendedEvidenceTargetType: ValidationEvidenceTargetValidationInput,
+		Stage:                         "reviewed-cwi-behavior",
+		Operation:                     RuntimeBlockKindManagedValidationSession,
+		CommandKind:                   "go",
+		ExitCode:                      1,
+		FailureLocations: []RuntimeValidationFailureLocation{{
+			TargetRef: "workorch_validation/project/abc/input_test.go",
+			Line:      14,
+			Message:   "native assertion body reached bytes=16419 above limit=16384",
+		}},
+	}
+	obs := &RuntimeValidationObservation{
+		RecipeID:                 "recipe-1",
+		ObservationProtocolRef:   "shell/go-test-json/project-multi-failure-behavior",
+		FailureDetailProtocolRef: RuntimeValidationFailureDetailProtocol,
+		FailedChecks:             []string{"check-1"},
+		IncompleteChecks:         []string{"check-1"},
+		FailureDetailsTruncated:  true,
+	}
+	if !RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&diag, obs) {
+		t.Fatal("expected valid protected-input assertion capacity predicate to return true")
+	}
+	for name, checkFn := range map[string]func() bool{
+		"nil_diag": func() bool { return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(nil, obs) },
+		"nil_obs":  func() bool { return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&diag, nil) },
+		"wrong_class": func() bool {
+			d := diag.Clone()
+			d.Class = ValidationDiagnosticTestFailed
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"wrong_unavailability": func() bool {
+			d := diag.Clone()
+			d.Unavailability = ValidationDiagnosticBehaviorUnobserved
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"empty_owner_code": func() bool {
+			d := diag.Clone()
+			d.OwnerCode = ""
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"wrong_target_type": func() bool {
+			d := diag.Clone()
+			d.RecommendedEvidenceTargetType = ValidationEvidenceTargetValidationOutput
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"with_repair": func() bool {
+			d := diag.Clone()
+			d.InputRepair = &RuntimeValidationInputRepair{ContractRef: "ref", TargetRef: "x_test.go"}
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"with_addition": func() bool {
+			d := diag.Clone()
+			d.InputAddition = RuntimeValidationInputAddition{RequiredCheckRef: "c", NativeCheckRef: "TestC", TargetRef: "x_test.go", ContentContractRef: "ref", ContentRequirements: "req"}
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"timed_out": func() bool {
+			d := diag.Clone()
+			d.TimedOut = true
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"no_locations": func() bool {
+			d := diag.Clone()
+			d.FailureLocations = nil
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&d, obs)
+		},
+		"no_failed_checks": func() bool {
+			o := obs.Clone()
+			o.FailedChecks = nil
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&diag, &o)
+		},
+		"output_truncated": func() bool {
+			o := obs.Clone()
+			o.OutputTruncated = true
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&diag, &o)
+		},
+		"details_not_truncated": func() bool {
+			o := obs.Clone()
+			o.FailureDetailsTruncated = false
+			return RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(&diag, &o)
+		},
+	} {
+		if checkFn() {
+			t.Fatalf("predicate case %q unexpectedly returned true", name)
+		}
+	}
+
+	binding := CoverageEvidenceBinding{ID: "binding-1", CoverageWorkItemID: "cwi-1"}
+	siblingSum := sha256.Sum256([]byte("child test failed: exit status 1"))
+	obsWithSibling := obs.Clone()
+	obsWithSibling.CheckFailures = []RuntimeValidationCheckFailure{{
+		CheckRef:       "check-1",
+		CaseRef:        "check-1",
+		TargetRef:      "workorch_validation/project/abc/input_test.go",
+		Line:           25,
+		DiagnosticHash: hex.EncodeToString(siblingSum[:]),
+		ComparisonHash: hex.EncodeToString(siblingSum[:]),
+		AssertionText:  "child test failed: exit status 1",
+	}}
+	fact := EvidenceFact{
+		ID:               "ev-cap-1",
+		Kind:             EvidenceKindValidation,
+		BindingRefs:      []string{"binding-1"},
+		FailureClass:     FailureClassExecutionFailure,
+		FailureCode:      "validation_failure_diagnostic_unavailable",
+		FailureSignature: "sig-cap-1",
+		Validation:       &obsWithSibling,
+	}
+	fp1 := RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding)
+	sfp1 := RuntimeValidationFailureStructuralFingerprint(fact, &diag, binding)
+	if fp1 == "" || fp1 != sfp1 {
+		t.Fatalf("unexpected protected assertion capacity fingerprints: fp=%q sfp=%q", fp1, sfp1)
+	}
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &diag, binding) != fp1 {
+		t.Fatal("assertion capacity fingerprint is not deterministic")
+	}
+	changedCode := diag.Clone()
+	changedCode.OwnerCode = "validation_failure_assertions_bytes_exceeded"
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedCode, binding) == fp1 {
+		t.Fatal("changing OwnerCode did not alter assertion capacity fingerprint")
+	}
+	changedLoc := diag.Clone()
+	changedLoc.FailureLocations[0].Line = 99
+	if RuntimeValidationFailureFingerprintForDiagnostic(fact, &changedLoc, binding) == fp1 {
+		t.Fatal("changing FailureLocations line did not alter assertion capacity fingerprint")
+	}
+
+	locFact := RuntimeValidationFailureCheckLocationSet(fact, &diag)
+	if len(locFact) != 2 {
+		t.Fatalf("expected both sibling check and overflow loc in location set, got %v", locFact)
+	}
+
+	_, document, _, reviewBinding := semanticInputReviewFixture(t)
+	fb := RuntimeFeedback{
+		Domain:         RuntimeFeedbackDomainOperation,
+		StableCategory: RuntimeFeedbackCategorySemanticRejection,
+		WorkspaceID:    "ws",
+		RunID:          "run",
+		DispatchID:     "dispatch",
+		OriginalDiagnostic: &RuntimeOriginalDiagnostic{
+			SchemaVersion:        RuntimeOriginalDiagnosticSchemaCurrent,
+			OwnerModuleID:        RuntimeModuleShell,
+			OriginalClass:        "execution_failure",
+			OriginalCode:         "validation_project_stage_failed",
+			OriginalMessage:      "stage failed",
+			Signature:            "sig-cap-1",
+			ValidationDiagnostic: &diag,
+		},
+	}
+	projectedDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&fb, RuntimeModuleShell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevReport := document.Proposals[1].ValidationInputReview.Clone()
+	prevReport.SubjectHash = reviewBinding.InputReview.Hash
+	prevFeedback, err := ProjectRuntimeValidationInputReviewFeedback("runtime-input-review-1", reviewBinding, prevReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		obs  *RuntimeValidationObservation
+	}{
+		{name: "empty_check_failures", obs: obs},
+		{name: "with_valid_sibling_failure", obs: &obsWithSibling},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			feedback := RuntimeSemanticExecutionFeedback{
+				PreviousInputReview: &prevFeedback,
+				WorkspaceID:         "ws",
+				RunID:               "run",
+				DefinitionRevision:  "def-rev",
+				StartupInputHash:    "startup-hash",
+				ManifestHash:        "manifest-hash",
+				CoverageWorkItemID:  reviewBinding.CoverageWorkItemID,
+				FailedFocusID:       "focus-1",
+				FailureSignature:    "sig-cap-1",
+				OwnerModuleID:       RuntimeModuleShell,
+				OperationKind:       RuntimeBlockKindManagedValidationSession,
+				EvidenceID:          "ev-cap-1",
+				EvidenceRevision:    "runtime-evidence-1",
+				DispatchID:          "dispatch",
+				OperationID:         "op-1",
+				ReceiptRef:          "receipt-1",
+				ReceiptHash:         "receipt-hash",
+				Validation:          ProjectRuntimeValidationExecutionFeedback(tc.obs),
+				Diagnostic:          projectedDiag,
+			}
+			feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(feedback)
+			locFeedback := RuntimeValidationFailureCheckLocationSetFromFeedback(feedback.Validation, feedback.Diagnostic)
+			if tc.name == "with_valid_sibling_failure" && fmt.Sprint(locFeedback) != fmt.Sprint(locFact) {
+				t.Fatalf("location set mismatch: fact=%v feedback=%v", locFact, locFeedback)
+			}
+			review := RuntimeValidationFailureInputReview{
+				BindingRef:         RuntimeCWIBindingRef{BindingID: "b1", BindingHash: "bh1", FocusID: "f1", SemanticManifestHash: "manifest-hash"},
+				SubjectHash:        reviewBinding.InputReview.Hash,
+				FailureFingerprint: fp1,
+				EvidenceHash:       strings.Repeat("b", 64),
+				Feedback:           feedback,
+			}
+			if err := review.Validate(); err != nil {
+				t.Fatalf("valid protected-input assertion capacity FailureInputReview rejected: %v", err)
+			}
+			checksTruncated := review.Clone()
+			checksTruncated.Feedback.Validation.ChecksTruncated = true
+			checksTruncated.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(checksTruncated.Feedback)
+			if checksTruncated.Validate() == nil {
+				t.Fatal("ChecksTruncated=true accepted for protected-input capacity review")
+			}
+			emptyLoc := review.Clone()
+			emptyLoc.Feedback.Diagnostic.ValidationDiagnostic.FailureLocations = nil
+			emptyLoc.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyLoc.Feedback)
+			if emptyLoc.Validate() == nil {
+				t.Fatal("empty FailureLocations accepted for protected-input capacity review")
+			}
+			wrongUnavail := review.Clone()
+			wrongUnavail.Feedback.Diagnostic.ValidationDiagnostic.Unavailability = ValidationDiagnosticAssertionsUnavailable
+			wrongUnavail.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(wrongUnavail.Feedback)
+			if wrongUnavail.Validate() == nil {
+				t.Fatal("wrong Unavailability accepted with FailureDetailsIncomplete=true")
+			}
+			ordinaryIncomplete := review.Clone()
+			ordinaryIncomplete.Feedback.Diagnostic.ValidationDiagnostic = nil
+			ordinaryIncomplete.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(ordinaryIncomplete.Feedback)
+			if ordinaryIncomplete.Validate() == nil {
+				t.Fatal("ordinary incomplete details accepted without capacity diagnostic")
+			}
+		})
 	}
 }

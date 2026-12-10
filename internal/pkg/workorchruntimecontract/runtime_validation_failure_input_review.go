@@ -46,11 +46,23 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 		return err
 	}
 	descriptor, ok := RuntimeOperationDescriptorForKind(f.OperationKind)
-	if !ok || descriptor.OwnerModuleID != f.OwnerModuleID || f.Validation == nil || f.Validation.Validate() != nil || f.Validation.FailureDetailsIncomplete || f.Validation.ChecksTruncated {
+	if !ok || descriptor.OwnerModuleID != f.OwnerModuleID || f.Validation == nil || f.Validation.Validate() != nil || f.Validation.ChecksTruncated {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	if f.Diagnostic == nil || f.Diagnostic.Validate(f.OwnerModuleID) != nil {
 		return fmt.Errorf("failure input review requires exact owner diagnostic")
+	}
+	isAssertionCapacityExceededDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
+		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticOutputInconclusive &&
+		f.Diagnostic.ValidationDiagnostic.Unavailability == ValidationDiagnosticCapacityExceeded &&
+		f.Diagnostic.ValidationDiagnostic.OwnerCode != "" &&
+		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
+		len(f.Diagnostic.ValidationDiagnostic.FailureLocations) > 0 &&
+		len(f.Validation.FailedChecks) > 0 &&
+		f.Validation.FailureDetailsIncomplete &&
+		!f.Validation.ChecksTruncated
+	if f.Validation.FailureDetailsIncomplete && !isAssertionCapacityExceededDiagnostic {
+		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	isBuildInputDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
 		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticBuildFailed &&
@@ -71,15 +83,17 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 	if len(f.Validation.FailedChecks) == 0 && !isBuildInputDiagnostic && !isUnobservedSupplementDiagnostic && !isContractViolationDiagnostic {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
-	for _, check := range f.Validation.FailedChecks {
-		found := false
-		for _, detail := range f.Validation.CheckFailures {
-			if detail.CheckRef == check && detail.AssertionText != "" {
-				found = true
+	if !isAssertionCapacityExceededDiagnostic {
+		for _, check := range f.Validation.FailedChecks {
+			found := false
+			for _, detail := range f.Validation.CheckFailures {
+				if detail.CheckRef == check && detail.AssertionText != "" {
+					found = true
+				}
 			}
-		}
-		if !found {
-			return fmt.Errorf("failure input review requires every native failed check body")
+			if !found {
+				return fmt.Errorf("failure input review requires every native failed check body")
+			}
 		}
 	}
 	return nil

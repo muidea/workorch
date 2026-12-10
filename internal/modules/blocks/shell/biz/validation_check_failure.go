@@ -53,17 +53,59 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 	observationLines := shellNativeObservationLines(observed)
 	seen := make(map[runtimecontract.RuntimeValidationCheckFailure]struct{})
 	assertionBytes, detailCount := 0, 0
-	assertions, incomplete, issue := shellSourceBoundAssertions(output.goTestJSONFacts, failed, func(record shellGoTestJSONDiagnosticRecord, ref string, line int) bool {
+	assertions, overflows, incomplete, issue := shellSourceBoundAssertions(output.goTestJSONFacts, failed, func(record shellGoTestJSONDiagnosticRecord, ref string, line int) bool {
 		target, ok := shellDiagnosticTargetInScope(ref, record.Package, record.ImportPath, output.WorkingDirectory, scope)
 		return !ok || observationLines[target][line]
 	})
 	output.validationFailureDetailIssue = issue
 	observation.FailureDetailsTruncated = incomplete
 	if sourceIssue := output.goTestJSONFacts.NativeSourceIssue; sourceIssue != nil {
-		output.validationFailureDetailIssue = sourceIssue
+		copied := *sourceIssue
+		output.validationFailureDetailIssue = &copied
 		observation.FailureDetailsTruncated = true
 	}
+	seenOverflowLoc := make(map[runtimecontract.RuntimeValidationFailureLocation]struct{})
+	appendOverflowLocation := func(target string, line int, reason string) {
+		issue := output.validationFailureDetailIssue
+		if issue == nil || !issue.capacity {
+			return
+		}
+		if target == "" || line < 1 {
+			issue.overflowUnattributed = true
+			return
+		}
+		if issue.overflowTargetRefs == nil {
+			issue.overflowTargetRefs = make(map[string]struct{})
+		}
+		issue.overflowTargetRefs[target] = struct{}{}
+		msg := truncateFailureLocationMessage(reason)
+		if msg == "" {
+			return
+		}
+		loc := runtimecontract.RuntimeValidationFailureLocation{TargetRef: target, Line: line, Message: msg}
+		if _, dup := seenOverflowLoc[loc]; dup {
+			return
+		}
+		seenOverflowLoc[loc] = struct{}{}
+		if len(issue.overflowLocations) >= runtimecontract.RuntimeValidationFailureLocationMaxCount {
+			return
+		}
+		issue.overflowLocations = append(issue.overflowLocations, loc)
+	}
+	for _, ov := range overflows {
+		target, ok := shellDiagnosticTargetInScope(ov.target, ov.record.Package, ov.record.ImportPath, output.WorkingDirectory, scope)
+		if !ok {
+			if output.validationFailureDetailIssue != nil && output.validationFailureDetailIssue.capacity {
+				output.validationFailureDetailIssue.overflowUnattributed = true
+			}
+			continue
+		}
+		appendOverflowLocation(target, ov.line, ov.reason)
+	}
 	for _, assertion := range assertions {
+		if assertion.overflowed {
+			continue
+		}
 		record := assertion.record
 		check, _, _ := strings.Cut(record.Test, "/")
 		target, ok := shellDiagnosticTargetInScope(assertion.target, record.Package, record.ImportPath, output.WorkingDirectory, scope)
@@ -82,6 +124,8 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 			observation.FailureDetailsTruncated = true
 			if output.validationFailureDetailIssue == nil {
 				output.validationFailureDetailIssue = &shellFailureDetailIssue{code: "validation_failure_assertion_invalid", reason: "source-bound assertion violates the current diagnostic contract"}
+			} else if output.validationFailureDetailIssue.capacity {
+				output.validationFailureDetailIssue.overflowUnattributed = true
 			}
 			continue
 		}
@@ -99,13 +143,19 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 					output.validationFailureDetailIssue = &shellFailureDetailIssue{code: "validation_failure_assertions_bytes_exceeded", reason: fmt.Sprintf("native assertion bodies require at least bytes=%d above limit=%d", assertionBytes+len(detail.AssertionText), runtimecontract.RuntimeValidationAssertionsMaxBytes), capacity: true}
 				}
 			}
+			appendOverflowLocation(detail.TargetRef, detail.Line, output.validationFailureDetailIssue.reason)
 			continue
 		}
 		assertionBytes += len(detail.AssertionText)
 		observation.CheckFailures = append(observation.CheckFailures, detail)
 	}
-	if issue := output.validationFailureDetailIssue; issue != nil && issue.code == "validation_failure_assertion_count_exceeded" {
-		issue.reason = fmt.Sprintf("native failure detail count=%d exceeds limit=%d", detailCount, runtimecontract.RuntimeValidationFailureDetailLimit)
+	if issue := output.validationFailureDetailIssue; issue != nil {
+		if issue.code == "validation_failure_assertion_count_exceeded" {
+			issue.reason = fmt.Sprintf("native failure detail count=%d exceeds limit=%d", detailCount, runtimecontract.RuntimeValidationFailureDetailLimit)
+		}
+		if len(issue.overflowLocations) > 0 {
+			issue.overflowLocations = finalizeShellValidationFailureLocations(issue.overflowLocations)
+		}
 	}
 	observation = observation.Normalized()
 	output.ValidationObservation = &observation
@@ -115,16 +165,27 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 // lines, sometimes split across JSON events. Join only that native case/source
 // frame. Unknown continuation shapes are explicit gaps, never complete prefixes.
 type shellSourceAssertion struct {
+	record     shellGoTestJSONDiagnosticRecord
+	target     string
+	line       int
+	indent     int
+	body       string
+	overflowed bool
+}
+
+type shellOverflowAssertion struct {
 	record shellGoTestJSONDiagnosticRecord
 	target string
 	line   int
-	indent int
-	body   string
+	reason string
 }
 
 type shellFailureDetailIssue struct {
-	code, reason string
-	capacity     bool
+	code, reason         string
+	capacity             bool
+	overflowLocations    []runtimecontract.RuntimeValidationFailureLocation
+	overflowTargetRefs   map[string]struct{}
+	overflowUnattributed bool
 }
 
 func (issue shellFailureDetailIssue) unavailability() runtimecontract.RuntimeValidationDiagnosticUnavailability {
@@ -134,10 +195,12 @@ func (issue shellFailureDetailIssue) unavailability() runtimecontract.RuntimeVal
 	return runtimecontract.ValidationDiagnosticAssertionsUnavailable
 }
 
-func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]struct{}, exclude func(shellGoTestJSONDiagnosticRecord, string, int) bool) ([]shellSourceAssertion, bool, *shellFailureDetailIssue) {
+func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]struct{}, exclude func(shellGoTestJSONDiagnosticRecord, string, int) bool) ([]shellSourceAssertion, []shellOverflowAssertion, bool, *shellFailureDetailIssue) {
 	var out []shellSourceAssertion
+	var overflows []shellOverflowAssertion
 	pending := map[string]int{}
 	ignored := map[string]int{}
+	overflowedFrames := map[string]int{}
 	incomplete := false
 	var issue *shellFailureDetailIssue
 	consume := func(record shellGoTestJSONDiagnosticRecord, line string) {
@@ -149,6 +212,12 @@ func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]s
 			}
 			delete(ignored, key)
 		}
+		if level, ok := overflowedFrames[key]; ok {
+			if strings.TrimSpace(line) == "" || indent > level {
+				return
+			}
+			delete(overflowedFrames, key)
+		}
 		// Native testing decoration owns its indented continuation, including
 		// source-looking text printed by a nested command. It must not be
 		// re-attributed to the enclosing test as a new assertion location.
@@ -156,9 +225,13 @@ func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]s
 			if strings.TrimSpace(line) == "" || indent > out[idx].indent {
 				if len(out[idx].body)+1+len(line) > runtimecontract.RuntimeValidationAssertionMaxBytes {
 					incomplete = true
+					reason := fmt.Sprintf("native assertion body reached bytes=%d above limit=%d", len(out[idx].body)+1+len(line), runtimecontract.RuntimeValidationAssertionMaxBytes)
 					if issue == nil {
-						issue = &shellFailureDetailIssue{code: "validation_failure_assertion_body_exceeded", reason: fmt.Sprintf("native assertion body reached bytes=%d above limit=%d", len(out[idx].body)+1+len(line), runtimecontract.RuntimeValidationAssertionMaxBytes), capacity: true}
+						issue = &shellFailureDetailIssue{code: "validation_failure_assertion_body_exceeded", reason: reason, capacity: true}
 					}
+					out[idx].overflowed = true
+					overflows = append(overflows, shellOverflowAssertion{record: out[idx].record, target: out[idx].target, line: out[idx].line, reason: reason})
+					overflowedFrames[key] = out[idx].indent
 					delete(pending, key)
 				} else {
 					out[idx].body += "\n" + line
@@ -188,9 +261,14 @@ func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]s
 			}
 			if len(match[3]) > runtimecontract.RuntimeValidationAssertionMaxBytes {
 				incomplete = true
+				reason := fmt.Sprintf("native assertion body reached bytes=%d above limit=%d", len(match[3]), runtimecontract.RuntimeValidationAssertionMaxBytes)
 				if issue == nil {
-					issue = &shellFailureDetailIssue{code: "validation_failure_assertion_body_exceeded", reason: fmt.Sprintf("native assertion body reached bytes=%d above limit=%d", len(match[3]), runtimecontract.RuntimeValidationAssertionMaxBytes), capacity: true}
+					issue = &shellFailureDetailIssue{code: "validation_failure_assertion_body_exceeded", reason: reason, capacity: true}
 				}
+				overflows = append(overflows, shellOverflowAssertion{record: record, target: match[1], line: n, reason: reason})
+				overflowedFrames[key] = indent
+				delete(pending, key)
+				return
 			}
 			out = append(out, shellSourceAssertion{record: record, target: match[1], line: n, indent: indent, body: match[3]})
 			pending[key] = len(out) - 1
@@ -245,5 +323,5 @@ func shellSourceBoundAssertions(facts *shellGoTestJSONFacts, failed map[string]s
 	if incomplete && issue == nil {
 		issue = &shellFailureDetailIssue{code: "validation_failure_assertion_frames_incomplete", reason: "native source frame or continuation is incomplete or ambiguous"}
 	}
-	return out, incomplete, issue
+	return out, overflows, incomplete, issue
 }

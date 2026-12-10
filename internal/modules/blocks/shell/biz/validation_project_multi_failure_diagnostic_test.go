@@ -509,3 +509,258 @@ func TestProjectMultiFailureDiagnosticContextDisposition(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectMultiFailureProtectedInputAssertionCapacityAttribution(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		inProtected    bool
+		wantTargetType string
+	}{
+		{name: "protected_input_overflow", inProtected: true, wantTargetType: runtimecontract.ValidationEvidenceTargetValidationInput},
+		{name: "deliverable_test_overflow", inProtected: false, wantTargetType: runtimecontract.ValidationEvidenceTargetValidationOutput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe, requirement, _ := conjunctiveSourceRequirement(t)
+			recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+			checks, ok := shellValidationCheckAttestations(recipe, requirement)
+			if !ok || len(checks) < 2 {
+				t.Fatalf("expected multi-check attestations, got %d", len(checks))
+			}
+			root, internal := t.TempDir(), t.TempDir()
+			target := shellValidationNativeCheckTargetRef(requirement, checks...)
+			protectedFailBody := `if delivery.Compute(4) != 11 { t.Fatal("wrong") }`
+			deliverableTestBody := "package delivery\nimport \"testing\"\nfunc TestProduction(t *testing.T) { if Compute(4) != 11 { t.Fatal(\"short failure\") } }\n"
+			if tc.inProtected {
+				protectedFailBody = `if delivery.Compute(4) == 11 { t.Fatalf("unbounded diff:\n%s", strings.Repeat("d", 17000)) }`
+				deliverableTestBody = "package delivery\nimport \"testing\"\nfunc TestProduction(t *testing.T) { if Compute(4) != 11 { t.Fatal(\"wrong\") } }\n"
+			} else {
+				deliverableTestBody = "package delivery\nimport (\"testing\"; \"strings\")\nfunc TestProduction(t *testing.T) { if Compute(4) == 11 { t.Fatalf(\"deliverable overflow:\\n%s\", strings.Repeat(\"d\", 17000)) } }\n"
+			}
+			var src strings.Builder
+			src.WriteString("package checks\nimport (\"testing\"; \"strings\"; delivery \"fixture/delivery\")\nvar _ = strings.Repeat\n")
+			for i, c := range checks {
+				if i == 0 {
+					fmt.Fprintf(&src, "func %s(t *testing.T) { %s }\n", c.NativeCheckRef, protectedFailBody)
+				} else {
+					fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.Compute(4) != 11 { t.Fatal(\"ok\") } }\n", c.NativeCheckRef)
+				}
+			}
+			files := map[string]string{
+				"go.mod":                 "module fixture\ngo 1.26\n",
+				"delivery/value.go":      "package delivery\nfunc Compute(v int) int { return v + 7 }\n",
+				"delivery/value_test.go": deliverableTestBody,
+				target:                   src.String(),
+			}
+			var refs []string
+			for ref, body := range files {
+				writeNativeStructureSource(t, root, ref, body)
+				refs = append(refs, ref)
+			}
+			slices.Sort(refs)
+			manifest := shellTestWorkspaceManifestBinding("cap-attr-"+tc.name, refs)
+			surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+			if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+				t.Fatalf("missing binding: %+v", surfaces)
+			}
+			req := RuntimeCommandRequest{
+				WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
+				Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
+				TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+				validationProofBinding: surfaces[0].ProofRequirementBindings[0],
+				ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+			}
+			if err := resolveManagedValidationRecipe(&req); err != nil {
+				t.Fatal(err)
+			}
+			execCtx := runtimecontract.RuntimeOperationExecutionContext{
+				WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
+				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+				Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+					ExecutionKey: runtimecontract.StableRuntimeOperationExecutionKey("ws", "run", "dispatch", "op"),
+					Fence:        1, OperationHash: "op-hash", AuthorityHash: "auth-hash",
+					ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+				},
+			}
+			got, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), req, execCtx)
+			if err == nil || got.Result.ValidationFailureDiagnostic == nil {
+				t.Fatalf("expected failure diagnostic, err=%v got=%+v", err, got.Result)
+			}
+			diag := got.Result.ValidationFailureDiagnostic
+			if diag.Unavailability != runtimecontract.ValidationDiagnosticCapacityExceeded || diag.OwnerCode != "validation_failure_assertion_body_exceeded" {
+				t.Fatalf("unexpected unavailability/code: %+v", diag)
+			}
+			if diag.RecommendedEvidenceTargetType != tc.wantTargetType {
+				t.Fatalf("RecommendedEvidenceTargetType = %q, want %q (locations=%+v)", diag.RecommendedEvidenceTargetType, tc.wantTargetType, diag.FailureLocations)
+			}
+			wantLoc := target
+			if !tc.inProtected {
+				wantLoc = "delivery/value_test.go"
+			}
+			if len(diag.FailureLocations) != 1 || diag.FailureLocations[0].TargetRef != wantLoc {
+				t.Fatalf("unexpected FailureLocations: %+v (want %q)", diag.FailureLocations, wantLoc)
+			}
+			if len(got.Result.ValidationObservation.CheckFailures) != 0 {
+				t.Fatalf("truncated assertion leaked into CheckFailures: %+v", got.Result.ValidationObservation.CheckFailures)
+			}
+		})
+	}
+}
+
+func TestProjectMultiFailureProtectedInputOverflowMaskingAndBaselineBoundary(t *testing.T) {
+	t.Run("over16_protected_dedup_and_cap", func(t *testing.T) {
+		recipe, requirement, _ := conjunctiveSourceRequirement(t)
+		recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+		checks, ok := shellValidationCheckAttestations(recipe, requirement)
+		if !ok || len(checks) < 2 {
+			t.Fatalf("expected multi-check attestations, got %d", len(checks))
+		}
+		root, internal := t.TempDir(), t.TempDir()
+		target := shellValidationNativeCheckTargetRef(requirement, checks...)
+
+		var src strings.Builder
+		src.WriteString("package checks\nimport (\"testing\"; delivery \"fixture/z_deliverable\")\n")
+		for i, c := range checks {
+			if i == 0 {
+				fmt.Fprintf(&src, "func %s(t *testing.T) {\n", c.NativeCheckRef)
+				// Emit >16 repeated loop errors on one line PLUS 66 distinct lines so detail
+				// limit (64) overflows in the protected package only.
+				fmt.Fprintf(&src, "\tfor rep := 0; rep < 3; rep++ { t.Errorf(\"dup-line\") }\n")
+				for k := 0; k < 66; k++ {
+					fmt.Fprintf(&src, "\tif delivery.Compute(4) == 11 { t.Errorf(\"prot-err-%02d\") }\n", k)
+				}
+				src.WriteString("}\n")
+			} else {
+				fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.Compute(4) != 11 { t.Fatal(\"ok\") } }\n", c.NativeCheckRef)
+			}
+		}
+		files := map[string]string{
+			"go.mod":                      "module fixture\ngo 1.26\n",
+			"z_deliverable/value.go":      "package delivery\nfunc Compute(v int) int { return v + 7 }\n",
+			"z_deliverable/value_test.go": "package delivery\nimport \"testing\"\nfunc TestDeliverablePass(t *testing.T) { if Compute(4) != 11 { t.Fatal(\"pass\") } }\n",
+			target:                        src.String(),
+		}
+		var refs []string
+		for ref, body := range files {
+			writeNativeStructureSource(t, root, ref, body)
+			refs = append(refs, ref)
+		}
+		slices.Sort(refs)
+		manifest := shellTestWorkspaceManifestBinding("cap-dedup", refs)
+		surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+		if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+			t.Fatalf("missing binding: %+v", surfaces)
+		}
+		req := RuntimeCommandRequest{
+			WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+			ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
+			Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
+			TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+			validationProofBinding: surfaces[0].ProofRequirementBindings[0],
+			ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+		}
+		if err := resolveManagedValidationRecipe(&req); err != nil {
+			t.Fatal(err)
+		}
+		execCtx := runtimecontract.RuntimeOperationExecutionContext{
+			WorkspaceID: "ws", RunID: "run", DispatchID: "dispatch", OperationID: "op",
+			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+			Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+				ExecutionKey: runtimecontract.StableRuntimeOperationExecutionKey("ws", "run", "dispatch", "op"),
+				Fence:        1, OperationHash: "op-hash", AuthorityHash: "auth-hash",
+				ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+			},
+		}
+		got, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), req, execCtx)
+		if err == nil || got.Result.ValidationFailureDiagnostic == nil {
+			t.Fatalf("expected failure diagnostic, err=%v got=%+v", err, got.Result)
+		}
+		diag := got.Result.ValidationFailureDiagnostic
+		if diag.Unavailability != runtimecontract.ValidationDiagnosticCapacityExceeded || diag.OwnerCode != "validation_failure_assertion_count_exceeded" {
+			t.Fatalf("unexpected diagnostic: %+v", diag)
+		}
+		if diag.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationInput {
+			t.Fatalf("pure protected count overflow should recommend validation_input, got %q", diag.RecommendedEvidenceTargetType)
+		}
+		if len(diag.FailureLocations) != runtimecontract.RuntimeValidationFailureLocationMaxCount {
+			t.Fatalf("expected %d capped failure locations, got %d", runtimecontract.RuntimeValidationFailureLocationMaxCount, len(diag.FailureLocations))
+		}
+		seen := map[runtimecontract.RuntimeValidationFailureLocation]struct{}{}
+		for _, loc := range diag.FailureLocations {
+			if _, dup := seen[loc]; dup {
+				t.Fatalf("duplicate FailureLocation leaked: %+v", loc)
+			}
+			seen[loc] = struct{}{}
+		}
+	})
+
+	t.Run("mixed_over16_protected_and_deliverable_stays_validation_output", func(t *testing.T) {
+		recipe, requirement, _ := conjunctiveSourceRequirement(t)
+		checks, ok := shellValidationCheckAttestations(recipe, requirement)
+		if !ok || len(checks) == 0 {
+			t.Fatalf("expected check attestations")
+		}
+		target := shellValidationNativeCheckTargetRef(requirement, checks...)
+		req := RuntimeCommandRequest{ValidationCheckAttestations: checks}
+
+		// Build 18 protected locations sorting BEFORE z_deliverable/value_test.go so
+		// truncation to 16 entries drops z_deliverable/value_test.go.
+		var locs []runtimecontract.RuntimeValidationFailureLocation
+		for i := 0; i < 18; i++ {
+			locs = append(locs, runtimecontract.RuntimeValidationFailureLocation{TargetRef: target, Line: i + 1, Message: fmt.Sprintf("err-%02d", i)})
+		}
+		pureBaseline := RuntimeCommandResult{
+			ValidationObservation:        &runtimecontract.RuntimeValidationObservation{FailureDetailsTruncated: true},
+			validationFailureDetailIssue: &shellFailureDetailIssue{code: "validation_failure_assertion_count_exceeded", capacity: true},
+		}
+		if !shellIsProtectedInputAssertionCapacityOverflow(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_assertion_count_exceeded", pureBaseline, req, locs, context.Background()) {
+			t.Fatal("pure >16 protected locations should attribute to validation_input")
+		}
+
+		// Adding a deliverable location at the end (19th, beyond display cap 16) OR in
+		// untruncated overflowTargetRefs must force fail-closed validation_output.
+		mixedLocs := append(slices.Clone(locs), runtimecontract.RuntimeValidationFailureLocation{TargetRef: "z_deliverable/value_test.go", Line: 9, Message: "deliverable"})
+		if len(finalizeShellValidationFailureLocations(mixedLocs)) != runtimecontract.RuntimeValidationFailureLocationMaxCount {
+			t.Fatal("expected display locations to cap at 16")
+		}
+		if shellIsProtectedInputAssertionCapacityOverflow(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_assertion_count_exceeded", pureBaseline, req, mixedLocs, context.Background()) {
+			t.Fatal("mixed >16 protected + deliverable in untruncated locations must stay validation_output")
+		}
+		overflowMapBaseline := RuntimeCommandResult{
+			ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailureDetailsTruncated: true},
+			validationFailureDetailIssue: &shellFailureDetailIssue{
+				code:               "validation_failure_assertion_count_exceeded",
+				capacity:           true,
+				overflowTargetRefs: map[string]struct{}{target: {}, "z_deliverable/value_test.go": {}},
+			},
+		}
+		if shellIsProtectedInputAssertionCapacityOverflow(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_assertion_count_exceeded", overflowMapBaseline, req, locs, context.Background()) {
+			t.Fatal("deliverable target in overflowTargetRefs must force validation_output")
+		}
+	})
+
+	t.Run("baseline_untruncated_blocks_validation_input_attribution", func(t *testing.T) {
+		recipe, requirement, _ := conjunctiveSourceRequirement(t)
+		checks, ok := shellValidationCheckAttestations(recipe, requirement)
+		if !ok || len(checks) == 0 {
+			t.Fatalf("expected check attestations")
+		}
+		target := shellValidationNativeCheckTargetRef(requirement, checks...)
+		req := RuntimeCommandRequest{ValidationCheckAttestations: checks}
+		locs := []runtimecontract.RuntimeValidationFailureLocation{{TargetRef: target, Line: 10, Message: "overflow"}}
+		baseline := RuntimeCommandResult{
+			ValidationObservation:        &runtimecontract.RuntimeValidationObservation{FailureDetailsTruncated: false},
+			validationFailureDetailIssue: &shellFailureDetailIssue{code: "validation_failure_assertion_body_exceeded", capacity: true},
+		}
+		if shellIsProtectedInputAssertionCapacityOverflow(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_assertion_body_exceeded", baseline, req, locs, context.Background()) {
+			t.Fatal("baseline with FailureDetailsTruncated=false must never recommend validation_input")
+		}
+		// Positive control: once FailureDetailsTruncated=true, protected location is attributed.
+		baseline.ValidationObservation.FailureDetailsTruncated = true
+		if !shellIsProtectedInputAssertionCapacityOverflow(runtimecontract.ValidationDiagnosticCapacityExceeded, "validation_failure_assertion_body_exceeded", baseline, req, locs, context.Background()) {
+			t.Fatal("baseline with FailureDetailsTruncated=true and protected location should recommend validation_input")
+		}
+	})
+}

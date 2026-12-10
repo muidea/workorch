@@ -154,3 +154,170 @@ func TestNativeAssertionBodyAndAggregateCapacityHaveExactCauses(t *testing.T) {
 		})
 	}
 }
+
+func TestOversizeAssertionDropsTruncatedFragmentsAndTracksNormalizedLocations(t *testing.T) {
+	chunk := strings.Repeat("x", 4000)
+	target := "workorch_validation/project/abc/input_test.go"
+	output := RuntimeCommandResult{
+		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}},
+		goTestJSONFacts: &shellGoTestJSONFacts{
+			CaseOutcomes: map[string]string{"fixture/workorch_validation/project/abc\x00TestA": "fail"},
+			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+				Action:  "output",
+				Package: "fixture/workorch_validation/project/abc",
+				Test:    "TestA",
+				Output: strings.Join([]string{
+					"    input_test.go:14: multiline diff header",
+					"        " + chunk,
+					"        " + chunk,
+					"        " + chunk,
+					"        " + chunk,
+					"        foo.go:99: source-looking continuation must be absorbed",
+					"        " + chunk,
+					"    input_test.go:25: child test failed: exit status 1",
+					"--- FAIL: TestA (0.00s)",
+				}, "\n") + "\n",
+			}},
+		},
+	}
+	attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{target}})
+	if !output.ValidationObservation.FailureDetailsTruncated || output.validationFailureDetailIssue == nil {
+		t.Fatalf("expected truncated observation and detail issue, got obs=%+v issue=%+v", output.ValidationObservation, output.validationFailureDetailIssue)
+	}
+	if output.validationFailureDetailIssue.code != "validation_failure_assertion_body_exceeded" || !output.validationFailureDetailIssue.capacity {
+		t.Fatalf("unexpected issue: %+v", output.validationFailureDetailIssue)
+	}
+	if len(output.ValidationObservation.CheckFailures) != 1 {
+		t.Fatalf("expected zero truncated fragments and 1 valid sibling failure, got %+v", output.ValidationObservation.CheckFailures)
+	}
+	if output.ValidationObservation.CheckFailures[0].Line != 25 || output.ValidationObservation.CheckFailures[0].AssertionText != "child test failed: exit status 1" {
+		t.Fatalf("unexpected retained CheckFailure: %+v", output.ValidationObservation.CheckFailures[0])
+	}
+	if len(output.validationFailureDetailIssue.overflowLocations) != 1 ||
+		output.validationFailureDetailIssue.overflowLocations[0].TargetRef != target ||
+		output.validationFailureDetailIssue.overflowLocations[0].Line != 14 {
+		t.Fatalf("unexpected overflowLocations: %+v", output.validationFailureDetailIssue.overflowLocations)
+	}
+}
+
+func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testing.T) {
+	isolatedTarget := "workorch_validation/checkpkg/input_test.go"
+	deliverableTarget := "z_deliverable/foo_test.go"
+
+	// 1. Repeated overflow locations are deduplicated, and >16 targets remain tracked
+	// in overflowTargetRefs even though overflowLocations caps at 16.
+	var records []shellGoTestJSONDiagnosticRecord
+	var scope []string
+	var bodyLines []string
+	for i := 0; i < 18; i++ {
+		f := fmt.Sprintf("workorch_validation/checkpkg/sub_%02d_test.go", i)
+		scope = append(scope, f)
+		bodyLines = append(bodyLines,
+			fmt.Sprintf("    sub_%02d_test.go:10: repeat", i),
+			"        "+strings.Repeat("x", 17000),
+		)
+	}
+	scope = append(scope, isolatedTarget, deliverableTarget)
+	records = append(records, shellGoTestJSONDiagnosticRecord{
+		Package: "workorch_validation/checkpkg",
+		Test:    "TestCheckA",
+		Action:  "output",
+		Output: strings.Join([]string{
+			"    input_test.go:10: dup-overflow",
+			"        " + strings.Repeat("x", 17000),
+			"    input_test.go:10: dup-overflow",
+			"        " + strings.Repeat("y", 17000),
+		}, "\n") + "\n" + strings.Join(bodyLines, "\n") + "\n",
+	}, shellGoTestJSONDiagnosticRecord{
+		Package: "z_deliverable",
+		Test:    "TestDeliverable",
+		Action:  "output",
+		Output:  "    foo_test.go:22: deliverable-overflow\n        " + strings.Repeat("z", 17000) + "\n",
+	})
+
+	out := RuntimeCommandResult{
+		WorkingDirectory:      "",
+		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA", "TestDeliverable"}},
+		goTestJSONFacts: &shellGoTestJSONFacts{
+			CaseOutcomes: map[string]string{
+				"workorch_validation/checkpkg\x00TestCheckA": "fail",
+				"z_deliverable\x00TestDeliverable":           "fail",
+			},
+			DiagnosticRecords: records,
+		},
+	}
+	attachShellValidationCheckFailures(&out, RuntimeCommandRequest{ValidationScopeTargetRefs: scope})
+	if out.validationFailureDetailIssue == nil || !out.validationFailureDetailIssue.capacity {
+		t.Fatalf("expected capacity issue, got %+v", out.validationFailureDetailIssue)
+	}
+	if len(out.validationFailureDetailIssue.overflowLocations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
+		t.Fatalf("overflowLocations exceeded cap: %d", len(out.validationFailureDetailIssue.overflowLocations))
+	}
+	seenLoc := map[runtimecontract.RuntimeValidationFailureLocation]struct{}{}
+	for _, loc := range out.validationFailureDetailIssue.overflowLocations {
+		if _, dup := seenLoc[loc]; dup {
+			t.Fatalf("duplicate overflowLocation leaked: %+v", loc)
+		}
+		seenLoc[loc] = struct{}{}
+	}
+	if _, ok := out.validationFailureDetailIssue.overflowTargetRefs[deliverableTarget]; !ok {
+		t.Fatalf("expected untruncated overflowTargetRefs to retain %q beyond cap 16, got %+v", deliverableTarget, out.validationFailureDetailIssue.overflowTargetRefs)
+	}
+	if out.validationFailureDetailIssue.overflowUnattributed {
+		t.Fatalf("expected all in-scope overflows to stay attributed")
+	}
+
+	// 2. Unattributable / contract-invalid sibling failure after capacity overflow marks overflowUnattributed = true.
+	unattributedOut := RuntimeCommandResult{
+		WorkingDirectory:      "",
+		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA", "TestCheckB"}},
+		goTestJSONFacts: &shellGoTestJSONFacts{
+			CaseOutcomes: map[string]string{
+				"workorch_validation/checkpkg\x00TestCheckA": "fail",
+				"workorch_validation/checkpkg\x00TestCheckB": "fail",
+			},
+			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{
+				{
+					Package: "workorch_validation/checkpkg",
+					Test:    "TestCheckA",
+					Action:  "output",
+					Output:  "    input_test.go:10: too-big\n        " + strings.Repeat("x", 17000) + "\n",
+				},
+				{
+					Package: "workorch_validation/checkpkg",
+					Test:    "TestCheckB",
+					Action:  "output",
+					Output:  "    input_test.go:20: invalid-\xff-utf8\n",
+				},
+			},
+		},
+	}
+	attachShellValidationCheckFailures(&unattributedOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
+	if unattributedOut.validationFailureDetailIssue == nil || !unattributedOut.validationFailureDetailIssue.overflowUnattributed {
+		t.Fatalf("expected unattributed invalid sibling after overflow to mark overflowUnattributed=true, got %+v", unattributedOut.validationFailureDetailIssue)
+	}
+
+	// 3. NativeSourceIssue is shallow-copied and non-capacity issues do not attach overflowLocations.
+	origNativeIssue := &shellFailureDetailIssue{code: "validation_failure_sources_unavailable", reason: "native source defect"}
+	nonCapOut := RuntimeCommandResult{
+		WorkingDirectory:      "",
+		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
+		goTestJSONFacts: &shellGoTestJSONFacts{
+			NativeSourceIssue: origNativeIssue,
+			CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
+			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+				Package: "workorch_validation/checkpkg",
+				Test:    "TestCheckA",
+				Action:  "output",
+				Output:  "    input_test.go:10: too-big\n        " + strings.Repeat("x", 17000) + "\n",
+			}},
+		},
+	}
+	attachShellValidationCheckFailures(&nonCapOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
+	if nonCapOut.validationFailureDetailIssue == origNativeIssue {
+		t.Fatal("expected NativeSourceIssue to be shallow-copied rather than aliased")
+	}
+	if len(origNativeIssue.overflowLocations) != 0 || len(nonCapOut.validationFailureDetailIssue.overflowLocations) != 0 {
+		t.Fatalf("non-capacity issue must not retain overflowLocations: orig=%+v copied=%+v", origNativeIssue.overflowLocations, nonCapOut.validationFailureDetailIssue.overflowLocations)
+	}
+}
