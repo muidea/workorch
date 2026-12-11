@@ -163,6 +163,17 @@ func runtimeCandidateManifestForbidsCorrectionField(manifest runtimecontract.Run
 	if !found {
 		return false
 	}
+	if strings.Contains(path, ".parameters[") && strings.HasSuffix(path, ".name") {
+		if diagnostic == nil {
+			return false
+		}
+		targetField, _, ok := runtimecontract.RuntimeCandidateForbiddenSchemaFieldCorrection(*diagnostic)
+		if !ok || targetField == "" {
+			return false
+		}
+		return !runtimeCandidateCorrectionDiagnosticContains(rule.ProviderParameterNames, targetField) &&
+			!runtimeCandidateDynamicParameterAllowedForCorrection(targetField, rule.DynamicParameterPrefixes)
+	}
 	if strings.Contains(path, ".parameters[name=") {
 		if runtimeCandidateCorrectionDiagnosticContains(rule.ProviderParameterNames, field) {
 			return false

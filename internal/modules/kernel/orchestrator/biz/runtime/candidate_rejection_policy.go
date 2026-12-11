@@ -92,44 +92,39 @@ func CandidateCorrectionObjectivesForFailure(failure *runtimecontract.RuntimeCan
 	if strings.TrimSpace(failure.Code) == "candidate_operation_value_rule_nonconformant" && diagnostic.ConstraintRef != "" && diagnostic.RequiredShape != "" {
 		return []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionSatisfyOperationValueRule}
 	}
-	// Provider-authored operation identity is forbidden at the strict wire.
-	// Its only legal correction is removal: dependency satisfaction and every
-	// other identity mutation are owned by the manifest derivation boundary.
-	identityField := candidateCorrectionPathField(diagnostic.Path)
-	if (identityField == "id" || identityField == "dependsOn") &&
-		strings.HasPrefix(diagnostic.Path, "$.operations[") &&
-		candidateCorrectionDiagnosticForbids(&diagnostic, identityField) {
-		return []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
-	}
 	if _, requiredFieldCorrection := runtimecontract.RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic); requiredFieldCorrection {
 		return []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField}
+	}
+	if _, _, forbiddenFieldCorrection := runtimecontract.RuntimeCandidateForbiddenSchemaFieldCorrection(diagnostic); forbiddenFieldCorrection {
+		return []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
 	}
 	objectives := append([]runtimecontract.RuntimeCandidateCorrectionObjective(nil), diagnostic.Objectives...)
 	if len(diagnostic.Forbidden) != 0 {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField)
 	}
+	isOperationPath := strings.HasPrefix(diagnostic.Path, "$.operations[")
 	// id/dependsOn are forbidden only on the provider wire; the strict decoder
 	// subsequently derives their canonical values from the sealed manifest.
 	// Some strict unknown-field diagnostics carry Allowed rather than a copied
 	// operation-level Forbidden set, so recognize only these two exact paths and
 	// only when the typed diagnostic itself proves the field is forbidden.
-	if (strings.Contains(diagnostic.Path, "targetRefs") || strings.Contains(diagnostic.Path, "targetRef")) &&
+	if isOperationPath && (strings.Contains(diagnostic.Path, "targetRefs") || strings.Contains(diagnostic.Path, "targetRef")) &&
 		len(diagnostic.Allowed) != 0 && !candidateCorrectionDiagnosticReportsFieldAbsence(diagnostic) {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionReplaceTarget)
 	}
-	if strings.HasSuffix(diagnostic.Path, ".kind") && len(diagnostic.Allowed) != 0 {
+	if isOperationPath && strings.HasSuffix(diagnostic.Path, ".kind") && len(diagnostic.Allowed) != 0 {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSelectOperationKind)
 	}
-	if identityField == "bindingRefs" && strings.HasPrefix(diagnostic.Path, "$.operations[") && len(diagnostic.Allowed) != 0 {
+	if isOperationPath && candidateCorrectionPathField(diagnostic.Path) == "bindingRefs" && len(diagnostic.Allowed) != 0 {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSelectEvidenceBinding)
 	}
-	if strings.Contains(diagnostic.Path, "coverage") {
+	if isOperationPath && strings.Contains(diagnostic.Path, "coverage") {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSatisfyCoverage)
 	}
-	if strings.Contains(diagnostic.Path, "dependsOn") {
+	if isOperationPath && strings.Contains(diagnostic.Path, "dependsOn") {
 		objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSatisfyDependency)
 	}
-	if strings.Contains(diagnostic.Path, ".parameters") {
+	if isOperationPath && strings.Contains(diagnostic.Path, ".parameters") {
 		switch {
 		case diagnostic.Actual == "unmatched_variant" && len(diagnostic.Allowed) != 0:
 			objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionChangeReplayedShape)

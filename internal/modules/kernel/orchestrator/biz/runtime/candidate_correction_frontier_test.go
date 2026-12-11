@@ -1058,3 +1058,119 @@ func TestCandidateCorrectionFrontierRejectsEquivalentManagedTargets(t *testing.T
 		t.Fatalf("selector-only equivalent targets offered as new execution: %+v %v", correction, err)
 	}
 }
+
+func TestCandidateCorrectionFrontierSealsLocallyDerivedAndForbiddenParameterDefects(t *testing.T) {
+	t.Parallel()
+	// 1. Required slot locally_derived_kind, locally_derived_targetRefs, locally_derived_bindingRefs, and locally_derived_parameter_patchType.
+	agg, _ := aggregateWithActiveRejectedCandidate(t)
+	agg.Decision.RequiredOutput.RequiredOperationSequence = []runtimecontract.RuntimeRequiredOperationVariant{{
+		RequirementID: "slot-write-main",
+		Kind:          runtimecontract.RuntimeBlockKindPatchApply,
+		VariantID:     "file_write",
+		TargetRef:     "main.go",
+	}}
+	manifest, err := BuildRuntimeCandidateContractManifestForAggregate(agg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validSlotPayload := `{"operations":[{"requiredOperationRef":"slot-write-main","parameters":[{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`
+	validSlotCandidate, err := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(validSlotPayload))
+	if err != nil {
+		t.Fatalf("valid slot payload decode failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		payload      string
+		wantPath     string
+		wantRejected string
+	}{
+		{
+			name:         "locally_derived_kind",
+			payload:      `{"operations":[{"requiredOperationRef":"slot-write-main","kind":"patch/apply","parameters":[{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`,
+			wantPath:     "$.operations[0].kind",
+			wantRejected: "locally_derived_kind",
+		},
+		{
+			name:         "locally_derived_targetRefs",
+			payload:      `{"operations":[{"requiredOperationRef":"slot-write-main","targetRefs":["main.go"],"parameters":[{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`,
+			wantPath:     "$.operations[0].targetRefs",
+			wantRejected: "locally_derived_targetRefs",
+		},
+		{
+			name:         "locally_derived_bindingRefs",
+			payload:      `{"operations":[{"requiredOperationRef":"slot-write-main","bindingRefs":["binding/test/cwi-1"],"parameters":[{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`,
+			wantPath:     "$.operations[0].bindingRefs",
+			wantRejected: "locally_derived_bindingRefs",
+		},
+		{
+			name:         "locally_derived_parameter_patchType",
+			payload:      `{"operations":[{"requiredOperationRef":"slot-write-main","parameters":[{"name":"patchType","string":"file_write"},{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`,
+			wantPath:     "$.operations[0].parameters[0].name",
+			wantRejected: "locally_derived_parameter_patchType",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, decErr := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(tc.payload))
+			var payloadDiag *runtimecontract.RuntimeCandidatePayloadDiagnostic
+			if !isRuntimePayloadDiagnostic(decErr, &payloadDiag) {
+				t.Fatalf("expected payload diagnostic for %s, got %v", tc.name, decErr)
+			}
+			failure := &runtimecontract.RuntimeCandidateFailure{
+				Class: runtimecontract.RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "schema-derived",
+				Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromPayloadDiagnostic(payloadDiag),
+			}
+			sealed, directive, sealErr := SealCandidateRejection(failure, manifest)
+			if sealErr != nil || sealed == nil || directive == nil {
+				t.Fatalf("%s seal failed: %v", tc.name, sealErr)
+			}
+			if sealed.Code != "candidate_schema_invalid" || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil {
+				t.Fatalf("%s sealed=%+v directive=%+v", tc.name, sealed, directive)
+			}
+			wantObj := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
+			if !reflect.DeepEqual(directive.Objectives, wantObj) {
+				t.Fatalf("%s objectives = %+v, want %+v", tc.name, directive.Objectives, wantObj)
+			}
+			if directive.Witness.Dimension != runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField ||
+				directive.Witness.Path != tc.wantPath ||
+				directive.Witness.RejectedValue != tc.wantRejected ||
+				directive.Witness.AlternativeValue != candidateCorrectionFieldAbsent {
+				t.Fatalf("%s witness = %+v", tc.name, directive.Witness)
+			}
+			if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+				t.Fatalf("%s pair validation failed: %v", tc.name, err)
+			}
+			if !candidateCrossesCorrectionWitness(validSlotCandidate, manifest, *directive.Witness) {
+				t.Fatalf("%s valid attempt-1 candidate did not cross witness %+v", tc.name, directive.Witness)
+			}
+		})
+	}
+
+	// 2. Explicitly forbidden parameter (summary on validation/managed_session) closes cleanly.
+	valAgg := validationAggregate(t)
+	valManifest, err := BuildRuntimeCandidateContractManifestForAggregate(valAgg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipeID := runtimeManagedValidationEvidencePolicy().ID
+	validValCandidate, err := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(valManifest, []byte(`{"operations":[{"kind":"validation/managed_session","targetRefs":["main.go"],"parameters":[{"name":"recipeId","string":"`+recipeID+`"}]}]}`))
+	if err != nil {
+		t.Fatalf("valid validation payload failed: %v", err)
+	}
+	_, valDecErr := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(valManifest, []byte(`{"operations":[{"kind":"validation/managed_session","targetRefs":["main.go"],"parameters":[{"name":"recipeId","string":"`+recipeID+`"},{"name":"summary","string":"done"}]}]}`))
+	var valPayloadDiag *runtimecontract.RuntimeCandidatePayloadDiagnostic
+	if !isRuntimePayloadDiagnostic(valDecErr, &valPayloadDiag) {
+		t.Fatalf("expected payload diagnostic for forbidden summary param, got %v", valDecErr)
+	}
+	sealed, directive, err := SealCandidateRejection(&runtimecontract.RuntimeCandidateFailure{
+		Class: runtimecontract.RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "schema-forbidden-param",
+		Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromPayloadDiagnostic(valPayloadDiag),
+	}, valManifest)
+	if err != nil || sealed.Code != "candidate_schema_invalid" || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce ||
+		directive.Witness == nil || directive.Witness.Dimension != runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField ||
+		directive.Witness.RejectedValue != "summary" || directive.Witness.AlternativeValue != candidateCorrectionFieldAbsent ||
+		runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive) != nil ||
+		!candidateCrossesCorrectionWitness(validValCandidate, valManifest, *directive.Witness) {
+		t.Fatalf("forbidden parameter summary did not close cleanly: sealed=%+v directive=%+v err=%v", sealed, directive, err)
+	}
+}

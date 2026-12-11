@@ -827,3 +827,142 @@ func mustRuntimeCandidatePayloadManifest(t *testing.T, decision RuntimeDecision)
 	}
 	return manifest
 }
+
+func TestDecodeRuntimeCandidatePayloadDecodeDiagnosticScopesForbiddenFields(t *testing.T) {
+	manifest := mustRuntimeCandidatePayloadManifest(t, RuntimeDecision{
+		State: ConvergenceStateNeedStateChange,
+		RequiredOutput: RequiredOutputContract{
+			AcceptedKinds:        []string{RuntimeBlockKindPatchApply},
+			AcceptedEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-1"},
+			TargetRefs:           []string{"main.go", "other.go"},
+		},
+	})
+
+	// Operation-level type/unknown-field decode diagnostics must not carry top-level ForbiddenTopLevelFields.
+	_, opTypeErr := DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(`{"operations":[{"kind":"patch/apply","targetRefs":["main.go"],"parameters":{}}]}`))
+	var opTypeDiag *RuntimeCandidatePayloadDiagnostic
+	if !errors.As(opTypeErr, &opTypeDiag) || len(opTypeDiag.Forbidden) != 0 || !strings.HasPrefix(opTypeDiag.Path, "$.operations[0].parameters") {
+		t.Fatalf("operation type error unexpectedly attached top-level Forbidden or wrong path: diag=%+v err=%v", opTypeDiag, opTypeErr)
+	}
+
+	// Required top-level field type error (`$.operations` = {}) sets Required and leaves Forbidden empty.
+	_, reqTypeErr := DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(`{"operations":{}}`))
+	var reqTypeDiag *RuntimeCandidatePayloadDiagnostic
+	if !errors.As(reqTypeErr, &reqTypeDiag) || reqTypeDiag.Path != "$.operations" || len(reqTypeDiag.Forbidden) != 0 || len(reqTypeDiag.Required) == 0 {
+		t.Fatalf("required top-level type error diagnostic = %+v err=%v", reqTypeDiag, reqTypeErr)
+	}
+
+	// Top-level forbidden field ($.kind) retains ForbiddenTopLevelFields.
+	_, topErr := DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(`{"kind":"patch/apply","operations":[]}`))
+	var topDiag *RuntimeCandidatePayloadDiagnostic
+	if !errors.As(topErr, &topDiag) || topDiag.Path != "$.kind" || topDiag.Actual != "kind" || !runtimeCandidatePayloadContains(topDiag.Forbidden, "kind") {
+		t.Fatalf("top-level $.kind diagnostic = %+v err=%v", topDiag, topErr)
+	}
+}
+
+func TestRuntimeCandidateForbiddenSchemaFieldCorrectionAndPairValidation(t *testing.T) {
+	manifest := mustRuntimeCandidatePayloadManifest(t, RuntimeDecision{
+		State: ConvergenceStateNeedStateChange,
+		RequiredOutput: RequiredOutputContract{
+			AcceptedKinds:        []string{RuntimeBlockKindPatchApply},
+			AcceptedEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-1"},
+			TargetRefs:           []string{"main.go", "other.go"},
+		},
+	})
+	wire, err := BuildRuntimeCandidateWireContract(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, found := RuntimeCandidateWireRuleForAuxiliaryKind(wire, RuntimeBlockKindPatchApply)
+	if !found {
+		t.Fatal("missing patch/apply wire rule")
+	}
+	wireRule, err := RuntimeCandidateWireRuleIdentityForOperation(wire, rule, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		diag      RuntimeCandidateFailureDiagnostic
+		wantField string
+		wantRej   string
+	}{
+		{
+			name: "top_level_kind",
+			diag: RuntimeCandidateFailureDiagnostic{
+				Path: "$.kind", Actual: "kind", Allowed: []string{"operations"},
+				Forbidden: []string{"kind", "targetRefs"}, ManifestHash: manifest.Hash,
+			},
+			wantField: "kind", wantRej: "kind",
+		},
+		{
+			name: "operation_locally_derived_kind",
+			diag: RuntimeCandidateFailureDiagnostic{
+				Path: "$.operations[0].kind", Actual: "locally_derived_kind",
+				Allowed: []string{"requiredOperationRef", "parameters"}, Forbidden: []string{"kind"},
+				WireRule: wireRule.Clone(), ManifestHash: manifest.Hash,
+			},
+			wantField: "kind", wantRej: "locally_derived_kind",
+		},
+		{
+			name: "parameter_locally_derived_name",
+			diag: RuntimeCandidateFailureDiagnostic{
+				Path: "$.operations[0].parameters[0].name", Actual: "locally_derived_parameter_operation",
+				Allowed: []string{"pathspecs"}, Forbidden: []string{"operation"},
+				WireRule: wireRule.Clone(), ManifestHash: manifest.Hash,
+			},
+			wantField: "operation", wantRej: "locally_derived_parameter_operation",
+		},
+		{
+			name: "parameter_forbidden_summary_name",
+			diag: RuntimeCandidateFailureDiagnostic{
+				Path: "$.operations[0].parameters[0].name", Actual: "summary",
+				Allowed: []string{"recipeId"}, Forbidden: []string{"summary"},
+				WireRule: wireRule.Clone(), ManifestHash: manifest.Hash,
+			},
+			wantField: "summary", wantRej: "summary",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field, rej, ok := RuntimeCandidateForbiddenSchemaFieldCorrection(tc.diag)
+			if !ok || field != tc.wantField || rej != tc.wantRej {
+				t.Fatalf("got (%q, %q, %t), want (%q, %q, true)", field, rej, ok, tc.wantField, tc.wantRej)
+			}
+			diag := tc.diag
+			diag.Objectives = []RuntimeCandidateCorrectionObjective{RuntimeCandidateCorrectionRemoveForbiddenField}
+			failure := &RuntimeCandidateFailure{
+				Class: RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "schema",
+				Diagnostic: &diag,
+			}
+			correction := &RuntimeCandidateCorrectionDirective{
+				Disposition:  RuntimeCandidateCorrectionCorrectableOnce,
+				ManifestHash: manifest.Hash,
+				Objectives:   []RuntimeCandidateCorrectionObjective{RuntimeCandidateCorrectionRemoveForbiddenField},
+				Witness: &RuntimeCandidateCorrectionWitness{
+					Dimension:        RuntimeCandidateCorrectionWitnessSchemaField,
+					Path:             diag.Path,
+					RejectedValue:    rej,
+					AlternativeValue: RuntimeCandidateCorrectionFieldAbsent,
+				},
+			}
+			if err := ValidateRuntimeCandidateFailureCorrectionPair(failure, correction); err != nil {
+				t.Fatalf("valid forbidden-field pair rejected: %v", err)
+			}
+		})
+	}
+
+	// Negative controls: semantic kind/target rejections & duplicate parameters must NOT be misclassified.
+	for _, neg := range []RuntimeCandidateFailureDiagnostic{
+		{Path: "$.operations[0].kind", Actual: "shell/command", Allowed: []string{"file/write"}},
+		{Path: "$.operations[0].targetRefs", Actual: "wrong.go", Allowed: []string{"main.go"}},
+		{Path: "$.operations[0].parameters[1].name", Actual: "duplicate_content", Allowed: []string{"content"}},
+	} {
+		if field, rej, ok := RuntimeCandidateForbiddenSchemaFieldCorrection(neg); ok {
+			t.Fatalf("negative diagnostic %+v misclassified as forbidden field (%q, %q)", neg, field, rej)
+		}
+	}
+}

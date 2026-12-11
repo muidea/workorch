@@ -360,3 +360,119 @@ func TestSealCandidateRejectionRejectedFinalHasTerminal(t *testing.T) {
 		t.Fatalf("final directive = %+v sealed=%+v", directive, sealed)
 	}
 }
+
+func TestCandidateCorrectionObjectivesAndSealRejectsAllForbiddenTopLevelFieldsCleanly(t *testing.T) {
+	t.Parallel()
+	for _, state := range []runtimecontract.ConvergenceState{
+		runtimecontract.ConvergenceStateNeedStateChange,
+		runtimecontract.ConvergenceStateNeedValidation,
+		runtimecontract.ConvergenceStateNeedGovernance,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			var agg RuntimeAggregate
+			var validAttempt1Payload string
+			switch state {
+			case runtimecontract.ConvergenceStateNeedStateChange:
+				agg, _ = aggregateWithActiveRejectedCandidate(t)
+				validAttempt1Payload = `{"operations":[{"kind":"patch/apply","parameters":[{"name":"content","string":"package main\n"},{"name":"baseHash","string":"test-semantic-snapshot/main.go"}]}]}`
+			case runtimecontract.ConvergenceStateNeedValidation:
+				agg = validationAggregate(t)
+				validAttempt1Payload = `{"operations":[{"kind":"validation/managed_session","targetRefs":["main.go"],"parameters":[{"name":"recipeId","string":"` + runtimeManagedValidationEvidencePolicy().ID + `"}]}]}`
+			case runtimecontract.ConvergenceStateNeedGovernance:
+				agg, _ = aggregateWithActiveRejectedCandidate(t)
+				decision, err := runtimecontract.SealRuntimeDecision(agg.Facts, runtimecontract.RuntimeDecision{
+					State: runtimecontract.ConvergenceStateNeedGovernance,
+					Focus: agg.Facts.Focus,
+					RequiredOutput: runtimecontract.RequiredOutputContract{
+						AcceptedKinds: []string{runtimecontract.RuntimeDefinitionClarificationRequiredOutputKind},
+					},
+				}, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				agg.Decision = decision
+				validAttempt1Payload = `{"externalDependency":{"kind":"permission","subjectRef":"remote","reason":"need permission"}}`
+			}
+
+			manifest, err := BuildRuntimeCandidateContractManifestForAggregate(agg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validCandidate, err := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(validAttempt1Payload))
+			if err != nil {
+				t.Fatalf("attempt-1 valid payload decode failed (%s): %v", state, err)
+			}
+
+			fields := append([]string(nil), manifest.ForbiddenTopLevelFields...)
+			fields = append(fields, "summary", "extraUnknownTopKey")
+			for _, field := range fields {
+				isAllowed := false
+				for _, allowed := range manifest.AllowedTopLevelFields {
+					if allowed == field {
+						isAllowed = true
+						break
+					}
+				}
+				if isAllowed {
+					continue
+				}
+				// Construct raw payload preserving valid top-level envelope plus the single forbidden top-level field.
+				raw := validAttempt1Payload[:len(validAttempt1Payload)-1] + `,"` + field + `":"unexpected"}`
+				_, decErr := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(raw))
+				var payloadDiag *runtimecontract.RuntimeCandidatePayloadDiagnostic
+				if decErr == nil || !isRuntimePayloadDiagnostic(decErr, &payloadDiag) {
+					t.Fatalf("expected typed payload diagnostic for %s $.%s, got err=%v", state, field, decErr)
+				}
+				failure := &runtimecontract.RuntimeCandidateFailure{
+					Class: runtimecontract.RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "schema-forbidden-top",
+					Reason: "forbidden top-level field", Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromPayloadDiagnostic(payloadDiag),
+				}
+				sealed, directive, sealErr := SealCandidateRejection(failure, manifest)
+				if sealErr != nil || sealed == nil || directive == nil {
+					t.Fatalf("%s $.%s SealCandidateRejection failed: %v", state, field, sealErr)
+				}
+				if sealed.Code != "candidate_schema_invalid" {
+					t.Fatalf("%s $.%s escalated to %q (%s), want candidate_schema_invalid", state, field, sealed.Code, sealed.Reason)
+				}
+				if directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil {
+					t.Fatalf("%s $.%s did not open CorrectableOnce with witness: %+v", state, field, directive)
+				}
+				wantObj := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
+				if !reflect.DeepEqual(directive.Objectives, wantObj) {
+					t.Fatalf("%s $.%s objectives = %+v, want %+v", state, field, directive.Objectives, wantObj)
+				}
+				if directive.Witness.Dimension != runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField ||
+					directive.Witness.Path != "$."+field ||
+					directive.Witness.AlternativeValue != candidateCorrectionFieldAbsent {
+					t.Fatalf("%s $.%s witness = %+v", state, field, directive.Witness)
+				}
+				if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+					t.Fatalf("%s $.%s pair validation failed: %v", state, field, err)
+				}
+				if !candidateCrossesCorrectionWitness(validCandidate, manifest, *directive.Witness) {
+					t.Fatalf("%s $.%s valid attempt-1 candidate did not cross witness %+v", state, field, directive.Witness)
+				}
+			}
+		})
+	}
+
+	// Negative control: $.externalDependency.kind missing in need_governance is required-field supply, NOT operation kind.
+	govMissingKind := &runtimecontract.RuntimeCandidateFailure{
+		Class: runtimecontract.RuntimeCandidateFailureClassSchema, Code: "candidate_schema_invalid", Signature: "schema",
+		Diagnostic: &runtimecontract.RuntimeCandidateFailureDiagnostic{
+			Path: "$.externalDependency.kind", Actual: "missing_kind", Required: []string{"kind", "subjectRef", "reason"},
+			Allowed: []string{"kind", "subjectRef", "reason"},
+		},
+	}
+	if got := CandidateCorrectionObjectivesForFailure(govMissingKind); !reflect.DeepEqual(got, []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField}) {
+		t.Fatalf("$.externalDependency.kind objectives = %+v, want [supply_required_field]", got)
+	}
+}
+
+func isRuntimePayloadDiagnostic(err error, out **runtimecontract.RuntimeCandidatePayloadDiagnostic) bool {
+	diag, ok := err.(*runtimecontract.RuntimeCandidatePayloadDiagnostic)
+	if ok && out != nil {
+		*out = diag
+	}
+	return ok
+}

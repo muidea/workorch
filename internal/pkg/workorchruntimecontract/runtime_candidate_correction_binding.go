@@ -58,6 +58,99 @@ func RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic RuntimeCand
 	return actual, true
 }
 
+// RuntimeCandidateForbiddenSchemaFieldCorrection classifies a strict wire or
+// manifest schema rejection that authorizes only removing a forbidden, locally
+// derived, or undeclared field/parameter (`schema_field` with `field_absent`).
+// Semantic value rejections (such as an invalid operation kind or target ref)
+// and duplicate-parameter cardinality errors deliberately return false.
+func RuntimeCandidateForbiddenSchemaFieldCorrection(diagnostic RuntimeCandidateFailureDiagnostic) (targetField string, rejectedValue string, ok bool) {
+	diagnostic = diagnostic.Normalized()
+	path := strings.TrimSpace(diagnostic.Path)
+	if path == "" || diagnostic.ViolationKind != "" {
+		return "", "", false
+	}
+	if _, requiredFieldCorrection := RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic); requiredFieldCorrection {
+		return "", "", false
+	}
+	actual := strings.TrimSpace(diagnostic.Actual)
+
+	// Case A: top-level `$.<field>` (single segment, excluding `$.operations[...]`).
+	if strings.HasPrefix(path, "$.") && !strings.HasPrefix(path, "$.operations[") && !strings.Contains(strings.TrimPrefix(path, "$."), ".") {
+		field := strings.TrimSpace(strings.TrimPrefix(path, "$."))
+		if field == "" {
+			return "", "", false
+		}
+		if runtimeCandidateCorrectionDiagnosticContains(diagnostic.Forbidden, field) ||
+			(actual == field && len(diagnostic.Allowed) != 0 && !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, field)) {
+			rejected := actual
+			if rejected == "" {
+				rejected = field
+			}
+			return field, rejected, true
+		}
+		return "", "", false
+	}
+
+	// Case B: operation-level `$.operations[i].<field>` (non-parameter).
+	if strings.HasPrefix(path, "$.operations[") && !strings.Contains(path, ".parameters") {
+		field := runtimeCandidateCorrectionPathField(path)
+		if field == "" {
+			return "", "", false
+		}
+		isLocallyDerived := actual == "locally_derived_"+field
+		isExplicitForbidden := runtimeCandidateCorrectionDiagnosticContains(diagnostic.Forbidden, field) &&
+			(actual == "" || actual == field || isLocallyDerived)
+		isUnknownOpField := actual == field && len(diagnostic.Allowed) != 0 &&
+			!runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, field)
+		if isExplicitForbidden || isUnknownOpField {
+			rejected := actual
+			if rejected == "" {
+				rejected = field
+			}
+			return field, rejected, true
+		}
+		return "", "", false
+	}
+
+	// Case C: parameter-level `$.operations[i].parameters...`.
+	if strings.HasPrefix(path, "$.operations[") && strings.Contains(path, ".parameters") {
+		if strings.HasSuffix(path, ".name") && strings.Contains(path, ".parameters[") {
+			if actual == "" || strings.HasPrefix(actual, "duplicate_") {
+				return "", "", false
+			}
+			const derivedPrefix = "locally_derived_parameter_"
+			isLocallyDerivedParam := strings.HasPrefix(actual, derivedPrefix)
+			paramName := strings.TrimSpace(strings.TrimPrefix(actual, derivedPrefix))
+			if paramName == "" {
+				return "", "", false
+			}
+			if runtimeCandidateCorrectionDiagnosticContains(diagnostic.Forbidden, paramName) ||
+				(!isLocallyDerivedParam && len(diagnostic.Allowed) != 0 && !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, paramName)) {
+				return paramName, actual, true
+			}
+			return "", "", false
+		}
+		if strings.Contains(path, ".parameters[name=") {
+			paramName := runtimeCandidateCorrectionPathField(path)
+			if paramName == "" {
+				return "", "", false
+			}
+			isExplicitForbidden := runtimeCandidateCorrectionDiagnosticContains(diagnostic.Forbidden, paramName) &&
+				(actual == "" || actual == paramName)
+			isUnknownParam := actual == paramName && len(diagnostic.Allowed) != 0 &&
+				!runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, paramName)
+			if isExplicitForbidden || isUnknownParam {
+				rejected := actual
+				if rejected == "" {
+					rejected = paramName
+				}
+				return paramName, rejected, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 func runtimeCandidateCorrectionJSONType(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "array", "object", "string", "number", "integer", "boolean", "null":
@@ -365,11 +458,17 @@ func validateRuntimeCandidateSchemaWitnessAgainstObservation(diagnostic RuntimeC
 			return fmt.Errorf("runtime candidate schema correction witness does not prove a required field")
 		}
 	case witness.AlternativeValue == runtimeCandidateCorrectionFieldAbsent:
-		if !forbids {
-			return fmt.Errorf("runtime candidate schema correction witness does not prove a forbidden field")
-		}
-		if diagnostic.Actual != "" && witness.RejectedValue != diagnostic.Actual && witness.RejectedValue != field {
-			return fmt.Errorf("runtime candidate schema correction rejected value differs from observation")
+		if targetField, rejectedVal, forbiddenOK := RuntimeCandidateForbiddenSchemaFieldCorrection(diagnostic); forbiddenOK && targetField != "" {
+			if diagnostic.Actual != "" && witness.RejectedValue != rejectedVal && witness.RejectedValue != targetField {
+				return fmt.Errorf("runtime candidate schema correction rejected value differs from observation")
+			}
+		} else {
+			if !forbids {
+				return fmt.Errorf("runtime candidate schema correction witness does not prove a forbidden field")
+			}
+			if diagnostic.Actual != "" && witness.RejectedValue != diagnostic.Actual && witness.RejectedValue != field {
+				return fmt.Errorf("runtime candidate schema correction rejected value differs from observation")
+			}
 		}
 	case strings.HasPrefix(witness.AlternativeValue, runtimeCandidateCorrectionValueAbsent):
 		removed := strings.TrimPrefix(witness.AlternativeValue, runtimeCandidateCorrectionValueAbsent)

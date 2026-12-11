@@ -1174,7 +1174,7 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
   防线，不能替代 batch identity 之前的 owner-fact convergence。
 - missing/empty required field 必须 schema-first 封存 `field_absent -> field_present`；required field（含 non-nullable `operations`/`parameters`/必填 `targetRefs`/`bindingRefs`/必填 `assessment`/`governance`/`semantic_plan` 字段）已存在但为 `null` 或错误
   JSON type 时封存 `<actual_type> -> field_present`，并由 diagnostic 的 `Required`/expected type 证明 schema rule。两类情况都不能
-  把 strict decoder 的 field/type vocabulary 当作 target/binding alternative。strict decoder 一旦选中 operation wire rule，必须把
+  把 strict decoder 的 field/type vocabulary 当作 target/binding alternative。顶层禁止/未知字段（`$.<field>`）、操作级本地派生/未知字段（`$.operations[i].<field>`，含 `locally_derived_*`）及参数级禁止/本地派生/未知参数（`$.operations[i].parameters[j].name` 与 `[name=...]`）均按唯一 `remove_forbidden_field` 与 `schema_field(<rejected> -> field_absent)` 封存，不与操作语义目标混用；attempt 1 省略上述禁止或本地派生字段并重新通过同一 strict wire decode 即证明跨越 witness（非允许顶层 `summary` 除外，普通 display-only `summary` 仍不得作为重放豁免 witness）。strict decoder 一旦选中 operation wire rule，必须把
   `wireContractHash + operationIndex + requiredOperationRef|operationKind + variantId` 作为
   `RuntimeCandidateWireRuleIdentity` 随 diagnostic 封存；SM-3 只能用该 exact identity 选择 manifest operation，禁止从 `Actual`
   或单 operation manifest 推断。failed attempt 的 diagnostic/correction pair 在 CAS 与 fresh load 都校验 manifest body、wire rule、

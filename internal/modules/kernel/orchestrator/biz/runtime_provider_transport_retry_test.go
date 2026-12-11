@@ -128,6 +128,25 @@ func newRuntimeTransportRetrySemanticToOpsFixture(
 		t.Fatal(err)
 	}
 	module.nowFn = clockFn
+	fileObserver.Subscribe(fileevents.TopicExecuteFileEditOperation, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(fileevents.ExecuteFileEditOperationCommand)
+		receipt := orchestratorevents.NewRuntimeOperationReceipt(
+			command.Execution, runtimecontract.RuntimeModuleFile, command.OperationID,
+			runtimecontract.RuntimeOperationExecutionStatusAccepted, command.TargetRefs,
+			runtimecontract.RuntimeOperationEvidence{EvidenceRefs: []string{"target.txt"}},
+			nil, nil, clockFn().Format(time.RFC3339Nano),
+		)
+		_, committed, commitErr := module.CommitRuntimeOperationReceipt(
+			event.Context(), command.WorkspaceID, command.RunID, command.DispatchID,
+			command.Execution.Fence, runtimecontract.RuntimeModuleFile, receipt,
+		)
+		if commitErr != nil {
+			t.Errorf("commit file edit receipt: %v", commitErr)
+			return
+		}
+		result.Set(fileevents.ExecuteOperationResult{Receipt: committed}, nil)
+	})
+	t.Cleanup(func() { fileObserver.Unsubscribe(fileevents.TopicExecuteFileEditOperation) })
 	prefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(aggregate.Definition, aggregate.Facts.Activation.ExecutionContract)
 	return ctx, module, repository, prefix
 }
@@ -940,7 +959,7 @@ func TestRuntimeProviderTransportRetryAfterCoolingWaitAutoResumeAndCeiling(t *te
 		clock := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
 		semanticCalls := 0
 		opsCalls := 0
-		opsDoc := []byte(`{"operations":[{"kind":"file/edit","targetRefs":["target.txt"],"parameters":[{"name":"oldText","string":"old"},{"name":"newText","string":"new"}]}]}`)
+		opsDoc := []byte(`{"operations":[{"kind":"file/edit","parameters":[{"name":"oldText","string":"old"},{"name":"newText","string":"new"}]}]}`)
 
 		ctx, module, repository, prefix := newRuntimeTransportRetrySemanticToOpsFixture(
 			t, runtimecontract.DefaultMaxProviderTransportAttempts,

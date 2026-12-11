@@ -744,11 +744,15 @@ func runtimeCandidatePayloadDecodeDiagnostic(manifest RuntimeCandidateContractMa
 			allowed = []string{expected}
 		}
 	}
-	diagnostic := &RuntimeCandidatePayloadDiagnostic{Path: path, Actual: actual, Allowed: allowed, Forbidden: manifest.ForbiddenTopLevelFields, Cause: cause}
-	if strings.HasPrefix(path, "$.") && !strings.Contains(strings.TrimPrefix(path, "$."), ".") {
-		field := strings.TrimPrefix(path, "$.")
-		if runtimeCandidatePayloadContains(manifest.RequiredTopLevelFields, field) {
-			diagnostic.Required = []string{field}
+	diagnostic := &RuntimeCandidatePayloadDiagnostic{Path: path, Actual: actual, Allowed: allowed, Cause: cause}
+	if path == "$" {
+		diagnostic.Forbidden = manifest.ForbiddenTopLevelFields
+	} else if strings.HasPrefix(path, "$.") && !strings.HasPrefix(path, "$.operations[") && !strings.Contains(strings.TrimPrefix(path, "$."), ".") {
+		topField := strings.TrimPrefix(path, "$.")
+		if runtimeCandidatePayloadContains(manifest.RequiredTopLevelFields, topField) {
+			diagnostic.Required = []string{topField}
+		} else {
+			diagnostic.Forbidden = manifest.ForbiddenTopLevelFields
 		}
 	}
 	if encodings := runtimeCandidatePayloadParameterEntryEncodings(manifest, payload, field); len(encodings) != 0 {

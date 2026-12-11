@@ -4893,3 +4893,186 @@ func TestRuntimeCandidateFailureProjectionRetainsDiagnosticUnavailability(t *tes
 		t.Fatal("private diagnostic escaped projection", err)
 	}
 }
+
+func TestRuntimeCandidateRetryForManifestForbiddenAndLocallyDerivedSchemaFields(t *testing.T) {
+	facts := runtimecontract.RuntimeFacts{
+		Activation:         runtimecontract.RuntimeActivationContext{ProviderSelection: runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}}},
+		WorkspaceID:        "ws-1",
+		RunID:              "run-1",
+		DefinitionRevision: "def-1",
+		EvidenceRevision:   "runtime-evidence-00000000000000000001",
+		Focus:              runtimecontract.CoverageFocus{ID: "focus-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}},
+		Coverage:           []runtimecontract.RuntimeCoverageItemFact{{ID: "cwi-1", State: runtimecontract.RuntimeCoverageItemStateOpen}},
+		Capabilities:       runtimecontract.RuntimeCapabilities{StateChangeKinds: []string{runtimecontract.StepKindFileWrite}},
+		Resources: runtimecontract.RuntimeResourceFacts{ProviderCeiling: &runtimecontract.ProviderCeiling{
+			Selection: runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}}, ContextWindowTokens: 128000,
+			ProviderMaxOutputTokens: 16384, EffectiveMaxOutputTokens: 4096, MaxInputTokens: 92928, MaxBytes: 96 * 1024,
+			CapabilityRevision: "capability-1", ConfigurationRevision: "config-1",
+		}},
+	}
+	sealRuntimeProviderTestPolicies(&facts)
+	facts.Focus.TargetSelectorRef = "selector/test-forbidden-schema"
+	facts.Focus.TargetSelectorOwnerRef = runtimecontract.RuntimeModuleFile
+	facts.Focus.TargetSelectorSubjectRef = "workspace"
+	binding := runtimecontract.CoverageEvidenceBinding{
+		ID: "binding/test/cwi-1", CoverageWorkItemID: "cwi-1", FocusID: facts.Focus.ID, DefinitionRevision: facts.DefinitionRevision,
+		Proofs: []runtimecontract.CoverageEvidenceProof{{
+			EvidenceKind: runtimecontract.EvidenceKindStateChange, AllowedOperationKinds: []string{runtimecontract.StepKindFileWrite},
+			RequiredEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+		}},
+		TargetSelectorRef: facts.Focus.TargetSelectorRef, TargetSelectorOwnerRef: facts.Focus.TargetSelectorOwnerRef,
+		TargetSelectorSubjectRef: facts.Focus.TargetSelectorSubjectRef, DeclarationRef: "definition/test",
+	}
+	binding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(binding)
+	facts.Focus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{binding}
+	facts = facts.Normalized()
+	decision, err := runtimecontract.SealRuntimeDecision(facts, runtimecontract.RuntimeDecision{
+		State: runtimecontract.ConvergenceStateNeedStateChange,
+		Focus: facts.Focus,
+		RequiredOutput: runtimecontract.RequiredOutputContract{
+			AcceptedKinds:        []string{runtimecontract.StepKindFileWrite},
+			AcceptedEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  facts.Focus.CoverageWorkItemIDs,
+			TargetRefs:           []string{"main.go"},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := runtimecontract.RuntimeDefinitionContext{
+		StartupInputHash:   "startup-1",
+		Revision:           facts.DefinitionRevision,
+		GoalID:             "goal-1",
+		GoalDefinition:     "goal",
+		DoDID:              "dod-1",
+		DoDDefinition:      "dod",
+		CapabilityContract: []string{runtimecontract.StepKindFileWrite},
+	}
+	context := runtimecontract.RuntimeCandidateContextForDecision(facts, decision, nil)
+	manifest := runtimeCandidateManifestForRequest(t, decision, context)
+	prefix := runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(definition, facts.Activation.ExecutionContract)
+	baseReq := llmmodels.RuntimeCandidateRequest{
+		DocumentKind:      runtimecontract.RuntimeProviderDocumentOperations,
+		Decision:          decision,
+		Transaction:       decision.AuthorityTransaction(),
+		StablePrefixHash:  prefix,
+		CandidateManifest: manifest,
+		DefinitionContext: definition,
+		CandidateContext:  context,
+	}
+	beforeProvider, err := runtimeProviderRequest(baseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire, err := runtimecontract.BuildRuntimeCandidateWireContract(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, found := runtimecontract.RuntimeCandidateWireRuleForAuxiliaryKind(wire, runtimecontract.StepKindFileWrite)
+	if !found {
+		t.Fatal("missing file/write wire rule")
+	}
+	wireRule, err := runtimecontract.RuntimeCandidateWireRuleIdentityForOperation(wire, rule, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, path, rejected, wantSubstr string
+		forbidden                        []string
+		wireRule                         *runtimecontract.RuntimeCandidateWireRuleIdentity
+	}{
+		{
+			name:       "top_level_forbidden_kind",
+			path:       "$.kind",
+			rejected:   "kind",
+			wantSubstr: "outputContract.allowedTopLevelFields",
+			forbidden:  []string{"kind"},
+		},
+		{
+			name:       "operation_locally_derived_bindingRefs",
+			path:       "$.operations[0].bindingRefs",
+			rejected:   "locally_derived_bindingRefs",
+			wantSubstr: "omit that locally derived field or parameter",
+			forbidden:  []string{"bindingRefs"},
+			wireRule:   wireRule,
+		},
+		{
+			name:       "parameter_forbidden_summary",
+			path:       "$.operations[0].parameters[0].name",
+			rejected:   "summary",
+			wantSubstr: "omitting that rejected key or parameter",
+			forbidden:  []string{"summary"},
+			wireRule:   wireRule,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			witness := runtimecontract.RuntimeCandidateCorrectionWitness{
+				Dimension:        runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField,
+				Path:             tc.path,
+				RejectedValue:    tc.rejected,
+				AlternativeValue: runtimecontract.RuntimeCandidateCorrectionFieldAbsent,
+			}
+			objectives := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
+			obs := &runtimecontract.RuntimeCandidateCorrectionObservation{
+				Class:     runtimecontract.RuntimeCandidateFailureClassSchema,
+				Code:      "candidate_schema_invalid",
+				Signature: "schema-forbidden",
+				Diagnostic: &runtimecontract.RuntimeCandidateFailureDiagnostic{
+					Path: tc.path, Actual: tc.rejected, Allowed: []string{"operations"},
+					Forbidden: tc.forbidden, WireRule: tc.wireRule.Clone(),
+					ManifestHash: manifest.Hash, Objectives: objectives,
+				},
+				SealedCorrectionHash: runtimecontract.StableRuntimeCandidateSealedCorrectionHash(manifest.Hash, objectives, &witness),
+			}
+			corr := &llmmodels.RuntimeCandidateCorrectionInput{
+				Objectives: objectives, ManifestHash: manifest.Hash, Witness: witness,
+			}
+			retryProj := runtimeCandidateRetryForManifest(1, obs, manifest, corr)
+			if retryProj == nil || !strings.Contains(retryProj.Instruction, tc.wantSubstr) {
+				t.Fatalf("unexpected retry projection for %s: %+v", tc.name, retryProj)
+			}
+			retryReq := baseReq
+			retryReq.CandidateAttempt = 1
+			obsClone := obs.Clone()
+			retryReq.CandidateCorrectionObservation = &obsClone
+			retryReq.CandidateCorrection = corr
+			afterProvider, err := runtimeProviderRequest(retryReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if beforeProvider.PromptContext.Sections[i].Content != afterProvider.PromptContext.Sections[i].Content {
+					t.Fatalf("C%d drifted across retry projection", i)
+				}
+			}
+		})
+	}
+	if len(rule.ProviderParameterNames) != 0 {
+		allowedParam := rule.ProviderParameterNames[0]
+		witness := runtimecontract.RuntimeCandidateCorrectionWitness{
+			Dimension:        runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField,
+			Path:             "$.operations[0].parameters[0].name",
+			RejectedValue:    allowedParam,
+			AlternativeValue: runtimecontract.RuntimeCandidateCorrectionFieldAbsent,
+		}
+		objectives := []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionRemoveForbiddenField}
+		obs := runtimecontract.RuntimeCandidateCorrectionObservation{
+			Class:     runtimecontract.RuntimeCandidateFailureClassSchema,
+			Code:      "candidate_schema_invalid",
+			Signature: "schema-allowed-param-negative",
+			Diagnostic: &runtimecontract.RuntimeCandidateFailureDiagnostic{
+				Path: witness.Path, Actual: allowedParam, Allowed: append([]string(nil), rule.ProviderParameterNames...),
+				Forbidden: []string{allowedParam}, WireRule: wireRule.Clone(),
+				ManifestHash: manifest.Hash, Objectives: objectives,
+			},
+			SealedCorrectionHash: runtimecontract.StableRuntimeCandidateSealedCorrectionHash(manifest.Hash, objectives, &witness),
+		}
+		corr := llmmodels.RuntimeCandidateCorrectionInput{Objectives: objectives, ManifestHash: manifest.Hash, Witness: witness}
+		if err := corr.ValidateAgainstObservation(manifest, obs); err == nil {
+			t.Fatalf("expected allowed parameter %q to fail field_absent witness validation", allowedParam)
+		}
+	}
+}

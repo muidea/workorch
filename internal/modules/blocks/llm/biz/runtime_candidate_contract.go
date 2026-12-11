@@ -792,6 +792,15 @@ func runtimeCandidateRetryForManifest(attempt int, observation *runtimecontract.
 		instruction += " The previous candidate encoded manifest-declared logical parameters as sibling keys inside another parameters[] entry. Re-emit a fresh complete document: every listed logical parameter must be its own parameters[] item containing exactly name plus the listed typed wireValueField. Keep the container parameter as its own item; do not place logical parameter names beside its value field. Re-generate values from C3 authority and do not copy this diagnostic as output data."
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField && input.Witness.AlternativeValue == runtimecontract.RuntimeCandidateCorrectionFieldPresent {
 		instruction += " The previous document omitted, emptied, set null, or used the wrong JSON type for a required field. Rebuild the entire document and emit that field exactly once with the type and nested shape required by outputContract.schema; field presence without schema conformance is still invalid."
+	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField && input.Witness.AlternativeValue == runtimecontract.RuntimeCandidateCorrectionFieldAbsent {
+		switch {
+		case strings.HasPrefix(input.Witness.Path, "$.") && !strings.HasPrefix(input.Witness.Path, "$.operations["):
+			instruction += " The previous document emitted a forbidden or unknown top-level key at the root object. Rebuild the complete candidate using only outputContract.allowedTopLevelFields (putting operation objects inside the root operations array whenever operations is required) and omit the rejected root key."
+		case strings.HasPrefix(input.Witness.RejectedValue, "locally_derived_"):
+			instruction += " The previous document echoed a field or parameter that Runtime derives locally from the sealed wire rule. Rebuild the complete candidate and omit that locally derived field or parameter."
+		default:
+			instruction += " The previous document emitted a forbidden or unknown field or parameter. Rebuild the complete candidate omitting that rejected key or parameter while retaining only schema-permitted fields."
+		}
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessOwnerConstraint {
 		if runtimecontract.RuntimeOperationCandidateActualShape(input.Witness.RejectedValue) == runtimecontract.RuntimeOperationCandidateActualShapeInputCapacityExceeded {
 			instruction += runtimeCandidateInputCapacityCorrectionGuidance(manifest, input.Witness)

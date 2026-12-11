@@ -312,13 +312,30 @@ func candidateSchemaCorrectionWitness(diagnostic *runtimecontract.RuntimeCandida
 		return nil
 	}
 	diagnostic = diagnostic.Clone()
+	normalized := diagnostic.Normalized()
 	path := strings.TrimSpace(diagnostic.Path)
 	if path == "" {
 		return nil
 	}
-	rejectedRequiredFieldValue, reportsRequiredFieldDefect := runtimecontract.RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic.Normalized())
+	rejectedRequiredFieldValue, reportsRequiredFieldDefect := runtimecontract.RuntimeCandidateRequiredFieldCorrectionRejectedValue(normalized)
+	forbiddenTargetField, forbiddenRejectedValue, reportsForbiddenFieldDefect := runtimecontract.RuntimeCandidateForbiddenSchemaFieldCorrection(normalized)
 	field := candidateCorrectionPathField(path)
-	if field == "" || field == "summary" {
+	if field == "" {
+		return nil
+	}
+	// Top-level strict wire checks run before operation/display-only guards so
+	// forbidden root keys such as $.id or disallowed $.summary seal one bounded
+	// field_absent witness instead of exhausting candidate authority.
+	if strings.HasPrefix(path, "$.") && !strings.HasPrefix(path, "$.operations[") && !strings.Contains(strings.TrimPrefix(path, "$."), ".") {
+		if containsCandidateCorrectionString(manifest.RequiredTopLevelFields, field) && reportsRequiredFieldDefect {
+			if field == "summary" && containsCandidateCorrectionString(manifest.AllowedTopLevelFields, "summary") {
+				return nil
+			}
+			return schemaCorrectionWitness(path, rejectedRequiredFieldValue, candidateCorrectionFieldPresent)
+		}
+		if !containsCandidateCorrectionString(manifest.AllowedTopLevelFields, field) && reportsForbiddenFieldDefect {
+			return schemaCorrectionWitness(path, forbiddenRejectedValue, candidateCorrectionFieldAbsent)
+		}
 		return nil
 	}
 	// Operation identity/dependency fields are canonical manifest projections,
@@ -331,18 +348,6 @@ func candidateSchemaCorrectionWitness(diagnostic *runtimecontract.RuntimeCandida
 		}
 		return nil
 	}
-	if candidateCorrectionPathIsDisplayOnly(path) {
-		return nil
-	}
-	if strings.HasPrefix(path, "$.") && !strings.HasPrefix(path, "$.operations[") {
-		if containsCandidateCorrectionString(manifest.RequiredTopLevelFields, field) && reportsRequiredFieldDefect {
-			return schemaCorrectionWitness(path, rejectedRequiredFieldValue, candidateCorrectionFieldPresent)
-		}
-		if !containsCandidateCorrectionString(manifest.AllowedTopLevelFields, field) && candidateCorrectionDiagnosticForbids(diagnostic, field) {
-			return schemaCorrectionWitness(path, field, candidateCorrectionFieldAbsent)
-		}
-		return nil
-	}
 	if witness := candidateDecodedSchemaCorrectionWitness(diagnostic, manifest, candidate); witness != nil {
 		return witness
 	}
@@ -351,19 +356,41 @@ func candidateSchemaCorrectionWitness(diagnostic *runtimecontract.RuntimeCandida
 		return nil
 	}
 	if !strings.Contains(path, ".parameters") {
+		if candidateCorrectionPathIsDisplayOnly(path) {
+			return nil
+		}
 		if reportsRequiredFieldDefect &&
 			containsCandidateCorrectionString(operationManifest.AllowedOperationFields, field) &&
 			candidateCorrectionDiagnosticRequires(diagnostic, field) {
 			return schemaCorrectionWitness(path, rejectedRequiredFieldValue, candidateCorrectionFieldPresent)
 		}
-		return nil
-	}
-	if field == "summary" {
+		if reportsForbiddenFieldDefect {
+			if rule, ok := candidateCorrectionWireOperationRule(manifest, diagnostic.WireRule.RequiredOperationRef, diagnostic.WireRule.OperationKind); ok &&
+				!containsCandidateCorrectionString(rule.ProviderFields, forbiddenTargetField) {
+				return schemaCorrectionWitness(path, forbiddenRejectedValue, candidateCorrectionFieldAbsent)
+			}
+		}
 		return nil
 	}
 	if reportsRequiredFieldDefect && field == "parameters" &&
 		containsCandidateCorrectionString(operationManifest.RequiredOperationFields, field) {
 		return schemaCorrectionWitness(path, rejectedRequiredFieldValue, candidateCorrectionFieldPresent)
+	}
+	if reportsForbiddenFieldDefect {
+		if strings.HasPrefix(forbiddenRejectedValue, "locally_derived_parameter_") {
+			if rule, ok := candidateCorrectionWireOperationRule(manifest, diagnostic.WireRule.RequiredOperationRef, diagnostic.WireRule.OperationKind); ok &&
+				containsCandidateCorrectionString(rule.DerivedParameterNames(), forbiddenTargetField) {
+				return schemaCorrectionWitness(path, forbiddenRejectedValue, candidateCorrectionFieldAbsent)
+			}
+			return nil
+		}
+		if candidateCorrectionParameterRemovalAllowed(operationManifest, forbiddenTargetField) {
+			return schemaCorrectionWitness(path, forbiddenRejectedValue, candidateCorrectionFieldAbsent)
+		}
+		return nil
+	}
+	if field == "summary" || candidateCorrectionPathIsDisplayOnly(path) {
+		return nil
 	}
 	if reportsRequiredFieldDefect && candidateCorrectionParameterDeclared(operationManifest, field) {
 		return schemaCorrectionWitness(path, rejectedRequiredFieldValue, candidateCorrectionFieldPresent)
@@ -372,6 +399,17 @@ func candidateSchemaCorrectionWitness(diagnostic *runtimecontract.RuntimeCandida
 		return schemaCorrectionWitness(path, field, candidateCorrectionFieldAbsent)
 	}
 	return nil
+}
+
+func candidateCorrectionWireOperationRule(manifest runtimecontract.RuntimeCandidateContractManifest, requiredOperationRef, operationKind string) (runtimecontract.RuntimeCandidateWireOperationRule, bool) {
+	wire, err := runtimecontract.BuildRuntimeCandidateWireContract(manifest)
+	if err != nil {
+		return runtimecontract.RuntimeCandidateWireOperationRule{}, false
+	}
+	if strings.TrimSpace(requiredOperationRef) != "" {
+		return runtimecontract.RuntimeCandidateWireRuleForRequiredOperation(wire, requiredOperationRef)
+	}
+	return runtimecontract.RuntimeCandidateWireRuleForAuxiliaryKind(wire, operationKind)
 }
 
 func schemaCorrectionWitness(path, rejected, alternative string) *runtimecontract.RuntimeCandidateCorrectionWitness {
@@ -810,8 +848,13 @@ func candidateCorrectionRemovesRawProviderIdentity(witness runtimecontract.Runti
 		return false
 	}
 	field := candidateCorrectionPathField(witness.Path)
-	return strings.HasPrefix(witness.Path, "$.operations[") &&
-		(field == "id" || field == "dependsOn") && witness.RejectedValue == field
+	if strings.HasPrefix(witness.Path, "$.") && !strings.HasPrefix(witness.Path, "$.operations[") && !strings.Contains(strings.TrimPrefix(witness.Path, "$."), ".") {
+		return field != ""
+	}
+	if strings.HasPrefix(witness.Path, "$.operations[") && (field == "id" || field == "dependsOn") && witness.RejectedValue == field {
+		return true
+	}
+	return strings.Contains(witness.Path, ".parameters") && field == "summary"
 }
 
 func containsCandidateCorrectionString(values []string, wanted string) bool {
@@ -1327,25 +1370,29 @@ func candidateCorrectionOperationHasTypedParameter(operation runtimecontract.Run
 
 func candidateCrossesSchemaFieldWitness(candidate runtimecontract.RuntimeCandidate, manifest runtimecontract.RuntimeCandidateContractManifest, operations []runtimecontract.RuntimeOperation, operation runtimecontract.RuntimeOperation, operationIndex int, hasOperationIndex bool, witness runtimecontract.RuntimeCandidateCorrectionWitness) bool {
 	field := candidateCorrectionPathField(witness.Path)
-	if field == "" || field == "summary" {
+	if field == "" {
 		return false
 	}
 	if !hasOperationIndex {
+		if witness.AlternativeValue == candidateCorrectionFieldAbsent {
+			// Unknown/forbidden top-level fields (including id, summary, or
+			// disallowed state keys such as coverageWorkItemIds/operations) are
+			// unrepresentable after strict decoding, proving field_absent.
+			return !containsCandidateCorrectionString(manifest.AllowedTopLevelFields, field)
+		}
 		switch field {
 		case "operations":
 			return witness.AlternativeValue == candidateCorrectionFieldPresent && len(operations) != 0
 		case "externalDependency":
 			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Governance != nil
 		case "focusId":
-			return candidate.Assessment != nil && candidate.Assessment.FocusID != ""
+			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && candidate.Assessment.FocusID != ""
 		case "coverageWorkItemIds":
-			return candidate.Assessment != nil && len(candidate.Assessment.CoverageWorkItemIDs) != 0
+			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && len(candidate.Assessment.CoverageWorkItemIDs) != 0
 		case "disposition":
-			return candidate.Assessment != nil && candidate.Assessment.Disposition != ""
+			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && candidate.Assessment.Disposition != ""
 		default:
-			// Unknown/forbidden top-level fields are unrepresentable after strict
-			// decoding, which proves the sealed field_absent alternative.
-			return witness.AlternativeValue == candidateCorrectionFieldAbsent
+			return false
 		}
 	}
 	if (field == "id" || field == "dependsOn") && witness.RejectedValue == field && witness.AlternativeValue == candidateCorrectionFieldAbsent {
@@ -1353,6 +1400,30 @@ func candidateCrossesSchemaFieldWitness(candidate runtimecontract.RuntimeCandida
 		// presence on the decoded candidate cannot disprove removal of the raw
 		// forbidden provider fields; successful strict decode already proves it.
 		return true
+	}
+	if witness.AlternativeValue == candidateCorrectionFieldAbsent && strings.HasPrefix(witness.RejectedValue, "locally_derived_") {
+		// Locally derived operation fields and parameters are compiled back onto
+		// the decoded operation by the strict wire compiler; reaching this gate
+		// with a valid decoded candidate proves the provider output omitted them.
+		rule, ok := candidateCorrectionWireOperationRule(manifest, operation.RequiredOperationRef, operation.Kind)
+		if !ok {
+			return false
+		}
+		if strings.HasPrefix(witness.RejectedValue, "locally_derived_parameter_") {
+			paramName := strings.TrimPrefix(witness.RejectedValue, "locally_derived_parameter_")
+			return containsCandidateCorrectionString(rule.DerivedParameterNames(), paramName)
+		}
+		derivedField := strings.TrimPrefix(witness.RejectedValue, "locally_derived_")
+		return derivedField == field && !containsCandidateCorrectionString(rule.ProviderFields, derivedField)
+	}
+	if field == "summary" {
+		if witness.AlternativeValue != candidateCorrectionFieldAbsent || !strings.Contains(witness.Path, ".parameters") {
+			return false
+		}
+		authorization, found := candidateCorrectionOperationManifest(manifest, operation.Kind)
+		if !found || !candidateCorrectionParameterRemovalAllowed(authorization, "summary") {
+			return false
+		}
 	}
 	switch {
 	case strings.HasSuffix(witness.Path, ".kind"):
@@ -1396,6 +1467,19 @@ func candidateCrossesSchemaFieldWitness(candidate runtimecontract.RuntimeCandida
 		}
 		return containsCandidateCorrectionString(operation.BindingRefs, witness.AlternativeValue)
 	case strings.Contains(witness.Path, ".parameters"):
+		if strings.HasSuffix(witness.Path, ".name") && strings.Contains(witness.Path, ".parameters[") && witness.AlternativeValue == candidateCorrectionFieldAbsent {
+			paramName := strings.TrimSpace(witness.RejectedValue)
+			if paramName == "" {
+				return false
+			}
+			if paramName == "summary" {
+				authorization, found := candidateCorrectionOperationManifest(manifest, operation.Kind)
+				if !found || !candidateCorrectionParameterRemovalAllowed(authorization, paramName) {
+					return false
+				}
+			}
+			return !candidateCorrectionParameterPresent(operation.Parameters, paramName)
+		}
 		name := candidateCorrectionPathField(witness.Path)
 		if name == "parameters" {
 			switch witness.AlternativeValue {
