@@ -104,6 +104,8 @@ func semanticManifestIdentity(aggregate RuntimeAggregate) (semanticplan.Manifest
 		}
 		identity.ImplementationPurposePreview = preview
 		identity.ImplementationWorkRounds = aggregate.ImplementationWork.Rounds
+		identity.ImplementationWorkPurposeChoices = aggregate.ImplementationWork.PurposeChoices
+		identity.ImplementationWorkReopens = aggregate.ImplementationWork.Reopens
 		identity.EligibleCoverage = []common.CoverageWorkItemID{preview.Request.CoverageWorkItemID}
 		return identity, nil
 	}

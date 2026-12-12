@@ -57,26 +57,28 @@ type runtimeSemanticManifestProjection struct {
 // 工作 C3 只投影完整有界 vocabulary 与 exact owner scope；不携带 receipt、预算权限或原始诊断。
 // policy 为 immutable Profile 声明，scope 只为提议约束，不是工作/终验 dispatch authority。
 type runtimeSemanticImplementationWorkProjection struct {
-	TargetOptions                runtimecontract.RuntimeImplementationTargetOptions      `json:"targetOptions"`
-	SelectedDependencyTargetRefs []string                                                `json:"selectedDependencyTargetRefs,omitempty"`
-	DependencyTasks              []runtimecontract.RuntimeImplementationDependencyTask   `json:"dependencyTasks,omitempty"`
-	InputCoverageRevisionTasks   []runtimeInputCoverageRevisionTask                      `json:"inputCoverageRevisionTasks,omitempty"`
-	PreviousRound                *runtimecontract.RuntimeImplementationRoundReviewSource `json:"previousRound,omitempty"`
-	InputRevision                *runtimeInputRevisionProjection                         `json:"inputRevision,omitempty"`
-	RequiredRequirementRefs      []string                                                `json:"requiredRequirementRefs,omitempty"`
-	CoverageWorkItemID           common.CoverageWorkItemID                               `json:"coverageWorkItemId"`
-	PurposeChoiceOnly            bool                                                    `json:"purposeChoiceOnly"`
-	RepeatedWorkStates           int                                                     `json:"repeatedWorkStates"`
-	EffectAvailable              bool                                                    `json:"effectAvailable"`
-	RoundHash                    string                                                  `json:"roundHash"`
-	Ordinal                      int                                                     `json:"ordinal"`
-	PrecedingReceiptSetHash      string                                                  `json:"precedingReceiptSetHash,omitempty"`
-	PolicyHash                   string                                                  `json:"policyHash"`
-	Policy                       runtimecontract.RuntimeImplementationWorkPolicy         `json:"policy"`
-	Scope                        runtimeSemanticImplementationScopeProjection            `json:"scope"`
-	ExcludedTargetRefs           []string                                                `json:"excludedTargetRefs,omitempty"`
-	Information                  []runtimecontract.RuntimeImplementationWorkInformation  `json:"information,omitempty"`
-	TerminalEvidenceCredit       bool                                                    `json:"terminalEvidenceCredit"`
+	TargetOptions                      runtimecontract.RuntimeImplementationTargetOptions      `json:"targetOptions"`
+	SelectedDependencyTargetRefs       []string                                                `json:"selectedDependencyTargetRefs,omitempty"`
+	DependencyTasks                    []runtimecontract.RuntimeImplementationDependencyTask   `json:"dependencyTasks,omitempty"`
+	InputCoverageRevisionTasks         []runtimeInputCoverageRevisionTask                      `json:"inputCoverageRevisionTasks,omitempty"`
+	PreviousRound                      *runtimecontract.RuntimeImplementationRoundReviewSource `json:"previousRound,omitempty"`
+	InputRevision                      *runtimeInputRevisionProjection                         `json:"inputRevision,omitempty"`
+	RequiredRequirementRefs            []string                                                `json:"requiredRequirementRefs,omitempty"`
+	CoverageWorkItemID                 common.CoverageWorkItemID                               `json:"coverageWorkItemId"`
+	PurposeChoiceOnly                  bool                                                    `json:"purposeChoiceOnly"`
+	RepeatedWorkStates                 int                                                     `json:"repeatedWorkStates"`
+	UnverifiedEffectRounds             int                                                     `json:"unverifiedEffectRounds,omitempty"`
+	UnverifiedEffectCheckpointRequired bool                                                    `json:"unverifiedEffectCheckpointRequired,omitempty"`
+	EffectAvailable                    bool                                                    `json:"effectAvailable"`
+	RoundHash                          string                                                  `json:"roundHash"`
+	Ordinal                            int                                                     `json:"ordinal"`
+	PrecedingReceiptSetHash            string                                                  `json:"precedingReceiptSetHash,omitempty"`
+	PolicyHash                         string                                                  `json:"policyHash"`
+	Policy                             runtimecontract.RuntimeImplementationWorkPolicy         `json:"policy"`
+	Scope                              runtimeSemanticImplementationScopeProjection            `json:"scope"`
+	ExcludedTargetRefs                 []string                                                `json:"excludedTargetRefs,omitempty"`
+	Information                        []runtimecontract.RuntimeImplementationWorkInformation  `json:"information,omitempty"`
+	TerminalEvidenceCredit             bool                                                    `json:"terminalEvidenceCredit"`
 }
 
 type runtimeSemanticImplementationScopeProjection struct {
@@ -113,6 +115,7 @@ func runtimeSemanticImplementationWorkForProvider(work *runtimecontract.RuntimeS
 		CoverageWorkItemID:           work.Scope.Request.CoverageWorkItemID,
 		InputRevision:                inputRevisionForProvider(work.Scope.Request.InputRevision),
 		PurposeChoiceOnly:            work.PurposeChoiceOnly, EffectAvailable: work.EffectAvailable, RepeatedWorkStates: work.RepeatedWorkStates,
+		UnverifiedEffectRounds: work.UnverifiedEffectRounds, UnverifiedEffectCheckpointRequired: work.UnverifiedEffectCheckpointRequired,
 		RoundHash: work.RoundHash, Ordinal: work.Ordinal, PrecedingReceiptSetHash: work.PrecedingReceiptSetHash,
 		PolicyHash: work.PolicyHash, Policy: work.Scope.Request.Policy.ExecutionMethod(),
 		ExcludedTargetRefs: append([]string(nil), work.ExcludedTargetRefs...),

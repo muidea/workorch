@@ -22,7 +22,7 @@ func referenceWorkStateCompilerSession(definition RuntimeDefinitionContext, fact
 		}
 	}
 	seenChoices := map[string]bool{}
-	for _, choice := range ledger.PurposeChoices {
+	for choiceIndex, choice := range ledger.PurposeChoices {
 		if choice.Purpose != RuntimeImplementationWorkPurposeEffect && choice.Purpose != RuntimeImplementationWorkPurposeTerminal && choice.Purpose != RuntimeImplementationWorkPurposeStalled && choice.Purpose != RuntimeImplementationWorkPurposeInconclusive || seenChoices[choice.SemanticManifestHash] {
 			return fmt.Errorf("implementation purpose choice is invalid or duplicated")
 		}
@@ -43,8 +43,14 @@ func referenceWorkStateCompilerSession(definition RuntimeDefinitionContext, fact
 					prefixRounds = append(prefixRounds, prior)
 				}
 			}
+			prefixReopens := []RuntimeImplementationWorkReopen{}
+			for _, reopen := range ledger.Reopens {
+				if reopen.AfterPurposeChoiceCount <= choiceIndex {
+					prefixReopens = append(prefixReopens, reopen)
+				}
+			}
 			previewSource := RuntimeImplementationWorkScopePreview{Request: work.Scope.Request, Observation: &work.Scope}
-			expectedManifest, compileErr := referenceWorkPurposeCompiler(facts.WorkspaceID, facts.RunID, definition, facts.DefinitionSeed, facts.DefinitionFocuses, facts.Activation.ExecutionContract, work.MutationInputCatalogs, previewSource, prefixRounds)
+			expectedManifest, compileErr := referenceWorkPurposeCompiler(facts.WorkspaceID, facts.RunID, definition, facts.DefinitionSeed, facts.DefinitionFocuses, facts.Activation.ExecutionContract, work.MutationInputCatalogs, previewSource, prefixRounds, ledger.PurposeChoices[:choiceIndex], prefixReopens)
 			if compileErr != nil {
 				return compileErr
 			}
@@ -54,7 +60,7 @@ func referenceWorkStateCompilerSession(definition RuntimeDefinitionContext, fact
 			if !reflect.DeepEqual(expectedManifest, *snapshot.Manifest) {
 				return fmt.Errorf("implementation purpose vocabulary differs from independent prior collective receipts")
 			}
-			if !work.PurposeChoiceOnly || work.Scope.Request.RequestID != choice.ScopeRequestID || work.Scope.Request.CoverageWorkItemID != choice.CoverageWorkItemID || choice.Purpose == RuntimeImplementationWorkPurposeEffect && !work.EffectAvailable {
+			if !work.PurposeChoiceOnly || work.Scope.Request.RequestID != choice.ScopeRequestID || work.Scope.Request.CoverageWorkItemID != choice.CoverageWorkItemID || choice.Purpose == RuntimeImplementationWorkPurposeEffect && !work.EffectAvailable || choice.Purpose == RuntimeImplementationWorkPurposeStalled && (work.EffectAvailable || !work.RepeatedStateExhausted()) {
 				return fmt.Errorf("implementation purpose choice differs from original vocabulary")
 			}
 			choiceScopeSources := RuntimeImplementationWorkScopeSources{WorkspaceID: facts.WorkspaceID, RunID: facts.RunID, AuthoritySnapshotID: work.Scope.Request.AuthoritySnapshotID, Seed: facts.DefinitionSeed, Focuses: facts.DefinitionFocuses, Profiles: facts.Activation.ExecutionContract.ProfileContracts, CoverageWorkItemID: work.Scope.Request.CoverageWorkItemID, ManifestBinding: work.Scope.Request.ManifestBinding, InputRevision: work.Scope.Request.InputRevision}

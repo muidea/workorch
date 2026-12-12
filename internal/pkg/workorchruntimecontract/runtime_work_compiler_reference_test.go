@@ -80,7 +80,7 @@ func referenceWorkManifestCompiler(workspace common.WorkspaceID, run common.RunI
 
 // referenceWorkPurposeCompiler 复用原 semantic 请求合同与预算。
 // Preview 不是 effect round；重复状态保护不影响选择原 terminal proof。
-func referenceWorkPurposeCompiler(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound) (RuntimeSemanticPlanManifest, error) {
+func referenceWorkPurposeCompiler(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound, choices []RuntimeImplementationWorkPurposeChoice, reopens []RuntimeImplementationWorkReopen) (RuntimeSemanticPlanManifest, error) {
 	if preview.Observation == nil {
 		return RuntimeSemanticPlanManifest{}, fmt.Errorf("implementation purpose requires complete fresh scope preview")
 	}
@@ -109,7 +109,9 @@ func referenceWorkPurposeCompiler(workspace common.WorkspaceID, run common.RunID
 	}
 	work := manifest.ProofObligations[0].ImplementationWork
 	work.RepeatedWorkStates = RuntimeImplementationRepeatedWorkStates(preview, rounds)
-	work.PurposeChoiceOnly, work.EffectAvailable = true, work.RepeatedWorkStates < preview.Request.Policy.MaxRepeatedWorkStates
+	work.UnverifiedEffectRounds = RuntimeImplementationUnverifiedEffectRounds(preview, rounds, choices, reopens)
+	work.UnverifiedEffectCheckpointRequired = preview.Request.InputRevision == nil && preview.Request.Policy.MaxUnverifiedEffectRounds > 0 && work.UnverifiedEffectRounds >= preview.Request.Policy.MaxUnverifiedEffectRounds
+	work.PurposeChoiceOnly, work.EffectAvailable = true, work.RepeatedWorkStates < preview.Request.Policy.MaxRepeatedWorkStates && !work.UnverifiedEffectCheckpointRequired
 	work.Ordinal, work.PrecedingReceiptSetHash = ordinal, preceding
 	work.PreviousRound = previous
 	work.RoundHash = implementationWorkRawHash("implementation-purpose-preview:", preview)

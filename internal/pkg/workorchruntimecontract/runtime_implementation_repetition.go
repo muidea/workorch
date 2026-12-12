@@ -25,6 +25,57 @@ func RuntimeImplementationRepeatedWorkStates(preview RuntimeImplementationWorkSc
 	return count
 }
 
+// RuntimeImplementationUnverifiedEffectRounds counts consecutive ordinary
+// implementation_effect purpose choices for preview.Request.CoverageWorkItemID
+// since the latest terminal_proof choice or failure-backed reopen watermark.
+// Protected InputRevision rounds and disabled checkpoints
+// (MaxUnverifiedEffectRounds <= 0) always return 0, and every terminal_proof or
+// failure-backed reopen resets the counter to zero so long incremental tasks
+// remain unbounded across validated waves.
+func RuntimeImplementationUnverifiedEffectRounds(
+	preview RuntimeImplementationWorkScopePreview,
+	rounds []RuntimeImplementationWorkRound,
+	choices []RuntimeImplementationWorkPurposeChoice,
+	reopens []RuntimeImplementationWorkReopen,
+) int {
+	if preview.Request.InputRevision != nil || preview.Request.Policy.MaxUnverifiedEffectRounds <= 0 {
+		return 0
+	}
+	cwi := preview.Request.CoverageWorkItemID
+	if cwi == "" {
+		return 0
+	}
+	watermark := 0
+	for _, reopen := range reopens {
+		if reopen.CoverageWorkItemID == cwi && reopen.AfterPurposeChoiceCount > watermark {
+			watermark = reopen.AfterPurposeChoiceCount
+		}
+	}
+	if watermark > len(choices) {
+		watermark = len(choices)
+	}
+	inputRevisionScopeReqIDs := make(map[string]bool)
+	for _, round := range rounds {
+		if round.CoverageWorkItemID == cwi && round.ScopeRequest.InputRevision != nil && round.ScopeRequest.RequestID != "" {
+			inputRevisionScopeReqIDs[round.ScopeRequest.RequestID] = true
+		}
+	}
+	count := 0
+	for _, choice := range choices[watermark:] {
+		if choice.CoverageWorkItemID != cwi {
+			continue
+		}
+		if choice.Purpose == RuntimeImplementationWorkPurposeTerminal {
+			count = 0
+			continue
+		}
+		if choice.Purpose == RuntimeImplementationWorkPurposeEffect && !inputRevisionScopeReqIDs[choice.ScopeRequestID] {
+			count++
+		}
+	}
+	return count
+}
+
 func sameTargetSnapshots(a, b []TargetSnapshot) bool {
 	return slices.EqualFunc(a, b, func(a, b TargetSnapshot) bool {
 		return a.TargetRef == b.TargetRef && a.Content == b.Content && a.Size == b.Size && a.ContentHash == b.ContentHash

@@ -2192,7 +2192,7 @@ func TestRuntimeSemanticImplementationIntentCorrectionConvergesAttempt1(t *testi
 			facts.WorkspaceID, facts.RunID, bootstrap.Definition, bootstrap.DefinitionSeed,
 			[]runtimecontract.RuntimeDefinitionFocus{bootstrap.DefinitionFocuses[0]}, bootstrap.Activation.ExecutionContract,
 			[]runtimecontract.RuntimeOperationAdmissibility{fileCatalog, shellCatalog},
-			runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scopeObs}, nil,
+			runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scopeObs}, nil, nil, nil,
 		)
 		if err != nil {
 			t.Fatal(err)

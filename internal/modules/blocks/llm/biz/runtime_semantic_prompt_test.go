@@ -100,7 +100,7 @@ func runtimeSemanticWorkProviderSourceRequestForTest(t *testing.T, purpose bool,
 	}
 	var manifest runtimecontract.RuntimeSemanticPlanManifest
 	if purpose {
-		manifest, err = runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(ctx.WorkspaceID, ctx.RunID, ctx.Definition, ctx.DefinitionSeed, []runtimecontract.RuntimeDefinitionFocus{focus}, ctx.Activation.ExecutionContract, []runtimecontract.RuntimeOperationAdmissibility{catalog}, runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scope}, nil)
+		manifest, err = runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(ctx.WorkspaceID, ctx.RunID, ctx.Definition, ctx.DefinitionSeed, []runtimecontract.RuntimeDefinitionFocus{focus}, ctx.Activation.ExecutionContract, []runtimecontract.RuntimeOperationAdmissibility{catalog}, runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scope}, nil, nil, nil)
 		ctx.PlanStep, ctx.BatchID, ctx.BatchSequence, ctx.BatchCoverageWorkItemIDs = runtimecontract.RuntimeSemanticPlanStepCoverageOrder, "", 0, nil
 	} else {
 		round := runtimecontract.RuntimeImplementationWorkRound{WorkspaceID: ctx.WorkspaceID, RunID: ctx.RunID, StartupInputHash: ctx.Definition.StartupInputHash, DefinitionSeedHash: ctx.DefinitionSeed.Hash, CoverageWorkItemID: item.ID, PolicyHash: runtimecontract.StableRuntimeImplementationWorkPolicyHash(policy), Ordinal: 1, ScopeRequest: scopeRequest, ScopeObservation: &scope}
@@ -791,5 +791,112 @@ func TestRuntimeSemanticImplementationPurposeC3RequiredRequirementRefsAndC4Inten
 	if firstV["kind"] != string(runtimecontract.RuntimeSemanticContractViolationImplementationIntent) ||
 		firstV["path"] != "$.implementationIntent.requirementReviews" {
 		t.Fatalf("unexpected C4 correction violation: %+v", firstV)
+	}
+}
+
+func TestRuntimeSemanticPurposeChoiceC3CheckpointProjectionPreservesStablePrefix(t *testing.T) {
+	req0 := runtimeSemanticWorkProviderRequestForTest(t, true)
+	work0 := req0.SemanticManifest.ProofObligations[0].ImplementationWork
+	item := req0.SemanticContext.DefinitionSeed.CoverageItems[0]
+	policy := work0.Scope.Request.Policy.Clone()
+	policy.MaxUnverifiedEffectRounds = 2
+	policy = policy.Normalized()
+	focus := runtimecontract.RuntimeDefinitionFocus{
+		ID: "focus-work", SliceID: item.SliceID, AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}, EvidenceDeclarationRef: "definition/dodItem/" + item.SourceID,
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation}, AcceptedStepKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ImplementationWorkPolicy: &policy,
+	}
+	execContract := req0.SemanticContext.Activation.ExecutionContract.Clone()
+	execContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{{
+		ID: "work",
+		EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{{
+			ID: "*", Scope: "dodItem", RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			AcceptedStepKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, ImplementationWorkPolicy: &policy,
+		}},
+	}}
+	scopeReq, err := runtimecontract.CompileRuntimeImplementationWorkScopeRequest(
+		req0.SemanticContext.WorkspaceID, req0.SemanticContext.RunID, work0.Scope.Request.AuthoritySnapshotID,
+		req0.SemanticContext.DefinitionSeed, []runtimecontract.RuntimeDefinitionFocus{focus}, execContract.ProfileContracts,
+		item.ID, work0.Scope.Request.ManifestBinding,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := work0.Scope.Clone()
+	obs.Request = scopeReq
+	obs.Selection.PrerequisiteID = scopeReq.RequestID
+	obs.Selection.SnapshotID = runtimecontract.StableRuntimeTargetSelectionSnapshotID(obs.Selection)
+	obs.Observation.PrerequisiteID = scopeReq.RequestID
+	obs.Observation.ContentHash = obs.Selection.SnapshotID
+	obs.Observation.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs.Observation)
+	preview := runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeReq, Observation: &obs}
+
+	cwi := preview.Request.CoverageWorkItemID
+	renderWithChoices := func(choices []runtimecontract.RuntimeImplementationWorkPurposeChoice) (string, string) {
+		m, mErr := runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(
+			req0.SemanticContext.WorkspaceID, req0.SemanticContext.RunID,
+			req0.SemanticContext.Definition, req0.SemanticContext.DefinitionSeed,
+			[]runtimecontract.RuntimeDefinitionFocus{focus}, execContract,
+			req0.SemanticManifest.OwnerCatalogs, preview, nil, choices, nil,
+		)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		req := req0
+		req.SemanticContext = req0.SemanticContext.Clone()
+		req.SemanticContext.Activation.ExecutionContract = execContract
+		req.SemanticManifest = m
+		req.SemanticContext.CoverageProgress, err = runtimecontract.BuildRuntimeSemanticCoverageProgress(
+			req.SemanticContext, m,
+			runtimecontract.RuntimeFacts{
+				WorkspaceID: req.SemanticContext.WorkspaceID, RunID: req.SemanticContext.RunID,
+				DefinitionRevision: req.SemanticContext.Definition.Revision, DefinitionSeed: req.SemanticContext.DefinitionSeed,
+				EvidenceRevision: "evidence-1", Coverage: runtimecontract.InitialRuntimeCoverageFacts(req.SemanticContext.DefinitionSeed.CoverageItems),
+			}, 1,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SemanticContext.ExecutionHistory, err = runtimecontract.BuildRuntimeSemanticExecutionHistory(req.SemanticContext, m, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		budget, bErr := runtimecontract.BuildRuntimeExecutionBudgetView(req.SemanticContext.WorkspaceID, req.SemanticContext.RunID, 1, runtimecontract.RuntimeExecutionBudgetLedger{Policy: runtimecontract.DefaultRuntimeExecutionBudgetPolicy()}, "", "")
+		if bErr != nil {
+			t.Fatal(bErr)
+		}
+		req.SemanticContext.ExecutionBudget, err = runtimecontract.BuildRuntimeSemanticExecutionBudget(req.SemanticContext, m, budget, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.StablePrefixHash = runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(req.SemanticContext.Definition, req.SemanticContext.Activation.ExecutionContract)
+		p, pErr := runtimeSemanticPlanProviderRequest(req)
+		if pErr != nil {
+			t.Fatal(pErr)
+		}
+		var c3 string
+		for _, s := range p.PromptContext.Sections {
+			if s.ID == "C3.semantic-authority" {
+				c3 = s.Content
+				break
+			}
+		}
+		return p.ContextBudget.CachePlan.StablePrefixHash, c3
+	}
+
+	prefix0, c3Before := renderWithChoices(nil)
+	prefix1, c3AtCheckpoint := renderWithChoices([]runtimecontract.RuntimeImplementationWorkPurposeChoice{
+		{CoverageWorkItemID: cwi, ScopeRequestID: "r1", Purpose: runtimecontract.RuntimeImplementationWorkPurposeEffect},
+		{CoverageWorkItemID: cwi, ScopeRequestID: "r2", Purpose: runtimecontract.RuntimeImplementationWorkPurposeEffect},
+	})
+	if prefix0 != prefix1 {
+		t.Fatalf("stablePrefixHash drifted across UnverifiedEffectRounds change: %s vs %s", prefix0, prefix1)
+	}
+	if !strings.Contains(c3AtCheckpoint, `"unverifiedEffectRounds":2`) || !strings.Contains(c3AtCheckpoint, `"unverifiedEffectCheckpointRequired":true`) {
+		t.Fatalf("C3 missing checkpoint projection: %s", c3AtCheckpoint)
+	}
+	if strings.Contains(c3Before, `"unverifiedEffectCheckpointRequired":true`) {
+		t.Fatalf("C3 unexpected checkpoint flag at round 0: %s", c3Before)
 	}
 }

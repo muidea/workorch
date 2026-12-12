@@ -36,7 +36,7 @@ func allowedImplementationPurposes(w *RuntimeSemanticImplementationWork) []strin
 	allowed := make([]string, 0, 3)
 	if w.EffectAvailable {
 		allowed = append(allowed, string(RuntimeImplementationWorkPurposeEffect))
-	} else {
+	} else if w.RepeatedStateExhausted() {
 		allowed = append(allowed, string(RuntimeImplementationWorkPurposeStalled))
 	}
 	if w.Scope.Request.InputRevision == nil {
@@ -115,7 +115,7 @@ func validateRuntimeImplementationProgress(d RuntimeSemanticPlanDocument, m Runt
 		return nil
 	}
 	if d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled {
-		if w.EffectAvailable {
+		if w.EffectAvailable || !w.RepeatedStateExhausted() {
 			return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, string(d.ImplementationPurpose), nil, allowedImplementationPurposes(w), fmt.Errorf("stalled observation requires repeated resource state and original gaps without effect selection"))
 		}
 		if len(gaps) == 0 {

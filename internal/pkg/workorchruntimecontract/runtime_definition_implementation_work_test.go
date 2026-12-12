@@ -93,7 +93,11 @@ func TestRuntimeDefinitionImplementationWorkEveryFieldIsSourceBound(t *testing.T
 			case reflect.Bool:
 				field.SetBool(!field.Bool())
 			case reflect.Slice:
-				field.SetLen(field.Len() - 1)
+				if field.Len() == 0 {
+					field.Set(reflect.Append(field, reflect.ValueOf("mutated")))
+				} else {
+					field.SetLen(field.Len() - 1)
+				}
 			default:
 				t.Fatal("new policy field requires a mutation test")
 			}

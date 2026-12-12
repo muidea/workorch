@@ -592,3 +592,35 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 			return b.String()
 		}, true, true)
 }
+
+func TestProjectPackageClosureAllowsEllipsisButRejectsParentTraversal(t *testing.T) {
+	for _, allowed := range []string{"...", "...truncated", "prefix...", "echo '...' done", "foo.../bar"} {
+		if shellLiteralMayTraverseParent(allowed) {
+			t.Fatalf("shellLiteralMayTraverseParent(%q) = true, want false", allowed)
+		}
+	}
+	for _, blocked := range []string{"..", "../secret", "pkg/../secret", "..\\secret", "--dir=../out", "-I../outside", "-L..\\lib", "%s../secret", "@../file"} {
+		if !shellLiteralMayTraverseParent(blocked) {
+			t.Fatalf("shellLiteralMayTraverseParent(%q) = false, want true", blocked)
+		}
+	}
+
+	request, execution, _, target := projectClosureFixture(t, map[string]string{
+		"README.md":         "# Unrelated root doc\n",
+		"Makefile":          "all:\n\tgo test ./...\n",
+		"pkg/a/ellipsis.go": "package a\nfunc Ellipsis() string { return \"waiting...\" }\n",
+	}, func(checkName string) string {
+		return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){\n\tif a.Value()!=7 || a.Ellipsis() != \"waiting...\" { t.Fatal(\"bad...\") }\n}\n", checkName)
+	})
+	completed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+	if err != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+		t.Fatalf("closure with ellipsis literal failed: err=%v conjunction=%+v", err, completed.Conjunction)
+	}
+	copied := copiedTargetSet(completed.Result)
+	if copied["README.md"] || copied["Makefile"] || copied["pkg/b/b.go"] {
+		t.Fatalf("closure with ellipsis fallback unexpectedly copied %v", copied)
+	}
+	if !copied["pkg/a/ellipsis.go"] || !copied[target] || !copied["go.mod"] {
+		t.Fatalf("closure missing expected dependency files: %v", copied)
+	}
+}

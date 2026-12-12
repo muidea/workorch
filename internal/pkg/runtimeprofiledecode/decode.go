@@ -155,8 +155,11 @@ func implementationWorkPolicy(input map[string]any, source bool) *runtimecontrac
 		TargetSelectorRef: String(object["targetSelectorRef"]), TargetSelectorOwnerRef: String(object["targetSelectorOwnerRef"]),
 		TargetSelectorSubjectRef: String(object["targetSelectorSubjectRef"]), TargetSelectorCandidateRefs: Strings(object["targetSelectorCandidateRefs"]),
 		ProspectiveTargetAllOfConstraintRefs: Strings(object["prospectiveTargetAllOfConstraintRefs"]),
-		MaxRepeatedWorkStates:                Int(object["maxRepeatedWorkStates"]), MaxTargetsPerRound: Int(object["maxTargetsPerRound"]),
-		RequireFreshObservation: Bool(object["requireFreshObservation"]), RequireFreshValidation: Bool(object["requireFreshValidation"]),
+		MaxRepeatedWorkStates:                Int(object["maxRepeatedWorkStates"]),
+		MaxUnverifiedEffectRounds:            Int(object["maxUnverifiedEffectRounds"]),
+		InitialTerminalProofEvidenceRoles:    Strings(object["initialTerminalProofEvidenceRoles"]),
+		MaxTargetsPerRound:                   Int(object["maxTargetsPerRound"]),
+		RequireFreshObservation:              Bool(object["requireFreshObservation"]), RequireFreshValidation: Bool(object["requireFreshValidation"]),
 		ProtectValidationInputs: Bool(object["protectValidationInputs"]),
 	}
 	if source {

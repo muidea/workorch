@@ -457,7 +457,7 @@ func astFileAllowsClosureScope(file *ast.File) bool {
 		case *ast.BasicLit:
 			if typed.Kind == token.STRING {
 				val, err := strconv.Unquote(typed.Value)
-				if err != nil || strings.Contains(val, "..") {
+				if err != nil || shellLiteralMayTraverseParent(val) {
 					allowed = false
 					return false
 				}
@@ -479,4 +479,36 @@ func astFileAllowsClosureScope(file *ast.File) bool {
 		return true
 	})
 	return allowed
+}
+
+// shellLiteralMayTraverseParent reports whether a Go string literal contains an
+// explicit ".." parent-directory path segment across path, option, or delimiter
+// boundaries (including flag/format-prefixed segments such as "-I../outside" or
+// "%s../secret"). Pure ellipsis text such as "...", "foo.../bar", or
+// "...suffix" is allowed so non-escaping formatting strings do not force
+// full_project fallback.
+func shellLiteralMayTraverseParent(val string) bool {
+	if !strings.Contains(val, "..") {
+		return false
+	}
+	for i := 0; i+2 < len(val); i++ {
+		if val[i] == '.' && val[i+1] == '.' && (val[i+2] == '/' || val[i+2] == '\\') {
+			if i == 0 || val[i-1] != '.' {
+				return true
+			}
+		}
+	}
+	for _, segment := range strings.FieldsFunc(val, func(r rune) bool {
+		switch r {
+		case '/', '\\', '=', ':', ',', ';', '\'', '"', '`', '(', ')', '[', ']', '{', '}':
+			return true
+		default:
+			return r == ' ' || r == '\t' || r == '\n' || r == '\r'
+		}
+	}) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }

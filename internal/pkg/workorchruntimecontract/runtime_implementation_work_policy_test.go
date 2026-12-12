@@ -121,7 +121,11 @@ func TestRuntimeImplementationWorkPolicyEveryFieldIsHashBound(t *testing.T) {
 			case reflect.Int:
 				v.SetInt(v.Int() + 1)
 			case reflect.Slice:
-				v.SetLen(v.Len() - 1)
+				if v.Len() == 0 {
+					v.Set(reflect.Append(v, reflect.ValueOf("mutated")))
+				} else {
+					v.SetLen(v.Len() - 1)
+				}
 			default:
 				t.Fatalf("add a hash mutation for %s", field.Name)
 			}
@@ -351,5 +355,53 @@ func TestInputRevisionMethodHasNoCumulativeAllowanceAndPreservesSourceImage(t *t
 		if err := method.Validate(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestRuntimeImplementationWorkPolicyUnverifiedCheckpointAndInitialProofRoles(t *testing.T) {
+	base := implementationWorkPolicyFixture()
+	base.MaxUnverifiedEffectRounds = 3
+	base.InitialTerminalProofEvidenceRoles = []string{" role_b ", "role_a"}
+	normalized := base.Normalized()
+	if !slices.Equal(normalized.InitialTerminalProofEvidenceRoles, []string{"role_a", "role_b"}) {
+		t.Fatalf("Normalized InitialTerminalProofEvidenceRoles = %v", normalized.InitialTerminalProofEvidenceRoles)
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid checkpoint/initial-role policy rejected: %v", err)
+	}
+	cloned := base.Clone()
+	cloned.InitialTerminalProofEvidenceRoles[0] = "mutated"
+	if base.InitialTerminalProofEvidenceRoles[0] == "mutated" {
+		t.Fatal("Clone aliased InitialTerminalProofEvidenceRoles")
+	}
+	method := base.ExecutionMethod()
+	if method.MaxUnverifiedEffectRounds != 3 || !slices.Equal(method.InitialTerminalProofEvidenceRoles, base.InitialTerminalProofEvidenceRoles) {
+		t.Fatalf("ExecutionMethod altered checkpoint/role fields: %+v", method)
+	}
+
+	other := implementationWorkPolicyFixture()
+	other.MaxUnverifiedEffectRounds = 2
+	other.InitialTerminalProofEvidenceRoles = []string{"role_a", "role_b"}
+	if SameRuntimeImplementationWorkPolicy(&base, &other) || StableRuntimeImplementationWorkPolicyHash(base) == StableRuntimeImplementationWorkPolicyHash(other) {
+		t.Fatal("MaxUnverifiedEffectRounds change lost from equality/hash")
+	}
+
+	for name, mutate := range map[string]func(*RuntimeImplementationWorkPolicy){
+		"negative checkpoint": func(p *RuntimeImplementationWorkPolicy) { p.MaxUnverifiedEffectRounds = -1 },
+		"checkpoint above 8":  func(p *RuntimeImplementationWorkPolicy) { p.MaxUnverifiedEffectRounds = 9 },
+		"too many roles": func(p *RuntimeImplementationWorkPolicy) {
+			p.InitialTerminalProofEvidenceRoles = []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"}
+		},
+		"blank role":             func(p *RuntimeImplementationWorkPolicy) { p.InitialTerminalProofEvidenceRoles = []string{" "} },
+		"wildcard role":          func(p *RuntimeImplementationWorkPolicy) { p.InitialTerminalProofEvidenceRoles = []string{"role*"} },
+		"duplicate initial role": func(p *RuntimeImplementationWorkPolicy) { p.InitialTerminalProofEvidenceRoles = []string{"dup", "dup"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := base.Clone()
+			mutate(&invalid)
+			if err := invalid.Validate(); err == nil {
+				t.Fatal("invalid checkpoint/role policy accepted")
+			}
+		})
 	}
 }

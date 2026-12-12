@@ -35,13 +35,25 @@ func implementationWorkScopeSources(a RuntimeAggregate, cwi common.CoverageWorkI
 		return runtimecontract.RuntimeImplementationWorkScopeSources{}, err
 	}
 	owner := ""
-	for _, focus := range a.Facts.DefinitionFocuses {
+	var matchedFocus *runtimecontract.RuntimeDefinitionFocus
+	for i := range a.Facts.DefinitionFocuses {
+		focus := &a.Facts.DefinitionFocuses[i]
 		if len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == cwi && focus.ImplementationWorkPolicy != nil {
 			owner = focus.ImplementationWorkPolicy.OwnerModuleID
+			matchedFocus = focus
 		}
 	}
 	if owner == "" || a.Facts.Resources.Manifest == nil {
 		return runtimecontract.RuntimeImplementationWorkScopeSources{}, fmt.Errorf("%w: work scope requires declared owner and committed manifest", common.ErrConflict)
+	}
+	if matchedFocus != nil {
+		requiresInitial, err := runtimeImplementationWorkRequiresInitialTerminalProof(a, cwi, *matchedFocus)
+		if err != nil {
+			return runtimecontract.RuntimeImplementationWorkScopeSources{}, err
+		}
+		if requiresInitial {
+			return runtimecontract.RuntimeImplementationWorkScopeSources{}, fmt.Errorf("%w: implementation work requires initial terminal proof before ordinary effects", common.ErrConflict)
+		}
 	}
 	var binding runtimecontract.RuntimeWorkspaceManifestBinding
 	matches := 0
@@ -83,6 +95,34 @@ func CurrentRuntimeImplementationWorkReservation(a RuntimeAggregate) (*runtimeco
 	return current, nil
 }
 
+// runtimeImplementationWorkRequiresInitialTerminalProof checks whether a focus
+// declaring InitialTerminalProofEvidenceRoles must defer ordinary pre-validation
+// ImplementationWork until either an InputRevision is opened or a real failure reopen occurs.
+func runtimeImplementationWorkRequiresInitialTerminalProof(a RuntimeAggregate, cwi common.CoverageWorkItemID, focus runtimecontract.RuntimeDefinitionFocus) (bool, error) {
+	if focus.ImplementationWorkPolicy == nil || focus.EvidenceRole == "" ||
+		!slices.Contains(focus.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles, focus.EvidenceRole) {
+		return false, nil
+	}
+	for _, round := range a.ImplementationWork.Rounds {
+		if round.CoverageWorkItemID == cwi && round.CompletedReceiptSetHash == "" && round.FailedReceiptHash == "" {
+			return false, nil
+		}
+	}
+	for _, reopen := range a.ImplementationWork.Reopens {
+		if reopen.CoverageWorkItemID == cwi {
+			return false, nil
+		}
+	}
+	pending, err := runtimecontract.PendingRuntimeValidationInputRevision(a.SemanticPlanning, a.ImplementationWork, cwi)
+	if err != nil {
+		return false, err
+	}
+	if pending != nil {
+		return false, nil
+	}
+	return true, nil
+}
+
 // RuntimeImplementationWorkPurposePending 只读取 persisted purpose/round 与 exact CWI 声明。
 // 它不选择 effect；terminal choice、repair、失败和其它 CWI 均不会得到工作豁免。
 func RuntimeImplementationWorkPurposePending(a RuntimeAggregate) bool {
@@ -112,6 +152,10 @@ func RuntimeImplementationWorkPurposePending(a RuntimeAggregate) bool {
 	}
 	for _, focus := range a.Facts.DefinitionFocuses {
 		if len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == cwi && focus.ImplementationWorkPolicy != nil {
+			requiresInitial, err := runtimeImplementationWorkRequiresInitialTerminalProof(a, cwi, focus)
+			if err != nil || requiresInitial {
+				return false
+			}
 			return true
 		}
 	}
@@ -179,6 +223,13 @@ func NextRuntimeImplementationWorkScopeRequest(a RuntimeAggregate) (*runtimecont
 	declared := false
 	for _, focus := range a.Facts.DefinitionFocuses {
 		if len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == cwi && focus.ImplementationWorkPolicy != nil {
+			requiresInitial, err := runtimeImplementationWorkRequiresInitialTerminalProof(a, cwi, focus)
+			if err != nil {
+				return nil, err
+			}
+			if requiresInitial {
+				return nil, nil
+			}
 			declared = true
 		}
 	}

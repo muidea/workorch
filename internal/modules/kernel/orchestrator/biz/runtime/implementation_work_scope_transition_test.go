@@ -647,7 +647,7 @@ func implementationWorkPrivatePipeline(t *testing.T, purpose runtimecontract.Run
 		scope = owner.scope(t, *request)
 	}
 	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventImplementationWorkScopeObserved, Authority: &RuntimeInternalAuthorityPayload{ImplementationWorkScopeObservation: &scope}})
-	manifest, err := semanticplan.CompileManifest(semanticplan.ManifestIdentity{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID, Definition: aggregate.Definition, DefinitionSeed: aggregate.Facts.DefinitionSeed, DefinitionFocuses: aggregate.Facts.DefinitionFocuses, Execution: aggregate.Facts.Activation.ExecutionContract, Admissibilities: aggregate.Facts.Resources.OperationAdmissibilities, ImplementationPurposePreview: aggregate.ImplementationWork.ScopePreview, ImplementationWorkRounds: aggregate.ImplementationWork.Rounds})
+	manifest, err := semanticplan.CompileManifest(semanticplan.ManifestIdentity{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID, Definition: aggregate.Definition, DefinitionSeed: aggregate.Facts.DefinitionSeed, DefinitionFocuses: aggregate.Facts.DefinitionFocuses, Execution: aggregate.Facts.Activation.ExecutionContract, Admissibilities: aggregate.Facts.Resources.OperationAdmissibilities, ImplementationPurposePreview: aggregate.ImplementationWork.ScopePreview, ImplementationWorkRounds: aggregate.ImplementationWork.Rounds, ImplementationWorkPurposeChoices: aggregate.ImplementationWork.PurposeChoices, ImplementationWorkReopens: aggregate.ImplementationWork.Reopens})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1668,5 +1668,92 @@ func TestImplementationWorkMultiOpMidRoundGovernanceContinuation(t *testing.T) {
 	duplicate, err := reopened.ApplyInternalEvent(ctx, finalEvent)
 	if err != nil || repository.saves != beforeSaves || !reflect.DeepEqual(ownerStateRecord(duplicate.Aggregate), ownerStateRecord(freshFinal)) {
 		t.Fatalf("duplicate multi-hop receipt mutated state: err=%v saves=%d->%d", err, beforeSaves, repository.saves)
+	}
+}
+
+func TestImplementationWorkInitialTerminalProofRolesGate(t *testing.T) {
+	_, _, base := implementationWorkPurposeController(t)
+	cwi := base.Facts.Focus.CoverageWorkItemIDs[0]
+
+	gated := base.CloneRaw()
+	gated.Facts.DefinitionFocuses[0].EvidenceRole = "audit_closeout"
+	gated.Facts.DefinitionFocuses[0].ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles = []string{"audit_closeout"}
+	gated.Facts.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements[0].EvidenceRole = "audit_closeout"
+	gated.Facts.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements[0].ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles = []string{"audit_closeout"}
+	runtimeTestSealCurrentPolicies(&gated.Facts)
+
+	if RuntimeImplementationWorkPurposePending(gated) {
+		t.Fatal("RuntimeImplementationWorkPurposePending should defer to terminal_proof when EvidenceRole is in InitialTerminalProofEvidenceRoles")
+	}
+	if req, err := NextRuntimeImplementationWorkScopeRequest(gated); err != nil || req != nil {
+		t.Fatalf("NextRuntimeImplementationWorkScopeRequest = (%+v, %v), want (nil, nil)", req, err)
+	}
+	if _, err := RuntimeImplementationWorkScopeForCurrentSources(gated, cwi); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("expected ErrConflict bypassing initial terminal proof gate, got %v", err)
+	}
+
+	// Non-matching role remains unlocked for ordinary implementation work.
+	ordinary := gated.CloneRaw()
+	ordinary.Facts.DefinitionFocuses[0].EvidenceRole = "deliverable"
+	if !RuntimeImplementationWorkPurposePending(ordinary) {
+		t.Fatal("non-matching EvidenceRole should keep ordinary ImplementationWork pending")
+	}
+	if req, err := NextRuntimeImplementationWorkScopeRequest(ordinary); err != nil || req == nil {
+		t.Fatalf("expected ordinary NextRuntimeImplementationWorkScopeRequest, got (%+v, %v)", req, err)
+	}
+
+	// Real failure-backed reopen unlocks ImplementationWork even when EvidenceRole matches InitialTerminalProofEvidenceRoles.
+	reopened := gated.CloneRaw()
+	reopened.ImplementationWork.Reopens = []runtimecontract.RuntimeImplementationWorkReopen{{
+		CoverageWorkItemID: cwi, TriggerEvidenceID: "ev-rejected-1", TriggerEvidenceHash: "hash-1",
+		RouteID: "route-1", RouteHash: "route-hash-1", AfterPurposeChoiceCount: 0,
+	}}
+	if !RuntimeImplementationWorkPurposePending(reopened) {
+		t.Fatal("reopened CWI should unlock bounded implementation repair wave")
+	}
+	if req, err := NextRuntimeImplementationWorkScopeRequest(reopened); err != nil || req == nil {
+		t.Fatalf("expected reopened NextRuntimeImplementationWorkScopeRequest, got (%+v, %v)", req, err)
+	}
+
+	// Pending InputRevision unlocks ImplementationWork on an initial-proof-gated role,
+	// stays unlocked while the InputRevision round is in-flight, and re-locks back to
+	// terminal_proof once the InputRevision round completes (without Reopens).
+	revSource, retained, err := retainRuntimeOwnerInputRevision(ownerInputMaintenanceGuardFixture(t))
+	if err != nil || !retained {
+		t.Fatalf("retainRuntimeOwnerInputRevision failed: retained=%v err=%v", retained, err)
+	}
+	inputRevPending := gated.CloneRaw()
+	inputRevPending.Facts.DefinitionFocuses[0].ImplementationWorkPolicy.InputRevisionProtocolRef = runtimecontract.RuntimeValidationInputRevisionProtocolV1
+	inputRevPending.Facts.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements[0].ImplementationWorkPolicy.InputRevisionProtocolRef = runtimecontract.RuntimeValidationInputRevisionProtocolV1
+	runtimeTestSealCurrentPolicies(&inputRevPending.Facts)
+	inputRevPending.SemanticPlanning.History = []runtimecontract.RuntimeSemanticPlanningGeneration{revSource.SemanticPlanning.History[0]}
+
+	if !RuntimeImplementationWorkPurposePending(inputRevPending) {
+		t.Fatal("pending InputRevision should unlock ImplementationWork on initial-proof-gated role")
+	}
+	inputRevReq, err := NextRuntimeImplementationWorkScopeRequest(inputRevPending)
+	if err != nil || inputRevReq == nil || inputRevReq.InputRevision == nil {
+		t.Fatalf("NextRuntimeImplementationWorkScopeRequest with pending InputRevision = (%+v, %v), want non-nil InputRevision", inputRevReq, err)
+	}
+
+	inFlight := inputRevPending.CloneRaw()
+	inFlight.ImplementationWork.Rounds = []runtimecontract.RuntimeImplementationWorkRound{{
+		CoverageWorkItemID: cwi,
+		ScopeRequest:       *inputRevReq,
+	}}
+	if !RuntimeImplementationWorkPurposePending(inFlight) {
+		t.Fatal("in-flight InputRevision round should keep RuntimeImplementationWorkPurposePending true")
+	}
+
+	completedInputRev := inFlight.CloneRaw()
+	completedInputRev.ImplementationWork.Rounds[0].CompletedReceiptSetHash = "receipt-set-1"
+	if pending, err := runtimecontract.PendingRuntimeValidationInputRevision(completedInputRev.SemanticPlanning, completedInputRev.ImplementationWork, cwi); err != nil || pending != nil {
+		t.Fatalf("completed InputRevision still pending: pending=%+v err=%v", pending, err)
+	}
+	if RuntimeImplementationWorkPurposePending(completedInputRev) {
+		t.Fatal("completed InputRevision round without Reopens should re-lock ordinary ImplementationWork back to terminal_proof")
+	}
+	if req, err := NextRuntimeImplementationWorkScopeRequest(completedInputRev); err != nil || req != nil {
+		t.Fatalf("completed InputRevision NextRuntimeImplementationWorkScopeRequest = (%+v, %v), want (nil, nil)", req, err)
 	}
 }

@@ -165,7 +165,7 @@ func buildAlignedSemanticFixtures(t *testing.T, wsID common.WorkspaceID, runID c
 		wCtx.WorkspaceID, wCtx.RunID, wCtx.Definition, wCtx.DefinitionSeed,
 		[]runtimecontract.RuntimeDefinitionFocus{focusWork, focusItem2}, wCtx.Activation.ExecutionContract,
 		[]runtimecontract.RuntimeOperationAdmissibility{fileCatalog},
-		runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeReq, Observation: &scope}, nil,
+		runtimecontract.RuntimeImplementationWorkScopePreview{Request: scopeReq, Observation: &scope}, nil, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)

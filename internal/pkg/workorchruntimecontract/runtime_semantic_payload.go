@@ -1035,7 +1035,7 @@ func RuntimeSemanticPlanJSONSchemaForRequest(manifest RuntimeSemanticPlanManifes
 				}
 				if work.EffectAvailable {
 					purposes = append(purposes, string(RuntimeImplementationWorkPurposeEffect))
-				} else {
+				} else if work.RepeatedStateExhausted() {
 					purposes = append(purposes, string(RuntimeImplementationWorkPurposeStalled))
 				}
 				purposes = append(purposes, string(RuntimeImplementationWorkPurposeInconclusive))

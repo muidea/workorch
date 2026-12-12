@@ -2066,7 +2066,7 @@ func validateRuntimeSemanticPlanDocumentAgainstValidatedManifestUncached(d Runti
 		if purposeWork.Scope.Request.InputRevision != nil && d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal {
 			return runtimeImplementationIntentViolation(cwiID, "$.implementationPurpose", RuntimeSemanticConstraintAllowedValue, string(d.ImplementationPurpose), nil, allowedPurposes, fmt.Errorf("rejected input requires a real bounded revision before fresh review"))
 		}
-		allowed := d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal || d.ImplementationPurpose == RuntimeImplementationWorkPurposeInconclusive || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled && !purposeWork.EffectAvailable) || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeEffect && purposeWork.EffectAvailable)
+		allowed := d.ImplementationPurpose == RuntimeImplementationWorkPurposeTerminal || d.ImplementationPurpose == RuntimeImplementationWorkPurposeInconclusive || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeStalled && !purposeWork.EffectAvailable && purposeWork.RepeatedStateExhausted()) || (d.ImplementationPurpose == RuntimeImplementationWorkPurposeEffect && purposeWork.EffectAvailable)
 		if d.PlanStep != RuntimeSemanticPlanStepCoverageOrder || !allowed {
 			if d.PlanStep != RuntimeSemanticPlanStepCoverageOrder {
 				return &RuntimeCandidatePayloadDiagnostic{Path: "$.planStep", Actual: string(d.PlanStep), Allowed: []string{string(RuntimeSemanticPlanStepCoverageOrder)}, Cause: fmt.Errorf("implementation purpose document exceeds sealed purpose vocabulary")}

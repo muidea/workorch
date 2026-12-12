@@ -29,13 +29,15 @@ type ManifestIdentity struct {
 	// ValidationFailureRepair is present only after a private SM-2 CWI reopen
 	// persisted the exact typed rejection and Profile convergence. It selects
 	// the shared repair-purpose compiler; it is never synthesized here.
-	ValidationFailureRepair       *runtimecontract.RuntimeValidationFailureRepairGenerationInput
-	InputReviewInformation        []runtimecontract.RuntimeValidationInputReviewInformation
-	ImplementationWorkInformation []runtimecontract.RuntimeImplementationWorkInformation
-	ImplementationIntent          *runtimecontract.RuntimeImplementationWorkIntentBinding
-	ImplementationWork            *runtimecontract.RuntimeImplementationWorkRound
-	ImplementationPurposePreview  *runtimecontract.RuntimeImplementationWorkScopePreview
-	ImplementationWorkRounds      []runtimecontract.RuntimeImplementationWorkRound
+	ValidationFailureRepair          *runtimecontract.RuntimeValidationFailureRepairGenerationInput
+	InputReviewInformation           []runtimecontract.RuntimeValidationInputReviewInformation
+	ImplementationWorkInformation    []runtimecontract.RuntimeImplementationWorkInformation
+	ImplementationIntent             *runtimecontract.RuntimeImplementationWorkIntentBinding
+	ImplementationWork               *runtimecontract.RuntimeImplementationWorkRound
+	ImplementationPurposePreview     *runtimecontract.RuntimeImplementationWorkScopePreview
+	ImplementationWorkRounds         []runtimecontract.RuntimeImplementationWorkRound
+	ImplementationWorkPurposeChoices []runtimecontract.RuntimeImplementationWorkPurposeChoice
+	ImplementationWorkReopens        []runtimecontract.RuntimeImplementationWorkReopen
 }
 
 // CompileManifest is the single focused-package entry for compiling a
@@ -72,7 +74,7 @@ func compileManifestBase(identity ManifestIdentity) (runtimecontract.RuntimeSema
 		if identity.ValidationFailureRepair != nil || identity.ImplementationWork != nil {
 			return runtimecontract.RuntimeSemanticPlanManifest{}, fmt.Errorf("implementation purpose choice cannot mix effect or exact repair")
 		}
-		return runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(identity.WorkspaceID, identity.RunID, identity.Definition, identity.DefinitionSeed, identity.DefinitionFocuses, identity.Execution, identity.Admissibilities, *identity.ImplementationPurposePreview, identity.ImplementationWorkRounds)
+		return runtimecontract.CompileRuntimeSemanticImplementationPurposeManifest(identity.WorkspaceID, identity.RunID, identity.Definition, identity.DefinitionSeed, identity.DefinitionFocuses, identity.Execution, identity.Admissibilities, *identity.ImplementationPurposePreview, identity.ImplementationWorkRounds, identity.ImplementationWorkPurposeChoices, identity.ImplementationWorkReopens)
 	}
 	if identity.ImplementationWork != nil {
 		if identity.ValidationFailureRepair != nil {

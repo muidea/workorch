@@ -97,8 +97,8 @@ func Fields(kind string) InputFields {
 		return InputFields{
 			Text:       "protocolRef inputRevisionProtocolRef ownerModuleId targetSelectorRef targetSelectorOwnerRef targetSelectorSubjectRef",
 			Boolean:    "requireFreshObservation requireFreshValidation protectValidationInputs",
-			Integer:    "maxRepeatedWorkStates maxTargetsPerRound",
-			StringList: "allowedTargetPolicies targetSelectorCandidateRefs prospectiveTargetAllOfConstraintRefs",
+			Integer:    "maxRepeatedWorkStates maxUnverifiedEffectRounds maxTargetsPerRound",
+			StringList: "allowedTargetPolicies targetSelectorCandidateRefs prospectiveTargetAllOfConstraintRefs initialTerminalProofEvidenceRoles",
 			Arrays:     map[string]string{"allowedOperations": "variant"},
 		}
 	case "capability":

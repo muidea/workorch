@@ -334,7 +334,7 @@ func TestChangeReviewCompactsAndValidatesExcludedReviewSnapshots(t *testing.T) {
 		ctx.Activation.ExecutionContract,
 		[]rc.RuntimeOperationAdmissibility{fileCatalog, shellCatalog},
 		rc.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &scope},
-		[]rc.RuntimeImplementationWorkRound{priorRound},
+		[]rc.RuntimeImplementationWorkRound{priorRound}, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -656,7 +656,7 @@ func TestMultiRoundLargeFileCompactsPreviousRoundBeforeAndBaselineWithExactSegme
 	}
 	manifest, err := rc.CompileRuntimeSemanticImplementationPurposeManifest(
 		ctx.WorkspaceID, ctx.RunID, ctx.Definition, ctx.DefinitionSeed, []rc.RuntimeDefinitionFocus{focus}, ctx.Activation.ExecutionContract,
-		[]rc.RuntimeOperationAdmissibility{fileCatalog, shellCatalog}, rc.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &currentScope}, []rc.RuntimeImplementationWorkRound{priorRound1, priorRound},
+		[]rc.RuntimeOperationAdmissibility{fileCatalog, shellCatalog}, rc.RuntimeImplementationWorkScopePreview{Request: scopeRequest, Observation: &currentScope}, []rc.RuntimeImplementationWorkRound{priorRound1, priorRound}, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)

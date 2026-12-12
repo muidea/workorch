@@ -120,3 +120,24 @@ func TestProfileRejectsRetiredInputRevisionAllowance(t *testing.T) {
 		t.Fatal("retired execution configuration accepted")
 	}
 }
+
+func TestImplementationWorkPolicyDecodesAndValidatesCheckpointAndInitialRoles(t *testing.T) {
+	valid := map[string]any{
+		"maxUnverifiedEffectRounds":         3,
+		"initialTerminalProofEvidenceRoles": []any{"template_closeout"},
+	}
+	if err := ValidateObject(valid, "implementationWork", "test"); err != nil {
+		t.Fatalf("valid checkpoint/initial roles rejected: %v", err)
+	}
+	decoded := ImplementationWorkPolicy(map[string]any{"implementationWorkPolicy": valid})
+	if decoded == nil || decoded.MaxUnverifiedEffectRounds != 3 ||
+		len(decoded.InitialTerminalProofEvidenceRoles) != 1 || decoded.InitialTerminalProofEvidenceRoles[0] != "template_closeout" {
+		t.Fatalf("unexpected decoded implementationWorkPolicy: %+v", decoded)
+	}
+	if err := ValidateObject(map[string]any{"maxUnverifiedEffectRounds": 3.5}, "implementationWork", "test"); err == nil {
+		t.Fatal("float maxUnverifiedEffectRounds accepted")
+	}
+	if err := ValidateObject(map[string]any{"initialTerminalProofEvidenceRoles": []any{""}}, "implementationWork", "test"); err == nil {
+		t.Fatal("blank initialTerminalProofEvidenceRoles accepted")
+	}
+}

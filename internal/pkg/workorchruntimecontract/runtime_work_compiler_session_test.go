@@ -45,12 +45,12 @@ func (in workCompilerSessionInput) compile(purpose, reference bool, session *run
 	if purpose {
 		preview := RuntimeImplementationWorkScopePreview{Request: in.Round.ScopeRequest, Observation: in.Round.ScopeObservation}
 		if reference {
-			return referenceWorkPurposeCompiler(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior)
+			return referenceWorkPurposeCompiler(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior, nil, nil)
 		}
 		if session != nil {
-			return compileRuntimeWorkPurposeInSession(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior, session)
+			return compileRuntimeWorkPurposeInSession(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior, nil, nil, session)
 		}
-		return CompileRuntimeSemanticImplementationPurposeManifest(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior)
+		return CompileRuntimeSemanticImplementationPurposeManifest(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, preview, in.Prior, nil, nil)
 	}
 	if reference {
 		return referenceWorkManifestCompiler(s.WorkspaceID, s.RunID, in.Definition, s.Seed, s.Focuses, in.Execution, in.Catalogs, in.Round)

@@ -128,6 +128,8 @@ type RuntimeImplementationWorkPolicy struct {
 	TargetSelectorCandidateRefs          []string                       `json:"targetSelectorCandidateRefs"`
 	ProspectiveTargetAllOfConstraintRefs []string                       `json:"prospectiveTargetAllOfConstraintRefs"`
 	MaxRepeatedWorkStates                int                            `json:"maxRepeatedWorkStates"`
+	MaxUnverifiedEffectRounds            int                            `json:"maxUnverifiedEffectRounds,omitempty"`
+	InitialTerminalProofEvidenceRoles    []string                       `json:"initialTerminalProofEvidenceRoles,omitempty"`
 	MaxTargetsPerRound                   int                            `json:"maxTargetsPerRound"`
 	RequireFreshObservation              bool                           `json:"requireFreshObservation"`
 	RequireFreshValidation               bool                           `json:"requireFreshValidation"`
@@ -150,6 +152,7 @@ func (p RuntimeImplementationWorkPolicy) Clone() RuntimeImplementationWorkPolicy
 	p.AllowedTargetPolicies = slices.Clone(p.AllowedTargetPolicies)
 	p.TargetSelectorCandidateRefs = slices.Clone(p.TargetSelectorCandidateRefs)
 	p.ProspectiveTargetAllOfConstraintRefs = slices.Clone(p.ProspectiveTargetAllOfConstraintRefs)
+	p.InitialTerminalProofEvidenceRoles = slices.Clone(p.InitialTerminalProofEvidenceRoles)
 	return p
 }
 
@@ -184,7 +187,7 @@ func (p RuntimeImplementationWorkPolicy) Normalized() RuntimeImplementationWorkP
 		p.AllowedTargetPolicies[i] = RuntimeOperationTargetPolicy(strings.TrimSpace(string(p.AllowedTargetPolicies[i])))
 	}
 	slices.Sort(p.AllowedTargetPolicies)
-	for _, refs := range [][]string{p.TargetSelectorCandidateRefs, p.ProspectiveTargetAllOfConstraintRefs} {
+	for _, refs := range [][]string{p.TargetSelectorCandidateRefs, p.ProspectiveTargetAllOfConstraintRefs, p.InitialTerminalProofEvidenceRoles} {
 		for i := range refs {
 			refs[i] = strings.TrimSpace(refs[i])
 		}
@@ -194,6 +197,7 @@ func (p RuntimeImplementationWorkPolicy) Normalized() RuntimeImplementationWorkP
 	p.AllowedTargetPolicies = nilIfEmpty(p.AllowedTargetPolicies)
 	p.TargetSelectorCandidateRefs = nilIfEmpty(p.TargetSelectorCandidateRefs)
 	p.ProspectiveTargetAllOfConstraintRefs = nilIfEmpty(p.ProspectiveTargetAllOfConstraintRefs)
+	p.InitialTerminalProofEvidenceRoles = nilIfEmpty(p.InitialTerminalProofEvidenceRoles)
 	return p
 }
 
@@ -217,6 +221,9 @@ func (p RuntimeImplementationWorkPolicy) Validate() error {
 	if p.MaxRepeatedWorkStates < 1 || p.MaxRepeatedWorkStates > 8 ||
 		p.MaxTargetsPerRound < 1 || p.MaxTargetsPerRound > MaxRuntimeImplementationWorkTargets {
 		return fmt.Errorf("implementation work requires a repeated-state guard and per-transaction targets in 1..8")
+	}
+	if p.MaxUnverifiedEffectRounds < 0 || p.MaxUnverifiedEffectRounds > 8 {
+		return fmt.Errorf("implementation work unverified-effect checkpoint must be in 0..8")
 	}
 	if !p.RequireFreshObservation || !p.RequireFreshValidation || !p.ProtectValidationInputs {
 		return fmt.Errorf("implementation work requires fresh observation, fresh validation and validation-input protection")
@@ -259,7 +266,7 @@ func (p RuntimeImplementationWorkPolicy) Validate() error {
 			return fmt.Errorf("implementation work has unsupported target policy %q", policy)
 		}
 	}
-	for _, refs := range [][]string{p.TargetSelectorCandidateRefs, p.ProspectiveTargetAllOfConstraintRefs} {
+	for _, refs := range [][]string{p.TargetSelectorCandidateRefs, p.ProspectiveTargetAllOfConstraintRefs, p.InitialTerminalProofEvidenceRoles} {
 		if len(refs) > 8 {
 			return fmt.Errorf("implementation work declaration exceeds 8 scope refs")
 		}

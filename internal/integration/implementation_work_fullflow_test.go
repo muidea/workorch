@@ -357,6 +357,7 @@ func implementationWorkFullflowDeclareProject(t *testing.T, client *http.Client,
 		r := value.(map[string]any)
 		if exhaustWork && r["scope"] == "dodItem" && r["implementationWorkPolicy"] != nil {
 			r["implementationWorkPolicy"].(map[string]any)["maxRepeatedWorkStates"] = 2
+			r["implementationWorkPolicy"].(map[string]any)["maxUnverifiedEffectRounds"] = 5
 		}
 		policy = policy || (r["scope"] == "dodItem" && r["implementationWorkPolicy"] != nil)
 	}

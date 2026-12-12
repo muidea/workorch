@@ -1032,6 +1032,10 @@
                   "new-target-requires-owner-selector"
                 ],
                 "maxRepeatedWorkStates": 2,
+                "maxUnverifiedEffectRounds": 3,
+                "initialTerminalProofEvidenceRoles": [
+                  "template_closeout"
+                ],
                 "inputRevisionProtocolRef": "validation/input-revision/v1",
                 "maxTargetsPerRound": 4,
                 "requireFreshObservation": true,

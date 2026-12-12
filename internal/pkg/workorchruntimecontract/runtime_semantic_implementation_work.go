@@ -14,18 +14,20 @@ import (
 // resource-owner observation, not the terminal TargetSelection projection.
 type RuntimeSemanticImplementationWork struct {
 	// PurposeChoiceOnly 的 vocabulary 不授 effect，接受 order intent 后另行编译工作/终验。
-	SelectedDependencyTargetRefs []string `json:",omitempty"`
-	PurposeChoiceOnly            bool
-	EffectAvailable              bool
-	RepeatedWorkStates           int
-	RoundHash                    string
-	Ordinal                      int
-	PrecedingReceiptSetHash      string
-	PolicyHash                   string
-	Scope                        RuntimeImplementationWorkScopeObservation
-	MutationInputCatalogs        []RuntimeOperationAdmissibility
-	ExcludedTargetRefs           []string
-	PreviousRound                *RuntimeImplementationRoundReviewSource
+	SelectedDependencyTargetRefs       []string `json:",omitempty"`
+	PurposeChoiceOnly                  bool
+	EffectAvailable                    bool
+	RepeatedWorkStates                 int
+	UnverifiedEffectRounds             int  `json:"unverifiedEffectRounds,omitempty"`
+	UnverifiedEffectCheckpointRequired bool `json:"unverifiedEffectCheckpointRequired,omitempty"`
+	RoundHash                          string
+	Ordinal                            int
+	PrecedingReceiptSetHash            string
+	PolicyHash                         string
+	Scope                              RuntimeImplementationWorkScopeObservation
+	MutationInputCatalogs              []RuntimeOperationAdmissibility
+	ExcludedTargetRefs                 []string
+	PreviousRound                      *RuntimeImplementationRoundReviewSource
 }
 
 func (w RuntimeSemanticImplementationWork) Clone() RuntimeSemanticImplementationWork {
@@ -39,6 +41,10 @@ func (w RuntimeSemanticImplementationWork) Clone() RuntimeSemanticImplementation
 
 func StableRuntimeSemanticImplementationWorkHash(w RuntimeSemanticImplementationWork) string {
 	return implementationWorkRawHash("semantic-implementation-work:", w)
+}
+
+func (w RuntimeSemanticImplementationWork) RepeatedStateExhausted() bool {
+	return w.RepeatedWorkStates >= w.Scope.Request.Policy.MaxRepeatedWorkStates
 }
 
 func (w RuntimeSemanticImplementationWork) Validate() error {
@@ -70,11 +76,21 @@ func (w RuntimeSemanticImplementationWork) validateInSemanticSession(session *ru
 	if w.RepeatedWorkStates < 0 || w.RepeatedWorkStates >= w.Ordinal {
 		return fmt.Errorf("semantic work repetition count exceeds original preceding rounds")
 	}
+	if w.UnverifiedEffectRounds < 0 {
+		return fmt.Errorf("semantic work unverified effect count must be nonnegative")
+	}
 	if w.PurposeChoiceOnly {
-		if w.EffectAvailable != (w.RepeatedWorkStates < w.Scope.Request.Policy.MaxRepeatedWorkStates) {
-			return fmt.Errorf("semantic purpose vocabulary must reflect the original repeated-state guard")
+		if (w.Scope.Request.InputRevision != nil || w.Scope.Request.Policy.MaxUnverifiedEffectRounds == 0) && (w.UnverifiedEffectRounds != 0 || w.UnverifiedEffectCheckpointRequired) {
+			return fmt.Errorf("purpose choice cannot carry an ordinary unverified-effect checkpoint when input revision is active or checkpoint is disabled")
 		}
-	} else if w.EffectAvailable || w.RepeatedWorkStates != 0 {
+		expectedCheckpoint := w.Scope.Request.InputRevision == nil && w.Scope.Request.Policy.MaxUnverifiedEffectRounds > 0 && w.UnverifiedEffectRounds >= w.Scope.Request.Policy.MaxUnverifiedEffectRounds
+		if w.UnverifiedEffectCheckpointRequired != expectedCheckpoint {
+			return fmt.Errorf("semantic purpose vocabulary must reflect the original unverified-effect checkpoint")
+		}
+		if w.EffectAvailable != (w.RepeatedWorkStates < w.Scope.Request.Policy.MaxRepeatedWorkStates && !w.UnverifiedEffectCheckpointRequired) {
+			return fmt.Errorf("semantic purpose vocabulary must reflect the original repeated-state and unverified-effect guards")
+		}
+	} else if w.EffectAvailable || w.RepeatedWorkStates != 0 || w.UnverifiedEffectRounds != 0 || w.UnverifiedEffectCheckpointRequired {
 		return fmt.Errorf("working semantic purpose cannot carry a purpose-choice availability arm")
 	}
 	if !implementationWorkExactRef(w.RoundHash) || w.PolicyHash != StableRuntimeImplementationWorkPolicyHash(w.Scope.Request.Policy) || w.Ordinal < 1 || (w.Ordinal == 1) != (w.PrecedingReceiptSetHash == "") {
@@ -209,12 +225,12 @@ func compileRuntimeWorkManifestInSession(workspace common.WorkspaceID, run commo
 }
 
 // CompileRuntimeSemanticImplementationPurposeManifest 复用原 semantic 请求合同与预算。
-// Preview 不是 effect round；累计 ordinal 不关闭合法后继工作，重复状态保护不授终验 credit。
-func CompileRuntimeSemanticImplementationPurposeManifest(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound) (RuntimeSemanticPlanManifest, error) {
-	return compileRuntimeWorkPurposeInSession(workspace, run, definition, seed, focuses, execution, catalogs, preview, rounds, newRuntimeSemanticValidationSession())
+// Preview 不是 effect round；累计 ordinal 不关闭合法后继工作，重复状态保护与阶段验证检查点均不授终验 credit。
+func CompileRuntimeSemanticImplementationPurposeManifest(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound, choices []RuntimeImplementationWorkPurposeChoice, reopens []RuntimeImplementationWorkReopen) (RuntimeSemanticPlanManifest, error) {
+	return compileRuntimeWorkPurposeInSession(workspace, run, definition, seed, focuses, execution, catalogs, preview, rounds, choices, reopens, newRuntimeSemanticValidationSession())
 }
 
-func compileRuntimeWorkPurposeInSession(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound, session *runtimeSemanticValidationSession) (RuntimeSemanticPlanManifest, error) {
+func compileRuntimeWorkPurposeInSession(workspace common.WorkspaceID, run common.RunID, definition RuntimeDefinitionContext, seed RuntimeDefinitionSeed, focuses []RuntimeDefinitionFocus, execution RuntimeExecutionContract, catalogs []RuntimeOperationAdmissibility, preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound, choices []RuntimeImplementationWorkPurposeChoice, reopens []RuntimeImplementationWorkReopen, session *runtimeSemanticValidationSession) (RuntimeSemanticPlanManifest, error) {
 	if preview.Observation == nil {
 		return RuntimeSemanticPlanManifest{}, fmt.Errorf("implementation purpose requires complete fresh scope preview")
 	}
@@ -243,7 +259,9 @@ func compileRuntimeWorkPurposeInSession(workspace common.WorkspaceID, run common
 	}
 	work := manifest.ProofObligations[0].ImplementationWork
 	work.RepeatedWorkStates = RuntimeImplementationRepeatedWorkStates(preview, rounds)
-	work.PurposeChoiceOnly, work.EffectAvailable = true, work.RepeatedWorkStates < preview.Request.Policy.MaxRepeatedWorkStates
+	work.UnverifiedEffectRounds = RuntimeImplementationUnverifiedEffectRounds(preview, rounds, choices, reopens)
+	work.UnverifiedEffectCheckpointRequired = preview.Request.InputRevision == nil && preview.Request.Policy.MaxUnverifiedEffectRounds > 0 && work.UnverifiedEffectRounds >= preview.Request.Policy.MaxUnverifiedEffectRounds
+	work.PurposeChoiceOnly, work.EffectAvailable = true, work.RepeatedWorkStates < preview.Request.Policy.MaxRepeatedWorkStates && !work.UnverifiedEffectCheckpointRequired
 	work.Ordinal, work.PrecedingReceiptSetHash = ordinal, preceding
 	work.PreviousRound = previous
 	work.RoundHash = implementationWorkRawHash("implementation-purpose-preview:", preview)

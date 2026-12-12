@@ -28,6 +28,13 @@ func TestDefaultImplementationWorkIsProfileScopedAndDoesNotRequireArtificialRoun
 				if template.ID != "software-dev" || requirement.ID != "*" || requirement.Scope != "dodItem" {
 					t.Fatal("software implementation authority leaked to another task or proof purpose")
 				}
+				if requirement.ImplementationWorkPolicy.MaxUnverifiedEffectRounds != 3 {
+					t.Fatalf("software-dev MaxUnverifiedEffectRounds = %d, want 3", requirement.ImplementationWorkPolicy.MaxUnverifiedEffectRounds)
+				}
+				if len(requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles) != 1 ||
+					requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles[0] != "template_closeout" {
+					t.Fatalf("software-dev InitialTerminalProofEvidenceRoles = %v, want [template_closeout]", requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles)
+				}
 				if err := runtimecontract.ValidateRuntimeImplementationWorkAvailability([]runtimecontract.RuntimeProfileContract{profile}); err != nil {
 					t.Fatal(err)
 				}

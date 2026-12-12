@@ -16128,6 +16128,11 @@ func genCloneRuntimeImplementationWorkPolicy(in RuntimeImplementationWorkPolicy)
 		copy(s0, in.ProspectiveTargetAllOfConstraintRefs)
 		out.ProspectiveTargetAllOfConstraintRefs = s0
 	}
+	if in.InitialTerminalProofEvidenceRoles != nil {
+		s0 := make([]string, len(in.InitialTerminalProofEvidenceRoles))
+		copy(s0, in.InitialTerminalProofEvidenceRoles)
+		out.InitialTerminalProofEvidenceRoles = s0
+	}
 	return out
 }
 
@@ -16179,6 +16184,12 @@ func genEqualRuntimeImplementationWorkPolicy(a, b RuntimeImplementationWorkPolic
 		return false
 	}
 	if !(a.MaxRepeatedWorkStates == b.MaxRepeatedWorkStates) {
+		return false
+	}
+	if !(a.MaxUnverifiedEffectRounds == b.MaxUnverifiedEffectRounds) {
+		return false
+	}
+	if !(genEqualComparableSlice[string](a.InitialTerminalProofEvidenceRoles, b.InitialTerminalProofEvidenceRoles)) {
 		return false
 	}
 	if !(a.MaxTargetsPerRound == b.MaxTargetsPerRound) {
@@ -16241,6 +16252,16 @@ func genWriteHashRuntimeImplementationWorkPolicy(h hash.Hash, v RuntimeImplement
 		}
 	}
 	genHashInt64(h, int64(v.MaxRepeatedWorkStates))
+	genHashInt64(h, int64(v.MaxUnverifiedEffectRounds))
+	if v.InitialTerminalProofEvidenceRoles == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.InitialTerminalProofEvidenceRoles)))
+		for i0 := range v.InitialTerminalProofEvidenceRoles {
+			genHashString(h, string(v.InitialTerminalProofEvidenceRoles[i0]))
+		}
+	}
 	genHashInt64(h, int64(v.MaxTargetsPerRound))
 	if v.RequireFreshObservation {
 		_, _ = h.Write([]byte{1})
@@ -25366,6 +25387,12 @@ func genEqualRuntimeSemanticImplementationWork(a, b RuntimeSemanticImplementatio
 	if !(a.RepeatedWorkStates == b.RepeatedWorkStates) {
 		return false
 	}
+	if !(a.UnverifiedEffectRounds == b.UnverifiedEffectRounds) {
+		return false
+	}
+	if !(a.UnverifiedEffectCheckpointRequired == b.UnverifiedEffectCheckpointRequired) {
+		return false
+	}
 	if !(a.RoundHash == b.RoundHash) {
 		return false
 	}
@@ -25427,6 +25454,12 @@ func genWriteHashRuntimeSemanticImplementationWork(h hash.Hash, v RuntimeSemanti
 		_, _ = h.Write([]byte{0})
 	}
 	genHashInt64(h, int64(v.RepeatedWorkStates))
+	genHashInt64(h, int64(v.UnverifiedEffectRounds))
+	if v.UnverifiedEffectCheckpointRequired {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
 	genHashString(h, string(v.RoundHash))
 	genHashInt64(h, int64(v.Ordinal))
 	genHashString(h, string(v.PrecedingReceiptSetHash))
