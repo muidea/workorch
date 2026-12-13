@@ -154,9 +154,10 @@ func validateRuntimeImplementationIntent(i *RuntimeImplementationIntent, w *Runt
 // Work context is a projection, not another completion ledger. PriorRounds is
 // complete for this CWI, independently of the general execution history. Original goals/criteria remain in C1/C3.
 type RuntimeSemanticWorkContext struct {
-	Content     *RuntimeImplementationWorkContent `json:"content"`
-	PriorRounds []RuntimeSemanticWorkRound        `json:"priorRounds"`
-	Intent      *RuntimeImplementationIntent      `json:"intent,omitempty"`
+	Content                   *RuntimeImplementationWorkContent `json:"content"`
+	PriorRounds               []RuntimeSemanticWorkRound        `json:"priorRounds"`
+	RepeatedWorkPriorOrdinals []int                             `json:"repeatedWorkPriorOrdinals,omitempty"`
+	Intent                    *RuntimeImplementationIntent      `json:"intent,omitempty"`
 }
 type RuntimeSemanticWorkRound struct {
 	Ordinal        int                          `json:"ordinal"`
@@ -183,6 +184,7 @@ func (c *RuntimeSemanticWorkContext) Clone() *RuntimeSemanticWorkContext {
 	v.Content = c.Content.Clone()
 	v.Intent = c.Intent.Clone()
 	v.PriorRounds = slices.Clone(c.PriorRounds)
+	v.RepeatedWorkPriorOrdinals = slices.Clone(c.RepeatedWorkPriorOrdinals)
 	for i := range v.PriorRounds {
 		v.PriorRounds[i].Intent = c.PriorRounds[i].Intent.Clone()
 		v.PriorRounds[i].Targets = slices.Clone(c.PriorRounds[i].Targets)
@@ -235,6 +237,18 @@ func (c *RuntimeSemanticWorkContext) Validate(m RuntimeSemanticPlanManifest) err
 			if t.OperationID == "" || len(t.TargetRefs) == 0 || t.ReceiptRef == "" || t.ReceiptHash == "" {
 				return fmt.Errorf("semantic work context lacks trusted target receipt")
 			}
+		}
+	}
+	if len(c.RepeatedWorkPriorOrdinals) > 0 {
+		if !work.PurposeChoiceOnly || work.RepeatedWorkStates <= 0 || len(c.RepeatedWorkPriorOrdinals) > work.RepeatedWorkStates {
+			return fmt.Errorf("semantic work repeated prior ordinals exceed repeated work state count")
+		}
+		prevOrdinal := 0
+		for _, ord := range c.RepeatedWorkPriorOrdinals {
+			if ord <= prevOrdinal || ord >= work.Ordinal {
+				return fmt.Errorf("semantic work repeated prior ordinals must be strictly ascending within prior rounds")
+			}
+			prevOrdinal = ord
 		}
 	}
 	return nil

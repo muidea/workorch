@@ -1977,7 +1977,7 @@ removed from the original requirement review. The next selected work unit may ad
 The purpose grammar separates observations from permission to work. There is no cumulative work-round allowance.
 `MaxRepeatedWorkStates` bounds visits to the same complete original-CWI resource state, independently of ordinal.
 The compiler derives `RepeatedWorkStates` from completed original rounds and full target bytes, ignoring request IDs,
-mtime/tree revisions and model explanations; fresh-load independently recompiles it from prior collective receipts.
+mtime/tree revisions and model explanations; fresh-load independently recompiles it from prior collective receipts. Matching prior round ordinals (`RepeatedWorkPriorOrdinals`) are derived by `SemanticWorkContext` into `C3.workContext` without altering `RuntimeSemanticPlanManifest` hashes or C0-C2 prefixes.
 Different actual contents do not consume that repeated-state guard. It detects physical state cycles, not arbitrary
 semantic wheel-spinning through different states; original provider/token/capability budgets remain mandatory.
 `implementation_effect` reserves one bounded transaction. Its proof batch may combine independently feasible
@@ -1993,7 +1993,7 @@ membership, exclusions and prospective policy determine candidate eligibility. A
 those facts is rejected at semantic admission and follows the existing single bounded correction, preserving its manifest,
 stable prefix and original rejection lineage. When `implementation_inconclusive` carries `uncertainty.kind == semantic_information_missing`
 within the per-`(Run, CWI)` budget (`MaxImplementationWorkInformationResolutionsPerCWI = 2`, monotonic across workspace manifest changes),
-SM-2 raises `FailureClassGovernanceDependency` (`RequestedAction: "provide_implementation_work_facts"`) to pause in `need_governance` /
+SM-2 raises `FailureClassGovernanceDependency` (`RequestedAction: "provide_implementation_work_facts"`, carrying deterministic owner-observed `stage`/`completedRounds`/`distinctStates`/`repeatedStates` facts alongside targets and question) to pause in `need_governance` /
 SM-1 `blocked_on_decision` while keeping `SemanticPlanning` in `coverage_order_accepted` and `ScopePreview` intact; `Outcome == continue`
 retires that semantic generation under `implementation_work_information` (`ImplementationWorkResolutionID`), clears `ScopePreview` and `Failure`
 so fresh scope observation runs, and injects the resolved `RuntimeImplementationWorkInformation` strictly into C3 of subsequent manifests for

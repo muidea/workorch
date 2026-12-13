@@ -23,6 +23,7 @@ func SemanticWorkContext(a RuntimeAggregate, m contract.RuntimeSemanticPlanManif
 		return nil, fmt.Errorf("semantic work source differs from original scope")
 	}
 	ret := &contract.RuntimeSemanticWorkContext{Content: work.Scope.Content.Clone()}
+	var priorRounds []contract.RuntimeImplementationWorkRound
 	for _, r := range a.ImplementationWork.Rounds {
 		if r.CoverageWorkItemID != work.Scope.Request.CoverageWorkItemID || r.Ordinal >= work.Ordinal {
 			continue
@@ -30,6 +31,7 @@ func SemanticWorkContext(a RuntimeAggregate, m contract.RuntimeSemanticPlanManif
 		if r.CompletedReceiptSetHash == "" {
 			return nil, fmt.Errorf("semantic work prior round is incomplete")
 		}
+		priorRounds = append(priorRounds, r)
 		round := contract.RuntimeSemanticWorkRound{Ordinal: r.Ordinal, DispatchID: r.DispatchID, ReceiptSetHash: r.CompletedReceiptSetHash}
 		intent, err := contract.ResolveRuntimeImplementationWorkIntent(r, a.SemanticPlanning)
 		if err != nil {
@@ -51,6 +53,13 @@ func SemanticWorkContext(a RuntimeAggregate, m contract.RuntimeSemanticPlanManif
 			}
 		}
 		ret.PriorRounds = append(ret.PriorRounds, round)
+	}
+	if work.PurposeChoiceOnly && work.RepeatedWorkStates > 0 {
+		preview := contract.RuntimeImplementationWorkScopePreview{
+			Request:     work.Scope.Request,
+			Observation: &work.Scope,
+		}
+		ret.RepeatedWorkPriorOrdinals = contract.RuntimeImplementationRepeatedWorkOrdinals(preview, priorRounds)
 	}
 	if !work.PurposeChoiceOnly {
 		matches := 0

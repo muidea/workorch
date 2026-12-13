@@ -267,6 +267,35 @@ func %s(t *testing.T) {
 		t.Fatalf("expected native source violation diagnostic, got: %+v", d)
 	}
 
+	emptyDir := t.TempDir()
+	writeNativeStructureSource(t, emptyDir, target, fmt.Sprintf(`package checks
+import myos "os"
+import "testing"
+func %s(t *testing.T) {
+	myos.Exit(0)
+}
+`, checks[0].NativeCheckRef))
+	exitStage := shellProjectStageFact{
+		ID: "reviewed-cwi-behavior", ExitCode: 0, Started: true,
+		Stdout: shellProjectRawFact{Complete: true}, Stderr: shellProjectRawFact{Complete: true},
+		FailureCode: "validation_project_test_empty",
+	}
+	exitReq := request
+	exitReq.WorkspaceDeliverableDirectory = emptyDir
+	exitDiag := shellStage3InputContractViolationDiagnostic(exitReq, exitStage, emptyDir)
+	if exitDiag == nil || len(exitDiag.FailureLocations) < 2 {
+		t.Fatalf("expected FuncDecl + os.Exit FailureLocations on validation_project_test_empty, got: %+v", exitDiag)
+	}
+	foundExitLoc := false
+	for _, loc := range exitDiag.FailureLocations {
+		if loc.Line == 5 && strings.Contains(loc.Message, "os.Exit") {
+			foundExitLoc = true
+		}
+	}
+	if !foundExitLoc {
+		t.Fatalf("missing line-5 os.Exit location in %+v", exitDiag.FailureLocations)
+	}
+
 	// Host/infra/truncation/timeout/sourceErr conditions must remain nil (fail-closed).
 	for name, mutate := range map[string]func(*shellProjectStageFact){
 		"timed_out":                 func(s *shellProjectStageFact) { s.TimedOut = true },

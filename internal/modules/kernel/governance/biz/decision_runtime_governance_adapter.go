@@ -13,6 +13,7 @@ import (
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -43,10 +44,18 @@ func (m *Biz) handleRuntimeGovernanceRequest(event magicevent.Event, result magi
 		}
 		failureClass = runtimecontract.RuntimeValidationInputReviewFailureClass
 	}
+	var contextFields []workorcheventpayload.Field
+	if subjectRef := strings.TrimSpace(command.Dependency.SubjectRef); subjectRef != "" {
+		contextFields = append(contextFields, workorcheventpayload.StringField("subjectRef", subjectRef))
+	}
+	if requestedAction := strings.TrimSpace(command.Dependency.RequestedAction); requestedAction != "" {
+		contextFields = append(contextFields, workorcheventpayload.StringField("requestedAction", requestedAction))
+	}
 	ticket, _, err := m.decisionService.EnsureTicketAndReturn(ctx, governancecontracts.CreateTicketCommand{
 		TicketID: command.TicketID, WorkspaceID: command.WorkspaceID, RunID: command.RunID,
 		StepID: common.StepID("runtime/" + command.DispatchID), Reason: command.Dependency.Reason,
 		DecisionKind: "runtime_governance", Question: command.Dependency.Reason,
+		Context:      workorcheventpayload.New(contextFields...),
 		FailureClass: failureClass, FailureSignature: command.Dependency.Kind + ":" + command.Dependency.SubjectRef,
 		AllowedRecoveryActions: []string{command.ContinueResolutionType, command.FailResolutionType},
 	})

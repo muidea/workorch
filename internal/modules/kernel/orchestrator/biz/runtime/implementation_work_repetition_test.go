@@ -42,6 +42,24 @@ func TestImplementationRepeatedStateGuardUsesRealEffectsAcrossReload(t *testing.
 		a = refreshImplementationHistoryTestOwners(t, owner, a)
 	}
 	before := a.CloneRaw()
+	// Verify SemanticWorkContext exposes RepeatedWorkPriorOrdinals on repeated states without mutating Manifest.Hash.
+	for _, g := range before.SemanticPlanning.AllHistory() {
+		if g.Reason == rc.RuntimeSemanticPlanningRetirementImplementationPurpose &&
+			g.Snapshot.Manifest != nil &&
+			len(g.Snapshot.Manifest.ProofObligations) == 1 &&
+			g.Snapshot.Manifest.ProofObligations[0].ImplementationWork != nil &&
+			g.Snapshot.Manifest.ProofObligations[0].ImplementationWork.RepeatedWorkStates > 0 {
+			checkAgg := before.CloneRaw()
+			checkAgg.SemanticPlanning.Manifest = g.Snapshot.Manifest
+			workCtx, ctxErr := SemanticWorkContext(checkAgg, *g.Snapshot.Manifest)
+			if ctxErr != nil {
+				t.Fatalf("SemanticWorkContext on repeated round failed: %v", ctxErr)
+			}
+			if len(workCtx.RepeatedWorkPriorOrdinals) != g.Snapshot.Manifest.ProofObligations[0].ImplementationWork.RepeatedWorkStates {
+				t.Fatalf("SemanticWorkContext.RepeatedWorkPriorOrdinals = %v, want len %d", workCtx.RepeatedWorkPriorOrdinals, g.Snapshot.Manifest.ProofObligations[0].ImplementationWork.RepeatedWorkStates)
+			}
+		}
+	}
 	failed := implementationWorkPrivatePipeline(t, rc.RuntimeImplementationWorkPurposeStalled, []string{"target.txt"}, owner)
 	if len(failed.ImplementationWork.Rounds) != 4 || failed.Facts.Failure == nil || failed.Facts.Failure.Code != "implementation_work_repeated_state_exhausted" || failed.Facts.Failure.Class != rc.FailureClassNoProgressExhausted {
 		t.Fatal("cycle did not stop before extra effect", failed.Facts.Failure)

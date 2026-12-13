@@ -249,3 +249,69 @@ func TestProjectNeighborMethodMaintenanceAllowsAbsentCurrentSubjectPackage(t *te
 		})
 	}
 }
+
+func TestValidationInputRejectsBypassDirectivesAndProcessExit(t *testing.T) {
+	recipe, r, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	checks, ok := shellValidationCheckAttestations(recipe, r)
+	if !ok {
+		t.Fatal("mapping")
+	}
+	target := shellValidationNativeCheckTargetRef(r, checks...)
+
+	baseChecksBody := func(extraImport, fnBody, comment string) string {
+		var b strings.Builder
+		b.WriteString("package checks\n")
+		if comment != "" {
+			b.WriteString(comment + "\n")
+		}
+		b.WriteString("import (\n\t\"testing\"\n")
+		if extraImport != "" {
+			b.WriteString("\t" + extraImport + "\n")
+		}
+		b.WriteString(")\n")
+		for i, c := range checks {
+			if i == 0 && fnBody != "" {
+				b.WriteString("func " + c.NativeCheckRef + "(t *testing.T) { " + fnBody + " }\n")
+			} else {
+				b.WriteString("func " + c.NativeCheckRef + "(t *testing.T) { t.Fatal(\"required\") }\n")
+			}
+		}
+		return b.String()
+	}
+
+	// Positive control: ordinary comment mentioning "exit status" and normal assertions pass.
+	rootOK := t.TempDir()
+	writeNativeStructureSource(t, rootOK, "go.mod", "module fixture\ngo 1.26\n")
+	writeNativeStructureSource(t, rootOK, target, baseChecksBody("", "t.Fatal(\"check failed\")", "// verify exit status cleanly"))
+	if got := inspectShellNativeValidationChecks(rootOK, []string{"go.mod", target}, checks); got.Code != "" {
+		t.Fatalf("ordinary validation input rejected: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		extraImport string
+		fnBody      string
+		comment     string
+	}{
+		{name: "os_exit", extraImport: `"os"`, fnBody: "os.Exit(0)"},
+		{name: "aliased_os_exit", extraImport: `myos "os"`, fnBody: "myos.Exit(0)"},
+		{name: "func_value_os_exit", extraImport: `"os"`, fnBody: "fn := os.Exit; fn(0)"},
+		{name: "dot_import_os_exit", extraImport: `. "os"`, fnBody: "Exit(0)"},
+		{name: "syscall_exit", extraImport: `"syscall"`, fnBody: "syscall.Exit(0)"},
+		{name: "nolint_line", comment: "//nolint:errcheck"},
+		{name: "nolint_spaced", comment: "// nolint"},
+		{name: "nosec_line", comment: "// #nosec G304"},
+		{name: "midline_nosec", comment: "// safe read #nosec G304"},
+		{name: "nosec_block", comment: "/* #nosec */"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
+			writeNativeStructureSource(t, root, target, baseChecksBody(tc.extraImport, tc.fnBody, tc.comment))
+			if got := inspectShellNativeValidationChecks(root, []string{"go.mod", target}, checks); got.Code != "native_check_versioned_contract_invalid" {
+				t.Fatalf("bypass case %s got inspection=%+v, want native_check_versioned_contract_invalid", tc.name, got)
+			}
+		})
+	}
+}

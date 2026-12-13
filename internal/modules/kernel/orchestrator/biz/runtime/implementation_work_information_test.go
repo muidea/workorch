@@ -498,3 +498,131 @@ func TestImplementationWorkInconclusiveGovernanceFailAndImmediateTerminals(t *te
 		}
 	})
 }
+
+func TestImplementationWorkInfoDependencyIncludesOwnerFactualMetrics(t *testing.T) {
+	controller, repository, initial := setupImplementationWorkInfoTestController(t, 2)
+	uncertainty := &runtimecontract.RuntimeImplementationUncertainty{
+		Kind:       runtimecontract.RuntimeImplementationSemanticInformationMissing,
+		TargetRefs: []string{"target.txt"},
+	}
+
+	paused, _, _ := driveImplementationPurposeObservation(
+		t, controller, repository, initial, "purpose-info-metrics", "v1",
+		runtimecontract.RuntimeImplementationWorkPurposeInconclusive, uncertainty,
+	)
+	dep := paused.Facts.Failure.GovernanceDependency
+	if dep == nil {
+		t.Fatal("expected GovernanceDependency on paused aggregate")
+	}
+	cwi := paused.SemanticPlanning.CoverageOrderDocument.CoverageOrder[0]
+	for _, want := range []string{
+		"CWI " + string(cwi),
+		"targets target.txt",
+		"stage=implementation_work",
+		"completedRounds=0",
+		"distinctStates=0",
+		"repeatedStates=0",
+	} {
+		if !strings.Contains(dep.Reason, want) {
+			t.Fatalf("dep.Reason missing %q: %q", want, dep.Reason)
+		}
+	}
+	if len(dep.Reason) > runtimecontract.RuntimeValidationInputReviewMaxReasonBytes {
+		t.Fatalf("dep.Reason exceeded max bytes: %d", len(dep.Reason))
+	}
+
+	// Verify multi-round factual counting & distinct-state deduplication.
+	policy := *initial.Facts.DefinitionFocuses[0].ImplementationWorkPolicy
+	policyHash := runtimecontract.StableRuntimeImplementationWorkPolicyHash(policy)
+	withRounds := paused.CloneRaw()
+	withRounds.ImplementationWork.Rounds = []runtimecontract.RuntimeImplementationWorkRound{
+		{
+			WorkspaceID:             withRounds.Facts.WorkspaceID,
+			RunID:                   withRounds.Facts.RunID,
+			CoverageWorkItemID:      cwi,
+			PolicyHash:              policyHash,
+			Ordinal:                 1,
+			CompletedReceiptSetHash: "rcpt-1",
+			ScopeRequest:            runtimecontract.RuntimeImplementationWorkScopeRequest{Policy: policy},
+			ScopeObservation: &runtimecontract.RuntimeImplementationWorkScopeObservation{
+				Content: &runtimecontract.RuntimeImplementationWorkContent{
+					Snapshots: []runtimecontract.TargetSnapshot{
+						{TargetRef: "target.txt", Content: "alpha", Size: 5, ContentHash: runtimecontract.RuntimeValidationInputContentHash("alpha")},
+					},
+				},
+			},
+		},
+		{
+			WorkspaceID:             withRounds.Facts.WorkspaceID,
+			RunID:                   withRounds.Facts.RunID,
+			CoverageWorkItemID:      cwi,
+			PolicyHash:              policyHash,
+			Ordinal:                 2,
+			CompletedReceiptSetHash: "rcpt-2",
+			ScopeRequest:            runtimecontract.RuntimeImplementationWorkScopeRequest{Policy: policy},
+			ScopeObservation: &runtimecontract.RuntimeImplementationWorkScopeObservation{
+				Content: &runtimecontract.RuntimeImplementationWorkContent{
+					Snapshots: []runtimecontract.TargetSnapshot{
+						{TargetRef: "target.txt", Content: "beta", Size: 4, ContentHash: runtimecontract.RuntimeValidationInputContentHash("beta")},
+					},
+				},
+			},
+		},
+		{
+			WorkspaceID:             withRounds.Facts.WorkspaceID,
+			RunID:                   withRounds.Facts.RunID,
+			CoverageWorkItemID:      cwi,
+			PolicyHash:              policyHash,
+			Ordinal:                 3,
+			CompletedReceiptSetHash: "rcpt-3",
+			ScopeRequest:            runtimecontract.RuntimeImplementationWorkScopeRequest{Policy: policy},
+			ScopeObservation: &runtimecontract.RuntimeImplementationWorkScopeObservation{
+				Content: &runtimecontract.RuntimeImplementationWorkContent{
+					Snapshots: []runtimecontract.TargetSnapshot{
+						{TargetRef: "target.txt", Content: "alpha", Size: 5, ContentHash: runtimecontract.RuntimeValidationInputContentHash("alpha")},
+					},
+				},
+			},
+		},
+		{
+			WorkspaceID:        withRounds.Facts.WorkspaceID,
+			RunID:              withRounds.Facts.RunID,
+			CoverageWorkItemID: cwi,
+			PolicyHash:         policyHash,
+			Ordinal:            4,
+			FailedReceiptHash:  "failed-rcpt",
+			ScopeRequest:       runtimecontract.RuntimeImplementationWorkScopeRequest{Policy: policy},
+			ScopeObservation: &runtimecontract.RuntimeImplementationWorkScopeObservation{
+				Content: &runtimecontract.RuntimeImplementationWorkContent{
+					Snapshots: []runtimecontract.TargetSnapshot{
+						{TargetRef: "target.txt", Content: "gamma", Size: 5, ContentHash: runtimecontract.RuntimeValidationInputContentHash("gamma")},
+					},
+				},
+			},
+		},
+	}
+	multiDep := runtimeImplementationWorkInfoDependency(withRounds, withRounds.SemanticPlanning)
+	for _, want := range []string{
+		"completedRounds=3",
+		"distinctStates=2",
+	} {
+		if !strings.Contains(multiDep.Reason, want) {
+			t.Fatalf("multiDep.Reason missing %q: %q", want, multiDep.Reason)
+		}
+	}
+
+	// Oversized model text must truncate after owner factual metrics, never before them.
+	longLedger := withRounds.SemanticPlanning.Clone()
+	longOrder := longLedger.CoverageOrderDocument.Clone()
+	longOrder.ImplementationIntent.Reason = strings.Repeat("x", runtimecontract.RuntimeValidationInputReviewMaxReasonBytes+512)
+	longLedger.CoverageOrderDocument = &longOrder
+	longDep := runtimeImplementationWorkInfoDependency(withRounds, longLedger)
+	if len(longDep.Reason) > runtimecontract.RuntimeValidationInputReviewMaxReasonBytes {
+		t.Fatalf("longDep.Reason exceeded max bytes: %d", len(longDep.Reason))
+	}
+	for _, want := range []string{"stage=implementation_work", "completedRounds=3", "distinctStates=2", "repeatedStates=0"} {
+		if !strings.Contains(longDep.Reason, want) {
+			t.Fatalf("truncation dropped owner metric %q: %q", want, longDep.Reason)
+		}
+	}
+}

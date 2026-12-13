@@ -94,7 +94,7 @@ func shellIsolatedValidationPackage(checks []runtimecontract.RuntimeValidationCh
 }
 
 func shellIsolatedInputDeclarations(file *ast.File, native string) bool {
-	if !shellEntrypointSupplementDeclarations(file, native) {
+	if shellValidationInputHasBypassDirectiveOrExit(file) || !shellEntrypointSupplementDeclarations(file, native) {
 		return false
 	}
 	for _, item := range file.Imports {

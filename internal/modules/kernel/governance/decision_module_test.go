@@ -825,6 +825,9 @@ func TestRuntimeGovernanceOpenRequiresOrchestratorSourceAndMatchingWorkspaceCont
 	if err != nil || item.WorkspaceID != command.WorkspaceID || item.CreatedNotificationPublishedAt == "" {
 		t.Fatalf("persisted Runtime governance ticket = %+v err=%v", item, err)
 	}
+	if gotSubject, ok := item.Context.String("subjectRef"); !ok || gotSubject != command.Dependency.SubjectRef {
+		t.Fatalf("persisted Runtime governance ticket context missing subjectRef: %+v", item.Context)
+	}
 }
 
 func TestRuntimeGovernanceInvalidCommitResultRemainsRecoverable(t *testing.T) {

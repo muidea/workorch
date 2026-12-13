@@ -261,6 +261,7 @@ func scanShellStage3ViolationFile(
 	if summary != "" {
 		suffix = " (" + summary + ")"
 	}
+	exitAliases, exitDotPkg := shellValidationInputExitAliases(file)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		if n == nil {
@@ -278,12 +279,17 @@ func scanShellStage3ViolationFile(
 				}
 			}
 		case *ast.CallExpr:
+			line := fset.Position(node.Pos()).Line
+			if code == "validation_project_test_empty" || code == "validation_native_source_execution_incomplete" {
+				if pkgName, hit := shellCallExprExitPackage(node, exitAliases, exitDotPkg); hit {
+					addLocation(relSlash, line, "contract violation: validation test calls "+pkgName+".Exit which bypasses test runner completion"+suffix)
+				}
+			}
 			sel, ok := node.Fun.(*ast.SelectorExpr)
 			if !ok || sel.Sel == nil {
 				return true
 			}
 			pkgIdent, _ := sel.X.(*ast.Ident)
-			line := fset.Position(node.Pos()).Line
 
 			switch code {
 			case "validation_project_test_skipped":

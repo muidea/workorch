@@ -404,6 +404,11 @@ func genCloneDecision(in Decision) Decision {
 		copy(s0, in.AllowedRecoveryActions)
 		out.AllowedRecoveryActions = s0
 	}
+	if in.ActionableSummary != nil {
+		var v0 GovernanceActionableSummary
+		v0 = genCloneGovernanceActionableSummary(*in.ActionableSummary)
+		out.ActionableSummary = &v0
+	}
 	if in.DefinitionClarification != nil {
 		var v0 DefinitionClarification
 		v0 = genCloneDefinitionClarification(*in.DefinitionClarification)
@@ -471,6 +476,21 @@ func genCloneGoalRecord(in GoalRecord) GoalRecord {
 
 func (v GoalRecord) CloneRaw() GoalRecord { return genCloneGoalRecord(v) }
 func (v GoalRecord) Clone() GoalRecord    { return v.CloneRaw() }
+
+func genCloneGovernanceActionableSummary(in GovernanceActionableSummary) GovernanceActionableSummary {
+	out := in
+	if in.AllowedRecoveryActions != nil {
+		s0 := make([]string, len(in.AllowedRecoveryActions))
+		copy(s0, in.AllowedRecoveryActions)
+		out.AllowedRecoveryActions = s0
+	}
+	return out
+}
+
+func (v GovernanceActionableSummary) CloneRaw() GovernanceActionableSummary {
+	return genCloneGovernanceActionableSummary(v)
+}
+func (v GovernanceActionableSummary) Clone() GovernanceActionableSummary { return v.CloneRaw() }
 
 func genCloneGovernanceApprovalPrincipalRecord(in GovernanceApprovalPrincipalRecord) GovernanceApprovalPrincipalRecord {
 	out := in

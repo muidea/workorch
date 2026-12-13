@@ -25,6 +25,38 @@ func RuntimeImplementationRepeatedWorkStates(preview RuntimeImplementationWorkSc
 	return count
 }
 
+// RuntimeImplementationRepeatedWorkOrdinals returns the sorted unique positive
+// completed round ordinals for the same CWI whose complete resource state
+// matches preview, preserving bounded oscillation visibility in C3 without adding
+// any cumulative round limit.
+func RuntimeImplementationRepeatedWorkOrdinals(preview RuntimeImplementationWorkScopePreview, rounds []RuntimeImplementationWorkRound) []int {
+	if preview.Observation == nil || preview.Observation.Content == nil {
+		return nil
+	}
+	var ordinals []int
+	for _, round := range rounds {
+		if round.Ordinal <= 0 ||
+			round.WorkspaceID != preview.Request.WorkspaceID ||
+			round.RunID != preview.Request.RunID ||
+			round.CoverageWorkItemID != preview.Request.CoverageWorkItemID ||
+			round.PolicyHash != StableRuntimeImplementationWorkPolicyHash(round.ScopeRequest.Policy) ||
+			round.CompletedReceiptSetHash == "" ||
+			round.FailedReceiptHash != "" ||
+			round.ScopeObservation == nil ||
+			round.ScopeObservation.Content == nil {
+			continue
+		}
+		if preview.Request.Policy.OwnerModuleID == round.ScopeRequest.Policy.OwnerModuleID && sameImplementationResourceState(*preview.Observation.Content, *round.ScopeObservation.Content) {
+			ordinals = append(ordinals, round.Ordinal)
+		}
+	}
+	if len(ordinals) == 0 {
+		return nil
+	}
+	slices.Sort(ordinals)
+	return slices.Compact(ordinals)
+}
+
 // RuntimeImplementationUnverifiedEffectRounds counts consecutive ordinary
 // implementation_effect purpose choices for preview.Request.CoverageWorkItemID
 // since the latest terminal_proof choice or failure-backed reopen watermark.

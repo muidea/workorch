@@ -14,9 +14,10 @@ const semanticSharedWorkInstruction = " For contextEncoding=semantic/shared-work
 // This wire-only view is lossless. A receiptSequence is a local reference to
 // C4.executionHistory.receipts, never an owner receipt or authority substitute.
 type runtimeSemanticWorkProjection struct {
-	Content     *rc.RuntimeImplementationWorkContent `json:"content"`
-	PriorRounds []runtimeSemanticWorkRoundProjection `json:"priorRounds"`
-	Intent      *rc.RuntimeImplementationIntent      `json:"intent,omitempty"`
+	Content                   *rc.RuntimeImplementationWorkContent `json:"content"`
+	PriorRounds               []runtimeSemanticWorkRoundProjection `json:"priorRounds"`
+	RepeatedWorkPriorOrdinals []int                                `json:"repeatedWorkPriorOrdinals,omitempty"`
+	Intent                    *rc.RuntimeImplementationIntent      `json:"intent,omitempty"`
 }
 
 type runtimeSemanticWorkRoundProjection struct {
@@ -42,7 +43,11 @@ func compactSemanticWorkContext(c *rc.RuntimeSemanticWorkContext, h rc.RuntimeSe
 		return nil
 	}
 	c = c.Clone()
-	v := &runtimeSemanticWorkProjection{Content: c.Content, Intent: c.Intent}
+	v := &runtimeSemanticWorkProjection{
+		Content:                   c.Content,
+		RepeatedWorkPriorOrdinals: append([]int(nil), c.RepeatedWorkPriorOrdinals...),
+		Intent:                    c.Intent,
+	}
 	if c.PriorRounds != nil {
 		v.PriorRounds = make([]runtimeSemanticWorkRoundProjection, len(c.PriorRounds))
 	}
@@ -75,7 +80,11 @@ func expandSemanticWorkContext(v *runtimeSemanticWorkProjection, h rc.RuntimeSem
 	if v == nil {
 		return nil, nil
 	}
-	c := &rc.RuntimeSemanticWorkContext{Content: v.Content.Clone(), Intent: v.Intent.Clone()}
+	c := &rc.RuntimeSemanticWorkContext{
+		Content:                   v.Content.Clone(),
+		RepeatedWorkPriorOrdinals: append([]int(nil), v.RepeatedWorkPriorOrdinals...),
+		Intent:                    v.Intent.Clone(),
+	}
 	if v.PriorRounds != nil {
 		c.PriorRounds = make([]rc.RuntimeSemanticWorkRound, len(v.PriorRounds))
 	}

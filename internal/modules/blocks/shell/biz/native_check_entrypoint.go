@@ -87,6 +87,9 @@ func shellNativeTrimpathCallerPath(file *ast.File) bool {
 // it does not rewrite them or infer assertion semantics.
 // Reachable testing.T assertions still use the shared bounded native walker.
 func shellEntrypointSupplementDeclarations(file *ast.File, native string) bool {
+	if shellValidationInputHasBypassDirectiveOrExit(file) {
+		return false
+	}
 	for _, decl := range file.Decls {
 		switch item := decl.(type) {
 		case *ast.GenDecl:

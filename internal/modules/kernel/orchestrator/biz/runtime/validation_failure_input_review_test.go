@@ -2066,3 +2066,76 @@ func TestFailureInputReviewProtectedInputAssertionCapacityExceededConvergence(t 
 		}
 	})
 }
+
+func TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack(t *testing.T) {
+	repository, coordinator, firstEv, _ := runtimeFailureInputReviewFixture(t, false, true, true)
+	got1, err := coordinator.commitEvidence(context.Background(), firstEv)
+	if err != nil {
+		t.Fatalf("commit first rejection: %v", err)
+	}
+	// Retire generation 1 ("expected 15, got 13") into SemanticPlanning.History.
+	_, settled := runtimeSubmitFailureInputReportForTest(t, repository, rc.RuntimeValidationInputConsistent)
+	retiredReviewCount := 0
+	for _, g := range settled.SemanticPlanning.AllHistory() {
+		if g.Reason == rc.RuntimeSemanticPlanningRetirementFailureInputReviewed && g.Snapshot.FailureInputReview != nil {
+			retiredReviewCount++
+		}
+	}
+	if retiredReviewCount != 1 {
+		t.Fatalf("expected 1 retired FailureInputReview generation, got %d", retiredReviewCount)
+	}
+
+	// Open a fresh current-round failure on Generation 2 with a multi-line failure stack.
+	op := settled.CompletedDispatches[len(settled.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
+	check := firstEv.Receipt.Evidence.Validation.ExecutedChecks[0]
+	currentStack := "current-round-assertion: expected 42, got 7\nframe 1: pkg/handler.go:42\nframe 2: pkg/server.go:88"
+	sum := sha256.Sum256([]byte(currentStack))
+	nextAgg, nextFact := runtimeFailureReviewAppendRejectedFailureForTest(
+		settled, got1.Aggregate.Facts.Failure, op,
+		[]rc.RuntimeValidationCheckFailure{{
+			CheckRef:       check,
+			CaseRef:        check,
+			TargetRef:      "input.go",
+			Line:           42,
+			DiagnosticHash: hex.EncodeToString(sum[:]),
+			ComparisonHash: hex.EncodeToString(sum[:]),
+			AssertionText:  currentStack,
+		}},
+	)
+	opened2, err := openRuntimeFailureInputReview(&nextAgg, nextFact, op)
+	if err != nil || !opened2 || nextAgg.SemanticPlanning.FailureInputReview == nil {
+		t.Fatalf("expected Generation 2 FailureInputReview to open after retired generation 1: opened=%v err=%v", opened2, err)
+	}
+	if err := nextAgg.Validate(); err != nil {
+		t.Fatalf("active aggregate Validate failed with retired history cutoff: %v", err)
+	}
+	m, err := CompileRuntimeSemanticManifest(nextAgg)
+	if err != nil {
+		t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+	}
+	c := rc.RuntimeSemanticPlanRequestContext{
+		WorkspaceID:              nextAgg.Facts.WorkspaceID,
+		RunID:                    nextAgg.Facts.RunID,
+		Definition:               nextAgg.Definition,
+		PlanStep:                 rc.RuntimeSemanticPlanStepProofBatch,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{m.CoverageItems[0].ID},
+	}
+	feedback, err := SemanticExecutionFeedback(nextAgg, c, m)
+	if err != nil {
+		t.Fatalf("SemanticExecutionFeedback: %v", err)
+	}
+	if len(feedback) != 1 {
+		t.Fatalf("feedback count = %d, want 1", len(feedback))
+	}
+	val := feedback[0].Validation
+	if val == nil || val.FailureDetailsIncomplete || len(val.CheckFailures) != 1 {
+		t.Fatalf("current-round validation feedback degraded or incomplete: %+v", val)
+	}
+	cf := val.CheckFailures[0]
+	if cf.AssertionText != currentStack || cf.Line != 42 || cf.TargetRef != "input.go" {
+		t.Fatalf("current-round failure stack altered/truncated: got=%+v wantAssertion=%q", cf, currentStack)
+	}
+	if strings.Contains(cf.AssertionText, "expected 15, got 13") {
+		t.Fatalf("retired generation 1 assertion leaked into current feedback: %q", cf.AssertionText)
+	}
+}

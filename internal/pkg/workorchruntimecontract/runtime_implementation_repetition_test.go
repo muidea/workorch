@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -284,5 +285,124 @@ func TestRuntimeImplementationUnverifiedEffectRoundsAndCheckpointContract(t *tes
 	badDisabled.UnverifiedEffectRounds = 1
 	if err := badDisabled.Validate(); err == nil {
 		t.Fatal("Validate() unexpectedly accepted non-zero UnverifiedEffectRounds when MaxUnverifiedEffectRounds == 0")
+	}
+}
+
+func TestImplementationRepeatedWorkPriorOrdinalsMultiStepAndValidation(t *testing.T) {
+	m, _ := progressPurposeFixture(t)
+	w := m.ProofObligations[0].ImplementationWork
+	cwi := w.Scope.Request.CoverageWorkItemID
+
+	makeRound := func(ordinal int, body string, failed bool) RuntimeImplementationWorkRound {
+		obs := w.Scope.Clone()
+		obs.Content.Snapshots[0] = workContentSnapshot(obs.Content.Snapshots[0].TargetRef, body)
+		r := RuntimeImplementationWorkRound{
+			WorkspaceID: m.WorkspaceID, RunID: m.RunID,
+			CoverageWorkItemID: cwi, PolicyHash: w.PolicyHash,
+			Ordinal:      ordinal,
+			ScopeRequest: w.Scope.Request, ScopeObservation: &obs,
+			CompletedReceiptSetHash: "trusted-set-" + string(rune('0'+ordinal)),
+		}
+		if failed {
+			r.FailedReceiptHash = "failed-receipt"
+		}
+		return r
+	}
+
+	previewA := RuntimeImplementationWorkScopePreview{Request: w.Scope.Request, Observation: &w.Scope}
+	previewA.Observation = new(RuntimeImplementationWorkScopeObservation)
+	*previewA.Observation = w.Scope.Clone()
+	previewA.Observation.Content.Snapshots[0] = workContentSnapshot(w.Scope.Content.Snapshots[0].TargetRef, "state A")
+
+	// Multi-step cycle A -> B -> C -> A: rounds 1 and 3 match state A; round 2 is B, round 4 is failed A, round 5 is zero-ordinal.
+	rounds := []RuntimeImplementationWorkRound{
+		makeRound(3, "state A", false),
+		makeRound(1, "state A", false),
+		makeRound(2, "state B", false),
+		makeRound(4, "state A", true),
+		makeRound(0, "state A", false),
+	}
+	foreign := makeRound(2, "state A", false)
+	foreign.CoverageWorkItemID = "other-cwi"
+	rounds = append(rounds, foreign)
+
+	got := RuntimeImplementationRepeatedWorkOrdinals(previewA, rounds)
+	want := []int{1, 3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("RuntimeImplementationRepeatedWorkOrdinals = %v, want %v", got, want)
+	}
+
+	// Empty when no completed state matches.
+	previewD := previewA.Clone()
+	previewD.Observation.Content.Snapshots[0] = workContentSnapshot(w.Scope.Content.Snapshots[0].TargetRef, "state D")
+	if noMatch := RuntimeImplementationRepeatedWorkOrdinals(previewD, rounds); noMatch != nil {
+		t.Fatalf("expected nil ordinals for unvisited state D, got %v", noMatch)
+	}
+
+	// RuntimeSemanticWorkContext.Validate accepts valid RepeatedWorkPriorOrdinals and rejects malformed combinations.
+	validWork := w.Clone()
+	validWork.Ordinal = 4
+	validWork.PrecedingReceiptSetHash = "trusted-set-3"
+	validWork.PreviousRound = &RuntimeImplementationRoundReviewSource{
+		Ordinal: 3, DispatchID: "d-3", ReceiptSetHash: "trusted-set-3",
+		IntentBinding: &RuntimeImplementationWorkIntentBinding{
+			Intent: &RuntimeImplementationIntent{DeclarationRef: "decl", ContentHash: "h", RemainingWork: "rem"},
+			Source: RuntimeImplementationWorkPurposeChoice{CoverageWorkItemID: cwi},
+		},
+		Before: w.Scope.Content.Snapshots,
+	}
+	validWork.RepeatedWorkStates = 2
+	validWork.EffectAvailable = false
+	validManifest := m.Clone()
+	validManifest.ProofObligations[0].ImplementationWork = &validWork
+	validCtx := &RuntimeSemanticWorkContext{
+		Content: validWork.Scope.Content.Clone(),
+		PriorRounds: []RuntimeSemanticWorkRound{
+			{Ordinal: 1, DispatchID: "d-1", ReceiptSetHash: "s-1", Targets: []RuntimeSemanticWorkTarget{{OperationID: "op-1", TargetRefs: []string{"target.txt"}, ReceiptRef: "r-1", ReceiptHash: "h-1"}}},
+			{Ordinal: 2, DispatchID: "d-2", ReceiptSetHash: "s-2", Targets: []RuntimeSemanticWorkTarget{{OperationID: "op-2", TargetRefs: []string{"target.txt"}, ReceiptRef: "r-2", ReceiptHash: "h-2"}}},
+			{Ordinal: 3, DispatchID: "d-3", ReceiptSetHash: "trusted-set-3", Intent: validWork.PreviousRound.IntentBinding.Intent.Clone(), Targets: []RuntimeSemanticWorkTarget{{OperationID: "op-3", TargetRefs: []string{"target.txt"}, ReceiptRef: "r-3", ReceiptHash: "h-3"}}},
+		},
+		RepeatedWorkPriorOrdinals: []int{1, 3},
+	}
+	if err := validCtx.Validate(validManifest); err != nil {
+		t.Fatalf("valid RepeatedWorkPriorOrdinals in WorkContext rejected: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*RuntimeSemanticPlanManifest, *RuntimeSemanticWorkContext){
+		"unsorted": func(_ *RuntimeSemanticPlanManifest, c *RuntimeSemanticWorkContext) {
+			c.RepeatedWorkPriorOrdinals = []int{3, 1}
+		},
+		"duplicate": func(_ *RuntimeSemanticPlanManifest, c *RuntimeSemanticWorkContext) {
+			c.RepeatedWorkPriorOrdinals = []int{1, 1}
+		},
+		"zero_ordinal": func(_ *RuntimeSemanticPlanManifest, c *RuntimeSemanticWorkContext) {
+			c.RepeatedWorkPriorOrdinals = []int{0, 1}
+		},
+		"not_prior": func(_ *RuntimeSemanticPlanManifest, c *RuntimeSemanticWorkContext) {
+			c.RepeatedWorkPriorOrdinals = []int{1, 4}
+		},
+		"exceeds_count": func(_ *RuntimeSemanticPlanManifest, c *RuntimeSemanticWorkContext) {
+			c.RepeatedWorkPriorOrdinals = []int{1, 2, 3}
+		},
+		"zero_repeat_cnt": func(m *RuntimeSemanticPlanManifest, _ *RuntimeSemanticWorkContext) {
+			m.ProofObligations[0].ImplementationWork.RepeatedWorkStates = 0
+			m.ProofObligations[0].ImplementationWork.EffectAvailable = true
+		},
+		"non_choice_round": func(m *RuntimeSemanticPlanManifest, _ *RuntimeSemanticWorkContext) {
+			pw := m.ProofObligations[0].ImplementationWork
+			pw.PurposeChoiceOnly = false
+			pw.PreviousRound = nil
+			pw.EffectAvailable = false
+			pw.RepeatedWorkStates = 0
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalidManifest := validManifest.Clone()
+			invalidCtx := validCtx.Clone()
+			mutate(&invalidManifest, invalidCtx)
+			if err := invalidCtx.Validate(invalidManifest); err == nil {
+				t.Fatalf("WorkContext.Validate() unexpectedly accepted invalid RepeatedWorkPriorOrdinals case %s", name)
+			}
+		})
 	}
 }

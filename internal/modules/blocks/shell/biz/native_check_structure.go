@@ -135,7 +135,7 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 		if readErr != nil {
 			return shellNativeCheckInspection{Code: "native_check_source_unavailable", TargetRefs: []string{ref}}
 		}
-		file, parseErr := parser.ParseFile(token.NewFileSet(), ref, content, 0)
+		file, parseErr := parser.ParseFile(token.NewFileSet(), ref, content, parser.ParseComments)
 		if parseErr != nil {
 			// Compilation has its own owner diagnostic. Do not infer a native
 			// declaration from a partial AST or export raw parser text.

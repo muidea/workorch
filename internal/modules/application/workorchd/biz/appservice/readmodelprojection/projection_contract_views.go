@@ -279,6 +279,7 @@ func projectDecisionView(item projectioncontract.Decision) projectioncontract.De
 		FailureClass:            item.FailureClass,
 		FailureSignature:        item.FailureSignature,
 		AllowedRecoveryActions:  append([]string(nil), item.AllowedRecoveryActions...),
+		ActionableSummary:       projectioncontract.CloneGovernanceActionableSummary(item.ActionableSummary),
 		DefinitionClarification: projectioncontract.CloneDefinitionClarification(item.DefinitionClarification),
 		State:                   item.State,
 		ResolutionID:            item.ResolutionID,

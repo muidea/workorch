@@ -28,9 +28,10 @@ type runtimeSemanticContentWire struct {
 }
 
 type runtimeSemanticWorkWire struct {
-	Content     *runtimeSemanticContentWire          `json:"content"`
-	PriorRounds []runtimeSemanticWorkRoundProjection `json:"priorRounds"`
-	Intent      *rc.RuntimeImplementationIntent      `json:"intent,omitempty"`
+	Content                   *runtimeSemanticContentWire          `json:"content"`
+	PriorRounds               []runtimeSemanticWorkRoundProjection `json:"priorRounds"`
+	RepeatedWorkPriorOrdinals []int                                `json:"repeatedWorkPriorOrdinals,omitempty"`
+	Intent                    *rc.RuntimeImplementationIntent      `json:"intent,omitempty"`
 }
 
 func splitSemanticSnapshotWire(items []rc.TargetSnapshot) ([]runtimeSemanticSnapshotBody, []rc.TargetSnapshot) {
@@ -67,7 +68,11 @@ func restoreSemanticSnapshotWire(bodies []runtimeSemanticSnapshotBody, observati
 }
 
 func (p runtimeSemanticWorkProjection) MarshalJSON() ([]byte, error) {
-	w := runtimeSemanticWorkWire{PriorRounds: p.PriorRounds, Intent: p.Intent}
+	w := runtimeSemanticWorkWire{
+		PriorRounds:               p.PriorRounds,
+		RepeatedWorkPriorOrdinals: slices.Clone(p.RepeatedWorkPriorOrdinals),
+		Intent:                    p.Intent,
+	}
 	if p.Content != nil {
 		c := p.Content
 		w.Content = &runtimeSemanticContentWire{
@@ -93,7 +98,11 @@ func (p *runtimeSemanticWorkProjection) UnmarshalJSON(raw []byte) error {
 	if err := decoder.Decode(&w); err != nil {
 		return err
 	}
-	v := runtimeSemanticWorkProjection{PriorRounds: w.PriorRounds, Intent: w.Intent}
+	v := runtimeSemanticWorkProjection{
+		PriorRounds:               w.PriorRounds,
+		RepeatedWorkPriorOrdinals: slices.Clone(w.RepeatedWorkPriorOrdinals),
+		Intent:                    w.Intent,
+	}
 	if w.Content != nil {
 		c := w.Content
 		if c.ReviewSnapshots != nil && len(c.ReviewSnapshots) == 0 {

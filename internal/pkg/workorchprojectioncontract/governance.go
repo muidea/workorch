@@ -17,6 +17,7 @@ type Decision struct {
 	FailureClass            string                       `json:"failureClass,omitempty"`
 	FailureSignature        string                       `json:"failureSignature,omitempty"`
 	AllowedRecoveryActions  []string                     `json:"allowedRecoveryActions,omitempty"`
+	ActionableSummary       *GovernanceActionableSummary `json:"actionableSummary,omitempty"`
 	DefinitionClarification *DefinitionClarification     `json:"definitionClarification,omitempty"`
 	State                   string                       `json:"state"`
 	ResolutionID            string                       `json:"resolutionId,omitempty"`
@@ -103,13 +104,37 @@ type AutoGovernanceSummary struct {
 	OccurredAt        string   `json:"occurredAt,omitempty"`
 }
 
+// GovernanceActionableSummary is a deterministic, owner-neutral display
+// summary of actionable facts derived from an existing Decision ticket.
+// It is display-only and must never be used as authority input.
+//
+//workorch:gen value_ops=clone
+type GovernanceActionableSummary struct {
+	SubjectRef             string   `json:"subjectRef,omitempty"`
+	RequestedAction        string   `json:"requestedAction,omitempty"`
+	CoverageWorkItemID     string   `json:"coverageWorkItemId,omitempty"`
+	FailureClass           string   `json:"failureClass,omitempty"`
+	FailureSignature       string   `json:"failureSignature,omitempty"`
+	AllowedRecoveryActions []string `json:"allowedRecoveryActions,omitempty"`
+}
+
 func CloneDecision(item Decision) Decision {
 	item.Context = item.Context.Clone()
 	item.AllowedRecoveryActions = append([]string(nil), item.AllowedRecoveryActions...)
+	item.ActionableSummary = CloneGovernanceActionableSummary(item.ActionableSummary)
 	item.DefinitionClarification = CloneDefinitionClarification(item.DefinitionClarification)
 	item.ResolutionPayload = item.ResolutionPayload.Clone()
 	item.AutoGovernance = cloneAutoGovernanceSummary(item.AutoGovernance)
 	return item
+}
+
+func CloneGovernanceActionableSummary(item *GovernanceActionableSummary) *GovernanceActionableSummary {
+	if item == nil {
+		return nil
+	}
+	ret := *item
+	ret.AllowedRecoveryActions = append([]string(nil), item.AllowedRecoveryActions...)
+	return &ret
 }
 
 func CloneDefinitionClarification(item *DefinitionClarification) *DefinitionClarification {

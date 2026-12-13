@@ -148,3 +148,46 @@ func TestMapDecisionProjectsPreSealDefinitionClarificationBindingState(t *testin
 		t.Fatalf("pre-seal definition clarification projection = %+v", binding)
 	}
 }
+
+func TestMapDecisionProjectsActionableSummaryAndDetachesSlices(t *testing.T) {
+	empty := mapDecision(&governancemodel.Ticket{ID: "ticket-empty", Reason: "plain"}, nil, nil)
+	if empty.ActionableSummary != nil {
+		t.Fatalf("expected nil ActionableSummary for bare ticket, got %+v", empty.ActionableSummary)
+	}
+
+	item := &governancemodel.Ticket{
+		ID:                     "ticket-actionable",
+		DecisionKind:           "runtime_governance",
+		FailureClass:           "governance_dependency",
+		FailureSignature:       "governance/decision:implementation-work-info/cwi-1/abc",
+		AllowedRecoveryActions: []string{"provide_missing_info", "fail"},
+		Context: mustProjectionPayload(t, map[string]any{
+			"requestedAction":    "provide_implementation_work_information",
+			"coverageWorkItemId": "cwi-1",
+		}),
+	}
+	got := mapDecision(item, nil, nil)
+	if got.ActionableSummary == nil {
+		t.Fatal("expected ActionableSummary on actionable ticket")
+	}
+	want := &projectioncontract.GovernanceActionableSummary{
+		SubjectRef:             "implementation-work-info/cwi-1/abc",
+		RequestedAction:        "provide_implementation_work_information",
+		CoverageWorkItemID:     "cwi-1",
+		FailureClass:           "governance_dependency",
+		FailureSignature:       "governance/decision:implementation-work-info/cwi-1/abc",
+		AllowedRecoveryActions: []string{"provide_missing_info", "fail"},
+	}
+	if !reflect.DeepEqual(got.ActionableSummary, want) {
+		t.Fatalf("ActionableSummary = %+v, want %+v", got.ActionableSummary, want)
+	}
+	got.ActionableSummary.AllowedRecoveryActions[0] = "mutated"
+	if item.AllowedRecoveryActions[0] != "provide_missing_info" {
+		t.Fatal("ActionableSummary shared backing slice with source Ticket")
+	}
+	view := projectDecisionView(got)
+	view.ActionableSummary.AllowedRecoveryActions[0] = "view-mutated"
+	if got.ActionableSummary.AllowedRecoveryActions[0] != "mutated" {
+		t.Fatal("projectDecisionView shared ActionableSummary mutable slice")
+	}
+}

@@ -250,6 +250,9 @@ func TestRuntimeSemanticWorkPurposeNativeAndPromptRemainEquivalent(t *testing.T)
 		for n := 1; n < ordinal; n++ {
 			changed.SemanticContext.WorkContext.PriorRounds = append(changed.SemanticContext.WorkContext.PriorRounds, runtimecontract.RuntimeSemanticWorkRound{Ordinal: n, DispatchID: fmt.Sprint("dispatch-", n), ReceiptSetHash: fmt.Sprint("set-", n), Intent: work.PreviousRound.IntentBinding.Intent.Clone(), Targets: []runtimecontract.RuntimeSemanticWorkTarget{{OperationID: "op", TargetRefs: []string{"main.go"}, ReceiptRef: "receipt", ReceiptHash: "hash"}}})
 		}
+		if ordinal == 3 {
+			changed.SemanticContext.WorkContext.RepeatedWorkPriorOrdinals = []int{1, 2}
+		}
 		refreshSemanticProgressForTest(t, &changed)
 		next, err := runtimeSemanticPlanProviderRequest(changed)
 		if err != nil {
@@ -263,7 +266,17 @@ func TestRuntimeSemanticWorkPurposeNativeAndPromptRemainEquivalent(t *testing.T)
 		if next.ContextBudget.CachePlan.RenderedStablePrefixHash != provider.ContextBudget.CachePlan.RenderedStablePrefixHash || next.ContextBudget.CachePlan.StablePrefixHash != provider.ContextBudget.CachePlan.StablePrefixHash {
 			t.Fatal("ordinal drifted stable prefix")
 		}
+		var dynamicSections strings.Builder
+		for _, sec := range next.PromptContext.Sections[3:] {
+			dynamicSections.WriteString(sec.Content)
+		}
+		if ordinal == 2 && strings.Contains(dynamicSections.String(), "repeatedWorkPriorOrdinals") {
+			t.Fatalf("unexpected repeatedWorkPriorOrdinals when empty in C3+: %s", dynamicSections.String())
+		}
 		if ordinal == 3 {
+			if !strings.Contains(dynamicSections.String(), `"repeatedWorkPriorOrdinals":[1,2]`) {
+				t.Fatalf("C3+ sections missing repeatedWorkPriorOrdinals=[1,2]: %s", dynamicSections.String())
+			}
 			var schema map[string]any
 			if err := json.Unmarshal([]byte(next.Schema), &schema); err != nil {
 				t.Fatal(err)

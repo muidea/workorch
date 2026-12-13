@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"reflect"
 	"sort"
@@ -69,6 +70,18 @@ func runtimeImplementationWorkInfoDependency(a RuntimeAggregate, ledger runtimec
 	if len(intent.Uncertainty.TargetRefs) > 0 {
 		fmt.Fprintf(&question, "; targets %s", strings.Join(intent.Uncertainty.TargetRefs, ", "))
 	}
+	stage := "implementation_work"
+	repeatedStates := 0
+	if ledger.Manifest != nil && len(ledger.Manifest.ProofObligations) == 1 && ledger.Manifest.ProofObligations[0].ImplementationWork != nil {
+		work := ledger.Manifest.ProofObligations[0].ImplementationWork
+		repeatedStates = work.RepeatedWorkStates
+		if work.Scope.Request.InputRevision != nil {
+			stage = "input_revision"
+		}
+	}
+	completedRounds, distinctStates := summarizeImplementationWorkFacts(a, cwi)
+	fmt.Fprintf(&question, "; stage=%s; completedRounds=%d; distinctStates=%d; repeatedStates=%d",
+		stage, completedRounds, distinctStates, repeatedStates)
 	if reason := strings.TrimSpace(intent.Reason); reason != "" {
 		fmt.Fprintf(&question, "; question: %s", reason)
 	}
@@ -89,6 +102,40 @@ func runtimeImplementationWorkInfoDependency(a RuntimeAggregate, ledger runtimec
 		RequestedAction: runtimecontract.RuntimeImplementationWorkInformationAction,
 		Reason:          reason,
 	}
+}
+
+func summarizeImplementationWorkFacts(a RuntimeAggregate, cwi common.CoverageWorkItemID) (completedRounds int, distinctStates int) {
+	seenStates := make(map[string]struct{})
+	for _, round := range a.ImplementationWork.Rounds {
+		if round.WorkspaceID != a.Facts.WorkspaceID ||
+			round.RunID != a.Facts.RunID ||
+			round.CoverageWorkItemID != cwi ||
+			round.PolicyHash != runtimecontract.StableRuntimeImplementationWorkPolicyHash(round.ScopeRequest.Policy) ||
+			round.CompletedReceiptSetHash == "" ||
+			round.FailedReceiptHash != "" ||
+			round.ScopeObservation == nil ||
+			round.ScopeObservation.Content == nil {
+			continue
+		}
+		completedRounds++
+		seenStates[implementationWorkContentStateDigest(*round.ScopeObservation.Content)] = struct{}{}
+	}
+	return completedRounds, len(seenStates)
+}
+
+func implementationWorkContentStateDigest(content runtimecontract.RuntimeImplementationWorkContent) string {
+	h := sha256.New()
+	writeSnapshots := func(tag string, items []runtimecontract.TargetSnapshot) {
+		fmt.Fprintf(h, "%s:%d\x00", tag, len(items))
+		for _, item := range items {
+			fmt.Fprintf(h, "%d:%s:%d:%s:%d:", len(item.TargetRef), item.TargetRef, item.Size, item.ContentHash, len(item.Content))
+			h.Write([]byte(item.Content))
+			h.Write([]byte{0})
+		}
+	}
+	writeSnapshots("snapshots", content.Snapshots)
+	writeSnapshots("review", content.ReviewSnapshots)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func runtimeImplementationWorkInfoResolutionMatches(a RuntimeAggregate, ledger runtimecontract.RuntimeSemanticPlanningLedger, resolution runtimecontract.RuntimeGovernanceResolution) bool {
