@@ -10,19 +10,56 @@ import (
 
 const RuntimeDefinitionAssessmentConsumer = "definition_assessment"
 
+// RuntimeValidationInputConsumerRequired reports whether the supplied input
+// review subject requires the reserved validation_input consumer across its
+// obligations. Behavior-observed or unplan-bound reviews always require
+// validation_input, as do non-behavior reviews without post_terminal_delivery
+// lineage consumers. Non-behavior reviews whose declared lineage consumers
+// include post_terminal_delivery allow pure terminal/evaluative clauses to map
+// directly to their declared post_terminal_delivery or definition_assessment
+// consumers without demanding premature assertions over uncreated future
+// artifacts; validation_input remains allowed for current-stage preconditions.
+func RuntimeValidationInputConsumerRequired(subject RuntimeValidationInputReviewSubject) bool {
+	if subject.ExecutionPlan == nil || len(subject.ExecutionPlan.Stages) == 0 {
+		return true
+	}
+	hasPostTerminal := false
+	for _, assertion := range subject.LineageAssertions {
+		if assertion.Rule.ConsumptionPoint == RuntimeProofPhasePostTerminalDelivery {
+			hasPostTerminal = true
+			break
+		}
+	}
+	if !hasPostTerminal {
+		return true
+	}
+	for _, stage := range subject.ExecutionPlan.Stages {
+		if stage.Identity.RequireBehavior {
+			return true
+		}
+	}
+	return false
+}
+
 // Normal semantic proof binding requires independent Definition assessment.
 // This additional consumer only assigns evaluative responsibility within it.
 // It never replaces the mandatory input or lineage consumers and never grants credit at input review.
 func RuntimeValidationAllowedProofConsumerRefs(subject RuntimeValidationInputReviewSubject) []string {
-	refs := RuntimeValidationProofConsumerRefs(subject)
-	refs = append(refs, RuntimeDefinitionAssessmentConsumer)
+	refs := make([]string, 0, len(subject.LineageAssertions)+2)
+	refs = append(refs, RuntimeValidationInputConsumer, RuntimeDefinitionAssessmentConsumer)
+	for _, assertion := range subject.LineageAssertions {
+		refs = append(refs, assertion.Rule.Ref)
+	}
 	slices.Sort(refs)
-	return refs
+	return slices.Compact(refs)
 }
 
 // These are review responsibilities, not receipt facts or acceptance credit.
 func RuntimeValidationProofConsumerRefs(subject RuntimeValidationInputReviewSubject) []string {
-	refs := []string{RuntimeValidationInputConsumer}
+	refs := make([]string, 0, len(subject.LineageAssertions)+1)
+	if RuntimeValidationInputConsumerRequired(subject) {
+		refs = append(refs, RuntimeValidationInputConsumer)
+	}
 	for _, assertion := range subject.LineageAssertions {
 		refs = append(refs, assertion.Rule.Ref)
 	}

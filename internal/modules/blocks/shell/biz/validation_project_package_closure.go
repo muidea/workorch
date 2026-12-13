@@ -197,9 +197,12 @@ func resolveShellProjectValidationClosure(
 	for dir := range dirSet {
 		pureTest, err := shellDirAllowsClosureScope(absDeliverable, dir, true)
 		if err != nil || !pureTest {
-			return nil, nil
+			return resolveShellProjectGoModuleClosure(ctx, absDeliverable, isolatedPackage, modulePath, listEnv)
 		}
 		packageDirs = append(packageDirs, dir)
+	}
+	if !shellModulePackagesIndependentOfUncopiedEntries(absDeliverable, isolatedPackage, dirSet, extraSet) {
+		return resolveShellProjectGoModuleClosure(ctx, absDeliverable, isolatedPackage, modulePath, listEnv)
 	}
 	sort.Strings(packageDirs)
 
@@ -291,6 +294,13 @@ func runGoListClosureQuery(ctx context.Context, directory string, env, patterns 
 		return nil, false
 	}
 	args := append([]string{"list", "-deps", "-test", "-json"}, patterns...)
+	return runGoListQuery(ctx, directory, env, args)
+}
+
+func runGoListQuery(ctx context.Context, directory string, env, args []string) ([]goListClosurePackage, bool) {
+	if len(args) == 0 || ctx.Err() != nil {
+		return nil, false
+	}
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = directory
 	cmd.Env = env
@@ -507,6 +517,358 @@ func shellLiteralMayTraverseParent(val string) bool {
 		}
 	}) {
 		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveShellProjectGoModuleClosure is Tier 2 of managed Go behavior sandbox
+// narrowing. When isolatedPackage itself is pure in-process Go (already checked
+// by shellIsolatedPackageAllowsClosureInputScope) but an imported deliverable's
+// own tests use os/exec, syscall, os.Getwd, or relative helpers, Tier 2 copies
+// every local deliverable Go package directory (excluding workorch_validation/)
+// plus go.mod/go.sum/embed files while excluding unreferenced root non-Go
+// documents/configs — failing closed to full_project if root "." is a Go
+// package, any Go parse/load fails, or any deliverable Go literal references an
+// uncopied root file/directory or invokes make when Makefile is uncopied.
+func resolveShellProjectGoModuleClosure(
+	ctx context.Context,
+	absDeliverable, isolatedPackage, modulePath string,
+	listEnv []string,
+) (*shellProjectValidationClosure, error) {
+	if ctx == nil || ctx.Err() != nil || absDeliverable == "" || isolatedPackage == "" || modulePath == "" {
+		return nil, nil
+	}
+	patterns, ok := shellModuleDeliverablePackagePatterns(absDeliverable, isolatedPackage)
+	if !ok {
+		return nil, nil
+	}
+	pkgs, ok := runGoListQuery(ctx, absDeliverable, listEnv, append([]string{"list", "-json"}, patterns...))
+	if !ok {
+		return nil, nil
+	}
+	dirSet := map[string]struct{}{}
+	selectorSet := map[string]struct{}{}
+	extraSet := map[string]struct{}{}
+	for _, pkg := range pkgs {
+		if pkg.Error != nil || len(pkg.DepsErrors) > 0 || pkg.Standard || pkg.Dir == "" {
+			return nil, nil
+		}
+		if pkg.Module == nil || pkg.Module.Path != modulePath {
+			return nil, nil
+		}
+		rel, relErr := filepath.Rel(absDeliverable, filepath.Clean(pkg.Dir))
+		inside := relErr == nil && (rel == "." || (filepath.IsLocal(rel) && !strings.HasPrefix(rel, "..")))
+		if !inside {
+			return nil, nil
+		}
+		slashDir := filepath.ToSlash(filepath.Clean(rel))
+		if managedValidationSandboxPathExcluded(slashDir) {
+			return nil, nil
+		}
+		if slashDir == "." {
+			return nil, nil
+		}
+		if slashDir == isolatedPackage || strings.HasPrefix(slashDir, isolatedPackage+"/") {
+			if !collectClosureEmbedFiles(slashDir, pkg, extraSet) {
+				return nil, nil
+			}
+			continue
+		}
+		if slashDir == "workorch_validation" || strings.HasPrefix(slashDir, "workorch_validation/") {
+			continue
+		}
+		if !collectClosureEmbedFiles(slashDir, pkg, extraSet) {
+			return nil, nil
+		}
+		dirSet[slashDir] = struct{}{}
+		selector := "./" + slashDir
+		selectorSet[selector] = struct{}{}
+		if len(selectorSet) > maxShellClosurePackages {
+			return nil, nil
+		}
+	}
+	if len(dirSet) == 0 || len(selectorSet) == 0 || len(selectorSet) > maxShellClosurePackages {
+		return nil, nil
+	}
+	if !shellModulePackagesIndependentOfUncopiedEntries(absDeliverable, isolatedPackage, dirSet, extraSet) {
+		return nil, nil
+	}
+	packageDirs := make([]string, 0, len(dirSet))
+	for dir := range dirSet {
+		packageDirs = append(packageDirs, dir)
+	}
+	sort.Strings(packageDirs)
+
+	selectors := make([]string, 0, len(selectorSet))
+	for sel := range selectorSet {
+		selectors = append(selectors, sel)
+	}
+	sort.Strings(selectors)
+
+	extraFiles := make([]string, 0, len(extraSet))
+	for ref := range extraSet {
+		extraFiles = append(extraFiles, ref)
+	}
+	sort.Strings(extraFiles)
+
+	return &shellProjectValidationClosure{
+		IsolatedPackage:      isolatedPackage,
+		PackageDirs:          packageDirs,
+		DeliverableSelectors: selectors,
+		ExtraFiles:           extraFiles,
+	}, nil
+}
+
+func shellModuleDeliverablePackagePatterns(absDeliverable, isolatedPackage string) ([]string, bool) {
+	deliverableDirs := map[string]struct{}{}
+	walkErr := filepath.WalkDir(absDeliverable, func(current string, entry os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if current == absDeliverable {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink rejects go_module_closure")
+		}
+		rel, relErr := filepath.Rel(absDeliverable, current)
+		if relErr != nil || rel == "." || !filepath.IsLocal(rel) || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("invalid relative path")
+		}
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if entry.IsDir() {
+			if managedValidationSandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") || path.Base(clean) == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if managedValidationSandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") {
+			return nil
+		}
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".go") {
+			return nil
+		}
+		dir := path.Dir(clean)
+		if dir == "." {
+			return fmt.Errorf("root go package falls back to full_project")
+		}
+		deliverableDirs[dir] = struct{}{}
+		if len(deliverableDirs) > maxShellClosurePackages {
+			return fmt.Errorf("deliverable package count exceeds closure bound")
+		}
+		return nil
+	})
+	if walkErr != nil || len(deliverableDirs) == 0 || len(deliverableDirs) > maxShellClosurePackages {
+		return nil, false
+	}
+	dirs := make([]string, 0, len(deliverableDirs))
+	for dir := range deliverableDirs {
+		dirs = append(dirs, "./"+dir)
+	}
+	sort.Strings(dirs)
+	return append([]string{"./" + isolatedPackage}, dirs...), true
+}
+
+func shellClosureWillCopyFile(clean, isolatedPackage string, dirSet, extraSet map[string]struct{}) bool {
+	if clean == "go.mod" || clean == "go.sum" {
+		return true
+	}
+	if clean == isolatedPackage || strings.HasPrefix(clean, isolatedPackage+"/") {
+		return true
+	}
+	if _, ok := extraSet[clean]; ok {
+		return true
+	}
+	parent := path.Dir(clean)
+	if _, ok := dirSet[parent]; ok {
+		return true
+	}
+	for pkgDir := range dirSet {
+		if strings.HasPrefix(clean, pkgDir+"/testdata/") {
+			return true
+		}
+	}
+	return false
+}
+
+func shellModulePackagesIndependentOfUncopiedEntries(absDeliverable, isolatedPackage string, dirSet, extraSet map[string]struct{}) bool {
+	uncopiedRel := map[string]struct{}{}
+	uncopiedBase := map[string]struct{}{}
+	uncopiedDirs := map[string]struct{}{}
+	copiedDirAncestors := map[string]struct{}{}
+	markCopiedAncestors := func(clean string) {
+		for dir := path.Dir(clean); dir != "" && dir != "."; dir = path.Dir(dir) {
+			copiedDirAncestors[dir] = struct{}{}
+		}
+	}
+	markCopiedAncestors(isolatedPackage + "/_")
+	for pkgDir := range dirSet {
+		if pkgDir != "" && pkgDir != "." {
+			copiedDirAncestors[pkgDir] = struct{}{}
+			markCopiedAncestors(pkgDir)
+		}
+	}
+	for extra := range extraSet {
+		markCopiedAncestors(extra)
+	}
+
+	walkErr := filepath.WalkDir(absDeliverable, func(current string, entry os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if current == absDeliverable {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink rejects closure")
+		}
+		rel, relErr := filepath.Rel(absDeliverable, current)
+		if relErr != nil || rel == "." || !filepath.IsLocal(rel) || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("invalid relative path")
+		}
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if entry.IsDir() {
+			if managedValidationSandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if managedValidationSandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("special entry rejects closure")
+		}
+		if shellClosureWillCopyFile(clean, isolatedPackage, dirSet, extraSet) {
+			return nil
+		}
+		uncopiedRel[clean] = struct{}{}
+		uncopiedBase[path.Base(clean)] = struct{}{}
+		if slash := strings.IndexByte(clean, '/'); slash > 0 {
+			dir := path.Dir(clean)
+			for {
+				parent := path.Dir(dir)
+				if parent == "." {
+					if _, hasCopied := copiedDirAncestors[dir]; !hasCopied {
+						uncopiedDirs[dir] = struct{}{}
+					}
+					break
+				}
+				if _, hasCopied := copiedDirAncestors[parent]; hasCopied {
+					if _, selfCopied := copiedDirAncestors[dir]; !selfCopied {
+						uncopiedDirs[dir] = struct{}{}
+					}
+					break
+				}
+				dir = parent
+			}
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return false
+	}
+	if len(uncopiedRel) == 0 {
+		return true
+	}
+	_, hasMake := uncopiedBase["Makefile"]
+	_, hasLowerMake := uncopiedBase["makefile"]
+	_, hasGNUMake := uncopiedBase["GNUmakefile"]
+	hasUncopiedMake := hasMake || hasLowerMake || hasGNUMake
+
+	fset := token.NewFileSet()
+	for pkgDir := range dirSet {
+		targetDir := filepath.Join(absDeliverable, filepath.FromSlash(pkgDir))
+		entries, readErr := os.ReadDir(targetDir)
+		if readErr != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				return false
+			}
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".go") {
+				continue
+			}
+			filePath := filepath.Join(targetDir, entry.Name())
+			src, err := os.ReadFile(filePath)
+			if err != nil {
+				return false
+			}
+			parsed, parseErr := parser.ParseFile(fset, filePath, src, parser.ParseComments)
+			if parseErr != nil {
+				return false
+			}
+			for _, group := range parsed.Comments {
+				for _, comment := range group.List {
+					if strings.HasPrefix(comment.Text, "//go:embed") && strings.Contains(comment.Text, "..") {
+						return false
+					}
+				}
+			}
+			allowed := true
+			ast.Inspect(parsed, func(node ast.Node) bool {
+				if !allowed || node == nil {
+					return false
+				}
+				lit, ok := node.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				val, err := strconv.Unquote(lit.Value)
+				if err != nil || shellLiteralReferencesUncopiedEntry(val, uncopiedRel, uncopiedBase, uncopiedDirs, hasUncopiedMake) {
+					allowed = false
+					return false
+				}
+				return true
+			})
+			if !allowed {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func shellLiteralReferencesUncopiedEntry(val string, uncopiedRel, uncopiedBase, uncopiedDirs map[string]struct{}, hasUncopiedMake bool) bool {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return false
+	}
+	normalized := filepath.ToSlash(trimmed)
+	if _, ok := uncopiedRel[normalized]; ok {
+		return true
+	}
+	if _, ok := uncopiedDirs[normalized]; ok {
+		return true
+	}
+	for rel := range uncopiedRel {
+		if strings.Contains(rel, "/") && strings.Contains(normalized, rel) {
+			return true
+		}
+	}
+	for dir := range uncopiedDirs {
+		if strings.HasPrefix(normalized, dir+"/") || strings.Contains(normalized, "/"+dir+"/") || strings.HasSuffix(normalized, "/"+dir) {
+			return true
+		}
+	}
+	if hasUncopiedMake && (trimmed == "make" || trimmed == "gmake") {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(normalized, func(r rune) bool {
+		switch r {
+		case '/', '\\', '=', ':', ',', ';', '\'', '"', '`', '(', ')', '[', ']', '{', '}', ' ', '\t', '\n', '\r':
+			return true
+		default:
+			return false
+		}
+	}) {
+		if _, ok := uncopiedBase[seg]; ok {
+			return true
+		}
+		if _, ok := uncopiedDirs[seg]; ok {
 			return true
 		}
 	}

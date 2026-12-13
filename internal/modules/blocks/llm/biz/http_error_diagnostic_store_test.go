@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -402,6 +403,154 @@ operations = ["responses"]
 		}
 		if _, statErr := os.Stat(filepath.Join(workDir, ".workorch-data")); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("isolated test owner wrote .workorch-data into cwd: statErr=%v", statErr)
+		}
+	})
+}
+
+func TestHTTPErrorDiagnosticStorePersistsStreamingProtocolAndTransportFailures(t *testing.T) {
+	const secretAPIKey = "sk-stream-secret-must-not-leak"
+
+	for _, tc := range []struct {
+		name      string
+		wantClass string
+		wantCode  string
+		handler   http.HandlerFunc
+	}{
+		{
+			name:      "premature_stream_eof",
+			wantClass: string(runtimecontract.RuntimeCandidateFailureClassProviderTransient),
+			wantCode:  "stream_ended_before_completion",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/models" {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"object": "list",
+						"data":   []any{map[string]any{"id": "model-1", "supported_endpoints": []string{"/v1/responses"}, "contextWindowTokens": 8192, "maxOutputTokens": 2048}},
+					})
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"partial\\\":\"}\n\n"))
+			},
+		},
+		{
+			name:      "stream_transport_drop",
+			wantClass: string(runtimecontract.RuntimeCandidateFailureClassProviderTransient),
+			wantCode:  "request_failed",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/models" {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"object": "list",
+						"data":   []any{map[string]any{"id": "model-1", "supported_endpoints": []string{"/v1/responses"}, "contextWindowTokens": 8192, "maxOutputTokens": 2048}},
+					})
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				if hj, ok := w.(http.Hijacker); ok {
+					conn, _, err := hj.Hijack()
+					if err == nil {
+						chunk := "event: response.created\ndata: {\"type\":\"response.created\"}\n\n"
+						_, _ = fmt.Fprintf(conn, "%x\r\n%s\r\n10\r\npartial", len(chunk), chunk)
+						_ = conn.Close()
+					}
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			server := httptest.NewServer(tc.handler)
+			defer server.Close()
+
+			cfg := workorchconfig.DefaultLLMConfig()
+			cfg.AIProxy.BaseURL = server.URL
+			cfg.AIProxy.APIKey = secretAPIKey
+			cfg.DefaultChat = workorchconfig.ProviderModelTargetConfig{ProviderID: "ai-proxy", ModelID: "model-1"}
+
+			ctx := context.Background()
+			hub := magicevent.NewHub(16)
+			defer hub.Terminate(ctx)
+			owner, err := New(hub, nil, Dependencies{
+				DiagnosticDataDir: dataDir,
+				LoadLLMConfig:     func() (workorchconfig.LLMConfig, error) { return cfg, nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := owner.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Teardown(ctx)
+
+			req, _ := frozenProviderFixture(t)
+			req.SemanticContext.ProviderCeiling.ConfigurationRevision = TargetConfigurationRevision(cfg, req.SemanticContext.ProviderCeiling.Selection.Target)
+			rendered, err := runtimeProviderRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.FrozenInput, req.FrozenInputRef, err = freezeRuntimeProviderInput(req, rendered)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, genErr := owner.GenerateCandidate(ctx, req)
+			if genErr == nil || got.Status != llmmodels.RuntimeCandidateStatusFailed {
+				t.Fatalf("expected failed streaming candidate generation, got status=%s err=%v", got.Status, genErr)
+			}
+			if got.Usage != nil && (got.Usage.InputTokens != 0 || got.Usage.OutputTokens != 0) {
+				t.Fatalf("stream failure fabricated non-zero token usage: %+v", got.Usage)
+			}
+			if strings.Contains(got.FailureReason, secretAPIKey) || strings.Contains(got.FailureReason, server.URL) {
+				t.Fatalf("failure reason leaked secret or internal endpoint: %q", got.FailureReason)
+			}
+
+			diagDir := filepath.Join(dataDir, "internal", "workspaces", string(req.SemanticContext.WorkspaceID), "runtime", "llm-http-error-diagnostics")
+			entries, err := os.ReadDir(diagDir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("expected 1 streaming diagnostic file, got %v (err=%v)", entries, err)
+			}
+			rawFile, err := os.ReadFile(filepath.Join(diagDir, entries[0].Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(rawFile), secretAPIKey) {
+				t.Fatal("streaming diagnostic leaked secret API key")
+			}
+			var rec llmHTTPErrorDiagnosticRecord
+			if err := json.Unmarshal(rawFile, &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec.StatusCode != 0 ||
+				!rec.ProviderSubmitted ||
+				rec.PhysicalResponseMode != llmaudit.PhysicalResponseModeStreaming ||
+				rec.ErrorClass != tc.wantClass ||
+				rec.ErrorCode != tc.wantCode ||
+				rec.ErrorMessage == "" ||
+				rec.ResponseBytes == 0 {
+				t.Fatalf("unexpected streaming diagnostic record: %+v", rec)
+			}
+		})
+	}
+
+	t.Run("unsubmitted_streaming_error_does_not_persist_diagnostic", func(t *testing.T) {
+		dataDir := t.TempDir()
+		owner, err := New(magicevent.NewHub(8), nil, Dependencies{DiagnosticDataDir: dataDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.recordProviderHTTPErrorDiagnostic(llmHTTPErrorDiagnosticRecord{
+			WorkspaceID:          "ws-unsubmitted",
+			RequestID:            "req-unsubmitted",
+			PhysicalResponseMode: llmaudit.PhysicalResponseModeStreaming,
+			ProviderSubmitted:    false,
+		}, nil, 0, errors.New("pre-submission invalid request"))
+		diagDir := filepath.Join(dataDir, "internal", "workspaces", "ws-unsubmitted", "runtime", "llm-http-error-diagnostics")
+		if _, statErr := os.Stat(diagDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("unsubmitted streaming error unexpectedly wrote diagnostic dir: %v", statErr)
 		}
 	})
 }

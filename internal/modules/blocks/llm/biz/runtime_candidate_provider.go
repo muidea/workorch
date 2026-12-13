@@ -170,9 +170,10 @@ func (m *Biz) GenerateCandidate(ctx context.Context, request llmmodels.RuntimeCa
 			Operation:            audit.Operation,
 			Kind:                 audit.Kind,
 			PhysicalResponseMode: audit.PhysicalResponseMode,
+			ProviderSubmitted:    submitted,
 			WireSchemaHash:       wireSchemaHash,
 			RequestBytes:         audit.RequestBytes,
-		}, completion.WireObservation, completion.ResponseBytes, err)
+		}, completion.WireObservation, responseBytes, err)
 		var errUsage *llmaudit.ProviderUsage
 		if completion.Usage != nil {
 			cloned := *completion.Usage

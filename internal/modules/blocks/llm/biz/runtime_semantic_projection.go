@@ -225,12 +225,22 @@ type runtimeSemanticNativeCheckAttestationProjection struct {
 	ProofResponsibilities      []runtimeInputProofResponsibility                      `json:"proofResponsibilities,omitempty"`
 }
 
-func runtimePreparationProofProjection(assertions []runtimecontract.RuntimeLineageAssertion) ([]runtimecontract.RuntimeLineageAssertion, []runtimeInputProofResponsibility) {
+func runtimePreparationProofProjection(assertions []runtimecontract.RuntimeLineageAssertion, executionEnv *runtimecontract.RuntimeValidationExecutionEnvironment) ([]runtimecontract.RuntimeLineageAssertion, []runtimeInputProofResponsibility) {
 	if len(assertions) == 0 {
 		return nil, nil
 	}
 	cloned := append([]runtimecontract.RuntimeLineageAssertion(nil), assertions...)
-	responsibilities := runtimeInputProofResponsibilitiesForSubject(runtimecontract.RuntimeValidationInputReviewSubject{LineageAssertions: cloned})
+	inputRequired := true
+	if executionEnv != nil && executionEnv.BehaviorCoverageObservation == runtimecontract.RuntimeValidationCoverageObservationNotRequired {
+		for _, assertion := range cloned {
+			if assertion.Rule.ConsumptionPoint == runtimecontract.RuntimeProofPhasePostTerminalDelivery {
+				inputRequired = false
+				break
+			}
+		}
+	}
+	responsibilities := runtimeInputProofResponsibilitiesWithMode(cloned, inputRequired)
+	responsibilities = append(responsibilities, runtimeInputProofResponsibility{ConsumerRef: runtimecontract.RuntimeDefinitionAssessmentConsumer, ConsumptionPoint: "definition_assessment", ReviewResponsibility: runtimeDefinitionAssessmentResponsibility})
 	return cloned, responsibilities
 }
 
@@ -608,7 +618,7 @@ func runtimeSemanticProspectiveTargetConstraintForProvider(value *runtimecontrac
 		if preparationSurface != nil {
 			executionEnv = preparationSurface.ExecutionEnvironment.Clone()
 		}
-		lineageAssertions, proofResponsibilities := runtimePreparationProofProjection(preparationValue.LineageAssertions)
+		lineageAssertions, proofResponsibilities := runtimePreparationProofProjection(preparationValue.LineageAssertions, executionEnv)
 		for _, attestation := range preparationValue.CheckAttestations {
 			projection.ValidationProofPreparations = append(projection.ValidationProofPreparations, runtimeSemanticNativeCheckAttestationProjection{
 				SourceObligation: runtimePreparationSourceObligation(preparationValue, attestation.RequiredCheckRef),
@@ -646,7 +656,7 @@ func runtimeSemanticNativeCheckAttestationsForRequirement(catalogs []runtimecont
 				if preparation.ContentContractRef != "" {
 					contentRequirements, _ = surface.PreparationContentRequirementsFor(preparation.ContentContractRef)
 				}
-				prepLineageAssertions, prepResponsibilities := runtimePreparationProofProjection(preparation.LineageAssertions)
+				prepLineageAssertions, prepResponsibilities := runtimePreparationProofProjection(preparation.LineageAssertions, surface.ExecutionEnvironment)
 				for _, attestation := range preparation.CheckAttestations {
 					ret = append(ret, runtimeSemanticNativeCheckAttestationProjection{
 						SourceObligation: runtimePreparationSourceObligation(preparation, attestation.RequiredCheckRef),

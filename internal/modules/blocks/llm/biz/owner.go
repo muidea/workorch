@@ -1238,6 +1238,7 @@ func (m *Biz) executeCommand(ev magicevent.Event) (providerCommandExecution, err
 				Operation:            audit.Operation,
 				Kind:                 audit.Kind,
 				PhysicalResponseMode: audit.PhysicalResponseMode,
+				ProviderSubmitted:    metadata.Submitted,
 				WireSchemaHash:       request.ContextBudget.WireSchemaHash,
 				RequestBytes:         audit.RequestBytes,
 			}, completion.WireObservation, completion.ResponseBytes, err)

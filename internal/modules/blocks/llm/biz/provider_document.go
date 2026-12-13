@@ -53,6 +53,7 @@ func (m *Biz) handleProviderDocument(ev magicevent.Event, result magicevent.Resu
 			Operation:            audit.Operation,
 			Kind:                 audit.Kind,
 			PhysicalResponseMode: audit.PhysicalResponseMode,
+			ProviderSubmitted:    completion.ProviderSubmitted,
 			WireSchemaHash:       request.ContextBudget.WireSchemaHash,
 			RequestBytes:         audit.RequestBytes,
 		}, completion.WireObservation, completion.ResponseBytes, callErr)

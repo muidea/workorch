@@ -407,7 +407,7 @@ func runtimeCandidateValidationProofPreparations(focus runtimecontract.CoverageF
 				if preparation.ContentContractRef != "" {
 					contentRequirements, _ = surface.PreparationContentRequirementsFor(preparation.ContentContractRef)
 				}
-				lineageAssertions, proofResponsibilities := runtimePreparationProofProjection(preparation.LineageAssertions)
+				lineageAssertions, proofResponsibilities := runtimePreparationProofProjection(preparation.LineageAssertions, surface.ExecutionEnvironment)
 				for _, attestation := range preparation.CheckAttestations {
 					ret = append(ret, runtimeSemanticNativeCheckAttestationProjection{
 						SourceObligation: runtimePreparationSourceObligation(preparation, attestation.RequiredCheckRef),

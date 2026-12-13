@@ -107,15 +107,30 @@ func runtimeSemanticInputObligationsInstruction(context runtimecontract.RuntimeS
 	}
 	kinds := map[runtimecontract.RuntimeLineageAssertionKind]bool{}
 	hasLineage := false
+	hasRequiredValidationInput := false
+	hasOptionalValidationInput := false
 	for _, review := range reviews {
-		for _, assertion := range review.LineageAssertions {
+		if len(review.LineageAssertions) != 0 {
 			hasLineage = true
+			if slices.Contains(review.RequiredProofConsumerRefs, runtimecontract.RuntimeValidationInputConsumer) {
+				hasRequiredValidationInput = true
+			} else {
+				hasOptionalValidationInput = true
+			}
+		}
+		for _, assertion := range review.LineageAssertions {
 			kinds[assertion.Rule.Kind] = true
 		}
 	}
 	base := " For validation/input-consistency, EVERY conjunct must be reviewed; these observations cannot authorize publication or grant execution credit. For a requiredCheckRef in sourceObligationChecks judge against its own sourceObligationChecks entry's criterion and declaration (plus proofResponsibilities); never substitute the shared CWI text. However, EVERY obligations[*].criterionText MUST be an exact contiguous substring of that check's own criterion field ONLY (for a source check, sourceObligationChecks[*].criterion ONLY — NEVER copy declaration, proofResponsibilities, or paraphrases into criterionText). Retain exact criterionText excerpts covering every non-whitespace character of that check's original criterion. criterionText MUST be unique within each check: never duplicate an excerpt for different proof consumers. Use one obligation with joint proofConsumerRefs for that excerpt; its finding and reason must preserve all applicable missing, conflicting and unknown responsibilities. A covered consumer cannot cancel another consumer's missing/conflicting/unknown obligation. Each obligation includes finding, reason and inputTargetRefs."
 	if hasLineage {
-		base += " Each obligation's proofConsumerRefs is a nonempty set of unique exact declared refs in any order. Across every check's obligations it must cover the complete requiredProofConsumerRefs, including validation_input AND every declared lineage rule; definition_assessment is optional and not an alternative to required consumers; these are mandatory consumers, never selectable alternatives. The reserved validation_input consumer denotes actual assertions in the supplied input bytes; Apart from the optional definition_assessment, other refs must identify exact same-CWI sealed lineageAssertions. Independently judge joint semantic coverage: a rule ref or README claim is not proof. Ordinary all-of behavioral validation remains mandatory."
+		base += " Each obligation's proofConsumerRefs is a nonempty set of unique exact declared refs in any order. Across every check's obligations it must cover that check's complete requiredProofConsumerRefs (every declared lineage rule, plus validation_input whenever validation_input is in requiredProofConsumerRefs); definition_assessment is optional and not an alternative to required consumers; these are mandatory consumers, never selectable alternatives. The reserved validation_input consumer denotes actual assertions in the supplied input bytes; Apart from the optional definition_assessment, other refs must identify exact same-CWI sealed lineageAssertions. Independently judge joint semantic coverage: a rule ref or README claim is not proof."
+		if hasRequiredValidationInput {
+			base += " Whenever validation_input is in requiredProofConsumerRefs, ordinary all-of behavioral validation remains mandatory."
+		}
+		if hasOptionalValidationInput {
+			base += " When validation_input is in allowedProofConsumerRefs but NOT in requiredProofConsumerRefs (non-behavior validation with declared post_terminal_delivery consumers), obligations whose entire semantic responsibility belongs to declared post_terminal_delivery and/or definition_assessment consumers must map ONLY to those declared consumers — do NOT attach validation_input to a future-artifact obligation or reject it as missing solely because future commits, formal Result summaries, or full DoD indexes do not exist during ordinary validation. Judge consistent when the supplied input truthfully verifies current-stage preconditions without phase or execution-contract conflicts and all criterion obligations are truthfully mapped to declared consumers covering requiredProofConsumerRefs."
+		}
 	} else {
 		base += " Without lineageAssertions proofConsumerRefs are optional; when supplied they must include validation_input across each check, which denotes actual assertions in the supplied input bytes; definition_assessment may additionally assign evaluative responsibilities. Only the exact allowedProofConsumerRefs may be used."
 	}
@@ -154,8 +169,12 @@ type runtimeInputProofResponsibility struct {
 	ReviewResponsibility string `json:"reviewResponsibility"`
 }
 
-func runtimeInputProofResponsibilities(assertions []runtimecontract.RuntimeLineageAssertion) []runtimeInputProofResponsibility {
-	ret := []runtimeInputProofResponsibility{{ConsumerRef: runtimecontract.RuntimeValidationInputConsumer, ConsumptionPoint: "ordinary_validation", ReviewResponsibility: "Review actual assertions in the complete supplied input corpus against every original behavioral criterion; names, compilation and self-claims are insufficient."}}
+func runtimeInputProofResponsibilitiesWithMode(assertions []runtimecontract.RuntimeLineageAssertion, inputConsumerRequired bool) []runtimeInputProofResponsibility {
+	validationResponsibility := "Review actual assertions in the complete supplied input corpus against every original behavioral criterion; names, compilation and self-claims are insufficient."
+	if !inputConsumerRequired {
+		validationResponsibility = "Optional for pure post_terminal_delivery or definition_assessment obligations; review actual assertions in the supplied input corpus for current-stage preconditions and artifact/buildability checks only (never require uncreated post_terminal_delivery artifacts); names, compilation and self-claims are insufficient."
+	}
+	ret := []runtimeInputProofResponsibility{{ConsumerRef: runtimecontract.RuntimeValidationInputConsumer, ConsumptionPoint: "ordinary_validation", ReviewResponsibility: validationResponsibility}}
 	for _, assertion := range assertions {
 		responsibility := "Review the exact declared execution-receipt responsibility and source mapping; actual original receipts are independently consumed at assessment cutoff, never replaced by input assertions."
 		if assertion.Rule.ConsumptionPoint == runtimecontract.RuntimeProofPhasePostTerminalDelivery {
@@ -203,7 +222,7 @@ func runtimeInputCoverageRevisionTasks(revision *runtimecontract.RuntimeValidati
 const runtimeDefinitionAssessmentResponsibility = " proofConsumerRefs may also contain the exact optional member of allowedProofConsumerRefs: definition_assessment is an optional proof consumer for evaluative obligations such as necessity, minimality and direct Goal relevance. Independent Definition assessment must judge these from the exact owner changeReview corpus and original criterion, never from a test self-claim, nonempty rationale or passing output. Input consistency reviews only whether that responsibility is truthfully mapped; it does not perform or approve the future assessment. Native tests retain every executable behavioral assertion and actually observe delivery behavior; do not require tests to reconstruct owner dispatch/receipt history or independently decide their own necessity/minimality. Receipt identity and terminal joins remain the sole declared lineage consumer responsibility, not a second ordinary test obligation. Missing real behavior, conflicting inputs and unconditional gap errors still block. An assessment mapping cannot waive ordinary validation, source checks, independent assessment or ordered terminal ACKs."
 
 func runtimeInputProofResponsibilitiesForSubject(s runtimecontract.RuntimeValidationInputReviewSubject) []runtimeInputProofResponsibility {
-	r := runtimeInputProofResponsibilities(s.LineageAssertions)
+	r := runtimeInputProofResponsibilitiesWithMode(s.LineageAssertions, runtimecontract.RuntimeValidationInputConsumerRequired(s))
 	r = append(r, runtimeInputProofResponsibility{ConsumerRef: runtimecontract.RuntimeDefinitionAssessmentConsumer, ConsumptionPoint: "definition_assessment", ReviewResponsibility: runtimeDefinitionAssessmentResponsibility})
 	return r
 }

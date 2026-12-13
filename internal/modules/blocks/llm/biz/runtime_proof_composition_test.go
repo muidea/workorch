@@ -139,3 +139,167 @@ func TestRuntimeProofCompositionRejectsChangedConsumerProjectionAndInstructions(
 		})
 	}
 }
+
+func TestRuntimeProofCompositionOptionalValidationInputOnNonBehaviorPostTerminalAndMixedBatch(t *testing.T) {
+	baseReq := runtimeInputReviewProviderFixture(t)
+	baseRendered, err := runtimeProviderRequest(baseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := runtimeInputReviewProviderFixture(t)
+	item := request.SemanticManifest.CoverageItems[0]
+	rule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref:                   "template-final-git-snapshot",
+		Kind:                  runtimecontract.RuntimeLineageTerminalOwnerSnapshot,
+		ConsumptionPoint:      runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+		TerminalContractRef:   runtimecontract.RuntimeTerminalSnapshotProofContract,
+		OwnerModuleID:         runtimecontract.RuntimeModuleGit,
+		OperationKind:         runtimecontract.StepKindGitWrite,
+		OperationVariantID:    "commit",
+		RequiredEffectScope:   runtimecontract.RuntimeEffectWorkspaceDurable,
+		ReceiptSourceScope:    "deliverable",
+		ReceiptSourceID:       "original-repository",
+		ValidationSourceScope: item.SourceScope,
+		ValidationSourceID:    item.SourceID,
+	}
+	assertions, err := runtimecontract.CompileRuntimeLineageAssertions([]runtimecontract.RuntimeLineageAssertionRule{rule}, request.SemanticManifest.ProofObligations[0].DeclarationRef, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obligation := &request.SemanticManifest.ProofObligations[0]
+	obligation.LineageAssertions = []runtimecontract.RuntimeLineageAssertionRule{rule}
+	req := obligation.ValidationProofRequirement
+	req.LineageAssertions = assertions
+	req.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(*req)
+
+	catalog := &request.SemanticManifest.OwnerCatalogs[0]
+	binding := &catalog.ValidationSurfaces[0].ProofRequirementBindings[0]
+	binding.RequirementHash = req.Hash
+	identity := runtimecontract.RuntimeValidationExecutionStageIdentity{
+		ID: "reviewed-cwi-execution", Scope: "reviewed-package:workorch_validation/project/snap", RequireTests: true, RequireBehavior: false,
+	}
+	for i := range binding.CheckAttestations {
+		binding.CheckAttestations[i].ExecutionStagesHash = runtimecontract.StableRuntimeValidationExecutionStagesHash([]runtimecontract.RuntimeValidationExecutionStageIdentity{identity})
+	}
+	binding.InputReview.ProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	binding.InputReview.LineageAssertions = append([]runtimecontract.RuntimeLineageAssertion(nil), assertions...)
+	binding.InputReview.ExecutionPlan = &runtimecontract.RuntimeValidationExecutionPlan{
+		TimeoutMillis: 0,
+		Stages: []runtimecontract.RuntimeValidationPlannedStage{{
+			Identity: identity, Command: "check", Args: []string{"test"}, RequiredCheckRefs: binding.RequiredCheckRefs,
+		}},
+		ExecutionEnvironment: &runtimecontract.RuntimeValidationExecutionEnvironment{
+			ProcessPrivilege:            runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost,
+			WorkspaceIsolation:          runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy,
+			UnprivilegedUserNamespace:   runtimecontract.RuntimeValidationUserNamespaceRestricted,
+			NetworkScope:                runtimecontract.RuntimeValidationNetworkScopeHostLoopback,
+			VCSMetadata:                 runtimecontract.RuntimeValidationVCSMetadataExcluded,
+			NestedCommandScope:          runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness,
+			BehaviorCoverageObservation: runtimecontract.RuntimeValidationCoverageObservationNotRequired,
+			ProcessEnvironment:          runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+			ExternalExecutionScope:      runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+			WorkspaceMutation:           runtimecontract.RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
+		},
+	}
+	binding.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, *binding)
+	catalog.ValidationRecipes = []runtimecontract.RuntimeValidationRecipe{{
+		ID: binding.ValidationRecipeID, AdapterRef: "owner/artifact-review", Command: "check", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+	}}
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*catalog)
+	request.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(request.SemanticManifest)
+	refreshSemanticProgressForTest(t, &request)
+
+	rendered, err := runtimeProviderRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= 2; i++ {
+		if baseRendered.PromptContext.Sections[i].Content != rendered.PromptContext.Sections[i].Content {
+			t.Fatalf("optional validation_input review changed C%d", i)
+		}
+	}
+	if baseRendered.ContextBudget.CachePlan.StablePrefixHash != rendered.ContextBudget.CachePlan.StablePrefixHash {
+		t.Fatal("optional validation_input review changed StablePrefixHash")
+	}
+	projection := mustParseSemanticC3(t, rendered.PromptContext)
+	rev := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
+	if !reflect.DeepEqual(rev.RequiredProofConsumerRefs, []string{"template-final-git-snapshot"}) {
+		t.Fatalf("RequiredProofConsumerRefs = %v, want [template-final-git-snapshot]", rev.RequiredProofConsumerRefs)
+	}
+	if !reflect.DeepEqual(rev.AllowedProofConsumerRefs, []string{runtimecontract.RuntimeDefinitionAssessmentConsumer, "template-final-git-snapshot", runtimecontract.RuntimeValidationInputConsumer}) {
+		t.Fatalf("AllowedProofConsumerRefs = %v", rev.AllowedProofConsumerRefs)
+	}
+	if !strings.Contains(rev.ProofResponsibilities[0].ReviewResponsibility, "Optional for pure post_terminal_delivery") {
+		t.Fatalf("unexpected validation_input responsibility wording: %s", rev.ProofResponsibilities[0].ReviewResponsibility)
+	}
+	for _, want := range []string{
+		"When validation_input is in allowedProofConsumerRefs but NOT in requiredProofConsumerRefs",
+		"do NOT attach validation_input to a future-artifact obligation",
+		"MUST be judged conflict (never consistent)",
+	} {
+		if !strings.Contains(projection.OutputInstruction, want) {
+			t.Fatalf("outputInstruction missing %q", want)
+		}
+	}
+	if strings.Contains(projection.OutputInstruction, "Whenever validation_input is in requiredProofConsumerRefs") {
+		t.Fatal("single non-behavior post-terminal batch unexpectedly emitted mandatory behavior instruction")
+	}
+
+	// Verify preparation helper mirrors ExecutionEnvironment.BehaviorCoverageObservation == NotRequired.
+	_, prepResp := runtimePreparationProofProjection(assertions, binding.InputReview.ExecutionPlan.ExecutionEnvironment)
+	if len(prepResp) == 0 || !strings.Contains(prepResp[0].ReviewResponsibility, "Optional for pure post_terminal_delivery") {
+		t.Fatalf("preparation ProofResponsibilities did not match non-behavior post_terminal_delivery contract: %+v", prepResp)
+	}
+
+	// Mixed batch: add a second review in the same manifest that requires validation_input.
+	behaviorBinding := runtimeInputReviewProviderFixture(t).SemanticManifest.OwnerCatalogs[0].ValidationSurfaces[0].ProofRequirementBindings[0]
+	behaviorReq := runtimeValidationProofRequirementForLLMTest(t, request.SemanticManifest.DefinitionRevision, "cwi-002", "dod-002", "runtime behavior works", runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod-002"), "behavior-recipe")
+	behaviorRule := runtimecontract.RuntimeLineageAssertionRule{Ref: "exec-rounds", Kind: runtimecontract.RuntimeLineageCompletedWorkRounds, ConsumptionPoint: runtimecontract.RuntimeProofPhaseExecution, MinCompletedRounds: 1}
+	behaviorItem := item
+	behaviorItem.ID, behaviorItem.SourceID, behaviorItem.TargetText = "cwi-002", "dod-002", "runtime behavior works"
+	behaviorAssertions, err := runtimecontract.CompileRuntimeLineageAssertions([]runtimecontract.RuntimeLineageAssertionRule{behaviorRule}, behaviorReq.DeclarationRef, behaviorItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	behaviorReq.LineageAssertions = behaviorAssertions
+	behaviorReq.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(behaviorReq)
+	behaviorBinding, err = runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(behaviorReq, "behavior-recipe", runtimeValidationCheckAttestationsForLLMTest(behaviorReq.RequiredCheckRefs)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "package checks\n"
+	behaviorBinding.InputReview = &runtimecontract.RuntimeValidationInputReviewSubject{
+		ProtocolRef:       runtimecontract.RuntimeValidationInputReviewProtocol,
+		Files:             []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "checks/behavior_test.go", Content: content, ContentHash: runtimecontract.RuntimeValidationInputContentHash(content)}},
+		LineageAssertions: behaviorAssertions,
+	}
+	behaviorBinding.InputReview.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(*behaviorBinding.InputReview, behaviorBinding)
+	catalog.ValidationRecipeRefs = append(catalog.ValidationRecipeRefs, "behavior-recipe")
+	catalog.ValidationRecipes = append(catalog.ValidationRecipes, runtimecontract.RuntimeValidationRecipe{
+		ID: "behavior-recipe", AdapterRef: "owner/behavior-review", Command: "check", InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+	})
+	catalog.ValidationSurfaces = append(catalog.ValidationSurfaces, runtimecontract.RuntimeValidationSurface{
+		ID: "behavior-recipe", OwnerModuleID: runtimecontract.RuntimeModuleShell, OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession, Readiness: runtimecontract.RuntimeValidationSurfaceReady,
+		InputSchemaHash: "schema-behavior", InputBindingRef: "input-behavior", CheckRefs: behaviorReq.RequiredCheckRefs, ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{behaviorBinding},
+		ProofApplicability: runtimecontract.RuntimeValidationProofDirect, EffectScope: runtimecontract.RuntimeEffectEphemeralSession, IdempotencyClass: runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+	})
+	catalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(*catalog)
+	request.SemanticContext.DefinitionSeed.CoverageItems = append(request.SemanticContext.DefinitionSeed.CoverageItems, behaviorItem)
+	request.SemanticManifest.CoverageItems = append(request.SemanticManifest.CoverageItems, behaviorItem)
+	request.SemanticManifest.ProofObligations = append(request.SemanticManifest.ProofObligations, runtimecontract.RuntimeSemanticProofObligation{
+		CoverageWorkItemID: "cwi-002", DeclarationRef: behaviorReq.DeclarationRef, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+		LineageAssertions: []runtimecontract.RuntimeLineageAssertionRule{behaviorRule}, ValidationProofRequirement: &behaviorReq,
+	})
+	request.SemanticContext.BatchCoverageWorkItemIDs = nil
+	request.SemanticManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(request.SemanticManifest)
+	mixedInstruction := runtimeSemanticInputObligationsInstruction(request.SemanticContext, request.SemanticManifest)
+	for _, want := range []string{
+		"Whenever validation_input is in requiredProofConsumerRefs, ordinary all-of behavioral validation remains mandatory.",
+		"When validation_input is in allowedProofConsumerRefs but NOT in requiredProofConsumerRefs",
+	} {
+		if !strings.Contains(mixedInstruction, want) {
+			t.Fatalf("mixed batch instruction missing %q", want)
+		}
+	}
+}

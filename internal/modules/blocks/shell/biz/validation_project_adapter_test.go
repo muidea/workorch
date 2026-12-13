@@ -365,6 +365,26 @@ func TestProjectArtifactContentContractPropagatesLineageAndStaysWithinBounds(t *
 	if !strings.Contains(artifactCombined, "post_terminal_delivery") {
 		t.Fatal("artifact content contract missing post_terminal_delivery precondition rule")
 	}
+	if len(shellProjectReviewScopeRequirements) > runtimecontract.RuntimeValidationInputReviewMaxScopeBytes {
+		t.Fatalf("scope requirements bytes = %d, exceed max %d", len(shellProjectReviewScopeRequirements), runtimecontract.RuntimeValidationInputReviewMaxScopeBytes)
+	}
+	if !strings.Contains(shellProjectReviewScopeRequirements, "RequireBehavior=false") {
+		t.Fatal("scope requirements missing RequireBehavior=false post_terminal_delivery rule")
+	}
+	for name, scopeReq := range map[string]string{
+		"multi_failure":          shellProjectMultiFailureRequirements,
+		"multi_failure_artifact": shellProjectMultiFailureArtifactReviewRequirements,
+	} {
+		if len(scopeReq) > runtimecontract.RuntimeValidationInputReviewMaxScopeBytes {
+			t.Fatalf("%s scope requirements bytes = %d, exceed max %d", name, len(scopeReq), runtimecontract.RuntimeValidationInputReviewMaxScopeBytes)
+		}
+	}
+	if !strings.Contains(shellProjectMultiFailureRequirements, "if C1 needs subprocesses/root files locate go.mod via os.Getwd()") {
+		t.Fatal("multi-failure review scope missing C1-scoped os.Getwd() guard")
+	}
+	if !strings.Contains(shellProjectMultiFailureArtifactReviewRequirements, "With post_terminal_delivery consumers (RequireBehavior=false)") {
+		t.Fatal("multi-failure artifact review scope missing post_terminal_delivery precondition rule")
+	}
 
 	recipe, requirement, _ := conjunctiveSourceRequirement(t)
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact

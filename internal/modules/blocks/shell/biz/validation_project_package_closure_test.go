@@ -624,3 +624,81 @@ func TestProjectPackageClosureAllowsEllipsisButRejectsParentTraversal(t *testing
 		t.Fatalf("closure missing expected dependency files: %v", copied)
 	}
 }
+
+func TestProjectGoModuleClosureExcludesUnreferencedRootNonGoFilesDespiteDeliverableExecTests(t *testing.T) {
+	t.Run("deliverable_exec_and_syscall_narrows_to_go_module_closure", func(t *testing.T) {
+		extra := map[string]string{
+			"README.md":           "# Root README\n",
+			"Makefile":            "all:\n\tgo test ./...\n",
+			"config.example.yaml": "port: 8080\n",
+			"plan":                "release plan\n",
+			"docs/guide.md":       "documentation\n",
+			"workorch_validation/project/0000000000000000000000000000000000000000000000000000000000000000/input_test.go": "package broken\nfunc Broken( {\n",
+			"cmd/tool/main.go": "package main\nimport (\"fmt\"; \"os\"; \"os/signal\"; \"syscall\")\nfunc main(){ c := make(chan os.Signal, 1); signal.Notify(c, syscall.SIGTERM); _ = \"planning\"; fmt.Println(\"ok\") }\n",
+			"pkg/a/a_test.go":  "package a\nimport (\"os\"; \"os/exec\"; \"syscall\"; \"testing\")\nfunc TestA(t *testing.T){ _, _ = os.Getwd(); _ = exec.Command; _ = syscall.SIGTERM; if Value() != 7 { t.Fatal(\"mismatch\") } }\n",
+		}
+		request, execution, root, target := projectClosureFixture(t, extra, func(checkName string) string {
+			return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ if a.Value()!=7 { t.Fatal(\"bad\") } }\n", checkName)
+		})
+		completed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+		if err != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+			t.Fatalf("go_module_closure execution failed: err=%v conjunction=%+v", err, completed.Conjunction)
+		}
+		copied := copiedTargetSet(completed.Result)
+		for _, mustCopy := range []string{"go.mod", "cmd/tool/main.go", "pkg/a/a.go", "pkg/a/a_test.go", "pkg/b/b.go", target} {
+			if !copied[mustCopy] {
+				t.Fatalf("go_module_closure omitted module file %q; copied=%v", mustCopy, copied)
+			}
+		}
+		for _, mustExclude := range []string{"README.md", "Makefile", "config.example.yaml", "plan", "docs/guide.md"} {
+			if copied[mustExclude] {
+				t.Fatalf("go_module_closure unexpectedly copied unreferenced non-Go entry %q", mustExclude)
+			}
+		}
+		for ref := range copied {
+			if strings.Contains(ref, "0000000000000000") {
+				t.Fatalf("go_module_closure leaked unrelated validation harness %q", ref)
+			}
+		}
+		ownerSet, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.validationCopiedInputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeNativeStructureSource(t, root, "README.md", "# Modified README\n")
+		writeNativeStructureSource(t, root, "config.example.yaml", "port: 9090\n")
+		observed, missing, err := observeShellValidationCopiedInputs(context.Background(), root, ownerSet)
+		if err != nil || missing {
+			t.Fatalf("observe after doc edit: missing=%v err=%v", missing, err)
+		}
+		afterEdit, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observed)
+		if err != nil || afterEdit.SetHash != ownerSet.SetHash {
+			t.Fatalf("doc edit invalidated go_module_closure OwnerRevisionSet: err=%v before=%s after=%s", err, ownerSet.SetHash, afterEdit.SetHash)
+		}
+	})
+
+	for name, aTestBody := range map[string]string{
+		"references_config_example": "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"config.example.yaml\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		"references_readme":         "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"../../README.md\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		"invokes_make":              "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command(\"make\", \"test\"); if Value() != 7 { t.Fatal(\"bad\") } }\n",
+	} {
+		t.Run("fail_closed_when_"+name, func(t *testing.T) {
+			extra := map[string]string{
+				"README.md":           "# Root README\n",
+				"Makefile":            "all:\n\tgo test ./...\n",
+				"config.example.yaml": "port: 8080\n",
+				"pkg/a/a_test.go":     aTestBody,
+			}
+			request, execution, _, _ := projectClosureFixture(t, extra, func(checkName string) string {
+				return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ if a.Value()!=7 { t.Fatal(\"bad\") } }\n", checkName)
+			})
+			completed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+			if err != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+				t.Fatalf("full_project fallback (%s) failed: err=%v", name, err)
+			}
+			copied := copiedTargetSet(completed.Result)
+			if !copied["README.md"] || !copied["Makefile"] || !copied["config.example.yaml"] {
+				t.Fatalf("%s must fall back to full_project and copy root non-Go files, got %v", name, copied)
+			}
+		})
+	}
+}

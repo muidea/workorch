@@ -478,3 +478,187 @@ func TestDefinitionAssessmentConsumerRetainsAllOrdinaryAndLineageDuties(t *testi
 		t.Fatal(err)
 	}
 }
+
+func TestValidationInputConsumerRequiredAcrossBehaviorAndPostTerminalQuadrants(t *testing.T) {
+	item := RuntimeCoverageItem{ID: "cwi-quad", SourceScope: "dodItem", SourceID: "quad", TargetText: "交付最小改动并在终态提交索引。"}
+	postTerminalRules := []RuntimeLineageAssertionRule{
+		{Ref: "terminal-index", Kind: RuntimeLineageTerminalResultIndex, ConsumptionPoint: RuntimeProofPhasePostTerminalDelivery, TerminalContractRef: RuntimeTerminalReceiptProofContract},
+	}
+	executionOnlyRules := []RuntimeLineageAssertionRule{
+		{Ref: "rounds", Kind: RuntimeLineageCompletedWorkRounds, ConsumptionPoint: RuntimeProofPhaseExecution, MinCompletedRounds: 1},
+	}
+
+	makeSubject := func(t *testing.T, rules []RuntimeLineageAssertionRule, requireBehavior bool, omitPlan bool) (RuntimeValidationProofRequirementBinding, RuntimeValidationInputReview) {
+		t.Helper()
+		reqs, err := CompileRuntimeValidationProofRequirements("definition", []RuntimeCoverageItem{item}, []RuntimeDefinitionFocus{{
+			ID: "focus", AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{item.ID}, RequiredEvidenceKinds: []string{EvidenceKindValidation},
+			AcceptedStepKinds: []string{RuntimeBlockKindManagedValidationSession}, EvidenceDeclarationRef: CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID), LineageAssertions: rules,
+		}})
+		if err != nil || len(reqs) != 1 {
+			t.Fatalf("compile: %v", err)
+		}
+		req := reqs[0]
+		stageID := "reviewed-cwi-execution"
+		if requireBehavior {
+			stageID = "reviewed-cwi-behavior"
+		}
+		identities := []RuntimeValidationExecutionStageIdentity{
+			{ID: "project-build", Scope: "root-module:./..."},
+			{ID: "project-test", Scope: "root-module:deliverables"},
+			{ID: "project-race", Scope: "root-module:deliverables"},
+			{ID: stageID, Scope: "reviewed-package:workorch_validation/project/quad", RequireTests: true, RequireBehavior: requireBehavior},
+		}
+		attestation := RuntimeValidationCheckAttestationBinding{
+			RequiredCheckRef:       req.RequiredCheckRefs[0],
+			ObservationProtocolRef: "owner/native",
+			NativeCheckRef:         "native",
+			ExecutionStagesHash:    StableRuntimeValidationExecutionStagesHash(identities),
+		}
+		binding, err := RuntimeValidationProofRequirementBindingForRecipe(req, "recipe", attestation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := "package checks\n"
+		var plan *RuntimeValidationExecutionPlan
+		if !omitPlan {
+			coverageMode := RuntimeValidationCoverageObservationNotRequired
+			if requireBehavior {
+				coverageMode = RuntimeValidationCoverageObservationInProcessOrBuiltChild
+			}
+			plan = &RuntimeValidationExecutionPlan{
+				TimeoutMillis: 0,
+				ExecutionEnvironment: &RuntimeValidationExecutionEnvironment{
+					ProcessPrivilege:            RuntimeValidationProcessPrivilegeUnprivilegedHost,
+					WorkspaceIsolation:          RuntimeValidationWorkspaceIsolationEphemeralCopy,
+					UnprivilegedUserNamespace:   RuntimeValidationUserNamespaceRestricted,
+					NetworkScope:                RuntimeValidationNetworkScopeHostLoopback,
+					VCSMetadata:                 RuntimeValidationVCSMetadataExcluded,
+					NestedCommandScope:          RuntimeValidationNestedCommandScopeExcludedHarness,
+					BehaviorCoverageObservation: coverageMode,
+					ProcessEnvironment:          RuntimeValidationProcessEnvironmentSanitizedEphemeralHome,
+					ExternalExecutionScope:      RuntimeValidationExternalExecutionLocalWorkspaceOnly,
+					WorkspaceMutation:           RuntimeValidationWorkspaceMutationReadOnlyEphemeralCopy,
+				},
+			}
+			for i, id := range identities {
+				stage := RuntimeValidationPlannedStage{Identity: id, Command: "go", Args: []string{"test"}}
+				if i == 3 {
+					stage.RequiredCheckRefs = []string{req.RequiredCheckRefs[0]}
+				}
+				plan.Stages = append(plan.Stages, stage)
+			}
+		}
+		binding.InputReview = &RuntimeValidationInputReviewSubject{
+			ProtocolRef:       RuntimeValidationInputReviewProtocol,
+			Files:             []RuntimeValidationInputReviewFile{{TargetRef: "checks/input_test.go", Content: content, ContentHash: RuntimeValidationInputContentHash(content)}},
+			ExecutionPlan:     plan,
+			LineageAssertions: slices.Clone(req.LineageAssertions),
+		}
+		binding.InputReview.Hash = StableRuntimeValidationInputReviewSubjectHash(*binding.InputReview, binding)
+		report := RuntimeValidationInputReview{
+			SubjectHash: binding.InputReview.Hash,
+			Checks: []RuntimeValidationInputCheckReview{{
+				RequiredCheckRef: binding.RequiredCheckRefs[0],
+				Conclusion:       RuntimeValidationInputConsistent,
+				Reason:           "quadrant check",
+				InputTargetRefs:  []string{"checks/input_test.go"},
+				Obligations: []RuntimeValidationInputObligationReview{{
+					CriterionText:   item.TargetText,
+					Finding:         RuntimeValidationInputCovered,
+					Reason:          "mapped to applicable consumers",
+					InputTargetRefs: []string{"checks/input_test.go"},
+				}},
+			}},
+		}
+		return binding, report
+	}
+
+	// Q1 & Q2: RequireBehavior=true (with or without post_terminal_delivery) -> validation_input required.
+	for _, tc := range []struct {
+		name  string
+		rules []RuntimeLineageAssertionRule
+	}{
+		{"behavior_no_lineage", nil},
+		{"behavior_with_post_terminal", postTerminalRules},
+		{"behavior_nil_plan_post_terminal", postTerminalRules},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding, report := makeSubject(t, tc.rules, true, tc.name == "behavior_nil_plan_post_terminal")
+			if !RuntimeValidationInputConsumerRequired(*binding.InputReview) {
+				t.Fatal("expected validation_input to be required")
+			}
+			if !slices.Contains(RuntimeValidationProofConsumerRefs(*binding.InputReview), RuntimeValidationInputConsumer) {
+				t.Fatal("RuntimeValidationProofConsumerRefs must include validation_input")
+			}
+			if len(tc.rules) > 0 {
+				report.Checks[0].Obligations[0].ProofConsumerRefs = []string{"terminal-index"}
+				if err := report.ValidateAgainstBinding(binding); err == nil {
+					t.Fatal("behavior subject illegally waived validation_input")
+				}
+				report.Checks[0].Obligations[0].ProofConsumerRefs = []string{"terminal-index", RuntimeValidationInputConsumer}
+				if err := report.ValidateAgainstBinding(binding); err != nil {
+					t.Fatalf("complete behavior consumer refs rejected: %v", err)
+				}
+			}
+		})
+	}
+
+	// Q3: RequireBehavior=false without post_terminal_delivery -> validation_input still required.
+	t.Run("non_behavior_execution_only_or_no_lineage", func(t *testing.T) {
+		for _, rules := range [][]RuntimeLineageAssertionRule{nil, executionOnlyRules} {
+			binding, report := makeSubject(t, rules, false, false)
+			if !RuntimeValidationInputConsumerRequired(*binding.InputReview) {
+				t.Fatal("non-behavior without post_terminal_delivery must still require validation_input")
+			}
+			if len(rules) > 0 {
+				report.Checks[0].Obligations[0].ProofConsumerRefs = []string{"rounds"}
+				if err := report.ValidateAgainstBinding(binding); err == nil {
+					t.Fatal("omitting validation_input on execution-only lineage must fail")
+				}
+			}
+		}
+	})
+
+	// Q4: RequireBehavior=false WITH post_terminal_delivery -> validation_input optional (allowed, not required).
+	t.Run("non_behavior_with_post_terminal_delivery", func(t *testing.T) {
+		binding, report := makeSubject(t, postTerminalRules, false, false)
+		if RuntimeValidationInputConsumerRequired(*binding.InputReview) {
+			t.Fatal("expected validation_input to be optional for non-behavior + post_terminal_delivery")
+		}
+		if got := RuntimeValidationProofConsumerRefs(*binding.InputReview); !slices.Equal(got, []string{"terminal-index"}) {
+			t.Fatalf("required consumers = %v, want [terminal-index]", got)
+		}
+		allowed := RuntimeValidationAllowedProofConsumerRefs(*binding.InputReview)
+		if !slices.Equal(allowed, []string{RuntimeDefinitionAssessmentConsumer, "terminal-index", RuntimeValidationInputConsumer}) {
+			t.Fatalf("allowed consumers = %v", allowed)
+		}
+
+		// Mapping pure post-terminal obligations to terminal-index or definition_assessment + terminal-index succeeds.
+		for _, validRefs := range [][]string{
+			{"terminal-index"},
+			{RuntimeDefinitionAssessmentConsumer, "terminal-index"},
+			{"terminal-index", RuntimeValidationInputConsumer},
+		} {
+			okReport := report.Clone()
+			okReport.Checks[0].Obligations[0].ProofConsumerRefs = validRefs
+			if err := okReport.ValidateAgainstBinding(binding); err != nil {
+				t.Fatalf("valid non-behavior post-terminal mapping %v failed: %v", validRefs, err)
+			}
+		}
+
+		// Omitting post_terminal consumer or inventing an undeclared consumer must still fail.
+		for _, badRefs := range [][]string{
+			nil,
+			{RuntimeValidationInputConsumer},
+			{RuntimeDefinitionAssessmentConsumer},
+			{"terminal-index", "undeclared-consumer"},
+		} {
+			badReport := report.Clone()
+			badReport.Checks[0].Obligations[0].ProofConsumerRefs = badRefs
+			if badReport.ValidateAgainstBinding(binding) == nil {
+				t.Fatalf("invalid mapping %v unexpectedly accepted", badRefs)
+			}
+		}
+	})
+}

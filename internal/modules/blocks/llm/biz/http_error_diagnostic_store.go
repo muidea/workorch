@@ -38,7 +38,11 @@ type llmHTTPErrorDiagnosticRecord struct {
 	Operation            string                        `json:"operation,omitempty"`
 	Kind                 string                        `json:"kind,omitempty"`
 	PhysicalResponseMode llmaudit.PhysicalResponseMode `json:"physicalResponseMode,omitempty"`
+	ProviderSubmitted    bool                          `json:"providerSubmitted,omitempty"`
 	StatusCode           int                           `json:"statusCode"`
+	ErrorClass           string                        `json:"errorClass,omitempty"`
+	ErrorCode            string                        `json:"errorCode,omitempty"`
+	ErrorMessage         string                        `json:"errorMessage,omitempty"`
 	WireSchemaHash       string                        `json:"wireSchemaHash,omitempty"`
 	RequestBytes         int                           `json:"requestBytes"`
 	ResponseObserved     bool                          `json:"responseObserved"`
@@ -51,17 +55,72 @@ type llmHTTPErrorDiagnosticRecord struct {
 	ResponseBodyBase64   string                        `json:"responseBodyBase64,omitempty"`
 }
 
+func classifyProviderErrorDiagnostic(record llmHTTPErrorDiagnosticRecord, err error) (statusCode int, errorClass, errorCode, errorMessage string, submitted, shouldRecord bool) {
+	if err == nil {
+		return 0, "", "", "", false, false
+	}
+	var statusErr *ProviderHTTPStatusError
+	if errors.As(err, &statusErr) && statusErr != nil {
+		return statusErr.StatusCode,
+			string(runtimeCandidateProviderFailureClass(err, true)),
+			fmt.Sprintf("http_%d", statusErr.StatusCode),
+			statusErr.Error(),
+			true,
+			true
+	}
+	if record.PhysicalResponseMode != llmaudit.PhysicalResponseModeStreaming || !record.ProviderSubmitted {
+		return 0, "", "", "", false, false
+	}
+	var protocolErr *ProviderProtocolError
+	if errors.As(err, &protocolErr) && protocolErr != nil {
+		return 0,
+			string(runtimeCandidateProviderFailureClass(err, true)),
+			strings.TrimSpace(protocolErr.Code),
+			protocolErr.Error(),
+			true,
+			true
+	}
+	var transportErr *ProviderTransportError
+	if errors.As(err, &transportErr) && transportErr != nil {
+		return 0,
+			string(runtimeCandidateProviderFailureClass(err, true)),
+			strings.TrimSpace(transportErr.Code),
+			transportErr.Error(),
+			true,
+			true
+	}
+	var outputLimitErr *ProviderOutputLimitError
+	if errors.As(err, &outputLimitErr) && outputLimitErr != nil {
+		return 0,
+			string(runtimeCandidateProviderFailureClass(err, true)),
+			"output_limit",
+			outputLimitErr.Error(),
+			true,
+			true
+	}
+	if safeErr, ok := providerRequestError(err).(*ProviderTransportError); ok && safeErr != nil {
+		return 0,
+			string(runtimeCandidateProviderFailureClass(err, true)),
+			strings.TrimSpace(safeErr.Code),
+			safeErr.Error(),
+			true,
+			true
+	}
+	return 0, "", "", "", false, false
+}
+
 // recordProviderHTTPErrorDiagnostic best-effort persists raw upstream non-2xx
-// response bytes in owner-private storage (`0700` dirs / `0600` files) without
-// leaking upstream payloads or credentials into ProviderHTTPStatusError.Error(),
-// RuntimeAggregate, or EventHub notifications. Storage errors never alter
-// caller errors, retries, or Runtime authority.
+// response bytes and audit-safe submitted streaming protocol/transport failure
+// facts in owner-private storage (`0700` dirs / `0600` files) without leaking
+// upstream payloads, internal endpoints, or credentials into RuntimeAggregate
+// or EventHub notifications. Storage errors never alter caller errors, retries,
+// or Runtime authority.
 func (m *Biz) recordProviderHTTPErrorDiagnostic(record llmHTTPErrorDiagnosticRecord, observation *llmmodels.ProviderObservedContent, fallbackResponseBytes int, err error) {
 	if m == nil || err == nil {
 		return
 	}
-	var statusErr *ProviderHTTPStatusError
-	if !errors.As(err, &statusErr) || statusErr == nil {
+	statusCode, errorClass, errorCode, errorMessage, submitted, shouldRecord := classifyProviderErrorDiagnostic(record, err)
+	if !shouldRecord {
 		return
 	}
 	dataDir := strings.TrimSpace(m.diagnosticDataDir)
@@ -90,7 +149,11 @@ func (m *Biz) recordProviderHTTPErrorDiagnostic(record llmHTTPErrorDiagnosticRec
 	now := time.Now().UTC()
 	record.SchemaVersion = llmHTTPErrorDiagnosticSchemaCurrent
 	record.RecordedAt = now.Format(time.RFC3339Nano)
-	record.StatusCode = statusErr.StatusCode
+	record.ProviderSubmitted = submitted
+	record.StatusCode = statusCode
+	record.ErrorClass = errorClass
+	record.ErrorCode = errorCode
+	record.ErrorMessage = errorMessage
 	if observation != nil {
 		record.ResponseObserved = observation.Observed
 		record.ResponseBytes = observation.ObservedBytes
