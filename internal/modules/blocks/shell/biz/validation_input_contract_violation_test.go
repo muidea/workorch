@@ -270,9 +270,12 @@ func %s(t *testing.T) {
 	emptyDir := t.TempDir()
 	writeNativeStructureSource(t, emptyDir, target, fmt.Sprintf(`package checks
 import myos "os"
+import . "syscall"
 import "testing"
 func %s(t *testing.T) {
-	myos.Exit(0)
+	fn := myos.Exit
+	_ = fn
+	Exit(0)
 }
 `, checks[0].NativeCheckRef))
 	exitStage := shellProjectStageFact{
@@ -283,17 +286,20 @@ func %s(t *testing.T) {
 	exitReq := request
 	exitReq.WorkspaceDeliverableDirectory = emptyDir
 	exitDiag := shellStage3InputContractViolationDiagnostic(exitReq, exitStage, emptyDir)
-	if exitDiag == nil || len(exitDiag.FailureLocations) < 2 {
-		t.Fatalf("expected FuncDecl + os.Exit FailureLocations on validation_project_test_empty, got: %+v", exitDiag)
+	if exitDiag == nil || len(exitDiag.FailureLocations) < 3 {
+		t.Fatalf("expected FuncDecl + function-value os.Exit + dot-import syscall.Exit FailureLocations on validation_project_test_empty, got: %+v", exitDiag)
 	}
-	foundExitLoc := false
+	foundOSExitLoc, foundSyscallExitLoc := false, false
 	for _, loc := range exitDiag.FailureLocations {
-		if loc.Line == 5 && strings.Contains(loc.Message, "os.Exit") {
-			foundExitLoc = true
+		if loc.Line == 6 && strings.Contains(loc.Message, "os.Exit") {
+			foundOSExitLoc = true
+		}
+		if loc.Line == 8 && strings.Contains(loc.Message, "syscall.Exit") {
+			foundSyscallExitLoc = true
 		}
 	}
-	if !foundExitLoc {
-		t.Fatalf("missing line-5 os.Exit location in %+v", exitDiag.FailureLocations)
+	if !foundOSExitLoc || !foundSyscallExitLoc {
+		t.Fatalf("missing line-6 os.Exit (%v) or line-8 syscall.Exit (%v) in %+v", foundOSExitLoc, foundSyscallExitLoc, exitDiag.FailureLocations)
 	}
 
 	// Host/infra/truncation/timeout/sourceErr conditions must remain nil (fail-closed).

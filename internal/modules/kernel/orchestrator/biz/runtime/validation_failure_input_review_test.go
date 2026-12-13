@@ -2085,22 +2085,35 @@ func TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack(
 		t.Fatalf("expected 1 retired FailureInputReview generation, got %d", retiredReviewCount)
 	}
 
-	// Open a fresh current-round failure on Generation 2 with a multi-line failure stack.
+	// Open a fresh current-round failure on Generation 2 with >= 2 sibling CheckFailures carrying multi-line stacks.
 	op := settled.CompletedDispatches[len(settled.CompletedDispatches)-1].Candidate.Validation.Operations[0].Operation
 	check := firstEv.Receipt.Evidence.Validation.ExecutedChecks[0]
-	currentStack := "current-round-assertion: expected 42, got 7\nframe 1: pkg/handler.go:42\nframe 2: pkg/server.go:88"
-	sum := sha256.Sum256([]byte(currentStack))
+	currentStack1 := "current-round-assertion: expected 42, got 7\nframe 1: pkg/handler.go:42\nframe 2: pkg/server.go:88"
+	currentStack2 := "current-round-assertion: status 500 != 200\nframe 1: pkg/router.go:58\nframe 2: pkg/middleware.go:91"
+	sum1 := sha256.Sum256([]byte(currentStack1))
+	sum2 := sha256.Sum256([]byte(currentStack2))
 	nextAgg, nextFact := runtimeFailureReviewAppendRejectedFailureForTest(
 		settled, got1.Aggregate.Facts.Failure, op,
-		[]rc.RuntimeValidationCheckFailure{{
-			CheckRef:       check,
-			CaseRef:        check,
-			TargetRef:      "input.go",
-			Line:           42,
-			DiagnosticHash: hex.EncodeToString(sum[:]),
-			ComparisonHash: hex.EncodeToString(sum[:]),
-			AssertionText:  currentStack,
-		}},
+		[]rc.RuntimeValidationCheckFailure{
+			{
+				CheckRef:       check,
+				CaseRef:        check + "/sub1",
+				TargetRef:      "input.go",
+				Line:           42,
+				DiagnosticHash: hex.EncodeToString(sum1[:]),
+				ComparisonHash: hex.EncodeToString(sum1[:]),
+				AssertionText:  currentStack1,
+			},
+			{
+				CheckRef:       check,
+				CaseRef:        check + "/sub2",
+				TargetRef:      "input.go",
+				Line:           58,
+				DiagnosticHash: hex.EncodeToString(sum2[:]),
+				ComparisonHash: hex.EncodeToString(sum2[:]),
+				AssertionText:  currentStack2,
+			},
+		},
 	)
 	opened2, err := openRuntimeFailureInputReview(&nextAgg, nextFact, op)
 	if err != nil || !opened2 || nextAgg.SemanticPlanning.FailureInputReview == nil {
@@ -2128,14 +2141,24 @@ func TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack(
 		t.Fatalf("feedback count = %d, want 1", len(feedback))
 	}
 	val := feedback[0].Validation
-	if val == nil || val.FailureDetailsIncomplete || len(val.CheckFailures) != 1 {
-		t.Fatalf("current-round validation feedback degraded or incomplete: %+v", val)
+	if val == nil || val.FailureDetailsIncomplete || len(val.CheckFailures) != 2 {
+		t.Fatalf("current-round validation feedback degraded or missing sibling failures: %+v", val)
 	}
-	cf := val.CheckFailures[0]
-	if cf.AssertionText != currentStack || cf.Line != 42 || cf.TargetRef != "input.go" {
-		t.Fatalf("current-round failure stack altered/truncated: got=%+v wantAssertion=%q", cf, currentStack)
+	wants := []struct {
+		caseRef string
+		line    int
+		text    string
+	}{
+		{caseRef: check + "/sub1", line: 42, text: currentStack1},
+		{caseRef: check + "/sub2", line: 58, text: currentStack2},
 	}
-	if strings.Contains(cf.AssertionText, "expected 15, got 13") {
-		t.Fatalf("retired generation 1 assertion leaked into current feedback: %q", cf.AssertionText)
+	for i, want := range wants {
+		cf := val.CheckFailures[i]
+		if cf.CaseRef != want.caseRef || cf.AssertionText != want.text || cf.Line != want.line || cf.TargetRef != "input.go" {
+			t.Fatalf("CheckFailures[%d] altered/truncated: got=%+v want=%+v", i, cf, want)
+		}
+		if strings.Contains(cf.AssertionText, "expected 15, got 13") {
+			t.Fatalf("retired generation 1 assertion leaked into CheckFailures[%d]: %q", i, cf.AssertionText)
+		}
 	}
 }

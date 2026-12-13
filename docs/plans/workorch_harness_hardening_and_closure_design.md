@@ -1,112 +1,129 @@
-# WorkOrch 通用交付驾驭工程硬化与 Phase H1 收口设计说明书（v3.0）
+# WorkOrch 通用交付驾驭工程硬化与终态收口设计说明书
 
-- **Status**：candidate-design-and-phase-h1-plan（候选设计与 `Phase H1` 收口方案，**不构成**规范性 SoT；现行权威仍以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md)、各组件 `readme.md` 及对应 typed 契约包为准）
-- **Type**：design-proposal-and-closure-plan
-- **Last Verified**：2026-12-13
-- **适用仓库**：`github.com/muidea/workorch`（Go `1.26.x`，16 个框架单元：1 Initiator + 4 Modules + 11 Blocks）
-- **核验代码基线**：`master` 分支 `HEAD = 41038081`（第 `1,489` 次提交；生产 EventHub Topic 总数 **`248 / 250`**，本方案 **`+0`** 新 Topic；`RuntimeStateRecord` 保持平铺单层现行契约与 `//workorch:gen value_ops`）
+* **Status**: `active`（候选设计与收口规划，**不构成**规范性 SoT；现行权威仍以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md)、各组件 `readme.md` 及对应 typed 契约包为准；`Phase H1` 与 `H1-3b`/`H1-4b` 均已收口，当前处于 `Phase H0 / P0 RT-001` 实盘签收执行期；完成第 4.3 节封板提交时原位切换为 `archived`）
+* **Type**: `design-proposal-and-closure-plan`
+* **Document Version**: `v3.2`（基于 `HEAD = 76ad06ef` 校准并纳入评审修正的仓内定稿版）
+* **Last Verified**: `2026-12-13`
+* **适用仓库与技术栈**: `github.com/muidea/workorch`（Go `1.26.7` / `magicCommon v1.5.18` / `magicEngine v1.5.3`）
+* **核验代码基线**: `master` 分支 `HEAD = 76ad06ef6ed4381d17d7657654f3eaf12a985fa0`（第 `1,490` 次提交；`16` 个框架单元：`1` Initiator + `4` Modules + `11` Blocks；`4` 个领域契约包；生产 EventHub Topic 总数严格维持 `248 / 250`，`+0` 新 Topic；`RuntimeStateRecord` 保持平铺单层单一现行契约与 `//workorch:gen value_ops`）
+* **对标参考基准**: 《目标与验收驱动的通用交付型智能体：系统架构、工程实践与生产治理白皮书》（`通用Agent目标执行与验收架构`）
+* **仓内归档路径**: `docs/plans/workorch_harness_hardening_and_closure_design.md`
 
----
+## 1. 现网已收口资产核验与架构否决边界（ADR 红线锁定）
 
-## 1. 对标审视、架构红线与 Topic 零增量实账
+### 1.1 截至第 1,490 次提交（`76ad06ef`）与收口演进已落地的七大控制面资产
 
-### 1.1 现网已收口资产与保护边界
+结合架构简化基线（`#1472 ac72708`、`#1473 8679153`）与近期连续合入的运行时硬化序列（`#1483 3eda767` → `#1485 a977760` → `#1486 dee50e2` → `#1487 8251906` → `#1488 c17752e` → `#1489 4103808` → `#1490 76ad06ef`）及本轮 `H1-3b` / `H1-4b` 补强，WorkOrch 已在 **零新增跨模块 EventHub Topic、零破坏平铺单层 `RuntimeStateRecord`** 的前提下，完成以下七项核心驾驭资产落地：
 
-基于 `HEAD = 41038081` 对现有代码与运行机制核对，以下底层控制面已具严格确定性与状态机隔离，任何后续硬化均不得破坏或绕行：
+1. **16 单元极简拓扑与双轨通信硬隔离**：全仓由 `internal/modules/contract_inventory_test.go` 锁定为 `1` Initiator（`internal/initiators/workorchruntime`）+ `4` Modules（`application/workorchd`、`kernel/orchestrator`、`kernel/governance`、`kernel/workspace`）+ `11` Blocks（`4` 个资源 Owner Blocks：`run`、`result`、`catalog`、`eventstream`；`7` 个能力 Blocks：`llm`、`file`、`git`、`shell`、`ssh`、`web`、`mcp`）。Track A 生产命令与事件 Topic 总数由 `internal/pkg/events/event_message_contract_test.go` 锁定为 `expectedProductionTopicCount = 248`（硬上限 `<= 250`）；Track B 分离克隆 `*ReadView` 由 `internal/pkg/events/component_event_contract_audit_test.go` 与各组件审计测试约束仅允许 `application/workorchd` 单向只读消费（`services/workorch` 消费 `ApplicationReadView`），Kernel 与 Block 间零直接互调。
+2. **物理隔离的两段式定义准入与双层内容寻址账本**：`kernel/workspace` 独占六类独立审查、纯合取 `all_of` `Goal/DoD` 与 `StartupInputHash` 封存，确认动作绝不隐式创建 Run；运行期收敛账本由 `blocks/run` 托管于业务工作区之外的 `<runDir>/run.json` 与 `<runDir>/blobs/<sha256>.blob`（`run_physical_json.go` + `run_physical_blobs.go`，按 `stateSpans` 片段复用及分块外置落盘，`runPhysicalBlobWriteBufPoolMaxCap = 128 << 20`，`maxVerifiedWriteBlobsEntries = 16384`），执行模型零物理篡改权限。
+3. **四状态机（`SM-1 ~ SM-4`）单 Owner 权威分工与波次隔离**：`SM-1` 归属 `blocks/run`，`SM-2/3/4` 归属 `kernel/orchestrator`；依托 `RunDriveGate` 单飞槽、单活跃 Focus 约束、整型重开波次 `RuntimeCWIDeferredReopenWave`（`focusWave`）、`OwnerRevisionSet` 跨 CWI 级联失效重开，以及 `SM-4` Tick-1 前置对账封存与回滚 `after-image` 新鲜度自愈，消除陈旧观察跨代污染。
+4. **模型契约分界修复、断言容量归因与流式 HTTP 错误落盘诊断（`dee50e2` + `8251906` + `4103808`）**：闭环验证断言容量归因与有界诊断契约，消除 `SM-3` 禁用字段与本地派生 Schema 字段越界传输，并在 `internal/modules/blocks/llm/biz/http_error_diagnostic_store.go` 落地流式/非流式上游 HTTP 错误结构化诊断落盘。
+5. **未验证效果有界检查点、终态证明合成与受管模块闭包沙盒（`c17752e` + `4103808`）**：内置 `software-dev` 模板默认值启用 `maxUnverifiedEffectRounds = 3`（合法配置范围 `0..8`）未验证效果检查点与初始 `terminal-proof` 角色分配，闭环 `post_terminal_delivery` 终态交付证明合成，并在 `internal/modules/blocks/shell/biz/` 建成防符号链接逃逸的 `go_module_closure` 及 `...` 包通配闭包只读验证沙盒。
+6. **`100:1` 长程场景下的 `C0–C5` 提示词缓存前缀保护（`3eda767` + `76ad06ef`）**：将轮次间易变状态严格隔离在 `C3` 工作窗口内，保障 `C0–C2` 稳定区的 `StablePrefixHash` 与 `RenderedStablePrefixHash` 在同一 `RunID` 跨轮次推进中字节级零漂移。
+7. **`Phase H1` 四项零 Topic 驾驭工程硬化全部合入主干并补齐对称性收口（`76ad06ef` + `H1-3b` / `H1-4b`）**：完成 `H1-1` 确定性治理事实与 `GovernanceActionableSummary` 只读投影、`H1-2` 多步状态重访序号 `RepeatedWorkPriorOrdinals` 投影、`H1-3` / `H1-3b` `blocks/shell` AST 静态防绕行守卫及 Stage 3 行号定位对称化、以及 `H1-4` / `H1-4b` 跨世代失败堆栈严格截断多元素回归护栏。
 
-1. **两段式定义准入与受管账本隔离**：`kernel/workspace` 将预封存 `DefinitionAdmissionCandidate` 审查（只接受完整 `all_of` 语义，歧义/one-of 开启阻塞式澄清工单）与精确确认晋升（封存 `Goal/DoD`、解析工作区目录与 `StartupInputHash`）及独立 Run 创建物理隔离；收敛状态与运行产物持久化于受管数据目录（`internal/pkg/repository/file/run_physical_json.go` + 外部化 Blob），模型对运行账本与只读受保护目录零物理写权限。
-2. **四状态机严格分工（SM-1 ～ SM-4）**：
-   - `SM-1`（Run lifecycle）只管理 Run 生命周期，不选择下一动作；
-   - `SM-2`（authority/focus convergence）负责唯一权威归约、焦点收敛与证据绑定的封存，不执行外部操作；
-   - `SM-3`（candidate/sealed-dispatch transaction）负责候选语义计划与已封存派发事务，不自行决定下一阶段；
-   - `SM-4`（drive/recovery/projection delivery）负责驱动恢复与审计/展示投递，不重建权威。
-3. **单一当前合同与内置数据更新连续性**：不引入 Schema 版本号开关、版本选择或历史格式兼容分支；Built-in template / Profile / prompt 更新不得仅因内容或 hash 变化阻塞既有 Workspace 推进、Start、Restart 或恢复；核心 `workorchruntimecontract`、`workorchdefinitioncontract`、`workorchprojectioncontract` 与 `orchestrator` 保持 **100% 业务与语言中立**。
-4. **数据保真与最小完整前缀布局（`C0–C5`）**：原始证据与诊断按原始 bytes 与 SHA-256 保全（不作脱敏重写、不作摘要替代正文、超边界显式报错拒绝）；`C0–C2` 保持稳定前缀与精确 `stablePrefixHash` 不变性，动态轮次事实仅落入 `C3–C5`。
-5. **`41038081` 已落地底层加固**：已完成 `post_terminal_delivery` 证明合成收口、Tier-2 `go_module_closure` 独立子模块沙盒隔离，以及流式 HTTP 错误与未完整响应诊断可观测性补齐。
+### 1.2 架构否决记录与全程锁死的六条设计红线
 
-### 1.2 从 v2.0 草案纠偏剔除的六项红线冲突
+为防止后续实盘排障或演进回退至早期草案中的越界重型设想，以下 **六项否决决策与架构红线** 永久生效：
 
-相较早期未校验草案，本 v3.0 版本按 `AGENTS.md` 规范明确剔除以下越界设想，避免引发返工或破坏架构不变量：
+| 红线编号 | 明确否决的越界设想 | 否决理由与现行正交替代机制 |
+| :--- | :--- | :--- |
+| **ADR-R1** | 增删跨模块 EventHub Topic 或新增治理/探针模块命令 | 现网 `expectedProductionTopicCount = 248` 已逼近 `<= 250` 架构硬门禁；跨模块新增命令会扩大契约耦合面。所有治理事实增强均须在既有命令载荷、`Ticket.Context` 与 Track B 只读投影内零 Topic 消化（`+0` Topic）。 |
+| **ADR-R2** | 在 `RuntimeStateRecord` 内引入嵌套子账本、Schema 版本开关或历史兼容迁移层 | 破坏平铺单层 `//workorch:gen value_ops` 零反射境界与 `run_physical_json.go` 的 `stateSpans` 片段复用快路径，且违反“单一现行合同”要求；持久化层继续严守 `DisallowUnknownFields()`。 |
+| **ADR-R3** | 对长程任务设置累计总轮数硬上限（如 `MaxRoundsPerCWI` / `max_steps`） | 机械累计轮数上限会截断合法但复杂的 83-CWI 工程收敛。长程防死锁必须依托 `maxUnverifiedEffectRounds`（默认 `3`，范围 `0..8`）检查点、`RepeatedWorkStates` / `RepeatedWorkPriorOrdinals` 状态重访暴露与确定性无进展治理升级，绝不设累计工作轮数封顶。 |
+| **ADR-R4** | 在受保护测试静态输入声明准入阶段一刀切预拒 `t.Skip` / `t.Skipf` / `t.SkipNow` | 受保护 `workorch_validation/` 测试中 `t.Skip` 同样**严格禁止**；但为保持 Stage 3 运行期统一检测与精准归因契约（`validation_project_test_skipped` 指向 `RecommendedEvidenceTargetType = validation_input` 并附 AST 行号，锁定于 `validation_input_contract_violation_test.go`），准入层（`native_check_structure.go`）只预拒绕行指令（`//nolint`、`/*nolint`、词边界 `#nosec`）与退出通道（`os.Exit`、`syscall.Exit`），将 `t.Skip` 留给 Stage 3 契约违例检测精准归因并阻断。 |
+| **ADR-R5** | 在业务工作区执行全局破坏性 `git reset --hard` 或 `git clean -fdx` | 绕过受管快照账本裸跑全局 Git 清理会破坏 `OwnerRevisionSet` 跨 CWI 归属追踪、破坏回滚 `after-image` 新鲜度对账并抹除未纳管诊断现场。 |
+| **ADR-R6** | 跨 Kernel/Block 调用 `*ReadView`、由 `Eventstream`/`Projection` 重建权威态、触碰受保护生产目录或做原文脱敏替代 | 状态机迁移仅允许由单 Owner 私有内部事件触发；严禁 `StagePacket`、`NextAction`、`DispatchNextStep`、`ExecutionContextPatch`、自动重规划后继或 `map[string]any` 权威态拼装；严格恪守数据保真原则（禁止为脱敏替换/改写/压缩业务原文或诊断正文）；严禁删除 `$DATA_DIR/system/mcp-endpoints` 或变更既有稳定 Owner 标识。 |
 
-1. **禁止脱敏与压缩替代**：删除“脱敏摘要”与“`>8KB` 只读观察压缩为 `<=1500 tokens` 摘要”设想；受限诊断材料通过 owner 受限存储与读取边界保护，请求正文维持最小完整且可无损按需展开。
-2. **严守核心业务与语言中立**：不在 `workorchruntimecontract` / `orchestrator` 核心或 `aggregate_invariant.go` 中嵌入 Go / Git / diff / EARS / `HeldOutReceipt` / `UnifiedDiffBlobRef` / `CandidateTreeDigest` 等特定语言或交付形态字段；所有 Go AST 与测试卫生守卫统一收拢于 `internal/modules/blocks/shell/biz/` 适配层及对应 Profile。
-3. **禁止版本开关与旧版本拒载**：不引入 `RuntimeStateRecord` 现行 Schema 版本常量递增开关；`RuntimeStateRecord` 维持现有平铺结构与 `//workorch:gen value_ops`。
-4. **移除失实的 `C2 Tool-Calling` 假设**：WorkOrch 通过强类型 JSON Schema `RuntimeSemanticPlanDocument`（`C0–C2`）与 `OwnerCatalog` / `ImplementationWork`（`C3`）协作，并非模型 `file_`/`shell_`/`git_` 函数调用协议；不在 `C2` 虚构工具掩码层。
-5. **不旁路 `all_of` 与既有终审门禁**：不新增平行 LLM 终审 Verifier Topic（`/llm/runtime/clean-context-verify/evaluate`），也不引入由操作员豁免失败 `all_of` 项的旁路通道；终审继续依托 `SM-2 DefinitionAssessment`、`CoverageEvidenceBinding` 与 `SM-4 ValidateRuntimeTerminalProofMaterial`。
-6. **维持 `AGENTS.md` 完整权威与 `248` Topic 实账**：不裁剪根 `AGENTS.md`；核实 `blocks/catalog`（`17` Topics）与 `kernel/governance`（`21` Topics）不存在可随手删减的冗余写命令，全方案保持 **零新增 EventHub Topic（`248 <= 250`）**。
+## 2. 最新代码与仓内文档体系偏差核对总表及收口决策
 
-### 1.3 三阶段收口拓扑与 Topic 零增量账本
+对照 `HEAD = 76ad06ef` 代码实现、仓内 `docs/plans/README.md` 及根目录 `TODO.md`，确立以下 **5 项偏差收口状态**：
 
-| 阶段 | 范围定位 | 交付切片内容 | EventHub Topic 变动 |
+| 偏差编号 | 核对领域 | 代码与文档偏差核对详情 | 收口分级与当前处置状态 |
 | :--- | :--- | :--- | :--- |
-| **`Phase H0`** | 运行部署与 `P0` 实盘验收规程（非代码改动） | 基于最新 `master` 部署真实实例，配合 `workorch_validation/` 受保护边界及三方证据核查推进 83-CWI Go 项目闭环与 `TODO.md` `P0 / RT-001` 签收（报告入本地未跟踪 `docs/validation-reports/`） | `0`（**`248`**） |
-| **`Phase H1`** | 本期直接落地四项零 Topic 核心硬化（`H1-1 ～ H1-4`） | 1. **`H1-1`**：阻塞澄清工单 `implementation_work_information_required` 前置注入确定性工作进度事实（防长文本截断），治理适配器同步写入 `subjectRef`/`requestedAction` 至 `Ticket.Context`，并在 `workorchprojectioncontract.Decision` 与 `readmodelprojection` 增加弱只读展示字段 `ActionableSummary`；<br>2. **`H1-2`**：`workorchruntimecontract` 新增 `RuntimeImplementationRepeatedWorkOrdinals`，经 `SemanticWorkContext` 挂载至 `RuntimeSemanticWorkContext`（仅投影至 `C3.workContext`），显式暴露重访轮次以抑制 `A->B->A` / `A->B->C->A` 振荡，保持既有 `RuntimeSemanticPlanManifest` 历史哈希与 `C0–C2` `stablePrefixHash` 零漂移；<br>3. **`H1-3`**：`blocks/shell` 适配层增补 `os.Exit` / `syscall.Exit`（含别名、点导入与函数值引用）及 `//nolint` / 行内 `#nosec` 静态防绕行检查与行号精确定位；<br>4. **`H1-4`**：固化回归测试验证 `a977760` 严格历史截断下当前轮 `CheckFailures` 完整失败堆栈 100% 原样保留 | `0`（**`248`**） |
-| **`Phase H2`** | 延期演进（严格待 `SD-001` Go 实盘前置条件满足后启动） | 在 `blocks/shell` 内部收口语言中立 `DeliverableProbeDriver`（先迁移 Go，再逐语言扩展）及可选多模态探针/沙盒隔离后端，不突破 `<= 250` Topic 预算，不侵入 `orchestrator` 核心 | 待 `SD-001` 立项时核算 |
+| **DEV-1** | 规划文档生命周期与基线标签同步 | `76ad06ef` 已合入 `H1-1 ~ H1-4` 源码、生成产物与单测，但原 `v3.0` 仍停留在 `41038081` 候选稿状态。 | **已收口**：以本 `v3.2` 直接更新归档至 `docs/plans/workorch_harness_hardening_and_closure_design.md`，刷新基线至 `76ad06ef` 并切为 `active`（非规范性 SoT），同步清理根目录重复草案。 |
+| **DEV-2** | 根目录 `TODO.md` 核验时间轴滞后 | `TODO.md` 的 `Last Verified` 停留在 `2026-12-06`（`8679153`），且唯一 `P0 / RT-001` 实盘勾选项待核销。 | **保留随实盘结项**：不在实盘前为纯文本空跑全量 CI；待 `RT-001` 实盘跑通后，在单次封板提交中统一刷新 `TODO.md` 并勾选关闭 `RT-001` 与 `SD-001` 4 项前置条件。 |
+| **DEV-3** | `H1-1` 治理投影防御性回退扩展 | `workorchd/biz/appservice/readmodelprojection/decision_projection.go` 的 `projectGovernanceActionableSummary` 在 `Ticket.Context` 缺失显式键时，额外支持从 `runtime_governance` 的 `FailureSignature` 冒号后缀提取 `SubjectRef`、从 `DefinitionClarification.RequiredAction` 提取 `RequestedAction`。 | **已吸纳入规范（第 3.1 节）**：提升定义澄清与残缺上下文场景的只读展示韧性，全 6 字段为空时严格返回 `nil`。 |
+| **DEV-4** | `H1-3` AST 退出引用扫描与 `dotPkg` 对称性 | 原 `validation_input_contract_violation.go` 仅匹配直接调用 `*ast.CallExpr`，且 `dotPkg` 为单 string 而非集合。 | **已在本轮通过 `H1-3b` 代码收口**：`shellValidationInputExitAliases` 已升级为 `(aliases map[string]string, dotPkgs map[string]bool)`；Stage 3 `scanShellStage3ViolationFile` 已对齐使用 `shellNodeExitPackage` 捕获直接调用、别名、点导入与函数值绑定引用。 |
+| **DEV-5** | `H1-4` 截断回归单测同世代多元素切片覆盖 | 原 `TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack` 仅验证单个多行 `CheckFailure` 元素。 | **已在本轮通过 `H1-4b` 代码收口**：测试已扩展为同一活跃世代携带 `2` 条独立 `CheckFailures` 元素并逐条断言无损原样保留。 |
 
----
+## 3. `Phase H1`（含 `H1-3b` / `H1-4b`）已落地契约归档基线
 
-## 2. `Phase H0`：部署实盘与 `P0 / RT-001` 验收运行规程（Operational Runbook）
+本节记录 `Phase H1`（`76ad06ef` 及本轮 `H1-3b`/`H1-4b` 补强）的真实代码落点，供 `RT-001` 实盘审计与后续维护核对：
 
-在完成本方案 `Phase H1` 合入并构建部署后，针对根目录 `TODO.md` 的 `P0 / RT-001` 与 `SD-001` 启动前置条件执行以下外围运维与验收规范（**不改动 `.workorch-data/` 或代码内核心语义**）：
+### 3.1 `H1-1`：确定性治理事实前缀与 `GovernanceActionableSummary` 分离克隆投影
 
-1. **既有受管目录分层保护验证**：确认受保护测试基准（`workorch_validation/`）由现有 `blocks/file` 与 `blocks/shell` 只读保护机制接管，模型只可在普通源码与常规单元测试中实施变更；任何篡改受保护基线、触发 `t.Skip` 或写入工作区外/只读快照的行为均由 Stage 3 契约违例诊断阻断并定位行号。
-2. **当轮原始诊断与证据保真核查**：按 `docs/00-core/runtime-stage-contract.md` 核查真实部署 Run 的 `llmaudit` 请求/响应记录、`run.json` 与 Blob SHA-256 完整性，以及 Run / Result / TUI / Web 三端投影状态一致；原始诊断与受限证据归档至 `.workorch-data/validation/`（Git 忽略），书面汇总报告写入本地 `docs/validation-reports/`（确保 `git ls-files -- docs/validation-reports` 始终为空）。
-3. **`TODO.md` 核销时机**：仅在真实部署实例产出经过逐项验收与独立执行证据支撑的正式 `accepted` `Result` 后，再更新 `TODO.md` 中的 `P0 / RT-001` 与 `SD-001` 4 条前置复选框。
+1. **编排侧确定性事实摘要生成（`kernel/orchestrator`）**：
+   * 实现位置：`internal/modules/kernel/orchestrator/biz/runtime/implementation_work_information.go`（`summarizeImplementationWorkFacts`、`implementationWorkContentStateDigest`）。
+   * 契约语义：基于前置有效完成轮次确定性核算受阻 CWI 的 `stage`（`input_revision` vs `implementation_work`）、已完成轮次数 `completedRounds`、去重内容状态摘要数 `distinctStates` 与重复状态次数 `repeatedStates`；按固定顺序注入 `ExternalDependency.Reason` 中 `CWI <id>` / `targets` 之后、模型自由文本 `question` / `remainingWork` 之前，保障在 `RuntimeValidationInputReviewMaxReasonBytes`（`2048` 字节）UTF-8 安全截断下优先保留 owner 指标。
+2. **治理侧工单上下文持久化（`kernel/governance`）**：
+   * 实现位置：`internal/modules/kernel/governance/biz/decision_runtime_governance_adapter.go`。
+   * 契约语义：受理 `OpenRuntimeGovernanceRequestCommand` 时，将 `Dependency.SubjectRef` 与 `Dependency.RequestedAction` 持久化写入 `Ticket.Context`（`subjectRef`、`requestedAction`），不新增任何 EventHub Topic。
+3. **投影契约与 `workorchd` 只读组装及回退规则（吸纳 `DEV-3`）**：
+   * 契约定义：`internal/pkg/workorchprojectioncontract/governance.go` 在只读 DTO `Decision` 上挂载可选指针 `*GovernanceActionableSummary`（含 6 个只读索引字段：`SubjectRef`、`RequestedAction`、`CoverageWorkItemID`、`FailureClass`、`FailureSignature`、`AllowedRecoveryActions`；`stage`/`completedRounds` 等进度事实留在 `ExternalDependency.Reason` 前缀中，不进入该 6 字段结构；标注 `//workorch:gen value_ops=clone`）。
+   * 投影组装与回退：`internal/modules/application/workorchd/biz/appservice/readmodelprojection/decision_projection.go` 中的 `projectGovernanceActionableSummary` 优先读取 `Ticket.Context` 键值，并在缺省时按两项只读回退提取：（a）`runtime_governance` 工单从 `FailureSignature` 冒号后缀提取 `SubjectRef`；（b）带 `DefinitionClarification` 工单从 `DefinitionClarification.RequiredAction` 提取 `RequestedAction`。全 6 字段为空时严格返回 `nil`；对外暴露视图由 `projection_contract_views.go` 的 `projectDecisionView` 执行 detached-clone 深拷贝隔离。
 
----
+### 3.2 `H1-2`：多步状态重访序号投影（`RepeatedWorkPriorOrdinals`）
 
-## 3. `Phase H1`：四项零 Topic 代码收口详细设计（`H1-1 ～ H1-4`）
+1. **运行时契约与纯函数计算**：
+   * 实现位置：`internal/pkg/workorchruntimecontract/runtime_implementation_repetition.go`（`RuntimeImplementationRepeatedWorkOrdinals`）与 `internal/pkg/workorchruntimecontract/runtime_implementation_work_context.go`（`RuntimeSemanticWorkContext.RepeatedWorkPriorOrdinals []int`，标签 `json:"repeatedWorkPriorOrdinals,omitempty"`）。
+   * 契约语义：比对当前工作范围预览内容与已完成正序轮次完整内容摘要，返回升序去重的匹配轮次序号（无重复时为 `nil` 并省略序列化）；挂载在非密封历史 `Manifest` 的 `RuntimeSemanticWorkContext` 上，同步实现 `Clone` 与 `Validate`（校验 `PurposeChoiceOnly`、`RepeatedWorkStates > 0`、数量不超 `RepeatedWorkStates` 且严格升序位于 `[1, Ordinal-1]`），保持在途旧 Run 原位 Resume 历史 `Manifest` 哈希零变化。
+2. **`C3.workContext` 投影与 `C0–C2` 前缀零漂移**：
+   * 映射链路：经由 `internal/modules/kernel/orchestrator/biz/runtime/semantic_work_context.go`、`internal/modules/blocks/llm/biz/runtime_semantic_shared_work.go` 与 `internal/modules/blocks/llm/biz/runtime_semantic_snapshot_wire.go` 无损压缩/展开并投影至 `C3.workContext`。
+   * 验证绑定：`runtime_semantic_prompt_test.go` 校验引入与更新 `RepeatedWorkPriorOrdinals` 前后，`C0–C2` 稳定前缀的 `StablePrefixHash` 与 `RenderedStablePrefixHash` 恒等零漂移。
 
-### 3.1 `H1-1`：阻塞治理升级的高信噪比事实投影（`SM-2` + Track B 只读投影）
+### 3.3 `H1-3` / `H1-3b`：`blocks/shell` 受保护验证输入静态防绕行守卫
 
-- **现状缺口**：当模型在 `ImplementationWork` 阶段提交 `implementation_inconclusive`（`semantic_information_missing`）时，`orchestrator/biz/runtime/implementation_work_information.go` 生成的 `ExternalDependency.Reason` 仅包含 `CWI`、`targets`、`question`、`remainingWork`；操作员或上游审查者无法直接看到当前 CWI 已执行的真实轮次数、去重状态数及重复状态次数，且 `workorchprojectioncontract.Decision` 缺乏强类型抽取出的可操作索引摘要字段（`ActionableSummary`）。
-- **设计收口**：
-  1. 在 `internal/modules/kernel/orchestrator/biz/runtime/implementation_work_information.go` 新增纯计算辅助函数 `summarizeImplementationWorkFacts(a RuntimeAggregate, cwi common.CoverageWorkItemID)`，基于既有 `a.ImplementationWork.Rounds` 统计该 CWI 的已完成有效工作轮次（`completedRounds`）与去重完整资源状态数（`distinctStates`），连同当前 `stage`（`input_revision` vs `implementation_work`）与 `repeatedStates` 前置于 `CWI <id>` 与 `targets` 之后、模型自由文本 `question` / `remainingWork` 之前注入 `Reason`（继续严格遵守 `RuntimeValidationInputReviewMaxReasonBytes` UTF-8 安全上限，截断时优先保留 owner 指标，不改变既有 `Goal/DoD`、权限或预算）。
-  2. 在 `internal/modules/kernel/governance/biz/decision_runtime_governance_adapter.go` 从 `OpenRuntimeGovernanceRequestCommand.Dependency` 将 `subjectRef` 与 `requestedAction` 写入 `Ticket.Context`；并在 `internal/pkg/workorchprojectioncontract/governance.go` 新增弱只读展示结构体 `GovernanceActionableSummary`（标注 `//workorch:gen value_ops=clone`），挂载于 `Decision.ActionableSummary`：
-     - `SubjectRef`、`RequestedAction`、`CoverageWorkItemID`、`FailureClass`、`FailureSignature`、`AllowedRecoveryActions`；
-     - 在 `internal/modules/application/workorchd/biz/appservice/readmodelprojection/decision_projection.go` 由现有 `item.Context`、`FailureClass`、`FailureSignature`、`AllowedRecoveryActions` 确定性投影填充，并在 `projectDecisionView` 中执行 detached clone 复制（所有字段均为空时返回 `nil`），严禁将展示字段反向回灌为权威输入。
+1. **保留注释的 AST 解析与三路准入拦截**：
+   * 实现位置：`internal/modules/blocks/shell/biz/native_check_structure.go`（启用 `parser.ParseComments`）与 `validation_input_conjunction.go`（`shellValidationInputHasBypassDirectiveOrExit`、`shellNodeExitPackage`、`shellCommentHasBypassDirective`、`shellContainsNosecDirective`、`shellValidationInputExitAliases`），并在 `shellConjunctiveInputContentRequirements` 明示禁止项。
+   * 准入覆盖点：在 `shellConjunctiveInputDeclarations`、`shellIsolatedInputDeclarations` 与 `shellEntrypointSupplementDeclarations` 统一拒绝：（a）`//nolint` / `/*nolint` 指令；（b）词边界匹配的行首或行内 `#nosec` 指令；（c）含自定义别名、多包点导入集合（`dotPkgs`）、直接调用及函数值引用的 `os.Exit` / `syscall.Exit`。遵照 **ADR-R4**，准入层不预拒 `t.Skip` / `t.Skipf`。
+2. **Stage 3 违例行号级对称定位（`H1-3b`）**：
+   * 实现位置：`internal/modules/blocks/shell/biz/validation_input_contract_violation.go`（`scanShellStage3ViolationFile`，对受保护包使用无注释模式的 `parser.ParseFile`）：针对 `validation_project_test_empty` 与 `validation_native_source_execution_incomplete`，复用 `shellNodeExitPackage` 对任何直接调用、点导入或函数值引用的 `os.Exit` / `syscall.Exit` 输出精确行号定位（绕行注释则已在准入层提前拦截）。
 
-### 3.2 `H1-2`：多步状态振荡显式感知（`RepeatedWorkPriorOrdinals`，`SM-2` / `SM-3` `C3.workContext`）
+### 3.4 `H1-4` / `H1-4b`：失败输入复核跨世代严格历史截断护栏
 
-- **现状缺口**：`internal/pkg/workorchruntimecontract/runtime_implementation_repetition.go` 中的 `RuntimeImplementationRepeatedWorkStates` 已能捕获任意跨步精确回到同一完整资源状态的循环（如 `A -> B -> A`、`A -> B -> C -> A`），但仅向模型暴露整型次数 `RepeatedWorkStates`，未告知具体重访了哪些历史轮次序号，也未保留不随累计轮次上限停止的原则。
-- **设计收口（零累计轮次上限、`Manifest` 历史哈希零破坏、`C0–C2` 前缀冻结）**：
-  1. 在 `runtime_implementation_repetition.go` 新增纯函数 `RuntimeImplementationRepeatedWorkOrdinals(preview, rounds) []int`，使用与 `RuntimeImplementationRepeatedWorkStates` 完全一致的完整资源状态等价判定，按升序去重返回与当前观察状态完全一致的历史已完成正整数轮次 `Ordinal` 列表。
-  2. 在 `internal/pkg/workorchruntimecontract/runtime_implementation_work_context.go` 的 `RuntimeSemanticWorkContext`（而非已密封并参与历史逐条哈希重验的 `RuntimeSemanticPlanManifest`）增加 `RepeatedWorkPriorOrdinals []int`（`json:"repeatedWorkPriorOrdinals,omitempty"`），同步扩展 `Clone` 与 `Validate`，确保运行中旧 Run 原位 Resume 不发生历史 Manifest 哈希失配。
-  3. 在 `internal/modules/kernel/orchestrator/biz/runtime/semantic_work_context.go` 的 `SemanticWorkContext` 中为重复状态轮次确定性填充 `RepeatedWorkPriorOrdinals`，并在 `internal/modules/blocks/llm/biz/`（`runtime_semantic_shared_work.go` 与 `runtime_semantic_snapshot_wire.go`）无损压包/展开投影至 `C3.workContext`；`C0`、`C1`、`C2` 提示词与 Schema 保持零变更，验证 `stablePrefixHash` 完全不变。
+* **实现与测试绑定**：`internal/modules/kernel/orchestrator/biz/runtime/validation_failure_input_review_test.go` 中的 `TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack` 锁死 `#1485 a977760` 截断不变量：在 Gen 1 已退役进历史的前提下，Gen 2 活跃世代的 `SemanticExecutionFeedback` 彻底剔除 Gen 1 旧断言（如 `"expected 15, got 13"`），同时原样、完整保留 Gen 2 同世代并列多条（`2` 条）`CheckFailures` 及其全部多行堆栈字段。
 
-### 3.3 `H1-3`：`blocks/shell` 适配层静态防绕行守卫增强
+## 4. 终态收官执行规范（当前唯一主线任务）
 
-- **现状缺口**：`blocks/shell/biz/validation_input_conjunction.go` 与 `validation_input_contract_violation.go` 已阻断 `init` / `TestMain` / `cgo` / 未列示测试与运行期 `t.Skip` / 越权写盘 / 裸 `make` / 裸 `go build`，但受保护验证源码仍可能通过 `os.Exit(0)`（或 `syscall.Exit(0)`、别名、点导入或函数值引用）提前终止测试进程，或嵌入 `//nolint` / 行内 `#nosec` 抑制注解削弱静态核查。
-- **边界约束**：不修改 `orchestrator` 核心（保持核心语言中立），且不在输入声明准入阶段阻断 `t.Skip`（保留 `TestShellStage3ProtectedInputContractViolationsAcrossProtocols` 对运行期 `validation_project_test_skipped` 的端到端验证契约）。
-- **设计收口（严格限定于 `internal/modules/blocks/shell/biz/`）**：
-  1. 在 `native_check_structure.go` 解析受保护 Go 测试源文件时开启 `parser.ParseComments`，并在 `validation_input_conjunction.go` 新增 `shellValidationInputHasBypassDirectiveOrExit(file *ast.File) bool`（同步在 `shellConjunctiveInputContentRequirements` 写明禁止项）：
-     - 扫描注释抑制指令：`//nolint`、`// nolint`、`/*nolint`、`/* nolint` 及注释行内任意词边界处的 `#nosec`（不误伤普通英文注释如 `// verify exit status`）；
-     - 扫描退出引用：通过共享辅助 `shellNodeExitPackage` 检查 `"os"` 与 `"syscall"`（含自定义别名、点导入 `.`、直接调用与函数值赋值）对 `.Exit` 的引用；
-     - 在 `shellConjunctiveInputDeclarations`、`shellIsolatedInputDeclarations` 与 `shellEntrypointSupplementDeclarations` 统一执行拒收。
-  2. 在 `validation_input_contract_violation.go` 的 `scanShellStage3ViolationFile` 增补对 `os.Exit` / `syscall.Exit` 调用的行号扫描，当出现 `validation_project_test_empty` 或 `validation_native_source_execution_incomplete` 时精准定位绕行位置。
+`Phase H1` 及 `H1-3b` / `H1-4b` 收口完成后，Go 单语言代际（`P0 / RT-001`）进入**代码冻结与实盘签收阶段**：
 
-### 3.4 `H1-4`：`a977760` 严格历史截断的当轮失败堆栈回归护栏
+```mermaid
+flowchart LR
+    S1["Step 1: 核验最新主干提交对应 CI 全量门禁绿灯"] --> S2["Step 2 (Phase H0 / P0 RT-001): 真实部署执行 Go 83-CWI 端到端实盘交付与七维量化签收"]
+    S2 --> S3["Step 3 (里程碑封板单次提交): 三分法归档实盘证据，原子更新本文件为 archived 并核销 TODO.md"]
+```
 
-- **现状缺口**：`a977760` 对已退役 `FailureInputReview` 分支实施了严格历史截断；需固化自动化合同回归，防止后续迭代在裁剪已退役分支时误伤当前活跃轮次刚刚观测到的完整 `CheckFailures` / `AssertionText` / `FailureLocations` / `OutputExcerpt`。
-- **设计收口**：在 `internal/modules/kernel/orchestrator/biz/runtime/validation_failure_input_review_test.go` 增加专项回归测试 `TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack`，显式构造同时携带“已退役历史代次旧失败断言”与“当前活跃代次完整多条失败堆栈”的聚合体，验证 `SemanticExecutionFeedback` 严格剔除已退役代次旧文本的同时 100% 原样保留当前活跃代次全部失败详情。
+### 4.1 Step 1 & Step 2：`Phase H0 / P0 RT-001` Go 83-CWI 实盘部署与七维量化签收标尺
 
----
+确认最新主干提交对应 GitHub Actions CI 全量门禁通过后，基于干净工作树执行 `make build`（已包含前端 `console-build` 与后端 `./bin/workorch` 编译），在独立隔离目录启动 `--server` 实例跑完 Go 83-CWI 闭环并满足以下 7 项量化阈值：
 
-## 4. `Phase H2`：多语言与多模态探针演进方向（延期，等待 `SD-001` 前置条件）
-
-遵照 `TODO.md` 中 `P2 / SD-001` 的前置顺序，本阶段在 Go 83-CWI 实盘未完全闭环前**严禁提前动工**；待满足前置条件后按以下严格隔离路线推进：
-
-1. **在 `blocks/shell` 内部收口 `DeliverableProbeDriver`（保持 Core 中立）**：将现行分散于 `blocks/shell/biz/` 的 Go 项目探测与 `go-test-json` 解析迁入显式版本化适配器（`code/go-v1`），再按“语言 + runner + 版本 + 证据能力”逐一扩展第二受支持语言或文档探针。
-2. **按需评估隔离与多模态附件边界**：在现有本地禁软链沙盒闭环外评估容器/MicroVM 与出站凭证代理；仅在有明确协议需要且 Topic 增量守恒（全仓继续 `<= 250`）的前提下扩展独立读取边界，持续恪守原始 bytes 保全与 `C0–C2` 前缀稳定性。
-
----
-
-## 5. `Phase H1` 原子实施与验证门禁总表
-
-| 切片 ID | 涉及状态机 | 改动落点文件 | 关键回归验证与 CI 门禁 |
+| 签收维度 | 核验对象与观测数据源 | 量化通过阈值（Pass） | 一票否决条件（Fail） |
 | :--- | :--- | :--- | :--- |
-| **`H1-1`** | `SM-2` / `SM-4` | `orchestrator/biz/runtime/implementation_work_information.go`、`governance/biz/decision_runtime_governance_adapter.go`、`workorchprojectioncontract/governance.go`、`workorchd/biz/appservice/readmodelprojection/{decision_projection,projection_contract_views}.go` + 对应 `*_test.go` | `go generate ./internal/pkg/workorchprojectioncontract/...`；`governance`、`implementation_work_information_test.go`（含截断保真）与 `readmodelprojection` clone/投影单测 |
-| **`H1-2`** | `SM-2` / `SM-3` (`C3.workContext`) | `workorchruntimecontract/runtime_implementation_repetition.go`、`workorchruntimecontract/runtime_implementation_work_context.go`、`orchestrator/biz/runtime/semantic_work_context.go`、`blocks/llm/biz/{runtime_semantic_shared_work,runtime_semantic_snapshot_wire}.go` + 对应 `*_test.go` | 多步状态重访单测、`WorkContext.Validate` 校验、实跑 `SemanticWorkContext` 与 `C0–C2` `stablePrefixHash` 零漂移回归 |
-| **`H1-3`** | `blocks/shell` 适配层 | `blocks/shell/biz/native_check_structure.go`、`validation_input_conjunction.go`、`validation_input_contract_violation.go` + 对应 `*_test.go` | `os.Exit`/`syscall.Exit`（含别名）与 `//nolint`/`#nosec` 拒收测试 + Stage 3 既有 `t.Skip` 契约零破坏 |
-| **`H1-4`** | `SM-2` / `SM-3` | `orchestrator/biz/runtime/validation_failure_input_review_test.go` | `TestFailureInputReviewStrictHistoryCutoffPreservesCurrentRoundFailureStack` 100% 绿灯 |
-| **全仓封门** | 全链路 | 含 `internal/modules/kernel/orchestrator/readme.md` | `expectedProductionTopicCount == 248`、`make fmt-check`、`make vet`、`make verify-boundary-contract`、`GOTEST_FLAGS="-parallel=2" GOTEST_TIMEOUT=20m make test`、`make build`、`git ls-files -- docs/validation-reports` 为空 |
+| **1. CI 与构建洁净度** | GitHub Actions CI + `git status --porcelain` | CI 全量门禁 100% 绿灯；部署二进制对应精确主干提交且工作树无脏改动 | CI 红灯或带本地未提交临时补丁部署 |
+| **2. 83-CWI 全量收敛与三 ACK 终态证明** | `SM-1 ~ SM-4` 运行态、`post_terminal_delivery` 证明与 `blocks/result` 记录 | `83 / 83` CWI 收敛并完成 `Result -> Workspace -> Run` 三 ACK `accepted` `Result` 物化；对源码与 `$DATA_DIR` 账本人工改写次数 = `0` | 任一 CWI 停滞死锁或人工篡改源码/`run.json` |
+| **3. `C0–C2` 缓存前缀稳定性与 `C3` 重访提示** | `llmaudit` 审计日志与 `C3.workContext` | 同 `RunID`（同定义与目录快照）下 `C0–C2` `StablePrefixHash` 与 `RenderedStablePrefixHash` 非预期漂移 = `0`；重复状态时 `repeatedWorkPriorOrdinals` 准确填充 | 同 `RunID` 内出现 `C0–C2` 前缀哈希抖动 |
+| **4. LLM 传输契约与 Schema 分界健康度** | `<dataDir>/internal/workspaces/<ws_id>/runtime/llm-http-error-diagnostics/` | 因 Schema 越界或 `SM-3` 禁用字段导致的 `400 / 422` 诊断文件数 = `0` | 出现编排载荷违规导致的 `400 / 422` 落盘 |
+| **5. 双层物理账本与受保护路径完整性** | `<runDir>/run.json`、`<runDir>/blobs/*.blob` 与 `$DATA_DIR/system/mcp-endpoints` | `run.json` 通过 `DisallowUnknownFields()`；Blob 可达率与 SHA-256 匹配率 = `100%`；目录/文件权限为 `0700` / `0600`；`mcp-endpoints` 完好 | 悬空 Blob、哈希失配、权限越界或文件缺失 |
+| **6. 独立进程编译竞态与工作区/保留校验** | 独立终端 `go build/vet/test -race` + （若配置）工作区外保留测试集 + `git diff` | 独立终端 `go build ./...`、`go vet ./...`、`go test -race ./...` 退出码均为 `0`；若配置了工作区外保留测试集则通过率 = `100%`；`workorch_validation/` 未授权篡改数 = `0`，绕行指令与 `.Exit` = `0`，空心实现或删减既有断言数 = `0` | 竞态报错、保留集失败或弱化断言/绕行 |
+| **7. 三端投影一致性与三分法证据归档** | 磁盘账本 vs CLI/TUI（`ApplicationReadView`）vs Web Console（Track B `*ReadView`） | 三端核心状态、CWI 计数与终态 `Result`（含存在工单时 `GovernanceActionableSummary`）一致性 = `100%`；`git ls-files -- docs/validation-reports` 输出为 `0` 行 | 投影失步或将报告/私有诊断纳入 Git |
+
+### 4.2 三分法实盘证据落盘规范（严守 `AGENTS.md` 目录与数据保真纪律）
+
+1. **原始受限运行证据**：完整运行回执、owner receipt、`llmaudit` 抽样与物理账本校验摘要原样保全至 `.workorch-data/validation/rt001-go-83cwi-closure/`（Git 忽略区）。
+2. **实盘签收汇总报告**：第 4.1 节七维量化指标实测值、耗时分布、缓存命中率、治理工单样本及独立检验结果写入本地 `docs/validation-reports/rt001-go-83cwi-closure/summary.md`（不混入配置凭据与受限原始诊断正文；不对其做原文改写/脱敏替代；提交前确保 `git ls-files -- docs/validation-reports` 输出严格为空）。
+3. **临时沙盒清理**：清空 `/tmp/workorch-validation/` 下临时构建与验证副本。
+
+### 4.3 Step 3：里程碑封板单次文档归档提交
+
+七维量化签收达标后，执行 1 次纯文档提交：
+1. 将本文件 `Status` 切换为 `archived` 并标注实盘闭环日期；
+2. 同步更新 `docs/plans/README.md` 状态并刷新 `Last Verified`；
+3. 刷新根目录 `TODO.md` 的 `Last Verified`，勾选关闭 `[x]` `P0 / RT-001` 与 `P2 / SD-001` 下全部 4 条 Go 前置条件。
+
+## 5. 面向 `P2 / SD-001` 的非阻断演进基线（延期，等待 `RT-001` 结项）
+
+严格遵守 `TODO.md` 顺序，Go 83-CWI 实盘未结项前不启动以下演进：
+1. 在 `blocks/shell/biz/` 内部将现行 Go 专属结构审查与协议解析（`.go`/`_test.go`、Go AST 扫描、`go_module_closure`、`shell/go-test-json/v1`）收敛至声明式项目 Template/Profile 分发的内部工具链探针抽象，再按“语言 + runner + 版本 + 证据能力”逐个扩展第二受支持语言/交付模态。
+2. 演进全程继续严格受第 1.2 节六条架构红线约束：维持 `16` 个框架单元拓扑、平铺单层 `RuntimeStateRecord` 及 `expectedProductionTopicCount <= 250` 不破界。

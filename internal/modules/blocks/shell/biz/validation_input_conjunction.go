@@ -111,13 +111,13 @@ func shellValidationInputHasBypassDirectiveOrExit(file *ast.File) bool {
 			}
 		}
 	}
-	aliases, dotPkg := shellValidationInputExitAliases(file)
-	if len(aliases) == 0 && dotPkg == "" {
+	aliases, dotPkgs := shellValidationInputExitAliases(file)
+	if len(aliases) == 0 && len(dotPkgs) == 0 {
 		return false
 	}
 	found := false
 	ast.Inspect(file, func(node ast.Node) bool {
-		if _, hit := shellNodeExitPackage(node, aliases, dotPkg); hit {
+		if _, hit := shellNodeExitPackage(node, aliases, dotPkgs); hit {
 			found = true
 		}
 		return !found
@@ -174,11 +174,12 @@ func isShellDirectiveIdentChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-func shellValidationInputExitAliases(file *ast.File) (aliases map[string]string, dotPkg string) {
+func shellValidationInputExitAliases(file *ast.File) (aliases map[string]string, dotPkgs map[string]bool) {
 	if file == nil {
-		return nil, ""
+		return nil, nil
 	}
 	aliases = map[string]string{}
+	dotPkgs = map[string]bool{}
 	for _, item := range file.Imports {
 		importPath, err := strconv.Unquote(item.Path.Value)
 		if err != nil || (importPath != "os" && importPath != "syscall") {
@@ -187,15 +188,15 @@ func shellValidationInputExitAliases(file *ast.File) (aliases map[string]string,
 		if item.Name == nil {
 			aliases[importPath] = importPath
 		} else if item.Name.Name == "." {
-			dotPkg = importPath
+			dotPkgs[importPath] = true
 		} else if item.Name.Name != "_" {
 			aliases[item.Name.Name] = importPath
 		}
 	}
-	return aliases, dotPkg
+	return aliases, dotPkgs
 }
 
-func shellNodeExitPackage(node ast.Node, aliases map[string]string, dotPkg string) (string, bool) {
+func shellNodeExitPackage(node ast.Node, aliases map[string]string, dotPkgs map[string]bool) (string, bool) {
 	if node == nil {
 		return "", false
 	}
@@ -209,16 +210,14 @@ func shellNodeExitPackage(node ast.Node, aliases map[string]string, dotPkg strin
 			}
 		}
 	case *ast.Ident:
-		if dotPkg != "" && fn.Obj == nil && fn.Name == "Exit" {
-			return dotPkg, true
+		if fn.Obj == nil && fn.Name == "Exit" {
+			if dotPkgs["os"] {
+				return "os", true
+			}
+			if dotPkgs["syscall"] {
+				return "syscall", true
+			}
 		}
 	}
 	return "", false
-}
-
-func shellCallExprExitPackage(call *ast.CallExpr, aliases map[string]string, dotPkg string) (string, bool) {
-	if call == nil {
-		return "", false
-	}
-	return shellNodeExitPackage(call.Fun, aliases, dotPkg)
 }
