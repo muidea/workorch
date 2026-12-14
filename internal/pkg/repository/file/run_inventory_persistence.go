@@ -94,6 +94,17 @@ func cloneRunWithSharedRuntimeHistoryAndStoredBootstrap(item *run.Run, current *
 	return run.CloneRunWithSharedRuntimeHistory(item)
 }
 
+func detachRunForCASRead(src *run.Run) run.Run {
+	if src == nil {
+		return run.Run{}
+	}
+	shallow := *src
+	shallow.RuntimeBootstrap = nil
+	detached := run.CloneRunWithSharedRuntimeHistory(&shallow)
+	detached.RuntimeBootstrap = src.RuntimeBootstrap
+	return *detached
+}
+
 type runInventoryPersistenceAlias run.Run
 type runInventoryPersistenceWire struct {
 	runInventoryPersistenceAlias
@@ -477,7 +488,7 @@ func compactTerminalRunPhysicalMap(images runInventoryPhysicalMap) {
 	}
 }
 
-func decodeRunPhysicalImage(path string, id common.RunID, image runInventoryPhysicalImage) (*run.Run, error) {
+func decodeRunPhysicalImage(ctx context.Context, path string, id common.RunID, image runInventoryPhysicalImage) (*run.Run, error) {
 	if image.aggregate != nil {
 		return image.aggregate, nil
 	}
@@ -506,8 +517,22 @@ func decodeRunPhysicalImage(path string, id common.RunID, image runInventoryPhys
 	terminalDecodeMu.Lock()
 	if existing := terminalDecodeInflight[key]; existing != nil {
 		terminalDecodeMu.Unlock()
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-existing.done:
+				return existing.run, existing.err
+			}
+		}
 		<-existing.done
 		return existing.run, existing.err
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			terminalDecodeMu.Unlock()
+			return nil, err
+		}
 	}
 	call := &terminalDecodeInflightCall{done: make(chan struct{})}
 	terminalDecodeInflight[key] = call
@@ -754,7 +779,7 @@ func materializeRunInventoryImages(images runInventoryPhysicalMap) (map[common.R
 
 // Borrow only while holding the owning repository lock. Metadata consumers
 // project their detached result before releasing that lock; no original escapes.
-func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
+func loadRunOriginalByID(ctx context.Context, path string, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
 	if _, err := loadRunInventory(path); err != nil {
 		return nil, err
 	}
@@ -781,7 +806,7 @@ func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.
 		}
 		cache.mu.Unlock()
 
-		decoded, err := decodeRunPhysicalImage(path, id, image)
+		decoded, err := decodeRunPhysicalImage(ctx, path, id, image)
 		if err != nil {
 			return nil, err
 		}
@@ -893,27 +918,50 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 	return publishRunInventoryPhysicalBytes(path, physical, body, meta, 0o644, commitFileAtomically)
 }
 
-func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {
+func loadRunPhysicalImagesForCAS(ctx context.Context, path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {
 	if _, err := loadRunInventory(path); err != nil {
 		return nil, run.Run{}, err
 	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	switch items := cache.items.(type) {
 	case runInventoryPhysicalMap:
 		image, found := items[id]
 		if !found {
+			cache.mu.Unlock()
 			return nil, run.Run{}, common.ErrNotFound
 		}
 		if image.metadata.WorkspaceID != workspaceID || image.metadata.Revision != expectedRevision {
+			cache.mu.Unlock()
 			return nil, run.Run{}, common.ErrConflict
 		}
-		decoded, err := decodeRunPhysicalImage(path, id, image)
-		if err != nil {
-			return nil, run.Run{}, err
+		decoded := image.aggregate
+		if decoded == nil {
+			expectedHash := image.metadata.RuntimeStateHash
+			cache.mu.Unlock()
+			var err error
+			decoded, err = decodeRunPhysicalImage(ctx, path, id, image)
+			if err != nil {
+				return nil, run.Run{}, err
+			}
+			cache.mu.Lock()
+			curItems, ok := cache.items.(runInventoryPhysicalMap)
+			if !ok {
+				cache.mu.Unlock()
+				return nil, run.Run{}, fmt.Errorf("file repository cache type mismatch for %s", path)
+			}
+			curImg, stillFound := curItems[id]
+			if !stillFound || curImg.metadata.WorkspaceID != workspaceID || curImg.metadata.Revision != expectedRevision || curImg.metadata.RuntimeStateHash != expectedHash {
+				cache.mu.Unlock()
+				return nil, run.Run{}, common.ErrConflict
+			}
+			if curImg.aggregate != nil {
+				decoded = curImg.aggregate
+			}
+			items = curItems
+			image = curImg
+			image.aggregate = decoded
 		}
-		image.aggregate = decoded
 		if !fileRunStateIsTerminal(decoded.State) || shouldKeepTerminalRunCached(image) {
 			cached := image
 			cached.prevAlloc = nil
@@ -921,13 +969,16 @@ func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id
 		}
 		ret := cloneStoredMap(items)
 		ret[id] = image
-		return ret, *decoded, nil
+		cache.mu.Unlock()
+		return ret, detachRunForCASRead(decoded), nil
 	case map[common.RunID]run.Run:
 		current, found := items[id]
 		if !found {
+			cache.mu.Unlock()
 			return nil, run.Run{}, common.ErrNotFound
 		}
 		if current.WorkspaceID != workspaceID || current.Revision != expectedRevision {
+			cache.mu.Unlock()
 			return nil, run.Run{}, common.ErrConflict
 		}
 		physical := make(runInventoryPhysicalMap, len(items))
@@ -942,18 +993,22 @@ func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id
 			otherCopy := other
 			raw, err := marshalRunPhysicalSingle(&otherCopy, false)
 			if err != nil {
+				cache.mu.Unlock()
 				return nil, run.Run{}, err
 			}
 			img, err := readRunInventoryPhysicalImage(raw)
 			if err != nil {
+				cache.mu.Unlock()
 				return nil, run.Run{}, err
 			}
 			img.rawCanonical = true
 			img.aggregate = cloneRun(&otherCopy)
 			physical[otherID] = img
 		}
-		return physical, current, nil
+		cache.mu.Unlock()
+		return physical, detachRunForCASRead(&current), nil
 	default:
+		cache.mu.Unlock()
 		return nil, run.Run{}, fmt.Errorf("file repository cache type mismatch for %s", path)
 	}
 }

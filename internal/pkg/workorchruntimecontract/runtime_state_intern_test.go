@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func TestInternImmutableRuntimeStateHistoryPreservesHashEqualityAndCopyIsolation(t *testing.T) {
@@ -231,5 +233,171 @@ func TestInternImmutableRuntimeStateHistoryPreservesHashEqualityAndCopyIsolation
 	slot.mu.Unlock()
 	if rawLen != 0 || prevAllocCap != 0 || cachedHash != wantTermHash {
 		t.Fatalf("terminal hash cache retained raw/prevAlloc: rawLen=%d prevAllocCap=%d cachedHash=%q", rawLen, prevAllocCap, cachedHash)
+	}
+}
+
+func TestInternImmutableRuntimeStateHistorySurvivesSM234ActiveFieldMutations(t *testing.T) {
+	largeContent := strings.Repeat("package main\nfunc helper() {}\n", 600)
+	genCtx := &RuntimeValidationGenerationContext{
+		Version:          RuntimeValidationGenerationContextVersion,
+		ContractRef:      "contract/go-test",
+		ObservedRevision: "rev-1",
+		Outcome:          RuntimeValidationGenerationContextComplete,
+		Files: []RuntimeValidationInputReviewFile{{
+			TargetRef:   "main.go",
+			ContentHash: "hash-main",
+			Content:     largeContent,
+		}},
+	}
+	surface := RuntimeValidationSurface{
+		ID:                "recipe-go-test",
+		OwnerModuleID:     RuntimeModuleShell,
+		OperationKind:     RuntimeBlockKindManagedValidationSession,
+		GenerationContext: genCtx,
+	}
+	catalog := RuntimeOperationAdmissibility{
+		PrerequisiteID:     "prereq-shell",
+		SnapshotID:         "snap-shell-1",
+		OwnerModuleID:      RuntimeModuleShell,
+		ObservedRevision:   "rev-1",
+		OperationKinds:     []string{RuntimeBlockKindManagedValidationSession},
+		ValidationSurfaces: []RuntimeValidationSurface{surface, surface.Clone()},
+	}
+	scopeObs := &RuntimeImplementationWorkScopeObservation{
+		Request:   RuntimeImplementationWorkScopeRequest{RequestID: "scope-req-1"},
+		Selection: RuntimeTargetSelection{PrerequisiteID: "scope-req-1", ObservedRevision: "rev-1"},
+		Content: &RuntimeImplementationWorkContent{
+			ProtocolRef: "work-content/v1",
+			Snapshots: []TargetSnapshot{{
+				TargetRef:   "main.go",
+				ContentHash: "hash-main",
+				Content:     strings.Clone(largeContent),
+			}},
+		},
+	}
+	cloneScope := func() *RuntimeImplementationWorkScopeObservation {
+		c := scopeObs.Clone()
+		return &c
+	}
+	workingBinding := RuntimeImplementationWorkingBinding{
+		Hash:                  "wb-1",
+		SemanticManifestHash:  "sem-1",
+		OwnerCatalog:          catalog.Clone(),
+		MutationInputCatalogs: []RuntimeOperationAdmissibility{catalog.Clone()},
+	}
+	cloneWB := func() *RuntimeImplementationWorkingBinding {
+		c := workingBinding.Clone()
+		return &c
+	}
+	semManifest := RuntimeSemanticPlanManifest{
+		Hash:          "sem-1",
+		OwnerCatalogs: []RuntimeOperationAdmissibility{catalog.Clone()},
+	}
+	cloneSem := func() *RuntimeSemanticPlanManifest {
+		c := semManifest.Clone()
+		return &c
+	}
+
+	stored := RuntimeStateRecord{
+		StateRevision: 10,
+		ProcessedEventIDs: []string{
+			"evt-1",
+		},
+		Facts: RuntimeFacts{
+			WorkspaceID: "ws-sm234-isolation",
+			RunID:       "run-001",
+			Resources: RuntimeResourceFacts{
+				OperationAdmissibilities: []RuntimeOperationAdmissibility{catalog.Clone()},
+			},
+		},
+		Decision: RuntimeDecision{
+			State: ConvergenceStateNeedStateChange,
+			Focus: CoverageFocus{ID: "focus-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}},
+		},
+		SemanticPlanning: RuntimeSemanticPlanningLedger{
+			History: []RuntimeSemanticPlanningGeneration{
+				{RetiredAtStateRevision: 5, Snapshot: RuntimeSemanticPlanningLedger{Manifest: cloneSem()}},
+				{RetiredAtStateRevision: 9, Snapshot: RuntimeSemanticPlanningLedger{Manifest: cloneSem()}},
+			},
+		},
+		ImplementationWork: RuntimeImplementationWorkLedger{
+			Rounds: []RuntimeImplementationWorkRound{{
+				Hash:                    "round-1",
+				CompletedReceiptSetHash: "receipts-1",
+				ScopeObservation:        cloneScope(),
+				WorkingBinding:          cloneWB(),
+			}},
+		},
+		CompletedDispatches: []RuntimeDispatchRecord{{
+			ID:                       "dispatch-1",
+			OperationAdmissibilities: []RuntimeOperationAdmissibility{catalog.Clone()},
+			ImplementationWorkCommitment: &RuntimeImplementationWorkRound{
+				Hash:                    "round-1",
+				CompletedReceiptSetHash: "receipts-1",
+				ScopeObservation:        cloneScope(),
+				WorkingBinding:          cloneWB(),
+			},
+		}},
+		CandidateAttempts: []RuntimeCandidateAttemptRecord{{
+			DispatchID: "dispatch-1",
+			AdmissionImplementationWorkCommitment: &RuntimeImplementationWorkRound{
+				Hash:                    "round-1",
+				CompletedReceiptSetHash: "receipts-1",
+				ScopeObservation:        cloneScope(),
+				WorkingBinding:          cloneWB(),
+			},
+		}},
+		CandidateRequestSessions: []RuntimeCandidateRequestSession{{
+			LogicalRequestID: "req-1",
+			CandidateManifest: &RuntimeCandidateContractManifest{
+				Hash:                         "cm-1",
+				MutationInputCatalogs:        []RuntimeOperationAdmissibility{catalog.Clone()},
+				ImplementationWorkingBinding: cloneWB(),
+			},
+		}},
+	}
+
+	InternImmutableRuntimeStateHistory(&stored)
+	storedHash := StableRuntimeStateRecordHash(stored)
+	expectedStored := stored.CloneRaw()
+
+	// Simulate SM-2/3/4 active field progression and append-only ledger growth on a snapshot.
+	working := SnapshotRuntimeStateRecordFromStored(&stored)
+	working.StateRevision++
+	working.Decision.State = ConvergenceStateNeedValidation
+	working.Decision.Focus = CoverageFocus{ID: "focus-2", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002"}}
+	working.ProcessedEventIDs = append(working.ProcessedEventIDs, "evt-2")
+	working.CompletedDispatches = append(working.CompletedDispatches, RuntimeDispatchRecord{
+		ID:                       "dispatch-2",
+		OperationAdmissibilities: []RuntimeOperationAdmissibility{catalog.Clone()},
+	})
+	working.CandidateAttempts = append(working.CandidateAttempts, RuntimeCandidateAttemptRecord{DispatchID: "dispatch-2"})
+	working.CandidateRequestSessions = append(working.CandidateRequestSessions, RuntimeCandidateRequestSession{LogicalRequestID: "req-2"})
+	working.ImplementationWork.Rounds = append(working.ImplementationWork.Rounds, RuntimeImplementationWorkRound{
+		Hash:                    "round-2",
+		CompletedReceiptSetHash: "receipts-2",
+	})
+	working.SemanticPlanning.History = append(working.SemanticPlanning.History, RuntimeSemanticPlanningGeneration{
+		RetiredAtStateRevision: 11,
+		Snapshot:               RuntimeSemanticPlanningLedger{Manifest: cloneSem()},
+	})
+	working.Facts.Resources.OperationAdmissibilities = append(working.Facts.Resources.OperationAdmissibilities, RuntimeOperationAdmissibility{
+		OwnerModuleID: RuntimeModuleFile,
+	})
+
+	// Deep-cloning working and mutating nested pointers must leave stored untouched too.
+	rawCopy := working.CloneRaw()
+	rawCopy.Facts.Resources.OperationAdmissibilities[0].ValidationSurfaces[0].GenerationContext.Files[0].Content = "mutated-raw-copy"
+	rawCopy.SemanticPlanning.History[0].Snapshot.Manifest.Hash = "mutated-sem-hash"
+	InternImmutableRuntimeStateHistory(&working)
+
+	if gotHash := StableRuntimeStateRecordHash(stored); gotHash != storedHash {
+		t.Fatalf("stored hash drifted after SM-2/3/4 active mutations: got=%q want=%q", gotHash, storedHash)
+	}
+	if !RuntimeRawEqual(stored, expectedStored) {
+		t.Fatal("stored RuntimeStateRecord mutated after SM-2/3/4 progression")
+	}
+	if !reflect.DeepEqual(stored, expectedStored) {
+		t.Fatal("reflect.DeepEqual(stored, expectedStored) failed after SM-2/3/4 progression")
 	}
 }

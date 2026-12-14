@@ -2,11 +2,21 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
+	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -57,5 +67,171 @@ func TestRuntimeRawOutputHTTPPreservesBinaryBytesAndReportsIncompleteStorage(t *
 		if got := response.Header().Get(key); got != want {
 			t.Fatalf("%s=%q, want %q", key, got, want)
 		}
+	}
+}
+
+func exprCalleeName(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.SelectorExpr:
+		return node.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func isHTTPMethodGetExpr(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "http" && sel.Sel.Name == "MethodGet"
+}
+
+func TestCachedRunSnapshotRestrictedToReadOnlyHTTPRoutes(t *testing.T) {
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	dir := filepath.Dir(currentFile)
+	entries, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatalf("Glob: %v", err)
+	}
+	fset := token.NewFileSet()
+	parsedFiles := make(map[string]*ast.File)
+	for _, filePath := range entries {
+		if strings.HasSuffix(filePath, "_test.go") {
+			continue
+		}
+		unit, err := parser.ParseFile(fset, filePath, nil, 0)
+		if err != nil {
+			t.Fatalf("ParseFile %s: %v", filePath, err)
+		}
+		parsedFiles[filePath] = unit
+	}
+	if len(parsedFiles) == 0 {
+		t.Fatalf("no production .go files parsed in %s", dir)
+	}
+
+	readOnlyCacheFns := map[string]bool{
+		"readWorkspaceSnapshotCached":       true,
+		"readWorkspaceDetailSnapshotCached": true,
+		"readRunSnapshotCached":             true,
+		"ContextWithCachedRunSnapshot":      true,
+		"writeRunSnapshot":                  true,
+	}
+
+	// Track read-only snapshot cache call sites so non-GET routes and
+	// unexpected helpers are caught statically.
+	nonGETHandlerViolations := []string{}
+	snapshotContextSites := []string{}
+	cachedHelperSites := []string{}
+
+	inGetHandler := map[*ast.CallExpr]bool{}
+	for filePath, file := range parsedFiles {
+		base := filepath.Base(filePath)
+		for _, decl := range file.Decls {
+			fnDecl, isFn := decl.(*ast.FuncDecl)
+			if !isFn || fnDecl.Body == nil {
+				continue
+			}
+			fnName := fnDecl.Name.Name
+			// Mark calls occurring inside AddHandler(..., http.MethodGet, ...) callbacks.
+			ast.Inspect(fnDecl.Body, func(n ast.Node) bool {
+				call, isCall := n.(*ast.CallExpr)
+				if !isCall || exprCalleeName(call.Fun) != "AddHandler" || len(call.Args) < 3 {
+					return true
+				}
+				if isHTTPMethodGetExpr(call.Args[1]) {
+					ast.Inspect(call.Args[2], func(inner ast.Node) bool {
+						if innerCall, ok := inner.(*ast.CallExpr); ok {
+							inGetHandler[innerCall] = true
+						}
+						return true
+					})
+				} else {
+					ast.Inspect(call.Args[2], func(inner ast.Node) bool {
+						innerCall, ok := inner.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						target := exprCalleeName(innerCall.Fun)
+						if readOnlyCacheFns[target] || target == "handleWorkspaceScopedRunGet" {
+							nonGETHandlerViolations = append(nonGETHandlerViolations, base+":"+fnName+" calls "+target)
+						}
+						return true
+					})
+				}
+				return true
+			})
+			ast.Inspect(fnDecl.Body, func(n ast.Node) bool {
+				call, isCall := n.(*ast.CallExpr)
+				if !isCall {
+					return true
+				}
+				callee := exprCalleeName(call.Fun)
+				if callee == "" {
+					return true
+				}
+				if callee == "ContextWithCachedRunSnapshot" {
+					snapshotContextSites = append(snapshotContextSites, base+":"+fnName)
+					if base != "http_run_cache.go" || fnName != "readWorkspaceSnapshotSingleflight" {
+						t.Errorf("ContextWithCachedRunSnapshot used outside readWorkspaceSnapshotSingleflight: %s:%s", base, fnName)
+					}
+				}
+				if base != "http_run_cache.go" && (callee == "readWorkspaceSnapshotCached" || callee == "readWorkspaceDetailSnapshotCached" || callee == "readRunSnapshotCached") {
+					cachedHelperSites = append(cachedHelperSites, base+":"+fnName+"->"+callee)
+					allowed := inGetHandler[call] || (base == "http_run.go" && fnName == "writeRunSnapshot")
+					if !allowed {
+						t.Errorf("cached snapshot helper %s called outside GET AddHandler or writeRunSnapshot: %s:%s", callee, base, fnName)
+					}
+				}
+				if callee == "writeRunSnapshot" && !(base == "http_run.go" && fnName == "handleWorkspaceScopedRunGet") {
+					nonGETHandlerViolations = append(nonGETHandlerViolations, base+":"+fnName+" calls writeRunSnapshot outside handleWorkspaceScopedRunGet")
+				}
+				if callee == "handleWorkspaceScopedRunGet" && !inGetHandler[call] {
+					nonGETHandlerViolations = append(nonGETHandlerViolations, base+":"+fnName+" calls handleWorkspaceScopedRunGet outside GET AddHandler")
+				}
+				return true
+			})
+		}
+	}
+
+	if len(snapshotContextSites) != 1 {
+		t.Fatalf("ContextWithCachedRunSnapshot call sites = %v, want exactly 1", snapshotContextSites)
+	}
+	if len(cachedHelperSites) == 0 {
+		t.Fatal("expected at least one GET route call site to cached snapshot helpers")
+	}
+	if len(nonGETHandlerViolations) > 0 {
+		t.Fatalf("non-GET routes referenced cached snapshot helpers: %v", nonGETHandlerViolations)
+	}
+}
+
+func TestClearRunSnapshotCachePreventsStaleSnapshotInjectionInSingleflight(t *testing.T) {
+	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+	state.cacheRunSnapshot(readmodelcore.RunSnapshotState{
+		Workspace: appmodelcore.Workspace{ID: "ws-guard", State: string(common.WorkspaceStateActive)},
+		Run:       appmodelcore.Run{ID: "run-001", WorkspaceID: "ws-guard", State: string(common.RunStateCompleted)},
+	})
+
+	state.clearRunSnapshotCache()
+
+	var sawCached bool
+	state.readWorkspaceDetailSnapshot = func(ctx context.Context, _, _, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
+		_, sawCached = readmodelcore.CachedRunSnapshotFromContext(ctx)
+		return readmodelcore.WorkspaceSnapshotState{
+			Workspace: appmodelcore.Workspace{ID: workspaceID, State: string(common.WorkspaceStateActive)},
+		}, nil
+	}
+
+	if _, err := state.readWorkspaceDetailSnapshotCached(context.Background(), "ws-guard"); err != nil {
+		t.Fatalf("readWorkspaceDetailSnapshotCached: %v", err)
+	}
+	if sawCached {
+		t.Fatal("cleared runSnapshotCache still injected stale CachedRunSnapshot into singleflight loader context")
 	}
 }

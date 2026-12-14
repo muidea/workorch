@@ -139,6 +139,11 @@ func (s *serverState) readWorkspaceDetailSnapshotCached(ctx context.Context, wor
 	return s.readWorkspaceSnapshotSingleflight(ctx, "detail", workspaceID, s.readWorkspaceDetailSnapshot)
 }
 
+// readWorkspaceSnapshotSingleflight coalesces concurrent workspace projection
+// loads and may inject a terminal cached Run snapshot via
+// readmodelcore.ContextWithCachedRunSnapshot. By contract this helper is
+// strictly restricted to pure read-only GET projection routes; write routes
+// must never read cached snapshots from request context or runSnapshotCache.
 func (s *serverState) readWorkspaceSnapshotSingleflight(
 	ctx context.Context,
 	view string,

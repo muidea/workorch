@@ -1027,3 +1027,370 @@ func TestTerminalReplacementPendingRetentionSingleflightAndCompareAndSwapSpanReu
 		t.Fatal("inflight GetByWorkspaceID did not complete after call.done closed")
 	}
 }
+
+func TestDecodeRunPhysicalImageSingleflightRespectsContextCancel(t *testing.T) {
+	wsID := common.WorkspaceID("ws-cancel")
+	liveCtx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+	path := filepath.Join(t.TempDir(), "runs.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	item := &run.Run{
+		WorkspaceID:        wsID,
+		GoalID:             "goal-cancel",
+		DoDID:              "dod-cancel",
+		DefinitionRevision: "def-cancel",
+		StartupInputHash:   "startup-cancel",
+		State:              common.RunStateFailed,
+		TerminalResultID:   "ws-cancel/run-001/result/dod-assessment",
+		RuntimeBootstrap: &rc.RuntimeBootstrap{
+			Definition: rc.RuntimeDefinitionContext{
+				GoalID:           "goal-cancel",
+				DoDID:            "dod-cancel",
+				Revision:         "def-cancel",
+				StartupInputHash: "startup-cancel",
+			},
+		},
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     2,
+			ProcessedEventIDs: []string{"ev-cancel-1"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(liveCtx, item); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
+	}
+	t.Cleanup(func() { evictTerminalDecodeCache(path, item.ID) })
+
+	inflightKey := terminalDecodeKey{
+		path:             filepath.Clean(path),
+		id:               item.ID,
+		revision:         item.Revision,
+		runtimeStateHash: item.RuntimeStateHash,
+	}
+
+	// Case A: pre-cancelled context must fail fast without leaking an inflight entry.
+	evictTerminalDecodeCache(path, item.ID)
+	EvictMapFileCache(path)
+	preCancelledCtx, cancelPre := context.WithCancel(liveCtx)
+	cancelPre()
+	if _, err := NewRunRepository(path).GetByWorkspaceID(preCancelledCtx, wsID, item.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled GetByWorkspaceID err = %v, want context.Canceled", err)
+	}
+	terminalDecodeMu.Lock()
+	_, leaked := terminalDecodeInflight[inflightKey]
+	terminalDecodeMu.Unlock()
+	if leaked {
+		t.Fatal("pre-cancelled decode left stale entry in terminalDecodeInflight")
+	}
+	if got, err := NewRunRepository(path).GetByWorkspaceID(liveCtx, wsID, item.ID); err != nil || got.RuntimeStateHash != item.RuntimeStateHash {
+		t.Fatalf("live GetByWorkspaceID after pre-cancel failed: err=%v hash=%q", err, got.RuntimeStateHash)
+	}
+
+	// Case B: waiter blocked on existing inflight decode must unblock on ctx.Done().
+	evictTerminalDecodeCache(path, item.ID)
+	EvictMapFileCache(path)
+	waitRepo := NewRunRepository(path)
+	if _, err := waitRepo.ListInventory(liveCtx, wsID); err != nil {
+		t.Fatalf("ListInventory: %v", err)
+	}
+	inflightCall := &terminalDecodeInflightCall{done: make(chan struct{})}
+	closedCall := false
+	terminalDecodeMu.Lock()
+	terminalDecodeInflight[inflightKey] = inflightCall
+	terminalDecodeMu.Unlock()
+	t.Cleanup(func() {
+		terminalDecodeMu.Lock()
+		if cur := terminalDecodeInflight[inflightKey]; cur == inflightCall {
+			delete(terminalDecodeInflight, inflightKey)
+		}
+		if !closedCall {
+			close(inflightCall.done)
+			closedCall = true
+		}
+		terminalDecodeMu.Unlock()
+	})
+
+	waiterCtx, cancelWaiter := context.WithCancel(liveCtx)
+	waiterErrCh := make(chan error, 1)
+	go func() {
+		_, err := waitRepo.GetByWorkspaceID(waiterCtx, wsID, item.ID)
+		waiterErrCh <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancelWaiter()
+
+	select {
+	case err := <-waiterErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled waiter err = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked singleflight waiter did not honor ctx.Done()")
+	}
+
+	terminalDecodeMu.Lock()
+	delete(terminalDecodeInflight, inflightKey)
+	close(inflightCall.done)
+	closedCall = true
+	terminalDecodeMu.Unlock()
+
+	if got, err := waitRepo.GetByWorkspaceID(liveCtx, wsID, item.ID); err != nil || got.RuntimeStateHash != item.RuntimeStateHash {
+		t.Fatalf("live GetByWorkspaceID after waiter cancel failed: err=%v hash=%q", err, got.RuntimeStateHash)
+	}
+}
+
+func TestLoadRunPhysicalImagesForCASDetachesReturnedCurrentFromCache(t *testing.T) {
+	wsID := common.WorkspaceID("ws-cas-detach")
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+	path := filepath.Join(t.TempDir(), "runs.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	item := &run.Run{
+		WorkspaceID:        wsID,
+		GoalID:             "goal-cas",
+		DoDID:              "dod-cas",
+		DefinitionRevision: "def-cas",
+		StartupInputHash:   "startup-cas",
+		State:              common.RunStateFailed,
+		TerminalResultID:   "ws-cas-detach/run-001/result/dod-assessment",
+		RuntimeBootstrap: &rc.RuntimeBootstrap{
+			Definition: rc.RuntimeDefinitionContext{
+				GoalID:           "goal-cas",
+				DoDID:            "dod-cas",
+				Revision:         "def-cas",
+				StartupInputHash: "startup-cas",
+			},
+		},
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     3,
+			ProcessedEventIDs: []string{"ev-orig-1"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, item); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
+	}
+	t.Cleanup(func() { evictTerminalDecodeCache(path, item.ID) })
+
+	evictTerminalDecodeCache(path, item.ID)
+	EvictMapFileCache(path)
+
+	warmed, err := repo.GetByWorkspaceID(ctx, wsID, item.ID)
+	if err != nil {
+		t.Fatalf("warm GetByWorkspaceID: %v", err)
+	}
+
+	key := terminalDecodeKey{
+		path:             filepath.Clean(path),
+		id:               item.ID,
+		revision:         item.Revision,
+		runtimeStateHash: item.RuntimeStateHash,
+	}
+	cachedBefore := lookupTerminalDecodeCache(key)
+	if cachedBefore == nil {
+		t.Fatal("expected terminalDecodeCache to retain cold decoded terminal Run")
+	}
+
+	_, current, err := loadRunPhysicalImagesForCAS(ctx, path, wsID, item.ID, warmed.Revision)
+	if err != nil {
+		t.Fatalf("loadRunPhysicalImagesForCAS: %v", err)
+	}
+	if current.RuntimeBootstrap != cachedBefore.RuntimeBootstrap {
+		t.Fatalf("expected CAS read to reuse immutable RuntimeBootstrap pointer without deep clone")
+	}
+
+	// Mutate CAS-returned aggregate metadata & RuntimeState fields in place.
+	current.State = common.RunStateActive
+	current.TerminalResultID = "mutated-result"
+	current.RuntimeState.StateRevision = 999
+	current.RuntimeState.ProcessedEventIDs[0] = "mutated-ev"
+
+	cached := lookupTerminalDecodeCache(key)
+	if cached == nil {
+		t.Fatal("terminalDecodeCache unexpectedly evicted")
+	}
+	if cached.State != common.RunStateFailed || cached.TerminalResultID != item.TerminalResultID ||
+		cached.RuntimeState.StateRevision != 3 || cached.RuntimeState.ProcessedEventIDs[0] != "ev-orig-1" {
+		t.Fatalf("CAS current mutation polluted terminalDecodeCache: state=%s result=%q rev=%d ev=%v",
+			cached.State, cached.TerminalResultID, cached.RuntimeState.StateRevision, cached.RuntimeState.ProcessedEventIDs)
+	}
+
+	got, err := repo.GetByWorkspaceID(ctx, wsID, item.ID)
+	if err != nil {
+		t.Fatalf("post-mutation GetByWorkspaceID: %v", err)
+	}
+	if got.State != common.RunStateFailed || got.TerminalResultID != item.TerminalResultID ||
+		got.RuntimeState.StateRevision != 3 || got.RuntimeState.ProcessedEventIDs[0] != "ev-orig-1" ||
+		got.RuntimeStateHash != item.RuntimeStateHash {
+		t.Fatalf("CAS current mutation polluted persisted/cached Run read: %+v", got)
+	}
+}
+
+func TestLoadRunPhysicalImagesForCASColdDecodeReleasesCacheLockHonorsCancelAndDetectsConflict(t *testing.T) {
+	wsID := common.WorkspaceID("ws-cas-cold")
+	liveCtx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+	path := filepath.Join(t.TempDir(), "runs.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	item := &run.Run{
+		WorkspaceID:        wsID,
+		GoalID:             "goal-cas-cold",
+		DoDID:              "dod-cas-cold",
+		DefinitionRevision: "def-cas-cold",
+		StartupInputHash:   "startup-cas-cold",
+		State:              common.RunStateFailed,
+		TerminalResultID:   "ws-cas-cold/run-001/result/dod-assessment",
+		RuntimeBootstrap: &rc.RuntimeBootstrap{
+			Definition: rc.RuntimeDefinitionContext{
+				GoalID:           "goal-cas-cold",
+				DoDID:            "dod-cas-cold",
+				Revision:         "def-cas-cold",
+				StartupInputHash: "startup-cas-cold",
+			},
+		},
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     5,
+			ProcessedEventIDs: []string{"ev-cas-cold-1"},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(liveCtx, item); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
+	}
+	t.Cleanup(func() { evictTerminalDecodeCache(path, item.ID) })
+
+	key := terminalDecodeKey{
+		path:             filepath.Clean(path),
+		id:               item.ID,
+		revision:         item.Revision,
+		runtimeStateHash: item.RuntimeStateHash,
+	}
+
+	predecoded, err := decodeRunPhysicalFromDiskStreaming(path, item.ID)
+	if err != nil {
+		t.Fatalf("decodeRunPhysicalFromDiskStreaming: %v", err)
+	}
+
+	// Subtest 1: while loadRunPhysicalImagesForCAS blocks on cold decode inflight,
+	// cache.mu must be released (ListInventory / CASPrecondition do not block)
+	// and ctx.Done() must cancel cleanly.
+	evictTerminalDecodeCache(path, item.ID)
+	EvictMapFileCache(path)
+	if _, err := repo.ListInventory(liveCtx, wsID); err != nil {
+		t.Fatalf("ListInventory: %v", err)
+	}
+	call1 := &terminalDecodeInflightCall{done: make(chan struct{})}
+	call1Closed := false
+	terminalDecodeMu.Lock()
+	terminalDecodeInflight[key] = call1
+	terminalDecodeMu.Unlock()
+	t.Cleanup(func() {
+		terminalDecodeMu.Lock()
+		if cur := terminalDecodeInflight[key]; cur == call1 {
+			delete(terminalDecodeInflight, key)
+		}
+		if !call1Closed {
+			close(call1.done)
+			call1Closed = true
+		}
+		terminalDecodeMu.Unlock()
+	})
+
+	casCtx, cancelCAS := context.WithCancel(liveCtx)
+	casErrCh := make(chan error, 1)
+	go func() {
+		_, _, casErr := loadRunPhysicalImagesForCAS(casCtx, path, wsID, item.ID, item.Revision)
+		casErrCh <- casErr
+	}()
+
+	metaErrCh := make(chan error, 1)
+	go func() {
+		if _, invErr := repo.ListInventory(liveCtx, wsID); invErr != nil {
+			metaErrCh <- invErr
+			return
+		}
+		_, _, preErr := repo.GetRuntimeStateCASPrecondition(liveCtx, wsID, item.ID)
+		metaErrCh <- preErr
+	}()
+	select {
+	case metaErr := <-metaErrCh:
+		if metaErr != nil {
+			t.Fatalf("metadata read blocked/failed during CAS cold decode: %v", metaErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ListInventory/GetRuntimeStateCASPrecondition blocked on cache.mu during CAS cold decode")
+	}
+
+	cancelCAS()
+	select {
+	case casErr := <-casErrCh:
+		if !errors.Is(casErr, context.Canceled) {
+			t.Fatalf("cancelled CAS cold decode err = %v, want context.Canceled", casErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("loadRunPhysicalImagesForCAS did not honor ctx.Done() while blocked on inflight decode")
+	}
+
+	terminalDecodeMu.Lock()
+	delete(terminalDecodeInflight, key)
+	close(call1.done)
+	call1Closed = true
+	terminalDecodeMu.Unlock()
+
+	// Subtest 2: if cache.items[id] advances revision while cache.mu was released
+	// for cold decode, post-decode re-validation must return common.ErrConflict.
+	evictTerminalDecodeCache(path, item.ID)
+	EvictMapFileCache(path)
+	if _, err := repo.ListInventory(liveCtx, wsID); err != nil {
+		t.Fatalf("ListInventory (conflict setup): %v", err)
+	}
+	call2 := &terminalDecodeInflightCall{done: make(chan struct{})}
+	call2Closed := false
+	terminalDecodeMu.Lock()
+	terminalDecodeInflight[key] = call2
+	terminalDecodeMu.Unlock()
+	t.Cleanup(func() {
+		terminalDecodeMu.Lock()
+		if cur := terminalDecodeInflight[key]; cur == call2 {
+			delete(terminalDecodeInflight, key)
+		}
+		if !call2Closed {
+			close(call2.done)
+			call2Closed = true
+		}
+		terminalDecodeMu.Unlock()
+	})
+
+	conflictErrCh := make(chan error, 1)
+	go func() {
+		_, _, casErr := loadRunPhysicalImagesForCAS(liveCtx, path, wsID, item.ID, item.Revision)
+		conflictErrCh <- casErr
+	}()
+	time.Sleep(20 * time.Millisecond)
+
+	cache := mapCacheEntry(path)
+	cache.mu.Lock()
+	if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+		if curImg, found := curItems[item.ID]; found {
+			curImg.metadata.Revision++
+			curItems[item.ID] = curImg
+		}
+	}
+	cache.mu.Unlock()
+
+	terminalDecodeMu.Lock()
+	delete(terminalDecodeInflight, key)
+	call2.run = predecoded
+	close(call2.done)
+	call2Closed = true
+	terminalDecodeMu.Unlock()
+
+	select {
+	case conflictErr := <-conflictErrCh:
+		if !errors.Is(conflictErr, common.ErrConflict) {
+			t.Fatalf("post-decode stale CAS re-check err = %v, want common.ErrConflict", conflictErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("loadRunPhysicalImagesForCAS did not finish after inflight completion")
+	}
+}

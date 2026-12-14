@@ -7,26 +7,26 @@ import (
 	"sort"
 )
 
-func (r *RunRepository) GetRuntimeLifecycle(_ context.Context, workspaceID common.WorkspaceID, id common.RunID) (run.RuntimeLifecycleState, error) {
+func (r *RunRepository) GetRuntimeLifecycle(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (run.RuntimeLifecycleState, error) {
 	if workspaceID == "" || id == "" {
 		return run.RuntimeLifecycleState{}, common.ErrInvalidArgument
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	item, err := loadRunOriginalByID(r.path, workspaceID, id)
+	item, err := loadRunOriginalByID(ctx, r.path, workspaceID, id)
 	if err != nil {
 		return run.RuntimeLifecycleState{}, err
 	}
 	return run.RuntimeLifecycleFromRun(item)
 }
 
-func (r *RunRepository) GetRuntimeStateWriteBase(_ context.Context, workspaceID common.WorkspaceID, id common.RunID) (run.RuntimeStateWriteBase, error) {
+func (r *RunRepository) GetRuntimeStateWriteBase(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (run.RuntimeStateWriteBase, error) {
 	if workspaceID == "" || id == "" {
 		return run.RuntimeStateWriteBase{}, common.ErrInvalidArgument
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	item, err := loadRunOriginalByID(r.path, workspaceID, id)
+	item, err := loadRunOriginalByID(ctx, r.path, workspaceID, id)
 	if err != nil {
 		return run.RuntimeStateWriteBase{}, err
 	}

@@ -2369,29 +2369,29 @@ func NewRunRepository(path string) *RunRepository {
 	return &RunRepository{path: path}
 }
 
-func (r *RunRepository) Create(_ context.Context, item *run.Run) error {
-	return r.create(item, 0, false, false)
+func (r *RunRepository) Create(ctx context.Context, item *run.Run) error {
+	return r.create(ctx, item, 0, false, false)
 }
 
-func (r *RunRepository) CreateNextWorkspaceRun(_ context.Context, item *run.Run) error {
-	return r.create(item, 0, false, true)
+func (r *RunRepository) CreateNextWorkspaceRun(ctx context.Context, item *run.Run) error {
+	return r.create(ctx, item, 0, false, true)
 }
 
 // CreateWithWorkspaceRunGeneration persists a generation already allocated by
 // a workspace-scoped Run repository. The allocation authority remains inside
 // Run persistence; this hook prevents a per-Run file from creating a separate
 // local watermark for every Run directory.
-func (r *RunRepository) CreateWithWorkspaceRunGeneration(_ context.Context, item *run.Run, generation uint64) error {
-	return r.create(item, generation, true, false)
+func (r *RunRepository) CreateWithWorkspaceRunGeneration(ctx context.Context, item *run.Run, generation uint64) error {
+	return r.create(ctx, item, generation, true, false)
 }
 
 // CreateNextWorkspaceRunWithGeneration persists both identity coordinates
 // allocated by the workspace-scoped repository's shared durable head.
-func (r *RunRepository) CreateNextWorkspaceRunWithGeneration(_ context.Context, item *run.Run, generation uint64) error {
-	return r.create(item, generation, true, true)
+func (r *RunRepository) CreateNextWorkspaceRunWithGeneration(ctx context.Context, item *run.Run, generation uint64) error {
+	return r.create(ctx, item, generation, true, true)
 }
 
-func (r *RunRepository) create(item *run.Run, allocatedGeneration uint64, generationPreallocated, allocateID bool) error {
+func (r *RunRepository) create(ctx context.Context, item *run.Run, allocatedGeneration uint64, generationPreallocated, allocateID bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if item == nil || item.WorkspaceID == "" || (allocateID && item.ID != "") || (!allocateID && item.ID == "") {
@@ -2408,7 +2408,7 @@ func (r *RunRepository) create(item *run.Run, allocatedGeneration uint64, genera
 		return common.ErrInvalidArgument
 	}
 
-	items, err := loadRunMap(r.path)
+	items, err := loadRunMapContext(ctx, r.path)
 	if err != nil {
 		return err
 	}
@@ -2501,6 +2501,10 @@ func (r *RunRepository) workspaceGenerationPath() string {
 }
 
 func loadRunMap(path string) (map[common.RunID]run.Run, error) {
+	return loadRunMapContext(context.Background(), path)
+}
+
+func loadRunMapContext(ctx context.Context, path string) (map[common.RunID]run.Run, error) {
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -2523,7 +2527,7 @@ func loadRunMap(path string) (map[common.RunID]run.Run, error) {
 	if images, ok := cache.items.(runInventoryPhysicalMap); ok {
 		detached := make(map[common.RunID]run.Run, len(images))
 		for id, image := range images {
-			decoded, err := decodeRunPhysicalImage(path, id, image)
+			decoded, err := decodeRunPhysicalImage(ctx, path, id, image)
 			if err != nil {
 				return nil, err
 			}
@@ -2592,9 +2596,9 @@ func validateRunGenerationHeads(heads map[common.WorkspaceID]runWorkspacePersist
 // Get returns a detached Run clone whose immutable RuntimeState history subgraphs
 // are capacity-clipped and shared read-only with cached storage; callers must
 // copy nested history elements before mutating them.
-func (r *RunRepository) Get(_ context.Context, id common.RunID) (*run.Run, error) {
+func (r *RunRepository) Get(ctx context.Context, id common.RunID) (*run.Run, error) {
 	r.mu.RLock()
-	original, err := loadRunOriginalByID(r.path, "", id)
+	original, err := loadRunOriginalByID(ctx, r.path, "", id)
 	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2605,12 +2609,12 @@ func (r *RunRepository) Get(_ context.Context, id common.RunID) (*run.Run, error
 // GetByWorkspaceID returns a detached Run clone whose immutable RuntimeState
 // history subgraphs are capacity-clipped and shared read-only with cached
 // storage; callers must copy nested history elements before mutating them.
-func (r *RunRepository) GetByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
+func (r *RunRepository) GetByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
 	if workspaceID == "" || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	r.mu.RLock()
-	original, err := loadRunOriginalByID(r.path, workspaceID, id)
+	original, err := loadRunOriginalByID(ctx, r.path, workspaceID, id)
 	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2620,12 +2624,12 @@ func (r *RunRepository) GetByWorkspaceID(_ context.Context, workspaceID common.W
 
 // GetRuntimeStateSnapshot returns a detached Run whose append-only Runtime
 // history slices are capacity-clipped and shared without mutating the cached image.
-func (r *RunRepository) GetRuntimeStateSnapshot(_ context.Context, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
+func (r *RunRepository) GetRuntimeStateSnapshot(ctx context.Context, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
 	if workspaceID == "" || id == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	r.mu.RLock()
-	original, err := loadRunOriginalByID(r.path, workspaceID, id)
+	original, err := loadRunOriginalByID(ctx, r.path, workspaceID, id)
 	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2633,9 +2637,9 @@ func (r *RunRepository) GetRuntimeStateSnapshot(_ context.Context, workspaceID c
 	return run.CloneRunWithSharedRuntimeHistory(original), nil
 }
 
-func (r *RunRepository) List(_ context.Context) ([]*run.Run, error) {
+func (r *RunRepository) List(ctx context.Context) ([]*run.Run, error) {
 	r.mu.RLock()
-	originals, err := listRunOriginalsFromInventory(r.path, false, "")
+	originals, err := listRunOriginalsFromInventory(ctx, r.path, false, "")
 	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2647,9 +2651,9 @@ func (r *RunRepository) List(_ context.Context) ([]*run.Run, error) {
 	return ret, nil
 }
 
-func (r *RunRepository) ListByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID) ([]*run.Run, error) {
+func (r *RunRepository) ListByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]*run.Run, error) {
 	r.mu.RLock()
-	originals, err := listRunOriginalsFromInventory(r.path, true, workspaceID)
+	originals, err := listRunOriginalsFromInventory(ctx, r.path, true, workspaceID)
 	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2661,7 +2665,7 @@ func (r *RunRepository) ListByWorkspaceID(_ context.Context, workspaceID common.
 	return ret, nil
 }
 
-func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceID common.WorkspaceID) ([]*run.Run, error) {
+func listRunOriginalsFromInventory(ctx context.Context, path string, filterWorkspace bool, workspaceID common.WorkspaceID) ([]*run.Run, error) {
 	if _, err := loadRunInventory(path); err != nil {
 		return nil, err
 	}
@@ -2714,7 +2718,7 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 			decoded := snap.image.aggregate
 			if decoded == nil {
 				var err error
-				decoded, err = decodeRunPhysicalImage(path, snap.id, snap.image)
+				decoded, err = decodeRunPhysicalImage(ctx, path, snap.id, snap.image)
 				if err != nil {
 					return nil, err
 				}
@@ -2745,7 +2749,7 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 	}
 }
 
-func (r *RunRepository) Update(_ context.Context, item *run.Run) error {
+func (r *RunRepository) Update(ctx context.Context, item *run.Run) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if item == nil || item.ID == "" {
@@ -2755,7 +2759,7 @@ func (r *RunRepository) Update(_ context.Context, item *run.Run) error {
 		return err
 	}
 
-	items, err := loadRunMap(r.path)
+	items, err := loadRunMapContext(ctx, r.path)
 	if err != nil {
 		return err
 	}
@@ -2795,7 +2799,7 @@ func (r *RunRepository) Update(_ context.Context, item *run.Run) error {
 	return saveRunMapWithPhysicalCache(r.path, items, stored)
 }
 
-func (r *RunRepository) CompareAndSwap(_ context.Context, item *run.Run, expectedRevision uint64) error {
+func (r *RunRepository) CompareAndSwap(ctx context.Context, item *run.Run, expectedRevision uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if item == nil || item.ID == "" {
@@ -2806,7 +2810,7 @@ func (r *RunRepository) CompareAndSwap(_ context.Context, item *run.Run, expecte
 			return err
 		}
 	}
-	images, current, err := loadRunPhysicalImagesForCAS(r.path, item.WorkspaceID, item.ID, expectedRevision)
+	images, current, err := loadRunPhysicalImagesForCAS(ctx, r.path, item.WorkspaceID, item.ID, expectedRevision)
 	if err != nil {
 		return err
 	}
@@ -2867,7 +2871,7 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 			return err
 		}
 	}
-	images, current, err := loadRunPhysicalImagesForCAS(r.path, item.WorkspaceID, item.ID, expectedRevision)
+	images, current, err := loadRunPhysicalImagesForCAS(ctx, r.path, item.WorkspaceID, item.ID, expectedRevision)
 	if err != nil {
 		return err
 	}
@@ -2903,10 +2907,10 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 	return publishRunInventoryPhysicalBytes(r.path, images, body, meta, 0o644, commitFileAtomically)
 }
 
-func (r *RunRepository) Delete(_ context.Context, id common.RunID) error {
+func (r *RunRepository) Delete(ctx context.Context, id common.RunID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	items, err := loadRunMap(r.path)
+	items, err := loadRunMapContext(ctx, r.path)
 	if err != nil {
 		return err
 	}
@@ -2939,7 +2943,7 @@ func (r *RunRepository) PrepareWorkspaceRetirement(ctx context.Context, intent r
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	items, err := loadRunMap(r.path)
+	items, err := loadRunMapContext(ctx, r.path)
 	if err != nil {
 		return nil, err
 	}
@@ -2997,7 +3001,7 @@ func (r *RunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token r
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	items, err := loadRunMap(r.path)
+	items, err := loadRunMapContext(ctx, r.path)
 	if err != nil {
 		return nil, err
 	}
