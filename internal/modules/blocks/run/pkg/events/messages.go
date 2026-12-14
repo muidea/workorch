@@ -406,7 +406,7 @@ type StoreRuntimeStateRecordResult struct {
 }
 
 func (r GetRunResult) Clone() GetRunResult {
-	return GetRunResult{Run: runmodel.CloneRun(r.Run)}
+	return GetRunResult{Run: runmodel.CloneRunWithSharedRuntimeHistory(r.Run)}
 }
 
 func (r ListRunsResult) Clone() ListRunsResult {

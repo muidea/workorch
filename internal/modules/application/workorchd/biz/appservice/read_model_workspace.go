@@ -9,12 +9,22 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
+func resolveCachedRunSnapshot(ctx context.Context, workspaceID common.WorkspaceID, cachedRunSnapshot *readmodelcore.RunSnapshotState) *readmodelcore.RunSnapshotState {
+	if cachedRunSnapshot != nil {
+		return cachedRunSnapshot
+	}
+	if fromCtx, ok := readmodelcore.CachedRunSnapshotFromContext(ctx); ok && fromCtx.Run.WorkspaceID == string(workspaceID) {
+		return &fromCtx
+	}
+	return nil
+}
+
 func readWorkspaceSnapshot(ctx context.Context, deps readModelDependencies, workspaceID common.WorkspaceID, cachedRunSnapshot *readmodelcore.RunSnapshotState) (readmodelcore.WorkspaceSnapshotState, error) {
-	return readmodelports.WorkspaceSnapshot(ctx, workspaceSnapshotReaders(deps), workspaceID, cachedRunSnapshot)
+	return readmodelports.WorkspaceSnapshot(ctx, workspaceSnapshotReaders(deps), workspaceID, resolveCachedRunSnapshot(ctx, workspaceID, cachedRunSnapshot))
 }
 
 func readWorkspaceDetailSnapshot(ctx context.Context, deps readModelDependencies, workspaceID common.WorkspaceID, cachedRunSnapshot *readmodelcore.RunSnapshotState) (readmodelcore.WorkspaceSnapshotState, error) {
-	return readmodelports.WorkspaceDetailSnapshot(ctx, workspaceSnapshotReaders(deps), workspaceID, cachedRunSnapshot)
+	return readmodelports.WorkspaceDetailSnapshot(ctx, workspaceSnapshotReaders(deps), workspaceID, resolveCachedRunSnapshot(ctx, workspaceID, cachedRunSnapshot))
 }
 
 func readWorkspaceProjectionSnapshot(ctx context.Context, deps readModelDependencies, workspaceID common.WorkspaceID, cachedRunSnapshot *readmodelcore.RunSnapshotState) (readmodelcore.WorkspaceSnapshotState, error) {

@@ -229,7 +229,7 @@ type RunLifecycleCommandResult struct {
 
 func (r RunLifecycleCommandResult) Clone() RunLifecycleCommandResult {
 	cloned := r
-	cloned.Run = runmodel.CloneRun(r.Run)
+	cloned.Run = runmodel.CloneRunWithSharedRuntimeHistory(r.Run)
 	if r.DeliveryAck != nil {
 		ack := r.DeliveryAck.CloneRaw()
 		cloned.DeliveryAck = &ack

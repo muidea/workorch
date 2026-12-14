@@ -73,6 +73,7 @@ func marshalRunInventoryPhysicalWrite(images runInventoryPhysicalMap, written *r
 	if hasPrevImg && prevImg.aggregate != nil && prevImg.aggregate.RuntimeState != nil &&
 		len(prevImg.stateRaw) != 0 && prevImg.stateSpans != nil {
 		e.frozenPrevState = prevImg.aggregate.RuntimeState
+		e.frozenPrevStateHash = prevImg.metadata.RuntimeStateHash
 		e.frozenPrevStateRaw = prevImg.stateRaw
 		e.frozenPrevStateSpans = prevImg.stateSpans
 	}
@@ -271,6 +272,7 @@ type runPhysicalJSONEncoder struct {
 	frozenBootstrapEnd     int
 	frozenBootstrapReused  bool
 	frozenPrevState        *rc.RuntimeStateRecord
+	frozenPrevStateHash    string
 	frozenPrevStateRaw     []byte
 	frozenPrevStateSpans   *rc.RuntimeStateJSONSpans
 	frozenStateStart       int
@@ -320,6 +322,19 @@ func (e *runPhysicalJSONEncoder) state(v *run.Run) {
 	if v == e.frozen {
 		if v.RuntimeState != nil {
 			stateStart := e.out.Len()
+			if e.frozenPrevState != nil && len(e.frozenPrevStateRaw) != 0 && e.frozenPrevStateSpans != nil &&
+				(v.RuntimeState == e.frozenPrevState || (v.RuntimeStateHash != "" && v.RuntimeStateHash == e.frozenPrevStateHash && rc.RuntimeRawEqual(*v.RuntimeState, *e.frozenPrevState))) {
+				e.out.Write(e.frozenPrevStateRaw)
+				reusedSpans := *e.frozenPrevStateSpans
+				for idx := range reusedSpans.Fields {
+					if reusedSpans.Fields[idx].End > reusedSpans.Fields[idx].Start {
+						reusedSpans.Fields[idx].ReusedFromPreimage = true
+					}
+				}
+				e.frozenStateSpans = &reusedSpans
+				e.frozenStateStart, e.frozenStateEnd = stateStart, e.out.Len()
+				return
+			}
 			v.RuntimeStateHash, e.frozenStateSpans, e.err = run.AppendRuntimeStateWriteWithPreimage(
 				&e.out, v, e.frozenPrevState, e.frozenPrevStateRaw, e.frozenPrevStateSpans,
 			)

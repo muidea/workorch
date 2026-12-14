@@ -231,7 +231,11 @@ var mapFileCache sync.Map
 // persisted shape. Retired and unknown fields fail at the read boundary;
 // repository reads never rewrite data into another shape.
 func decodeCurrentJSON(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
+	return decodeCurrentJSONReader(bytes.NewReader(data), target)
+}
+
+func decodeCurrentJSONReader(r io.Reader, target any) error {
+	decoder := json.NewDecoder(r)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return err
@@ -2585,6 +2589,9 @@ func validateRunGenerationHeads(heads map[common.WorkspaceID]runWorkspacePersist
 	return nil
 }
 
+// Get returns a detached Run clone whose immutable RuntimeState history subgraphs
+// are capacity-clipped and shared read-only with cached storage; callers must
+// copy nested history elements before mutating them.
 func (r *RunRepository) Get(_ context.Context, id common.RunID) (*run.Run, error) {
 	r.mu.RLock()
 	original, err := loadRunOriginalByID(r.path, "", id)
@@ -2592,9 +2599,12 @@ func (r *RunRepository) Get(_ context.Context, id common.RunID) (*run.Run, error
 	if err != nil {
 		return nil, err
 	}
-	return cloneRun(original), nil
+	return run.CloneRunWithSharedRuntimeHistory(original), nil
 }
 
+// GetByWorkspaceID returns a detached Run clone whose immutable RuntimeState
+// history subgraphs are capacity-clipped and shared read-only with cached
+// storage; callers must copy nested history elements before mutating them.
 func (r *RunRepository) GetByWorkspaceID(_ context.Context, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
 	if workspaceID == "" || id == "" {
 		return nil, common.ErrInvalidArgument
@@ -2605,7 +2615,7 @@ func (r *RunRepository) GetByWorkspaceID(_ context.Context, workspaceID common.W
 	if err != nil {
 		return nil, err
 	}
-	return cloneRun(original), nil
+	return run.CloneRunWithSharedRuntimeHistory(original), nil
 }
 
 // GetRuntimeStateSnapshot returns a detached Run whose append-only Runtime
@@ -2657,7 +2667,6 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 
 	switch items := cache.items.(type) {
 	case map[common.RunID]run.Run:
@@ -2673,8 +2682,13 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 			item := items[common.RunID(id)]
 			ret = append(ret, &item)
 		}
+		cache.mu.Unlock()
 		return ret, nil
 	case runInventoryPhysicalMap:
+		type imageSnapshot struct {
+			id    common.RunID
+			image runInventoryPhysicalImage
+		}
 		ids := make([]string, 0, len(items))
 		for id, image := range items {
 			if !filterWorkspace || image.metadata.WorkspaceID == workspaceID {
@@ -2682,22 +2696,51 @@ func listRunOriginalsFromInventory(path string, filterWorkspace bool, workspaceI
 			}
 		}
 		sort.Strings(ids)
-		ret := make([]*run.Run, 0, len(ids))
+		snapshots := make([]imageSnapshot, 0, len(ids))
 		for _, id := range ids {
 			runID := common.RunID(id)
-			image := items[runID]
-			decoded, err := decodeRunPhysicalImage(path, runID, image)
-			if err != nil {
-				return nil, err
-			}
-			if !fileRunStateIsTerminal(decoded.State) {
-				image.aggregate = decoded
-				items[runID] = image
+			snapshots = append(snapshots, imageSnapshot{id: runID, image: items[runID]})
+		}
+		cache.mu.Unlock()
+
+		ret := make([]*run.Run, 0, len(snapshots))
+		type backfillEntry struct {
+			id      common.RunID
+			orig    runInventoryPhysicalImage
+			decoded *run.Run
+		}
+		var backfills []backfillEntry
+		for _, snap := range snapshots {
+			decoded := snap.image.aggregate
+			if decoded == nil {
+				var err error
+				decoded, err = decodeRunPhysicalImage(path, snap.id, snap.image)
+				if err != nil {
+					return nil, err
+				}
+				if !fileRunStateIsTerminal(decoded.State) {
+					backfills = append(backfills, backfillEntry{id: snap.id, orig: snap.image, decoded: decoded})
+				}
 			}
 			ret = append(ret, decoded)
 		}
+		if len(backfills) > 0 {
+			cache.mu.Lock()
+			if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+				for _, entry := range backfills {
+					if curImg, stillFound := curItems[entry.id]; stillFound && curImg.aggregate == nil &&
+						curImg.metadata.Revision == entry.orig.metadata.Revision &&
+						curImg.metadata.RuntimeStateHash == entry.orig.metadata.RuntimeStateHash {
+						curImg.aggregate = entry.decoded
+						curItems[entry.id] = curImg
+					}
+				}
+			}
+			cache.mu.Unlock()
+		}
 		return ret, nil
 	default:
+		cache.mu.Unlock()
 		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
 	}
 }
@@ -2758,16 +2801,14 @@ func (r *RunRepository) CompareAndSwap(_ context.Context, item *run.Run, expecte
 	if item == nil || item.ID == "" {
 		return common.ErrInvalidArgument
 	}
-	if err := run.ValidateRunRuntimeBootstrapsRaw(item); err != nil {
-		return err
+	if !hasCachedValidatedRunBootstraps(r.path, item) {
+		if err := run.ValidateRunRuntimeBootstrapsRaw(item); err != nil {
+			return err
+		}
 	}
-	items, err := loadRunMap(r.path)
+	images, current, err := loadRunPhysicalImagesForCAS(r.path, item.WorkspaceID, item.ID, expectedRevision)
 	if err != nil {
 		return err
-	}
-	current, ok := items[item.ID]
-	if !ok {
-		return common.ErrNotFound
 	}
 	if current.WorkspaceID != item.WorkspaceID {
 		return common.ErrConflict
@@ -2777,7 +2818,7 @@ func (r *RunRepository) CompareAndSwap(_ context.Context, item *run.Run, expecte
 		return err
 	}
 	if len(heads) > 0 {
-		if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+		if err := validatePersistedRunGenerationWatermarksPhysical(images, heads); err != nil {
 			return err
 		}
 		if heads[current.WorkspaceID].Retirement != nil {
@@ -2796,10 +2837,20 @@ func (r *RunRepository) CompareAndSwap(_ context.Context, item *run.Run, expecte
 	if err := run.ValidateRuntimeStatePreserved(&current, item); err != nil {
 		return err
 	}
-	item.Revision = expectedRevision + 1
-	stored := cloneRun(item)
-	items[item.ID] = *stored
-	return saveRunMapWithPhysicalCache(r.path, items, stored)
+	stored := cloneRunWithSharedRuntimeHistoryAndStoredBootstrap(item, &current)
+	stored.Revision = expectedRevision + 1
+	runtimecontract.InternImmutableRuntimeStateHistory(stored.RuntimeState)
+	body, meta, err := marshalRunInventoryPhysicalWrite(images, stored)
+	if err != nil {
+		return err
+	}
+	compactTerminalRunPhysicalMap(images)
+	evictTerminalDecodeCache(r.path, item.ID)
+	if err := publishRunInventoryPhysicalBytes(r.path, images, body, meta, 0o644, commitFileAtomically); err != nil {
+		return err
+	}
+	item.Revision = stored.Revision
+	return nil
 }
 
 func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *run.Run, expectedRevision, expectedRuntimeStateRevision uint64) error {
@@ -2841,11 +2892,13 @@ func (r *RunRepository) CompareAndSwapRuntimeState(ctx context.Context, item *ru
 	// consume this exact frozen value; only the target Run is serialized.
 	stored := cloneRunWithSharedRuntimeHistoryAndStoredBootstrap(item, &current)
 	stored.Revision = expectedRevision + 1
+	runtimecontract.InternImmutableRuntimeStateHistory(stored.RuntimeState)
 	body, meta, err := marshalRunInventoryPhysicalWrite(images, stored)
 	if err != nil {
 		return err
 	}
 	compactTerminalRunPhysicalMap(images)
+	evictTerminalDecodeCache(r.path, item.ID)
 	item.RuntimeStateHash, item.Revision = stored.RuntimeStateHash, stored.Revision
 	return publishRunInventoryPhysicalBytes(r.path, images, body, meta, 0o644, commitFileAtomically)
 }
@@ -4226,6 +4279,7 @@ func EvictMapFileCache(path string) {
 		return
 	}
 	evictRunPhysicalBlobCache(path)
+	evictTerminalDecodeCache(path, "")
 	item, ok := mapFileCache.Load(path)
 	if !ok {
 		return

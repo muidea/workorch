@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -131,11 +132,100 @@ func (s *serverState) readRunSnapshotCached(ctx context.Context, runID string) (
 }
 
 func (s *serverState) readWorkspaceSnapshotCached(ctx context.Context, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return s.readWorkspaceSnapshot(ctx, s.config.Backend, s.config.DataRoot, workspaceID)
+	return s.readWorkspaceSnapshotSingleflight(ctx, "observability", workspaceID, s.readWorkspaceSnapshot)
 }
 
 func (s *serverState) readWorkspaceDetailSnapshotCached(ctx context.Context, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return s.readWorkspaceDetailSnapshot(ctx, s.config.Backend, s.config.DataRoot, workspaceID)
+	return s.readWorkspaceSnapshotSingleflight(ctx, "detail", workspaceID, s.readWorkspaceDetailSnapshot)
+}
+
+func (s *serverState) readWorkspaceSnapshotSingleflight(
+	ctx context.Context,
+	view string,
+	workspaceID string,
+	loader ReadWorkspaceSnapshotFunc,
+) (readmodelcore.WorkspaceSnapshotState, error) {
+	if s == nil || loader == nil {
+		return readmodelcore.WorkspaceSnapshotState{}, common.ErrInvalidArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return readmodelcore.WorkspaceSnapshotState{}, err
+	}
+	trimmedID := strings.TrimSpace(workspaceID)
+	if trimmedID == "" {
+		return loader(ctx, s.config.Backend, s.config.DataRoot, workspaceID)
+	}
+	flightKey := view + "::" + trimmedID
+
+	s.workspaceSnapshotInflightMu.Lock()
+	if s.workspaceSnapshotInflights == nil {
+		s.workspaceSnapshotInflights = map[string]*workspaceSnapshotInflight{}
+	}
+	inflight := s.workspaceSnapshotInflights[flightKey]
+	if inflight == nil {
+		inflight = &workspaceSnapshotInflight{done: make(chan struct{})}
+		s.workspaceSnapshotInflights[flightKey] = inflight
+		s.workspaceSnapshotInflightMu.Unlock()
+
+		baseCtx := context.WithoutCancel(ctx)
+		go func() {
+			var item readmodelcore.WorkspaceSnapshotState
+			var err error
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					item = readmodelcore.WorkspaceSnapshotState{}
+					err = fmt.Errorf("%w: workspace snapshot loader panic: %v", common.ErrConflict, recovered)
+				}
+				s.workspaceSnapshotInflightMu.Lock()
+				delete(s.workspaceSnapshotInflights, flightKey)
+				inflight.snapshot = item
+				inflight.err = err
+				close(inflight.done)
+				s.workspaceSnapshotInflightMu.Unlock()
+			}()
+
+			loadCtx, cancel := context.WithTimeout(baseCtx, runSnapshotCacheTTL)
+			defer cancel()
+			stop := context.AfterFunc(s.backgroundContext(), cancel)
+			defer stop()
+			if cachedRun, ok := s.waitWorkspaceRunSnapshot(loadCtx, trimmedID); ok {
+				loadCtx = readmodelcore.ContextWithCachedRunSnapshot(loadCtx, cachedRun)
+			}
+			item, err = loader(loadCtx, s.config.Backend, s.config.DataRoot, workspaceID)
+		}()
+	} else {
+		s.workspaceSnapshotInflightMu.Unlock()
+	}
+
+	select {
+	case <-ctx.Done():
+		return readmodelcore.WorkspaceSnapshotState{}, ctx.Err()
+	case <-inflight.done:
+		return inflight.snapshot, inflight.err
+	}
+}
+
+func (s *serverState) waitWorkspaceRunSnapshot(ctx context.Context, workspaceID string) (readmodelcore.RunSnapshotState, bool) {
+	if s == nil || strings.TrimSpace(workspaceID) == "" {
+		return readmodelcore.RunSnapshotState{}, false
+	}
+	prefix := strings.TrimSpace(workspaceID) + "/"
+	s.runSnapshotCacheMu.Lock()
+	var waits []*runSnapshotInflight
+	for key, entry := range s.runSnapshotEntries {
+		if entry != nil && entry.inflight != nil && strings.HasPrefix(key, prefix) {
+			waits = append(waits, entry.inflight)
+		}
+	}
+	s.runSnapshotCacheMu.Unlock()
+	for _, inflight := range waits {
+		select {
+		case <-ctx.Done():
+			return readmodelcore.RunSnapshotState{}, false
+		case <-inflight.done:
+		}
+	}
+	return s.cachedRunSnapshotByWorkspace(workspaceID)
 }
 
 func (s *serverState) readArtifactContentCached(ctx context.Context, artifactURI string) (content.ArtifactContent, error) {
@@ -414,7 +504,11 @@ func (s *serverState) notifyRunStatusChangedForRun(run appmodelcore.Run) {
 		return
 	}
 	s.clearRunSnapshotCache()
-	s.warmRunSnapshotCache(context.Background(), run.ID, run.State)
+	warmCtx := context.Background()
+	if wsID := strings.TrimSpace(run.WorkspaceID); wsID != "" {
+		warmCtx = common.ContextWithRuntimeWorkspaceID(warmCtx, common.WorkspaceID(wsID))
+	}
+	s.warmRunSnapshotCache(warmCtx, run.ID, run.State)
 	s.notifyRunStatusWaiters()
 }
 

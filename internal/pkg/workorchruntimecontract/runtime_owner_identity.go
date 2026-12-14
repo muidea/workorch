@@ -48,6 +48,23 @@ func StableRuntimeStateRecordHash(state RuntimeStateRecord) string {
 		return slot.hash
 	}
 
+	if state.Decision.Terminal != nil || state.Termination != nil {
+		h := sha256.New()
+		if err := WriteRuntimeStateRecordJSON(h, state); err != nil {
+			return ""
+		}
+		hash := "runtime-state-" + hex.EncodeToString(h.Sum(nil))
+		detached := SnapshotRuntimeStateRecordWithSharedReadOnlyHistory(&state)
+		slot.wsID = wsID
+		slot.runID = runID
+		slot.state = &detached
+		slot.raw = nil
+		slot.prevAlloc = nil
+		slot.spans = nil
+		slot.hash = hash
+		return hash
+	}
+
 	var prev *RuntimeStateRecord
 	var prevRaw []byte
 	var prevSpans *RuntimeStateJSONSpans
@@ -73,7 +90,7 @@ func StableRuntimeStateRecordHash(state RuntimeStateRecord) string {
 	slot.state = &detached
 	slot.raw = raw
 	slot.prevAlloc = nil
-	if cap(oldRaw) > 0 && (len(raw) == 0 || &oldRaw[:1][0] != &raw[:1][0]) {
+	if cap(oldRaw) > 0 && cap(oldRaw) <= 64<<20 && (len(raw) == 0 || &oldRaw[:1][0] != &raw[:1][0]) {
 		slot.prevAlloc = oldRaw[:0]
 	}
 	spansCopy := spans

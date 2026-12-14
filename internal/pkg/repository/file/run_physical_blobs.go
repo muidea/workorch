@@ -20,12 +20,14 @@ import (
 )
 
 const (
-	runPhysicalBlobThresholdBytes     = 2048
-	runPhysicalBlobKey                = "$workorch_blob"
-	runPhysicalBlobChunkKey           = "$workorch_blob_chunk"
-	runPhysicalBlobArrayChunkSize     = 64
-	runPhysicalBlobsDirName           = "blobs"
-	runPhysicalBlobWriteBufPoolMaxCap = 128 << 20
+	runPhysicalBlobThresholdBytes        = 2048
+	runPhysicalNestedExternalizeMinBytes = 16384
+	maxRunPhysicalBlobNestedWriteDepth   = 4
+	runPhysicalBlobKey                   = "$workorch_blob"
+	runPhysicalBlobChunkKey              = "$workorch_blob_chunk"
+	runPhysicalBlobArrayChunkSize        = 64
+	runPhysicalBlobsDirName              = "blobs"
+	runPhysicalBlobWriteBufPoolMaxCap    = 128 << 20
 )
 
 var (
@@ -41,6 +43,24 @@ var (
 		"CoverageOrderDocument":  {},
 		"MergedDocument":         {},
 		"Activation":             {},
+	}
+	// Note: top-level "RuntimeState" must NEVER be added here so cold inventory
+	// reads can inspect StateRevision directly without expanding RuntimeState.
+	runPhysicalNestedHeavyKeys = map[string]struct{}{
+		"OperationAdmissibilities":              {},
+		"MutationInputCatalogs":                 {},
+		"ValidationSurfaces":                    {},
+		"GenerationContext":                     {},
+		"ProofRequirementBindings":              {},
+		"ImplementationWorkCommitment":          {},
+		"AdmissionImplementationWorkCommitment": {},
+		"WorkingBinding":                        {},
+		"ScopeObservation":                      {},
+		"CandidateManifest":                     {},
+		"AssessmentAuthorityInput":              {},
+		"ProofObligations":                      {},
+		"Manifest":                              {},
+		"Snapshot":                              {},
 	}
 )
 
@@ -211,11 +231,17 @@ func isRunPhysicalImmutableObjectKey(key string) bool {
 	return ok
 }
 
+func isRunPhysicalNestedHeavyKey(key string) bool {
+	_, ok := runPhysicalNestedHeavyKeys[key]
+	return ok
+}
+
 type runPhysicalBlobWriterState struct {
 	blobsDir          string
 	dirVerified       bool
 	writtenThisPass   map[string]struct{}
 	referencedDigests *[]string
+	nestedDepth       int
 }
 
 func (st *runPhysicalBlobWriterState) ensureDir() error {
@@ -332,119 +358,183 @@ func externalizeRunPhysicalValue(
 	case '{':
 		if isUnquotedBlobRefObjectStart(data, valStart) || isUnquotedBlobChunkObjectStart(data, valStart) {
 			out.Write(raw)
-		} else if (inArray || isRunPhysicalImmutableObjectKey(objectKey)) && len(raw) >= runPhysicalBlobThresholdBytes {
-			if err := st.writeBlobRef(out, runPhysicalBlobKey, raw); err != nil {
+		} else if len(raw) >= runPhysicalBlobThresholdBytes &&
+			(inArray || isRunPhysicalImmutableObjectKey(objectKey) || (st.nestedDepth > 0 && isRunPhysicalNestedHeavyKey(objectKey))) {
+			var err error
+			replaced, err = externalizeNestedOrFlatBlob('{', data, valStart, valEnd, raw, out, st)
+			if err != nil {
 				return false, err
 			}
-			replaced = true
 		} else {
-			out.WriteByte('{')
-			cursor := valStart + 1
-			pos := skipJSONWhitespace(data, valStart+1, valEnd-1)
-			if pos < valEnd-1 {
-				for {
-					keyEnd, ok := scanJSONStringEnd(data[:valEnd-1], pos)
-					if !ok {
-						return false, fmt.Errorf("%w: invalid json object key", common.ErrInvalidArgument)
-					}
-					keyName, err := unquoteJSONObjectKey(data[pos:keyEnd])
-					if err != nil {
-						return false, err
-					}
-					colonPos := skipJSONWhitespace(data, keyEnd, valEnd-1)
-					if colonPos >= valEnd-1 || data[colonPos] != ':' {
-						return false, fmt.Errorf("%w: expected colon in json object", common.ErrInvalidArgument)
-					}
-					childPos := skipJSONWhitespace(data, colonPos+1, valEnd-1)
-					childEnd, ok := scanJSONValueEnd(data[:valEnd-1], childPos)
-					if !ok {
-						return false, fmt.Errorf("%w: invalid json object value", common.ErrInvalidArgument)
-					}
-					cStart, cEnd := trimJSONWhitespace(data, childPos, childEnd)
-					out.Write(data[cursor:cStart])
-					childReplaced, err := externalizeRunPhysicalValue(data, cStart, cEnd, false, keyName, out, st)
-					if err != nil {
-						return false, err
-					}
-					if childReplaced {
-						replaced = true
-					}
-					cursor = cEnd
-					pos = skipJSONWhitespace(data, childEnd, valEnd-1)
-					if pos >= valEnd-1 {
-						break
-					}
-					if data[pos] != ',' {
-						return false, fmt.Errorf("%w: expected comma in json object", common.ErrInvalidArgument)
-					}
-					pos = skipJSONWhitespace(data, pos+1, valEnd-1)
-					if pos >= valEnd-1 {
-						return false, fmt.Errorf("%w: trailing comma in json object", common.ErrInvalidArgument)
-					}
-				}
+			var err error
+			replaced, err = externalizeRunPhysicalContainer('{', data, valStart, valEnd, out, st)
+			if err != nil {
+				return false, err
 			}
-			out.Write(data[cursor:valEnd])
 		}
 	case '[':
-		if inArray && len(raw) >= runPhysicalBlobThresholdBytes {
-			if err := st.writeBlobRef(out, runPhysicalBlobKey, raw); err != nil {
+		if len(raw) >= runPhysicalBlobThresholdBytes &&
+			(inArray || (st.nestedDepth > 0 && isRunPhysicalNestedHeavyKey(objectKey))) {
+			var err error
+			replaced, err = externalizeNestedOrFlatBlob('[', data, valStart, valEnd, raw, out, st)
+			if err != nil {
 				return false, err
 			}
-			replaced = true
 		} else {
-			var elems [][2]int
-			pos := skipJSONWhitespace(data, valStart+1, valEnd-1)
-			if pos < valEnd-1 {
-				for {
-					elemEnd, ok := scanJSONValueEnd(data[:valEnd-1], pos)
-					if !ok {
-						return false, fmt.Errorf("%w: invalid json array element", common.ErrInvalidArgument)
-					}
-					eStart, eEnd := trimJSONWhitespace(data, pos, elemEnd)
-					elems = append(elems, [2]int{eStart, eEnd})
-					pos = skipJSONWhitespace(data, elemEnd, valEnd-1)
-					if pos >= valEnd-1 {
-						break
-					}
-					if data[pos] != ',' {
-						return false, fmt.Errorf("%w: expected comma in json array", common.ErrInvalidArgument)
-					}
-					pos = skipJSONWhitespace(data, pos+1, valEnd-1)
-					if pos >= valEnd-1 {
-						return false, fmt.Errorf("%w: trailing comma in json array", common.ErrInvalidArgument)
-					}
-				}
+			var err error
+			replaced, err = externalizeRunPhysicalContainer('[', data, valStart, valEnd, out, st)
+			if err != nil {
+				return false, err
 			}
-			out.WriteByte('[')
-			cursor := valStart + 1
-			for idx := 0; idx < len(elems); {
-				out.Write(data[cursor:elems[idx][0]])
-				if idx+runPhysicalBlobArrayChunkSize <= len(elems) && canChunkArrayWindow(data, elems[idx:idx+runPhysicalBlobArrayChunkSize]) {
-					chunkRaw := data[elems[idx][0]:elems[idx+runPhysicalBlobArrayChunkSize-1][1]]
-					if err := st.writeBlobRef(out, runPhysicalBlobChunkKey, chunkRaw); err != nil {
-						return false, err
-					}
-					replaced = true
-					cursor = elems[idx+runPhysicalBlobArrayChunkSize-1][1]
-					idx += runPhysicalBlobArrayChunkSize
-					continue
-				}
-				elemReplaced, err := externalizeRunPhysicalValue(data, elems[idx][0], elems[idx][1], true, "", out, st)
-				if err != nil {
-					return false, err
-				}
-				if elemReplaced {
-					replaced = true
-				}
-				cursor = elems[idx][1]
-				idx++
-			}
-			out.Write(data[cursor:valEnd])
 		}
 	default:
 		out.Write(raw)
 	}
 	out.Write(data[valEnd:end])
+	return replaced, nil
+}
+
+func externalizeNestedOrFlatBlob(
+	kind byte,
+	data []byte,
+	valStart, valEnd int,
+	raw []byte,
+	out *bytes.Buffer,
+	st *runPhysicalBlobWriterState,
+) (bool, error) {
+	if len(raw) >= runPhysicalNestedExternalizeMinBytes && st.nestedDepth < maxRunPhysicalBlobNestedWriteDepth {
+		var nestedBuf bytes.Buffer
+		nestedBuf.Grow(len(raw))
+		st.nestedDepth++
+		nestedReplaced, err := externalizeRunPhysicalContainer(kind, data, valStart, valEnd, &nestedBuf, st)
+		st.nestedDepth--
+		if err != nil {
+			return false, err
+		}
+		nestedBytes := nestedBuf.Bytes()
+		if len(nestedBytes) >= runPhysicalBlobThresholdBytes &&
+			!isUnquotedBlobRefObjectStart(nestedBytes, 0) &&
+			!isUnquotedBlobChunkObjectStart(nestedBytes, 0) {
+			if err := st.writeBlobRef(out, runPhysicalBlobKey, nestedBytes); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		out.Write(nestedBytes)
+		return nestedReplaced, nil
+	}
+	if err := st.writeBlobRef(out, runPhysicalBlobKey, raw); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func externalizeRunPhysicalContainer(
+	kind byte,
+	data []byte,
+	valStart, valEnd int,
+	out *bytes.Buffer,
+	st *runPhysicalBlobWriterState,
+) (bool, error) {
+	replaced := false
+	switch kind {
+	case '{':
+		out.WriteByte('{')
+		cursor := valStart + 1
+		pos := skipJSONWhitespace(data, valStart+1, valEnd-1)
+		if pos < valEnd-1 {
+			for {
+				keyEnd, ok := scanJSONStringEnd(data[:valEnd-1], pos)
+				if !ok {
+					return false, fmt.Errorf("%w: invalid json object key", common.ErrInvalidArgument)
+				}
+				keyName, err := unquoteJSONObjectKey(data[pos:keyEnd])
+				if err != nil {
+					return false, err
+				}
+				colonPos := skipJSONWhitespace(data, keyEnd, valEnd-1)
+				if colonPos >= valEnd-1 || data[colonPos] != ':' {
+					return false, fmt.Errorf("%w: expected colon in json object", common.ErrInvalidArgument)
+				}
+				childPos := skipJSONWhitespace(data, colonPos+1, valEnd-1)
+				childEnd, ok := scanJSONValueEnd(data[:valEnd-1], childPos)
+				if !ok {
+					return false, fmt.Errorf("%w: invalid json object value", common.ErrInvalidArgument)
+				}
+				cStart, cEnd := trimJSONWhitespace(data, childPos, childEnd)
+				out.Write(data[cursor:cStart])
+				childReplaced, err := externalizeRunPhysicalValue(data, cStart, cEnd, false, keyName, out, st)
+				if err != nil {
+					return false, err
+				}
+				if childReplaced {
+					replaced = true
+				}
+				cursor = cEnd
+				pos = skipJSONWhitespace(data, childEnd, valEnd-1)
+				if pos >= valEnd-1 {
+					break
+				}
+				if data[pos] != ',' {
+					return false, fmt.Errorf("%w: expected comma in json object", common.ErrInvalidArgument)
+				}
+				pos = skipJSONWhitespace(data, pos+1, valEnd-1)
+				if pos >= valEnd-1 {
+					return false, fmt.Errorf("%w: trailing comma in json object", common.ErrInvalidArgument)
+				}
+			}
+		}
+		out.Write(data[cursor:valEnd])
+	case '[':
+		var elems [][2]int
+		pos := skipJSONWhitespace(data, valStart+1, valEnd-1)
+		if pos < valEnd-1 {
+			for {
+				elemEnd, ok := scanJSONValueEnd(data[:valEnd-1], pos)
+				if !ok {
+					return false, fmt.Errorf("%w: invalid json array element", common.ErrInvalidArgument)
+				}
+				eStart, eEnd := trimJSONWhitespace(data, pos, elemEnd)
+				elems = append(elems, [2]int{eStart, eEnd})
+				pos = skipJSONWhitespace(data, elemEnd, valEnd-1)
+				if pos >= valEnd-1 {
+					break
+				}
+				if data[pos] != ',' {
+					return false, fmt.Errorf("%w: expected comma in json array", common.ErrInvalidArgument)
+				}
+				pos = skipJSONWhitespace(data, pos+1, valEnd-1)
+				if pos >= valEnd-1 {
+					return false, fmt.Errorf("%w: trailing comma in json array", common.ErrInvalidArgument)
+				}
+			}
+		}
+		out.WriteByte('[')
+		cursor := valStart + 1
+		for idx := 0; idx < len(elems); {
+			out.Write(data[cursor:elems[idx][0]])
+			if idx+runPhysicalBlobArrayChunkSize <= len(elems) && canChunkArrayWindow(data, elems[idx:idx+runPhysicalBlobArrayChunkSize]) {
+				chunkRaw := data[elems[idx][0]:elems[idx+runPhysicalBlobArrayChunkSize-1][1]]
+				if err := st.writeBlobRef(out, runPhysicalBlobChunkKey, chunkRaw); err != nil {
+					return false, err
+				}
+				replaced = true
+				cursor = elems[idx+runPhysicalBlobArrayChunkSize-1][1]
+				idx += runPhysicalBlobArrayChunkSize
+				continue
+			}
+			elemReplaced, err := externalizeRunPhysicalValue(data, elems[idx][0], elems[idx][1], true, "", out, st)
+			if err != nil {
+				return false, err
+			}
+			if elemReplaced {
+				replaced = true
+			}
+			cursor = elems[idx][1]
+			idx++
+		}
+		out.Write(data[cursor:valEnd])
+	}
 	return replaced, nil
 }
 
@@ -477,7 +567,11 @@ func externalizeRunPhysicalBlobsInto(runFilePath string, canonicalJSON []byte, o
 		blobsDir:        filepath.Clean(filepath.Join(filepath.Dir(runFilePath), runPhysicalBlobsDirName)),
 		writtenThisPass: make(map[string]struct{}),
 	}
-	out.Grow(len(canonicalJSON))
+	growHint := len(canonicalJSON)
+	if growHint > 4<<20 {
+		growHint = 4 << 20
+	}
+	out.Grow(growHint)
 	replaced, err := externalizeRunPhysicalValue(canonicalJSON, 0, len(canonicalJSON), false, "", out, &st)
 	if err != nil {
 		return nil, err
@@ -708,7 +802,11 @@ func externalizeRunMapWithMetaInto(
 		return nil, nil, err
 	}
 	nextCache := &runPhysicalDiskSpanCache{path: path}
-	buf.Grow(len(canonicalBytes))
+	growHint := len(canonicalBytes)
+	if growHint > 4<<20 {
+		growHint = 4 << 20
+	}
+	buf.Grow(growHint)
 	cursor := 0
 	replaced := false
 	for _, r := range topRanges {
@@ -817,8 +915,8 @@ func publishRunInventoryPhysicalBytes(
 	if err != nil {
 		return err
 	}
-	if !meta.isTerminal && nextCache != nil {
-		if img, ok := images[meta.writtenID]; ok {
+	if nextCache != nil {
+		if img, ok := images[meta.writtenID]; ok && (!meta.isTerminal || shouldKeepTerminalRunCached(img)) {
 			img.diskCache = nextCache
 			images[meta.writtenID] = img
 		}
@@ -1038,61 +1136,227 @@ func readVerifiedRunPhysicalBlobBytes(blobsDir string, dirVerified *bool, ref ru
 	return raw, nil
 }
 
-func loadVerifiedRunPhysicalBlob(blobsDir string, dirVerified *bool, ref runPhysicalBlobRef, loaded map[string][]byte) ([]byte, error) {
-	if raw, ok := loaded[ref.Digest]; ok {
-		if len(raw) != ref.Bytes {
-			return nil, fmt.Errorf("%w: run physical blob %s size mismatch", common.ErrConflict, ref.Digest)
-		}
-		return raw, nil
-	}
-	raw, err := readVerifiedRunPhysicalBlobBytes(blobsDir, dirVerified, ref)
-	if err != nil {
-		return nil, err
-	}
+func verifyRunPhysicalBlobValue(ref runPhysicalBlobRef, raw []byte) error {
 	if len(raw) < 2 || isJSONWhitespace(raw[0]) || isJSONWhitespace(raw[len(raw)-1]) {
-		return nil, fmt.Errorf("%w: run physical blob %s is not a canonical json value", common.ErrConflict, ref.Digest)
+		return fmt.Errorf("%w: run physical blob %s is not a canonical json value", common.ErrConflict, ref.Digest)
 	}
 	switch raw[0] {
 	case '"':
 	case '{':
 		if isUnquotedBlobRefObjectStart(raw, 0) || isUnquotedBlobChunkObjectStart(raw, 0) {
-			return nil, fmt.Errorf("%w: run physical blob %s cannot contain nested blob marker", common.ErrConflict, ref.Digest)
+			return fmt.Errorf("%w: run physical blob %s cannot contain nested blob marker", common.ErrConflict, ref.Digest)
 		}
 	case '[':
 	default:
-		return nil, fmt.Errorf("%w: run physical blob %s has disallowed json value type", common.ErrConflict, ref.Digest)
+		return fmt.Errorf("%w: run physical blob %s has disallowed json value type", common.ErrConflict, ref.Digest)
 	}
 	end, ok := scanJSONValueEnd(raw, 0)
 	if !ok || end != len(raw) || !json.Valid(raw) {
-		return nil, fmt.Errorf("%w: run physical blob %s is not one valid json value", common.ErrConflict, ref.Digest)
+		return fmt.Errorf("%w: run physical blob %s is not one valid json value", common.ErrConflict, ref.Digest)
 	}
-	loaded[ref.Digest] = raw
-	return raw, nil
+	return nil
 }
 
-func loadVerifiedRunPhysicalBlobChunk(blobsDir string, dirVerified *bool, ref runPhysicalBlobRef, loaded map[string][]byte) ([]byte, error) {
-	if raw, ok := loaded[ref.Digest]; ok {
-		if len(raw) != ref.Bytes {
-			return nil, fmt.Errorf("%w: run physical blob chunk %s size mismatch", common.ErrConflict, ref.Digest)
-		}
-		return raw, nil
-	}
-	raw, err := readVerifiedRunPhysicalBlobBytes(blobsDir, dirVerified, ref)
-	if err != nil {
-		return nil, err
-	}
+func verifyRunPhysicalBlobChunkValue(ref runPhysicalBlobRef, raw []byte) error {
 	if len(raw) == 0 || isJSONWhitespace(raw[0]) || isJSONWhitespace(raw[len(raw)-1]) || raw[0] == ',' || raw[len(raw)-1] == ',' {
-		return nil, fmt.Errorf("%w: run physical blob chunk %s has invalid framing", common.ErrConflict, ref.Digest)
+		return fmt.Errorf("%w: run physical blob chunk %s has invalid framing", common.ErrConflict, ref.Digest)
 	}
 	wrapped := make([]byte, len(raw)+2)
 	wrapped[0] = '['
 	copy(wrapped[1:], raw)
 	wrapped[len(wrapped)-1] = ']'
 	if !json.Valid(wrapped) {
-		return nil, fmt.Errorf("%w: run physical blob chunk %s is not valid json elements", common.ErrConflict, ref.Digest)
+		return fmt.Errorf("%w: run physical blob chunk %s is not valid json elements", common.ErrConflict, ref.Digest)
 	}
-	loaded[ref.Digest] = raw
-	return raw, nil
+	return nil
+}
+
+const maxRunPhysicalBlobExpandDepth = 16
+
+type runPhysicalBlobExpandFrame struct {
+	data      []byte
+	digest    string
+	pos       int
+	emitStart int
+	emitEnd   int
+}
+
+type runPhysicalBlobExpandReader struct {
+	blobsDir    string
+	dirVerified bool
+	stack       []runPhysicalBlobExpandFrame
+	err         error
+}
+
+func newRunPhysicalBlobExpandReader(runFilePath string, compactData []byte) io.Reader {
+	blobsDir := filepath.Clean(filepath.Join(filepath.Dir(runFilePath), runPhysicalBlobsDirName))
+	return &runPhysicalBlobExpandReader{
+		blobsDir: blobsDir,
+		stack: []runPhysicalBlobExpandFrame{{
+			data: compactData,
+		}},
+	}
+}
+
+func (r *runPhysicalBlobExpandReader) hasActiveDigest(digest string) bool {
+	if digest == "" {
+		return false
+	}
+	for _, f := range r.stack {
+		if f.digest == digest {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *runPhysicalBlobExpandReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	total := 0
+	for len(p) > 0 {
+		if len(r.stack) == 0 {
+			if total > 0 {
+				return total, nil
+			}
+			return 0, io.EOF
+		}
+		f := &r.stack[len(r.stack)-1]
+		if f.emitStart < f.emitEnd {
+			n := copy(p, f.data[f.emitStart:f.emitEnd])
+			f.emitStart += n
+			p = p[n:]
+			total += n
+			continue
+		}
+		if f.pos >= len(f.data) {
+			r.stack[len(r.stack)-1] = runPhysicalBlobExpandFrame{}
+			r.stack = r.stack[:len(r.stack)-1]
+			continue
+		}
+		rel := bytes.IndexAny(f.data[f.pos:], `"{`)
+		if rel < 0 {
+			f.emitStart, f.emitEnd = f.pos, len(f.data)
+			f.pos = len(f.data)
+			continue
+		}
+		pos := f.pos + rel
+		if f.data[pos] == '"' {
+			end, ok := scanJSONStringEnd(f.data, pos)
+			if !ok {
+				r.err = fmt.Errorf("%w: unterminated json string in run file", common.ErrConflict)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			f.emitStart, f.emitEnd = f.pos, end
+			f.pos = end
+			continue
+		}
+		if isUnquotedBlobRefObjectStart(f.data, pos) {
+			if pos > f.pos {
+				f.emitStart, f.emitEnd = f.pos, pos
+				f.pos = pos
+				continue
+			}
+			objEnd, ok := scanJSONObjectEnd(f.data, pos)
+			if !ok {
+				r.err = fmt.Errorf("%w: unterminated run physical blob reference", common.ErrConflict)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			ref, err := decodeStrictRunPhysicalBlobRef(f.data[pos:objEnd])
+			if err != nil {
+				r.err = err
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			if len(r.stack) >= maxRunPhysicalBlobExpandDepth || r.hasActiveDigest(ref.Digest) {
+				r.err = fmt.Errorf("%w: run physical blob %s exceeds expansion depth or cycles", common.ErrConflict, ref.Digest)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			raw, err := readVerifiedRunPhysicalBlobBytes(r.blobsDir, &r.dirVerified, ref)
+			if err == nil {
+				err = verifyRunPhysicalBlobValue(ref, raw)
+			}
+			if err != nil {
+				r.err = err
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			f.pos = objEnd
+			r.stack = append(r.stack, runPhysicalBlobExpandFrame{data: raw, digest: ref.Digest})
+			continue
+		}
+		if isUnquotedBlobChunkObjectStart(f.data, pos) {
+			if pos > f.pos {
+				f.emitStart, f.emitEnd = f.pos, pos
+				f.pos = pos
+				continue
+			}
+			objEnd, ok := scanJSONObjectEnd(f.data, pos)
+			if !ok {
+				r.err = fmt.Errorf("%w: unterminated run physical blob chunk reference", common.ErrConflict)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			if !isArrayElementPosition(f.data, pos, objEnd) {
+				r.err = fmt.Errorf("%w: run physical blob chunk reference outside array element position", common.ErrConflict)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			ref, err := decodeStrictRunPhysicalBlobChunkRef(f.data[pos:objEnd])
+			if err != nil {
+				r.err = err
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			if len(r.stack) >= maxRunPhysicalBlobExpandDepth || r.hasActiveDigest(ref.Digest) {
+				r.err = fmt.Errorf("%w: run physical blob chunk %s exceeds expansion depth or cycles", common.ErrConflict, ref.Digest)
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			raw, err := readVerifiedRunPhysicalBlobBytes(r.blobsDir, &r.dirVerified, ref)
+			if err == nil {
+				err = verifyRunPhysicalBlobChunkValue(ref, raw)
+			}
+			if err != nil {
+				r.err = err
+				if total > 0 {
+					return total, nil
+				}
+				return 0, r.err
+			}
+			f.pos = objEnd
+			r.stack = append(r.stack, runPhysicalBlobExpandFrame{data: raw, digest: ref.Digest})
+			continue
+		}
+		f.emitStart, f.emitEnd = f.pos, pos+1
+		f.pos = pos + 1
+	}
+	return total, nil
 }
 
 func isArrayElementPosition(data []byte, start, end int) bool {
@@ -1114,81 +1378,48 @@ func expandRunPhysicalBlobs(runFilePath string, data []byte) ([]byte, error) {
 	if !bytes.Contains(data, runPhysicalBlobMarker) && !bytes.Contains(data, runPhysicalBlobChunkMarker) {
 		return data, nil
 	}
-	blobsDir := filepath.Clean(filepath.Join(filepath.Dir(runFilePath), runPhysicalBlobsDirName))
-	dirVerified := false
-	loadedBlobs := make(map[string][]byte)
-	loadedChunks := make(map[string][]byte)
-	lastCopied := 0
-	var out bytes.Buffer
+	return io.ReadAll(newRunPhysicalBlobExpandReader(runFilePath, data))
+}
 
-	for i := 0; i < len(data); {
-		rel := bytes.IndexAny(data[i:], `"{`)
-		if rel < 0 {
+func streamCanonicalRuntimeStateHash(r io.Reader) (string, error) {
+	h := sha256.New()
+	quoted, escaped := false, false
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			start := 0
+			for i, c := range chunk {
+				if quoted {
+					if escaped {
+						escaped = false
+					} else if c == '\\' {
+						escaped = true
+					} else if c == '"' {
+						quoted = false
+					}
+				} else if c == '"' {
+					quoted = true
+				} else if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+					if i > start {
+						_, _ = h.Write(chunk[start:i])
+					}
+					start = i + 1
+				}
+			}
+			if len(chunk) > start {
+				_, _ = h.Write(chunk[start:])
+			}
+		}
+		if err == io.EOF {
 			break
 		}
-		pos := i + rel
-		if data[pos] == '"' {
-			end, ok := scanJSONStringEnd(data, pos)
-			if !ok {
-				return nil, fmt.Errorf("%w: unterminated json string in run file", common.ErrConflict)
-			}
-			i = end
-			continue
+		if err != nil {
+			return "", err
 		}
-		if isUnquotedBlobRefObjectStart(data, pos) {
-			objEnd, ok := scanJSONObjectEnd(data, pos)
-			if !ok {
-				return nil, fmt.Errorf("%w: unterminated run physical blob reference", common.ErrConflict)
-			}
-			ref, err := decodeStrictRunPhysicalBlobRef(data[pos:objEnd])
-			if err != nil {
-				return nil, err
-			}
-			raw, err := loadVerifiedRunPhysicalBlob(blobsDir, &dirVerified, ref, loadedBlobs)
-			if err != nil {
-				return nil, err
-			}
-			if out.Len() == 0 {
-				out.Grow(len(data))
-			}
-			out.Write(data[lastCopied:pos])
-			out.Write(raw)
-			lastCopied = objEnd
-			i = objEnd
-			continue
-		}
-		if isUnquotedBlobChunkObjectStart(data, pos) {
-			objEnd, ok := scanJSONObjectEnd(data, pos)
-			if !ok {
-				return nil, fmt.Errorf("%w: unterminated run physical blob chunk reference", common.ErrConflict)
-			}
-			if !isArrayElementPosition(data, pos, objEnd) {
-				return nil, fmt.Errorf("%w: run physical blob chunk reference outside array element position", common.ErrConflict)
-			}
-			ref, err := decodeStrictRunPhysicalBlobChunkRef(data[pos:objEnd])
-			if err != nil {
-				return nil, err
-			}
-			raw, err := loadVerifiedRunPhysicalBlobChunk(blobsDir, &dirVerified, ref, loadedChunks)
-			if err != nil {
-				return nil, err
-			}
-			if out.Len() == 0 {
-				out.Grow(len(data))
-			}
-			out.Write(data[lastCopied:pos])
-			out.Write(raw)
-			lastCopied = objEnd
-			i = objEnd
-			continue
-		}
-		i = pos + 1
 	}
-	if lastCopied == 0 {
-		return data, nil
-	}
-	out.Write(data[lastCopied:])
-	return out.Bytes(), nil
+	return "runtime-state-" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func readRunPhysicalFile(path string) ([]byte, error) {

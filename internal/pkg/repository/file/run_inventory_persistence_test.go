@@ -766,3 +766,264 @@ func TestColdListInventoryPopulatesEnvelopeForSupersededTerminalRun(t *testing.T
 		t.Fatalf("ReadWorkspaceExecutionIntentReceipt = %+v err=%v", gotReceipt, err)
 	}
 }
+
+func TestTerminalReplacementPendingRetentionSingleflightAndCompareAndSwapSpanReuse(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-term-pending")
+	path := filepath.Join(t.TempDir(), "runs.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	largeEvent := strings.Repeat("terminal-pending-event-", 200)
+	bootstrap := rc.RuntimeBootstrap{
+		Definition: rc.RuntimeDefinitionContext{
+			GoalID:           "goal-1",
+			DoDID:            "dod-1",
+			Revision:         "def-1",
+			StartupInputHash: "startup-term-pending",
+		},
+	}
+	item := &run.Run{
+		WorkspaceID:        "ws-term-pending",
+		GoalID:             "goal-1",
+		DoDID:              "dod-1",
+		DefinitionRevision: "def-1",
+		StartupInputHash:   "startup-term-pending",
+		State:              common.RunStateFailed,
+		TerminalResultID:   "ws-term-pending/run-001/result/dod-assessment",
+		TerminalDelivery: &rc.RuntimeTerminalDeliveryIdentity{
+			TerminalDeliveryID:  "td-pending-1",
+			WorkspaceID:         "ws-term-pending",
+			RunID:               "run-001",
+			AuthoritySnapshotID: "auth-1",
+			DefinitionRevision:  "def-1",
+			EvidenceRevision:    "runtime-evidence-00000000000000000001",
+			DispatchID:          "auth-1",
+			Outcome:             rc.TerminalOutcome{Kind: rc.TerminalOutcomeKindFailed, Code: "provider_transport_exhausted"},
+		},
+		RuntimeBootstrap: &bootstrap,
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision:     4,
+			ProcessedEventIDs: []string{largeEvent, largeEvent + "-2"},
+			TerminalMaterialSeal: &rc.RuntimeTerminalMaterialSeal{
+				GenerationStateRevision: 4,
+				Identity: rc.RuntimeTerminalDeliveryIdentity{
+					TerminalDeliveryID:  "td-pending-1",
+					WorkspaceID:         "ws-term-pending",
+					RunID:               "run-001",
+					AuthoritySnapshotID: "auth-1",
+					DefinitionRevision:  "def-1",
+					EvidenceRevision:    "runtime-evidence-00000000000000000001",
+					DispatchID:          "auth-1",
+					Outcome:             rc.TerminalOutcome{Kind: rc.TerminalOutcomeKindFailed, Code: "provider_transport_exhausted"},
+				},
+			},
+			DeliveryAcknowledgements: []rc.RuntimeDeliveryAcknowledgement{
+				{TerminalDeliveryID: "td-pending-1", Owner: rc.RuntimeDeliveryOwnerResult, ResultID: "ws-term-pending/run-001/result/dod-assessment"},
+				{TerminalDeliveryID: "td-pending-1", Owner: rc.RuntimeDeliveryOwnerWorkspace},
+				{TerminalDeliveryID: "td-pending-1", Owner: rc.RuntimeDeliveryOwnerRun},
+			},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, item); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
+	}
+
+	// Mark ReplacementIntentTerminationAcknowledged -> terminal single-Run must retain warm cache across CompareAndSwap.
+	pending := cloneRun(item)
+	intent := run.ReplacementIntent{
+		RequestID:            "req-pending-1",
+		WorkspaceID:          "ws-term-pending",
+		GoalID:               "goal-1",
+		DoDID:                "dod-1",
+		DefinitionRevision:   "def-1",
+		StartupInputHash:     "startup-term-pending",
+		Bootstrap:            &bootstrap,
+		ReconciliationScope:  rc.RuntimeCWIReconciliationScopeWorkspaceFull,
+		Kind:                 rc.RuntimeTerminationSuperseded,
+		Reason:               "restart pending",
+		State:                run.ReplacementIntentTerminationAcknowledged,
+		TerminalDeliveryID:   "td-pending-1",
+		RuntimeStateRevision: 4,
+	}
+	intent.Recovery = run.ReplacementRecoveryLease{
+		RequestID:   intent.RequestID,
+		IntentHash:  run.StableReplacementIntentHash(intent),
+		Stage:       run.ReplacementRecoverySuccessorMaterialization,
+		State:       run.ReplacementRecoveryRunning,
+		Generation:  1,
+		MaxAttempts: 8,
+		LastError:   "attempt-1",
+	}
+	pending.ReplacementIntent = &intent
+	if err := repo.CompareAndSwap(ctx, pending, item.Revision); err != nil {
+		t.Fatalf("CompareAndSwap pending: %v", err)
+	}
+
+	cache := mapCacheEntry(path)
+	cache.mu.RLock()
+	images, ok := cache.items.(runInventoryPhysicalMap)
+	imgPending := images[pending.ID]
+	cache.mu.RUnlock()
+	if !ok || imgPending.aggregate == nil || len(imgPending.stateRaw) == 0 || !shouldKeepTerminalRunCached(imgPending) {
+		t.Fatalf("expected warm terminal pending cache retention: ok=%v agg=%v stateRaw=%d", ok, imgPending.aggregate != nil, len(imgPending.stateRaw))
+	}
+
+	// Tampered RuntimeState must still fail ValidateRuntimeStatePreserved even on fast CAS path.
+	tampered := cloneRun(pending)
+	tampered.RuntimeState.ProcessedEventIDs = append([]string(nil), pending.RuntimeState.ProcessedEventIDs...)
+	tampered.RuntimeState.ProcessedEventIDs[0] = "tampered-event"
+	if err := repo.CompareAndSwap(ctx, tampered, pending.Revision); err == nil {
+		t.Fatal("CompareAndSwap accepted tampered RuntimeState")
+	}
+
+	// Valid lease update reuses frozen state spans and preserves exact RuntimeStateHash.
+	updatedPending := cloneRun(pending)
+	updatedPending.ReplacementIntent.Recovery.LastError = "attempt-2"
+	if err := repo.CompareAndSwap(ctx, updatedPending, pending.Revision); err != nil {
+		t.Fatalf("CompareAndSwap lease update: %v", err)
+	}
+
+	// Transition ReplacementIntent to Completed (with all 3 delivery ACKs present) -> cache must compact.
+	completed := cloneRun(updatedPending)
+	completed.ReplacementIntent.State = run.ReplacementIntentCompleted
+	completed.ReplacementIntent.Recovery.State = run.ReplacementRecoveryCompleted
+	completed.ReplacementIntent.SuccessorRunID = "run-002"
+	completed.ReplacementIntent.AcknowledgedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	completed.Lineage = run.RunLineage{SuccessorRunID: "run-002", LineageState: run.RunLineageStateSuperseded}
+	if err := repo.CompareAndSwap(ctx, completed, updatedPending.Revision); err != nil {
+		t.Fatalf("CompareAndSwap completed: %v", err)
+	}
+	cache.mu.RLock()
+	images = cache.items.(runInventoryPhysicalMap)
+	imgCompleted := images[completed.ID]
+	cache.mu.RUnlock()
+	if imgCompleted.raw != nil || imgCompleted.aggregate != nil {
+		t.Fatalf("expected compacted cache after ReplacementIntentCompleted: raw=%d agg=%v", len(imgCompleted.raw), imgCompleted.aggregate != nil)
+	}
+
+	// Evict cache and verify concurrent cold GetByWorkspaceID coalesces safely via singleflight + detached clones.
+	EvictMapFileCache(path)
+	coldRepo := NewRunRepository(path)
+	var wg sync.WaitGroup
+	results := make([]*run.Run, 8)
+	errs := make([]error, 8)
+	for i := range 8 {
+		wg.Go(func() {
+			results[i], errs[i] = coldRepo.GetByWorkspaceID(ctx, "ws-term-pending", completed.ID)
+		})
+	}
+	wg.Wait()
+	for i := range 8 {
+		if errs[i] != nil {
+			t.Fatalf("concurrent GetByWorkspaceID[%d]: %v", i, errs[i])
+		}
+		if results[i].RuntimeStateHash != item.RuntimeStateHash || !reflect.DeepEqual(*results[i].RuntimeState, *item.RuntimeState) {
+			t.Fatalf("concurrent GetByWorkspaceID[%d] state mismatch", i)
+		}
+	}
+	// Mutating one returned clone must not affect another or subsequent LRU hits.
+	results[0].RuntimeState.ProcessedEventIDs[0] = "caller-mutated"
+	again, err := coldRepo.GetByWorkspaceID(ctx, "ws-term-pending", completed.ID)
+	if err != nil || again.RuntimeState.ProcessedEventIDs[0] != largeEvent {
+		t.Fatalf("LRU cached clone aliased caller mutation: err=%v first=%q", err, again.RuntimeState.ProcessedEventIDs[0])
+	}
+
+	// Verify terminalDecodeLRU never exceeds maxTerminalDecodeCacheEntries even across distinct Run files.
+	for i := 0; i < maxTerminalDecodeCacheEntries+2; i++ {
+		otherDir := t.TempDir()
+		otherPath := filepath.Join(otherDir, "runs.json")
+		t.Cleanup(func() { EvictMapFileCache(otherPath) })
+		otherRepo := NewRunRepository(otherPath)
+		otherItem := cloneRun(completed)
+		otherItem.ID = ""
+		otherItem.Revision = 0
+		otherItem.WorkspaceRunGeneration = 0
+		otherItem.WorkspaceID = common.WorkspaceID("ws-lru-" + string(rune('a'+i)))
+		otherItem.RuntimeState.ProcessedEventIDs = []string{largeEvent, "distinct-" + string(rune('a'+i))}
+		if err := otherRepo.CreateNextWorkspaceRun(common.ContextWithRuntimeWorkspaceID(ctx, otherItem.WorkspaceID), otherItem); err != nil {
+			t.Fatalf("other CreateNextWorkspaceRun[%d]: %v", i, err)
+		}
+		EvictMapFileCache(otherPath)
+		if _, err := NewRunRepository(otherPath).GetByWorkspaceID(ctx, otherItem.WorkspaceID, otherItem.ID); err != nil {
+			t.Fatalf("other cold GetByWorkspaceID[%d]: %v", i, err)
+		}
+	}
+	terminalDecodeMu.Lock()
+	lruLen := len(terminalDecodeLRU)
+	terminalDecodeMu.Unlock()
+	if lruLen > maxTerminalDecodeCacheEntries {
+		t.Fatalf("terminalDecodeLRU exceeded cap: len=%d max=%d", lruLen, maxTerminalDecodeCacheEntries)
+	}
+
+	// Verify cold terminal decode runs outside cache.mu so ListInventory / GetRuntimeStateCASPrecondition
+	// do not block behind an inflight GetByWorkspaceID on the same file.
+	EvictMapFileCache(path)
+	inflightRepo := NewRunRepository(path)
+	if _, err := inflightRepo.ListInventory(ctx, "ws-term-pending"); err != nil {
+		t.Fatalf("warm metadata ListInventory: %v", err)
+	}
+	predecoded, err := decodeRunPhysicalFromDiskStreaming(path, completed.ID)
+	if err != nil {
+		t.Fatalf("decodeRunPhysicalFromDiskStreaming: %v", err)
+	}
+	inflightKey := terminalDecodeKey{
+		path:             filepath.Clean(path),
+		id:               completed.ID,
+		revision:         completed.Revision,
+		runtimeStateHash: completed.RuntimeStateHash,
+	}
+	inflightCall := &terminalDecodeInflightCall{done: make(chan struct{})}
+	terminalDecodeMu.Lock()
+	terminalDecodeInflight[inflightKey] = inflightCall
+	terminalDecodeMu.Unlock()
+	t.Cleanup(func() {
+		terminalDecodeMu.Lock()
+		if cur := terminalDecodeInflight[inflightKey]; cur == inflightCall {
+			delete(terminalDecodeInflight, inflightKey)
+		}
+		terminalDecodeMu.Unlock()
+	})
+
+	getDone := make(chan error, 1)
+	go func() {
+		gotInflight, getErr := inflightRepo.GetByWorkspaceID(ctx, "ws-term-pending", completed.ID)
+		if getErr == nil && gotInflight.RuntimeStateHash != completed.RuntimeStateHash {
+			getErr = errors.New("inflight decoded hash mismatch")
+		}
+		getDone <- getErr
+	}()
+
+	// ListInventory & GetRuntimeStateCASPrecondition must succeed promptly while GetByWorkspaceID waits on decode.
+	metaDone := make(chan error, 1)
+	go func() {
+		if _, invErr := inflightRepo.ListInventory(ctx, "ws-term-pending"); invErr != nil {
+			metaDone <- invErr
+			return
+		}
+		_, _, casErr := inflightRepo.GetRuntimeStateCASPrecondition(ctx, "ws-term-pending", completed.ID)
+		metaDone <- casErr
+	}()
+	select {
+	case metaErr := <-metaDone:
+		if metaErr != nil {
+			t.Fatalf("metadata read while terminal decode inflight: %v", metaErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ListInventory/GetRuntimeStateCASPrecondition blocked on cache.mu during inflight terminal decode")
+	}
+
+	terminalDecodeMu.Lock()
+	delete(terminalDecodeInflight, inflightKey)
+	inflightCall.run = predecoded
+	close(inflightCall.done)
+	terminalDecodeMu.Unlock()
+
+	select {
+	case getErr := <-getDone:
+		if getErr != nil {
+			t.Fatalf("inflight GetByWorkspaceID: %v", getErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("inflight GetByWorkspaceID did not complete after call.done closed")
+	}
+}

@@ -18,17 +18,23 @@ import (
 )
 
 // deliverRuntimeTerminal 是唯一 SM-4 终态交付入口，先持久化不可变材料，再按 Result→Workspace→Run 投递。
-func (m *Biz) deliverRuntimeTerminal(ctx context.Context, aggregate runtime.RuntimeAggregate) (deliveryErr error) {
+func (m *Biz) deliverRuntimeTerminal(ctx context.Context, aggregate runtime.RuntimeAggregate) error {
+	_, err := m.deliverRuntimeTerminalWithAggregate(ctx, aggregate)
+	return err
+}
+
+func (m *Biz) deliverRuntimeTerminalWithAggregate(ctx context.Context, aggregate runtime.RuntimeAggregate) (latest runtime.RuntimeAggregate, deliveryErr error) {
 	boundary := "terminal_input"
+	latest = aggregate
 	defer func() {
 		if deliveryErr == nil {
 			return
 		}
-		deliveryErr = runtimeDeliveryBoundaryError(deliveryErr, string(ModuleID), boundary, aggregate)
-		m.archiveRuntimeTerminalDeliveryFailure(ctx, aggregate, deliveryErr)
+		deliveryErr = runtimeDeliveryBoundaryError(deliveryErr, string(ModuleID), boundary, latest)
+		m.archiveRuntimeTerminalDeliveryFailure(ctx, latest, deliveryErr)
 	}()
 	if m == nil || m.runtimeController == nil || (aggregate.Decision.Terminal == nil && aggregate.Termination == nil) {
-		return common.ErrInvalidArgument
+		return latest, common.ErrInvalidArgument
 	}
 	// Input is the formal owner read/transition result. New terminal material
 	// still enters the private seal event and its original source/CAS gates;
@@ -36,7 +42,7 @@ func (m *Biz) deliverRuntimeTerminal(ctx context.Context, aggregate runtime.Runt
 	boundary = "terminal_snapshot_observation"
 	proofs, err := m.observeRuntimeTerminalSnapshotProofs(ctx, aggregate)
 	if err != nil {
-		return err
+		return latest, err
 	}
 	boundary = "terminal_material_seal"
 	sealed, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
@@ -45,40 +51,64 @@ func (m *Biz) deliverRuntimeTerminal(ctx context.Context, aggregate runtime.Runt
 		Delivery: &runtime.RuntimeInternalDeliveryPayload{TerminalSnapshotProofs: proofs},
 	})
 	if err != nil {
-		return err
+		return latest, err
 	}
 	aggregate = sealed.Aggregate
+	latest = aggregate
 	if aggregate.TerminalMaterialSeal == nil {
-		return fmt.Errorf("%w: terminal delivery has no original material seal", common.ErrConflict)
+		return latest, fmt.Errorf("%w: terminal delivery has no original material seal", common.ErrConflict)
 	}
 	boundary = "terminal_request_validation"
 	request, err := terminalDeliveryRequest(aggregate)
 	if err != nil {
-		return err
+		return latest, err
 	}
 	if err := request.Validate(); err != nil {
-		return err
+		return latest, err
 	}
 	if !deliveryAcknowledged(aggregate, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerResult) {
 		material := resultMaterialFromTerminalSeal(*aggregate.TerminalMaterialSeal)
-		if err := m.deliverRuntimeResult(ctx, request, material); err != nil {
-			return err
+		updated, err := m.deliverRuntimeResultWithAggregate(ctx, request, material)
+		if err != nil {
+			return latest, err
 		}
+		aggregate = updated
+		latest = aggregate
 	}
-	if !m.persistedDeliveryAcknowledged(ctx, aggregate, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerWorkspace) {
-		if err := m.deliverRuntimeWorkspace(ctx, request); err != nil {
-			return err
+	if !deliveryAcknowledged(aggregate, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerWorkspace) {
+		updated, err := m.deliverRuntimeWorkspaceWithAggregate(ctx, request)
+		if err != nil {
+			return latest, err
 		}
+		aggregate = updated
+		latest = aggregate
 	}
-	if !m.persistedDeliveryAcknowledged(ctx, aggregate, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerRun) {
+	if !deliveryAcknowledged(aggregate, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerRun) {
 		boundary = "result_ack_identity_read"
-		resultID, found := m.persistedTerminalDeliveryResultID(ctx, aggregate, request.TerminalDeliveryID)
+		resultID, found := terminalDeliveryResultIDFromAggregate(aggregate, request.TerminalDeliveryID)
 		if !found {
-			return fmt.Errorf("%w: terminal Run delivery has no persisted Result-owner identity", common.ErrConflict)
+			resultID, found = m.persistedTerminalDeliveryResultID(ctx, aggregate, request.TerminalDeliveryID)
 		}
-		return m.deliverRuntimeRun(ctx, request, resultID)
+		if !found {
+			return latest, fmt.Errorf("%w: terminal Run delivery has no persisted Result-owner identity", common.ErrConflict)
+		}
+		updated, err := m.deliverRuntimeRunWithAggregate(ctx, request, resultID)
+		if err != nil {
+			return latest, err
+		}
+		aggregate = updated
+		latest = aggregate
 	}
-	return nil
+	return aggregate, nil
+}
+
+func terminalDeliveryResultIDFromAggregate(aggregate runtime.RuntimeAggregate, deliveryID string) (common.ResultID, bool) {
+	for _, acknowledgement := range aggregate.DeliveryAcknowledgements {
+		if acknowledgement.TerminalDeliveryID == deliveryID && acknowledgement.Owner == runtimecontract.RuntimeDeliveryOwnerResult && acknowledgement.ResultID != "" {
+			return acknowledgement.ResultID, true
+		}
+	}
+	return "", false
 }
 
 func deliveryAcknowledged(aggregate runtime.RuntimeAggregate, deliveryID string, owner runtimecontract.RuntimeDeliveryOwner) bool {
@@ -94,14 +124,6 @@ func runtimeTerminalDeliveryFullyAcknowledged(aggregate runtime.RuntimeAggregate
 	return runtime.TerminalDeliveryFullyAcknowledged(aggregate)
 }
 
-func (m *Biz) persistedDeliveryAcknowledged(ctx context.Context, aggregate runtime.RuntimeAggregate, deliveryID string, owner runtimecontract.RuntimeDeliveryOwner) bool {
-	if m == nil || m.runtimeController == nil {
-		return false
-	}
-	loaded, err := m.runtimeController.Load(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID)
-	return err == nil && deliveryAcknowledged(loaded, deliveryID, owner)
-}
-
 func (m *Biz) persistedTerminalDeliveryResultID(ctx context.Context, aggregate runtime.RuntimeAggregate, deliveryID string) (common.ResultID, bool) {
 	if m == nil || m.runtimeController == nil {
 		return "", false
@@ -110,12 +132,7 @@ func (m *Biz) persistedTerminalDeliveryResultID(ctx context.Context, aggregate r
 	if err != nil {
 		return "", false
 	}
-	for _, acknowledgement := range loaded.DeliveryAcknowledgements {
-		if acknowledgement.TerminalDeliveryID == deliveryID && acknowledgement.Owner == runtimecontract.RuntimeDeliveryOwnerResult && acknowledgement.ResultID != "" {
-			return acknowledgement.ResultID, true
-		}
-	}
-	return "", false
+	return terminalDeliveryResultIDFromAggregate(loaded, deliveryID)
 }
 
 func resultMaterialFromTerminalSeal(seal runtimecontract.RuntimeTerminalMaterialSeal) resultevents.ResultMaterial {
@@ -149,13 +166,18 @@ func terminalDeliveryRequest(aggregate runtime.RuntimeAggregate) (orchestratorev
 	}, nil
 }
 
-func (m *Biz) deliverRuntimeResult(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData, material resultevents.ResultMaterial) (deliveryErr error) {
+func (m *Biz) deliverRuntimeResult(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData, material resultevents.ResultMaterial) error {
+	_, err := m.deliverRuntimeResultWithAggregate(ctx, request, material)
+	return err
+}
+
+func (m *Biz) deliverRuntimeResultWithAggregate(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData, material resultevents.ResultMaterial) (updated runtime.RuntimeAggregate, deliveryErr error) {
 	boundary := "owner_command"
 	defer func() {
 		deliveryErr = runtimeDeliveryRequestBoundaryError(deliveryErr, runtimecontract.RuntimeDeliveryOwnerResult, boundary, request)
 	}()
 	if m == nil || m.EventHub() == nil {
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
 	command := resultevents.RuntimeTerminalDeliveryFact{
 		RuntimeTerminalDeliveryFact: runtimecontract.RuntimeTerminalDeliveryFact{RuntimeTerminalDeliveryIdentity: request.Identity(), SourceOwner: ModuleID, CausationID: request.CausationID},
@@ -166,24 +188,24 @@ func (m *Biz) deliverRuntimeResult(ctx context.Context, request orchestratoreven
 	response := m.EventHub().Send(event)
 	if response == nil || response.Error() != nil {
 		if response != nil {
-			return response.Error()
+			return runtime.RuntimeAggregate{}, response.Error()
 		}
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
 	boundary = "owner_response_decode"
 	data, resultErr := response.Get()
 	if resultErr != nil {
-		return resultErr
+		return runtime.RuntimeAggregate{}, resultErr
 	}
 	ownerResult, ok := data.(resultevents.ResultLifecycleCommandResult)
 	if !ok {
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
 	boundary = "acknowledgement_persist"
-	return m.recordRuntimeDeliveryAcknowledgement(ctx, ownerResult.DeliveryAck)
+	return m.recordRuntimeDeliveryAcknowledgementWithAggregate(ctx, ownerResult.DeliveryAck)
 }
 
-func (m *Biz) deliverRuntimeWorkspace(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData) (deliveryErr error) {
+func (m *Biz) deliverRuntimeWorkspaceWithAggregate(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData) (updated runtime.RuntimeAggregate, deliveryErr error) {
 	boundary := "owner_command"
 	defer func() {
 		deliveryErr = runtimeDeliveryRequestBoundaryError(deliveryErr, runtimecontract.RuntimeDeliveryOwnerWorkspace, boundary, request)
@@ -194,24 +216,24 @@ func (m *Biz) deliverRuntimeWorkspace(ctx context.Context, request orchestratore
 	response := m.EventHub().Send(event)
 	if response == nil || response.Error() != nil {
 		if response != nil {
-			return response.Error()
+			return runtime.RuntimeAggregate{}, response.Error()
 		}
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
 	boundary = "owner_response_decode"
 	data, resultErr := response.Get()
 	if resultErr != nil {
-		return resultErr
+		return runtime.RuntimeAggregate{}, resultErr
 	}
 	ownerResult, ok := data.(workspaceevents.WorkspaceLifecycleCommandResult)
 	if !ok {
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
 	boundary = "acknowledgement_persist"
-	return m.recordRuntimeDeliveryAcknowledgement(ctx, ownerResult.DeliveryAck)
+	return m.recordRuntimeDeliveryAcknowledgementWithAggregate(ctx, ownerResult.DeliveryAck)
 }
 
-func (m *Biz) deliverRuntimeRun(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData, resultID common.ResultID) (deliveryErr error) {
+func (m *Biz) deliverRuntimeRunWithAggregate(ctx context.Context, request orchestratorevents.RuntimeTerminalDeliveryRequestData, resultID common.ResultID) (updated runtime.RuntimeAggregate, deliveryErr error) {
 	boundary := "owner_command"
 	var ownerResponseError error
 	defer func() {
@@ -235,23 +257,28 @@ func (m *Biz) deliverRuntimeRun(ctx context.Context, request orchestratorevents.
 	}
 	ownerResult, err := runLifecycleCommandResponse(response, runevents.TopicRunFactTerminalDelivery)
 	if err != nil {
-		return err
+		return runtime.RuntimeAggregate{}, err
 	}
 	boundary = "acknowledgement_persist"
-	return m.recordRuntimeDeliveryAcknowledgement(ctx, ownerResult.DeliveryAck)
+	return m.recordRuntimeDeliveryAcknowledgementWithAggregate(ctx, ownerResult.DeliveryAck)
 }
 
 // recordRuntimeDeliveryAcknowledgement 只消费三个 owner 的同步真实回执，不开放公共伪造入口。
 func (m *Biz) recordRuntimeDeliveryAcknowledgement(ctx context.Context, acknowledgement *runtimecontract.RuntimeDeliveryAcknowledgement) error {
+	_, err := m.recordRuntimeDeliveryAcknowledgementWithAggregate(ctx, acknowledgement)
+	return err
+}
+
+func (m *Biz) recordRuntimeDeliveryAcknowledgementWithAggregate(ctx context.Context, acknowledgement *runtimecontract.RuntimeDeliveryAcknowledgement) (runtime.RuntimeAggregate, error) {
 	if acknowledgement == nil || m == nil || m.runtimeController == nil {
-		return common.ErrInvalidArgument
+		return runtime.RuntimeAggregate{}, common.ErrInvalidArgument
 	}
-	_, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
+	transition, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
 		Kind:     runtime.RuntimeInternalEventTerminalDeliveryAcknowledged,
 		Scope:    runtime.RuntimeInternalEventScope{WorkspaceID: acknowledgement.WorkspaceID, RunID: acknowledgement.RunID},
 		Delivery: &runtime.RuntimeInternalDeliveryPayload{DeliveryAcknowledgement: acknowledgement},
 	})
-	return err
+	return transition.Aggregate, err
 }
 
 // runtimeResultMaterialFromAggregate 保留既有调用者的 outcome 反证，再委托唯一 compiler。

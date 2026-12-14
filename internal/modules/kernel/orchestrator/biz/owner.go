@@ -389,7 +389,7 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 			return
 		}
 	}
-	err = m.deliverRuntimeTerminal(ev.Context(), aggregate)
+	completed, err := m.deliverRuntimeTerminalWithAggregate(ev.Context(), aggregate)
 	if err != nil {
 		failedGeneration := uint64(0)
 		if retired := aggregate.Facts.Recovery.Normalized().RetiredTerminalDeliveryLease; retired.Validate() == nil &&
@@ -407,15 +407,6 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 			m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, current)
 			return
 		}
-		setOrchestratorAck(result, err)
-		return
-	}
-	completed, err := m.runtimeController.Load(settlementCtx, cmd.WorkspaceID, cmd.RunID)
-	if err != nil {
-		m.settleRuntimeDriveGateAtOwnerExit(settlementCtx, runtimeDriveGateSettlementRequest{
-			WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, DriveKey: key,
-			GateEpoch: gate.Epoch, GateToken: gate.Token, Source: "administrative_termination_response_reload", ReleaseWhenNoLease: true,
-		})
 		setOrchestratorAck(result, err)
 		return
 	}

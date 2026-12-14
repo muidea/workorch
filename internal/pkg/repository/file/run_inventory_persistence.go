@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sync"
 
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -141,12 +143,133 @@ func decodeRunPreparationEnvelopeFromPersistenceWire(wire runInventoryPersistenc
 	return &env, nil
 }
 
+type terminalDecodeKey struct {
+	path             string
+	id               common.RunID
+	revision         uint64
+	runtimeStateHash string
+}
+
+type terminalDecodeLRUEntry struct {
+	key terminalDecodeKey
+	run *run.Run
+}
+
+type terminalDecodeInflightCall struct {
+	done chan struct{}
+	run  *run.Run
+	err  error
+}
+
+const maxTerminalDecodeCacheEntries = 2
+
+var (
+	terminalDecodeMu       sync.Mutex
+	terminalDecodeLRU      []terminalDecodeLRUEntry
+	terminalDecodeInflight = map[terminalDecodeKey]*terminalDecodeInflightCall{}
+)
+
+func lookupTerminalDecodeCache(key terminalDecodeKey) *run.Run {
+	terminalDecodeMu.Lock()
+	defer terminalDecodeMu.Unlock()
+	for idx := range terminalDecodeLRU {
+		if terminalDecodeLRU[idx].key == key {
+			entry := terminalDecodeLRU[idx]
+			if idx != 0 {
+				copy(terminalDecodeLRU[1:idx+1], terminalDecodeLRU[:idx])
+				terminalDecodeLRU[0] = entry
+			}
+			return entry.run
+		}
+	}
+	return nil
+}
+
+func storeTerminalDecodeCache(key terminalDecodeKey, item *run.Run) {
+	if item == nil {
+		return
+	}
+	terminalDecodeMu.Lock()
+	defer terminalDecodeMu.Unlock()
+	for idx := range terminalDecodeLRU {
+		if terminalDecodeLRU[idx].key == key {
+			terminalDecodeLRU[idx].run = item
+			return
+		}
+	}
+	if len(terminalDecodeLRU) >= maxTerminalDecodeCacheEntries {
+		copy(terminalDecodeLRU[1:], terminalDecodeLRU[:len(terminalDecodeLRU)-1])
+		terminalDecodeLRU[0] = terminalDecodeLRUEntry{key: key, run: item}
+		return
+	}
+	terminalDecodeLRU = append([]terminalDecodeLRUEntry{{key: key, run: item}}, terminalDecodeLRU...)
+}
+
+func evictTerminalDecodeCache(path string, id common.RunID) {
+	cleanPath := filepath.Clean(path)
+	terminalDecodeMu.Lock()
+	defer terminalDecodeMu.Unlock()
+	kept := terminalDecodeLRU[:0]
+	for _, entry := range terminalDecodeLRU {
+		if entry.key.path == cleanPath && (id == "" || entry.key.id == id) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	terminalDecodeLRU = kept
+}
+
+func splitCompactRunNonStateJSON(path string, compactRaw []byte) ([]byte, json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(compactRaw)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		expanded, err := expandRunPhysicalBlobs(path, compactRaw)
+		return expanded, nil, err
+	}
+	ranges, keys, err := scanJSONObjectFieldRanges(trimmed, 0, len(trimmed))
+	if err != nil {
+		return nil, nil, err
+	}
+	var out bytes.Buffer
+	out.Grow(len(trimmed))
+	cursor := 0
+	var compactState json.RawMessage
+	for idx, r := range ranges {
+		vStart, vEnd := r[1], r[2]
+		out.Write(trimmed[cursor:vStart])
+		if keys[idx] == "RuntimeState" {
+			compactState = trimmed[vStart:vEnd]
+			out.WriteString("null")
+		} else {
+			out.Write(trimmed[vStart:vEnd])
+		}
+		cursor = vEnd
+	}
+	out.Write(trimmed[cursor:])
+	nonStateExpanded, err := expandRunPhysicalBlobs(path, out.Bytes())
+	if err != nil {
+		return nil, nil, err
+	}
+	return nonStateExpanded, compactState, nil
+}
+
 func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalImage, error) {
-	var wire runInventoryPersistenceWire
-	if err := decodeCurrentJSON(raw, &wire); err != nil {
+	image, state, err := decodeRunInventoryImageHeader(raw)
+	if err != nil {
 		return runInventoryPhysicalImage{}, err
 	}
-	image := runInventoryPhysicalImage{raw: raw, metadata: run.Run(wire.runInventoryPersistenceAlias)}
+	image.raw = raw
+	if err := validateInlineRuntimeStateImage(&image, state); err != nil {
+		return runInventoryPhysicalImage{}, err
+	}
+	return image, nil
+}
+
+func decodeRunInventoryImageHeader(nonStateRaw []byte) (runInventoryPhysicalImage, []byte, error) {
+	var wire runInventoryPersistenceWire
+	if err := decodeCurrentJSON(nonStateRaw, &wire); err != nil {
+		return runInventoryPhysicalImage{}, nil, err
+	}
+	image := runInventoryPhysicalImage{metadata: run.Run(wire.runInventoryPersistenceAlias)}
 	bootstrap := bytes.TrimSpace(wire.RuntimeBootstrap)
 	image.hasBootstrap = len(bootstrap) > 0 && !bytes.Equal(bootstrap, []byte("null"))
 	if image.hasBootstrap {
@@ -157,7 +280,7 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 			}
 		}
 		if err := json.Unmarshal(bootstrap, &selection); err != nil {
-			return runInventoryPhysicalImage{}, err
+			return runInventoryPhysicalImage{}, nil, err
 		}
 		image.memorySelection = selection.Activation.MemorySelection
 		provider := selection.Activation.ProviderSelection.Normalized()
@@ -175,7 +298,7 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 			Recovery  struct{ State run.ReplacementRecoveryState }
 		}
 		if err := json.Unmarshal(replacement, &selected); err != nil {
-			return runInventoryPhysicalImage{}, err
+			return runInventoryPhysicalImage{}, nil, err
 		}
 		image.hasReplacementIntent = true
 		image.replacementRequestID = selected.RequestID
@@ -188,13 +311,16 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 	if env, envErr := decodeRunPreparationEnvelopeFromPersistenceWire(wire); envErr == nil {
 		image.envelope = env
 	}
-	state := bytes.TrimSpace(wire.RuntimeState)
+	return image, bytes.TrimSpace(wire.RuntimeState), nil
+}
+
+func validateInlineRuntimeStateImage(image *runInventoryPhysicalImage, state []byte) error {
 	image.hasState = len(state) != 0 && !bytes.Equal(state, []byte("null"))
 	if !image.hasState {
 		if image.metadata.RuntimeStateHash != "" {
-			return runInventoryPhysicalImage{}, run.ErrRuntimeStateIntegrity
+			return run.ErrRuntimeStateIntegrity
 		}
-		return image, nil
+		return nil
 	}
 	// Physical integrity is independent of business adjudication. The persisted
 	// encoder emits canonical field order; whitespace framing is not part of its
@@ -220,13 +346,55 @@ func readRunInventoryPhysicalImage(raw json.RawMessage) (runInventoryPhysicalIma
 	}
 	_, _ = h.Write(state[start:])
 	if image.metadata.RuntimeStateHash == "" || image.metadata.RuntimeStateHash != "runtime-state-"+hex.EncodeToString(h.Sum(nil)) {
-		return runInventoryPhysicalImage{}, run.ErrRuntimeStateIntegrity
+		return run.ErrRuntimeStateIntegrity
 	}
 	var coordinate struct{ StateRevision uint64 }
 	if err := json.Unmarshal(state, &coordinate); err != nil {
-		return runInventoryPhysicalImage{}, err
+		return err
 	}
 	image.stateRevision = coordinate.StateRevision
+	return nil
+}
+
+func readRunInventoryPhysicalImageFromCompact(path string, compactRaw json.RawMessage, keepExpandedRaw bool) (runInventoryPhysicalImage, error) {
+	if !bytes.Contains(compactRaw, runPhysicalBlobMarker) && !bytes.Contains(compactRaw, runPhysicalBlobChunkMarker) {
+		return readRunInventoryPhysicalImage(compactRaw)
+	}
+	nonStateExpanded, compactState, err := splitCompactRunNonStateJSON(path, compactRaw)
+	if err != nil {
+		return runInventoryPhysicalImage{}, err
+	}
+	image, _, err := decodeRunInventoryImageHeader(nonStateExpanded)
+	if err != nil {
+		return runInventoryPhysicalImage{}, err
+	}
+	state := bytes.TrimSpace(compactState)
+	image.hasState = len(state) != 0 && !bytes.Equal(state, []byte("null"))
+	if !image.hasState {
+		if image.metadata.RuntimeStateHash != "" {
+			return runInventoryPhysicalImage{}, run.ErrRuntimeStateIntegrity
+		}
+	} else {
+		var coordinate struct{ StateRevision uint64 }
+		if err := json.Unmarshal(state, &coordinate); err != nil {
+			return runInventoryPhysicalImage{}, err
+		}
+		computedHash, err := streamCanonicalRuntimeStateHash(newRunPhysicalBlobExpandReader(path, state))
+		if err != nil {
+			return runInventoryPhysicalImage{}, err
+		}
+		if image.metadata.RuntimeStateHash == "" || image.metadata.RuntimeStateHash != computedHash {
+			return runInventoryPhysicalImage{}, run.ErrRuntimeStateIntegrity
+		}
+		image.stateRevision = coordinate.StateRevision
+	}
+	if keepExpandedRaw {
+		expandedFull, err := expandRunPhysicalBlobs(path, compactRaw)
+		if err != nil {
+			return runInventoryPhysicalImage{}, err
+		}
+		image.raw = expandedFull
+	}
 	return image, nil
 }
 
@@ -245,13 +413,51 @@ func (image runInventoryPhysicalImage) inventory() run.RunInventoryItem {
 	return fact
 }
 
+func runtimeStateHasPendingTerminalDeliveryAcks(state *rc.RuntimeStateRecord) bool {
+	if state == nil || state.TerminalMaterialSeal == nil {
+		return false
+	}
+	deliveryID := state.TerminalMaterialSeal.Identity.TerminalDeliveryID
+	if deliveryID == "" {
+		return false
+	}
+	var gotResult, gotWorkspace, gotRun bool
+	for _, ack := range state.DeliveryAcknowledgements {
+		if ack.TerminalDeliveryID != deliveryID {
+			continue
+		}
+		switch ack.Owner {
+		case rc.RuntimeDeliveryOwnerResult:
+			gotResult = true
+		case rc.RuntimeDeliveryOwnerWorkspace:
+			gotWorkspace = true
+		case rc.RuntimeDeliveryOwnerRun:
+			gotRun = true
+		}
+	}
+	return !(gotResult && gotWorkspace && gotRun)
+}
+
+func shouldKeepTerminalRunCached(img runInventoryPhysicalImage) bool {
+	if img.hasReplacementIntent && img.metadata.ReplacementIntent != nil {
+		state := img.metadata.ReplacementIntent.State
+		if state != run.ReplacementIntentCompleted && state != run.ReplacementIntentClarificationResolutionRejected {
+			return true
+		}
+	}
+	if img.aggregate != nil && runtimeStateHasPendingTerminalDeliveryAcks(img.aggregate.RuntimeState) {
+		return true
+	}
+	return false
+}
+
 func compactTerminalRunPhysicalMap(images runInventoryPhysicalMap) {
 	if len(images) == 0 {
 		return
 	}
 	singleRun := len(images) == 1
 	for id, img := range images {
-		if !fileRunStateIsTerminal(img.metadata.State) {
+		if !fileRunStateIsTerminal(img.metadata.State) || shouldKeepTerminalRunCached(img) {
 			continue
 		}
 		img.aggregate = nil
@@ -275,29 +481,82 @@ func decodeRunPhysicalImage(path string, id common.RunID, image runInventoryPhys
 	if image.aggregate != nil {
 		return image.aggregate, nil
 	}
-	raw := image.raw
-	if len(raw) == 0 {
-		data, err := readRunPhysicalFile(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil, common.ErrNotFound
+	if len(image.raw) != 0 {
+		var item run.Run
+		if err := decodeCurrentJSON(image.raw, &item); err != nil {
+			return nil, err
+		}
+		rc.InternImmutableRuntimeStateHistory(item.RuntimeState)
+		if err := validateRunMapIntegrity(map[common.RunID]run.Run{id: item}); err != nil {
+			return nil, err
+		}
+		return &item, nil
+	}
+	key := terminalDecodeKey{
+		path:             filepath.Clean(path),
+		id:               id,
+		revision:         image.metadata.Revision,
+		runtimeStateHash: image.metadata.RuntimeStateHash,
+	}
+	if key.revision != 0 || key.runtimeStateHash != "" {
+		if cached := lookupTerminalDecodeCache(key); cached != nil {
+			return cached, nil
+		}
+	}
+	terminalDecodeMu.Lock()
+	if existing := terminalDecodeInflight[key]; existing != nil {
+		terminalDecodeMu.Unlock()
+		<-existing.done
+		return existing.run, existing.err
+	}
+	call := &terminalDecodeInflightCall{done: make(chan struct{})}
+	terminalDecodeInflight[key] = call
+	terminalDecodeMu.Unlock()
+
+	var decoded *run.Run
+	var decodeErr error
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				decoded = nil
+				decodeErr = fmt.Errorf("%w: run physical decode panic: %v", common.ErrConflict, recovered)
 			}
-			return nil, err
-		}
-		originals := map[common.RunID]json.RawMessage{}
-		if err := json.Unmarshal(data, &originals); err != nil {
-			return nil, err
-		}
-		var found bool
-		raw, found = originals[id]
-		if !found {
+			terminalDecodeMu.Lock()
+			delete(terminalDecodeInflight, key)
+			call.run, call.err = decoded, decodeErr
+			close(call.done)
+			terminalDecodeMu.Unlock()
+		}()
+		decoded, decodeErr = decodeRunPhysicalFromDiskStreaming(path, id)
+	}()
+
+	if decodeErr == nil && decoded != nil && (key.revision != 0 || key.runtimeStateHash != "") {
+		storeTerminalDecodeCache(key, decoded)
+	}
+	return decoded, decodeErr
+}
+
+func decodeRunPhysicalFromDiskStreaming(path string, id common.RunID) (*run.Run, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
 			return nil, common.ErrNotFound
 		}
-	}
-	var item run.Run
-	if err := decodeCurrentJSON(raw, &item); err != nil {
 		return nil, err
 	}
+	originals := map[common.RunID]json.RawMessage{}
+	if err := json.Unmarshal(data, &originals); err != nil {
+		return nil, err
+	}
+	compactRaw, found := originals[id]
+	if !found {
+		return nil, common.ErrNotFound
+	}
+	var item run.Run
+	if err := decodeCurrentJSONReader(newRunPhysicalBlobExpandReader(path, compactRaw), &item); err != nil {
+		return nil, err
+	}
+	rc.InternImmutableRuntimeStateHistory(item.RuntimeState)
 	if err := validateRunMapIntegrity(map[common.RunID]run.Run{id: item}); err != nil {
 		return nil, err
 	}
@@ -309,7 +568,7 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if !cache.loaded {
-		data, err := readRunPhysicalFile(path)
+		data, err := os.ReadFile(path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -319,9 +578,10 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 				return nil, err
 			}
 		}
+		keepExpandedRaw := len(originals) > 1
 		physical := make(runInventoryPhysicalMap, len(originals))
-		for id, raw := range originals {
-			image, err := readRunInventoryPhysicalImage(raw)
+		for id, compactRaw := range originals {
+			image, err := readRunInventoryPhysicalImageFromCompact(path, compactRaw, keepExpandedRaw)
 			if err != nil {
 				return nil, fmt.Errorf("load Run %q inventory: %w", id, err)
 			}
@@ -369,7 +629,7 @@ func decodeRunPreparationEnvelopeImage(path string, id common.RunID, originals *
 	raw := image.raw
 	if len(raw) == 0 {
 		if *originals == nil {
-			data, err := readRunPhysicalFile(path)
+			data, err := os.ReadFile(path)
 			if err != nil {
 				if os.IsNotExist(err) {
 					return nil, common.ErrNotFound
@@ -382,11 +642,15 @@ func decodeRunPreparationEnvelopeImage(path string, id common.RunID, originals *
 			}
 			*originals = parsed
 		}
-		var found bool
-		raw, found = (*originals)[id]
+		compactRaw, found := (*originals)[id]
 		if !found {
 			return nil, common.ErrNotFound
 		}
+		nonStateExpanded, _, err := splitCompactRunNonStateJSON(path, compactRaw)
+		if err != nil {
+			return nil, err
+		}
+		raw = nonStateExpanded
 	}
 	var wire runPreparationEnvelopeWire
 	if err := decodeCurrentJSON(raw, &wire); err != nil {
@@ -496,10 +760,10 @@ func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.
 	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	switch items := cache.items.(type) {
 	case map[common.RunID]run.Run:
 		item, found := items[id]
+		cache.mu.Unlock()
 		if !found || workspaceID != "" && item.WorkspaceID != workspaceID {
 			return nil, common.ErrNotFound
 		}
@@ -507,18 +771,35 @@ func loadRunOriginalByID(path string, workspaceID common.WorkspaceID, id common.
 	case runInventoryPhysicalMap:
 		image, found := items[id]
 		if !found || workspaceID != "" && image.metadata.WorkspaceID != workspaceID {
+			cache.mu.Unlock()
 			return nil, common.ErrNotFound
 		}
+		if image.aggregate != nil {
+			agg := image.aggregate
+			cache.mu.Unlock()
+			return agg, nil
+		}
+		cache.mu.Unlock()
+
 		decoded, err := decodeRunPhysicalImage(path, id, image)
 		if err != nil {
 			return nil, err
 		}
 		if !fileRunStateIsTerminal(decoded.State) {
-			image.aggregate = decoded
-			items[id] = image
+			cache.mu.Lock()
+			if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+				if curImg, stillFound := curItems[id]; stillFound && curImg.aggregate == nil &&
+					curImg.metadata.Revision == image.metadata.Revision &&
+					curImg.metadata.RuntimeStateHash == image.metadata.RuntimeStateHash {
+					curImg.aggregate = decoded
+					curItems[id] = curImg
+				}
+			}
+			cache.mu.Unlock()
 		}
 		return decoded, nil
 	default:
+		cache.mu.Unlock()
 		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
 	}
 }
@@ -608,6 +889,7 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 		return err
 	}
 	compactTerminalRunPhysicalMap(physical)
+	evictTerminalDecodeCache(path, written.ID)
 	return publishRunInventoryPhysicalBytes(path, physical, body, meta, 0o644, commitFileAtomically)
 }
 
@@ -632,7 +914,7 @@ func loadRunPhysicalImagesForCAS(path string, workspaceID common.WorkspaceID, id
 			return nil, run.Run{}, err
 		}
 		image.aggregate = decoded
-		if !fileRunStateIsTerminal(decoded.State) {
+		if !fileRunStateIsTerminal(decoded.State) || shouldKeepTerminalRunCached(image) {
 			cached := image
 			cached.prevAlloc = nil
 			items[id] = cached

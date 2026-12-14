@@ -60,7 +60,7 @@ func (r readView) GetRun(ctx context.Context, workspaceID common.WorkspaceID, ru
 	} else if retired {
 		return workorchprojectioncontract.RunRecord{}, common.ErrNotFound
 	}
-	return runRecordFromModel(item, !preCloned), nil
+	return runRecordFromModel(item), nil
 }
 
 func (r readView) ListRuns(ctx context.Context) ([]workorchprojectioncontract.RunRecord, error) {
@@ -264,18 +264,14 @@ func (r readView) ListCheckpointsByRun(ctx context.Context, workspaceID common.W
 	return checkpointRecordsFromModels(items), nil
 }
 
-func runRecordFromModel(item *runmodel.Run, deepClone bool) workorchprojectioncontract.RunRecord {
+func runRecordFromModel(item *runmodel.Run) workorchprojectioncontract.RunRecord {
 	if item == nil {
 		return workorchprojectioncontract.RunRecord{}
 	}
-	source := item
-	if deepClone {
-		source = runmodel.CloneRun(item)
-	}
 	var receipts []workorchprojectioncontract.RunExecutionIntentReceipt
-	if source.ExecutionIntentReceipts != nil {
-		receipts = make([]workorchprojectioncontract.RunExecutionIntentReceipt, 0, len(source.ExecutionIntentReceipts))
-		for _, r := range source.ExecutionIntentReceipts {
+	if item.ExecutionIntentReceipts != nil {
+		receipts = make([]workorchprojectioncontract.RunExecutionIntentReceipt, 0, len(item.ExecutionIntentReceipts))
+		for _, r := range item.ExecutionIntentReceipts {
 			receipts = append(receipts, workorchprojectioncontract.RunExecutionIntentReceipt{
 				Version:     r.Version,
 				PayloadHash: r.PayloadHash,
@@ -285,58 +281,58 @@ func runRecordFromModel(item *runmodel.Run, deepClone bool) workorchprojectionco
 		}
 	}
 	var bootstrap *runtimecontract.RuntimeBootstrap
-	if source.RuntimeBootstrap != nil {
-		b := source.RuntimeBootstrap.Clone()
+	if item.RuntimeBootstrap != nil {
+		b := item.RuntimeBootstrap.Clone()
 		bootstrap = &b
 	}
 	var state *runtimecontract.RuntimeStateRecord
-	if source.RuntimeState != nil {
-		s := source.RuntimeState.CloneRaw()
+	if item.RuntimeState != nil {
+		s := runtimecontract.SnapshotRuntimeStateRecordFromStored(item.RuntimeState)
 		state = &s
 	}
 	var fence *runtimecontract.RuntimeOpaqueLifecycleFence
-	if source.RuntimeLifecycleFence != nil {
-		f := *source.RuntimeLifecycleFence
+	if item.RuntimeLifecycleFence != nil {
+		f := item.RuntimeLifecycleFence.Normalized()
 		fence = &f
 	}
 	var delivery *runtimecontract.RuntimeTerminalDeliveryIdentity
-	if source.TerminalDelivery != nil {
-		d := *source.TerminalDelivery
+	if item.TerminalDelivery != nil {
+		d := *item.TerminalDelivery
 		delivery = &d
 	}
 	return workorchprojectioncontract.RunRecord{
 		ExecutionIntentReceipts: receipts,
-		Revision:                source.Revision,
-		WorkspaceRunGeneration:  source.WorkspaceRunGeneration,
-		ID:                      source.ID,
-		WorkspaceID:             source.WorkspaceID,
-		GoalID:                  source.GoalID,
-		DoDID:                   source.DoDID,
+		Revision:                item.Revision,
+		WorkspaceRunGeneration:  item.WorkspaceRunGeneration,
+		ID:                      item.ID,
+		WorkspaceID:             item.WorkspaceID,
+		GoalID:                  item.GoalID,
+		DoDID:                   item.DoDID,
 		Lineage: workorchprojectioncontract.RunLineageRecord{
-			PredecessorRunID:    source.Lineage.PredecessorRunID,
-			PredecessorResultID: source.Lineage.PredecessorResultID,
-			SuccessorRunID:      source.Lineage.SuccessorRunID,
-			LineageState:        string(source.Lineage.LineageState),
+			PredecessorRunID:    item.Lineage.PredecessorRunID,
+			PredecessorResultID: item.Lineage.PredecessorResultID,
+			SuccessorRunID:      item.Lineage.SuccessorRunID,
+			LineageState:        string(item.Lineage.LineageState),
 		},
-		DefinitionRevision:      source.DefinitionRevision,
-		StartupInputHash:        source.StartupInputHash,
-		InitialStepKind:         source.InitialStepKind,
+		DefinitionRevision:      item.DefinitionRevision,
+		StartupInputHash:        item.StartupInputHash,
+		InitialStepKind:         item.InitialStepKind,
 		RuntimeBootstrap:        bootstrap,
-		ActivationRequestID:     source.ActivationRequestID,
-		ReconciliationRequestID: source.ReconciliationRequestID,
-		ReconciliationScope:     source.ReconciliationScope,
+		ActivationRequestID:     item.ActivationRequestID,
+		ReconciliationRequestID: item.ReconciliationRequestID,
+		ReconciliationScope:     item.ReconciliationScope,
 		RuntimeState:            state,
-		RuntimeStateHash:        source.RuntimeStateHash,
+		RuntimeStateHash:        item.RuntimeStateHash,
 		RuntimeLifecycleFence:   fence,
-		State:                   source.State,
-		BlockingTicketID:        source.BlockingTicketID,
-		BlockingApprovalID:      source.BlockingApprovalID,
-		FailureReason:           source.FailureReason,
-		CreatedAt:               source.CreatedAt,
-		StartedAt:               source.StartedAt,
-		EndedAt:                 source.EndedAt,
+		State:                   item.State,
+		BlockingTicketID:        item.BlockingTicketID,
+		BlockingApprovalID:      item.BlockingApprovalID,
+		FailureReason:           item.FailureReason,
+		CreatedAt:               item.CreatedAt,
+		StartedAt:               item.StartedAt,
+		EndedAt:                 item.EndedAt,
 		TerminalDelivery:        delivery,
-		TerminalResultID:        source.TerminalResultID,
+		TerminalResultID:        item.TerminalResultID,
 	}
 }
 
@@ -346,7 +342,7 @@ func runRecordsFromModels(items []*runmodel.Run) []workorchprojectioncontract.Ru
 	}
 	ret := make([]workorchprojectioncontract.RunRecord, 0, len(items))
 	for _, item := range items {
-		ret = append(ret, runRecordFromModel(item, true))
+		ret = append(ret, runRecordFromModel(item))
 	}
 	return ret
 }

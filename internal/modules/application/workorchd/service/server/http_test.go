@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -5668,4 +5669,234 @@ func stringSliceEqual(got []string, want []string) bool {
 		}
 	}
 	return true
+}
+
+func TestNotifyRunStatusChangedForRunBindsWorkspaceIDAndWorkspaceSnapshotSingleflight(t *testing.T) {
+	t.Run("notifyRunStatusChangedForRun_binds_workspace_key", func(t *testing.T) {
+		state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+		var seenWorkspaceIDs []common.WorkspaceID
+		var mu sync.Mutex
+		done := make(chan struct{})
+		state.readRunSnapshot = func(ctx context.Context, _, _, runID string) (readmodelcore.RunSnapshotState, error) {
+			mu.Lock()
+			seenWorkspaceIDs = append(seenWorkspaceIDs, common.RuntimeWorkspaceIDFromContext(ctx))
+			mu.Unlock()
+			select {
+			case <-done:
+			default:
+				close(done)
+			}
+			return readmodelcore.RunSnapshotState{
+				Workspace: appmodelcore.Workspace{ID: "ws-notify-bound", State: string(common.WorkspaceStateActive)},
+				Run:       appmodelcore.Run{ID: runID, WorkspaceID: "ws-notify-bound", State: string(common.RunStateFailed)},
+			}, nil
+		}
+
+		state.notifyRunStatusChangedForRun(appmodelcore.Run{
+			ID:          "run-001",
+			WorkspaceID: "ws-notify-bound",
+			State:       string(common.RunStateFailed),
+		})
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("background warmup did not run")
+		}
+
+		waitForCondition(t, 2*time.Second, func() bool {
+			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-notify-bound")
+			_, ok := state.cachedRunSnapshot(ctx, "run-001")
+			return ok
+		})
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seenWorkspaceIDs) != 1 || seenWorkspaceIDs[0] != "ws-notify-bound" {
+			t.Fatalf("readRunSnapshot received workspaceIDs=%v, want [ws-notify-bound]", seenWorkspaceIDs)
+		}
+		// Different workspace with same runID must NOT collide with ws-notify-bound/run-001.
+		otherCtx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-other")
+		if _, ok := state.cachedRunSnapshot(otherCtx, "run-001"); ok {
+			t.Fatal("cache leaked across workspaceIDs for same runID")
+		}
+	})
+
+	t.Run("workspace_detail_snapshot_singleflight_and_context_run_snapshot_propagation", func(t *testing.T) {
+		state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+
+		// Pre-populate cached terminal RunSnapshotState for ws-sf so readWorkspaceDetailSnapshotCached propagates it via context.
+		warmRun := readmodelcore.RunSnapshotState{
+			Workspace: appmodelcore.Workspace{ID: "ws-sf", State: string(common.WorkspaceStateActive)},
+			Run:       appmodelcore.Run{ID: "run-007", WorkspaceID: "ws-sf", State: string(common.RunStateCompleted)},
+		}
+		state.cacheRunSnapshot(warmRun)
+
+		var detailLoads atomic.Int32
+		var propagatedHits atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		state.readWorkspaceDetailSnapshot = func(ctx context.Context, _, _, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
+			detailLoads.Add(1)
+			if cachedRun, ok := readmodelcore.CachedRunSnapshotFromContext(ctx); ok && cachedRun.Run.ID == "run-007" && cachedRun.Run.WorkspaceID == "ws-sf" {
+				propagatedHits.Add(1)
+			}
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			<-release
+			return readmodelcore.WorkspaceSnapshotState{
+				Workspace: appmodelcore.Workspace{ID: workspaceID, State: string(common.WorkspaceStateActive)},
+				Run: &appmodelcore.Run{
+					ID:          "run-007",
+					WorkspaceID: workspaceID,
+					State:       string(common.RunStateCompleted),
+				},
+			}, nil
+		}
+
+		handler := newMuxWithState(state)
+		var wg sync.WaitGroup
+		codes := make([]int, 5)
+		for i := range 5 {
+			wg.Go(func() {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/workorch/workspaces/ws-sf/snapshot", nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				codes[i] = rec.Code
+			})
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("singleflight leader did not start")
+		}
+		time.Sleep(30 * time.Millisecond)
+		if detailLoads.Load() != 1 {
+			t.Fatalf("concurrent detail loads before release = %d, want 1", detailLoads.Load())
+		}
+		close(release)
+		wg.Wait()
+
+		for i, code := range codes {
+			if code != http.StatusOK {
+				t.Fatalf("response[%d] status = %d, want 200", i, code)
+			}
+		}
+		if detailLoads.Load() != 1 {
+			t.Fatalf("total detail loads = %d, want 1 via singleflight", detailLoads.Load())
+		}
+		if propagatedHits.Load() != 1 {
+			t.Fatalf("propagated cached RunSnapshot count = %d, want 1", propagatedHits.Load())
+		}
+	})
+
+	t.Run("leader_cancel_does_not_abort_coalesced_follower", func(t *testing.T) {
+		state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+		var detailLoads atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		state.readWorkspaceDetailSnapshot = func(ctx context.Context, _, _, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
+			detailLoads.Add(1)
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return readmodelcore.WorkspaceSnapshotState{}, ctx.Err()
+			}
+			return readmodelcore.WorkspaceSnapshotState{
+				Workspace: appmodelcore.Workspace{ID: workspaceID, State: string(common.WorkspaceStateActive)},
+			}, nil
+		}
+
+		handler := newMuxWithState(state)
+		leaderCtx, leaderCancel := context.WithCancel(context.Background())
+		defer leaderCancel()
+		leaderDone := make(chan struct{})
+		var leaderErr error
+		go func() {
+			defer close(leaderDone)
+			_, leaderErr = state.readWorkspaceDetailSnapshotCached(leaderCtx, "ws-sf-cancel")
+		}()
+
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("leader did not start")
+		}
+
+		followerDone := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/workorch/workspaces/ws-sf-cancel/snapshot", nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			followerDone <- rec.Code
+		}()
+		waitForCondition(t, time.Second, func() bool {
+			return state.metrics.workspaceSnapshotRequests.Load() == 1
+		})
+		time.Sleep(20 * time.Millisecond)
+
+		leaderCancel()
+		select {
+		case <-leaderDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("canceled leader did not return promptly")
+		}
+		if !errors.Is(leaderErr, context.Canceled) {
+			t.Fatalf("leader err = %v, want context.Canceled", leaderErr)
+		}
+
+		close(release)
+		select {
+		case code := <-followerDone:
+			if code != http.StatusOK {
+				t.Fatalf("follower status = %d, want 200 after leader cancel", code)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("follower did not complete after leader cancel")
+		}
+		if detailLoads.Load() != 1 {
+			t.Fatalf("detail loads = %d, want 1", detailLoads.Load())
+		}
+	})
+
+	t.Run("leader_panic_recovers_and_clears_inflight", func(t *testing.T) {
+		state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+		var calls atomic.Int32
+		state.readWorkspaceDetailSnapshot = func(_ context.Context, _, _, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
+			if calls.Add(1) == 1 {
+				panic("simulated detail snapshot panic")
+			}
+			return readmodelcore.WorkspaceSnapshotState{
+				Workspace: appmodelcore.Workspace{ID: workspaceID, State: string(common.WorkspaceStateActive)},
+			}, nil
+		}
+
+		if _, err := state.readWorkspaceDetailSnapshotCached(context.Background(), "ws-sf-panic"); err == nil {
+			t.Fatal("expected error from panicked singleflight leader")
+		}
+		state.workspaceSnapshotInflightMu.Lock()
+		remaining := len(state.workspaceSnapshotInflights)
+		state.workspaceSnapshotInflightMu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("inflight map not cleared after panic: len=%d", remaining)
+		}
+
+		handler := newMuxWithState(state)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/workorch/workspaces/ws-sf-panic/snapshot", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("post-panic status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2", calls.Load())
+		}
+	})
 }

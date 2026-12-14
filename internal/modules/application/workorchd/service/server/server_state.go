@@ -24,23 +24,31 @@ type serverState struct {
 	streamCancel                context.CancelFunc
 	metrics                     *serverMetrics
 	applicationOperations
-	backgroundRoutine         task.BackgroundRoutine
-	backgroundMu              sync.Mutex
-	backgroundStopping        bool
-	backgroundActive          int
-	backgroundChanged         chan struct{}
-	closeMu                   sync.Mutex
-	closeGate                 chan struct{}
-	closed                    bool
-	backgroundCtx             context.Context
-	backgroundCancel          context.CancelFunc
-	runStatusNotifyMu         sync.Mutex
-	runStatusNotify           chan struct{}
-	eventUnsubscribes         []func()
-	workspaceProjection       WorkspaceProjection
-	workspaceProjectionWriter WorkspaceProjectionWriter
-	runSnapshotCacheMu        sync.Mutex
-	runSnapshotEntries        map[string]*runSnapshotCacheEntry
+	backgroundRoutine           task.BackgroundRoutine
+	backgroundMu                sync.Mutex
+	backgroundStopping          bool
+	backgroundActive            int
+	backgroundChanged           chan struct{}
+	closeMu                     sync.Mutex
+	closeGate                   chan struct{}
+	closed                      bool
+	backgroundCtx               context.Context
+	backgroundCancel            context.CancelFunc
+	runStatusNotifyMu           sync.Mutex
+	runStatusNotify             chan struct{}
+	eventUnsubscribes           []func()
+	workspaceProjection         WorkspaceProjection
+	workspaceProjectionWriter   WorkspaceProjectionWriter
+	runSnapshotCacheMu          sync.Mutex
+	runSnapshotEntries          map[string]*runSnapshotCacheEntry
+	workspaceSnapshotInflightMu sync.Mutex
+	workspaceSnapshotInflights  map[string]*workspaceSnapshotInflight
+}
+
+type workspaceSnapshotInflight struct {
+	done     chan struct{}
+	snapshot readmodelcore.WorkspaceSnapshotState
+	err      error
 }
 
 type cachedRunSnapshot struct {

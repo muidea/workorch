@@ -303,7 +303,7 @@ func reduceReplacementRequested(current *runmodel.Run, requested runmodel.Replac
 			}
 		}
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	if next.ReplacementIntent != nil {
 		next.RetiredReplacementIntents = append(next.RetiredReplacementIntents, runmodel.CloneReplacementIntent(*next.ReplacementIntent))
 	}
@@ -331,7 +331,7 @@ func reduceReplacementRecoveryClaimed(current *runmodel.Run, fact replacementRec
 		intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
 		return replacementTransition{Intent: &intent, Noop: true}, nil
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.Recovery.State = runmodel.ReplacementRecoveryRunning
 	next.ReplacementIntent.Recovery.DueAt = ""
 	next.ReplacementIntent.Recovery.LastError = ""
@@ -358,7 +358,7 @@ func reduceReplacementTerminationAcknowledged(current *runmodel.Run, fact replac
 	if current.ReplacementIntent.Recovery.State != runmodel.ReplacementRecoveryRunning || current.ReplacementIntent.Recovery.Stage != runmodel.ReplacementRecoveryAdministrativeTermination || current.ReplacementIntent.Recovery.Generation != fact.Generation {
 		return replacementTransition{}, common.ErrConflict
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.State = runmodel.ReplacementIntentTerminationAcknowledged
 	next.ReplacementIntent.TerminalDeliveryID = fact.Acknowledgement.TerminalDeliveryID
 	next.ReplacementIntent.RuntimeStateRevision = fact.Acknowledgement.StateRevision
@@ -381,7 +381,7 @@ func reduceReplacementRecoveryFailed(current *runmodel.Run, fact replacementReco
 	if lease.State != runmodel.ReplacementRecoveryRunning || lease.RequestID != fact.RequestID || lease.Generation != fact.Generation || lease.Stage != fact.Stage {
 		return replacementTransition{}, common.ErrConflict
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.Recovery.Attempt++
 	next.ReplacementIntent.Recovery.LastError = fact.Error
 	next.ReplacementIntent.Recovery.Generation++
@@ -413,7 +413,7 @@ func reduceReplacementRecoveryRecovered(current *runmodel.Run, fact replacementR
 		intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
 		return replacementTransition{Intent: &intent, Noop: true}, nil
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.Recovery.State = runmodel.ReplacementRecoveryScheduled
 	next.ReplacementIntent.Recovery.Generation++
 	next.ReplacementIntent.Recovery.DueAt = fact.RetryDueAt
@@ -438,7 +438,7 @@ func reduceReplacementSuccessorMaterialized(current *runmodel.Run, fact replacem
 	if current.ReplacementIntent.State != runmodel.ReplacementIntentTerminationAcknowledged || current.ReplacementIntent.SuccessorRunID != "" {
 		return replacementTransition{}, common.ErrConflict
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.State = runmodel.ReplacementIntentSuccessorCreated
 	next.ReplacementIntent.SuccessorRunID = fact.SuccessorRunID
 	next.ReplacementIntent.TerminalDeliveryID = fact.TerminalDeliveryID
@@ -462,7 +462,7 @@ func reduceReplacementSuccessorActivated(current *runmodel.Run, fact replacement
 		current.ReplacementIntent.Recovery.State != runmodel.ReplacementRecoveryRunning || current.ReplacementIntent.Recovery.Stage != runmodel.ReplacementRecoverySuccessorMaterialization || current.ReplacementIntent.Recovery.Generation != fact.Generation {
 		return replacementTransition{}, common.ErrConflict
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.State = runmodel.ReplacementIntentCompleted
 	next.ReplacementIntent.AcknowledgedAt = fact.AcknowledgedAt
 	next.ReplacementIntent.Recovery.State = runmodel.ReplacementRecoveryCompleted
@@ -492,7 +492,7 @@ func reduceReplacementClarificationResolution(current *runmodel.Run, fact replac
 		if intent.State != runmodel.ReplacementIntentPendingClarificationResolution {
 			return replacementTransition{}, common.ErrConflict
 		}
-		next := runmodel.CloneRun(current)
+		next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 		next.ReplacementIntent.State = runmodel.ReplacementIntentClarificationResolutionBound
 		next.ReplacementIntent.ClarificationResolutionID = fact.ResolutionID
 		next.ReplacementIntent.ClarificationResolutionBindingHash = fact.ResolutionBindingHash
@@ -511,7 +511,7 @@ func reduceReplacementClarificationResolution(current *runmodel.Run, fact replac
 	if intent.State != runmodel.ReplacementIntentPendingClarificationResolution {
 		return replacementTransition{}, common.ErrConflict
 	}
-	next := runmodel.CloneRun(current)
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
 	next.ReplacementIntent.State = runmodel.ReplacementIntentClarificationResolutionRejected
 	next.ReplacementIntent.ClarificationResolutionBindingHash = fact.ResolutionBindingHash
 	next.ReplacementIntent.ClarificationConflictKind = string(fact.ConflictKind)

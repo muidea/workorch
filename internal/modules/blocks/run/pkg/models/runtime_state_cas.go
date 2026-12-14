@@ -154,8 +154,16 @@ func cloneOpaqueRuntimeLifecycleFence(value *runtimecontract.RuntimeOpaqueLifecy
 // the opaque Orchestrator state. Only CompareAndSwapRuntimeState may replace it.
 func ValidateRuntimeStatePreserved(current, next *Run) error {
 	if current == nil || next == nil || current.RuntimeStateHash != next.RuntimeStateHash ||
-		!reflect.DeepEqual(current.RuntimeState, next.RuntimeState) ||
 		!reflect.DeepEqual(current.RuntimeLifecycleFence, next.RuntimeLifecycleFence) {
+		return common.ErrConflict
+	}
+	if current.RuntimeState == next.RuntimeState {
+		return nil
+	}
+	if current.RuntimeState == nil || next.RuntimeState == nil {
+		return common.ErrConflict
+	}
+	if !runtimecontract.RuntimeRawEqual(*current.RuntimeState, *next.RuntimeState) {
 		return common.ErrConflict
 	}
 	return nil

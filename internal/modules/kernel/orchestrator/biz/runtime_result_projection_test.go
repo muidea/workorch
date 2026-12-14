@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	resultbiz "github.com/muidea/workorch/internal/modules/blocks/result/biz"
@@ -1752,4 +1753,181 @@ func containsResultEvidenceRef(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+type countingRuntimeLoadHub struct {
+	magicevent.Hub
+	loads atomic.Int32
+}
+
+func (h *countingRuntimeLoadHub) Send(event magicevent.Event) magicevent.Result {
+	if event != nil && event.ID() == runevents.TopicRunCommandRuntimeStateRecord {
+		h.loads.Add(1)
+	}
+	return h.Hub.Send(event)
+}
+
+func TestTerminalDeliveryWithAggregateAvoidsRedundantLoadsAndPreservesErrorReload(t *testing.T) {
+	setup := func(t *testing.T, failed bool, runRepoWrapper func(repository.RunRepository) repository.RunRepository) (*Biz, *countingRuntimeLoadHub, runtime.RuntimeAggregate) {
+		t.Helper()
+		ctx := context.Background()
+		baseHub := magicevent.NewHub(32)
+		t.Cleanup(func() { baseHub.Terminate(ctx) })
+		hub := &countingRuntimeLoadHub{Hub: baseHub}
+
+		baseRuns := memory.NewRunRepository()
+		workspaces := memory.NewWorkspaceRepository()
+		results := memory.NewResultRepository()
+
+		aggregate := runtimeAggregate(t, 2)
+		if failed {
+			aggregate.Facts.Failure = &runtimecontract.FailureFact{
+				Class: runtimecontract.FailureClassRuntimeContractMisalignment, Code: "runtime_contract_defect",
+				Signature: "contract-defect", Message: "sealed contract mismatch",
+			}
+			decision, err := runtime.ReduceRuntimeState(aggregate.Facts, &aggregate.Decision.AuthoritySnapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			aggregate.Decision = decision
+		}
+		record := runtimeStateRecordFromAggregate(aggregate)
+		runFixture := runtimeRunForTest(common.RunStateActive, aggregate.Definition)
+		runFixture.RuntimeState = &record
+		runFixture.RuntimeLifecycleFence = mustRuntimeLifecycleFence(t, runFixture)
+		if err := baseRuns.Create(ctx, runFixture); err != nil {
+			t.Fatal(err)
+		}
+		if err := workspaces.Create(ctx, runtimeWorkspaceForPersistedRunTest(t, ctx, baseRuns, "ws-v2", "run-v2", "", "")); err != nil {
+			t.Fatal(err)
+		}
+
+		runsRepo := repository.RunRepository(baseRuns)
+		if runRepoWrapper != nil {
+			runsRepo = runRepoWrapper(baseRuns)
+		}
+		runOwner := runmodule.New()
+		if err := runOwner.Configure(runOwnerTestDependencies(runsRepo, nil, nil, baseHub)); err != nil {
+			t.Fatal(err)
+		}
+		if err := runOwner.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = runOwner.Stop(ctx) })
+
+		workspaceOwner := workspacemodule.New()
+		if err := workspaceOwner.Configure(workspaceOwnerTestDependencies(baseHub, workspaces, workspaces, memory.NewGoalRepository(), memory.NewDoDRepository(), memory.NewWorkspaceTemplateRepository())); err != nil {
+			t.Fatal(err)
+		}
+		if err := workspaceOwner.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = workspaceOwner.Stop(ctx) })
+
+		resultOwner := resultmodule.New()
+		if err := resultOwner.Configure(resultbiz.Dependencies{OwnerRepositories: testResultOwnerRepositories(results, memory.NewArtifactRepository()), EventHub: baseHub}); err != nil {
+			t.Fatal(err)
+		}
+		if err := resultOwner.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resultOwner.Stop(ctx) })
+
+		owner := newRuntimeTestOwner()
+		if err := owner.ConfigureRuntimeRepository(runtimeStateRepository{hub: hub}); err != nil {
+			t.Fatal(err)
+		}
+		return newTestBiz(owner, hub, &recordingBackgroundRoutine{}), hub, aggregate
+	}
+
+	t.Run("happy_path_deliverRuntimeTerminalWithAggregate_skips_persistedTerminalDeliveryResultID_load", func(t *testing.T) {
+		ctx := context.Background()
+		module, hub, aggregate := setup(t, true, nil)
+
+		hub.loads.Store(0)
+		completed, err := module.deliverRuntimeTerminalWithAggregate(ctx, aggregate)
+		if err != nil {
+			t.Fatalf("deliverRuntimeTerminalWithAggregate: %v", err)
+		}
+		if !runtimeTerminalDeliveryFullyAcknowledged(completed) {
+			t.Fatalf("expected all 3 delivery acknowledgements, got %+v", completed.DeliveryAcknowledgements)
+		}
+		// 1 Load inside TerminalMaterialSealRequired + 3 Loads inside the 3 ACK ApplyInternalEvent calls;
+		// 0 standalone persistedTerminalDeliveryResultID Loads.
+		if got := hub.loads.Load(); got != 4 {
+			t.Fatalf("runtime state Load count = %d, want 4 (zero standalone resultID reload)", got)
+		}
+	})
+
+	t.Run("happy_path_handleRuntimeTerminationRequest_skips_post_delivery_reload", func(t *testing.T) {
+		ctx := context.Background()
+		module, hub, aggregate := setup(t, false, nil)
+		cmd := orchestratorevents.RequestRuntimeTerminationCommand{
+			WorkspaceID: aggregate.Facts.WorkspaceID,
+			RunID:       aggregate.Facts.RunID,
+			Kind:        runtimecontract.RuntimeTerminationCancelled,
+			RequestedBy: "blocks/run",
+			Reason:      "operator cancellation",
+		}
+		event := magicevent.NewEventWithContext(
+			orchestratorevents.TopicOrchestratorRequestRuntimeTermination,
+			"blocks/run", ModuleID, magicevent.NewHeader(), ctx, cmd,
+		)
+		result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
+
+		hub.loads.Store(0)
+		module.handleRuntimeTerminationRequest(event, result)
+		rawRes, err := result.Get()
+		if err != nil {
+			t.Fatalf("handleRuntimeTerminationRequest err = %v", err)
+		}
+		termRes, ok := rawRes.(orchestratorevents.RequestRuntimeTerminationResult)
+		if !ok || !termRes.WorkspaceReleased {
+			t.Fatalf("RequestRuntimeTerminationResult = %+v ok=%v", rawRes, ok)
+		}
+		// 1 TerminationRequested + 1 Seal + 3 ACKs + 1 gate settlement = 6;
+		// 0 post-delivery Load and 0 standalone resultID Load.
+		if got := hub.loads.Load(); got != 6 {
+			t.Fatalf("runtime state Load count = %d, want 6 (zero redundant reloads)", got)
+		}
+	})
+
+	t.Run("error_path_handleRuntimeTerminationRequest_reloads_persisted_workspace_ack", func(t *testing.T) {
+		ctx := context.Background()
+		var runFailRepo *failBeforeRunTerminalCASRepository
+		module, hub, aggregate := setup(t, false, func(base repository.RunRepository) repository.RunRepository {
+			runFailRepo = &failBeforeRunTerminalCASRepository{RunRepository: base}
+			return runFailRepo
+		})
+		cmd := orchestratorevents.RequestRuntimeTerminationCommand{
+			WorkspaceID: aggregate.Facts.WorkspaceID,
+			RunID:       aggregate.Facts.RunID,
+			Kind:        runtimecontract.RuntimeTerminationCancelled,
+			RequestedBy: "blocks/run",
+			Reason:      "operator cancellation",
+		}
+		event := magicevent.NewEventWithContext(
+			orchestratorevents.TopicOrchestratorRequestRuntimeTermination,
+			"blocks/run", ModuleID, magicevent.NewHeader(), ctx, cmd,
+		)
+		result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
+
+		hub.loads.Store(0)
+		module.handleRuntimeTerminationRequest(event, result)
+		rawRes, err := result.Get()
+		if err != nil {
+			t.Fatalf("expected error-path recovery to recognize persisted workspace ACK, got err=%v", err)
+		}
+		termRes, ok := rawRes.(orchestratorevents.RequestRuntimeTerminationResult)
+		if !ok || !termRes.WorkspaceReleased {
+			t.Fatalf("RequestRuntimeTerminationResult = %+v ok=%v", rawRes, ok)
+		}
+		if runFailRepo == nil || !runFailRepo.fired {
+			t.Fatal("expected failBeforeRunTerminalCASRepository to inject failure")
+		}
+		// 1 TerminationRequested + 1 Seal + 2 ACKs (Result/Workspace) + 1 retry settlement + 1 error-path reload = 6.
+		if got := hub.loads.Load(); got != 6 {
+			t.Fatalf("expected error-path Load count = 6, got %d", got)
+		}
+	})
 }

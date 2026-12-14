@@ -876,3 +876,271 @@ func TestRecordVerifiedWriteBlobBoundedCapacity(t *testing.T) {
 		t.Fatalf("latest recorded blob entry missing or mismatched: ok=%t stat=%+v", ok, stat)
 	}
 }
+
+func TestRunPhysicalBlobsRecursiveSubObjectDedupAndStreamingExpand(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-nested-dedup")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "run.json")
+	t.Cleanup(func() { EvictMapFileCache(path) })
+
+	repo := NewRunRepository(path)
+	largeContent := strings.Repeat("nested-blob-payload-line\n", 900) // ~22.5 KiB (> 16 KiB nested threshold)
+	genCtx := &rc.RuntimeValidationGenerationContext{
+		Version:          rc.RuntimeValidationGenerationContextVersion,
+		ContractRef:      "contract/go-test",
+		ObservedRevision: "rev-nested-1",
+		Outcome:          rc.RuntimeValidationGenerationContextComplete,
+		Files: []rc.RuntimeValidationInputReviewFile{{
+			TargetRef:   "pkg/service.go",
+			ContentHash: "hash-service",
+			Content:     largeContent,
+		}},
+	}
+	surface := rc.RuntimeValidationSurface{
+		ID:                "recipe-nested-test",
+		OwnerModuleID:     rc.RuntimeModuleShell,
+		OperationKind:     rc.RuntimeBlockKindManagedValidationSession,
+		GenerationContext: genCtx,
+		ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{{
+			RequirementHash:    "req-nested-1",
+			DefinitionRevision: "def-1",
+			CoverageWorkItemID: "cwi-001",
+			ValidationRecipeID: "recipe-nested-test",
+			InputReview: &rc.RuntimeValidationInputReviewSubject{
+				ProtocolRef: "validation/input-consistency",
+				Hash:        "rev-hash-nested",
+				Files: []rc.RuntimeValidationInputReviewFile{{
+					TargetRef:   "pkg/service.go",
+					ContentHash: "hash-service",
+					Content:     strings.Clone(largeContent),
+				}},
+			},
+		}},
+	}
+	catalog := rc.RuntimeOperationAdmissibility{
+		PrerequisiteID:     "prereq-shell",
+		SnapshotID:         "snap-shell-1",
+		OwnerModuleID:      rc.RuntimeModuleShell,
+		ObservedRevision:   "rev-nested-1",
+		OperationKinds:     []string{rc.RuntimeBlockKindManagedValidationSession},
+		ValidationSurfaces: []rc.RuntimeValidationSurface{surface, surface.Clone()},
+	}
+	scopeObs := &rc.RuntimeImplementationWorkScopeObservation{
+		Request:   rc.RuntimeImplementationWorkScopeRequest{RequestID: "scope-req-nested"},
+		Selection: rc.RuntimeTargetSelection{PrerequisiteID: "scope-req-nested", ObservedRevision: "rev-nested-1"},
+		Content: &rc.RuntimeImplementationWorkContent{
+			ProtocolRef: "work-content/v1",
+			Snapshots: []rc.TargetSnapshot{{
+				TargetRef:   "pkg/service.go",
+				ContentHash: "hash-service",
+				Content:     strings.Clone(largeContent),
+			}},
+		},
+	}
+	workingBinding := rc.RuntimeImplementationWorkingBinding{
+		Hash:                  "wb-nested-1",
+		SemanticManifestHash:  "sem-nested-1",
+		OwnerCatalog:          catalog.Clone(),
+		MutationInputCatalogs: []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+	}
+	scopeClone1 := scopeObs.Clone()
+	wbClone1 := workingBinding.Clone()
+	round := &rc.RuntimeImplementationWorkRound{
+		Hash:                    "round-nested-1",
+		CompletedReceiptSetHash: "receipts-nested-1",
+		ScopeObservation:        &scopeClone1,
+		WorkingBinding:          &wbClone1,
+	}
+	semManifest := rc.RuntimeSemanticPlanManifest{
+		Hash:          "sem-nested-1",
+		OwnerCatalogs: []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+		ProofObligations: []rc.RuntimeSemanticProofObligation{{
+			CoverageWorkItemID: "cwi-001",
+			ImplementationWork: &rc.RuntimeSemanticImplementationWork{
+				RoundHash:             "round-nested-1",
+				MutationInputCatalogs: []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+				Scope:                 scopeObs.Clone(),
+			},
+		}},
+	}
+	archiveSegment := make([]rc.RuntimeSemanticPlanningGeneration, 4)
+	for i := range archiveSegment {
+		semCopy := semManifest.Clone()
+		archiveSegment[i] = rc.RuntimeSemanticPlanningGeneration{
+			RetiredAtStateRevision: uint64(i + 1),
+			Snapshot:               rc.RuntimeSemanticPlanningLedger{Manifest: &semCopy},
+		}
+	}
+
+	item := &run.Run{
+		WorkspaceID:        "ws-nested-dedup",
+		GoalID:             "goal-1",
+		DoDID:              "dod-1",
+		DefinitionRevision: "def-1",
+		StartupInputHash:   "startup-nested-1",
+		State:              common.RunStateActive,
+		RuntimeBootstrap: &rc.RuntimeBootstrap{
+			Definition: rc.RuntimeDefinitionContext{
+				GoalID:           "goal-1",
+				DoDID:            "dod-1",
+				Revision:         "def-1",
+				StartupInputHash: "startup-nested-1",
+			},
+		},
+		RuntimeState: &rc.RuntimeStateRecord{
+			StateRevision: 1,
+			Facts: rc.RuntimeFacts{
+				WorkspaceID: "ws-nested-dedup",
+				Resources: rc.RuntimeResourceFacts{
+					OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+				},
+			},
+			SemanticPlanning: rc.RuntimeSemanticPlanningLedger{
+				HistoryArchive: &rc.RuntimeSemanticHistoryArchive{
+					ProtocolRef:     "semantic-archive/v1",
+					GenerationCount: len(archiveSegment),
+					Segments:        [][]rc.RuntimeSemanticPlanningGeneration{archiveSegment},
+				},
+			},
+			CompletedDispatches: []rc.RuntimeDispatchRecord{
+				{
+					ID:                           "dispatch-1",
+					OperationAdmissibilities:     []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+					ImplementationWorkCommitment: round,
+				},
+				{
+					ID:                           "dispatch-2",
+					OperationAdmissibilities:     []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+					ImplementationWorkCommitment: round,
+				},
+			},
+			CandidateAttempts: []rc.RuntimeCandidateAttemptRecord{
+				{
+					DispatchID:                            "dispatch-1",
+					AdmissionImplementationWorkCommitment: round,
+				},
+				{
+					DispatchID:                            "dispatch-2",
+					AdmissionImplementationWorkCommitment: round,
+				},
+			},
+			CandidateRequestSessions: []rc.RuntimeCandidateRequestSession{{
+				LogicalRequestID: "req-1",
+				CandidateManifest: func() *rc.RuntimeCandidateContractManifest {
+					wbCopy := workingBinding.Clone()
+					return &rc.RuntimeCandidateContractManifest{
+						Hash:                         "cm-nested-1",
+						MutationInputCatalogs:        []rc.RuntimeOperationAdmissibility{catalog.Clone()},
+						ImplementationWorkingBinding: &wbCopy,
+					}
+				}(),
+			}},
+		},
+	}
+	if err := repo.CreateNextWorkspaceRun(ctx, item); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun: %v", err)
+	}
+
+	canonical, err := marshalRunRuntimeWrite(map[common.RunID]run.Run{item.ID: *cloneRun(item)}, cloneRun(item))
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobsDir := filepath.Join(dir, runPhysicalBlobsDirName)
+	entries, err := os.ReadDir(blobsDir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("ReadDir blobs = %v len=%d", err, len(entries))
+	}
+	var totalBlobBytes int64
+	var nestedBlobCount int
+	var nestedBlobName string
+	for _, entry := range entries {
+		blobPath := filepath.Join(blobsDir, entry.Name())
+		info, statErr := os.Lstat(blobPath)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		totalBlobBytes += info.Size()
+		rawBlob, readErr := os.ReadFile(blobPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if bytes.Contains(rawBlob, runPhysicalBlobMarker) {
+			nestedBlobCount++
+			if nestedBlobName == "" {
+				nestedBlobName = entry.Name()
+			}
+		}
+	}
+	if nestedBlobCount == 0 {
+		t.Fatalf("expected recursive nested $workorch_blob references inside blobs (total blobs=%d)", len(entries))
+	}
+	if totalDisk := int64(len(diskBytes)) + totalBlobBytes; totalDisk >= int64(len(canonical))/2 {
+		t.Fatalf("expected >50%% combined disk dedup savings: disk+blobs=%d canonical=%d", totalDisk, len(canonical))
+	}
+
+	// Cold reload via ListInventory, ReadPreparationEnvelopes, and GetByWorkspaceID.
+	EvictMapFileCache(path)
+	coldRepo := NewRunRepository(path)
+	inv, err := coldRepo.ListInventory(ctx, "ws-nested-dedup")
+	if err != nil || len(inv) != 1 || inv[0].RuntimeStateRevision != 1 {
+		t.Fatalf("cold ListInventory = %+v err=%v", inv, err)
+	}
+	envs, err := coldRepo.ReadPreparationEnvelopes(ctx)
+	if err != nil || len(envs) != 1 || envs[0].ID != item.ID {
+		t.Fatalf("cold ReadPreparationEnvelopes = %+v err=%v", envs, err)
+	}
+	got, err := coldRepo.GetByWorkspaceID(ctx, "ws-nested-dedup", item.ID)
+	if err != nil {
+		t.Fatalf("cold GetByWorkspaceID: %v", err)
+	}
+	if got.RuntimeStateHash != item.RuntimeStateHash || !reflect.DeepEqual(*got.RuntimeState, *item.RuntimeState) {
+		t.Fatalf("cold GetByWorkspaceID state mismatch: gotHash=%q wantHash=%q", got.RuntimeStateHash, item.RuntimeStateHash)
+	}
+
+	// CompareAndSwap metadata round-trip keeps RuntimeState intact and byte-faithful.
+	next := cloneRun(got)
+	next.State = common.RunStateFailed
+	if err := coldRepo.CompareAndSwap(ctx, next, got.Revision); err != nil {
+		t.Fatalf("CompareAndSwap: %v", err)
+	}
+	EvictMapFileCache(path)
+	reloadedAfterCAS, err := NewRunRepository(path).GetByWorkspaceID(ctx, "ws-nested-dedup", item.ID)
+	if err != nil {
+		t.Fatalf("cold GetByWorkspaceID after CAS: %v", err)
+	}
+	if reloadedAfterCAS.State != common.RunStateFailed || reloadedAfterCAS.RuntimeStateHash != item.RuntimeStateHash || !reflect.DeepEqual(*reloadedAfterCAS.RuntimeState, *item.RuntimeState) {
+		t.Fatalf("after CAS roundtrip mismatch")
+	}
+
+	// Fail closed when a nested blob is tampered or replaced by a symlink.
+	nestedPath := filepath.Join(blobsDir, nestedBlobName)
+	origNested, err := os.ReadFile(nestedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := append([]byte(nil), origNested...)
+	tampered[len(tampered)/2] ^= 0x01
+	if err := os.WriteFile(nestedPath, tampered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	EvictMapFileCache(path)
+	if _, err := NewRunRepository(path).GetByWorkspaceID(ctx, "ws-nested-dedup", item.ID); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("tampered nested blob err = %v, want common.ErrConflict", err)
+	}
+
+	symTarget := filepath.Join(t.TempDir(), "sym-nested.blob")
+	if err := os.WriteFile(symTarget, origNested, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(nestedPath)
+	if symErr := os.Symlink(symTarget, nestedPath); symErr == nil {
+		EvictMapFileCache(path)
+		if _, err := NewRunRepository(path).GetByWorkspaceID(ctx, "ws-nested-dedup", item.ID); !errors.Is(err, common.ErrConflict) {
+			t.Fatalf("symlinked nested blob err = %v, want common.ErrConflict", err)
+		}
+	}
+}
