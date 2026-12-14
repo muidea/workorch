@@ -178,7 +178,13 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 			}
 		}
 		if index == len(specs)-1 {
-			stage3Violation := shellStage3InputContractViolationDiagnostic(request, stages[len(stages)-1], directory)
+			stage3Obs := output.ValidationObservation
+			if stage3Obs != nil && stages[len(stages)-1].NativeSourceFailure != "" && !output.assertionDetailsTruncated {
+				cloned := stage3Obs.Clone()
+				cloned.FailureDetailsTruncated = false
+				stage3Obs = &cloned
+			}
+			stage3Violation := shellStage3InputContractViolationDiagnostic(request, stages[len(stages)-1], directory, stage3Obs)
 			if stage3Violation == nil {
 				if requireBehavior {
 					output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(ctx, "go", directory, processPath, stageEnv, effectiveTargets)
@@ -219,10 +225,18 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 			} else {
 				output.EvidenceQuality = string(common.EvidenceQualityInvalid)
 				stageFailureCode := stages[len(stages)-1].FailureCode
-				output.FailureReason, output.FailureCode = stageFailureCode, stageFailureCode
+				output.FailureCode = stageFailureCode
+				if stages[len(stages)-1].KnownFailure {
+					output.FailureReason = stage3Violation.OwnerCode
+				} else {
+					output.FailureReason = stageFailureCode
+				}
 				output.Stage = spec.ID
 				if output.ValidationObservation != nil {
 					output.ValidationObservation.ObservationProtocolRef = protocol
+					if stages[len(stages)-1].NativeSourceFailure != "" && !output.assertionDetailsTruncated {
+						output.ValidationObservation.FailureDetailsTruncated = false
+					}
 				}
 				output.ValidationFailureDiagnostic = stage3Violation
 				output.RuntimeDiagnostics.ValidationFailureDiagnostic = stage3Violation

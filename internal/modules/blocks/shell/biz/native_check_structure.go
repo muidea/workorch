@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,6 +108,14 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 		inspection.InputTargetRefs = normalizeShellStrings(inspection.InputTargetRefs)
 	}()
 	var invalidSources []string
+	parsedGoFiles := make(map[string]*ast.File)
+	hasProjectProtocol := false
+	for _, check := range attestations {
+		if shellProjectObservationProtocol(check.ObservationProtocolRef) {
+			hasProjectProtocol = true
+			break
+		}
+	}
 	fileCount, sourceBytes := 0, int64(0)
 	for _, ref := range normalizeShellStrings(targetRefs) {
 		outsideSubject := isolatedPackage != "" && !strings.HasPrefix(ref, isolatedPackage+"/")
@@ -141,6 +150,9 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 			// declaration from a partial AST or export raw parser text.
 			invalidSources = append(invalidSources, ref)
 			continue
+		}
+		if hasProjectProtocol {
+			parsedGoFiles[ref] = file
 		}
 		for _, check := range attestations {
 			if isolatedPackage != "" {
@@ -218,6 +230,21 @@ func inspectShellNativeValidationSources(targetRefs []string, attestations []run
 	}
 	if isolatedPackage != "" && len(invalidSources) != 0 {
 		return shellNativeCheckInspection{Code: "native_check_source_invalid", TargetRefs: invalidSources}
+	}
+	if hasProjectProtocol {
+		if offending := shellNativeChannelSubtestInvalidPackage(parsedGoFiles); len(offending) != 0 {
+			checkRef := attestations[0].NativeCheckRef
+		checkRefSearch:
+			for _, raw := range shellFlattenNativeCheckAttestations(attestations) {
+				for _, match := range entries[raw.NativeCheckRef] {
+					if slices.Contains(offending, match.targetRef) {
+						checkRef = raw.NativeCheckRef
+						break checkRefSearch
+					}
+				}
+			}
+			return shellNativeCheckInspection{Code: "native_check_native_channel_subtest_invalid", CheckRef: checkRef, TargetRefs: offending}
+		}
 	}
 	for _, raw := range shellFlattenNativeCheckAttestations(attestations) {
 		if !shellNativeObservationProtocolSupported(raw.ObservationProtocolRef) || raw.NativeCheckRef == "" {
@@ -449,6 +476,9 @@ func shellProjectInputMethodCode(ref string, file *ast.File) string {
 	}
 	if shellNativeUnmanagedSelfExecution(file) {
 		return "native_check_unmanaged_self_execution"
+	}
+	if strings.HasSuffix(ref, "_test.go") && shellNativeChannelSubtestInvalidFile(file) {
+		return "native_check_native_channel_subtest_invalid"
 	}
 	if strings.HasPrefix(ref, "workorch_validation/") && shellNativeTrimpathCallerPath(file) {
 		return "native_check_trimpath_caller_path"

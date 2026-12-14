@@ -481,7 +481,9 @@ func runtimeFailureInputReviewSource(a RuntimeAggregate, s runtimecontract.Runti
 	if !bound || binding.Hash != s.BindingRef.BindingHash || binding.FocusID != s.BindingRef.FocusID || binding.CoverageWorkItemID != f.CoverageWorkItemID || runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, validationDiag, binding) != s.FailureFingerprint {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
-	if f.Validation != nil && f.Validation.FailureDetailsIncomplete && !runtimecontract.RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(validationDiag, fact.Validation) {
+	if f.Validation != nil && f.Validation.FailureDetailsIncomplete &&
+		!runtimecontract.RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(validationDiag, fact.Validation) &&
+		!(runtimecontract.RuntimeValidationDiagnosticIsProtectedInputContractViolation(validationDiag, fact.Validation) && f.Validation.SourceInputFailure == "" && !f.Validation.ChecksTruncated) {
 		return emptyFact, emptyOp, emptyReceipt, common.ErrConflict
 	}
 	diagnostic, err := runtimecontract.ProjectRuntimeSemanticExecutionDiagnostic(receipt.Feedback, f.OwnerModuleID)

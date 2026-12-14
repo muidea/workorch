@@ -774,6 +774,82 @@ func TestFailureInputReviewProtectedContractViolationDuplicateFingerprintDoesNot
 	}
 }
 
+func TestFailureInputReviewKnownFailureContractViolationLifecycle(t *testing.T) {
+	convergence, implPolicy := loadDefaultSoftwareDevDoDRepairConvergenceForTest(t)
+	newDiag := func() rc.ValidationFailureDiagnostic {
+		return rc.ValidationFailureDiagnostic{
+			SchemaVersion: rc.ValidationFailureDiagnosticSchemaVersion, Class: rc.ValidationDiagnosticContractViolation,
+			OwnerCode: "validation_native_source_identity_invalid", RecommendedEvidenceTargetType: rc.ValidationEvidenceTargetValidationInput,
+			Stage: "reviewed-cwi-behavior", Operation: rc.RuntimeBlockKindManagedValidationSession, CommandKind: "go", ExitCode: 1,
+			FailureLocations: []rc.RuntimeValidationFailureLocation{
+				{TargetRef: "input.go", Line: 1045, Message: "check native subprocess runner/child invocation contract (validation_native_source_identity_invalid)"},
+			},
+		}
+	}
+
+	t.Run("conflict_retires_binding_into_input_revision", func(t *testing.T) {
+		diag := newDiag()
+		repo, coordinator, e := validationMatrixFixture(t, convergence, implPolicy, &diag, false, true, true, false, false, false)
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := got.Aggregate
+		if a.SemanticPlanning.Phase != rc.RuntimeSemanticPlanningRequired || a.SemanticPlanning.FailureInputReview == nil {
+			t.Fatalf("expected FailureInputReview to open for KnownFailure contract violation, got phase=%s review=%v failure=%+v", a.SemanticPlanning.Phase, a.SemanticPlanning.FailureInputReview != nil, a.Facts.Failure)
+		}
+		// Reload roundtrip and duplicate delivery must be idempotent.
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reloaded RuntimeAggregate
+		if err := json.Unmarshal(raw, &reloaded); err != nil {
+			t.Fatal(err)
+		}
+		if err := reloaded.Validate(); err != nil {
+			t.Fatalf("reloaded KnownFailure contract violation aggregate invalid: %v", err)
+		}
+		dup, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil || dup.Aggregate.StateRevision != a.StateRevision {
+			t.Fatalf("duplicate KnownFailure contract-violation commit altered state: err=%v rev=%d want=%d", err, dup.Aggregate.StateRevision, a.StateRevision)
+		}
+
+		_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConflict)
+		if settled.Facts.Failure != nil || settled.Decision.Terminal != nil || settled.SemanticPlanning.Phase != rc.RuntimeSemanticPlanningRequired {
+			t.Fatalf("expected conflict settlement to retire binding for InputRevision, got phase=%s failure=%+v terminal=%+v", settled.SemanticPlanning.Phase, settled.Facts.Failure, settled.Decision.Terminal)
+		}
+		if len(settled.Facts.Coverage) == 0 || settled.Facts.Coverage[0].CurrentBindingRef != nil {
+			t.Fatalf("expected CWI binding retired after conflict: %+v", settled.Facts.Coverage)
+		}
+	})
+
+	t.Run("consistent_stays_fail_closed_and_suppresses_duplicate_fingerprint", func(t *testing.T) {
+		diag := newDiag()
+		repo, coordinator, e := validationMatrixFixture(t, convergence, implPolicy, &diag, false, true, true, false, false, false)
+		op := repo.aggregate.ActiveDispatch.Candidate.Validation.Operations[0].Operation
+		got, err := coordinator.commitEvidence(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, settled := runtimeSubmitFailureInputReportForTest(t, repo, rc.RuntimeValidationInputConsistent)
+		if settled.Decision.Terminal == nil || settled.Facts.Failure == nil || settled.Facts.Failure.Code != "validation_failure_repair_route_unavailable" {
+			t.Fatalf("expected fail-closed terminal on consistent contract violation, got failure=%+v terminal=%+v", settled.Facts.Failure, settled.Decision.Terminal)
+		}
+		recheck := settled.CloneRaw()
+		recheck.Decision.Terminal = nil
+		clonedFailure := got.Aggregate.Facts.Failure.Clone()
+		recheck.Facts.Failure = &clonedFailure
+		recheck.Facts.Repair.RepairAttempts = 0
+		recheck.Facts.Repair.NoProgressCount = 0
+		recheck.Facts.Repair.Exhausted = false
+		opened, openErr := openRuntimeFailureInputReview(&recheck, got.Aggregate.Facts.Evidence.Rejected[0], op)
+		if openErr != nil || opened || recheck.SemanticPlanning.FailureInputReview != nil {
+			t.Fatalf("consistent KnownFailure contract violation reopened on duplicate fingerprint: opened=%v err=%v", opened, openErr)
+		}
+	})
+}
+
 func TestFailureInputReviewPriorRevisionsAndCandidateAntiRevertGuard(t *testing.T) {
 	_, coordinator, evidence, _ := runtimeFailureInputReviewFixture(t, false)
 	got, commitErr := coordinator.commitEvidence(context.Background(), evidence)

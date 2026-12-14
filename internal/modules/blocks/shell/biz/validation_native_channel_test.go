@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
@@ -441,4 +442,247 @@ func TestNativeSourceChannelWorkspaceIsolation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeChannelSubtestGateUsesStructuralMaintenanceAndAllowsTopLevel(t *testing.T) {
+	recipe, r, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	checks, ok := shellValidationCheckAttestations(recipe, r)
+	if !ok || len(checks) == 0 {
+		t.Fatal("mapping")
+	}
+	target := shellValidationNativeCheckTargetRef(r, checks...)
+
+	t.Run("ast_cases", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+			want bool
+		}{
+			{
+				name: "direct_runner_in_t_run",
+				src: `package checks
+import ("os";"os/exec";"testing")
+func TestA(t *testing.T){
+	t.Run("sub", func(t *testing.T){
+		r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		_ = exec.Command(r, t.Name()).Run()
+	})
+}`,
+				want: true,
+			},
+			{
+				name: "direct_child_in_t_run",
+				src: `package checks
+import ("os";"testing")
+func TestA(t *testing.T){
+	t.Run("sub", func(t *testing.T){
+		if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") == t.Name() { return }
+	})
+}`,
+				want: true,
+			},
+			{
+				name: "helper_called_from_t_run",
+				src: `package checks
+import ("os";"os/exec";"testing")
+func runSubParent(t *testing.T){
+	t.Helper()
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		_ = exec.Command(r, t.Name()).Run()
+	}
+}
+func TestA(t *testing.T){
+	t.Run("sub", func(t *testing.T){
+		runSubParent(t)
+	})
+}`,
+				want: true,
+			},
+			{
+				name: "named_subtest_func_using_channel",
+				src: `package checks
+import ("os";"testing")
+func subBody(t *testing.T){
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() { t.Fatal("no") }
+}
+func TestA(t *testing.T){ t.Run("sub", subBody) }`,
+				want: true,
+			},
+			{
+				name: "top_level_runner_literal_with_slash",
+				src: `package checks
+import ("os";"os/exec";"testing")
+func TestA(t *testing.T){
+	r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+	_ = exec.Command(r, "TestA/sub").Run()
+}`,
+				want: true,
+			},
+			{
+				name: "top_level_runner_with_ordinary_t_run_subtests",
+				src: `package checks
+import ("os";"os/exec";"testing")
+func runParent(t *testing.T){
+	t.Helper()
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		if err := exec.Command(r, t.Name()).Run(); err != nil { t.Fatal(err) }
+		return
+	}
+}
+func TestA(t *testing.T){
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		runParent(t)
+		return
+	}
+	t.Run("ordinary_subtest", func(t *testing.T){
+		if err := exec.Command("go", "version").Run(); err != nil { t.Fatal(err) }
+	})
+}`,
+				want: false,
+			},
+			{
+				name: "deliverable_exec_without_native_channel",
+				src: `package checks
+import ("os/exec";"testing")
+func TestA(t *testing.T){
+	t.Run("sub", func(t *testing.T){
+		if err := exec.Command("./bin/app", "a/b").Run(); err != nil { t.Fatal(err) }
+	})
+}`,
+				want: false,
+			},
+			{
+				name: "closure_wrapped_t_run_calling_channel",
+				src: `package checks
+import ("os";"testing")
+func TestA(t *testing.T){
+	fn := func(sub *testing.T){
+		sub.Run("inner", func(inner *testing.T){
+			if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") == inner.Name() { return }
+		})
+	}
+	fn(t)
+}`,
+				want: true,
+			},
+			{
+				name: "receiver_method_t_run_calling_channel",
+				src: `package checks
+import ("os";"testing")
+type harness struct{}
+func (h *harness) run(t *testing.T){
+	t.Run("inner", func(sub *testing.T){
+		if os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER") != "" { sub.Fatal("bad") }
+	})
+}`,
+				want: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				file, err := parser.ParseFile(token.NewFileSet(), "input_test.go", tc.src, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := shellNativeChannelSubtestInvalidFile(file); got != tc.want {
+					t.Fatalf("shellNativeChannelSubtestInvalidFile() = %v, want %v", got, tc.want)
+				}
+				if gotMethod := shellProjectInputMethodCode("input_test.go", file); (gotMethod == "native_check_native_channel_subtest_invalid") != tc.want {
+					t.Fatalf("shellProjectInputMethodCode() = %q, want invalid=%v", gotMethod, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("cross_file_helper_and_structural_maintenance", func(t *testing.T) {
+		root := t.TempDir()
+		helperPath := filepath.Join(filepath.Dir(target), "helpers_test.go")
+		helperPath = filepath.ToSlash(helperPath)
+		writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
+		writeNativeStructureSource(t, root, helperPath, `package checks
+import ("os";"os/exec";"testing")
+func runSubParent(t *testing.T) {
+	t.Helper()
+	r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+	if err := exec.Command(r, t.Name()).Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+`)
+		var badBuf strings.Builder
+		badBuf.WriteString("package checks\nimport (\"os\";\"testing\")\n")
+		for i, c := range checks {
+			if i == 0 {
+				fmt.Fprintf(&badBuf, `func %s(t *testing.T) {
+	t.Run("bad_sub", func(t *testing.T) {
+		if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+			runSubParent(t)
+			return
+		}
+		if 1 != 2 { t.Fatal("fail") }
+	})
+}
+`, c.NativeCheckRef)
+			} else {
+				fmt.Fprintf(&badBuf, "func %s(t *testing.T) { if 1 != 1 { t.Fatal(\"fail\") } }\n", c.NativeCheckRef)
+			}
+		}
+		writeNativeStructureSource(t, root, target, badBuf.String())
+		refs := []string{"go.mod", helperPath, target}
+		inspection := inspectShellNativeValidationChecks(root, refs, checks)
+		if inspection.Code != "native_check_native_channel_subtest_invalid" || len(inspection.TargetRefs) != 1 || inspection.TargetRefs[0] != target {
+			t.Fatalf("unexpected subtest inspection: %+v", inspection)
+		}
+		maintenance := shellValidationInputMaintenance(root, refs, inspection, r, recipe, checks)
+		if maintenance == nil || maintenance.Validate(r, recipe.ID) != nil || len(maintenance.TargetRefs) != 1 || maintenance.TargetRefs[0] != target {
+			t.Fatalf("subtest channel violation did not enter protected structural maintenance: %+v", maintenance)
+		}
+		// Replacing with top-level-only channel + ordinary subtest passes cleanly.
+		var cleanBuf strings.Builder
+		cleanBuf.WriteString("package checks\nimport (\"os\";\"os/exec\";\"testing\")\n")
+		for i, c := range checks {
+			if i == 0 {
+				fmt.Fprintf(&cleanBuf, `func %s(t *testing.T) {
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		r := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		if err := exec.Command(r, t.Name()).Run(); err != nil { t.Fatal(err) }
+		return
+	}
+	t.Run("ok_sub", func(t *testing.T) {
+		if 1 != 1 { t.Fatal("fail") }
+	})
+}
+`, c.NativeCheckRef)
+			} else {
+				fmt.Fprintf(&cleanBuf, "func %s(t *testing.T) { if 1 != 1 { t.Fatal(\"fail\") } }\n", c.NativeCheckRef)
+			}
+		}
+		writeNativeStructureSource(t, root, target, cleanBuf.String())
+		writeNativeStructureSource(t, root, helperPath, "package checks\n")
+		if clean := inspectShellNativeValidationChecks(root, refs, checks); clean.Code != "" {
+			t.Fatalf("valid top-level native channel with ordinary subtest failed readiness: %+v", clean)
+		}
+
+		// Cross-file named subtest helper using aliased os import and nested t.Run must be flagged.
+		writeNativeStructureSource(t, root, helperPath, `package checks
+import (myos "os"; "testing")
+func crossFileSub(t *testing.T) {
+	t.Run("nested", func(sub *testing.T) {
+		if myos.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") == sub.Name() { return }
+	})
+}
+`)
+		writeNativeStructureSource(t, root, target, fmt.Sprintf(`package checks
+import ("testing")
+func %s(t *testing.T) {
+	t.Run("outer", crossFileSub)
+}
+`, checks[0].NativeCheckRef))
+		aliasedInspection := inspectShellNativeValidationChecks(root, refs, checks)
+		if aliasedInspection.Code != "native_check_native_channel_subtest_invalid" {
+			t.Fatalf("cross-file aliased os subtest not caught: %+v", aliasedInspection)
+		}
+	})
 }

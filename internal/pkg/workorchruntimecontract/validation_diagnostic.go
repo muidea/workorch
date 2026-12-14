@@ -273,7 +273,6 @@ func RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic *Va
 		d.InputAddition == (RuntimeValidationInputAddition{}) &&
 		!d.TimedOut &&
 		len(d.FailureLocations) > 0 &&
-		len(o.FailedChecks) == 0 &&
 		len(o.IncompleteChecks) > 0 &&
 		!o.OutputTruncated &&
 		!o.FailureDetailsTruncated

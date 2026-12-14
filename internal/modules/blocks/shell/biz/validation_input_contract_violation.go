@@ -15,12 +15,9 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func shellStage3InputContractViolationCode(code string) bool {
+func shellStage3NativeChannelInputContractCode(code string) bool {
 	switch strings.TrimSpace(code) {
-	case "validation_project_source_changed",
-		"validation_project_test_skipped",
-		"validation_project_test_empty",
-		"validation_native_source_identity_invalid",
+	case "validation_native_source_identity_invalid",
 		"validation_native_source_out_of_scope",
 		"validation_native_source_duplicate",
 		"validation_native_source_parent_directory_changed",
@@ -31,15 +28,71 @@ func shellStage3InputContractViolationCode(code string) bool {
 	}
 }
 
-func shellStage3InputContractViolationDiagnostic(request RuntimeCommandRequest, stage shellProjectStageFact, directory string) *runtimecontract.ValidationFailureDiagnostic {
-	code := strings.TrimSpace(stage.FailureCode)
-	if !shellStage3InputContractViolationCode(code) ||
-		stage.TimedOut || stage.CleanupFailed ||
-		!stage.Stdout.Complete || !stage.Stderr.Complete ||
-		stage.ExitCode != 0 || stage.KnownFailure {
+func shellStage3NativeExecutionsClean(stage shellProjectStageFact) bool {
+	for _, child := range stage.NativeExecutions {
+		if child.Identity.TimedOut || child.Identity.CleanupFailed || !child.Stdout.Complete || !child.Stderr.Complete {
+			return false
+		}
+	}
+	return true
+}
+
+func shellStage3InputContractViolationCode(code string) bool {
+	switch strings.TrimSpace(code) {
+	case "validation_project_source_changed",
+		"validation_project_test_skipped",
+		"validation_project_test_empty":
+		return true
+	default:
+		return shellStage3NativeChannelInputContractCode(code)
+	}
+}
+
+func shellStage3ContractViolationCode(stage shellProjectStageFact) string {
+	if !stage.Started || stage.TimedOut || stage.CleanupFailed || !stage.Stdout.Complete || !stage.Stderr.Complete {
+		return ""
+	}
+	if !stage.KnownFailure && stage.ExitCode == 0 {
+		code := strings.TrimSpace(stage.FailureCode)
+		if !shellStage3InputContractViolationCode(code) {
+			return ""
+		}
+		if code == "validation_project_source_changed" && len(stage.ChangedSourcePaths) == 0 {
+			return ""
+		}
+		if code == "validation_native_source_execution_incomplete" && !shellStage3NativeExecutionsClean(stage) {
+			return ""
+		}
+		return code
+	}
+	if nativeCode := strings.TrimSpace(stage.NativeSourceFailure); nativeCode != "" {
+		if !shellStage3NativeChannelInputContractCode(nativeCode) {
+			return ""
+		}
+		if nativeCode == "validation_native_source_execution_incomplete" && !shellStage3NativeExecutionsClean(stage) {
+			return ""
+		}
+		return nativeCode
+	}
+	if stage.SourceBefore != "" && stage.SourceBefore != stage.SourceAfter && len(stage.ChangedSourcePaths) > 0 {
+		return "validation_project_source_changed"
+	}
+	if len(stage.SkippedTests) > 0 {
+		return "validation_project_test_skipped"
+	}
+	return ""
+}
+
+func shellStage3InputContractViolationDiagnostic(request RuntimeCommandRequest, stage shellProjectStageFact, directory string, observations ...*runtimecontract.RuntimeValidationObservation) *runtimecontract.ValidationFailureDiagnostic {
+	var obs *runtimecontract.RuntimeValidationObservation
+	if len(observations) > 0 {
+		obs = observations[0]
+	}
+	if obs != nil && (obs.OutputTruncated || obs.FailureDetailsTruncated) {
 		return nil
 	}
-	if code == "validation_project_source_changed" && len(stage.ChangedSourcePaths) == 0 {
+	code := shellStage3ContractViolationCode(stage)
+	if code == "" {
 		return nil
 	}
 	isolatedPkg, scopeErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations)
@@ -58,6 +111,10 @@ func shellStage3InputContractViolationDiagnostic(request RuntimeCommandRequest, 
 		scanDir = directory
 	}
 	locations := scanShellStage3ContractViolationLocations(scanDir, isolatedPkg, primaryTarget, code, detailSummary, request.ValidationCheckAttestations)
+	if obs != nil && len(obs.CheckFailures) > 0 {
+		locations = append(locations, shellValidationTestFailureLocations(obs.CheckFailures)...)
+		locations = finalizeShellValidationFailureLocations(locations)
+	}
 	if len(locations) == 0 {
 		return nil
 	}

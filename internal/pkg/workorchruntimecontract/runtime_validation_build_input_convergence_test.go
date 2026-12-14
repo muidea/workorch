@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -590,7 +591,7 @@ func TestRuntimeValidationFailureFingerprintAndInputReviewForProtectedInputContr
 		"with_failed_checks": func() bool {
 			o := obs.Clone()
 			o.FailedChecks = []string{"check-1"}
-			return RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
+			return !RuntimeValidationDiagnosticIsProtectedInputContractViolation(&diag, &o)
 		},
 		"no_incomplete": func() bool {
 			o := obs.Clone()
@@ -717,6 +718,121 @@ func TestRuntimeValidationFailureFingerprintAndInputReviewForProtectedInputContr
 	emptyOwnerCode.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(emptyOwnerCode.Feedback)
 	if emptyOwnerCode.Validate() == nil {
 		t.Fatal("empty OwnerCode accepted for contract-violation review")
+	}
+
+	// Stage 3 protected-input contract violation co-occurring with KnownFailure
+	// (non-empty FailedChecks + CheckFailures) must remain eligible, carry a
+	// deterministic structural/comparison fingerprint covering FailedChecks and
+	// FailureLocations, align check/location sets across fact & feedback, and pass
+	// FailureInputReview.Validate() both with and without CheckFailures.
+	knownAssertionText := "native source runner failed: exit status 125"
+	knownDigest := sha256.Sum256([]byte(knownAssertionText))
+	knownHashHex := hex.EncodeToString(knownDigest[:])
+	knownObs := obs.Clone()
+	knownObs.FailedChecks = []string{"check-1"}
+	knownObs.FailureDetailProtocolRef = RuntimeValidationFailureDetailProtocol
+	knownObs.CheckFailures = []RuntimeValidationCheckFailure{{
+		CheckRef:       "check-1",
+		CaseRef:        "TestCheck/sub",
+		PackageRef:     "fixture/checks",
+		TargetRef:      "workorch_validation/project/abc/input_test.go",
+		Line:           1045,
+		DiagnosticHash: knownHashHex,
+		ComparisonHash: knownHashHex,
+		AssertionText:  knownAssertionText,
+	}}
+	if err := knownObs.ValidateFailureDetails(); err != nil {
+		t.Fatalf("knownObs fixture invalid: %v", err)
+	}
+	knownDiag := diag.Clone()
+	knownDiag.OwnerCode = "validation_native_source_identity_invalid"
+	knownDiag.ExitCode = 1
+	knownDiag.FailureLocations = []RuntimeValidationFailureLocation{
+		{TargetRef: "workorch_validation/project/abc/input_test.go", Line: 42, Message: "port=43210 elapsed=12ms"},
+	}
+	knownFact := fact
+	knownFact.FailureCode = "validation_project_stage_failed"
+	knownFact.Validation = &knownObs
+	if !RuntimeValidationDiagnosticIsProtectedInputContractViolation(&knownDiag, &knownObs) {
+		t.Fatal("contract-violation predicate rejected co-occurring KnownFailure")
+	}
+	knownFP := RuntimeValidationFailureFingerprintForDiagnostic(knownFact, &knownDiag, binding)
+	if knownFP == "" || knownFP == fp1 {
+		t.Fatalf("unexpected KnownFailure contract-violation fingerprint: %q (baseline=%q)", knownFP, fp1)
+	}
+	knownStructFP := RuntimeValidationFailureStructuralFingerprint(knownFact, &knownDiag, binding)
+	if knownStructFP == "" || knownStructFP == knownFP {
+		t.Fatalf("expected dedicated structural fingerprint, got %q (exact=%q)", knownStructFP, knownFP)
+	}
+	volatileDiag := knownDiag.Clone()
+	volatileDiag.FailureLocations = []RuntimeValidationFailureLocation{
+		{TargetRef: "workorch_validation/project/abc/input_test.go", Line: 42, Message: "port=43211 elapsed=98ms"},
+	}
+	if RuntimeValidationFailureFingerprintForDiagnostic(knownFact, &volatileDiag, binding) == knownFP {
+		t.Fatal("changing FailureLocations message did not alter comparison fingerprint")
+	}
+	if RuntimeValidationFailureStructuralFingerprint(knownFact, &volatileDiag, binding) != knownStructFP {
+		t.Fatal("volatile runtime FailureLocations message altered contract-violation structural fingerprint")
+	}
+	movedLineDiag := volatileDiag.Clone()
+	movedLineDiag.FailureLocations[0].Line = 99
+	if RuntimeValidationFailureStructuralFingerprint(knownFact, &movedLineDiag, binding) == knownStructFP {
+		t.Fatal("changing FailureLocations line did not alter structural fingerprint")
+	}
+	changedCodeDiag := volatileDiag.Clone()
+	changedCodeDiag.OwnerCode = "validation_project_source_changed"
+	if RuntimeValidationFailureStructuralFingerprint(knownFact, &changedCodeDiag, binding) == knownStructFP {
+		t.Fatal("changing OwnerCode did not alter structural fingerprint")
+	}
+	changedFailed := knownObs.Clone()
+	changedFailed.FailedChecks = []string{"check-1", "check-2"}
+	changedFailedFact := knownFact
+	changedFailedFact.Validation = &changedFailed
+	if RuntimeValidationFailureFingerprintForDiagnostic(changedFailedFact, &knownDiag, binding) == knownFP {
+		t.Fatal("changing FailedChecks did not alter contract-violation fingerprint")
+	}
+	if RuntimeValidationFailureStructuralFingerprint(changedFailedFact, &knownDiag, binding) == knownStructFP {
+		t.Fatal("changing FailedChecks did not alter structural fingerprint")
+	}
+
+	knownFb := fb
+	knownFbOrig := *fb.OriginalDiagnostic
+	knownFbOrig.OriginalCode = "validation_project_stage_failed"
+	knownFbOrig.ValidationDiagnostic = &knownDiag
+	knownFb.OriginalDiagnostic = &knownFbOrig
+	knownProjectedDiag, err := ProjectRuntimeSemanticExecutionDiagnostic(&knownFb, RuntimeModuleShell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knownReview := review.Clone()
+	knownReview.FailureFingerprint = knownFP
+	knownReview.Feedback.Diagnostic = knownProjectedDiag
+	knownReview.Feedback.Validation = ProjectRuntimeValidationExecutionFeedback(&knownObs)
+	if knownReview.Feedback.Validation == nil || knownReview.Feedback.Validation.FailureDetailsIncomplete {
+		t.Fatalf("expected complete projected validation feedback, got %+v", knownReview.Feedback.Validation)
+	}
+	knownReview.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(knownReview.Feedback)
+	if err := knownReview.Validate(); err != nil {
+		t.Fatalf("KnownFailure contract-violation FailureInputReview rejected: %v", err)
+	}
+	locFromFact := RuntimeValidationFailureCheckLocationSet(knownFact, &knownDiag)
+	locFromFeedback := RuntimeValidationFailureCheckLocationSetFromFeedback(knownReview.Feedback.Validation, knownReview.Feedback.Diagnostic)
+	if len(locFromFact) < 2 || !slices.Equal(locFromFact, locFromFeedback) {
+		t.Fatalf("check/location set mismatch between fact and feedback: fact=%v feedback=%v", locFromFact, locFromFeedback)
+	}
+	// Bare t.FailNow() with non-empty FailedChecks and empty CheckFailures must still validate.
+	knownNoDetails := knownReview.Clone()
+	knownNoDetails.Feedback.Validation.CheckFailures = nil
+	knownNoDetails.Feedback.Validation.FailureDetailsIncomplete = true
+	knownNoDetails.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(knownNoDetails.Feedback)
+	if err := knownNoDetails.Validate(); err != nil {
+		t.Fatalf("KnownFailure contract-violation FailureInputReview without CheckFailures rejected: %v", err)
+	}
+	withSourceInputFailure := knownNoDetails.Clone()
+	withSourceInputFailure.Feedback.Validation.SourceInputFailure = "validation_failure_input_snapshot_unavailable"
+	withSourceInputFailure.Feedback.Hash = StableRuntimeSemanticExecutionFeedbackHash(withSourceInputFailure.Feedback)
+	if withSourceInputFailure.Validate() == nil {
+		t.Fatal("contract-violation FailureInputReview with SourceInputFailure accepted")
 	}
 }
 

@@ -328,6 +328,34 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 		writeHashStrings(h, o.IncompleteChecks)
 		return hex.EncodeToString(h.Sum(nil))
 	}
+	if RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic, fact.Validation) {
+		if fact.Kind != EvidenceKindValidation || fact.Validation == nil {
+			return ""
+		}
+		o := fact.Validation.Normalized()
+		if o.RecipeID == "" || o.ObservationProtocolRef == "" || o.OutputTruncated {
+			return ""
+		}
+		coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
+		if len(coverageIDs) == 0 {
+			return ""
+		}
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-input-contract-violation-comparison/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		locations := make([]string, 0, len(d.FailureLocations))
+		for _, loc := range d.FailureLocations {
+			locations = append(locations, loc.TargetRef+"\x00"+strconv.Itoa(loc.Line)+"\x00"+loc.Message)
+		}
+		writeHashStrings(h, normalizeStrings(locations))
+		writeHashStrings(h, o.FailedChecks)
+		writeHashStrings(h, o.IncompleteChecks)
+		return hex.EncodeToString(h.Sum(nil))
+	}
 	if fingerprint := RuntimeValidationFailureFingerprint(fact, bindings...); fingerprint != "" {
 		return fingerprint
 	}
@@ -366,22 +394,6 @@ func RuntimeValidationFailureFingerprintForDiagnostic(fact EvidenceFact, diagnos
 			writeHashString(h, string(id))
 		}
 		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
-		writeHashStrings(h, o.IncompleteChecks)
-		return hex.EncodeToString(h.Sum(nil))
-	}
-	if RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic, fact.Validation) {
-		d := diagnostic.Normalized()
-		h := sha256.New()
-		writeHashString(h, "validation-input-contract-violation-comparison/v1")
-		for _, id := range coverageIDs {
-			writeHashString(h, string(id))
-		}
-		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
-		locations := make([]string, 0, len(d.FailureLocations))
-		for _, loc := range d.FailureLocations {
-			locations = append(locations, loc.TargetRef+"\x00"+strconv.Itoa(loc.Line)+"\x00"+loc.Message)
-		}
-		writeHashStrings(h, normalizeStrings(locations))
 		writeHashStrings(h, o.IncompleteChecks)
 		return hex.EncodeToString(h.Sum(nil))
 	}
@@ -429,7 +441,9 @@ func RuntimeValidationFailureCheckLocationSet(fact EvidenceFact, diagnostic *Val
 	if diagnostic != nil {
 		failureLocations = diagnostic.FailureLocations
 	}
-	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations, RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation))
+	includeFailureLocations := RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation) ||
+		RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic, fact.Validation)
+	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations, includeFailureLocations)
 }
 
 // RuntimeValidationFailureCheckLocationSetFromFeedback returns the canonical
@@ -444,6 +458,9 @@ func RuntimeValidationFailureCheckLocationSetFromFeedback(validation *RuntimeVal
 	var failureLocations []RuntimeValidationFailureLocation
 	if diagnostic != nil && diagnostic.ValidationDiagnostic != nil {
 		failureLocations = diagnostic.ValidationDiagnostic.FailureLocations
+		if diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticContractViolation {
+			includeFailureLocations = true
+		}
 	}
 	return canonicalValidationCheckLocationKeys(checkFailures, failureLocations, includeFailureLocations)
 }
@@ -455,6 +472,34 @@ func RuntimeValidationFailureCheckLocationSetFromFeedback(validation *RuntimeVal
 func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic *ValidationFailureDiagnostic, bindings ...CoverageEvidenceBinding) string {
 	if RuntimeValidationDiagnosticIsProtectedInputAssertionCapacityExceeded(diagnostic, fact.Validation) {
 		return RuntimeValidationFailureFingerprintForDiagnostic(fact, diagnostic, bindings...)
+	}
+	if RuntimeValidationDiagnosticIsProtectedInputContractViolation(diagnostic, fact.Validation) {
+		if fact.Kind != EvidenceKindValidation || fact.Validation == nil {
+			return ""
+		}
+		o := fact.Validation.Normalized()
+		if o.RecipeID == "" || o.ObservationProtocolRef == "" || o.OutputTruncated {
+			return ""
+		}
+		coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
+		if len(coverageIDs) == 0 {
+			return ""
+		}
+		d := diagnostic.Normalized()
+		h := sha256.New()
+		writeHashString(h, "validation-input-contract-violation-structural/v1")
+		for _, id := range coverageIDs {
+			writeHashString(h, string(id))
+		}
+		writeHashStrings(h, []string{string(fact.FailureClass), fact.FailureCode, o.RecipeID, o.ObservationProtocolRef, d.Stage, d.Class, d.OwnerCode})
+		locations := make([]string, 0, len(d.FailureLocations))
+		for _, loc := range d.FailureLocations {
+			locations = append(locations, strings.TrimSpace(loc.TargetRef)+"\x00"+strconv.Itoa(loc.Line))
+		}
+		writeHashStrings(h, normalizeStrings(locations))
+		writeHashStrings(h, normalizeStrings(o.FailedChecks))
+		writeHashStrings(h, normalizeStrings(o.IncompleteChecks))
+		return hex.EncodeToString(h.Sum(nil))
 	}
 	coverageIDs := runtimeValidationFailureCoverageIDs(fact, bindings)
 	if fact.Kind == EvidenceKindValidation && fact.Validation != nil && len(coverageIDs) > 0 {

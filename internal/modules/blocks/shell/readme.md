@@ -336,10 +336,15 @@ Shell 通过同一固定阶段与 native-selector compiler 发布 `InputReview.E
 受控验证均以 `GOFLAGS=-trimpath`、`GOWORK=off` 在测试包目录（cwd）下运行；`workorch_validation/` 下输入须通过 `os.Getwd()` 向上定位 `go.mod`，构建与临时产物须写进 `t.TempDir()`（禁止向隔离工作区写入构建产物以免 `source drift`）。仅当前 CWI 隔离包下 `workorch_validation/` 文件参与 `OwnerInputRevision` 结构维护（若直接调用 `runtime.Caller` 或 `runtime.CallersFrames` 返回 `native_check_trimpath_caller_path`，或调用 `os.Executable` 返回 `native_check_unmanaged_self_execution`），不误伤项目自有可写交付 `*_test.go`；其它 CWI 或孤立 `workorch_validation/` harness 保持隔离。
 
 原生测试需要独立子执行时，当前生成与完整来源评审统一声明 owner source channel 方法。
-同包 helper 在 `WORKORCH_NATIVE_SOURCE_CHILD == t.Name()` 时执行完整原断言；否则以 `t.Parallel()`
+普通进程内测试与通过 `exec.Command` 启动交付命令/二进制且自行捕获输出的检查均不需要
+`WORKORCH_NATIVE_SOURCE_RUNNER`；仅当需要重入并隔离顶层 `func Test*(t *testing.T)` 到子测试进程时使用。
+同包 helper 在顶层 `Test*` 内（严禁在 `t.Run(...)` 子测试内调用或传入含 `/` 的名称）判断
+`WORKORCH_NATIVE_SOURCE_CHILD == t.Name()` 时执行完整原断言；否则以 `t.Parallel()`
 及继承环境的 `exec.Command(WORKORCH_NATIVE_SOURCE_RUNNER, t.Name()).Run()` 请求执行，并将非零状态报告给
 `testing.T`。不得回放子测试 stdout/stderr。直接 `os.Executable`（含导入别名）在结构观察中返回
-`native_check_unmanaged_self_execution`，沿既有精确受保护输入维护取得新输入与独立评审，不由开发代理改写 live 输入。
+`native_check_unmanaged_self_execution`，在 `t.Run` 子测试内或跨文件辅助函数中调用
+`WORKORCH_NATIVE_SOURCE_RUNNER` / `WORKORCH_NATIVE_SOURCE_CHILD`（或传入含 `/` 的子测试名）返回
+`native_check_native_channel_subtest_invalid`，两者均沿既有精确受保护输入维护取得新输入与独立评审，不由开发代理改写 live 输入。
 原 in-process 方法仍可使用；multi-failure 的所有 JSON 测试阶段声明并准备来源通道，允许邻接既有测试使用；其它 adapter 仍按其封存方法准备。通道存在本身不证明任意来源实际执行。
 
 通道属于原 managed session 内部，不新增 dispatch、执行权限或 Runtime authority。
@@ -358,7 +363,12 @@ client 仅可提交 native 名，不能提交 binary、package、argv、环境�
 全部 child 共用原期限和单流16MiB/执行64MiB预算，取消时终止 process group、完整 join 后再发布。
 
 `RuntimeValidationExecutionStage.NativeExecutions` 只携带 owner 事实及受限原文引用；`NativeSourceFailure`
-精确保留拒绝，不等于原失败未知。子原文按原 stage 加 `/native/<sourceRef>` 进入同一 raw store/query 边界，
+精确保留拒绝，不等于原失败未知。Stage 3（`reviewed-cwi-behavior` / `reviewed-cwi-execution`）若同时发生
+测试已知失败（`KnownFailure`）与确定性受保护输入契约违约（受保护输入内的通道身份/范围/重复/目录/可归因不完整、
+写只读工作区或 `t.Skip`），仍保留真实已知失败、`ExitCode`、原始流与 `CheckFailures`，并将 `ValidationFailureDiagnostic`
+标为 `validation_contract_violation`（`RecommendedEvidenceTargetType=validation_input`）走 `FailureInputReview`；
+父进程替换、peer 异常、可执行文件校验失败或原始输出截断/超容量等安全与宿主边界严格维持 fail-closed。
+子原文按原 stage 加 `/native/<sourceRef>` 进入同一 raw store/query 边界，
 沿原 receipt hash、executionKey/fence、Workspace/Run 和 bytes/SHA256 读取；保存失败撤销归因资格，已保存历史仍可读取。
 `validation_native_channel_test.go` 覆盖三个实际并行子进程、相同正文、分块 stderr、乱序、单源复现、替换父进程、
 重复/伪造来源、容量、取消及 Workspace 隔离；组合 owner 主线覆盖输入维护、不同失败、fresh all-of、assessment 和三 ACK。

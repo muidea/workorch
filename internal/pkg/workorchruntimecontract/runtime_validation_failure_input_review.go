@@ -61,7 +61,16 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 		len(f.Validation.FailedChecks) > 0 &&
 		f.Validation.FailureDetailsIncomplete &&
 		!f.Validation.ChecksTruncated
-	if f.Validation.FailureDetailsIncomplete && !isAssertionCapacityExceededDiagnostic {
+	isContractViolationDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
+		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticContractViolation &&
+		f.Diagnostic.ValidationDiagnostic.Unavailability == "" &&
+		f.Diagnostic.ValidationDiagnostic.OwnerCode != "" &&
+		len(f.Diagnostic.ValidationDiagnostic.FailureLocations) > 0 &&
+		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
+		len(f.Validation.IncompleteChecks) > 0 &&
+		f.Validation.SourceInputFailure == "" &&
+		!f.Validation.ChecksTruncated
+	if f.Validation.FailureDetailsIncomplete && !isAssertionCapacityExceededDiagnostic && !isContractViolationDiagnostic {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
 	isBuildInputDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
@@ -73,17 +82,10 @@ func (s RuntimeValidationFailureInputReview) Validate() error {
 		f.Diagnostic.ValidationDiagnostic.Unavailability == ValidationDiagnosticBehaviorUnobserved &&
 		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
 		len(f.Validation.IncompleteChecks) > 0
-	isContractViolationDiagnostic := f.Diagnostic.ValidationDiagnostic != nil &&
-		f.Diagnostic.ValidationDiagnostic.Class == ValidationDiagnosticContractViolation &&
-		f.Diagnostic.ValidationDiagnostic.Unavailability == "" &&
-		f.Diagnostic.ValidationDiagnostic.OwnerCode != "" &&
-		len(f.Diagnostic.ValidationDiagnostic.FailureLocations) > 0 &&
-		!f.Diagnostic.ValidationDiagnostic.TimedOut &&
-		len(f.Validation.IncompleteChecks) > 0
 	if len(f.Validation.FailedChecks) == 0 && !isBuildInputDiagnostic && !isUnobservedSupplementDiagnostic && !isContractViolationDiagnostic {
 		return fmt.Errorf("failure input review requires complete source-bound native diagnostics")
 	}
-	if !isAssertionCapacityExceededDiagnostic {
+	if !isAssertionCapacityExceededDiagnostic && !isContractViolationDiagnostic {
 		for _, check := range f.Validation.FailedChecks {
 			found := false
 			for _, detail := range f.Validation.CheckFailures {

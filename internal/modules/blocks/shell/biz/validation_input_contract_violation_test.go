@@ -302,13 +302,51 @@ func %s(t *testing.T) {
 		t.Fatalf("missing line-6 os.Exit (%v) or line-8 syscall.Exit (%v) in %+v", foundOSExitLoc, foundSyscallExitLoc, exitDiag.FailureLocations)
 	}
 
-	// Host/infra/truncation/timeout/sourceErr conditions must remain nil (fail-closed).
+	// Clean non-contract-violation and host/infra/truncation/timeout/sourceErr conditions must remain nil (fail-closed).
 	for name, mutate := range map[string]func(*shellProjectStageFact){
-		"timed_out":                 func(s *shellProjectStageFact) { s.TimedOut = true },
-		"stdout_incomplete":         func(s *shellProjectStageFact) { s.Stdout.Complete = false },
-		"stderr_incomplete":         func(s *shellProjectStageFact) { s.Stderr.Complete = false },
-		"cleanup_failed":            func(s *shellProjectStageFact) { s.CleanupFailed = true },
-		"known_failure":             func(s *shellProjectStageFact) { s.KnownFailure = true; s.ExitCode = 1 },
+		"timed_out":         func(s *shellProjectStageFact) { s.TimedOut = true },
+		"stdout_incomplete": func(s *shellProjectStageFact) { s.Stdout.Complete = false },
+		"stderr_incomplete": func(s *shellProjectStageFact) { s.Stderr.Complete = false },
+		"cleanup_failed":    func(s *shellProjectStageFact) { s.CleanupFailed = true },
+		"pure_known_failure": func(s *shellProjectStageFact) {
+			s.KnownFailure = true
+			s.ExitCode = 1
+			s.FailureCode = "validation_project_stage_failed"
+			s.ChangedSourcePaths = nil
+		},
+		"known_failure_parent_invalid": func(s *shellProjectStageFact) {
+			s.KnownFailure = true
+			s.ExitCode = 1
+			s.FailureCode = "validation_project_stage_failed"
+			s.NativeSourceFailure = "validation_native_source_parent_invalid"
+			s.ChangedSourcePaths = nil
+		},
+		"known_failure_peer_invalid": func(s *shellProjectStageFact) {
+			s.KnownFailure = true
+			s.ExitCode = 1
+			s.FailureCode = "validation_project_stage_failed"
+			s.NativeSourceFailure = "validation_native_source_peer_invalid"
+			s.ChangedSourcePaths = nil
+		},
+		"known_failure_raw_capacity": func(s *shellProjectStageFact) {
+			s.KnownFailure = true
+			s.ExitCode = 1
+			s.FailureCode = "validation_project_stage_failed"
+			s.NativeSourceFailure = "validation_native_source_raw_capacity_exceeded"
+			s.ChangedSourcePaths = nil
+		},
+		"known_failure_exec_child_timeout": func(s *shellProjectStageFact) {
+			s.KnownFailure = true
+			s.ExitCode = 1
+			s.FailureCode = "validation_project_stage_failed"
+			s.NativeSourceFailure = "validation_native_source_execution_incomplete"
+			s.ChangedSourcePaths = nil
+			s.NativeExecutions = []shellNativeExecutionFact{{
+				Identity: rc.RuntimeValidationNativeExecution{TimedOut: true},
+				Stdout:   shellProjectRawFact{Complete: true},
+				Stderr:   shellProjectRawFact{Complete: true},
+			}}
+		},
 		"empty_diff":                func(s *shellProjectStageFact) { s.ChangedSourcePaths = nil },
 		"infra_capacity":            func(s *shellProjectStageFact) { s.FailureCode = "validation_native_source_raw_capacity_exceeded" },
 		"timeout_code":              func(s *shellProjectStageFact) { s.FailureCode = "validation_project_timeout" },
@@ -320,5 +358,211 @@ func %s(t *testing.T) {
 			t.Fatalf("fail-closed case %q unexpectedly produced diagnostic: %+v", name, got)
 		}
 	}
+
+	// FailureDetailsTruncated must also stay fail-closed.
+	truncatedObs := &rc.RuntimeValidationObservation{FailureDetailsTruncated: true}
+	knownSourceStage := baseStage
+	knownSourceStage.KnownFailure = true
+	knownSourceStage.ExitCode = 1
+	knownSourceStage.FailureCode = "validation_project_stage_failed"
+	knownSourceStage.SourceBefore = "before-hash"
+	knownSourceStage.SourceAfter = "after-hash"
+	if got := shellStage3InputContractViolationDiagnostic(request, knownSourceStage, dir, truncatedObs); got != nil {
+		t.Fatalf("FailureDetailsTruncated unexpectedly produced diagnostic: %+v", got)
+	}
+	if got := shellStage3InputContractViolationDiagnostic(request, knownSourceStage, dir); got == nil || got.OwnerCode != "validation_project_source_changed" || got.ExitCode != 1 {
+		t.Fatalf("KnownFailure + ChangedSourcePaths lost contract violation: %+v", got)
+	}
 	_ = requirement
+}
+
+func TestShellStage3KnownFailureWithProtectedInputContractViolations(t *testing.T) {
+	files := map[string]string{
+		"go.mod":                 "module fixture\ngo 1.26\n",
+		"delivery/value.go":      "package delivery\nfunc Value() int { return 3 }\n",
+		"delivery/value_test.go": "package delivery\nimport \"testing\"\nfunc TestDeliverableValue(t *testing.T){ if Value() != 3 { t.Fatal(\"unexpected\") } }\n",
+	}
+
+	t.Run("subtest_native_channel_identity_invalid_with_co_occurring_assertion_failure", func(t *testing.T) {
+		request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", func(nativeRef string) string {
+			return fmt.Sprintf(`package checks
+import (
+	"os"
+	"os/exec"
+	"testing"
+	delivery "fixture/delivery"
+)
+func %s(t *testing.T) {
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		if delivery.Value() != 4 {
+			t.Errorf("delivery value=%%d want 4", delivery.Value())
+		}
+		runner := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		subTarget := t.Name() + "/sub"
+		if err := exec.Command(runner, subTarget).Run(); err != nil {
+			t.Fatalf("native source runner failed: %%v", err)
+		}
+		return
+	}
+	if delivery.Value() != 4 {
+		t.Fatal("child fail")
+	}
+}
+`, nativeRef)
+		})
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-known-failure-native-identity",
+		})
+		if err == nil {
+			t.Fatal("expected Stage 3 subtest runner misuse + failure to reject")
+		}
+		diag := execution.Result.ValidationFailureDiagnostic
+		if diag == nil || diag.Class != rc.ValidationDiagnosticContractViolation ||
+			diag.OwnerCode != "validation_native_source_identity_invalid" ||
+			diag.RecommendedEvidenceTargetType != rc.ValidationEvidenceTargetValidationInput ||
+			diag.ExitCode != 1 {
+			t.Fatalf("unexpected Stage 3 co-occurring native channel diagnostic: %+v (failureCode=%q msg=%q)", diag, execution.Result.FailureCode, execution.Result.FailureMessage)
+		}
+		if diag.Unavailability != "" {
+			t.Fatalf("expected empty Unavailability on ContractViolation, got %q", diag.Unavailability)
+		}
+		if execution.Result.FailureCode != "validation_project_stage_failed" || execution.Result.EvidenceQuality != string(common.EvidenceQualityInvalid) {
+			t.Fatalf("expected original validation_project_stage_failed + invalid quality preserved, got code=%q quality=%q", execution.Result.FailureCode, execution.Result.EvidenceQuality)
+		}
+		obs := execution.Result.ValidationObservation
+		if obs == nil || obs.ProofClass != "" || len(obs.FailedChecks) == 0 || len(obs.IncompleteChecks) == 0 || len(obs.CheckFailures) < 2 {
+			t.Fatalf("expected original FailedChecks, CheckFailures, IncompleteChecks and zero ProofClass preserved, got: %+v", obs)
+		}
+		if !rc.RuntimeValidationDiagnosticIsProtectedInputContractViolation(diag, obs) {
+			t.Fatalf("co-occurring KnownFailure contract violation did not satisfy RuntimeValidationDiagnosticIsProtectedInputContractViolation: diag=%+v obs=%+v", diag, obs)
+		}
+		if len(diag.FailureLocations) < 2 {
+			t.Fatalf("expected both AST and runtime FailureLocations, got: %+v", diag.FailureLocations)
+		}
+	})
+
+	t.Run("known_failure_with_source_changed_and_skipped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			bodyFn   func(nativeRef string) string
+			wantCode string
+		}{
+			{
+				name: "source_changed",
+				bodyFn: func(nativeRef string) string {
+					return fmt.Sprintf(`package checks
+import ("os"; "testing"; delivery "fixture/delivery")
+func %s(t *testing.T) {
+	_ = os.WriteFile("dirty.txt", []byte("dirty"), 0o600)
+	if delivery.Value() != 4 { t.Fatal("real failure") }
+}
+`, nativeRef)
+				},
+				wantCode: "validation_project_source_changed",
+			},
+			{
+				name: "test_skipped",
+				bodyFn: func(nativeRef string) string {
+					return fmt.Sprintf(`package checks
+import ("testing"; delivery "fixture/delivery")
+func %s(t *testing.T) {
+	t.Run("failed_sub", func(t *testing.T) {
+		if delivery.Value() != 4 { t.Fatal("real failure") }
+	})
+	t.Run("skipped_sub", func(t *testing.T) {
+		t.Skip("skipped subtest")
+	})
+}
+`, nativeRef)
+				},
+				wantCode: "validation_project_test_skipped",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", tc.bodyFn)
+				execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+					WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-known-" + tc.name,
+				})
+				if err == nil {
+					t.Fatal("expected rejection")
+				}
+				diag := execution.Result.ValidationFailureDiagnostic
+				if diag == nil || diag.Class != rc.ValidationDiagnosticContractViolation || diag.OwnerCode != tc.wantCode || diag.ExitCode != 1 {
+					t.Fatalf("unexpected diagnostic for %s: %+v", tc.name, diag)
+				}
+				if !rc.RuntimeValidationDiagnosticIsProtectedInputContractViolation(diag, execution.Result.ValidationObservation) {
+					t.Fatalf("%s did not satisfy RuntimeValidationDiagnosticIsProtectedInputContractViolation", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("native_identity_invalid_with_assertion_overflow_stays_fail_closed", func(t *testing.T) {
+		request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", func(nativeRef string) string {
+			return fmt.Sprintf(`package checks
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+func %s(t *testing.T) {
+	if os.Getenv("WORKORCH_NATIVE_SOURCE_CHILD") != t.Name() {
+		t.Errorf("oversized failure: %%s", strings.Repeat("x", 17000))
+		runner := os.Getenv("WORKORCH_NATIVE_SOURCE_RUNNER")
+		subTarget := t.Name() + "/sub"
+		if err := exec.Command(runner, subTarget).Run(); err != nil {
+			t.Fatalf("native source runner failed: %%v", err)
+		}
+		return
+	}
+}
+`, nativeRef)
+		})
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-native-identity-overflow-fail-closed",
+		})
+		if err == nil {
+			t.Fatal("expected rejection")
+		}
+		diag := execution.Result.ValidationFailureDiagnostic
+		obs := execution.Result.ValidationObservation
+		if diag == nil || diag.Class == rc.ValidationDiagnosticContractViolation || obs == nil || !obs.FailureDetailsTruncated {
+			t.Fatalf("co-occurring >16KiB assertion overflow escaped fail-closed guard: diag=%+v obs=%+v", diag, obs)
+		}
+	})
+
+	t.Run("attachShellValidationCheckFailures_keeps_FailureDetailsTruncated_and_tracks_assertionDetailsTruncated", func(t *testing.T) {
+		cleanOut := RuntimeCommandResult{
+			ValidationObservation: &rc.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
+			goTestJSONFacts: &shellGoTestJSONFacts{
+				NativeSourceIssue: &shellFailureDetailIssue{code: "validation_native_source_identity_invalid", reason: "identity invalid"},
+				CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
+			},
+		}
+		attachShellValidationCheckFailures(&cleanOut, RuntimeCommandRequest{})
+		if !cleanOut.ValidationObservation.FailureDetailsTruncated || cleanOut.assertionDetailsTruncated {
+			t.Fatalf("expected FailureDetailsTruncated=true and assertionDetailsTruncated=false without assertion overflow, got obs=%v assert=%v",
+				cleanOut.ValidationObservation.FailureDetailsTruncated, cleanOut.assertionDetailsTruncated)
+		}
+
+		overflowOut := RuntimeCommandResult{
+			ValidationObservation: &rc.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
+			goTestJSONFacts: &shellGoTestJSONFacts{
+				NativeSourceIssue: &shellFailureDetailIssue{code: "validation_native_source_identity_invalid", reason: "identity invalid"},
+				CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
+				DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+					Package: "workorch_validation/checkpkg",
+					Test:    "TestCheckA",
+					Action:  "output",
+					Output:  "    input_test.go:10: oversized\n        " + strings.Repeat("x", 17000) + "\n",
+				}},
+			},
+		}
+		attachShellValidationCheckFailures(&overflowOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"workorch_validation/checkpkg/input_test.go"}})
+		if !overflowOut.ValidationObservation.FailureDetailsTruncated || !overflowOut.assertionDetailsTruncated {
+			t.Fatalf("expected both FailureDetailsTruncated=true and assertionDetailsTruncated=true on overflow, got obs=%v assert=%v",
+				overflowOut.ValidationObservation.FailureDetailsTruncated, overflowOut.assertionDetailsTruncated)
+		}
+	})
 }

@@ -463,12 +463,15 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		if !spec.RequireTests && fact.FailureCode == "validation_project_test_empty" && fact.Tests == 0 && fact.PassedTests == 0 {
 			fact.FailureCode = ""
 		}
-		if fact.FailureCode == "validation_project_test_skipped" {
+		if fact.Stdout.Complete {
 			fact.SkippedTests = shellProjectJSONSkippedTests(fact.Stdout.Raw, 16)
 		}
 		fact.KnownFailure = fact.KnownFailure || jsonFailed
 	} else {
 		fact.TerminalComplete = fact.Started && cmd.ProcessState != nil
+	}
+	if sourceErr == nil && fact.SourceBefore != "" && fact.SourceBefore != fact.SourceAfter {
+		fact.ChangedSourcePaths = shellProjectChangedSourcePaths(beforeMembers, afterMembers, 16)
 	}
 	switch {
 	case fact.TimedOut:
@@ -485,9 +488,6 @@ func runShellProjectStageWithBudget(ctx context.Context, directory string, env [
 		fact.FailureCode = "validation_project_output_incomplete"
 	case sourceErr != nil || fact.SourceBefore != fact.SourceAfter:
 		fact.FailureCode = "validation_project_source_changed"
-		if sourceErr == nil {
-			fact.ChangedSourcePaths = shellProjectChangedSourcePaths(beforeMembers, afterMembers, 16)
-		}
 	}
 	if err == nil && fact.FailureCode != "" {
 		err = fmt.Errorf("复合验证阶段 %s 拒绝：%s", fact.ID, fact.FailureCode)

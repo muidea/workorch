@@ -22,6 +22,7 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 		return
 	}
 	output.validationFailureDetailIssue = nil
+	output.assertionDetailsTruncated = false
 	observation := output.ValidationObservation.Clone()
 	observation.CheckFailures = nil
 	observation.FailureDetailsTruncated = false
@@ -58,6 +59,7 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 		return !ok || observationLines[target][line]
 	})
 	output.validationFailureDetailIssue = issue
+	output.assertionDetailsTruncated = incomplete
 	observation.FailureDetailsTruncated = incomplete
 	if sourceIssue := output.goTestJSONFacts.NativeSourceIssue; sourceIssue != nil {
 		copied := *sourceIssue
@@ -122,6 +124,7 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 		probe := runtimecontract.RuntimeValidationObservation{FailedChecks: []string{check}, CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{detail}, FailureDetailProtocolRef: observation.FailureDetailProtocolRef}
 		if probe.ValidateFailureDetails() != nil {
 			observation.FailureDetailsTruncated = true
+			output.assertionDetailsTruncated = true
 			if output.validationFailureDetailIssue == nil {
 				output.validationFailureDetailIssue = &shellFailureDetailIssue{code: "validation_failure_assertion_invalid", reason: "source-bound assertion violates the current diagnostic contract"}
 			} else if output.validationFailureDetailIssue.capacity {
@@ -136,6 +139,7 @@ func attachShellValidationCheckFailures(output *RuntimeCommandResult, request Ru
 		detailCount++
 		if len(observation.CheckFailures) == runtimecontract.RuntimeValidationFailureDetailLimit || assertionBytes+len(detail.AssertionText) > runtimecontract.RuntimeValidationAssertionsMaxBytes {
 			observation.FailureDetailsTruncated = true
+			output.assertionDetailsTruncated = true
 			if output.validationFailureDetailIssue == nil {
 				if len(observation.CheckFailures) == runtimecontract.RuntimeValidationFailureDetailLimit {
 					output.validationFailureDetailIssue = &shellFailureDetailIssue{code: "validation_failure_assertion_count_exceeded", reason: fmt.Sprintf("native failure detail count exceeds limit=%d", runtimecontract.RuntimeValidationFailureDetailLimit), capacity: true}

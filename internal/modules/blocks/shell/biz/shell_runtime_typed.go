@@ -95,6 +95,7 @@ type RuntimeCommandResult struct {
 	// same tool output. It never crosses the Shell owner boundary.
 	goTestJSONFacts              *shellGoTestJSONFacts
 	validationFailureDetailIssue *shellFailureDetailIssue
+	assertionDetailsTruncated    bool
 	// v2 behavior-observation candidates are independent of assertion locations.
 	// They never authorize repair without the existing File-owner confirmation.
 	workspaceBehaviorTargetRefs        []string
