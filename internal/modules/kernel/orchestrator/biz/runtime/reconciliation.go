@@ -240,9 +240,10 @@ func reconcileCoverage(
 		// and remains satisfied when every exact owner observation still holds,
 		// including a workspace_full generation. Fresh restart predecessor credit
 		// is rejected when the new aggregate is formed, not repaired here.
-		if comparison.AllOwnersSatisfied && item.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+		reconcilable := item.State == runtimecontract.RuntimeCoverageItemStateSatisfied || isActiveCarryoverHistoricalBehaviorItem(item)
+		if comparison.AllOwnersSatisfied && reconcilable {
 			disposition = runtimecontract.RuntimeCWIReconciliationDispositionRetain
-		} else if item.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+		} else if reconcilable {
 			disposition = runtimecontract.RuntimeCWIReconciliationDispositionReopen
 		}
 		results = append(results, runtimecontract.RuntimeCWIReconciliationResult{

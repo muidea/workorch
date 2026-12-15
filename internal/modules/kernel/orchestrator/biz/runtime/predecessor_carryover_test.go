@@ -875,5 +875,284 @@ func TestRuntimePredecessorCarryoverMatrix(t *testing.T) {
 		if p := runtimeCoverageByID(res3.Aggregate.Facts.Coverage)["history"].PredecessorCarryover; p == nil || p.OriginRunID != "run-1" || p.HistoricalAcceptance == nil {
 			t.Fatalf("chained historical handoff lost OriginRunID or HistoricalAcceptance: %+v", p)
 		}
+
+		// Sub-case A (C1): SM-3 prospective grounding/selector attributes on predFocus must be preserved
+		// even when currAgg starts with an unsealed currFocus (RequireTargetGrounding=false).
+		prospectivePred := predAgg.CloneRaw()
+		for i := range prospectivePred.Facts.CompletedFocuses {
+			f := &prospectivePred.Facts.CompletedFocuses[i]
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				f.RequireTargetGrounding = true
+				f.TargetRefs = nil
+				f.TargetSelectorRef = "workspace-relative-new-file-target"
+				f.TargetSelectorOwnerRef = runtimecontract.RuntimeModuleFile
+				f.TargetSelectorSubjectRef = "workspace_deliverable"
+				f.ProspectiveTargetAllOfConstraintRefs = []string{"new-target-requires-owner-selector", "workspace-relative-path"}
+				f.ProspectiveTargetRefs = []string{"file_history.go"}
+				f.CoverageEvidenceBindings[0].TargetRefs = nil
+				f.CoverageEvidenceBindings[0].TargetSelectorRef = f.TargetSelectorRef
+				f.CoverageEvidenceBindings[0].TargetSelectorOwnerRef = f.TargetSelectorOwnerRef
+				f.CoverageEvidenceBindings[0].TargetSelectorSubjectRef = f.TargetSelectorSubjectRef
+				f.CoverageEvidenceBindings[0].ProspectiveTargetAllOfConstraintRefs = append([]string(nil), f.ProspectiveTargetAllOfConstraintRefs...)
+				f.CoverageEvidenceBindings[0].ProspectiveTargetRefs = append([]string(nil), f.ProspectiveTargetRefs...)
+				f.CoverageEvidenceBindings[0].Hash = runtimecontract.StableCoverageEvidenceBindingHash(f.CoverageEvidenceBindings[0])
+				newRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(f.CoverageEvidenceBindings[0], histRef.SemanticManifestHash)
+				for j := range prospectivePred.Facts.Coverage {
+					if prospectivePred.Facts.Coverage[j].ID == "history" {
+						prospectivePred.Facts.Coverage[j].CurrentBindingRef = &newRef
+						prospectivePred.Facts.Coverage[j].BindingLineage = []runtimecontract.RuntimeCWIBindingRef{newRef}
+						prospectivePred.Facts.Coverage[j].HistoricalBehavior.BindingRef = newRef
+					}
+				}
+				*f = f.Normalized()
+				break
+			}
+		}
+		prospectiveCurr := testCarryoverAggregateFixture(t, "run-prospective", "op-v1", cwIs, nil, nil, false)
+		prospectiveCurr.Definition.SourceObligations = &inv
+		prospectiveCurr.Facts.DefinitionSeed.SourceObligations = &inv
+		prospectiveCurr.Facts.DefinitionSeed.CoverageItems = compiledItems
+		prospectiveCurr.Facts.DefinitionSeed.Hash = prospectivePred.Facts.DefinitionSeed.Hash
+		prospectiveCurr.SemanticPlanning.DefinitionSeedHash = prospectivePred.Facts.DefinitionSeed.Hash
+		prospectiveCurr.Facts.DefinitionFocuses = append([]runtimecontract.RuntimeDefinitionFocus(nil), prospectivePred.Facts.DefinitionFocuses...)
+		prospectiveCurr.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		prospectivePlan, prospectiveRes, _ := runCarryoverCommitWithMockOwners(
+			t,
+			testCarryoverRunRecord("run-1", "", &prospectivePred),
+			testCarryoverRunRecord("run-prospective", "run-1", nil),
+			prospectivePred,
+			prospectiveCurr,
+			nil,
+		)
+		if len(prospectivePlan.Candidates) != 3 {
+			t.Fatalf("expected prospective grounding historical handoff to carry over all 3 CWIs, got %d (skipped=%+v)", len(prospectivePlan.Candidates), prospectivePlan.SkippedItems)
+		}
+		if err := prospectiveRes.Aggregate.Validate(); err != nil {
+			t.Fatalf("prospective carryover Aggregate.Validate failed: %v", err)
+		}
+		foundProspective := false
+		for _, f := range prospectiveRes.Aggregate.Facts.CompletedFocuses {
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				foundProspective = true
+				if !f.RequireTargetGrounding || f.TargetSelectorRef != "workspace-relative-new-file-target" || len(f.ProspectiveTargetAllOfConstraintRefs) != 2 {
+					t.Fatalf("carryover CompletedFocus lost sealed SM-3 grounding attributes: %+v", f)
+				}
+			}
+		}
+		if !foundProspective {
+			t.Fatal("missing history focus in CompletedFocuses after prospective carryover")
+		}
+
+		// Sub-case B (C1): malformed predFocus (prospective constraints without grounding) must skip gracefully, not crash the Run.
+		malformedPred := prospectivePred.CloneRaw()
+		for i := range malformedPred.Facts.CompletedFocuses {
+			if len(malformedPred.Facts.CompletedFocuses[i].CoverageWorkItemIDs) == 1 && malformedPred.Facts.CompletedFocuses[i].CoverageWorkItemIDs[0] == "history" {
+				malformedPred.Facts.CompletedFocuses[i].RequireTargetGrounding = false
+			}
+		}
+		malformedCurr := testCarryoverAggregateFixture(t, "run-malformed-focus", "op-v1", cwIs, nil, nil, false)
+		malformedCurr.Definition.SourceObligations = &inv
+		malformedCurr.Facts.DefinitionSeed.SourceObligations = &inv
+		malformedCurr.Facts.DefinitionSeed.CoverageItems = compiledItems
+		malformedCurr.Facts.DefinitionSeed.Hash = malformedPred.Facts.DefinitionSeed.Hash
+		malformedCurr.SemanticPlanning.DefinitionSeedHash = malformedPred.Facts.DefinitionSeed.Hash
+		malformedCurr.Facts.DefinitionFocuses = append([]runtimecontract.RuntimeDefinitionFocus(nil), malformedPred.Facts.DefinitionFocuses...)
+		malformedCurr.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		malformedPlan, malformedRes, _ := runCarryoverCommitWithMockOwners(
+			t,
+			testCarryoverRunRecord("run-1", "", &malformedPred),
+			testCarryoverRunRecord("run-malformed-focus", "run-1", nil),
+			malformedPred,
+			malformedCurr,
+			nil,
+		)
+		if len(malformedPlan.Candidates) != 2 {
+			t.Fatalf("expected malformed history focus skipped leaving 2 candidates, got %d", len(malformedPlan.Candidates))
+		}
+		if err := malformedRes.Aggregate.Validate(); err != nil {
+			t.Fatalf("malformed focus carryover should not fail aggregate validation: %v", err)
+		}
+
+		// Sub-case C (C3 + C4): StateChange ledger covers all CWI IDs in manifest; partial carryover with active
+		// state_change historical handoff satisfies StateChange; same-run reconciliation retains when unchanged
+		// and reopens history (clearing StateChange.Satisfied) on file drift, whereas unrelated CWI reopen preserves StateChange.
+		setValidationFocusKinds := func(facts *runtimecontract.RuntimeFacts) {
+			updateFocus := func(f *runtimecontract.CoverageFocus) {
+				if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] != "history" {
+					f.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+				}
+			}
+			updateFocus(&facts.Focus)
+			for i := range facts.RemainingFocuses {
+				updateFocus(&facts.RemainingFocuses[i])
+			}
+			for i := range facts.CompletedFocuses {
+				updateFocus(&facts.CompletedFocuses[i])
+			}
+		}
+		scPred := prospectivePred.CloneRaw()
+		setValidationFocusKinds(&scPred.Facts)
+		scPred.Facts.StateChange = runtimecontract.RuntimeStateChangeLedger{
+			Required:            true,
+			Satisfied:           true,
+			CoverageWorkItemIDs: cwIs,
+			EvidenceRefs:        []string{"ev-history-1"},
+		}
+		scCurr := testCarryoverAggregateFixture(t, "run-sc-partial", "op-v1", cwIs, nil, nil, false)
+		scCurr.Facts.StateChange = runtimecontract.RuntimeStateChangeLedger{
+			Required:            true,
+			CoverageWorkItemIDs: cwIs,
+		}
+		setValidationFocusKinds(&scCurr.Facts)
+		scCurr.Definition.SourceObligations = &inv
+		scCurr.Facts.DefinitionSeed.SourceObligations = &inv
+		scCurr.Facts.DefinitionSeed.CoverageItems = compiledItems
+		scCurr.Facts.DefinitionSeed.Hash = scPred.Facts.DefinitionSeed.Hash
+		scCurr.SemanticPlanning.DefinitionSeedHash = scPred.Facts.DefinitionSeed.Hash
+		scCurr.Facts.DefinitionFocuses = append([]runtimecontract.RuntimeDefinitionFocus(nil), scPred.Facts.DefinitionFocuses...)
+		scCurr.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		_, scRes, _ := runCarryoverCommitWithMockOwners(
+			t,
+			testCarryoverRunRecord("run-1", "", &scPred),
+			testCarryoverRunRecord("run-sc-partial", "run-1", nil),
+			scPred,
+			scCurr,
+			nil,
+		)
+		scAgg := scRes.Aggregate
+		if !scAgg.Facts.StateChange.Satisfied {
+			t.Fatalf("expected partial carryover covering history (state_change focus) to satisfy StateChange even when StateChange.CoverageWorkItemIDs lists all CWIs: %+v", scAgg.Facts.StateChange)
+		}
+
+		// Unrelated CWI reopen preserves StateChange.Satisfied while history stays Open/Bound active carryover.
+		unrelatedReopened, _, err := reopenRuntimeCWIs(scAgg.Facts, []runtimeCWIReopenTrigger{{
+			CoverageWorkItemID: "cwi-1",
+			TriggerRef:         "reconcile/cwi-1/stale",
+			Reason:             "file_changed",
+		}})
+		if err != nil {
+			t.Fatalf("reopenRuntimeCWIs(cwi-1): %v", err)
+		}
+		if !unrelatedReopened.StateChange.Satisfied {
+			t.Fatalf("expected unrelated reopen of cwi-1 to keep StateChange.Satisfied while history carryover stays active: %+v", unrelatedReopened.StateChange)
+		}
+
+		// Same-Run reconciliation Retain + Drift Reopen on carried-over active HistoricalBehavior item.
+		req := scAgg.Facts.ReconciliationContract
+		if err := req.Validate(); err != nil {
+			t.Fatalf("ReconciliationContract invalid: %v", err)
+		}
+		buildReconcileBatch := func(gen uint64, staleHistory bool) (runtimecontract.RuntimeCWIReconciliationRequest, runtimecontract.RuntimeCWIReconciliationBatch) {
+			recReq := runtimecontract.RuntimeCWIReconciliationRequest{
+				RequestID:                 fmt.Sprintf("reconcile-gen-%d", gen),
+				WorkspaceID:               scAgg.Facts.WorkspaceID,
+				RunID:                     scAgg.Facts.RunID,
+				Scope:                     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+				DefinitionRevision:        scAgg.Facts.DefinitionRevision,
+				BindingSetHash:            req.BindingSetHash,
+				Bindings:                  req.Bindings,
+				WorkspaceBaselineRevision: "rev-1",
+				WorkspaceBaselineRef:      "ref-1",
+				Generation:                gen,
+			}
+			recBatch := runtimecontract.RuntimeCWIReconciliationBatch{
+				RequestID:      recReq.RequestID,
+				WorkspaceID:    recReq.WorkspaceID,
+				RunID:          recReq.RunID,
+				Generation:     gen,
+				BindingSetHash: recReq.BindingSetHash,
+			}
+			for _, b := range recReq.Bindings {
+				for _, owner := range b.OwnerModuleIDs {
+					st := runtimecontract.RuntimeCWIReconciliationObservationSatisfied
+					if staleHistory && b.CoverageWorkItemID == "history" {
+						st = runtimecontract.RuntimeCWIReconciliationObservationStale
+					}
+					obs := runtimecontract.RuntimeCWIReconciliationObservation{
+						RequestID:          recReq.RequestID,
+						WorkspaceID:        recReq.WorkspaceID,
+						RunID:              recReq.RunID,
+						Generation:         gen,
+						CoverageWorkItemID: b.CoverageWorkItemID,
+						BindingID:          b.BindingID,
+						BindingHash:        b.BindingHash,
+						OwnerModuleID:      owner,
+						ObservedRevision:   "obs-1",
+						Status:             st,
+						ArtifactRefs:       append([]string(nil), b.ArtifactRefs...),
+					}
+					if st != runtimecontract.RuntimeCWIReconciliationObservationSatisfied {
+						obs.OriginalDiagnostic = &runtimecontract.RuntimeOriginalDiagnostic{
+							SchemaVersion:   runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+							OwnerModuleID:   owner,
+							OriginalClass:   "reconciliation",
+							OriginalCode:    "file_content_digest_mismatch",
+							OriginalMessage: "file drifted by 1 byte",
+							Signature:       "file-reconciliation/drift",
+						}
+					}
+					recBatch.Observations = append(recBatch.Observations, obs.Normalized())
+				}
+			}
+			recBatch.Hash = runtimecontract.StableRuntimeCWIReconciliationBatchHash(recBatch)
+			return recReq, recBatch
+		}
+		scAggRepo := &controllerRepository{aggregate: &scAgg}
+		scController, err := NewRuntimeController(scAggRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController(scAgg): %v", err)
+		}
+		req1, batch1 := buildReconcileBatch(1, false)
+		scAgg.Reconciliation.Request = &req1
+		scAgg.Reconciliation.RequestHash = runtimecontract.StableRuntimeCWIReconciliationRequestHash(req1)
+		*scAggRepo.aggregate = scAgg
+		retainRes, err := scController.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind:      RuntimeInternalEventReconciliationBatchObserved,
+			Scope:     RuntimeInternalEventScope{WorkspaceID: scAgg.Facts.WorkspaceID, RunID: scAgg.Facts.RunID},
+			Authority: &RuntimeInternalAuthorityPayload{ReconciliationBatch: &batch1},
+		})
+		if err != nil {
+			t.Fatalf("same-run Retain reconciliation failed: %v", err)
+		}
+		if row := runtimeCoverageByID(retainRes.Aggregate.Facts.Coverage)["history"]; row.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound || row.PredecessorCarryover == nil || !row.PredecessorCarryover.Active {
+			t.Fatalf("expected Retain reconciliation to keep history Open/Bound active carryover: %+v", row)
+		}
+		if !retainRes.Aggregate.Facts.StateChange.Satisfied {
+			t.Fatal("expected Retain reconciliation to preserve StateChange.Satisfied")
+		}
+
+		// Drift on history reopens it via commitReconciliationBatch and clears carryover StateChange.Satisfied.
+		staleInput := scAgg.CloneRaw()
+		req2, batch2 := buildReconcileBatch(2, true)
+		staleInput.Reconciliation.Request = &req2
+		staleInput.Reconciliation.RequestHash = runtimecontract.StableRuntimeCWIReconciliationRequestHash(req2)
+		staleRepo := &controllerRepository{aggregate: &staleInput}
+		staleController, err := NewRuntimeController(staleRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController(staleInput): %v", err)
+		}
+		reopenRes, err := staleController.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind:      RuntimeInternalEventReconciliationBatchObserved,
+			Scope:     RuntimeInternalEventScope{WorkspaceID: staleInput.Facts.WorkspaceID, RunID: staleInput.Facts.RunID},
+			Authority: &RuntimeInternalAuthorityPayload{ReconciliationBatch: &batch2},
+		})
+		if err != nil {
+			t.Fatalf("same-run drift Reopen reconciliation failed: %v", err)
+		}
+		reopenedHist := runtimeCoverageByID(reopenRes.Aggregate.Facts.Coverage)["history"]
+		if reopenedHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened ||
+			reopenedHist.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+			reopenedHist.CurrentBindingRef != nil ||
+			reopenedHist.PredecessorCarryover == nil || reopenedHist.PredecessorCarryover.Active {
+			t.Fatalf("expected drift reconciliation to reopen active carryover history: %+v", reopenedHist)
+		}
+		if reopenRes.Aggregate.Facts.StateChange.Satisfied {
+			t.Fatalf("expected reopening history (state_change focus) to revoke carryover StateChange.Satisfied: %+v", reopenRes.Aggregate.Facts.StateChange)
+		}
+		for _, cf := range reopenRes.Aggregate.Facts.CompletedFocuses {
+			if len(cf.CoverageWorkItemIDs) == 1 && cf.CoverageWorkItemIDs[0] == "history" {
+				t.Fatalf("reopened history must move out of CompletedFocuses: %+v", cf)
+			}
+		}
 	})
 }

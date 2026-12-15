@@ -94,6 +94,22 @@ func ReconciliationExpectedFileDigests(a RuntimeAggregate, binding runtimecontra
 	return nil
 }
 
+// ReconciliationCarryoverOriginRunID returns the predecessor OriginRunID for an
+// active carryover CWI binding so same-Run file reconciliation preserves
+// fail-closed carryover digest enforcement across owners.
+func ReconciliationCarryoverOriginRunID(a RuntimeAggregate, binding runtimecontract.RuntimeCWIReconciliationBindingRef) common.RunID {
+	for _, row := range a.Facts.Coverage {
+		if row.ID != binding.CoverageWorkItemID || row.PredecessorCarryover == nil || !row.PredecessorCarryover.Active || row.CurrentBindingRef == nil {
+			continue
+		}
+		if row.CurrentBindingRef.BindingID != binding.BindingID || row.CurrentBindingRef.BindingHash != binding.BindingHash {
+			continue
+		}
+		return row.PredecessorCarryover.OriginRunID
+	}
+	return ""
+}
+
 // Full historical method expansion is retained for offline execution-use audits
 // of original records, not the production reconciliation query path.
 func reconciliationValidationContext(aggregate RuntimeAggregate, binding runtimecontract.RuntimeCWIReconciliationBindingRef, requireAccepted bool, receiptHash string) ([]string, []runtimecontract.RuntimeValidationRecipe, string) {

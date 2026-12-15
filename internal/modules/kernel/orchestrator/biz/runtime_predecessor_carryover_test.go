@@ -824,3 +824,222 @@ func TestEvaluateRuntimePredecessorCarryoverBuiltinProfileUpdateRestart(t *testi
 		t.Fatalf("skipped items = %+v, want cwi-2 definition_focus_contract_changed", evaluated.PredecessorCarryover.SkippedItems)
 	}
 }
+
+func TestEvaluateRuntimePredecessorCarryoverWalksPastZeroProgressFailureAndReconciles(t *testing.T) {
+	ctx := context.Background()
+	const (
+		wsID         = common.WorkspaceID("ws-carryover-zero-walk")
+		originRunID  = common.RunID("run-origin-walk-1")
+		failedZeroID = common.RunID("run-zero-failed-2")
+		succRunID    = common.RunID("run-restart-walk-3")
+	)
+	bootstrap := validationInputAdditionMainlineBootstrap()
+	bootstrap.Definition.Revision = "def-carryover-zero-walk"
+	bootstrap = runtimeTestBootstrapWithBindings(bootstrap)
+	h := newCarryoverIntegrationHarness(t, wsID, originRunID, bootstrap)
+
+	seedLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
+	if err := seedLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+		if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+			resp, err := validationInputAdditionMainlineSemanticResult(command)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			result.Set(resp, nil)
+			return
+		}
+		result.Set(scriptedCarryoverCandidateResponse(t, command), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	predRes, err := h.biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: originRunID})
+	if err != nil || predRes.State != runtimecontract.ConvergenceStateComplete {
+		t.Fatalf("origin driveRuntime = state=%s err=%v", predRes.State, err)
+	}
+	originLoaded, err := h.biz.loadRuntime(ctx, wsID, originRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.biz.deliverRuntimeTerminal(ctx, originLoaded); err != nil {
+		t.Fatalf("origin deliverRuntimeTerminal: %v", err)
+	}
+	persistedOrigin, err := h.runs.GetByWorkspaceID(ctx, wsID, originRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+
+	// Simulate an intermediate restart run that failed at startup before admitting carryover
+	// or completing any focus/dispatch (like run-017 in production).
+	h.createSuccessorRun(t, ctx, wsID, originRunID, failedZeroID, persistedOrigin.TerminalResultID, bootstrap)
+	failedZeroRun, err := h.runs.GetByWorkspaceID(ctx, wsID, failedZeroID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedZeroInit, err := h.biz.initializeRuntimeFromRun(ctx, failedZeroRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminatedZero, err := runtimeTestControllerRequestTermination(
+		h.biz.runtimeController, ctx, wsID, failedZeroID,
+		runtimecontract.RuntimeTerminationCancelled, "orchestrator", "startup failure before progress",
+	)
+	if err != nil {
+		t.Fatalf("terminate zero-progress run: %v", err)
+	}
+	if err := h.biz.deliverRuntimeTerminal(ctx, terminatedZero); err != nil {
+		t.Fatalf("deliver zero-progress terminal: %v", err)
+	}
+	failedZeroLoaded, err := h.biz.loadRuntime(ctx, wsID, failedZeroID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failedZeroLoaded.Facts.CompletedFocuses) != 0 || len(failedZeroLoaded.CompletedDispatches) != 0 || failedZeroLoaded.PredecessorCarryover != nil {
+		t.Fatalf("expected strictly zero-progress intermediate run, got completed=%d dispatches=%d carryover=%+v (init=%d)",
+			len(failedZeroLoaded.Facts.CompletedFocuses), len(failedZeroLoaded.CompletedDispatches), failedZeroLoaded.PredecessorCarryover, failedZeroInit.StateRevision)
+	}
+
+	var llmCalls atomic.Int64
+	zeroLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
+	zeroLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(_ magicevent.Event, _ magicevent.Result) {
+		llmCalls.Add(1)
+	})
+	t.Cleanup(func() { zeroLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+	// run-3 restarts from failedZeroID; it must walk past failedZeroID -> originRunID,
+	// verify live owners cleanly, and admit cwi-1 + cwi-2 with 0 LLM calls.
+	h.createSuccessorRun(t, ctx, wsID, failedZeroID, succRunID, "", bootstrap)
+	succRes, err := h.biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: succRunID})
+	if err != nil || succRes.State != runtimecontract.ConvergenceStateComplete {
+		t.Fatalf("walked successor driveRuntime = state=%s err=%v", succRes.State, err)
+	}
+	updated, err := h.biz.loadRuntime(ctx, wsID, succRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAdmitted := []common.CoverageWorkItemID{"cwi-1", "cwi-2"}
+	if updated.PredecessorCarryover == nil ||
+		updated.PredecessorCarryover.PredecessorRunID != originRunID ||
+		!reflect.DeepEqual(updated.PredecessorCarryover.AdmittedCoverageWorkItemIDs, wantAdmitted) {
+		t.Fatalf("walked carryover = %+v, want PredecessorRunID=%s Admitted=%v", updated.PredecessorCarryover, originRunID, wantAdmitted)
+	}
+	if llmCalls.Load() != 0 {
+		t.Fatalf("walked carryover triggered %d LLM calls, want 0", llmCalls.Load())
+	}
+
+	// Same-Run File owner reconciliation on carried-over aggregate must supply OriginRunID + ExpectedFileDigests:
+	// intact on unchanged disk, and stale after 1-byte drift.
+	currWS, err := h.workspaces.Get(ctx, wsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recReq := runtimecontract.RuntimeCWIReconciliationRequest{
+		RequestID:                 "reconcile-walk-1",
+		WorkspaceID:               wsID,
+		RunID:                     succRunID,
+		Scope:                     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+		DefinitionRevision:        updated.Facts.DefinitionRevision,
+		BindingSetHash:            updated.Facts.ReconciliationContract.BindingSetHash,
+		Bindings:                  updated.Facts.ReconciliationContract.Bindings,
+		WorkspaceBaselineRevision: "rev-walk-1",
+		WorkspaceBaselineRef:      "ref-walk-1",
+		Generation:                2,
+	}
+	batchUnchanged := h.biz.queryRuntimeReconciliationBatch(ctx, recReq, updated, currWS.DeliverableDirectory, currWS.InternalDirectory, nil)
+	for _, obs := range batchUnchanged.Observations {
+		if obs.OwnerModuleID == runtimecontract.RuntimeModuleFile && obs.Status != runtimecontract.RuntimeCWIReconciliationObservationSatisfied {
+			t.Fatalf("expected intact file reconciliation observation, got %+v", obs)
+		}
+	}
+	subjectPath := filepath.Join(currWS.DeliverableDirectory, "subject.go")
+	origBytes, err := os.ReadFile(subjectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driftedBytes := append([]byte(nil), origBytes...)
+	driftedBytes = append(driftedBytes, ' ')
+	if err := os.WriteFile(subjectPath, driftedBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	batchDrifted := h.biz.queryRuntimeReconciliationBatch(ctx, recReq, updated, currWS.DeliverableDirectory, currWS.InternalDirectory, nil)
+	sawFileStale := false
+	for _, obs := range batchDrifted.Observations {
+		if obs.OwnerModuleID == runtimecontract.RuntimeModuleFile && obs.Status == runtimecontract.RuntimeCWIReconciliationObservationStale {
+			sawFileStale = true
+		}
+	}
+	if !sawFileStale {
+		t.Fatalf("expected 1-byte disk modification to produce stale file observation in same-run reconciliation, got %+v", batchDrifted.Observations)
+	}
+
+	// Negative check: an intermediate failed run with a different StartupInputHash stops predecessor walk.
+	const (
+		mismatchWSID   = common.WorkspaceID("ws-carryover-zero-mismatch")
+		mismatchOrigID = common.RunID("run-origin-mismatch-1")
+		mismatchZeroID = common.RunID("run-zero-mismatch-2")
+		blockedSuccID  = common.RunID("run-blocked-walk-3")
+	)
+	hMismatch := newCarryoverIntegrationHarness(t, mismatchWSID, mismatchOrigID, bootstrap)
+	mismatchOrigRun, err := hMismatch.runs.GetByWorkspaceID(ctx, mismatchWSID, mismatchOrigID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hMismatch.biz.initializeRuntimeFromRun(ctx, mismatchOrigRun); err != nil {
+		t.Fatal(err)
+	}
+	termOrig, err := runtimeTestControllerRequestTermination(
+		hMismatch.biz.runtimeController, ctx, mismatchWSID, mismatchOrigID,
+		runtimecontract.RuntimeTerminationCancelled, "orchestrator", "terminate origin",
+	)
+	if err != nil {
+		t.Fatalf("terminate mismatch origin: %v", err)
+	}
+	if err := hMismatch.biz.deliverRuntimeTerminal(ctx, termOrig); err != nil {
+		t.Fatalf("deliver mismatch origin terminal: %v", err)
+	}
+	persistedMismatchOrig, err := hMismatch.runs.GetByWorkspaceID(ctx, mismatchWSID, mismatchOrigID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchBoot := bootstrap.Clone()
+	mismatchBoot.Definition.StartupInputHash = "startup-hash-mismatch"
+	hMismatch.createSuccessorRun(t, ctx, mismatchWSID, mismatchOrigID, mismatchZeroID, persistedMismatchOrig.TerminalResultID, mismatchBoot)
+	mismatchZeroRun, err := hMismatch.runs.GetByWorkspaceID(ctx, mismatchWSID, mismatchZeroID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hMismatch.biz.initializeRuntimeFromRun(ctx, mismatchZeroRun); err != nil {
+		t.Fatal(err)
+	}
+	termMismatchZero, err := runtimeTestControllerRequestTermination(
+		hMismatch.biz.runtimeController, ctx, mismatchWSID, mismatchZeroID,
+		runtimecontract.RuntimeTerminationCancelled, "orchestrator", "terminate mismatch zero",
+	)
+	if err != nil {
+		t.Fatalf("terminate mismatch zero: %v", err)
+	}
+	if err := hMismatch.biz.deliverRuntimeTerminal(ctx, termMismatchZero); err != nil {
+		t.Fatalf("deliver mismatch zero terminal: %v", err)
+	}
+	hMismatch.createSuccessorRun(t, ctx, mismatchWSID, mismatchZeroID, blockedSuccID, "", bootstrap)
+	blockedModel, err := hMismatch.runs.GetByWorkspaceID(ctx, mismatchWSID, blockedSuccID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedInit, err := hMismatch.biz.initializeRuntimeFromRun(ctx, blockedModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedEval, _, err := hMismatch.biz.evaluateRuntimePredecessorCarryover(ctx, blockedModel, blockedInit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blockedEval.PredecessorCarryover == nil ||
+		len(blockedEval.PredecessorCarryover.AdmittedCoverageWorkItemIDs) != 0 ||
+		len(blockedEval.PredecessorCarryover.SkippedItems) == 0 ||
+		blockedEval.PredecessorCarryover.SkippedItems[0].ReasonCode != "definition_or_startup_changed" {
+		t.Fatalf("expected spec-mismatch zero-progress predecessor to block walk, got %+v", blockedEval.PredecessorCarryover)
+	}
+}

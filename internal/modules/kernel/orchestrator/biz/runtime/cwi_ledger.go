@@ -1545,6 +1545,17 @@ func sameCoverageFocusProjection(left, right runtimecontract.RuntimeFacts) bool 
 	return left.Repair.FocusID == right.Repair.FocusID && left.Repair.SliceID == right.Repair.SliceID
 }
 
+func isActiveCarryoverHistoricalBehaviorItem(item runtimecontract.RuntimeCoverageItemFact) bool {
+	return item.State == runtimecontract.RuntimeCoverageItemStateOpen &&
+		item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound &&
+		item.CurrentBindingRef != nil &&
+		item.HistoricalBehavior == nil &&
+		len(item.HistoricalAcceptanceProofs) == 0 &&
+		item.PredecessorCarryover != nil &&
+		item.PredecessorCarryover.Active &&
+		item.PredecessorCarryover.HistoricalAcceptance != nil
+}
+
 func reopenRuntimeCWIs(facts runtimecontract.RuntimeFacts, triggers []runtimeCWIReopenTrigger) (runtimecontract.RuntimeFacts, []common.CoverageWorkItemID, error) {
 	if err := requireCurrentRuntimeCWILedger(facts); err != nil {
 		return runtimecontract.RuntimeFacts{}, nil, err
@@ -1581,7 +1592,8 @@ func reopenRuntimeCWIs(facts runtimecontract.RuntimeFacts, triggers []runtimeCWI
 		// A declared dependency can be observed before its dependent CWI has
 		// settled. That is not a second reopen: the item is already open or
 		// still executing, so this trigger is a deterministic no-op.
-		if item.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled || item.CurrentBindingRef == nil || item.State != runtimecontract.RuntimeCoverageItemStateSatisfied {
+		canReopenSettled := item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled && item.CurrentBindingRef != nil && item.State == runtimecontract.RuntimeCoverageItemStateSatisfied
+		if !canReopenSettled && !isActiveCarryoverHistoricalBehaviorItem(*item) {
 			continue
 		}
 		previous := item.CurrentBindingRef.Clone()
@@ -1646,34 +1658,15 @@ func reconcileCarryoverStateChangeOnReopen(facts *runtimecontract.RuntimeFacts, 
 	}
 	activeCarryover := make(map[common.CoverageWorkItemID]struct{}, len(facts.Coverage))
 	for _, row := range facts.Coverage {
-		if row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
+		settledCarryover := row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
 			row.State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
 			row.PredecessorCarryover != nil &&
-			row.PredecessorCarryover.Active {
+			row.PredecessorCarryover.Active
+		if settledCarryover || isActiveCarryoverHistoricalBehaviorItem(row) {
 			activeCarryover[row.ID] = struct{}{}
 		}
 	}
-	stillSatisfied := false
-	if len(facts.StateChange.CoverageWorkItemIDs) > 0 {
-		stillSatisfied = true
-		for _, id := range facts.StateChange.CoverageWorkItemIDs {
-			if _, ok := activeCarryover[id]; !ok {
-				stillSatisfied = false
-				break
-			}
-		}
-	} else {
-		requiredIDs := requiredStateChangeCWIIDs(*facts)
-		if len(requiredIDs) > 0 {
-			stillSatisfied = true
-			for _, id := range requiredIDs {
-				if _, ok := activeCarryover[id]; !ok {
-					stillSatisfied = false
-					break
-				}
-			}
-		}
-	}
+	stillSatisfied := carryoverCoversStateChangeLedger(*facts, activeCarryover, false)
 	if stillSatisfied {
 		return
 	}
@@ -1706,7 +1699,11 @@ func applyRuntimeCWIReopen(aggregate *RuntimeAggregate, triggers []runtimeCWIReo
 	// consumer; reopening the create-only binding would repeat real behavior.
 	rows := runtimeCoverageByID(aggregate.Facts.Coverage)
 	for index := range triggers {
-		if src, ok := rows[triggers[index].CoverageWorkItemID].HistoricalAcceptanceSource(); ok {
+		row := rows[triggers[index].CoverageWorkItemID]
+		if isActiveCarryoverHistoricalBehaviorItem(row) {
+			continue
+		}
+		if src, ok := row.HistoricalAcceptanceSource(); ok {
 			triggers[index].CoverageWorkItemID = src.AcceptanceCoverageWorkItemID
 		}
 	}

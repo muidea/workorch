@@ -124,6 +124,9 @@ func (m *Biz) queryRuntimeReconciliationBatch(ctx context.Context, request runti
 				continue
 			}
 			if owner == runtimecontract.RuntimeModuleFile {
+				if originRunID := runtime.ReconciliationCarryoverOriginRunID(aggregate, binding); originRunID != "" && originRunID != request.RunID {
+					command.CarryoverSourceRunID = originRunID
+				}
 				if digests := runtime.ReconciliationExpectedFileDigests(aggregate, binding); len(digests) > 0 {
 					command.ExpectedFileDigests = digests
 				}

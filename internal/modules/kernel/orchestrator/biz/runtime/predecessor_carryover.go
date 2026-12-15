@@ -156,8 +156,8 @@ func PlanRuntimePredecessorCarryover(
 			if predRow.PredecessorCarryover != nil && predRow.PredecessorCarryover.Active && predRow.PredecessorCarryover.OriginRunID != "" {
 				originRunID = predRow.PredecessorCarryover.OriginRunID
 			}
-			reboundFocus, reboundBinding, reboundRef := rebindCarryoverFocusAndBinding(currentFacts, currFocus, prevBinding, prevRef)
-			if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(reboundFocus, currentFacts.DefinitionRevision); err != nil {
+			reboundFocus, reboundBinding, reboundRef := rebindCarryoverFocusAndBinding(currentFacts, predFocus, currFocus, prevBinding, prevRef)
+			if err := validateCarryoverReboundFocus(reboundFocus, currentFacts.DefinitionRevision); err != nil {
 				skipItem(id, "rebound_binding_invalid", err.Error())
 				continue
 			}
@@ -229,8 +229,8 @@ func PlanRuntimePredecessorCarryover(
 		}
 		digests := extractCarryoverExpectedFileDigests(predecessorAggregate, predRow, prevBinding)
 
-		reboundFocus, reboundBinding, reboundRef := rebindCarryoverFocusAndBinding(currentFacts, currFocus, prevBinding, prevRef)
-		if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(reboundFocus, currentFacts.DefinitionRevision); err != nil {
+		reboundFocus, reboundBinding, reboundRef := rebindCarryoverFocusAndBinding(currentFacts, predFocus, currFocus, prevBinding, prevRef)
+		if err := validateCarryoverReboundFocus(reboundFocus, currentFacts.DefinitionRevision); err != nil {
 			skipItem(id, "rebound_binding_invalid", err.Error())
 			continue
 		}
@@ -414,7 +414,7 @@ func (c *authorityComponent) commitPredecessorCarryover(
 				continue
 			}
 			reboundFocus := cand.ReboundFocus.Normalized()
-			if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(reboundFocus, aggregate.Facts.DefinitionRevision); err != nil {
+			if err := validateCarryoverReboundFocus(reboundFocus, aggregate.Facts.DefinitionRevision); err != nil {
 				return RuntimeAggregate{}, false, err
 			}
 			settledFocuses = append(settledFocuses, reboundFocus)
@@ -536,20 +536,38 @@ func carryoverSatisfiesStateChangeLedger(
 	if allAdmitted {
 		return true
 	}
-	if len(facts.StateChange.CoverageWorkItemIDs) > 0 {
-		for _, id := range facts.StateChange.CoverageWorkItemIDs {
-			if _, ok := admitted[id]; !ok {
-				return false
-			}
-		}
+	activeCarryoverIDs := make(map[common.CoverageWorkItemID]struct{}, len(admitted))
+	for id := range admitted {
+		activeCarryoverIDs[id] = struct{}{}
+	}
+	return carryoverCoversStateChangeLedger(facts, activeCarryoverIDs, allAdmitted)
+}
+
+func carryoverCoversStateChangeLedger(
+	facts runtimecontract.RuntimeFacts,
+	activeCarryoverIDs map[common.CoverageWorkItemID]struct{},
+	allAdmitted bool,
+) bool {
+	if allAdmitted {
 		return true
 	}
 	stateChangeCWIs := requiredStateChangeCWIIDs(facts)
-	if len(stateChangeCWIs) == 0 {
+	if len(stateChangeCWIs) > 0 {
+		for _, id := range stateChangeCWIs {
+			if _, ok := activeCarryoverIDs[id]; !ok {
+				return false
+			}
+		}
+		if len(facts.StateChange.CoverageWorkItemIDs) == 0 {
+			return true
+		}
+		return coverageIDsIntersect(facts.StateChange.CoverageWorkItemIDs, stateChangeCWIs)
+	}
+	if len(facts.StateChange.CoverageWorkItemIDs) == 0 {
 		return false
 	}
-	for _, id := range stateChangeCWIs {
-		if _, ok := admitted[id]; !ok {
+	for _, id := range facts.StateChange.CoverageWorkItemIDs {
+		if _, ok := activeCarryoverIDs[id]; !ok {
 			return false
 		}
 	}
@@ -724,6 +742,7 @@ func evidenceFactBelongsToPredecessorCWI(
 
 func rebindCarryoverFocusAndBinding(
 	currentFacts runtimecontract.RuntimeFacts,
+	predFocus runtimecontract.CoverageFocus,
 	currFocus runtimecontract.CoverageFocus,
 	prevBinding runtimecontract.CoverageEvidenceBinding,
 	prevRef runtimecontract.RuntimeCWIBindingRef,
@@ -735,8 +754,15 @@ func rebindCarryoverFocusAndBinding(
 	reboundBinding.DefinitionRevision = currentFacts.DefinitionRevision
 	reboundBinding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(reboundBinding)
 
-	reboundFocus := currFocus.Normalized()
+	normalizedCurr := currFocus.Normalized()
+	reboundFocus := predFocus.Clone().Normalized()
 	reboundFocus.ID = settledFocusID
+	reboundFocus.SliceID = normalizedCurr.SliceID
+	reboundFocus.AssessmentScope = normalizedCurr.AssessmentScope
+	reboundFocus.AssessmentID = normalizedCurr.AssessmentID
+	reboundFocus.AssessmentText = normalizedCurr.AssessmentText
+	reboundFocus.CoverageWorkItemIDs = append([]common.CoverageWorkItemID(nil), normalizedCurr.CoverageWorkItemIDs...)
+	reboundFocus.RequiredEvidenceKinds = append([]string(nil), normalizedCurr.RequiredEvidenceKinds...)
 	if reboundBinding.VerificationPolicy != nil {
 		vp := reboundBinding.VerificationPolicy.Clone()
 		reboundFocus.VerificationPolicy = &vp
@@ -755,6 +781,27 @@ func rebindCarryoverFocusAndBinding(
 
 	reboundRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(reboundBinding, prevRef.SemanticManifestHash)
 	return reboundFocus, reboundBinding, reboundRef
+}
+
+func validateCarryoverReboundFocus(focus runtimecontract.CoverageFocus, definitionRevision string) error {
+	focus = focus.Normalized()
+	if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(focus, definitionRevision); err != nil {
+		return err
+	}
+	if err := runtimecontract.ValidateRuntimeProspectiveTargetAllOfConstraintRefs(focus.ProspectiveTargetAllOfConstraintRefs); err != nil {
+		return fmt.Errorf("runtime focus %q prospective target all-of declaration: %w", focus.ID, err)
+	}
+	if len(focus.ProspectiveTargetAllOfConstraintRefs) != 0 &&
+		(!focus.RequireTargetGrounding || focus.TargetSelectorRef == "" || focus.TargetSelectorOwnerRef == "" || focus.TargetSelectorSubjectRef == "") {
+		return fmt.Errorf("runtime focus %q prospective target all-of declaration requires grounding and a complete selector", focus.ID)
+	}
+	if err := runtimecontract.ValidateRuntimeOwnerFactRequirements(focus.RequiredOwnerFacts); err != nil {
+		return fmt.Errorf("runtime focus %q owner facts: %w", focus.ID, err)
+	}
+	if err := runtimecontract.ValidateRuntimeOwnerFactConvergences(focus.RequiredOwnerFacts, focus.OwnerFactConvergences); err != nil {
+		return fmt.Errorf("runtime focus %q owner-fact convergence: %w", focus.ID, err)
+	}
+	return nil
 }
 
 func carryoverAssessmentID(predecessorRunID common.RunID, prevAssessmentID string) string {
