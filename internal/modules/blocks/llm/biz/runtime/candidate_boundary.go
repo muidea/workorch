@@ -352,14 +352,15 @@ func validateCandidateRequest(request llmmodels.RuntimeCandidateRequest) error {
 	if err := request.RequestIdentity.Validate(); err != nil {
 		return fmt.Errorf("candidate request identity: %w", err)
 	}
-	if request.CandidateAttempt < 0 || request.CandidateAttempt > 1 {
-		return fmt.Errorf("candidate attempt must be 0 or 1")
+	if request.DocumentKind != runtimecontract.RuntimeProviderDocumentOperations && request.DocumentKind != runtimecontract.RuntimeProviderDocumentSemanticPlan {
+		return fmt.Errorf("candidate request requires explicit document kind")
+	}
+	maxAttempts := runtimecontract.RuntimeMaxCorrectionAttemptsForDocument(request.DocumentKind)
+	if request.CandidateAttempt < 0 || request.CandidateAttempt > maxAttempts {
+		return fmt.Errorf("candidate attempt must be between 0 and %d", maxAttempts)
 	}
 	if strings.TrimSpace(request.StablePrefixHash) == "" {
 		return fmt.Errorf("candidate request requires stable prefix hash")
-	}
-	if request.DocumentKind != runtimecontract.RuntimeProviderDocumentOperations && request.DocumentKind != runtimecontract.RuntimeProviderDocumentSemanticPlan {
-		return fmt.Errorf("candidate request requires explicit document kind")
 	}
 	if request.ExpectedDocument != nil {
 		expected := request.ExpectedDocument.Normalized()
@@ -523,7 +524,7 @@ func validateSemanticPlanDocumentRequest(request llmmodels.RuntimeCandidateReque
 	if request.CandidateAttempt == 0 && (request.SemanticCorrectionObservation != nil || request.SemanticCorrectionDirective != nil) {
 		return fmt.Errorf("initial semantic plan attempt must not carry correction lineage")
 	}
-	if request.CandidateAttempt == 1 {
+	if request.CandidateAttempt >= 1 {
 		if request.SemanticCorrectionObservation == nil || request.SemanticCorrectionDirective == nil {
 			return fmt.Errorf("semantic plan retry requires rejection and correction directive")
 		}
@@ -544,7 +545,7 @@ func validateSemanticPlanDocumentRequest(request llmmodels.RuntimeCandidateReque
 	}
 	expected := request.ExpectedDocument.Normalized()
 	context := request.SemanticContext.Normalized()
-	if request.CandidateAttempt == 1 && (request.SemanticCorrectionDirective.PlanStep != context.PlanStep || request.SemanticCorrectionDirective.StablePrefixHash != strings.TrimSpace(request.StablePrefixHash)) {
+	if request.CandidateAttempt >= 1 && (request.SemanticCorrectionDirective.Attempt != request.CandidateAttempt || request.SemanticCorrectionDirective.PlanStep != context.PlanStep || request.SemanticCorrectionDirective.StablePrefixHash != strings.TrimSpace(request.StablePrefixHash)) {
 		return fmt.Errorf("semantic correction identity is stale")
 	}
 	if expected.PlanStep != context.PlanStep || expected.CorrectionAttempt != request.CandidateAttempt || expected.DefinitionSeedHash != context.DefinitionSeed.Hash || expected.BatchID != context.BatchID || expected.BatchSequence != context.BatchSequence || !sameCoverageWorkItemIDs(expected.BatchCoverageWorkItemIDs, context.BatchCoverageWorkItemIDs) {

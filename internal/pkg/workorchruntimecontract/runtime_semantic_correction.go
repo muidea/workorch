@@ -234,7 +234,8 @@ func normalizeRuntimeSemanticContractViolations(values []RuntimeSemanticContract
 }
 
 // RuntimeSemanticCorrectionDirective is the sole persisted, actionable delta
-// for semantic attempt 1. SM-3 owns whether this value is created or consumed.
+// for bounded semantic correction attempts (1..RuntimeMaxSemanticCorrectionAttempts).
+// SM-3 owns whether this value is created or consumed.
 type RuntimeSemanticCorrectionDirective struct {
 	SchemaVersion         string                             `json:"schemaVersion"`
 	Hash                  string                             `json:"hash"`
@@ -259,13 +260,13 @@ func DeriveRuntimeSemanticCorrectionDirective(manifest RuntimeSemanticPlanManife
 	if err := observation.Validate(); err != nil {
 		return RuntimeSemanticCorrectionDirective{}, err
 	}
-	if strings.TrimSpace(stablePrefixHash) == "" || expected.DocumentKind != RuntimeProviderDocumentSemanticPlan || expected.ManifestHash != manifest.Hash || expected.DefinitionSeedHash != manifest.DefinitionSeedHash || expected.CorrectionAttempt != 1 {
+	if strings.TrimSpace(stablePrefixHash) == "" || expected.DocumentKind != RuntimeProviderDocumentSemanticPlan || expected.ManifestHash != manifest.Hash || expected.DefinitionSeedHash != manifest.DefinitionSeedHash || expected.CorrectionAttempt < 1 || expected.CorrectionAttempt > RuntimeMaxSemanticCorrectionAttempts {
 		return RuntimeSemanticCorrectionDirective{}, fmt.Errorf("runtime semantic correction derivation identity is invalid")
 	}
 	directive := RuntimeSemanticCorrectionDirective{
 		SchemaVersion: RuntimeSemanticCorrectionDirectiveSchemaCurrent,
 		PlanStep:      expected.PlanStep, ManifestHash: manifest.Hash, DefinitionSeedHash: manifest.DefinitionSeedHash,
-		StablePrefixHash: strings.TrimSpace(stablePrefixHash), SourceObservationHash: StableRuntimeSemanticCorrectionObservationHash(observation), Attempt: 1,
+		StablePrefixHash: strings.TrimSpace(stablePrefixHash), SourceObservationHash: StableRuntimeSemanticCorrectionObservationHash(observation), Attempt: expected.CorrectionAttempt,
 		Violations: cloneRuntimeSemanticContractViolations(observation.SemanticViolations),
 	}
 	directive.Hash = StableRuntimeSemanticCorrectionDirectiveHash(directive)
@@ -297,9 +298,9 @@ func (d RuntimeSemanticCorrectionDirective) Validate() error {
 	d = d.Normalized()
 	if d.SchemaVersion != RuntimeSemanticCorrectionDirectiveSchemaCurrent || d.Hash == "" ||
 		d.PlanStep == "" || d.ManifestHash == "" || d.DefinitionSeedHash == "" ||
-		d.StablePrefixHash == "" || d.SourceObservationHash == "" || d.Attempt != 1 ||
+		d.StablePrefixHash == "" || d.SourceObservationHash == "" || d.Attempt < 1 || d.Attempt > RuntimeMaxSemanticCorrectionAttempts ||
 		len(d.Violations) == 0 || len(d.Violations) > 32 {
-		return fmt.Errorf("runtime semantic correction directive requires current bounded attempt-1 identity")
+		return fmt.Errorf("runtime semantic correction directive requires current bounded correction identity")
 	}
 	for idx := range d.Violations {
 		if err := d.Violations[idx].Validate(); err != nil {
@@ -430,6 +431,38 @@ func runtimeSemanticContractViolationEqual(left, right RuntimeSemanticContractVi
 	}
 	for idx := range left.RequiredCoverageWorkItemIDs {
 		if left.RequiredCoverageWorkItemIDs[idx] != right.RequiredCoverageWorkItemIDs[idx] {
+			return false
+		}
+	}
+	return true
+}
+
+// RuntimeSemanticViolationSetEqual reports whether two semantic contract
+// violation slices represent the exact same normalized multiset of violations,
+// used to stop zero-progress retries and correction oscillation fail-closed.
+func RuntimeSemanticViolationSetEqual(left, right []RuntimeSemanticContractViolation) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return true
+	}
+	normLeft := normalizeRuntimeSemanticContractViolations(left)
+	normRight := normalizeRuntimeSemanticContractViolations(right)
+	matched := make([]bool, len(normRight))
+	for _, lv := range normLeft {
+		found := false
+		for rIdx, rv := range normRight {
+			if matched[rIdx] {
+				continue
+			}
+			if runtimeSemanticContractViolationEqual(lv, rv) {
+				matched[rIdx] = true
+				found = true
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}

@@ -1313,7 +1313,8 @@ func RuntimeBudgetRemaining(ledger RuntimeExecutionBudgetLedger, dimension Runti
 // bounded by the exact max_output_tokens sent for this document. Unknown usage
 // retains these reservations. No content or native consumption is truncated.
 func RuntimeProviderBudgetAllocationSpecs(ledger RuntimeExecutionBudgetLedger, ceiling *ProviderCeiling, maxOutputTokens int, documentKind RuntimeProviderDocumentKind, correctionAttempt, sequence int, logicalRequestID, physicalCallID string) ([]RuntimeBudgetAllocationSpec, error) {
-	if correctionAttempt < 0 || correctionAttempt > 1 || sequence <= 0 || strings.TrimSpace(logicalRequestID) == "" || strings.TrimSpace(physicalCallID) == "" {
+	maxCorrectionAttempts := RuntimeMaxCorrectionAttemptsForDocument(documentKind)
+	if maxCorrectionAttempts == 0 || correctionAttempt < 0 || correctionAttempt > maxCorrectionAttempts || sequence <= 0 || strings.TrimSpace(logicalRequestID) == "" || strings.TrimSpace(physicalCallID) == "" {
 		return nil, common.ErrInvalidArgument
 	}
 	if ceiling == nil {
@@ -1334,12 +1335,12 @@ func RuntimeProviderBudgetAllocationSpecs(ledger RuntimeExecutionBudgetLedger, c
 		// generation or correction attempt again.
 		if sequence == 1 {
 			dimensions = append(dimensions, RuntimeBudgetDimensionSemanticGeneration)
-			if correctionAttempt == 1 {
+			if correctionAttempt >= 1 {
 				dimensions = append(dimensions, RuntimeBudgetDimensionSemanticCorrection)
 			}
 		}
 	case RuntimeProviderDocumentOperations:
-		if correctionAttempt == 1 && sequence == 1 {
+		if correctionAttempt >= 1 && sequence == 1 {
 			dimensions = append(dimensions, RuntimeBudgetDimensionCandidateCorrection)
 		}
 	default:

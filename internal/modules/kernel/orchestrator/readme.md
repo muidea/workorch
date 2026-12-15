@@ -1132,9 +1132,14 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
 - JSON Schema response format 是可选 transport acceleration。format on/off 都必须经过同一 local decoder/evaluator；format
   failure不授权第二次无 format physical call。
 - incomplete/empty/invalid framing 是 no-candidate fact，只使用 request-session whole-document recovery，零 candidate attempt/C4。
-  只有 complete-object schema/contract 与 semantic rejection 共用 attempt 0/1；只有 persisted typed correction witness 可开启
-  attempt 1，且 attempt 1 任意再次拒绝 final。transport/document recovery、owner feasibility、repair 与 governance budget不得
-  借用该 attempt ledger。
+  只有 complete-object schema/contract 与 semantic rejection 进入对应有界纠错账本：`operations` 保持 `attempt 0/1`
+  （`RuntimeMaxOperationsCorrectionAttempts = 1`），只有 persisted typed correction witness 可开启 attempt 1，且 attempt 1 任意再次拒绝 final；
+  `semantic_plan`（`RuntimeMaxSemanticCorrectionAttempts = 3`）支持 `Attempt ∈ [0, 3]` 有界多步纠错，按最新一次拒绝
+  `Rejections[len-1]` 生成与当前 `Attempt` 绑定的 `RuntimeSemanticCorrectionDirective`（独立 `LogicalRequestID` 与
+  `executionBudget.semantic_correction` 预留结算），**并强制同违例/震荡早停门禁**：只要连续或跨轮重复出现任意历史相同规范化
+  `SemanticViolations` 集合（`RuntimeSemanticViolationSetEqual`），立即 fail-closed 终止（`semantic_plan_correction_stalled` →
+  `FailureClassCandidateExhausted`），绝不空转；`Attempt = 1..3` 统一复用 `Attempt = 0` 的冻结 `BaseFrozenInput`（`C0–C3` 零漂移）。
+  transport/document recovery、owner feasibility、repair 与 governance budget 不得借用该 attempt ledger。
 - manifest v7 静态约束普通 durable candidate 的 `(OwnerModuleID, canonical TargetRef)` cardinality 为 1；只有 exact
   `RequiredOperationSequence` 可声明同 owner/target 例外。operation-set correction 必须保持原 owner/target 覆盖与非冲突
   operation 不变，只收敛 exact 冲突组。strict decoder、single evaluator、correction witness 与 final seal 必须
@@ -1155,8 +1160,9 @@ validation-only ordinary 消费者各自保留 exact reopen 来源、fresh valid
   pure `EvaluateRuntimeDefinitionGapAdmission`，按 sealed proof obligation 与 owner catalogs 区分 already-satisfied、
   declared-with-acquisition、declared-unresolved 和 genuinely-undeclared；只有最后一类能提交
   `RuntimeInternalEventDefinitionGapObserved`。其余分支复用普通 semantic correction ledger，零 governance/ticket/operation effect。
-- proof batch 的 `RequestLogicalID` 是 immutable semantic generation identity；attempt-1 只推进 ledger 当前 provider
-  request-session cursor。accepted document hash、owner fact、SM-2 seal 与 fresh-load replay 都必须绑定同一 batch identity，
+- proof batch 的 `RequestLogicalID` 是 immutable semantic generation identity；有界 semantic correction
+  （`Attempt ∈ [1, RuntimeMaxSemanticCorrectionAttempts]`，上限 `3`，`semantic_plan_correction_stalled` 防重复/震荡早停）只推进 ledger 当前 provider
+  request-session cursor（独立 `LogicalRequestID` 与 `semantic_correction` 扣减，复用 `Attempt = 0` 冻结 `C0–C3` 前缀）。accepted document hash、owner fact、SM-2 seal 与 fresh-load replay 都必须绑定同一 batch identity，
   禁止 seal 从 ledger cursor、最后一个 session 或下游 projection 选择 generation。
 - semantic coverage-order、proof-batch 与 correction 私有事件只封存请求意图；统一 request path 在 causal context/content 和
   LLM rendered preflight 通过后才 CAS 创建 session。新请求预检失败由既有 SM-2 semantic failure 终止，零新 session、
@@ -1990,7 +1996,7 @@ Real validation failures still need exact owner-grounded repair and fresh valida
 without reserving work. `implementation_inconclusive` selects no effects and requires typed `uncertainty`:
 `semantic_information_missing` or `target_scope_unavailable` with exact affected target refs. Owner-derived target
 membership, exclusions and prospective policy determine candidate eligibility. A scope-unavailable claim that contradicts
-those facts is rejected at semantic admission and follows the existing single bounded correction, preserving its manifest,
+those facts is rejected at semantic admission and follows the bounded semantic correction (`Attempt ∈ [0, RuntimeMaxSemanticCorrectionAttempts]` with same-violation early-stop), preserving its manifest,
 stable prefix and original rejection lineage. When `implementation_inconclusive` carries `uncertainty.kind == semantic_information_missing`
 within the per-`(Run, CWI)` budget (`MaxImplementationWorkInformationResolutionsPerCWI = 2`, monotonic across workspace manifest changes),
 SM-2 raises `FailureClassGovernanceDependency` (`RequestedAction: "provide_implementation_work_facts"`, carrying deterministic owner-observed `stage`/`completedRounds`/`distinctStates`/`repeatedStates` facts alongside targets and question) to pause in `need_governance` /
@@ -2150,7 +2156,7 @@ SM-2 的原义务、权限、预算和后继选择不变；SM-4 重驱原候选�
 新 Shell 输入审查 subject 声明 `EvaluationScope=input_semantics`，subject hash 与 C3 完整投影绑定原范围。
 checks 和 diagnosticSources 的 inconclusive 必须携带 `uncertaintyKind=semantic_information_missing`，说明具体
 输入含义缺项；未来执行耗时/成功、assessment 与终态交付待观察不属于本阶段信息缺失。SM-3 在原报告准入
-入口拒绝错位或未分类的不明结果，沿原一次 bounded semantic correction 处理，不开事实治理票、不自动改判
+入口拒绝错位或未分类的不明结果，沿现有有界 semantic correction 处理（最多 `RuntimeMaxSemanticCorrectionAttempts = 3` 次，同违例集合早停为 `semantic_plan_correction_stalled`），不开事实治理票、不自动改判
 consistent。真实语义不明仍由 SM-2 沿原治理路径处理，已知矛盾/缺项仍保留原修订与失败路径。
 输入一致不保证后续能在总期限内成功：Shell 按原期限执行全部必需阶段并产生真实耗时/超时，随后独立
 assessment/三 ACK 才能授相应 credit。冻结 subject 不追加范围，已提交报告不重新裁决；SM-4 恢复原请求，

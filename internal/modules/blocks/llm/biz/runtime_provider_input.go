@@ -49,7 +49,8 @@ func freezeRuntimeProviderInput(r models.RuntimeCandidateRequest, p models.Provi
 		baseContract.CorrectionAttempt = 0
 		baseContract.LogicalRequestID = base.Expected.LogicalRequestID
 		baseContract.Hash = rc.StableRuntimeExpectedDocumentHash(baseContract)
-		if r.ExpectedDocument.CorrectionAttempt != 1 || !reflect.DeepEqual(base.Expected, baseContract) || base.DocumentKind != r.DocumentKind || base.ManifestHash != r.ExpectedDocument.ManifestHash || base.StablePrefixHash != r.StablePrefixHash || !reflect.DeepEqual(base.Ceiling, runtimeRequestProviderCeiling(r).Normalized()) || base.Request.WorkspaceID != p.WorkspaceID || base.Request.RunID != p.RunID {
+		maxAttempts := rc.RuntimeMaxCorrectionAttemptsForDocument(r.ExpectedDocument.DocumentKind)
+		if maxAttempts == 0 || r.ExpectedDocument.CorrectionAttempt < 1 || r.ExpectedDocument.CorrectionAttempt > maxAttempts || !reflect.DeepEqual(base.Expected, baseContract) || base.DocumentKind != r.DocumentKind || base.ManifestHash != r.ExpectedDocument.ManifestHash || base.StablePrefixHash != r.StablePrefixHash || !reflect.DeepEqual(base.Ceiling, runtimeRequestProviderCeiling(r).Normalized()) || base.Request.WorkspaceID != p.WorkspaceID || base.Request.RunID != p.RunID {
 			return nil, nil, fmt.Errorf("correction base frozen input differs from exact request contract")
 		}
 		if p.PromptContext == nil || base.Request.PromptContext == nil {

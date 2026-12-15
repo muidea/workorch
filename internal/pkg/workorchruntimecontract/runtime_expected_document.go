@@ -15,6 +15,23 @@ const RuntimeExpectedDocumentSchemaCurrent = "workorch.runtime_expected_document
 const RuntimeOperationsContextEncoding = "operations/cache-layout"
 const RuntimeSemanticContextEncoding = "semantic/shared-work"
 
+// Single current bounded correction limits by provider document kind.
+const (
+	RuntimeMaxSemanticCorrectionAttempts   = 3
+	RuntimeMaxOperationsCorrectionAttempts = 1
+)
+
+func RuntimeMaxCorrectionAttemptsForDocument(kind RuntimeProviderDocumentKind) int {
+	switch RuntimeProviderDocumentKind(strings.TrimSpace(string(kind))) {
+	case RuntimeProviderDocumentSemanticPlan:
+		return RuntimeMaxSemanticCorrectionAttempts
+	case RuntimeProviderDocumentOperations:
+		return RuntimeMaxOperationsCorrectionAttempts
+	default:
+		return 0
+	}
+}
+
 type RuntimeExpectedDocumentContract struct {
 	SchemaVersion string
 	Hash          string
@@ -75,7 +92,8 @@ func (c RuntimeExpectedDocumentContract) Clone() RuntimeExpectedDocumentContract
 
 func (c RuntimeExpectedDocumentContract) Validate() error {
 	c = c.Normalized()
-	if c.SchemaVersion != RuntimeExpectedDocumentSchemaCurrent || c.Hash == "" || c.ManifestHash == "" || c.LogicalRequestID == "" || c.StablePrefixHash == "" || c.CorrectionAttempt < 0 || c.CorrectionAttempt > 1 || c.MaxOutputTokens <= 0 || c.MaxRecoveryAttempts <= 0 || c.MaxRecoveryAttempts > RuntimeRecoveryBudgetLimit {
+	maxCorrectionAttempts := RuntimeMaxCorrectionAttemptsForDocument(c.DocumentKind)
+	if c.SchemaVersion != RuntimeExpectedDocumentSchemaCurrent || c.Hash == "" || c.ManifestHash == "" || c.LogicalRequestID == "" || c.StablePrefixHash == "" || maxCorrectionAttempts == 0 || c.CorrectionAttempt < 0 || c.CorrectionAttempt > maxCorrectionAttempts || c.MaxOutputTokens <= 0 || c.MaxRecoveryAttempts <= 0 || c.MaxRecoveryAttempts > RuntimeRecoveryBudgetLimit {
 		return common.ErrInvalidArgument
 	}
 	switch c.DocumentKind {

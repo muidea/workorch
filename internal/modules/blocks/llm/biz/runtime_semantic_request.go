@@ -55,8 +55,8 @@ func prepareRuntimeSemanticPlanRequest(request llmmodels.RuntimeCandidateRequest
 }
 
 func validateRuntimeSemanticAttempt(request llmmodels.RuntimeCandidateRequest, context runtimecontract.RuntimeSemanticPlanRequestContext, manifest runtimecontract.RuntimeSemanticPlanManifest) error {
-	if request.CandidateAttempt < 0 || request.CandidateAttempt > 1 {
-		return fmt.Errorf("runtime semantic plan attempt must be 0 or 1")
+	if request.CandidateAttempt < 0 || request.CandidateAttempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
+		return fmt.Errorf("runtime semantic plan attempt must be between 0 and %d", runtimecontract.RuntimeMaxSemanticCorrectionAttempts)
 	}
 	if request.CandidateAttempt == 0 {
 		if request.SemanticCorrectionObservation != nil || request.SemanticCorrectionDirective != nil {
@@ -73,7 +73,7 @@ func validateRuntimeSemanticAttempt(request llmmodels.RuntimeCandidateRequest, c
 	if err := request.SemanticCorrectionDirective.ValidateAgainstObservation(manifest, *request.SemanticCorrectionObservation); err != nil {
 		return err
 	}
-	if request.SemanticCorrectionDirective.PlanStep != context.PlanStep || request.SemanticCorrectionDirective.StablePrefixHash != strings.TrimSpace(request.StablePrefixHash) {
+	if request.SemanticCorrectionDirective.Attempt != request.CandidateAttempt || request.SemanticCorrectionDirective.PlanStep != context.PlanStep || request.SemanticCorrectionDirective.StablePrefixHash != strings.TrimSpace(request.StablePrefixHash) {
 		return fmt.Errorf("runtime semantic plan correction identity is stale")
 	}
 	return nil

@@ -1,11 +1,11 @@
 # WorkOrch 执行回路韧性评估与共享边界加固收口设计说明书
 
-* **Status**: `active`（候选设计与收口规划，**不构成**规范性 SoT；现行权威仍以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md)、各组件 `readme.md` 及对应 typed 契约包为准；`Phase 1 (LR-4 精修)` 本轮落地收口，后续进入 `Phase 2 (LR-5 阶段 A 实盘失败簇采集)`，在实盘签收结项时与 `v3.2` 一并转为 `archived`）
+* **Status**: `active`（候选设计与收口规划，**不构成**规范性 SoT；现行权威仍以 [设计入口](../00-core/overview.md)、[运行时阶段合同](../00-core/runtime-stage-contract.md)、各组件 `readme.md` 及对应 typed 契约包为准；`Phase 1 (LR-4 精修)` 与 `Phase 2 (run-015 实盘聚类)` 已完成，当前落地 `Phase 3` 最小正交增强，在实盘签收结项时与 `v3.2` 一并转为 `archived`）
 * **Type**: `design-proposal-and-closure-plan`
-* **Document Version**: `v1.2`（对照实仓源码与 `HEAD = 018acda04` 完成深度评审校准，移除与四状态机/持久化重试/四阶段合取冲突的越界设计，收口为“先落地精修版 `LR-4` + 证据先行 `LR-5` 阶段 A + 条件触发最小正交增强”的分期实施规划）
+* **Document Version**: `v1.3`（补充 `run-015` 近 2 小时实盘 Phase 2 聚类实证，并定义 Phase 3 最小正交增强：`proof_batch` 上游提示词/Schema 单一合同对齐、`semantic_plan` 有界多步纠错 `RuntimeMaxSemanticCorrectionAttempts = 3` 与同违例/震荡 `semantic_plan_correction_stalled` 早停门禁）
 * **Last Verified**: `2026-12-14`
 * **适用仓库与技术栈**: `github.com/muidea/workorch`（Go `1.26.7` / `magicCommon v1.5.18` / `magicEngine v1.5.3`）
-* **核验代码基线**: `master` 分支 `HEAD = 018acda0444bc82480aed079dfc6dbb0455e8920`（第 `1,493` 次提交，含 `run-014` `cwi-046` WP-1~WP-4 闭环修复；`16` 个框架单元，`4` 个领域契约包，`expectedProductionTopicCount = 248 <= 250`）
+* **核验代码基线**: `master` 分支 `HEAD = c1daa98e7508217ce3751eece7eacdcc0a00b483`（含 `Phase 1 (LR-4)` 合入；`16` 个框架单元，`4` 个领域契约包，`expectedProductionTopicCount = 248 <= 250`）
 * **前置关联文档**: [WorkOrch 通用交付驾驭工程硬化与终态收口设计说明书（v3.2）](workorch_harness_hardening_and_closure_design.md)（`v3.2 active`）与配套输入规范 `workorch_prd_input_specification_and_template.md`（`v1.1`）
 * **仓内归档路径**: `docs/plans/workorch_loop_resilience_and_closure_design.md`
 
@@ -63,17 +63,24 @@
    * 明确 `ContextWithCachedRunSnapshot` 仅允许用于 `GET` 只读投影路由的边界注释；
    * 在 `http_cache_test.go` 增加静态 AST 审计测试与单测，锁定任何 `POST`/`PUT`/`PATCH`/`DELETE` 写路由均不调用 `readWorkspaceSnapshotCached` / `readWorkspaceDetailSnapshotCached` / `readRunSnapshotCached` / `ContextWithCachedRunSnapshot`，并验证 `clearRunSnapshotCache()` 失效后 `readWorkspaceDetailSnapshotCached` 绝不会向 `loader` 注入陈旧快照。
 
-### 2.2 Phase 2（证据先行）：`LR-5` 阶段 A 实盘失败簇采集
+### 2.2 Phase 2 实盘观测结果（`run-015`，`c1daa98e7` 部署后）
 
-* 在 `HEAD = 018acda04` + Phase 1（精修 `LR-4`）基础上部署并执行现有实盘工作区推进，收集真实 `llm-http-error-diagnostics`、运行期事件、SM-2/SM-3 失败签名与终态回执；
-* 严格按真实命中的 F1 ~ F5 分布聚类排序。凡未在实盘或离线复现中证实的“假想痛点”，一律不提前引入复杂机制。
+在 `run-015` 上持续运行 `1h 58m 25s`（共 89 次物理 LLM 调用）取得完整 F1~F5 聚类实证：
+* **收敛与稳定性验证**：连续验收完成 `slice-direct-validation-001` 与 `slice-direct-validation-002`（累计 **32 个 CWI** 验收通过，`stepFailed = 0`、`repairAttempts = 0`）；`C0–C2` 前缀漂移保持 `0`，累计输入缓存命中率达 **`81.71%`**（请求命中率 **`97.65%`**，`attempt 1` 达 **`92.39%`**）。
+* **F1（瞬态传输故障）**：命中 4 次上游瞬态抖动，全部在约 2s 内由 SM-3 `provider_request_recovery` 自动平滑恢复（`whole_document_recovery = 5/512`），`0` 次进入 `failed`。
+* **F2（LLM 输出/协议抖动 — 唯一中断点）**：在前 2 次均于 `attempt 1` 自动纠错成功后，第 3 次（`slice-direct-validation-003` / `cwi-035`，`stateRevision = 1033`）暴露出双层原因导致的 `semantic_plan_retry_exhausted`：
+  1. **上游提示词诱导**：`runtime_semantic_instruction.go` 的 `normalProofBatchNullRule` 要求 `proof_batch` 显式输出 `coverageOrder/implementationPurpose/implementationIntent: null`，但 `RuntimeSemanticPlanJSONSchemaForRequest` 已从 `proof_batch` Schema 中删除/未提供该字段（`JSONSchemaResponse=false` 网关如 DeepSeek 下模型无 Schema 键可抄）；同时未明确 `checks[]` 禁止 `inputTargetRefs`（仅 `checks[].obligations[]` 允许），导致 `attempt 0` 误放 `checks[0].inputTargetRefs`，`attempt 1` 修掉该误放却顺手将 `implementationPurpose` 拼错为 `$.implementPurpose`。
+  2. **SM-3 `Attempt <= 1` 过窄**：`attempt 1` 已实质修正前置错误，且 `executionBudget.semantic_correction` 仍余 `125/128`、`provider_call` 余 `4007/4096`，但跨五层硬编码的 `Attempt <= 1` 直接杀停整个长 Run。
 
-### 2.3 Phase 3（条件触发、零并行机制的最小正交增强）
+### 2.3 Phase 3（本轮最小正交增强收口）
 
-仅当 Phase 2 实盘数据明确证明存在以下具体缺口时，才在**唯一现行合同**内按需补口：
-* 若命中未覆盖的 F1 瞬态 HTTP/EOF 模式：直接补充 `blocks/llm` 诊断分类与现有 `provider_request_recovery.go` 退避条件；
-* 若命中重复 F2 输出结构抖动：直接收敛对应 SM-3 动态 Schema / 既有有界纠错提示；
-* 若命中局部 F4 停滞振荡：仅在 `SM-2` 判定并向 `C3` 注入最小进展差异事实，不动 `SM-4` 权限，不加旁路磁盘回滚，不削弱 fail-closed 终态与四阶段原子合取。
+严格围绕 `run-015` 实证根因，在 `+0` Topic 与 `C0–C2` 零漂移约束下完成三项协同收口：
+1. **WP-1（上游提示词与动态 Schema 单一当前合同对齐 — `blocks/llm`）**：更新 [runtime_semantic_instruction.go](../../internal/modules/blocks/llm/biz/runtime_semantic_instruction.go)，明确 `proof_batch`/`coverage_order` 省略他分支及未触发 clarification 字段（兼容 `JSONSchemaResponse=true` 严格 wire schema 要求准确拼写并置 `null`，杜绝 `$.implementPurpose` 类拼写诱导），并明确 `checks[]` 无 `inputTargetRefs` 字段（仅允许放在 `checks[].obligations[].inputTargetRefs`）。
+2. **WP-2（SM-3 有界语义纠错统一契约 + 同违例早停门禁 — 跨五层对齐）**：
+   * 在 `workorchruntimecontract` 确立 `RuntimeMaxSemanticCorrectionAttempts = 3`（保持 `operations` `RuntimeMaxOperationsCorrectionAttempts = 1` 单次 witness 跨越契约不变），收口 `ExpectedDocument`、`RuntimeSemanticCorrectionDirective`、`RuntimeSemanticPlanningLedger`、`RuntimeProviderBudgetAllocationSpecs`、`orchestrator` SM-3 Reducer/Drive、`requestcontent` 与 `blocks/llm` 边界校验；
+   * 校验并绑定**最新一条**拒绝 `Rejections[len-1]`，全部 `Attempt ∈ [1, 3]` 统一复用 `Attempt = 0` 的冻结 `BaseFrozenInput`（`C0–C3` 零漂移），并按独立 `LogicalRequestID` 扣减 `semantic_correction` 预算；
+   * 新增 `RuntimeSemanticViolationSetEqual` 聚合不变式与 Drive 早停门禁：若任意新拒绝与既有 `ledger.Rejections` 的规范化违例集合相等（零进展或震荡回退），立即 fail-closed 终止为 `semantic_plan_correction_stalled`（`FailureClassCandidateExhausted`）。
+3. **WP-3/WP-4（文档同步与回归验证）**：同步刷新 `orchestrator/readme.md`、`blocks/llm/readme.md` 与 `docs/00-core/runtime-stage-contract.md`，并补齐 `cwi-035` 两步进展收敛、同违例/震荡早停、`Attempt 0..3` `BaseFrozenInput` 字节级复用与 `Attempt=2` 崩溃重放回归。
 
 ### 2.4 Phase 4（实盘签收与同步归档）
 
@@ -82,12 +89,13 @@
 
 ---
 
-## 3. 验收门禁与回归矩阵（Phase 1）
+## 3. 验收门禁与回归矩阵（Phase 1 + Phase 3）
 
 | 验收项 | 核验命令 / 数据源 | 通过门槛 |
 | :--- | :--- | :--- |
 | **仓储取消、锁释放与隔离回归** | `go test -race -count=1 ./internal/pkg/repository/file/...` | 预取消/等待中取消及时返回 `context.Canceled`；CAS 返回快照修改不污染缓存；`0` 数据竞争 |
-| **不可变历史子图隔离回归** | `go test -race -count=1 ./internal/pkg/workorchruntimecontract/...` | `SM-2/3/4` 活跃字段推进与克隆修改后，`stored` 快照与 `StableRuntimeStateRecordHash` `100%` 不变 |
+| **不可变历史与有界语义纠错契约** | `go test -race -count=1 ./internal/pkg/workorchruntimecontract/...` | `SM-2/3/4` 历史隔离不变；`semantic_plan` 支持 `Attempt 0..3` 与最新 `Rejections[len-1]` 绑定并拒绝重复违例集合；`operations` 保持 `0..1` |
+| **SM-3 多步收敛、早停与冻结前缀复用** | `go test -race -count=1 ./internal/modules/kernel/orchestrator/... ./internal/modules/blocks/llm/...` | `cwi-035` 两步不同笔误在 `Attempt 2` 成功收敛；重复/震荡违例立即 `semantic_plan_correction_stalled`；`Attempt 0..3` `C0–C3` 零漂移；`Attempt=2` 崩溃重放幂等；prompt 与 `proof_batch` schema 对齐 |
 | **HTTP 缓存只读路由守卫** | `go test -race -count=1 ./internal/modules/application/workorchd/service/server/...` | AST 门禁确认写路由零调用快照缓存；失效后零陈旧快照注入 |
 | **Run Owner 与架构契约守卫** | `go test -race -count=1 ./internal/modules/blocks/run/...`、`go test -count=1 ./internal/modules ./internal/pkg/events/...`、`make fmt-check`、`make vet`、`make verify-boundary-contract` | `16` 单元拓扑、`248 <= 250` Topic、`*ReadView` 边界与静态检查全部通过 |
 | **全仓回归与二进制构建** | `GOTEST_TIMEOUT=25m make test`、`make build` | 全量测试通过且 `./bin/workorch` 构建成功 |

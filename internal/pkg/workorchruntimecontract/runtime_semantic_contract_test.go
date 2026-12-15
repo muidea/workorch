@@ -1313,3 +1313,194 @@ func TestRuntimeSemanticPlanningLedgerCompletedBatchIDsPreserveNumericPrefixOrde
 		t.Fatalf("empty CompletedBatchIDs entry was accepted: %v", err)
 	}
 }
+
+func TestRuntimeSemanticBoundedCorrectionContractAndDuplicateViolationFence(t *testing.T) {
+	manifest := semanticContractTestManifest(t)
+	order := RuntimeSemanticPlanDocument{
+		SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: manifest.Hash,
+		DefinitionSeedHash: manifest.DefinitionSeedHash, PlanStep: RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder: []common.CoverageWorkItemID{manifest.CoverageItems[0].ID},
+	}
+	batch := semanticContractTestPendingBatch(t, manifest, order, 0, "req-batch-0", []common.CoverageWorkItemID{manifest.CoverageItems[0].ID}, order.CoverageOrder)
+	var err error
+	batch, err = advanceRuntimeSemanticPlanBatchFixtureState(batch, RuntimeSemanticPlanBatchRequesting)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeExpected := func(kind RuntimeProviderDocumentKind, attempt int) RuntimeExpectedDocumentContract {
+		c := RuntimeExpectedDocumentContract{
+			SchemaVersion: RuntimeExpectedDocumentSchemaCurrent, DocumentKind: kind,
+			ManifestHash: manifest.Hash, LogicalRequestID: fmt.Sprintf("req-%s-%d", kind, attempt),
+			CorrectionAttempt: attempt, StablePrefixHash: "prefix-1",
+			MaxOutputTokens: 2048, MaxRecoveryAttempts: 1,
+		}
+		if kind == RuntimeProviderDocumentSemanticPlan {
+			c.PlanStep = RuntimeSemanticPlanStepProofBatch
+			c.SemanticContextEncoding = RuntimeSemanticContextEncoding
+			c.DefinitionSeedHash = manifest.DefinitionSeedHash
+			c.BatchID = batch.BatchID
+			c.BatchSequence = batch.Sequence
+			c.BatchCoverageWorkItemIDs = append([]common.CoverageWorkItemID(nil), batch.CoverageWorkItemIDs...)
+			c.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(order)
+		} else {
+			c.OperationsContextEncoding = RuntimeOperationsContextEncoding
+			c.WireContractHash = "wire-hash-1"
+		}
+		c.Hash = StableRuntimeExpectedDocumentHash(c)
+		return c
+	}
+
+	// Expected document contract accepts 0..3 for semantic_plan and 0..1 for operations.
+	for attempt := 0; attempt <= RuntimeMaxSemanticCorrectionAttempts; attempt++ {
+		if err := makeExpected(RuntimeProviderDocumentSemanticPlan, attempt).Validate(); err != nil {
+			t.Fatalf("semantic_plan expected document attempt %d rejected: %v", attempt, err)
+		}
+	}
+	if err := makeExpected(RuntimeProviderDocumentSemanticPlan, RuntimeMaxSemanticCorrectionAttempts+1).Validate(); err == nil {
+		t.Fatal("semantic_plan expected document above ceiling unexpectedly accepted")
+	}
+	for attempt := 0; attempt <= RuntimeMaxOperationsCorrectionAttempts; attempt++ {
+		if err := makeExpected(RuntimeProviderDocumentOperations, attempt).Validate(); err != nil {
+			t.Fatalf("operations expected document attempt %d rejected: %v", attempt, err)
+		}
+	}
+	if err := makeExpected(RuntimeProviderDocumentOperations, RuntimeMaxOperationsCorrectionAttempts+1).Validate(); err == nil {
+		t.Fatal("operations expected document above ceiling unexpectedly accepted")
+	}
+
+	// Budget allocation follows the exact per-document correction ceiling.
+	budgetLedger := RuntimeExecutionBudgetLedger{Policy: DefaultRuntimeExecutionBudgetPolicy()}
+	ceiling := providerBudgetTestCeiling()
+	specs2, err := RuntimeProviderBudgetAllocationSpecs(budgetLedger, ceiling, ceiling.EffectiveMaxOutputTokens, RuntimeProviderDocumentSemanticPlan, 2, 1, "req-sem-2", "call-sem-2")
+	if err != nil {
+		t.Fatalf("semantic_plan attempt 2 budget allocation failed: %v", err)
+	}
+	hasSemCorr := false
+	for _, spec := range specs2 {
+		if spec.Dimension == RuntimeBudgetDimensionSemanticCorrection && spec.ReservedAmount == 1 {
+			hasSemCorr = true
+		}
+	}
+	if !hasSemCorr {
+		t.Fatalf("semantic_plan attempt 2 missing SemanticCorrection reservation: %+v", specs2)
+	}
+	if _, err := RuntimeProviderBudgetAllocationSpecs(budgetLedger, ceiling, ceiling.EffectiveMaxOutputTokens, RuntimeProviderDocumentSemanticPlan, RuntimeMaxSemanticCorrectionAttempts+1, 1, "req-sem-4", "call-sem-4"); err == nil {
+		t.Fatal("semantic_plan attempt above ceiling unexpectedly allocated budget")
+	}
+	if _, err := RuntimeProviderBudgetAllocationSpecs(budgetLedger, ceiling, ceiling.EffectiveMaxOutputTokens, RuntimeProviderDocumentOperations, 2, 1, "req-ops-2", "call-ops-2"); err == nil {
+		t.Fatal("operations attempt 2 unexpectedly allocated budget")
+	}
+
+	// RuntimeSemanticViolationSetEqual compares multisets regardless of slice order.
+	v1 := RuntimeSemanticContractViolation{
+		Kind: RuntimeSemanticContractViolationProofBatchDocument, Path: "$.proposals[0].validationInputReview.checks[0].inputTargetRefs",
+		Actual: "unknown_field", RequiredCoverageWorkItemIDs: batch.CoverageWorkItemIDs,
+	}
+	v2 := RuntimeSemanticContractViolation{
+		Kind: RuntimeSemanticContractViolationProofBatchDocument, Path: "$.implementPurpose",
+		Actual: "unknown_field", RequiredCoverageWorkItemIDs: batch.CoverageWorkItemIDs,
+	}
+	if !RuntimeSemanticViolationSetEqual([]RuntimeSemanticContractViolation{v1, v2}, []RuntimeSemanticContractViolation{v2, v1}) {
+		t.Fatal("RuntimeSemanticViolationSetEqual failed for reordered equal violation sets")
+	}
+	if RuntimeSemanticViolationSetEqual([]RuntimeSemanticContractViolation{v1}, []RuntimeSemanticContractViolation{v2}) {
+		t.Fatal("RuntimeSemanticViolationSetEqual returned true for distinct violations")
+	}
+
+	makeRejection := func(v RuntimeSemanticContractViolation) RuntimeOriginalDiagnostic {
+		return RuntimeOriginalDiagnostic{
+			SchemaVersion: RuntimeOriginalDiagnosticSchemaCurrent, OwnerModuleID: RuntimeModuleOrchestrator,
+			OriginalClass: "semantic_plan_rejection", OriginalCode: "semantic_plan_invalid",
+			OriginalMessage: "invalid field " + v.Path, Signature: "semantic-plan/invalid-document",
+			SemanticViolations: []RuntimeSemanticContractViolation{v},
+		}
+	}
+	rej1 := makeRejection(v1)
+	rej2 := makeRejection(v2)
+	obs2 := RuntimeSemanticCorrectionObservation{
+		SchemaVersion: RuntimeSemanticCorrectionObservationSchemaCurrent, OwnerModuleID: RuntimeModuleOrchestrator,
+		Class: rej2.OriginalClass, Code: rej2.OriginalCode, Signature: rej2.Signature, SemanticViolations: rej2.SemanticViolations,
+	}
+	dir2, err := DeriveRuntimeSemanticCorrectionDirective(manifest, makeExpected(RuntimeProviderDocumentSemanticPlan, 2), "prefix-1", obs2)
+	if err != nil {
+		t.Fatalf("DeriveRuntimeSemanticCorrectionDirective attempt 2: %v", err)
+	}
+	ledger := RuntimeSemanticPlanningLedger{
+		SchemaVersion: RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: RuntimeSemanticPlanningCorrectionRequired,
+		DefinitionSeedHash: manifest.DefinitionSeedHash, Manifest: &manifest, Attempt: 2,
+		StablePrefixHash: "prefix-1", LogicalRequestID: "req-sem-2", CorrectionDirective: &dir2,
+		CoverageOrderDocument: &order, Document: &order, DocumentHash: StableRuntimeSemanticPlanDocumentHash(order),
+		Batches: []RuntimeSemanticPlanBatch{batch}, ActiveBatchID: batch.BatchID, NextBatchSequence: 1,
+		Rejections: []RuntimeOriginalDiagnostic{rej1, rej2},
+	}
+	if err := ledger.Validate(); err != nil {
+		t.Fatalf("valid attempt-2 semantic planning ledger failed Validate(): %v", err)
+	}
+
+	// Directive bound to stale Rejections[0] instead of latest Rejections[1] must fail.
+	obs1 := RuntimeSemanticCorrectionObservation{
+		SchemaVersion: RuntimeSemanticCorrectionObservationSchemaCurrent, OwnerModuleID: RuntimeModuleOrchestrator,
+		Class: rej1.OriginalClass, Code: rej1.OriginalCode, Signature: rej1.Signature, SemanticViolations: rej1.SemanticViolations,
+	}
+	staleDir, err := DeriveRuntimeSemanticCorrectionDirective(manifest, makeExpected(RuntimeProviderDocumentSemanticPlan, 2), "prefix-1", obs1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleLedger := ledger.Clone()
+	staleLedger.CorrectionDirective = &staleDir
+	if err := staleLedger.Validate(); err == nil {
+		t.Fatal("ledger with directive matching stale Rejections[0] instead of Rejections[1] was accepted")
+	}
+
+	// Repeated violation set inside Rejections history must fail Validate().
+	dupRejLedger := ledger.Clone()
+	dupRejLedger.Attempt = 3
+	dupRejLedger.Rejections = []RuntimeOriginalDiagnostic{rej1, rej2, rej1}
+	dirDup, err := DeriveRuntimeSemanticCorrectionDirective(manifest, makeExpected(RuntimeProviderDocumentSemanticPlan, 3), "prefix-1", obs1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupRejLedger.CorrectionDirective = &dirDup
+	if err := dupRejLedger.Validate(); err == nil || !strings.Contains(err.Error(), "repeats prior violation set") {
+		t.Fatalf("ledger with duplicate violation set in Rejections was accepted: %v", err)
+	}
+
+	// Historical rejection Rejections[0] without SemanticViolations must fail Validate().
+	emptyHistRejLedger := ledger.Clone()
+	emptyHistRejLedger.Rejections[0].SemanticViolations = nil
+	if err := emptyHistRejLedger.Validate(); err == nil || !strings.Contains(err.Error(), "requires bounded semantic violations") {
+		t.Fatalf("ledger with empty Rejections[0].SemanticViolations was accepted: %v", err)
+	}
+
+	// Historical rejection Rejections[0] referencing out-of-manifest CWI must fail Validate().
+	outsideHistRejLedger := ledger.Clone()
+	outsideHistRejLedger.Rejections[0].SemanticViolations = []RuntimeSemanticContractViolation{{
+		Kind: RuntimeSemanticContractViolationProofBatchDocument, Path: "$.proposals",
+		Actual: "unknown_field", RequiredCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-outside"},
+	}}
+	if err := outsideHistRejLedger.Validate(); err == nil || !strings.Contains(err.Error(), "outside manifest") {
+		t.Fatalf("ledger with out-of-manifest Rejections[0] violation was accepted: %v", err)
+	}
+
+	// Failed ledger cannot carry negative Attempt or Attempt=0 with orphaned Rejections.
+	negAttemptLedger := ledger.Clone()
+	negAttemptLedger.Phase = RuntimeSemanticPlanningFailed
+	negAttemptLedger.Attempt = -1
+	negAttemptLedger.CorrectionDirective = nil
+	negAttemptLedger.Rejections = nil
+	negAttemptLedger.Failure = &rej1
+	if err := negAttemptLedger.Validate(); err == nil || !strings.Contains(err.Error(), "out of bounds") {
+		t.Fatalf("failed ledger with Attempt=-1 was accepted: %v", err)
+	}
+
+	zeroAttemptWithRej := ledger.Clone()
+	zeroAttemptWithRej.Phase = RuntimeSemanticPlanningFailed
+	zeroAttemptWithRej.Attempt = 0
+	zeroAttemptWithRej.CorrectionDirective = nil
+	zeroAttemptWithRej.Rejections = []RuntimeOriginalDiagnostic{rej1}
+	zeroAttemptWithRej.Failure = &rej2
+	if err := zeroAttemptWithRej.Validate(); err == nil || !strings.Contains(err.Error(), "attempt 0 cannot carry rejections") {
+		t.Fatalf("failed ledger with Attempt=0 and non-empty Rejections was accepted: %v", err)
+	}
+}

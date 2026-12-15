@@ -2312,12 +2312,22 @@ func TestRuntimeSemanticImplementationIntentCorrectionConvergesAttempt1(t *testi
 			t.Fatalf("attempt 1 provider did not receive exact CheckRef correction: %+v", seenDirective)
 		}
 		if failAttempt1 {
-			if after1.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed || after1.Facts.Failure == nil ||
-				after1.Facts.Failure.Code != "semantic_contract_failed" ||
-				after1.Facts.Failure.Class != runtimecontract.FailureClassCandidateExhausted ||
-				after1.Facts.Failure.OriginalDiagnostic == nil ||
-				!strings.Contains(after1.Facts.Failure.OriginalDiagnostic.OriginalMessage, "must_be_null_for_plan_step") {
-				t.Fatalf("expected fail-closed semantic_contract_failed (candidate_exhausted / must_be_null_for_plan_step) on second rejection, got phase=%s failure=%+v", after1.SemanticPlanning.Phase, after1.Facts.Failure)
+			if after1.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningCorrectionRequired || after1.SemanticPlanning.Attempt != 2 ||
+				after1.SemanticPlanning.CorrectionDirective == nil || len(after1.SemanticPlanning.Rejections) != 2 {
+				t.Fatalf("expected distinct second rejection ($.diagnosticMessage) to advance to Attempt=2, got phase=%s attempt=%d rejections=%d failure=%+v", after1.SemanticPlanning.Phase, after1.SemanticPlanning.Attempt, len(after1.SemanticPlanning.Rejections), after1.Facts.Failure)
+			}
+			// Repeating the same $.diagnosticMessage violation on attempt 2 must stall fail-closed immediately.
+			after2, err := module.driveRuntimeSemanticPlanning(ctx, after1)
+			if err != nil {
+				t.Fatalf("attempt 2 drive error: %v", err)
+			}
+			if providerCalls != 3 || after2.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed || after2.Facts.Failure == nil ||
+				after2.Facts.Failure.Code != "semantic_contract_failed" ||
+				after2.Facts.Failure.Class != runtimecontract.FailureClassCandidateExhausted ||
+				after2.SemanticPlanning.Attempt != 2 ||
+				after2.Facts.Failure.OriginalDiagnostic == nil ||
+				!strings.Contains(after2.Facts.Failure.OriginalDiagnostic.OriginalMessage, "must_be_null_for_plan_step") {
+				t.Fatalf("expected fail-closed semantic_plan_correction_stalled on repeated violation, got calls=%d phase=%s attempt=%d failure=%+v", providerCalls, after2.SemanticPlanning.Phase, after2.SemanticPlanning.Attempt, after2.Facts.Failure)
 			}
 			return
 		}
@@ -2429,4 +2439,399 @@ func TestRuntimeSemanticCorrectionPreservesMultipleNullOnlyFieldViolations(t *te
 			t.Fatalf("directive.Violations[%d] = %+v, want kind=coverage_order_document path=%q actual=must_be_null_for_plan_step", idx, v, wantPaths[idx])
 		}
 	}
+}
+
+func setupRuntimeProofBatchCorrectionDriveFixture(t *testing.T) (magicevent.Hub, *runtimeDriveRepository, *Biz, runtimecontract.RuntimeOperationAdmissibility) {
+	t.Helper()
+	ctx := context.Background()
+	hub := magicevent.NewHub(32)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+
+	bootstrap := runtimeBootstrap()
+	bootstrap.Definition.CapabilityContract = []string{runtimecontract.StepKindFileEdit}
+	bootstrap.Slices[0].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+	bootstrap.DefinitionFocuses[0].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+	bootstrap.DefinitionFocuses[0].AcceptedStepKinds = []string{runtimecontract.StepKindFileEdit}
+	bootstrap.DefinitionFocuses[0].AssessmentScope = "dodItem"
+	bootstrap.DefinitionFocuses[0].AssessmentID = "dod/cwi-035"
+	bootstrap.DefinitionFocuses[0].AssessmentText = "cwi-035 multi-step semantic proof"
+	bootstrap.DefinitionFocuses[0].EvidenceDeclarationRef = runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef("dodItem", "dod/cwi-035")
+	bootstrap.Requirements = nil
+	bootstrap = runtimeTestBootstrapWithReboundBindings(bootstrap)
+
+	facts, err := bootstrap.InitialFacts("ws-cwi035", "run-cwi035")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts.Focus.CoverageEvidenceBindings = nil
+	facts.Focus.TargetRefs = []string{"target.txt", "other.txt"}
+	facts.Capabilities = runtimecontract.RuntimeCapabilities{
+		StateChangeKinds: []string{runtimecontract.StepKindFileEdit},
+	}
+	fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID: "semantic-file-cwi035", OwnerModuleID: runtimecontract.RuntimeModuleFile,
+		OperationKinds: []string{runtimecontract.StepKindFileEdit}, TargetRefs: []string{"target.txt", "other.txt"},
+		OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+			Kind:                  runtimecontract.StepKindFileEdit,
+			AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+		}},
+		ObservedRevision: "file-rev-cwi035-1",
+	}
+	fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+	facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalog}
+	facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{runtimeOperationAdmissibilityPrerequisite(fileCatalog)}
+	facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{runtimeFileAdmissibilityObservation(fileCatalog)}
+	facts.Resources.TargetSnapshots = []runtimecontract.TargetSnapshot{
+		{TargetRef: "target.txt", ContentHash: "cwi035-target-v1", ContentState: runtimecontract.SnapshotContentStateComplete},
+		{TargetRef: "other.txt", ContentHash: "cwi035-other-v1", ContentState: runtimecontract.SnapshotContentStateComplete},
+	}
+	facts.Resources.ProviderCeiling = &runtimecontract.ProviderCeiling{
+		Selection:           runtimecontract.ProviderInferenceSelection{Target: facts.Activation.ProviderSelection.Target},
+		ContextWindowTokens: 8192, ProviderMaxOutputTokens: 4096, EffectiveMaxOutputTokens: 2048,
+		MaxInputTokens: 4096, MaxBytes: 65536, CapabilityRevision: "cap-1", ConfigurationRevision: "config-1",
+	}
+
+	repo := &runtimeDriveRepository{}
+	controller, err := runtime.NewRuntimeController(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggregate, err := runtimeTestControllerInitialize(controller, ctx, facts, bootstrap.Definition, bootstrap.Requirements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.aggregate = aggregate
+	module := newRuntimeGroundedTargetSequenceModule(t, hub, repo)
+	cur := repo.aggregate.CloneRaw()
+	for step := 0; step < 6 && cur.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningProofBatchRequestOpen; step++ {
+		cur, err = module.driveRuntimeSemanticPlanning(ctx, cur)
+		if err != nil {
+			t.Fatalf("advance fixture to proof_batch_request_open step %d (phase=%s): %v", step, cur.SemanticPlanning.Phase, err)
+		}
+	}
+	if cur.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningProofBatchRequestOpen {
+		t.Fatalf("fixture did not reach proof_batch_request_open: phase=%s", cur.SemanticPlanning.Phase)
+	}
+	repo.aggregate = cur
+	return hub, repo, module, fileCatalog
+}
+
+func TestRuntimeSemanticProofBatchCWI035TwoStepRecoveryAndBudget(t *testing.T) {
+	ctx := context.Background()
+	hub, repo, module, _ := setupRuntimeProofBatchCorrectionDriveFixture(t)
+
+	var seenAttempts []int
+	var seenLogicalIDs []string
+	llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+	llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+		seenAttempts = append(seenAttempts, command.CandidateAttempt)
+		seenLogicalIDs = append(seenLogicalIDs, command.RequestIdentity.LogicalRequestID)
+		cwiID := command.SemanticContext.BatchCoverageWorkItemIDs[0]
+		declRef := command.SemanticManifest.ProofObligations[0].DeclarationRef
+
+		proposal := map[string]any{
+			"coverageWorkItemId":    string(cwiID),
+			"ownerModuleId":         runtimecontract.RuntimeModuleFile,
+			"operationKind":         runtimecontract.StepKindFileEdit,
+			"target":                map[string]any{"policy": string(runtimecontract.RuntimeOperationTargetPolicyExactTarget), "exactTargetRefs": []string{"target.txt"}},
+			"requiredEvidenceKinds": []string{runtimecontract.EvidenceKindStateChange},
+			"declarationRef":        declRef,
+		}
+		doc := map[string]any{
+			"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+			"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+			"manifestHash":             command.SemanticManifest.Hash,
+			"definitionSeedHash":       command.SemanticManifest.DefinitionSeedHash,
+			"planStep":                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+			"batchId":                  command.SemanticContext.BatchID,
+			"batchSequence":            command.SemanticContext.BatchSequence,
+			"batchCoverageWorkItemIds": command.SemanticContext.BatchCoverageWorkItemIDs,
+			"proposals":                []any{proposal},
+		}
+		switch command.CandidateAttempt {
+		case 0:
+			// Exact cwi-035 attempt 0 failure: inputTargetRefs misplaced directly on checks[0].
+			proposal["validationInputReview"] = map[string]any{
+				"checks": []map[string]any{{
+					"requiredCheckRef": "check/cwi-035",
+					"conclusion":       runtimecontract.RuntimeValidationInputConsistent,
+					"reason":           "criteria covered",
+					"inputTargetRefs":  []string{"target.txt"},
+					"obligations": []map[string]any{{
+						"criterionText":   "cwi-035",
+						"finding":         runtimecontract.RuntimeValidationInputCovered,
+						"reason":          "matched",
+						"inputTargetRefs": []string{"target.txt"},
+					}},
+				}},
+			}
+		case 1:
+			// Exact cwi-035 attempt 1 failure: fixed checks[0].inputTargetRefs, typo $.implementPurpose at top level.
+			if command.SemanticCorrectionDirective == nil || len(command.SemanticCorrectionDirective.Violations) != 1 ||
+				command.SemanticCorrectionDirective.Violations[0].Path != "$.proposals[0].validationInputReview.checks[0].inputTargetRefs" {
+				t.Errorf("attempt 1 missing expected checks[0].inputTargetRefs directive: %+v", command.SemanticCorrectionDirective)
+				return
+			}
+			doc["implementPurpose"] = nil
+		case 2:
+			// Attempt 2 omits all nullOnly cross-branch keys and fixes $.implementPurpose -> converges cleanly.
+			if command.SemanticCorrectionDirective == nil || command.SemanticCorrectionDirective.Attempt != 2 ||
+				len(command.SemanticCorrectionDirective.Violations) != 1 ||
+				command.SemanticCorrectionDirective.Violations[0].Path != "$.implementPurpose" {
+				t.Errorf("attempt 2 missing expected $.implementPurpose directive: %+v", command.SemanticCorrectionDirective)
+				return
+			}
+		default:
+			t.Errorf("unexpected attempt %d", command.CandidateAttempt)
+			return
+		}
+		raw, mErr := json.Marshal(doc)
+		if mErr != nil {
+			t.Errorf("marshal doc: %v", mErr)
+			return
+		}
+		result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+			DocumentKind:         command.DocumentKind,
+			RequestIdentity:      command.RequestIdentity,
+			ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+			DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, raw),
+		}), nil)
+	})
+	t.Cleanup(func() {
+		llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+	})
+
+	cur := repo.aggregate.CloneRaw()
+	beforeSemanticBudget, err := runtimecontract.RuntimeBudgetRemaining(cur.ExecutionBudget, runtimecontract.RuntimeBudgetDimensionSemanticCorrection)
+	if err != nil {
+		t.Fatalf("before semantic budget: %v", err)
+	}
+	for step := 0; step < 3; step++ {
+		cur, err = module.driveRuntimeSemanticPlanning(ctx, cur)
+		if err != nil {
+			t.Fatalf("drive step %d error: %v", step, err)
+		}
+	}
+	if !reflect.DeepEqual(seenAttempts, []int{0, 1, 2}) {
+		t.Fatalf("seenAttempts = %v, want [0 1 2]", seenAttempts)
+	}
+	if len(seenLogicalIDs) != 3 || seenLogicalIDs[0] == seenLogicalIDs[1] || seenLogicalIDs[1] == seenLogicalIDs[2] || seenLogicalIDs[0] == seenLogicalIDs[2] {
+		t.Fatalf("expected 3 distinct LogicalRequestIDs, got %v", seenLogicalIDs)
+	}
+	// Verify persisted frozen preflight inputs for attempt 1 & 2 both carried attempt 0's frozen base ref (BaseFrozenInput has json:"-").
+	_, frozenBaseRaw, loadBaseErr := module.evidence.ArtifactContinuations.GetAssembled(ctx, runtimecontract.StableRuntimeCandidateRequestContentID(providerInputContentKey(seenLogicalIDs[0])))
+	if loadBaseErr != nil || frozenBaseRaw == "" {
+		t.Fatalf("load attempt-0 frozen input failed: %v", loadBaseErr)
+	}
+	for attemptIdx := 1; attemptIdx <= 2; attemptIdx++ {
+		_, content, loadErr := module.evidence.ArtifactContinuations.GetAssembled(ctx, runtimecontract.StableRuntimeCandidateRequestContentID(providerInputContentKey(seenLogicalIDs[attemptIdx])))
+		if loadErr != nil {
+			t.Fatalf("load attempt-%d frozen input failed: %v", attemptIdx, loadErr)
+		}
+		var frozenCmd llmevents.PreflightRuntimeCandidateCommand
+		if err := json.Unmarshal([]byte(content), &frozenCmd); err != nil {
+			t.Fatalf("unmarshal attempt-%d preflight command: %v", attemptIdx, err)
+		}
+		if frozenCmd.BaseFrozenInputRef == nil {
+			t.Fatalf("attempt %d missing BaseFrozenInputRef", attemptIdx)
+		}
+		if err := frozenCmd.BaseFrozenInputRef.ValidateContent([]byte(frozenBaseRaw)); err != nil {
+			t.Fatalf("attempt %d BaseFrozenInputRef did not match attempt 0 frozen bytes: %v", attemptIdx, err)
+		}
+	}
+	if cur.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFeasibilityRequired ||
+		cur.SemanticPlanning.Attempt != 2 || len(cur.SemanticPlanning.Rejections) != 2 || cur.Facts.Failure != nil {
+		t.Fatalf("expected attempt-2 proof_batch convergence to feasibility_required, got phase=%s attempt=%d rejections=%d failure=%+v", cur.SemanticPlanning.Phase, cur.SemanticPlanning.Attempt, len(cur.SemanticPlanning.Rejections), cur.Facts.Failure)
+	}
+	afterSemanticBudget, err := runtimecontract.RuntimeBudgetRemaining(cur.ExecutionBudget, runtimecontract.RuntimeBudgetDimensionSemanticCorrection)
+	if err != nil {
+		t.Fatalf("after semantic budget: %v", err)
+	}
+	if consumed := beforeSemanticBudget - afterSemanticBudget; consumed != 2 {
+		t.Fatalf("semantic_correction budget consumed = %d, want 2 (before=%d after=%d)", consumed, beforeSemanticBudget, afterSemanticBudget)
+	}
+}
+
+func TestRuntimeSemanticProofBatchConvergesAtAttemptCeiling(t *testing.T) {
+	ctx := context.Background()
+	hub, repo, module, _ := setupRuntimeProofBatchCorrectionDriveFixture(t)
+
+	var seenAttempts []int
+	var seenLogicalIDs []string
+	badFields := []string{"$.typo0", "$.typo1", "$.typo2"}
+	llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+	llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+		seenAttempts = append(seenAttempts, command.CandidateAttempt)
+		seenLogicalIDs = append(seenLogicalIDs, command.RequestIdentity.LogicalRequestID)
+		cwiID := command.SemanticContext.BatchCoverageWorkItemIDs[0]
+		doc := map[string]any{
+			"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+			"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+			"manifestHash":             command.SemanticManifest.Hash,
+			"definitionSeedHash":       command.SemanticManifest.DefinitionSeedHash,
+			"planStep":                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+			"batchId":                  command.SemanticContext.BatchID,
+			"batchSequence":            command.SemanticContext.BatchSequence,
+			"batchCoverageWorkItemIds": command.SemanticContext.BatchCoverageWorkItemIDs,
+			"proposals": []any{map[string]any{
+				"coverageWorkItemId":    string(cwiID),
+				"ownerModuleId":         runtimecontract.RuntimeModuleFile,
+				"operationKind":         runtimecontract.StepKindFileEdit,
+				"target":                map[string]any{"policy": string(runtimecontract.RuntimeOperationTargetPolicyExactTarget), "exactTargetRefs": []string{"target.txt"}},
+				"requiredEvidenceKinds": []string{runtimecontract.EvidenceKindStateChange},
+				"declarationRef":        command.SemanticManifest.ProofObligations[0].DeclarationRef,
+			}},
+		}
+		if command.CandidateAttempt < runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
+			if command.CandidateAttempt >= 1 && (command.SemanticCorrectionDirective == nil || command.SemanticCorrectionDirective.Attempt != command.CandidateAttempt || command.SemanticCorrectionDirective.Violations[0].Path != badFields[command.CandidateAttempt-1]) {
+				t.Errorf("attempt %d missing expected directive for %q: %+v", command.CandidateAttempt, badFields[command.CandidateAttempt-1], command.SemanticCorrectionDirective)
+				return
+			}
+			doc[strings.TrimPrefix(badFields[command.CandidateAttempt], "$.")] = "bad"
+		} else {
+			if command.SemanticCorrectionDirective == nil || command.SemanticCorrectionDirective.Attempt != 3 || command.SemanticCorrectionDirective.Violations[0].Path != badFields[2] {
+				t.Errorf("attempt 3 missing expected directive for %q: %+v", badFields[2], command.SemanticCorrectionDirective)
+				return
+			}
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Errorf("marshal doc: %v", err)
+			return
+		}
+		result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+			DocumentKind:         command.DocumentKind,
+			RequestIdentity:      command.RequestIdentity,
+			ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+			DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, raw),
+		}), nil)
+	})
+	t.Cleanup(func() { llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+	cur := repo.aggregate.CloneRaw()
+	beforeSemanticBudget, err := runtimecontract.RuntimeBudgetRemaining(cur.ExecutionBudget, runtimecontract.RuntimeBudgetDimensionSemanticCorrection)
+	if err != nil {
+		t.Fatalf("before semantic budget: %v", err)
+	}
+	for step := 0; step <= runtimecontract.RuntimeMaxSemanticCorrectionAttempts; step++ {
+		cur, err = module.driveRuntimeSemanticPlanning(ctx, cur)
+		if err != nil {
+			t.Fatalf("drive step %d error: %v", step, err)
+		}
+	}
+	if !reflect.DeepEqual(seenAttempts, []int{0, 1, 2, 3}) {
+		t.Fatalf("seenAttempts = %v, want [0 1 2 3]", seenAttempts)
+	}
+	_, frozenBaseRaw, loadBaseErr := module.evidence.ArtifactContinuations.GetAssembled(ctx, runtimecontract.StableRuntimeCandidateRequestContentID(providerInputContentKey(seenLogicalIDs[0])))
+	if loadBaseErr != nil || frozenBaseRaw == "" {
+		t.Fatalf("load attempt-0 frozen input failed: %v", loadBaseErr)
+	}
+	for attemptIdx := 1; attemptIdx <= runtimecontract.RuntimeMaxSemanticCorrectionAttempts; attemptIdx++ {
+		_, content, loadErr := module.evidence.ArtifactContinuations.GetAssembled(ctx, runtimecontract.StableRuntimeCandidateRequestContentID(providerInputContentKey(seenLogicalIDs[attemptIdx])))
+		if loadErr != nil {
+			t.Fatalf("load attempt-%d frozen input failed: %v", attemptIdx, loadErr)
+		}
+		var frozenCmd llmevents.PreflightRuntimeCandidateCommand
+		if err := json.Unmarshal([]byte(content), &frozenCmd); err != nil {
+			t.Fatalf("unmarshal attempt-%d preflight command: %v", attemptIdx, err)
+		}
+		if frozenCmd.BaseFrozenInputRef == nil || frozenCmd.BaseFrozenInputRef.ValidateContent([]byte(frozenBaseRaw)) != nil {
+			t.Fatalf("attempt %d BaseFrozenInputRef did not match attempt 0 frozen bytes", attemptIdx)
+		}
+	}
+	if cur.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFeasibilityRequired ||
+		cur.SemanticPlanning.Attempt != 3 || len(cur.SemanticPlanning.Rejections) != 3 || cur.Facts.Failure != nil {
+		t.Fatalf("expected attempt-3 ceiling convergence to feasibility_required, got phase=%s attempt=%d rejections=%d failure=%+v", cur.SemanticPlanning.Phase, cur.SemanticPlanning.Attempt, len(cur.SemanticPlanning.Rejections), cur.Facts.Failure)
+	}
+	afterSemanticBudget, err := runtimecontract.RuntimeBudgetRemaining(cur.ExecutionBudget, runtimecontract.RuntimeBudgetDimensionSemanticCorrection)
+	if err != nil {
+		t.Fatalf("after semantic budget: %v", err)
+	}
+	if consumed := beforeSemanticBudget - afterSemanticBudget; consumed != 3 {
+		t.Fatalf("semantic_correction budget consumed = %d, want 3 (before=%d after=%d)", consumed, beforeSemanticBudget, afterSemanticBudget)
+	}
+}
+
+func TestRuntimeSemanticCorrectionStalledEarlyStopAndRetryExhausted(t *testing.T) {
+	runScenario := func(t *testing.T, badFieldsByAttempt []string, wantCalls int, wantAttempt int) {
+		t.Helper()
+		ctx := context.Background()
+		hub, repo, module, _ := setupRuntimeProofBatchCorrectionDriveFixture(t)
+
+		calls := 0
+		llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		llmObserver.Subscribe(llmevents.TopicPreflightRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			command := event.Data().(llmevents.PreflightRuntimeCandidateCommand)
+			result.Set(withRuntimePreflightSnapshotForTest(command, llmevents.PreflightRuntimeCandidateResult{
+				Transaction: command.Transaction, DocumentKind: command.DocumentKind,
+				Feedback: runtimePreflightFeedbackForTest(t, command, ""),
+			}), nil)
+		})
+		llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			calls++
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			cwiID := command.SemanticContext.BatchCoverageWorkItemIDs[0]
+			doc := map[string]any{
+				"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+				"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+				"manifestHash":             command.SemanticManifest.Hash,
+				"definitionSeedHash":       command.SemanticManifest.DefinitionSeedHash,
+				"planStep":                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+				"batchId":                  command.SemanticContext.BatchID,
+				"batchSequence":            command.SemanticContext.BatchSequence,
+				"batchCoverageWorkItemIds": command.SemanticContext.BatchCoverageWorkItemIDs,
+				"proposals": []any{map[string]any{
+					"coverageWorkItemId":    string(cwiID),
+					"ownerModuleId":         runtimecontract.RuntimeModuleFile,
+					"operationKind":         runtimecontract.StepKindFileEdit,
+					"target":                map[string]any{"policy": string(runtimecontract.RuntimeOperationTargetPolicyExactTarget), "exactTargetRefs": []string{"target.txt"}},
+					"requiredEvidenceKinds": []string{runtimecontract.EvidenceKindStateChange},
+					"declarationRef":        command.SemanticManifest.ProofObligations[0].DeclarationRef,
+				}},
+			}
+			doc[badFieldsByAttempt[command.CandidateAttempt]] = "bad"
+			raw, err := json.Marshal(doc)
+			if err != nil {
+				t.Errorf("marshal doc: %v", err)
+				return
+			}
+			result.Set(runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
+				DocumentKind:         command.DocumentKind,
+				RequestIdentity:      command.RequestIdentity,
+				ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
+				DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, raw),
+			}), nil)
+		})
+		t.Cleanup(func() {
+			llmObserver.Unsubscribe(llmevents.TopicPreflightRuntimeCandidate)
+			llmObserver.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+		})
+
+		cur := repo.aggregate.CloneRaw()
+		for i := 0; i < len(badFieldsByAttempt); i++ {
+			var err error
+			cur, err = module.driveRuntimeSemanticPlanning(ctx, cur)
+			if err != nil {
+				t.Fatalf("drive step %d error: %v", i, err)
+			}
+		}
+		if calls != wantCalls || cur.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed || cur.Facts.Failure == nil ||
+			cur.Facts.Failure.Code != "semantic_contract_failed" ||
+			cur.Facts.Failure.Class != runtimecontract.FailureClassCandidateExhausted ||
+			cur.SemanticPlanning.Attempt != wantAttempt {
+			t.Fatalf("got calls=%d phase=%s attempt=%d failure=%+v, want calls=%d attempt=%d class=%s", calls, cur.SemanticPlanning.Phase, cur.SemanticPlanning.Attempt, cur.Facts.Failure, wantCalls, wantAttempt, runtimecontract.FailureClassCandidateExhausted)
+		}
+	}
+
+	t.Run("same_violation_on_attempt1_stalls_immediately", func(t *testing.T) {
+		runScenario(t, []string{"typoA", "typoA"}, 2, 1)
+	})
+	t.Run("oscillating_violation_on_attempt2_stalls_immediately", func(t *testing.T) {
+		runScenario(t, []string{"typoA", "typoB", "typoA"}, 3, 2)
+	})
+	t.Run("four_distinct_failures_exhausts_at_ceiling", func(t *testing.T) {
+		runScenario(t, []string{"typoA", "typoB", "typoC", "typoD"}, 4, 3)
+	})
 }

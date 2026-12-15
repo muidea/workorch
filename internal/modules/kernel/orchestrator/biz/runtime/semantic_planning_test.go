@@ -3689,3 +3689,137 @@ func TestRuntimeSemanticAdvancePreservesCrossSliceFrontierAndRetiresOnCompletion
 		t.Fatalf("completing slice-second did not retire frontier and advance to slice-first: focus=%+v ledger=%+v", aggregate.Facts.Focus, aggregate.SemanticPlanning)
 	}
 }
+
+func TestRuntimeSemanticProofBatchMultiStepCorrectionAndIdempotentReplayAtAttempt2(t *testing.T) {
+	controller, repository, aggregate := newSemanticPlanningController(t)
+	manifest, document, feasibility := semanticPlanningFixture(t, aggregate)
+	order := document.Clone()
+	order.PlanStep = runtimecontract.RuntimeSemanticPlanStepCoverageOrder
+	order.BatchID = ""
+	order.BatchSequence = 0
+	order.BatchCoverageWorkItemIDs = nil
+	order.CoverageOrder = []common.CoverageWorkItemID{manifest.CoverageItems[0].ID}
+	order.Proposals = nil
+	ctx := context.Background()
+
+	apply := func(event RuntimeInternalEvent) {
+		t.Helper()
+		event.Scope.WorkspaceID, event.Scope.RunID = aggregate.Facts.WorkspaceID, aggregate.Facts.RunID
+		res, err := controller.ApplyInternalEvent(ctx, event)
+		if err != nil {
+			t.Fatalf("apply %s: %v", event.Kind, err)
+		}
+		aggregate = res.Aggregate
+	}
+
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanRequestStarted, Transaction: &RuntimeInternalTransactionPayload{
+		SemanticManifest: &manifest, StablePrefixHash: "semantic-prefix-multi", LogicalRequestID: "semantic-req-0",
+	}})
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanEvaluated, Transaction: &RuntimeInternalTransactionPayload{
+		SemanticDocument: &order, LogicalRequestID: "semantic-req-0",
+	}})
+	batch, err := semanticplan.CompileFocusBatch(manifest, order, 0, "proof-batch-req-0", aggregate.Facts.Focus.CoverageWorkItemIDs, aggregate.SemanticPlanning.PendingCoverageIDs, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggregate, err = controller.compileSemanticPlanBatch(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeRejection := func(path string) runtimecontract.RuntimeOriginalDiagnostic {
+		rej := semanticPlanningDiagnostic()
+		rej.FieldViolations = []runtimecontract.RuntimeFieldViolation{{Path: path, Actual: "unknown_field"}}
+		rej.SemanticViolations = []runtimecontract.RuntimeSemanticContractViolation{{
+			Kind:                        runtimecontract.RuntimeSemanticContractViolationProofBatchDocument,
+			Path:                        path,
+			Actual:                      "unknown_field",
+			RequiredCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), batch.CoverageWorkItemIDs...),
+		}}
+		return rej
+	}
+
+	rej1 := makeRejection("$.proposals[0].validationInputReview.checks[0].inputTargetRefs")
+	exp1 := runtimecontract.RuntimeExpectedDocumentContract{
+		SemanticContextEncoding: runtimecontract.RuntimeSemanticContextEncoding,
+		DocumentKind:            runtimecontract.RuntimeProviderDocumentSemanticPlan,
+		PlanStep:                runtimecontract.RuntimeSemanticPlanStepProofBatch,
+		ManifestHash:            manifest.Hash, DefinitionSeedHash: manifest.DefinitionSeedHash,
+		BatchID: batch.BatchID, BatchSequence: batch.Sequence,
+		BatchCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), batch.CoverageWorkItemIDs...),
+		CoverageOrderHash:        batch.CoverageOrderHash,
+		CorrectionAttempt:        1,
+	}
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanCorrectionRequired, Transaction: &RuntimeInternalTransactionPayload{
+		StablePrefixHash: "semantic-prefix-multi", LogicalRequestID: "proof-batch-req-1",
+		ExpectedDocument: &exp1, SemanticDiagnostic: &rej1,
+	}})
+	if aggregate.SemanticPlanning.Attempt != 1 || len(aggregate.SemanticPlanning.Rejections) != 1 || aggregate.SemanticPlanning.CorrectionDirective.Attempt != 1 {
+		t.Fatalf("attempt-1 ledger = %+v", aggregate.SemanticPlanning)
+	}
+
+	// Repeating the same violation on attempt 2 is rejected fail-closed at aggregate boundary.
+	exp2 := exp1
+	exp2.CorrectionAttempt = 2
+	if _, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind: RuntimeInternalEventSemanticPlanCorrectionRequired, Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID},
+		Transaction: &RuntimeInternalTransactionPayload{
+			StablePrefixHash: "semantic-prefix-multi", LogicalRequestID: "proof-batch-req-2-dup",
+			ExpectedDocument: &exp2, SemanticDiagnostic: &rej1,
+		},
+	}); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("duplicate violation on attempt 2 error = %v, want ErrConflict", err)
+	}
+
+	// Distinct second violation advances cleanly to Attempt=2 with latest rejection lineage.
+	rej2 := makeRejection("$.implementPurpose")
+	event2 := RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventSemanticPlanCorrectionRequired,
+		Scope: RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID},
+		Transaction: &RuntimeInternalTransactionPayload{
+			StablePrefixHash: "semantic-prefix-multi", LogicalRequestID: "proof-batch-req-2",
+			ExpectedDocument: &exp2, SemanticDiagnostic: &rej2,
+		},
+	}
+	apply(event2)
+	if aggregate.SemanticPlanning.Attempt != 2 || len(aggregate.SemanticPlanning.Rejections) != 2 ||
+		aggregate.SemanticPlanning.CorrectionDirective == nil || aggregate.SemanticPlanning.CorrectionDirective.Attempt != 2 ||
+		aggregate.SemanticPlanning.CorrectionDirective.Violations[0].Path != "$.implementPurpose" {
+		t.Fatalf("attempt-2 ledger did not bind latest rejection: %+v", aggregate.SemanticPlanning)
+	}
+
+	// Idempotent replay at Attempt=2 leaves StateRevision and Rejections unchanged.
+	rev2 := aggregate.StateRevision
+	replayed, err := controller.ApplyInternalEvent(ctx, event2)
+	if err != nil || replayed.Aggregate.StateRevision != rev2 || len(replayed.Aggregate.SemanticPlanning.Rejections) != 2 {
+		t.Fatalf("attempt-2 idempotent replay changed state: rev=%d want=%d err=%v", replayed.Aggregate.StateRevision, rev2, err)
+	}
+
+	// Crash reload from repository retains Attempt=2, both rejections, and latest directive.
+	reloaded, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := reloaded.Load(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID)
+	if err != nil || fresh.SemanticPlanning.Attempt != 2 || len(fresh.SemanticPlanning.Rejections) != 2 ||
+		fresh.SemanticPlanning.CorrectionDirective == nil || fresh.SemanticPlanning.CorrectionDirective.Hash != aggregate.SemanticPlanning.CorrectionDirective.Hash {
+		t.Fatalf("attempt-2 state failed crash reload: %+v err=%v", fresh.SemanticPlanning, err)
+	}
+
+	// Attempt-2 valid proof_batch document evaluates and seals cleanly.
+	proofDoc := document.Clone()
+	proofDoc.BatchID = batch.BatchID
+	proofDoc.BatchSequence = batch.Sequence
+	proofDoc.BatchCoverageWorkItemIDs = append([]common.CoverageWorkItemID(nil), batch.CoverageWorkItemIDs...)
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanEvaluated, Transaction: &RuntimeInternalTransactionPayload{
+		LogicalRequestID: "proof-batch-req-2", SemanticDocument: &proofDoc,
+	}})
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticFeasibilityRequired, Authority: &RuntimeInternalAuthorityPayload{}})
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticFeasibilityObserved, Authority: &RuntimeInternalAuthorityPayload{
+		SemanticBatchID: aggregate.SemanticPlanning.FeasibilityBatchID, SemanticFeasibilities: []runtimecontract.RuntimeSemanticProofFeasibility{feasibility},
+	}})
+	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticContractSealed, Authority: &RuntimeInternalAuthorityPayload{}})
+	if aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningSealed || aggregate.SemanticPlanning.Attempt != 2 || len(aggregate.SemanticPlanning.Rejections) != 2 {
+		t.Fatalf("attempt-2 document did not seal cleanly: %+v", aggregate.SemanticPlanning)
+	}
+}

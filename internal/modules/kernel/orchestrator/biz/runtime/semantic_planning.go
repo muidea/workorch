@@ -1614,8 +1614,9 @@ func validateRuntimeSemanticProspectiveObservationRequest(aggregate RuntimeAggre
 	return nil
 }
 
-// requireSemanticPlanCorrection records the complete attempt-0 rejection and
-// opens exactly one correction identity under the same manifest/prefix.
+// requireSemanticPlanCorrection records a complete rejection and opens the
+// next bounded correction identity under the same manifest/prefix, up to
+// RuntimeMaxSemanticCorrectionAttempts and never repeating a prior violation set.
 func (c *planningTransactionComponent) requireSemanticPlanCorrection(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, stablePrefixHash, logicalRequestID string, expected runtimecontract.RuntimeExpectedDocumentContract, rejection runtimecontract.RuntimeOriginalDiagnostic) (RuntimeAggregate, error) {
 	stablePrefixHash = strings.TrimSpace(stablePrefixHash)
 	logicalRequestID = strings.TrimSpace(logicalRequestID)
@@ -1634,7 +1635,10 @@ func (c *planningTransactionComponent) requireSemanticPlanCorrection(ctx context
 			return false, fmt.Errorf("%w: semantic correction has no sealed manifest", common.ErrConflict)
 		}
 		expected = expected.Clone()
-		expected.CorrectionAttempt = 1
+		nextAttempt := expected.CorrectionAttempt
+		if nextAttempt < 1 || nextAttempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
+			return false, fmt.Errorf("%w: semantic correction attempt %d exceeds bounded limit", common.ErrConflict, nextAttempt)
+		}
 		expected.LogicalRequestID = ""
 		expected.Hash = ""
 		observation, observationErr := requestcontent.ProjectRuntimeSemanticCorrectionObservation(&rejection)
@@ -1654,17 +1658,33 @@ func (c *planningTransactionComponent) requireSemanticPlanCorrection(ctx context
 		if directive.StablePrefixHash != stablePrefixHash {
 			return false, fmt.Errorf("%w: semantic correction stable prefix is stale", common.ErrConflict)
 		}
-		if ledger.Phase == runtimecontract.RuntimeSemanticPlanningCorrectionRequired && ledger.LogicalRequestID == logicalRequestID && ledger.CorrectionDirective != nil && ledger.CorrectionDirective.Hash == directive.Hash {
+		if ledger.Phase == runtimecontract.RuntimeSemanticPlanningCorrectionRequired && ledger.Attempt == nextAttempt && ledger.LogicalRequestID == logicalRequestID && ledger.CorrectionDirective != nil && ledger.CorrectionDirective.Hash == directive.Hash {
 			return false, nil
 		}
-		if ledger.Phase != runtimecontract.RuntimeSemanticPlanningRequestOpen && ledger.Phase != runtimecontract.RuntimeSemanticPlanningProofBatchRequestOpen {
-			return false, fmt.Errorf("%w: semantic plan correction has no matching attempt 0", common.ErrConflict)
+		if nextAttempt == 1 {
+			if ledger.Phase != runtimecontract.RuntimeSemanticPlanningOrderRequestOpen &&
+				ledger.Phase != runtimecontract.RuntimeSemanticPlanningRequestOpen &&
+				ledger.Phase != runtimecontract.RuntimeSemanticPlanningProofBatchRequestOpen {
+				return false, fmt.Errorf("%w: semantic plan correction has no matching attempt 0", common.ErrConflict)
+			}
+			if ledger.Attempt != 0 || ledger.StablePrefixHash != stablePrefixHash {
+				return false, fmt.Errorf("%w: semantic plan correction has no matching attempt 0", common.ErrConflict)
+			}
+		} else {
+			if ledger.Phase != runtimecontract.RuntimeSemanticPlanningCorrectionRequired || ledger.Attempt != nextAttempt-1 || ledger.StablePrefixHash != stablePrefixHash {
+				return false, fmt.Errorf("%w: semantic plan correction has no matching attempt %d", common.ErrConflict, nextAttempt-1)
+			}
 		}
-		if ledger.Attempt != 0 || ledger.StablePrefixHash != stablePrefixHash {
-			return false, fmt.Errorf("%w: semantic plan correction has no matching attempt 0", common.ErrConflict)
+		if len(ledger.Rejections) != ledger.Attempt {
+			return false, fmt.Errorf("%w: semantic plan correction rejection lineage does not match attempt %d", common.ErrConflict, ledger.Attempt)
+		}
+		for _, prior := range ledger.Rejections {
+			if len(observation.SemanticViolations) != 0 && runtimecontract.RuntimeSemanticViolationSetEqual(prior.SemanticViolations, observation.SemanticViolations) {
+				return false, fmt.Errorf("%w: semantic plan correction repeats a prior violation set", common.ErrConflict)
+			}
 		}
 		ledger.Phase = runtimecontract.RuntimeSemanticPlanningCorrectionRequired
-		ledger.Attempt = 1
+		ledger.Attempt = nextAttempt
 		ledger.LogicalRequestID = logicalRequestID
 		value := directive.Clone()
 		ledger.CorrectionDirective = &value
@@ -1922,7 +1942,7 @@ func semanticFailureClassForFailureCode(code string, _ runtimecontract.RuntimeOr
 	switch code {
 	case "semantic_catalog_refresh_exhausted":
 		return runtimecontract.FailureClassPrerequisiteRefreshExhausted
-	case "semantic_plan_retry_exhausted", "candidate_retry_exhausted":
+	case "semantic_plan_retry_exhausted", "semantic_plan_correction_stalled", "candidate_retry_exhausted":
 		return runtimecontract.FailureClassCandidateExhausted
 	case "semantic_document_recovery_exhausted", "candidate_document_recovery_exhausted":
 		return runtimecontract.FailureClassCandidateDocumentRecoveryExhausted

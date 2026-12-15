@@ -913,3 +913,159 @@ func TestRuntimeSemanticPurposeChoiceC3CheckpointProjectionPreservesStablePrefix
 		t.Fatalf("C3 unexpected checkpoint flag at round 0: %s", c3Before)
 	}
 }
+
+func TestRuntimeSemanticPlanMultiAttemptFrozenPrefixReuseAndAlignedPrompt(t *testing.T) {
+	catalog := runtimeSemanticPlanContractCatalog()
+	for _, want := range []string{
+		"omit batchId, batchSequence, and batchCoverageWorkItemIds",
+		"omit coverageOrder, implementationPurpose, and implementationIntent",
+		"checks[] itself has no inputTargetRefs field",
+		"checks[].obligations[].inputTargetRefs",
+	} {
+		if !strings.Contains(catalog, want) {
+			t.Fatalf("semantic contract catalog missing %q", want)
+		}
+	}
+
+	req := runtimeSemanticProviderTestRequest(t)
+	req.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepProofBatch
+	baseInstruction := runtimeSemanticBaseOutputInstruction(req.SemanticContext, req.SemanticManifest)
+	if !strings.Contains(baseInstruction, "omit coverageOrder, implementationPurpose, implementationIntent") {
+		t.Fatalf("proof_batch base instruction did not instruct omitting cross-branch fields: %s", baseInstruction)
+	}
+
+	// Verify omitting all optional/nullOnly fields passes strict wire decoder cleanly.
+	exactManifest := req.SemanticManifest.Clone()
+	exactManifest.AllowedTargetPolicies = []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget}
+	exactManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(exactManifest)
+	omittedPayload, err := json.Marshal(map[string]any{
+		"documentKind":             runtimecontract.RuntimeProviderDocumentSemanticPlan,
+		"schemaVersion":            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		"manifestHash":             exactManifest.Hash,
+		"definitionSeedHash":       exactManifest.DefinitionSeedHash,
+		"planStep":                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+		"batchId":                  req.SemanticContext.BatchID,
+		"batchSequence":            req.SemanticContext.BatchSequence,
+		"batchCoverageWorkItemIds": req.SemanticContext.BatchCoverageWorkItemIDs,
+		"proposals": []any{map[string]any{
+			"coverageWorkItemId": string(req.SemanticContext.BatchCoverageWorkItemIDs[0]),
+			"ownerModuleId":      exactManifest.OwnerCatalogs[0].OwnerModuleID,
+			"operationKind":      exactManifest.OwnerCatalogs[0].OperationKinds[0],
+			"target": map[string]any{
+				"policy":          string(runtimecontract.RuntimeOperationTargetPolicyExactTarget),
+				"exactTargetRefs": []string{exactManifest.OwnerCatalogs[0].TargetRefs[0]},
+			},
+			"requiredEvidenceKinds": []string{runtimecontract.EvidenceKindStateChange},
+			"declarationRef":        exactManifest.ProofObligations[0].DeclarationRef,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimecontract.DecodeRuntimeSemanticPlanPayloadWithManifest(exactManifest, omittedPayload); err != nil {
+		t.Fatalf("proof_batch payload omitting nullOnly keys failed decode: %v", err)
+	}
+
+	// Freeze Attempt 0, then verify Attempt 1, 2, 3 all reuse C0-C3 messages,
+	// StablePrefixHash, RenderedStablePrefixHash, and FrozenCacheKey byte-for-byte.
+	orderReq := runtimeSemanticProviderTestRequest(t)
+	orderReq.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepCoverageOrder
+	orderReq.SemanticContext.BatchID = ""
+	orderReq.SemanticContext.BatchCoverageWorkItemIDs = nil
+	refreshSemanticProgressForTest(t, &orderReq)
+
+	orderExpected := runtimecontract.RuntimeExpectedDocumentContract{
+		SchemaVersion: runtimecontract.RuntimeExpectedDocumentSchemaCurrent, SemanticContextEncoding: runtimecontract.RuntimeSemanticContextEncoding,
+		DocumentKind: runtimecontract.RuntimeProviderDocumentSemanticPlan, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		ManifestHash: orderReq.SemanticManifest.Hash, DefinitionSeedHash: orderReq.SemanticManifest.DefinitionSeedHash,
+		LogicalRequestID: "req-multi-0", StablePrefixHash: orderReq.StablePrefixHash,
+		CorrectionAttempt: 0, MaxOutputTokens: 2048, MaxRecoveryAttempts: 1,
+	}
+	orderExpected.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(orderExpected)
+	orderReq.RequestIdentity.LogicalRequestID = orderExpected.LogicalRequestID
+	orderReq.ExpectedDocument = &orderExpected
+
+	provider0, err := runtimeProviderRequest(orderReq)
+	if err != nil {
+		t.Fatalf("attempt 0 provider render: %v", err)
+	}
+	frozen0Raw, frozen0Ref, err := freezeRuntimeProviderInput(orderReq, provider0)
+	if err != nil {
+		t.Fatalf("attempt 0 freeze: %v", err)
+	}
+	frozen0, err := decodeRuntimeFrozenProviderInput(frozen0Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgs0 []responsesInputMessage
+	if err := json.Unmarshal(frozen0.Messages, &msgs0); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := []string{"$.typo1", "$.typo2", "$.typo3"}
+	for attempt := 1; attempt <= runtimecontract.RuntimeMaxSemanticCorrectionAttempts; attempt++ {
+		path := paths[attempt-1]
+		obs := runtimecontract.RuntimeSemanticCorrectionObservation{
+			SchemaVersion: runtimecontract.RuntimeSemanticCorrectionObservationSchemaCurrent,
+			OwnerModuleID: runtimecontract.RuntimeModuleOrchestrator,
+			Class:         "semantic_plan_rejection", Code: "semantic_plan_invalid",
+			Signature: "semantic-plan/invalid-document",
+			SemanticViolations: []runtimecontract.RuntimeSemanticContractViolation{{
+				Kind: runtimecontract.RuntimeSemanticContractViolationCoverageOrderDocument,
+				Path: path, Actual: "unknown_field",
+				RequiredCoverageWorkItemIDs: []common.CoverageWorkItemID{orderReq.SemanticManifest.CoverageItems[0].ID},
+			}},
+		}
+		expN := orderExpected.Clone()
+		expN.CorrectionAttempt = attempt
+		expN.LogicalRequestID = fmt.Sprintf("req-multi-%d", attempt)
+		expN.Hash = runtimecontract.StableRuntimeExpectedDocumentHash(expN)
+		dirN, err := runtimecontract.DeriveRuntimeSemanticCorrectionDirective(orderReq.SemanticManifest, expN, orderReq.StablePrefixHash, obs)
+		if err != nil {
+			t.Fatalf("attempt %d DeriveRuntimeSemanticCorrectionDirective: %v", attempt, err)
+		}
+		reqN := orderReq
+		reqN.CandidateAttempt = attempt
+		reqN.RequestIdentity.LogicalRequestID = expN.LogicalRequestID
+		reqN.ExpectedDocument = &expN
+		reqN.SemanticCorrectionObservation = &obs
+		reqN.SemanticCorrectionDirective = &dirN
+		reqN.BaseFrozenInput = frozen0Raw
+		reqN.BaseFrozenInputRef = frozen0Ref
+
+		providerN, err := runtimeProviderRequest(reqN)
+		if err != nil {
+			t.Fatalf("attempt %d provider render: %v", attempt, err)
+		}
+		frozenNRaw, frozenNRef, err := freezeRuntimeProviderInput(reqN, providerN)
+		if err != nil {
+			t.Fatalf("attempt %d freeze: %v", attempt, err)
+		}
+		if err := frozenNRef.ValidateContent(frozenNRaw); err != nil {
+			t.Fatalf("attempt %d ValidateContent: %v", attempt, err)
+		}
+		frozenN, err := decodeRuntimeFrozenProviderInput(frozenNRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if frozenN.CacheKey != frozen0.CacheKey ||
+			frozenN.Request.ContextBudget.CachePlan.StablePrefixHash != frozen0.Request.ContextBudget.CachePlan.StablePrefixHash ||
+			frozenN.Request.ContextBudget.CachePlan.RenderedStablePrefixHash != frozen0.Request.ContextBudget.CachePlan.RenderedStablePrefixHash {
+			t.Fatalf("attempt %d drifted cache/prefix hashes vs attempt 0", attempt)
+		}
+		var msgsN []responsesInputMessage
+		if err := json.Unmarshal(frozenN.Messages, &msgsN); err != nil || len(msgsN) != len(msgs0) {
+			t.Fatalf("attempt %d messages length=%d want=%d err=%v", attempt, len(msgsN), len(msgs0), err)
+		}
+		for i, section := range frozenN.Request.PromptContext.Sections {
+			if group := promptSectionGroup(section.ID); group == "C0" || group == "C1" || group == "C2" || group == "C3" {
+				if !reflect.DeepEqual(msgsN[i], msgs0[i]) {
+					t.Fatalf("attempt %d drifted %s message bytes", attempt, section.ID)
+				}
+			}
+			if section.ID == "C4.semantic-tail" && !strings.Contains(section.Content, path) {
+				t.Fatalf("attempt %d C4 tail missing latest violation %q: %s", attempt, path, section.Content)
+			}
+		}
+	}
+}

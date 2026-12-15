@@ -59,7 +59,7 @@ func (m *Biz) prepareRuntimeProviderInput(ctx context.Context, a runtime.Runtime
 	if _, found := runtimeCandidateRequestSession(a, logical); found {
 		return nil, nil, fmt.Errorf("provider_request_input_unavailable: original frozen payload missing")
 	}
-	if command.CandidateAttempt == 1 {
+	if command.CandidateAttempt >= 1 {
 		var base *rc.RuntimeCandidateRequestSession
 		for _, candidate := range a.CandidateRequestSessions {
 			if candidate.DocumentKind == command.DocumentKind && candidate.ManifestHash == expected.ManifestHash && candidate.StablePrefixHash == expected.StablePrefixHash && candidate.Transaction == a.Decision.AuthorityTransaction() && candidate.ExpectedDocument != nil && candidate.ExpectedDocument.CorrectionAttempt == 0 && candidate.ExpectedDocument.PlanStep == expected.PlanStep && candidate.ExpectedDocument.BatchID == expected.BatchID {

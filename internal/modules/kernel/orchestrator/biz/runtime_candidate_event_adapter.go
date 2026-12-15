@@ -360,7 +360,7 @@ func validateRuntimeCandidateCommand(command llmevents.RequestRuntimeCandidateCo
 		if err := expected.Validate(); err != nil || expected.LogicalRequestID != command.RequestIdentity.LogicalRequestID || expected.DocumentKind != command.DocumentKind || expected.ManifestHash != command.CandidateManifest.Hash || expected.StablePrefixHash != command.StablePrefixHash || expected.CorrectionAttempt != command.CandidateAttempt {
 			return fmt.Errorf("operations runtime candidate command has invalid expected document")
 		}
-		if command.CandidateAttempt == 1 {
+		if command.CandidateAttempt >= 1 {
 			correctionHash := command.CandidateCorrection.StableRequestCorrectionHash(command.CandidateCorrectionObservation)
 			logicalRequestID := runtimecontract.StableRuntimeCandidateRequestSessionID(command.DocumentKind, command.WorkspaceID, command.RunID, command.Transaction, command.StablePrefixHash, command.CandidateManifest.Hash, correctionHash)
 			if command.RequestIdentity.LogicalRequestID != logicalRequestID {
@@ -372,8 +372,8 @@ func validateRuntimeCandidateCommand(command llmevents.RequestRuntimeCandidateCo
 }
 
 func validateRuntimeSemanticRetryContract(attempt int, manifest runtimecontract.RuntimeSemanticPlanManifest, planStep runtimecontract.RuntimeSemanticPlanStep, stablePrefixHash string, observation *runtimecontract.RuntimeSemanticCorrectionObservation, directive *runtimecontract.RuntimeSemanticCorrectionDirective) error {
-	if attempt < 0 || attempt > 1 {
-		return fmt.Errorf("runtime semantic plan attempt must be 0 or 1")
+	if attempt < 0 || attempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
+		return fmt.Errorf("runtime semantic plan attempt must be between 0 and %d", runtimecontract.RuntimeMaxSemanticCorrectionAttempts)
 	}
 	if attempt == 0 {
 		if observation != nil || directive != nil {
@@ -390,7 +390,7 @@ func validateRuntimeSemanticRetryContract(attempt int, manifest runtimecontract.
 	if err := directive.ValidateAgainstObservation(manifest, *observation); err != nil {
 		return err
 	}
-	if directive.PlanStep != planStep || directive.StablePrefixHash != strings.TrimSpace(stablePrefixHash) {
+	if directive.Attempt != attempt || directive.PlanStep != planStep || directive.StablePrefixHash != strings.TrimSpace(stablePrefixHash) {
 		return fmt.Errorf("runtime semantic plan correction identity is stale")
 	}
 	return nil

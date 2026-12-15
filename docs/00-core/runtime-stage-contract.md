@@ -223,7 +223,7 @@ repository snapshot or changing sealed acceptance authority.
   terminal evidence kinds 与当前 acquisition evidence kinds。acquisition 成功只允许 SM-2 通过 owner-private event 重开
   同一 CWI 并生成 terminal-proof successor。LLM 的 `undeclared_prerequisite` 必须携带按 CWI 绑定的 exact typed
   `PrerequisiteClaims`；pure manifest admission 逐项区分 `already_satisfied | declared_with_acquisition |
-  genuinely_undeclared`。前两类以及已声明但 unresolved 的矛盾合同都只进入同 request 的 bounded semantic correction，只有
+  genuinely_undeclared`。前两类以及已声明但 unresolved 的矛盾合同都只进入同 request 的有界 `semantic_plan` 多步纠错（`RuntimeMaxSemanticCorrectionAttempts = 3`；按最新一次 `Rejections[len-1]` 递增 `Attempt`，复用 `Attempt = 0` 冻结 `C0–C3` 前缀并独立扣减 `executionBudget.semantic_correction`；若归一化 `SemanticViolations` 集合与任一前置拒绝完全重复则立即 `semantic_plan_correction_stalled` fail-closed 早停），只有
   `genuinely_undeclared` 才允许形成 gap observation。
 - prospective acquisition 还必须用 pre-seal exact contract ref 组合 acquisition-owner hypothetical delta 与 required-owner
   dependency observation。pre-seal Definition 只封存 target policy、declaration selector/candidate refs 与 acquisition
@@ -237,8 +237,8 @@ repository snapshot or changing sealed acceptance authority.
   operation selector/owner constraints 的交集；非空 candidate refs 对集合中每项都要求 exact member match。singular
   `ProspectiveTargetRef` 不是 Runtime semantic wire 的兼容字段；出现时必须由 strict current decoder 拒绝。schema/document
   admission 在 owner probe 前校验完整合取集合；缺项、多余 target、重复、越界或不满足 clause 只形成
-  普通完整文档/schema correction，且零 File/Shell probe。
-- SM-3 必须把 sealed manifest 的每条 required/auxiliary operation authorization 编译为同一最小
+  `semantic_plan` 有界文档/schema correction（上限 `3` 次且同违例早停），且零 File/Shell probe。
+- SM-3 必须把 sealed manifest 的每条 required/auxiliary operation authorization 编译为同一最小（`operations` 边界保留 `RuntimeMaxOperationsCorrectionAttempts = 1` 单次 witness 跨越契约）
   `RuntimeCandidateWireContract`。required slot 用 `requiredOperationRef`、auxiliary rule 用 canonical kind 选择；唯一
   reachable variant、共有 singleton binding、required cardinality-one singleton target 与 fixed parameter 均由本地派生，
   只有真实多值选择可进入 provider wire。unreachable variant authorization 不得扩大 binding surface，JSONSchemaResponse

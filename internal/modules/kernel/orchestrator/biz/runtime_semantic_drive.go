@@ -280,7 +280,7 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 	if _, contentErr := requestcontent.BuildSemanticPlanRequestContent(requestcontent.SemanticPlanRequestInput{
 		Manifest: manifest, StablePrefixHash: ledger.StablePrefixHash, Attempt: ledger.Attempt,
 		PreviousRejection: previous, CorrectionDirective: correction,
-		RemainingRecoveryAttempt: expected.MaxRecoveryAttempts - ledger.Attempt,
+		RemainingRecoveryAttempt: expected.MaxRecoveryAttempts,
 	}); contentErr != nil {
 		return m.failRuntimeSemanticContract(ctx, aggregate, "semantic_request_context_invalid", contentErr.Error(), nil)
 	}
@@ -371,13 +371,13 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 }
 
 func runtimeSemanticCorrectionContext(ledger runtimecontract.RuntimeSemanticPlanningLedger) (*runtimecontract.RuntimeOriginalDiagnostic, *runtimecontract.RuntimeSemanticCorrectionDirective, error) {
-	if ledger.Attempt != 1 {
+	if ledger.Attempt == 0 {
 		return nil, nil, nil
 	}
-	if len(ledger.Rejections) != 1 || ledger.CorrectionDirective == nil {
-		return nil, nil, fmt.Errorf("semantic correction has no exact attempt-0 diagnostic")
+	if ledger.Attempt < 0 || ledger.Attempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts || len(ledger.Rejections) != ledger.Attempt || ledger.CorrectionDirective == nil {
+		return nil, nil, fmt.Errorf("semantic correction has no exact attempt-%d diagnostic lineage", ledger.Attempt)
 	}
-	previous := ledger.Rejections[0].CloneOriginal()
+	previous := ledger.Rejections[len(ledger.Rejections)-1].CloneOriginal()
 	value := ledger.CorrectionDirective.Clone()
 	return previous, &value, nil
 }
@@ -559,14 +559,14 @@ func (m *Biz) handleRuntimeSemanticDocumentDecodeFailure(ctx context.Context, ag
 }
 
 func (m *Biz) handleRuntimeSemanticDocumentDiagnostic(ctx context.Context, aggregate runtime.RuntimeAggregate, session runtimecontract.RuntimeCandidateRequestSession, ledger runtimecontract.RuntimeSemanticPlanningLedger, diagnostic runtimecontract.RuntimeOriginalDiagnostic) (runtime.RuntimeAggregate, error) {
-	if ledger.Attempt >= 1 {
+	if ledger.Attempt >= runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
 		return m.failRuntimeSemanticContract(ctx, aggregate, "semantic_plan_retry_exhausted", diagnostic.OriginalMessage, &diagnostic)
 	}
 	if session.ExpectedDocument == nil {
 		return m.failRuntimeSemanticContract(ctx, aggregate, "semantic_expected_document_missing", "semantic correction has no sealed expected document", nil)
 	}
 	expected := session.ExpectedDocument.Clone()
-	expected.CorrectionAttempt = 1
+	expected.CorrectionAttempt = ledger.Attempt + 1
 	expected.LogicalRequestID = ""
 	expected.Hash = ""
 	if ledger.Manifest == nil {
@@ -575,6 +575,11 @@ func (m *Biz) handleRuntimeSemanticDocumentDiagnostic(ctx context.Context, aggre
 	diagnostic = runtimeSemanticCorrectionDiagnostic(diagnostic, *ledger.Manifest, expected)
 	if len(diagnostic.SemanticViolations) == 0 {
 		return m.failRuntimeSemanticContract(ctx, aggregate, "runtime_contract_defect", "semantic plan rejection has no sealed typed correction delta", &diagnostic)
+	}
+	for _, prior := range ledger.Rejections {
+		if runtimecontract.RuntimeSemanticViolationSetEqual(prior.SemanticViolations, diagnostic.SemanticViolations) {
+			return m.failRuntimeSemanticContract(ctx, aggregate, "semantic_plan_correction_stalled", diagnostic.OriginalMessage, &diagnostic)
+		}
 	}
 	observation, observationErr := requestcontent.ProjectRuntimeSemanticCorrectionObservation(&diagnostic)
 	if observationErr != nil {

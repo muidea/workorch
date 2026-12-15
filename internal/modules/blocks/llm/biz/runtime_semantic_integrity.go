@@ -48,7 +48,7 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 	if context.ProviderCeiling == nil {
 		missing = append(missing, "P4.current_snapshots")
 	}
-	if attempt == 1 && (previous == nil || directive == nil) {
+	if attempt >= 1 && (previous == nil || directive == nil) {
 		missing = append(missing, "P1.current_failure")
 	}
 	if len(budget.RedactedPaths) > 0 && budget.RedactionApplied {

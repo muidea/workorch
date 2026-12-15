@@ -129,7 +129,7 @@ miss/fresh/TTL/LKG、未完 refresh、配置轮换、完整性/隔离、生命�
 - semantic Definition gap 仍是非权威 provider document。`undeclared_prerequisite` 必须按 schema 输出 CWI-bound
   `prerequisiteClaims` 的 exact owner/fact/operation tuple；prompt 明确禁止把 C2 已声明 requirement 描述为 undeclared，包含 C3
   已显示该 fact selectable 或已有 `ownerFactAcquisition` 的情况。LLM block 不判断 claim 真伪、不建票；同一 strict decoder 与 Orchestrator pure
-  manifest admission 在 JSONSchemaResponse on/off 下统一 fail closed；不适用或跨分支声明字段在当前 wire 合同允许显式 `null`（视作缺席），非-`null` 越界字段、必填字段为 `null` 及未知字段（含 `null`）均拒绝，且不改写原始文档 bytes。
+  manifest admission 在 JSONSchemaResponse on/off 下统一 fail closed；不适用或跨分支声明字段在当前 wire 合同允许省略或显式 `null`（视作缺席），非-`null` 越界字段、必填字段为 `null` 及未知字段（含 `null`）均拒绝，且不改写原始文档 bytes。semantic plan prompt 显式指示在 `proof_batch`/`coverage_order` 中**省略**他分支及未触发 clarification 字段（仅在 transport strict schema 要求完整属性键时使用准确拼写并置 `null`，禁止凭记忆拼写已省略键名如 `implementPurpose`），并明确 `validationInputReview.checks[]` 自身无 `inputTargetRefs` 字段（仅 `checks[].obligations[].inputTargetRefs` 允许提名受审文件）。
 - operations renderer 只消费 sealed manifest 纯编译的 `RuntimeCandidateWireContract`，schema、C3 output contract、
   instruction 和 local strict compiler 共用其 exact hash/rules。required 与 auxiliary operation 都只要求模型提供真实
   选择；required kind、唯一 reachable variant、所有 reachable authorization 共有的 singleton binding、required
@@ -180,7 +180,8 @@ miss/fresh/TTL/LKG、未完 refresh、配置轮换、完整性/隔离、生命�
   no-candidate `DocumentOutcome`，不携带 content。只有恰好一个完整 JSON object 能作为 opaque content 返回；framing outcome
   不创建 candidate correction，后续 whole-document recovery/terminal 只由 Orchestrator 的 sealed request session 决定。
 - Runtime logical/physical identity 在 owner guard 内执行 concurrent/duplicate at-most-once；provider outcome 不选择 caller retry。
-- attempt-1 correction 通过共享纯合同核对 observation 的 manifest/objectives、objective↔witness-dimension、path/actual/shape 与 sealed witness，再独立核对
+- `semantic_plan` 支持 SM-3 封存的有界多步纠错（`CandidateAttempt ∈ [0, RuntimeMaxSemanticCorrectionAttempts]`，`3`），要求 `SemanticCorrectionDirective.Attempt == CandidateAttempt`；`freezeRuntimeProviderInput` 对全部 `CorrectionAttempt ∈ [1, 3]` 字节级复用 `CorrectionAttempt = 0` 的冻结 `BaseFrozenInput`（保留完整 `C0–C3` 消息与 `FrozenCacheKey`），仅刷新 `C4`（携带最新拒绝）与 `C5`。
+- `operations` 仍保持 `attempt-1` 单次精确 witness 跨越契约（`RuntimeMaxOperationsCorrectionAttempts = 1`）：通过共享纯合同核对 observation 的 manifest/objectives、objective↔witness-dimension、path/actual/shape 与 sealed witness，再独立核对
   manifest field authorization。已选中 operation rule 后产生的 field-level schema observation 必须携带由 strict decoder 生成的 exact
   `RuntimeCandidateWireRuleIdentity`，并按 wire hash、operation index、required ref/kind 与 variant 对同一 manifest 重验；LLM
   不得按 `Actual`、operation kind 近似或单 operation manifest 猜测 field authority。LLM 不把 `missing_*`/`empty_*` 或 `null`/wrong-type required-field schema observation 重新解释为

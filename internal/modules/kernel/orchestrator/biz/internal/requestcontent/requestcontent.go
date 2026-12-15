@@ -54,8 +54,8 @@ type SemanticPlanRequestContent struct {
 }
 
 // BuildSemanticPlanRequestContent validates correction lineage and builds a
-// bounded immutable projection. Attempt-1 never derives a correction or retry
-// decision; it only verifies the values already sealed by SM-3.
+// bounded immutable projection. Correction attempts never derive a correction
+// or retry decision; they only verify the values already sealed by SM-3.
 func BuildSemanticPlanRequestContent(input SemanticPlanRequestInput) (SemanticPlanRequestContent, error) {
 	manifest := input.Manifest.Normalized()
 	if err := manifest.Validate(); err != nil {
@@ -64,8 +64,8 @@ func BuildSemanticPlanRequestContent(input SemanticPlanRequestInput) (SemanticPl
 	if strings.TrimSpace(input.StablePrefixHash) == "" {
 		return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content requires stable prefix hash")
 	}
-	if input.Attempt < 0 || input.Attempt > 1 {
-		return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content attempt must be 0 or 1")
+	if input.Attempt < 0 || input.Attempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts {
+		return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content attempt must be between 0 and %d", runtimecontract.RuntimeMaxSemanticCorrectionAttempts)
 	}
 	if input.RemainingRecoveryAttempt < 0 {
 		return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content recovery budget cannot be negative")
@@ -73,9 +73,9 @@ func BuildSemanticPlanRequestContent(input SemanticPlanRequestInput) (SemanticPl
 	if input.Attempt == 0 && (input.PreviousRejection != nil || input.CorrectionDirective != nil) {
 		return SemanticPlanRequestContent{}, fmt.Errorf("initial semantic request content cannot carry correction lineage")
 	}
-	if input.Attempt == 1 {
+	if input.Attempt >= 1 {
 		if input.PreviousRejection == nil || input.CorrectionDirective == nil {
-			return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content attempt-1 requires rejection and correction")
+			return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content correction attempt requires rejection and correction")
 		}
 		if err := input.PreviousRejection.Validate(); err != nil {
 			return SemanticPlanRequestContent{}, err
@@ -87,7 +87,7 @@ func BuildSemanticPlanRequestContent(input SemanticPlanRequestInput) (SemanticPl
 		if err := input.CorrectionDirective.ValidateAgainstObservation(manifest, *observation); err != nil {
 			return SemanticPlanRequestContent{}, err
 		}
-		if input.CorrectionDirective.StablePrefixHash != strings.TrimSpace(input.StablePrefixHash) {
+		if input.CorrectionDirective.Attempt != input.Attempt || input.CorrectionDirective.StablePrefixHash != strings.TrimSpace(input.StablePrefixHash) {
 			return SemanticPlanRequestContent{}, fmt.Errorf("semantic request content correction prefix is stale")
 		}
 	}
@@ -127,7 +127,7 @@ func BuildSemanticPlanRequestContent(input SemanticPlanRequestInput) (SemanticPl
 // Validate re-checks the bounded projection before it is handed to another
 // adapter. It does not re-open or mutate any owner state.
 func (c SemanticPlanRequestContent) Validate() error {
-	if c.Attempt < 0 || c.Attempt > 1 || c.StablePrefixHash == "" || c.ManifestHash == "" || c.DefinitionSeedHash == "" || c.RemainingRecoveryAttempt < 0 {
+	if c.Attempt < 0 || c.Attempt > runtimecontract.RuntimeMaxSemanticCorrectionAttempts || c.StablePrefixHash == "" || c.ManifestHash == "" || c.DefinitionSeedHash == "" || c.RemainingRecoveryAttempt < 0 {
 		return fmt.Errorf("semantic request content identity is incomplete")
 	}
 	if len(c.CatalogSnapshotIDs) > maxSemanticCatalogs || len(c.CatalogObservedRevisions) > maxSemanticContextValues || len(c.ConstraintRefs) > maxSemanticContextValues {

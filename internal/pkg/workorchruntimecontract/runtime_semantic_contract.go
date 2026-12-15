@@ -3485,7 +3485,7 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 				return err
 			}
 		}
-		correctionBaseline := (l.Phase == RuntimeSemanticPlanningCorrectionRequired || l.Phase == RuntimeSemanticPlanningFailed) && l.Attempt == 1 &&
+		correctionBaseline := (l.Phase == RuntimeSemanticPlanningCorrectionRequired || l.Phase == RuntimeSemanticPlanningFailed) && l.Attempt >= 1 && l.Attempt <= RuntimeMaxSemanticCorrectionAttempts &&
 			document.BatchID == l.ActiveBatchID && batch.State == RuntimeSemanticPlanBatchRequesting
 		if batch.State == RuntimeSemanticPlanBatchPending || (batch.State == RuntimeSemanticPlanBatchRequesting && !correctionBaseline) || batch.State == RuntimeSemanticPlanBatchFailed {
 			return fmt.Errorf("runtime semantic batch document %q is not in a document-bearing batch state", document.BatchID)
@@ -3632,23 +3632,45 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 			return fmt.Errorf("runtime semantic merged document has no matching batch document")
 		}
 	}
+	if l.Attempt < 0 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts {
+		return fmt.Errorf("runtime semantic planning attempt %d is out of bounds", l.Attempt)
+	}
+	if len(l.Rejections) != 0 && l.Manifest == nil {
+		return fmt.Errorf("runtime semantic planning rejections require a sealed manifest")
+	}
+	if l.Attempt == 0 && len(l.Rejections) != 0 {
+		return fmt.Errorf("runtime semantic planning attempt 0 cannot carry rejections")
+	}
 	for idx := range l.Rejections {
 		if err := l.Rejections[idx].Validate(); err != nil {
 			return fmt.Errorf("runtime semantic planning rejection %d: %w", idx, err)
 		}
+		if len(l.Rejections[idx].SemanticViolations) == 0 || len(l.Rejections[idx].SemanticViolations) > 32 {
+			return fmt.Errorf("runtime semantic planning rejection %d requires bounded semantic violations", idx)
+		}
+		for vIdx := range l.Rejections[idx].SemanticViolations {
+			if err := l.Rejections[idx].SemanticViolations[vIdx].ValidateAgainstManifest(*l.Manifest); err != nil {
+				return fmt.Errorf("runtime semantic planning rejection %d violation %d: %w", idx, vIdx, err)
+			}
+		}
+		for prevIdx := 0; prevIdx < idx; prevIdx++ {
+			if RuntimeSemanticViolationSetEqual(l.Rejections[prevIdx].SemanticViolations, l.Rejections[idx].SemanticViolations) {
+				return fmt.Errorf("runtime semantic planning rejection %d repeats prior violation set %d", idx, prevIdx)
+			}
+		}
 	}
 	if l.CorrectionDirective != nil {
-		if l.Attempt != 1 || len(l.Rejections) != 1 || l.Manifest == nil {
-			return fmt.Errorf("runtime semantic correction directive has no exact attempt-0 lineage")
+		if l.Attempt < 1 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts || len(l.Rejections) != l.Attempt || l.CorrectionDirective.Attempt != l.Attempt || l.Manifest == nil {
+			return fmt.Errorf("runtime semantic correction directive has no exact attempt lineage")
 		}
-		if err := l.CorrectionDirective.validateAgainstPersistedViolations(*l.Manifest, l.Rejections[0].SemanticViolations); err != nil {
+		if err := l.CorrectionDirective.validateAgainstPersistedViolations(*l.Manifest, l.Rejections[len(l.Rejections)-1].SemanticViolations); err != nil {
 			return err
 		}
 		if l.CorrectionDirective.StablePrefixHash != l.StablePrefixHash {
 			return fmt.Errorf("runtime semantic correction directive stable prefix is stale")
 		}
-	} else if l.Attempt == 1 {
-		return fmt.Errorf("runtime semantic attempt 1 requires a correction directive")
+	} else if l.Attempt >= 1 {
+		return fmt.Errorf("runtime semantic attempt %d requires a correction directive", l.Attempt)
 	}
 	if l.CatalogRefreshAttempts < 0 || l.CatalogRefreshAttempts != len(l.FeasibilityGaps) {
 		return fmt.Errorf("runtime semantic catalog refresh attempts do not match gap lineage")
@@ -3676,13 +3698,13 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 		}
 	case RuntimeSemanticPlanningOrderRequestOpen, RuntimeSemanticPlanningRequestOpen, RuntimeSemanticPlanningCorrectionRequired:
 		batchCorrectionDocument := l.Phase == RuntimeSemanticPlanningCorrectionRequired && l.ActiveBatchID != "" && l.Document != nil && l.Document.PlanStep == RuntimeSemanticPlanStepCoverageOrder && l.DocumentHash == StableRuntimeSemanticPlanDocumentHash(*l.Document)
-		if l.Manifest == nil || l.Attempt < 0 || l.Attempt > 1 || l.StablePrefixHash == "" || l.LogicalRequestID == "" || (!batchCorrectionDocument && (l.Document != nil || l.DocumentHash != "")) || l.FeasibilityBatchID != "" || len(l.Feasibilities) != 0 || l.FeasibilitySetHash != "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || l.Failure != nil {
+		if l.Manifest == nil || l.Attempt < 0 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts || l.StablePrefixHash == "" || l.LogicalRequestID == "" || (!batchCorrectionDocument && (l.Document != nil || l.DocumentHash != "")) || l.FeasibilityBatchID != "" || len(l.Feasibilities) != 0 || l.FeasibilitySetHash != "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || l.Failure != nil {
 			return fmt.Errorf("open runtime semantic planning ledger has invalid shape")
 		}
-		if (l.Attempt == 0 && l.CorrectionDirective != nil) || (l.Attempt == 1 && l.CorrectionDirective == nil) || (l.Phase == RuntimeSemanticPlanningCorrectionRequired && l.Attempt != 1) {
+		if (l.Attempt == 0 && l.CorrectionDirective != nil) || (l.Attempt >= 1 && l.CorrectionDirective == nil) || (l.Phase == RuntimeSemanticPlanningCorrectionRequired && (l.Attempt < 1 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts)) || (l.Phase != RuntimeSemanticPlanningCorrectionRequired && l.Attempt != 0) {
 			return fmt.Errorf("runtime semantic planning correction lineage is invalid")
 		}
-		if ((l.Phase == RuntimeSemanticPlanningOrderRequestOpen || l.Phase == RuntimeSemanticPlanningRequestOpen) && len(l.Rejections) != 0) || (l.Phase == RuntimeSemanticPlanningCorrectionRequired && len(l.Rejections) != 1) {
+		if ((l.Phase == RuntimeSemanticPlanningOrderRequestOpen || l.Phase == RuntimeSemanticPlanningRequestOpen) && len(l.Rejections) != 0) || (l.Phase == RuntimeSemanticPlanningCorrectionRequired && len(l.Rejections) != l.Attempt) {
 			return fmt.Errorf("runtime semantic planning rejection lineage is invalid")
 		}
 		if l.Phase != RuntimeSemanticPlanningCorrectionRequired {
@@ -3791,7 +3813,7 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 		// carries only the accepted batch document and the complete owner facts
 		// for that batch; binding/focus authority is not allowed until the
 		// orchestrator performs the explicit merge/seal transition.
-		if l.Manifest == nil || l.Attempt < 0 || l.Attempt > 1 || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.ActiveBatchID == "" || l.FeasibilityBatchID == "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || len(l.Rejections) != l.Attempt || l.Failure != nil || l.MergedDocument != nil || l.MergedDocumentHash != "" {
+		if l.Manifest == nil || l.Attempt < 0 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.ActiveBatchID == "" || l.FeasibilityBatchID == "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || len(l.Rejections) != l.Attempt || l.Failure != nil || l.MergedDocument != nil || l.MergedDocumentHash != "" {
 			return fmt.Errorf("completed runtime semantic proof batch has invalid shape")
 		}
 		var batchDocument *RuntimeSemanticPlanDocument
@@ -3825,7 +3847,7 @@ func validateRuntimeSemanticPlanningLedgerNormalizedWithPreimage(raw, l RuntimeS
 			return err
 		}
 	case RuntimeSemanticPlanningSealed:
-		if l.Manifest == nil || l.CoverageOrderDocument == nil || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.Document.PlanStep != RuntimeSemanticPlanStepProofBatch || l.Document.BatchID == "" || l.ActiveBatchID != "" || l.MergedDocument == nil || l.FeasibilityBatchID == "" || len(l.Feasibilities) != len(l.Document.Proposals) || l.FeasibilitySetHash == "" || l.SealedBindingSetHash == "" || len(l.SealedLineageRefs) == 0 || len(l.Rejections) != l.Attempt || l.Failure != nil {
+		if l.Manifest == nil || l.CoverageOrderDocument == nil || l.Attempt < 0 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.Document.PlanStep != RuntimeSemanticPlanStepProofBatch || l.Document.BatchID == "" || l.ActiveBatchID != "" || l.MergedDocument == nil || l.FeasibilityBatchID == "" || len(l.Feasibilities) != len(l.Document.Proposals) || l.FeasibilitySetHash == "" || l.SealedBindingSetHash == "" || len(l.SealedLineageRefs) == 0 || len(l.Rejections) != l.Attempt || l.Failure != nil {
 			return fmt.Errorf("sealed runtime semantic planning ledger requires document, complete feasibility and binding hash")
 		}
 		if err := validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(*l.Document, *validatedManifest); err != nil {
@@ -4001,7 +4023,7 @@ func validateRuntimeSemanticPendingCoverage(pending, order []common.CoverageWork
 }
 
 func validateRuntimeSemanticPlanningAcceptedBase(l RuntimeSemanticPlanningLedger, validated *runtimeValidatedSemanticManifest) error {
-	if l.Manifest == nil || validated == nil || l.Attempt < 0 || l.Attempt > 1 || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || len(l.Rejections) != l.Attempt || l.Failure != nil {
+	if l.Manifest == nil || validated == nil || l.Attempt < 0 || l.Attempt > RuntimeMaxSemanticCorrectionAttempts || l.StablePrefixHash == "" || l.LogicalRequestID == "" || l.Document == nil || l.DocumentHash == "" || l.SealedBindingSetHash != "" || len(l.SealedLineageRefs) != 0 || len(l.Rejections) != l.Attempt || l.Failure != nil {
 		return fmt.Errorf("accepted runtime semantic planning ledger has invalid shape")
 	}
 	if err := validateRuntimeSemanticPlanDocumentAgainstValidatedManifest(*l.Document, *validated); err != nil {
@@ -4010,7 +4032,7 @@ func validateRuntimeSemanticPlanningAcceptedBase(l RuntimeSemanticPlanningLedger
 	if l.DocumentHash != StableRuntimeSemanticPlanDocumentHash(*l.Document) {
 		return fmt.Errorf("runtime semantic planning document hash does not match contents")
 	}
-	if l.CorrectionDirective != nil && l.Attempt != 1 {
+	if l.CorrectionDirective != nil && l.Attempt < 1 {
 		return fmt.Errorf("runtime semantic accepted ledger has unexpected correction directive")
 	}
 	return nil
