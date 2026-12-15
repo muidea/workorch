@@ -698,3 +698,183 @@ func TestHelper(t *testing.T) {}
 		})
 	}
 }
+
+func TestProjectStageRawPersistenceDecoupledFromSubprocessDeadline(t *testing.T) {
+	request, execution := projectExecutionFixture(t, false)
+	store, err := openShellProjectRawStore(request.WorkspaceInternalDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	specs := shellProjectFixedStages([]string{"test", "-json", "-count=1", "./exact"}, "exact")
+	started := time.Now().UTC()
+	sourceHash, err := shellProjectSourceSetHash(request.WorkspaceDeliverableDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawOut := newShellProjectRawBuffer()
+	_, _ = rawOut.Write([]byte("primary-stage-output"))
+	rawErr := newShellProjectRawBuffer()
+	stage := shellProjectStageFact{
+		ID: specs[0].ID, Scope: specs[0].Scope, Argv: append([]string{"go"}, specs[0].Args...),
+		Started: true, StartedAt: started.Format(time.RFC3339Nano), FinishedAt: started.Format(time.RFC3339Nano),
+		Stdout: rawOut.fact(), Stderr: rawErr.fact(), SourceBefore: sourceHash, SourceAfter: sourceHash,
+		TerminalComplete: true,
+	}
+	fact := sealShellProjectConjunction([]shellProjectStageFact{stage}, specs[:1], nil)
+	scope := shellProjectRawScope{WorkspaceID: execution.WorkspaceID, RunID: execution.RunID, ExecutionKey: execution.Execution.ExecutionKey}
+
+	// Simulate an already-expired deadline context while parent caller did not cancel.
+	expiredCtx, expiredCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expiredCancel()
+	persistCtx := expiredCtx
+	if !errors.Is(expiredCtx.Err(), context.Canceled) {
+		var persistCancel context.CancelFunc
+		persistCtx, persistCancel = context.WithTimeout(context.WithoutCancel(expiredCtx), shellStageRawPersistTimeout)
+		defer persistCancel()
+	}
+	var result shellProjectExecutionResult
+	if err := persistShellProjectStageRaw(persistCtx, store, scope, fact, &result); err != nil {
+		t.Fatalf("expected detached raw persistence to succeed after deadline expiration, got %v", err)
+	}
+	if len(result.Raw) != 1 || result.Raw[0].Stdout == "" || result.Raw[0].Stderr == "" || result.Raw[0].OmittedReason != "" {
+		t.Fatalf("unexpected persisted stage raw refs: %+v", result.Raw)
+	}
+
+	// Explicit parent cancellation must still reject persistence.
+	canceledCtx, cancelFn := context.WithCancel(context.Background())
+	cancelFn()
+	var canceledResult shellProjectExecutionResult
+	if err := persistShellProjectStageRaw(canceledCtx, store, scope, fact, &canceledResult); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on explicit cancel, got %v", err)
+	}
+	if len(canceledResult.Raw) != 1 || canceledResult.Raw[0].OmittedReason != "shell_stage_raw_operation_context_expired" {
+		t.Fatalf("expected expired reason on explicit cancel, got %+v", canceledResult.Raw)
+	}
+}
+
+func TestProjectMultiFailureDiagnosticSkipsWhenRemainingBudgetInsufficient(t *testing.T) {
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	checks, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok || len(checks) < 2 {
+		t.Fatalf("expected multi-check attestations, got %d", len(checks))
+	}
+	root := t.TempDir()
+	target := shellValidationNativeCheckTargetRef(requirement, checks...)
+	var src strings.Builder
+	src.WriteString("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\n")
+	for i, c := range checks {
+		if i == 0 {
+			fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.Compute(4) != 11 { t.Fatal(\"WORKORCH_ASSERTION_V1 code=value_mismatch expected=11 actual=10\") } }\n", c.NativeCheckRef)
+		} else {
+			fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.Compute(4) != 11 { t.Fatal(\"ok\") } }\n", c.NativeCheckRef)
+		}
+	}
+	files := map[string]string{
+		"go.mod":            "module fixture\ngo 1.26\n",
+		"delivery/value.go": "package delivery\nfunc Compute(v int) int { return v + 6 }\n",
+		target:              src.String(),
+	}
+	var refs []string
+	for ref, body := range files {
+		writeNativeStructureSource(t, root, ref, body)
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	manifest := shellTestWorkspaceManifestBinding("budget-guard-manifest", refs)
+	surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+		t.Fatalf("unexpected surfaces: %+v", surfaces)
+	}
+	binding := surfaces[0].ProofRequirementBindings[0]
+	request := RuntimeCommandRequest{
+		WorkspaceDeliverableDirectory: root,
+		ValidationRecipeID:            recipe.ID,
+		ValidationRecipes:             []runtimecontract.RuntimeValidationRecipe{recipe},
+		Command:                       recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
+		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+		validationProofBinding:  binding,
+		validationNativeSources: binding.InputReview.DiagnosticSources,
+	}
+	sourceHash, err := shellProjectSourceSetHash(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := newShellProjectRawBuffer()
+	dirSlash := filepath.ToSlash(filepath.Dir(target))
+	pkgPath := "fixture/" + dirSlash
+	if dirSlash == "." {
+		pkgPath = "fixture"
+	}
+	_, _ = fmt.Fprintf(stdout, "{\"Action\":\"run\",\"Package\":%q,\"Test\":%q}\n{\"Action\":\"output\",\"Package\":%q,\"Test\":%q,\"Output\":\"=== RUN   %s\\n\"}\n{\"Action\":\"output\",\"Package\":%q,\"Test\":%q,\"Output\":\"    %s:10: WORKORCH_ASSERTION_V1 code=value_mismatch expected=11 actual=10\\n\"}\n{\"Action\":\"fail\",\"Package\":%q,\"Test\":%q}\n{\"Action\":\"fail\",\"Package\":%q}\n",
+		pkgPath, checks[0].NativeCheckRef,
+		pkgPath, checks[0].NativeCheckRef, checks[0].NativeCheckRef,
+		pkgPath, checks[0].NativeCheckRef, filepath.Base(target),
+		pkgPath, checks[0].NativeCheckRef, pkgPath)
+	original := shellProjectStageFact{
+		ID: "reviewed-cwi-behavior", ExitCode: 1, Started: true, KnownFailure: true, TerminalComplete: true,
+		Stdout: stdout.fact(), Stderr: newShellProjectRawBuffer().fact(),
+		SourceBefore: sourceHash, SourceAfter: sourceHash,
+	}
+	jsonArgs := []string{"test", "-json", "-count=1", "./..."}
+	baseline := shellBaseOutput(request, "go", jsonArgs, root, "", "go")
+	baseline.Status, baseline.ExitCode = "failed", 1
+	baseline.Stdout = string(original.Stdout.Raw)
+	attachShellValidationObservation(&baseline, "go", jsonArgs, recipe.ID, true)
+	attachShellValidationCheckFailures(&baseline, request)
+
+	ctx, cancel := context.WithTimeout(context.Background(), shellProjectDiagnosticMinRemainingBudget-5*time.Second)
+	defer cancel()
+	stages, specs, diagRes := runShellProjectMultiFailureDiagnostic(ctx, root, nil, request, &original, 4, baseline)
+	if len(stages) != 0 || len(specs) != 0 {
+		t.Fatalf("expected secondary diagnostic stages to be skipped under tight budget, got stages=%d specs=%d", len(stages), len(specs))
+	}
+	if diagRes == nil || diagRes.ValidationFailureDiagnostic == nil ||
+		diagRes.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticDeadlineExceeded ||
+		len(diagRes.ValidationFailureDiagnostic.FailureLocations) == 0 {
+		var diag any
+		if diagRes != nil {
+			diag = diagRes.ValidationFailureDiagnostic
+		}
+		t.Fatalf("expected clean deadline_exceeded diagnostic with failureLocations preserved, got %+v", diag)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("expected budget check to skip before context expired: ctx.Err()=%v", ctx.Err())
+	}
+
+	// Also verify finishShellProjectExecution preserves deadline_exceeded diagnostic
+	// when primary stages completed and persisted raw outputs cleanly.
+	started := time.Now().UTC()
+	primarySpecs := shellProjectFixedStages([]string{"test", "-json", "-count=1", "./exact"}, "exact")
+	var primaryStages []shellProjectStageFact
+	var primaryRaw []shellProjectStageRawReferences
+	for index, spec := range primarySpecs {
+		at := started.Add(time.Duration(index) * time.Millisecond)
+		primaryStages = append(primaryStages, shellProjectStageFact{
+			ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...),
+			Started: true, StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Format(time.RFC3339Nano),
+			Stdout: newShellProjectRawBuffer().fact(), Stderr: newShellProjectRawBuffer().fact(),
+			SourceBefore: sourceHash, SourceAfter: sourceHash, TerminalComplete: true,
+			KnownFailure: index == 3, ExitCode: map[bool]int{true: 1}[index == 3],
+		})
+		primaryRaw = append(primaryRaw, shellProjectStageRawReferences{StageID: spec.ID, Stdout: sourceHash, Stderr: sourceHash})
+	}
+	conjunction, err := shellProjectConjunctionObservation(sealShellProjectConjunctionWithProtocol(shellProjectMultiFailureDiagnosticProtocolRef, primaryStages, primarySpecs, nil), primarySpecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execRes := shellProjectExecutionResult{
+		StartedAt: started, FinishedAt: started.Add(time.Second), Conjunction: &conjunction, Raw: primaryRaw,
+		Result: *diagRes,
+	}
+	execRes.Result.RuntimeDiagnostics.ValidationFailureDiagnostic = diagRes.ValidationFailureDiagnostic
+	knownFailure := errors.New("primary stage failed")
+	if err := finishShellProjectExecution(&execRes, knownFailure, nil, context.DeadlineExceeded); !errors.Is(err, knownFailure) {
+		t.Fatalf("expected known primary failure preserved, got %v", err)
+	}
+	if execRes.Result.ValidationFailureDiagnostic == nil || execRes.Result.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticDeadlineExceeded {
+		t.Fatalf("expected deadline_exceeded ValidationFailureDiagnostic preserved, got %+v", execRes.Result.ValidationFailureDiagnostic)
+	}
+}

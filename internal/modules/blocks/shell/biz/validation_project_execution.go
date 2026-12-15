@@ -2,12 +2,15 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
+
+const shellStageRawPersistTimeout = 5 * time.Second
 
 // 私有执行封套不提供 dispatch/replay 准入；公开 owner 必须先核验原 seal 与 receipt。
 // 原文引用仅绑定本次原 execution，不授予读取权限或另造恢复账本。
@@ -121,7 +124,13 @@ func (a *RuntimeAdapter) executeShellProjectScope(ctx context.Context, request R
 		return result, err
 	}
 	result.Conjunction = &conjunction
-	if err := persistShellProjectStageRaw(runCtx, store, scope, fact, &result); err != nil && executeErr == nil {
+	persistCtx := ctx
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		var persistCancel context.CancelFunc
+		persistCtx, persistCancel = context.WithTimeout(context.WithoutCancel(ctx), shellStageRawPersistTimeout)
+		defer persistCancel()
+	}
+	if err := persistShellProjectStageRaw(persistCtx, store, scope, fact, &result); err != nil && executeErr == nil {
 		executeErr = err
 	}
 	return result, executeErr
@@ -196,11 +205,17 @@ func shellProjectOutputStorage(ref, omittedReason string) *runtimecontract.Runti
 }
 
 func finishShellProjectExecution(result *shellProjectExecutionResult, executeErr, cleanupErr, contextErr error) error {
-	if cleanupErr != nil || contextErr != nil {
+	preserveDeadlineDiagnostic := cleanupErr == nil &&
+		errors.Is(contextErr, context.DeadlineExceeded) &&
+		result.Result.ValidationFailureDiagnostic != nil &&
+		result.Result.ValidationFailureDiagnostic.Unavailability == runtimecontract.ValidationDiagnosticDeadlineExceeded
+	if cleanupErr != nil || (contextErr != nil && !preserveDeadlineDiagnostic) {
 		// A reproduced failure is not usable repair attribution if the original
 		// operation failed its cleanup/deadline boundary.
 		result.Result.ValidationFailureDiagnostic = nil
 		result.Result.RuntimeDiagnostics.ValidationFailureDiagnostic = nil
+		result.Result.workspaceBehaviorTargetRefs = nil
+	} else if preserveDeadlineDiagnostic {
 		result.Result.workspaceBehaviorTargetRefs = nil
 	}
 	if result.Conjunction != nil {

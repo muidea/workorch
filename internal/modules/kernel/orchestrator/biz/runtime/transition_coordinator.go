@@ -69,7 +69,7 @@ func (c *RuntimeTransitionCoordinator) Commit(ctx context.Context, aggregate Run
 			return fmt.Errorf("%w: initial aggregate cannot carry CWI suspension", common.ErrConflict)
 		}
 		for _, row := range aggregate.Facts.Coverage {
-			if row.HistoricalBehavior != nil || len(row.HistoricalAcceptanceProofs) != 0 {
+			if row.HasHistoricalBehavior() || len(row.HistoricalAcceptanceProofs) != 0 {
 				return fmt.Errorf("%w: initial aggregate cannot carry historical behavior completion", common.ErrConflict)
 			}
 		}

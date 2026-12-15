@@ -57,13 +57,14 @@ func RuntimeImplementationRepeatedWorkOrdinals(preview RuntimeImplementationWork
 	return slices.Compact(ordinals)
 }
 
-// RuntimeImplementationUnverifiedEffectRounds counts consecutive ordinary
+// RuntimeImplementationUnverifiedEffectRounds counts consecutive
 // implementation_effect purpose choices for preview.Request.CoverageWorkItemID
-// since the latest terminal_proof choice or failure-backed reopen watermark.
-// Protected InputRevision rounds and disabled checkpoints
-// (MaxUnverifiedEffectRounds <= 0) always return 0, and every terminal_proof or
-// failure-backed reopen resets the counter to zero so long incremental tasks
-// remain unbounded across validated waves.
+// (including completed InputRevision rounds once no longer pending) since the
+// latest terminal_proof choice or failure-backed reopen watermark.
+// When an InputRevision is currently active (preview.Request.InputRevision != nil)
+// or checkpoint is disabled (MaxUnverifiedEffectRounds <= 0), it returns 0 so
+// required input revisions are not blocked; every terminal_proof or failure-backed
+// reopen resets the counter to zero so long incremental tasks remain unbounded.
 func RuntimeImplementationUnverifiedEffectRounds(
 	preview RuntimeImplementationWorkScopePreview,
 	rounds []RuntimeImplementationWorkRound,
@@ -86,12 +87,6 @@ func RuntimeImplementationUnverifiedEffectRounds(
 	if watermark > len(choices) {
 		watermark = len(choices)
 	}
-	inputRevisionScopeReqIDs := make(map[string]bool)
-	for _, round := range rounds {
-		if round.CoverageWorkItemID == cwi && round.ScopeRequest.InputRevision != nil && round.ScopeRequest.RequestID != "" {
-			inputRevisionScopeReqIDs[round.ScopeRequest.RequestID] = true
-		}
-	}
 	count := 0
 	for _, choice := range choices[watermark:] {
 		if choice.CoverageWorkItemID != cwi {
@@ -101,7 +96,7 @@ func RuntimeImplementationUnverifiedEffectRounds(
 			count = 0
 			continue
 		}
-		if choice.Purpose == RuntimeImplementationWorkPurposeEffect && !inputRevisionScopeReqIDs[choice.ScopeRequestID] {
+		if choice.Purpose == RuntimeImplementationWorkPurposeEffect {
 			count++
 		}
 	}

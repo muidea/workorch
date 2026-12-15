@@ -119,9 +119,10 @@ type RuntimePredecessorCarryoverProof struct {
 	PredecessorBindingHash      string
 	PredecessorAssessmentID     string
 	PredecessorEvidenceRefs     []string
-	ValidationSource            *RuntimeOperationExecutionContext `json:",omitempty"`
-	ValidationSourceReceiptHash string                            `json:",omitempty"`
-	ExpectedFileDigests         []RuntimeCarryoverFileDigest      `json:",omitempty"`
+	ValidationSource            *RuntimeOperationExecutionContext  `json:",omitempty"`
+	ValidationSourceReceiptHash string                             `json:",omitempty"`
+	HistoricalAcceptance        *RuntimeHistoricalAcceptanceSource `json:",omitempty"`
+	ExpectedFileDigests         []RuntimeCarryoverFileDigest       `json:",omitempty"`
 	ReconciliationRequestID     string
 	ReconciliationBatchHash     string
 	FreshObservationRef         string
@@ -141,6 +142,9 @@ func (p RuntimePredecessorCarryoverProof) Normalized() RuntimePredecessorCarryov
 		p.ValidationSource = &source
 	}
 	p.ValidationSourceReceiptHash = strings.TrimSpace(p.ValidationSourceReceiptHash)
+	if p.HistoricalAcceptance != nil {
+		p.HistoricalAcceptance = cloneRuntimeHistoricalAcceptanceSource(p.HistoricalAcceptance)
+	}
 	p.ExpectedFileDigests = NormalizeRuntimeCarryoverFileDigests(p.ExpectedFileDigests)
 	p.ReconciliationRequestID = strings.TrimSpace(p.ReconciliationRequestID)
 	p.ReconciliationBatchHash = strings.TrimSpace(p.ReconciliationBatchHash)
@@ -154,6 +158,9 @@ func (p RuntimePredecessorCarryoverProof) Clone() RuntimePredecessorCarryoverPro
 	if p.ValidationSource != nil {
 		source := p.ValidationSource.Clone()
 		p.ValidationSource = &source
+	}
+	if p.HistoricalAcceptance != nil {
+		p.HistoricalAcceptance = cloneRuntimeHistoricalAcceptanceSource(p.HistoricalAcceptance)
 	}
 	p.ExpectedFileDigests = CloneRuntimeCarryoverFileDigests(p.ExpectedFileDigests)
 	return p
@@ -182,12 +189,38 @@ func (p RuntimePredecessorCarryoverProof) Validate() error {
 			return fmt.Errorf("predecessor carryover validation source: %w", err)
 		}
 	}
+	if p.HistoricalAcceptance != nil {
+		if p.ValidationSource != nil || p.ValidationSourceReceiptHash != "" {
+			return fmt.Errorf("historical predecessor carryover cannot combine validation source with historical acceptance")
+		}
+		if len(p.ExpectedFileDigests) == 0 {
+			return fmt.Errorf("historical predecessor carryover requires verified file digests")
+		}
+		if strings.TrimSpace(string(p.HistoricalAcceptance.AcceptanceCoverageWorkItemID)) == "" ||
+			strings.TrimSpace(p.HistoricalAcceptance.AcceptanceItemRef) == "" ||
+			strings.TrimSpace(p.HistoricalAcceptance.InventoryHash) == "" {
+			return fmt.Errorf("historical predecessor carryover requires complete acceptance source identity")
+		}
+	}
 	if len(p.ExpectedFileDigests) != 0 {
 		if err := ValidateRuntimeCarryoverFileDigests(p.ExpectedFileDigests); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func CarryoverHistoricalBehaviorDispatchID(p RuntimePredecessorCarryoverProof) string {
+	p = p.Normalized()
+	return "carryover/" + string(p.PredecessorRunID) + "/" + p.ReconciliationRequestID
+}
+
+func CarryoverHistoricalBehaviorEvidenceRefs(p RuntimePredecessorCarryoverProof) []string {
+	p = p.Normalized()
+	if p.FreshObservationRef == "" {
+		return nil
+	}
+	return []string{p.FreshObservationRef}
 }
 
 func CloneRuntimePredecessorCarryoverProof(value *RuntimePredecessorCarryoverProof) *RuntimePredecessorCarryoverProof {
@@ -501,6 +534,31 @@ func validateRuntimePredecessorCarryoverState(ledger *RuntimePredecessorCarryove
 		}
 		if row.HistoricalBehavior != nil {
 			return fmt.Errorf("coverage item %q cannot combine historical behavior with predecessor carryover", row.ID)
+		}
+		if proof.HistoricalAcceptance != nil {
+			if err := proof.HistoricalAcceptance.Validate(row.ID); err != nil {
+				return fmt.Errorf("coverage item %q historical carryover: %w", row.ID, err)
+			}
+			if facts.DefinitionSeed.SourceObligations == nil || proof.HistoricalAcceptance.InventoryHash != facts.DefinitionSeed.SourceObligations.Hash {
+				return fmt.Errorf("coverage item %q historical carryover inventory mismatch", row.ID)
+			}
+			matches := 0
+			for _, item := range facts.DefinitionSeed.CoverageItems {
+				if item.ID == row.ID && sameRuntimeHistoricalAcceptanceSource(item.HistoricalAcceptance, proof.HistoricalAcceptance) {
+					matches++
+				}
+			}
+			if matches != 1 {
+				return fmt.Errorf("coverage item %q historical carryover source mismatch", row.ID)
+			}
+			if proof.Active {
+				openBound := row.CWIConvergenceState == RuntimeCWIConvergenceStateBound && row.State == RuntimeCoverageItemStateOpen && row.CurrentBindingRef != nil
+				settledAccepted := row.CWIConvergenceState == RuntimeCWIConvergenceStateSettled && row.State == RuntimeCoverageItemStateSatisfied && row.CurrentBindingRef != nil && len(row.HistoricalAcceptanceProofs) > 0
+				if !openBound && !settledAccepted {
+					return fmt.Errorf("coverage item %q historical carryover requires bound/open or settled/accepted state", row.ID)
+				}
+			}
+			continue
 		}
 		if proof.Active && (row.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || row.State != RuntimeCoverageItemStateSatisfied || row.CurrentBindingRef == nil) {
 			return fmt.Errorf("coverage item %q has active predecessor carryover without settled satisfied coverage", row.ID)

@@ -21,6 +21,7 @@ type RuntimePredecessorCarryoverCandidate struct {
 	OriginRunID                 common.RunID
 	ValidationSource            *runtimecontract.RuntimeOperationExecutionContext
 	ValidationSourceReceiptHash string
+	HistoricalAcceptance        *runtimecontract.RuntimeHistoricalAcceptanceSource
 	ExpectedFileDigests         []runtimecontract.RuntimeCarryoverFileDigest
 }
 
@@ -87,6 +88,7 @@ func PlanRuntimePredecessorCarryover(
 
 	currentFocusByCWI := mapPendingRuntimeFocusesByCWI(currentFacts)
 	predFocusByCWI := mapAllRuntimeFocusesByCWI(predecessorFacts)
+	predCompletedFocusByCWI := mapCompletedRuntimeFocusesByCWI(predecessorFacts)
 	candidatesByID := make(map[common.CoverageWorkItemID]RuntimePredecessorCarryoverCandidate)
 	skippedByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimePredecessorCarryoverSkippedItem)
 	skipItem := func(id common.CoverageWorkItemID, code, reason string) {
@@ -99,8 +101,78 @@ func PlanRuntimePredecessorCarryover(
 
 	for _, predRow := range predecessorFacts.Coverage {
 		id := predRow.ID
-		if predRow.HistoricalBehavior != nil {
-			skipItem(id, "historical_behavior_excluded", "historical behavior effects are excluded from carryover")
+		histSource, isHist := predRow.HistoricalAcceptanceSource()
+		if isHist {
+			openBound := predRow.State == runtimecontract.RuntimeCoverageItemStateOpen && predRow.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound
+			settledAccepted := predRow.State == runtimecontract.RuntimeCoverageItemStateSatisfied && predRow.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled
+			if (!openBound && !settledAccepted) || predRow.CurrentBindingRef == nil {
+				skipItem(id, "historical_behavior_incomplete", "historical behavior item was not completed or bound in predecessor run")
+				continue
+			}
+			if ok, code, reason := runtimecontract.RuntimeCWIContractParityForCarryover(predecessorFacts, currentFacts, id); !ok {
+				skipItem(id, code, reason)
+				continue
+			}
+			if _, completedInPred := predCompletedFocusByCWI[id]; !completedInPred {
+				skipItem(id, "historical_behavior_incomplete", "historical behavior focus did not finish execution in predecessor run")
+				continue
+			}
+			currFocus, currFocusOK := currentFocusByCWI[id]
+			if !currFocusOK {
+				skipItem(id, "current_focus_missing", "current run has no focus entry for coverage work item")
+				continue
+			}
+			predFocus, predFocusOK := predFocusByCWI[id]
+			if !predFocusOK {
+				skipItem(id, "predecessor_focus_missing", "predecessor run has no focus entry for coverage work item")
+				continue
+			}
+			prevBinding, bindingOK := coverageBindingForRuntimeCWI(predFocus, id)
+			if !bindingOK || prevBinding.HistoricalAcceptance == nil {
+				skipItem(id, "predecessor_binding_missing", "predecessor run has no sealed historical coverage binding")
+				continue
+			}
+			prevRef := predRow.CurrentBindingRef.Normalized()
+			expectedRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(prevBinding, prevRef.SemanticManifestHash)
+			if !runtimecontract.SameRuntimeCWIBindingRef(prevRef, expectedRef) {
+				skipItem(id, "predecessor_binding_mismatch", "predecessor current binding ref does not match focus binding")
+				continue
+			}
+			if !carryoverBindingOperationKindsSupported(prevBinding) {
+				skipItem(id, "operation_kind_unsupported", "current binary no longer supports one or more predecessor operation kinds")
+				continue
+			}
+			if err := histSource.Validate(id); err != nil || currentFacts.DefinitionSeed.SourceObligations == nil ||
+				histSource.InventoryHash != currentFacts.DefinitionSeed.SourceObligations.Hash {
+				skipItem(id, "historical_source_mismatch", "historical behavior acceptance source does not match current definition seed")
+				continue
+			}
+			digests := extractCarryoverExpectedFileDigests(predecessorAggregate, predRow, prevBinding)
+			if len(digests) == 0 {
+				skipItem(id, "historical_behavior_digests_missing", "historical behavior deliverable has no owner-verified file digests")
+				continue
+			}
+			originRunID := predecessorFacts.RunID
+			if predRow.PredecessorCarryover != nil && predRow.PredecessorCarryover.Active && predRow.PredecessorCarryover.OriginRunID != "" {
+				originRunID = predRow.PredecessorCarryover.OriginRunID
+			}
+			reboundFocus, reboundBinding, reboundRef := rebindCarryoverFocusAndBinding(currentFacts, currFocus, prevBinding, prevRef)
+			if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(reboundFocus, currentFacts.DefinitionRevision); err != nil {
+				skipItem(id, "rebound_binding_invalid", err.Error())
+				continue
+			}
+			srcCopy := *histSource
+			candidatesByID[id] = RuntimePredecessorCarryoverCandidate{
+				CoverageWorkItemID:   id,
+				PredecessorRow:       predRow,
+				PredecessorBinding:   prevBinding,
+				ReboundFocus:         reboundFocus,
+				ReboundBinding:       reboundBinding,
+				ReboundRef:           reboundRef,
+				OriginRunID:          originRunID,
+				HistoricalAcceptance: &srcCopy,
+				ExpectedFileDigests:  digests,
+			}
 			continue
 		}
 		if predRow.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
@@ -173,6 +245,19 @@ func PlanRuntimePredecessorCarryover(
 			ValidationSource:            cloneOperationExecutionContextPtr(validationSource),
 			ValidationSourceReceiptHash: validationReceiptHash,
 			ExpectedFileDigests:         digests,
+		}
+	}
+
+	// Historical behavior handoffs stay bound/open until their ordinary
+	// acceptance consumer independently validates them in the successor Run.
+	for _, cand := range candidatesByID {
+		if cand.HistoricalAcceptance == nil {
+			continue
+		}
+		consumerID := cand.HistoricalAcceptance.AcceptanceCoverageWorkItemID
+		if _, present := candidatesByID[consumerID]; present {
+			delete(candidatesByID, consumerID)
+			skipItem(consumerID, "historical_acceptance_consumer_revalidates", "ordinary acceptance consumer must revalidate historical handoff in current run")
 		}
 	}
 
@@ -343,12 +428,24 @@ func (c *authorityComponent) commitPredecessorCarryover(
 			}
 			admittedIDs = append(admittedIDs, row.ID)
 			ref := cand.ReboundRef.Clone()
-			row.State = runtimecontract.RuntimeCoverageItemStateSatisfied
-			row.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateSettled
+			var histCopy *runtimecontract.RuntimeHistoricalAcceptanceSource
+			if cand.HistoricalAcceptance != nil {
+				copied := *cand.HistoricalAcceptance
+				histCopy = &copied
+				row.State = runtimecontract.RuntimeCoverageItemStateOpen
+				row.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+				row.LastAssessmentID = ""
+				row.EvidenceRefs = nil
+				row.HistoricalBehavior = nil
+				row.HistoricalAcceptanceProofs = nil
+			} else {
+				row.State = runtimecontract.RuntimeCoverageItemStateSatisfied
+				row.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateSettled
+				row.LastAssessmentID = carryoverAssessmentID(obs.PredecessorRunID, cand.PredecessorRow.LastAssessmentID)
+			}
 			row.CurrentBindingRef = &ref
 			row.BindingLineage = []runtimecontract.RuntimeCWIBindingRef{ref}
 			row.FocusID = cand.ReboundFocus.ID
-			row.LastAssessmentID = carryoverAssessmentID(obs.PredecessorRunID, cand.PredecessorRow.LastAssessmentID)
 			row.PredecessorCarryover = &runtimecontract.RuntimePredecessorCarryoverProof{
 				PredecessorRunID:            obs.PredecessorRunID,
 				OriginRunID:                 cand.OriginRunID,
@@ -359,6 +456,7 @@ func (c *authorityComponent) commitPredecessorCarryover(
 				PredecessorEvidenceRefs:     append([]string(nil), cand.PredecessorRow.EvidenceRefs...),
 				ValidationSource:            cloneOperationExecutionContextPtr(cand.ValidationSource),
 				ValidationSourceReceiptHash: cand.ValidationSourceReceiptHash,
+				HistoricalAcceptance:        histCopy,
 				ExpectedFileDigests:         runtimecontract.CloneRuntimeCarryoverFileDigests(cand.ExpectedFileDigests),
 				ReconciliationRequestID:     obs.RequestID,
 				ReconciliationBatchHash:     batchHash,
@@ -500,7 +598,8 @@ func filterCarryoverPrerequisiteClosure(
 				prereqIDs = cand.PredecessorRow.PrerequisiteCoverageWorkItemIDs
 			}
 			for _, prereqID := range prereqIDs {
-				if _, prereqOK := admitted[prereqID]; !prereqOK {
+				prereqCand, prereqOK := admitted[prereqID]
+				if !prereqOK || prereqCand.HistoricalAcceptance != nil {
 					delete(admitted, row.ID)
 					if _, already := skipped[row.ID]; !already {
 						skipped[row.ID] = runtimecontract.RuntimePredecessorCarryoverSkippedItem{
@@ -524,6 +623,17 @@ func filterCarryoverPrerequisiteClosure(
 func mapPendingRuntimeFocusesByCWI(facts runtimecontract.RuntimeFacts) map[common.CoverageWorkItemID]runtimecontract.CoverageFocus {
 	out := make(map[common.CoverageWorkItemID]runtimecontract.CoverageFocus, 1+len(facts.RemainingFocuses))
 	for _, focus := range append([]runtimecontract.CoverageFocus{facts.Focus}, facts.RemainingFocuses...) {
+		focus = focus.Normalized()
+		if len(focus.CoverageWorkItemIDs) == 1 {
+			out[focus.CoverageWorkItemIDs[0]] = focus
+		}
+	}
+	return out
+}
+
+func mapCompletedRuntimeFocusesByCWI(facts runtimecontract.RuntimeFacts) map[common.CoverageWorkItemID]runtimecontract.CoverageFocus {
+	out := make(map[common.CoverageWorkItemID]runtimecontract.CoverageFocus, len(facts.CompletedFocuses))
+	for _, focus := range facts.CompletedFocuses {
 		focus = focus.Normalized()
 		if len(focus.CoverageWorkItemIDs) == 1 {
 			out[focus.CoverageWorkItemIDs[0]] = focus

@@ -17,7 +17,7 @@ type runtimeCandidateWorkFileRef struct {
 	Source   string `json:"source"`
 }
 
-const runtimeCandidateSharedFileReferenceRule = "C3.runtime-shared-context.sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for C3 validationGenerationContexts (including existingInputFiles) and outputContract.operationContracts[].inputRevision files already included in this request. Compacted file slots clear inline content and bind via fileRefs/existingInputFileRefs to C3.runtime-shared-context.sharedFiles[i].content. Target, contentHash and complete bytes must match."
+const runtimeCandidateSharedFileReferenceRule = "C3.runtime-shared-context.sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for C3 validationGenerationContexts (including existingInputFiles), C3 resources.targetSnapshots, C4 implementationWorkContent.snapshots, and outputContract.operationContracts[].inputRevision files already included in this request. Compacted file slots clear inline content and bind via fileRefs/existingInputFileRefs/targetSnapshotRefs/workFileRefs to C3.runtime-shared-context.sharedFiles[i].content. Target, contentHash and complete bytes must match."
 
 const runtimeCandidateFileReferenceRule = "workFileRefs replace only empty C4.implementationWorkContent.snapshots[snapshot].Content with the exact source path in this request's C3.runtime-shared-context.sharedFiles. Target, hash and complete bytes must match. No external lookup or cycles are allowed. Restore all original inputs and operations before proposing changes; references grant no execution or validation credit."
 
@@ -68,11 +68,6 @@ func runtimeCandidateVolatileEditTargetSet(c rc.RuntimeCandidateContext, m rc.Ru
 	}
 	addAll(c.Focus.TargetRefs)
 	addAll(c.Focus.ProspectiveTargetRefs)
-	if c.ImplementationWorkContent != nil {
-		for _, snap := range c.ImplementationWorkContent.Snapshots {
-			addOne(snap.TargetRef)
-		}
-	}
 	if c.RepairDirective != nil {
 		addAll(c.RepairDirective.TargetRefs)
 		if c.RepairDirective.CurrentFailure != nil {
@@ -85,22 +80,27 @@ func runtimeCandidateVolatileEditTargetSet(c rc.RuntimeCandidateContext, m rc.Ru
 	return targets
 }
 
-func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection, volatileTargets map[string]struct{}) {
+func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection, volatileTargets map[string]struct{}, tails ...*runtimeCandidateExecutionTailProjection) {
 	if shared == nil {
 		return
 	}
-	if volatile != nil && len(volatile.ValidationGenerationContexts) > 0 {
-		cloned := make([]runtimeValidationGenerationContextProjection, len(volatile.ValidationGenerationContexts))
-		for i, g := range volatile.ValidationGenerationContexts {
-			if g.Context != nil {
-				g.Context = g.Context.Clone()
+	if volatile != nil {
+		if len(volatile.ValidationGenerationContexts) > 0 {
+			cloned := make([]runtimeValidationGenerationContextProjection, len(volatile.ValidationGenerationContexts))
+			for i, g := range volatile.ValidationGenerationContexts {
+				if g.Context != nil {
+					g.Context = g.Context.Clone()
+				}
+				g.ExistingInputFiles = slices.Clone(g.ExistingInputFiles)
+				g.FileRefs = nil
+				g.ExistingInputFileRefs = nil
+				cloned[i] = g
 			}
-			g.ExistingInputFiles = slices.Clone(g.ExistingInputFiles)
-			g.FileRefs = nil
-			g.ExistingInputFileRefs = nil
-			cloned[i] = g
+			volatile.ValidationGenerationContexts = cloned
 		}
-		volatile.ValidationGenerationContexts = cloned
+		volatile.Resources.TargetSnapshots = slices.Clone(volatile.Resources.TargetSnapshots)
+		volatile.Resources.TargetSnapshotRefs = nil
+		volatile.Resources.TargetSnapshotReferenceRule = ""
 	}
 	if output != nil {
 		clonedOps := append([]runtimeCandidateOperationContractProjection(nil), output.OperationContracts...)
@@ -140,6 +140,16 @@ func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextPro
 			files = append(files, key)
 		}
 	}
+	collectTargetSnapshot := func(s rc.TargetSnapshot) {
+		if s.TargetRef == "" || s.Content == "" || (s.ContentState != "" && s.ContentState != rc.SnapshotContentStateComplete) {
+			return
+		}
+		collectCorpusFile(rc.RuntimeValidationInputReviewFile{
+			TargetRef:   s.TargetRef,
+			Content:     s.Content,
+			ContentHash: s.ContentHash,
+		})
+	}
 	if volatile != nil {
 		for _, g := range volatile.ValidationGenerationContexts {
 			if g.Context != nil {
@@ -147,6 +157,17 @@ func compactRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextPro
 					collectCorpusFile(f)
 				}
 			}
+		}
+		for _, s := range volatile.Resources.TargetSnapshots {
+			collectTargetSnapshot(s)
+		}
+	}
+	for _, tail := range tails {
+		if tail == nil || tail.ImplementationWorkContent == nil {
+			continue
+		}
+		for _, s := range tail.ImplementationWorkContent.Snapshots {
+			collectTargetSnapshot(s)
 		}
 	}
 	if len(files) == 0 {
@@ -342,8 +363,13 @@ func expandRuntimeCandidateInputRevisionFileRefs(output *runtimeCandidateOutputC
 }
 
 func expandRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection) error {
+	_, err := expandRuntimeCandidateSharedFilesWithUsed(shared, volatile, output, false)
+	return err
+}
+
+func expandRuntimeCandidateSharedFilesWithUsed(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection, trackExternal bool) (map[string]bool, error) {
 	if shared == nil {
-		return nil
+		return nil, nil
 	}
 	var genContexts []runtimeValidationGenerationContextProjection
 	if volatile != nil {
@@ -351,18 +377,18 @@ func expandRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProj
 	}
 	if len(shared.SharedFiles) == 0 {
 		if shared.SharedFileReferenceRule != "" {
-			return fmt.Errorf("candidate shared file reference rule present without sharedFiles")
+			return nil, fmt.Errorf("candidate shared file reference rule present without sharedFiles")
 		}
 		if err := expandRuntimeCandidateGenerationFileRefs(genContexts, nil, nil); err != nil {
-			return err
+			return nil, err
 		}
-		return expandRuntimeCandidateInputRevisionFileRefs(output, nil, nil)
+		return nil, expandRuntimeCandidateInputRevisionFileRefs(output, nil, nil)
 	}
 	if err := validateCandidateSharedFilesSortedUnique(shared.SharedFiles); err != nil {
-		return err
+		return nil, err
 	}
 	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule {
-		return fmt.Errorf("candidate shared files require exact reference rule")
+		return nil, fmt.Errorf("candidate shared files require exact reference rule")
 	}
 	sources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
 	used := make(map[string]bool, len(sources))
@@ -370,17 +396,19 @@ func expandRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProj
 		used[source] = true
 	}
 	if err := expandRuntimeCandidateGenerationFileRefs(genContexts, sources, markUsed); err != nil {
-		return err
+		return nil, err
 	}
 	if err := expandRuntimeCandidateInputRevisionFileRefs(output, sources, markUsed); err != nil {
-		return err
+		return nil, err
 	}
-	for _, s := range sources {
-		if !used[s.ref] {
-			return fmt.Errorf("unused candidate shared file %q outside request applicability", s.ref)
+	if !trackExternal {
+		for _, s := range sources {
+			if !used[s.ref] {
+				return nil, fmt.Errorf("unused candidate shared file %q outside request applicability", s.ref)
+			}
 		}
 	}
-	return nil
+	return used, nil
 }
 
 func compactRuntimeCandidateVolatileTargetSnapshots(volatile *runtimeCandidateVolatileContextProjection, sources []runtimeChangeReviewBodySource) {
@@ -514,62 +542,73 @@ func expandRuntimeCandidateWorkFiles(tail *runtimeCandidateExecutionTailProjecti
 }
 
 func unmarshalRuntimeCandidateC3(sharedRaw, authorityRaw []byte) ([]runtimeSemanticSharedFile, *runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, error) {
+	sharedFiles, merged, outputContract, _, err := unmarshalRuntimeCandidateC3WithUsed(sharedRaw, authorityRaw, true)
+	return sharedFiles, merged, outputContract, err
+}
+
+func unmarshalRuntimeCandidateC3WithUsed(sharedRaw, authorityRaw []byte, trackExternal bool) ([]runtimeSemanticSharedFile, *runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, map[string]bool, error) {
 	var sharedFields map[string]json.RawMessage
 	if err := json.Unmarshal(sharedRaw, &sharedFields); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for key := range sharedFields {
 		switch key {
 		case "workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "changeReview":
 		default:
-			return nil, nil, nil, fmt.Errorf("unexpected field %q in C3.runtime-shared-context", key)
+			return nil, nil, nil, nil, fmt.Errorf("unexpected field %q in C3.runtime-shared-context", key)
 		}
 	}
 	var authorityFields map[string]json.RawMessage
 	if err := json.Unmarshal(authorityRaw, &authorityFields); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, forbidden := range []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "changeReview"} {
 		if _, exists := authorityFields[forbidden]; exists {
-			return nil, nil, nil, fmt.Errorf("forbidden hoisted field %q in C3.runtime-authority", forbidden)
+			return nil, nil, nil, nil, fmt.Errorf("forbidden hoisted field %q in C3.runtime-authority", forbidden)
 		}
 	}
 	var rawAuth struct {
 		Context json.RawMessage `json:"context"`
 	}
 	if err := json.Unmarshal(authorityRaw, &rawAuth); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var authContextFields map[string]json.RawMessage
 	if err := json.Unmarshal(rawAuth.Context, &authContextFields); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, forbidden := range []string{"workspaceId", "runId", "definitionRevision", "requiredState", "activation", "sharedFiles", "sharedFileReferenceRule", "changeReview"} {
 		if _, exists := authContextFields[forbidden]; exists {
-			return nil, nil, nil, fmt.Errorf("forbidden hoisted field %q in C3.runtime-authority.context", forbidden)
+			return nil, nil, nil, nil, fmt.Errorf("forbidden hoisted field %q in C3.runtime-authority.context", forbidden)
 		}
 	}
 	var shared runtimeCandidateSharedContextProjection
 	if err := json.Unmarshal(sharedRaw, &shared); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var authority struct {
 		Context        runtimeCandidateVolatileContextProjection `json:"context"`
 		OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
 	}
 	if err := json.Unmarshal(authorityRaw, &authority); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	if err := expandRuntimeCandidateSharedFiles(&shared, &authority.Context, &authority.OutputContract); err != nil {
-		return nil, nil, &authority.OutputContract, err
+	used, err := expandRuntimeCandidateSharedFilesWithUsed(&shared, &authority.Context, &authority.OutputContract, trackExternal)
+	if err != nil {
+		return nil, nil, &authority.OutputContract, nil, err
 	}
 	merged := mergeRuntimeCandidateAuthorityContext(shared, authority.Context)
-	return shared.SharedFiles, &merged, &authority.OutputContract, nil
+	return shared.SharedFiles, &merged, &authority.OutputContract, used, nil
 }
 
 func runtimeCandidateAuthorityFromPrompt(prompt *models.PromptContext) ([]runtimeSemanticSharedFile, *runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, bool, error) {
+	sharedFiles, merged, outputContract, _, hasC3, err := runtimeCandidateAuthorityTrackedFromPrompt(prompt)
+	return sharedFiles, merged, outputContract, hasC3, err
+}
+
+func runtimeCandidateAuthorityTrackedFromPrompt(prompt *models.PromptContext) ([]runtimeSemanticSharedFile, *runtimeCandidateAuthorityProjection, *runtimeCandidateOutputContractProjection, map[string]bool, bool, error) {
 	if prompt == nil {
-		return nil, nil, nil, false, fmt.Errorf("file references lack request")
+		return nil, nil, nil, nil, false, fmt.Errorf("file references lack request")
 	}
 	var sharedRaw, authorityRaw []byte
 	sharedCount, authorityCount := 0, 0
@@ -584,16 +623,16 @@ func runtimeCandidateAuthorityFromPrompt(prompt *models.PromptContext) ([]runtim
 		}
 	}
 	if sharedCount == 0 && authorityCount == 0 {
-		return nil, nil, nil, false, nil
+		return nil, nil, nil, nil, false, nil
 	}
 	if sharedCount != 1 || authorityCount != 1 {
-		return nil, nil, nil, false, fmt.Errorf("file references require unique C3 shared-context and authority sections")
+		return nil, nil, nil, nil, false, fmt.Errorf("file references require unique C3 shared-context and authority sections")
 	}
-	sharedFiles, merged, outputContract, err := unmarshalRuntimeCandidateC3(sharedRaw, authorityRaw)
+	sharedFiles, merged, outputContract, used, err := unmarshalRuntimeCandidateC3WithUsed(sharedRaw, authorityRaw, true)
 	if err != nil {
-		return nil, nil, outputContract, true, err
+		return nil, nil, outputContract, nil, true, err
 	}
-	return sharedFiles, merged, outputContract, true, nil
+	return sharedFiles, merged, outputContract, used, true, nil
 }
 
 func expandRuntimeCandidateTailValidationRefs(tail *runtimeCandidateExecutionTailProjection) error {

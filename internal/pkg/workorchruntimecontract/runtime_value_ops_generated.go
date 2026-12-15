@@ -21491,6 +21491,10 @@ func genCloneRuntimePredecessorCarryoverProof(in RuntimePredecessorCarryoverProo
 		v0 = genCloneRuntimeOperationExecutionContext(*in.ValidationSource)
 		out.ValidationSource = &v0
 	}
+	if in.HistoricalAcceptance != nil {
+		v0 := *in.HistoricalAcceptance
+		out.HistoricalAcceptance = &v0
+	}
 	if in.ExpectedFileDigests != nil {
 		s0 := make([]RuntimeCarryoverFileDigest, len(in.ExpectedFileDigests))
 		copy(s0, in.ExpectedFileDigests)
@@ -21525,6 +21529,9 @@ func genEqualRuntimePredecessorCarryoverProof(a, b RuntimePredecessorCarryoverPr
 		return false
 	}
 	if !(a.ValidationSourceReceiptHash == b.ValidationSourceReceiptHash) {
+		return false
+	}
+	if !(a.HistoricalAcceptance == b.HistoricalAcceptance || (a.HistoricalAcceptance != nil && b.HistoricalAcceptance != nil && genEqualRuntimeHistoricalAcceptanceSource(*a.HistoricalAcceptance, *b.HistoricalAcceptance))) {
 		return false
 	}
 	if !(func() bool {
@@ -21584,6 +21591,12 @@ func genWriteHashRuntimePredecessorCarryoverProof(h hash.Hash, v RuntimePredeces
 		genWriteHashRuntimeOperationExecutionContext(h, *v.ValidationSource)
 	}
 	genHashString(h, string(v.ValidationSourceReceiptHash))
+	if v.HistoricalAcceptance == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeHistoricalAcceptanceSource(h, *v.HistoricalAcceptance)
+	}
 	if v.ExpectedFileDigests == nil {
 		_, _ = h.Write([]byte{0})
 	} else {

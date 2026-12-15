@@ -18,6 +18,23 @@ type RuntimeHistoricalBehaviorCompletion struct {
 	EvidenceRefs []string
 }
 
+func (f RuntimeCoverageItemFact) HistoricalAcceptanceSource() (*RuntimeHistoricalAcceptanceSource, bool) {
+	if f.HistoricalBehavior != nil {
+		src := f.HistoricalBehavior.Source
+		return &src, true
+	}
+	if f.PredecessorCarryover != nil && f.PredecessorCarryover.Active && f.PredecessorCarryover.HistoricalAcceptance != nil {
+		src := *f.PredecessorCarryover.HistoricalAcceptance
+		return &src, true
+	}
+	return nil, false
+}
+
+func (f RuntimeCoverageItemFact) HasHistoricalBehavior() bool {
+	_, ok := f.HistoricalAcceptanceSource()
+	return ok
+}
+
 func cloneRuntimeHistoricalBehaviorCompletion(value *RuntimeHistoricalBehaviorCompletion) *RuntimeHistoricalBehaviorCompletion {
 	if value == nil {
 		return nil
@@ -180,39 +197,48 @@ func RuntimeCWIPrerequisiteReadyForConsumer(facts RuntimeFacts, prerequisite Run
 	if prerequisite.CWIConvergenceState == RuntimeCWIConvergenceStateSettled && prerequisite.State == RuntimeCoverageItemStateSatisfied && prerequisite.CurrentBindingRef != nil {
 		return true
 	}
-	completion := prerequisite.HistoricalBehavior
-	if completion == nil || prerequisite.CWIConvergenceState != RuntimeCWIConvergenceStateBound || prerequisite.State != RuntimeCoverageItemStateOpen ||
-		prerequisite.CurrentBindingRef == nil || completion.Source.AcceptanceCoverageWorkItemID != consumer ||
-		!SameRuntimeCWIBindingRef(completion.BindingRef, *prerequisite.CurrentBindingRef) || completion.Source.Validate(prerequisite.ID) != nil ||
-		completion.DispatchID == "" || len(completion.EvidenceRefs) == 0 || facts.DefinitionSeed.SourceObligations == nil ||
-		completion.Source.InventoryHash != facts.DefinitionSeed.SourceObligations.Hash || ValidateRuntimeSourceObligationSeed(facts.DefinitionSeed) != nil {
+	if prerequisite.CWIConvergenceState != RuntimeCWIConvergenceStateBound || prerequisite.State != RuntimeCoverageItemStateOpen ||
+		prerequisite.CurrentBindingRef == nil || facts.DefinitionSeed.SourceObligations == nil ||
+		ValidateRuntimeSourceObligationSeed(facts.DefinitionSeed) != nil {
+		return false
+	}
+	source, isHist := prerequisite.HistoricalAcceptanceSource()
+	if !isHist || source.AcceptanceCoverageWorkItemID != consumer || source.Validate(prerequisite.ID) != nil ||
+		source.InventoryHash != facts.DefinitionSeed.SourceObligations.Hash {
 		return false
 	}
 	matches := 0
 	for _, item := range facts.DefinitionSeed.CoverageItems {
-		if item.ID == prerequisite.ID && sameRuntimeHistoricalAcceptanceSource(item.HistoricalAcceptance, &completion.Source) {
+		if item.ID == prerequisite.ID && sameRuntimeHistoricalAcceptanceSource(item.HistoricalAcceptance, source) {
 			matches++
 		}
 	}
 	if matches != 1 {
 		return false
 	}
-	seen := make(map[string]bool, len(completion.EvidenceRefs))
-	for _, ref := range completion.EvidenceRefs {
-		if seen[ref] {
+	if completion := prerequisite.HistoricalBehavior; completion != nil {
+		if !SameRuntimeCWIBindingRef(completion.BindingRef, *prerequisite.CurrentBindingRef) ||
+			completion.DispatchID == "" || len(completion.EvidenceRefs) == 0 {
 			return false
 		}
-		seen[ref] = true
-		matches = 0
-		for _, fact := range facts.Evidence.Accepted {
-			if string(fact.ID) == ref && fact.DispatchID == completion.DispatchID && fact.FocusID == prerequisite.FocusID &&
-				RuntimeEvidenceIsHistoricalEffect(fact) && !assessmentEvidenceWeak(fact) && slices.Contains(fact.BindingRefs, completion.BindingRef.BindingID) && slices.Contains(fact.CoverageWorkItemIDs, prerequisite.ID) {
-				matches++
+		seen := make(map[string]bool, len(completion.EvidenceRefs))
+		for _, ref := range completion.EvidenceRefs {
+			if seen[ref] {
+				return false
+			}
+			seen[ref] = true
+			matches = 0
+			for _, fact := range facts.Evidence.Accepted {
+				if string(fact.ID) == ref && fact.DispatchID == completion.DispatchID && fact.FocusID == prerequisite.FocusID &&
+					RuntimeEvidenceIsHistoricalEffect(fact) && !assessmentEvidenceWeak(fact) && slices.Contains(fact.BindingRefs, completion.BindingRef.BindingID) && slices.Contains(fact.CoverageWorkItemIDs, prerequisite.ID) {
+					matches++
+				}
+			}
+			if matches != 1 {
+				return false
 			}
 		}
-		if matches != 1 {
-			return false
-		}
+		return true
 	}
-	return true
+	return prerequisite.PredecessorCarryover != nil && prerequisite.PredecessorCarryover.Active && prerequisite.PredecessorCarryover.Validate() == nil
 }

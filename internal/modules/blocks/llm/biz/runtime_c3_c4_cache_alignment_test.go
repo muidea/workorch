@@ -1538,7 +1538,7 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 	}
 }
 
-func TestVolatileEditTargetSetExcludesSnapshotsSequenceExactTargetsAndInputRevisionTargetsFromSharedFiles(t *testing.T) {
+func TestVolatileEditTargetSetExcludesSequenceExactTargetsAndInputRevisionTargetsFromSharedFiles(t *testing.T) {
 	stableCorpus := makeTestReviewFile("pkg/stable_helper.go", strings.Repeat("package pkg\nfunc StableHelper() {}\n", 20))
 	activeTarget := "pkg/active_edit.go"
 	bodyV1 := strings.Repeat("package pkg\nfunc ActiveV1() {}\n", 20)
@@ -1548,17 +1548,6 @@ func TestVolatileEditTargetSetExcludesSnapshotsSequenceExactTargetsAndInputRevis
 		name  string
 		setup func(*runtimecontract.RuntimeCandidateContext, *runtimecontract.RuntimeCandidateContractManifest)
 	}{
-		{
-			name: "ImplementationWorkContent.Snapshots",
-			setup: func(c *runtimecontract.RuntimeCandidateContext, _ *runtimecontract.RuntimeCandidateContractManifest) {
-				c.ImplementationWorkContent = &runtimecontract.RuntimeImplementationWorkContent{
-					Snapshots: []runtimecontract.TargetSnapshot{{
-						TargetRef: activeTarget, Content: bodyV1, ContentHash: runtimecontract.RuntimeValidationInputContentHash(bodyV1),
-						ContentState: runtimecontract.SnapshotContentStateComplete,
-					}},
-				}
-			},
-		},
 		{
 			name: "RequiredOperationSequence.TargetRef",
 			setup: func(_ *runtimecontract.RuntimeCandidateContext, m *runtimecontract.RuntimeCandidateContractManifest) {
@@ -1629,5 +1618,135 @@ func TestVolatileEditTargetSetExcludesSnapshotsSequenceExactTargetsAndInputRevis
 				t.Fatalf("mutating %s target altered C3.runtime-shared-context: %s vs %s", tc.name, first, second)
 			}
 		})
+	}
+}
+
+func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t *testing.T) {
+	t.Parallel()
+	r1, p1, _ := candidateBodyReferenceFixture(t, false)
+	// Add a second read-only snapshot in Resources.TargetSnapshots within OwnerScopeTargetRefs
+	// (matching real need_state_change requests where OwnerScopeTargetRefs is workspace-wide
+	// while RequiredOperationSequence / InputRevision identify active edit targets).
+	extraReadOnly := strings.Repeat("package readonly\nfunc ExtraReadOnly() {}\n", 150)
+	extraHash := runtimecontract.RuntimeValidationInputContentHash(extraReadOnly)
+	r1.CandidateManifest.Operations[0].Target = runtimecontract.RuntimeOperationTargetAuthorization{
+		Policy:               runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope,
+		OwnerScopeTargetRefs: []string{"pkg/readonly_extra.go"},
+	}
+	r1.CandidateContext.Resources.TargetSnapshots = append(r1.CandidateContext.Resources.TargetSnapshots, runtimecontract.TargetSnapshot{
+		TargetRef:    "pkg/readonly_extra.go",
+		Content:      extraReadOnly,
+		ContentHash:  extraHash,
+		ContentState: runtimecontract.SnapshotContentStateComplete,
+		Size:         int64(len(extraReadOnly)),
+	})
+
+	renderWithActiveBody := func(activeBody string) (runtimecandidateSections struct {
+		shared   string
+		sharedFn []runtimeSemanticSharedFile
+		auth     runtimeCandidateVolatileContextProjection
+		tail     runtimeCandidateExecutionTailProjection
+		req      runtimecontract.RuntimeCandidateContext
+		man      runtimecontract.RuntimeCandidateContractManifest
+		prompt   *llmmodels.PromptContext
+		budget   *llmmodels.ProviderContextBudget
+	}) {
+		c := r1.CandidateContext.Normalized()
+		m := r1.CandidateManifest.Normalized()
+		// Mutate the active edit target ("work-only") across rounds.
+		for i := range c.ImplementationWorkContent.Snapshots {
+			if c.ImplementationWorkContent.Snapshots[i].TargetRef == "work-only" {
+				c.ImplementationWorkContent.Snapshots[i].Content = activeBody
+				c.ImplementationWorkContent.Snapshots[i].ContentHash = runtimecontract.RuntimeValidationInputContentHash(activeBody)
+				c.ImplementationWorkContent.Snapshots[i].Size = int64(len(activeBody))
+			}
+		}
+		c = c.Normalized()
+		m.ImplementationWorkingBinding.IntentBinding.Intent.ContentHash = c.ImplementationWorkContent.Hash()
+
+		authorityContext := runtimeCandidateAuthorityContextProjection(c, m)
+		shared, volatile := splitRuntimeCandidateAuthorityContext(authorityContext)
+		output := runtimeCandidateOutputContractProjection{
+			OperationContracts: []runtimeCandidateOperationContractProjection{{
+				Kind:          m.Operations[0].Kind,
+				InputRevision: inputRevisionForProvider(m.Operations[0].InputRevision),
+			}},
+		}
+		tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
+		compactRuntimeCandidateSharedFiles(&shared, &volatile, &output, runtimeCandidateVolatileEditTargetSet(c, m), &tail)
+		sharedSources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
+		compactRuntimeCandidateVolatileTargetSnapshots(&volatile, sharedSources)
+		compactRuntimeCandidateFiles(&tail, sharedSources)
+
+		sharedBytes, err := json.Marshal(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authBytes, err := json.Marshal(struct {
+			Context        runtimeCandidateVolatileContextProjection `json:"context"`
+			OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
+			Decision       struct{ FocusRef string }                 `json:"decision"`
+		}{volatile, output, struct{ FocusRef string }{"context.focus"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tailBytes, err := json.Marshal(tail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt := &llmmodels.PromptContext{Sections: []llmmodels.PromptSection{
+			{ID: "C0.runtime-candidate-contract", Content: p1.PromptContext.Sections[0].Content},
+			{ID: "C1.goal-dod", Content: p1.PromptContext.Sections[1].Content},
+			{ID: "C2.capability-contract", Content: p1.PromptContext.Sections[2].Content},
+			{ID: "C3.runtime-shared-context", Content: string(sharedBytes)},
+			{ID: "C3.runtime-authority", Content: string(authBytes)},
+			{ID: "C4.execution-tail", Content: string(tailBytes)},
+		}}
+		runtimecandidateSections.shared = string(sharedBytes)
+		runtimecandidateSections.sharedFn = shared.SharedFiles
+		runtimecandidateSections.auth = volatile
+		runtimecandidateSections.tail = tail
+		runtimecandidateSections.req = c
+		runtimecandidateSections.man = m
+		runtimecandidateSections.prompt = prompt
+		runtimecandidateSections.budget = &llmmodels.ProviderContextBudget{MaxBytes: 1 << 20}
+		return
+	}
+
+	s1 := renderWithActiveBody(strings.Repeat("package work\nfunc Round1() {}\n", 100))
+	s2 := renderWithActiveBody(strings.Repeat("package work\nfunc Round2() {}\n", 100))
+
+	if s1.shared != s2.shared {
+		t.Fatalf("C3.runtime-shared-context changed when active edit target mutated:\n%s\nvs\n%s", s1.shared, s2.shared)
+	}
+	foundReadOnly := false
+	for _, f := range s1.sharedFn {
+		if f.TargetRef == "pkg/readonly_extra.go" {
+			foundReadOnly = true
+		}
+		if f.TargetRef == "work-only" || f.TargetRef == "reviewed" {
+			t.Fatalf("active volatile target %q leaked into C3.sharedFiles", f.TargetRef)
+		}
+	}
+	if !foundReadOnly {
+		t.Fatalf("expected non-volatile read-only snapshot pkg/readonly_extra.go to hoist into C3.sharedFiles, got %+v", s1.sharedFn)
+	}
+	if len(s1.auth.Resources.TargetSnapshotRefs) != 1 || s1.auth.Resources.TargetSnapshots[0].Content != "" {
+		t.Fatalf("expected TargetSnapshots[0] compacted via targetSnapshotRefs, got %+v", s1.auth.Resources)
+	}
+	// Integrity check verifies lossless expansion + unused-sharedFiles check across C3 + C4.
+	if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, s1.req, s1.man, 0, nil, s1.budget, s1.prompt); err != nil {
+		t.Fatalf("validateRuntimeCandidateContextIntegrity failed: %v", err)
+	}
+	// Injecting an unused sharedFile must still fail integrity even with external tracking.
+	var tamperedShared runtimeCandidateSharedContextProjection
+	_ = json.Unmarshal([]byte(s1.prompt.Sections[3].Content), &tamperedShared)
+	tamperedShared.SharedFiles = append(tamperedShared.SharedFiles, runtimeSemanticSharedFile{
+		TargetRef: "zzz/unused.go", Content: "package zzz\n", ContentHash: runtimecontract.RuntimeValidationInputContentHash("package zzz\n"),
+	})
+	tamperedBytes, _ := json.Marshal(tamperedShared)
+	s1.prompt.Sections[3].Content = string(tamperedBytes)
+	if err := validateRuntimeCandidateContextIntegrity(r1.DefinitionContext, s1.req, s1.man, 0, nil, s1.budget, s1.prompt); err == nil {
+		t.Fatal("expected unused sharedFile to fail validateRuntimeCandidateContextIntegrity")
 	}
 }

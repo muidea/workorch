@@ -718,8 +718,16 @@ func validateRuntimeCWIItem(item RuntimeCoverageItemFact, focus CoverageFocus, b
 		if err := item.PredecessorCarryover.Validate(); err != nil {
 			return fmt.Errorf("predecessor carryover: %w", err)
 		}
-		if item.PredecessorCarryover.Active && (item.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || item.State != RuntimeCoverageItemStateSatisfied || item.CurrentBindingRef == nil) {
-			return fmt.Errorf("active predecessor carryover requires settled and satisfied coverage")
+		if item.PredecessorCarryover.Active {
+			if item.PredecessorCarryover.HistoricalAcceptance != nil {
+				openBound := item.CWIConvergenceState == RuntimeCWIConvergenceStateBound && item.State == RuntimeCoverageItemStateOpen && item.CurrentBindingRef != nil
+				settledAccepted := item.CWIConvergenceState == RuntimeCWIConvergenceStateSettled && item.State == RuntimeCoverageItemStateSatisfied && item.CurrentBindingRef != nil && len(item.HistoricalAcceptanceProofs) > 0
+				if !openBound && !settledAccepted {
+					return fmt.Errorf("active historical predecessor carryover requires bound/open or settled/accepted coverage")
+				}
+			} else if item.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || item.State != RuntimeCoverageItemStateSatisfied || item.CurrentBindingRef == nil {
+				return fmt.Errorf("active predecessor carryover requires settled and satisfied coverage")
+			}
 		}
 	}
 	return nil

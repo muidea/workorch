@@ -321,3 +321,39 @@ func TestApplyRuntimeProgressClearsHistoricalCandidateFailureAfterFocusAdvance(t
 		t.Fatalf("repair loop retained historical candidate failure: %+v", progress.RepairLoop)
 	}
 }
+
+func TestApplyRuntimeProgressProjectsSemanticPlanningInsteadOfFailedWhileActiveAndUnsealed(t *testing.T) {
+	progress := projectioncontract.TaskProgress{
+		WorkspaceID: "ws-1", RunID: "run-1", State: string(common.RunStateActive),
+	}
+	run := &runmodel.Run{
+		ID: "run-1", WorkspaceID: "ws-1", State: common.RunStateActive,
+		RuntimeState: &runtimecontract.RuntimeStateRecord{
+			SemanticPlanning: runtimecontract.RuntimeSemanticPlanningLedger{
+				Phase: runtimecontract.RuntimeSemanticPlanningRequired,
+			},
+			Facts: runtimecontract.RuntimeFacts{
+				WorkspaceID: "ws-1", RunID: "run-1", DefinitionRevision: "def", EvidenceRevision: "ev",
+				Focus: runtimecontract.CoverageFocus{ID: "focus-1"},
+			},
+			Decision: runtimecontract.RuntimeDecision{
+				State: runtimecontract.ConvergenceStateFailed,
+				Terminal: &runtimecontract.RuntimeTerminalDecision{
+					Code: "target_grounding_unresolved",
+				},
+			},
+		},
+	}
+	applyRuntimeProgress(&progress, run)
+	if progress.Runtime == nil || progress.Runtime.ConvergenceState != "semantic_planning" {
+		t.Fatalf("expected active unsealed ConvergenceState=semantic_planning, got %+v", progress.Runtime)
+	}
+
+	// Once run becomes terminal failed, failed ConvergenceState is preserved.
+	failedRun := *run
+	failedRun.State = common.RunStateFailed
+	applyRuntimeProgress(&progress, &failedRun)
+	if progress.Runtime.ConvergenceState != string(runtimecontract.ConvergenceStateFailed) {
+		t.Fatalf("expected terminal failed run to keep ConvergenceState=failed, got %q", progress.Runtime.ConvergenceState)
+	}
+}

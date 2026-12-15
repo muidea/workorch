@@ -138,17 +138,22 @@ func TestRuntimeImplementationUnverifiedEffectRoundsAndCheckpointContract(t *tes
 	}}
 	choices := []RuntimeImplementationWorkPurposeChoice{
 		{CoverageWorkItemID: cwi, ScopeRequestID: "eff-1", Purpose: RuntimeImplementationWorkPurposeEffect},
-		{CoverageWorkItemID: cwi, ScopeRequestID: "rev-req-1", Purpose: RuntimeImplementationWorkPurposeEffect},
 		{CoverageWorkItemID: "other-cwi", ScopeRequestID: "eff-other", Purpose: RuntimeImplementationWorkPurposeEffect},
 	}
 	if got := RuntimeImplementationUnverifiedEffectRounds(preview, rounds, choices, nil); got != 1 {
-		t.Fatalf("unverified rounds with InputRevision and foreign CWI = %d, want 1", got)
+		t.Fatalf("unverified rounds with foreign CWI = %d, want 1", got)
 	}
 
-	// Second ordinary effect hits checkpoint (MaxUnverifiedEffectRounds == 2).
-	choices = append(choices, RuntimeImplementationWorkPurposeChoice{CoverageWorkItemID: cwi, ScopeRequestID: "eff-2", Purpose: RuntimeImplementationWorkPurposeEffect})
+	// Completed InputRevision effect counts toward the post-edit checkpoint once preview.Request.InputRevision == nil.
+	choices = append(choices, RuntimeImplementationWorkPurposeChoice{CoverageWorkItemID: cwi, ScopeRequestID: "rev-req-1", Purpose: RuntimeImplementationWorkPurposeEffect})
 	if got := RuntimeImplementationUnverifiedEffectRounds(preview, rounds, choices, nil); got != 2 {
-		t.Fatalf("unverified rounds at checkpoint = %d, want 2", got)
+		t.Fatalf("unverified rounds after ordinary + InputRevision effect = %d, want 2", got)
+	}
+	// While an InputRevision itself is active, checkpoint returns 0 so required revision is not blocked.
+	activeRevPreview := preview
+	activeRevPreview.Request.InputRevision = revReq.InputRevision
+	if got := RuntimeImplementationUnverifiedEffectRounds(activeRevPreview, rounds, choices, nil); got != 0 {
+		t.Fatalf("active InputRevision unverified rounds = %d, want 0", got)
 	}
 
 	// terminal_proof resets counter; subsequent reopen watermark also resets counter for unbounded waves.

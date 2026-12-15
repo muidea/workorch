@@ -13,9 +13,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
+
+const shellProjectDiagnosticMinRemainingBudget = 10 * time.Second
 
 func shellProjectDiagnosticInputCurrent(directory string, request RuntimeCommandRequest) bool {
 	binding := request.validationProofBinding
@@ -211,6 +214,17 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	// At most five independent sources. Each owns a complete bounded workspace,
 	// environment, coverage and process lifetime. Join every job before receipt
 	// publication; catalog order, not completion order, determines the result.
+	if deadline, ok := ctx.Deadline(); ok {
+		minRemaining := shellProjectDiagnosticMinRemainingBudget
+		if request.TimeoutMillis > 0 {
+			if half := time.Duration(request.TimeoutMillis) * time.Millisecond / 2; half < minRemaining {
+				minRemaining = half
+			}
+		}
+		if time.Until(deadline) < minRemaining {
+			return reject(runtimecontract.ValidationDiagnosticDeadlineExceeded, "validation_failure_deadline_exceeded", "independent diagnostic skipped because remaining operation budget is below required threshold")
+		}
+	}
 	var joined sync.WaitGroup
 	for index := range jobs {
 		joined.Add(1)
@@ -225,6 +239,14 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 	var first *shellSourceDiagnosticResult
 	for index := range jobs {
 		job := &jobs[index].result
+		if job.stage != nil && job.stage.TimedOut {
+			// Never attach an incomplete timed-out secondary diagnostic stage to
+			// Conjunction.Stages; primary stage raw outputs remain complete.
+			if job.code != "" && first == nil {
+				first = job
+			}
+			continue
+		}
 		if job.stage != nil {
 			stages = append(stages, *job.stage)
 			specs = append(specs, *job.spec)

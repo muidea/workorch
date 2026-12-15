@@ -9,12 +9,18 @@ import (
 // Every mapped endpoint consumes its committed result and exact source references;
 // the ordinary consumer retains its own native checks, receipt and binding.
 func runtimeTerminalHistoricalAcceptance(source RuntimeStateRecord, coverage RuntimeCoverageItemFact) (RuntimeHistoricalAcceptanceProof, CoverageEvidenceBinding, bool) {
-	if coverage.HistoricalBehavior == nil || coverage.State != RuntimeCoverageItemStateSatisfied || coverage.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || len(coverage.HistoricalAcceptanceProofs) == 0 {
+	if !coverage.HasHistoricalBehavior() || coverage.State != RuntimeCoverageItemStateSatisfied || coverage.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || len(coverage.HistoricalAcceptanceProofs) == 0 {
 		return RuntimeHistoricalAcceptanceProof{}, CoverageEvidenceBinding{}, false
 	}
 	proof := coverage.HistoricalAcceptanceProofs[len(coverage.HistoricalAcceptanceProofs)-1]
-	if validateRuntimeHistoricalBehaviorResult(source.Facts, source.CompletedDispatches, coverage) != nil ||
-		validateRuntimeHistoricalAcceptanceResults(source.Facts, source.CompletedDispatches, coverage) != nil {
+	if coverage.HistoricalBehavior != nil {
+		if validateRuntimeHistoricalBehaviorResult(source.Facts, source.CompletedDispatches, coverage) != nil {
+			return RuntimeHistoricalAcceptanceProof{}, CoverageEvidenceBinding{}, false
+		}
+	} else if validateRuntimePredecessorCarryoverState(source.PredecessorCarryover, source.Facts) != nil || validateRuntimeCarryoverHistoricalBehaviorResult(source.Facts, coverage) != nil {
+		return RuntimeHistoricalAcceptanceProof{}, CoverageEvidenceBinding{}, false
+	}
+	if validateRuntimeHistoricalAcceptanceResults(source.Facts, source.CompletedDispatches, coverage) != nil {
 		return RuntimeHistoricalAcceptanceProof{}, CoverageEvidenceBinding{}, false
 	}
 	var consumer RuntimeCoverageItemFact
@@ -43,7 +49,7 @@ func runtimeTerminalHistoricalAcceptance(source RuntimeStateRecord, coverage Run
 }
 
 func runtimeTerminalEvidenceMatchesCoverageProof(source RuntimeStateRecord, fact EvidenceFact, coverage RuntimeCoverageItemFact, binding CoverageEvidenceBinding) bool {
-	if coverage.HistoricalBehavior == nil {
+	if !coverage.HasHistoricalBehavior() {
 		return runtimeTerminalEvidenceMatchesCurrentProof(source, fact, binding)
 	}
 	proof, ordinary, valid := runtimeTerminalHistoricalAcceptance(source, coverage)

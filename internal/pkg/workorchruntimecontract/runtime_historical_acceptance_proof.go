@@ -65,12 +65,27 @@ func compileRuntimeHistoricalAcceptanceInSession(sources RuntimeLineageAssertion
 			history, matches = row, matches+1
 		}
 	}
-	if matches != 1 || history.HistoricalBehavior == nil {
+	if matches != 1 || !history.HasHistoricalBehavior() || history.CurrentBindingRef == nil {
 		return invalid()
 	}
-	behavior := history.HistoricalBehavior
-	if err := validateRuntimeHistoricalBehaviorResult(sources.Facts, sources.Completed, history); err != nil {
-		return RuntimeHistoricalAcceptanceProof{}, fmt.Errorf("historical acceptance original behavior completion mismatch: %v", err)
+	carriedOver := history.HistoricalBehavior == nil
+	var behavior *RuntimeHistoricalBehaviorCompletion
+	if !carriedOver {
+		behavior = history.HistoricalBehavior
+		if err := validateRuntimeHistoricalBehaviorResult(sources.Facts, sources.Completed, history); err != nil {
+			return RuntimeHistoricalAcceptanceProof{}, fmt.Errorf("historical acceptance original behavior completion mismatch: %v", err)
+		}
+	} else {
+		proof := history.PredecessorCarryover
+		if err := proof.Validate(); err != nil || !sameRuntimeHistoricalAcceptanceSource(proof.HistoricalAcceptance, endpoints.Historical.HistoricalAcceptance) {
+			return RuntimeHistoricalAcceptanceProof{}, fmt.Errorf("historical acceptance carried-over behavior completion mismatch")
+		}
+		behavior = &RuntimeHistoricalBehaviorCompletion{
+			Source:       *proof.HistoricalAcceptance,
+			BindingRef:   history.CurrentBindingRef.Normalized(),
+			DispatchID:   CarryoverHistoricalBehaviorDispatchID(*proof),
+			EvidenceRefs: CarryoverHistoricalBehaviorEvidenceRefs(*proof),
+		}
 	}
 	var dispatch RuntimeDispatchRecord
 	matches = 0
@@ -150,15 +165,19 @@ func compileRuntimeHistoricalAcceptanceInSession(sources RuntimeLineageAssertion
 	}
 	// The ordinary assessment must follow every original effect. In particular,
 	// future behavior cannot be borrowed by an older same-revision observation.
-	for _, ref := range behavior.EvidenceRefs {
-		matches = 0
-		for _, fact := range sources.Facts.Evidence.Accepted {
-			if string(fact.ID) == ref && fact.Revision != "" && !EvidenceRevisionAfter(fact.Revision, dispatch.Transaction.EvidenceRevision) {
-				matches++
+	// For carried-over historical behavior verified at activation, File-owner
+	// digests were already reconciled before any ordinary assessment dispatch.
+	if !carriedOver {
+		for _, ref := range behavior.EvidenceRefs {
+			matches = 0
+			for _, fact := range sources.Facts.Evidence.Accepted {
+				if string(fact.ID) == ref && fact.Revision != "" && !EvidenceRevisionAfter(fact.Revision, dispatch.Transaction.EvidenceRevision) {
+					matches++
+				}
 			}
-		}
-		if matches != 1 {
-			return invalid()
+			if matches != 1 {
+				return invalid()
+			}
 		}
 	}
 	refs := make([]string, 0)

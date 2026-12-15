@@ -805,7 +805,7 @@ func appendRetainedRuntimeCWIFocuses(facts runtimecontract.RuntimeFacts, focuses
 		source = source.Normalized()
 		for _, coverageID := range source.CoverageWorkItemIDs {
 			item := facts.Coverage[byID[coverageID]]
-			if item.HistoricalBehavior != nil {
+			if item.HasHistoricalBehavior() {
 				behaviorExited := false
 				for _, completed := range facts.CompletedFocuses {
 					if completed.ID == source.ID && runtimeFocusContainsCoverage(completed, coverageID) {
@@ -1390,9 +1390,9 @@ func currentRuntimeCWIOrderFromSemanticLineage(facts runtimecontract.RuntimeFact
 			continue
 		}
 		item, found := coverage[id]
-		if found && item.HistoricalBehavior != nil && item.CurrentBindingRef != nil &&
+		if src, isHist := item.HistoricalAcceptanceSource(); found && isHist && item.CurrentBindingRef != nil &&
 			item.CurrentBindingRef.SemanticManifestHash == semanticManifestHash &&
-			runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(facts, item, item.HistoricalBehavior.Source.AcceptanceCoverageWorkItemID) {
+			runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(facts, item, src.AcceptanceCoverageWorkItemID) {
 			// This generation's original complete effect left execution only.
 			// It is omitted from future planning, not treated as settled credit.
 			completed := false
@@ -1706,8 +1706,8 @@ func applyRuntimeCWIReopen(aggregate *RuntimeAggregate, triggers []runtimeCWIReo
 	// consumer; reopening the create-only binding would repeat real behavior.
 	rows := runtimeCoverageByID(aggregate.Facts.Coverage)
 	for index := range triggers {
-		if completion := rows[triggers[index].CoverageWorkItemID].HistoricalBehavior; completion != nil {
-			triggers[index].CoverageWorkItemID = completion.Source.AcceptanceCoverageWorkItemID
+		if src, ok := rows[triggers[index].CoverageWorkItemID].HistoricalAcceptanceSource(); ok {
+			triggers[index].CoverageWorkItemID = src.AcceptanceCoverageWorkItemID
 		}
 	}
 	updated, reopened, err := reopenRuntimeCWIs(aggregate.Facts, triggers)

@@ -193,7 +193,7 @@ func DeriveRuntimeTerminalRequirementOutcomesFromState(source RuntimeStateRecord
 			outcome.CoverageState = RuntimeRequirementUncovered
 		}
 		assessment, hasAssessment := assessmentByCWI[coverage.ID]
-		if coverage.HistoricalBehavior != nil && coverage.State == RuntimeCoverageItemStateSatisfied && len(coverage.HistoricalAcceptanceProofs) != 0 {
+		if coverage.HasHistoricalBehavior() && coverage.State == RuntimeCoverageItemStateSatisfied && len(coverage.HistoricalAcceptanceProofs) != 0 {
 			proof := coverage.HistoricalAcceptanceProofs[len(coverage.HistoricalAcceptanceProofs)-1]
 			if proof.AssessmentDispatchID == coverage.LastAssessmentID {
 				for _, fact := range source.Facts.Assessments {

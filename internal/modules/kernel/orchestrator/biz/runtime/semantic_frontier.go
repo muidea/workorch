@@ -99,7 +99,7 @@ func runtimeOrdinarySemanticEligibleClosure(facts rc.RuntimeFacts, manifest rc.R
 		return scoped
 	}
 	for _, row := range facts.Coverage {
-		if members[row.ID] && row.CWIConvergenceState == rc.RuntimeCWIConvergenceStateBound && row.HistoricalBehavior == nil {
+		if members[row.ID] && row.CWIConvergenceState == rc.RuntimeCWIConvergenceStateBound && !row.HasHistoricalBehavior() {
 			return nil
 		}
 	}
@@ -120,7 +120,7 @@ func runtimeSemanticCompletedFrontierRefs(a RuntimeAggregate) []string {
 		}
 		settled := row.CWIConvergenceState == rc.RuntimeCWIConvergenceStateSettled && row.State == rc.RuntimeCoverageItemStateSatisfied
 		completedEffect := false
-		if row.HistoricalBehavior != nil {
+		if row.HasHistoricalBehavior() {
 			for _, focus := range a.Facts.CompletedFocuses {
 				if focus.ID == row.FocusID && len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == row.ID {
 					completedEffect = true

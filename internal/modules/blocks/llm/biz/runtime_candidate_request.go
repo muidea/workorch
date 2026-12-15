@@ -184,7 +184,8 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
 	sharedContext, volatileContext := splitRuntimeCandidateAuthorityContext(authorityContext)
-	compactRuntimeCandidateSharedFiles(&sharedContext, &volatileContext, &outputContract, runtimeCandidateVolatileEditTargetSet(candidateContext, manifest))
+	executionTail := buildRuntimeCandidateExecutionTailProjection(candidateContext, request.CandidateAttempt, request.CandidateCorrectionObservation, manifest, request.CandidateCorrection)
+	compactRuntimeCandidateSharedFiles(&sharedContext, &volatileContext, &outputContract, runtimeCandidateVolatileEditTargetSet(candidateContext, manifest), &executionTail)
 	sharedBodySources := runtimeCandidateSharedFileBodySources(sharedContext.SharedFiles)
 	compactRuntimeCandidateVolatileTargetSnapshots(&volatileContext, sharedBodySources)
 	sharedContextJSON, err := json.Marshal(sharedContext)
@@ -218,7 +219,6 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 			return llmmodels.ProviderRequest{}, err
 		}
 	}
-	executionTail := buildRuntimeCandidateExecutionTailProjection(candidateContext, request.CandidateAttempt, request.CandidateCorrectionObservation, manifest, request.CandidateCorrection)
 	compactRuntimeCandidateFiles(&executionTail, sharedBodySources)
 	executionTailJSON, err := json.Marshal(executionTail)
 	if err != nil {
@@ -431,14 +431,23 @@ func validateRuntimeCandidateContextIntegrity(
 	context = context.Normalized()
 	expectedPreparations := runtimeCandidateApplicablePreparations(context)
 	expectedContexts := runtimeCandidateApplicableGenerationContexts(context, manifest)
-	if sharedFiles, authCtx, outputContract, hasC3, err := runtimeCandidateAuthorityFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
+	var sharedFiles []runtimeSemanticSharedFile
+	var usedSources map[string]bool
+	var hasSharedC3 bool
+	if sf, authCtx, outputContract, used, hasC3, err := runtimeCandidateAuthorityTrackedFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
 		missing = append(missing, "P4.validation_preparation_context")
 		missing = append(missing, "P4.input_revision_sources")
 	} else {
+		sharedFiles, usedSources, hasSharedC3 = sf, used, true
 		if authCtx.WorkspaceID != context.WorkspaceID ||
 			authCtx.RunID != context.RunID ||
 			authCtx.DefinitionRevision != context.DefinitionRevision {
 			missing = append(missing, "P0.candidate_shared_context_identity")
+		}
+		for _, ref := range authCtx.Resources.TargetSnapshotRefs {
+			if usedSources != nil {
+				usedSources[ref.Source] = true
+			}
 		}
 		if expandRuntimeCandidateAuthorityTargetSnapshots(authCtx, runtimeCandidateSharedFileBodySources(sharedFiles)) != nil ||
 			!reflect.DeepEqual(authCtx.ValidationProofPreparations, expectedPreparations) ||
@@ -449,8 +458,19 @@ func validateRuntimeCandidateContextIntegrity(
 			missing = append(missing, "P4.input_revision_sources")
 		}
 	}
-	if err := validateRuntimeCandidateExecutionTail(context, manifest, prompt); err != nil {
+	if tail, err := validateRuntimeCandidateExecutionTailResult(context, manifest, prompt); err != nil {
 		missing = append(missing, err.Error())
+	} else if hasSharedC3 && usedSources != nil {
+		for _, ref := range tail.WorkFileRefs {
+			usedSources[ref.Source] = true
+		}
+		for i := range sharedFiles {
+			ref := fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", i)
+			if !usedSources[ref] {
+				missing = append(missing, "P4.unused_shared_file")
+				break
+			}
+		}
 	}
 	{
 		var actual struct {
@@ -504,18 +524,23 @@ func validateRuntimeCandidateContextIntegrity(
 // Verify new content and its exact references without rendering that source
 // again through the current projection implementation.
 func validateRuntimeCandidateExecutionTail(context runtimecontract.RuntimeCandidateContext, manifest runtimecontract.RuntimeCandidateContractManifest, prompt *llmmodels.PromptContext) error {
+	_, err := validateRuntimeCandidateExecutionTailResult(context, manifest, prompt)
+	return err
+}
+
+func validateRuntimeCandidateExecutionTailResult(context runtimecontract.RuntimeCandidateContext, manifest runtimecontract.RuntimeCandidateContractManifest, prompt *llmmodels.PromptContext) (runtimeCandidateExecutionTailProjection, error) {
 	context = context.Normalized()
 	tail, err := runtimeCandidateExecutionTailForIntegrity(context, manifest, prompt)
 	if err != nil {
-		return err
+		return tail, err
 	}
 	if !reflect.DeepEqual(tail.ChangeReview, context.ChangeReview) || tail.ChangeReviewResponsibility != runtimeCandidateChangeReviewInstruction(context.ChangeReview) ||
 		!reflect.DeepEqual(tail.AcceptedEvidence, runtimeProviderSafeEvidence(runtimeCandidateRelevantEvidence(context, context.Evidence.Accepted))) ||
 		!reflect.DeepEqual(tail.RejectedEvidence, runtimeCandidateExpectedExpandedRejectedEvidence(context, runtimeCurrentValidationFailure(context))) ||
 		!reflect.DeepEqual(tail.Assessments, runtimeProviderSafeAssessments(runtimeCandidateRelevantAssessments(context))) {
-		return fmt.Errorf("P4.causal_execution_tail")
+		return tail, fmt.Errorf("P4.causal_execution_tail")
 	}
-	return nil
+	return tail, nil
 }
 
 func populateRuntimeCandidateContextBudget(budget *llmmodels.ProviderContextBudget, prompt *llmmodels.PromptContext) {

@@ -14,6 +14,14 @@ func applyRuntimeProgress(progress *projectioncontract.TaskProgress, run *runmod
 		return
 	}
 	summary := mapRuntimeProgress(*run.RuntimeState)
+	if !common.RunStateIsTerminal(common.CanonicalRunState(run.State)) &&
+		run.RuntimeState.Decision.State == runtimecontract.ConvergenceStateFailed &&
+		run.RuntimeState.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningSealed &&
+		run.RuntimeState.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningFailed {
+		// While the Run is still active and SM-3 semantic planning has not sealed
+		// or failed, avoid exposing raw unsealed decision=failed as a false alarm.
+		summary.ConvergenceState = "semantic_planning"
+	}
 	progress.Runtime = &summary
 	applyRuntimeProgressToMilestones(progress, summary, string(common.CanonicalRunState(run.State)))
 	applyRuntimeProgressToRepairLoop(progress, summary, *run.RuntimeState)

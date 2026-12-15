@@ -114,7 +114,7 @@ func validateRuntimeTerminalEvidenceApplicability(source RuntimeStateRecord) err
 		if !found || coverage.State != RuntimeCoverageItemStateSatisfied {
 			continue
 		}
-		if coverage.HistoricalBehavior != nil {
+		if coverage.HasHistoricalBehavior() {
 			if _, _, valid := runtimeTerminalHistoricalAcceptance(source, coverage); !valid {
 				return fmt.Errorf("terminal historical effect %q lacks exact original settlement and fresh ordinary consumer", coverage.ID)
 			}

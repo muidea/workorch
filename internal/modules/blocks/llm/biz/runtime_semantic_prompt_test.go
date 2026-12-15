@@ -933,6 +933,9 @@ func TestRuntimeSemanticPlanMultiAttemptFrozenPrefixReuseAndAlignedPrompt(t *tes
 	if !strings.Contains(baseInstruction, "omit coverageOrder, implementationPurpose, implementationIntent") {
 		t.Fatalf("proof_batch base instruction did not instruct omitting cross-branch fields: %s", baseInstruction)
 	}
+	if !strings.Contains(baseInstruction, "diagnosticSources is valid only inside proposals[i].validationInputReview.diagnosticSources") {
+		t.Fatalf("proof_batch base instruction did not restrict root-level diagnosticSources: %s", baseInstruction)
+	}
 
 	// Verify omitting all optional/nullOnly fields passes strict wire decoder cleanly.
 	exactManifest := req.SemanticManifest.Clone()

@@ -193,10 +193,11 @@ func validateHistoricalResultDispatchClosure(previous, next RuntimeAggregate, id
 func settleHistoricalAcceptanceConsumers(aggregate *RuntimeAggregate, assessmentID string) error {
 	for index := range aggregate.Facts.Coverage {
 		row := &aggregate.Facts.Coverage[index]
-		if row.HistoricalBehavior == nil || row.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+		src, ok := row.HistoricalAcceptanceSource()
+		if !ok || row.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
 			continue
 		}
-		consumer := runtimeCoverageByID(aggregate.Facts.Coverage)[row.HistoricalBehavior.Source.AcceptanceCoverageWorkItemID]
+		consumer := runtimeCoverageByID(aggregate.Facts.Coverage)[src.AcceptanceCoverageWorkItemID]
 		if consumer.LastAssessmentID != assessmentID || consumer.State != runtimecontract.RuntimeCoverageItemStateSatisfied || consumer.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled {
 			continue
 		}
@@ -222,7 +223,7 @@ func revokeHistoricalAcceptanceCredit(facts *runtimecontract.RuntimeFacts) {
 	rows := runtimeCoverageByID(facts.Coverage)
 	for index := range facts.Coverage {
 		row := &facts.Coverage[index]
-		if row.HistoricalBehavior == nil || row.State != runtimecontract.RuntimeCoverageItemStateSatisfied || len(row.HistoricalAcceptanceProofs) == 0 {
+		if !row.HasHistoricalBehavior() || row.State != runtimecontract.RuntimeCoverageItemStateSatisfied || len(row.HistoricalAcceptanceProofs) == 0 {
 			continue
 		}
 		proof := row.HistoricalAcceptanceProofs[len(row.HistoricalAcceptanceProofs)-1]

@@ -353,3 +353,91 @@ func TestExtractRuntimeCarryoverFileDigestsFromOwnerRevisionSet(t *testing.T) {
 		t.Fatalf("extracted digests = %+v, want %+v", digests, want)
 	}
 }
+
+func TestRuntimePredecessorCarryoverHistoricalHandoffAcceptanceAndCloseout(t *testing.T) {
+	sources := historicalAcceptanceProofFixture(t)
+	origBehavior := sources.Facts.Coverage[0].HistoricalBehavior
+	if origBehavior == nil {
+		t.Fatal("expected HistoricalBehavior on fixture")
+	}
+	origDispatchID := origBehavior.DispatchID
+	var filteredCompleted []RuntimeDispatchRecord
+	for _, d := range sources.Completed {
+		if d.ID != origDispatchID {
+			filteredCompleted = append(filteredCompleted, d)
+		}
+	}
+	sources.Completed = filteredCompleted
+	var filteredAccepted []EvidenceFact
+	for _, ev := range sources.Facts.Evidence.Accepted {
+		if ev.DispatchID != origDispatchID {
+			filteredAccepted = append(filteredAccepted, ev)
+		}
+	}
+	sources.Facts.Evidence.Accepted = filteredAccepted
+
+	histSrc := origBehavior.Source
+	carryProof := &RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-prev",
+		OriginRunID:              "run-origin",
+		PredecessorStateRevision: 12,
+		PredecessorBindingID:     "pred-binding-hist",
+		PredecessorBindingHash:   "pred-binding-hash-hist",
+		HistoricalAcceptance:     &histSrc,
+		ExpectedFileDigests: []RuntimeCarryoverFileDigest{{
+			Path:   "main.go",
+			SHA256: testCarryoverDigestHex("main.go"),
+		}},
+		ReconciliationRequestID: "req-carryover-hist",
+		ReconciliationBatchHash: "batch-hash-hist",
+		FreshObservationRef:     "obs-hist-1",
+		VerifiedAtStateRevision: 2,
+		Active:                  true,
+	}
+	if err := carryProof.Validate(); err != nil {
+		t.Fatalf("carryProof.Validate failed: %v", err)
+	}
+
+	// Missing ExpectedFileDigests on historical handoff must fail closed.
+	missingDigests := carryProof.Clone()
+	missingDigests.ExpectedFileDigests = nil
+	if missingDigests.Validate() == nil {
+		t.Fatal("expected historical carryover without ExpectedFileDigests to fail")
+	}
+
+	sources.Facts.Coverage[0].HistoricalBehavior = nil
+	sources.Facts.Coverage[0].State = RuntimeCoverageItemStateOpen
+	sources.Facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStateBound
+	sources.Facts.Coverage[0].PredecessorCarryover = carryProof
+
+	record := RuntimeStateRecord{
+		StateRevision: 2,
+		Facts:         sources.Facts,
+		PredecessorCarryover: &RuntimePredecessorCarryoverLedger{
+			Phase:                       RuntimePredecessorCarryoverPhaseCompleted,
+			PredecessorRunID:            "run-prev",
+			RequestID:                   "req-carryover-hist",
+			BatchHash:                   "batch-hash-hist",
+			AdmittedCoverageWorkItemIDs: []common.CoverageWorkItemID{"history"},
+			VerifiedAtStateRevision:     2,
+		},
+		CompletedDispatches: sources.Completed,
+	}
+	if err := validateRuntimePredecessorCarryoverState(record.PredecessorCarryover, record.Facts); err != nil {
+		t.Fatalf("validateRuntimePredecessorCarryoverState failed for historical handoff: %v", err)
+	}
+	if !RuntimeCWIPrerequisiteReadyForConsumer(record.Facts, record.Facts.Coverage[0], histSrc.AcceptanceCoverageWorkItemID) {
+		t.Fatal("expected carried-over historical handoff to unlock its consumer")
+	}
+	if err := ValidateRuntimeHistoricalBehaviorCompletions(record.Facts, record.CompletedDispatches); err != nil {
+		t.Fatalf("ValidateRuntimeHistoricalBehaviorCompletions failed for open carried-over handoff: %v", err)
+	}
+
+	proof, err := CompileRuntimeHistoricalAcceptanceProof(sources, "history", "original-assessment")
+	if err != nil {
+		t.Fatalf("CompileRuntimeHistoricalAcceptanceProof failed for carried-over handoff: %v", err)
+	}
+	if proof.BehaviorDispatchID != CarryoverHistoricalBehaviorDispatchID(*carryProof) {
+		t.Fatalf("BehaviorDispatchID = %q, want %q", proof.BehaviorDispatchID, CarryoverHistoricalBehaviorDispatchID(*carryProof))
+	}
+}

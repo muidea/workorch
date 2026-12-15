@@ -73,7 +73,7 @@ func runtimeTerminalSourceObligationOutcomes(source RuntimeStateRecord, coverage
 	}
 	binding, _ := runtimeTerminalCurrentCoverageBinding(source.Facts, coverage)
 	proofBinding := binding
-	if coverage.HistoricalBehavior != nil {
+	if coverage.HasHistoricalBehavior() {
 		if _, ordinary, valid := runtimeTerminalHistoricalAcceptance(source, coverage); valid {
 			proofBinding = ordinary
 		}
@@ -82,13 +82,13 @@ func runtimeTerminalSourceObligationOutcomes(source RuntimeStateRecord, coverage
 	var ret []RuntimeSourceObligationOutcome
 	for _, check := range checks {
 		consumerCheck, mapped := check, true
-		if coverage.HistoricalBehavior != nil {
+		if coverage.HasHistoricalBehavior() {
 			consumerCheck, mapped = runtimeTerminalHistoricalSourceCheck(source, coverage, check)
 		}
 		value := RuntimeSourceObligationOutcome{Check: check, CoverageState: RuntimeRequirementUncovered, AssessmentState: RuntimeRequirementUnassessed}
 		if coverage.CurrentBindingRef != nil {
 			ref := coverage.CurrentBindingRef.Clone()
-			if coverage.HistoricalBehavior != nil {
+			if coverage.HasHistoricalBehavior() {
 				if historical, _, valid := runtimeTerminalHistoricalAcceptance(source, coverage); valid {
 					ref = historical.AcceptanceBindingRef.Clone()
 				}

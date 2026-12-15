@@ -86,8 +86,8 @@ func RuntimeCWISuspensionOrdinaryPredecessorSupported(facts RuntimeFacts, id com
 // current acceptance, including after credit has been revoked.
 func RuntimeCWIRevalidationConsumer(facts RuntimeFacts, dependency RuntimeCoverageItemFact) (RuntimeCoverageItemFact, bool) {
 	id := dependency.ID
-	if dependency.HistoricalBehavior != nil {
-		id = dependency.HistoricalBehavior.Source.AcceptanceCoverageWorkItemID
+	if src, ok := dependency.HistoricalAcceptanceSource(); ok {
+		id = src.AcceptanceCoverageWorkItemID
 	}
 	for _, row := range facts.Coverage {
 		if row.ID == id && row.CWIConvergenceState == RuntimeCWIConvergenceStateReopened && len(row.ReopenLineage) > 0 {
@@ -253,8 +253,8 @@ func ValidateRuntimeCWISuspensionSources(facts RuntimeFacts, completed []Runtime
 			for _, id := range frozen.PrerequisiteCoverageWorkItemIDs {
 				dependency := rows[id]
 				target := dependency.ID
-				if dependency.HistoricalBehavior != nil {
-					target = dependency.HistoricalBehavior.Source.AcceptanceCoverageWorkItemID
+				if src, ok := dependency.HistoricalAcceptanceSource(); ok {
+					target = src.AcceptanceCoverageWorkItemID
 				}
 				direct = direct || target == c.PredecessorID
 			}
