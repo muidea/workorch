@@ -62,6 +62,7 @@ func runtimeInternalTransitionContract(kind RuntimeInternalEventKind) (runtimeIn
 		RuntimeInternalEventImplementationWorkScopeObserved,
 		RuntimeInternalEventReconcileAuthority,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventSemanticCatalogScopeInvalidated,
 		RuntimeInternalEventCWIBindingRetired,
 		RuntimeInternalEventFeasibilityObserved,

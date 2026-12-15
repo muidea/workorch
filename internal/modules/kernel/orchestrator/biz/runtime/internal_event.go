@@ -94,6 +94,7 @@ func (c *RuntimeController) ApplyInternalEvent(ctx context.Context, event Runtim
 		RuntimeInternalEventImplementationWorkScopeObserved,
 		RuntimeInternalEventReconcileAuthority,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventSemanticContractRequired,
 		RuntimeInternalEventSemanticCatalogInvalidated,
 		RuntimeInternalEventSemanticCatalogScopeInvalidated,

@@ -397,6 +397,13 @@ func validateRuntimeSemanticBindingPurposeCoverageRefs(a RuntimeAggregate, purpo
 		if item.CurrentBindingRef == nil {
 			continue
 		}
+		if item.PredecessorCarryover != nil && item.PredecessorCarryover.Active &&
+			item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
+			item.State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
+			a.PredecessorCarryover != nil &&
+			a.PredecessorCarryover.Phase == runtimecontract.RuntimePredecessorCarryoverPhaseCompleted {
+			continue
+		}
 		ref := item.CurrentBindingRef.Normalized()
 		key := runtimeBindingPurposeKey{manifestHash: ref.SemanticManifestHash, coverageID: string(item.ID)}
 		purpose, found := purposes[key]

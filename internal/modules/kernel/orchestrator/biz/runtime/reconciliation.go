@@ -208,6 +208,10 @@ func reconciliationHistoryContainsExactBatch(history []runtimecontract.RuntimeCW
 	return proof.ReconciliationHistoryContainsExactBatch(history, batch)
 }
 
+func compareRuntimeReconciliationBinding(binding runtimecontract.RuntimeCWIReconciliationBindingRef, batch runtimecontract.RuntimeCWIReconciliationBatch) proof.ReconciliationBindingFacts {
+	return proof.CompareReconciliationBinding(binding, batch)
+}
+
 func reconcileCoverage(
 	facts runtimecontract.RuntimeFacts,
 	request runtimecontract.RuntimeCWIReconciliationRequest,
@@ -229,7 +233,7 @@ func reconcileCoverage(
 		if !found || item.CurrentBindingRef == nil || item.CurrentBindingRef.BindingID != binding.BindingID || item.CurrentBindingRef.BindingHash != binding.BindingHash {
 			return nil, nil, nil, fmt.Errorf("%w: reconciliation binding %q is no longer current for CWI %q", common.ErrConflict, binding.BindingID, binding.CoverageWorkItemID)
 		}
-		comparison := proof.CompareReconciliationBinding(binding, batch)
+		comparison := compareRuntimeReconciliationBinding(binding, batch)
 		disposition := runtimecontract.RuntimeCWIReconciliationDispositionPrerequisite
 		// Scope selects which CWI bindings are observed; it is not a credit
 		// invalidation policy. A satisfied row belongs to this Runtime aggregate

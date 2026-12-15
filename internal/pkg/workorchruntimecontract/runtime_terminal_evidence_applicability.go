@@ -120,6 +120,12 @@ func validateRuntimeTerminalEvidenceApplicability(source RuntimeStateRecord) err
 			}
 			continue
 		}
+		if coverage.PredecessorCarryover != nil && coverage.PredecessorCarryover.Active {
+			if err := validateRuntimeTerminalPredecessorCarryoverCoverage(source, coverage, binding); err != nil {
+				return err
+			}
+			continue
+		}
 		var selected []EvidenceFact
 		for _, fact := range source.Facts.Evidence.Accepted {
 			if runtimeTerminalEvidenceMatchesCurrentProof(source, fact, binding) {

@@ -1601,6 +1601,11 @@ func reopenRuntimeCWIs(facts runtimecontract.RuntimeFacts, triggers []runtimeCWI
 		item.CurrentBindingRef = nil
 		item.State = runtimecontract.RuntimeCoverageItemStateOpen
 		item.LastAssessmentID = ""
+		if item.PredecessorCarryover != nil && item.PredecessorCarryover.Active {
+			retired := item.PredecessorCarryover.Clone()
+			retired.Active = false
+			item.PredecessorCarryover = &retired
+		}
 		item.ReopenedByEvidenceRefs = append(item.ReopenedByEvidenceRefs, lineage.TriggerRef)
 		reopened = append(reopened, coverageID)
 	}
@@ -1611,7 +1616,79 @@ func reopenRuntimeCWIs(facts runtimecontract.RuntimeFacts, triggers []runtimeCWI
 	if err != nil {
 		return runtimecontract.RuntimeFacts{}, nil, err
 	}
+	reconcileCarryoverStateChangeOnReopen(&updated, reopened)
 	return updated, reopened, nil
+}
+
+func reconcileCarryoverStateChangeOnReopen(facts *runtimecontract.RuntimeFacts, reopened []common.CoverageWorkItemID) {
+	if facts == nil || !facts.StateChange.Required || !facts.StateChange.Satisfied || len(reopened) == 0 {
+		return
+	}
+	retiredCarryover := false
+	reopenedSet := make(map[common.CoverageWorkItemID]struct{}, len(reopened))
+	for _, id := range reopened {
+		reopenedSet[id] = struct{}{}
+	}
+	for _, row := range facts.Coverage {
+		if _, wasReopened := reopenedSet[row.ID]; wasReopened && row.PredecessorCarryover != nil && !row.PredecessorCarryover.Active {
+			retiredCarryover = true
+			break
+		}
+	}
+	if !retiredCarryover {
+		return
+	}
+	// If any real current-Run non-carryover evidence supports StateChange, keep it satisfied.
+	for _, ref := range facts.StateChange.EvidenceRefs {
+		if !strings.HasPrefix(strings.TrimSpace(ref), "carryover/") {
+			return
+		}
+	}
+	activeCarryover := make(map[common.CoverageWorkItemID]struct{}, len(facts.Coverage))
+	for _, row := range facts.Coverage {
+		if row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
+			row.State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
+			row.PredecessorCarryover != nil &&
+			row.PredecessorCarryover.Active {
+			activeCarryover[row.ID] = struct{}{}
+		}
+	}
+	stillSatisfied := false
+	if len(facts.StateChange.CoverageWorkItemIDs) > 0 {
+		stillSatisfied = true
+		for _, id := range facts.StateChange.CoverageWorkItemIDs {
+			if _, ok := activeCarryover[id]; !ok {
+				stillSatisfied = false
+				break
+			}
+		}
+	} else {
+		requiredIDs := requiredStateChangeCWIIDs(*facts)
+		if len(requiredIDs) > 0 {
+			stillSatisfied = true
+			for _, id := range requiredIDs {
+				if _, ok := activeCarryover[id]; !ok {
+					stillSatisfied = false
+					break
+				}
+			}
+		}
+	}
+	if stillSatisfied {
+		return
+	}
+	facts.StateChange.Satisfied = false
+	filteredRefs := make([]string, 0, len(facts.StateChange.EvidenceRefs))
+	for _, ref := range facts.StateChange.EvidenceRefs {
+		if !strings.HasPrefix(strings.TrimSpace(ref), "carryover/") {
+			filteredRefs = append(filteredRefs, ref)
+		}
+	}
+	facts.StateChange.EvidenceRefs = filteredRefs
+	if strings.HasPrefix(strings.TrimSpace(facts.StateChange.LastEvidenceRevision), "carryover/") {
+		facts.StateChange.LastEvidenceRevision = ""
+	}
+	facts.StateChange = facts.StateChange.Normalized()
 }
 
 // applyRuntimeCWIReopen is the single SM-2 mutation helper for receipt- and

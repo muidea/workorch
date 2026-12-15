@@ -1,6 +1,9 @@
 package workorchruntimecontract
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // validateRuntimeCloseoutSourceObligations 反证完整来源清单，不用自洽 hash 掩盖删 B。
 func validateRuntimeCloseoutSourceObligations(closeout RuntimeResultCloseout) error {
@@ -107,6 +110,14 @@ func runtimeTerminalSourceObligationOutcomes(source RuntimeStateRecord, coverage
 				}
 				if RuntimeValidationObservationSatisfiesCoverageProof(proof, *evidence.Validation) {
 					value.AcceptedEvidenceRefs = append(value.AcceptedEvidenceRefs, string(evidence.ID))
+				}
+			}
+			if len(value.AcceptedEvidenceRefs) == 0 &&
+				coverage.PredecessorCarryover != nil &&
+				coverage.PredecessorCarryover.Active &&
+				validateRuntimeTerminalPredecessorCarryoverCoverage(source, coverage, binding) == nil {
+				if ref := strings.TrimSpace(coverage.PredecessorCarryover.FreshObservationRef); ref != "" && containsString(outcome.AcceptedEvidenceRefs, ref) {
+					value.AcceptedEvidenceRefs = append(value.AcceptedEvidenceRefs, ref)
 				}
 			}
 			if len(value.AcceptedEvidenceRefs) != 0 {

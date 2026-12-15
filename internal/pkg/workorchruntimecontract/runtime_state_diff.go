@@ -14,6 +14,7 @@ type RuntimeStateTransitionDiff struct {
 	ProcessedEventIDs               bool
 	CompletedDispatches             bool
 	Reconciliation                  bool
+	PredecessorCarryover            bool
 	CandidateAttempts               bool
 	CandidateRequestSessions        bool
 	SemanticPlanning                bool
@@ -109,6 +110,7 @@ func FullRuntimeStateTransitionDiff() RuntimeStateTransitionDiff {
 		ProcessedEventIDs:               true,
 		CompletedDispatches:             true,
 		Reconciliation:                  true,
+		PredecessorCarryover:            true,
 		CandidateAttempts:               true,
 		CandidateRequestSessions:        true,
 		SemanticPlanning:                true,
@@ -178,6 +180,7 @@ func ComputeRuntimeStateTransitionDiff(previous, next RuntimeStateRecord) Runtim
 		ProcessedEventIDs:               !runtimeRawEqual(previous.ProcessedEventIDs, next.ProcessedEventIDs),
 		CompletedDispatches:             !runtimeRawEqual(previous.CompletedDispatches, next.CompletedDispatches),
 		Reconciliation:                  !runtimeRawEqual(previous.Reconciliation, next.Reconciliation),
+		PredecessorCarryover:            !runtimeRawEqual(previous.PredecessorCarryover, next.PredecessorCarryover),
 		CandidateAttempts:               !runtimeRawEqual(previous.CandidateAttempts, next.CandidateAttempts),
 		CandidateRequestSessions:        !runtimeRawEqual(previous.CandidateRequestSessions, next.CandidateRequestSessions),
 		SemanticPlanning:                !runtimeRawEqual(previous.SemanticPlanning, next.SemanticPlanning),

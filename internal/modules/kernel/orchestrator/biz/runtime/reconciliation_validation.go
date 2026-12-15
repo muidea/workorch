@@ -51,6 +51,49 @@ func ReconciliationValidationResultSource(a RuntimeAggregate, binding runtimecon
 	return nil, "", nil
 }
 
+// ReconciliationValidationResultSourceWithOrigin resolves the validation receipt
+// source together with the RunID that owns that persisted receipt (either the
+// current Run or the verified OriginRunID for active carryover CWIs).
+func ReconciliationValidationResultSourceWithOrigin(a RuntimeAggregate, binding runtimecontract.RuntimeCWIReconciliationBindingRef) (*runtimecontract.RuntimeOperationExecutionContext, string, common.RunID, error) {
+	source, hash, err := ReconciliationValidationResultSource(a, binding)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if source != nil && hash != "" {
+		return source, hash, a.Facts.RunID, nil
+	}
+	for _, row := range a.Facts.Coverage {
+		if row.ID != binding.CoverageWorkItemID || row.PredecessorCarryover == nil || !row.PredecessorCarryover.Active || row.CurrentBindingRef == nil {
+			continue
+		}
+		if row.CurrentBindingRef.BindingID != binding.BindingID || row.CurrentBindingRef.BindingHash != binding.BindingHash {
+			continue
+		}
+		if row.PredecessorCarryover.ValidationSource == nil || row.PredecessorCarryover.ValidationSourceReceiptHash == "" {
+			continue
+		}
+		cloned := row.PredecessorCarryover.ValidationSource.Clone()
+		return &cloned, row.PredecessorCarryover.ValidationSourceReceiptHash, row.PredecessorCarryover.OriginRunID, nil
+	}
+	return nil, "", "", nil
+}
+
+// ReconciliationExpectedFileDigests returns verified file SHA-256 digests for an
+// active carryover CWI binding so subsequent same-Run reconciliation preserves
+// byte-level drift detection.
+func ReconciliationExpectedFileDigests(a RuntimeAggregate, binding runtimecontract.RuntimeCWIReconciliationBindingRef) []runtimecontract.RuntimeCarryoverFileDigest {
+	for _, row := range a.Facts.Coverage {
+		if row.ID != binding.CoverageWorkItemID || row.PredecessorCarryover == nil || !row.PredecessorCarryover.Active || row.CurrentBindingRef == nil {
+			continue
+		}
+		if row.CurrentBindingRef.BindingID != binding.BindingID || row.CurrentBindingRef.BindingHash != binding.BindingHash {
+			continue
+		}
+		return runtimecontract.CloneRuntimeCarryoverFileDigests(row.PredecessorCarryover.ExpectedFileDigests)
+	}
+	return nil
+}
+
 // Full historical method expansion is retained for offline execution-use audits
 // of original records, not the production reconciliation query path.
 func reconciliationValidationContext(aggregate RuntimeAggregate, binding runtimecontract.RuntimeCWIReconciliationBindingRef, requireAccepted bool, receiptHash string) ([]string, []runtimecontract.RuntimeValidationRecipe, string) {

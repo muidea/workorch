@@ -75,4 +75,22 @@ func TestGitOwnerReconciliationDoesNotTreatRepositoryRevisionAsSemanticProof(t *
 	if result.Observation.OriginalDiagnostic == nil || result.Observation.OriginalDiagnostic.OriginalCode != "git_proof_incomplete" {
 		t.Fatalf("repository-only diagnostic = %+v", result.Observation.OriginalDiagnostic)
 	}
+
+	// Cross-Run carryover is explicitly unverifiable on Git owner.
+	carryoverCmd := command
+	carryoverCmd.CarryoverSourceRunID = "run-git-origin"
+	carryoverResp := hub.Send(magicevent.NewEventWithContext(
+		gitevents.TopicQueryRuntimeCWIReconciliation,
+		runtimecontract.RuntimeModuleOrchestrator, modulecommon.ModuleID, magicevent.NewHeader(), ctx, carryoverCmd,
+	))
+	carryoverData, _ := carryoverResp.Get()
+	if carryoverResp.Error() != nil {
+		t.Fatalf("carryover response error: %v", carryoverResp.Error())
+	}
+	carryoverRes := carryoverData.(gitevents.QueryRuntimeCWIReconciliationResult)
+	if carryoverRes.Observation.Status != runtimecontract.RuntimeCWIReconciliationObservationUnverifiable ||
+		carryoverRes.Observation.OriginalDiagnostic == nil ||
+		carryoverRes.Observation.OriginalDiagnostic.OriginalCode != "git_carryover_unverifiable" {
+		t.Fatalf("git carryover observation = %+v", carryoverRes.Observation)
+	}
 }

@@ -33,7 +33,7 @@ type RuntimeStateJSONByteSpan struct {
 // a later CAS over an unchanged preimage can copy unmodified JSON spans and
 // resume prefix hashing verbatim.
 type RuntimeStateJSONSpans struct {
-	Fields                                   [30]RuntimeStateJSONByteSpan
+	Fields                                   [31]RuntimeStateJSONByteSpan
 	SHA256Checkpoints                        []runtimeStateSHA256Checkpoint
 	UnchangedPrefixBytes                     int
 	PreimagePrefixTracked                    bool
@@ -581,11 +581,18 @@ func (s *runtimeStateStreamEncoder) writeRuntimeStateRecord(state *RuntimeStateR
 		s.spans.Fields[25] = s.writeField(&first, "DriveLease", state.DriveLease)
 		s.spans.Fields[26] = s.writeField(&first, "Termination", state.Termination)
 	}
-	if state.ResultFeedbackVersion != 0 {
-		s.spans.Fields[27] = s.writeField(&first, "ResultFeedbackVersion", &state.ResultFeedbackVersion)
+	if state.PredecessorCarryover != nil {
+		if hasPrev && prev.PredecessorCarryover != nil {
+			writePtrFieldWithPreimage(s, &first, 27, "PredecessorCarryover", state.PredecessorCarryover, prev.PredecessorCarryover)
+		} else {
+			s.spans.Fields[27] = s.writeField(&first, "PredecessorCarryover", state.PredecessorCarryover)
+		}
 	}
-	s.spans.Fields[28] = s.writeField(&first, "StateRevision", &state.StateRevision)
-	s.spans.Fields[29] = s.writeField(&first, "EvidenceSequence", &state.EvidenceSequence)
+	if state.ResultFeedbackVersion != 0 {
+		s.spans.Fields[28] = s.writeField(&first, "ResultFeedbackVersion", &state.ResultFeedbackVersion)
+	}
+	s.spans.Fields[29] = s.writeField(&first, "StateRevision", &state.StateRevision)
+	s.spans.Fields[30] = s.writeField(&first, "EvidenceSequence", &state.EvidenceSequence)
 	s.writeString("}")
 }
 

@@ -9545,6 +9545,40 @@ func (v RuntimeCapabilityUsagePolicy) Equal(other RuntimeCapabilityUsagePolicy) 
 	return v.EqualRaw(other)
 }
 
+func genCloneRuntimeCarryoverFileDigest(in RuntimeCarryoverFileDigest) RuntimeCarryoverFileDigest {
+	out := in
+	return out
+}
+
+func genEqualRuntimeCarryoverFileDigest(a, b RuntimeCarryoverFileDigest) bool {
+	if !(a.Path == b.Path) {
+		return false
+	}
+	if !(a.SHA256 == b.SHA256) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeCarryoverFileDigest(h hash.Hash, v RuntimeCarryoverFileDigest) {
+	genHashString(h, string(v.Path))
+	genHashString(h, string(v.SHA256))
+}
+
+func (v RuntimeCarryoverFileDigest) CloneRaw() RuntimeCarryoverFileDigest {
+	return genCloneRuntimeCarryoverFileDigest(v)
+}
+func (v RuntimeCarryoverFileDigest) EqualRaw(other RuntimeCarryoverFileDigest) bool {
+	return genEqualRuntimeCarryoverFileDigest(v, other)
+}
+func (v RuntimeCarryoverFileDigest) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeCarryoverFileDigest(h, v)
+}
+func (v RuntimeCarryoverFileDigest) Clone() RuntimeCarryoverFileDigest { return v.CloneRaw() }
+func (v RuntimeCarryoverFileDigest) Equal(other RuntimeCarryoverFileDigest) bool {
+	return v.EqualRaw(other)
+}
+
 func genCloneRuntimeCompiledValidationAttempt(in RuntimeCompiledValidationAttempt) RuntimeCompiledValidationAttempt {
 	out := in
 	if in.CandidateManifest != nil {
@@ -10464,6 +10498,11 @@ func genCloneRuntimeCoverageItemFact(in RuntimeCoverageItemFact) RuntimeCoverage
 		}
 		out.HistoricalAcceptanceProofs = s0
 	}
+	if in.PredecessorCarryover != nil {
+		var v0 RuntimePredecessorCarryoverProof
+		v0 = genCloneRuntimePredecessorCarryoverProof(*in.PredecessorCarryover)
+		out.PredecessorCarryover = &v0
+	}
 	return out
 }
 
@@ -10590,6 +10629,9 @@ func genEqualRuntimeCoverageItemFact(a, b RuntimeCoverageItemFact) bool {
 	}()) {
 		return false
 	}
+	if !(a.PredecessorCarryover == b.PredecessorCarryover || (a.PredecessorCarryover != nil && b.PredecessorCarryover != nil && genEqualRuntimePredecessorCarryoverProof(*a.PredecessorCarryover, *b.PredecessorCarryover))) {
+		return false
+	}
 	return true
 }
 
@@ -10686,6 +10728,12 @@ func genWriteHashRuntimeCoverageItemFact(h hash.Hash, v RuntimeCoverageItemFact)
 		for i0 := range v.HistoricalAcceptanceProofs {
 			genWriteHashRuntimeHistoricalAcceptanceProof(h, v.HistoricalAcceptanceProofs[i0])
 		}
+	}
+	if v.PredecessorCarryover == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimePredecessorCarryoverProof(h, *v.PredecessorCarryover)
 	}
 }
 
@@ -18799,6 +18847,229 @@ func (v RuntimeOperationEvidence) Equal(other RuntimeOperationEvidence) bool {
 	return v.EqualRaw(other)
 }
 
+func genCloneRuntimeOperationExecutionContext(in RuntimeOperationExecutionContext) RuntimeOperationExecutionContext {
+	out := in
+	out.Execution = genCloneRuntimeOperationExecutionEnvelope(in.Execution)
+	if in.CoverageWorkItemIDs != nil {
+		s0 := make([]common.CoverageWorkItemID, len(in.CoverageWorkItemIDs))
+		copy(s0, in.CoverageWorkItemIDs)
+		out.CoverageWorkItemIDs = s0
+	}
+	if in.TargetRefs != nil {
+		s0 := make([]string, len(in.TargetRefs))
+		copy(s0, in.TargetRefs)
+		out.TargetRefs = s0
+	}
+	if in.EvidencePolicies != nil {
+		s0 := make([]RuntimeEvidencePolicy, len(in.EvidencePolicies))
+		for i0 := range in.EvidencePolicies {
+			s0[i0] = genCloneRuntimeEvidencePolicy(in.EvidencePolicies[i0])
+		}
+		out.EvidencePolicies = s0
+	}
+	return out
+}
+
+func genEqualRuntimeOperationExecutionContext(a, b RuntimeOperationExecutionContext) bool {
+	if !(genEqualRuntimeOperationExecutionEnvelope(a.Execution, b.Execution)) {
+		return false
+	}
+	if !(a.WorkspaceID == b.WorkspaceID) {
+		return false
+	}
+	if !(a.RunID == b.RunID) {
+		return false
+	}
+	if !(a.DispatchID == b.DispatchID) {
+		return false
+	}
+	if !(genEqualAuthorityTransaction(a.Transaction, b.Transaction)) {
+		return false
+	}
+	if !(a.OperationID == b.OperationID) {
+		return false
+	}
+	if !(genEqualComparableSlice[common.CoverageWorkItemID](a.CoverageWorkItemIDs, b.CoverageWorkItemIDs)) {
+		return false
+	}
+	if !(genEqualComparableSlice[string](a.TargetRefs, b.TargetRefs)) {
+		return false
+	}
+	if !(a.EvidenceKind == b.EvidenceKind) {
+		return false
+	}
+	if !(a.HistoricalEffectProofContractRef == b.HistoricalEffectProofContractRef) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.EvidencePolicies) != len(b.EvidencePolicies) || (a.EvidencePolicies == nil) != (b.EvidencePolicies == nil) {
+			return false
+		}
+		if len(a.EvidencePolicies) == 0 || &a.EvidencePolicies[0] == &b.EvidencePolicies[0] {
+			return true
+		}
+		for i0 := range a.EvidencePolicies {
+			if !(genEqualRuntimeEvidencePolicy(a.EvidencePolicies[i0], b.EvidencePolicies[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
+		return false
+	}
+	if !(a.WorkspaceDeliverableDirectory == b.WorkspaceDeliverableDirectory) {
+		return false
+	}
+	if !(a.WorkspaceInternalDirectory == b.WorkspaceInternalDirectory) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeOperationExecutionContext(h hash.Hash, v RuntimeOperationExecutionContext) {
+	genWriteHashRuntimeOperationExecutionEnvelope(h, v.Execution)
+	genHashString(h, string(v.WorkspaceID))
+	genHashString(h, string(v.RunID))
+	genHashString(h, string(v.DispatchID))
+	genWriteHashAuthorityTransaction(h, v.Transaction)
+	genHashString(h, string(v.OperationID))
+	if v.CoverageWorkItemIDs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.CoverageWorkItemIDs)))
+		for i0 := range v.CoverageWorkItemIDs {
+			genHashString(h, string(v.CoverageWorkItemIDs[i0]))
+		}
+	}
+	if v.TargetRefs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.TargetRefs)))
+		for i0 := range v.TargetRefs {
+			genHashString(h, string(v.TargetRefs[i0]))
+		}
+	}
+	genHashString(h, string(v.EvidenceKind))
+	genHashString(h, string(v.HistoricalEffectProofContractRef))
+	if v.EvidencePolicies == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.EvidencePolicies)))
+		for i0 := range v.EvidencePolicies {
+			genWriteHashRuntimeEvidencePolicy(h, v.EvidencePolicies[i0])
+		}
+	}
+	genHashString(h, string(v.WorkspaceDeliverableDirectory))
+	genHashString(h, string(v.WorkspaceInternalDirectory))
+}
+
+func (v RuntimeOperationExecutionContext) CloneRaw() RuntimeOperationExecutionContext {
+	return genCloneRuntimeOperationExecutionContext(v)
+}
+func (v RuntimeOperationExecutionContext) EqualRaw(other RuntimeOperationExecutionContext) bool {
+	return genEqualRuntimeOperationExecutionContext(v, other)
+}
+func (v RuntimeOperationExecutionContext) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeOperationExecutionContext(h, v)
+}
+func (v RuntimeOperationExecutionContext) Clone() RuntimeOperationExecutionContext {
+	return v.CloneRaw()
+}
+func (v RuntimeOperationExecutionContext) Equal(other RuntimeOperationExecutionContext) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimeOperationExecutionEnvelope(in RuntimeOperationExecutionEnvelope) RuntimeOperationExecutionEnvelope {
+	out := in
+	if in.ReplayProof != nil {
+		var v0 RuntimeOperationReplayProof
+		v0 = genCloneRuntimeOperationReplayProof(*in.ReplayProof)
+		out.ReplayProof = &v0
+	}
+	if in.GovernanceGrant != nil {
+		var v0 RuntimeOperationGovernanceGrant
+		v0 = genCloneRuntimeOperationGovernanceGrant(*in.GovernanceGrant)
+		out.GovernanceGrant = &v0
+	}
+	return out
+}
+
+func genEqualRuntimeOperationExecutionEnvelope(a, b RuntimeOperationExecutionEnvelope) bool {
+	if !(a.ExecutionKey == b.ExecutionKey) {
+		return false
+	}
+	if !(a.Fence == b.Fence) {
+		return false
+	}
+	if !(a.OperationHash == b.OperationHash) {
+		return false
+	}
+	if !(a.ExpectedEffectScope == b.ExpectedEffectScope) {
+		return false
+	}
+	if !(a.IdempotencyClass == b.IdempotencyClass) {
+		return false
+	}
+	if !(a.AuthorityHash == b.AuthorityHash) {
+		return false
+	}
+	if !(a.AdmissibilitySnapshotID == b.AdmissibilitySnapshotID) {
+		return false
+	}
+	if !(a.AcquisitionBinding == b.AcquisitionBinding) {
+		return false
+	}
+	if !(a.ReplayProof == b.ReplayProof || (a.ReplayProof != nil && b.ReplayProof != nil && genEqualRuntimeOperationReplayProof(*a.ReplayProof, *b.ReplayProof))) {
+		return false
+	}
+	if !(a.GovernanceGrant == b.GovernanceGrant || (a.GovernanceGrant != nil && b.GovernanceGrant != nil && genEqualRuntimeOperationGovernanceGrant(*a.GovernanceGrant, *b.GovernanceGrant))) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeOperationExecutionEnvelope(h hash.Hash, v RuntimeOperationExecutionEnvelope) {
+	genHashString(h, string(v.ExecutionKey))
+	genHashUint64(h, uint64(v.Fence))
+	genHashString(h, string(v.OperationHash))
+	genHashString(h, string(v.ExpectedEffectScope))
+	genHashString(h, string(v.IdempotencyClass))
+	genHashString(h, string(v.AuthorityHash))
+	genHashString(h, string(v.AdmissibilitySnapshotID))
+	genHashString(h, string(v.AcquisitionBinding))
+	if v.ReplayProof == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeOperationReplayProof(h, *v.ReplayProof)
+	}
+	if v.GovernanceGrant == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeOperationGovernanceGrant(h, *v.GovernanceGrant)
+	}
+}
+
+func (v RuntimeOperationExecutionEnvelope) CloneRaw() RuntimeOperationExecutionEnvelope {
+	return genCloneRuntimeOperationExecutionEnvelope(v)
+}
+func (v RuntimeOperationExecutionEnvelope) EqualRaw(other RuntimeOperationExecutionEnvelope) bool {
+	return genEqualRuntimeOperationExecutionEnvelope(v, other)
+}
+func (v RuntimeOperationExecutionEnvelope) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeOperationExecutionEnvelope(h, v)
+}
+func (v RuntimeOperationExecutionEnvelope) Clone() RuntimeOperationExecutionEnvelope {
+	return v.CloneRaw()
+}
+func (v RuntimeOperationExecutionEnvelope) Equal(other RuntimeOperationExecutionEnvelope) bool {
+	return v.EqualRaw(other)
+}
+
 func genCloneRuntimeOperationExecutionRecord(in RuntimeOperationExecutionRecord) RuntimeOperationExecutionRecord {
 	out := in
 	if in.ReplayProof != nil {
@@ -21113,6 +21384,276 @@ func (v RuntimeOwnerSnapshotIdentity) WriteCanonicalHash(h hash.Hash) {
 }
 func (v RuntimeOwnerSnapshotIdentity) Clone() RuntimeOwnerSnapshotIdentity { return v.CloneRaw() }
 func (v RuntimeOwnerSnapshotIdentity) Equal(other RuntimeOwnerSnapshotIdentity) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimePredecessorCarryoverLedger(in RuntimePredecessorCarryoverLedger) RuntimePredecessorCarryoverLedger {
+	out := in
+	if in.AdmittedCoverageWorkItemIDs != nil {
+		s0 := make([]common.CoverageWorkItemID, len(in.AdmittedCoverageWorkItemIDs))
+		copy(s0, in.AdmittedCoverageWorkItemIDs)
+		out.AdmittedCoverageWorkItemIDs = s0
+	}
+	if in.SkippedItems != nil {
+		s0 := make([]RuntimePredecessorCarryoverSkippedItem, len(in.SkippedItems))
+		copy(s0, in.SkippedItems)
+		out.SkippedItems = s0
+	}
+	return out
+}
+
+func genEqualRuntimePredecessorCarryoverLedger(a, b RuntimePredecessorCarryoverLedger) bool {
+	if !(a.Phase == b.Phase) {
+		return false
+	}
+	if !(a.PredecessorRunID == b.PredecessorRunID) {
+		return false
+	}
+	if !(a.RequestID == b.RequestID) {
+		return false
+	}
+	if !(a.BatchHash == b.BatchHash) {
+		return false
+	}
+	if !(genEqualComparableSlice[common.CoverageWorkItemID](a.AdmittedCoverageWorkItemIDs, b.AdmittedCoverageWorkItemIDs)) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.SkippedItems) != len(b.SkippedItems) || (a.SkippedItems == nil) != (b.SkippedItems == nil) {
+			return false
+		}
+		if len(a.SkippedItems) == 0 || &a.SkippedItems[0] == &b.SkippedItems[0] {
+			return true
+		}
+		for i0 := range a.SkippedItems {
+			if !(genEqualRuntimePredecessorCarryoverSkippedItem(a.SkippedItems[i0], b.SkippedItems[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
+		return false
+	}
+	if !(a.VerifiedAtStateRevision == b.VerifiedAtStateRevision) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimePredecessorCarryoverLedger(h hash.Hash, v RuntimePredecessorCarryoverLedger) {
+	genHashString(h, string(v.Phase))
+	genHashString(h, string(v.PredecessorRunID))
+	genHashString(h, string(v.RequestID))
+	genHashString(h, string(v.BatchHash))
+	if v.AdmittedCoverageWorkItemIDs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.AdmittedCoverageWorkItemIDs)))
+		for i0 := range v.AdmittedCoverageWorkItemIDs {
+			genHashString(h, string(v.AdmittedCoverageWorkItemIDs[i0]))
+		}
+	}
+	if v.SkippedItems == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.SkippedItems)))
+		for i0 := range v.SkippedItems {
+			genWriteHashRuntimePredecessorCarryoverSkippedItem(h, v.SkippedItems[i0])
+		}
+	}
+	genHashUint64(h, uint64(v.VerifiedAtStateRevision))
+}
+
+func (v RuntimePredecessorCarryoverLedger) CloneRaw() RuntimePredecessorCarryoverLedger {
+	return genCloneRuntimePredecessorCarryoverLedger(v)
+}
+func (v RuntimePredecessorCarryoverLedger) EqualRaw(other RuntimePredecessorCarryoverLedger) bool {
+	return genEqualRuntimePredecessorCarryoverLedger(v, other)
+}
+func (v RuntimePredecessorCarryoverLedger) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimePredecessorCarryoverLedger(h, v)
+}
+func (v RuntimePredecessorCarryoverLedger) Equal(other RuntimePredecessorCarryoverLedger) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimePredecessorCarryoverProof(in RuntimePredecessorCarryoverProof) RuntimePredecessorCarryoverProof {
+	out := in
+	if in.PredecessorEvidenceRefs != nil {
+		s0 := make([]string, len(in.PredecessorEvidenceRefs))
+		copy(s0, in.PredecessorEvidenceRefs)
+		out.PredecessorEvidenceRefs = s0
+	}
+	if in.ValidationSource != nil {
+		var v0 RuntimeOperationExecutionContext
+		v0 = genCloneRuntimeOperationExecutionContext(*in.ValidationSource)
+		out.ValidationSource = &v0
+	}
+	if in.ExpectedFileDigests != nil {
+		s0 := make([]RuntimeCarryoverFileDigest, len(in.ExpectedFileDigests))
+		copy(s0, in.ExpectedFileDigests)
+		out.ExpectedFileDigests = s0
+	}
+	return out
+}
+
+func genEqualRuntimePredecessorCarryoverProof(a, b RuntimePredecessorCarryoverProof) bool {
+	if !(a.PredecessorRunID == b.PredecessorRunID) {
+		return false
+	}
+	if !(a.OriginRunID == b.OriginRunID) {
+		return false
+	}
+	if !(a.PredecessorStateRevision == b.PredecessorStateRevision) {
+		return false
+	}
+	if !(a.PredecessorBindingID == b.PredecessorBindingID) {
+		return false
+	}
+	if !(a.PredecessorBindingHash == b.PredecessorBindingHash) {
+		return false
+	}
+	if !(a.PredecessorAssessmentID == b.PredecessorAssessmentID) {
+		return false
+	}
+	if !(genEqualComparableSlice[string](a.PredecessorEvidenceRefs, b.PredecessorEvidenceRefs)) {
+		return false
+	}
+	if !(a.ValidationSource == b.ValidationSource || (a.ValidationSource != nil && b.ValidationSource != nil && genEqualRuntimeOperationExecutionContext(*a.ValidationSource, *b.ValidationSource))) {
+		return false
+	}
+	if !(a.ValidationSourceReceiptHash == b.ValidationSourceReceiptHash) {
+		return false
+	}
+	if !(func() bool {
+		if len(a.ExpectedFileDigests) != len(b.ExpectedFileDigests) || (a.ExpectedFileDigests == nil) != (b.ExpectedFileDigests == nil) {
+			return false
+		}
+		if len(a.ExpectedFileDigests) == 0 || &a.ExpectedFileDigests[0] == &b.ExpectedFileDigests[0] {
+			return true
+		}
+		for i0 := range a.ExpectedFileDigests {
+			if !(genEqualRuntimeCarryoverFileDigest(a.ExpectedFileDigests[i0], b.ExpectedFileDigests[i0])) {
+				return false
+			}
+		}
+		return true
+	}()) {
+		return false
+	}
+	if !(a.ReconciliationRequestID == b.ReconciliationRequestID) {
+		return false
+	}
+	if !(a.ReconciliationBatchHash == b.ReconciliationBatchHash) {
+		return false
+	}
+	if !(a.FreshObservationRef == b.FreshObservationRef) {
+		return false
+	}
+	if !(a.VerifiedAtStateRevision == b.VerifiedAtStateRevision) {
+		return false
+	}
+	if !(a.Active == b.Active) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimePredecessorCarryoverProof(h hash.Hash, v RuntimePredecessorCarryoverProof) {
+	genHashString(h, string(v.PredecessorRunID))
+	genHashString(h, string(v.OriginRunID))
+	genHashUint64(h, uint64(v.PredecessorStateRevision))
+	genHashString(h, string(v.PredecessorBindingID))
+	genHashString(h, string(v.PredecessorBindingHash))
+	genHashString(h, string(v.PredecessorAssessmentID))
+	if v.PredecessorEvidenceRefs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.PredecessorEvidenceRefs)))
+		for i0 := range v.PredecessorEvidenceRefs {
+			genHashString(h, string(v.PredecessorEvidenceRefs[i0]))
+		}
+	}
+	if v.ValidationSource == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeOperationExecutionContext(h, *v.ValidationSource)
+	}
+	genHashString(h, string(v.ValidationSourceReceiptHash))
+	if v.ExpectedFileDigests == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.ExpectedFileDigests)))
+		for i0 := range v.ExpectedFileDigests {
+			genWriteHashRuntimeCarryoverFileDigest(h, v.ExpectedFileDigests[i0])
+		}
+	}
+	genHashString(h, string(v.ReconciliationRequestID))
+	genHashString(h, string(v.ReconciliationBatchHash))
+	genHashString(h, string(v.FreshObservationRef))
+	genHashUint64(h, uint64(v.VerifiedAtStateRevision))
+	if v.Active {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+}
+
+func (v RuntimePredecessorCarryoverProof) CloneRaw() RuntimePredecessorCarryoverProof {
+	return genCloneRuntimePredecessorCarryoverProof(v)
+}
+func (v RuntimePredecessorCarryoverProof) EqualRaw(other RuntimePredecessorCarryoverProof) bool {
+	return genEqualRuntimePredecessorCarryoverProof(v, other)
+}
+func (v RuntimePredecessorCarryoverProof) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimePredecessorCarryoverProof(h, v)
+}
+func (v RuntimePredecessorCarryoverProof) Equal(other RuntimePredecessorCarryoverProof) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimePredecessorCarryoverSkippedItem(in RuntimePredecessorCarryoverSkippedItem) RuntimePredecessorCarryoverSkippedItem {
+	out := in
+	return out
+}
+
+func genEqualRuntimePredecessorCarryoverSkippedItem(a, b RuntimePredecessorCarryoverSkippedItem) bool {
+	if !(a.CoverageWorkItemID == b.CoverageWorkItemID) {
+		return false
+	}
+	if !(a.ReasonCode == b.ReasonCode) {
+		return false
+	}
+	if !(a.Reason == b.Reason) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimePredecessorCarryoverSkippedItem(h hash.Hash, v RuntimePredecessorCarryoverSkippedItem) {
+	genHashString(h, string(v.CoverageWorkItemID))
+	genHashString(h, string(v.ReasonCode))
+	genHashString(h, string(v.Reason))
+}
+
+func (v RuntimePredecessorCarryoverSkippedItem) CloneRaw() RuntimePredecessorCarryoverSkippedItem {
+	return genCloneRuntimePredecessorCarryoverSkippedItem(v)
+}
+func (v RuntimePredecessorCarryoverSkippedItem) EqualRaw(other RuntimePredecessorCarryoverSkippedItem) bool {
+	return genEqualRuntimePredecessorCarryoverSkippedItem(v, other)
+}
+func (v RuntimePredecessorCarryoverSkippedItem) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimePredecessorCarryoverSkippedItem(h, v)
+}
+func (v RuntimePredecessorCarryoverSkippedItem) Clone() RuntimePredecessorCarryoverSkippedItem {
+	return v.CloneRaw()
+}
+func (v RuntimePredecessorCarryoverSkippedItem) Equal(other RuntimePredecessorCarryoverSkippedItem) bool {
 	return v.EqualRaw(other)
 }
 
@@ -29103,6 +29644,11 @@ func genCloneRuntimeStateRecord(in RuntimeStateRecord) RuntimeStateRecord {
 		v0 := *in.Termination
 		out.Termination = &v0
 	}
+	if in.PredecessorCarryover != nil {
+		var v0 RuntimePredecessorCarryoverLedger
+		v0 = genCloneRuntimePredecessorCarryoverLedger(*in.PredecessorCarryover)
+		out.PredecessorCarryover = &v0
+	}
 	return out
 }
 
@@ -29370,6 +29916,9 @@ func genEqualRuntimeStateRecord(a, b RuntimeStateRecord) bool {
 	if !(a.Termination == b.Termination || (a.Termination != nil && b.Termination != nil && genEqualRuntimeTerminationRecord(*a.Termination, *b.Termination))) {
 		return false
 	}
+	if !(a.PredecessorCarryover == b.PredecessorCarryover || (a.PredecessorCarryover != nil && b.PredecessorCarryover != nil && genEqualRuntimePredecessorCarryoverLedger(*a.PredecessorCarryover, *b.PredecessorCarryover))) {
+		return false
+	}
 	if !(a.ResultFeedbackVersion == b.ResultFeedbackVersion) {
 		return false
 	}
@@ -29554,6 +30103,12 @@ func genWriteHashRuntimeStateRecord(h hash.Hash, v RuntimeStateRecord) {
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeTerminationRecord(h, *v.Termination)
+	}
+	if v.PredecessorCarryover == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimePredecessorCarryoverLedger(h, *v.PredecessorCarryover)
 	}
 	genHashUint64(h, uint64(v.ResultFeedbackVersion))
 	genHashUint64(h, uint64(v.StateRevision))

@@ -429,6 +429,19 @@ func (m *Biz) driveOneRuntimeTransition(ctx context.Context, run *runmodel.Run, 
 		}
 		return runtimeDriveTransitionOutcome{aggregate: updated}, nil
 	}
+	if run != nil && run.Lineage.PredecessorRunID != "" && aggregate.StateRevision == 1 &&
+		(aggregate.PredecessorCarryover == nil || aggregate.PredecessorCarryover.Phase == "") {
+		updated, changed, err := m.evaluateRuntimePredecessorCarryover(ctx, run, aggregate)
+		if err != nil {
+			return runtimeDriveTransitionOutcome{}, err
+		}
+		if changed {
+			if updated.StateRevision <= previousRevision {
+				return runtimeDriveTransitionOutcome{}, &runtimeInvariantError{Message: fmt.Sprintf("Runtime predecessor carryover made no persisted progress at revision %d", previousRevision)}
+			}
+			return runtimeDriveTransitionOutcome{aggregate: updated}, nil
+		}
+	}
 	// Only a new semantic task needs the operation-authority readiness query.
 	// Terminal delivery, waits, submitted calls and clarification above resume
 	// their original transactions without rebuilding that unrelated decision.

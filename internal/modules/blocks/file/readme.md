@@ -283,3 +283,10 @@ Orchestrator 通过 Shell typed query 解释结构。实际 effect 仍受原 CAS
 同一工作来源中的普通交付依赖按原 File existing/prospective 权限及 feasibility 创建或修正，不要求其前像是原
 validation input，也不为它输出 Shell input-structure 事实。完整 exclusions 继续保护其它输入；该区别按封存
 目标身份计算，不解释文件名、正文或业务语言。恢复沿原 executionKey/fence/receipt，不重新执行 effect。
+
+### Predecessor Carryover SHA-256 逐字节核验
+
+- `QueryRuntimeCWIReconciliationCommand` 新增 `CarryoverSourceRunID` 与 `ExpectedFileDigests []RuntimeCarryoverFileDigest`（仅 File reconciliation 核验使用）；
+- 当 `CarryoverSourceRunID != ""` 时：
+  1. 若 `ExpectedFileDigests` 为空，File owner 直接 fail-closed 返回 `unverifiable`（`missing_file_digest_fingerprint`），禁止仅凭文件存在性授权跨 Run 复用；
+  2. 存在 `ExpectedFileDigests` 时，经 workspace path guard、manifest 成员确认与只读流式 `streamHashAndType` 对磁盘每个目标文件执行实时 SHA-256 逐字节比对，1 字节漂移或缺失均返回 `stale`（`file_content_digest_mismatch`），零文件写入。

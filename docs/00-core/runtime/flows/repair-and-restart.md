@@ -317,6 +317,8 @@ operator
 - terminal predecessor 不得重开 lifecycle、重投 terminal delivery 或丢弃 Result lineage；Run ID/时间戳不得代替
   `WorkspaceRunGeneration` 选择 latest predecessor；
 - predecessor 的 active focus、stale snapshot、attempt/receipt/evidence 不复制为 successor authority；
+  - 仅当 successor 在 `StateRevision == 1` 且携带 `Lineage.PredecessorRunID` 时，Orchestrator 可在首次语义规划与任何 LLM 调用前执行**零 LLM Verified Predecessor Carryover（A1）**：经纯计算核对 Workspace/Goal/DoD/`DefinitionRevision`/`StartupInputHash` 与逐 CWI 规格（`RuntimeCoverageItem`、`RuntimeDefinitionFocus`、`RuntimeAcceptanceSlice`、operation kinds）无冲突、前置依赖前缀闭包成立，并通过现有 `QueryRuntimeCWIReconciliation` 主题由 File owner 核验 exact SHA-256（缺指纹或 1 字节漂移均 fail-closed）与 Shell owner 锚定 `OriginRunID` 只读核验原不可变 validation receipt；Git/MCP 跨 Run carryover 显式 fail-closed 为 `unverifiable`。
+  - 通过全部门禁的 CWI 经 `RuntimeInternalEventPredecessorCarryoverObserved` 单次 CAS 落账为 `settled` 并记录 `PredecessorCarryover` 证明；若后续本 Run 发生文件修改触发 `reopenRuntimeCWIs`，对应 CWI 立即退回 `open` 且 `PredecessorCarryover.Active` 置为 `false`（撤销生效 credit、保留审计原件）。
 - fresh bootstrap 可以携带有界 definition-change/governance history，但其内容是显式 typed contract；
 - `Resume` 不能通过 patch 或 loaded Run 改写定义；
 - 无法按当前结构读取或校验的 predecessor 在 repository/owner load 边界失败，不进入 Restart admission，也不持久化 replacement intent；

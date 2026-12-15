@@ -11,6 +11,26 @@ func CompileRuntimeTerminalOwnerReadDependencies(source RuntimeStateRecord) (Run
 	selected := map[string]bool{}
 	current := map[string]CoverageEvidenceBinding{}
 	for _, coverage := range source.Facts.Coverage {
+		if coverage.State == RuntimeCoverageItemStateSatisfied &&
+			coverage.CWIConvergenceState == RuntimeCWIConvergenceStateSettled &&
+			coverage.PredecessorCarryover != nil &&
+			coverage.PredecessorCarryover.Active {
+			proof := coverage.PredecessorCarryover.Normalized()
+			if proof.FreshObservationRef != "" && proof.ReconciliationBatchHash != "" {
+				carryoverSet := RuntimeOwnerRevisionSet{
+					DefinitionRevision: source.Facts.DefinitionRevision,
+					Entries: []RuntimeOwnerRevisionRef{{
+						OwnerKind:       RuntimeModuleOrchestrator,
+						OwnerInstanceID: RuntimeModuleOrchestrator + "/" + string(source.Facts.WorkspaceID),
+						ResourceKind:    "predecessor_carryover_observation",
+						ResourceID:      proof.FreshObservationRef,
+						Revision:        proof.ReconciliationBatchHash,
+						DependencyHash:  proof.ReconciliationBatchHash,
+					}},
+				}.Normalized().WithHash()
+				sets = append(sets, carryoverSet)
+			}
+		}
 		binding, found := runtimeTerminalCurrentCoverageBinding(source.Facts, coverage)
 		if !found {
 			continue

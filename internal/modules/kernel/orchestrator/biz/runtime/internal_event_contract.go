@@ -33,6 +33,7 @@ func runtimeInternalFactPayloadClass(kind RuntimeInternalEventKind) (runtimeInte
 		RuntimeInternalEventImplementationWorkScopeObserved,
 		RuntimeInternalEventReconcileAuthority,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventSemanticContractRequired,
 		RuntimeInternalEventSemanticCatalogInvalidated,
 		RuntimeInternalEventSemanticCatalogScopeInvalidated,
@@ -151,6 +152,9 @@ func (event RuntimeInternalEvent) validateEnvelope() error {
 		return err
 	}
 	if err := event.validateImplementationWorkScopeEnvelope(); err != nil {
+		return err
+	}
+	if err := event.validatePredecessorCarryoverEnvelope(); err != nil {
 		return err
 	}
 	if err := event.validateEvidenceApplicabilityEnvelope(); err != nil {
@@ -390,6 +394,25 @@ func (event RuntimeInternalEvent) validateRecoveryAuthorization() error {
 	return nil
 }
 
+func (event RuntimeInternalEvent) validatePredecessorCarryoverEnvelope() error {
+	if event.Authority == nil {
+		return nil
+	}
+	payload := *event.Authority
+	carryover := payload.PredecessorCarryover
+	payload.PredecessorCarryover = nil
+	if event.Kind == RuntimeInternalEventPredecessorCarryoverObserved {
+		if !reflect.DeepEqual(payload, RuntimeInternalAuthorityPayload{}) || carryover == nil {
+			return fmt.Errorf("%w: predecessor carryover event requires only its carryover observation payload", common.ErrInvalidArgument)
+		}
+		return nil
+	}
+	if carryover != nil {
+		return fmt.Errorf("%w: non-carryover event cannot carry predecessor carryover facts", common.ErrInvalidArgument)
+	}
+	return nil
+}
+
 // runtimeInternalFactMetadata classifies the Orchestrator owner's private
 // transition vocabulary. It is deliberately an exhaustive switch instead of
 // a package/global registry: callers cannot look up or dispatch facts through
@@ -422,6 +445,7 @@ func runtimeInternalFactMetadata(kind RuntimeInternalEventKind) (eventcontract.M
 		RuntimeInternalEventImplementationWorkScopeObserved,
 		RuntimeInternalEventReconcileAuthority,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventSemanticContractRequired,
 		RuntimeInternalEventSemanticCatalogInvalidated,
 		RuntimeInternalEventSemanticCatalogScopeInvalidated,
@@ -508,6 +532,7 @@ func runtimeInternalFactMetadata(kind RuntimeInternalEventKind) (eventcontract.M
 	switch kind {
 	case RuntimeInternalEventActivationObserved,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventEvidenceApplicabilityObserved,
 		RuntimeInternalEventSemanticPlanEvaluated,
 		RuntimeInternalEventSemanticSingletonOrderCompiled,

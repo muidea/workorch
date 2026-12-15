@@ -126,6 +126,7 @@ type RuntimeCoverageItemFact struct {
 	ReopenLineage              []RuntimeCWIReopenLineage
 	HistoricalBehavior         *RuntimeHistoricalBehaviorCompletion `json:",omitempty"`
 	HistoricalAcceptanceProofs []RuntimeHistoricalAcceptanceProof   `json:",omitempty"`
+	PredecessorCarryover       *RuntimePredecessorCarryoverProof    `json:",omitempty"`
 }
 
 // InitialRuntimeCoverageFacts materializes the item closure ledger from the

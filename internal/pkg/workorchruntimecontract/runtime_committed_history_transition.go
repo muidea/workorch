@@ -185,6 +185,43 @@ func ValidateRuntimeCommittedHistoryTransitionWithDiff(before, after RuntimeStat
 			}
 		}
 	}
+	if (!diff.PreviousAvailable || diff.PredecessorCarryover) && before.PredecessorCarryover != nil {
+		beforeCarryover := before.PredecessorCarryover.Normalized()
+		if beforeCarryover.Phase == RuntimePredecessorCarryoverPhaseCompleted {
+			if after.PredecessorCarryover == nil || !runtimeRawEqual(beforeCarryover, after.PredecessorCarryover.Normalized()) {
+				return fmt.Errorf("runtime transition rewrites committed predecessor carryover ledger")
+			}
+		}
+	}
+	if !diff.PreviousAvailable || diff.FactsCoverage {
+		prevCarryovers := make(map[common.CoverageWorkItemID]*RuntimePredecessorCarryoverProof, len(before.Facts.Coverage))
+		for _, row := range before.Facts.Coverage {
+			if row.PredecessorCarryover != nil {
+				prevCarryovers[row.ID] = row.PredecessorCarryover
+			}
+		}
+		if len(prevCarryovers) > 0 {
+			nextCarryovers := make(map[common.CoverageWorkItemID]*RuntimePredecessorCarryoverProof, len(after.Facts.Coverage))
+			for _, row := range after.Facts.Coverage {
+				if row.PredecessorCarryover != nil {
+					nextCarryovers[row.ID] = row.PredecessorCarryover
+				}
+			}
+			for id, prevProof := range prevCarryovers {
+				nextProof, found := nextCarryovers[id]
+				if !found {
+					return fmt.Errorf("runtime transition removes predecessor carryover proof for coverage %q", id)
+				}
+				expected := *prevProof
+				if prevProof.Active && !nextProof.Active {
+					expected.Active = false
+				}
+				if !runtimeRawEqual(expected, *nextProof) {
+					return fmt.Errorf("runtime transition mutates committed predecessor carryover proof for coverage %q", id)
+				}
+			}
+		}
+	}
 	return nil
 }
 

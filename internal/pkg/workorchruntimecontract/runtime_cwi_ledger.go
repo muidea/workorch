@@ -186,6 +186,7 @@ func normalizeRuntimeCWIBindingRetirementLineage(values []RuntimeCWIBindingRetir
 func normalizeRuntimeCoverageItemFact(value RuntimeCoverageItemFact) RuntimeCoverageItemFact {
 	value.HistoricalBehavior = cloneRuntimeHistoricalBehaviorCompletion(value.HistoricalBehavior)
 	value.HistoricalAcceptanceProofs = cloneRuntimeHistoricalAcceptanceProofs(value.HistoricalAcceptanceProofs)
+	value.PredecessorCarryover = CloneRuntimePredecessorCarryoverProof(value.PredecessorCarryover)
 	value.CWIConvergenceState = RuntimeCWIConvergenceState(strings.TrimSpace(string(value.CWIConvergenceState)))
 	value.FocusID = strings.TrimSpace(value.FocusID)
 	if value.CurrentBindingRef != nil {
@@ -711,6 +712,14 @@ func validateRuntimeCWIItem(item RuntimeCoverageItemFact, focus CoverageFocus, b
 	case RuntimeCWIConvergenceStateReopened:
 		if item.CurrentBindingRef != nil || focusHasBinding || len(item.ReopenLineage) == 0 || item.State == RuntimeCoverageItemStateSatisfied {
 			return fmt.Errorf("reopened CWI requires prior lineage, no current binding and open coverage")
+		}
+	}
+	if item.PredecessorCarryover != nil {
+		if err := item.PredecessorCarryover.Validate(); err != nil {
+			return fmt.Errorf("predecessor carryover: %w", err)
+		}
+		if item.PredecessorCarryover.Active && (item.CWIConvergenceState != RuntimeCWIConvergenceStateSettled || item.State != RuntimeCoverageItemStateSatisfied || item.CurrentBindingRef == nil) {
+			return fmt.Errorf("active predecessor carryover requires settled and satisfied coverage")
 		}
 	}
 	return nil

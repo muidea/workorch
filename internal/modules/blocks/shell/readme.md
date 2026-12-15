@@ -740,6 +740,7 @@ Shell 只重新观察原 `OwnerRevisionSet` 指定的 exact copied-input selecto
 旧 `RuntimeValidationExecutionUse`、共同阶段 raw 与原范围保留离线审计，不保留旧 Query 执行分支。
 `TestReconciliationBatchWithoutFormalResultsDoesNotExecute` 和 orchestrator 真实 owner 主线核对零执行、
 重复读取、错 receipt/Workspace/fence/证据合同拒绝、真实 selector 变化及 aggregate/预算零变更。
+当 `QueryRuntimeCWIReconciliationCommand.CarryoverSourceRunID` 非空时（显式 `restart` predecessor carryover A1 与多跳 `run-1 -> run-2 -> run-3`），Shell 以 `CarryoverSourceRunID`（`OriginRunID`）代替当前 `RunID` 作为只读 validation receipt 归属校验源，对不可变原 receipt 与 `OwnerRevisionSet` 执行同样的零执行校验。
 
 
 ### 验证输入的证明职责

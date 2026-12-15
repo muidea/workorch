@@ -70,7 +70,10 @@ administrative terminal。Run owner 的 handoff 绑定已 claim 的 replacement 
 generation；Orchestrator 反查当前 Run-owned claim 后，在唯一 drive gate 下沿原 terminal identity 完成有序三 ACK。
 自动 terminal delivery 已 intervention 时也只允许该显式 replacement generation 的一次同步交付；失败返回原 Run
 replacement 有界恢复链，不清零自动交付 attempts/intervention、不扩充执行预算、不生成并行自动 lease。
-后继只在原 Run terminal/Result lineage 正式落地后物化，旧失败和验收事实不改写。
+后继只在原 Run terminal/Result lineage 正式落地后物化，旧失败和验收事实不改写。当显式 Restart 产生的 successor 在
+`StateRevision == 1` 进入 drive 时，Orchestrator（SM-2/SM-3）可在首次 LLM 调用前执行零 LLM 的 Verified Predecessor
+Carryover（`PredecessorCarryover`）：仅当 Workspace/Goal/DoD/`DefinitionRevision`/`StartupInputHash`、逐 CWI 规格、前置依赖闭包以及 File SHA-256 逐字节核验 + Shell 锚定 `OriginRunID` 原 receipt 只读核验全部无冲突且零漂移时，才把已核验 CWI
+落账为 `settled` 并推进焦点与适用 `StateChange`；Git/MCP 跨 Run carryover、任何规格差异或 1 字节漂移均 fail-closed 退回 `open`，后续修改引发 `reopenRuntimeCWIs` 时 `PredecessorCarryover.Active` 置 `false`，且全程不新增 Run 状态机、不回写旧 Run/Result、不新增 EventHub topic。
 
 Recovery is idempotent re-drive from the Run-owned opaque aggregate. Projection、Eventstream、provider text、process-local cache
 和历史 event sequence 都不能重建或替代 authority。

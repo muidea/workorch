@@ -383,7 +383,8 @@ type RuntimeStateRecord struct {
 	// Termination is the SM-1 administrative cancel/supersede record.
 	// completed/failed do not use this field.
 	Termination           *RuntimeTerminationRecord
-	ResultFeedbackVersion uint32 `json:",omitempty"`
+	PredecessorCarryover  *RuntimePredecessorCarryoverLedger `json:",omitempty"`
+	ResultFeedbackVersion uint32                             `json:",omitempty"`
 	StateRevision         uint64
 	EvidenceSequence      uint64
 }
@@ -425,6 +426,7 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 	changedOperationRecoveryAuthorizations := diff.OperationRecoveryAuthorizations
 	changedPrerequisiteInvalidations := diff.PrerequisiteInvalidations
 	changedReconciliation := diff.Reconciliation
+	changedPredecessorCarryover := diff.PredecessorCarryover
 	changedRepairSurfaceConfirmations := diff.RepairSurfaceConfirmations
 	changedResultFeedbackVersion := diff.ResultFeedbackVersion
 	changedSemanticPlanning := diff.SemanticPlanning
@@ -578,6 +580,11 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 	if changedReconciliation {
 		if err := r.Reconciliation.Validate(); err != nil {
 			return fmt.Errorf("runtime reconciliation ledger: %w", err)
+		}
+	}
+	if changedPredecessorCarryover || changedFactsCoverage || changedFactsScope {
+		if err := validateRuntimePredecessorCarryoverState(r.PredecessorCarryover, r.Facts); err != nil {
+			return fmt.Errorf("runtime predecessor carryover: %w", err)
 		}
 	}
 	if changedCoverageProofLineage {

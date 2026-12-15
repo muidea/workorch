@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -182,7 +184,11 @@ func validateRuntimeSemanticBindingPreimagesInGate(a RuntimeAggregate, gate *run
 	if err != nil {
 		return runtimeSemanticBindingPreimageViolation(err)
 	}
-	if len(inventory.byBindingID) == 0 && runtimeFactsCarrySemanticBindingProjection(a.Facts) {
+	focusInventory, retiredCarryoverByCWI, carryoverErr := buildRuntimeFocusPreimageInventoryWithCarryover(a, inventory)
+	if carryoverErr != nil {
+		return runtimeSemanticBindingPreimageViolation(carryoverErr)
+	}
+	if len(focusInventory.byBindingID) == 0 && runtimeFactsCarrySemanticBindingProjection(a.Facts) {
 		historyBatches, historyDocuments, historyResults := 0, 0, 0
 		for _, generation := range a.SemanticPlanning.AllHistory() {
 			historyBatches += len(generation.Snapshot.Batches)
@@ -197,7 +203,7 @@ func validateRuntimeSemanticBindingPreimagesInGate(a RuntimeAggregate, gate *run
 		)
 	}
 
-	if err := validateRuntimeSemanticFocusPreimages(a.Facts, inventory); err != nil {
+	if err := validateRuntimeSemanticFocusPreimages(a.Facts, focusInventory, retiredCarryoverByCWI); err != nil {
 		return runtimeSemanticBindingPreimageViolation(err)
 	}
 	for index, session := range a.CandidateRequestSessions {
@@ -380,7 +386,110 @@ func runtimeSemanticBatchPreimageFeasibilities(
 	return nil, false
 }
 
-func validateRuntimeSemanticFocusPreimages(facts runtimecontract.RuntimeFacts, inventory runtimeSemanticBindingPreimageInventory) error {
+func expectedCarryoverBindingIdentity(runID common.RunID, cwiID common.CoverageWorkItemID, predBindingID, predBindingHash string) (string, string) {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s", runID, predBindingID, predBindingHash)))
+	focusID := fmt.Sprintf("carryover-focus/%s/%s", runID, cwiID)
+	bindingID := fmt.Sprintf("carryover-binding/%s/%s/%s", runID, cwiID, hex.EncodeToString(sum[:8]))
+	return focusID, bindingID
+}
+
+func buildRuntimeFocusPreimageInventoryWithCarryover(
+	a RuntimeAggregate,
+	semanticInventory runtimeSemanticBindingPreimageInventory,
+) (runtimeSemanticBindingPreimageInventory, map[common.CoverageWorkItemID]runtimecontract.RuntimeCWIBindingRef, error) {
+	focusInventory := runtimeSemanticBindingPreimageInventory{
+		byBindingID: make(map[string]runtimeSemanticBindingPreimage, len(semanticInventory.byBindingID)),
+		byFocusID:   make(map[string][]runtimeSemanticBindingPreimage, len(semanticInventory.byFocusID)),
+	}
+	for k, v := range semanticInventory.byBindingID {
+		focusInventory.byBindingID[k] = v
+	}
+	for k, v := range semanticInventory.byFocusID {
+		focusInventory.byFocusID[k] = append([]runtimeSemanticBindingPreimage(nil), v...)
+	}
+	if a.PredecessorCarryover == nil || a.PredecessorCarryover.Phase != runtimecontract.RuntimePredecessorCarryoverPhaseCompleted {
+		return focusInventory, nil, nil
+	}
+	ledger := a.PredecessorCarryover.Normalized()
+	admitted := make(map[common.CoverageWorkItemID]struct{}, len(ledger.AdmittedCoverageWorkItemIDs))
+	for _, id := range ledger.AdmittedCoverageWorkItemIDs {
+		admitted[id] = struct{}{}
+	}
+	focusByID := make(map[string]runtimecontract.CoverageFocus, 1+len(a.Facts.RemainingFocuses)+len(a.Facts.CompletedFocuses))
+	for _, rawFocus := range append(append([]runtimecontract.CoverageFocus{a.Facts.Focus}, a.Facts.RemainingFocuses...), a.Facts.CompletedFocuses...) {
+		focus := rawFocus.Normalized()
+		if focus.ID != "" {
+			focusByID[focus.ID] = focus
+		}
+	}
+	retiredByCWI := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeCWIBindingRef)
+	for _, item := range a.Facts.Coverage {
+		if item.PredecessorCarryover == nil {
+			continue
+		}
+		if _, ok := admitted[item.ID]; !ok {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q carryover proof is outside admitted ledger", item.ID)
+		}
+		proof := item.PredecessorCarryover.Normalized()
+		if err := proof.Validate(); err != nil {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q carryover proof: %w", item.ID, err)
+		}
+		if proof.PredecessorRunID != ledger.PredecessorRunID ||
+			proof.ReconciliationRequestID != ledger.RequestID ||
+			proof.ReconciliationBatchHash != ledger.BatchHash ||
+			proof.VerifiedAtStateRevision != ledger.VerifiedAtStateRevision {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q carryover proof mismatches Run ledger", item.ID)
+		}
+		expectedFocusID, expectedBindingID := expectedCarryoverBindingIdentity(a.Facts.RunID, item.ID, proof.PredecessorBindingID, proof.PredecessorBindingHash)
+		if !proof.Active {
+			retiredByCWI[item.ID] = runtimecontract.RuntimeCWIBindingRef{
+				FocusID:   expectedFocusID,
+				BindingID: expectedBindingID,
+			}
+			continue
+		}
+		if item.CurrentBindingRef == nil ||
+			item.FocusID != expectedFocusID ||
+			item.CurrentBindingRef.BindingID != expectedBindingID ||
+			item.CurrentBindingRef.FocusID != expectedFocusID {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q active carryover binding mismatches expected identity", item.ID)
+		}
+		focus, found := focusByID[expectedFocusID]
+		if !found || len(focus.CoverageEvidenceBindings) != 1 {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q active carryover focus %q missing single binding", item.ID, expectedFocusID)
+		}
+		binding := focus.CoverageEvidenceBindings[0].Normalized()
+		expectedBindingHash := runtimecontract.StableCoverageEvidenceBindingHash(binding)
+		if binding.ID != expectedBindingID ||
+			binding.FocusID != expectedFocusID ||
+			binding.CoverageWorkItemID != item.ID ||
+			binding.DefinitionRevision != a.Facts.DefinitionRevision ||
+			binding.Hash != expectedBindingHash {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q active carryover binding fails structural verification", item.ID)
+		}
+		expectedRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(binding, item.CurrentBindingRef.SemanticManifestHash)
+		if !runtimecontract.SameRuntimeCWIBindingRef(*item.CurrentBindingRef, expectedRef) {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q active carryover binding ref mismatch", item.ID)
+		}
+		if err := runtimecontract.ValidateCoverageEvidenceBindingsForFocus(focus, a.Facts.DefinitionRevision); err != nil {
+			return runtimeSemanticBindingPreimageInventory{}, nil, fmt.Errorf("coverage item %q active carryover focus invalid: %w", item.ID, err)
+		}
+		preimage := runtimeSemanticBindingPreimage{
+			manifestHash: item.CurrentBindingRef.SemanticManifestHash,
+			focus:        focus,
+			binding:      binding,
+		}
+		focusInventory.byBindingID[binding.ID] = preimage
+		focusInventory.byFocusID[focus.ID] = append(focusInventory.byFocusID[focus.ID], preimage)
+	}
+	return focusInventory, retiredByCWI, nil
+}
+
+func validateRuntimeSemanticFocusPreimages(
+	facts runtimecontract.RuntimeFacts,
+	inventory runtimeSemanticBindingPreimageInventory,
+	retiredCarryoverByCWI map[common.CoverageWorkItemID]runtimecontract.RuntimeCWIBindingRef,
+) error {
 	checkFocus := func(index int, rawFocus *runtimecontract.CoverageFocus) error {
 		if len(rawFocus.CoverageEvidenceBindings) == 0 {
 			return nil
@@ -436,7 +545,11 @@ func validateRuntimeSemanticFocusPreimages(facts runtimecontract.RuntimeFacts, i
 
 	currentFocuses := make([]runtimecontract.CoverageFocus, 0)
 	for _, item := range facts.Coverage {
-		for lineageIndex, ref := range item.BindingLineage {
+		for lineageIndex, rawRef := range item.BindingLineage {
+			ref := rawRef.Normalized()
+			if retired, ok := retiredCarryoverByCWI[item.ID]; ok && ref.BindingID == retired.BindingID && ref.FocusID == retired.FocusID {
+				continue
+			}
 			if _, err := runtimeSemanticBindingPreimageForRef(item.ID, ref, inventory); err != nil {
 				return fmt.Errorf("runtime aggregate CWI %q binding lineage %d: %w", item.ID, lineageIndex, err)
 			}

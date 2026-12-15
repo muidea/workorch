@@ -27,8 +27,8 @@ type runPhysicalDiskSpanCache struct {
 	path            string
 	bootstrapBytes  []byte
 	bootstrapBlobs  []string
-	stateFieldBytes [30][]byte
-	stateFieldBlobs [30][]string
+	stateFieldBytes [len(rc.RuntimeStateJSONSpans{}.Fields)][]byte
+	stateFieldBlobs [len(rc.RuntimeStateJSONSpans{}.Fields)][]string
 }
 
 type runInventoryPhysicalImage struct {

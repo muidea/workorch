@@ -1106,7 +1106,13 @@ func (m *Biz) handleRuntimeCWIReconciliationQuery(event magicevent.Event, result
 		setPrerequisiteError(result, common.ErrInvalidArgument)
 		return
 	}
-	fact, err := m.runtimeAdapter.observeRuntimeReconciliationTargets(command.WorkspaceDeliverableDirectory, command.Binding)
+	if command.CarryoverSourceRunID != "" && len(command.ExpectedFileDigests) == 0 {
+		observation := fileReconciliationObservation(command, runtimecontract.RuntimeCWIReconciliationObservationUnverifiable, command.WorkspaceBaselineRevision, nil,
+			"predecessor file evidence lacks exact sha256 digest fingerprint", "missing_file_digest_fingerprint")
+		result.Set(fileevents.QueryRuntimeCWIReconciliationResult{Observation: observation}, nil)
+		return
+	}
+	fact, err := m.runtimeAdapter.observeRuntimeReconciliationTargets(command.WorkspaceDeliverableDirectory, command.Binding, command.ExpectedFileDigests)
 	if err != nil {
 		observation := fileReconciliationObservation(command, runtimecontract.RuntimeCWIReconciliationObservationUnverifiable, command.WorkspaceBaselineRevision, nil,
 			"workspace manifest unavailable", "workspace_manifest_unavailable")

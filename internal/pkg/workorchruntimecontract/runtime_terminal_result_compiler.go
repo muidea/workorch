@@ -203,7 +203,12 @@ func DeriveRuntimeTerminalRequirementOutcomesFromState(source RuntimeStateRecord
 				}
 			}
 		}
-		if !hasAssessment && !requiredAssessment[coverage.ID] && coverage.State == RuntimeCoverageItemStateSatisfied {
+		carryoverActive := coverage.State == RuntimeCoverageItemStateSatisfied &&
+			coverage.CWIConvergenceState == RuntimeCWIConvergenceStateSettled &&
+			coverage.PredecessorCarryover != nil && coverage.PredecessorCarryover.Active
+		if carryoverActive {
+			outcome.AssessmentState = RuntimeRequirementSatisfied
+		} else if !hasAssessment && !requiredAssessment[coverage.ID] && coverage.State == RuntimeCoverageItemStateSatisfied {
 			outcome.AssessmentState = RuntimeRequirementSatisfied
 		} else if !hasAssessment {
 			outcome.AssessmentState = RuntimeRequirementUnassessed
@@ -276,6 +281,20 @@ func runtimeRequirementEvidenceItems(source RuntimeStateRecord, coverage Runtime
 	}
 	appendLedger(source.Facts.Evidence.Accepted, RuntimeRequirementEvidenceAccepted)
 	appendLedger(source.Facts.Evidence.Rejected, RuntimeRequirementEvidenceRejected)
+	if coverage.State == RuntimeCoverageItemStateSatisfied &&
+		coverage.CWIConvergenceState == RuntimeCWIConvergenceStateSettled &&
+		coverage.PredecessorCarryover != nil &&
+		coverage.PredecessorCarryover.Active &&
+		hasBinding {
+		if ref := strings.TrimSpace(coverage.PredecessorCarryover.FreshObservationRef); ref != "" {
+			ret = append(ret, RuntimeRequirementEvidenceItem{
+				EvidenceRef:          ref,
+				BindingRef:           binding.ID,
+				State:                RuntimeRequirementEvidenceAccepted,
+				OwnerRevisionSetHash: ownerSetHash,
+			})
+		}
+	}
 	return ret
 }
 

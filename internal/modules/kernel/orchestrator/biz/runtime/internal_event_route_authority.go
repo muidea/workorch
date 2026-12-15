@@ -38,6 +38,7 @@ func (c *RuntimeController) applyAuthorityInternalEvent(ctx context.Context, eve
 		return c.applyAuthorityCandidateInternalEvent(ctx, event)
 	case RuntimeInternalEventReconcileAuthority,
 		RuntimeInternalEventReconciliationBatchObserved,
+		RuntimeInternalEventPredecessorCarryoverObserved,
 		RuntimeInternalEventSemanticCatalogScopeInvalidated,
 		RuntimeInternalEventCWIBindingRetired,
 		RuntimeInternalEventEligibleFocusProjected,
@@ -131,6 +132,13 @@ func (c *RuntimeController) applyAuthorityConvergenceInternalEvent(ctx context.C
 			return result, common.ErrInvalidArgument
 		}
 		aggregate, _, err := c.authority.commitReconciliationBatch(ctx, event.Scope.WorkspaceID, event.Scope.RunID, *event.Authority.ReconciliationBatch)
+		result.Aggregate = aggregate
+		return result, err
+	case RuntimeInternalEventPredecessorCarryoverObserved:
+		if event.Authority.PredecessorCarryover == nil {
+			return result, common.ErrInvalidArgument
+		}
+		aggregate, _, err := c.authority.commitPredecessorCarryover(ctx, event.Scope.WorkspaceID, event.Scope.RunID, *event.Authority.PredecessorCarryover)
 		result.Aggregate = aggregate
 		return result, err
 	case RuntimeInternalEventSemanticCatalogScopeInvalidated:

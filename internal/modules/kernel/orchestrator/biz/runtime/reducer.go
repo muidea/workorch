@@ -542,6 +542,9 @@ func reduce(facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.R
 		}
 		return repairableAssessmentDecision(base, facts, assessment, proofLineage)
 	}
+	if currentFocusSettledByPredecessorCarryover(facts) {
+		return completeOrAdvanceDecision(base, facts, "current coverage focus is satisfied by verified predecessor carryover")
+	}
 	if contains(missing, runtimecontract.EvidenceKindStateChange) {
 		return stateChangeDecision(base, facts)
 	}
@@ -751,6 +754,28 @@ func currentFocusCoverageSatisfied(facts runtimecontract.RuntimeFacts, _ ...[]ru
 		}
 		return false
 	next:
+	}
+	return true
+}
+
+func currentFocusSettledByPredecessorCarryover(facts runtimecontract.RuntimeFacts) bool {
+	if len(facts.Focus.CoverageWorkItemIDs) == 0 || facts.Failure != nil || facts.RepairDirective != nil {
+		return false
+	}
+	for _, id := range facts.Focus.CoverageWorkItemIDs {
+		found := false
+		for _, item := range facts.Coverage {
+			if item.ID == id &&
+				item.State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
+				item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
+				item.PredecessorCarryover != nil && item.PredecessorCarryover.Active {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
 	return true
 }

@@ -169,6 +169,11 @@ func (m *Biz) handleRuntimeCWIReconciliationQuery(event magicevent.Event, result
 		setCapabilityError(result, common.ErrInvalidArgument)
 		return
 	}
+	if command.CarryoverSourceRunID != "" {
+		observation := gitReconciliationObservation(command, runtimecontract.RuntimeCWIReconciliationObservationUnverifiable, command.WorkspaceBaselineRevision, nil, "Git owner cannot byte-verify predecessor carryover state", "git_carryover_unverifiable")
+		result.Set(gitevents.QueryRuntimeCWIReconciliationResult{Observation: observation}, nil)
+		return
+	}
 	if !runtimeCWIReconciliationBindingHasGitProof(command.Binding) {
 		observation := gitReconciliationObservation(command, runtimecontract.RuntimeCWIReconciliationObservationUnverifiable, command.WorkspaceBaselineRevision, nil, "binding has no Git operation proof", "git_proof_unavailable")
 		result.Set(gitevents.QueryRuntimeCWIReconciliationResult{Observation: observation}, nil)

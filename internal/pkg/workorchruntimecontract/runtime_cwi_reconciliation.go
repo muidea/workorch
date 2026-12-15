@@ -384,16 +384,34 @@ type RuntimeCWIOwnerReconciliationRequest struct {
 	ValidationSourceReceiptHash   string `json:",omitempty"`
 	// ValidationSource identifies the original committed result. It authorizes
 	// dependency observation only, never another validation execution.
-	ValidationSource *RuntimeOperationExecutionContext `json:",omitempty"`
+	ValidationSource     *RuntimeOperationExecutionContext `json:",omitempty"`
+	CarryoverSourceRunID common.RunID                      `json:",omitempty"`
+	ExpectedFileDigests  []RuntimeCarryoverFileDigest      `json:",omitempty"`
 }
 
 func ValidateRuntimeCWIOwnerReconciliationRequest(c RuntimeCWIOwnerReconciliationRequest, ownerModuleID string) error {
+	c.CarryoverSourceRunID = common.RunID(strings.TrimSpace(string(c.CarryoverSourceRunID)))
 	if c.WorkspaceID == "" || c.RunID == "" || strings.TrimSpace(c.RequestID) == "" || c.Generation == 0 ||
 		strings.TrimSpace(c.DefinitionRevision) == "" || strings.TrimSpace(c.BindingSetHash) == "" ||
 		strings.TrimSpace(c.OwnerModuleID) == "" || strings.TrimSpace(ownerModuleID) != c.OwnerModuleID ||
 		strings.TrimSpace(c.WorkspaceDeliverableDirectory) == "" || strings.TrimSpace(c.WorkspaceBaselineRevision) == "" ||
 		strings.TrimSpace(c.WorkspaceBaselineRef) == "" {
 		return common.ErrInvalidArgument
+	}
+	expectedSourceRunID := c.RunID
+	if c.CarryoverSourceRunID != "" {
+		if c.CarryoverSourceRunID == c.RunID {
+			return fmt.Errorf("carryover reconciliation source run must differ from current run")
+		}
+		expectedSourceRunID = c.CarryoverSourceRunID
+	}
+	if len(c.ExpectedFileDigests) != 0 {
+		if c.OwnerModuleID != RuntimeModuleFile {
+			return fmt.Errorf("expected file digests are only valid for File owner reconciliation")
+		}
+		if err := ValidateRuntimeCarryoverFileDigests(c.ExpectedFileDigests); err != nil {
+			return err
+		}
 	}
 	if c.ValidationSource == nil {
 		if c.ValidationSourceReceiptHash != "" {
@@ -402,7 +420,7 @@ func ValidateRuntimeCWIOwnerReconciliationRequest(c RuntimeCWIOwnerReconciliatio
 	} else {
 		source := c.ValidationSource
 		if ownerModuleID != RuntimeModuleShell || c.ValidationSourceReceiptHash == "" || c.ValidationSourceReceiptHash != strings.TrimSpace(c.ValidationSourceReceiptHash) ||
-			source.WorkspaceID != c.WorkspaceID || source.RunID != c.RunID || source.Transaction.DefinitionRevision != c.DefinitionRevision || source.EvidenceKind != EvidenceKindValidation {
+			source.WorkspaceID != c.WorkspaceID || source.RunID != expectedSourceRunID || source.Transaction.DefinitionRevision != c.DefinitionRevision || source.EvidenceKind != EvidenceKindValidation {
 			return fmt.Errorf("reconciliation validation source scope mismatch")
 		}
 		if err := ValidateRuntimeOperationExecutionContextScope(*source); err != nil {

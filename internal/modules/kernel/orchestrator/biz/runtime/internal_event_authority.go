@@ -12,6 +12,7 @@ import (
 type RuntimeInternalAuthorityPayload struct {
 	EvidenceApplicabilityBatch         []runtimecontract.RuntimeEvidenceApplicabilityEventObservation
 	ReconciliationBatch                *runtimecontract.RuntimeCWIReconciliationBatch
+	PredecessorCarryover               *RuntimePredecessorCarryoverObservation
 	ImplementationWorkScopeRequest     *runtimecontract.RuntimeImplementationWorkScopeRequest
 	ImplementationWorkScopeObservation *runtimecontract.RuntimeImplementationWorkScopeObservation
 	DefinitionGap                      *runtimecontract.RuntimeDefinitionGapObservation
@@ -52,6 +53,7 @@ const (
 	RuntimeInternalEventImplementationWorkScopeObserved RuntimeInternalEventKind = "implementation_work_scope_observed"
 	RuntimeInternalEventReconcileAuthority              RuntimeInternalEventKind = "reconcile_authority"
 	RuntimeInternalEventReconciliationBatchObserved     RuntimeInternalEventKind = "reconciliation_batch_observed"
+	RuntimeInternalEventPredecessorCarryoverObserved    RuntimeInternalEventKind = "predecessor_carryover_observed"
 	RuntimeInternalEventSemanticContractRequired        RuntimeInternalEventKind = "semantic_contract_required"
 	// SemanticCatalogInvalidated is an Orchestrator-private SM-2 fact
 	// transition. It retires a manifest whose owner observation is no longer

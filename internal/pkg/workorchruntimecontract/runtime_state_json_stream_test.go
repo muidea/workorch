@@ -109,6 +109,7 @@ func TestWriteRuntimeStateRecordJSONSchemaFieldGuards(t *testing.T) {
 		{"Decision", ""},
 		{"DriveLease", ""},
 		{"Termination", ""},
+		{"PredecessorCarryover", ",omitempty"},
 		{"ResultFeedbackVersion", ",omitempty"},
 		{"StateRevision", ""},
 		{"EvidenceSequence", ""},

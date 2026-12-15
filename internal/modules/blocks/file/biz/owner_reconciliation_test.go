@@ -2,6 +2,8 @@ package file
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -544,4 +546,81 @@ func sendFileReconciliationQuery(t *testing.T, ctx context.Context, hub magiceve
 		t.Fatalf("response type = %T", data)
 	}
 	return result
+}
+
+func TestFileOwnerReconciliationCarryoverVerifiesExactSHA256AndFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	owner, err := New(hub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Teardown(ctx) })
+
+	workspace := t.TempDir()
+	original := []byte("package main\nfunc Value() int { return 42 }\n")
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(original)
+	digestHex := hex.EncodeToString(sum[:])
+
+	binding := runtimecontract.RuntimeCWIReconciliationBindingRef{
+		CoverageWorkItemID:    common.CoverageWorkItemID("cwi-file-carryover"),
+		BindingID:             "binding-file-carryover",
+		BindingHash:           "binding-hash-file-carryover",
+		OwnerModuleIDs:        []string{modulecommon.ModuleID},
+		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+		AllowedOperationKinds: []string{runtimecontract.StepKindFileWrite},
+		TargetRefs:            []string{"main.go"},
+	}
+
+	// Missing ExpectedFileDigests on carryover must fail closed as unverifiable.
+	noDigestCmd := fileReconciliationQueryCommand(workspace, binding)
+	noDigestCmd.CarryoverSourceRunID = "run-origin-1"
+	noDigestRes := sendFileReconciliationQuery(t, ctx, hub, noDigestCmd)
+	if noDigestRes.Observation.Status != runtimecontract.RuntimeCWIReconciliationObservationUnverifiable ||
+		noDigestRes.Observation.OriginalDiagnostic == nil ||
+		noDigestRes.Observation.OriginalDiagnostic.OriginalCode != "missing_file_digest_fingerprint" {
+		t.Fatalf("missing digest carryover observation = %+v", noDigestRes.Observation)
+	}
+
+	// Matching SHA-256 returns satisfied with zero file mutations.
+	matchCmd := noDigestCmd
+	matchCmd.ExpectedFileDigests = []runtimecontract.RuntimeCarryoverFileDigest{{
+		Path:   "main.go",
+		SHA256: digestHex,
+	}}
+	matchRes := sendFileReconciliationQuery(t, ctx, hub, matchCmd)
+	if matchRes.Observation.Status != runtimecontract.RuntimeCWIReconciliationObservationSatisfied {
+		t.Fatalf("matching sha256 carryover observation = %+v", matchRes.Observation)
+	}
+
+	// 1-byte content drift must return stale (file_content_digest_mismatch).
+	drifted := append([]byte(nil), original...)
+	drifted[len(drifted)-2] = '3'
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), drifted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	driftRes := sendFileReconciliationQuery(t, ctx, hub, matchCmd)
+	if driftRes.Observation.Status != runtimecontract.RuntimeCWIReconciliationObservationStale ||
+		driftRes.Observation.OriginalDiagnostic == nil ||
+		driftRes.Observation.OriginalDiagnostic.OriginalCode != "file_content_digest_mismatch" {
+		t.Fatalf("1-byte drift carryover observation = %+v", driftRes.Observation)
+	}
+
+	// Removing the file must fail closed (unsatisfied / target_missing).
+	if err := os.Remove(filepath.Join(workspace, "main.go")); err != nil {
+		t.Fatal(err)
+	}
+	missingRes := sendFileReconciliationQuery(t, ctx, hub, matchCmd)
+	if missingRes.Observation.Status != runtimecontract.RuntimeCWIReconciliationObservationUnsatisfied ||
+		missingRes.Observation.OriginalDiagnostic == nil ||
+		missingRes.Observation.OriginalDiagnostic.OriginalCode != "target_missing" {
+		t.Fatalf("missing file carryover observation = %+v", missingRes.Observation)
+	}
 }

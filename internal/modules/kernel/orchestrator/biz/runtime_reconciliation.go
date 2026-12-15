@@ -111,14 +111,22 @@ func (m *Biz) queryRuntimeReconciliationBatch(ctx context.Context, request runti
 				WorkspaceBaselineRevision: request.WorkspaceBaselineRevision, WorkspaceBaselineRef: request.WorkspaceBaselineRef,
 			}
 			if owner == runtimecontract.RuntimeModuleShell && workspaceErr == nil {
-				source, hash, err := runtime.ReconciliationValidationResultSource(aggregate, binding)
+				source, hash, originRunID, err := runtime.ReconciliationValidationResultSourceWithOrigin(aggregate, binding)
 				if err != nil {
 					batch.Observations = append(batch.Observations, unavailableRuntimeCWIReconciliationObservation(command, err.Error(), "validation_result_source_invalid"))
 					continue
 				}
 				command.ValidationSource, command.ValidationSourceReceiptHash = source, hash
+				if originRunID != "" && originRunID != request.RunID {
+					command.CarryoverSourceRunID = originRunID
+				}
 				shellMembers = append(shellMembers, command)
 				continue
+			}
+			if owner == runtimecontract.RuntimeModuleFile {
+				if digests := runtime.ReconciliationExpectedFileDigests(aggregate, binding); len(digests) > 0 {
+					command.ExpectedFileDigests = digests
+				}
 			}
 			observation, err := queryRuntimeCWIReconciliationOwner(ctx, m.EventHub(), owner, command, request)
 			if workspaceErr != nil {

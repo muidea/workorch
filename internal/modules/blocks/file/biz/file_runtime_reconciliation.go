@@ -24,7 +24,7 @@ type fileRuntimeReconciliationTargetFact struct {
 // observeRuntimeReconciliationTargets reports only the current File-owned
 // resource fact for a sealed reconciliation binding. It never selects a CWI
 // disposition and never mutates the workspace.
-func (a *RuntimeAdapter) observeRuntimeReconciliationTargets(workspaceDirectory string, binding runtimecontract.RuntimeCWIReconciliationBindingRef) (fileRuntimeReconciliationTargetFact, error) {
+func (a *RuntimeAdapter) observeRuntimeReconciliationTargets(workspaceDirectory string, binding runtimecontract.RuntimeCWIReconciliationBindingRef, expectedDigests []runtimecontract.RuntimeCarryoverFileDigest) (fileRuntimeReconciliationTargetFact, error) {
 	if a == nil || strings.TrimSpace(workspaceDirectory) == "" {
 		return fileRuntimeReconciliationTargetFact{}, common.ErrInvalidArgument
 	}
@@ -44,13 +44,76 @@ func (a *RuntimeAdapter) observeRuntimeReconciliationTargets(workspaceDirectory 
 		return *invalidProspective, nil
 	}
 
-	if len(binding.TargetRefs) != 0 {
-		return observeSealedFileTargets(workspaceDirectory, manifest.Revision, known, binding.TargetRefs, false), nil
+	var fact fileRuntimeReconciliationTargetFact
+	switch {
+	case len(binding.TargetRefs) != 0:
+		fact = observeSealedFileTargets(workspaceDirectory, manifest.Revision, known, binding.TargetRefs, false)
+	case len(binding.ArtifactRefs) != 0:
+		fact = observeSealedFileTargets(workspaceDirectory, manifest.Revision, known, binding.ArtifactRefs, true)
+	default:
+		fact = observeSealedFileSelector(workspaceDirectory, manifest, known, binding)
 	}
-	if len(binding.ArtifactRefs) != 0 {
-		return observeSealedFileTargets(workspaceDirectory, manifest.Revision, known, binding.ArtifactRefs, true), nil
+	if fact.status != runtimecontract.RuntimeCWIReconciliationObservationSatisfied || len(expectedDigests) == 0 {
+		return fact, nil
 	}
-	return observeSealedFileSelector(workspaceDirectory, manifest, known, binding), nil
+	if mismatch := a.verifyReconciliationFileDigests(workspaceDirectory, manifest.Revision, known, expectedDigests); mismatch != nil {
+		return *mismatch, nil
+	}
+	return fact, nil
+}
+
+func (a *RuntimeAdapter) verifyReconciliationFileDigests(workspaceDirectory, manifestRevision string, known map[string]struct{}, expectedDigests []runtimecontract.RuntimeCarryoverFileDigest) *fileRuntimeReconciliationTargetFact {
+	if err := runtimecontract.ValidateRuntimeCarryoverFileDigests(expectedDigests); err != nil {
+		fact := unverifiableFileReconciliationFact(manifestRevision, "expected file digests are invalid", "file_digest_contract_invalid", nil)
+		return &fact
+	}
+	hashFn := a.streamHashAndType
+	if hashFn == nil {
+		hashFn = streamFileHashAndBinary
+	}
+	for _, expected := range expectedDigests {
+		expected = expected.Normalized()
+		canonical, absolute, ok := canonicalFileReconciliationTarget(workspaceDirectory, expected.Path)
+		if !ok || !runtimeFileDeliverableTargetEligible(canonical) {
+			return &fileRuntimeReconciliationTargetFact{
+				status:            runtimecontract.RuntimeCWIReconciliationObservationStale,
+				observedRevision:  manifestRevision,
+				targetRefs:        []string{expected.Path},
+				diagnosticCode:    "file_content_digest_mismatch",
+				diagnosticMessage: "expected deliverable file path is outside the valid workspace surface",
+			}
+		}
+		if _, found := known[canonical]; !found {
+			return &fileRuntimeReconciliationTargetFact{
+				status:            runtimecontract.RuntimeCWIReconciliationObservationStale,
+				observedRevision:  manifestRevision,
+				targetRefs:        []string{canonical},
+				diagnosticCode:    "file_content_digest_mismatch",
+				diagnosticMessage: "expected deliverable file is missing from the current workspace manifest",
+			}
+		}
+		info, err := os.Lstat(absolute)
+		if err != nil || !info.Mode().IsRegular() {
+			return &fileRuntimeReconciliationTargetFact{
+				status:            runtimecontract.RuntimeCWIReconciliationObservationStale,
+				observedRevision:  manifestRevision,
+				targetRefs:        []string{canonical},
+				diagnosticCode:    "file_content_digest_mismatch",
+				diagnosticMessage: "expected deliverable file is absent or not a regular file",
+			}
+		}
+		actualHash, _, err := hashFn(absolute)
+		if err != nil || actualHash != expected.SHA256 {
+			return &fileRuntimeReconciliationTargetFact{
+				status:            runtimecontract.RuntimeCWIReconciliationObservationStale,
+				observedRevision:  manifestRevision,
+				targetRefs:        []string{canonical},
+				diagnosticCode:    "file_content_digest_mismatch",
+				diagnosticMessage: "current workspace file bytes differ from the verified predecessor digest",
+			}
+		}
+	}
+	return nil
 }
 
 func invalidFileReconciliationProspectiveSelector(binding runtimecontract.RuntimeCWIReconciliationBindingRef, manifestRevision string) *fileRuntimeReconciliationTargetFact {

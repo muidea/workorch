@@ -177,7 +177,11 @@ func (m *Biz) queryRuntimeCWIReconciliation(ctx context.Context, command shellev
 	if source == nil || command.ValidationSourceReceiptHash == "" {
 		return unavailable("validation_result_unavailable", "binding has no committed validation result")
 	}
-	if source.WorkspaceID != command.WorkspaceID || source.RunID != command.RunID || source.Transaction.DefinitionRevision != command.DefinitionRevision || source.EvidenceKind != runtimecontract.EvidenceKindValidation || (len(source.CoverageWorkItemIDs) != 0 && !slices.Contains(source.CoverageWorkItemIDs, command.Binding.CoverageWorkItemID)) {
+	expectedSourceRunID := command.RunID
+	if command.CarryoverSourceRunID != "" {
+		expectedSourceRunID = command.CarryoverSourceRunID
+	}
+	if source.WorkspaceID != command.WorkspaceID || source.RunID != expectedSourceRunID || source.Transaction.DefinitionRevision != command.DefinitionRevision || source.EvidenceKind != runtimecontract.EvidenceKindValidation || (len(source.CoverageWorkItemIDs) != 0 && !slices.Contains(source.CoverageWorkItemIDs, command.Binding.CoverageWorkItemID)) {
 		return runtimecontract.RuntimeCWIReconciliationObservation{}, common.ErrInvalidArgument
 	}
 	receipt, found, err := m.queryRuntimeOperationReceiptWithSource(ctx, source.WorkspaceID, source.RunID, source.DispatchID, source.OperationID, source.Execution, source)
@@ -185,6 +189,9 @@ func (m *Biz) queryRuntimeCWIReconciliation(ctx context.Context, command shellev
 		return runtimecontract.RuntimeCWIReconciliationObservation{}, err
 	}
 	if !found || runtimecontract.StableRuntimeOperationReceiptHash(receipt) != command.ValidationSourceReceiptHash {
+		if command.CarryoverSourceRunID != "" {
+			return unavailable("carryover_receipt_unavailable", "predecessor validation receipt is unavailable or mismatched")
+		}
 		return runtimecontract.RuntimeCWIReconciliationObservation{}, fmt.Errorf("%w: reconciliation source receipt mismatch", common.ErrConflict)
 	}
 	if receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted || receipt.Evidence.OwnerRevisionSet == nil || receipt.Evidence.ApplicabilityDependencies == nil {
