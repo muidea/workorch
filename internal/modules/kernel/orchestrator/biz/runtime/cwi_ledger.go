@@ -1666,8 +1666,31 @@ func reconcileCarryoverStateChangeOnReopen(facts *runtimecontract.RuntimeFacts, 
 			activeCarryover[row.ID] = struct{}{}
 		}
 	}
-	stillSatisfied := carryoverCoversStateChangeLedger(*facts, activeCarryover, false)
-	if stillSatisfied {
+	explicitSourceIDs := extractCarryoverStateChangeRefCWIIDs(facts.StateChange.EvidenceRefs)
+	if len(explicitSourceIDs) > 0 {
+		var survivingProven []common.CoverageWorkItemID
+		for _, id := range explicitSourceIDs {
+			if _, ok := activeCarryover[id]; ok {
+				survivingProven = append(survivingProven, id)
+			}
+		}
+		stillSatisfied := len(survivingProven) > 0 &&
+			(len(facts.StateChange.CoverageWorkItemIDs) == 0 || coverageIDsIntersect(facts.StateChange.CoverageWorkItemIDs, survivingProven))
+		if stillSatisfied {
+			filteredRefs := make([]string, 0, len(facts.StateChange.EvidenceRefs))
+			for _, ref := range facts.StateChange.EvidenceRefs {
+				if id, isExplicit := carryoverStateChangeRefCWIID(ref); isExplicit {
+					if _, active := activeCarryover[id]; !active {
+						continue
+					}
+				}
+				filteredRefs = append(filteredRefs, ref)
+			}
+			facts.StateChange.EvidenceRefs = filteredRefs
+			facts.StateChange = facts.StateChange.Normalized()
+			return
+		}
+	} else if carryoverCoversStateChangeLedger(*facts, activeCarryover, false) {
 		return
 	}
 	facts.StateChange.Satisfied = false

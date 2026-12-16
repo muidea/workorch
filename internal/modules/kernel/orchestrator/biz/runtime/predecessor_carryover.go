@@ -26,23 +26,25 @@ type RuntimePredecessorCarryoverCandidate struct {
 }
 
 type RuntimePredecessorCarryoverPlan struct {
-	PredecessorRunID                common.RunID
-	PredecessorStateRevision        uint64
-	PredecessorStateChangeSatisfied bool
-	Candidates                      []RuntimePredecessorCarryoverCandidate
-	SkippedItems                    []runtimecontract.RuntimePredecessorCarryoverSkippedItem
-	Request                         *runtimecontract.RuntimeCWIReconciliationRequest
+	PredecessorRunID                   common.RunID
+	PredecessorStateRevision           uint64
+	PredecessorStateChangeSatisfied    bool
+	PredecessorStateChangeSourceCWIIDs []common.CoverageWorkItemID
+	Candidates                         []RuntimePredecessorCarryoverCandidate
+	SkippedItems                       []runtimecontract.RuntimePredecessorCarryoverSkippedItem
+	Request                            *runtimecontract.RuntimeCWIReconciliationRequest
 }
 
 type RuntimePredecessorCarryoverObservation struct {
-	PredecessorRunID                common.RunID
-	PredecessorStateRevision        uint64
-	PredecessorStateChangeSatisfied bool
-	RequestID                       string
-	ReconciliationRequest           *runtimecontract.RuntimeCWIReconciliationRequest
-	ReconciliationBatch             *runtimecontract.RuntimeCWIReconciliationBatch
-	Candidates                      []RuntimePredecessorCarryoverCandidate
-	SkippedItems                    []runtimecontract.RuntimePredecessorCarryoverSkippedItem
+	PredecessorRunID                   common.RunID
+	PredecessorStateRevision           uint64
+	PredecessorStateChangeSatisfied    bool
+	PredecessorStateChangeSourceCWIIDs []common.CoverageWorkItemID
+	RequestID                          string
+	ReconciliationRequest              *runtimecontract.RuntimeCWIReconciliationRequest
+	ReconciliationBatch                *runtimecontract.RuntimeCWIReconciliationBatch
+	Candidates                         []RuntimePredecessorCarryoverCandidate
+	SkippedItems                       []runtimecontract.RuntimePredecessorCarryoverSkippedItem
 }
 
 // PlanRuntimePredecessorCarryover deterministically selects settled CWIs from
@@ -56,10 +58,12 @@ func PlanRuntimePredecessorCarryover(
 ) RuntimePredecessorCarryoverPlan {
 	predecessorFacts := predecessorAggregate.Facts.Normalized()
 	currentFacts := currentAggregate.Facts.Normalized()
+	stateChangeSourceCWIs := extractPredecessorStateChangeSourceCWIs(predecessorFacts)
 	plan := RuntimePredecessorCarryoverPlan{
-		PredecessorRunID:                predecessorFacts.RunID,
-		PredecessorStateRevision:        predecessorAggregate.StateRevision,
-		PredecessorStateChangeSatisfied: predecessorFacts.StateChange.Normalized().SatisfiesRequirement(),
+		PredecessorRunID:                   predecessorFacts.RunID,
+		PredecessorStateRevision:           predecessorAggregate.StateRevision,
+		PredecessorStateChangeSatisfied:    predecessorFacts.StateChange.Normalized().SatisfiesRequirement() || len(stateChangeSourceCWIs) > 0,
+		PredecessorStateChangeSourceCWIIDs: stateChangeSourceCWIs,
 	}
 	skipAll := func(code, reason string) RuntimePredecessorCarryoverPlan {
 		for _, row := range currentFacts.Coverage {
@@ -483,14 +487,40 @@ func (c *authorityComponent) commitPredecessorCarryover(
 		}
 		installed.ReconciliationContract = contract
 
-		if installed.StateChange.Required && !installed.StateChange.Satisfied && obs.PredecessorStateChangeSatisfied &&
-			carryoverSatisfiesStateChangeLedger(installed, admitted, len(openFocuses) == 0) {
-			installed.StateChange.Satisfied = true
-			if obs.RequestID != "" {
-				installed.StateChange.EvidenceRefs = append(installed.StateChange.EvidenceRefs, "carryover/"+obs.RequestID)
+		if installed.StateChange.Required && !installed.StateChange.Satisfied && obs.PredecessorStateChangeSatisfied {
+			if len(obs.PredecessorStateChangeSourceCWIIDs) > 0 {
+				sourceSet := make(map[common.CoverageWorkItemID]struct{}, len(obs.PredecessorStateChangeSourceCWIIDs))
+				for _, id := range obs.PredecessorStateChangeSourceCWIIDs {
+					sourceSet[id] = struct{}{}
+				}
+				proven := make([]common.CoverageWorkItemID, 0, len(sourceSet))
+				for _, row := range installed.Coverage {
+					if _, isSource := sourceSet[row.ID]; !isSource {
+						continue
+					}
+					if _, isAdmitted := admitted[row.ID]; !isAdmitted {
+						continue
+					}
+					proven = append(proven, row.ID)
+				}
+				if len(proven) > 0 && (len(installed.StateChange.CoverageWorkItemIDs) == 0 || coverageIDsIntersect(installed.StateChange.CoverageWorkItemIDs, proven)) {
+					installed.StateChange.Satisfied = true
+					if reqID := strings.TrimSpace(obs.RequestID); reqID != "" {
+						for _, id := range proven {
+							installed.StateChange.EvidenceRefs = append(installed.StateChange.EvidenceRefs, fmt.Sprintf("carryover/%s/cwi/%s", reqID, id))
+						}
+					}
+					installed.StateChange.LastEvidenceRevision = fmt.Sprintf("carryover/rev/%d", nextRevision)
+					installed.StateChange = installed.StateChange.Normalized()
+				}
+			} else if carryoverSatisfiesStateChangeLedger(installed, admitted, len(openFocuses) == 0) {
+				installed.StateChange.Satisfied = true
+				if reqID := strings.TrimSpace(obs.RequestID); reqID != "" {
+					installed.StateChange.EvidenceRefs = append(installed.StateChange.EvidenceRefs, "carryover/"+reqID)
+				}
+				installed.StateChange.LastEvidenceRevision = fmt.Sprintf("carryover/rev/%d", nextRevision)
+				installed.StateChange = installed.StateChange.Normalized()
 			}
-			installed.StateChange.LastEvidenceRevision = fmt.Sprintf("carryover/rev/%d", nextRevision)
-			installed.StateChange = installed.StateChange.Normalized()
 		}
 		aggregate.Facts = installed
 	}
@@ -572,6 +602,91 @@ func carryoverCoversStateChangeLedger(
 		}
 	}
 	return true
+}
+
+func extractPredecessorStateChangeSourceCWIs(predecessorFacts runtimecontract.RuntimeFacts) []common.CoverageWorkItemID {
+	seen := make(map[common.CoverageWorkItemID]struct{})
+	var out []common.CoverageWorkItemID
+	addID := func(id common.CoverageWorkItemID) {
+		id = common.CoverageWorkItemID(strings.TrimSpace(string(id)))
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+
+	acceptedByID := make(map[string]runtimecontract.EvidenceFact, len(predecessorFacts.Evidence.Accepted))
+	for _, ev := range predecessorFacts.Evidence.Accepted {
+		if ev.Kind != runtimecontract.EvidenceKindStateChange {
+			continue
+		}
+		evID := strings.TrimSpace(string(ev.ID))
+		if evID != "" {
+			acceptedByID[evID] = ev
+		}
+	}
+	for _, ref := range predecessorFacts.StateChange.EvidenceRefs {
+		trimmed := strings.TrimSpace(ref)
+		if ev, ok := acceptedByID[trimmed]; ok {
+			for _, id := range ev.CoverageWorkItemIDs {
+				addID(id)
+			}
+		}
+	}
+	for _, id := range extractCarryoverStateChangeRefCWIIDs(predecessorFacts.StateChange.EvidenceRefs) {
+		addID(id)
+	}
+
+	predByID := runtimeCoverageByID(predecessorFacts.Coverage)
+	for _, id := range requiredStateChangeCWIIDs(predecessorFacts) {
+		row, ok := predByID[id]
+		if !ok || row.PredecessorCarryover == nil || !row.PredecessorCarryover.Active || len(row.PredecessorCarryover.ExpectedFileDigests) == 0 {
+			continue
+		}
+		addID(row.ID)
+	}
+	return out
+}
+
+func carryoverStateChangeRefCWIID(ref string) (common.CoverageWorkItemID, bool) {
+	trimmed := strings.TrimSpace(ref)
+	if !strings.HasPrefix(trimmed, "carryover/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(trimmed, "carryover/")
+	idx := strings.LastIndex(rest, "/cwi/")
+	if idx <= 0 {
+		return "", false
+	}
+	cwiID := strings.TrimSpace(rest[idx+len("/cwi/"):])
+	if cwiID == "" {
+		return "", false
+	}
+	return common.CoverageWorkItemID(cwiID), true
+}
+
+func extractCarryoverStateChangeRefCWIIDs(refs []string) []common.CoverageWorkItemID {
+	if len(refs) == 0 {
+		return nil
+	}
+	seen := make(map[common.CoverageWorkItemID]struct{}, len(refs))
+	var out []common.CoverageWorkItemID
+	for _, ref := range refs {
+		id, ok := carryoverStateChangeRefCWIID(ref)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 func requiredStateChangeCWIIDs(facts runtimecontract.RuntimeFacts) []common.CoverageWorkItemID {

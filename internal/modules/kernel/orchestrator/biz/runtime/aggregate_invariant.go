@@ -397,9 +397,10 @@ func validateRuntimeSemanticBindingPurposeCoverageRefs(a RuntimeAggregate, purpo
 		if item.CurrentBindingRef == nil {
 			continue
 		}
-		if item.PredecessorCarryover != nil && item.PredecessorCarryover.Active &&
+		settledCarryover := item.PredecessorCarryover != nil && item.PredecessorCarryover.Active &&
 			item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled &&
-			item.State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
+			item.State == runtimecontract.RuntimeCoverageItemStateSatisfied
+		if (settledCarryover || isActiveCarryoverHistoricalBehaviorItem(item)) &&
 			a.PredecessorCarryover != nil &&
 			a.PredecessorCarryover.Phase == runtimecontract.RuntimePredecessorCarryoverPhaseCompleted {
 			continue

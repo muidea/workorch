@@ -440,4 +440,21 @@ func TestRuntimePredecessorCarryoverHistoricalHandoffAcceptanceAndCloseout(t *te
 	if proof.BehaviorDispatchID != CarryoverHistoricalBehaviorDispatchID(*carryProof) {
 		t.Fatalf("BehaviorDispatchID = %q, want %q", proof.BehaviorDispatchID, CarryoverHistoricalBehaviorDispatchID(*carryProof))
 	}
+
+	// Active carryover cannot also carry in-run HistoricalBehavior.
+	withActiveBehavior := record.Clone()
+	origBehaviorCopy := *origBehavior
+	withActiveBehavior.Facts.Coverage[0].HistoricalBehavior = &origBehaviorCopy
+	if err := validateRuntimePredecessorCarryoverState(withActiveBehavior.PredecessorCarryover, withActiveBehavior.Facts); err == nil {
+		t.Fatal("expected active carryover combined with HistoricalBehavior to fail validation")
+	}
+
+	// Retired carryover (Active=false after drift reopen) may re-execute fresh and record HistoricalBehavior.
+	reexecuted := record.Clone()
+	reexecuted.Facts.Coverage[0].PredecessorCarryover.Active = false
+	reexecuted.Facts.Coverage[0].HistoricalBehavior = &origBehaviorCopy
+	reexecuted.CompletedDispatches = sources.Completed
+	if err := validateRuntimePredecessorCarryoverState(reexecuted.PredecessorCarryover, reexecuted.Facts); err != nil {
+		t.Fatalf("expected retired carryover (Active=false) with fresh HistoricalBehavior to pass validation: %v", err)
+	}
 }

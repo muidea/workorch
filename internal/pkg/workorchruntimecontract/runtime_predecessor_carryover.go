@@ -532,8 +532,8 @@ func validateRuntimePredecessorCarryoverState(ledger *RuntimePredecessorCarryove
 			proof.VerifiedAtStateRevision != norm.VerifiedAtStateRevision {
 			return fmt.Errorf("coverage item %q predecessor carryover does not match Run ledger", row.ID)
 		}
-		if row.HistoricalBehavior != nil {
-			return fmt.Errorf("coverage item %q cannot combine historical behavior with predecessor carryover", row.ID)
+		if proof.Active && row.HistoricalBehavior != nil {
+			return fmt.Errorf("coverage item %q cannot combine active predecessor carryover with historical behavior", row.ID)
 		}
 		if proof.HistoricalAcceptance != nil {
 			if err := proof.HistoricalAcceptance.Validate(row.ID); err != nil {

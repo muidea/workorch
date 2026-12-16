@@ -1043,3 +1043,146 @@ func TestEvaluateRuntimePredecessorCarryoverWalksPastZeroProgressFailureAndRecon
 		t.Fatalf("expected spec-mismatch zero-progress predecessor to block walk, got %+v", blockedEval.PredecessorCarryover)
 	}
 }
+
+func TestEvaluateRuntimePredecessorCarryoverHistoricalHandoffSM3AndTerminalCloseout(t *testing.T) {
+	ctx := context.Background()
+	const (
+		wsID      = common.WorkspaceID("ws-carryover-hist-sm3")
+		predRunID = common.RunID("run-origin-hist-sm3-1")
+		succRunID = common.RunID("run-restart-hist-sm3-2")
+	)
+	bootstrap := validationInputAdditionMainlineBootstrap()
+	bootstrap.Definition.Revision = "def-carryover-hist-sm3"
+	bootstrap = runtimeTestWithHistoricalPurposeMapping(t, bootstrap, "cwi-1", "cwi-2")
+	h := newCarryoverIntegrationHarness(t, wsID, predRunID, bootstrap)
+
+	// Interrupt predecessor run after cwi-1 completes its Open/Bound historical behavior
+	// and focus advances to consumer cwi-2.
+	predCtx, cancelPred := context.WithCancel(ctx)
+	seedLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
+	if err := seedLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+		if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+			resp, err := validationInputAdditionMainlineSemanticResult(command)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			result.Set(resp, nil)
+			return
+		}
+		if len(command.Decision.Focus.CoverageWorkItemIDs) == 1 &&
+			command.Decision.Focus.CoverageWorkItemIDs[0] == "cwi-2" {
+			cancelPred()
+			result.Set(nil, cd.NewError(cd.Unexpected, "predecessor interrupted before cwi-2 completion"))
+			return
+		}
+		result.Set(scriptedCarryoverCandidateResponse(t, command), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _ = h.biz.driveRuntime(predCtx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: predRunID})
+	seedLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+	terminatedPred, err := runtimeTestControllerRequestTermination(
+		h.biz.runtimeController, ctx, wsID, predRunID,
+		runtimecontract.RuntimeTerminationCancelled, "blocks/run", "operator cancelled after cwi-1 behavior",
+	)
+	if err != nil {
+		t.Fatalf("terminate partial historical predecessor run: %v", err)
+	}
+	if err := h.biz.deliverRuntimeTerminal(ctx, terminatedPred); err != nil {
+		t.Fatalf("deliver partial historical predecessor terminal: %v", err)
+	}
+	persistedPred, err := h.runs.GetByWorkspaceID(ctx, wsID, predRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	predAgg, err := h.biz.loadRuntime(ctx, wsID, predRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := predAgg.Facts.Coverage[0]; row.ID != "cwi-1" ||
+		row.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+		row.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound ||
+		row.HistoricalBehavior == nil {
+		t.Fatalf("expected predecessor cwi-1 in Open/Bound HistoricalBehavior state, got %+v", row)
+	}
+	if !predAgg.Facts.StateChange.Satisfied {
+		t.Fatalf("expected predecessor StateChange.Satisfied=true, got %+v", predAgg.Facts.StateChange)
+	}
+
+	var plannedCoverage [][]common.CoverageWorkItemID
+	restartLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
+	if err := restartLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+		if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+			var ids []common.CoverageWorkItemID
+			for _, item := range command.SemanticManifest.CoverageItems {
+				ids = append(ids, item.ID)
+			}
+			plannedCoverage = append(plannedCoverage, ids)
+			resp, err := validationInputAdditionMainlineSemanticResult(command)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			result.Set(resp, nil)
+			return
+		}
+		if len(command.Decision.Focus.CoverageWorkItemIDs) != 1 || command.Decision.Focus.CoverageWorkItemIDs[0] != "cwi-2" {
+			t.Errorf("unexpected LLM execution call for non-cwi-2 focus: %+v", command.Decision.Focus.CoverageWorkItemIDs)
+			result.Set(nil, cd.NewError(cd.Unexpected, "unexpected focus"))
+			return
+		}
+		result.Set(scriptedCarryoverCandidateResponse(t, command), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { restartLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+	h.createSuccessorRun(t, ctx, wsID, predRunID, succRunID, persistedPred.TerminalResultID, bootstrap)
+	succRes, err := h.biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: succRunID})
+	if err != nil || succRes.State != runtimecontract.ConvergenceStateComplete {
+		t.Fatalf("historical handoff carryover successor driveRuntime = state=%s err=%v", succRes.State, err)
+	}
+	updated, err := h.biz.loadRuntime(ctx, wsID, succRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.PredecessorCarryover == nil ||
+		!reflect.DeepEqual(updated.PredecessorCarryover.AdmittedCoverageWorkItemIDs, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("admitted = %+v, want [cwi-1]", updated.PredecessorCarryover)
+	}
+	if len(plannedCoverage) == 0 {
+		t.Fatal("expected SM-3 semantic planning for cwi-2 after Open/Bound historical carryover")
+	}
+	for _, ids := range plannedCoverage {
+		if !reflect.DeepEqual(ids, []common.CoverageWorkItemID{"cwi-2"}) {
+			t.Fatalf("semantic planning included unexpected CWIs: %v (want only [cwi-2])", ids)
+		}
+	}
+	if !updated.Facts.StateChange.Satisfied {
+		t.Fatalf("expected carryover StateChange.Satisfied=true through completion, got %+v", updated.Facts.StateChange)
+	}
+	row1 := updated.Facts.Coverage[0]
+	if row1.ID != "cwi-1" || row1.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+		row1.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled ||
+		row1.PredecessorCarryover == nil || !row1.PredecessorCarryover.Active ||
+		len(row1.HistoricalAcceptanceProofs) != 1 {
+		t.Fatalf("expected cwi-1 settled via consumer cwi-2 acceptance with active carryover, got %+v", row1)
+	}
+	if err := h.biz.deliverRuntimeTerminal(ctx, updated); err != nil {
+		t.Fatalf("historical handoff carryover successor deliverRuntimeTerminal: %v", err)
+	}
+	results, err := h.results.ListByRun(ctx, succRunID)
+	if err != nil || len(results) != 1 || results[0].RuntimeCloseout == nil {
+		t.Fatalf("unexpected persisted result: %+v err=%v", results, err)
+	}
+	if err := results[0].RuntimeCloseout.Validate(); err != nil {
+		t.Fatalf("RuntimeCloseout.Validate failed: %v", err)
+	}
+	if len(results[0].RuntimeCloseout.SatisfiedCoverageWorkItemIDs) != 2 {
+		t.Fatalf("expected 2 satisfied CWIs on closeout, got %v", results[0].RuntimeCloseout.SatisfiedCoverageWorkItemIDs)
+	}
+}

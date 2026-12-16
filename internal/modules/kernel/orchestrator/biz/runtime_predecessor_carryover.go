@@ -34,11 +34,12 @@ func (m *Biz) evaluateRuntimePredecessorCarryover(ctx context.Context, currentRu
 
 	plan := runtime.PlanRuntimePredecessorCarryover(predecessorRun, currentRun, predecessorAggregate, aggregate)
 	obs := runtime.RuntimePredecessorCarryoverObservation{
-		PredecessorRunID:                plan.PredecessorRunID,
-		PredecessorStateRevision:        plan.PredecessorStateRevision,
-		PredecessorStateChangeSatisfied: plan.PredecessorStateChangeSatisfied,
-		Candidates:                      plan.Candidates,
-		SkippedItems:                    plan.SkippedItems,
+		PredecessorRunID:                   plan.PredecessorRunID,
+		PredecessorStateRevision:           plan.PredecessorStateRevision,
+		PredecessorStateChangeSatisfied:    plan.PredecessorStateChangeSatisfied,
+		PredecessorStateChangeSourceCWIIDs: plan.PredecessorStateChangeSourceCWIIDs,
+		Candidates:                         plan.Candidates,
+		SkippedItems:                       plan.SkippedItems,
 	}
 	if obs.PredecessorRunID == "" {
 		obs.PredecessorRunID = currentRun.Lineage.PredecessorRunID

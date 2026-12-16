@@ -310,11 +310,12 @@ func runCarryoverCommitWithMockOwners(
 	}
 	plan := PlanRuntimePredecessorCarryover(predRun, currRun, predAgg, currAgg)
 	obs := RuntimePredecessorCarryoverObservation{
-		PredecessorRunID:                plan.PredecessorRunID,
-		PredecessorStateRevision:        plan.PredecessorStateRevision,
-		PredecessorStateChangeSatisfied: plan.PredecessorStateChangeSatisfied,
-		Candidates:                      plan.Candidates,
-		SkippedItems:                    plan.SkippedItems,
+		PredecessorRunID:                   plan.PredecessorRunID,
+		PredecessorStateRevision:           plan.PredecessorStateRevision,
+		PredecessorStateChangeSatisfied:    plan.PredecessorStateChangeSatisfied,
+		PredecessorStateChangeSourceCWIIDs: plan.PredecessorStateChangeSourceCWIIDs,
+		Candidates:                         plan.Candidates,
+		SkippedItems:                       plan.SkippedItems,
 	}
 	if obs.PredecessorRunID == "" {
 		obs.PredecessorRunID = predRun.ID
@@ -1153,6 +1154,618 @@ func TestRuntimePredecessorCarryoverMatrix(t *testing.T) {
 			if len(cf.CoverageWorkItemIDs) == 1 && cf.CoverageWorkItemIDs[0] == "history" {
 				t.Fatalf("reopened history must move out of CompletedFocuses: %+v", cf)
 			}
+		}
+
+		// Sub-case D1: active Open/Bound carryover historical item passes semantic binding purpose lineage
+		// when SM-3 seals a new manifest for the next open focus ("current") without listing "history" in ProofObligations.
+		d1Agg := scAgg.CloneRaw()
+		d1Agg.Facts.Capabilities.ValidationKinds = append(d1Agg.Facts.Capabilities.ValidationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession)
+		shellCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID:   "semantic-shell-d1",
+			OwnerModuleID:    runtimecontract.RuntimeModuleShell,
+			OperationKinds:   []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			TargetRefs:       []string{"file_current.go"},
+			ObservedRevision: "shell-rev-1",
+			ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{
+				{ID: "recipe-cwi-1", Command: "true"},
+				{ID: "recipe-cwi-2", Command: "true"},
+				{ID: "recipe-current", Command: "true"},
+			},
+		}
+		shellCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(shellCatalog)
+		fileCatalogD1 := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID:   "semantic-file-d1",
+			OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+			OperationKinds:   []string{"patch/apply", runtimecontract.StepKindFileWrite},
+			TargetRefs:       []string{"file_history.go", "file_current.go"},
+			ObservedRevision: "file-rev-1",
+		}
+		fileCatalogD1.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalogD1)
+		d1Agg.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalogD1, shellCatalog}
+		for _, cat := range d1Agg.Facts.Resources.OperationAdmissibilities {
+			pr := runtimecontract.RuntimePrerequisite{
+				ID:                   cat.PrerequisiteID,
+				Kind:                 runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID:        cat.OwnerModuleID,
+				RequiredCapabilities: append([]string(nil), cat.OperationKinds...),
+			}
+			obs := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: pr.ID,
+				Kind:           pr.Kind,
+				OwnerModuleID:  pr.OwnerModuleID,
+				ContentHash:    cat.SnapshotID,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+					Domain:        runtimecontract.RuntimeResourceOwnerCatalog,
+					OwnerModuleID: cat.OwnerModuleID,
+					SubjectRef:    "test_catalog",
+					Revision:      cat.ObservedRevision,
+				}},
+			}
+			obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+			d1Agg.Facts.Prerequisites.Satisfied = append(d1Agg.Facts.Prerequisites.Satisfied, pr)
+			d1Agg.Facts.Resources.PrerequisiteObservations = append(d1Agg.Facts.Resources.PrerequisiteObservations, obs)
+		}
+		currFocusManifest, err := runtimecontract.CompileRuntimeSemanticPlanManifestForCoverage(
+			d1Agg.Facts.WorkspaceID,
+			d1Agg.Facts.RunID,
+			d1Agg.Definition,
+			d1Agg.Facts.DefinitionSeed,
+			d1Agg.Facts.DefinitionFocuses,
+			d1Agg.Facts.Activation.ExecutionContract,
+			d1Agg.Facts.Resources.OperationAdmissibilities,
+			[]common.CoverageWorkItemID{"current"},
+		)
+		if err != nil {
+			t.Fatalf("D1: CompileRuntimeSemanticPlanManifestForCoverage failed: %v", err)
+		}
+		d1Agg.SemanticPlanning.Phase = runtimecontract.RuntimeSemanticPlanningOrderRequestOpen
+		d1Agg.SemanticPlanning.Manifest = &currFocusManifest
+		d1Agg.SemanticPlanning.LogicalRequestID = "semantic-order-req-d1"
+		d1Agg.SemanticPlanning.StablePrefixHash = carryoverSHA256Hex("prefix-d1")
+		if err := validateRuntimeSemanticBindingPurposeInvariant(d1Agg); err != nil {
+			t.Fatalf("D1: active Open/Bound carryover historical item failed semantic binding purpose invariant: %v", err)
+		}
+		if err := d1Agg.Validate(); err != nil {
+			t.Fatalf("D1: active Open/Bound carryover historical item failed Aggregate.Validate() after SM-3 manifest seal: %v", err)
+		}
+		// Negative D1 check: a non-carryover Open/Bound item with a foreign SemanticManifestHash must still fail.
+		foreignD1 := d1Agg.CloneRaw()
+		for i := range foreignD1.Facts.Coverage {
+			if foreignD1.Facts.Coverage[i].ID == "history" {
+				foreignD1.Facts.Coverage[i].PredecessorCarryover = nil
+				foreignD1.Facts.Coverage[i].BindingLineage = nil
+			}
+		}
+		foreignD1.PredecessorCarryover.AdmittedCoverageWorkItemIDs = []common.CoverageWorkItemID{"cwi-1", "cwi-2"}
+		if err := validateRuntimeSemanticBindingPurposeInvariant(foreignD1); err == nil {
+			t.Fatal("expected non-carryover Open/Bound item with foreign manifest hash to fail semantic binding purpose validation")
+		}
+		if err := foreignD1.Validate(); err == nil {
+			t.Fatal("expected non-carryover Open/Bound item with foreign manifest hash to fail aggregate validation")
+		}
+
+		// Sub-case D2: multi-state_change focus workspace (history=state_change executed, vcs_snapshot=state_change unexecuted,
+		// StateChange.CoverageWorkItemIDs contains all CWIs): carryover satisfies StateChange via exact provenance,
+		// chains run-1 -> run-2 -> run-3, recovers run-018(Satisfied=false, active history carryover) -> run-019,
+		// preserves StateChange on unrelated reopen, and revokes StateChange when history is reopened.
+		multiSCCWIs := []common.CoverageWorkItemID{"cwi-1", "history", "current", "vcs_snapshot"}
+		multiPred := testCarryoverAggregateFixture(t, "run-sc-1", "op-v1", multiSCCWIs, nil, nil, false)
+		settlePredecessorCarryoverSourceCWI(&multiPred, "cwi-1", carryoverSHA256Hex("file-1"))
+		multiInvSources := []runtimecontract.RuntimeDefinitionSource{{
+			CandidateItemRef: "goal", ItemRef: "goal-formal", SourceScope: "goal", SourceID: "goal", Text: multiPred.Definition.GoalDefinition,
+		}}
+		multiInv := runtimecontract.RuntimeSourceObligationInventory{
+			SchemaVersion:      runtimecontract.RuntimeSourceObligationInventorySchemaCurrent,
+			CandidateHash:      "candidate-hash-multi",
+			SpecificationHash:  "specification-hash-multi",
+			DefinitionRevision: multiPred.Facts.DefinitionRevision,
+			StartupInputHash:   multiPred.Definition.StartupInputHash,
+			EvidencePurposeMappings: []runtimecontract.RuntimeEvidencePurposeMapping{{
+				ContractRef:       runtimecontract.RuntimeCrossCWIEvidencePurpose,
+				HistoricalItemRef: "history",
+				AcceptanceItemRef: "current",
+			}},
+			Resources: []runtimecontract.RuntimeSourceResource{{ID: "input", Ref: "input-ref", SnapshotHash: "input-hash", Required: true, Available: true}},
+		}
+		for _, item := range multiPred.Facts.DefinitionSeed.CoverageItems {
+			candRef := string(item.ID)
+			multiInvSources = append(multiInvSources, runtimecontract.RuntimeDefinitionSource{
+				CandidateItemRef: candRef,
+				ItemRef:          candRef + "-formal",
+				SourceScope:      item.SourceScope,
+				SourceID:         item.SourceID,
+				Text:             item.TargetText,
+			})
+			reqID := "sreq-" + candRef
+			obID := "sobl-" + candRef
+			multiInv.Requirements = append(multiInv.Requirements, runtimecontract.RuntimeSourceRequirement{
+				ID:             reqID,
+				DimensionID:    "dim-1",
+				Required:       true,
+				SourceKind:     "USER_EXPLICIT",
+				SourceItemRefs: []string{candRef},
+				ResourceIDs:    []string{"input"},
+				Text:           item.TargetText,
+			})
+			multiInv.Obligations = append(multiInv.Obligations, runtimecontract.RuntimeSourceObligation{
+				ID:            obID,
+				RequirementID: reqID,
+				DoDItemRefs:   []string{candRef},
+				Text:          item.TargetText,
+			})
+			multiInv.Verifications = append(multiInv.Verifications, runtimecontract.RuntimeSourceVerification{
+				ID:                    "verify-" + candRef,
+				ObligationID:          obID,
+				Declaration:           "check-" + candRef,
+				ProfileID:             "profile-1",
+				EvidenceRequirementID: item.SourceID,
+				Scope:                 item.SourceScope,
+			})
+		}
+		multiInv.Sources = multiInvSources
+		multiInv = multiInv.WithHash()
+		multiCompiled, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(multiInv, multiPred.Facts.DefinitionSeed.CoverageItems)
+		if err != nil {
+			t.Fatalf("CompileRuntimeEvidencePurposeMappingCoverage(multi): %v", err)
+		}
+		for i := range multiCompiled {
+			multiCompiled[i].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(multiInv, multiCompiled[i])
+			if err != nil {
+				t.Fatalf("CompileRuntimeSourceObligationChecks(multi %s): %v", multiCompiled[i].ID, err)
+			}
+		}
+		multiPred.Definition.SourceObligations = &multiInv
+		multiPred.Facts.DefinitionSeed.SourceObligations = &multiInv
+		multiPred.Facts.DefinitionSeed.CoverageItems = multiCompiled
+		multiPred.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(multiPred.Facts.DefinitionSeed)
+		multiPred.SemanticPlanning.DefinitionSeedHash = multiPred.Facts.DefinitionSeed.Hash
+		var multiReqs []runtimecontract.RuntimeProfileEvidenceRequirement
+		multiByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeCoverageItem, len(multiCompiled))
+		for _, item := range multiCompiled {
+			multiByID[item.ID] = item
+		}
+		multiHistSrc := *multiByID["history"].HistoricalAcceptance
+		configureMultiFocuses := func(facts *runtimecontract.RuntimeFacts, buildReqs bool) {
+			upd := func(f *runtimecontract.CoverageFocus) {
+				if len(f.CoverageWorkItemIDs) != 1 {
+					return
+				}
+				id := f.CoverageWorkItemIDs[0]
+				item := multiByID[id]
+				if id == "history" {
+					f.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+					f.AcceptedStepKinds = []string{runtimecontract.StepKindFileWrite}
+					if buildReqs {
+						multiReqs = append(multiReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+							ID: item.SourceID, Scope: item.SourceScope,
+							RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+							AcceptedStepKinds:     []string{runtimecontract.StepKindFileWrite},
+						})
+					}
+				} else if id == "vcs_snapshot" {
+					f.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation}
+					f.AcceptedStepKinds = []string{runtimecontract.StepKindFileWrite, runtimecontract.RuntimeBlockKindManagedValidationSession}
+					f.ValidationRecipeID = "recipe-" + string(id)
+					if buildReqs {
+						multiReqs = append(multiReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+							ID: item.SourceID, Scope: item.SourceScope,
+							RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation},
+							AcceptedStepKinds:     []string{runtimecontract.StepKindFileWrite, runtimecontract.RuntimeBlockKindManagedValidationSession},
+							ValidationRecipeID:    "recipe-" + string(id),
+						})
+					}
+				} else {
+					f.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+					f.AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+					f.ValidationRecipeID = "recipe-" + string(id)
+					if buildReqs {
+						multiReqs = append(multiReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+							ID: item.SourceID, Scope: item.SourceScope,
+							RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+							AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+							ValidationRecipeID:    "recipe-" + string(id),
+						})
+					}
+				}
+			}
+			upd(&facts.Focus)
+			for i := range facts.RemainingFocuses {
+				upd(&facts.RemainingFocuses[i])
+			}
+			for i := range facts.CompletedFocuses {
+				upd(&facts.CompletedFocuses[i])
+			}
+			for i := range facts.DefinitionFocuses {
+				id := facts.DefinitionFocuses[i].CoverageWorkItemIDs[0]
+				if id == "history" {
+					facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+					facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.StepKindFileWrite}
+					facts.DefinitionFocuses[i].ValidationRecipeID = ""
+				} else if id == "vcs_snapshot" {
+					facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation}
+					facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.StepKindFileWrite, runtimecontract.RuntimeBlockKindManagedValidationSession}
+					facts.DefinitionFocuses[i].ValidationRecipeID = "recipe-" + string(id)
+				} else {
+					facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+					facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+					facts.DefinitionFocuses[i].ValidationRecipeID = "recipe-" + string(id)
+				}
+			}
+		}
+		configureMultiFocuses(&multiPred.Facts, true)
+		multiProfiles := []runtimecontract.RuntimeProfileContract{{ID: "profile-1", EvidenceRequirements: multiReqs}}
+		multiPred.Facts.Activation.ExecutionContract.ProfileContracts = multiProfiles
+		// Complete history on multiPred (keeping vcs_snapshot + current open).
+		var multiHistFocus runtimecontract.CoverageFocus
+		var multiRem []runtimecontract.CoverageFocus
+		for _, f := range append([]runtimecontract.CoverageFocus{multiPred.Facts.Focus}, multiPred.Facts.RemainingFocuses...) {
+			f = f.Normalized()
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				multiHistFocus = f
+			} else {
+				multiRem = append(multiRem, f)
+			}
+		}
+		multiHistFocus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{{
+			ID:                   "binding-sc-history",
+			FocusID:              multiHistFocus.ID,
+			CoverageWorkItemID:   "history",
+			DefinitionRevision:   multiPred.Facts.DefinitionRevision,
+			HistoricalAcceptance: &multiHistSrc,
+			Proofs: []runtimecontract.CoverageEvidenceProof{{
+				EvidenceKind:          runtimecontract.EvidenceKindStateChange,
+				RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+				AllowedOperationKinds: []string{runtimecontract.StepKindFileWrite},
+			}},
+			TargetRefs:     []string{"file_history.go"},
+			DeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(multiByID["history"].SourceScope, multiByID["history"].SourceID),
+		}}
+		multiHistFocus.CoverageEvidenceBindings[0].Hash = runtimecontract.StableCoverageEvidenceBindingHash(multiHistFocus.CoverageEvidenceBindings[0])
+		multiHistRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(multiHistFocus.CoverageEvidenceBindings[0], carryoverSHA256Hex("manifest"))
+		for i := range multiPred.Facts.Coverage {
+			if multiPred.Facts.Coverage[i].ID == "history" {
+				multiPred.Facts.Coverage[i].State = runtimecontract.RuntimeCoverageItemStateOpen
+				multiPred.Facts.Coverage[i].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+				multiPred.Facts.Coverage[i].FocusID = multiHistFocus.ID
+				multiPred.Facts.Coverage[i].CurrentBindingRef = &multiHistRef
+				multiPred.Facts.Coverage[i].BindingLineage = []runtimecontract.RuntimeCWIBindingRef{multiHistRef}
+				multiPred.Facts.Coverage[i].HistoricalBehavior = &runtimecontract.RuntimeHistoricalBehaviorCompletion{
+					Source:       multiHistSrc,
+					BindingRef:   multiHistRef,
+					DispatchID:   "dispatch-history",
+					EvidenceRefs: []string{"ev-multi-history-1"},
+				}
+			}
+		}
+		multiPred.Facts.CompletedFocuses = append(multiPred.Facts.CompletedFocuses, multiHistFocus.Normalized())
+		multiPred.Facts.Focus = multiRem[0]
+		multiPred.Facts.RemainingFocuses = multiRem[1:]
+		multiPred.Facts.Evidence.Accepted = append(multiPred.Facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+			ID:                  "ev-multi-history-1",
+			Kind:                runtimecontract.EvidenceKindStateChange,
+			DispatchID:          "dispatch-history",
+			FocusID:             multiHistFocus.ID,
+			BindingRefs:         []string{multiHistFocus.CoverageEvidenceBindings[0].ID},
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"history"},
+			OwnerRevisionSet: &runtimecontract.RuntimeOwnerRevisionSet{
+				DefinitionRevision: multiPred.Facts.DefinitionRevision,
+				Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+					OwnerKind:       "capability",
+					OwnerInstanceID: runtimecontract.RuntimeModuleFile + "/ws-1",
+					ResourceKind:    string(runtimecontract.RuntimeResourceWorkspaceTarget),
+					ResourceID:      "file_history.go",
+					Revision:        carryoverSHA256Hex("history-file"),
+				}},
+			},
+		})
+		multiPred.Facts.StateChange = runtimecontract.RuntimeStateChangeLedger{
+			Required:            true,
+			Satisfied:           true,
+			CoverageWorkItemIDs: multiSCCWIs,
+			EvidenceRefs:        []string{"ev-multi-history-1"},
+		}
+		makeMultiCurr := func(runID common.RunID) RuntimeAggregate {
+			agg := testCarryoverAggregateFixture(t, runID, "op-v1", multiSCCWIs, nil, nil, false)
+			agg.Definition.SourceObligations = &multiInv
+			agg.Facts.DefinitionSeed.SourceObligations = &multiInv
+			agg.Facts.DefinitionSeed.CoverageItems = multiCompiled
+			agg.Facts.DefinitionSeed.Hash = multiPred.Facts.DefinitionSeed.Hash
+			agg.SemanticPlanning.DefinitionSeedHash = multiPred.Facts.DefinitionSeed.Hash
+			configureMultiFocuses(&agg.Facts, false)
+			agg.Facts.Activation.ExecutionContract.ProfileContracts = multiProfiles
+			agg.Facts.StateChange = runtimecontract.RuntimeStateChangeLedger{
+				Required:            true,
+				CoverageWorkItemIDs: multiSCCWIs,
+			}
+			return agg
+		}
+		_, multiRes2, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-sc-1", "", &multiPred), testCarryoverRunRecord("run-sc-2", "run-sc-1", nil), multiPred, makeMultiCurr("run-sc-2"), nil)
+		multiAgg2 := multiRes2.Aggregate
+		if !multiAgg2.Facts.StateChange.Satisfied || len(extractCarryoverStateChangeRefCWIIDs(multiAgg2.Facts.StateChange.EvidenceRefs)) != 1 || extractCarryoverStateChangeRefCWIIDs(multiAgg2.Facts.StateChange.EvidenceRefs)[0] != "history" {
+			t.Fatalf("D2: expected partial multi-state_change carryover to satisfy StateChange with explicit history ref, got %+v", multiAgg2.Facts.StateChange)
+		}
+		// Chained run-sc-2 -> run-sc-3 preserves StateChange.Satisfied with trailing vcs_snapshot still open.
+		_, multiRes3, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-sc-2", "run-sc-1", &multiAgg2), testCarryoverRunRecord("run-sc-3", "run-sc-2", nil), multiAgg2, makeMultiCurr("run-sc-3"), nil)
+		if !multiRes3.Aggregate.Facts.StateChange.Satisfied || len(extractCarryoverStateChangeRefCWIIDs(multiRes3.Aggregate.Facts.StateChange.EvidenceRefs)) != 1 {
+			t.Fatalf("D2: expected chained multi-state_change carryover run-sc-2 -> run-sc-3 to keep StateChange.Satisfied: %+v", multiRes3.Aggregate.Facts.StateChange)
+		}
+		// run-018 -> run-019 recovery: predecessor has StateChange.Satisfied=false, empty EvidenceRefs,
+		// but active history carryover with File digests recovers StateChange.Satisfied=true in successor.
+		unsatPred := multiAgg2.CloneRaw()
+		unsatPred.Facts.StateChange.Satisfied = false
+		unsatPred.Facts.StateChange.EvidenceRefs = nil
+		unsatPred.Facts.StateChange.LastEvidenceRevision = ""
+		_, recoveredRes, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-sc-2", "run-sc-1", &unsatPred), testCarryoverRunRecord("run-sc-rec", "run-sc-2", nil), unsatPred, makeMultiCurr("run-sc-rec"), nil)
+		if !recoveredRes.Aggregate.Facts.StateChange.Satisfied {
+			t.Fatalf("D2: expected active File-verified state_change carryover in run-018-like predecessor to restore StateChange.Satisfied in successor: %+v", recoveredRes.Aggregate.Facts.StateChange)
+		}
+		// Unrelated reopen keeps StateChange.Satisfied=true; history reopen revokes StateChange.Satisfied=false.
+		keepSC, _, err := reopenRuntimeCWIs(multiAgg2.Facts, []runtimeCWIReopenTrigger{{
+			CoverageWorkItemID: "cwi-1",
+			TriggerRef:         "reconcile/cwi-1/stale",
+			Reason:             "file_changed",
+		}})
+		if err != nil || !keepSC.StateChange.Satisfied {
+			t.Fatalf("D2: unrelated reopen of cwi-1 should preserve StateChange.Satisfied: err=%v sc=%+v", err, keepSC.StateChange)
+		}
+		revokedSC, _, err := reopenRuntimeCWIs(multiAgg2.Facts, []runtimeCWIReopenTrigger{{
+			CoverageWorkItemID: "history",
+			TriggerRef:         "reconcile/history/stale",
+			Reason:             "file_changed",
+		}})
+		if err != nil || revokedSC.StateChange.Satisfied || len(revokedSC.StateChange.EvidenceRefs) != 0 {
+			t.Fatalf("D2: reopening history must revoke carryover StateChange.Satisfied: err=%v sc=%+v", err, revokedSC.StateChange)
+		}
+
+		// Sub-case D3: drift-reopened carryover historical item (PredecessorCarryover.Active=false)
+		// can seal SM-3, re-execute fresh through real RuntimeController transitions, and record
+		// HistoricalBehavior without failing Aggregate.Validate().
+		d3Agg := reopenRes.Aggregate.CloneRaw()
+		d3Agg.Facts.Activation.ExecutionContract.OperationContractRevision = runtimecontract.RuntimeOperationContractRevision()
+		for i := range d3Agg.Facts.DefinitionFocuses {
+			if len(d3Agg.Facts.DefinitionFocuses[i].CoverageWorkItemIDs) == 1 && d3Agg.Facts.DefinitionFocuses[i].CoverageWorkItemIDs[0] == "history" {
+				d3Agg.Facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindPatchApply}
+			}
+		}
+		for pIdx := range d3Agg.Facts.Activation.ExecutionContract.ProfileContracts {
+			reqs := d3Agg.Facts.Activation.ExecutionContract.ProfileContracts[pIdx].EvidenceRequirements
+			for rIdx := range reqs {
+				if reqs[rIdx].ID == compiledByID["history"].SourceID {
+					reqs[rIdx].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindPatchApply}
+				}
+			}
+		}
+		d3Agg.Facts.DefinitionSeed.PolicyHash = runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(d3Agg.Definition, d3Agg.Facts.Activation.ExecutionContract)
+		d3Agg.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(d3Agg.Facts.DefinitionSeed)
+		d3Agg.SemanticPlanning.DefinitionSeedHash = d3Agg.Facts.DefinitionSeed.Hash
+		d3Agg.Facts.Capabilities.ValidationKinds = append(d3Agg.Facts.Capabilities.ValidationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession)
+		fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "semantic-file-d3",
+			OwnerModuleID:  runtimecontract.RuntimeModuleFile,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindPatchApply},
+			OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+				Kind:                  runtimecontract.RuntimeBlockKindPatchApply,
+				VariantID:             "file_write",
+				AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+			}},
+			TargetRefs:       []string{"file_history.go"},
+			ObservedRevision: "file-rev-1",
+		}
+		fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+		d3Agg.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalog, shellCatalog}
+		for _, cat := range d3Agg.Facts.Resources.OperationAdmissibilities {
+			pr := runtimecontract.RuntimePrerequisite{
+				ID:                   cat.PrerequisiteID,
+				Kind:                 runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID:        cat.OwnerModuleID,
+				RequiredCapabilities: append([]string(nil), cat.OperationKinds...),
+			}
+			obs := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: pr.ID,
+				Kind:           pr.Kind,
+				OwnerModuleID:  pr.OwnerModuleID,
+				ContentHash:    cat.SnapshotID,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+					Domain:        runtimecontract.RuntimeResourceOwnerCatalog,
+					OwnerModuleID: cat.OwnerModuleID,
+					SubjectRef:    "workspace_deliverable",
+					Revision:      cat.ObservedRevision,
+				}},
+			}
+			obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+			d3Agg.Facts.Prerequisites.Satisfied = append(d3Agg.Facts.Prerequisites.Satisfied, pr)
+			d3Agg.Facts.Resources.PrerequisiteObservations = append(d3Agg.Facts.Resources.PrerequisiteObservations, obs)
+		}
+		if d3Agg.Facts.Resources.ProviderCeiling == nil {
+			d3Agg.Facts.Resources.ProviderCeiling = runtimeSubmissionTestCeiling(d3Agg.Facts)
+		}
+		d3Agg.Facts.Prerequisites.Satisfied = append(d3Agg.Facts.Prerequisites.Satisfied, d3Agg.Facts.Prerequisites.Pending...)
+		d3Agg.Facts.Prerequisites.Pending = nil
+		var d3HistFocus runtimecontract.CoverageFocus
+		var d3Rem []runtimecontract.CoverageFocus
+		for _, f := range append([]runtimecontract.CoverageFocus{d3Agg.Facts.Focus}, d3Agg.Facts.RemainingFocuses...) {
+			f = f.Normalized()
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				d3HistFocus = f
+			} else {
+				d3Rem = append(d3Rem, f)
+			}
+		}
+		d3HistFocus.RequireTargetGrounding = false
+		d3HistFocus.TargetRefs = []string{"file_history.go"}
+		d3HistFocus.TargetSelectorRef = ""
+		d3HistFocus.TargetSelectorOwnerRef = ""
+		d3HistFocus.TargetSelectorSubjectRef = ""
+		d3HistFocus.TargetSelectorCandidateRefs = nil
+		d3HistFocus.ProspectiveTargetAllOfConstraintRefs = nil
+		d3HistFocus.ProspectiveTargetRefs = nil
+		d3Agg.Facts.Focus = d3HistFocus
+		d3Agg.Facts.RemainingFocuses = d3Rem
+		d3ReducedFacts, d3ReducedDecision, err := reduceRuntimeAggregateWithDirective(d3Agg, d3Agg.Facts, nil)
+		if err != nil {
+			t.Fatalf("D3: reduceRuntimeAggregateWithDirective: %v", err)
+		}
+		d3Agg.Facts = d3ReducedFacts
+		d3Agg.Decision = d3ReducedDecision
+		if len(d3Agg.Facts.Prerequisites.Pending) != 0 {
+			t.Fatalf("D3: unexpected pending prerequisites after reduce: %+v", d3Agg.Facts.Prerequisites.Pending)
+		}
+		d3Manifest, err := runtimecontract.CompileRuntimeSemanticPlanManifestForCoverage(
+			d3Agg.Facts.WorkspaceID,
+			d3Agg.Facts.RunID,
+			d3Agg.Definition,
+			d3Agg.Facts.DefinitionSeed,
+			d3Agg.Facts.DefinitionFocuses,
+			d3Agg.Facts.Activation.ExecutionContract,
+			d3Agg.Facts.Resources.OperationAdmissibilities,
+			[]common.CoverageWorkItemID{"history"},
+		)
+		if err != nil {
+			t.Fatalf("D3: CompileRuntimeSemanticPlanManifestForCoverage failed: %v", err)
+		}
+		d3Repo := &controllerRepository{aggregate: &d3Agg}
+		d3Controller, err := NewRuntimeController(d3Repo)
+		if err != nil {
+			t.Fatalf("D3: NewRuntimeController: %v", err)
+		}
+		d3Order := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion:      runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+			ManifestHash:       d3Manifest.Hash,
+			DefinitionSeedHash: d3Manifest.DefinitionSeedHash,
+			PlanStep:           runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder:      []common.CoverageWorkItemID{"history"},
+		}
+		d3Proposal := runtimecontract.RuntimeSemanticProofProposal{
+			CoverageWorkItemID:    "history",
+			OwnerModuleID:         runtimecontract.RuntimeModuleFile,
+			OperationKind:         runtimecontract.RuntimeBlockKindPatchApply,
+			OperationVariantID:    "file_write",
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"file_history.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			DeclarationRef:        runtimeTestSemanticDeclarationRef(d3Manifest, "history"),
+		}
+		d3Feasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+			SchemaVersion:      runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent,
+			ManifestHash:       d3Manifest.Hash,
+			DefinitionSeedHash: d3Manifest.DefinitionSeedHash,
+			CoverageWorkItemID: "history",
+			ProposalHash:       runtimecontract.StableRuntimeSemanticProofProposalHash(d3Proposal),
+			OwnerModuleID:      runtimecontract.RuntimeModuleFile,
+			CatalogSnapshotID:  fileCatalog.SnapshotID,
+			Status:             runtimecontract.RuntimeSemanticFeasibilityFeasible,
+			ObservedRevision:   fileCatalog.ObservedRevision,
+			TargetRefs:         []string{"file_history.go"},
+		}
+		d3Agg = sealFirstTwoItemSemanticBatch(t, d3Controller, d3Agg, d3Manifest, d3Order, []runtimecontract.RuntimeSemanticProofProposal{d3Proposal}, []runtimecontract.RuntimeSemanticProofFeasibility{d3Feasibility})
+		origHistContent := "package old\n"
+		origHistHash := carryoverSHA256Hex(origHistContent)
+		for _, pending := range append([]runtimecontract.RuntimePrerequisite(nil), d3Agg.Facts.Prerequisites.Pending...) {
+			if pending.Kind != runtimecontract.PrerequisiteKindTargetSnapshot {
+				t.Fatalf("D3: unexpected post-seal pending prerequisite: %+v", pending)
+			}
+			snapshot := runtimecontract.TargetSnapshot{
+				TargetRef:    pending.SubjectRef,
+				Content:      origHistContent,
+				ContentHash:  origHistHash,
+				ContentState: runtimecontract.SnapshotContentStateComplete,
+			}
+			observed := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: pending.ID,
+				Kind:           pending.Kind,
+				OwnerModuleID:  pending.OwnerModuleID,
+				ContentHash:    snapshot.ContentHash,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+					Domain:        runtimecontract.RuntimeResourceWorkspaceTarget,
+					OwnerModuleID: runtimecontract.RuntimeModuleFile,
+					SubjectRef:    snapshot.TargetRef,
+					Revision:      snapshot.ContentHash,
+				}},
+			}
+			observed.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(observed)
+			prereqRes, pErr := d3Controller.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+				Kind:      RuntimeInternalEventPrerequisiteObserved,
+				Scope:     RuntimeInternalEventScope{WorkspaceID: d3Agg.Facts.WorkspaceID, RunID: d3Agg.Facts.RunID},
+				Authority: &RuntimeInternalAuthorityPayload{PrerequisiteResults: []PrerequisiteResult{{PrerequisiteID: pending.ID, TargetSnapshot: &snapshot, Observation: &observed}}},
+			})
+			if pErr != nil {
+				t.Fatalf("D3: ApplyInternalEvent(PrerequisiteObserved): %v", pErr)
+			}
+			d3Agg = prereqRes.Aggregate
+		}
+		patchType := "file_write"
+		histContent := "package hist\n"
+		d3Agg, err = beginAndAcceptCandidate(t, d3Controller, d3Agg, runtimecontract.RuntimeCandidate{
+			StateChange: &runtimecontract.StateChangeCandidate{
+				Operations: []runtimecontract.StateChangingOperation{{
+					Operation: runtimecontract.RuntimeOperation{
+						ID:                  "reexec-hist",
+						Kind:                runtimecontract.RuntimeBlockKindPatchApply,
+						CoverageWorkItemIDs: []common.CoverageWorkItemID{"history"},
+						TargetRefs:          []string{"file_history.go"},
+						Parameters:          []runtimecontract.OperationParameter{{Name: "patchType", String: &patchType}, {Name: "content", String: &histContent}, {Name: "baseHash", String: &origHistHash}},
+					},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("D3: beginAndAcceptCandidate: %v", err)
+		}
+		d3Claimed, d3Receipt := lineageReceiptClaim(t, d3Controller, d3Agg)
+		reads := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: d3Agg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind:       "capability",
+				OwnerInstanceID: runtimecontract.RuntimeModuleFile + "/ws-1",
+				ResourceKind:    string(runtimecontract.RuntimeResourceWorkspaceTarget),
+				ResourceID:      "file_history.go",
+				Revision:        d3Receipt.BeforeHash,
+				DependencyHash:  carryoverSHA256Hex("dep-d3-read"),
+			}},
+		}).WithHash()
+		post := *runtimecontract.CloneRuntimeOwnerRevisionSet(&reads)
+		post.Entries[0].ResourceKind = "workspace_target_content"
+		post.Entries[0].Revision = d3Receipt.AfterHash
+		post.Entries[0].DependencyHash = carryoverSHA256Hex("dep-d3-post")
+		post = post.WithHash()
+		d3Receipt.Evidence.OwnerRevisionSet = &reads
+		d3Receipt.Evidence.ApplicabilityDependencies = &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef:      runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol,
+			OwnerRevisionSet: post,
+			PurposeRef:       runtimecontract.RuntimeHistoricalEffectProofV1,
+			OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+			OperationKind:    runtimecontract.RuntimeBlockKindPatchApply,
+			OwnerContractRef: runtimecontract.RuntimeFileHistoricalEffectProofV1,
+		}
+		d3Committed := lineageReceiptObserve(t, d3Controller, d3Claimed, d3Receipt)
+		d3Evidence := lineageReceiptEvidence(t, d3Committed, d3Receipt)
+		d3EvRes, err := d3Controller.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind:        RuntimeInternalEventOperationEvidenceObserved,
+			Scope:       lineageReceiptScope(d3Committed),
+			Transaction: &RuntimeInternalTransactionPayload{ExecutionEvidence: &d3Evidence},
+		})
+		if err != nil {
+			t.Fatalf("D3: ApplyInternalEvent(OperationEvidenceObserved): %v", err)
+		}
+		d3Agg = d3EvRes.Aggregate
+		if err := d3Agg.Validate(); err != nil {
+			t.Fatalf("D3: expected drift-reopened carryover with fresh HistoricalBehavior to pass Aggregate.Validate(): %v", err)
+		}
+		reexecRow := runtimeCoverageByID(d3Agg.Facts.Coverage)["history"]
+		if reexecRow.HistoricalBehavior == nil || reexecRow.PredecessorCarryover == nil || reexecRow.PredecessorCarryover.Active ||
+			reexecRow.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound ||
+			reexecRow.State != runtimecontract.RuntimeCoverageItemStateOpen {
+			t.Fatalf("D3: unexpected re-executed history row state: %+v", reexecRow)
+		}
+		// Negative D3 check: active carryover (Active=true) combined with fresh HistoricalBehavior must fail.
+		badD3 := d3Agg.CloneRaw()
+		for i := range badD3.Facts.Coverage {
+			if badD3.Facts.Coverage[i].ID == "history" {
+				badD3.Facts.Coverage[i].PredecessorCarryover.Active = true
+			}
+		}
+		if err := badD3.Validate(); err == nil {
+			t.Fatal("D3: expected active carryover combined with HistoricalBehavior to fail Aggregate.Validate()")
 		}
 	})
 }
