@@ -68,9 +68,10 @@ type RequestRuntimeTerminationCommand struct {
 // before a caller may create a replacement Run. The original terminal outcome
 // remains authoritative; this receipt carries no selected lifecycle state.
 type RequestRuntimeTerminationResult struct {
-	TerminalDeliveryID string
-	WorkspaceReleased  bool
-	StateRevision      uint64
+	TerminalDeliveryID            string
+	WorkspaceReleased             bool
+	DeliveryDeferredToActiveDrive bool
+	StateRevision                 uint64
 }
 
 func (c RequestRuntimeTerminationCommand) Validate() error {

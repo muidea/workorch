@@ -152,6 +152,9 @@ func (m *Biz) applyLifecycleLocked(
 			return runevents.RunLifecycleCommandResult{}, err
 		}
 		if transition.Noop {
+			if deliveryCmd != nil && runStateIsTerminal(current.State) {
+				current = m.advanceReplacementIntentOnTerminalDelivery(ctx, current)
+			}
 			result := runevents.RunLifecycleCommandResult{
 				Run:           current,
 				Transitioned:  false,
@@ -170,6 +173,9 @@ func (m *Biz) applyLifecycleLocked(
 			return runevents.RunLifecycleCommandResult{}, err
 		}
 		m.publishLifecycleTransition(ctx, next)
+		if deliveryCmd != nil {
+			next = m.advanceReplacementIntentOnTerminalDelivery(ctx, next)
+		}
 		result := runevents.RunLifecycleCommandResult{
 			Run:           next,
 			Transitioned:  true,
@@ -181,6 +187,36 @@ func (m *Biz) applyLifecycleLocked(
 		return result, nil
 	}
 	return runevents.RunLifecycleCommandResult{}, common.ErrConflict
+}
+
+func (m *Biz) advanceReplacementIntentOnTerminalDelivery(ctx context.Context, item *runmodel.Run) *runmodel.Run {
+	if m == nil || m.runs == nil || !canPromoteTerminalPredecessorReplacement(item) {
+		return item
+	}
+	intent := item.ReplacementIntent
+	now := lifecycleNow()
+	promoted, err := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
+		Kind:        replacementInternalEventTerminalPredecessorObserved,
+		WorkspaceID: item.WorkspaceID,
+		RunID:       item.ID,
+		OccurredAt:  now,
+		TerminalPredecessor: &replacementTerminalPredecessorFact{
+			RequestID: intent.RequestID,
+			NextDueAt: now,
+		},
+	})
+	if err != nil {
+		return item
+	}
+	if promoted.Intent != nil &&
+		promoted.Intent.State == runmodel.ReplacementIntentTerminationAcknowledged &&
+		promoted.Intent.Recovery.State == runmodel.ReplacementRecoveryScheduled {
+		m.scheduleReplacementRecovery(item.WorkspaceID, item.ID)
+	}
+	if promoted.Next != nil {
+		return promoted.Next
+	}
+	return item
 }
 
 func runTerminalDeliveryAck(

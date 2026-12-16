@@ -382,11 +382,22 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 			// first-delivery/failure settlement as an initially free run.
 		} else if retained {
 			current, loadErr := m.runtimeController.Load(settlementCtx, cmd.WorkspaceID, cmd.RunID)
-			if loadErr == nil && deliveryAcknowledged(current, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerWorkspace) {
+			if loadErr == nil && runtimeTerminalDeliveryFullyAcknowledged(current) {
 				m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, current)
 				return
 			}
-			setOrchestratorAck(result, fmt.Errorf("%w: Runtime termination delivery is owned by the active drive", common.ErrConflict))
+			stateRevision := aggregate.StateRevision
+			if loadErr == nil && current.StateRevision > stateRevision {
+				stateRevision = current.StateRevision
+			}
+			if result != nil {
+				result.Set(orchestratorevents.RequestRuntimeTerminationResult{
+					TerminalDeliveryID:            request.TerminalDeliveryID,
+					WorkspaceReleased:             false,
+					DeliveryDeferredToActiveDrive: true,
+					StateRevision:                 stateRevision,
+				}, nil)
+			}
 			return
 		} else {
 			setOrchestratorAck(result, fmt.Errorf("%w: Runtime termination drive gate handoff failed", common.ErrConflict))
@@ -407,7 +418,7 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 		retry := m.handleRuntimeTerminalDeliveryRetry(ev.Context(), driveRequest, runtimeTerminalDeliveryFailure(err))
 		m.finishScheduledRuntimeDrive(settlementCtx, driveRequest, &retry)
 		current, loadErr := m.runtimeController.Load(settlementCtx, cmd.WorkspaceID, cmd.RunID)
-		if loadErr == nil && deliveryAcknowledged(current, request.TerminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerWorkspace) {
+		if loadErr == nil && runtimeTerminalDeliveryFullyAcknowledged(current) {
 			m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, current)
 			return
 		}
@@ -436,7 +447,7 @@ func (m *Biz) setRuntimeTerminationResult(result magicevent.Result, terminalDeli
 	}
 	result.Set(orchestratorevents.RequestRuntimeTerminationResult{
 		TerminalDeliveryID: terminalDeliveryID,
-		WorkspaceReleased:  deliveryAcknowledged(aggregate, terminalDeliveryID, runtimecontract.RuntimeDeliveryOwnerWorkspace),
+		WorkspaceReleased:  runtimeTerminalDeliveryFullyAcknowledged(aggregate),
 		StateRevision:      aggregate.StateRevision,
 	}, nil)
 }

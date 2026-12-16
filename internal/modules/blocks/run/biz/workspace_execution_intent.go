@@ -235,9 +235,22 @@ func (m *Biz) restartWorkspaceExecutionIntentLocked(ctx context.Context, cmd run
 			if item.ReplacementIntent.State == runmodel.ReplacementIntentClarificationResolutionRejected {
 				return runevents.WorkspaceExecutionIntentResult{}, actions, common.ErrConflict
 			}
+			successorRunID := item.ReplacementIntent.SuccessorRunID
+			if canPromoteTerminalPredecessorReplacement(item) {
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				if promoted, promoteErr := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
+					Kind: replacementInternalEventTerminalPredecessorObserved, WorkspaceID: item.WorkspaceID, RunID: item.ID,
+					OccurredAt: now,
+					TerminalPredecessor: &replacementTerminalPredecessorFact{
+						RequestID: item.ReplacementIntent.RequestID, NextDueAt: now,
+					},
+				}); promoteErr == nil && promoted.Intent != nil && promoted.Intent.SuccessorRunID != "" {
+					successorRunID = promoted.Intent.SuccessorRunID
+				}
+			}
 			runID := item.ID
-			if item.ReplacementIntent.SuccessorRunID != "" {
-				runID = item.ReplacementIntent.SuccessorRunID
+			if successorRunID != "" {
+				runID = successorRunID
 			}
 			actions.scheduleRecoveryWS = item.WorkspaceID
 			actions.scheduleRecoveryID = item.ID
@@ -731,8 +744,9 @@ func (m *Biz) recoverPendingWorkspaceActivations() error {
 }
 
 const (
-	replacementRecoveryInitialBackoff = 100 * time.Millisecond
-	replacementRecoveryMaxBackoff     = 5 * time.Second
+	replacementRecoveryInitialBackoff       = 100 * time.Millisecond
+	replacementRecoveryMaxBackoff           = 5 * time.Second
+	replacementRecoveryActiveDrivePollDelay = 5 * time.Second
 )
 
 func replacementRecoveryTaskKey(workspaceID common.WorkspaceID, runID common.RunID) string {
@@ -942,6 +956,10 @@ func (m *Biz) deliverClaimedReplacementTermination(ctx context.Context, predeces
 		return resultErr
 	}
 	ack, ok := data.(orchestratorevents.RequestRuntimeTerminationResult)
+	if ok && ack.DeliveryDeferredToActiveDrive && !ack.WorkspaceReleased &&
+		strings.TrimSpace(ack.TerminalDeliveryID) != "" && ack.StateRevision > 0 {
+		return m.deferReplacementTermination(workspaceID, predecessorRunID, intent.RequestID, generation)
+	}
 	if !ok || !ack.WorkspaceReleased || strings.TrimSpace(ack.TerminalDeliveryID) == "" || ack.StateRevision == 0 {
 		return fmt.Errorf("%w: invalid Runtime termination acknowledgement", common.ErrConflict)
 	}
@@ -975,6 +993,23 @@ func (m *Biz) claimReplacementRecovery(workspaceID common.WorkspaceID, predecess
 		return runmodel.ReplacementIntent{}, false, nil
 	}
 	return runmodel.CloneReplacementIntent(*transition.Intent), transition.Drive, nil
+}
+
+func (m *Biz) deferReplacementTermination(workspaceID common.WorkspaceID, predecessorRunID common.RunID, requestID string, generation uint64) error {
+	runs, err := m.activeRunRepository()
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	nextDueAt := now.Add(replacementRecoveryActiveDrivePollDelay).Format(time.RFC3339Nano)
+	_, err = m.submitReplacementInternalEvent(context.Background(), runs, replacementInternalEvent{
+		Kind: replacementInternalEventTerminationDeferred, WorkspaceID: workspaceID, RunID: predecessorRunID,
+		OccurredAt: now.Format(time.RFC3339Nano),
+		TerminationDeferred: &replacementTerminationDeferredFact{
+			RequestID: requestID, Generation: generation, NextDueAt: nextDueAt,
+		},
+	})
+	return err
 }
 
 func (m *Biz) acknowledgeReplacementTermination(workspaceID common.WorkspaceID, predecessorRunID common.RunID, requestID string, generation uint64, ack orchestratorevents.RequestRuntimeTerminationResult) error {
@@ -1133,6 +1168,19 @@ func (m *Biz) recoverPendingWorkspaceExecutionSuccessors() {
 		if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
 			continue
 		}
+		if canPromoteTerminalPredecessorReplacement(item) {
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			_, _ = m.submitReplacementInternalEvent(context.Background(), runs, replacementInternalEvent{
+				Kind: replacementInternalEventTerminalPredecessorObserved, WorkspaceID: item.WorkspaceID, RunID: item.ID,
+				OccurredAt: now,
+				TerminalPredecessor: &replacementTerminalPredecessorFact{
+					RequestID: item.ReplacementIntent.RequestID, NextDueAt: now,
+				},
+			})
+			if refreshed, refreshErr := runs.GetByWorkspaceID(context.Background(), item.WorkspaceID, item.ID); refreshErr == nil && refreshed != nil && refreshed.ReplacementIntent != nil {
+				item = refreshed
+			}
+		}
 		lease := item.ReplacementIntent.Recovery
 		if lease.State == runmodel.ReplacementRecoveryRunning {
 			now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1147,6 +1195,18 @@ func (m *Biz) recoverPendingWorkspaceExecutionSuccessors() {
 		}
 		m.scheduleReplacementRecovery(item.WorkspaceID, item.ID)
 	}
+}
+
+func canPromoteTerminalPredecessorReplacement(item *runmodel.Run) bool {
+	if item == nil || item.ReplacementIntent == nil || !runStateIsTerminal(item.State) ||
+		item.TerminalDelivery == nil || item.TerminalResultID == "" ||
+		item.RuntimeState == nil || item.RuntimeState.StateRevision == 0 {
+		return false
+	}
+	intent := item.ReplacementIntent
+	return (intent.State == runmodel.ReplacementIntentPending ||
+		intent.State == runmodel.ReplacementIntentClarificationResolutionBound) &&
+		intent.Recovery.Stage == runmodel.ReplacementRecoveryAdministrativeTermination
 }
 
 func isRuntimeDefinitionClarificationTicket(ticketID common.TicketID) bool {

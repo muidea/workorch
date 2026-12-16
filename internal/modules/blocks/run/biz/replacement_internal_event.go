@@ -21,7 +21,9 @@ const (
 	replacementInternalEventRecoveryClaimed                 replacementInternalEventKind = "replacement_recovery_claimed"
 	replacementInternalEventRecoveryFailed                  replacementInternalEventKind = "replacement_recovery_failed"
 	replacementInternalEventRecoveryRecovered               replacementInternalEventKind = "replacement_recovery_recovered"
+	replacementInternalEventTerminationDeferred             replacementInternalEventKind = "termination_deferred"
 	replacementInternalEventTerminationAcknowledged         replacementInternalEventKind = "termination_acknowledged"
+	replacementInternalEventTerminalPredecessorObserved     replacementInternalEventKind = "terminal_predecessor_observed"
 	replacementInternalEventSuccessorMaterialized           replacementInternalEventKind = "successor_materialized"
 	replacementInternalEventSuccessorActivated              replacementInternalEventKind = "successor_activated"
 	replacementInternalEventClarificationResolutionObserved replacementInternalEventKind = "clarification_resolution_observed"
@@ -33,11 +35,22 @@ type replacementRecoveryClaimedFact struct {
 	ClaimedAt  string
 }
 
+type replacementTerminationDeferredFact struct {
+	RequestID  string
+	Generation uint64
+	NextDueAt  string
+}
+
 type replacementTerminationAcknowledgedFact struct {
 	RequestID       string
 	Generation      uint64
 	Acknowledgement orchestratorevents.RequestRuntimeTerminationResult
 	NextDueAt       string
+}
+
+type replacementTerminalPredecessorFact struct {
+	RequestID string
+	NextDueAt string
 }
 
 type replacementRecoveryFailedFact struct {
@@ -95,7 +108,9 @@ type replacementInternalEvent struct {
 	RecoveryClaimed         *replacementRecoveryClaimedFact
 	RecoveryFailed          *replacementRecoveryFailedFact
 	RecoveryRecovered       *replacementRecoveryRecoveredFact
+	TerminationDeferred     *replacementTerminationDeferredFact
 	TerminationAcknowledged *replacementTerminationAcknowledgedFact
+	TerminalPredecessor     *replacementTerminalPredecessorFact
 	SuccessorMaterialized   *replacementSuccessorMaterializedFact
 	SuccessorActivated      *replacementSuccessorActivatedFact
 	ClarificationResolution *replacementClarificationResolutionFact
@@ -119,7 +134,9 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 		event.RecoveryClaimed != nil,
 		event.RecoveryFailed != nil,
 		event.RecoveryRecovered != nil,
+		event.TerminationDeferred != nil,
 		event.TerminationAcknowledged != nil,
+		event.TerminalPredecessor != nil,
 		event.SuccessorMaterialized != nil,
 		event.SuccessorActivated != nil,
 		event.ClarificationResolution != nil,
@@ -179,6 +196,14 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 		fact.RecoveredAt = strings.TrimSpace(fact.RecoveredAt)
 		fact.RetryDueAt = strings.TrimSpace(fact.RetryDueAt)
 		event.RecoveryRecovered = &fact
+	case replacementInternalEventTerminationDeferred:
+		if event.TerminationDeferred == nil || strings.TrimSpace(event.TerminationDeferred.RequestID) == "" || event.TerminationDeferred.Generation == 0 || strings.TrimSpace(event.TerminationDeferred.NextDueAt) == "" {
+			return replacementInternalEvent{}, common.ErrInvalidArgument
+		}
+		fact := *event.TerminationDeferred
+		fact.RequestID = strings.TrimSpace(fact.RequestID)
+		fact.NextDueAt = strings.TrimSpace(fact.NextDueAt)
+		event.TerminationDeferred = &fact
 	case replacementInternalEventTerminationAcknowledged:
 		if event.TerminationAcknowledged == nil || strings.TrimSpace(event.TerminationAcknowledged.RequestID) == "" || event.TerminationAcknowledged.Generation == 0 || strings.TrimSpace(event.TerminationAcknowledged.NextDueAt) == "" || strings.TrimSpace(event.TerminationAcknowledged.Acknowledgement.TerminalDeliveryID) == "" || !event.TerminationAcknowledged.Acknowledgement.WorkspaceReleased || event.TerminationAcknowledged.Acknowledgement.StateRevision == 0 {
 			return replacementInternalEvent{}, common.ErrInvalidArgument
@@ -188,6 +213,14 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 		fact.NextDueAt = strings.TrimSpace(fact.NextDueAt)
 		fact.Acknowledgement.TerminalDeliveryID = strings.TrimSpace(fact.Acknowledgement.TerminalDeliveryID)
 		event.TerminationAcknowledged = &fact
+	case replacementInternalEventTerminalPredecessorObserved:
+		if event.TerminalPredecessor == nil || strings.TrimSpace(event.TerminalPredecessor.RequestID) == "" || strings.TrimSpace(event.TerminalPredecessor.NextDueAt) == "" {
+			return replacementInternalEvent{}, common.ErrInvalidArgument
+		}
+		fact := *event.TerminalPredecessor
+		fact.RequestID = strings.TrimSpace(fact.RequestID)
+		fact.NextDueAt = strings.TrimSpace(fact.NextDueAt)
+		event.TerminalPredecessor = &fact
 	case replacementInternalEventSuccessorMaterialized:
 		if event.SuccessorMaterialized == nil || strings.TrimSpace(event.SuccessorMaterialized.RequestID) == "" || event.SuccessorMaterialized.Generation == 0 || event.SuccessorMaterialized.SuccessorRunID == "" || strings.TrimSpace(event.SuccessorMaterialized.TerminalDeliveryID) == "" {
 			return replacementInternalEvent{}, common.ErrInvalidArgument
@@ -254,8 +287,12 @@ func reduceReplacementInternalEvent(current *runmodel.Run, event replacementInte
 		return reduceReplacementRecoveryFailed(current, *event.RecoveryFailed)
 	case replacementInternalEventRecoveryRecovered:
 		return reduceReplacementRecoveryRecovered(current, *event.RecoveryRecovered)
+	case replacementInternalEventTerminationDeferred:
+		return reduceReplacementTerminationDeferred(current, *event.TerminationDeferred)
 	case replacementInternalEventTerminationAcknowledged:
 		return reduceReplacementTerminationAcknowledged(current, *event.TerminationAcknowledged)
+	case replacementInternalEventTerminalPredecessorObserved:
+		return reduceReplacementTerminalPredecessorObserved(current, *event.TerminalPredecessor)
 	case replacementInternalEventSuccessorMaterialized:
 		return reduceReplacementSuccessorMaterialized(current, *event.SuccessorMaterialized)
 	case replacementInternalEventSuccessorActivated:
@@ -341,12 +378,43 @@ func reduceReplacementRecoveryClaimed(current *runmodel.Run, fact replacementRec
 	return replacementTransition{Next: next, Intent: cloneReplacementIntentPointer(next.ReplacementIntent), Drive: true}, nil
 }
 
+func reduceReplacementTerminationDeferred(current *runmodel.Run, fact replacementTerminationDeferredFact) (replacementTransition, error) {
+	if current.ReplacementIntent == nil || current.ReplacementIntent.RequestID != fact.RequestID {
+		return replacementTransition{}, common.ErrConflict
+	}
+	if current.ReplacementIntent.State == runmodel.ReplacementIntentTerminationAcknowledged ||
+		current.ReplacementIntent.State == runmodel.ReplacementIntentSuccessorCreated ||
+		current.ReplacementIntent.State == runmodel.ReplacementIntentCompleted {
+		intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
+		return replacementTransition{Intent: &intent, Noop: true}, nil
+	}
+	if current.ReplacementIntent.State != runmodel.ReplacementIntentPending &&
+		current.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionBound {
+		return replacementTransition{}, common.ErrConflict
+	}
+	lease := current.ReplacementIntent.Recovery
+	if lease.State != runmodel.ReplacementRecoveryRunning ||
+		lease.Stage != runmodel.ReplacementRecoveryAdministrativeTermination ||
+		lease.Generation != fact.Generation {
+		return replacementTransition{}, common.ErrConflict
+	}
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
+	next.ReplacementIntent.Recovery.Generation++
+	next.ReplacementIntent.Recovery.State = runmodel.ReplacementRecoveryScheduled
+	next.ReplacementIntent.Recovery.DueAt = fact.NextDueAt
+	next.ReplacementIntent.Recovery.LastError = ""
+	if !next.ReplacementIntent.ValidFor(next) {
+		return replacementTransition{}, common.ErrConflict
+	}
+	return replacementTransition{Next: next, Intent: cloneReplacementIntentPointer(next.ReplacementIntent)}, nil
+}
+
 func reduceReplacementTerminationAcknowledged(current *runmodel.Run, fact replacementTerminationAcknowledgedFact) (replacementTransition, error) {
 	if current.ReplacementIntent == nil || current.ReplacementIntent.RequestID != fact.RequestID {
 		return replacementTransition{}, common.ErrConflict
 	}
 	if current.ReplacementIntent.State == runmodel.ReplacementIntentTerminationAcknowledged || current.ReplacementIntent.State == runmodel.ReplacementIntentSuccessorCreated || current.ReplacementIntent.State == runmodel.ReplacementIntentCompleted {
-		if current.ReplacementIntent.TerminalDeliveryID != fact.Acknowledgement.TerminalDeliveryID || current.ReplacementIntent.RuntimeStateRevision != fact.Acknowledgement.StateRevision {
+		if current.ReplacementIntent.TerminalDeliveryID != fact.Acknowledgement.TerminalDeliveryID || fact.Acknowledgement.StateRevision < current.ReplacementIntent.RuntimeStateRevision {
 			return replacementTransition{}, common.ErrConflict
 		}
 		intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
@@ -362,6 +430,36 @@ func reduceReplacementTerminationAcknowledged(current *runmodel.Run, fact replac
 	next.ReplacementIntent.State = runmodel.ReplacementIntentTerminationAcknowledged
 	next.ReplacementIntent.TerminalDeliveryID = fact.Acknowledgement.TerminalDeliveryID
 	next.ReplacementIntent.RuntimeStateRevision = fact.Acknowledgement.StateRevision
+	next.ReplacementIntent.Recovery = nextReplacementRecoveryStage(*next.ReplacementIntent, runmodel.ReplacementRecoverySuccessorMaterialization, fact.NextDueAt)
+	if !next.ReplacementIntent.ValidFor(next) {
+		return replacementTransition{}, common.ErrConflict
+	}
+	return replacementTransition{Next: next, Intent: cloneReplacementIntentPointer(next.ReplacementIntent)}, nil
+}
+
+func reduceReplacementTerminalPredecessorObserved(current *runmodel.Run, fact replacementTerminalPredecessorFact) (replacementTransition, error) {
+	if current.ReplacementIntent == nil || current.ReplacementIntent.RequestID != fact.RequestID || !current.ReplacementIntent.ValidFor(current) {
+		return replacementTransition{}, common.ErrConflict
+	}
+	if current.ReplacementIntent.State == runmodel.ReplacementIntentTerminationAcknowledged ||
+		current.ReplacementIntent.State == runmodel.ReplacementIntentSuccessorCreated ||
+		current.ReplacementIntent.State == runmodel.ReplacementIntentCompleted {
+		intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
+		return replacementTransition{Intent: &intent, Noop: true}, nil
+	}
+	if !runStateIsTerminal(current.State) || current.TerminalDelivery == nil || strings.TrimSpace(string(current.TerminalResultID)) == "" ||
+		current.RuntimeState == nil || current.RuntimeState.StateRevision == 0 {
+		return replacementTransition{}, common.ErrConflict
+	}
+	if (current.ReplacementIntent.State != runmodel.ReplacementIntentPending &&
+		current.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionBound) ||
+		current.ReplacementIntent.Recovery.Stage != runmodel.ReplacementRecoveryAdministrativeTermination {
+		return replacementTransition{}, common.ErrConflict
+	}
+	next := runmodel.CloneRunWithSharedRuntimeHistory(current)
+	next.ReplacementIntent.State = runmodel.ReplacementIntentTerminationAcknowledged
+	next.ReplacementIntent.TerminalDeliveryID = strings.TrimSpace(current.TerminalDelivery.TerminalDeliveryID)
+	next.ReplacementIntent.RuntimeStateRevision = current.RuntimeState.StateRevision
 	next.ReplacementIntent.Recovery = nextReplacementRecoveryStage(*next.ReplacementIntent, runmodel.ReplacementRecoverySuccessorMaterialization, fact.NextDueAt)
 	if !next.ReplacementIntent.ValidFor(next) {
 		return replacementTransition{}, common.ErrConflict

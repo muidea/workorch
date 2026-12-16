@@ -29,24 +29,47 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		setOrchestratorAck(result, err)
 		return true
 	}
+	observed, err := (runSnapshotReader{hub: m.EventHub()}).Read(ctx, cmd.WorkspaceID, cmd.RunID)
+	if err == nil {
+		err = validateRestartTerminalDeliveryCommand(cmd, observed)
+	}
+	if err != nil {
+		setOrchestratorAck(result, err)
+		return true
+	}
 	if !terminal || aggregate.Termination != nil {
-		// The normal administrative path shares the same Run-owned claim.
-		// A delayed command must not redeliver a completed replacement or use
-		// an exhausted/stale generation merely because its reason matches.
-		observed, err := (runSnapshotReader{hub: m.EventHub()}).Read(ctx, cmd.WorkspaceID, cmd.RunID)
-		if err == nil {
-			err = validateRestartTerminalDeliveryCommand(cmd, observed)
-		}
-		if err != nil {
-			setOrchestratorAck(result, err)
-			return true
-		}
 		return false
+	}
+	request, err := terminalDeliveryRequest(aggregate)
+	if err != nil {
+		setOrchestratorAck(result, err)
+		return true
+	}
+	if runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
+		m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, aggregate)
+		return true
 	}
 	key := runtimeDriveKey(cmd.WorkspaceID, cmd.RunID)
 	token, acquired := m.beginRuntimeDriveWithToken(key)
 	if !acquired {
-		setOrchestratorAck(result, fmt.Errorf("%w: original terminal delivery is owned by the active drive", common.ErrConflict))
+		settlementCtx := m.orchestratorBackgroundContext(ctx, cmd.WorkspaceID)
+		current, loadErr := m.runtimeController.Load(settlementCtx, cmd.WorkspaceID, cmd.RunID)
+		if loadErr == nil && runtimeTerminalDeliveryFullyAcknowledged(current) {
+			m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, current)
+			return true
+		}
+		stateRevision := aggregate.StateRevision
+		if loadErr == nil && current.StateRevision > stateRevision {
+			stateRevision = current.StateRevision
+		}
+		if result != nil {
+			result.Set(orchestratorevents.RequestRuntimeTerminationResult{
+				TerminalDeliveryID:            request.TerminalDeliveryID,
+				WorkspaceReleased:             false,
+				DeliveryDeferredToActiveDrive: true,
+				StateRevision:                 stateRevision,
+			}, nil)
+		}
 		return true
 	}
 	gate, _ := m.currentRuntimeDriveGate(key)
@@ -64,18 +87,34 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		}
 	}()
 
-	observed, err := (runSnapshotReader{hub: m.EventHub()}).Read(ctx, cmd.WorkspaceID, cmd.RunID)
-	if err == nil {
-		err = validateRestartTerminalDeliveryCommand(cmd, observed)
-	}
-	if err != nil {
-		setOrchestratorAck(result, err)
+	// Re-read after taking the single drive gate. Scheduled or running durable
+	// drive authority must finish through its existing lane; Restart cannot steal it.
+	aggregate, err = m.runtimeController.Load(ctx, cmd.WorkspaceID, cmd.RunID)
+	if err == nil && aggregate.Termination == nil && runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
+		req, reqErr := terminalDeliveryRequest(aggregate)
+		if reqErr != nil {
+			setOrchestratorAck(result, reqErr)
+			return true
+		}
+		m.setRuntimeTerminationResult(result, req.TerminalDeliveryID, aggregate)
 		return true
 	}
-	// Re-read after taking the single drive gate and validating the current
-	// Run-owned claim. Scheduled or running durable drive authority must finish
-	// through its existing lane; Restart cannot steal it.
-	aggregate, err = m.runtimeController.Load(ctx, cmd.WorkspaceID, cmd.RunID)
+	if err == nil && aggregate.Termination == nil && runtimeTerminalDeliveryReady(aggregate) && aggregate.DriveLease != nil {
+		req, reqErr := terminalDeliveryRequest(aggregate)
+		if reqErr != nil {
+			setOrchestratorAck(result, reqErr)
+			return true
+		}
+		if result != nil {
+			result.Set(orchestratorevents.RequestRuntimeTerminationResult{
+				TerminalDeliveryID:            req.TerminalDeliveryID,
+				WorkspaceReleased:             false,
+				DeliveryDeferredToActiveDrive: true,
+				StateRevision:                 aggregate.StateRevision,
+			}, nil)
+		}
+		return true
+	}
 	if err == nil && (aggregate.DriveLease != nil || !runtimeTerminalDeliveryReady(aggregate) || aggregate.Termination != nil) {
 		err = fmt.Errorf("%w: original terminal is not available for replacement delivery", common.ErrConflict)
 	}
@@ -94,7 +133,7 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		setOrchestratorAck(result, err)
 		return true
 	}
-	request, err := terminalDeliveryRequest(completed)
+	request, err = terminalDeliveryRequest(completed)
 	if err != nil {
 		setOrchestratorAck(result, err)
 		return true
