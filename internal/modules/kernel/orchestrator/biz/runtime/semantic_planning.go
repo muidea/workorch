@@ -509,6 +509,9 @@ func retireSemanticPlanningGenerationForEligibilityChange(aggregate *RuntimeAggr
 	if len(ids) == 0 || len(triggerRefs) == 0 {
 		return fmt.Errorf("%w: semantic eligibility change has no typed lineage", common.ErrConflict)
 	}
+	if frontierCompleted && len(ledger.PendingCoverageIDs) != 0 {
+		return fmt.Errorf("%w: semantic frontier retirement requires an empty pending frontier", common.ErrConflict)
+	}
 	sort.SliceStable(ids, func(i, j int) bool { return string(ids[i]) < string(ids[j]) })
 	sort.Strings(triggerRefs)
 	uniqueTriggerRefs := make([]string, 0, len(triggerRefs))
@@ -1848,6 +1851,18 @@ func prepareSemanticPlanningForAdvancedFocus(aggregate *RuntimeAggregate) (err e
 		return err
 	}
 	if len(closureChanged) != 0 {
+		coverageByID := runtimeCoverageByID(aggregate.Facts.Coverage)
+		reopenedChanged := make([]common.CoverageWorkItemID, 0, len(closureChanged))
+		for _, id := range closureChanged {
+			if row, found := coverageByID[id]; found &&
+				row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateReopened &&
+				len(row.ReopenLineage) > 0 {
+				reopenedChanged = append(reopenedChanged, id)
+			}
+		}
+		if len(reopenedChanged) != 0 {
+			return retireSemanticPlanningGenerationForCWIReopen(aggregate, reopenedChanged)
+		}
 		return retireSemanticPlanningGenerationForEligibilityChange(aggregate, closureChanged)
 	}
 	// A durable receipt may have retired one of the owner observations that

@@ -668,6 +668,7 @@ func reduceDeterminedFailure(base runtimecontract.RuntimeDecision, facts runtime
 		// cannot select a business terminal here.
 		return runtimecontract.RuntimeDecision{}, false, nil
 	case runtimecontract.FailureClassGovernanceDependency, runtimecontract.FailureClassGovernanceRequired,
+		runtimecontract.FailureClassCapabilityUnavailable,
 		runtimecontract.FailureClassProviderAuthentication, runtimecontract.FailureClassProviderConfiguration:
 		decision, err := governanceDecision(base, facts, failure.Message)
 		return decision, true, err
@@ -679,7 +680,7 @@ func reduceDeterminedFailure(base runtimecontract.RuntimeDecision, facts runtime
 		return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "recoverable_wait_expired", failure.Message), true, nil
 	case runtimecontract.FailureClassRecoverableWaitExhausted:
 		return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "recoverable_wait_exhausted", failure.Message), true, nil
-	case runtimecontract.FailureClassRuntimeContractMisalignment:
+	case runtimecontract.FailureClassRuntimeContractMisalignment, runtimecontract.FailureClassRuntimeInvariantDefect:
 		return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "runtime_contract_defect", failure.Message), true, nil
 	case runtimecontract.FailureClassInputCapacityExceeded:
 		return terminalDecision(base, runtimecontract.ConvergenceStateFailed, failure.Code, failure.Message), true, nil

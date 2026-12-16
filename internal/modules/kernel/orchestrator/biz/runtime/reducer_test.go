@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -1688,5 +1689,137 @@ func TestReduceRuntimeStateProviderAuthenticationOpensConfigurationGovernance(t 
 	}
 	if decision.State != runtimecontract.ConvergenceStateNeedGovernance {
 		t.Fatalf("provider authentication decision = %+v", decision)
+	}
+}
+
+func TestReduceDeterminedFailureHandlesInvariantDefectAndCapabilityUnavailable(t *testing.T) {
+	t.Run("runtime invariant defect terminates with runtime_contract_defect", func(t *testing.T) {
+		facts := controllerFacts()
+		facts.Failure = &runtimecontract.FailureFact{
+			Class:     runtimecontract.FailureClassRuntimeInvariantDefect,
+			Code:      "semantic_authority_invalid",
+			Signature: "complete-admission/semantic_authority_invalid",
+			Message:   "runtime sealed semantic authority mismatch",
+		}
+		decision, err := reduceRuntimeStateFixture(t, facts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.State != runtimecontract.ConvergenceStateFailed || decision.Terminal == nil || decision.Terminal.Code != "runtime_contract_defect" {
+			t.Fatalf("invariant defect decision = %+v, want terminal runtime_contract_defect", decision)
+		}
+	})
+
+	t.Run("capability unavailable with governance dependency opens need_governance", func(t *testing.T) {
+		facts := controllerFacts()
+		facts.Capabilities.GovernanceKinds = []string{runtimecontract.RuntimeBlockKindDecisionRequest}
+		facts.Failure = &runtimecontract.FailureFact{
+			Class:     runtimecontract.FailureClassCapabilityUnavailable,
+			Code:      "capability_unavailable",
+			Signature: "cap-missing/shell",
+			Message:   "required validation runner is unavailable",
+			GovernanceDependency: &runtimecontract.ExternalDependency{
+				Kind:       string(runtimecontract.GovernanceDecision),
+				SubjectRef: "capability/shell",
+				Reason:     "validation runner capability is unavailable",
+			},
+		}
+		decision, err := reduceRuntimeStateFixture(t, facts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.State != runtimecontract.ConvergenceStateNeedGovernance {
+			t.Fatalf("capability unavailable decision = %+v, want need_governance", decision)
+		}
+	})
+
+	t.Run("capability unavailable without governance dependency fails closed", func(t *testing.T) {
+		facts := controllerFacts()
+		facts.Capabilities.GovernanceKinds = []string{runtimecontract.RuntimeBlockKindApprovalRequest}
+		facts.Failure = &runtimecontract.FailureFact{
+			Class:   runtimecontract.FailureClassCapabilityUnavailable,
+			Code:    "capability_unavailable",
+			Message: "required validation runner is unavailable",
+		}
+		decision, err := reduceRuntimeStateFixture(t, facts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.State != runtimecontract.ConvergenceStateFailed || decision.Terminal == nil || decision.Terminal.Code != "governance_dependency_missing" {
+			t.Fatalf("capability unavailable without dependency = %+v, want governance_dependency_missing", decision)
+		}
+	})
+
+	t.Run("coverage assessment incomplete stays need_state_change when state change needed", func(t *testing.T) {
+		facts := controllerFacts()
+		facts.Focus.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation}
+		facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{{ID: facts.Focus.CoverageWorkItemIDs[0], State: runtimecontract.RuntimeCoverageItemStateOpen}}
+		facts.Evidence.Accepted = []runtimecontract.EvidenceFact{{ID: "e-validation", Kind: runtimecontract.EvidenceKindValidation}}
+		facts.Failure = &runtimecontract.FailureFact{
+			Class:     runtimecontract.FailureClassCoverageAssessmentIncomplete,
+			Signature: "coverage_assessment_incomplete:cwi-1",
+		}
+		decision, err := reduceRuntimeStateFixture(t, facts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.State != runtimecontract.ConvergenceStateNeedStateChange {
+			t.Fatalf("coverage assessment incomplete decision = %+v, want need_state_change", decision)
+		}
+	})
+}
+
+func TestRecordDriveFailureFactInvariantDefectClosesPendingCompiledValidation(t *testing.T) {
+	ctx := context.Background()
+	aggregate := deterministicTransitionValidationAggregate(t)
+	scope := RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}
+	repository := &durableRuntimeStateRepository{aggregate: aggregate}
+	controller, err := NewRuntimeController(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	compiledResult, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:        RuntimeInternalEventValidationCandidateCompiled,
+		Scope:       scope,
+		Transaction: &RuntimeInternalTransactionPayload{StablePrefixHash: "prefix-det-val"},
+	})
+	if err != nil || len(compiledResult.Aggregate.CandidateAttempts) != 1 ||
+		compiledResult.Aggregate.CandidateAttempts[0].CompiledValidation == nil ||
+		compiledResult.Aggregate.CandidateAttempts[0].State != runtimecontract.RuntimeCandidateAttemptStatePending {
+		t.Fatalf("compile pending validation attempt failed: result=%+v err=%v", compiledResult, err)
+	}
+
+	defectResult, err := controller.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventDriveFailureObserved,
+		Scope: scope,
+		Delivery: &RuntimeInternalDeliveryPayload{
+			FailureFact: &runtimecontract.FailureFact{
+				Class:     runtimecontract.FailureClassRuntimeInvariantDefect,
+				Code:      "semantic_authority_invalid",
+				Signature: "complete-admission/semantic_authority_invalid",
+				Message:   "runtime sealed semantic authority does not match the current binding set",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyInternalEvent(DriveFailureObserved) error = %v", err)
+	}
+	after := defectResult.Aggregate
+	if after.StateRevision != compiledResult.Aggregate.StateRevision+1 {
+		t.Fatalf("StateRevision = %d, want %d (single CAS)", after.StateRevision, compiledResult.Aggregate.StateRevision+1)
+	}
+	if after.Decision.State != runtimecontract.ConvergenceStateFailed || after.Decision.Terminal == nil ||
+		after.Decision.Terminal.Code != "runtime_contract_defect" {
+		t.Fatalf("Decision = %+v, want terminal runtime_contract_defect", after.Decision)
+	}
+	if len(after.CandidateAttempts) != 1 || after.CandidateAttempts[0].State == runtimecontract.RuntimeCandidateAttemptStatePending {
+		t.Fatalf("pending CompiledValidation attempt was not closed cleanly: %+v", after.CandidateAttempts)
+	}
+	if _, err := AdmitRuntimeOwnerStateRecord(RuntimeStateRecordFromAggregate(after)); err != nil {
+		t.Fatalf("AdmitRuntimeOwnerStateRecord failed: %v", err)
+	}
+	if err := after.Validate(); err != nil {
+		t.Fatalf("aggregate.Validate() failed: %v", err)
 	}
 }

@@ -82,6 +82,10 @@ type Biz struct {
 	// retryLeaseTimers is an in-process dedupe for an already persisted SM-4
 	// lease. It is not retry authority and is discarded during process restart.
 	retryLeaseTimers map[string]runtimeLeaseTimerRegistration
+	// failureFactPendingStreaks bounds consecutive identical failure-fact-pending
+	// leases per run within this process so unrecoverable invariant defects
+	// cannot spin indefinitely on a 1s persisted_pending loop.
+	failureFactPendingStreaks map[string]runtimeFailureFactPendingStreak
 	// runtimeDriveGateSettlements is a lifecycle-owned wakeup dedupe for an
 	// owner exit whose durable DriveLease could not yet be authoritatively
 	// loaded, transitioned, or mounted. The entry is never Runtime authority:

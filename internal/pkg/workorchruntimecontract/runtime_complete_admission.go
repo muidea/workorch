@@ -136,7 +136,11 @@ func EvaluateRuntimeCompleteAdmission(input RuntimeCompleteAdmissionInput) Runti
 // semantic-manifest lineage required by final admission.
 func validateRuntimeCompleteAdmissionSemanticAuthority(facts RuntimeFacts, ledger RuntimeSemanticPlanningLedger) (RuntimeCompleteAdmissionDisposition, error) {
 	if ledger.Phase == RuntimeSemanticPlanningSealed {
-		if ledger.Manifest == nil || ledger.SealedBindingSetHash == "" || ledger.SealedBindingSetHash != facts.ReconciliationContract.BindingSetHash {
+		if ledger.Manifest == nil || ledger.SealedBindingSetHash == "" {
+			return RuntimeCompleteAdmissionTerminalContractFailure, fmt.Errorf("runtime sealed semantic authority does not match the current binding set")
+		}
+		if ledger.SealedBindingSetHash != facts.ReconciliationContract.BindingSetHash &&
+			!RuntimeCoverageItemsMatchSealedReconciliation(facts, ledger.Manifest.Hash, facts.Focus.CoverageWorkItemIDs, facts.Focus.ID) {
 			return RuntimeCompleteAdmissionTerminalContractFailure, fmt.Errorf("runtime sealed semantic authority does not match the current binding set")
 		}
 		return RuntimeCompleteAdmissionAdmitted, nil
@@ -152,6 +156,72 @@ func validateRuntimeCompleteAdmissionSemanticAuthority(facts RuntimeFacts, ledge
 		}
 	}
 	return RuntimeCompleteAdmissionAdmitted, nil
+}
+
+// RuntimeCoverageItemsMatchSealedReconciliation verifies that every given CWI
+// still retains its current binding under manifestHash and that the exact same
+// binding ID/hash remains active in Facts.ReconciliationContract. This allows a
+// sealed semantic generation to continue admitting its untouched focus when an
+// unrelated CWI reopens and contracts the global reconciliation binding set.
+func RuntimeCoverageItemsMatchSealedReconciliation(
+	facts RuntimeFacts,
+	manifestHash string,
+	coverageIDs []common.CoverageWorkItemID,
+	requiredFocusID string,
+) bool {
+	manifestHash = strings.TrimSpace(manifestHash)
+	requiredFocusID = strings.TrimSpace(requiredFocusID)
+	if manifestHash == "" || len(coverageIDs) == 0 {
+		return false
+	}
+	if err := facts.ReconciliationContract.Validate(); err != nil {
+		return false
+	}
+	if defRev := strings.TrimSpace(facts.DefinitionRevision); defRev != "" && facts.ReconciliationContract.Normalized().DefinitionRevision != defRev {
+		return false
+	}
+	byCoverage := make(map[common.CoverageWorkItemID]RuntimeCoverageItemFact, len(facts.Coverage))
+	for _, item := range facts.Coverage {
+		byCoverage[item.ID] = item
+	}
+	reconcByCWI := make(map[common.CoverageWorkItemID]RuntimeCWIReconciliationBindingRef, len(facts.ReconciliationContract.Bindings))
+	for _, binding := range facts.ReconciliationContract.Bindings {
+		normalized := binding.Normalized()
+		reconcByCWI[normalized.CoverageWorkItemID] = normalized
+	}
+	var focusBindings map[common.CoverageWorkItemID]CoverageEvidenceBinding
+	if requiredFocusID != "" && strings.TrimSpace(facts.Focus.ID) == requiredFocusID && len(facts.Focus.CoverageEvidenceBindings) > 0 {
+		focusBindings = make(map[common.CoverageWorkItemID]CoverageEvidenceBinding, len(facts.Focus.CoverageEvidenceBindings))
+		for _, binding := range facts.Focus.CoverageEvidenceBindings {
+			normalized := binding.Normalized()
+			focusBindings[normalized.CoverageWorkItemID] = normalized
+		}
+	}
+	for _, coverageID := range coverageIDs {
+		item, found := byCoverage[coverageID]
+		if !found || item.CurrentBindingRef == nil ||
+			(item.CWIConvergenceState != RuntimeCWIConvergenceStateBound && item.CWIConvergenceState != RuntimeCWIConvergenceStateSettled) {
+			return false
+		}
+		ref := item.CurrentBindingRef.Normalized()
+		if ref.SemanticManifestHash != manifestHash {
+			return false
+		}
+		if requiredFocusID != "" && ref.FocusID != requiredFocusID {
+			return false
+		}
+		reconcBinding, ok := reconcByCWI[coverageID]
+		if !ok || reconcBinding.BindingID != ref.BindingID || reconcBinding.BindingHash != ref.BindingHash {
+			return false
+		}
+		if focusBindings != nil {
+			focusBinding, exists := focusBindings[coverageID]
+			if !exists || focusBinding.ID != ref.BindingID || focusBinding.Hash != ref.BindingHash {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func runtimeCurrentFocusBlockedPrerequisites(facts RuntimeFacts) []string {

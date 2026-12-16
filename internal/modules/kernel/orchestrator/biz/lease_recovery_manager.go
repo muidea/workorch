@@ -591,6 +591,9 @@ func (m *Biz) runScheduledRuntimeDrive(ctx context.Context, request scheduledRun
 		ReconciliationRequestID: request.reconciliationRequestID, ReconciliationGeneration: request.reconciliationGeneration,
 	})
 	if err == nil || errors.Is(err, context.Canceled) {
+		if err == nil {
+			m.clearFailureFactPendingStreak(request.driveKey)
+		}
 		return
 	}
 	retry, _ = m.handleScheduledRuntimeDriveFailure(ctx, request, err)
@@ -1148,6 +1151,16 @@ func runtimeNonTerminalRecoveryAggregateMatches(aggregate runtime.RuntimeAggrega
 }
 
 func (m *Biz) handleRuntimeBusinessTerminalFailure(ctx context.Context, request scheduledRuntimeDriveRequest, failure runtimecontract.FailureFact) *runtimeRecoveryLeaseRequest {
+	// If an SM-3 complete-admission rejection escaped to the top-level drive
+	// boundary with a non-terminal candidate class, promote it to a terminal
+	// invariant defect (preserving exact diagnostic Code/Signature/Message) so
+	// recordDriveFailureFact reduces deterministically instead of re-entering a
+	// non-terminating cycle.
+	if strings.HasPrefix(strings.TrimSpace(failure.Signature), "complete-admission/") &&
+		(failure.Class == runtimecontract.FailureClassCandidateContractFailure ||
+			(failure.Class == runtimecontract.FailureClassCandidateInfeasible && strings.TrimSpace(failure.Code) != "repair_surface_unavailable")) {
+		failure.Class = runtimecontract.FailureClassRuntimeInvariantDefect
+	}
 	recorded, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
 		Kind: runtime.RuntimeInternalEventDriveFailureObserved, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: request.workspaceID, RunID: request.runID}, Delivery: &runtime.RuntimeInternalDeliveryPayload{FailureFact: &failure},
 	})
@@ -1162,13 +1175,26 @@ func (m *Biz) handleRuntimeBusinessTerminalFailure(ctx context.Context, request 
 			// would split budget and successor ownership across two transitions.
 			return m.handleRuntimeNonTerminalRetry(ctx, request, persistenceFailure, err)
 		}
-		return runtimeFailureFactPendingLeaseRequest(request.source, failure)
+		return m.nextFailureFactPendingLeaseRequest(ctx, request, failure, nil)
 	}
 	aggregate := recorded.Aggregate
+	if aggregate.Decision.State == runtimecontract.ConvergenceStateNeedGovernance {
+		m.clearFailureFactPendingStreak(request.driveKey)
+		if aggregate.ActiveDispatch != nil && aggregate.ActiveDispatch.Candidate.Governance != nil {
+			return nil
+		}
+		return &runtimeRecoveryLeaseRequest{
+			Reason:           runtimecontract.RuntimeDriveLeaseReasonPersistedPending,
+			FailureSignature: fmt.Sprintf("governance-handoff/%d", aggregate.StateRevision),
+			Delay:            time.Millisecond,
+			Source:           request.source,
+		}
+	}
 	if aggregate.Decision.State != runtimecontract.ConvergenceStateFailed || aggregate.Decision.Terminal == nil {
 		slog.Warn("workorch Runtime drive failure did not reduce to terminal", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID)
-		return runtimeFailureFactPendingLeaseRequest(request.source, failure)
+		return m.nextFailureFactPendingLeaseRequest(ctx, request, failure, &aggregate)
 	}
+	m.clearFailureFactPendingStreak(request.driveKey)
 	if err := m.deliverRuntimeTerminal(ctx, aggregate); err != nil {
 		m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
 			WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationDeliveryPending,
@@ -1291,6 +1317,75 @@ func runtimeDeliveryRecoveryLease(source, signature string, recoveryRequestIDs .
 // Run-owner persistence outcomes are handled by the atomic nonterminal
 // recovery transaction before this helper is reached; this fallback is only a
 // stable persisted-pending re-drive that fresh startup can adopt.
+type runtimeFailureFactPendingStreak struct {
+	Signature string
+	Count     int
+}
+
+func (m *Biz) clearFailureFactPendingStreak(driveKey string) {
+	if m == nil || driveKey == "" {
+		return
+	}
+	m.driveMu.Lock()
+	delete(m.failureFactPendingStreaks, driveKey)
+	m.driveMu.Unlock()
+}
+
+func (m *Biz) failureFactPendingRetryLimit(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, current *runtime.RuntimeAggregate) int {
+	limit := runtimecontract.DefaultRuntimeRecoveryPolicy().MaxDriveScheduleAttempts
+	if current != nil && current.Facts.RecoveryPolicy.MaxDriveScheduleAttempts > 0 {
+		limit = current.Facts.RecoveryPolicy.MaxDriveScheduleAttempts
+	} else if m != nil && m.runtimeController != nil && workspaceID != "" && runID != "" {
+		if aggregate, err := m.runtimeController.Load(ctx, workspaceID, runID); err == nil && aggregate.Facts.RecoveryPolicy.MaxDriveScheduleAttempts > 0 {
+			limit = aggregate.Facts.RecoveryPolicy.MaxDriveScheduleAttempts
+		}
+	}
+	if limit <= 0 {
+		return 3
+	}
+	return limit
+}
+
+func (m *Biz) nextFailureFactPendingLeaseRequest(ctx context.Context, request scheduledRuntimeDriveRequest, failure runtimecontract.FailureFact, current *runtime.RuntimeAggregate) *runtimeRecoveryLeaseRequest {
+	retry := runtimeFailureFactPendingLeaseRequest(request.source, failure)
+	if m == nil {
+		return retry
+	}
+	key := request.driveKey
+	if key == "" {
+		key = runtimeDriveKey(request.workspaceID, request.runID)
+	}
+	limit := m.failureFactPendingRetryLimit(ctx, request.workspaceID, request.runID, current)
+	m.driveMu.Lock()
+	if m.failureFactPendingStreaks == nil {
+		m.failureFactPendingStreaks = make(map[string]runtimeFailureFactPendingStreak)
+	}
+	streak := m.failureFactPendingStreaks[key]
+	if streak.Signature == retry.FailureSignature {
+		streak.Count++
+	} else {
+		streak = runtimeFailureFactPendingStreak{Signature: retry.FailureSignature, Count: 1}
+	}
+	count := streak.Count
+	if count > limit {
+		streak.Count = limit + 1
+	}
+	m.failureFactPendingStreaks[key] = streak
+	m.driveMu.Unlock()
+	if count > limit {
+		slog.Error("workorch Runtime business terminal failure persistence retry exhausted; halting spin loop",
+			"source", request.source, "workspaceID", request.workspaceID, "runID", request.runID,
+			"signature", retry.FailureSignature, "attempts", count-1, "limit", limit)
+		m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
+			WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationSemanticRejection,
+			RecoveryGeneration: request.leaseGeneration, FailureCategory: retry.FailureSignature,
+			LeaseState: runtimeDriveLeaseStateForGeneration(request.leaseGeneration), Source: request.source,
+		})
+		return nil
+	}
+	return retry
+}
+
 func runtimeFailureFactPendingLeaseRequest(source string, failure runtimecontract.FailureFact) *runtimeRecoveryLeaseRequest {
 	failure = failure.Normalized()
 	identity := failure.Signature

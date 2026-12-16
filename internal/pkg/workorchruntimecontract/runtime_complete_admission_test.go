@@ -382,3 +382,115 @@ func TestCandidateAdmissionRejectsProspectiveBindingTargetDrift(t *testing.T) {
 		t.Fatal("wrong prospective target admitted")
 	}
 }
+
+func TestEvaluateRuntimeCompleteAdmissionPreservesSealedFocusAcrossUnrelatedReopen(t *testing.T) {
+	base := runtimeCompleteAdmissionFixture(t)
+	unrelatedID := common.CoverageWorkItemID("cwi-unrelated")
+	unrelatedFocus := base.Facts.Focus.Clone()
+	unrelatedFocus.ID = "focus-unrelated"
+	unrelatedFocus.CoverageWorkItemIDs = []common.CoverageWorkItemID{unrelatedID}
+	unrelatedBinding := unrelatedFocus.CoverageEvidenceBindings[0].Clone()
+	unrelatedBinding.ID = "binding-unrelated"
+	unrelatedBinding.CoverageWorkItemID = unrelatedID
+	unrelatedBinding.FocusID = unrelatedFocus.ID
+	unrelatedBinding.DeclarationRef = "profile/unrelated"
+	unrelatedBinding = unrelatedBinding.Normalized()
+	unrelatedBinding.Hash = StableCoverageEvidenceBindingHash(unrelatedBinding)
+	unrelatedFocus.CoverageEvidenceBindings = []CoverageEvidenceBinding{unrelatedBinding}
+
+	fullContract, err := CompileRuntimeCWIReconciliationContract(base.Facts.DefinitionRevision, []CoverageFocus{base.Facts.Focus, unrelatedFocus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedRef := RuntimeCWIBindingRefForCoverageBinding(unrelatedBinding, base.SemanticPlanning.Manifest.Hash)
+
+	t.Run("unrelated reopen contracts global binding set while active focus remains valid", func(t *testing.T) {
+		input := base.Clone()
+		input.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		input.SemanticPlanning.SealedLineageRefs[len(input.SemanticPlanning.SealedLineageRefs)-1] = fullContract.BindingSetHash
+		// Reopen removes cwi-unrelated from Facts.ReconciliationContract, leaving
+		// input.Facts.ReconciliationContract equal to base (cwi-only) while
+		// SealedBindingSetHash retains fullContract.BindingSetHash.
+		input.Facts.Coverage = append(input.Facts.Coverage, RuntimeCoverageItemFact{
+			ID:                  unrelatedID,
+			SliceID:             unrelatedFocus.SliceID,
+			SourceScope:         "dodItem",
+			SourceID:            "dod-unrelated",
+			TargetText:          "reopened unrelated item",
+			State:               RuntimeCoverageItemStateOpen,
+			CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+			FocusID:             "semantic-pending/" + string(unrelatedID),
+			ReopenLineage: []RuntimeCWIReopenLineage{{
+				PreviousBindingRef: unrelatedRef,
+				TriggerRef:         "evidence-unrelated",
+				Reason:             "unrelated item reopened",
+			}},
+		})
+
+		decision := EvaluateRuntimeCompleteAdmission(input)
+		if decision.Disposition != RuntimeCompleteAdmissionAdmitted || decision.Code != "admitted" {
+			t.Fatalf("decision = %+v, want admitted despite unrelated reopen", decision)
+		}
+	})
+
+	t.Run("current focus removed from reconciliation contract stays rejected", func(t *testing.T) {
+		input := base.Clone()
+		input.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		input.Facts.ReconciliationContract = RuntimeCWIReconciliationContract{}
+		decision := EvaluateRuntimeCompleteAdmission(input)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+	})
+
+	t.Run("current focus manifest mismatch stays rejected", func(t *testing.T) {
+		input := base.Clone()
+		input.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		ref := input.Facts.Coverage[0].CurrentBindingRef.Clone()
+		ref.SemanticManifestHash = "runtime-semantic-manifest-other"
+		input.Facts.Coverage[0].CurrentBindingRef = &ref
+		decision := EvaluateRuntimeCompleteAdmission(input)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+	})
+
+	t.Run("current focus binding hash mismatch stays rejected", func(t *testing.T) {
+		input := base.Clone()
+		input.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		input.Facts.ReconciliationContract.Bindings[0].BindingHash = "drifted-binding-hash"
+		input.Facts.ReconciliationContract.BindingSetHash = "drifted-binding-set-hash"
+		decision := EvaluateRuntimeCompleteAdmission(input)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+	})
+
+	t.Run("tampered reconciliation binding set hash stays rejected", func(t *testing.T) {
+		input := base.Clone()
+		input.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		input.Facts.ReconciliationContract.BindingSetHash = "tampered-binding-set-hash"
+		decision := EvaluateRuntimeCompleteAdmission(input)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+	})
+
+	t.Run("non-bound coverage state or focus binding hash drift stays rejected", func(t *testing.T) {
+		planningInput := base.Clone()
+		planningInput.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		planningInput.Facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStatePlanning
+		decision := EvaluateRuntimeCompleteAdmission(planningInput)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("planning state decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+
+		driftedBindingInput := base.Clone()
+		driftedBindingInput.SemanticPlanning.SealedBindingSetHash = fullContract.BindingSetHash
+		driftedBindingInput.Facts.Focus.CoverageEvidenceBindings[0].Hash = "drifted-focus-binding-hash"
+		decision = EvaluateRuntimeCompleteAdmission(driftedBindingInput)
+		if decision.Disposition != RuntimeCompleteAdmissionTerminalContractFailure || decision.Code != "semantic_authority_invalid" {
+			t.Fatalf("drifted focus binding decision = %+v, want terminal semantic_authority_invalid", decision)
+		}
+	})
+}

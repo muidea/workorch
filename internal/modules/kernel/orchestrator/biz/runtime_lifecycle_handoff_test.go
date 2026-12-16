@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -4641,4 +4643,194 @@ func TestRuntimeRecoveryLeaseDriveSourceDeduplicatesPrefix(t *testing.T) {
 	if got := runtimeRecoveryLeaseDriveSource(" recovery_lease:timer "); got != "recovery_lease:timer" {
 		t.Fatalf("trimmed prefixed source = %q, want recovery_lease:timer", got)
 	}
+}
+
+type alwaysFailSaveRuntimeStateRepository struct {
+	runtime.RuntimeStateRepository
+	err error
+}
+
+func (r *alwaysFailSaveRuntimeStateRepository) Save(context.Context, runtime.RuntimeAggregate, uint64) error {
+	return r.err
+}
+
+type recordFirstSaveRuntimeStateRepository struct {
+	runtime.RuntimeStateRepository
+	hasFirst bool
+	first    runtime.RuntimeAggregate
+}
+
+func (r *recordFirstSaveRuntimeStateRepository) Save(ctx context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if err := r.RuntimeStateRepository.Save(ctx, aggregate, expectedRevision); err != nil {
+		return err
+	}
+	if !r.hasFirst {
+		r.hasFirst = true
+		r.first = aggregate.CloneRaw()
+	}
+	return nil
+}
+
+func TestRuntimeBusinessTerminalFailureNeedGovernanceAndEscapedAdmissionAndBoundedSpin(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("capability_unavailable commits need_governance and returns governance-handoff continuation lease", func(t *testing.T) {
+		aggregate := runtimeAggregate(t, 1)
+		aggregate.Facts.Capabilities.GovernanceKinds = []string{runtimecontract.RuntimeBlockKindDecisionRequest}
+		baseRepo := &inMemoryRuntimeStateRepository{aggregate: &aggregate}
+		owner := newRuntimeTestOwner()
+		if err := owner.ConfigureRuntimeRepository(baseRepo); err != nil {
+			t.Fatal(err)
+		}
+		hub := magicevent.NewHub(8)
+		t.Cleanup(func() { hub.Terminate(ctx) })
+		module := newTestBiz(owner, hub, &recordingBackgroundRoutine{})
+		request := scheduledRuntimeDriveRequest{
+			workspaceID: aggregate.Facts.WorkspaceID,
+			runID:       aggregate.Facts.RunID,
+			source:      "test",
+			driveKey:    runtimeDriveKey(aggregate.Facts.WorkspaceID, aggregate.Facts.RunID),
+		}
+		failure := runtimecontract.FailureFact{
+			Class:     runtimecontract.FailureClassCapabilityUnavailable,
+			Code:      "capability_unavailable",
+			Signature: "cap-missing/shell",
+			Message:   "shell runner unavailable",
+			GovernanceDependency: &runtimecontract.ExternalDependency{
+				Kind:       string(runtimecontract.GovernanceDecision),
+				SubjectRef: "capability/shell",
+				Reason:     "shell runner is unavailable",
+			},
+		}
+		retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, failure)
+		persisted, err := baseRepo.Load(ctx, aggregate.Facts.WorkspaceID, aggregate.Facts.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if persisted.Decision.State != runtimecontract.ConvergenceStateNeedGovernance {
+			t.Fatalf("persisted state = %s, want need_governance", persisted.Decision.State)
+		}
+		wantSig := fmt.Sprintf("governance-handoff/%d", persisted.StateRevision)
+		if retry == nil || retry.Reason != runtimecontract.RuntimeDriveLeaseReasonPersistedPending ||
+			retry.FailureSignature != wantSig || retry.Delay != time.Millisecond {
+			t.Fatalf("need_governance retry = %+v, want persisted_pending %s delay=1ms", retry, wantSig)
+		}
+	})
+
+	t.Run("escaped complete-admission rejections promote to runtime_contract_defect in one CAS", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			disposition runtimecontract.RuntimeCompleteAdmissionDisposition
+			code        string
+			wantClass   runtimecontract.FailureClass
+		}{
+			{
+				name:        "correctable once candidate contract failure",
+				disposition: runtimecontract.RuntimeCompleteAdmissionCorrectableOnce,
+				code:        "semantic_authority_unsealed",
+				wantClass:   runtimecontract.FailureClassCandidateContractFailure,
+			},
+			{
+				name:        "stale conflict candidate infeasible",
+				disposition: runtimecontract.RuntimeCompleteAdmissionStaleConflict,
+				code:        "candidate_infeasible_other",
+				wantClass:   runtimecontract.FailureClassCandidateInfeasible,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				aggregate := runtimeAggregate(t, 1)
+				baseRepo := &inMemoryRuntimeStateRepository{aggregate: &aggregate}
+				trackRepo := &recordFirstSaveRuntimeStateRepository{RuntimeStateRepository: baseRepo}
+				owner := newRuntimeTestOwner()
+				if err := owner.ConfigureRuntimeRepository(trackRepo); err != nil {
+					t.Fatal(err)
+				}
+				hub := magicevent.NewHub(8)
+				t.Cleanup(func() { hub.Terminate(ctx) })
+				module := newTestBiz(owner, hub, &recordingBackgroundRoutine{})
+				request := scheduledRuntimeDriveRequest{
+					workspaceID: aggregate.Facts.WorkspaceID,
+					runID:       aggregate.Facts.RunID,
+					source:      "test",
+					driveKey:    runtimeDriveKey(aggregate.Facts.WorkspaceID, aggregate.Facts.RunID),
+				}
+				rejection := &runtimecontract.RuntimeCompleteAdmissionRejection{
+					Decision: runtimecontract.RuntimeCompleteAdmissionDecision{
+						Disposition: tc.disposition,
+						Code:        tc.code,
+						Message:     "escaped complete admission defect",
+					},
+					Cause: errors.New("escaped complete admission defect"),
+				}
+				failure := classifyRuntimeDriveFailure(rejection)
+				if failure.Class != tc.wantClass || !strings.HasPrefix(failure.Signature, "complete-admission/") {
+					t.Fatalf("classified failure = %+v, want class=%s complete-admission/", failure, tc.wantClass)
+				}
+				if retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, failure); retry != nil && retry.Reason != runtimecontract.RuntimeDriveLeaseReasonDeliveryRetry {
+					t.Fatalf("expected nil or delivery_retry after promoted invariant defect commit, got %+v", retry)
+				}
+				if !trackRepo.hasFirst || trackRepo.first.StateRevision != aggregate.StateRevision+1 {
+					t.Fatalf("first CAS StateRevision = %d (recorded=%v), want %d (one CAS)", trackRepo.first.StateRevision, trackRepo.hasFirst, aggregate.StateRevision+1)
+				}
+				if trackRepo.first.Facts.Failure == nil || trackRepo.first.Facts.Failure.Class != runtimecontract.FailureClassRuntimeInvariantDefect ||
+					trackRepo.first.Decision.State != runtimecontract.ConvergenceStateFailed || trackRepo.first.Decision.Terminal == nil ||
+					trackRepo.first.Decision.Terminal.Code != "runtime_contract_defect" {
+					t.Fatalf("first CAS decision = %+v failure=%+v, want terminal runtime_contract_defect", trackRepo.first.Decision, trackRepo.first.Facts.Failure)
+				}
+			})
+		}
+	})
+
+	t.Run("failure-fact-pending retry streak is bounded by MaxDriveScheduleAttempts", func(t *testing.T) {
+		aggregate := runtimeAggregate(t, 1)
+		aggregate.Facts.RecoveryPolicy.MaxDriveScheduleAttempts = 3
+		baseRepo := &inMemoryRuntimeStateRepository{aggregate: &aggregate}
+		faultRepo := &alwaysFailSaveRuntimeStateRepository{
+			RuntimeStateRepository: baseRepo,
+			err:                    errors.New("persistent failure-fact write failure"),
+		}
+		owner := newRuntimeTestOwner()
+		if err := owner.ConfigureRuntimeRepository(faultRepo); err != nil {
+			t.Fatal(err)
+		}
+		hub := magicevent.NewHub(8)
+		t.Cleanup(func() { hub.Terminate(ctx) })
+		module := newTestBiz(owner, hub, &recordingBackgroundRoutine{})
+		request := scheduledRuntimeDriveRequest{
+			workspaceID:     aggregate.Facts.WorkspaceID,
+			runID:           aggregate.Facts.RunID,
+			source:          "test",
+			driveKey:        runtimeDriveKey(aggregate.Facts.WorkspaceID, aggregate.Facts.RunID),
+			leaseGeneration: 1,
+		}
+		failure := runtimecontract.FailureFact{
+			Class:     runtimecontract.FailureClassRuntimeContractMisalignment,
+			Code:      "runtime_drive_failed",
+			Signature: "spin-sig-1",
+			Message:   "persistent defect",
+		}
+		for attempt := 1; attempt <= 3; attempt++ {
+			retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, failure)
+			if retry == nil || retry.Reason != runtimecontract.RuntimeDriveLeaseReasonPersistedPending {
+				t.Fatalf("attempt %d retry = %+v, want persisted_pending", attempt, retry)
+			}
+		}
+		if retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, failure); retry != nil {
+			t.Fatalf("attempt 4 retry = %+v, want nil to halt spin loop", retry)
+		}
+		if retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, failure); retry != nil {
+			t.Fatalf("attempt 5 retry = %+v, want nil while saturated", retry)
+		}
+
+		// A fresh distinct signature starts a fresh streak.
+		other := failure
+		other.Signature = "spin-sig-2"
+		if retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, other); retry == nil {
+			t.Fatalf("distinct failure signature should reset streak")
+		}
+		module.clearFailureFactPendingStreak(request.driveKey)
+		if retry := module.handleRuntimeBusinessTerminalFailure(ctx, request, other); retry == nil {
+			t.Fatalf("cleared streak should allow fresh retry")
+		}
+	})
 }

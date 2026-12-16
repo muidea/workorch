@@ -291,7 +291,8 @@ func (c *planningTransactionComponent) sealSemanticContract(ctx context.Context,
 		}
 	}
 	if ledger.Phase == runtimecontract.RuntimeSemanticPlanningSealed {
-		if aggregate.Facts.ReconciliationContract.BindingSetHash != ledger.SealedBindingSetHash {
+		if aggregate.Facts.ReconciliationContract.BindingSetHash != ledger.SealedBindingSetHash &&
+			!sealedSemanticProposalBindingsActive(aggregate.Facts, ledger) {
 			return RuntimeAggregate{}, fmt.Errorf("%w: sealed semantic ledger and reconciliation contract differ", common.ErrConflict)
 		}
 		return aggregate, nil
@@ -369,6 +370,26 @@ func (c *planningTransactionComponent) sealSemanticContract(ctx context.Context,
 		return RuntimeAggregate{}, err
 	}
 	return aggregate, nil
+}
+
+func sealedSemanticProposalBindingsActive(facts runtimecontract.RuntimeFacts, ledger runtimecontract.RuntimeSemanticPlanningLedger) bool {
+	if ledger.Manifest == nil || ledger.Document == nil || len(ledger.Document.Proposals) == 0 {
+		return false
+	}
+	coverageIDs := make([]common.CoverageWorkItemID, 0, len(ledger.Document.Proposals))
+	seen := make(map[common.CoverageWorkItemID]struct{}, len(ledger.Document.Proposals))
+	for _, proposal := range ledger.Document.Proposals {
+		id := common.CoverageWorkItemID(strings.TrimSpace(string(proposal.CoverageWorkItemID)))
+		if id == "" {
+			return false
+		}
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		coverageIDs = append(coverageIDs, id)
+	}
+	return runtimecontract.RuntimeCoverageItemsMatchSealedReconciliation(facts, ledger.Manifest.Hash, coverageIDs, "")
 }
 
 func finalizeCompletedSemanticProofBatchForSeal(ledger *runtimecontract.RuntimeSemanticPlanningLedger) error {
