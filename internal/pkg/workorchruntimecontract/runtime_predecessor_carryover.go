@@ -473,7 +473,7 @@ func definitionFocusForCarryover(values []RuntimeDefinitionFocus, coverageID com
 }
 
 func sameRuntimeDefinitionFocusForCarryover(left, right RuntimeDefinitionFocus) bool {
-	return sameRuntimeDefinitionFocus(left, right)
+	return sameRuntimeDefinitionFocusProofContract(left, right)
 }
 
 func sliceForCarryover(values []RuntimeAcceptanceSlice, sliceID string) (RuntimeAcceptanceSlice, bool) {

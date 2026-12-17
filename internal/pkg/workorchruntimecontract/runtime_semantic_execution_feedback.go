@@ -238,7 +238,7 @@ func validateRuntimeValidationDiagnosticComparisons(comparisons []RuntimeValidat
 	}
 	seen := map[string]bool{}
 	for _, v := range comparisons {
-		if !boundedValidationExecutionRef(v.StageID, 512) || !boundedValidationExecutionRef(v.OriginStageID, 512) || !boundedValidationExecutionRef(v.SourceRef, 512) || seen[v.SourceRef] || v.ExitCode < 0 || v.Reproduction.Validate() != nil || (v.Reproduction == ValidationReproductionAbsent) != (v.ExitCode == 0) {
+		if !boundedValidationExecutionRef(v.StageID, 512) || !boundedValidationExecutionRef(v.OriginStageID, 512) || !boundedValidationExecutionRef(v.SourceRef, 512) || seen[v.SourceRef] || v.ExitCode < 0 || v.Reproduction.Validate() != nil || (v.Reproduction == ValidationReproductionAbsent) != (v.ExitCode == 0) || (v.Reproduction == ValidationReproductionDirectOrigin) != (v.StageID == v.OriginStageID) {
 			return fmt.Errorf("invalid diagnostic comparison")
 		}
 		seen[v.SourceRef] = true

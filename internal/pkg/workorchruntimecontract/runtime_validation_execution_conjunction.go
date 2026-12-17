@@ -75,14 +75,15 @@ type RuntimeValidationExecutionStage struct {
 type RuntimeValidationDiagnosticReproduction string
 
 const (
-	ValidationReproductionExact   RuntimeValidationDiagnosticReproduction = "exact_failure"
-	ValidationReproductionChanged RuntimeValidationDiagnosticReproduction = "changed_assertions"
-	ValidationReproductionAbsent  RuntimeValidationDiagnosticReproduction = "not_reproduced"
+	ValidationReproductionExact        RuntimeValidationDiagnosticReproduction = "exact_failure"
+	ValidationReproductionChanged      RuntimeValidationDiagnosticReproduction = "changed_assertions"
+	ValidationReproductionAbsent       RuntimeValidationDiagnosticReproduction = "not_reproduced"
+	ValidationReproductionDirectOrigin RuntimeValidationDiagnosticReproduction = "direct_origin"
 )
 
 func (r RuntimeValidationDiagnosticReproduction) Validate() error {
 	switch r {
-	case ValidationReproductionExact, ValidationReproductionChanged, ValidationReproductionAbsent:
+	case ValidationReproductionExact, ValidationReproductionChanged, ValidationReproductionAbsent, ValidationReproductionDirectOrigin:
 		return nil
 	default:
 		return fmt.Errorf("invalid diagnostic reproduction relation %q", r)
@@ -243,7 +244,8 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 	var identities []RuntimeValidationExecutionStageIdentity
 	var previousEnd time.Time
 	for index, stage := range c.Stages {
-		if len(stage.FailedSourceRefs) > RuntimeValidationDiagnosticSourceLimit || !reflect.DeepEqual(stage.FailedSourceRefs, normalizeStrings(stage.FailedSourceRefs)) || len(stage.FailedSourceRefs) > 0 && (!stage.KnownFailure || stage.ExitCode == 0 || stage.DiagnosticOriginStageID != "" || c.Complete) {
+		directOrigin := stage.DiagnosticReproduction == ValidationReproductionDirectOrigin
+		if len(stage.FailedSourceRefs) > RuntimeValidationDiagnosticSourceLimit || !reflect.DeepEqual(stage.FailedSourceRefs, normalizeStrings(stage.FailedSourceRefs)) || len(stage.FailedSourceRefs) > 0 && (!stage.KnownFailure || stage.ExitCode == 0 || (stage.DiagnosticOriginStageID != "" && !directOrigin) || c.Complete) {
 			return fmt.Errorf("failed sources require the original failed stage")
 		}
 		for _, ref := range stage.FailedSourceRefs {
@@ -260,7 +262,16 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 			}
 		}
 		if stage.DiagnosticReproduction != "" {
-			if stage.DiagnosticReproduction.Validate() != nil || stage.DiagnosticIsolationRef == "" || stage.DiagnosticOriginStageID == "" ||
+			if directOrigin {
+				if c.Complete || !stage.Identity.RequireTests || index != len(c.Stages)-1 ||
+					stage.DiagnosticOriginStageID != stage.Identity.ID || stage.DiagnosticIsolationRef != "" ||
+					stage.DiagnosticSourceRef == "" || len(stage.FailedSourceRefs) != 1 || stage.FailedSourceRefs[0] != stage.DiagnosticSourceRef ||
+					!stage.Started || !stage.KnownFailure || stage.ExitCode == 0 || stage.TimedOut || stage.CleanupFailed || !stage.TerminalComplete ||
+					!stage.Stdout.Complete || !stage.Stderr.Complete || stage.SourceBefore == "" || stage.SourceBefore != stage.SourceAfter ||
+					(!stage.Identity.RequireBehavior && len(stage.BehaviorTargetRefs) != 0) {
+					return fmt.Errorf("direct-origin diagnostic requires sole failed reviewed stage with exact source attribution")
+				}
+			} else if stage.DiagnosticReproduction.Validate() != nil || stage.DiagnosticIsolationRef == "" || stage.DiagnosticOriginStageID == "" ||
 				stage.DiagnosticReproduction == ValidationReproductionAbsent && (stage.ExitCode != 0 || stage.KnownFailure) ||
 				stage.DiagnosticReproduction != ValidationReproductionAbsent && (stage.ExitCode == 0 || !stage.KnownFailure) {
 				return fmt.Errorf("diagnostic reproduction contradicts its actual execution")
@@ -292,7 +303,7 @@ func (c RuntimeValidationExecutionConjunction) Validate() error {
 		if c.Complete && stage.NativeSourceFailure != "" {
 			return fmt.Errorf("complete execution has native source failure")
 		}
-		if stage.DiagnosticIsolationRef != "" || stage.DiagnosticOriginStageID != "" {
+		if !directOrigin && (stage.DiagnosticIsolationRef != "" || stage.DiagnosticOriginStageID != "") {
 			origin, found := origins[stage.DiagnosticOriginStageID]
 			start, e1 := time.Parse(time.RFC3339Nano, stage.StartedAt)
 			end, e2 := time.Parse(time.RFC3339Nano, origin.FinishedAt)

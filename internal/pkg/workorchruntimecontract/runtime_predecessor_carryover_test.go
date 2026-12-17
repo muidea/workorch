@@ -209,6 +209,33 @@ func TestRuntimePredecessorCarryoverContractParityIgnoresGlobalOpRevision(t *tes
 	if ok || code != "definition_focus_contract_changed" {
 		t.Fatalf("expected definition_focus_contract_changed, got ok=%v code=%q", ok, code)
 	}
+
+	currRepairExpanded := curr.Clone()
+	currRepairExpanded.DefinitionFocuses[0].ValidationFailureRepairConvergence = &RuntimeValidationFailureRepairConvergence{
+		MaxAttempts: 10,
+		Routes: []RuntimeValidationFailureRepairRoute{{
+			ID:                                        "diagnostic-deadline-exceeded-to-implementation-work",
+			TriggerOwnerModuleID:                      RuntimeModuleShell,
+			TriggerOperationKind:                      RuntimeBlockKindManagedValidationSession,
+			TriggerDiagnosticClass:                    ValidationDiagnosticOutputInconclusive,
+			TriggerEvidenceTargetType:                 ValidationEvidenceTargetValidationOutput,
+			TriggerOwnerDiagnosticCode:                "validation_failure_deadline_exceeded",
+			RepairEvidenceKind:                        EvidenceKindStateChange,
+			RepairOwnerModuleID:                       RuntimeModuleFile,
+			RepairOperationKinds:                      []string{StepKindFileEdit, StepKindFileWrite},
+			RepairTargetPolicy:                        RuntimeOperationTargetPolicyExistingOwnerScope,
+			RepairTargetRole:                          "deliverable_implementation",
+			RepairDeclarationTargetSelectorRef:        "file/workspace_deliverable",
+			RepairDeclarationTargetSelectorOwnerRef:   "software-dev",
+			RepairDeclarationTargetSelectorSubjectRef: "dodItem_implementation",
+			RepairOperationTargetSelectorRef:          "workspace-relative-existing-file-target",
+			ReopenImplementationWork:                  true,
+		}},
+	}
+	ok, code, reason = RuntimeCWIContractParityForCarryover(pred, currRepairExpanded, "cwi-1")
+	if !ok {
+		t.Fatalf("expected CWI parity when only ValidationFailureRepairConvergence changed, got %s: %s", code, reason)
+	}
 }
 
 func TestRuntimePredecessorCarryoverTerminalResultCompilationAndApplicability(t *testing.T) {

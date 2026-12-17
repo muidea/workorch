@@ -165,12 +165,19 @@ func runtimeValidationFailureSameCauseRepeatCount(
 }
 
 func validationDiagnosticAllowsImplementationReopenFallback(diagnostic runtimecontract.ValidationFailureDiagnostic) bool {
-	switch diagnostic.Normalized().Unavailability {
+	norm := diagnostic.Normalized()
+	switch norm.Unavailability {
 	case "",
 		runtimecontract.ValidationDiagnosticBehaviorUnobserved,
 		runtimecontract.ValidationDiagnosticReproductionUnavailable,
 		runtimecontract.ValidationDiagnosticCapacityExceeded:
 		return true
+	case runtimecontract.ValidationDiagnosticDeadlineExceeded:
+		return norm.Class == runtimecontract.ValidationDiagnosticOutputInconclusive &&
+			norm.OwnerCode == "validation_failure_deadline_exceeded" &&
+			norm.RecommendedEvidenceTargetType == runtimecontract.ValidationEvidenceTargetValidationOutput &&
+			!norm.TimedOut && !norm.CommandPolicyViolation &&
+			len(norm.FailureLocations) > 0
 	default:
 		return false
 	}

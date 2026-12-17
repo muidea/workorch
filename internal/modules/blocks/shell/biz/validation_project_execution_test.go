@@ -150,7 +150,8 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeNativeStructureSource(t, request.WorkspaceDeliverableDirectory, target, strings.Replace(string(body), `t.Fatal("wrong")`, `t.Fatal("WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3")`, 1))
+			updatedTarget := strings.Replace(string(body), `t.Fatal("wrong")`, `t.Fatal("WORKORCH_ASSERTION_V1 code=value_mismatch expected=4 actual=3")`, 1) + "\nfunc TestSiblingDiagnosticScope(t *testing.T) {}\n"
+			writeNativeStructureSource(t, request.WorkspaceDeliverableDirectory, target, updatedTarget)
 			writeNativeStructureSource(t, request.WorkspaceDeliverableDirectory, "delivery/value.go", "package delivery\nfunc Value() int{return 3}\n")
 			requirement := shellValidationProofRequirementForTest(t, recipe.ID, "execution-cwi")
 			binding, err := runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(requirement, recipe.ID, request.ValidationCheckAttestations...)

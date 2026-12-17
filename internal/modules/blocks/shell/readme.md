@@ -705,7 +705,7 @@ owner GOFLAGS/GOCOVERDIR 的新程序。编辑 scope 不能被推断成进程禁
 
 project adapter 遵守原 recipe/operation 及更早父 context 的单一总期限；准备、build/test/race、当前 CWI
 行为、原文发布和 cleanup 都不能重置它。去除 adapter 私有 60s 上限不增加任何既有 Run 期限/预算。
-原已封存期限容不下 60s 完整观察与其他阶段时仍不可行，不能缩短样本。当前 software-dev 内置方法对后续合法新事务声明 300000ms 总期限；这不是对旧 Run/已发操作的扩容，也不保证任意项目都能在其中完成。
+原已封存期限容不下 60s 完整观察与其他阶段时仍不可行，不能缩短样本。当前 software-dev 内置方法对后续合法新事务声明 600000ms 总期限（与 `MaxCommandTimeout` 对齐）；这不是对旧 Run/已发操作的扩容，也不保证任意项目都能在其中完成。当 Stage 3（`reviewed-cwi-behavior` / `reviewed-cwi-execution`）仅运行唯一失败的原生测试源（同包事件全部归属该唯一测试源、无他包事件且阶段完整性完备）、源码未变更、行为观察无误并已取得所需有效行为归因（`requireBehavior` 时非空）时，`runShellProjectMultiFailureDiagnostic` 直接通过 `ValidationReproductionDirectOrigin`（`direct_origin`，`DiagnosticOriginStageID == stage.ID`、`DiagnosticIsolationRef == ""`、`FailedSourceRefs == [DiagnosticSourceRef]`）复用该 Stage 3 隔离观察而不再复制工作区重复重跑；多源阶段或 Stage 1/2 失败仍走完整 `runShellProjectFailureSourceIsolated`。
 
 跨 CWI test/race 证明复用尚未实现。`observeShellValidationCopiedInputs` 仅观察原复制文件，明确不跟踪
 全部子进程读取；source hash 和这些依赖相同不能证明网络、时钟、外部文件或工具链依赖未变。

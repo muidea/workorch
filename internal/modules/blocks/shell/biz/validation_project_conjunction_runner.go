@@ -321,8 +321,19 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 			// after both whole-project stages passed; unscoped final-stage
 			// coverage must not bypass the complete failed-source union.
 			if multiFailure && spec.JSON && stage.KnownFailure && (output.ValidationFailureDiagnostic == nil || output.ValidationFailureDiagnostic.Class == runtimecontract.ValidationDiagnosticTestFailed) {
+				if index == len(specs)-1 {
+					stageOutput.workspaceBehaviorTargetRefs = output.workspaceBehaviorTargetRefs
+					stageOutput.workspaceProcessBehaviorTargetRefs = output.workspaceProcessBehaviorTargetRefs
+					stageOutput.workspaceProcessBehaviorError = output.workspaceProcessBehaviorError
+					stageOutput.validationSourcesUnchanged = output.validationSourcesUnchanged
+				}
 				diagnosticStages, diagnosticSpecs, diagnostic := runShellProjectMultiFailureDiagnostic(ctx, directory, env, request, &stage, len(stages), stageOutput)
 				stages[len(stages)-1].FailedSourceRefs = stage.FailedSourceRefs
+				stages[len(stages)-1].DiagnosticSourceRef = stage.DiagnosticSourceRef
+				stages[len(stages)-1].DiagnosticOriginStageID = stage.DiagnosticOriginStageID
+				stages[len(stages)-1].DiagnosticIsolationRef = stage.DiagnosticIsolationRef
+				stages[len(stages)-1].DiagnosticReproduction = stage.DiagnosticReproduction
+				stages[len(stages)-1].BehaviorTargetRefs = stage.BehaviorTargetRefs
 				stages = append(stages, diagnosticStages...)
 				output.projectDiagnosticStageSpecs = diagnosticSpecs
 				if diagnostic != nil {

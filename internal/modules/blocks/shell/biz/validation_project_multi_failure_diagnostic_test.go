@@ -416,13 +416,31 @@ func TestProduction(t *testing.T){
 					wantStages = 4
 				}
 				if scenario == "final-stage-failure" {
-					wantStages, diagnosticStart, origin = 5, 4, "reviewed-cwi-behavior"
+					wantStages, diagnosticStart, origin = 4, 4, "reviewed-cwi-behavior"
 				}
 				if scenario == "additive-input-test" {
 					wantStages, diagnosticStart, origin = 6, 4, "reviewed-cwi-behavior"
 				}
 				if len(result.Conjunction.Stages) != wantStages || !reflect.DeepEqual(result.Result.ValidationFailureDiagnostic.TargetRefs, wantTargets) || !reflect.DeepEqual(result.Conjunction.BehaviorTargetRefs, wantTargets) {
 					t.Fatal("missing independent source attribution")
+				}
+				if scenario == "final-stage-failure" {
+					stage := result.Conjunction.Stages[3]
+					if stage.DiagnosticSourceRef == "" || stage.DiagnosticOriginStageID != "reviewed-cwi-behavior" ||
+						stage.DiagnosticIsolationRef != "" ||
+						stage.DiagnosticReproduction != runtimecontract.ValidationReproductionDirectOrigin ||
+						!reflect.DeepEqual(stage.BehaviorTargetRefs, wantTargets) ||
+						stage.Stdout.Storage == nil || stage.Stdout.Storage.Reference == "" {
+						t.Fatalf("final-stage-failure direct_origin facts invalid: %+v", stage)
+					}
+				}
+				failureObs := runtimecontract.RuntimeValidationFailureObservation{
+					DiagnosticClass:     result.Result.ValidationFailureDiagnostic.Class,
+					CandidateTargetRefs: slices.Clone(result.Result.ValidationFailureDiagnostic.TargetRefs),
+					DiagnosticHash:      runtimecontract.StableRuntimeValidationFailureObservationDiagnosticHash(*result.Result.ValidationFailureDiagnostic, refs),
+				}
+				if err := runtimecontract.ValidateRuntimeValidationDiagnosticFailureObservation(result.Result.Evidence.Validation, binding, refs, &failureObs, result.Result.ValidationFailureDiagnostic); err != nil {
+					t.Fatalf("%s rejected by orchestrator receipt failure observation contract: %v", scenario, err)
 				}
 				for _, stage := range result.Conjunction.Stages[diagnosticStart:] {
 					wantRelation := runtimecontract.ValidationReproductionExact
@@ -763,4 +781,168 @@ func TestProjectMultiFailureProtectedInputOverflowMaskingAndBaselineBoundary(t *
 			t.Fatal("baseline with FailureDetailsTruncated=true and protected location should recommend validation_input")
 		}
 	})
+}
+
+func TestProjectMultiFailureStage3SingleSourceReuseGuardrails(t *testing.T) {
+	recipe, requirement, _ := conjunctiveSourceRequirement(t)
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
+	recipe.InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	checks, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok || len(checks) == 0 {
+		t.Fatal("expected check attestations")
+	}
+	pkgPath := filepath.Dir(shellValidationNativeCheckTargetRef(requirement, checks...))
+	target := shellValidationNativeCheckTargetRef(requirement, checks...)
+
+	setupEnv := func(t *testing.T, extraNativeTestInStdout bool, withBehaviorTargets bool, sourcesUnchanged bool) (string, RuntimeCommandRequest, shellProjectStageFact, RuntimeCommandResult) {
+		t.Helper()
+		root := t.TempDir()
+		var src strings.Builder
+		src.WriteString("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\n")
+		for i, c := range checks {
+			if i == 0 {
+				fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.V() != 2 { t.Fatal(\"WORKORCH_ASSERTION_V1 code=mismatch expected=2 actual=1\") } }\n", c.NativeCheckRef)
+			} else {
+				fmt.Fprintf(&src, "func %s(t *testing.T) { if delivery.V() != 1 { t.Fatal(\"ok\") } }\n", c.NativeCheckRef)
+			}
+		}
+		files := map[string]string{
+			"go.mod":          "module fixture\ngo 1.26\n",
+			"delivery/val.go": "package delivery\nfunc V() int { return 1 }\n",
+			target:            src.String(),
+		}
+		var refs []string
+		for rel, body := range files {
+			writeNativeStructureSource(t, root, rel, body)
+			refs = append(refs, rel)
+		}
+		slices.Sort(refs)
+		manifest := shellTestWorkspaceManifestBinding("stage3-reuse-manifest", refs)
+		surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+		if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+			t.Fatalf("unexpected surfaces: %+v", surfaces)
+		}
+		binding := surfaces[0].ProofRequirementBindings[0]
+		request := RuntimeCommandRequest{
+			WorkspaceDeliverableDirectory: root,
+			ValidationRecipeID:            recipe.ID,
+			ValidationRecipes:             []runtimecontract.RuntimeValidationRecipe{recipe},
+			Command:                       "go", Args: []string{"test", "-json", "-count=1", "-run", "^(" + checks[0].NativeCheckRef + ")$", "./" + pkgPath}, TimeoutMillis: 60000,
+			TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
+			validationProofBinding:  binding,
+			validationNativeSources: binding.InputReview.DiagnosticSources,
+		}
+		sourceHash, err := shellProjectSourceSetHash(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		stdout := newShellProjectRawBuffer()
+		_, _ = fmt.Fprintf(stdout, `{"Action":"run","Package":"fixture/%s","Test":"%s"}`+"\n", pkgPath, checks[0].NativeCheckRef)
+		_, _ = fmt.Fprintf(stdout, `{"Action":"output","Package":"fixture/%s","Test":"%s","Output":"=== RUN   %s\n"}`+"\n", pkgPath, checks[0].NativeCheckRef, checks[0].NativeCheckRef)
+		_, _ = fmt.Fprintf(stdout, `{"Action":"output","Package":"fixture/%s","Test":"%s","Output":"    %s:10: WORKORCH_ASSERTION_V1 code=mismatch expected=2 actual=1\n"}`+"\n", pkgPath, checks[0].NativeCheckRef, filepath.Base(target))
+		_, _ = fmt.Fprintf(stdout, `{"Action":"fail","Package":"fixture/%s","Test":"%s","Elapsed":0.01}`+"\n", pkgPath, checks[0].NativeCheckRef)
+		if extraNativeTestInStdout {
+			_, _ = fmt.Fprintf(stdout, `{"Action":"run","Package":"fixture/%s","Test":"TestExtraSibling"}`+"\n", pkgPath)
+			_, _ = fmt.Fprintf(stdout, `{"Action":"pass","Package":"fixture/%s","Test":"TestExtraSibling","Elapsed":0.01}`+"\n", pkgPath)
+		}
+		_, _ = fmt.Fprintf(stdout, `{"Action":"fail","Package":"fixture/%s","Elapsed":0.02}`+"\n", pkgPath)
+
+		original := shellProjectStageFact{
+			ID: "reviewed-cwi-behavior", ExitCode: 1, Started: true, KnownFailure: true, TerminalComplete: true,
+			Stdout: stdout.fact(), Stderr: newShellProjectRawBuffer().fact(),
+			SourceBefore: sourceHash, SourceAfter: sourceHash,
+		}
+		baseline := shellBaseOutput(request, "go", request.Args, root, "", "go")
+		baseline.Status, baseline.ExitCode = "failed", 1
+		baseline.Stdout = string(original.Stdout.Raw)
+		attachShellValidationObservation(&baseline, "go", request.Args, recipe.ID, true)
+		attachShellValidationCheckFailures(&baseline, request)
+		baseline.validationSourcesUnchanged = sourcesUnchanged
+		if withBehaviorTargets {
+			baseline.workspaceBehaviorTargetRefs = []string{"delivery/val.go"}
+		}
+		return root, request, original, baseline
+	}
+
+	t.Run("single_source_stage3_reuses_directly_even_under_tight_budget", func(t *testing.T) {
+		root, request, original, baseline := setupEnv(t, false, true, true)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stages, specs, diagRes := runShellProjectMultiFailureDiagnostic(ctx, root, nil, request, &original, 4, baseline)
+		if len(stages) != 0 || len(specs) != 0 || diagRes == nil || diagRes.ValidationFailureDiagnostic != nil {
+			t.Fatalf("expected direct Stage 3 reuse without diagnostic rerun/unavailability, got stages=%d diag=%+v", len(stages), diagRes)
+		}
+		if original.DiagnosticSourceRef == "" || original.DiagnosticOriginStageID != "reviewed-cwi-behavior" ||
+			original.DiagnosticIsolationRef != "" ||
+			original.DiagnosticReproduction != runtimecontract.ValidationReproductionDirectOrigin ||
+			!reflect.DeepEqual(original.BehaviorTargetRefs, []string{"delivery/val.go"}) {
+			t.Fatalf("missing direct_origin attribution on reused Stage 3: %+v", original)
+		}
+		if !reflect.DeepEqual(diagRes.workspaceBehaviorTargetRefs, []string{"delivery/val.go"}) {
+			t.Fatalf("lost Stage 3 behavior targets: %+v", diagRes.workspaceBehaviorTargetRefs)
+		}
+	})
+
+	t.Run("other_package_event_does_not_reuse_stage3", func(t *testing.T) {
+		root, request, original, baseline := setupEnv(t, false, true, true)
+		extra := append([]byte(nil), original.Stdout.Raw...)
+		extra = append(extra, []byte(`{"Action":"pass","Package":"fixture/other","Elapsed":0.01}`+"\n")...)
+		rawBuf := newShellProjectRawBuffer()
+		_, _ = rawBuf.Write(extra)
+		original.Stdout = rawBuf.fact()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stages, _, diagRes := runShellProjectMultiFailureDiagnostic(ctx, root, nil, request, &original, 4, baseline)
+		if len(stages) != 0 || diagRes == nil || diagRes.ValidationFailureDiagnostic == nil ||
+			diagRes.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticDeadlineExceeded {
+			t.Fatalf("expected tight-budget fallback to deadline_exceeded when other package event is present, got stages=%d diagRes=%+v", len(stages), diagRes)
+		}
+	})
+
+	t.Run("incomplete_stage3_fact_does_not_reuse", func(t *testing.T) {
+		_, request, baseOriginal, baseline := setupEnv(t, false, true, true)
+		want, ok := shellProjectMultiFailedCases(baseOriginal, request.validationNativeSources)
+		if !ok {
+			t.Fatal("expected valid base Stage 3 failed cases")
+		}
+		for _, tc := range []struct {
+			name   string
+			mutate func(*shellProjectStageFact)
+		}{
+			{name: "timed_out", mutate: func(s *shellProjectStageFact) { s.TimedOut = true }},
+			{name: "stdout_incomplete", mutate: func(s *shellProjectStageFact) { s.Stdout.Complete = false }},
+			{name: "source_changed", mutate: func(s *shellProjectStageFact) { s.SourceAfter = "different-hash" }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mutated := baseOriginal
+				tc.mutate(&mutated)
+				if shellProjectStage3SingleFailedSourceReusable(&mutated, request.validationNativeSources, want, baseline, true) {
+					t.Fatalf("expected incomplete Stage 3 (%s) not to be reusable", tc.name)
+				}
+			})
+		}
+	})
+
+	for _, tc := range []struct {
+		name             string
+		extraSiblingTest bool
+		withBehavior     bool
+		sourcesUnchanged bool
+	}{
+		{name: "multi_source_stage3_does_not_bypass_isolated_diagnostic", extraSiblingTest: true, withBehavior: true, sourcesUnchanged: true},
+		{name: "missing_stage3_behavior_does_not_reuse_without_observation", extraSiblingTest: false, withBehavior: false, sourcesUnchanged: true},
+		{name: "changed_sources_does_not_reuse_stage3", extraSiblingTest: false, withBehavior: true, sourcesUnchanged: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, request, original, baseline := setupEnv(t, tc.extraSiblingTest, tc.withBehavior, tc.sourcesUnchanged)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			stages, _, diagRes := runShellProjectMultiFailureDiagnostic(ctx, root, nil, request, &original, 4, baseline)
+			if len(stages) != 0 || diagRes == nil || diagRes.ValidationFailureDiagnostic == nil ||
+				diagRes.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticDeadlineExceeded {
+				t.Fatalf("expected tight-budget fallback to deadline_exceeded rather than unsafe Stage 3 reuse, got stages=%d diagRes=%+v", len(stages), diagRes)
+			}
+		})
+	}
 }

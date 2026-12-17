@@ -15,12 +15,12 @@ func TestDefaultProjectValidationHasBoundedConjunctiveDeadline(t *testing.T) {
 			switch adapter {
 			case "shell/project-multi-failure-validation":
 				behaviorDeclarations++
-				if template.ID != "software-dev" || policy["recipeTimeoutMillis"] != float64(300000) {
+				if template.ID != "software-dev" || policy["recipeTimeoutMillis"] != float64(600000) {
 					t.Fatal("conjunctive proof method has an insufficient or unscoped default deadline")
 				}
 			case "shell/project-multi-failure-artifact-validation":
 				artifactDeclarations++
-				if template.ID != "software-dev" || policy["recipeTimeoutMillis"] != float64(300000) {
+				if template.ID != "software-dev" || policy["recipeTimeoutMillis"] != float64(600000) {
 					t.Fatal("artifact conjunctive proof method has an insufficient or unscoped default deadline")
 				}
 				if _, hasCoverageReqs := policy["coverageRequirements"]; hasCoverageReqs {

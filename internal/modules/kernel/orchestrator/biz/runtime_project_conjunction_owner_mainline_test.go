@@ -236,12 +236,20 @@ func assertProjectConjunctionPersistedOwnerOutputs(t *testing.T, ctx context.Con
 		if conjunction == nil || conjunction.Validate() != nil || conjunction.Complete != accepted {
 			t.Fatal("persisted owner receipt lost actual all-of facts")
 		}
+		directOriginStage3 := !accepted && protocol == "shell/go-test-json/project-multi-failure-behavior" &&
+			!buildFailure && failedStage == 3 && repairSources == 1 &&
+			len(conjunction.Stages) == failedStage+1 &&
+			conjunction.Stages[failedStage].DiagnosticReproduction == runtimecontract.ValidationReproductionDirectOrigin
+		expectedFailureStages := failureStages
+		if directOriginStage3 {
+			expectedFailureStages = failedStage + 1
+		}
 		if accepted {
 			if len(conjunction.Stages) != 4 || receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted {
 				t.Fatal("accepted original receipt omitted a required stage")
 			}
-		} else if len(conjunction.Stages) != failureStages || !conjunction.Stages[failedStage].KnownFailure || conjunction.Stages[failedStage].ExitCode == 0 || receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || len(observation.PassedChecks) != rejectedPassed || observation.ProofClass != "" {
-			t.Fatalf("original project failure disappeared or supplied current CWI proof: stages=%d expected=%d outcome=%s passed=%d known=%t exit=%d", len(conjunction.Stages), failureStages, receipt.Outcome, len(observation.PassedChecks), conjunction.Stages[failedStage].KnownFailure, conjunction.Stages[failedStage].ExitCode)
+		} else if len(conjunction.Stages) != expectedFailureStages || !conjunction.Stages[failedStage].KnownFailure || conjunction.Stages[failedStage].ExitCode == 0 || receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || len(observation.PassedChecks) != rejectedPassed || observation.ProofClass != "" {
+			t.Fatalf("original project failure disappeared or supplied current CWI proof: stages=%d expected=%d outcome=%s passed=%d known=%t exit=%d", len(conjunction.Stages), expectedFailureStages, receipt.Outcome, len(observation.PassedChecks), conjunction.Stages[failedStage].KnownFailure, conjunction.Stages[failedStage].ExitCode)
 		}
 		if !accepted && !buildFailure && repairSources == 0 && protocol == "shell/go-test-json/project-multi-failure-behavior" && (conjunction.Stages[2].DiagnosticSourceRef != "" || len(conjunction.Stages[2].BehaviorTargetRefs) != 0 || len(conjunction.BehaviorTargetRefs) != 0 || receipt.Feedback.OriginalDiagnostic != nil && receipt.Feedback.OriginalDiagnostic.ValidationFailureObservation != nil) {
 			t.Fatal("unobserved adjacent failure obtained source-specific repair authority")
@@ -250,9 +258,16 @@ func assertProjectConjunctionPersistedOwnerOutputs(t *testing.T, ctx context.Con
 			if receipt.Feedback == nil || receipt.Feedback.OriginalDiagnostic == nil || receipt.Feedback.OriginalDiagnostic.ValidationFailureObservation == nil || !reflect.DeepEqual(conjunction.BehaviorTargetRefs, repairTargets) {
 				t.Fatalf("real multi-source diagnostic or implementation attribution missing: got=%v want=%v", conjunction.BehaviorTargetRefs, repairTargets)
 			}
-			for _, stage := range conjunction.Stages[failedStage+1:] {
-				if stage.DiagnosticSourceRef == "" || len(stage.BehaviorTargetRefs) == 0 {
-					t.Fatal("diagnostic source borrowed aggregate coverage")
+			if directOriginStage3 {
+				stage := conjunction.Stages[failedStage]
+				if stage.DiagnosticSourceRef == "" || stage.DiagnosticOriginStageID != stage.Identity.ID || stage.DiagnosticIsolationRef != "" || len(stage.BehaviorTargetRefs) == 0 {
+					t.Fatal("direct_origin Stage 3 diagnostic lost exact attribution or isolation provenance")
+				}
+			} else {
+				for _, stage := range conjunction.Stages[failedStage+1:] {
+					if stage.DiagnosticSourceRef == "" || len(stage.BehaviorTargetRefs) == 0 {
+						t.Fatal("diagnostic source borrowed aggregate coverage")
+					}
 				}
 			}
 		}

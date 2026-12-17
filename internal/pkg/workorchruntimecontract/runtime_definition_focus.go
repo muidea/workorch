@@ -394,6 +394,11 @@ func ValidateRuntimeDefinitionFocuses(seed RuntimeDefinitionSeed, focuses []Runt
 }
 
 func sameRuntimeDefinitionFocus(left, right RuntimeDefinitionFocus) bool {
+	return sameRuntimeDefinitionFocusProofContract(left, right) &&
+		SameRuntimeValidationFailureRepairConvergence(left.ValidationFailureRepairConvergence, right.ValidationFailureRepairConvergence)
+}
+
+func sameRuntimeDefinitionFocusProofContract(left, right RuntimeDefinitionFocus) bool {
 	left = left.Normalized()
 	right = right.Normalized()
 	return left.ID == right.ID && left.SliceID == right.SliceID &&
@@ -409,7 +414,6 @@ func sameRuntimeDefinitionFocus(left, right RuntimeDefinitionFocus) bool {
 		sameRuntimeOwnerFactRequirements(left.RequiredOwnerFacts, right.RequiredOwnerFacts) &&
 		SameRuntimeOwnerFactConvergences(left.OwnerFactConvergences, right.OwnerFactConvergences) &&
 		left.EvidenceDeclarationRef == right.EvidenceDeclarationRef && left.ValidationRecipeID == right.ValidationRecipeID && sameStrings(left.RequiredCheckRefs, right.RequiredCheckRefs) &&
-		SameRuntimeValidationFailureRepairConvergence(left.ValidationFailureRepairConvergence, right.ValidationFailureRepairConvergence) &&
 		SameRuntimeImplementationWorkPolicy(left.ImplementationWorkPolicy, right.ImplementationWorkPolicy) &&
 		slices.Equal(left.LineageAssertions, right.LineageAssertions) && SameRuntimeVerificationPolicy(left.VerificationPolicy, right.VerificationPolicy) &&
 		sameStrings(left.MetricConstraints, right.MetricConstraints) && sameStrings(left.ArtifactRefs, right.ArtifactRefs)

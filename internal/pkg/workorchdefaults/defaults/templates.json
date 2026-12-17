@@ -1419,6 +1419,28 @@
                     "reopenImplementationWork": true
                   },
                   {
+                    "id": "diagnostic-deadline-exceeded-to-implementation-work",
+                    "triggerOwnerModuleId": "blocks/shell",
+                    "triggerOperationKind": "validation/managed_session",
+                    "triggerDiagnosticClass": "validation_output_inconclusive",
+                    "triggerEvidenceTargetType": "validation_output",
+                    "triggerOwnerDiagnosticCode": "validation_failure_deadline_exceeded",
+                    "repairEvidenceKind": "state_change",
+                    "repairOwnerModuleId": "blocks/file",
+                    "repairOperationKinds": [
+                      "file/edit",
+                      "file/write"
+                    ],
+                    "repairTargetPolicy": "existing_owner_scope",
+                    "repairTargetRole": "deliverable_implementation",
+                    "repairDeclarationTargetSelectorRef": "file/workspace_deliverable",
+                    "repairDeclarationTargetSelectorOwnerRef": "software-dev",
+                    "repairDeclarationTargetSelectorSubjectRef": "dodItem_implementation",
+                    "repairDeclarationTargetSelectorCandidateRefs": [],
+                    "repairOperationTargetSelectorRef": "workspace-relative-existing-file-target",
+                    "reopenImplementationWork": true
+                  },
+                  {
                     "id": "deliverable-test-hygiene-to-implementation-work",
                     "triggerOwnerModuleId": "blocks/shell",
                     "triggerOperationKind": "validation/managed_session",
@@ -1712,7 +1734,7 @@
         "recipeAdapterRef": "shell/project-multi-failure-validation",
         "recipeInputReviewProtocolRef": "validation/input-consistency",
         "recipeDeclared": true,
-        "recipeTimeoutMillis": 300000,
+        "recipeTimeoutMillis": 600000,
         "zeroWorkMarkers": [
           "no tests to run",
           "0 tests"
@@ -1781,7 +1803,7 @@
         "recipeAdapterRef": "shell/project-multi-failure-artifact-validation",
         "recipeInputReviewProtocolRef": "validation/input-consistency",
         "recipeDeclared": true,
-        "recipeTimeoutMillis": 300000,
+        "recipeTimeoutMillis": 600000,
         "zeroWorkMarkers": [
           "no tests to run",
           "0 tests"

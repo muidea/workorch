@@ -112,6 +112,75 @@ func shellProjectFailureDetailsComplete(cases []string, details []runtimecontrac
 	return true
 }
 
+func shellProjectStage3SingleFailedSourceReusable(
+	original *shellProjectStageFact,
+	sources []runtimecontract.RuntimeValidationDiagnosticSource,
+	want map[string][]string,
+	baseline RuntimeCommandResult,
+	requireBehavior bool,
+) bool {
+	if original == nil || (original.ID != "reviewed-cwi-behavior" && original.ID != "reviewed-cwi-execution") || len(want) != 1 {
+		return false
+	}
+	if !original.Started || !original.KnownFailure || original.ExitCode == 0 || original.TimedOut || original.CleanupFailed ||
+		!original.TerminalComplete || !original.Stdout.Complete || !original.Stderr.Complete ||
+		original.SourceBefore == "" || original.SourceBefore != original.SourceAfter {
+		return false
+	}
+	if !baseline.validationSourcesUnchanged || baseline.workspaceProcessBehaviorError != nil {
+		return false
+	}
+	if requireBehavior && len(baseline.workspaceBehaviorTargetRefs) == 0 {
+		return false
+	}
+	var soleSourceRef string
+	for ref := range want {
+		soleSourceRef = ref
+	}
+	targetNativeCaseRef := ""
+	for _, src := range sources {
+		if src.SourceRef == soleSourceRef {
+			if targetNativeCaseRef != "" {
+				return false
+			}
+			targetNativeCaseRef = src.NativeCaseRef
+		}
+	}
+	if targetNativeCaseRef == "" {
+		return false
+	}
+	lastSlash := strings.LastIndex(targetNativeCaseRef, "/")
+	if lastSlash <= 0 || lastSlash == len(targetNativeCaseRef)-1 {
+		return false
+	}
+	targetPkg := targetNativeCaseRef[:lastSlash]
+	seenTestEvent := false
+	scanner := bufio.NewScanner(bytes.NewReader(original.Stdout.Raw))
+	scanner.Buffer(make([]byte, 4096), shellProjectRawOutputMaxBytes+1)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var event shellGoTestJSONEvent
+		if json.Unmarshal(line, &event) != nil {
+			return false
+		}
+		if event.Package != "" && event.Package != targetPkg {
+			return false
+		}
+		if event.Test == "" {
+			continue
+		}
+		seenTestEvent = true
+		root, _, _ := strings.Cut(event.Test, "/")
+		if event.Package+"/"+root != targetNativeCaseRef {
+			return false
+		}
+	}
+	return scanner.Err() == nil && seenTestEvent
+}
+
 func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string, env []string, request RuntimeCommandRequest, original *shellProjectStageFact, prefixCount int, baseline RuntimeCommandResult) ([]shellProjectStageFact, []shellProjectStageSpec, *RuntimeCommandResult) {
 	var stages []shellProjectStageFact
 	var specs []shellProjectStageSpec
@@ -210,6 +279,27 @@ func runShellProjectMultiFailureDiagnostic(ctx context.Context, directory string
 			return reject(runtimecontract.ValidationDiagnosticAssertionsUnavailable, "validation_failure_assertions_unavailable", "failed native cases lack complete exact source-bound assertions")
 		}
 		jobs = append(jobs, job{source: source, cases: cases})
+	}
+	// If the exact Stage 3 execution ran only this sole failing source cleanly
+	// and already captured valid isolated behavior, reuse it directly instead
+	// of copying the workspace and re-running the identical check under a tight deadline.
+	if len(jobs) == 1 && shellProjectStage3SingleFailedSourceReusable(original, sources, want, baseline, requireBehavior) {
+		soleSourceRef := jobs[0].source.SourceRef
+		var behaviorTargets []string
+		if requireBehavior && len(baseline.workspaceBehaviorTargetRefs) != 0 {
+			behaviorTargets = canonicalShellBehaviorTargets(baseline.workspaceBehaviorTargetRefs)
+		}
+		original.DiagnosticSourceRef = soleSourceRef
+		original.DiagnosticOriginStageID = original.ID
+		original.DiagnosticIsolationRef = ""
+		original.DiagnosticReproduction = runtimecontract.ValidationReproductionDirectOrigin
+		original.BehaviorTargetRefs = slices.Clone(behaviorTargets)
+
+		result := baseline
+		result.Status, result.ExitCode = "failed", int64(original.ExitCode)
+		result.ValidationObservation = baseline.ValidationObservation
+		result.workspaceBehaviorTargetRefs = behaviorTargets
+		return nil, nil, &result
 	}
 	// At most five independent sources. Each owns a complete bounded workspace,
 	// environment, coverage and process lifetime. Join every job before receipt
