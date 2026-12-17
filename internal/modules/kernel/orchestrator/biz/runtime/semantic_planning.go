@@ -317,6 +317,17 @@ func retireSemanticPlanningRequestSessions(aggregate *RuntimeAggregate, ledger r
 	return nil
 }
 
+func uniqueSortedStrings(values []string) []string {
+	sort.Strings(values)
+	unique := make([]string, 0, len(values))
+	for _, value := range values {
+		if len(unique) == 0 || unique[len(unique)-1] != value {
+			unique = append(unique, value)
+		}
+	}
+	return unique
+}
+
 // retireSemanticPlanningGenerationForCWIReopen starts a new semantic
 // generation after SM-2 retires a CWI's current binding because its prior
 // generation can no longer converge. The row may have held accepted credit or
@@ -367,7 +378,7 @@ func retireSemanticPlanningGenerationForCWIReopen(aggregate *RuntimeAggregate, r
 		return nil
 	}
 	sort.SliceStable(ids, func(i, j int) bool { return string(ids[i]) < string(ids[j]) })
-	sort.Strings(triggerRefs)
+	triggerRefs = uniqueSortedStrings(triggerRefs)
 	snapshot := ledger.WithoutHistory().CloneRaw()
 	history := runtimecontract.RuntimeSemanticPlanningGeneration{
 		RetiredAtStateRevision: aggregate.StateRevision + 1,
@@ -513,14 +524,7 @@ func retireSemanticPlanningGenerationForEligibilityChange(aggregate *RuntimeAggr
 		return fmt.Errorf("%w: semantic frontier retirement requires an empty pending frontier", common.ErrConflict)
 	}
 	sort.SliceStable(ids, func(i, j int) bool { return string(ids[i]) < string(ids[j]) })
-	sort.Strings(triggerRefs)
-	uniqueTriggerRefs := make([]string, 0, len(triggerRefs))
-	for _, ref := range triggerRefs {
-		if len(uniqueTriggerRefs) == 0 || uniqueTriggerRefs[len(uniqueTriggerRefs)-1] != ref {
-			uniqueTriggerRefs = append(uniqueTriggerRefs, ref)
-		}
-	}
-	triggerRefs = uniqueTriggerRefs
+	triggerRefs = uniqueSortedStrings(triggerRefs)
 	reason := runtimecontract.RuntimeSemanticPlanningRetirementEligibleClosureChanged
 	if frontierCompleted {
 		reason = runtimecontract.RuntimeSemanticPlanningRetirementFrontierCompleted

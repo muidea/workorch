@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/semanticplan"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -1766,6 +1769,1590 @@ func TestRuntimePredecessorCarryoverMatrix(t *testing.T) {
 		}
 		if err := badD3.Validate(); err == nil {
 			t.Fatal("D3: expected active carryover combined with HistoricalBehavior to fail Aggregate.Validate()")
+		}
+	})
+
+	t.Run("10_settled_carryover_historical_survives_consumer_reopen_and_direct_file_drift_reopen", func(t *testing.T) {
+		cwIs := []common.CoverageWorkItemID{"history", "current"}
+		prereqs := map[common.CoverageWorkItemID][]common.CoverageWorkItemID{"current": {"history"}}
+		opRev := runtimecontract.RuntimeOperationContractRevision()
+		predAgg := testCarryoverAggregateFixture(t, "run-1", opRev, cwIs, prereqs, nil, false)
+		histItem := predAgg.Facts.DefinitionSeed.CoverageItems[0]
+		currentItem := predAgg.Facts.DefinitionSeed.CoverageItems[1]
+
+		invSources := []runtimecontract.RuntimeDefinitionSource{{
+			CandidateItemRef: "goal", ItemRef: "goal-formal", SourceScope: "goal", SourceID: "goal", Text: predAgg.Definition.GoalDefinition,
+		}}
+		inv := runtimecontract.RuntimeSourceObligationInventory{
+			SchemaVersion:      runtimecontract.RuntimeSourceObligationInventorySchemaCurrent,
+			CandidateHash:      "candidate-hash",
+			SpecificationHash:  "specification-hash",
+			DefinitionRevision: predAgg.Facts.DefinitionRevision,
+			StartupInputHash:   predAgg.Definition.StartupInputHash,
+			EvidencePurposeMappings: []runtimecontract.RuntimeEvidencePurposeMapping{{
+				ContractRef:       runtimecontract.RuntimeCrossCWIEvidencePurpose,
+				HistoricalItemRef: string(histItem.ID),
+				AcceptanceItemRef: string(currentItem.ID),
+			}},
+			Resources: []runtimecontract.RuntimeSourceResource{{ID: "input", Ref: "input-ref", SnapshotHash: "input-hash", Required: true, Available: true}},
+		}
+		for _, item := range predAgg.Facts.DefinitionSeed.CoverageItems {
+			candRef := string(item.ID)
+			invSources = append(invSources, runtimecontract.RuntimeDefinitionSource{
+				CandidateItemRef: candRef, ItemRef: candRef + "-formal", SourceScope: item.SourceScope, SourceID: item.SourceID, Text: item.TargetText,
+			})
+			reqID := "sreq-" + candRef
+			obID := "sobl-" + candRef
+			inv.Requirements = append(inv.Requirements, runtimecontract.RuntimeSourceRequirement{
+				ID: reqID, DimensionID: "dim-1", Required: true, SourceKind: "USER_EXPLICIT", SourceItemRefs: []string{candRef}, ResourceIDs: []string{"input"}, Text: item.TargetText,
+			})
+			inv.Obligations = append(inv.Obligations, runtimecontract.RuntimeSourceObligation{
+				ID: obID, RequirementID: reqID, DoDItemRefs: []string{candRef}, Text: item.TargetText,
+			})
+			inv.Verifications = append(inv.Verifications, runtimecontract.RuntimeSourceVerification{
+				ID: "verify-" + candRef, ObligationID: obID, Declaration: "check-" + candRef, ProfileID: "profile-1", EvidenceRequirementID: item.SourceID, Scope: item.SourceScope,
+			})
+		}
+		inv.Sources = invSources
+		inv = inv.WithHash()
+		compiledItems, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(inv, predAgg.Facts.DefinitionSeed.CoverageItems)
+		if err != nil {
+			t.Fatalf("CompileRuntimeEvidencePurposeMappingCoverage: %v", err)
+		}
+		for i := range compiledItems {
+			compiledItems[i].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(inv, compiledItems[i])
+			if err != nil {
+				t.Fatalf("CompileRuntimeSourceObligationChecks(%s): %v", compiledItems[i].ID, err)
+			}
+		}
+		compiledByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeCoverageItem, len(compiledItems))
+		for _, item := range compiledItems {
+			compiledByID[item.ID] = item
+		}
+		predAgg.Definition.SourceObligations = &inv
+		predAgg.Facts.DefinitionSeed.SourceObligations = &inv
+		predAgg.Facts.DefinitionSeed.CoverageItems = compiledItems
+		predAgg.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(predAgg.Facts.DefinitionSeed)
+		predAgg.SemanticPlanning.DefinitionSeedHash = predAgg.Facts.DefinitionSeed.Hash
+		var evReqs []runtimecontract.RuntimeProfileEvidenceRequirement
+		for i := range predAgg.Facts.DefinitionFocuses {
+			id := predAgg.Facts.DefinitionFocuses[i].CoverageWorkItemIDs[0]
+			item := compiledByID[id]
+			if id == "history" {
+				predAgg.Facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+				predAgg.Facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindPatchApply}
+				evReqs = append(evReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+					ID: item.SourceID, Scope: item.SourceScope,
+					RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+					AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindPatchApply},
+				})
+			} else {
+				predAgg.Facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+				predAgg.Facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+				predAgg.Facts.DefinitionFocuses[i].ValidationRecipeID = "recipe-" + string(id)
+				predAgg.Facts.DefinitionFocuses[i].RequireAssessment = true
+				evReqs = append(evReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+					ID: item.SourceID, Scope: item.SourceScope,
+					RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+					AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+					ValidationRecipeID:    "recipe-" + string(id),
+				})
+			}
+		}
+		profiles := []runtimecontract.RuntimeProfileContract{{ID: "profile-1", EvidenceRequirements: evReqs}}
+		predAgg.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		predAgg.Facts.DefinitionSeed.PolicyHash = runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(predAgg.Definition, predAgg.Facts.Activation.ExecutionContract)
+		predAgg.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(predAgg.Facts.DefinitionSeed)
+		predAgg.SemanticPlanning.DefinitionSeedHash = predAgg.Facts.DefinitionSeed.Hash
+		histSrc := *compiledByID["history"].HistoricalAcceptance
+
+		var histFocus runtimecontract.CoverageFocus
+		var remaining []runtimecontract.CoverageFocus
+		for _, f := range append([]runtimecontract.CoverageFocus{predAgg.Facts.Focus}, predAgg.Facts.RemainingFocuses...) {
+			f = f.Normalized()
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				histFocus = f
+			} else {
+				remaining = append(remaining, f)
+			}
+		}
+		histBinding := runtimecontract.CoverageEvidenceBinding{
+			ID: "binding-run-1-history", FocusID: histFocus.ID, CoverageWorkItemID: "history",
+			DefinitionRevision: predAgg.Facts.DefinitionRevision, HistoricalAcceptance: &histSrc,
+			Proofs: []runtimecontract.CoverageEvidenceProof{{
+				EvidenceKind:          runtimecontract.EvidenceKindStateChange,
+				RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+				AllowedOperationKinds: []string{runtimecontract.RuntimeBlockKindPatchApply},
+			}},
+			TargetRefs:     []string{"file_history.go"},
+			DeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(compiledByID["history"].SourceScope, compiledByID["history"].SourceID),
+		}
+		histBinding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(histBinding)
+		histFocus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{histBinding}
+		histRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(histBinding, carryoverSHA256Hex("manifest"))
+		var histRow *runtimecontract.RuntimeCoverageItemFact
+		for i := range predAgg.Facts.Coverage {
+			if predAgg.Facts.Coverage[i].ID == "history" {
+				histRow = &predAgg.Facts.Coverage[i]
+				break
+			}
+		}
+		if histRow == nil {
+			t.Fatal("missing history coverage row")
+		}
+		histRow.State = runtimecontract.RuntimeCoverageItemStateOpen
+		histRow.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+		histRow.FocusID = histFocus.ID
+		histRow.CurrentBindingRef = &histRef
+		histRow.BindingLineage = []runtimecontract.RuntimeCWIBindingRef{histRef}
+		histRow.HistoricalBehavior = &runtimecontract.RuntimeHistoricalBehaviorCompletion{
+			Source: histSrc, BindingRef: histRef, DispatchID: "dispatch-history", EvidenceRefs: []string{"ev-history-1"},
+		}
+		predAgg.Facts.CompletedFocuses = append(predAgg.Facts.CompletedFocuses, histFocus.Normalized())
+		predAgg.Facts.Focus = remaining[0]
+		predAgg.Facts.RemainingFocuses = remaining[1:]
+		predAgg.Facts.Evidence.Accepted = append(predAgg.Facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+			ID: "ev-history-1", Kind: runtimecontract.EvidenceKindStateChange, DispatchID: "dispatch-history",
+			FocusID: histFocus.ID, BindingRefs: []string{histBinding.ID}, CoverageWorkItemIDs: []common.CoverageWorkItemID{"history"},
+			OwnerRevisionSet: &runtimecontract.RuntimeOwnerRevisionSet{
+				DefinitionRevision: predAgg.Facts.DefinitionRevision,
+				Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+					OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleFile + "/ws-1",
+					ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_history.go",
+					Revision: carryoverSHA256Hex("history-file"),
+				}},
+			},
+		})
+
+		currAgg := testCarryoverAggregateFixture(t, "run-2", opRev, cwIs, prereqs, nil, false)
+		currAgg.Definition.SourceObligations = &inv
+		currAgg.Facts.DefinitionSeed.SourceObligations = &inv
+		currAgg.Facts.DefinitionSeed.CoverageItems = compiledItems
+		currAgg.Facts.DefinitionSeed.PolicyHash = predAgg.Facts.DefinitionSeed.PolicyHash
+		currAgg.Facts.DefinitionSeed.Hash = predAgg.Facts.DefinitionSeed.Hash
+		currAgg.SemanticPlanning.DefinitionSeedHash = predAgg.Facts.DefinitionSeed.Hash
+		currAgg.Facts.DefinitionFocuses = append([]runtimecontract.RuntimeDefinitionFocus(nil), predAgg.Facts.DefinitionFocuses...)
+		currAgg.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		currAgg.Facts.Capabilities.ValidationKinds = append(currAgg.Facts.Capabilities.ValidationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession)
+
+		plan, res, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-1", "", &predAgg), testCarryoverRunRecord("run-2", "run-1", nil), predAgg, currAgg, nil)
+		if len(plan.Candidates) != 1 || plan.Candidates[0].CoverageWorkItemID != "history" {
+			t.Fatalf("expected 1 carryover candidate (history), got %+v (skipped=%+v)", plan.Candidates, plan.SkippedItems)
+		}
+		baseAgg := res.Aggregate.CloneRaw()
+		if len(baseAgg.Facts.Focus.CoverageWorkItemIDs) != 1 || baseAgg.Facts.Focus.CoverageWorkItemIDs[0] != "current" {
+			t.Fatalf("expected carryover focus to advance to 'current', got %+v", baseAgg.Facts.Focus.CoverageWorkItemIDs)
+		}
+
+		// Attach a real committed assessment on consumer "current" so "history"
+		// becomes Settled/Satisfied with len(HistoricalAcceptanceProofs)==1.
+		proofReqs, err := runtimecontract.CompileRuntimeValidationProofRequirements(
+			baseAgg.Definition.Revision, baseAgg.Facts.DefinitionSeed.CoverageItems, baseAgg.Facts.DefinitionFocuses,
+		)
+		if err != nil {
+			t.Fatalf("CompileRuntimeValidationProofRequirements: %v", err)
+		}
+		var reqBindings []runtimecontract.RuntimeValidationProofRequirementBinding
+		var surfChecks []string
+		for _, pr := range proofReqs {
+			if pr.CoverageWorkItemID != "current" {
+				continue
+			}
+			var atts []runtimecontract.RuntimeValidationCheckAttestationBinding
+			for _, cr := range pr.RequiredCheckRefs {
+				atts = append(atts, runtimecontract.RuntimeValidationCheckAttestationBinding{
+					RequiredCheckRef:       cr,
+					ObservationProtocolRef: "test/owner-native-validation/v1",
+					NativeCheckRef:         cr,
+				})
+				surfChecks = append(surfChecks, cr)
+			}
+			pb, pbErr := runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(pr, "recipe-current", atts...)
+			if pbErr != nil {
+				t.Fatalf("RuntimeValidationProofRequirementBindingForRecipe: %v", pbErr)
+			}
+			reqBindings = append(reqBindings, pb)
+		}
+		currCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "semantic-shell-10", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, TargetRefs: []string{"file_current.go"},
+			ObservedRevision:     "shell-rev-1",
+			ValidationRecipeRefs: []string{"recipe-current"},
+			ValidationRecipes:    []runtimecontract.RuntimeValidationRecipe{{ID: "recipe-current", Command: "true"}},
+			ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+				ID: "recipe-current", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+				OperationKind:   runtimecontract.RuntimeBlockKindManagedValidationSession,
+				Readiness:       runtimecontract.RuntimeValidationSurfaceReady,
+				InputSchemaHash: "test-validation-input-v1", InputBindingRef: "test-validation-input",
+				CheckRefs:                surfChecks,
+				ProofApplicability:       runtimecontract.RuntimeValidationProofDirect,
+				EffectScope:              runtimecontract.RuntimeEffectEphemeralSession,
+				IdempotencyClass:         runtimecontract.RuntimeOperationIdempotencySafeToReplay,
+				ProofRequirementBindings: reqBindings,
+			}},
+		}
+		currCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(currCatalog)
+		fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "semantic-file-10", OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindPatchApply, runtimecontract.StepKindFileWrite},
+			OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+				Kind:                  runtimecontract.RuntimeBlockKindPatchApply,
+				VariantID:             "file_write",
+				AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+			}},
+			TargetRefs:       []string{"file_history.go", "file_current.go"},
+			ObservedRevision: "file-rev-1",
+		}
+		fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+		baseAgg.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalog, currCatalog}
+		var currCatalogObsID, fileCatalogObsID string
+		for _, cat := range baseAgg.Facts.Resources.OperationAdmissibilities {
+			baseObs := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: cat.PrerequisiteID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID: cat.OwnerModuleID, ContentHash: cat.SnapshotID,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{Domain: runtimecontract.RuntimeResourceOwnerCatalog, OwnerModuleID: cat.OwnerModuleID, SubjectRef: "test_catalog", Revision: cat.ObservedRevision}},
+			}
+			baseObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(baseObs)
+			switch cat.OwnerModuleID {
+			case runtimecontract.RuntimeModuleShell:
+				currCatalogObsID = baseObs.ObservationID
+			case runtimecontract.RuntimeModuleFile:
+				fileCatalogObsID = baseObs.ObservationID
+			}
+			baseAgg.Facts.Prerequisites.Satisfied = append(baseAgg.Facts.Prerequisites.Satisfied, runtimecontract.RuntimePrerequisite{
+				ID: cat.PrerequisiteID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID: cat.OwnerModuleID, RequiredCapabilities: append([]string(nil), cat.OperationKinds...),
+			})
+			baseAgg.Facts.Resources.PrerequisiteObservations = append(baseAgg.Facts.Resources.PrerequisiteObservations, baseObs)
+		}
+		baseAgg.Facts.Prerequisites.Satisfied = append(baseAgg.Facts.Prerequisites.Satisfied, baseAgg.Facts.Prerequisites.Pending...)
+		baseAgg.Facts.Prerequisites.Pending = nil
+		if baseAgg.Facts.Resources.ProviderCeiling == nil {
+			baseAgg.Facts.Resources.ProviderCeiling = runtimeSubmissionTestCeiling(baseAgg.Facts)
+		}
+		currManifest, err := CompileRuntimeSemanticManifest(baseAgg)
+		if err != nil {
+			t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+		}
+		ctrlRepo := &controllerRepository{aggregate: &baseAgg}
+		ctrl, err := NewRuntimeController(ctrlRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController: %v", err)
+		}
+		order := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: currManifest.Hash,
+			DefinitionSeedHash: currManifest.DefinitionSeedHash, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder: []common.CoverageWorkItemID{"current"},
+		}
+		proposal := runtimecontract.RuntimeSemanticProofProposal{
+			CoverageWorkItemID: "current", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKind:         runtimecontract.RuntimeBlockKindManagedValidationSession,
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope, OwnerScopeTargetRefs: []string{"file_current.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    "recipe-current", DeclarationRef: runtimeTestSemanticDeclarationRef(currManifest, "current"),
+		}
+		feasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+			SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: currManifest.Hash,
+			DefinitionSeedHash: currManifest.DefinitionSeedHash, CoverageWorkItemID: "current",
+			ProposalHash:  runtimecontract.StableRuntimeSemanticProofProposalHash(proposal),
+			OwnerModuleID: runtimecontract.RuntimeModuleShell, CatalogSnapshotID: currCatalog.SnapshotID,
+			CatalogObservationID: currCatalogObsID,
+			Status:               runtimecontract.RuntimeSemanticFeasibilityFeasible, ObservedRevision: currCatalog.ObservedRevision,
+			TargetRefs: []string{"file_current.go"}, ValidationRecipeID: "recipe-current", RequiredCheckRefs: surfChecks,
+		}
+		baseAgg = sealFirstTwoItemSemanticBatch(t, ctrl, baseAgg, currManifest, order, []runtimecontract.RuntimeSemanticProofProposal{proposal}, []runtimecontract.RuntimeSemanticProofFeasibility{feasibility})
+
+		// Commit accepted validation on "current" and ordinary assessment settling both "current" and carryover "history".
+		recipeID := "recipe-current"
+		valDispatchAgg, err := beginAndAcceptCandidate(t, ctrl, baseAgg, runtimecontract.RuntimeCandidate{
+			Validation: &runtimecontract.ValidationCandidate{
+				Operations: []runtimecontract.ValidationOperation{{
+					Operation: runtimecontract.RuntimeOperation{
+						ID: "validate-current", Kind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+						BindingRefs: []string{baseAgg.Facts.Focus.CoverageEvidenceBindings[0].ID},
+						TargetRefs:  []string{"file_current.go"},
+						Parameters:  []runtimecontract.OperationParameter{{Name: "recipeId", String: &recipeID}},
+					},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("beginAndAcceptCandidate(validation): %v", err)
+		}
+		vClaimed, vReceipt := lineageReceiptClaim(t, ctrl, valDispatchAgg)
+		vReceipt.ObservedEffectScope = runtimecontract.RuntimeEffectEphemeralSession
+		vReceipt.Changed = false
+		valObs := &runtimecontract.RuntimeValidationObservation{
+			RecipeID: "recipe-current", ExecutedChecks: []string{"check-current"}, PassedChecks: []string{"check-current"},
+		}
+		if vProof, ok := runtimecontract.CoverageEvidenceProofForKind(baseAgg.Facts.Focus.CoverageEvidenceBindings[0], runtimecontract.EvidenceKindValidation); ok && len(vProof.ValidationCheckAttestations) > 0 {
+			valObs.ObservationProtocolRef = vProof.ValidationCheckAttestations[0].ObservationProtocolRef
+			valObs.ExecutedChecks = nil
+			valObs.PassedChecks = nil
+			for _, att := range vProof.ValidationCheckAttestations {
+				valObs.ExecutedChecks = append(valObs.ExecutedChecks, att.NativeCheckRef)
+				valObs.PassedChecks = append(valObs.PassedChecks, att.NativeCheckRef)
+			}
+		}
+		vReceipt.Evidence.Validation = valObs
+		vDep := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: valDispatchAgg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/ws-carryover-test",
+				ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_current.go",
+				Revision: carryoverSHA256Hex("current-val"), DependencyHash: carryoverSHA256Hex("dep-current-val"),
+			}},
+		}).WithHash()
+		vReceipt.Evidence.OwnerRevisionSet = &vDep
+		vReceipt.Evidence.ApplicabilityDependencies = &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef: runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: vDep,
+		}
+		vReceiptEv := lineageReceiptEvent(vClaimed, vReceipt)
+		vReceiptEv.Transaction.OperationReceiptOwnerSource = runtimecontract.RuntimeModuleShell
+		vReceiptRes, err := ctrl.ApplyInternalEvent(context.Background(), vReceiptEv)
+		if err != nil {
+			t.Fatalf("OperationReceiptObserved(validation): %v", err)
+		}
+		vCommitted := vReceiptRes.Aggregate
+		vEvidence := lineageReceiptEvidence(t, vCommitted, vReceipt)
+		vEvRes, err := ctrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind: RuntimeInternalEventOperationEvidenceObserved, Scope: lineageReceiptScope(vCommitted),
+			Transaction: &RuntimeInternalTransactionPayload{ExecutionEvidence: &vEvidence},
+		})
+		if err != nil {
+			t.Fatalf("OperationEvidenceObserved(validation): %v", err)
+		}
+		settledAgg := vEvRes.Aggregate
+		valFactID := settledAgg.Facts.Evidence.Accepted[len(settledAgg.Facts.Evidence.Accepted)-1].ID
+		// Install applicability observation & satisfy "current" + carryover "history" via real assessment dispatch.
+		appReq, appRequired, err := NextRuntimeEvidenceApplicabilityRequest(settledAgg)
+		if err != nil {
+			t.Fatalf("NextRuntimeEvidenceApplicabilityRequest: %v", err)
+		}
+		if appRequired {
+			appObs := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
+				Request:                 appReq,
+				RecordedAtStateRevision: settledAgg.StateRevision + 1,
+				CurrentDependencies:     &vDep,
+			}
+			appRes, err := ctrl.ApplyInternalEvent(context.Background(), applicabilityInternalEventForScope(settledAgg, appObs))
+			if err != nil {
+				t.Fatalf("EvidenceApplicabilityObserved: %v", err)
+			}
+			settledAgg = appRes.Aggregate
+		}
+		settledAgg, err = beginAndAcceptCandidate(t, ctrl, settledAgg, runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             settledAgg.Facts.Focus.ID,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"current"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "current proved",
+				EvidenceRefs:        []string{string(valFactID)},
+				Items:               []runtimecontract.RuntimeAssessmentItemFact{{CoverageWorkItemID: "current", Satisfied: true, EvidenceRefs: []string{string(valFactID)}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("beginAndAcceptCandidate(assessment): %v", err)
+		}
+		assessed, err := ctrl.commitAssessment(context.Background(), settledAgg.Facts.WorkspaceID, settledAgg.Facts.RunID)
+		if err != nil {
+			t.Fatalf("commitAssessment(current): %v", err)
+		}
+		settledAgg = assessed
+
+		settledHist := runtimeCoverageByID(settledAgg.Facts.Coverage)["history"]
+		if settledHist.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+			settledHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled ||
+			len(settledHist.HistoricalAcceptanceProofs) != 1 ||
+			settledHist.PredecessorCarryover == nil || !settledHist.PredecessorCarryover.Active {
+			t.Fatalf("expected settled carryover history with 1 proof, got %+v", settledHist)
+		}
+
+		// Case E1 (exact run-021 reproduction): reopen consumer "current" (calling revokeHistoricalAcceptanceCredit)
+		// while SemanticPlanning.Manifest is retired to nil (simulating failure-review / closure retire into History).
+		revokedAgg := settledAgg.CloneRaw()
+		retiredLedger := revokedAgg.SemanticPlanning.CloneRaw()
+		retiredGen := runtimecontract.RuntimeSemanticPlanningGeneration{
+			RetiredAtStateRevision:   revokedAgg.StateRevision + 1,
+			Reason:                   runtimecontract.RuntimeSemanticPlanningRetirementEligibleClosureChanged,
+			ChangedCoverageIDs:       []common.CoverageWorkItemID{"current"},
+			ClosureChangeTriggerRefs: []string{"ev-repair"},
+			Snapshot:                 retiredLedger.WithoutHistory().CloneRaw(),
+		}
+		revokedAgg.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+			SchemaVersion:          retiredLedger.SchemaVersion,
+			Phase:                  runtimecontract.RuntimeSemanticPlanningRequired,
+			DefinitionSeedHash:     retiredLedger.DefinitionSeedHash,
+			CatalogRefreshAttempts: retiredLedger.CatalogRefreshAttempts,
+			History:                retiredLedger.History,
+			HistoryArchive:         retiredLedger.HistoryArchive,
+		}
+		if appended, appErr := revokedAgg.SemanticPlanning.AppendHistory(retiredGen); appErr != nil {
+			t.Fatalf("AppendHistory: %v", appErr)
+		} else {
+			revokedAgg.SemanticPlanning = appended
+		}
+		if _, err := applyRuntimeCWIReopen(&revokedAgg, []runtimeCWIReopenTrigger{{
+			CoverageWorkItemID: "current", TriggerRef: "ev-repair", Reason: "dependency_changed",
+		}}); err != nil {
+			t.Fatalf("applyRuntimeCWIReopen(current): %v", err)
+		}
+		if err := revokedAgg.Validate(); err != nil {
+			t.Fatalf("E1: expected revoked carryover history with len(Proofs)==1 and Manifest==nil to pass Validate(): %v", err)
+		}
+		// Incremental transition check (exact run-021 Commit path in aggregate_invariant.go).
+		rawBefore := RuntimeStateRecordFromAggregate(settledAgg)
+		tx := &ownerStateTransaction{
+			original: &rawBefore,
+			loaded:   true,
+			validate: func(r *runtimecontract.RuntimeStateRecord, a RuntimeAggregate) error {
+				return independentOwnerStateImage(r, a)
+			},
+		}
+		diff := runtimecontract.ComputeRuntimeStateTransitionDiff(ownerStateRecord(settledAgg), ownerStateRecord(revokedAgg))
+		if err := tx.validateAfterImageWithDiff(revokedAgg, diff); err != nil {
+			t.Fatalf("E1: expected incremental transition validation to pass without purpose lineage error: %v", err)
+		}
+		revokedHist := runtimeCoverageByID(revokedAgg.Facts.Coverage)["history"]
+		if revokedHist.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+			revokedHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound ||
+			len(revokedHist.HistoricalAcceptanceProofs) != 1 ||
+			!runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(revokedAgg.Facts, revokedHist, "current") {
+			t.Fatalf("E1: unexpected revoked carryover history state: %+v", revokedHist)
+		}
+
+		// Case E2/E3: settled carryover "history" suffers its OWN file drift during reconciliation.
+		// reconcileCoverage + applyRuntimeCWIReopen must reopen "history" directly (not redirect to "current")
+		// and retire PredecessorCarryover.Active=false while keeping Proofs[0] valid under Validate().
+		driftAgg := settledAgg.CloneRaw()
+		driftReq := runtimecontract.RuntimeCWIReconciliationRequest{
+			RequestID: "recon-settled-hist-drift", WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID,
+			Scope:                     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+			DefinitionRevision:        driftAgg.Facts.DefinitionRevision,
+			BindingSetHash:            driftAgg.Facts.ReconciliationContract.BindingSetHash,
+			Bindings:                  driftAgg.Facts.ReconciliationContract.Bindings,
+			WorkspaceBaselineRevision: "base-rev-2", WorkspaceBaselineRef: "ws-ref-2", Generation: 2,
+		}
+		var obs []runtimecontract.RuntimeCWIReconciliationObservation
+		for _, b := range driftReq.Bindings {
+			status := runtimecontract.RuntimeCWIReconciliationObservationSatisfied
+			if b.CoverageWorkItemID == "history" {
+				status = runtimecontract.RuntimeCWIReconciliationObservationStale
+			}
+			for _, owner := range b.OwnerModuleIDs {
+				item := runtimecontract.RuntimeCWIReconciliationObservation{
+					RequestID: driftReq.RequestID, WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID,
+					Generation: driftReq.Generation, CoverageWorkItemID: b.CoverageWorkItemID,
+					BindingID: b.BindingID, BindingHash: b.BindingHash, OwnerModuleID: owner,
+					ObservedRevision: "obs-rev-2", Status: status,
+					ArtifactRefs: append([]string(nil), b.ArtifactRefs...),
+					TargetRefs:   append([]string(nil), b.TargetRefs...),
+				}
+				if status != runtimecontract.RuntimeCWIReconciliationObservationSatisfied {
+					item.OriginalDiagnostic = &runtimecontract.RuntimeOriginalDiagnostic{
+						SchemaVersion:   runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+						OwnerModuleID:   owner,
+						OriginalClass:   "reconciliation",
+						OriginalCode:    "file_content_digest_mismatch",
+						OriginalMessage: "file drifted",
+						Signature:       "file-reconciliation/drift",
+					}
+				}
+				obs = append(obs, item.Normalized())
+			}
+		}
+		driftBatch := runtimecontract.RuntimeCWIReconciliationBatch{
+			RequestID: driftReq.RequestID, WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID,
+			Generation: driftReq.Generation, BindingSetHash: driftReq.BindingSetHash, Observations: obs,
+		}
+		driftBatch.Hash = runtimecontract.StableRuntimeCWIReconciliationBatchHash(driftBatch)
+		driftAgg.Reconciliation.Request = &driftReq
+		driftAgg.Reconciliation.RequestHash = runtimecontract.StableRuntimeCWIReconciliationRequestHash(driftReq)
+		driftRepo := &controllerRepository{aggregate: &driftAgg}
+		driftCtrl, err := NewRuntimeController(driftRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController(driftAgg): %v", err)
+		}
+		driftRes, err := driftCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind:      RuntimeInternalEventReconciliationBatchObserved,
+			Scope:     RuntimeInternalEventScope{WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID},
+			Authority: &RuntimeInternalAuthorityPayload{ReconciliationBatch: &driftBatch},
+		})
+		if err != nil {
+			t.Fatalf("E2/E3: expected settled carryover history file drift reconciliation to reopen directly: %v", err)
+		}
+		driftedHist := runtimeCoverageByID(driftRes.Aggregate.Facts.Coverage)["history"]
+		driftedCurr := runtimeCoverageByID(driftRes.Aggregate.Facts.Coverage)["current"]
+		if driftedHist.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+			driftedHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened ||
+			driftedHist.CurrentBindingRef != nil ||
+			driftedHist.PredecessorCarryover == nil || driftedHist.PredecessorCarryover.Active ||
+			len(driftedHist.HistoricalAcceptanceProofs) != 1 ||
+			driftedCurr.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+			driftedCurr.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened ||
+			driftedCurr.CurrentBindingRef != nil {
+			t.Fatalf("E2/E3: unexpected cascading direct reopen outcome history=%+v current=%+v", driftedHist, driftedCurr)
+		}
+		for _, cf := range driftRes.Aggregate.Facts.CompletedFocuses {
+			if len(cf.CoverageWorkItemIDs) == 1 && cf.CoverageWorkItemIDs[0] == "current" {
+				t.Fatalf("E2/E3: cascaded reopened consumer 'current' must move out of CompletedFocuses: %+v", cf)
+			}
+		}
+		if len(driftRes.Aggregate.Reconciliation.History) == 0 {
+			t.Fatalf("E2/E3: expected superseded reconciliation generation in History")
+		}
+		lastRecon := driftRes.Aggregate.Reconciliation.History[len(driftRes.Aggregate.Reconciliation.History)-1]
+		reopenRecIDs := make(map[common.CoverageWorkItemID]bool, len(lastRecon.Reopened))
+		for _, l := range lastRecon.Reopened {
+			reopenRecIDs[l.CoverageWorkItemID] = true
+		}
+		if !reopenRecIDs["history"] || !reopenRecIDs["current"] {
+			t.Fatalf("E2/E3: expected reconciliation reopened lineage for both history and current, got %+v", lastRecon.Reopened)
+		}
+		for _, r := range lastRecon.Results {
+			if r.CoverageItemID == "current" && r.Disposition != runtimecontract.RuntimeCWIReconciliationDispositionReopen {
+				t.Fatalf("E2/E3: expected cascaded consumer reconciliation result disposition=reopen, got %+v", r)
+			}
+		}
+		if runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(driftRes.Aggregate.Facts, driftedHist, "current") {
+			t.Fatal("E3: drifted retired carryover history must not be ready prerequisite for consumer")
+		}
+
+		// Direct applyRuntimeCWIReopen trigger on settled carryover "history" alone
+		// (e.g., applyAcceptedEvidenceReopen) must also cascade-reopen settled "current"
+		// atomically and remain valid.
+		directAgg := settledAgg.CloneRaw()
+		directReopened, err := applyRuntimeCWIReopen(&directAgg, []runtimeCWIReopenTrigger{{
+			CoverageWorkItemID: "history",
+			TriggerRef:         "ev-repair-history",
+			Reason:             "file_changed",
+		}})
+		if err != nil {
+			t.Fatalf("applyRuntimeCWIReopen(settled carryover history): %v", err)
+		}
+		if len(directReopened) != 2 {
+			t.Fatalf("expected 2 reopened CWIs (history + cascaded current), got %+v", directReopened)
+		}
+		if err := directAgg.Validate(); err != nil {
+			t.Fatalf("cascaded direct reopen Aggregate.Validate() failed: %v", err)
+		}
+		if directCurr := runtimeCoverageByID(directAgg.Facts.Coverage)["current"]; directCurr.State != runtimecontract.RuntimeCoverageItemStateOpen ||
+			directCurr.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened ||
+			directCurr.CurrentBindingRef != nil {
+			t.Fatalf("expected standalone applyRuntimeCWIReopen to cascade reopen 'current', got %+v", directCurr)
+		}
+
+		// Continue driftRes through full re-execution -> handoffHistoricalBehaviorFocus ->
+		// fresh consumer validation -> assessment settling Proofs[0]=retired carryover, Proofs[1]=fresh.
+		reexecAgg := driftRes.Aggregate.CloneRaw()
+		reexecRepo := &controllerRepository{aggregate: &reexecAgg}
+		reexecCtrl, err := NewRuntimeController(reexecRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController(reexecAgg): %v", err)
+		}
+		reexecHistManifest, err := CompileRuntimeSemanticManifest(reexecAgg)
+		if err != nil {
+			t.Fatalf("CompileRuntimeSemanticManifest(reexec history): %v", err)
+		}
+		reexecHistOrder := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: reexecHistManifest.Hash,
+			DefinitionSeedHash: reexecHistManifest.DefinitionSeedHash, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder: []common.CoverageWorkItemID{"history"},
+		}
+		reexecHistProposal := runtimecontract.RuntimeSemanticProofProposal{
+			CoverageWorkItemID: "history", OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			OperationKind: runtimecontract.RuntimeBlockKindPatchApply, OperationVariantID: "file_write",
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"file_history.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+			DeclarationRef:        runtimeTestSemanticDeclarationRef(reexecHistManifest, "history"),
+		}
+		reexecHistFeasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+			SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: reexecHistManifest.Hash,
+			DefinitionSeedHash: reexecHistManifest.DefinitionSeedHash, CoverageWorkItemID: "history",
+			ProposalHash:  runtimecontract.StableRuntimeSemanticProofProposalHash(reexecHistProposal),
+			OwnerModuleID: runtimecontract.RuntimeModuleFile, CatalogSnapshotID: fileCatalog.SnapshotID,
+			CatalogObservationID: fileCatalogObsID,
+			Status:               runtimecontract.RuntimeSemanticFeasibilityFeasible, ObservedRevision: fileCatalog.ObservedRevision,
+			TargetRefs: []string{"file_history.go"},
+		}
+		reexecAgg = sealFirstTwoItemSemanticBatch(t, reexecCtrl, reexecAgg, reexecHistManifest, reexecHistOrder, []runtimecontract.RuntimeSemanticProofProposal{reexecHistProposal}, []runtimecontract.RuntimeSemanticProofFeasibility{reexecHistFeasibility})
+		origHistContent := "package old\n"
+		origHistHash := carryoverSHA256Hex(origHistContent)
+		for _, pending := range append([]runtimecontract.RuntimePrerequisite(nil), reexecAgg.Facts.Prerequisites.Pending...) {
+			if pending.Kind != runtimecontract.PrerequisiteKindTargetSnapshot {
+				t.Fatalf("E2 reexec: unexpected post-seal pending prerequisite: %+v", pending)
+			}
+			snapshot := runtimecontract.TargetSnapshot{
+				TargetRef: pending.SubjectRef, Content: origHistContent, ContentHash: origHistHash,
+				ContentState: runtimecontract.SnapshotContentStateComplete,
+			}
+			observed := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: pending.ID, Kind: pending.Kind, OwnerModuleID: pending.OwnerModuleID, ContentHash: snapshot.ContentHash,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+					Domain: runtimecontract.RuntimeResourceWorkspaceTarget, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+					SubjectRef: snapshot.TargetRef, Revision: snapshot.ContentHash,
+				}},
+			}
+			observed.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(observed)
+			pRes, pErr := reexecCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+				Kind:      RuntimeInternalEventPrerequisiteObserved,
+				Scope:     RuntimeInternalEventScope{WorkspaceID: reexecAgg.Facts.WorkspaceID, RunID: reexecAgg.Facts.RunID},
+				Authority: &RuntimeInternalAuthorityPayload{PrerequisiteResults: []PrerequisiteResult{{PrerequisiteID: pending.ID, TargetSnapshot: &snapshot, Observation: &observed}}},
+			})
+			if pErr != nil {
+				t.Fatalf("E2 reexec PrerequisiteObserved: %v", pErr)
+			}
+			reexecAgg = pRes.Aggregate
+		}
+		patchType := "file_write"
+		histContent := "package hist_v2\n"
+		reexecAgg, err = beginAndAcceptCandidate(t, reexecCtrl, reexecAgg, runtimecontract.RuntimeCandidate{
+			StateChange: &runtimecontract.StateChangeCandidate{
+				Operations: []runtimecontract.StateChangingOperation{{
+					Operation: runtimecontract.RuntimeOperation{
+						ID:          "reexec-hist-after-drift",
+						Kind:        runtimecontract.RuntimeBlockKindPatchApply,
+						BindingRefs: []string{reexecAgg.Facts.Focus.CoverageEvidenceBindings[0].ID},
+						TargetRefs:  []string{"file_history.go"},
+						Parameters:  []runtimecontract.OperationParameter{{Name: "patchType", String: &patchType}, {Name: "content", String: &histContent}, {Name: "baseHash", String: &origHistHash}},
+					},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("E2 reexec beginAndAcceptCandidate(history): %v", err)
+		}
+		hClaimed, hReceipt := lineageReceiptClaim(t, reexecCtrl, reexecAgg)
+		hReads := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: reexecAgg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleFile + "/ws-carryover-test",
+				ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_history.go",
+				Revision: hReceipt.BeforeHash, DependencyHash: carryoverSHA256Hex("dep-hist-v2-read"),
+			}},
+		}).WithHash()
+		hPost := *runtimecontract.CloneRuntimeOwnerRevisionSet(&hReads)
+		hPost.Entries[0].ResourceKind = "workspace_target_content"
+		hPost.Entries[0].Revision = hReceipt.AfterHash
+		hPost.Entries[0].DependencyHash = carryoverSHA256Hex("dep-hist-v2-post")
+		hPost = hPost.WithHash()
+		hReceipt.Evidence.OwnerRevisionSet = &hReads
+		hReceipt.Evidence.ApplicabilityDependencies = &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef:      runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol,
+			OwnerRevisionSet: hPost,
+			PurposeRef:       runtimecontract.RuntimeHistoricalEffectProofV1,
+			OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+			OperationKind:    runtimecontract.RuntimeBlockKindPatchApply,
+			OwnerContractRef: runtimecontract.RuntimeFileHistoricalEffectProofV1,
+		}
+		hCommitted := lineageReceiptObserve(t, reexecCtrl, hClaimed, hReceipt)
+		hEvidence := lineageReceiptEvidence(t, hCommitted, hReceipt)
+		hEvRes, err := reexecCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind: RuntimeInternalEventOperationEvidenceObserved, Scope: lineageReceiptScope(hCommitted),
+			Transaction: &RuntimeInternalTransactionPayload{ExecutionEvidence: &hEvidence},
+		})
+		if err != nil {
+			t.Fatalf("E2 reexec OperationEvidenceObserved(history): %v", err)
+		}
+		afterHistAgg := hEvRes.Aggregate
+		if err := afterHistAgg.Validate(); err != nil {
+			t.Fatalf("E2 reexec after history evidence Validate(): %v", err)
+		}
+		if len(afterHistAgg.Facts.Focus.CoverageWorkItemIDs) != 1 || afterHistAgg.Facts.Focus.CoverageWorkItemIDs[0] != "current" {
+			t.Fatalf("E2 reexec: expected handoffHistoricalBehaviorFocus to advance focus to 'current', got %+v", afterHistAgg.Facts.Focus.CoverageWorkItemIDs)
+		}
+		reexecHist := runtimeCoverageByID(afterHistAgg.Facts.Coverage)["history"]
+		if reexecHist.HistoricalBehavior == nil || reexecHist.PredecessorCarryover == nil || reexecHist.PredecessorCarryover.Active ||
+			len(reexecHist.HistoricalAcceptanceProofs) != 1 {
+			t.Fatalf("E2 reexec: expected fresh HistoricalBehavior with archived carryover Proofs[0], got %+v", reexecHist)
+		}
+
+		// Refresh any focus/effect-invalidated owner catalog prerequisites before re-sealing "current".
+		for _, pending := range append([]runtimecontract.RuntimePrerequisite(nil), afterHistAgg.Facts.Prerequisites.Pending...) {
+			var res PrerequisiteResult
+			switch pending.Kind {
+			case runtimecontract.PrerequisiteKindOperationAdmissibility:
+				cat := fileCatalog
+				revSuffix := "file-rev-2"
+				if pending.OwnerModuleID == runtimecontract.RuntimeModuleShell {
+					cat = currCatalog
+					revSuffix = "shell-rev-2"
+				}
+				obs := runtimecontract.RuntimePrerequisiteObservation{
+					PrerequisiteID: pending.ID, Kind: pending.Kind, OwnerModuleID: pending.OwnerModuleID,
+					ContentHash: cat.SnapshotID,
+					Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+						Domain: runtimecontract.RuntimeResourceOwnerCatalog, OwnerModuleID: cat.OwnerModuleID,
+						SubjectRef: "test_catalog", Revision: revSuffix,
+					}},
+				}
+				obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+				if pending.OwnerModuleID == runtimecontract.RuntimeModuleShell {
+					currCatalogObsID = obs.ObservationID
+				}
+				res = PrerequisiteResult{PrerequisiteID: pending.ID, OperationAdmissibility: &cat, Observation: &obs}
+			case runtimecontract.PrerequisiteKindTargetSnapshot:
+				currContent := "package curr\n"
+				currHash := carryoverSHA256Hex(currContent)
+				snapshot := runtimecontract.TargetSnapshot{
+					TargetRef: pending.SubjectRef, Content: currContent, ContentHash: currHash,
+					ContentState: runtimecontract.SnapshotContentStateComplete,
+				}
+				obs := runtimecontract.RuntimePrerequisiteObservation{
+					PrerequisiteID: pending.ID, Kind: pending.Kind, OwnerModuleID: pending.OwnerModuleID, ContentHash: snapshot.ContentHash,
+					Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+						Domain: runtimecontract.RuntimeResourceWorkspaceTarget, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+						SubjectRef: snapshot.TargetRef, Revision: snapshot.ContentHash,
+					}},
+				}
+				obs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(obs)
+				res = PrerequisiteResult{PrerequisiteID: pending.ID, TargetSnapshot: &snapshot, Observation: &obs}
+			default:
+				t.Fatalf("E2 re-assess unexpected pending prerequisite: %+v", pending)
+			}
+			pRes, pErr := reexecCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+				Kind:      RuntimeInternalEventPrerequisiteObserved,
+				Scope:     RuntimeInternalEventScope{WorkspaceID: afterHistAgg.Facts.WorkspaceID, RunID: afterHistAgg.Facts.RunID},
+				Authority: &RuntimeInternalAuthorityPayload{PrerequisiteResults: []PrerequisiteResult{res}},
+			})
+			if pErr != nil {
+				t.Fatalf("E2 re-assess PrerequisiteObserved(%s): %v", pending.ID, pErr)
+			}
+			afterHistAgg = pRes.Aggregate
+		}
+
+		// Re-seal SM-3 and re-assess cascaded consumer "current" -> settles both with Proofs[0..1].
+		reCurrManifest, err := CompileRuntimeSemanticManifest(afterHistAgg)
+		if err != nil {
+			t.Fatalf("CompileRuntimeSemanticManifest(re-assess current): %v", err)
+		}
+		reCurrOrder := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: reCurrManifest.Hash,
+			DefinitionSeedHash: reCurrManifest.DefinitionSeedHash, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder: []common.CoverageWorkItemID{"current"},
+		}
+		reCurrProposal := runtimecontract.RuntimeSemanticProofProposal{
+			CoverageWorkItemID: "current", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKind:         runtimecontract.RuntimeBlockKindManagedValidationSession,
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope, OwnerScopeTargetRefs: []string{"file_current.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    "recipe-current", DeclarationRef: runtimeTestSemanticDeclarationRef(reCurrManifest, "current"),
+		}
+		reCurrFeasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+			SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: reCurrManifest.Hash,
+			DefinitionSeedHash: reCurrManifest.DefinitionSeedHash, CoverageWorkItemID: "current",
+			ProposalHash:  runtimecontract.StableRuntimeSemanticProofProposalHash(reCurrProposal),
+			OwnerModuleID: runtimecontract.RuntimeModuleShell, CatalogSnapshotID: currCatalog.SnapshotID,
+			CatalogObservationID: currCatalogObsID,
+			Status:               runtimecontract.RuntimeSemanticFeasibilityFeasible, ObservedRevision: currCatalog.ObservedRevision,
+			TargetRefs: []string{"file_current.go"}, ValidationRecipeID: "recipe-current", RequiredCheckRefs: surfChecks,
+		}
+		applyReCurr := func(event RuntimeInternalEvent) {
+			t.Helper()
+			event.Scope.WorkspaceID, event.Scope.RunID = afterHistAgg.Facts.WorkspaceID, afterHistAgg.Facts.RunID
+			res, applyErr := reexecCtrl.ApplyInternalEvent(context.Background(), event)
+			if applyErr != nil {
+				t.Fatalf("E2 re-assess apply %s: %v", event.Kind, applyErr)
+			}
+			afterHistAgg = res.Aggregate
+		}
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanRequestStarted, Transaction: &RuntimeInternalTransactionPayload{SemanticManifest: &reCurrManifest, StablePrefixHash: "resettled-cwi-catalog-prefix", LogicalRequestID: "resettled-cwi-order-request"}})
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanEvaluated, Transaction: &RuntimeInternalTransactionPayload{SemanticDocument: &reCurrOrder, LogicalRequestID: "resettled-cwi-order-request"}})
+		reCurrBatch, err := semanticplan.CompileFocusBatch(
+			reCurrManifest, reCurrOrder, 0, "resettled-cwi-batch-request",
+			afterHistAgg.Facts.Focus.CoverageWorkItemIDs, afterHistAgg.SemanticPlanning.PendingCoverageIDs, 1,
+		)
+		if err != nil {
+			t.Fatalf("CompileFocusBatch(resettled current): %v", err)
+		}
+		afterHistAgg, err = reexecCtrl.compileSemanticPlanBatch(context.Background(), afterHistAgg.Facts.WorkspaceID, afterHistAgg.Facts.RunID, reCurrBatch)
+		if err != nil {
+			t.Fatalf("compileSemanticPlanBatch(resettled current): %v", err)
+		}
+		reCurrBatchDoc := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+			ManifestHash:  reCurrManifest.Hash, DefinitionSeedHash: reCurrManifest.DefinitionSeedHash,
+			PlanStep: runtimecontract.RuntimeSemanticPlanStepProofBatch,
+			BatchID:  reCurrBatch.BatchID, BatchSequence: reCurrBatch.Sequence,
+			BatchCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), reCurrBatch.CoverageWorkItemIDs...),
+			Proposals:                []runtimecontract.RuntimeSemanticProofProposal{reCurrProposal},
+		}
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticPlanEvaluated, Transaction: &RuntimeInternalTransactionPayload{SemanticDocument: &reCurrBatchDoc, LogicalRequestID: reCurrBatch.RequestLogicalID}})
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticFeasibilityRequired, Authority: &RuntimeInternalAuthorityPayload{}})
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticFeasibilityObserved, Authority: &RuntimeInternalAuthorityPayload{SemanticBatchID: afterHistAgg.SemanticPlanning.FeasibilityBatchID, SemanticFeasibilities: []runtimecontract.RuntimeSemanticProofFeasibility{reCurrFeasibility}}})
+		applyReCurr(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticContractSealed, Authority: &RuntimeInternalAuthorityPayload{}})
+		preAppDep := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: afterHistAgg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/ws-carryover-test",
+				ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_current.go",
+				Revision: carryoverSHA256Hex("current-val-after-hist"), DependencyHash: carryoverSHA256Hex("dep-current-val"),
+			}},
+		}).WithHash()
+		for {
+			preAppReq, preAppNeeded, preAppErr := NextRuntimeEvidenceApplicabilityRequest(afterHistAgg)
+			if preAppErr != nil {
+				t.Fatalf("NextRuntimeEvidenceApplicabilityRequest(pre-v2): %v", preAppErr)
+			}
+			if !preAppNeeded {
+				break
+			}
+			preAppObs := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
+				Request: preAppReq, RecordedAtStateRevision: afterHistAgg.StateRevision + 1, CurrentDependencies: &preAppDep,
+			}
+			preAppRes, preAppApplyErr := reexecCtrl.ApplyInternalEvent(context.Background(), applicabilityInternalEventForScope(afterHistAgg, preAppObs))
+			if preAppApplyErr != nil {
+				t.Fatalf("EvidenceApplicabilityObserved(pre-v2): %v", preAppApplyErr)
+			}
+			afterHistAgg = preAppRes.Aggregate
+		}
+		v2DispatchAgg, err := beginAndAcceptCandidate(t, reexecCtrl, afterHistAgg, runtimecontract.RuntimeCandidate{
+			Validation: &runtimecontract.ValidationCandidate{
+				Operations: []runtimecontract.ValidationOperation{{
+					Operation: runtimecontract.RuntimeOperation{
+						ID:          "validate-current-v2",
+						Kind:        runtimecontract.RuntimeBlockKindManagedValidationSession,
+						BindingRefs: []string{afterHistAgg.Facts.Focus.CoverageEvidenceBindings[0].ID},
+						TargetRefs:  []string{"file_current.go"},
+						Parameters:  []runtimecontract.OperationParameter{{Name: "recipeId", String: &recipeID}},
+					},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("E2 re-assess beginAndAcceptCandidate(validation): %v", err)
+		}
+		v2Claimed, v2Receipt := lineageReceiptClaim(t, reexecCtrl, v2DispatchAgg)
+		v2Receipt.ObservedEffectScope = runtimecontract.RuntimeEffectEphemeralSession
+		v2Receipt.Changed = false
+		v2Obs := *valObs
+		if vProof, ok := runtimecontract.CoverageEvidenceProofForKind(afterHistAgg.Facts.Focus.CoverageEvidenceBindings[0], runtimecontract.EvidenceKindValidation); ok && len(vProof.ValidationCheckAttestations) > 0 {
+			v2Obs.ObservationProtocolRef = vProof.ValidationCheckAttestations[0].ObservationProtocolRef
+			v2Obs.ExecutedChecks = nil
+			v2Obs.PassedChecks = nil
+			for _, att := range vProof.ValidationCheckAttestations {
+				v2Obs.ExecutedChecks = append(v2Obs.ExecutedChecks, att.NativeCheckRef)
+				v2Obs.PassedChecks = append(v2Obs.PassedChecks, att.NativeCheckRef)
+			}
+		}
+		v2Receipt.Evidence.Validation = &v2Obs
+		v2Dep := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: v2DispatchAgg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/ws-carryover-test",
+				ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_current.go",
+				Revision: carryoverSHA256Hex("current-val-v2"), DependencyHash: carryoverSHA256Hex("dep-current-val-v2"),
+			}},
+		}).WithHash()
+		v2Receipt.Evidence.OwnerRevisionSet = &v2Dep
+		v2Receipt.Evidence.ApplicabilityDependencies = &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef: runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: v2Dep,
+		}
+		v2ReceiptEv := lineageReceiptEvent(v2Claimed, v2Receipt)
+		v2ReceiptEv.Transaction.OperationReceiptOwnerSource = runtimecontract.RuntimeModuleShell
+		v2ReceiptRes, err := reexecCtrl.ApplyInternalEvent(context.Background(), v2ReceiptEv)
+		if err != nil {
+			t.Fatalf("E2 re-assess OperationReceiptObserved(validation): %v", err)
+		}
+		v2Committed := v2ReceiptRes.Aggregate
+		v2Evidence := lineageReceiptEvidence(t, v2Committed, v2Receipt)
+		v2EvRes, err := reexecCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind: RuntimeInternalEventOperationEvidenceObserved, Scope: lineageReceiptScope(v2Committed),
+			Transaction: &RuntimeInternalTransactionPayload{ExecutionEvidence: &v2Evidence},
+		})
+		if err != nil {
+			t.Fatalf("E2 re-assess OperationEvidenceObserved(validation): %v", err)
+		}
+		resettledAgg := v2EvRes.Aggregate
+		v2FactID := resettledAgg.Facts.Evidence.Accepted[len(resettledAgg.Facts.Evidence.Accepted)-1].ID
+		appReq2, appReq2Needed, err := NextRuntimeEvidenceApplicabilityRequest(resettledAgg)
+		if err != nil {
+			t.Fatalf("NextRuntimeEvidenceApplicabilityRequest(v2): %v", err)
+		}
+		if appReq2Needed {
+			appObs2 := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
+				Request: appReq2, RecordedAtStateRevision: resettledAgg.StateRevision + 1, CurrentDependencies: &v2Dep,
+			}
+			appRes2, err := reexecCtrl.ApplyInternalEvent(context.Background(), applicabilityInternalEventForScope(resettledAgg, appObs2))
+			if err != nil {
+				t.Fatalf("EvidenceApplicabilityObserved(v2): %v", err)
+			}
+			resettledAgg = appRes2.Aggregate
+		}
+		resettledAgg, err = beginAndAcceptCandidate(t, reexecCtrl, resettledAgg, runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             resettledAgg.Facts.Focus.ID,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"current"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "current re-proved after history re-execution",
+				EvidenceRefs:        []string{string(v2FactID)},
+				Items:               []runtimecontract.RuntimeAssessmentItemFact{{CoverageWorkItemID: "current", Satisfied: true, EvidenceRefs: []string{string(v2FactID)}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("E2 re-assess beginAndAcceptCandidate(assessment): %v", err)
+		}
+		resettledAgg, err = reexecCtrl.commitAssessment(context.Background(), resettledAgg.Facts.WorkspaceID, resettledAgg.Facts.RunID)
+		if err != nil {
+			t.Fatalf("E2 re-assess commitAssessment(current): %v", err)
+		}
+		if err := resettledAgg.Validate(); err != nil {
+			t.Fatalf("resettledAgg.Validate() failed: %v", err)
+		}
+		finalHist := runtimeCoverageByID(resettledAgg.Facts.Coverage)["history"]
+		finalCurr := runtimeCoverageByID(resettledAgg.Facts.Coverage)["current"]
+		if finalHist.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+			finalHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled ||
+			finalCurr.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+			finalCurr.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled ||
+			len(finalHist.HistoricalAcceptanceProofs) != 2 ||
+			finalHist.HistoricalAcceptanceProofs[0].BehaviorDispatchID != runtimecontract.CarryoverHistoricalBehaviorDispatchID(*finalHist.PredecessorCarryover) ||
+			finalHist.HistoricalAcceptanceProofs[1].BehaviorDispatchID != finalHist.HistoricalBehavior.DispatchID {
+			t.Fatalf("unexpected final resettled state history=%+v current=%+v", finalHist, finalCurr)
+		}
+		if err := runtimecontract.ValidateRuntimeHistoricalBehaviorCompletions(resettledAgg.Facts, resettledAgg.CompletedDispatches); err != nil {
+			t.Fatalf("ValidateRuntimeHistoricalBehaviorCompletions(resettledAgg): %v", err)
+		}
+	})
+
+	t.Run("11_three_hop_unbound_downstream_yields_to_drifted_carryover_and_bound_downstream_fails_closed", func(t *testing.T) {
+		cwIs := []common.CoverageWorkItemID{"history", "current", "downstream"}
+		prereqs := map[common.CoverageWorkItemID][]common.CoverageWorkItemID{
+			"current":    {"history"},
+			"downstream": {"current"},
+		}
+		opRev := runtimecontract.RuntimeOperationContractRevision()
+		predAgg := testCarryoverAggregateFixture(t, "run-1", opRev, cwIs, prereqs, nil, false)
+		histItem := predAgg.Facts.DefinitionSeed.CoverageItems[0]
+		currentItem := predAgg.Facts.DefinitionSeed.CoverageItems[1]
+
+		invSources := []runtimecontract.RuntimeDefinitionSource{{
+			CandidateItemRef: "goal", ItemRef: "goal-formal", SourceScope: "goal", SourceID: "goal", Text: predAgg.Definition.GoalDefinition,
+		}}
+		inv := runtimecontract.RuntimeSourceObligationInventory{
+			SchemaVersion:      runtimecontract.RuntimeSourceObligationInventorySchemaCurrent,
+			CandidateHash:      "candidate-hash",
+			SpecificationHash:  "specification-hash",
+			DefinitionRevision: predAgg.Facts.DefinitionRevision,
+			StartupInputHash:   predAgg.Definition.StartupInputHash,
+			EvidencePurposeMappings: []runtimecontract.RuntimeEvidencePurposeMapping{{
+				ContractRef:       runtimecontract.RuntimeCrossCWIEvidencePurpose,
+				HistoricalItemRef: string(histItem.ID),
+				AcceptanceItemRef: string(currentItem.ID),
+			}},
+			Resources: []runtimecontract.RuntimeSourceResource{{ID: "input", Ref: "input-ref", SnapshotHash: "input-hash", Required: true, Available: true}},
+		}
+		for _, item := range predAgg.Facts.DefinitionSeed.CoverageItems {
+			candRef := string(item.ID)
+			invSources = append(invSources, runtimecontract.RuntimeDefinitionSource{
+				CandidateItemRef: candRef, ItemRef: candRef + "-formal", SourceScope: item.SourceScope, SourceID: item.SourceID, Text: item.TargetText,
+			})
+			reqID := "sreq-" + candRef
+			obID := "sobl-" + candRef
+			inv.Requirements = append(inv.Requirements, runtimecontract.RuntimeSourceRequirement{
+				ID: reqID, DimensionID: "dim-1", Required: true, SourceKind: "USER_EXPLICIT", SourceItemRefs: []string{candRef}, ResourceIDs: []string{"input"}, Text: item.TargetText,
+			})
+			inv.Obligations = append(inv.Obligations, runtimecontract.RuntimeSourceObligation{
+				ID: obID, RequirementID: reqID, DoDItemRefs: []string{candRef}, Text: item.TargetText,
+			})
+			inv.Verifications = append(inv.Verifications, runtimecontract.RuntimeSourceVerification{
+				ID: "verify-" + candRef, ObligationID: obID, Declaration: "check-" + candRef, ProfileID: "profile-1", EvidenceRequirementID: item.SourceID, Scope: item.SourceScope,
+			})
+		}
+		inv.Sources = invSources
+		inv = inv.WithHash()
+		compiledItems, err := runtimecontract.CompileRuntimeEvidencePurposeMappingCoverage(inv, predAgg.Facts.DefinitionSeed.CoverageItems)
+		if err != nil {
+			t.Fatalf("CompileRuntimeEvidencePurposeMappingCoverage: %v", err)
+		}
+		for i := range compiledItems {
+			compiledItems[i].SourceObligationChecks, err = runtimecontract.CompileRuntimeSourceObligationChecks(inv, compiledItems[i])
+			if err != nil {
+				t.Fatalf("CompileRuntimeSourceObligationChecks(%s): %v", compiledItems[i].ID, err)
+			}
+		}
+		compiledByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeCoverageItem, len(compiledItems))
+		for _, item := range compiledItems {
+			compiledByID[item.ID] = item
+		}
+		predAgg.Definition.SourceObligations = &inv
+		predAgg.Facts.DefinitionSeed.SourceObligations = &inv
+		predAgg.Facts.DefinitionSeed.CoverageItems = compiledItems
+		var evReqs []runtimecontract.RuntimeProfileEvidenceRequirement
+		for i := range predAgg.Facts.DefinitionFocuses {
+			id := predAgg.Facts.DefinitionFocuses[i].CoverageWorkItemIDs[0]
+			item := compiledByID[id]
+			if id == "history" {
+				predAgg.Facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange}
+				predAgg.Facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindPatchApply}
+				evReqs = append(evReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+					ID: item.SourceID, Scope: item.SourceScope,
+					RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+					AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindPatchApply},
+				})
+			} else {
+				predAgg.Facts.DefinitionFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+				predAgg.Facts.DefinitionFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+				predAgg.Facts.DefinitionFocuses[i].ValidationRecipeID = "recipe-" + string(id)
+				predAgg.Facts.DefinitionFocuses[i].RequireAssessment = true
+				evReqs = append(evReqs, runtimecontract.RuntimeProfileEvidenceRequirement{
+					ID: item.SourceID, Scope: item.SourceScope,
+					RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+					AcceptedStepKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+					ValidationRecipeID:    "recipe-" + string(id),
+				})
+			}
+		}
+		profiles := []runtimecontract.RuntimeProfileContract{{ID: "profile-1", EvidenceRequirements: evReqs}}
+		predAgg.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		predAgg.Facts.DefinitionSeed.PolicyHash = runtimecontract.StableRuntimeCandidatePrefixHashWithExecutionContract(predAgg.Definition, predAgg.Facts.Activation.ExecutionContract)
+		predAgg.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(predAgg.Facts.DefinitionSeed)
+		predAgg.SemanticPlanning.DefinitionSeedHash = predAgg.Facts.DefinitionSeed.Hash
+		histSrc := *compiledByID["history"].HistoricalAcceptance
+
+		var histFocus runtimecontract.CoverageFocus
+		var remaining []runtimecontract.CoverageFocus
+		for _, f := range append([]runtimecontract.CoverageFocus{predAgg.Facts.Focus}, predAgg.Facts.RemainingFocuses...) {
+			f = f.Normalized()
+			if len(f.CoverageWorkItemIDs) == 1 && f.CoverageWorkItemIDs[0] == "history" {
+				histFocus = f
+			} else {
+				remaining = append(remaining, f)
+			}
+		}
+		histBinding := runtimecontract.CoverageEvidenceBinding{
+			ID: "binding-run-1-history", FocusID: histFocus.ID, CoverageWorkItemID: "history",
+			DefinitionRevision: predAgg.Facts.DefinitionRevision, HistoricalAcceptance: &histSrc,
+			Proofs: []runtimecontract.CoverageEvidenceProof{{
+				EvidenceKind:          runtimecontract.EvidenceKindStateChange,
+				RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectWorkspaceDurable},
+				AllowedOperationKinds: []string{runtimecontract.RuntimeBlockKindPatchApply},
+			}},
+			TargetRefs:     []string{"file_history.go"},
+			DeclarationRef: runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(compiledByID["history"].SourceScope, compiledByID["history"].SourceID),
+		}
+		histBinding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(histBinding)
+		histFocus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{histBinding}
+		histRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(histBinding, carryoverSHA256Hex("manifest"))
+		var histRow *runtimecontract.RuntimeCoverageItemFact
+		for i := range predAgg.Facts.Coverage {
+			if predAgg.Facts.Coverage[i].ID == "history" {
+				histRow = &predAgg.Facts.Coverage[i]
+				break
+			}
+		}
+		histRow.State = runtimecontract.RuntimeCoverageItemStateOpen
+		histRow.CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+		histRow.FocusID = histFocus.ID
+		histRow.CurrentBindingRef = &histRef
+		histRow.BindingLineage = []runtimecontract.RuntimeCWIBindingRef{histRef}
+		histRow.HistoricalBehavior = &runtimecontract.RuntimeHistoricalBehaviorCompletion{
+			Source: histSrc, BindingRef: histRef, DispatchID: "dispatch-history", EvidenceRefs: []string{"ev-history-1"},
+		}
+		predAgg.Facts.CompletedFocuses = append(predAgg.Facts.CompletedFocuses, histFocus.Normalized())
+		predAgg.Facts.Focus = remaining[0]
+		predAgg.Facts.RemainingFocuses = remaining[1:]
+		predAgg.Facts.Evidence.Accepted = append(predAgg.Facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+			ID: "ev-history-1", Kind: runtimecontract.EvidenceKindStateChange, DispatchID: "dispatch-history",
+			FocusID: histFocus.ID, BindingRefs: []string{histBinding.ID}, CoverageWorkItemIDs: []common.CoverageWorkItemID{"history"},
+			OwnerRevisionSet: &runtimecontract.RuntimeOwnerRevisionSet{
+				DefinitionRevision: predAgg.Facts.DefinitionRevision,
+				Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+					OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleFile + "/ws-1",
+					ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_history.go",
+					Revision: carryoverSHA256Hex("history-file"),
+				}},
+			},
+		})
+
+		currAgg := testCarryoverAggregateFixture(t, "run-2", opRev, cwIs, prereqs, nil, false)
+		currAgg.Definition.SourceObligations = &inv
+		currAgg.Facts.DefinitionSeed.SourceObligations = &inv
+		currAgg.Facts.DefinitionSeed.CoverageItems = compiledItems
+		currAgg.Facts.DefinitionSeed.PolicyHash = predAgg.Facts.DefinitionSeed.PolicyHash
+		currAgg.Facts.DefinitionSeed.Hash = predAgg.Facts.DefinitionSeed.Hash
+		currAgg.SemanticPlanning.DefinitionSeedHash = predAgg.Facts.DefinitionSeed.Hash
+		currAgg.Facts.DefinitionFocuses = append([]runtimecontract.RuntimeDefinitionFocus(nil), predAgg.Facts.DefinitionFocuses...)
+		for i := range currAgg.Facts.RemainingFocuses {
+			if len(currAgg.Facts.RemainingFocuses[i].CoverageWorkItemIDs) == 1 && currAgg.Facts.RemainingFocuses[i].CoverageWorkItemIDs[0] != "history" {
+				id := currAgg.Facts.RemainingFocuses[i].CoverageWorkItemIDs[0]
+				currAgg.Facts.RemainingFocuses[i].RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindValidation}
+				currAgg.Facts.RemainingFocuses[i].AcceptedStepKinds = []string{runtimecontract.RuntimeBlockKindManagedValidationSession}
+				currAgg.Facts.RemainingFocuses[i].ValidationRecipeID = "recipe-" + string(id)
+				currAgg.Facts.RemainingFocuses[i].RequireAssessment = true
+			}
+		}
+		currAgg.Facts.Activation.ExecutionContract.ProfileContracts = profiles
+		currAgg.Facts.Capabilities.StateChangeKinds = append(currAgg.Facts.Capabilities.StateChangeKinds, runtimecontract.RuntimeBlockKindPatchApply, runtimecontract.StepKindFileWrite)
+		currAgg.Facts.Capabilities.ValidationKinds = append(currAgg.Facts.Capabilities.ValidationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession)
+
+		_, res, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-1", "", &predAgg), testCarryoverRunRecord("run-2", "run-1", nil), predAgg, currAgg, nil)
+		baseAgg := res.Aggregate.CloneRaw()
+		if len(baseAgg.Facts.Focus.CoverageWorkItemIDs) != 1 || baseAgg.Facts.Focus.CoverageWorkItemIDs[0] != "current" {
+			t.Fatalf("expected carryover focus to advance to 'current', got %+v", baseAgg.Facts.Focus.CoverageWorkItemIDs)
+		}
+
+		// Settle "current" so focus advances cleanly to unbound "downstream" (Phase == Required, CurrentBindingRef == nil).
+		proofReqs, err := runtimecontract.CompileRuntimeValidationProofRequirements(
+			baseAgg.Definition.Revision, baseAgg.Facts.DefinitionSeed.CoverageItems, baseAgg.Facts.DefinitionFocuses,
+		)
+		if err != nil {
+			t.Fatalf("CompileRuntimeValidationProofRequirements: %v", err)
+		}
+		var reqBindings []runtimecontract.RuntimeValidationProofRequirementBinding
+		var surfChecks []string
+		var downProofReq runtimecontract.RuntimeValidationProofRequirement
+		var downAtts []runtimecontract.RuntimeValidationCheckAttestationBinding
+		for _, pr := range proofReqs {
+			var atts []runtimecontract.RuntimeValidationCheckAttestationBinding
+			for _, cr := range pr.RequiredCheckRefs {
+				atts = append(atts, runtimecontract.RuntimeValidationCheckAttestationBinding{
+					RequiredCheckRef:       cr,
+					ObservationProtocolRef: "test/owner-native-validation/v1",
+					NativeCheckRef:         cr,
+				})
+			}
+			switch pr.CoverageWorkItemID {
+			case "current":
+				surfChecks = append(surfChecks, pr.RequiredCheckRefs...)
+				pb, pbErr := runtimecontract.RuntimeValidationProofRequirementBindingForRecipe(pr, "recipe-current", atts...)
+				if pbErr != nil {
+					t.Fatalf("RuntimeValidationProofRequirementBindingForRecipe: %v", pbErr)
+				}
+				reqBindings = append(reqBindings, pb)
+			case "downstream":
+				downProofReq = pr
+				downAtts = atts
+			}
+		}
+		currCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "semantic-shell-11", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, TargetRefs: []string{"file_current.go", "file_downstream.go"},
+			ObservedRevision:     "shell-rev-1",
+			ValidationRecipeRefs: []string{"recipe-current"},
+			ValidationRecipes:    []runtimecontract.RuntimeValidationRecipe{{ID: "recipe-current", Command: "true"}},
+			ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+				ID: "recipe-current", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+				OperationKind:   runtimecontract.RuntimeBlockKindManagedValidationSession,
+				Readiness:       runtimecontract.RuntimeValidationSurfaceReady,
+				InputSchemaHash: "test-validation-input-v1", InputBindingRef: "test-validation-input",
+				CheckRefs:                surfChecks,
+				ProofApplicability:       runtimecontract.RuntimeValidationProofDirect,
+				EffectScope:              runtimecontract.RuntimeEffectEphemeralSession,
+				IdempotencyClass:         runtimecontract.RuntimeOperationIdempotencySafeToReplay,
+				ProofRequirementBindings: reqBindings,
+			}},
+		}
+		currCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(currCatalog)
+		fileCatalog := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID: "semantic-file-11", OwnerModuleID: runtimecontract.RuntimeModuleFile,
+			OperationKinds: []string{runtimecontract.RuntimeBlockKindPatchApply, runtimecontract.StepKindFileWrite},
+			OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+				Kind:                  runtimecontract.RuntimeBlockKindPatchApply,
+				VariantID:             "file_write",
+				AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+			}},
+			TargetRefs:       []string{"file_history.go", "file_current.go", "file_downstream.go"},
+			ObservedRevision: "file-rev-1",
+		}
+		fileCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(fileCatalog)
+		baseAgg.Facts.Resources.OperationAdmissibilities = []runtimecontract.RuntimeOperationAdmissibility{fileCatalog, currCatalog}
+		var currCatalogObsID string
+		for _, cat := range baseAgg.Facts.Resources.OperationAdmissibilities {
+			baseObs := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: cat.PrerequisiteID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID: cat.OwnerModuleID, ContentHash: cat.SnapshotID,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{Domain: runtimecontract.RuntimeResourceOwnerCatalog, OwnerModuleID: cat.OwnerModuleID, SubjectRef: "test_catalog", Revision: cat.ObservedRevision}},
+			}
+			baseObs.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(baseObs)
+			if cat.OwnerModuleID == runtimecontract.RuntimeModuleShell {
+				currCatalogObsID = baseObs.ObservationID
+			}
+			baseAgg.Facts.Prerequisites.Satisfied = append(baseAgg.Facts.Prerequisites.Satisfied, runtimecontract.RuntimePrerequisite{
+				ID: cat.PrerequisiteID, Kind: runtimecontract.PrerequisiteKindOperationAdmissibility,
+				OwnerModuleID: cat.OwnerModuleID, RequiredCapabilities: append([]string(nil), cat.OperationKinds...),
+			})
+			baseAgg.Facts.Resources.PrerequisiteObservations = append(baseAgg.Facts.Resources.PrerequisiteObservations, baseObs)
+		}
+		baseAgg.Facts.Prerequisites.Satisfied = append(baseAgg.Facts.Prerequisites.Satisfied, baseAgg.Facts.Prerequisites.Pending...)
+		baseAgg.Facts.Prerequisites.Pending = nil
+		if baseAgg.Facts.Resources.ProviderCeiling == nil {
+			baseAgg.Facts.Resources.ProviderCeiling = runtimeSubmissionTestCeiling(baseAgg.Facts)
+		}
+		currManifest, err := CompileRuntimeSemanticManifest(baseAgg)
+		if err != nil {
+			t.Fatalf("CompileRuntimeSemanticManifest: %v", err)
+		}
+		ctrlRepo := &controllerRepository{aggregate: &baseAgg}
+		ctrl, err := NewRuntimeController(ctrlRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController: %v", err)
+		}
+		order := runtimecontract.RuntimeSemanticPlanDocument{
+			SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: currManifest.Hash,
+			DefinitionSeedHash: currManifest.DefinitionSeedHash, PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder: []common.CoverageWorkItemID{"current"},
+		}
+		proposal := runtimecontract.RuntimeSemanticProofProposal{
+			CoverageWorkItemID: "current", OwnerModuleID: runtimecontract.RuntimeModuleShell,
+			OperationKind:         runtimecontract.RuntimeBlockKindManagedValidationSession,
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope, OwnerScopeTargetRefs: []string{"file_current.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    "recipe-current", DeclarationRef: runtimeTestSemanticDeclarationRef(currManifest, "current"),
+		}
+		feasibility := runtimecontract.RuntimeSemanticProofFeasibility{
+			SchemaVersion: runtimecontract.RuntimeSemanticFeasibilitySchemaCurrent, ManifestHash: currManifest.Hash,
+			DefinitionSeedHash: currManifest.DefinitionSeedHash, CoverageWorkItemID: "current",
+			ProposalHash:  runtimecontract.StableRuntimeSemanticProofProposalHash(proposal),
+			OwnerModuleID: runtimecontract.RuntimeModuleShell, CatalogSnapshotID: currCatalog.SnapshotID,
+			CatalogObservationID: currCatalogObsID,
+			Status:               runtimecontract.RuntimeSemanticFeasibilityFeasible, ObservedRevision: currCatalog.ObservedRevision,
+			TargetRefs: []string{"file_current.go"}, ValidationRecipeID: "recipe-current", RequiredCheckRefs: surfChecks,
+		}
+		baseAgg = sealFirstTwoItemSemanticBatch(t, ctrl, baseAgg, currManifest, order, []runtimecontract.RuntimeSemanticProofProposal{proposal}, []runtimecontract.RuntimeSemanticProofFeasibility{feasibility})
+		for _, pending := range append([]runtimecontract.RuntimePrerequisite(nil), baseAgg.Facts.Prerequisites.Pending...) {
+			if pending.Kind != runtimecontract.PrerequisiteKindTargetSnapshot {
+				continue
+			}
+			snapContent := "package curr\n"
+			snapHash := carryoverSHA256Hex(snapContent)
+			snapshot := runtimecontract.TargetSnapshot{
+				TargetRef: pending.SubjectRef, Content: snapContent, ContentHash: snapHash,
+				ContentState: runtimecontract.SnapshotContentStateComplete,
+			}
+			observed := runtimecontract.RuntimePrerequisiteObservation{
+				PrerequisiteID: pending.ID, Kind: pending.Kind, OwnerModuleID: pending.OwnerModuleID, ContentHash: snapshot.ContentHash,
+				Dependencies: []runtimecontract.RuntimeFreshnessDependency{{
+					Domain: runtimecontract.RuntimeResourceWorkspaceTarget, OwnerModuleID: runtimecontract.RuntimeModuleFile,
+					SubjectRef: snapshot.TargetRef, Revision: snapshot.ContentHash,
+				}},
+			}
+			observed.ObservationID = runtimecontract.StableRuntimePrerequisiteObservationID(observed)
+			pRes, pErr := ctrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+				Kind:      RuntimeInternalEventPrerequisiteObserved,
+				Scope:     RuntimeInternalEventScope{WorkspaceID: baseAgg.Facts.WorkspaceID, RunID: baseAgg.Facts.RunID},
+				Authority: &RuntimeInternalAuthorityPayload{PrerequisiteResults: []PrerequisiteResult{{PrerequisiteID: pending.ID, TargetSnapshot: &snapshot, Observation: &observed}}},
+			})
+			if pErr != nil {
+				t.Fatalf("PrerequisiteObserved(current snapshot): %v", pErr)
+			}
+			baseAgg = pRes.Aggregate
+		}
+		recipeID := "recipe-current"
+		valDispatchAgg, err := beginAndAcceptCandidate(t, ctrl, baseAgg, runtimecontract.RuntimeCandidate{
+			Validation: &runtimecontract.ValidationCandidate{
+				Operations: []runtimecontract.ValidationOperation{{
+					Operation: runtimecontract.RuntimeOperation{
+						ID: "validate-current-11", Kind: runtimecontract.RuntimeBlockKindManagedValidationSession,
+						BindingRefs: []string{baseAgg.Facts.Focus.CoverageEvidenceBindings[0].ID},
+						TargetRefs:  []string{"file_current.go"},
+						Parameters:  []runtimecontract.OperationParameter{{Name: "recipeId", String: &recipeID}},
+					},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("beginAndAcceptCandidate(validation): %v", err)
+		}
+		vClaimed, vReceipt := lineageReceiptClaim(t, ctrl, valDispatchAgg)
+		vReceipt.ObservedEffectScope = runtimecontract.RuntimeEffectEphemeralSession
+		vReceipt.Changed = false
+		valObs := &runtimecontract.RuntimeValidationObservation{
+			ObservationProtocolRef: "test/owner-native-validation/v1",
+			RecipeID:               "recipe-current",
+			ExecutedChecks:         append([]string(nil), surfChecks...),
+			PassedChecks:           append([]string(nil), surfChecks...),
+		}
+		vReceipt.Evidence.Validation = valObs
+		vDep := (runtimecontract.RuntimeOwnerRevisionSet{
+			DefinitionRevision: valDispatchAgg.Facts.DefinitionRevision,
+			Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+				OwnerKind: "capability", OwnerInstanceID: runtimecontract.RuntimeModuleShell + "/ws-carryover-test",
+				ResourceKind: string(runtimecontract.RuntimeResourceWorkspaceTarget), ResourceID: "file_current.go",
+				Revision: carryoverSHA256Hex("current-val-11"), DependencyHash: carryoverSHA256Hex("dep-current-val-11"),
+			}},
+		}).WithHash()
+		vReceipt.Evidence.OwnerRevisionSet = &vDep
+		vReceipt.Evidence.ApplicabilityDependencies = &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef: runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol, OwnerRevisionSet: vDep,
+		}
+		vReceiptEv := lineageReceiptEvent(vClaimed, vReceipt)
+		vReceiptEv.Transaction.OperationReceiptOwnerSource = runtimecontract.RuntimeModuleShell
+		vReceiptRes, err := ctrl.ApplyInternalEvent(context.Background(), vReceiptEv)
+		if err != nil {
+			t.Fatalf("OperationReceiptObserved(validation): %v", err)
+		}
+		vCommitted := vReceiptRes.Aggregate
+		vEvidence := lineageReceiptEvidence(t, vCommitted, vReceipt)
+		vEvRes, err := ctrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind: RuntimeInternalEventOperationEvidenceObserved, Scope: lineageReceiptScope(vCommitted),
+			Transaction: &RuntimeInternalTransactionPayload{ExecutionEvidence: &vEvidence},
+		})
+		if err != nil {
+			t.Fatalf("OperationEvidenceObserved(validation): %v", err)
+		}
+		settledAgg := vEvRes.Aggregate
+		valFactID := settledAgg.Facts.Evidence.Accepted[len(settledAgg.Facts.Evidence.Accepted)-1].ID
+		appReq, appRequired, err := NextRuntimeEvidenceApplicabilityRequest(settledAgg)
+		if err != nil {
+			t.Fatalf("NextRuntimeEvidenceApplicabilityRequest: %v", err)
+		}
+		if appRequired {
+			appObs := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
+				Request: appReq, RecordedAtStateRevision: settledAgg.StateRevision + 1, CurrentDependencies: &vDep,
+			}
+			appRes, err := ctrl.ApplyInternalEvent(context.Background(), applicabilityInternalEventForScope(settledAgg, appObs))
+			if err != nil {
+				t.Fatalf("EvidenceApplicabilityObserved: %v", err)
+			}
+			settledAgg = appRes.Aggregate
+		}
+		settledAgg, err = beginAndAcceptCandidate(t, ctrl, settledAgg, runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             settledAgg.Facts.Focus.ID,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"current"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "current proved",
+				EvidenceRefs:        []string{string(valFactID)},
+				Items:               []runtimecontract.RuntimeAssessmentItemFact{{CoverageWorkItemID: "current", Satisfied: true, EvidenceRefs: []string{string(valFactID)}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("beginAndAcceptCandidate(assessment): %v", err)
+		}
+		settledAgg, err = ctrl.commitAssessment(context.Background(), settledAgg.Facts.WorkspaceID, settledAgg.Facts.RunID)
+		if err != nil {
+			t.Fatalf("commitAssessment(current): %v", err)
+		}
+		for {
+			postReq, postNeeded, postErr := NextRuntimeEvidenceApplicabilityRequest(settledAgg)
+			if postErr != nil {
+				t.Fatalf("NextRuntimeEvidenceApplicabilityRequest(post-assess): %v", postErr)
+			}
+			if !postNeeded {
+				break
+			}
+			postObs := runtimecontract.RuntimeEvidenceApplicabilityEventObservation{
+				Request: postReq, RecordedAtStateRevision: settledAgg.StateRevision + 1, CurrentDependencies: &vDep,
+			}
+			postRes, postApplyErr := ctrl.ApplyInternalEvent(context.Background(), applicabilityInternalEventForScope(settledAgg, postObs))
+			if postApplyErr != nil {
+				t.Fatalf("EvidenceApplicabilityObserved(post-assess): %v", postApplyErr)
+			}
+			settledAgg = postRes.Aggregate
+		}
+		if len(settledAgg.Facts.Focus.CoverageWorkItemIDs) != 1 || settledAgg.Facts.Focus.CoverageWorkItemIDs[0] != "downstream" {
+			t.Fatalf("expected focus to advance to unbound downstream after current settlement, got %+v", settledAgg.Facts.Focus)
+		}
+		if settledAgg.Decision.State == runtimecontract.ConvergenceStateFailed {
+			t.Fatalf("expected non-terminal decision after advancing to downstream, got %+v", settledAgg.Decision)
+		}
+		// Ensure prepareSemanticPlanningForAdvancedFocus retired "current"'s finished generation
+		// so downstream is in clean Unbound safe-window state (SemanticPlanning == Required).
+		if settledAgg.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningRequired || settledAgg.SemanticPlanning.Manifest != nil {
+			t.Fatalf("expected clean SemanticPlanningRequired after advancing to downstream, got phase=%s manifest=%v", settledAgg.SemanticPlanning.Phase, settledAgg.SemanticPlanning.Manifest != nil)
+		}
+
+		// Positive 3-hop: downstream (cleanly unbound focus) -> current (settled consumer) -> history (drifted carryover).
+		buildDriftBatch := func(req runtimecontract.RuntimeCWIReconciliationRequest, gen uint64) runtimecontract.RuntimeCWIReconciliationBatch {
+			var obs []runtimecontract.RuntimeCWIReconciliationObservation
+			for _, b := range req.Bindings {
+				status := runtimecontract.RuntimeCWIReconciliationObservationSatisfied
+				if b.CoverageWorkItemID == "history" {
+					status = runtimecontract.RuntimeCWIReconciliationObservationStale
+				}
+				for _, owner := range b.OwnerModuleIDs {
+					item := runtimecontract.RuntimeCWIReconciliationObservation{
+						RequestID: req.RequestID, WorkspaceID: req.WorkspaceID, RunID: req.RunID,
+						Generation: gen, CoverageWorkItemID: b.CoverageWorkItemID,
+						BindingID: b.BindingID, BindingHash: b.BindingHash, OwnerModuleID: owner,
+						ObservedRevision: "obs-rev-11", Status: status,
+						ArtifactRefs: append([]string(nil), b.ArtifactRefs...),
+						TargetRefs:   append([]string(nil), b.TargetRefs...),
+					}
+					if status != runtimecontract.RuntimeCWIReconciliationObservationSatisfied {
+						item.OriginalDiagnostic = &runtimecontract.RuntimeOriginalDiagnostic{
+							SchemaVersion:   runtimecontract.RuntimeOriginalDiagnosticSchemaCurrent,
+							OwnerModuleID:   owner,
+							OriginalClass:   "reconciliation",
+							OriginalCode:    "file_content_digest_mismatch",
+							OriginalMessage: "file drifted",
+							Signature:       "file-reconciliation/drift",
+						}
+					}
+					obs = append(obs, item.Normalized())
+				}
+			}
+			b := runtimecontract.RuntimeCWIReconciliationBatch{
+				RequestID: req.RequestID, WorkspaceID: req.WorkspaceID, RunID: req.RunID,
+				Generation: gen, BindingSetHash: req.BindingSetHash, Observations: obs,
+			}
+			b.Hash = runtimecontract.StableRuntimeCWIReconciliationBatchHash(b)
+			return b
+		}
+
+		driftAgg := settledAgg.CloneRaw()
+		originalDownstreamFocus := driftAgg.Facts.Focus.Normalized()
+		driftReq := runtimecontract.RuntimeCWIReconciliationRequest{
+			RequestID: "recon-3hop-hist-drift", WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID,
+			Scope:                     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+			DefinitionRevision:        driftAgg.Facts.DefinitionRevision,
+			BindingSetHash:            driftAgg.Facts.ReconciliationContract.BindingSetHash,
+			Bindings:                  driftAgg.Facts.ReconciliationContract.Bindings,
+			WorkspaceBaselineRevision: "base-rev-11", WorkspaceBaselineRef: "ws-ref-11", Generation: 2,
+		}
+		driftBatch := buildDriftBatch(driftReq, 2)
+		driftAgg.Reconciliation.Request = &driftReq
+		driftAgg.Reconciliation.RequestHash = runtimecontract.StableRuntimeCWIReconciliationRequestHash(driftReq)
+		driftRepo := &controllerRepository{aggregate: &driftAgg}
+		driftCtrl, err := NewRuntimeController(driftRepo)
+		if err != nil {
+			t.Fatalf("NewRuntimeController(driftAgg): %v", err)
+		}
+		driftRes, err := driftCtrl.ApplyInternalEvent(context.Background(), RuntimeInternalEvent{
+			Kind:      RuntimeInternalEventReconciliationBatchObserved,
+			Scope:     RuntimeInternalEventScope{WorkspaceID: driftAgg.Facts.WorkspaceID, RunID: driftAgg.Facts.RunID},
+			Authority: &RuntimeInternalAuthorityPayload{ReconciliationBatch: &driftBatch},
+		})
+		if err != nil {
+			t.Fatalf("3-hop positive reconciliation failed: %v", err)
+		}
+		out := driftRes.Aggregate
+		if out.Facts.Failure != nil {
+			t.Fatalf("3-hop unbound yield recorded unexpected failure: %+v", out.Facts.Failure)
+		}
+		if len(out.Facts.CWISuspensions) != 0 {
+			t.Fatalf("3-hop unbound yield must not create CWISuspension: %+v", out.Facts.CWISuspensions)
+		}
+		if len(out.Facts.Focus.CoverageWorkItemIDs) != 1 || out.Facts.Focus.CoverageWorkItemIDs[0] != "history" {
+			t.Fatalf("3-hop unbound yield did not yield focus to drifted 'history', got %+v", out.Facts.Focus)
+		}
+		if len(out.Facts.RemainingFocuses) == 0 || !reflect.DeepEqual(out.Facts.RemainingFocuses[0], originalDownstreamFocus) {
+			t.Fatalf("3-hop unbound yield did not preserve downstream at RemainingFocuses[0], got %+v", out.Facts.RemainingFocuses)
+		}
+		hasCurrRemaining := false
+		for _, rf := range out.Facts.RemainingFocuses {
+			if len(rf.CoverageWorkItemIDs) == 1 && rf.CoverageWorkItemIDs[0] == "current" {
+				hasCurrRemaining = true
+			}
+		}
+		if !hasCurrRemaining {
+			t.Fatalf("expected cascaded reopened 'current' in RemainingFocuses, got %+v", out.Facts.RemainingFocuses)
+		}
+		outHist := runtimeCoverageByID(out.Facts.Coverage)["history"]
+		outCurr := runtimeCoverageByID(out.Facts.Coverage)["current"]
+		if outHist.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened ||
+			outHist.PredecessorCarryover == nil || outHist.PredecessorCarryover.Active ||
+			len(outHist.HistoricalAcceptanceProofs) != 1 ||
+			outCurr.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateReopened {
+			t.Fatalf("unexpected 3-hop reopened coverage states history=%+v current=%+v", outHist, outCurr)
+		}
+		if err := out.Validate(); err != nil {
+			t.Fatalf("3-hop out.Validate() failed: %v", err)
+		}
+		savedOut := out.CloneRaw()
+		if changed, yieldErr := suspendRuntimeSuccessorForStalePredecessor(&out); yieldErr != nil || changed || !reflect.DeepEqual(out, savedOut) {
+			t.Fatalf("expected idempotent no-op after 3-hop unbound yield, got changed=%t err=%v", changed, yieldErr)
+		}
+
+		// Negative 3-hop: if downstream holds a live CurrentBindingRef (Bound),
+		// suspendRuntimeSuccessorForStalePredecessor stays single-hop fail-closed
+		// ("nested suspension is unavailable") without yielding focus or creating a pause.
+		boundAgg := settledAgg.CloneRaw()
+		boundAgg.Facts.Focus.ID = "semantic-focus-downstream-bound"
+		boundAgg.Facts.Focus.RequiredCheckRefs = append([]string(nil), downProofReq.RequiredCheckRefs...)
+		downBinding := runtimecontract.CoverageEvidenceBinding{
+			ID:                 "binding-downstream-bound",
+			FocusID:            boundAgg.Facts.Focus.ID,
+			CoverageWorkItemID: "downstream",
+			DefinitionRevision: boundAgg.Facts.DefinitionRevision,
+			Proofs: []runtimecontract.CoverageEvidenceProof{{
+				EvidenceKind:                   runtimecontract.EvidenceKindValidation,
+				RequiredEffectScopes:           []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession},
+				AllowedOperationKinds:          []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+				ValidationRecipeID:             "recipe-downstream",
+				ValidationProofRequirementHash: downProofReq.Hash,
+				RequiredCheckRefs:              append([]string(nil), downProofReq.RequiredCheckRefs...),
+				ValidationCheckAttestations:    downAtts,
+			}},
+			TargetRefs:     []string{"file_downstream.go"},
+			DeclarationRef: downProofReq.DeclarationRef,
+		}
+		downBinding.Hash = runtimecontract.StableCoverageEvidenceBindingHash(downBinding)
+		boundAgg.Facts.Focus.CoverageEvidenceBindings = []runtimecontract.CoverageEvidenceBinding{downBinding}
+		downRef := runtimecontract.RuntimeCWIBindingRefForCoverageBinding(downBinding, carryoverSHA256Hex("manifest-downstream"))
+		for i := range boundAgg.Facts.Coverage {
+			if boundAgg.Facts.Coverage[i].ID == "downstream" {
+				boundAgg.Facts.Coverage[i].FocusID = boundAgg.Facts.Focus.ID
+				boundAgg.Facts.Coverage[i].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateBound
+				boundAgg.Facts.Coverage[i].CurrentBindingRef = &downRef
+				boundAgg.Facts.Coverage[i].BindingLineage = []runtimecontract.RuntimeCWIBindingRef{downRef}
+			}
+		}
+		boundAgg.Facts.ReconciliationContract, err = canonicalRuntimeCWIReconciliationContract(boundAgg.Facts)
+		if err != nil {
+			t.Fatalf("canonicalRuntimeCWIReconciliationContract(bound): %v", err)
+		}
+		// Apply direct reopen of history (which cascades to current) + install history/current owner source.
+		boundReq := runtimecontract.RuntimeCWIReconciliationRequest{
+			RequestID: "recon-3hop-bound-neg", WorkspaceID: boundAgg.Facts.WorkspaceID, RunID: boundAgg.Facts.RunID,
+			Scope:                     runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+			DefinitionRevision:        boundAgg.Facts.DefinitionRevision,
+			BindingSetHash:            boundAgg.Facts.ReconciliationContract.BindingSetHash,
+			Bindings:                  boundAgg.Facts.ReconciliationContract.Bindings,
+			WorkspaceBaselineRevision: "base-rev-11-bound", WorkspaceBaselineRef: "ws-ref-11-bound", Generation: 2,
+		}
+		boundBatch := buildDriftBatch(boundReq, 2)
+		boundResults, boundReopened, boundTriggers, err := reconcileCoverage(boundAgg.Facts, boundReq, boundBatch)
+		if err != nil {
+			t.Fatalf("reconcileCoverage(bound): %v", err)
+		}
+		if _, err := applyRuntimeCWIReopen(&boundAgg, boundTriggers); err != nil {
+			t.Fatalf("applyRuntimeCWIReopen(bound): %v", err)
+		}
+		boundAgg.Reconciliation.Request = &boundReq
+		boundAgg.Reconciliation.RequestHash = runtimecontract.StableRuntimeCWIReconciliationRequestHash(boundReq)
+		boundAgg.Reconciliation.Batch = &boundBatch
+		boundAgg.Reconciliation.Results = boundResults
+		boundAgg.Reconciliation.Reopened = boundReopened
+		boundFocusBefore := boundAgg.Facts.Focus.Normalized()
+		changed, err := suspendRuntimeSuccessorForStalePredecessor(&boundAgg)
+		if err != nil || !changed || boundAgg.Facts.Failure == nil || boundAgg.Facts.Failure.Code != runtimeCWIRevalidationSourceUnavailable {
+			t.Fatalf("expected fail-closed nested suspension error for bound 3-hop downstream: changed=%t err=%v failure=%+v", changed, err, boundAgg.Facts.Failure)
+		}
+		if len(boundAgg.Facts.CWISuspensions) != 0 || !reflect.DeepEqual(boundAgg.Facts.Focus.Normalized(), boundFocusBefore) {
+			t.Fatalf("bound 3-hop failure created suspension or switched focus: suspensions=%+v focus=%+v", boundAgg.Facts.CWISuspensions, boundAgg.Facts.Focus)
+		}
+
+		// Negative P2: reconcileCoverage must fail closed if settled carryover "history"
+		// reopens and its already-settled consumer "current" has no binding in request.Bindings.
+		var histOnlyBindings []runtimecontract.RuntimeCWIReconciliationBindingRef
+		for _, b := range settledAgg.Facts.ReconciliationContract.Bindings {
+			if b.CoverageWorkItemID == "history" {
+				histOnlyBindings = append(histOnlyBindings, b)
+			}
+		}
+		partialContract := runtimecontract.RuntimeCWIReconciliationContract{
+			SchemaVersion:      runtimecontract.RuntimeCWIReconciliationContractSchemaCurrent,
+			DefinitionRevision: settledAgg.Facts.DefinitionRevision,
+			Bindings:           histOnlyBindings,
+		}
+		partialContract.BindingSetHash = runtimecontract.StableRuntimeCWIReconciliationContractHash(partialContract)
+		partialReq := runtimecontract.RuntimeCWIReconciliationRequest{
+			RequestID: "recon-missing-consumer", WorkspaceID: settledAgg.Facts.WorkspaceID, RunID: settledAgg.Facts.RunID,
+			Scope:                     runtimecontract.RuntimeCWIReconciliationScopeCurrentRun,
+			DefinitionRevision:        settledAgg.Facts.DefinitionRevision,
+			BindingSetHash:            partialContract.BindingSetHash,
+			Bindings:                  partialContract.Bindings,
+			WorkspaceBaselineRevision: "base-rev-partial", WorkspaceBaselineRef: "ws-ref-partial", Generation: 2,
+		}
+		partialBatch := buildDriftBatch(partialReq, 2)
+		if _, _, _, recErr := reconcileCoverage(settledAgg.Facts, partialReq, partialBatch); !errors.Is(recErr, common.ErrConflict) || !strings.Contains(recErr.Error(), "has no binding result in request") {
+			t.Fatalf("expected ErrConflict when cascaded consumer missing from request bindings, got %v", recErr)
 		}
 	})
 }

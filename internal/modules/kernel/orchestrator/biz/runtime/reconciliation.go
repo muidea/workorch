@@ -226,7 +226,9 @@ func reconcileCoverage(
 		byCoverage[item.ID] = item
 	}
 	results := make([]runtimecontract.RuntimeCWIReconciliationResult, 0, len(request.Bindings))
+	resultIdxByCoverage := make(map[common.CoverageWorkItemID]int, len(request.Bindings))
 	var reopened []runtimecontract.RuntimeCWIReconciliationReopenedLineage
+	reopenedSet := make(map[common.CoverageWorkItemID]struct{})
 	triggers := make([]runtimeCWIReopenTrigger, 0)
 	for _, binding := range request.Bindings {
 		item, found := byCoverage[binding.CoverageWorkItemID]
@@ -246,6 +248,7 @@ func reconcileCoverage(
 		} else if reconcilable {
 			disposition = runtimecontract.RuntimeCWIReconciliationDispositionReopen
 		}
+		resultIdxByCoverage[binding.CoverageWorkItemID] = len(results)
 		results = append(results, runtimecontract.RuntimeCWIReconciliationResult{
 			RequestID: request.RequestID, WorkspaceID: request.WorkspaceID, RunID: request.RunID,
 			Generation: request.Generation, BatchHash: batch.Hash, CoverageItemID: binding.CoverageWorkItemID,
@@ -260,12 +263,48 @@ func reconcileCoverage(
 				Reason:               comparison.UnsatisfiedReason,
 			}
 			reopened = append(reopened, lineage)
+			reopenedSet[binding.CoverageWorkItemID] = struct{}{}
 			triggers = append(triggers, runtimeCWIReopenTrigger{
 				CoverageWorkItemID: binding.CoverageWorkItemID,
 				TriggerRef:         lineage.ObservationRef,
 				Reason:             lineage.Reason,
 			})
 		}
+	}
+	initialReopened := append([]runtimecontract.RuntimeCWIReconciliationReopenedLineage(nil), reopened...)
+	for _, lineage := range initialReopened {
+		consumer, consumerReason, ok := settledCarryoverConsumerForDirectReopen(byCoverage, byCoverage[lineage.CoverageWorkItemID], lineage.Reason)
+		if !ok {
+			continue
+		}
+		if _, alreadyReopened := reopenedSet[consumer.ID]; alreadyReopened {
+			continue
+		}
+		idx, hasResult := resultIdxByCoverage[consumer.ID]
+		if !hasResult {
+			return nil, nil, nil, fmt.Errorf("%w: cascaded reconciliation consumer %q has no binding result in request", common.ErrConflict, consumer.ID)
+		}
+		results[idx].Disposition = runtimecontract.RuntimeCWIReconciliationDispositionReopen
+		results[idx].ObservationRef = lineage.ObservationRef
+		consumerLineage := runtimecontract.RuntimeCWIReconciliationReopenedLineage{
+			RequestID:            request.RequestID,
+			WorkspaceID:          request.WorkspaceID,
+			RunID:                request.RunID,
+			Generation:           request.Generation,
+			BatchHash:            batch.Hash,
+			CoverageWorkItemID:   consumer.ID,
+			BindingID:            consumer.CurrentBindingRef.BindingID,
+			ObservationRef:       lineage.ObservationRef,
+			PreviousEvidenceRefs: append([]string(nil), consumer.EvidenceRefs...),
+			Reason:               consumerReason,
+		}
+		reopened = append(reopened, consumerLineage)
+		reopenedSet[consumer.ID] = struct{}{}
+		triggers = append(triggers, runtimeCWIReopenTrigger{
+			CoverageWorkItemID: consumer.ID,
+			TriggerRef:         consumerLineage.ObservationRef,
+			Reason:             consumerLineage.Reason,
+		})
 	}
 	return results, reopened, triggers, nil
 }

@@ -15,8 +15,17 @@ func ValidateRuntimeHistoricalBehaviorCompletions(facts RuntimeFacts, completed 
 	return runtimeProcessingRegion("historical_behavior", func() error {
 		for _, row := range facts.Coverage {
 			if !row.HasHistoricalBehavior() {
-				if len(row.HistoricalAcceptanceProofs) != 0 {
+				if len(row.HistoricalAcceptanceProofs) == 0 {
+					continue
+				}
+				if _, retiredOK := retiredCarryoverHistoricalBehaviorReference(facts, row); !retiredOK {
 					return fmt.Errorf("historical acceptance lacks original behavior completion")
+				}
+				if row.State == RuntimeCoverageItemStateSatisfied || row.CWIConvergenceState == RuntimeCWIConvergenceStateSettled {
+					return fmt.Errorf("retired carryover historical behavior cannot retain terminal coverage credit")
+				}
+				if err := validateRuntimeHistoricalAcceptanceResults(facts, completed, row); err != nil {
+					return err
 				}
 				continue
 			}
@@ -48,6 +57,60 @@ func runtimeHistoricalBehaviorReference(row RuntimeCoverageItemFact) (*RuntimeHi
 		}, nil
 	}
 	return nil, fmt.Errorf("historical behavior completion is unavailable")
+}
+
+func retiredCarryoverHistoricalBehaviorReference(facts RuntimeFacts, row RuntimeCoverageItemFact) (*RuntimeHistoricalBehaviorCompletion, bool) {
+	if row.PredecessorCarryover == nil || row.PredecessorCarryover.Active || row.PredecessorCarryover.HistoricalAcceptance == nil {
+		return nil, false
+	}
+	proof := row.PredecessorCarryover.Normalized()
+	if proof.Validate() != nil || proof.HistoricalAcceptance.Validate(row.ID) != nil {
+		return nil, false
+	}
+	if facts.DefinitionSeed.SourceObligations == nil || proof.HistoricalAcceptance.InventoryHash != facts.DefinitionSeed.SourceObligations.Hash {
+		return nil, false
+	}
+	matches := 0
+	for _, item := range facts.DefinitionSeed.CoverageItems {
+		if item.ID == row.ID && sameRuntimeHistoricalAcceptanceSource(item.HistoricalAcceptance, proof.HistoricalAcceptance) {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return nil, false
+	}
+	expectedFocusID, expectedBindingID := ExpectedCarryoverBindingIdentity(facts.RunID, row.ID, proof.PredecessorBindingID, proof.PredecessorBindingHash)
+	var retiredRef RuntimeCWIBindingRef
+	matchedReopen := false
+	for _, entry := range row.ReopenLineage {
+		ref := entry.PreviousBindingRef.Normalized()
+		if ref.FocusID == expectedFocusID && ref.BindingID == expectedBindingID {
+			if matchedReopen && !SameRuntimeCWIBindingRef(retiredRef, ref) {
+				return nil, false
+			}
+			retiredRef = ref
+			matchedReopen = true
+		}
+	}
+	if !matchedReopen || retiredRef.Validate() != nil {
+		return nil, false
+	}
+	inBindingLineage := false
+	for _, ref := range row.BindingLineage {
+		if SameRuntimeCWIBindingRef(ref, retiredRef) {
+			inBindingLineage = true
+			break
+		}
+	}
+	if !inBindingLineage {
+		return nil, false
+	}
+	return &RuntimeHistoricalBehaviorCompletion{
+		Source:       *proof.HistoricalAcceptance,
+		BindingRef:   retiredRef,
+		DispatchID:   CarryoverHistoricalBehaviorDispatchID(proof),
+		EvidenceRefs: CarryoverHistoricalBehaviorEvidenceRefs(proof),
+	}, true
 }
 
 func validateRuntimeCarryoverHistoricalBehaviorResult(facts RuntimeFacts, row RuntimeCoverageItemFact) error {
@@ -151,7 +214,19 @@ func validateRuntimeHistoricalBehaviorResult(facts RuntimeFacts, completed []Run
 }
 
 func validateRuntimeHistoricalAcceptanceResult(facts RuntimeFacts, completed []RuntimeDispatchRecord, row RuntimeCoverageItemFact, value RuntimeHistoricalAcceptanceProof) error {
-	behavior, err := runtimeHistoricalBehaviorReference(row)
+	var behavior *RuntimeHistoricalBehaviorCompletion
+	var err error
+	if row.PredecessorCarryover != nil && !row.PredecessorCarryover.Active &&
+		row.PredecessorCarryover.HistoricalAcceptance != nil &&
+		value.BehaviorDispatchID == CarryoverHistoricalBehaviorDispatchID(*row.PredecessorCarryover) {
+		retired, ok := retiredCarryoverHistoricalBehaviorReference(facts, row)
+		if !ok {
+			return fmt.Errorf("historical acceptance committed behavior reference mismatch")
+		}
+		behavior = retired
+	} else {
+		behavior, err = runtimeHistoricalBehaviorReference(row)
+	}
 	if err != nil || !reflect.DeepEqual(value.Source, behavior.Source) || value.HistoricalBindingRef != behavior.BindingRef ||
 		value.AcceptanceBindingRef.Validate() != nil || !reflect.DeepEqual(value.AcceptanceBindingRef, value.AcceptanceBindingRef.Normalized()) ||
 		value.BehaviorDispatchID != behavior.DispatchID || !slices.Equal(value.BehaviorEvidenceRefs, behavior.EvidenceRefs) {

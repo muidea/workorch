@@ -233,8 +233,18 @@ func validateRuntimeHistoricalAcceptanceResults(facts RuntimeFacts, completed []
 	if len(row.HistoricalAcceptanceProofs) > RuntimeHistoricalAcceptanceProofLimit {
 		return fmt.Errorf("historical acceptance proof history exceeds bound")
 	}
+	behaviorPos := -1
+	if row.HistoricalBehavior != nil {
+		for index, dispatch := range completed {
+			if dispatch.ID == row.HistoricalBehavior.DispatchID {
+				behaviorPos = index
+				break
+			}
+		}
+	}
 	seen := make(map[string]bool, len(row.HistoricalAcceptanceProofs))
 	lastPosition := -1
+	seenFresh := false
 	for _, value := range row.HistoricalAcceptanceProofs {
 		if seen[value.AssessmentDispatchID] {
 			return fmt.Errorf("historical acceptance repeats original assessment")
@@ -252,6 +262,22 @@ func validateRuntimeHistoricalAcceptanceResults(facts RuntimeFacts, completed []
 		if position <= lastPosition {
 			return fmt.Errorf("historical acceptance proof history is not append ordered")
 		}
+		isRetiredCarryover := row.PredecessorCarryover != nil && !row.PredecessorCarryover.Active &&
+			row.PredecessorCarryover.HistoricalAcceptance != nil &&
+			value.BehaviorDispatchID == CarryoverHistoricalBehaviorDispatchID(*row.PredecessorCarryover)
+		if isRetiredCarryover {
+			if seenFresh {
+				return fmt.Errorf("retired carryover historical acceptance proof cannot follow active behavior settlement")
+			}
+			if behaviorPos >= 0 && position >= behaviorPos {
+				return fmt.Errorf("retired carryover historical acceptance proof must precede re-executed behavior dispatch")
+			}
+		} else {
+			seenFresh = true
+			if behaviorPos >= 0 && position <= behaviorPos {
+				return fmt.Errorf("active historical acceptance proof must follow behavior dispatch")
+			}
+		}
 		lastPosition = position
 	}
 	if row.State != RuntimeCoverageItemStateSatisfied {
@@ -261,6 +287,12 @@ func validateRuntimeHistoricalAcceptanceResults(facts RuntimeFacts, completed []
 		return fmt.Errorf("historical effect cannot grant terminal credit without independent acceptance")
 	}
 	current := row.HistoricalAcceptanceProofs[len(row.HistoricalAcceptanceProofs)-1]
+	activeBehavior, err := runtimeHistoricalBehaviorReference(row)
+	if err != nil || !SameRuntimeCWIBindingRef(current.HistoricalBindingRef, activeBehavior.BindingRef) ||
+		current.BehaviorDispatchID != activeBehavior.DispatchID ||
+		!slices.Equal(current.BehaviorEvidenceRefs, activeBehavior.EvidenceRefs) {
+		return fmt.Errorf("historical terminal credit requires current active behavior completion")
+	}
 	if row.LastAssessmentID != current.AssessmentDispatchID || !slices.Equal(row.EvidenceRefs, normalizeStrings(append(slices.Clone(current.BehaviorEvidenceRefs), current.AcceptanceEvidenceRefs...))) {
 		return fmt.Errorf("historical terminal credit differs from exact all-of settlement")
 	}

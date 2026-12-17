@@ -487,6 +487,15 @@ func sliceForCarryover(values []RuntimeAcceptanceSlice, sliceID string) (Runtime
 	return RuntimeAcceptanceSlice{}, false
 }
 
+// ExpectedCarryoverBindingIdentity derives the canonical successor FocusID and
+// BindingID for one carried-over CWI bound to its verified predecessor binding.
+func ExpectedCarryoverBindingIdentity(runID common.RunID, cwiID common.CoverageWorkItemID, predBindingID, predBindingHash string) (string, string) {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s", runID, predBindingID, predBindingHash)))
+	focusID := fmt.Sprintf("carryover-focus/%s/%s", runID, cwiID)
+	bindingID := fmt.Sprintf("carryover-binding/%s/%s/%s", runID, cwiID, hex.EncodeToString(sum[:8]))
+	return focusID, bindingID
+}
+
 func CloneRuntimePredecessorCarryoverLedger(value *RuntimePredecessorCarryoverLedger) *RuntimePredecessorCarryoverLedger {
 	if value == nil {
 		return nil

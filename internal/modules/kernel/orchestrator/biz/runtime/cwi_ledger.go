@@ -1545,15 +1545,18 @@ func sameCoverageFocusProjection(left, right runtimecontract.RuntimeFacts) bool 
 	return left.Repair.FocusID == right.Repair.FocusID && left.Repair.SliceID == right.Repair.SliceID
 }
 
-func isActiveCarryoverHistoricalBehaviorItem(item runtimecontract.RuntimeCoverageItemFact) bool {
-	return item.State == runtimecontract.RuntimeCoverageItemStateOpen &&
-		item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound &&
-		item.CurrentBindingRef != nil &&
+func isActiveCarryoverHistoricalBehavior(item runtimecontract.RuntimeCoverageItemFact) bool {
+	return item.CurrentBindingRef != nil &&
 		item.HistoricalBehavior == nil &&
-		len(item.HistoricalAcceptanceProofs) == 0 &&
 		item.PredecessorCarryover != nil &&
 		item.PredecessorCarryover.Active &&
 		item.PredecessorCarryover.HistoricalAcceptance != nil
+}
+
+func isActiveCarryoverHistoricalBehaviorItem(item runtimecontract.RuntimeCoverageItemFact) bool {
+	return item.State == runtimecontract.RuntimeCoverageItemStateOpen &&
+		item.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound &&
+		isActiveCarryoverHistoricalBehavior(item)
 }
 
 func reopenRuntimeCWIs(facts runtimecontract.RuntimeFacts, triggers []runtimeCWIReopenTrigger) (runtimecontract.RuntimeFacts, []common.CoverageWorkItemID, error) {
@@ -1720,16 +1723,38 @@ func applyRuntimeCWIReopen(aggregate *RuntimeAggregate, triggers []runtimeCWIReo
 	// A mapped predecessor has already executed its original effect. Any
 	// request to revisit its acceptance must target the confirmed ordinary
 	// consumer; reopening the create-only binding would repeat real behavior.
+	// Active carryover historical behavior (HistoricalBehavior == nil) is the
+	// exception when its own carried-over deliverable drifts: it reopens
+	// directly and cascades reopen to any already-settled consumer so subsequent
+	// re-execution can hand off cleanly and never leaves stale consumer credit.
 	rows := runtimeCoverageByID(aggregate.Facts.Coverage)
+	existingTriggers := make(map[common.CoverageWorkItemID]struct{}, len(triggers))
+	for _, trigger := range triggers {
+		if trigger.CoverageWorkItemID != "" {
+			existingTriggers[trigger.CoverageWorkItemID] = struct{}{}
+		}
+	}
+	var cascade []runtimeCWIReopenTrigger
 	for index := range triggers {
 		row := rows[triggers[index].CoverageWorkItemID]
-		if isActiveCarryoverHistoricalBehaviorItem(row) {
+		if isActiveCarryoverHistoricalBehavior(row) {
+			if consumer, reason, ok := settledCarryoverConsumerForDirectReopen(rows, row, triggers[index].Reason); ok {
+				if _, already := existingTriggers[consumer.ID]; !already {
+					cascade = append(cascade, runtimeCWIReopenTrigger{
+						CoverageWorkItemID: consumer.ID,
+						TriggerRef:         triggers[index].TriggerRef,
+						Reason:             reason,
+					})
+					existingTriggers[consumer.ID] = struct{}{}
+				}
+			}
 			continue
 		}
 		if src, ok := row.HistoricalAcceptanceSource(); ok {
 			triggers[index].CoverageWorkItemID = src.AcceptanceCoverageWorkItemID
 		}
 	}
+	triggers = append(triggers, cascade...)
 	updated, reopened, err := reopenRuntimeCWIs(aggregate.Facts, triggers)
 	if err != nil || len(reopened) == 0 {
 		return reopened, err
@@ -1742,6 +1767,34 @@ func applyRuntimeCWIReopen(aggregate *RuntimeAggregate, triggers []runtimeCWIReo
 	aggregate.Facts = updated
 	aggregate.Facts.ReconciliationContract = contract
 	return reopened, nil
+}
+
+// settledCarryoverConsumerForDirectReopen returns the already-settled consumer
+// and canonical reopen reason when an active carryover historical behavior CWI
+// is directly reopened so stale consumer credit is cleared atomically.
+func settledCarryoverConsumerForDirectReopen(
+	rows map[common.CoverageWorkItemID]runtimecontract.RuntimeCoverageItemFact,
+	row runtimecontract.RuntimeCoverageItemFact,
+	rawReason string,
+) (runtimecontract.RuntimeCoverageItemFact, string, bool) {
+	if !isActiveCarryoverHistoricalBehavior(row) {
+		return runtimecontract.RuntimeCoverageItemFact{}, "", false
+	}
+	consumerID := row.PredecessorCarryover.HistoricalAcceptance.AcceptanceCoverageWorkItemID
+	if consumerID == "" || consumerID == row.ID {
+		return runtimecontract.RuntimeCoverageItemFact{}, "", false
+	}
+	consumer, ok := rows[consumerID]
+	if !ok || consumer.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled ||
+		consumer.State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+		consumer.CurrentBindingRef == nil {
+		return runtimecontract.RuntimeCoverageItemFact{}, "", false
+	}
+	reason := fmt.Sprintf("historical prerequisite %s reopened", row.ID)
+	if trimmed := strings.TrimSpace(rawReason); trimmed != "" {
+		reason = fmt.Sprintf("historical prerequisite %s reopened: %s", row.ID, trimmed)
+	}
+	return consumer, reason, true
 }
 
 // retireRuntimeCWIBinding is the sole no-effect binding retirement CAS. A

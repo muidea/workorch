@@ -5,7 +5,10 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func TestCommittedHistoricalReadsPreserveResultsAndSeparateCurrentCredit(t *testing.T) {
@@ -141,6 +144,194 @@ func BenchmarkCommittedHistoricalResultRead(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+func TestRetiredCarryoverHistoricalBehaviorAppendOnlyProofsContract(t *testing.T) {
+	base := historicalSessionFixture(t)
+	origProof := base.Facts.Coverage[0].HistoricalAcceptanceProofs[0]
+	histSrc := *base.Facts.DefinitionSeed.CoverageItems[0].HistoricalAcceptance
+
+	predProof := RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-prev",
+		OriginRunID:              "run-orig",
+		PredecessorStateRevision: 10,
+		PredecessorBindingID:     "binding-pred",
+		PredecessorBindingHash:   strings.Repeat("1", 64),
+		HistoricalAcceptance:     &histSrc,
+		ExpectedFileDigests:      []RuntimeCarryoverFileDigest{{Path: "main.go", SHA256: strings.Repeat("a", 64)}},
+		ReconciliationRequestID:  "req-carry",
+		ReconciliationBatchHash:  "batch-carry",
+		FreshObservationRef:      "obs-carry",
+		VerifiedAtStateRevision:  2,
+		Active:                   false,
+	}
+	focusID, bindingID := ExpectedCarryoverBindingIdentity(base.Facts.RunID, "history", predProof.PredecessorBindingID, predProof.PredecessorBindingHash)
+	retiredRef := RuntimeCWIBindingRef{
+		BindingID:            bindingID,
+		BindingHash:          strings.Repeat("b", 64),
+		FocusID:              focusID,
+		SemanticManifestHash: "manifest-pred",
+	}
+	carryoverProof := origProof.Clone()
+	carryoverProof.HistoricalBindingRef = retiredRef
+	carryoverProof.BehaviorDispatchID = CarryoverHistoricalBehaviorDispatchID(predProof)
+	carryoverProof.BehaviorEvidenceRefs = CarryoverHistoricalBehaviorEvidenceRefs(predProof)
+
+	retired := cloneRuntimeLineageSourcesRaw(base)
+	for i := range retired.Facts.Coverage {
+		row := &retired.Facts.Coverage[i]
+		if row.ID != "history" {
+			continue
+		}
+		p := predProof.Clone()
+		row.HistoricalBehavior = nil
+		row.PredecessorCarryover = &p
+		row.CurrentBindingRef = nil
+		row.FocusID = "semantic-pending/history"
+		row.BindingLineage = []RuntimeCWIBindingRef{retiredRef}
+		row.ReopenLineage = []RuntimeCWIReopenLineage{{
+			PreviousBindingRef: retiredRef,
+			TriggerRef:         "recon/obs-1",
+			Reason:             "file_changed",
+		}}
+		row.HistoricalAcceptanceProofs = []RuntimeHistoricalAcceptanceProof{carryoverProof}
+		row.State = RuntimeCoverageItemStateOpen
+		row.CWIConvergenceState = RuntimeCWIConvergenceStateReopened
+		row.LastAssessmentID = ""
+		row.EvidenceRefs = nil
+	}
+
+	if err := ValidateRuntimeHistoricalBehaviorCompletions(retired.Facts, retired.Completed); err != nil {
+		t.Fatalf("retired carryover with append-only proof rejected: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*RuntimeLineageAssertionSources){
+		"settled_with_retired_carryover": func(s *RuntimeLineageAssertionSources) {
+			s.Facts.Coverage[0].State = RuntimeCoverageItemStateSatisfied
+			s.Facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStateSettled
+		},
+		"missing_reopen_lineage": func(s *RuntimeLineageAssertionSources) {
+			s.Facts.Coverage[0].ReopenLineage = nil
+		},
+		"missing_binding_lineage": func(s *RuntimeLineageAssertionSources) {
+			s.Facts.Coverage[0].BindingLineage = nil
+		},
+		"missing_predecessor_carryover": func(s *RuntimeLineageAssertionSources) {
+			s.Facts.Coverage[0].PredecessorCarryover = nil
+		},
+		"reexecuted_behavior_with_retired_tail_proof": func(s *RuntimeLineageAssertionSources) {
+			// Re-executed active HistoricalBehavior cannot receive Satisfied credit
+			// when the latest proof still references the retired carryover dispatch.
+			fresh := historicalSessionFixture(t)
+			s.Facts.Coverage[0].HistoricalBehavior = fresh.Facts.Coverage[0].HistoricalBehavior
+			s.Facts.Coverage[0].CurrentBindingRef = fresh.Facts.Coverage[0].CurrentBindingRef
+			s.Facts.Coverage[0].FocusID = fresh.Facts.Coverage[0].FocusID
+			s.Facts.Coverage[0].State = RuntimeCoverageItemStateSatisfied
+			s.Facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStateSettled
+			s.Facts.Coverage[0].LastAssessmentID = carryoverProof.AssessmentDispatchID
+			s.Facts.Coverage[0].EvidenceRefs = normalizeStrings(append(slices.Clone(carryoverProof.BehaviorEvidenceRefs), carryoverProof.AcceptanceEvidenceRefs...))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := cloneRuntimeLineageSourcesRaw(retired)
+			mutate(&bad)
+			if ValidateRuntimeHistoricalBehaviorCompletions(bad.Facts, bad.Completed) == nil {
+				t.Fatalf("expected %s to fail closed", name)
+			}
+		})
+	}
+
+	// Re-executed active HistoricalBehavior with archived carryover Proofs[0]
+	// (assessed before re-executed behavior dispatch) followed by fresh run settlement
+	// Proofs[1] succeeds and keeps terminal credit.
+	reexecuted := historicalSessionFixture(t)
+	carryoverAssessment := reexecuted.Completed[len(reexecuted.Completed)-1].Clone()
+	carryoverAssessment.ID = "carryover-assessment"
+	adj := *carryoverAssessment.AssessmentAdjudication
+	adj.DispatchID = "carryover-assessment"
+	carryoverAssessment.AssessmentAdjudication = &adj
+	carryoverAssessment.AssessmentAdjudicationHash = StableRuntimeAssessmentAdjudicationHash(adj)
+	carryoverFact := reexecuted.Facts.Assessments[0]
+	carryoverFact.ID = "carryover-assessment"
+	carryoverFact.AdjudicationHash = carryoverAssessment.AssessmentAdjudicationHash
+	reexecuted.Completed = append([]RuntimeDispatchRecord{carryoverAssessment}, reexecuted.Completed...)
+	reexecuted.Facts.Assessments = append(reexecuted.Facts.Assessments, carryoverFact)
+
+	carryoverProofBefore := carryoverProof.Clone()
+	carryoverProofBefore.AssessmentDispatchID = "carryover-assessment"
+	freshProof := origProof.Clone()
+	histRow := &reexecuted.Facts.Coverage[0]
+	p := predProof.Clone()
+	histRow.PredecessorCarryover = &p
+	histRow.BindingLineage = append(histRow.BindingLineage, retiredRef)
+	histRow.ReopenLineage = []RuntimeCWIReopenLineage{{
+		PreviousBindingRef: retiredRef,
+		TriggerRef:         "recon/obs-1",
+		Reason:             "file_changed",
+	}}
+	histRow.HistoricalAcceptanceProofs = []RuntimeHistoricalAcceptanceProof{carryoverProofBefore, freshProof}
+	histRow.State = RuntimeCoverageItemStateSatisfied
+	histRow.CWIConvergenceState = RuntimeCWIConvergenceStateSettled
+	histRow.LastAssessmentID = freshProof.AssessmentDispatchID
+	histRow.EvidenceRefs = normalizeStrings(append(slices.Clone(freshProof.BehaviorEvidenceRefs), freshProof.AcceptanceEvidenceRefs...))
+	for i := range reexecuted.Facts.Coverage {
+		if reexecuted.Facts.Coverage[i].ID == "current" {
+			reexecuted.Facts.Coverage[i].State = RuntimeCoverageItemStateSatisfied
+			reexecuted.Facts.Coverage[i].CWIConvergenceState = RuntimeCWIConvergenceStateSettled
+			reexecuted.Facts.Coverage[i].LastAssessmentID = freshProof.AssessmentDispatchID
+			reexecuted.Facts.Coverage[i].EvidenceRefs = slices.Clone(freshProof.AcceptanceEvidenceRefs)
+		}
+	}
+	if err := ValidateRuntimeHistoricalBehaviorCompletions(reexecuted.Facts, reexecuted.Completed); err != nil {
+		t.Fatalf("expected archived retired carryover proof + fresh active proof to validate: %v", err)
+	}
+	reexecuted.Facts.EvidenceRevision = reexecuted.Facts.Evidence.Accepted[len(reexecuted.Facts.Evidence.Accepted)-1].Revision
+	stateRec := RuntimeStateRecord{
+		Definition:           reexecuted.Definition,
+		Facts:                reexecuted.Facts,
+		CompletedDispatches:  reexecuted.Completed,
+		OperationReceipts:    reexecuted.Receipts,
+		SemanticPlanning:     reexecuted.Semantic,
+		PredecessorCarryover: &RuntimePredecessorCarryoverLedger{Phase: RuntimePredecessorCarryoverPhaseCompleted, PredecessorRunID: predProof.PredecessorRunID, RequestID: predProof.ReconciliationRequestID, BatchHash: predProof.ReconciliationBatchHash, AdmittedCoverageWorkItemIDs: []common.CoverageWorkItemID{"history"}, VerifiedAtStateRevision: 2},
+	}
+	compiledProof, ordinaryBinding, valid := runtimeTerminalHistoricalAcceptance(stateRec, *histRow)
+	if !valid || compiledProof.BehaviorDispatchID != freshProof.BehaviorDispatchID || ordinaryBinding.CoverageWorkItemID != "current" {
+		t.Fatalf("unexpected terminal historical acceptance outcome: valid=%v proof=%+v", valid, compiledProof)
+	}
+
+	// P2 negative checks: even in Open/Bound state after re-executing HistoricalBehavior,
+	// a retired carryover proof cannot reference an assessment positioned at/after the new
+	// behavior dispatch or appear after an active fresh settlement proof.
+	laterAssessment := carryoverAssessment.Clone()
+	laterAssessment.ID = "later-assessment"
+	laterAdj := *laterAssessment.AssessmentAdjudication
+	laterAdj.DispatchID = "later-assessment"
+	laterAssessment.AssessmentAdjudication = &laterAdj
+	laterAssessment.AssessmentAdjudicationHash = StableRuntimeAssessmentAdjudicationHash(laterAdj)
+	laterFact := carryoverFact
+	laterFact.ID = "later-assessment"
+	laterFact.AdjudicationHash = laterAssessment.AssessmentAdjudicationHash
+	carryoverProofAfter := carryoverProof.Clone()
+	carryoverProofAfter.AssessmentDispatchID = "later-assessment"
+
+	for name, proofs := range map[string][]RuntimeHistoricalAcceptanceProof{
+		"retired_carryover_proof_after_reexecuted_behavior_dispatch": {carryoverProofAfter},
+		"retired_carryover_proof_after_fresh_proof":                  {freshProof, carryoverProofAfter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := cloneRuntimeLineageSourcesRaw(reexecuted)
+			bad.Completed = append(bad.Completed, laterAssessment)
+			bad.Facts.Assessments = append(bad.Facts.Assessments, laterFact)
+			bad.Facts.Coverage[0].State = RuntimeCoverageItemStateOpen
+			bad.Facts.Coverage[0].CWIConvergenceState = RuntimeCWIConvergenceStateBound
+			bad.Facts.Coverage[0].LastAssessmentID = ""
+			bad.Facts.Coverage[0].EvidenceRefs = nil
+			bad.Facts.Coverage[0].HistoricalAcceptanceProofs = proofs
+			if ValidateRuntimeHistoricalBehaviorCompletions(bad.Facts, bad.Completed) == nil {
+				t.Fatalf("expected %s to fail closed", name)
 			}
 		})
 	}

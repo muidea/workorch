@@ -53,36 +53,54 @@ func suspendRuntimeSuccessorForStalePredecessor(a *RuntimeAggregate) (bool, erro
 		currentID = a.Facts.Focus.CoverageWorkItemIDs[0]
 	}
 	current := rows[currentID]
-	consumers, err := runtimeSuspensionConsumers(a.Facts, a.Reconciliation, current, a.StateRevision+1)
-	if err != nil {
-		return unavailable(err.Error())
-	}
-	if active >= 0 {
-		pause := &a.Facts.CWISuspensions[active]
-		additions := runtimeSuspensionNewConsumers(pause.Consumers, consumers)
-		if len(additions) == 0 {
+	var consumers []runtimecontract.RuntimeCWISuspendedConsumer
+	var candidatePredecessors []common.CoverageWorkItemID
+	if active < 0 && current.CurrentBindingRef == nil {
+		yieldIDs, yieldPreErr := runtimeUnboundYieldPredecessors(a.Facts, a.Reconciliation, current, a.StateRevision+1)
+		if yieldPreErr != nil {
+			return unavailable(yieldPreErr.Error())
+		}
+		if len(yieldIDs) == 0 {
 			return false, nil
 		}
-		pause.Consumers = append(pause.Consumers, additions...)
-		// New observations can arrive one at a time. Reuse the ordinary
-		// eligibility projection after joining their exact sources; no nested
-		// pause or second queue is introduced.
-		projected, err := projectRuntimeCWIExecutionFocus(a.Facts, nil, nil)
+		candidatePredecessors = yieldIDs
+	} else {
+		var err error
+		consumers, err = runtimeSuspensionConsumers(a.Facts, a.Reconciliation, current, a.StateRevision+1)
 		if err != nil {
-			return false, err
+			return unavailable(err.Error())
 		}
-		a.Facts = projected
-		return true, nil
-	}
-	if len(consumers) == 0 {
-		return false, nil
+		if active >= 0 {
+			pause := &a.Facts.CWISuspensions[active]
+			additions := runtimeSuspensionNewConsumers(pause.Consumers, consumers)
+			if len(additions) == 0 {
+				return false, nil
+			}
+			pause.Consumers = append(pause.Consumers, additions...)
+			// New observations can arrive one at a time. Reuse the ordinary
+			// eligibility projection after joining their exact sources; no nested
+			// pause or second queue is introduced.
+			projected, err := projectRuntimeCWIExecutionFocus(a.Facts, nil, nil)
+			if err != nil {
+				return false, err
+			}
+			a.Facts = projected
+			return true, nil
+		}
+		if len(consumers) == 0 {
+			return false, nil
+		}
+		candidatePredecessors = make([]common.CoverageWorkItemID, 0, len(consumers))
+		for _, consumer := range consumers {
+			candidatePredecessors = append(candidatePredecessors, consumer.PredecessorID)
+		}
 	}
 	// Select by the existing Definition/eligibility rule, never dependency
 	// enumeration order or a pause-local scheduler.
 	var predecessor common.CoverageWorkItemID
 	for _, id := range runtimecontract.RuntimeCWIsEligibleForPlanning(a.Facts) {
-		for _, consumer := range consumers {
-			if consumer.PredecessorID == id {
+		for _, candidateID := range candidatePredecessors {
+			if candidateID == id {
 				predecessor = id
 				break
 			}
@@ -250,6 +268,79 @@ func runtimeCWICurrentFocusCanYieldWithoutSuspension(a RuntimeAggregate, current
 // Resolve only current, affected acceptance edges at the formal observation
 // ingress. A shared consumer is included once; a later genuine reopen appends
 // its new source without rewriting an earlier proof.
+func runtimeResolveStalePredecessor(
+	facts runtimecontract.RuntimeFacts,
+	reconciliation runtimecontract.RuntimeCWIReconciliationLedger,
+	dependency runtimecontract.RuntimeCoverageItemFact,
+	revision uint64,
+	allowDriftedCarryover bool,
+) (runtimecontract.RuntimeCoverageItemFact, runtimecontract.RuntimeCWIReopenLineage, error) {
+	if allowDriftedCarryover &&
+		dependency.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateReopened &&
+		dependency.HistoricalBehavior == nil &&
+		dependency.PredecessorCarryover != nil &&
+		!dependency.PredecessorCarryover.Active &&
+		dependency.PredecessorCarryover.HistoricalAcceptance != nil &&
+		len(dependency.ReopenLineage) > 0 {
+		cause := dependency.ReopenLineage[len(dependency.ReopenLineage)-1]
+		if !runtimecontract.RuntimeCWIReopenHasOwnerSource(facts, reconciliation, dependency.ID, cause, revision) {
+			return runtimecontract.RuntimeCoverageItemFact{}, runtimecontract.RuntimeCWIReopenLineage{}, fmt.Errorf("drifted carryover dependency %q has no exact owner invalidation source", dependency.ID)
+		}
+		return dependency, cause, nil
+	}
+	row, supported := runtimecontract.RuntimeCWIRevalidationConsumer(facts, dependency)
+	if !supported {
+		return runtimecontract.RuntimeCoverageItemFact{}, runtimecontract.RuntimeCWIReopenLineage{}, fmt.Errorf("dependency %q has no reopened declared acceptance consumer", dependency.ID)
+	}
+	cause := row.ReopenLineage[len(row.ReopenLineage)-1]
+	if !runtimecontract.RuntimeCWIReopenHasOwnerSource(facts, reconciliation, row.ID, cause, revision) {
+		return runtimecontract.RuntimeCoverageItemFact{}, runtimecontract.RuntimeCWIReopenLineage{}, fmt.Errorf("acceptance consumer %q has no exact owner invalidation source", row.ID)
+	}
+	if !runtimecontract.RuntimeCWISuspensionOrdinaryPredecessorSupported(facts, row.ID) {
+		return runtimecontract.RuntimeCoverageItemFact{}, runtimecontract.RuntimeCWIReopenLineage{}, fmt.Errorf("consumer %q has no declared validation-only current acceptance source; historical effects cannot be replayed", row.ID)
+	}
+	return row, cause, nil
+}
+
+func runtimeUnboundYieldPredecessors(facts runtimecontract.RuntimeFacts, reconciliation runtimecontract.RuntimeCWIReconciliationLedger, current runtimecontract.RuntimeCoverageItemFact, revision uint64) ([]common.CoverageWorkItemID, error) {
+	rows := runtimeCoverageByID(facts.Coverage)
+	var ids []common.CoverageWorkItemID
+	seen := make(map[common.CoverageWorkItemID]bool)
+	visited := map[common.CoverageWorkItemID]bool{current.ID: true}
+	var walk func(node runtimecontract.RuntimeCoverageItemFact) error
+	walk = func(node runtimecontract.RuntimeCoverageItemFact) error {
+		for _, id := range node.PrerequisiteCoverageWorkItemIDs {
+			dependency, found := rows[id]
+			if !found {
+				return fmt.Errorf("suspension prerequisite %q missing", id)
+			}
+			if runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(facts, dependency, node.ID) {
+				continue
+			}
+			row, _, err := runtimeResolveStalePredecessor(facts, reconciliation, dependency, revision, true)
+			if err != nil {
+				return err
+			}
+			if !seen[row.ID] {
+				ids = append(ids, row.ID)
+				seen[row.ID] = true
+			}
+			if !visited[row.ID] {
+				visited[row.ID] = true
+				if err := walk(row); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk(current); err != nil {
+		return nil, err
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
+}
+
 func runtimeSuspensionConsumers(facts runtimecontract.RuntimeFacts, reconciliation runtimecontract.RuntimeCWIReconciliationLedger, current runtimecontract.RuntimeCoverageItemFact, revision uint64) ([]runtimecontract.RuntimeCWISuspendedConsumer, error) {
 	rows := runtimeCoverageByID(facts.Coverage)
 	var consumers []runtimecontract.RuntimeCWISuspendedConsumer
@@ -262,16 +353,9 @@ func runtimeSuspensionConsumers(facts runtimecontract.RuntimeFacts, reconciliati
 		if runtimecontract.RuntimeCWIPrerequisiteReadyForConsumer(facts, dependency, current.ID) {
 			continue
 		}
-		row, supported := runtimecontract.RuntimeCWIRevalidationConsumer(facts, dependency)
-		if !supported {
-			return nil, fmt.Errorf("dependency %q has no reopened declared acceptance consumer", dependency.ID)
-		}
-		cause := row.ReopenLineage[len(row.ReopenLineage)-1]
-		if !runtimecontract.RuntimeCWIReopenHasOwnerSource(facts, reconciliation, row.ID, cause, revision) {
-			return nil, fmt.Errorf("acceptance consumer %q has no exact owner invalidation source", row.ID)
-		}
-		if !runtimecontract.RuntimeCWISuspensionOrdinaryPredecessorSupported(facts, row.ID) {
-			return nil, fmt.Errorf("consumer %q has no declared validation-only current acceptance source; historical effects cannot be replayed", row.ID)
+		row, cause, err := runtimeResolveStalePredecessor(facts, reconciliation, dependency, revision, false)
+		if err != nil {
+			return nil, err
 		}
 		if !seen[row.ID] {
 			consumers = append(consumers, runtimecontract.RuntimeCWISuspendedConsumer{PredecessorID: row.ID, ReopenSource: cause, RecordedAtStateRevision: revision})

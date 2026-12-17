@@ -1,8 +1,6 @@
 package runtime
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -387,10 +385,7 @@ func runtimeSemanticBatchPreimageFeasibilities(
 }
 
 func expectedCarryoverBindingIdentity(runID common.RunID, cwiID common.CoverageWorkItemID, predBindingID, predBindingHash string) (string, string) {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s", runID, predBindingID, predBindingHash)))
-	focusID := fmt.Sprintf("carryover-focus/%s/%s", runID, cwiID)
-	bindingID := fmt.Sprintf("carryover-binding/%s/%s/%s", runID, cwiID, hex.EncodeToString(sum[:8]))
-	return focusID, bindingID
+	return runtimecontract.ExpectedCarryoverBindingIdentity(runID, cwiID, predBindingID, predBindingHash)
 }
 
 func buildRuntimeFocusPreimageInventoryWithCarryover(
