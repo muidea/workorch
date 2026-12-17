@@ -68,13 +68,18 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 	// instrumented argv 或 package 名称替代检查映射与当前 source membership。
 	requireBehavior := shellProjectRequiresBehavior(protocol)
 	multiFailure := shellProjectMultiFailureProtocol(protocol)
+	stage3Race := !shellIsolatedPackageMeasuresLatencyDistribution(directory, pkg)
 	var (
 		behaviorArgs []string
 		coveragePath string
 		processPath  string
 	)
 	if requireBehavior {
-		behaviorArgs, coveragePath, err = prepareShellBehaviorObservation(request, request.Args, directory)
+		coverMode := "atomic"
+		if !stage3Race {
+			coverMode = "count"
+		}
+		behaviorArgs, coveragePath, err = prepareShellBehaviorObservationWithMode(request, request.Args, coverMode, directory)
 		if err == nil {
 			processPath, err = prepareShellProcessBehavior(request, directory)
 		}
@@ -93,7 +98,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 		return result, sealShellProjectConjunctionWithProtocol(protocol, nil, nil, nil), err
 	}
 	effectiveTargets := request.effectiveValidationTargetRefs()
-	specs, err := shellProjectExecutionStages(behaviorArgs, pkg, effectiveTargets, requireBehavior)
+	specs, err := shellProjectExecutionStagesWithStage3Race(behaviorArgs, pkg, effectiveTargets, requireBehavior, stage3Race)
 	if err != nil {
 		output.Status, output.FailureCode = "failed", "validation_project_binding_invalid"
 		result, err := finalizeShellResult(output, err)
@@ -117,7 +122,7 @@ func runShellProjectConjunctionShared(ctx context.Context, directory string, env
 			result, err := finalizeShellResult(output, fmt.Errorf("execution source observation: %s", code))
 			return result, sealShellProjectConjunction(nil, nil, nil), err
 		}
-		specs[3].Args = shellProjectFinalStageArgsWithSources(behaviorArgs, pkg, request.validationNativeSources)
+		specs[3].Args = shellProjectFinalStageArgsWithSourcesForRace(behaviorArgs, pkg, request.validationNativeSources, stage3Race)
 		client, clientErr := prepareShellNativeRunner(ctx, request.ValidationScratchDirectory, env)
 		if clientErr != nil {
 			return output, sealShellProjectConjunction(nil, nil, nil), clientErr

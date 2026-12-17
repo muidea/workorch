@@ -6425,6 +6425,11 @@ func genCloneRuntimeCandidateAttemptRecord(in RuntimeCandidateAttemptRecord) Run
 		v0 = genCloneRuntimeCompiledValidationAttempt(*in.CompiledValidation)
 		out.CompiledValidation = &v0
 	}
+	if in.CompiledAssessment != nil {
+		var v0 RuntimeCompiledAssessmentAttempt
+		v0 = genCloneRuntimeCompiledAssessmentAttempt(*in.CompiledAssessment)
+		out.CompiledAssessment = &v0
+	}
 	if in.AdmissionTargetAuthorizations != nil {
 		s0 := make([]RuntimeDispatchOperationTargetAuthorization, len(in.AdmissionTargetAuthorizations))
 		for i0 := range in.AdmissionTargetAuthorizations {
@@ -6536,6 +6541,9 @@ func genEqualRuntimeCandidateAttemptRecord(a, b RuntimeCandidateAttemptRecord) b
 		return false
 	}
 	if !(a.CompiledValidation == b.CompiledValidation || (a.CompiledValidation != nil && b.CompiledValidation != nil && genEqualRuntimeCompiledValidationAttempt(*a.CompiledValidation, *b.CompiledValidation))) {
+		return false
+	}
+	if !(a.CompiledAssessment == b.CompiledAssessment || (a.CompiledAssessment != nil && b.CompiledAssessment != nil && genEqualRuntimeCompiledAssessmentAttempt(*a.CompiledAssessment, *b.CompiledAssessment))) {
 		return false
 	}
 	if !(a.State == b.State) {
@@ -6703,6 +6711,12 @@ func genWriteHashRuntimeCandidateAttemptRecord(h hash.Hash, v RuntimeCandidateAt
 	} else {
 		_, _ = h.Write([]byte{1})
 		genWriteHashRuntimeCompiledValidationAttempt(h, *v.CompiledValidation)
+	}
+	if v.CompiledAssessment == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCompiledAssessmentAttempt(h, *v.CompiledAssessment)
 	}
 	genHashString(h, string(v.State))
 	genHashString(h, string(v.CandidateHash))
@@ -9576,6 +9590,90 @@ func (v RuntimeCarryoverFileDigest) WriteCanonicalHash(h hash.Hash) {
 }
 func (v RuntimeCarryoverFileDigest) Clone() RuntimeCarryoverFileDigest { return v.CloneRaw() }
 func (v RuntimeCarryoverFileDigest) Equal(other RuntimeCarryoverFileDigest) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimeCompiledAssessmentAttempt(in RuntimeCompiledAssessmentAttempt) RuntimeCompiledAssessmentAttempt {
+	out := in
+	if in.AcceptedEvidenceIDs != nil {
+		s0 := make([]common.EvidenceRecordID, len(in.AcceptedEvidenceIDs))
+		copy(s0, in.AcceptedEvidenceIDs)
+		out.AcceptedEvidenceIDs = s0
+	}
+	if in.CandidateManifest != nil {
+		var v0 RuntimeCandidateContractManifest
+		v0 = genCloneRuntimeCandidateContractManifest(*in.CandidateManifest)
+		out.CandidateManifest = &v0
+	}
+	return out
+}
+
+func genEqualRuntimeCompiledAssessmentAttempt(a, b RuntimeCompiledAssessmentAttempt) bool {
+	if !(a.Rule == b.Rule) {
+		return false
+	}
+	if !(a.ManifestHash == b.ManifestHash) {
+		return false
+	}
+	if !(a.CandidateHash == b.CandidateHash) {
+		return false
+	}
+	if !(a.FocusID == b.FocusID) {
+		return false
+	}
+	if !(a.CoverageWorkItemID == b.CoverageWorkItemID) {
+		return false
+	}
+	if !(a.ReopenTriggerRef == b.ReopenTriggerRef) {
+		return false
+	}
+	if !(a.PriorSettlementRef == b.PriorSettlementRef) {
+		return false
+	}
+	if !(genEqualComparableSlice[common.EvidenceRecordID](a.AcceptedEvidenceIDs, b.AcceptedEvidenceIDs)) {
+		return false
+	}
+	if !(a.CandidateManifest == b.CandidateManifest || (a.CandidateManifest != nil && b.CandidateManifest != nil && genEqualRuntimeCandidateContractManifest(*a.CandidateManifest, *b.CandidateManifest))) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeCompiledAssessmentAttempt(h hash.Hash, v RuntimeCompiledAssessmentAttempt) {
+	genHashString(h, string(v.Rule))
+	genHashString(h, string(v.ManifestHash))
+	genHashString(h, string(v.CandidateHash))
+	genHashString(h, string(v.FocusID))
+	genHashString(h, string(v.CoverageWorkItemID))
+	genHashString(h, string(v.ReopenTriggerRef))
+	genHashString(h, string(v.PriorSettlementRef))
+	if v.AcceptedEvidenceIDs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.AcceptedEvidenceIDs)))
+		for i0 := range v.AcceptedEvidenceIDs {
+			genHashString(h, string(v.AcceptedEvidenceIDs[i0]))
+		}
+	}
+	if v.CandidateManifest == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCandidateContractManifest(h, *v.CandidateManifest)
+	}
+}
+
+func (v RuntimeCompiledAssessmentAttempt) CloneRaw() RuntimeCompiledAssessmentAttempt {
+	return genCloneRuntimeCompiledAssessmentAttempt(v)
+}
+func (v RuntimeCompiledAssessmentAttempt) EqualRaw(other RuntimeCompiledAssessmentAttempt) bool {
+	return genEqualRuntimeCompiledAssessmentAttempt(v, other)
+}
+func (v RuntimeCompiledAssessmentAttempt) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeCompiledAssessmentAttempt(h, v)
+}
+func (v RuntimeCompiledAssessmentAttempt) Equal(other RuntimeCompiledAssessmentAttempt) bool {
 	return v.EqualRaw(other)
 }
 

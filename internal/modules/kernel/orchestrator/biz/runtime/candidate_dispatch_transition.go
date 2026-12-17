@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -193,6 +194,7 @@ func applyCandidateAttemptBegin(aggregate *RuntimeAggregate, plan candidateAttem
 	recycled.BindingContradiction = nil
 	recycled.ApplicabilityInvalidationRequest = nil
 	recycled.CompiledValidation = nil
+	recycled.CompiledAssessment = nil
 	return plan.recycleIndex
 }
 
@@ -820,6 +822,143 @@ func (c *candidateDispatchComponent) compileDeterministicValidationCandidate(ctx
 	return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: admission}, nil
 }
 
+// CanCompileDeterministicAssessment reports whether the current aggregate
+// satisfies structural preconditions for deterministic regression assessment,
+// avoiding unnecessary SM-3 compile events on first-time or non-regression items.
+func CanCompileDeterministicAssessment(aggregate RuntimeAggregate) bool {
+	if aggregate.Decision.State != runtimecontract.ConvergenceStateNeedAssessment ||
+		aggregate.ActiveDispatch != nil ||
+		aggregate.Facts.Failure != nil ||
+		aggregate.Facts.RepairDirective != nil {
+		return false
+	}
+	focus := aggregate.Decision.Focus.Normalized()
+	if len(focus.CoverageWorkItemIDs) != 1 || len(focus.CoverageEvidenceBindings) == 0 {
+		return false
+	}
+	repair := aggregate.Facts.Repair.Normalized()
+	if repair.FocusID == focus.ID && (repair.RepairAttempts > 0 || repair.ValidationOnlyRetries > 0 || repair.ActiveGap != nil) {
+		return false
+	}
+	purpose, purposeErr := runtimecontract.RuntimeAssessmentPurposeForCurrentFocus(aggregate.Facts, aggregate.SemanticPlanning, focus)
+	if purposeErr != nil || purpose.Purpose != runtimecontract.RuntimeAssessmentPurposeDefinitionProof {
+		return false
+	}
+	coverageID := focus.CoverageWorkItemIDs[0]
+	for _, raw := range aggregate.Facts.Coverage {
+		if raw.ID != coverageID {
+			continue
+		}
+		if raw.CurrentBindingRef == nil ||
+			raw.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound ||
+			raw.State == runtimecontract.RuntimeCoverageItemStateSatisfied ||
+			raw.HasHistoricalBehavior() ||
+			len(raw.ReopenLineage) == 0 {
+			return false
+		}
+		reopenTrigger := strings.TrimSpace(raw.ReopenLineage[len(raw.ReopenLineage)-1].TriggerRef)
+		if reopenTrigger == "" || !slices.Contains(raw.ReopenedByEvidenceRefs, reopenTrigger) {
+			return false
+		}
+		for i := len(aggregate.Facts.Assessments) - 1; i >= 0; i-- {
+			fact := aggregate.Facts.Assessments[i]
+			if fact.Disposition == runtimecontract.AssessmentDispositionSatisfied &&
+				slices.Contains(fact.CoverageWorkItemIDs, coverageID) {
+				return true
+			}
+		}
+		return raw.PredecessorCarryover != nil &&
+			!raw.PredecessorCarryover.Active &&
+			raw.PredecessorCarryover.HistoricalAcceptance == nil &&
+			strings.TrimSpace(string(raw.PredecessorCarryover.OriginRunID)) != ""
+	}
+	return false
+}
+
+func (c *candidateDispatchComponent) compileDeterministicAssessmentCandidate(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, stablePrefixHash string) (CandidateAdmissionCommitResult, error) {
+	stablePrefixHash = strings.TrimSpace(stablePrefixHash)
+	if c == nil || c.repository == nil || workspaceID == "" || runID == "" || stablePrefixHash == "" {
+		return CandidateAdmissionCommitResult{}, common.ErrInvalidArgument
+	}
+	aggregate, err := c.load(ctx, workspaceID, runID)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := rejectRuntimeProgressAfterTermination(aggregate); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := validateCandidateAttemptBeginAuthority(aggregate); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if aggregate.Decision.State != runtimecontract.ConvergenceStateNeedAssessment || aggregate.ActiveDispatch != nil {
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: deterministic assessment compilation requires need_assessment with no active dispatch", common.ErrConflict)
+	}
+	transaction := aggregate.Decision.AuthorityTransaction()
+	if operationRequestSessionExistsForAuthority(aggregate.CandidateRequestSessions, transaction) {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	manifest, err := BuildRuntimeCandidateContractManifestForAggregate(aggregate)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	if err := runtimecontract.ValidateRuntimeCandidateContractManifestRawCanonical(manifest); err != nil {
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: assessment manifest is not raw-canonical: %v", common.ErrConflict, err)
+	}
+	coverageIDs := aggregate.Decision.Focus.Normalized().CoverageWorkItemIDs
+	if len(coverageIDs) != 1 {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	authorityInput, _, authErr := buildRuntimeAssessmentAuthorityInputForAggregate(aggregate, manifest, coverageIDs)
+	if authErr != nil {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	candidate, compiled, ok := runtimecontract.CompileRuntimeDeterministicAssessmentCandidate(
+		aggregate.Facts,
+		aggregate.Decision,
+		manifest,
+		authorityInput,
+		aggregate.CompletedDispatches,
+		aggregate.CoverageProofLineage,
+		runtimeLineageAssertionSources(aggregate),
+	)
+	if !ok || compiled == nil {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate}, nil
+	}
+	contractID := runtimecontract.StableAuthorityContractID(workspaceID, runID, transaction)
+	if _, existing, pending := pendingCandidateAttempt(aggregate.CandidateAttempts, workspaceID, runID, contractID, 0); pending {
+		if existing.CompiledAssessment != nil &&
+			strings.TrimSpace(existing.LogicalRequestID) == "" &&
+			existing.ManifestHash == manifest.Hash &&
+			existing.Proposal != nil &&
+			runtimecontract.StableRuntimeCandidateHash(*existing.Proposal) == compiled.CandidateHash &&
+			existing.CompiledAssessment.Validate() == nil {
+			return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: acceptedCandidateAdmission()}, nil
+		}
+		return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: conflicting pending candidate attempt 0 already exists", common.ErrConflict)
+	}
+	current := candidateAttemptsForContract(aggregate.CandidateAttempts, workspaceID, runID, contractID)
+	plan, err := planCandidateAttemptBegin(aggregate, workspaceID, runID, 0, stablePrefixHash, manifest.Hash, "", contractID, transaction, current)
+	if err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	admission := EvaluateCandidateAdmissionWithManifest(aggregate, manifest, candidate)
+	if !admission.Accepted() {
+		return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: admission}, nil
+	}
+	expectedRevision := aggregate.StateRevision
+	idx := applyCandidateAttemptBegin(&aggregate, plan, contractID, transaction, 0, stablePrefixHash, manifest.Hash, "")
+	proposal := candidate
+	compiledCopy := compiled.Clone()
+	aggregate.CandidateAttempts[idx].Proposal = &proposal
+	aggregate.CandidateAttempts[idx].CompiledAssessment = &compiledCopy
+	aggregate.StateRevision++
+
+	if err := c.transitions.Commit(ctx, aggregate, expectedRevision); err != nil {
+		return CandidateAdmissionCommitResult{}, err
+	}
+	return CandidateAdmissionCommitResult{Aggregate: aggregate, Admission: admission}, nil
+}
+
 // admitAndSealCandidateAttempt is the final SM-3 admission fence. It atomically
 // closes an expected rejection or atomically accepts the attempt and seals its
 // dispatch. Feasibility/invariant defects remain ordinary errors because they
@@ -858,6 +997,16 @@ func (c *candidateDispatchComponent) admitAndSealCandidateAttempt(ctx context.Co
 		}
 		if record.ManifestHash != manifest.Hash || record.CompiledValidation.ManifestHash != manifest.Hash || !reflect.DeepEqual(*record.CompiledValidation.CandidateManifest, manifest) {
 			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled validation seal manifest mismatch", common.ErrConflict)
+		}
+	} else if record.CompiledAssessment != nil {
+		if logicalRequestID != "" || strings.TrimSpace(record.LogicalRequestID) != "" || attempt != 0 || record.Transaction.State != runtimecontract.ConvergenceStateNeedAssessment {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled assessment seal has invalid request or attempt identity", common.ErrConflict)
+		}
+		if err := record.CompiledAssessment.Validate(); err != nil {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled assessment metadata: %v", common.ErrConflict, err)
+		}
+		if record.ManifestHash != manifest.Hash || record.CompiledAssessment.ManifestHash != manifest.Hash || !reflect.DeepEqual(*record.CompiledAssessment.CandidateManifest, manifest) {
+			return CandidateAdmissionCommitResult{}, fmt.Errorf("%w: compiled assessment seal manifest mismatch", common.ErrConflict)
 		}
 	} else {
 		if logicalRequestID == "" {
@@ -1047,53 +1196,13 @@ func admitRuntimeDispatch(aggregate RuntimeAggregate, manifest runtimecontract.R
 		preSealAuthority.ImplementationWorkCommitment = cloneImplementationWorkCommitment(round)
 	}
 	if candidate.Assessment != nil {
-		if _, required, readErr := nextRuntimeEvidenceApplicabilityRequest(aggregate); readErr != nil || required {
-			err := fmt.Errorf("%w: assessment requires current-generation owner applicability observations: %v", common.ErrConflict, readErr)
-			return runtimecontract.RuntimeDispatchRecord{}, runtimecontract.RuntimeCompleteAdmissionDecision{Disposition: runtimecontract.RuntimeCompleteAdmissionTerminalContractFailure, Code: "assessment_source_invalid", Message: err.Error()}, err
-		}
-		source, sourceErr := runtimecontract.RuntimeAssessmentSourceProjection(aggregate.Facts, aggregate.Decision.Focus.ID, candidate.Assessment.CoverageWorkItemIDs)
-		if sourceErr != nil {
+		value, errCode, authErr := buildRuntimeAssessmentAuthorityInputForAggregate(aggregate, manifest, candidate.Assessment.CoverageWorkItemIDs)
+		if authErr != nil {
 			return runtimecontract.RuntimeDispatchRecord{}, runtimecontract.RuntimeCompleteAdmissionDecision{
 				Disposition: runtimecontract.RuntimeCompleteAdmissionTerminalContractFailure,
-				Code:        "assessment_source_invalid", Message: sourceErr.Error(),
-			}, sourceErr
+				Code:        errCode, Message: authErr.Error(),
+			}, authErr
 		}
-		purpose, purposeErr := runtimecontract.RuntimeAssessmentPurposeForCurrentFocus(
-			aggregate.Facts, aggregate.SemanticPlanning, aggregate.Decision.Focus,
-		)
-		if purposeErr != nil {
-			return runtimecontract.RuntimeDispatchRecord{}, runtimecontract.RuntimeCompleteAdmissionDecision{
-				Disposition: runtimecontract.RuntimeCompleteAdmissionTerminalContractFailure,
-				Code:        "assessment_purpose_invalid", Message: purposeErr.Error(),
-			}, purposeErr
-		}
-		if manifest.AssessmentPurpose != purpose.Purpose || manifest.AssessmentPurposeManifestHash != purpose.SemanticManifestHash {
-			err := fmt.Errorf("runtime assessment purpose does not match its pre-seal semantic manifest")
-			return runtimecontract.RuntimeDispatchRecord{}, runtimecontract.RuntimeCompleteAdmissionDecision{
-				Disposition: runtimecontract.RuntimeCompleteAdmissionTerminalContractFailure,
-				Code:        "assessment_purpose_manifest_mismatch", Message: err.Error(),
-			}, err
-		}
-		focus := aggregate.Decision.Focus.Normalized()
-		focus.SliceID = source.SliceID
-		focus.AssessmentScope = source.AssessmentScope
-		focus.AssessmentID = source.AssessmentID
-		focus.AssessmentText = source.AssessmentText
-		value := runtimecontract.RuntimeAssessmentAuthorityInput{
-			AuthorityInput:                         aggregate.Decision.AuthoritySnapshot.AuthorityInput,
-			Purpose:                                purpose.Purpose,
-			SourceSliceID:                          source.SliceID,
-			SourceScope:                            source.AssessmentScope,
-			SourceID:                               source.AssessmentID,
-			SourceText:                             source.AssessmentText,
-			Focus:                                  focus,
-			CatalogIdentities:                      runtimecontract.RuntimeOperationAdmissibilityCatalogIdentities(aggregate.Facts.Resources.OperationAdmissibilities),
-			OperationAdmissibilities:               runtimecontract.RuntimeAssessmentRequiredOperationAdmissibilities(aggregate.Facts.Resources.OperationAdmissibilities, focus.RequiredOwnerFacts),
-			ApplicabilityObservationCount:          len(aggregate.Facts.EvidenceApplicabilityObservations),
-			ApplicabilityObservationPrefixHash:     runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations),
-			ApplicabilityReconciliationRequestHash: aggregate.Reconciliation.RequestHash,
-			ApplicabilityResourceMutationEvidenceRevision: aggregate.Facts.ResourceMutationEvidenceRevision,
-		}.Normalized()
 		preSealAuthority.AssessmentAuthorityInput = &value
 	}
 	dispatch, err := SealDispatchWithManifestAndPreSealAuthority(
@@ -1114,6 +1223,54 @@ func admitRuntimeDispatch(aggregate RuntimeAggregate, manifest runtimecontract.R
 		}, err
 	}
 	return dispatch, runtimecontract.RuntimeCompleteAdmissionDecision{Disposition: runtimecontract.RuntimeCompleteAdmissionAdmitted, Code: "admitted"}, nil
+}
+
+// sealRuntimeDispatchWithAuthority seals an immutable runtime dispatch for a validated
+// candidate and complete admission decision. It is a pure pre-commit constructor.
+func buildRuntimeAssessmentAuthorityInputForAggregate(
+	aggregate RuntimeAggregate,
+	manifest runtimecontract.RuntimeCandidateContractManifest,
+	coverageIDs []common.CoverageWorkItemID,
+) (runtimecontract.RuntimeAssessmentAuthorityInput, string, error) {
+	if _, required, readErr := nextRuntimeEvidenceApplicabilityRequest(aggregate); readErr != nil || required {
+		err := fmt.Errorf("%w: assessment requires current-generation owner applicability observations: %v", common.ErrConflict, readErr)
+		return runtimecontract.RuntimeAssessmentAuthorityInput{}, "assessment_source_invalid", err
+	}
+	source, sourceErr := runtimecontract.RuntimeAssessmentSourceProjection(aggregate.Facts, aggregate.Decision.Focus.ID, coverageIDs)
+	if sourceErr != nil {
+		return runtimecontract.RuntimeAssessmentAuthorityInput{}, "assessment_source_invalid", sourceErr
+	}
+	purpose, purposeErr := runtimecontract.RuntimeAssessmentPurposeForCurrentFocus(
+		aggregate.Facts, aggregate.SemanticPlanning, aggregate.Decision.Focus,
+	)
+	if purposeErr != nil {
+		return runtimecontract.RuntimeAssessmentAuthorityInput{}, "assessment_purpose_invalid", purposeErr
+	}
+	if manifest.AssessmentPurpose != purpose.Purpose || manifest.AssessmentPurposeManifestHash != purpose.SemanticManifestHash {
+		err := fmt.Errorf("runtime assessment purpose does not match its pre-seal semantic manifest")
+		return runtimecontract.RuntimeAssessmentAuthorityInput{}, "assessment_purpose_manifest_mismatch", err
+	}
+	focus := aggregate.Decision.Focus.Normalized()
+	focus.SliceID = source.SliceID
+	focus.AssessmentScope = source.AssessmentScope
+	focus.AssessmentID = source.AssessmentID
+	focus.AssessmentText = source.AssessmentText
+	value := runtimecontract.RuntimeAssessmentAuthorityInput{
+		AuthorityInput:                         aggregate.Decision.AuthoritySnapshot.AuthorityInput,
+		Purpose:                                purpose.Purpose,
+		SourceSliceID:                          source.SliceID,
+		SourceScope:                            source.AssessmentScope,
+		SourceID:                               source.AssessmentID,
+		SourceText:                             source.AssessmentText,
+		Focus:                                  focus,
+		CatalogIdentities:                      runtimecontract.RuntimeOperationAdmissibilityCatalogIdentities(aggregate.Facts.Resources.OperationAdmissibilities),
+		OperationAdmissibilities:               runtimecontract.RuntimeAssessmentRequiredOperationAdmissibilities(aggregate.Facts.Resources.OperationAdmissibilities, focus.RequiredOwnerFacts),
+		ApplicabilityObservationCount:          len(aggregate.Facts.EvidenceApplicabilityObservations),
+		ApplicabilityObservationPrefixHash:     runtimecontract.StableRuntimeEvidenceApplicabilityPrefixHash(aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations),
+		ApplicabilityReconciliationRequestHash: aggregate.Reconciliation.RequestHash,
+		ApplicabilityResourceMutationEvidenceRevision: aggregate.Facts.ResourceMutationEvidenceRevision,
+	}.Normalized()
+	return value, "", nil
 }
 
 // GovernanceDependencyForAggregate returns the only dependency a governed
@@ -1424,7 +1581,7 @@ func duplicateRejectedCandidateAdmission(aggregate RuntimeAggregate, attempt int
 	candidateHash := runtimecontract.StableRuntimeCandidateHash(candidate)
 	candidateShape := runtimecontract.StableRuntimeCandidateSemanticShape(candidate)
 	for _, record := range aggregate.CandidateAttempts {
-		if (logicalRequestID == "") != (record.CompiledValidation != nil) {
+		if (logicalRequestID == "") != (record.CompiledValidation != nil || record.CompiledAssessment != nil) {
 			continue
 		}
 		if record.Attempt != attempt || record.ManifestHash != manifestHash || record.LogicalRequestID != logicalRequestID || record.State != runtimecontract.RuntimeCandidateAttemptStateFailed || record.Failure == nil {
@@ -1479,7 +1636,7 @@ func acceptedCandidateAdmissionDuplicate(aggregate RuntimeAggregate, attempt int
 	}
 	wanted := runtimecontract.StableRuntimeCandidateHash(candidate)
 	for _, record := range aggregate.CandidateAttempts {
-		if (logicalRequestID == "") != (record.CompiledValidation != nil) {
+		if (logicalRequestID == "") != (record.CompiledValidation != nil || record.CompiledAssessment != nil) {
 			continue
 		}
 		if record.Attempt != attempt || record.ManifestHash != manifestHash || record.LogicalRequestID != logicalRequestID || record.State != runtimecontract.RuntimeCandidateAttemptStateAccepted {

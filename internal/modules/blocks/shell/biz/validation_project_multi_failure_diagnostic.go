@@ -429,6 +429,11 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 	if pkg == "." {
 		selector = "."
 	}
+	stage3Race := true
+	if original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution" {
+		stage3Race = !shellIsolatedPackageMeasuresLatencyDistribution(directory, pkg)
+	}
+	runWithRace := original.ID == "project-race" || ((original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution") && stage3Race)
 	if requireBehavior {
 		file, err := os.CreateTemp(request.ValidationScratchDirectory, "project-source-*.cover")
 		if err != nil {
@@ -442,15 +447,19 @@ func runShellProjectFailureSourceIsolated(ctx context.Context, directory string,
 		if err != nil {
 			return fail(runtimecontract.ValidationDiagnosticExecutionUnavailable, "validation_failure_execution_unavailable", "independent process observation could not be prepared")
 		}
-		args = []string{"test", "-coverpkg=" + coveragePackages, "-covermode=atomic", "-coverprofile=" + coveragePath, "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
-		if original.ID == "project-race" || original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution" {
+		coverMode := "atomic"
+		if !runWithRace {
+			coverMode = "count"
+		}
+		args = []string{"test", "-coverpkg=" + coveragePackages, "-covermode=" + coverMode, "-coverprofile=" + coveragePath, "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
+		if runWithRace {
 			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
 		}
 		args = shellProcessBehaviorArgs(args, processPath)
 		stageEnv = shellProcessBehaviorEnvironment(shellBehaviorEnvironment(env), processPath, args)
 	} else {
 		args = []string{"test", "-json", "-count=1", "-run", "^" + regexp.QuoteMeta(native) + "$", selector}
-		if original.ID == "project-race" || original.ID == "reviewed-cwi-behavior" || original.ID == "reviewed-cwi-execution" {
+		if runWithRace {
 			args = append(args[:1], append([]string{"-race"}, args[1:]...)...)
 		}
 		stageEnv = env

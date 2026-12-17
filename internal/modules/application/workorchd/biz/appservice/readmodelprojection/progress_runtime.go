@@ -88,9 +88,13 @@ func mapRuntimeProgress(state runtimecontract.RuntimeStateRecord) projectioncont
 			ret.TerminalAcknowledgedOwners = append(ret.TerminalAcknowledgedOwners, string(acknowledgement.Owner))
 		}
 	}
+	ret.TotalCWICount = len(facts.Coverage)
 	for _, item := range facts.Coverage {
 		if item.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
 			ret.SatisfiedCWICount++
+		}
+		if runtimecontract.RuntimeCWIIsDeferredRevalidation(item) {
+			ret.DeferredRevalidationCWICount++
 		}
 	}
 	ret.ValidationFailureFingerprint, ret.ValidationFailureOccurrences = runtimeValidationFailureComparison(facts)

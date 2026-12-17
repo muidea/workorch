@@ -942,6 +942,136 @@ func ValidateRuntimeEvidenceApplicabilityObservations(facts RuntimeFacts, receip
 // collection, pool integrity, current revision and reconciliation-reference gates
 // still run. New or changed observations/pool entries must prove their complete
 // source independently.
+type applicabilityTransitionValidationCtx struct {
+	facts                RuntimeFacts
+	receipts             []RuntimeOperationReceipt
+	factIdxByID          map[common.EvidenceRecordID]int
+	factHashes           map[int]string
+	depPairErr           map[int]error
+	receiptIdxByOpID     map[string][]int
+	receiptHashes        map[int]string
+	poolRawChecked       []bool
+	reconciliationHashes map[string]struct{}
+}
+
+func newApplicabilityTransitionValidationCtx(facts RuntimeFacts, receipts []RuntimeOperationReceipt, ledger RuntimeCWIReconciliationLedger) *applicabilityTransitionValidationCtx {
+	factIdxByID := make(map[common.EvidenceRecordID]int, len(facts.Evidence.Accepted))
+	for i := range facts.Evidence.Accepted {
+		id := facts.Evidence.Accepted[i].ID
+		if _, exists := factIdxByID[id]; exists {
+			factIdxByID[id] = -1
+		} else {
+			factIdxByID[id] = i
+		}
+	}
+	receiptIdxByOpID := make(map[string][]int, len(receipts))
+	for i := range receipts {
+		opID := receipts[i].OperationID
+		receiptIdxByOpID[opID] = append(receiptIdxByOpID[opID], i)
+	}
+	recHashes := make(map[string]struct{}, len(ledger.History)+1)
+	if ledger.Request != nil && ledger.RequestHash != "" {
+		recHashes[ledger.RequestHash] = struct{}{}
+	}
+	for i := range ledger.History {
+		if h := ledger.History[i].RequestHash; h != "" {
+			recHashes[h] = struct{}{}
+		}
+	}
+	return &applicabilityTransitionValidationCtx{
+		facts:                facts,
+		receipts:             receipts,
+		factIdxByID:          factIdxByID,
+		factHashes:           make(map[int]string),
+		depPairErr:           make(map[int]error),
+		receiptIdxByOpID:     receiptIdxByOpID,
+		receiptHashes:        make(map[int]string),
+		poolRawChecked:       make([]bool, len(facts.EvidenceApplicabilityDependencyPool)),
+		reconciliationHashes: recHashes,
+	}
+}
+
+func (c *applicabilityTransitionValidationCtx) validateSource(o RuntimeEvidenceApplicabilityObservation, poolIdx int) error {
+	if err := o.ValidateRaw(); err != nil {
+		return err
+	}
+	var deps *RuntimeOwnerRevisionSet
+	if poolIdx >= 0 {
+		entry := &c.facts.EvidenceApplicabilityDependencyPool[poolIdx]
+		deps = &entry.RevisionSet
+		if !c.poolRawChecked[poolIdx] {
+			if err := validateRuntimeOwnerRevisionSetRaw(deps); err != nil {
+				return err
+			}
+			c.poolRawChecked[poolIdx] = true
+		}
+		if len(deps.Entries) == 0 {
+			return fmt.Errorf("empty observation cannot prove current dependencies")
+		}
+	}
+	factIdx, exists := c.factIdxByID[o.Request.SourceEvidenceID]
+	if !exists || factIdx < 0 {
+		return fmt.Errorf("evidence applicability observation has no exact original accepted fact")
+	}
+	fact := c.facts.Evidence.Accepted[factIdx]
+	factHash, hashed := c.factHashes[factIdx]
+	if !hashed {
+		factHash = StableRuntimeEvidenceFactHash(fact)
+		c.factHashes[factIdx] = factHash
+	}
+	if fact.ApplicabilityDependencies == nil || fact.Revision > o.Request.EvidenceRevision ||
+		fact.DispatchID != o.Request.DispatchID || fact.OperationID != o.Request.OperationID || factHash != o.Request.SourceEvidenceHash {
+		return fmt.Errorf("evidence applicability observation has no exact original accepted fact")
+	}
+	if o.Request.PurposeRef != fact.ApplicabilityDependencies.PurposeRef {
+		return fmt.Errorf("evidence applicability request differs from original receipt purpose")
+	}
+	depErr, checked := c.depPairErr[factIdx]
+	if !checked {
+		depErr = ValidateRuntimeEvidenceDependencyPair(fact.OwnerRevisionSet, fact.ApplicabilityDependencies, c.facts.DefinitionRevision)
+		c.depPairErr[factIdx] = depErr
+	}
+	if depErr != nil {
+		return depErr
+	}
+	expectedEvidenceID := common.EvidenceRecordID("runtime-receipt|" + o.Request.SourceReceiptHash)
+	matches := 0
+	if fact.ID == expectedEvidenceID {
+		for _, rIdx := range c.receiptIdxByOpID[fact.OperationID] {
+			receipt := c.receipts[rIdx]
+			if fact.SourceRef == "runtime-receipt/"+receipt.ExecutionKey &&
+				(receipt.Outcome == RuntimeOperationOutcomeAccepted || receipt.Outcome == RuntimeOperationOutcomeNoOp) &&
+				RuntimeRawEqual(receipt.Evidence.OwnerRevisionSet, fact.OwnerRevisionSet) &&
+				RuntimeRawEqual(receipt.Evidence.ApplicabilityDependencies, fact.ApplicabilityDependencies) {
+				rHash, rHashed := c.receiptHashes[rIdx]
+				if !rHashed {
+					rHash = StableRuntimeOperationReceiptHash(receipt)
+					c.receiptHashes[rIdx] = rHash
+				}
+				if rHash == o.Request.SourceReceiptHash {
+					matches++
+				}
+			}
+		}
+	}
+	if matches != 1 {
+		return fmt.Errorf("evidence applicability observation has no exact original receipt")
+	}
+	if deps != nil {
+		original := fact.ApplicabilityDependencies.OwnerRevisionSet
+		observed := *deps
+		if original.DefinitionRevision != observed.DefinitionRevision || len(original.Entries) != len(observed.Entries) {
+			return fmt.Errorf("evidence applicability observation changed dependency identity")
+		}
+		for index, entry := range original.Entries {
+			if ownerRevisionResourceKey(entry) != ownerRevisionResourceKey(observed.Entries[index]) {
+				return fmt.Errorf("evidence applicability observation changed resource identity")
+			}
+		}
+	}
+	return nil
+}
+
 func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFacts, receipts []RuntimeOperationReceipt, stateRevision uint64, ledger RuntimeCWIReconciliationLedger, previous *RuntimeStateRecord) error {
 	if len(facts.EvidenceApplicabilityObservations) > RuntimeEvidenceApplicabilityObservationLimit {
 		return fmt.Errorf("evidence applicability observation ledger exceeds bound")
@@ -964,13 +1094,14 @@ func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFact
 		poolDigests[entry.Digest] = struct{}{}
 	}
 	referencedPool := make([]bool, len(facts.EvidenceApplicabilityDependencyPool))
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(facts.EvidenceApplicabilityObservations))
 	type revisionSourceKey struct {
 		revision uint64
 		sourceID common.EvidenceRecordID
 	}
-	seenAtRevision := make(map[revisionSourceKey]bool)
+	seenAtRevision := make(map[revisionSourceKey]bool, len(facts.EvidenceApplicabilityObservations))
 	var prior uint64
+	var validationCtx *applicabilityTransitionValidationCtx
 	for index, observation := range facts.EvidenceApplicabilityObservations {
 		sourceKey := revisionSourceKey{revision: observation.RecordedAtStateRevision, sourceID: observation.Request.SourceEvidenceID}
 		if observation.RecordedAtStateRevision < prior || observation.RecordedAtStateRevision > stateRevision || EvidenceRevisionAfter(observation.Request.EvidenceRevision, facts.EvidenceRevision) || seen[observation.Request.RequestID] || seenAtRevision[sourceKey] {
@@ -992,18 +1123,26 @@ func validateRuntimeEvidenceApplicabilityObservationTransition(facts RuntimeFact
 			equalRuntimeEvidenceApplicabilityObservation(&observation, &previous.Facts.EvidenceApplicabilityObservations[index]) &&
 			poolEntryCommitted
 		if !committed {
-			if err := ValidateRuntimeEvidenceApplicabilityObservationSource(observation, facts, receipts); err != nil {
+			if validationCtx == nil {
+				validationCtx = newApplicabilityTransitionValidationCtx(facts, receipts, ledger)
+			}
+			if err := validationCtx.validateSource(observation, poolIdx); err != nil {
 				return err
 			}
 		}
 		if observation.Request.ReconciliationRequestHash != "" {
 			found := false
-			if ledger.Request != nil && ledger.RequestHash == observation.Request.ReconciliationRequestHash {
-				found = true
-			}
-			for _, historical := range ledger.History {
-				if historical.RequestHash == observation.Request.ReconciliationRequestHash {
+			if validationCtx != nil {
+				_, found = validationCtx.reconciliationHashes[observation.Request.ReconciliationRequestHash]
+			} else {
+				if ledger.Request != nil && ledger.RequestHash == observation.Request.ReconciliationRequestHash {
 					found = true
+				}
+				for _, historical := range ledger.History {
+					if historical.RequestHash == observation.Request.ReconciliationRequestHash {
+						found = true
+						break
+					}
 				}
 			}
 			if !found {

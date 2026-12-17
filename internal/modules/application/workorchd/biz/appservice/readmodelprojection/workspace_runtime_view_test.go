@@ -799,4 +799,20 @@ func TestRuntimeProgressActivityIncludesImplementationWorkAndOwnerTimestamp(t *t
 	if !hasRuntimeDispatch {
 		t.Fatalf("diff sections = %v, want runtime_progress on ActiveDispatchID mutation", dispatchSections)
 	}
+
+	regressionCandidate := snapshot
+	regressionRuntimeCopy := *snapshot.TaskProgress.Runtime
+	regressionRuntimeCopy.TotalCWICount = 10
+	regressionRuntimeCopy.DeferredRevalidationCWICount = 3
+	regressionCandidate.TaskProgress.Runtime = &regressionRuntimeCopy
+	regressionSections := diffWorkspaceProjectionSections(snapshot, regressionCandidate, "detail")
+	hasRegressionDiff := false
+	for _, section := range regressionSections {
+		if section == "runtime_progress" {
+			hasRegressionDiff = true
+		}
+	}
+	if !hasRegressionDiff {
+		t.Fatalf("diff sections = %v, want runtime_progress on DeferredRevalidationCWICount/TotalCWICount mutation", regressionSections)
+	}
 }

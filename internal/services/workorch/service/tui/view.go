@@ -673,7 +673,14 @@ func renderRuntimeProgressCompact(runtime *projectioncontract.RuntimeProgress, w
 	}
 	b.WriteString(truncateDisplay(fmt.Sprintf("- current focus: evidence accepted %d rejected %d | CWI-credited validation %d | missing %s", runtime.AcceptedEvidenceCount, runtime.RejectedEvidenceCount, runtime.AcceptedValidationEvidenceCount, missing), width))
 	b.WriteString("\n")
-	b.WriteString(truncateDisplay(fmt.Sprintf("- whole Run: durable effects %d | satisfied CWI %d", runtime.DurableEffectCount, runtime.SatisfiedCWICount), width))
+	wholeRunCWI := fmt.Sprintf("- whole Run: durable effects %d | satisfied CWI %d", runtime.DurableEffectCount, runtime.SatisfiedCWICount)
+	if runtime.TotalCWICount > 0 {
+		wholeRunCWI += fmt.Sprintf("/%d", runtime.TotalCWICount)
+	}
+	if runtime.DeferredRevalidationCWICount > 0 {
+		wholeRunCWI += fmt.Sprintf(" | pending regression %d", runtime.DeferredRevalidationCWICount)
+	}
+	b.WriteString(truncateDisplay(wholeRunCWI, width))
 	b.WriteString("\n")
 	if counts := runtime.RunEvidence; counts != nil {
 		b.WriteString(truncateDisplay(fmt.Sprintf("- whole Run: evidence accepted %d rejected %d | validation accepted %d rejected %d", counts.Accepted, counts.Rejected, counts.AcceptedValidation, counts.RejectedValidation), width))

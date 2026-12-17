@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/proof"
 	orchestratorcommon "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/common"
@@ -249,12 +250,12 @@ func compileRuntimeEvidenceApplicabilityReads(aggregate RuntimeAggregate) ([]Run
 	if runtimeApplicabilityHasUnsettledProvider(aggregate) {
 		return nil, nil
 	}
-	if RuntimeImplementationWorkPurposePending(aggregate) {
-		return nil, nil
-	}
 	var items []RuntimeEvidenceApplicabilityReadItem
 	for _, fact := range aggregate.Facts.Evidence.Accepted {
 		if fact.ApplicabilityDependencies == nil || runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) {
+			continue
+		}
+		if runtimeEvidenceApplicabilityDeferred(aggregate.Facts, &aggregate, fact, aggregate.CoverageProofLineage) {
 			continue
 		}
 		if runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, aggregate.Facts.EvidenceApplicabilityDependencyPool, aggregate.Facts.EvidenceApplicabilityObservations, aggregate.Facts.ResourceMutationEvidenceRevision, aggregate.Facts.EvidenceRevision, aggregate.Reconciliation.RequestHash) ||
@@ -308,6 +309,79 @@ func runtimeApplicabilityRevisionPending(facts runtimecontract.RuntimeFacts, lin
 	return false
 }
 
+// runtimeFocusRepairInProgress reports whether the current focus is actively
+// executing a repair transaction (edit -> fresh validation -> possible re-edit)
+// whose cross-CWI applicability checks should be isolated until the focus
+// exits repair, settles, or reaches a determined failure.
+func runtimeFocusRepairInProgress(facts runtimecontract.RuntimeFacts, aggregate *RuntimeAggregate, proofLineage []runtimecontract.RuntimeCoverageProofLineage) bool {
+	if strings.TrimSpace(facts.Focus.ID) == "" || currentFocusCoverageSatisfied(facts, proofLineage) {
+		return false
+	}
+	if aggregate != nil && (aggregate.Termination != nil || aggregate.TerminalMaterialSeal != nil || isTerminalConvergenceState(aggregate.Decision.State)) {
+		return false
+	}
+	if _, handled, err := reduceDeterminedFailure(runtimecontract.RuntimeDecision{Focus: facts.Focus}, facts); err == nil && handled {
+		return false
+	}
+	if facts.RepairDirective != nil && facts.RepairDirective.FocusID == facts.Focus.ID && !repairDirectiveEvidenceSatisfied(facts, *facts.RepairDirective, proofLineage) {
+		return true
+	}
+	if runtimeValidationFailureObservationIsTargetless(facts) {
+		return true
+	}
+	if aggregate != nil {
+		if aggregate.SemanticPlanning.FailureInputReview != nil {
+			return true
+		}
+		if _, repairRequired, err := CurrentRuntimeValidationFailureRepairGenerationInput(*aggregate); err == nil && repairRequired {
+			return true
+		}
+		if plan, err := CurrentRuntimeRepairSurfaceConfirmationPlan(*aggregate); err == nil && plan.Required() {
+			return true
+		}
+	}
+	return false
+}
+
+func runtimeEvidenceTargetsCurrentFocus(facts runtimecontract.RuntimeFacts, fact runtimecontract.EvidenceFact) bool {
+	if len(fact.CoverageWorkItemIDs) > 0 {
+		for _, focusID := range facts.Focus.CoverageWorkItemIDs {
+			if slices.Contains(fact.CoverageWorkItemIDs, focusID) {
+				return true
+			}
+		}
+		return false
+	}
+	focusID := strings.TrimSpace(facts.Focus.ID)
+	return focusID != "" && strings.TrimSpace(fact.FocusID) == focusID
+}
+
+func runtimeEvidenceApplicabilityDeferred(facts runtimecontract.RuntimeFacts, aggregate *RuntimeAggregate, fact runtimecontract.EvidenceFact, proofLineage []runtimecontract.RuntimeCoverageProofLineage) bool {
+	if aggregate != nil && RuntimeImplementationWorkPurposePending(*aggregate) {
+		return true
+	}
+	return runtimeFocusRepairInProgress(facts, aggregate, proofLineage) && !runtimeEvidenceTargetsCurrentFocus(facts, fact)
+}
+
+func runtimeApplicabilityGenerationPendingForActiveScope(aggregate RuntimeAggregate) bool {
+	facts := aggregate.Facts
+	reconciliationRequestHash := aggregate.Reconciliation.RequestHash
+	for _, fact := range facts.Evidence.Accepted {
+		if fact.ApplicabilityDependencies == nil || runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) {
+			continue
+		}
+		if runtimeEvidenceApplicabilityDeferred(facts, &aggregate, fact, aggregate.CoverageProofLineage) {
+			continue
+		}
+		if !runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision, reconciliationRequestHash) &&
+			!runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) &&
+			runtimeApplicabilityEvidenceAttributable(facts, fact, aggregate.CoverageProofLineage) {
+			return true
+		}
+	}
+	return false
+}
+
 // Aggregate-backed reductions also have the exact Resume/reconciliation fence.
 // Keep this separate from the facts-only helper: transaction metadata must not
 // be inferred from an old observation or added to immutable evidence facts.
@@ -328,11 +402,11 @@ func runtimeApplicabilityGenerationPending(facts runtimecontract.RuntimeFacts, l
 // Generic prerequisite acquisition cannot submit this kind; SM-4 must use the
 // concrete original-owner query and EvidenceApplicabilityObserved transaction.
 func runtimeApplicabilityPrerequisiteDecision(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, lineage *RuntimeAggregate, proofLineage []runtimecontract.RuntimeCoverageProofLineage) (runtimecontract.RuntimeDecision, bool, error) {
-	if lineage != nil && RuntimeImplementationWorkPurposePending(*lineage) {
-		return runtimecontract.RuntimeDecision{}, false, nil
-	}
 	for _, fact := range facts.Evidence.Accepted {
 		if fact.ApplicabilityDependencies == nil || runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) {
+			continue
+		}
+		if runtimeEvidenceApplicabilityDeferred(facts, lineage, fact, proofLineage) {
 			continue
 		}
 		var fresh bool

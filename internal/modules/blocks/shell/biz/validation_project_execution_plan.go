@@ -86,9 +86,10 @@ func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSub
 		return nil, err
 	}
 	identities := shellProjectExecutionStageIdentitiesForProtocol(pkg, protocol)
-	specs := shellProjectFixedStages(request.Args, pkg, requireBehavior)
+	stage3Race := !shellReviewSubjectMeasuresLatencyDistribution(subject, pkg)
+	specs := shellProjectFixedStagesWithStage3Race(request.Args, pkg, requireBehavior, stage3Race)
 	if shellProjectMultiFailureProtocol(protocol) && len(subject.DiagnosticSources) > 0 {
-		specs[3].Args = shellProjectFinalStageArgsWithSources(specs[3].Args, pkg, subject.DiagnosticSources)
+		specs[3].Args = shellProjectFinalStageArgsWithSourcesForRace(specs[3].Args, pkg, subject.DiagnosticSources, stage3Race)
 	}
 	for i, spec := range specs {
 		instrumentation := []string{"gowork_off", "trimpath"}
@@ -99,7 +100,9 @@ func shellProjectReviewExecutionPlan(subject *rc.RuntimeValidationInputReviewSub
 			instrumentation = append(instrumentation, "exclude_validation_harness", "race")
 		}
 		if i == 3 {
-			instrumentation = append(instrumentation, "race")
+			if stage3Race {
+				instrumentation = append(instrumentation, "race")
+			}
 			if requireBehavior {
 				instrumentation = append(instrumentation, "coverage_behavior", "process_behavior")
 			}

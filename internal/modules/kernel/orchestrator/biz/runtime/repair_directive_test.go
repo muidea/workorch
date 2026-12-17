@@ -451,3 +451,122 @@ func TestRejectedValidationWithNoFeasibleRecipeTerminals(t *testing.T) {
 		t.Fatalf("validation failure fabricated state-change repair directive: %+v", facts.RepairDirective)
 	}
 }
+
+func TestRepairDirectiveAndConfirmedConsumptionPreconditionParityAndScale(t *testing.T) {
+	facts := validationFacts()
+	facts.Focus.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation}
+	facts = repairDirectiveFactsWithCanonicalCWI(t, facts)
+	bindingID := facts.Focus.CoverageEvidenceBindings[0].ID
+
+	// Build 64 unrelated dependency-bearing accepted facts and 80 observations
+	// that would be expensive to validate unless cheap preconditions filter them first.
+	var pool []runtimecontract.RuntimeOwnerRevisionSetPoolEntry
+	deps := (runtimecontract.RuntimeOwnerRevisionSet{
+		DefinitionRevision: facts.DefinitionRevision,
+		Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+			OwnerKind:       "capability",
+			OwnerInstanceID: "blocks/shell",
+			ResourceKind:    "workspace_target",
+			ResourceID:      "main.go",
+			Revision:        "rev-1",
+			DependencyHash:  "read-selector",
+		}},
+	}).WithHash()
+	poolIdx, poolDigest, err := runtimecontract.InternRuntimeEvidenceApplicabilityDependencies(&pool, &deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts.EvidenceApplicabilityDependencyPool = pool
+
+	var obs []runtimecontract.RuntimeEvidenceApplicabilityObservation
+	for i := 0; i < 64; i++ {
+		evID := common.EvidenceRecordID(nextEvidenceRevision(uint64(i + 100)))
+		facts.Evidence.Accepted = append(facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+			ID:                  evID,
+			Kind:                runtimecontract.EvidenceKindValidation,
+			Revision:            nextEvidenceRevision(uint64(i + 1)),
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-unrelated"},
+			ApplicabilityDependencies: &runtimecontract.RuntimeEvidenceApplicabilityDependencies{
+				ProtocolRef:      runtimecontract.RuntimeEvidenceApplicabilityDependenciesProtocol,
+				OwnerRevisionSet: deps,
+			},
+		})
+		idx := *poolIdx
+		obs = append(obs, runtimecontract.RuntimeEvidenceApplicabilityObservation{
+			Request: runtimecontract.RuntimeEvidenceApplicabilityRequest{
+				ProtocolRef:      runtimecontract.RuntimeEvidenceApplicabilityObservationV1,
+				SourceEvidenceID: evID,
+				EvidenceRevision: nextEvidenceRevision(uint64(i + 1)),
+			},
+			DependenciesPoolIndex: &idx,
+			DependenciesDigest:    poolDigest,
+		})
+	}
+	// Pre-baseline fact for current CWI must not satisfy or trigger consumption.
+	facts.Evidence.Accepted = append(facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+		ID:                  "pre-baseline-current",
+		Kind:                runtimecontract.EvidenceKindValidation,
+		Revision:            "runtime-evidence-00000000000000000070",
+		CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), facts.Focus.CoverageWorkItemIDs...),
+		BindingRefs:         []string{bindingID},
+	})
+	facts.EvidenceApplicabilityObservations = append(obs, obs[:16]...)
+	facts.EvidenceRevision = "runtime-evidence-00000000000000000200"
+
+	directive := runtimecontract.RuntimeRepairDirective{
+		ID:                         "confirmed-repair/test/fresh-validation",
+		FocusID:                    facts.Focus.ID,
+		RequiredState:              runtimecontract.ConvergenceStateNeedValidation,
+		RequiredEvidenceKinds:      []string{runtimecontract.EvidenceKindValidation},
+		CoverageWorkItemIDs:        append([]common.CoverageWorkItemID(nil), facts.Focus.CoverageWorkItemIDs...),
+		SupersedesEvidenceRevision: "runtime-evidence-00000000000000000070",
+	}
+	agg := RuntimeAggregate{StateRevision: 10, Facts: facts}
+	before := agg.CloneRaw()
+	if repairDirectiveEvidenceSatisfied(facts, directive) {
+		t.Fatal("unrelated and pre-baseline accepted facts unexpectedly satisfied directive")
+	}
+	if confirmedRepairFreshValidationConsumed(agg, directive) {
+		t.Fatal("unrelated observations unexpectedly marked repair directive consumed")
+	}
+	if before.Facts.EvidenceRevision != agg.Facts.EvidenceRevision || len(agg.Facts.Evidence.Accepted) != len(before.Facts.Evidence.Accepted) {
+		t.Fatal("confirmedRepairFreshValidationConsumed mutated aggregate")
+	}
+
+	// Post-baseline non-matching state_change TargetRefs must be rejected, while
+	// matching target ref + validation passes.
+	multiDirective := directive
+	multiDirective.RequiredEvidenceKinds = []string{runtimecontract.EvidenceKindStateChange, runtimecontract.EvidenceKindValidation}
+	multiDirective.TargetRefs = []string{"target_b.go"}
+	facts.Evidence.Accepted = append(facts.Evidence.Accepted,
+		runtimecontract.EvidenceFact{
+			ID:                  "post-baseline-wrong-target",
+			Kind:                runtimecontract.EvidenceKindStateChange,
+			Revision:            "runtime-evidence-00000000000000000075",
+			CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), facts.Focus.CoverageWorkItemIDs...),
+			BindingRefs:         []string{bindingID},
+			TargetRefs:          []string{"target_a.go"},
+		},
+		runtimecontract.EvidenceFact{
+			ID:                  "post-baseline-validation",
+			Kind:                runtimecontract.EvidenceKindValidation,
+			Revision:            "runtime-evidence-00000000000000000076",
+			CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), facts.Focus.CoverageWorkItemIDs...),
+			BindingRefs:         []string{bindingID},
+		},
+	)
+	if repairDirectiveEvidenceSatisfied(facts, multiDirective) {
+		t.Fatal("state_change with non-intersecting TargetRefs satisfied multi-kind directive")
+	}
+	facts.Evidence.Accepted = append(facts.Evidence.Accepted, runtimecontract.EvidenceFact{
+		ID:                  "post-baseline-right-target",
+		Kind:                runtimecontract.EvidenceKindStateChange,
+		Revision:            "runtime-evidence-00000000000000000077",
+		CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), facts.Focus.CoverageWorkItemIDs...),
+		BindingRefs:         []string{bindingID},
+		TargetRefs:          []string{"target_b.go"},
+	})
+	if !repairDirectiveEvidenceSatisfied(facts, multiDirective) {
+		t.Fatal("matching post-baseline state_change + validation did not satisfy multi-kind directive")
+	}
+}

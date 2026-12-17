@@ -211,6 +211,22 @@ func persistedCandidateAttemptManifest(aggregate RuntimeAggregate, attempt runti
 		}
 		return manifest, nil
 	}
+	if attempt.CompiledAssessment != nil {
+		if attempt.Attempt != 0 || strings.TrimSpace(attempt.LogicalRequestID) != "" || attempt.Transaction.State != runtimecontract.ConvergenceStateNeedAssessment {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled assessment attempt has invalid identity", common.ErrConflict)
+		}
+		if err := attempt.CompiledAssessment.Validate(); err != nil {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled assessment attempt: %v", common.ErrConflict, err)
+		}
+		if attempt.CompiledAssessment.ManifestHash != attempt.ManifestHash {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled assessment manifest hash mismatch", common.ErrConflict)
+		}
+		manifest := attempt.CompiledAssessment.CandidateManifest.Clone()
+		if manifest.Hash != attempt.ManifestHash || manifest.Hash != runtimecontract.StableRuntimeCandidateContractManifestHash(manifest) {
+			return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: compiled assessment manifest body is stale", common.ErrConflict)
+		}
+		return manifest, nil
+	}
 	_, session, found := runtimeCandidateRequestSessionByID(aggregate.CandidateRequestSessions, attempt.LogicalRequestID)
 	if !found || session.CandidateManifest == nil || session.ManifestHash != attempt.ManifestHash {
 		return runtimecontract.RuntimeCandidateContractManifest{}, fmt.Errorf("%w: candidate attempt has no persisted manifest body", common.ErrConflict)

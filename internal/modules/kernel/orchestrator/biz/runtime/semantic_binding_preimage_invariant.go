@@ -79,9 +79,12 @@ func validateRuntimeSemanticBindingPreimagesTransitionInGate(
 	for i, attempt := range a.CandidateAttempts {
 		acceptedProjection := attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted &&
 			runtimeSemanticBindingProjectionState(attempt.Transaction.State)
-		compiledProjection := attempt.CompiledValidation != nil &&
+		compiledProjection := (attempt.CompiledValidation != nil &&
 			attempt.CompiledValidation.CandidateManifest != nil &&
-			runtimeSemanticBindingProjectionState(attempt.CompiledValidation.CandidateManifest.State)
+			runtimeSemanticBindingProjectionState(attempt.CompiledValidation.CandidateManifest.State)) ||
+			(attempt.CompiledAssessment != nil &&
+				attempt.CompiledAssessment.CandidateManifest != nil &&
+				runtimeSemanticBindingProjectionState(attempt.CompiledAssessment.CandidateManifest.State))
 		if !acceptedProjection && !compiledProjection {
 			continue
 		}
@@ -152,6 +155,16 @@ func validateCandidateAttemptBindingPreimage(index int, attempt runtimecontract.
 		if runtimeSemanticBindingProjectionState(manifest.State) {
 			if err := validateRuntimeSemanticBindingProjectionPreimage(
 				fmt.Sprintf("compiled validation attempt %d", index), attempt.Transaction.FocusID, manifest.Bindings, inventory,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	if attempt.CompiledAssessment != nil && attempt.CompiledAssessment.CandidateManifest != nil {
+		manifest := attempt.CompiledAssessment.CandidateManifest.Normalized()
+		if runtimeSemanticBindingProjectionState(manifest.State) {
+			if err := validateRuntimeSemanticBindingProjectionPreimage(
+				fmt.Sprintf("compiled assessment attempt %d", index), attempt.Transaction.FocusID, manifest.Bindings, inventory,
 			); err != nil {
 				return err
 			}

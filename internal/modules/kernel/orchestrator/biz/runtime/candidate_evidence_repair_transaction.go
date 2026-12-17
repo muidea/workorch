@@ -1587,11 +1587,31 @@ func validateConfirmedRepairFreshValidationContinuation(aggregate RuntimeAggrega
 // revoke current proof through the ordinary applicability/reopen gates.
 func confirmedRepairFreshValidationConsumed(aggregate RuntimeAggregate, directive runtimecontract.RuntimeRepairDirective) bool {
 	facts := aggregate.Facts.Normalized()
+	requiredSet, ok := repairDirectiveRequiredEvidenceKinds(directive)
+	if !ok {
+		return false
+	}
+	baseline := strings.TrimSpace(directive.SupersedesEvidenceRevision)
+	candidateKinds := make(map[string]struct{}, len(requiredSet))
+	candidateIDs := make(map[common.EvidenceRecordID]struct{})
+	for _, evidence := range facts.Evidence.Accepted {
+		if !repairDirectiveEvidenceMatchesPreconditions(evidence, requiredSet, baseline, directive) {
+			continue
+		}
+		candidateKinds[strings.TrimSpace(evidence.Kind)] = struct{}{}
+		candidateIDs[evidence.ID] = struct{}{}
+	}
+	if len(candidateKinds) < len(requiredSet) {
+		return false
+	}
 	if repairDirectiveEvidenceSatisfied(facts, directive, aggregate.CoverageProofLineage) {
 		return true
 	}
 	for index, observation := range facts.EvidenceApplicabilityObservations {
 		if observation.Missing || observation.DependenciesPoolIndex == nil {
+			continue
+		}
+		if _, relevant := candidateIDs[observation.Request.SourceEvidenceID]; !relevant {
 			continue
 		}
 		if err := runtimecontract.ValidateRuntimeEvidenceApplicabilityObservationSource(observation, facts, aggregate.OperationReceipts); err != nil {

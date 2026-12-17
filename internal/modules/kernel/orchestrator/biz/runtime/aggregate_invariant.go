@@ -626,6 +626,9 @@ func sameRuntimeStrings(left, right []string) bool {
 
 func validateRuntimeCandidateAttemptSessionBindings(attempts []runtimecontract.RuntimeCandidateAttemptRecord, sessions []runtimecontract.RuntimeCandidateRequestSession) error {
 	for _, attempt := range attempts {
+		if attempt.CompiledValidation != nil && attempt.CompiledAssessment != nil {
+			return fmt.Errorf("candidate attempt cannot carry both compiled validation and compiled assessment")
+		}
 		if attempt.CompiledValidation != nil {
 			if attempt.Attempt != 0 || strings.TrimSpace(attempt.LogicalRequestID) != "" || attempt.Transaction.State != runtimecontract.ConvergenceStateNeedValidation {
 				return fmt.Errorf("compiled runtime validation attempt has invalid attempt or request identity")
@@ -653,6 +656,36 @@ func validateRuntimeCandidateAttemptSessionBindings(attempts []runtimecontract.R
 			}
 			if attempt.Failure != nil && attempt.Failure.Diagnostic != nil && attempt.Failure.Diagnostic.WireRule != nil {
 				return fmt.Errorf("compiled runtime validation attempt cannot carry wire rule diagnostic")
+			}
+			continue
+		}
+		if attempt.CompiledAssessment != nil {
+			if attempt.Attempt != 0 || strings.TrimSpace(attempt.LogicalRequestID) != "" || attempt.Transaction.State != runtimecontract.ConvergenceStateNeedAssessment {
+				return fmt.Errorf("compiled runtime assessment attempt has invalid attempt or request identity")
+			}
+			if err := attempt.CompiledAssessment.Validate(); err != nil {
+				return fmt.Errorf("compiled runtime assessment attempt: %w", err)
+			}
+			if attempt.CompiledAssessment.ManifestHash != attempt.ManifestHash {
+				return fmt.Errorf("compiled runtime assessment attempt manifest hash mismatch")
+			}
+			manifest := attempt.CompiledAssessment.CandidateManifest.Clone()
+			if err := runtimecontract.ValidateRuntimeCandidateContractManifestRawCanonical(manifest); err != nil {
+				return fmt.Errorf("compiled runtime assessment manifest is not raw-canonical: %w", err)
+			}
+			if attempt.Proposal != nil {
+				if attempt.CompiledAssessment.CandidateHash != runtimecontract.StableRuntimeCandidateHash(*attempt.Proposal) {
+					return fmt.Errorf("compiled runtime assessment proposal hash mismatch")
+				}
+				if err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(manifest, *attempt.Proposal); err != nil {
+					return fmt.Errorf("compiled runtime assessment proposal does not match manifest: %w", err)
+				}
+			}
+			if attempt.Failure != nil && runtimecontract.RuntimeCandidateFailureDiagnosticRequiresWireRule(attempt.Failure.Class, attempt.Failure.Diagnostic) {
+				return fmt.Errorf("compiled runtime assessment attempt cannot carry rule-selected wire schema diagnostic")
+			}
+			if attempt.Failure != nil && attempt.Failure.Diagnostic != nil && attempt.Failure.Diagnostic.WireRule != nil {
+				return fmt.Errorf("compiled runtime assessment attempt cannot carry wire rule diagnostic")
 			}
 			continue
 		}

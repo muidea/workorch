@@ -895,7 +895,7 @@ func TestApplicabilityReadsConsumeCommittedOwnerResults(t *testing.T) {
 		"compileRuntimeEvidenceApplicabilitySource":  {"compileRuntimeEvidenceApplicabilityRequest": 1, "compileRuntimeEvidenceApplicabilityReads": 1},
 		"compileRuntimeEvidenceApplicabilityReads":   {"EvidenceApplicabilityRead": 1, "compileRuntimeEvidenceApplicabilityRead": 1},
 		"compileRuntimeEvidenceApplicabilityRequest": {"recordEvidenceApplicability": 1},
-		"nextRuntimeEvidenceApplicabilityRequest":    {"admitRuntimeDispatch": 1, "validateAssessmentApplicabilitySealTransition": 1, "validateCandidateAttemptBeginAuthority": 1},
+		"nextRuntimeEvidenceApplicabilityRequest":    {"buildRuntimeAssessmentAuthorityInputForAggregate": 1, "validateAssessmentApplicabilitySealTransition": 1, "validateCandidateAttemptBeginAuthority": 1},
 		"compileRuntimeEvidenceApplicabilityRead":    {"nextRuntimeEvidenceApplicabilityRequest": 1},
 	}
 	actual := map[string]map[string]int{}

@@ -144,7 +144,7 @@ func runtimeCandidateSourcesRequiringAdmission(previous *RuntimeStateRecord, act
 			continue
 		}
 		id := strings.TrimSpace(attempt.LogicalRequestID)
-		if attempt.CompiledValidation != nil && id == "" {
+		if (attempt.CompiledValidation != nil || attempt.CompiledAssessment != nil) && id == "" {
 			if attemptCounts[attemptIdentity{attempt.Transaction.AuthoritySnapshotID, attempt.Attempt}] == 1 &&
 				dispatchCounts[attempt.DispatchID] == 1 &&
 				attemptCommitted(attempt) &&

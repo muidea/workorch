@@ -1886,6 +1886,8 @@ export type RuntimeProgress = {
   latestDurableEffectAt?: string;
   durableEffectCount?: number;
   satisfiedCwiCount?: number;
+  totalCwiCount?: number;
+  deferredRevalidationCwiCount?: number;
   validationFailureFingerprint?: string;
   validationFailureOccurrences?: number;
   stateRevision?: number;

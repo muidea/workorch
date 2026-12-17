@@ -102,6 +102,11 @@ func InternImmutableRuntimeStateHistory(state *RuntimeStateRecord) {
 				cvCopy.CandidateManifest = interner.internCandidateManifest(cvCopy.CandidateManifest)
 				attempt.CompiledValidation = &cvCopy
 			}
+			if attempt.CompiledAssessment != nil && attempt.CompiledAssessment.CandidateManifest != nil {
+				caCopy := *attempt.CompiledAssessment
+				caCopy.CandidateManifest = interner.internCandidateManifest(caCopy.CandidateManifest)
+				attempt.CompiledAssessment = &caCopy
+			}
 		}
 		state.CandidateAttempts = clipRuntimeStateRawSliceCap(attempts)
 	}

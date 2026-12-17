@@ -97,6 +97,16 @@ func validateRuntimeAcceptedCandidateManifestLineageInSession(active *RuntimeDis
 				return fmt.Errorf("accepted compiled runtime validation attempt pre-seal manifest is not raw-canonical: %w", valErr)
 			}
 			manifest = validated.manifest
+		} else if attempt.CompiledAssessment != nil {
+			if err := ValidateRuntimeCompiledAssessmentAttempt(attempt, dispatch); err != nil {
+				return err
+			}
+			var valErr error
+			validated, valErr = validateRuntimeCandidateManifestRawCanonical(*attempt.CompiledAssessment.CandidateManifest)
+			if valErr != nil {
+				return fmt.Errorf("accepted compiled runtime assessment attempt pre-seal manifest is not raw-canonical: %w", valErr)
+			}
+			manifest = validated.manifest
 		} else {
 			session, found = sessionByRequest[attempt.LogicalRequestID]
 			if !found || sessionCounts[attempt.LogicalRequestID] != 1 || session.DocumentKind != RuntimeProviderDocumentOperations ||
@@ -679,7 +689,9 @@ func validateRuntimeAcceptedAssessmentPurposePreimagesInSession(
 			continue
 		}
 		candidateAssessments = append(candidateAssessments, pendingAssessment{dispatch: dispatch, attempt: attempt})
-		neededRequests[attempt.LogicalRequestID] = struct{}{}
+		if attempt.CompiledAssessment == nil {
+			neededRequests[attempt.LogicalRequestID] = struct{}{}
+		}
 	}
 	if len(candidateAssessments) == 0 {
 		return nil
@@ -701,9 +713,17 @@ func validateRuntimeAcceptedAssessmentPurposePreimagesInSession(
 	}
 	acceptedAssessments := make([]acceptedAssessment, 0, len(candidateAssessments))
 	for _, item := range candidateAssessments {
-		manifest := sessionManifestByRequest[item.attempt.LogicalRequestID]
-		if manifest == nil || sessionCounts[item.attempt.LogicalRequestID] != 1 {
-			return fmt.Errorf("accepted runtime assessment attempt has no unique pre-seal manifest")
+		var manifest *RuntimeCandidateContractManifest
+		if item.attempt.CompiledAssessment != nil {
+			manifest = item.attempt.CompiledAssessment.CandidateManifest
+			if manifest == nil || item.attempt.CompiledAssessment.ManifestHash != item.attempt.ManifestHash {
+				return fmt.Errorf("accepted runtime assessment attempt has no unique pre-seal manifest")
+			}
+		} else {
+			manifest = sessionManifestByRequest[item.attempt.LogicalRequestID]
+			if manifest == nil || sessionCounts[item.attempt.LogicalRequestID] != 1 {
+				return fmt.Errorf("accepted runtime assessment attempt has no unique pre-seal manifest")
+			}
 		}
 		acceptedAssessments = append(acceptedAssessments, acceptedAssessment{dispatch: item.dispatch, manifest: manifest})
 	}

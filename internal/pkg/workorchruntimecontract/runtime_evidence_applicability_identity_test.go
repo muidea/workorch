@@ -602,3 +602,126 @@ func TestValidateRuntimeEvidenceApplicabilityObservationsSameCASBatch(t *testing
 		t.Fatal("out-of-order RecordedAtStateRevision passed validation")
 	}
 }
+
+func TestApplicabilityTransitionSourceParity(t *testing.T) {
+	set := (RuntimeOwnerRevisionSet{
+		DefinitionRevision: "definition",
+		Entries: []RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "owner/ws",
+			ResourceKind: "content", ResourceID: "target", Revision: "v1", DependencyHash: "selector",
+		}},
+	}).WithHash()
+	makeReceiptAndFact := func(suffix string) (RuntimeOperationReceipt, EvidenceFact) {
+		deps := &RuntimeEvidenceApplicabilityDependencies{
+			ProtocolRef:      RuntimeEvidenceApplicabilityDependenciesProtocol,
+			OwnerRevisionSet: *CloneRuntimeOwnerRevisionSet(&set),
+		}
+		receipt := RuntimeOperationReceipt{
+			ExecutionKey:        "exec-" + suffix,
+			Fence:               1,
+			OperationID:         "op-" + suffix,
+			Outcome:             RuntimeOperationOutcomeAccepted,
+			ObservedEffectScope: RuntimeEffectNone,
+			Evidence: RuntimeOperationEvidence{
+				Summary:                   "ok",
+				Quality:                   "complete",
+				OwnerRevisionSet:          CloneRuntimeOwnerRevisionSet(&set),
+				ApplicabilityDependencies: deps,
+			},
+		}
+		rHash := StableRuntimeOperationReceiptHash(receipt)
+		fact := EvidenceFact{
+			ID:                        common.EvidenceRecordID("runtime-receipt|" + rHash),
+			Kind:                      EvidenceKindValidation,
+			SourceRef:                 "runtime-receipt/" + receipt.ExecutionKey,
+			DispatchID:                "dispatch-" + suffix,
+			OperationID:               receipt.OperationID,
+			Revision:                  "1",
+			OwnerRevisionSet:          CloneRuntimeOwnerRevisionSet(&set),
+			ApplicabilityDependencies: deps,
+		}
+		return receipt, fact
+	}
+	r1, f1 := makeReceiptAndFact("1")
+	r2, f2 := makeReceiptAndFact("2")
+	facts := RuntimeFacts{
+		DefinitionRevision: "definition",
+		EvidenceRevision:   "5",
+		Evidence:           EvidenceLedger{Accepted: []EvidenceFact{f1, f2}},
+	}
+	receipts := []RuntimeOperationReceipt{r1, r2}
+	makeObs := func(r RuntimeOperationReceipt, f EvidenceFact, issued uint64) RuntimeEvidenceApplicabilityEventObservation {
+		return RuntimeEvidenceApplicabilityEventObservation{
+			Request: (RuntimeEvidenceApplicabilityRequest{
+				ProtocolRef:           RuntimeEvidenceApplicabilityObservationV1,
+				IssuedAtStateRevision: issued,
+				EvidenceRevision:      "3",
+				SourceEvidenceID:      f.ID,
+				SourceEvidenceHash:    StableRuntimeEvidenceFactHash(f),
+				SourceReceiptHash:     StableRuntimeOperationReceiptHash(r),
+				DispatchID:            f.DispatchID,
+				OperationID:           f.OperationID,
+			}).WithID(),
+			RecordedAtStateRevision: issued + 1,
+			CurrentDependencies:     CloneRuntimeOwnerRevisionSet(&set),
+		}
+	}
+	for _, obs := range []RuntimeEvidenceApplicabilityEventObservation{
+		makeObs(r1, f1, 10),
+		makeObs(r2, f2, 10),
+		makeObs(r1, f1, 12),
+	} {
+		if _, err := AppendRuntimeEvidenceApplicabilityObservation(&facts, obs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ValidateRuntimeEvidenceApplicabilityObservations(facts, receipts, 13, RuntimeCWIReconciliationLedger{}); err != nil {
+		t.Fatalf("multi-observation parity valid batch failed: %v", err)
+	}
+	for i := range facts.EvidenceApplicabilityObservations {
+		if err := ValidateRuntimeEvidenceApplicabilityObservationSource(facts.EvidenceApplicabilityObservations[i], facts, receipts); err != nil {
+			t.Fatalf("standalone ValidateRuntimeEvidenceApplicabilityObservationSource[%d] failed: %v", i, err)
+		}
+	}
+
+	assertParityError := func(name string, f RuntimeFacts, recs []RuntimeOperationReceipt) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got := ValidateRuntimeEvidenceApplicabilityObservations(f, recs, 13, RuntimeCWIReconciliationLedger{})
+			var want error
+			for i := range f.EvidenceApplicabilityObservations {
+				if err := ValidateRuntimeEvidenceApplicabilityObservationSource(f.EvidenceApplicabilityObservations[i], f, recs); err != nil {
+					want = err
+					break
+				}
+			}
+			if want == nil || got == nil || got.Error() != want.Error() {
+				t.Fatalf("parity mismatch: transition=%v standalone=%v", got, want)
+			}
+		})
+	}
+
+	dupFact := facts
+	dupFact.Evidence.Accepted = append(append([]EvidenceFact(nil), facts.Evidence.Accepted...), f1)
+	assertParityError("duplicate_accepted_fact", dupFact, receipts)
+
+	dupReceipt := facts
+	assertParityError("duplicate_matching_receipt", dupReceipt, append(append([]RuntimeOperationReceipt(nil), receipts...), r1))
+
+	tamperedEvHash := facts
+	tamperedEvHash.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(facts.EvidenceApplicabilityObservations)
+	tamperedEvHash.EvidenceApplicabilityObservations[0].Request.SourceEvidenceHash = "tampered"
+	assertParityError("tampered_source_evidence_hash", tamperedEvHash, receipts)
+
+	tamperedRecHash := facts
+	tamperedRecHash.EvidenceApplicabilityObservations = CloneRuntimeEvidenceApplicabilityObservations(facts.EvidenceApplicabilityObservations)
+	tamperedRecHash.EvidenceApplicabilityObservations[0].Request.SourceReceiptHash = "tampered"
+	assertParityError("tampered_source_receipt_hash", tamperedRecHash, receipts)
+
+	tamperedPool := facts
+	tamperedPool.EvidenceApplicabilityDependencyPool = CloneRuntimeOwnerRevisionSetPool(facts.EvidenceApplicabilityDependencyPool)
+	tamperedPool.EvidenceApplicabilityDependencyPool[0].Digest = "tampered-digest"
+	if err := ValidateRuntimeEvidenceApplicabilityObservations(tamperedPool, receipts, 13, RuntimeCWIReconciliationLedger{}); err == nil {
+		t.Fatal("tampered pool digest passed validation")
+	}
+}

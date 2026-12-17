@@ -123,6 +123,16 @@ func validateShellExactNativeCheckArgs(request RuntimeCommandRequest, args []str
 }
 
 func prepareShellBehaviorObservation(request RuntimeCommandRequest, args []string, executionDirectories ...string) ([]string, string, error) {
+	return prepareShellBehaviorObservationWithMode(request, args, "atomic", executionDirectories...)
+}
+
+func prepareShellBehaviorObservationWithMode(request RuntimeCommandRequest, args []string, coverMode string, executionDirectories ...string) ([]string, string, error) {
+	if coverMode == "" {
+		coverMode = "atomic"
+	}
+	if coverMode != "atomic" && coverMode != "count" {
+		return nil, "", fmt.Errorf("workspace behavior observation does not support covermode %q", coverMode)
+	}
 	if !shellRequiresWorkspaceBehavior(request) {
 		return args, "", nil
 	}
@@ -149,7 +159,7 @@ func prepareShellBehaviorObservation(request RuntimeCommandRequest, args []strin
 	if err := file.Close(); err != nil {
 		return nil, "", err
 	}
-	instrumented := []string{args[0], "-coverpkg=" + coveragePackages, "-covermode=atomic", "-coverprofile=" + name}
+	instrumented := []string{args[0], "-coverpkg=" + coveragePackages, "-covermode=" + coverMode, "-coverprofile=" + name}
 	return append(instrumented, args[1:]...), name, nil
 }
 

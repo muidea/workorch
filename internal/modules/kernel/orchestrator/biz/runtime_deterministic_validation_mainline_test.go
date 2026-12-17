@@ -772,8 +772,8 @@ func TestB(t *testing.T) {
 	if validationLLMCalls.Load() != 0 {
 		t.Fatalf("expected 0 need_validation LLM calls across both initial and reopened runs, got %d", validationLLMCalls.Load())
 	}
-	if assessmentLLMCalls.Load() != 3 {
-		t.Fatalf("expected 3 independent need_assessment LLM calls (cwi-v1, cwi-edit, reopened cwi-v1), got %d", assessmentLLMCalls.Load())
+	if assessmentLLMCalls.Load() != 2 {
+		t.Fatalf("expected 2 need_assessment LLM calls (initial cwi-v1, cwi-edit) with 0 LLM call on reopened cwi-v1, got %d", assessmentLLMCalls.Load())
 	}
 
 	persisted, err := runs.GetByWorkspaceID(ctx, "ws-reopen", "run-reopen")
@@ -789,6 +789,15 @@ func TestB(t *testing.T) {
 	}
 	if reusedTargetCompiled != 1 {
 		t.Fatalf("expected 1 reused-target compiled proof batch on reopened generation, got %d (%+v)", reusedTargetCompiled, state.SemanticPlanning.CompiledProofBatches)
+	}
+	compiledAssessments := 0
+	for _, attempt := range state.CandidateAttempts {
+		if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledAssessment != nil {
+			compiledAssessments++
+		}
+	}
+	if compiledAssessments != 1 {
+		t.Fatalf("expected 1 accepted CompiledAssessment attempt on reopened regression cwi-v1, got %d", compiledAssessments)
 	}
 	validationReceipts := 0
 	for _, receipt := range state.OperationReceipts {

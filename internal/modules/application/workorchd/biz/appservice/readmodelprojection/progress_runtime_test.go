@@ -1,6 +1,7 @@
 package readmodelprojection
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
@@ -355,5 +356,54 @@ func TestApplyRuntimeProgressProjectsSemanticPlanningInsteadOfFailedWhileActiveA
 	applyRuntimeProgress(&progress, &failedRun)
 	if progress.Runtime.ConvergenceState != string(runtimecontract.ConvergenceStateFailed) {
 		t.Fatalf("expected terminal failed run to keep ConvergenceState=failed, got %q", progress.Runtime.ConvergenceState)
+	}
+}
+
+func TestApplyRuntimeProgressCountsTotalAndDeferredRevalidationCWIs(t *testing.T) {
+	progress := projectioncontract.TaskProgress{
+		WorkspaceID: "ws-1", RunID: "run-1", State: string(common.RunStateActive),
+	}
+	run := &runmodel.Run{
+		ID: "run-1", WorkspaceID: "ws-1", State: common.RunStateActive,
+		RuntimeState: &runtimecontract.RuntimeStateRecord{
+			StateRevision: 5,
+			Facts: runtimecontract.RuntimeFacts{
+				WorkspaceID: "ws-1", RunID: "run-1", DefinitionRevision: "def", EvidenceRevision: "ev-5",
+				Focus: runtimecontract.CoverageFocus{ID: "focus-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-2"}},
+				Coverage: []runtimecontract.RuntimeCoverageItemFact{
+					{
+						ID:                  "cwi-1",
+						State:               runtimecontract.RuntimeCoverageItemStateSatisfied,
+						CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled,
+					},
+					{
+						ID:                     "cwi-2",
+						State:                  runtimecontract.RuntimeCoverageItemStateOpen,
+						CWIConvergenceState:    runtimecontract.RuntimeCWIConvergenceStateReopened,
+						ReopenedByEvidenceRefs: []string{"obs-stale-1"},
+						ReopenLineage: []runtimecontract.RuntimeCWIReopenLineage{{
+							TriggerRef: "obs-stale-1",
+							Reason:     "stale",
+						}},
+					},
+					{
+						ID:                  "cwi-3",
+						State:               runtimecontract.RuntimeCoverageItemStateOpen,
+						CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateUnbound,
+					},
+				},
+			},
+			Decision: runtimecontract.RuntimeDecision{State: runtimecontract.ConvergenceStateNeedValidation},
+		},
+	}
+	applyRuntimeProgress(&progress, run)
+	if progress.Runtime == nil {
+		t.Fatal("expected runtime progress")
+	}
+	if progress.Runtime.SatisfiedCWICount != 1 || progress.Runtime.TotalCWICount != 3 || progress.Runtime.DeferredRevalidationCWICount != 1 {
+		t.Fatalf("unexpected CWI counts: %+v", progress.Runtime)
+	}
+	if !strings.Contains(progress.Summary, "satisfied CWI 1/3 | pending regression 1") {
+		t.Fatalf("summary missing regression clarity: %q", progress.Summary)
 	}
 }

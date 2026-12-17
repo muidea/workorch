@@ -385,7 +385,7 @@ owner 在合法事务中产生并持久化的业务裁决是其适用范围内�
 完整来源重放作为离线审计／回归能力保留。首次未接纳输入与尚未完成事务仍由所属 owner 完整验证，不以摘要/hash 自证。
 
 新事实或依赖变化由所属 owner 按受影响范围验证，形成具有明确因果和适用范围的新结果；历史结果保留当时语义，
-不因新事实重写。历史成立与当前适用性分别处理；当前 credit 失效、重开及 fresh 普通验证仍走原 SM-2/SM-3 路径。
+不因新事实重写。历史成立与当前适用性分别处理；当前 credit 失效、重开及 fresh 普通验证仍走原 SM-2/SM-3 路径。当前单一焦点处于在途修复事务时，SM-2/SM-4 可将非当前焦点 CWI 的跨 CWI `EvidenceApplicability` 核对隔离延迟至本焦点收敛或退出修复后统一执行，终态交付前仍严格要求全仓已结算 CWI 适用性完备；对于此前已结算、由已记录适用性/对账触发重开且无修复缺口与 `HistoricalBehavior` 交接的单一 `need_assessment` CWI，若 `CompileRuntimeAssessmentEvaluation` 独立证实当前 owner 验证与 owner facts 完整满足全部证明，SM-3 可经 `RuntimeInternalEventAssessmentCandidateCompiled`（`CompiledAssessment`）确定性编译满足候选，再由 SM-2 私有 CAS 结算（任何缺口、歧义或首次结算仍回退普通 LLM `need_assessment`）。
 SM-4 只恢复原事务或交付正式结果，SM-1 不恢复终态。原目标、权限预算、all-of、receipt/key/fence 与三 ACK 不变。
 历史原件损坏／错身份明确拒绝，不能通过新裁决掩盖；不新增缓存、已校验标志或独立 authority。
 

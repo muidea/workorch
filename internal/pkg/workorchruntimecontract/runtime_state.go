@@ -147,6 +147,10 @@ type RuntimeCandidateAttemptRecord struct {
 	// manifest lineage for a single-recipe need_validation candidate compiled
 	// without calling an LLM provider. When set, LogicalRequestID must be empty.
 	CompiledValidation *RuntimeCompiledValidationAttempt `json:",omitempty"`
+	// CompiledAssessment records deterministic code origin and pre-seal
+	// manifest lineage for a deferred regression need_assessment candidate
+	// compiled without calling an LLM provider. When set, LogicalRequestID must be empty.
+	CompiledAssessment *RuntimeCompiledAssessmentAttempt `json:",omitempty"`
 	State              RuntimeCandidateAttemptState
 	// Accepted attempts retain the exact immutable dispatch seal they produced.
 	// Pending/failed/invalidated attempts must not carry these fields.
@@ -230,6 +234,10 @@ func (r RuntimeCandidateAttemptRecord) Normalized() RuntimeCandidateAttemptRecor
 		value := r.CompiledValidation.Normalized()
 		r.CompiledValidation = &value
 	}
+	if r.CompiledAssessment != nil {
+		value := r.CompiledAssessment.Normalized()
+		r.CompiledAssessment = &value
+	}
 	r.State = RuntimeCandidateAttemptState(strings.TrimSpace(string(r.State)))
 	r.CandidateHash = strings.TrimSpace(r.CandidateHash)
 	r.DispatchID = strings.TrimSpace(r.DispatchID)
@@ -260,6 +268,10 @@ func (r RuntimeCandidateAttemptRecord) Clone() RuntimeCandidateAttemptRecord {
 	if r.CompiledValidation != nil {
 		value := r.CompiledValidation.Clone()
 		r.CompiledValidation = &value
+	}
+	if r.CompiledAssessment != nil {
+		value := r.CompiledAssessment.Clone()
+		r.CompiledAssessment = &value
 	}
 	r.AdmissionTargetAuthorizations = CloneRuntimeDispatchOperationTargetAuthorizations(r.AdmissionTargetAuthorizations)
 	r.AdmissionCoverageBindings = CloneCoverageEvidenceBindings(r.AdmissionCoverageBindings)
@@ -1159,6 +1171,9 @@ func validateRuntimeCandidateAttemptRecordsTransition(values []RuntimeCandidateA
 		if value.Attempt < 0 || value.Attempt > 1 || strings.TrimSpace(value.Transaction.AuthoritySnapshotID) == "" || strings.TrimSpace(value.StablePrefixHash) == "" || strings.TrimSpace(value.ManifestHash) == "" {
 			return fmt.Errorf("runtime candidate attempt requires sealed transaction, stable prefix, manifest and attempt 0 or 1")
 		}
+		if value.CompiledValidation != nil && value.CompiledAssessment != nil {
+			return fmt.Errorf("runtime candidate attempt cannot carry both compiled validation and compiled assessment")
+		}
 		if value.CompiledValidation != nil {
 			if value.Attempt != 0 || strings.TrimSpace(value.LogicalRequestID) != "" || value.Transaction.State != ConvergenceStateNeedValidation {
 				return fmt.Errorf("compiled runtime validation attempt requires attempt 0, empty request session and need_validation state")
@@ -1174,6 +1189,22 @@ func validateRuntimeCandidateAttemptRecordsTransition(values []RuntimeCandidateA
 			}
 			if value.State == RuntimeCandidateAttemptStateAccepted && value.CandidateHash != value.CompiledValidation.CandidateHash {
 				return fmt.Errorf("compiled runtime validation attempt accepted candidate hash mismatch")
+			}
+		} else if value.CompiledAssessment != nil {
+			if value.Attempt != 0 || strings.TrimSpace(value.LogicalRequestID) != "" || value.Transaction.State != ConvergenceStateNeedAssessment {
+				return fmt.Errorf("compiled runtime assessment attempt requires attempt 0, empty request session and need_assessment state")
+			}
+			if err := value.CompiledAssessment.Validate(); err != nil {
+				return fmt.Errorf("compiled runtime assessment attempt: %w", err)
+			}
+			if value.CompiledAssessment.ManifestHash != value.ManifestHash {
+				return fmt.Errorf("compiled runtime assessment attempt manifest hash mismatch")
+			}
+			if value.Proposal != nil && StableRuntimeCandidateHash(*value.Proposal) != value.CompiledAssessment.CandidateHash {
+				return fmt.Errorf("compiled runtime assessment attempt proposal hash mismatch")
+			}
+			if value.State == RuntimeCandidateAttemptStateAccepted && value.CandidateHash != value.CompiledAssessment.CandidateHash {
+				return fmt.Errorf("compiled runtime assessment attempt accepted candidate hash mismatch")
 			}
 		} else if strings.TrimSpace(value.LogicalRequestID) == "" {
 			return fmt.Errorf("runtime candidate attempt requires request session")

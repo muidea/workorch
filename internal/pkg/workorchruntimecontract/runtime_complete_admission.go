@@ -104,10 +104,13 @@ func EvaluateRuntimeCompleteAdmission(input RuntimeCompleteAdmissionInput) Runti
 		return completeAdmissionFailure(disposition, code, err)
 	}
 	contractID := StableAuthorityContractID(input.Facts.WorkspaceID, input.Facts.RunID, transaction)
+	compiledAttempt := input.Attempt.CompiledValidation != nil || input.Attempt.CompiledAssessment != nil
 	if input.Attempt.AuthorityContractID != contractID || !SameAuthorityContract(input.Attempt.Transaction, transaction) ||
 		input.Attempt.ManifestHash != input.Manifest.Hash ||
-		(input.Attempt.CompiledValidation == nil && strings.TrimSpace(input.Attempt.LogicalRequestID) == "") ||
+		(!compiledAttempt && strings.TrimSpace(input.Attempt.LogicalRequestID) == "") ||
 		(input.Attempt.CompiledValidation != nil && (strings.TrimSpace(input.Attempt.LogicalRequestID) != "" || input.Attempt.CompiledValidation.ManifestHash != input.Manifest.Hash)) ||
+		(input.Attempt.CompiledAssessment != nil && (strings.TrimSpace(input.Attempt.LogicalRequestID) != "" || input.Attempt.CompiledAssessment.ManifestHash != input.Manifest.Hash)) ||
+		(input.Attempt.CompiledValidation != nil && input.Attempt.CompiledAssessment != nil) ||
 		strings.TrimSpace(input.Attempt.StablePrefixHash) == "" || input.Attempt.Attempt < 0 || input.Attempt.Attempt > 1 {
 		return completeAdmissionFailure(RuntimeCompleteAdmissionStaleConflict, "candidate_attempt_identity_mismatch", fmt.Errorf("runtime candidate attempt does not match current authority"))
 	}

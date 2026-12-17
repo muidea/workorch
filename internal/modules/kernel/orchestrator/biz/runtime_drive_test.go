@@ -812,18 +812,21 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 	// original dispatches, rather than assuming every reopen executes all phases.
 	dispatchRequests := map[string]bool{}
 	bindingActions := map[string]bool{}
-	compiledValidationDispatches := 0
+	compiledDispatches := 0
 	for _, dispatch := range state.CompletedDispatches {
 		requestID := ""
 		compiled := false
 		for _, attempt := range state.CandidateAttempts {
 			if attempt.DispatchID == dispatch.ID && attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.Transaction == dispatch.Transaction {
-				if attempt.CompiledValidation != nil {
+				if attempt.CompiledValidation != nil && attempt.CompiledAssessment != nil {
+					t.Fatal("compiled dispatch cannot carry both compiled validation and compiled assessment")
+				}
+				if attempt.CompiledValidation != nil || attempt.CompiledAssessment != nil {
 					if attempt.LogicalRequestID != "" || compiled {
-						t.Fatal("compiled validation dispatch has non-empty request id or duplicate attempt")
+						t.Fatal("compiled dispatch has non-empty request id or duplicate attempt")
 					}
 					compiled = true
-					compiledValidationDispatches++
+					compiledDispatches++
 					requestID = "compiled:" + dispatch.ID
 					continue
 				}
@@ -850,7 +853,7 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 			t.Fatal("completed operations request has no ordinary proof phase")
 		}
 	}
-	wantProviderCalls := len(state.CompletedDispatches) - compiledValidationDispatches
+	wantProviderCalls := len(state.CompletedDispatches) - compiledDispatches
 	operationSessions := 0
 	for _, session := range state.CandidateRequestSessions {
 		if session.DocumentKind != runtimecontract.RuntimeProviderDocumentOperations {
@@ -866,8 +869,8 @@ func testRuntimeFileBackedFocusScopedTargets(t *testing.T, validationOnly map[co
 		}
 		operationSessions++
 	}
-	if compiledValidationDispatches == 0 || providerCalls != wantProviderCalls || operationSessions != providerCalls {
-		t.Fatalf("provider calls=%d sessions=%d compiledValidations=%d, want %d from original requirements and exact stale/reopen lineage", providerCalls, operationSessions, compiledValidationDispatches, wantProviderCalls)
+	if compiledDispatches == 0 || providerCalls != wantProviderCalls || operationSessions != providerCalls {
+		t.Fatalf("provider calls=%d sessions=%d compiledDispatches=%d, want %d from original requirements and exact stale/reopen lineage", providerCalls, operationSessions, compiledDispatches, wantProviderCalls)
 	}
 	if len(state.Facts.Focus.CoverageWorkItemIDs) != 1 || len(state.Facts.Resources.TargetSnapshots) != 1 {
 		t.Fatal("terminal current focus must retain one exact target snapshot")

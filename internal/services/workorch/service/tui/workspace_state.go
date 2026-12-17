@@ -1492,6 +1492,8 @@ func runtimeProgressEqual(a, b *projectioncontract.RuntimeProgress) bool {
 		a.LatestDurableEffectAt != b.LatestDurableEffectAt ||
 		a.DurableEffectCount != b.DurableEffectCount ||
 		a.SatisfiedCWICount != b.SatisfiedCWICount ||
+		a.TotalCWICount != b.TotalCWICount ||
+		a.DeferredRevalidationCWICount != b.DeferredRevalidationCWICount ||
 		a.ValidationFailureFingerprint != b.ValidationFailureFingerprint ||
 		a.ValidationFailureOccurrences != b.ValidationFailureOccurrences ||
 		a.EvidenceSequence != b.EvidenceSequence ||

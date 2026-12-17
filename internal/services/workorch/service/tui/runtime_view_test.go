@@ -59,11 +59,13 @@ func TestRuntimeAuditRefreshTracksValidationFailureDetails(t *testing.T) {
 func TestRuntimeProgressRefreshTracksEffectAndAcceptanceIndependently(t *testing.T) {
 	baseline := projectioncontract.RuntimeProgress{StateRevision: 10}
 	for name, mutate := range map[string]func(*projectioncontract.RuntimeProgress){
-		"accepted clock": func(p *projectioncontract.RuntimeProgress) { p.LatestAcceptedEvidenceAt = "accepted-at" },
-		"effect clock":   func(p *projectioncontract.RuntimeProgress) { p.LatestDurableEffectAt = "effect-at" },
-		"effect count":   func(p *projectioncontract.RuntimeProgress) { p.DurableEffectCount = 1 },
-		"acceptance":     func(p *projectioncontract.RuntimeProgress) { p.SatisfiedCWICount = 1 },
-		"repeat":         func(p *projectioncontract.RuntimeProgress) { p.ValidationFailureOccurrences = 2 },
+		"accepted clock":     func(p *projectioncontract.RuntimeProgress) { p.LatestAcceptedEvidenceAt = "accepted-at" },
+		"effect clock":       func(p *projectioncontract.RuntimeProgress) { p.LatestDurableEffectAt = "effect-at" },
+		"effect count":       func(p *projectioncontract.RuntimeProgress) { p.DurableEffectCount = 1 },
+		"acceptance":         func(p *projectioncontract.RuntimeProgress) { p.SatisfiedCWICount = 1 },
+		"total cwi":          func(p *projectioncontract.RuntimeProgress) { p.TotalCWICount = 5 },
+		"pending regression": func(p *projectioncontract.RuntimeProgress) { p.DeferredRevalidationCWICount = 2 },
+		"repeat":             func(p *projectioncontract.RuntimeProgress) { p.ValidationFailureOccurrences = 2 },
 		"run totals": func(p *projectioncontract.RuntimeProgress) {
 			p.RunEvidence = &projectioncontract.RuntimeEvidenceCounts{AcceptedValidation: 1}
 		},
@@ -87,6 +89,12 @@ func TestRuntimeProgressRefreshTracksEffectAndAcceptanceIndependently(t *testing
 	}, 180))
 	if !strings.Contains(progressText, "whole Run: durable effects 3 | satisfied CWI 1") || !strings.Contains(progressText, "whole Run: evidence accepted 4 rejected 1 | validation accepted 1 rejected 1") || !strings.Contains(progressText, "current focus:") || !strings.Contains(progressText, "same validation failure observed 3 times") {
 		t.Fatalf("rendered effect/acceptance/failure facts are incomplete: %s", progressText)
+	}
+	regressionText := stripANSI(renderRuntimeProgressCompact(&projectioncontract.RuntimeProgress{
+		DurableEffectCount: 3, SatisfiedCWICount: 1, TotalCWICount: 4, DeferredRevalidationCWICount: 2,
+	}, 180))
+	if !strings.Contains(regressionText, "whole Run: durable effects 3 | satisfied CWI 1/4 | pending regression 2") {
+		t.Fatalf("rendered regression CWI summary incomplete: %s", regressionText)
 	}
 }
 

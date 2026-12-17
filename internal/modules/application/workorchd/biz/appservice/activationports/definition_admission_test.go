@@ -89,7 +89,7 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 			}
 		}
 	}
-	if parsedRepair == nil || len(parsedRepair.Routes) != 16 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 10 {
+	if parsedRepair == nil || len(parsedRepair.Routes) != 17 || !parsedRepair.RequireFreshValidation || parsedRepair.MaxAttempts != 10 {
 		t.Fatalf("builtin software-dev repair convergence was not parsed into the admission candidate: %+v", parsedRepair)
 	}
 	addition, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticOutputInconclusive, runtimecontract.ValidationEvidenceTargetValidationOutput, "validation_workspace_behavior_unobserved")
@@ -142,6 +142,11 @@ func assertBuiltinSoftwareDevCandidateAndBootstrap(
 		t.Fatal("deliverable test hygiene reopen route missing during admission")
 	} else if reopen.ID != "deliverable-test-hygiene-to-implementation-work" || !reopen.ReopenImplementationWork || reopen.RequireInputAddition || reopen.RequireInputRepair || reopen.RequiresStructuredObservation() || reopen.RepairOwnerModuleID != runtimecontract.RuntimeModuleFile || reopen.RepairTargetPolicy != runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope || len(reopen.RepairOperationKinds) != 2 {
 		t.Fatalf("deliverable test hygiene reopen route invalid during admission: %+v", reopen)
+	}
+	if reopen, found := parsedRepair.RouteForTrigger(runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession, runtimecontract.ValidationDiagnosticOutputInconclusive, runtimecontract.ValidationEvidenceTargetValidationOutput, "validation_failure_deadline_exceeded"); !found {
+		t.Fatal("diagnostic deadline exceeded reopen route missing during admission")
+	} else if reopen.ID != "diagnostic-deadline-exceeded-to-implementation-work" || !reopen.ReopenImplementationWork || reopen.RequireInputAddition || reopen.RequireInputRepair || reopen.RequiresStructuredObservation() || reopen.RepairOwnerModuleID != runtimecontract.RuntimeModuleFile || reopen.RepairTargetPolicy != runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope || len(reopen.RepairOperationKinds) != 2 {
+		t.Fatalf("diagnostic deadline exceeded reopen route invalid during admission: %+v", reopen)
 	}
 	_, dependencyMisrouted := parsedRepair.RouteForTrigger(
 		runtimecontract.RuntimeModuleShell, runtimecontract.RuntimeBlockKindManagedValidationSession,

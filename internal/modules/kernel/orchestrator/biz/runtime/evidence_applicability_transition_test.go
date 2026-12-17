@@ -638,14 +638,154 @@ func TestEvidenceApplicabilityDeferredDuringImplementationWorkPurpose(t *testing
 		t.Fatal("candidateRequestSessionActionAllowed allowed terminal semantic request while cross-CWI applicability remained pending")
 	}
 
-	// RepairDirective and Failure also immediately restore applicability checks.
-	withRepair := aggregate.CloneRaw()
-	withRepair.Facts.RepairDirective = &runtimecontract.RuntimeRepairDirective{ID: "repair-restore", FocusID: withRepair.Facts.Focus.ID}
+	// RepairDirective clears ImplementationWork exemption while Focus Repair Isolation keeps other-CWI applicability deferred until repair clears or terminates.
+	withRepair := withTerminal.CloneRaw()
+	withRepair.Facts.RepairDirective = &runtimecontract.RuntimeRepairDirective{
+		ID:            "repair-restore",
+		FocusID:       withRepair.Facts.Focus.ID,
+		RequiredState: runtimecontract.ConvergenceStateNeedValidation,
+	}
 	if RuntimeImplementationWorkPurposePending(withRepair) {
 		t.Fatal("RepairDirective left RuntimeImplementationWorkPurposePending=true")
 	}
+	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withRepair); err != nil || required {
+		t.Fatalf("active RepairDirective should isolate other-CWI applicability: required=%t err=%v", required, err)
+	}
+	if _, pending, err := runtimeApplicabilityPrerequisiteDecision(runtimecontract.RuntimeDecision{Focus: withRepair.Facts.Focus}, withRepair.Facts, &withRepair, withRepair.CoverageProofLineage); err != nil || pending {
+		t.Fatalf("active RepairDirective should defer other-CWI applicability prerequisite: pending=%t err=%v", pending, err)
+	}
+	if err := candidateRequestSessionActionAllowed(withRepair, runtimecontract.RuntimeProviderDocumentSemanticPlan); err != nil {
+		t.Fatalf("candidateRequestSessionActionAllowed blocked active repair request for other-CWI applicability: %v", err)
+	}
+	// Clearing RepairDirective immediately restores cross-CWI applicability checks.
+	withRepair.Facts.RepairDirective = nil
 	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withRepair); err != nil || !required {
-		t.Fatalf("RepairDirective did not restore cross-CWI applicability check: required=%t err=%v", required, err)
+		t.Fatalf("clearing RepairDirective did not restore cross-CWI applicability check: required=%t err=%v", required, err)
+	}
+}
+
+func TestFocusRepairIsolationDefersOnlyOtherCWIs(t *testing.T) {
+	base, _ := applicabilityTransitionFixture(t)
+	focusCWI := common.CoverageWorkItemID("cwi-focus-repair")
+	focusSlice := "slice-focus-repair"
+	focusScope := "dodItem"
+	focusID := "focus-repair-item"
+	focusText := "focus repair criterion"
+	declarationRef := runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(focusScope, focusID)
+
+	priorFocus := base.Facts.Focus.Normalized()
+	base.Facts.CompletedFocuses = append(base.Facts.CompletedFocuses, priorFocus)
+	base.Facts.Coverage[0].State = runtimecontract.RuntimeCoverageItemStateSatisfied
+	base.Facts.Coverage[0].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateSettled
+	base.Facts.DefinitionSeed.CoverageItems = append(base.Facts.DefinitionSeed.CoverageItems, runtimecontract.RuntimeCoverageItem{
+		ID: focusCWI, SliceID: focusSlice, SourceScope: focusScope, SourceID: focusID, TargetText: focusText, Order: 2,
+	})
+	base.Facts.DefinitionSeed.Slices = append(base.Facts.DefinitionSeed.Slices, runtimecontract.RuntimeAcceptanceSlice{
+		ID: focusSlice, CoverageWorkItemIDs: []common.CoverageWorkItemID{focusCWI},
+	})
+	base.Facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(base.Facts.DefinitionSeed)
+	base.Facts.DefinitionFocuses = append(base.Facts.DefinitionFocuses, runtimecontract.RuntimeDefinitionFocus{
+		ID:                     "focus-repair-def",
+		SliceID:                focusSlice,
+		CoverageWorkItemIDs:    []common.CoverageWorkItemID{focusCWI},
+		AssessmentScope:        focusScope,
+		AssessmentID:           focusID,
+		AssessmentText:         focusText,
+		EvidenceDeclarationRef: declarationRef,
+		RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+	})
+	base.Facts.Focus = runtimecontract.CoverageFocus{
+		ID:                     "semantic-focus-repair",
+		SliceID:                focusSlice,
+		CoverageWorkItemIDs:    []common.CoverageWorkItemID{focusCWI},
+		AssessmentScope:        focusScope,
+		AssessmentID:           focusID,
+		AssessmentText:         focusText,
+		EvidenceDeclarationRef: declarationRef,
+		RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
+		AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+	}
+	base.Facts.Coverage = append(base.Facts.Coverage, runtimecontract.RuntimeCoverageItemFact{
+		ID:                  focusCWI,
+		SliceID:             focusSlice,
+		SourceScope:         focusScope,
+		SourceID:            focusID,
+		TargetText:          focusText,
+		State:               runtimecontract.RuntimeCoverageItemStateOpen,
+		CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateBound,
+		FocusID:             base.Facts.Focus.ID,
+	})
+	base.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+		SchemaVersion:      runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:              runtimecontract.RuntimeSemanticPlanningOrderRequestOpen,
+		DefinitionSeedHash: base.Facts.DefinitionSeed.Hash,
+	}
+
+	// RepairDirective on current focus defers other-CWI ("cwi-1") applicability.
+	withDirective := base.CloneRaw()
+	withDirective.Facts.RepairDirective = &runtimecontract.RuntimeRepairDirective{
+		ID:            "repair-dir-1",
+		FocusID:       withDirective.Facts.Focus.ID,
+		RequiredState: runtimecontract.ConvergenceStateNeedValidation,
+	}
+	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withDirective); err != nil || required {
+		t.Fatalf("expected other-CWI applicability deferred during RepairDirective, required=%t err=%v", required, err)
+	}
+	if _, pending, err := runtimeApplicabilityPrerequisiteDecision(runtimecontract.RuntimeDecision{Focus: withDirective.Facts.Focus}, withDirective.Facts, &withDirective, withDirective.CoverageProofLineage); err != nil || pending {
+		t.Fatalf("expected reducer applicability prerequisite deferred during RepairDirective, pending=%t err=%v", pending, err)
+	}
+
+	// Current-focus evidence MUST NOT be deferred even while RepairDirective is active on that focus.
+	sameFocusWithRepair, _ := applicabilityTransitionFixture(t)
+	sameFocusWithRepair.Facts.Coverage[0].State = runtimecontract.RuntimeCoverageItemStateOpen
+	sameFocusWithRepair.Facts.RepairDirective = &runtimecontract.RuntimeRepairDirective{
+		ID:            "repair-dir-self",
+		FocusID:       sameFocusWithRepair.Facts.Focus.ID,
+		RequiredState: runtimecontract.ConvergenceStateNeedValidation,
+	}
+	req, required, err := nextRuntimeEvidenceApplicabilityRequest(sameFocusWithRepair)
+	if err != nil || !required || req.SourceEvidenceID != sameFocusWithRepair.Facts.Evidence.Accepted[0].ID {
+		t.Fatalf("expected current-focus evidence NOT deferred during repair: required=%t req=%+v err=%v", required, req, err)
+	}
+	if err := candidateRequestSessionActionAllowed(sameFocusWithRepair, runtimecontract.RuntimeProviderDocumentOperations); err == nil {
+		t.Fatal("expected current-focus applicability to still block candidateRequestSessionActionAllowed during repair")
+	}
+
+	// FailureInputReview and targetless validation failures also isolate other-CWI applicability.
+	withInputReview := base.CloneRaw()
+	withInputReview.SemanticPlanning.FailureInputReview = &runtimecontract.RuntimeValidationFailureInputReview{
+		Feedback: runtimecontract.RuntimeSemanticExecutionFeedback{CoverageWorkItemID: focusCWI},
+	}
+	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withInputReview); err != nil || required {
+		t.Fatalf("expected other-CWI applicability deferred during FailureInputReview, required=%t err=%v", required, err)
+	}
+
+	withTargetlessFailure := base.CloneRaw()
+	withTargetlessFailure.Facts.Failure = &runtimecontract.FailureFact{
+		Class:                        runtimecontract.FailureClassExecutionRejected,
+		Code:                         "validation_failed",
+		Message:                      "failed",
+		ValidationFailureObservation: &runtimecontract.RuntimeValidationFailureObservation{FailureSignature: "sig-test"},
+	}
+	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withTargetlessFailure); err != nil || required {
+		t.Fatalf("expected other-CWI applicability deferred during targetless validation failure, required=%t err=%v", required, err)
+	}
+
+	// Determined failure restores applicability immediately (never hides terminal contract defects).
+	withDeterminedFailure := withDirective.CloneRaw()
+	withDeterminedFailure.Facts.Failure = &runtimecontract.FailureFact{
+		Class:   runtimecontract.FailureClassExecutionRejected,
+		Code:    runtimeValidationDiagnosticOutputUnavailable,
+		Message: "diagnostic output unavailable",
+	}
+	if _, required, err := nextRuntimeEvidenceApplicabilityRequest(withDeterminedFailure); err != nil || !required {
+		t.Fatalf("expected determined failure to restore cross-CWI applicability, required=%t err=%v", required, err)
+	}
+
+	// runtimeApplicabilityRevisionPending (focus advancement / terminal fence) never defers other-CWI applicability.
+	if !runtimeApplicabilityRevisionPending(withDirective.Facts, withDirective.CoverageProofLineage) {
+		t.Fatal("expected runtimeApplicabilityRevisionPending to stay strict even while RepairDirective is active")
 	}
 }
 

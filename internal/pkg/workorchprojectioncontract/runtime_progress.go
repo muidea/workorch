@@ -16,6 +16,8 @@ type RuntimeProgress struct {
 	LatestDurableEffectAt           string                                      `json:"latestDurableEffectAt,omitempty"`
 	DurableEffectCount              int                                         `json:"durableEffectCount"`
 	SatisfiedCWICount               int                                         `json:"satisfiedCwiCount"`
+	TotalCWICount                   int                                         `json:"totalCwiCount"`
+	DeferredRevalidationCWICount    int                                         `json:"deferredRevalidationCwiCount,omitempty"`
 	ValidationFailureFingerprint    string                                      `json:"validationFailureFingerprint,omitempty"`
 	ValidationFailureOccurrences    int                                         `json:"validationFailureOccurrences"`
 	StateRevision                   uint64                                      `json:"stateRevision,omitempty"`

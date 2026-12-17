@@ -128,6 +128,8 @@ func workspaceRuntimeProjectionChanged(previous, candidate readmodelcore.Workspa
 		left.ActiveDispatchID != right.ActiveDispatchID ||
 		left.DurableEffectCount != right.DurableEffectCount ||
 		left.SatisfiedCWICount != right.SatisfiedCWICount ||
+		left.TotalCWICount != right.TotalCWICount ||
+		left.DeferredRevalidationCWICount != right.DeferredRevalidationCWICount ||
 		left.PrerequisiteRefreshState != right.PrerequisiteRefreshState ||
 		left.FailureClass != right.FailureClass ||
 		left.FailureCode != right.FailureCode ||

@@ -103,6 +103,7 @@ func runtimeInternalTransitionContract(kind RuntimeInternalEventKind) (runtimeIn
 		RuntimeInternalEventSemanticSingletonOrderCompiled,
 		RuntimeInternalEventSemanticSingletonProofBatchCompiled,
 		RuntimeInternalEventValidationCandidateCompiled,
+		RuntimeInternalEventAssessmentCandidateCompiled,
 		RuntimeInternalEventSemanticPlanCorrectionRequired,
 		RuntimeInternalEventCandidateRequestEnsured,
 		RuntimeInternalEventCandidateRequestSubmitted,

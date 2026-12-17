@@ -107,9 +107,9 @@ func (m *Biz) requestAndSealRuntimeCandidate(
 	}
 	// The LLM owner renders and freezes C0-C5 in requestRuntimeCandidateDocument
 	// before the request-session CAS. Unambiguous single-recipe need_validation
-	// transactions compile deterministically through an SM-3 private transition
-	// instead of spending a provider request session. A persisted proposal
-	// bypasses both lanes.
+	// and clean deferred-regression need_assessment transactions compile
+	// deterministically through SM-3 private transitions instead of spending a
+	// provider request session. A persisted proposal bypasses both lanes.
 	candidate, proposalPersisted := runtimePendingCandidateProposal(aggregate, candidateAttempt)
 	if !proposalPersisted &&
 		candidateAttempt == 0 &&
@@ -130,6 +130,26 @@ func (m *Biz) requestAndSealRuntimeCandidate(
 				aggregate = compiledResult.Aggregate
 				candidate, proposalPersisted = runtimePendingCandidateProposal(aggregate, candidateAttempt)
 			}
+		}
+	}
+	if !proposalPersisted &&
+		candidateAttempt == 0 &&
+		aggregate.Decision.State == runtimecontract.ConvergenceStateNeedAssessment &&
+		!hasRuntimeOperationsRequestSessionForTransaction(aggregate, aggregate.Decision.AuthorityTransaction()) &&
+		runtime.CanCompileDeterministicAssessment(aggregate) {
+		compiledResult, compileErr := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{
+			Kind:  runtime.RuntimeInternalEventAssessmentCandidateCompiled,
+			Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID},
+			Transaction: &runtime.RuntimeInternalTransactionPayload{
+				StablePrefixHash: stablePrefixHash,
+			},
+		})
+		if compileErr != nil {
+			return runtime.RuntimeAggregate{}, compileErr
+		}
+		if compiledResult.Admission != nil && compiledResult.Admission.Admission.Accepted() {
+			aggregate = compiledResult.Aggregate
+			candidate, proposalPersisted = runtimePendingCandidateProposal(aggregate, candidateAttempt)
 		}
 	}
 	if !proposalPersisted {

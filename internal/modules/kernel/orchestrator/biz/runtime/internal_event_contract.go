@@ -71,6 +71,7 @@ func runtimeInternalFactPayloadClass(kind RuntimeInternalEventKind) (runtimeInte
 		RuntimeInternalEventProviderRequestTerminalCoordinated,
 		RuntimeInternalEventCandidateDocumentRejected,
 		RuntimeInternalEventValidationCandidateCompiled,
+		RuntimeInternalEventAssessmentCandidateCompiled,
 		RuntimeInternalEventCandidateProposalObserved,
 		RuntimeInternalEventCandidateConformanceObserved,
 		RuntimeInternalEventCandidateFeasibilityObserved,
@@ -172,7 +173,7 @@ func (event RuntimeInternalEvent) validateEnvelope() error {
 	if err := event.validateCandidateRequestSubmittedEnvelope(); err != nil {
 		return err
 	}
-	if event.Kind == RuntimeInternalEventValidationCandidateCompiled && strings.TrimSpace(event.Transaction.StablePrefixHash) == "" {
+	if (event.Kind == RuntimeInternalEventValidationCandidateCompiled || event.Kind == RuntimeInternalEventAssessmentCandidateCompiled) && strings.TrimSpace(event.Transaction.StablePrefixHash) == "" {
 		return fmt.Errorf("%w: runtime internal event %q requires stablePrefixHash", common.ErrInvalidArgument, event.Kind)
 	}
 	return nil
@@ -485,6 +486,7 @@ func runtimeInternalFactMetadata(kind RuntimeInternalEventKind) (eventcontract.M
 		RuntimeInternalEventProviderRequestTerminalCoordinated,
 		RuntimeInternalEventCandidateDocumentRejected,
 		RuntimeInternalEventValidationCandidateCompiled,
+		RuntimeInternalEventAssessmentCandidateCompiled,
 		RuntimeInternalEventCandidateProposalObserved,
 		RuntimeInternalEventCandidateConformanceObserved,
 		RuntimeInternalEventCandidateFeasibilityObserved,
@@ -549,6 +551,7 @@ func runtimeInternalFactMetadata(kind RuntimeInternalEventKind) (eventcontract.M
 		RuntimeInternalEventCandidateRequestStaleObserved,
 		RuntimeInternalEventCandidateDocumentRejected,
 		RuntimeInternalEventValidationCandidateCompiled,
+		RuntimeInternalEventAssessmentCandidateCompiled,
 		RuntimeInternalEventCandidateProposalObserved,
 		RuntimeInternalEventCandidateConformanceObserved,
 		RuntimeInternalEventCandidateFeasibilityObserved,

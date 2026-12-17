@@ -178,8 +178,7 @@ func applyRepairDirectiveAction(facts runtimecontract.RuntimeFacts, base runtime
 	}
 }
 
-func repairDirectiveEvidenceSatisfied(facts runtimecontract.RuntimeFacts, directive runtimecontract.RuntimeRepairDirective, proofLineages ...[]runtimecontract.RuntimeCoverageProofLineage) bool {
-	proofLineage := runtimeCoverageProofLineageArgument(proofLineages)
+func repairDirectiveRequiredEvidenceKinds(directive runtimecontract.RuntimeRepairDirective) (map[string]struct{}, bool) {
 	required := directive.RequiredEvidenceKinds
 	if len(required) == 0 {
 		switch directive.RequiredState {
@@ -188,42 +187,74 @@ func repairDirectiveEvidenceSatisfied(facts runtimecontract.RuntimeFacts, direct
 		case runtimecontract.ConvergenceStateNeedValidation:
 			required = []string{runtimecontract.EvidenceKindValidation}
 		default:
-			return false
+			return nil, false
 		}
 	}
-	accepted := map[string]struct{}{}
+	requiredSet := make(map[string]struct{}, len(required))
+	for _, kind := range required {
+		requiredSet[strings.TrimSpace(kind)] = struct{}{}
+	}
+	return requiredSet, len(requiredSet) > 0
+}
+
+func repairDirectiveEvidenceMatchesPreconditions(
+	evidence runtimecontract.EvidenceFact,
+	required map[string]struct{},
+	baseline string,
+	directive runtimecontract.RuntimeRepairDirective,
+) bool {
+	kind := strings.TrimSpace(evidence.Kind)
+	if _, ok := required[kind]; !ok {
+		return false
+	}
+	if len(evidence.CoverageWorkItemIDs) == 0 {
+		return false
+	}
+	// A directive is a same-focus repair continuation. Evidence admitted
+	// before its persisted barrier is audit lineage, never proof that the
+	// newly selected repair action completed. In particular, the mandatory
+	// validation following an accepted repair state-change must be fresh.
+	if baseline != "" && !runtimecontract.EvidenceRevisionAfter(evidence.Revision, baseline) {
+		return false
+	}
+	if evidence.Kind == runtimecontract.EvidenceKindStateChange && len(directive.TargetRefs) > 0 && !runtimeTargetRefsIntersect(directive.TargetRefs, evidence.TargetRefs) {
+		return false
+	}
+	return true
+}
+
+func repairDirectiveEvidenceSatisfied(facts runtimecontract.RuntimeFacts, directive runtimecontract.RuntimeRepairDirective, proofLineages ...[]runtimecontract.RuntimeCoverageProofLineage) bool {
+	proofLineage := runtimeCoverageProofLineageArgument(proofLineages)
+	requiredSet, ok := repairDirectiveRequiredEvidenceKinds(directive)
+	if !ok {
+		return false
+	}
+	accepted := make(map[string]struct{}, len(requiredSet))
 	baseline := strings.TrimSpace(directive.SupersedesEvidenceRevision)
 	for _, evidence := range facts.Evidence.Accepted {
+		kind := strings.TrimSpace(evidence.Kind)
+		if _, already := accepted[kind]; already {
+			continue
+		}
+		if !repairDirectiveEvidenceMatchesPreconditions(evidence, requiredSet, baseline, directive) {
+			continue
+		}
 		if !runtimecontract.RuntimeEvidenceHasProofApplicabilitySince(evidence, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision) {
 			continue
 		}
-		if len(evidence.CoverageWorkItemIDs) == 0 {
-			continue
-		} else if len(directive.CoverageWorkItemIDs) != 0 {
+		if len(directive.CoverageWorkItemIDs) != 0 {
 			if !runtimeEvidenceAppliesToCoverageIDsWithLineage(facts, evidence, directive.CoverageWorkItemIDs, proofLineage) {
 				continue
 			}
 		} else if !runtimeEvidenceAppliesToCurrentCoverageWithLineage(facts, evidence, proofLineage) {
 			continue
 		}
-		// A directive is a same-focus repair continuation. Evidence admitted
-		// before its persisted barrier is audit lineage, never proof that the
-		// newly selected repair action completed. In particular, the mandatory
-		// validation following an accepted repair state-change must be fresh.
-		if baseline != "" && !runtimecontract.EvidenceRevisionAfter(evidence.Revision, baseline) {
-			continue
-		}
-		if evidence.Kind == runtimecontract.EvidenceKindStateChange && len(directive.TargetRefs) > 0 && !runtimeTargetRefsIntersect(directive.TargetRefs, evidence.TargetRefs) {
-			continue
-		}
-		accepted[strings.TrimSpace(evidence.Kind)] = struct{}{}
-	}
-	for _, kind := range required {
-		if _, ok := accepted[strings.TrimSpace(kind)]; !ok {
-			return false
+		accepted[kind] = struct{}{}
+		if len(accepted) == len(requiredSet) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func buildRepairDirective(facts runtimecontract.RuntimeFacts, decision runtimecontract.RuntimeDecision) runtimecontract.RuntimeRepairDirective {

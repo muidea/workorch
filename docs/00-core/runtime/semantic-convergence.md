@@ -620,6 +620,6 @@ terminal_proof 仅请求原 all-of 独立验证，可保留已知缺项并暴露
 
 新增历史结果必须闭合实际前像的原 active dispatch；旧结果及行为来源 dispatch 不可删改，不允许以协调重算 hash 替换。
 同一 assessment 的 coverage、owner-fact-only 分流和 adjudication 统一消费提交时单次 typed evaluation；
-完整 proof、verification policy、独立来源与 lineage 是同一合取，不能以去重为由少判其中任何一项。
+完整 proof、verification policy、独立来源与 lineage 是同一合取，不能以去重为由少判其中任何一项。其中对于在途焦点修复窗口，非当前焦点的跨 CWI `EvidenceApplicability` 读取与前置阻断在焦点收敛或退出修复前暂缓（当前焦点自身适用性与不变量保持严格有效，全前沿适用性仍在结算/终态前完整核对）；对于曾结算后因记录适用性触发重开、无修复缺口与 `HistoricalBehavior` 交接的单一 CWI，SM-3 `RuntimeInternalEventAssessmentCandidateCompiled`（`CompiledAssessment`）必须消费同一 `CompileRuntimeAssessmentEvaluation` 单次判定并由 SM-2 私有 CAS 结算，不改变初次结算或失败路径的独立 LLM 评估要求。
 evaluation 不持久化、不跨请求或重启缓存；SM-2 决定 credit/迁移，SM-3 保持原 dispatch，SM-4 消费恢复结果，
 SM-1、权限预算与三 ACK 保持原职责。完整旧重放仅为显式离线审计和回归。

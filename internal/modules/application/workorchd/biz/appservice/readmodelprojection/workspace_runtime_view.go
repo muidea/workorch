@@ -116,7 +116,14 @@ func runtimeProgressSummary(runtime *projectioncontract.RuntimeProgress) string 
 	}
 	parts = append(parts, fmt.Sprintf("dispatch %d", runtime.CompletedDispatchCount))
 	parts = append(parts, fmt.Sprintf("attempts %d", runtime.CandidateAttemptCount))
-	parts = append(parts, fmt.Sprintf("whole Run: durable effects %d | satisfied CWI %d", runtime.DurableEffectCount, runtime.SatisfiedCWICount))
+	cwiText := fmt.Sprintf("whole Run: durable effects %d | satisfied CWI %d", runtime.DurableEffectCount, runtime.SatisfiedCWICount)
+	if runtime.TotalCWICount > 0 {
+		cwiText += fmt.Sprintf("/%d", runtime.TotalCWICount)
+	}
+	if runtime.DeferredRevalidationCWICount > 0 {
+		cwiText += fmt.Sprintf(" | pending regression %d", runtime.DeferredRevalidationCWICount)
+	}
+	parts = append(parts, cwiText)
 	if work := runtime.ImplementationWork; work != nil {
 		parts = append(parts, fmt.Sprintf("implementation: rounds completed %d/%d | Runtime receipts %d | unknown executions %d | semantic generations %d (archived segments %d); work is not validation credit", work.CompletedRounds, work.ReservedRounds, work.CommittedReceipts, work.UnknownExecutions, work.SemanticGenerations, work.ArchivedSegments))
 	}
