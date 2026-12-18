@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,9 +16,11 @@ import (
 
 // A Run can still be active after SM-2 sealed its terminal and before SM-4
 // finished delivery. Restart must close that exact terminal, not request a
-// competing administrative terminal. Its bounded retry authority is the Run
-// owner's already claimed replacement generation, including after automatic
-// terminal delivery entered intervention. Neither ledger is reset here.
+// competing administrative terminal, unless the unsealed completed terminal is
+// deterministically blocked on SM-4 snapshot proof validation. Its bounded
+// retry authority is the Run owner's already claimed replacement generation,
+// including after automatic terminal delivery entered intervention. Neither ledger
+// is reset here.
 func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestratorevents.RequestRuntimeTerminationCommand, result magicevent.Result) bool {
 	aggregate, err := m.runtimeController.Load(ctx, cmd.WorkspaceID, cmd.RunID)
 	if err != nil {
@@ -40,14 +43,22 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 	if !terminal || aggregate.Termination != nil {
 		return false
 	}
+	handled, fallback := m.attemptRestartTerminalPredecessorDelivery(ctx, cmd, result, aggregate)
+	if fallback {
+		return false
+	}
+	return handled
+}
+
+func (m *Biz) attemptRestartTerminalPredecessorDelivery(ctx context.Context, cmd orchestratorevents.RequestRuntimeTerminationCommand, result magicevent.Result, aggregate runtime.RuntimeAggregate) (bool, bool) {
 	request, err := terminalDeliveryRequest(aggregate)
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, false
 	}
 	if runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
 		m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, aggregate)
-		return true
+		return true, false
 	}
 	key := runtimeDriveKey(cmd.WorkspaceID, cmd.RunID)
 	token, acquired := m.beginRuntimeDriveWithToken(key)
@@ -56,7 +67,7 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		current, loadErr := m.runtimeController.Load(settlementCtx, cmd.WorkspaceID, cmd.RunID)
 		if loadErr == nil && runtimeTerminalDeliveryFullyAcknowledged(current) {
 			m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, current)
-			return true
+			return true, false
 		}
 		stateRevision := aggregate.StateRevision
 		if loadErr == nil && current.StateRevision > stateRevision {
@@ -70,7 +81,7 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 				StateRevision:                 stateRevision,
 			}, nil)
 		}
-		return true
+		return true, false
 	}
 	gate, _ := m.currentRuntimeDriveGate(key)
 	settlementCtx := m.orchestratorBackgroundContext(ctx, cmd.WorkspaceID)
@@ -94,16 +105,16 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		req, reqErr := terminalDeliveryRequest(aggregate)
 		if reqErr != nil {
 			setOrchestratorAck(result, reqErr)
-			return true
+			return true, false
 		}
 		m.setRuntimeTerminationResult(result, req.TerminalDeliveryID, aggregate)
-		return true
+		return true, false
 	}
 	if err == nil && aggregate.Termination == nil && runtimeTerminalDeliveryReady(aggregate) && aggregate.DriveLease != nil {
 		req, reqErr := terminalDeliveryRequest(aggregate)
 		if reqErr != nil {
 			setOrchestratorAck(result, reqErr)
-			return true
+			return true, false
 		}
 		if result != nil {
 			result.Set(orchestratorevents.RequestRuntimeTerminationResult{
@@ -113,7 +124,7 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 				StateRevision:                 aggregate.StateRevision,
 			}, nil)
 		}
-		return true
+		return true, false
 	}
 	if err == nil && (aggregate.DriveLease != nil || !runtimeTerminalDeliveryReady(aggregate) || aggregate.Termination != nil) {
 		err = fmt.Errorf("%w: original terminal is not available for replacement delivery", common.ErrConflict)
@@ -122,8 +133,18 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 		err = m.deliverRuntimeTerminal(ctx, aggregate)
 	}
 	if err != nil {
+		var proofUnsatisfied *runtimeTerminalProofUnsatisfiedError
+		if errors.As(err, &proofUnsatisfied) &&
+			aggregate.Decision.State == runtimecontract.ConvergenceStateComplete &&
+			aggregate.TerminalMaterialSeal == nil &&
+			len(aggregate.DeliveryAcknowledgements) == 0 &&
+			aggregate.Termination == nil {
+			// Fall back to explicit administrative supersession under the same
+			// operator restart command (recording SupersedesUnsealedConvergence=true).
+			return false, true
+		}
 		setOrchestratorAck(result, err)
-		return true
+		return true, false
 	}
 	completed, err := m.runtimeController.Load(ctx, cmd.WorkspaceID, cmd.RunID)
 	if err == nil && !runtimeTerminalDeliveryFullyAcknowledged(completed) {
@@ -131,15 +152,15 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 	}
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, false
 	}
 	request, err = terminalDeliveryRequest(completed)
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, false
 	}
 	m.setRuntimeTerminationResult(result, request.TerminalDeliveryID, completed)
-	return true
+	return true, false
 }
 
 func validateRestartTerminalDeliveryCommand(cmd orchestratorevents.RequestRuntimeTerminationCommand, observed *runmodel.Run) error {

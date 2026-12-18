@@ -774,11 +774,18 @@ func TestRuntimeOperationFeasibilityEnforcesGitWriteAddTargetBinding(t *testing.
 		t.Fatalf("add with broad '.' pathspec failure = %+v, want git_operation_target_binding_invalid broad pathspec", failure)
 	}
 	if failure := probe(runtimecontract.RuntimeOperation{
-		ID: "add-selector", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		ID: "add-incomplete", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
 		TargetRefs: []string{gitWorkspaceRepositorySelector},
 		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"a.go"}}},
+	}); failure == nil || failure.Code != "git_stage_changes_incomplete" || !strings.Contains(failure.Message, "b.go") {
+		t.Fatalf("add with incomplete pathspec failure = %+v, want git_stage_changes_incomplete mentioning b.go", failure)
+	}
+	if failure := probe(runtimecontract.RuntimeOperation{
+		ID: "add-selector", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"a.go", "b.go"}}},
 	}); failure != nil {
-		t.Fatalf("add with workspace-repository targetRefs and explicit pathspec failed feasibility: %+v", failure)
+		t.Fatalf("add with workspace-repository targetRefs and complete pathspecs failed feasibility: %+v", failure)
 	}
 	// Init is only admissible on an uninitialized workspace deliverable directory.
 	initWorkspace := t.TempDir()

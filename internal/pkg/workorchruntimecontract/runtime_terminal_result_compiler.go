@@ -476,15 +476,21 @@ func (a *runtimeCloseoutAccumulator) applyTerminalFailure(closeout *RuntimeResul
 	} else if len(closeout.Gaps) != 0 {
 		a.applyGapFailure(closeout, closeout.Gaps[0])
 	}
-	if closeout.FailureCode == "" && source.Decision.Terminal != nil {
-		closeout.FailureCode = strings.TrimSpace(source.Decision.Terminal.Code)
-	}
-	if source.Decision.Terminal != nil && source.Decision.Terminal.OriginalDiagnostic != nil {
-		closeout.OriginalDiagnostic = source.Decision.Terminal.OriginalDiagnostic.CloneOriginal()
-		for _, ref := range closeout.OriginalDiagnostic.TargetRefs {
-			a.targets[ref] = struct{}{}
+	if source.Termination != nil && source.Termination.SupersedesUnsealedConvergence {
+		if closeout.FailureCode == "" {
+			closeout.FailureCode = strings.TrimSpace(string(source.Termination.Kind))
 		}
-		closeout.TargetRefs = runtimeTerminalStringsFromSet(a.targets)
+	} else {
+		if closeout.FailureCode == "" && source.Decision.Terminal != nil {
+			closeout.FailureCode = strings.TrimSpace(source.Decision.Terminal.Code)
+		}
+		if source.Decision.Terminal != nil && source.Decision.Terminal.OriginalDiagnostic != nil {
+			closeout.OriginalDiagnostic = source.Decision.Terminal.OriginalDiagnostic.CloneOriginal()
+			for _, ref := range closeout.OriginalDiagnostic.TargetRefs {
+				a.targets[ref] = struct{}{}
+			}
+			closeout.TargetRefs = runtimeTerminalStringsFromSet(a.targets)
+		}
 	}
 	if closeout.FailureSignature == "" && source.Facts.Repair.LastCycleID != "" {
 		closeout.FailureSignature = source.Facts.Repair.LastCycleID

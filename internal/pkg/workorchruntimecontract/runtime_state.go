@@ -1054,7 +1054,10 @@ func ValidateRuntimeStateTerminalDeliveryLedger(
 ) error {
 	convergenceTerminal := isTerminalRuntimeDecision(decision)
 	if convergenceTerminal && termination != nil {
-		return fmt.Errorf("runtime state cannot carry both convergence and administrative terminals")
+		normalizedTermination := termination.Normalized()
+		if !normalizedTermination.SupersedesUnsealedConvergence || decision.State != ConvergenceStateComplete {
+			return fmt.Errorf("runtime state cannot carry both convergence and administrative terminals")
+		}
 	}
 	terminal := convergenceTerminal || termination != nil
 	normalizedRecovery := recovery.Normalized()
@@ -1072,7 +1075,7 @@ func ValidateRuntimeStateTerminalDeliveryLedger(
 		}
 		return nil
 	}
-	if convergenceTerminal && (retiredLeasePresent || normalizedRecovery.RetiredTerminalDeliveryLeaseRecoveryRequestID != "") {
+	if termination == nil && convergenceTerminal && (retiredLeasePresent || normalizedRecovery.RetiredTerminalDeliveryLeaseRecoveryRequestID != "") {
 		return fmt.Errorf("convergence terminal cannot retain an administrative terminal lease handoff")
 	}
 	outcome, terminalOutcome, err := DeriveRuntimeTerminalOutcome(decision, termination)

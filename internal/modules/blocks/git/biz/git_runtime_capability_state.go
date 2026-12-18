@@ -5,7 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
+	"io/fs"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -29,11 +30,23 @@ func (a *RuntimeAdapter) CapabilityState(ctx context.Context, requirementID, sub
 	disposition := runtimecontract.RuntimeCapabilityStateReady
 	initialized := err == nil
 	unstaged, staged := false, false
+	var pendingTargetRefs []string
 	if initialized {
 		if status.Truncated {
 			return runtimecontract.RuntimeCapabilityStateSnapshot{}, fmt.Errorf("%w: Git repository state exceeds the bounded owner observation", common.ErrConflict)
 		}
 		unstaged, staged = gitStatusStateFlags(status.ChangedFiles)
+		rawStatus, statusErr := a.completeTerminalSnapshotStatus(ctx, status.RepoRoot)
+		if statusErr != nil {
+			return runtimecontract.RuntimeCapabilityStateSnapshot{}, fmt.Errorf("%w: Git pending targets unavailable: %v", common.ErrConflict, statusErr)
+		}
+		pendingTargetRefs, statusErr = gitPorcelainV1ZPendingTargets(rawStatus)
+		if statusErr != nil {
+			return runtimecontract.RuntimeCapabilityStateSnapshot{}, fmt.Errorf("%w: Git pending targets invalid: %v", common.ErrConflict, statusErr)
+		}
+		if len(pendingTargetRefs) > 0 {
+			unstaged = true
+		}
 		if unstaged {
 			sequence = append(sequence, runtimecontract.RuntimeRequiredOperationVariant{RequirementID: "stage-changes", Kind: gitcommon.StepKindWrite, VariantID: gitcommon.OperationAdd})
 		}
@@ -45,16 +58,11 @@ func (a *RuntimeAdapter) CapabilityState(ctx context.Context, requirementID, sub
 			sequence = append(sequence, runtimecontract.RuntimeRequiredOperationVariant{RequirementID: "create-commit", Kind: gitcommon.StepKindWrite, VariantID: gitcommon.OperationCommit, DependsOnRequirementIDs: dependsOn})
 		}
 	} else if status.ErrorCode == gitcommon.ErrorNotGitRepository {
-		entries, readErr := os.ReadDir(deliverable)
-		if readErr != nil {
-			return runtimecontract.RuntimeCapabilityStateSnapshot{}, readErr
+		pendingTargetRefs, err = gitDeliverablePendingTargets(deliverable)
+		if err != nil {
+			return runtimecontract.RuntimeCapabilityStateSnapshot{}, err
 		}
-		for _, entry := range entries {
-			if entry.Name() != ".git" {
-				unstaged = true
-				break
-			}
-		}
+		unstaged = len(pendingTargetRefs) > 0
 		if unstaged {
 			sequence = []runtimecontract.RuntimeRequiredOperationVariant{
 				{RequirementID: "repo-init", Kind: gitcommon.StepKindWrite, VariantID: gitcommon.OperationInit},
@@ -68,17 +76,104 @@ func (a *RuntimeAdapter) CapabilityState(ctx context.Context, requirementID, sub
 	if len(sequence) > 0 {
 		disposition = runtimecontract.RuntimeCapabilityStateSequenceRequired
 	}
-	revision := gitRepositoryStateRevision(status, initialized, unstaged, staged)
+	revision := gitRepositoryStateRevision(status, initialized, unstaged, staged, pendingTargetRefs)
 	hash := sha256.Sum256([]byte(revision))
 	snapshot := runtimecontract.RuntimeCapabilityStateSnapshot{
 		RequirementID: requirementID, AcquisitionKey: "capability-state/" + requirementID,
 		OwnerModuleID: gitcommon.ModuleID, CapabilityStateKind: "repository_state", SubjectRef: subjectRef,
 		ObservedRevision: revision, ContentHash: hex.EncodeToString(hash[:]), Disposition: disposition,
-		RequiredOperationSequence: sequence, QueryReceiptRef: "capability-state-receipt/" + requirementID,
-		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		RequiredOperationSequence: sequence, PendingTargetRefs: pendingTargetRefs,
+		QueryReceiptRef: "capability-state-receipt/" + requirementID,
+		ObservedAt:      time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	snapshot.SnapshotID = runtimecontract.StableRuntimeCapabilityStateSnapshotID(snapshot)
 	return snapshot, nil
+}
+
+// gitPorcelainV1ZPendingTargets extracts bounded workspace-relative paths with
+// unstaged working-tree changes or untracked status from NUL-delimited `git status --porcelain=v1 -z`.
+func gitPorcelainV1ZPendingTargets(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	tokens := strings.Split(raw, "\x00")
+	seen := make(map[string]struct{})
+	ret := make([]string, 0)
+	for i := 0; i < len(tokens); i++ {
+		entry := tokens[i]
+		if entry == "" {
+			continue
+		}
+		if len(entry) < 4 || entry[2] != ' ' {
+			return nil, fmt.Errorf("malformed git status entry %q", entry)
+		}
+		x, y := entry[0], entry[1]
+		path := filepath.ToSlash(strings.TrimSpace(entry[3:]))
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			// Consume the second NUL-delimited original path for rename/copy entries.
+			i++
+		}
+		if (x == '?' && y == '?') || y != ' ' {
+			if path == "" {
+				continue
+			}
+			if _, exists := seen[path]; exists {
+				continue
+			}
+			seen[path] = struct{}{}
+			ret = append(ret, path)
+			if len(ret) > gitSnapshotMaxObjects {
+				return nil, fmt.Errorf("%w: Git pending targets exceed bounded limit %d", common.ErrConflict, gitSnapshotMaxObjects)
+			}
+		}
+	}
+	sort.Strings(ret)
+	if len(ret) == 0 {
+		return nil, nil
+	}
+	return ret, nil
+}
+
+func gitDeliverablePendingTargets(deliverable string) ([]string, error) {
+	seen := make(map[string]struct{})
+	ret := make([]string, 0)
+	err := filepath.WalkDir(deliverable, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(deliverable, path)
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		parts := strings.Split(slash, "/")
+		if len(parts) > gitSnapshotMaxDepth {
+			return fmt.Errorf("%w: Git pending target depth exceeds %d", common.ErrConflict, gitSnapshotMaxDepth)
+		}
+		if _, exists := seen[slash]; exists {
+			return nil
+		}
+		seen[slash] = struct{}{}
+		ret = append(ret, slash)
+		if len(ret) > gitSnapshotMaxObjects {
+			return fmt.Errorf("%w: Git pending targets exceed bounded limit %d", common.ErrConflict, gitSnapshotMaxObjects)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(ret)
+	if len(ret) == 0 {
+		return nil, nil
+	}
+	return ret, nil
 }
 
 func gitStatusStateFlags(changes []GitFileChange) (unstaged, staged bool) {
@@ -97,7 +192,7 @@ const (
 // gitRepositoryStateRevision binds Git authority to the complete bounded
 // porcelain observation instead of only HEAD plus dirty booleans. File-owner
 // workspace-tree freshness remains a separate exact dependency.
-func gitRepositoryStateRevision(status RuntimeOperationResult, initialized, unstaged, staged bool) string {
+func gitRepositoryStateRevision(status RuntimeOperationResult, initialized, unstaged, staged bool, pendingTargetRefs ...[]string) string {
 	rows := make([]string, 0, len(status.ChangedFiles))
 	for _, change := range status.ChangedFiles {
 		rows = append(rows, strings.Join([]string{
@@ -117,6 +212,11 @@ func gitRepositoryStateRevision(status RuntimeOperationResult, initialized, unst
 	}
 	for _, row := range rows {
 		_, _ = fmt.Fprintf(h, "%d:%s|", len(row), row)
+	}
+	if len(pendingTargetRefs) > 0 {
+		for _, target := range pendingTargetRefs[0] {
+			_, _ = fmt.Fprintf(h, "pending:%d:%s|", len(target), target)
+		}
 	}
 	prefix := gitAbsentRevisionPrefix
 	if initialized {

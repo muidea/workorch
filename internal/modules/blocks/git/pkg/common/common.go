@@ -22,14 +22,15 @@ const (
 )
 
 const (
-	ErrorInvalidRequest   = "invalid_request"
-	ErrorOperationDenied  = "operation_denied"
-	ErrorPathRejected     = "path_rejected"
-	ErrorNotGitRepository = "not_git_repository"
-	ErrorBareRepository   = "bare_repository"
-	ErrorHeadMismatch     = "head_mismatch"
-	ErrorIdentityMissing  = "identity_missing"
-	ErrorNoStagedChanges  = "no_staged_changes"
-	ErrorTimeout          = "timeout"
-	ErrorGitCommandFailed = "git_command_failed"
+	ErrorInvalidRequest    = "invalid_request"
+	ErrorOperationDenied   = "operation_denied"
+	ErrorPathRejected      = "path_rejected"
+	ErrorNotGitRepository  = "not_git_repository"
+	ErrorBareRepository    = "bare_repository"
+	ErrorHeadMismatch      = "head_mismatch"
+	ErrorIdentityMissing   = "identity_missing"
+	ErrorNoStagedChanges   = "no_staged_changes"
+	ErrorWorkspaceNotClean = "git_workspace_not_clean_for_commit"
+	ErrorTimeout           = "timeout"
+	ErrorGitCommandFailed  = "git_command_failed"
 )

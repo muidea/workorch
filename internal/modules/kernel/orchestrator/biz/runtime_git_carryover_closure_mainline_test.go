@@ -231,19 +231,42 @@ func assertAndBuildGitWriteWireResponse(t *testing.T, command llmevents.RequestR
 		t.Errorf("expected DecodeRuntimeCandidatePayloadWithManifest to reject git/write add without targetRefs")
 		return llmevents.RequestRuntimeCandidateResult{}
 	}
-	rawPayload := `{"operations":[
-		{"requiredOperationRef":"repo-init"},
-		{"requiredOperationRef":"stage-changes","targetRefs":["subject.go","go.mod"],"parameters":[{"name":"pathspecs","stringList":["subject.go","go.mod"]}]},
-		{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"snapshot delivered workspace artifacts"}]}
-	]}`
-	if _, decErr := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(command.CandidateManifest, []byte(rawPayload)); decErr != nil {
+	var pendingPaths []string
+	for _, cs := range command.CandidateContext.Resources.CapabilityStates {
+		if cs.OwnerModuleID == runtimecontract.RuntimeModuleGit {
+			pendingPaths = append(pendingPaths, cs.PendingTargetRefs...)
+		}
+	}
+	if len(pendingPaths) == 0 {
+		t.Errorf("expected PendingTargetRefs on Git CapabilityState in candidate context")
+		return llmevents.RequestRuntimeCandidateResult{}
+	}
+	rawPayload, err := json.Marshal(map[string]any{
+		"operations": []any{
+			map[string]any{"requiredOperationRef": "repo-init"},
+			map[string]any{
+				"requiredOperationRef": "stage-changes",
+				"targetRefs":           []string{"workspace-repository"},
+				"parameters":           []any{map[string]any{"name": "pathspecs", "stringList": pendingPaths}},
+			},
+			map[string]any{
+				"requiredOperationRef": "create-commit",
+				"parameters":           []any{map[string]any{"name": "message", "string": "snapshot delivered workspace artifacts"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Errorf("Marshal git candidate payload: %v", err)
+		return llmevents.RequestRuntimeCandidateResult{}
+	}
+	if _, decErr := runtimecontract.DecodeRuntimeCandidatePayloadWithManifest(command.CandidateManifest, rawPayload); decErr != nil {
 		t.Errorf("DecodeRuntimeCandidatePayloadWithManifest: %v", decErr)
 		return llmevents.RequestRuntimeCandidateResult{}
 	}
 	return runtimeProviderResultWithAuditForTest(command, llmevents.RequestRuntimeCandidateResult{
 		Transaction: command.Transaction, DocumentKind: command.DocumentKind, RequestIdentity: command.RequestIdentity,
 		ExpectedDocumentHash: runtimeExpectedDocumentHash(command.ExpectedDocument),
-		DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, []byte(rawPayload)),
+		DocumentOutcome:      runtimeCompleteDocumentOutcome(command.ExpectedDocument, rawPayload),
 	})
 }
 

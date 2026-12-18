@@ -114,7 +114,11 @@ func DeriveRuntimeTerminalOutcome(decision RuntimeDecision, termination *Runtime
 		if err := value.Validate(); err != nil {
 			return TerminalOutcome{}, false, err
 		}
-		if decision.Terminal != nil || decision.State == ConvergenceStateComplete || decision.State == ConvergenceStateFailed {
+		if value.SupersedesUnsealedConvergence {
+			if decision.State != ConvergenceStateComplete || decision.Terminal == nil {
+				return TerminalOutcome{}, false, fmt.Errorf("unsealed convergence supersession requires a completed convergence decision")
+			}
+		} else if decision.Terminal != nil || decision.State == ConvergenceStateComplete || decision.State == ConvergenceStateFailed {
 			return TerminalOutcome{}, false, fmt.Errorf("runtime cannot carry administrative and convergence terminals together")
 		}
 		kind := TerminalOutcomeKindCancelled

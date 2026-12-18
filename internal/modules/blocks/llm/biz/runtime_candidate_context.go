@@ -26,12 +26,20 @@ type runtimeCandidateDefinitionProjection struct {
 // ledger a second time. This projection is derived without mutating the
 // EventHub command or persisted Runtime aggregate.
 type runtimeCandidateAuthorityResourceProjection struct {
-	TargetSnapshotRefs          []runtimeCandidateWorkFileRef                     `json:"targetSnapshotRefs,omitempty"`
-	TargetSnapshotReferenceRule string                                            `json:"targetSnapshotReferenceRule,omitempty"`
-	Manifest                    *runtimecontract.WorkspaceManifest                `json:"manifest,omitempty"`
-	TargetSnapshots             []runtimecontract.TargetSnapshot                  `json:"targetSnapshots,omitempty"`
-	TargetSelection             *runtimecontract.RuntimeTargetSelection           `json:"targetSelection,omitempty"`
-	FailureTarget               *runtimeCandidateAuthorityFailureTargetProjection `json:"failureTarget,omitempty"`
+	TargetSnapshotRefs          []runtimeCandidateWorkFileRef                        `json:"targetSnapshotRefs,omitempty"`
+	TargetSnapshotReferenceRule string                                               `json:"targetSnapshotReferenceRule,omitempty"`
+	Manifest                    *runtimecontract.WorkspaceManifest                   `json:"manifest,omitempty"`
+	TargetSnapshots             []runtimecontract.TargetSnapshot                     `json:"targetSnapshots,omitempty"`
+	TargetSelection             *runtimecontract.RuntimeTargetSelection              `json:"targetSelection,omitempty"`
+	FailureTarget               *runtimeCandidateAuthorityFailureTargetProjection    `json:"failureTarget,omitempty"`
+	PendingCapabilityTargets    []runtimeCandidateCapabilityPendingTargetsProjection `json:"pendingCapabilityTargets,omitempty"`
+}
+
+type runtimeCandidateCapabilityPendingTargetsProjection struct {
+	OwnerModuleID       string   `json:"ownerModuleId"`
+	CapabilityStateKind string   `json:"capabilityStateKind"`
+	SubjectRef          string   `json:"subjectRef"`
+	PendingTargetRefs   []string `json:"pendingTargetRefs"`
 }
 
 type runtimeCandidateAuthorityFailureTargetProjection struct {
@@ -438,8 +446,9 @@ func runtimeCandidateAuthorityResources(resources runtimecontract.RuntimeResourc
 	targetRefs := runtimeCandidateAuthorityTargetRefSet(resources, manifest)
 	snapshotRefs := runtimeCandidateManifestPrerequisiteSnapshotRefSet(manifest)
 	ret := runtimeCandidateAuthorityResourceProjection{
-		Manifest:        runtimeCandidateAuthorityWorkspaceManifest(resources.Manifest, targetRefs),
-		TargetSnapshots: runtimeCandidateAuthorityTargetSnapshots(resources.TargetSnapshots, targetRefs),
+		Manifest:                 runtimeCandidateAuthorityWorkspaceManifest(resources.Manifest, targetRefs),
+		TargetSnapshots:          runtimeCandidateAuthorityTargetSnapshots(resources.TargetSnapshots, targetRefs),
+		PendingCapabilityTargets: runtimeCandidateAuthorityPendingCapabilityTargets(resources, manifest, snapshotRefs),
 	}
 	if resources.TargetSelection != nil {
 		selection := resources.TargetSelection.Normalized()
@@ -535,6 +544,80 @@ func runtimeCandidateAuthorityTargetRefSet(resources runtimecontract.RuntimeReso
 		for _, targetRef := range resources.Manifest.TargetRefs {
 			ret[targetRef] = struct{}{}
 		}
+	}
+	snapshotRefs := runtimeCandidateManifestPrerequisiteSnapshotRefSet(manifest)
+	for _, snapshot := range runtimeCandidateApplicableCapabilityStates(resources, manifest, snapshotRefs) {
+		for _, targetRef := range snapshot.PendingTargetRefs {
+			ret[targetRef] = struct{}{}
+		}
+	}
+	return ret
+}
+
+func runtimeCandidateApplicableCapabilityStates(
+	resources runtimecontract.RuntimeResourceFacts,
+	manifest runtimecontract.RuntimeCandidateContractManifest,
+	snapshotRefs map[string]struct{},
+) []runtimecontract.RuntimeCapabilityStateSnapshot {
+	if len(resources.CapabilityStates) == 0 {
+		return nil
+	}
+	admittedOwners := make(map[string]struct{}, len(manifest.Operations))
+	for _, op := range manifest.Operations {
+		if op.OwnerModuleID != "" {
+			admittedOwners[op.OwnerModuleID] = struct{}{}
+		}
+	}
+	sequenceKinds := make(map[string]struct{}, len(manifest.RequiredOperationSequence))
+	for _, req := range manifest.RequiredOperationSequence {
+		if kind := runtimecontract.CanonicalRuntimeBlockKind(req.Kind); kind != "" {
+			sequenceKinds[kind] = struct{}{}
+		}
+	}
+	ret := make([]runtimecontract.RuntimeCapabilityStateSnapshot, 0)
+	for _, snapshot := range runtimecontract.NormalizeRuntimeCapabilityStateSnapshots(resources.CapabilityStates) {
+		if len(snapshot.PendingTargetRefs) == 0 {
+			continue
+		}
+		_, matchedSnapshot := snapshotRefs[snapshot.SnapshotID]
+		_, matchedOwner := admittedOwners[snapshot.OwnerModuleID]
+		matchedSequence := false
+		if matchedOwner && len(sequenceKinds) > 0 {
+			for _, req := range snapshot.RequiredOperationSequence {
+				if _, ok := sequenceKinds[runtimecontract.CanonicalRuntimeBlockKind(req.Kind)]; ok {
+					matchedSequence = true
+					break
+				}
+			}
+		}
+		if !matchedSnapshot && !matchedSequence {
+			continue
+		}
+		ret = append(ret, snapshot)
+	}
+	if len(ret) == 0 {
+		return nil
+	}
+	return ret
+}
+
+func runtimeCandidateAuthorityPendingCapabilityTargets(
+	resources runtimecontract.RuntimeResourceFacts,
+	manifest runtimecontract.RuntimeCandidateContractManifest,
+	snapshotRefs map[string]struct{},
+) []runtimeCandidateCapabilityPendingTargetsProjection {
+	snapshots := runtimeCandidateApplicableCapabilityStates(resources, manifest, snapshotRefs)
+	if len(snapshots) == 0 {
+		return nil
+	}
+	ret := make([]runtimeCandidateCapabilityPendingTargetsProjection, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		ret = append(ret, runtimeCandidateCapabilityPendingTargetsProjection{
+			OwnerModuleID:       snapshot.OwnerModuleID,
+			CapabilityStateKind: snapshot.CapabilityStateKind,
+			SubjectRef:          snapshot.SubjectRef,
+			PendingTargetRefs:   append([]string(nil), snapshot.PendingTargetRefs...),
+		})
 	}
 	return ret
 }

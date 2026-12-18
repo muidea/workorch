@@ -1039,18 +1039,19 @@ func (m *Biz) handleRuntimeTerminalDeliveryRetry(ctx context.Context, request sc
 	// The final acknowledgement CAS may have committed even when its response
 	// was lost. Reload before spending delivery budget: a fully acknowledged
 	// current terminal needs no successor and must remain a zero-write replay.
+	var revision uint64
 	if m != nil && m.runtimeController != nil {
-		if aggregate, loadErr := m.runtimeController.Load(ctx, request.workspaceID, request.runID); loadErr == nil &&
-			runtimeTerminalDeliveryReady(aggregate) && runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
-			slog.Debug("workorch Runtime terminal delivery response loss already acknowledged", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "revision", aggregate.StateRevision)
-			return nil
+		if aggregate, loadErr := m.runtimeController.Load(ctx, request.workspaceID, request.runID); loadErr == nil {
+			revision = aggregate.StateRevision
+			if runtimeTerminalDeliveryReady(aggregate) && runtimeTerminalDeliveryFullyAcknowledged(aggregate) {
+				slog.Debug("workorch Runtime terminal delivery response loss already acknowledged", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "revision", aggregate.StateRevision)
+				return nil
+			}
 		}
 	}
-	m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
-		WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationDeliveryPending,
-		RecoveryGeneration: request.leaseGeneration, FailureCategory: "terminal_delivery_pending", LeaseState: runtimeDriveLeaseStateForGeneration(request.leaseGeneration), Source: request.source,
-	})
-	slog.Warn("workorch Runtime terminal delivery failed", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "err", err)
+	if m.observeRuntimeTerminalDeliveryFailure(ctx, request, revision, err) {
+		return nil
+	}
 	recoveryRequest, consumed, settled := m.consumeRuntimeDeliveryRetryBudget(ctx, request)
 	if consumed {
 		return runtimeDeliveryRecoveryLease(request.source, "terminal-delivery", recoveryRequest.RequestID)
@@ -1059,6 +1060,24 @@ func (m *Biz) handleRuntimeTerminalDeliveryRetry(ctx context.Context, request sc
 		return runtimeTerminalDeliveryBudgetPendingGate(request.source, recoveryRequest, request.leaseGeneration)
 	}
 	return nil
+}
+
+func (m *Biz) observeRuntimeTerminalDeliveryFailure(ctx context.Context, request scheduledRuntimeDriveRequest, revision uint64, err error) bool {
+	var proofUnsatisfied *runtimeTerminalProofUnsatisfiedError
+	if errors.As(err, &proofUnsatisfied) {
+		m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
+			WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationTerminalDeliveryBlocked,
+			AggregateRevision: revision, RecoveryGeneration: request.leaseGeneration, FailureCategory: "terminal_proof_unsatisfied", LeaseState: runtimeDriveLeaseStateForGeneration(request.leaseGeneration), Source: request.source,
+		})
+		slog.Warn("workorch Runtime terminal delivery blocked by unsatisfied proof contract", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "err", err)
+		return true
+	}
+	m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
+		WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationDeliveryPending,
+		AggregateRevision: revision, RecoveryGeneration: request.leaseGeneration, FailureCategory: "terminal_delivery_pending", LeaseState: runtimeDriveLeaseStateForGeneration(request.leaseGeneration), Source: request.source,
+	})
+	slog.Warn("workorch Runtime terminal delivery failed", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "err", err)
+	return false
 }
 
 func (m *Biz) observeScheduledRuntimeDriveFailure(ctx context.Context, request scheduledRuntimeDriveRequest, failure runtimecontract.FailureFact, err error) {
@@ -1196,11 +1215,9 @@ func (m *Biz) handleRuntimeBusinessTerminalFailure(ctx context.Context, request 
 	}
 	m.clearFailureFactPendingStreak(request.driveKey)
 	if err := m.deliverRuntimeTerminal(ctx, aggregate); err != nil {
-		m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
-			WorkspaceID: request.workspaceID, RunID: request.runID, Kind: orchestratorevents.RuntimeDriveObservationDeliveryPending,
-			AggregateRevision: aggregate.StateRevision, RecoveryGeneration: request.leaseGeneration, FailureCategory: "terminal_delivery_pending", LeaseState: runtimeDriveLeaseStateForGeneration(request.leaseGeneration), Source: request.source,
-		})
-		slog.Warn("workorch Runtime drive failure delivery failed", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "err", err)
+		if m.observeRuntimeTerminalDeliveryFailure(ctx, request, aggregate.StateRevision, err) {
+			return nil
+		}
 		recoveryRequest, consumed, settled := m.consumeRuntimeDeliveryRetryBudget(ctx, request)
 		if consumed {
 			return runtimeDeliveryRecoveryLease(request.source, "terminal-delivery", recoveryRequest.RequestID)

@@ -3,6 +3,8 @@ package git
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
@@ -193,6 +195,9 @@ func (m *Biz) handleRuntimeCWIReconciliationQuery(event magicevent.Event, result
 	if !gitRevisionHasRepository(snapshot.ObservedRevision) {
 		status = runtimecontract.RuntimeCWIReconciliationObservationUnsatisfied
 		message, code = "Git repository is absent from the current workspace", "repository_absent"
+	} else if snapshot.Disposition != runtimecontract.RuntimeCapabilityStateReady {
+		status = runtimecontract.RuntimeCWIReconciliationObservationUnsatisfied
+		message, code = fmt.Sprintf("Git repository is not clean (%d unstaged/untracked path(s) remaining)", len(snapshot.PendingTargetRefs)), "repository_not_clean"
 	}
 	if status == runtimecontract.RuntimeCWIReconciliationObservationSatisfied &&
 		(len(command.Binding.RequiredCheckRefs) != 0 || len(command.Binding.MetricConstraints) != 0 || len(command.Binding.ArtifactRefs) != 0) {
@@ -689,7 +694,71 @@ func (m *Biz) runtimeOperationFeasibility(ctx context.Context, command gitevents
 	if bindErr := validateGitOperationTargetBinding(operation, data); bindErr != nil {
 		return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_target_binding_invalid", bindErr.Error())
 	}
+	if incompleteFailure := validateGitStageChangesCoverage(operation, data, snapshot); incompleteFailure != nil {
+		return incompleteFailure
+	}
 	return nil
+}
+
+func validateGitStageChangesCoverage(operation runtimecontract.RuntimeOperation, data gitevents.OperationData, snapshot runtimecontract.RuntimeCapabilityStateSnapshot) *runtimecontract.FailureFact {
+	if operation.Kind != StepKindWrite || strings.TrimSpace(data.Operation) != modulecommon.OperationAdd || strings.TrimSpace(operation.RequiredOperationRef) != "stage-changes" {
+		return nil
+	}
+	if len(snapshot.PendingTargetRefs) == 0 {
+		return nil
+	}
+	hasCommitStep := false
+	for _, req := range snapshot.RequiredOperationSequence {
+		if req.Kind == StepKindWrite && req.VariantID == modulecommon.OperationCommit {
+			hasCommitStep = true
+			break
+		}
+	}
+	if !hasCommitStep {
+		return nil
+	}
+	normalizedPathspecs, err := requiredPathspecs(data.Pathspecs)
+	if err != nil {
+		return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_target_binding_invalid", err.Error())
+	}
+	uncovered := make([]string, 0)
+	roots := make(map[string]struct{})
+	for _, pending := range snapshot.PendingTargetRefs {
+		target := filepath.ToSlash(strings.TrimSpace(pending))
+		if target == "" {
+			continue
+		}
+		covered := false
+		for _, ps := range normalizedPathspecs {
+			cleanPS := strings.TrimSuffix(filepath.ToSlash(ps), "/")
+			if target == cleanPS || strings.HasPrefix(target, cleanPS+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			uncovered = append(uncovered, target)
+			root := target
+			if slash := strings.IndexByte(target, '/'); slash > 0 {
+				root = target[:slash]
+			}
+			roots[root] = struct{}{}
+		}
+	}
+	if len(uncovered) == 0 {
+		return nil
+	}
+	rootList := make([]string, 0, len(roots))
+	for r := range roots {
+		rootList = append(rootList, r)
+	}
+	sort.Strings(rootList)
+	sample := uncovered
+	if len(sample) > 20 {
+		sample = sample[:20]
+	}
+	message := fmt.Sprintf("git stage-changes pathspecs leave %d pending workspace target(s) uncovered (roots: %s; sample: %s)", len(uncovered), strings.Join(rootList, ", "), strings.Join(sample, ", "))
+	return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_stage_changes_incomplete", message)
 }
 
 func (m *Biz) handleGitOperation(event magicevent.Event, result magicevent.Result) {

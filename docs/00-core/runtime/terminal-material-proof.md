@@ -90,6 +90,8 @@ obligations evaluate `unsatisfied`, never satisfied; delivery completion remains
 No impossible success proof may trap a faithfully delivered failure in endless re-drive. No budgets, grants, state machines,
 owner I/O topics, mutable terminal bodies or retrospective credit are added.
 
+Before sealing final `complete`, SM-2 runs `CompileRuntimeTerminalSnapshotSources` so missing current-run receipt/validation sources fail closed with `terminal_snapshot_source_incomplete` rather than failing later at SM-4 delivery. Under `workspace_full` predecessor carryover, CWIs named as `ReceiptSource` or `ValidationSource` by `terminal_owner_snapshot` or `terminal_owner_receipt` are excluded with `terminal_proof_source_requires_current_execution` so the restarted Run executes them natively and supplies fresh current-run receipts/reviews. If SM-4 snapshot observation fails deterministically (`runtimeTerminalProofUnsatisfiedError`, e.g., an external dirty worktree introduced between SM-2 `complete` and SM-4 delivery), SM-4 emits `terminal_delivery_blocked`, stops retrying (`delivery_pending` budget stays untouched), preserves `Decision.State = complete` and `TerminalMaterialSeal = nil`, and permits an explicit operator `restart`/`cancel` (`SupersedesUnsealedConvergence = true`) to seal `superseded`/`cancelled` material with three real ACKs so a successor Run can converge cleanly.
+
 ## Verification
 
 `runtime_terminal_proof_consumer_test.go` fixes closed union/version, exact selector, absent-extension identity, original DoD

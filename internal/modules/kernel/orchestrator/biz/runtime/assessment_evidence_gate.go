@@ -28,6 +28,9 @@ func canonicalAssessmentEvidenceQualityFailureForPurpose(
 	refs []string,
 	purpose runtimecontract.RuntimeAssessmentPurpose,
 ) string {
+	if focusCapabilityStateSequencePending(aggregate.Facts) {
+		return "accepted evidence is incomplete while capability state requires pending operations"
+	}
 	focus := aggregate.Facts.Focus.Normalized()
 	requireExecutableBehavior := runtimecontract.RuntimeAssessmentRequiresExecutableBehaviorEvidence(purpose, focus)
 	evidenceFacts := acceptedEvidenceFactsForRefs(aggregate.Facts, coverageID, refs)

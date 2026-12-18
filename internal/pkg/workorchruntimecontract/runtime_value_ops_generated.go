@@ -9306,6 +9306,11 @@ func genCloneRuntimeCapabilityStateSnapshot(in RuntimeCapabilityStateSnapshot) R
 		}
 		out.RequiredOperationSequence = s0
 	}
+	if in.PendingTargetRefs != nil {
+		s0 := make([]string, len(in.PendingTargetRefs))
+		copy(s0, in.PendingTargetRefs)
+		out.PendingTargetRefs = s0
+	}
 	if in.InvalidatedByReceiptRefs != nil {
 		s0 := make([]string, len(in.InvalidatedByReceiptRefs))
 		copy(s0, in.InvalidatedByReceiptRefs)
@@ -9364,6 +9369,9 @@ func genEqualRuntimeCapabilityStateSnapshot(a, b RuntimeCapabilityStateSnapshot)
 	}()) {
 		return false
 	}
+	if !(genEqualComparableSlice[string](a.PendingTargetRefs, b.PendingTargetRefs)) {
+		return false
+	}
 	if !(a.QueryReceiptRef == b.QueryReceiptRef) {
 		return false
 	}
@@ -9395,6 +9403,15 @@ func genWriteHashRuntimeCapabilityStateSnapshot(h hash.Hash, v RuntimeCapability
 		genHashUint64(h, uint64(len(v.RequiredOperationSequence)))
 		for i0 := range v.RequiredOperationSequence {
 			genWriteHashRuntimeRequiredOperationVariant(h, v.RequiredOperationSequence[i0])
+		}
+	}
+	if v.PendingTargetRefs == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.PendingTargetRefs)))
+		for i0 := range v.PendingTargetRefs {
+			genHashString(h, string(v.PendingTargetRefs[i0]))
 		}
 	}
 	genHashString(h, string(v.QueryReceiptRef))
@@ -31379,6 +31396,9 @@ func genEqualRuntimeTerminationRecord(a, b RuntimeTerminationRecord) bool {
 	if !(a.RequestedAt == b.RequestedAt) {
 		return false
 	}
+	if !(a.SupersedesUnsealedConvergence == b.SupersedesUnsealedConvergence) {
+		return false
+	}
 	return true
 }
 
@@ -31388,6 +31408,11 @@ func genWriteHashRuntimeTerminationRecord(h hash.Hash, v RuntimeTerminationRecor
 	genHashString(h, string(v.Reason))
 	genHashUint64(h, uint64(v.Revision))
 	genHashString(h, string(v.RequestedAt))
+	if v.SupersedesUnsealedConvergence {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
 }
 
 func (v RuntimeTerminationRecord) CloneRaw() RuntimeTerminationRecord {

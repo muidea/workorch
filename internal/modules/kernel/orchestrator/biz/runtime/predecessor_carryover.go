@@ -264,6 +264,16 @@ func PlanRuntimePredecessorCarryover(
 			skipItem(consumerID, "historical_acceptance_consumer_revalidates", "ordinary acceptance consumer must revalidate historical handoff in current run")
 		}
 	}
+	// Terminal snapshot/receipt proof rules bind a post_terminal_delivery proof
+	// to current-run operation receipts and ValidationInputReview records. Those
+	// proof-source CWIs must execute in the current Run rather than be settled
+	// solely from predecessor carryover.
+	for sourceID := range carryoverTerminalProofCurrentSourceCWIs(currentFacts) {
+		if _, present := candidatesByID[sourceID]; present {
+			delete(candidatesByID, sourceID)
+			skipItem(sourceID, "terminal_proof_source_requires_current_execution", "terminal delivery proof rule requires a current-run owner operation receipt")
+		}
+	}
 
 	// Enforce topological prerequisite prefix closure: any CWI with an un-admitted
 	// prerequisite cannot enter the carryover verification batch.
@@ -947,4 +957,66 @@ func cloneOperationExecutionContextPtr(value *runtimecontract.RuntimeOperationEx
 	}
 	cloned := value.Clone()
 	return &cloned
+}
+
+// carryoverTerminalProofCurrentSourceCWIs identifies CWIs referenced as a
+// ReceiptSource or ValidationSource by any post-terminal-delivery proof rule
+// (terminal_owner_snapshot or terminal_owner_receipt). Because SM-4 snapshot
+// and receipt proofs bind to current-run operation receipts and review records,
+// these source CWIs must execute in the current Run rather than be settled from
+// predecessor carryover.
+func carryoverTerminalProofCurrentSourceCWIs(facts runtimecontract.RuntimeFacts) map[common.CoverageWorkItemID]struct{} {
+	type sourceKey struct {
+		scope string
+		id    string
+	}
+	sources := make(map[sourceKey]struct{})
+	collectRules := func(rules []runtimecontract.RuntimeLineageAssertionRule) {
+		for _, rule := range rules {
+			switch rule.Kind {
+			case runtimecontract.RuntimeLineageTerminalOwnerSnapshot:
+				if rule.ReceiptSourceScope != "" && rule.ReceiptSourceID != "" {
+					sources[sourceKey{scope: strings.TrimSpace(rule.ReceiptSourceScope), id: strings.TrimSpace(rule.ReceiptSourceID)}] = struct{}{}
+				}
+				if rule.ValidationSourceScope != "" && rule.ValidationSourceID != "" {
+					sources[sourceKey{scope: strings.TrimSpace(rule.ValidationSourceScope), id: strings.TrimSpace(rule.ValidationSourceID)}] = struct{}{}
+				}
+			case runtimecontract.RuntimeLineageTerminalOwnerReceipt:
+				if rule.ReceiptSourceScope != "" && rule.ReceiptSourceID != "" {
+					sources[sourceKey{scope: strings.TrimSpace(rule.ReceiptSourceScope), id: strings.TrimSpace(rule.ReceiptSourceID)}] = struct{}{}
+				}
+			}
+		}
+	}
+	for _, profile := range facts.Activation.ExecutionContract.ProfileContracts {
+		for _, req := range profile.EvidenceRequirements {
+			collectRules(req.LineageAssertions)
+		}
+	}
+	for _, focus := range facts.DefinitionFocuses {
+		collectRules(focus.LineageAssertions)
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	matched := make(map[common.CoverageWorkItemID]struct{})
+	matchItems := func(items []runtimecontract.RuntimeCoverageItem) {
+		for _, item := range items {
+			key := sourceKey{scope: strings.TrimSpace(item.SourceScope), id: strings.TrimSpace(item.SourceID)}
+			if _, ok := sources[key]; ok && item.ID != "" {
+				matched[item.ID] = struct{}{}
+			}
+		}
+	}
+	if len(facts.DefinitionSeed.CoverageItems) > 0 {
+		matchItems(facts.DefinitionSeed.CoverageItems)
+	} else {
+		for _, cov := range facts.Coverage {
+			key := sourceKey{scope: strings.TrimSpace(cov.SourceScope), id: strings.TrimSpace(cov.SourceID)}
+			if _, ok := sources[key]; ok && cov.ID != "" {
+				matched[cov.ID] = struct{}{}
+			}
+		}
+	}
+	return matched
 }

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -1542,6 +1544,7 @@ type RuntimeCapabilityStateSnapshot struct {
 	ContentHash               string
 	Disposition               RuntimeCapabilityStateDisposition
 	RequiredOperationSequence []RuntimeRequiredOperationVariant
+	PendingTargetRefs         []string `json:",omitempty"`
 	QueryReceiptRef           string
 	ObservedAt                string
 	InvalidatedByReceiptRefs  []string
@@ -2089,6 +2092,9 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 		if err := validateRequiredOperationVariants(snapshot.RequiredOperationSequence); err != nil {
 			return fmt.Errorf("runtime capability-state snapshot %q operation sequence: %w", strings.TrimSpace(snapshot.SnapshotID), err)
 		}
+		if err := validateCapabilityStatePendingTargetRefs(snapshot.PendingTargetRefs); err != nil {
+			return fmt.Errorf("runtime capability-state snapshot %q pendingTargetRefs: %w", strings.TrimSpace(snapshot.SnapshotID), err)
+		}
 	}
 	catalogs, err := compileRuntimeFactsCatalogsInSession(raw.Resources.OperationAdmissibilities, session)
 	if err != nil {
@@ -2330,6 +2336,9 @@ func (f RuntimeFacts) validateInSemanticSession(session *runtimeSemanticValidati
 	for _, snapshot := range f.Resources.CapabilityStates {
 		if snapshot.RequirementID == "" || snapshot.SnapshotID == "" || snapshot.AcquisitionKey == "" || snapshot.QueryReceiptRef == "" || snapshot.OwnerModuleID == "" || snapshot.CapabilityStateKind == "" || snapshot.SubjectRef == "" || snapshot.ObservedRevision == "" || snapshot.ContentHash == "" {
 			return fmt.Errorf("runtime capability-state snapshot requires identity, owner, subject and revision")
+		}
+		if err := validateCapabilityStatePendingTargetRefs(snapshot.PendingTargetRefs); err != nil {
+			return fmt.Errorf("runtime capability-state snapshot %q pendingTargetRefs: %w", strings.TrimSpace(snapshot.SnapshotID), err)
 		}
 		switch snapshot.Disposition {
 		case RuntimeCapabilityStateReady:
@@ -2688,6 +2697,11 @@ func NormalizeRuntimeCapabilityStateSnapshots(values []RuntimeCapabilityStateSna
 		value.InvalidatedByReceiptRefs = normalizeStrings(value.InvalidatedByReceiptRefs)
 		value.Disposition = RuntimeCapabilityStateDisposition(strings.TrimSpace(string(value.Disposition)))
 		value.RequiredOperationSequence = normalizeRequiredOperationVariants(value.RequiredOperationSequence)
+		if len(value.PendingTargetRefs) > 0 {
+			value.PendingTargetRefs = normalizeStrings(value.PendingTargetRefs)
+		} else {
+			value.PendingTargetRefs = nil
+		}
 		if value.RequirementID != "" {
 			byRequirement[value.RequirementID] = value
 		}
@@ -2702,6 +2716,19 @@ func NormalizeRuntimeCapabilityStateSnapshots(values []RuntimeCapabilityStateSna
 		ret = append(ret, byRequirement[key])
 	}
 	return nilIfEmpty(ret)
+}
+
+func validateCapabilityStatePendingTargetRefs(refs []string) error {
+	if len(refs) > 1024 {
+		return fmt.Errorf("pending target ref inventory exceeds 1024 entries")
+	}
+	for _, ref := range refs {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" || trimmed != ref || len(ref) > 2048 || !utf8.ValidString(ref) || strings.IndexFunc(ref, unicode.IsControl) >= 0 {
+			return fmt.Errorf("invalid bounded pending target ref")
+		}
+	}
+	return nil
 }
 
 func StableRuntimeCapabilityStateHash(values []RuntimeCapabilityStateSnapshot) string {
@@ -2727,6 +2754,9 @@ func StableRuntimeCapabilityStateHash(values []RuntimeCapabilityStateSnapshot) s
 			writeHashString(h, required.TargetRef)
 			writeHashStrings(h, required.DependsOnRequirementIDs)
 		}
+		if len(value.PendingTargetRefs) > 0 {
+			writeHashStrings(h, value.PendingTargetRefs)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -2742,6 +2772,9 @@ func StableRuntimeCapabilityStateSnapshotID(value RuntimeCapabilityStateSnapshot
 	writeHashString(h, value.ObservedRevision)
 	writeHashString(h, value.WorkspaceTreeRevision)
 	writeHashString(h, value.ContentHash)
+	if len(value.PendingTargetRefs) > 0 {
+		writeHashStrings(h, value.PendingTargetRefs)
+	}
 	return "capability-state-" + hex.EncodeToString(h.Sum(nil))[:20]
 }
 

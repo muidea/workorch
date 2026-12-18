@@ -491,7 +491,7 @@ func reduce(facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.R
 		}
 		return terminalDecision(base, runtimecontract.ConvergenceStateFailed, code, firstNonEmpty(facts.Feasibility.Reason, "current focus has no feasible operation under sealed capabilities")), nil
 	}
-	if decision, handled, err := noOpWithoutProvenanceDecision(base, facts, proofLineage); err != nil || handled {
+	if decision, handled, err := noOpWithoutProvenanceDecision(base, facts, proofLineage, lineage); err != nil || handled {
 		return decision, err
 	}
 	// INV-05: persisted RepairDirective is the sole next-action authority for the focus.
@@ -527,7 +527,7 @@ func reduce(facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.R
 	missing := missingEvidenceKinds(facts, proofLineage)
 	if len(missing) == 0 {
 		if !facts.Focus.RequireAssessment {
-			return completeOrAdvanceDecision(base, facts, "current coverage focus is satisfied")
+			return completeOrAdvanceDecisionWithLineage(base, facts, "current coverage focus is satisfied", lineage)
 		}
 		assessment, ok := assessmentForCurrentFocus(facts, proofLineage)
 		if !ok {
@@ -538,12 +538,12 @@ func reduce(facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.R
 		// at the internal-event commit boundary; only that persisted result is
 		// consulted here.
 		if currentFocusCoverageSatisfied(facts, proofLineage) {
-			return completeOrAdvanceDecision(base, facts, "current coverage focus is satisfied")
+			return completeOrAdvanceDecisionWithLineage(base, facts, "current coverage focus is satisfied", lineage)
 		}
 		return repairableAssessmentDecision(base, facts, assessment, proofLineage)
 	}
 	if currentFocusSettledByPredecessorCarryover(facts) {
-		return completeOrAdvanceDecision(base, facts, "current coverage focus is satisfied by verified predecessor carryover")
+		return completeOrAdvanceDecisionWithLineage(base, facts, "current coverage focus is satisfied by verified predecessor carryover", lineage)
 	}
 	if contains(missing, runtimecontract.EvidenceKindStateChange) {
 		return stateChangeDecision(base, facts)
@@ -568,9 +568,13 @@ const runtimeStateChangeNoOpWithoutProvenanceCode = "state_change_noop_without_p
 // validation plus assessment path may close an already-current workspace; a
 // focus without an assessment requirement terminates with a typed provenance
 // gap rather than requesting another random write to manufacture a delta.
-func noOpWithoutProvenanceDecision(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.RuntimeCoverageProofLineage) (runtimecontract.RuntimeDecision, bool, error) {
+func noOpWithoutProvenanceDecision(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, proofLineage []runtimecontract.RuntimeCoverageProofLineage, lineage ...*RuntimeAggregate) (runtimecontract.RuntimeDecision, bool, error) {
 	if !hasStateChangeNoOpWithoutProvenance(facts) || !contains(missingEvidenceKinds(facts, proofLineage), runtimecontract.EvidenceKindStateChange) {
 		return runtimecontract.RuntimeDecision{}, false, nil
+	}
+	var agg *RuntimeAggregate
+	if len(lineage) > 0 {
+		agg = lineage[0]
 	}
 	if hasAcceptedCurrentFocusValidationEvidence(facts, proofLineage) {
 		if facts.Focus.RequireAssessment {
@@ -580,7 +584,7 @@ func noOpWithoutProvenanceDecision(base runtimecontract.RuntimeDecision, facts r
 						return terminalDecision(base, runtimecontract.ConvergenceStateFailed,
 							"state_change_provenance_missing", "workspace state was validated and assessed after a no-op, but the run policy requires durable state-change provenance"), true, nil
 					}
-					decision, err := completeOrAdvanceDecision(base, facts, "current workspace state was validated and assessed after a no-op")
+					decision, err := completeOrAdvanceDecisionWithLineage(base, facts, "current workspace state was validated and assessed after a no-op", agg)
 					return decision, true, err
 				}
 				decision, err := repairableAssessmentDecision(base, facts, assessment, proofLineage)
@@ -1558,6 +1562,10 @@ func governanceDependencyForFacts(facts runtimecontract.RuntimeFacts) (runtimeco
 // completeOrAdvanceDecision completes the current focus only when remaining focuses are empty
 // and the Run-level state-change ledger satisfies the sealed activation policy.
 func completeOrAdvanceDecision(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, summary string) (runtimecontract.RuntimeDecision, error) {
+	return completeOrAdvanceDecisionWithLineage(base, facts, summary, nil)
+}
+
+func completeOrAdvanceDecisionWithLineage(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, summary string, lineage *RuntimeAggregate) (runtimecontract.RuntimeDecision, error) {
 	if len(facts.RemainingFocuses) > 0 {
 		// Focus-level satisfaction alone does not terminal the Run while more focuses remain.
 		// Drive/commit paths advance the focus queue; reducer reports complete for the current focus.
@@ -1567,7 +1575,57 @@ func completeOrAdvanceDecision(base runtimecontract.RuntimeDecision, facts runti
 		// Run policy still needs coverage-bound primary state-change evidence.
 		return stateChangeDecision(base, facts)
 	}
-	return terminalDecision(base, runtimecontract.ConvergenceStateComplete, "coverage_satisfied", summary), nil
+	decision := terminalDecision(base, runtimecontract.ConvergenceStateComplete, "coverage_satisfied", summary)
+	if lineage != nil && lineage.ActiveDispatch == nil {
+		candidateRecord := terminalMaterialSource(*lineage)
+		candidateRecord.Facts = facts
+		candidateRecord.Decision = decision
+		if _, err := runtimecontract.CompileRuntimeTerminalSnapshotSources(candidateRecord); err != nil {
+			return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "terminal_snapshot_source_incomplete", err.Error()), nil
+		}
+	}
+	return decision, nil
+}
+
+func focusCapabilityStateSequencePending(facts runtimecontract.RuntimeFacts) bool {
+	focus := facts.Focus.Normalized()
+	if !contains(focus.RequiredEvidenceKinds, runtimecontract.EvidenceKindStateChange) {
+		return false
+	}
+	acceptedKinds := focusAcceptedKinds(facts.Capabilities.StateChangeKinds, focus)
+	accepted := make(map[string]struct{}, len(acceptedKinds))
+	for _, kind := range acceptedKinds {
+		accepted[runtimecontract.CanonicalRuntimeBlockKind(kind)] = struct{}{}
+	}
+	for _, snapshot := range facts.Resources.CapabilityStates {
+		if snapshot.Disposition != runtimecontract.RuntimeCapabilityStateSequenceRequired ||
+			!hasSatisfiedCapabilityStatePrerequisite(facts, snapshot) {
+			continue
+		}
+		allAdmitted := len(snapshot.RequiredOperationSequence) != 0
+		for _, requirement := range snapshot.RequiredOperationSequence {
+			if _, found := accepted[runtimecontract.CanonicalRuntimeBlockKind(requirement.Kind)]; !found {
+				allAdmitted = false
+				break
+			}
+		}
+		if allAdmitted {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSatisfiedCapabilityStatePrerequisite(facts runtimecontract.RuntimeFacts, snapshot runtimecontract.RuntimeCapabilityStateSnapshot) bool {
+	for _, p := range facts.Prerequisites.Satisfied {
+		if p.Kind == runtimecontract.PrerequisiteKindCapabilityState &&
+			p.OwnerModuleID == snapshot.OwnerModuleID &&
+			p.CapabilityStateKind == snapshot.CapabilityStateKind &&
+			p.SubjectRef == snapshot.SubjectRef {
+			return true
+		}
+	}
+	return false
 }
 
 func terminalDecision(base runtimecontract.RuntimeDecision, state runtimecontract.ConvergenceState, code, summary string) runtimecontract.RuntimeDecision {
@@ -1578,18 +1636,23 @@ func terminalDecision(base runtimecontract.RuntimeDecision, state runtimecontrac
 
 func missingEvidenceKinds(facts runtimecontract.RuntimeFacts, proofLineages ...[]runtimecontract.RuntimeCoverageProofLineage) []string {
 	proofLineage := runtimeCoverageProofLineageArgument(proofLineages)
+	var missing []string
 	if len(proofLineage) == 0 {
-		return runtimecontract.MissingRequiredEvidenceKinds(facts)
-	}
-	focus := facts.Focus.Normalized()
-	facts.Evidence.Accepted = runtimecontract.NormalizeEvidenceFactsPreservingEqual(facts.Evidence.Accepted)
-	missing := make([]string, 0, len(focus.RequiredEvidenceKinds))
-	for _, evidenceKind := range focus.RequiredEvidenceKinds {
-		evidenceKind = strings.TrimSpace(evidenceKind)
-		if evidenceKind == "" || runtimeCurrentFocusHasEvidenceKindWithLineage(facts, evidenceKind, proofLineage) {
-			continue
+		missing = runtimecontract.MissingRequiredEvidenceKinds(facts)
+	} else {
+		focus := facts.Focus.Normalized()
+		facts.Evidence.Accepted = runtimecontract.NormalizeEvidenceFactsPreservingEqual(facts.Evidence.Accepted)
+		missing = make([]string, 0, len(focus.RequiredEvidenceKinds))
+		for _, evidenceKind := range focus.RequiredEvidenceKinds {
+			evidenceKind = strings.TrimSpace(evidenceKind)
+			if evidenceKind == "" || runtimeCurrentFocusHasEvidenceKindWithLineage(facts, evidenceKind, proofLineage) {
+				continue
+			}
+			missing = append(missing, evidenceKind)
 		}
-		missing = append(missing, evidenceKind)
+	}
+	if focusCapabilityStateSequencePending(facts) && !contains(missing, runtimecontract.EvidenceKindStateChange) {
+		missing = append(missing, runtimecontract.EvidenceKindStateChange)
 	}
 	return missing
 }

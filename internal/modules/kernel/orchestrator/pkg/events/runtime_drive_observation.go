@@ -14,14 +14,15 @@ import (
 type RuntimeDriveObservationKind string
 
 const (
-	RuntimeDriveObservationScheduled           RuntimeDriveObservationKind = "drive_scheduled"
-	RuntimeDriveObservationRunning             RuntimeDriveObservationKind = "drive_running"
-	RuntimeDriveObservationRetryTimerScheduled RuntimeDriveObservationKind = "retry_timer_scheduled"
-	RuntimeDriveObservationRetryTimerFired     RuntimeDriveObservationKind = "retry_timer_fired"
-	RuntimeDriveObservationCASReload           RuntimeDriveObservationKind = "cas_reload"
-	RuntimeDriveObservationSemanticRejection   RuntimeDriveObservationKind = "semantic_rejection"
-	RuntimeDriveObservationDeliveryPending     RuntimeDriveObservationKind = "delivery_pending"
-	RuntimeDriveObservationStateCommitted      RuntimeDriveObservationKind = "state_committed"
+	RuntimeDriveObservationScheduled               RuntimeDriveObservationKind = "drive_scheduled"
+	RuntimeDriveObservationRunning                 RuntimeDriveObservationKind = "drive_running"
+	RuntimeDriveObservationRetryTimerScheduled     RuntimeDriveObservationKind = "retry_timer_scheduled"
+	RuntimeDriveObservationRetryTimerFired         RuntimeDriveObservationKind = "retry_timer_fired"
+	RuntimeDriveObservationCASReload               RuntimeDriveObservationKind = "cas_reload"
+	RuntimeDriveObservationSemanticRejection       RuntimeDriveObservationKind = "semantic_rejection"
+	RuntimeDriveObservationDeliveryPending         RuntimeDriveObservationKind = "delivery_pending"
+	RuntimeDriveObservationTerminalDeliveryBlocked RuntimeDriveObservationKind = "terminal_delivery_blocked"
+	RuntimeDriveObservationStateCommitted          RuntimeDriveObservationKind = "state_committed"
 )
 
 func (k RuntimeDriveObservationKind) Valid() bool {
@@ -32,7 +33,8 @@ func (k RuntimeDriveObservationKind) Valid() bool {
 		RuntimeDriveObservationRetryTimerFired,
 		RuntimeDriveObservationCASReload,
 		RuntimeDriveObservationSemanticRejection,
-		RuntimeDriveObservationDeliveryPending:
+		RuntimeDriveObservationDeliveryPending,
+		RuntimeDriveObservationTerminalDeliveryBlocked:
 		return true
 	case RuntimeDriveObservationStateCommitted:
 		return true

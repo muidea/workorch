@@ -187,6 +187,22 @@ func (a *RuntimeAdapter) executeCommit(ctx context.Context, request RuntimeOpera
 		output.Summary = "git commit completed with no staged changes"
 		return finalizeGitResult(output, nil)
 	}
+	statusRaw, statusErr := a.completeTerminalSnapshotStatus(ctx, repo.RepoRoot)
+	if statusErr != nil {
+		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, gitCommandResult{}, gitcommon.ErrorGitCommandFailed, statusErr)
+	}
+	pendingTargets, pendingErr := gitPorcelainV1ZPendingTargets(statusRaw)
+	if pendingErr != nil {
+		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, gitCommandResult{}, gitcommon.ErrorGitCommandFailed, pendingErr)
+	}
+	if len(pendingTargets) > 0 {
+		sample := pendingTargets
+		if len(sample) > 20 {
+			sample = sample[:20]
+		}
+		cleanErr := fmt.Errorf("%w: git commit requires a clean working tree with all changes staged (%d unstaged/untracked paths remaining, sample: %s)", common.ErrInvalidArgument, len(pendingTargets), strings.Join(sample, ", "))
+		return a.rejectedResultWithRepo(request, gitcommon.OperationCommit, repo, gitcommon.ErrorWorkspaceNotClean, cleanErr)
+	}
 	cmd, err := a.runGit(ctx, repo.RepoRoot, timeout, maxOutputBytes, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message)
 	if err != nil {
 		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, cmd, classifyGitError(cmd, err), err)

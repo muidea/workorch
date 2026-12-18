@@ -29,4 +29,6 @@ var ownerFeasibilityCategories = map[string]runtimecontract.RuntimeOwnerFeasibil
 	"git_operation_contract_missing":              runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed,
 	"git_operation_variant_invalid":               runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed,
 	"git_operation_variant_not_admissible":        runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed,
+	"git_operation_target_binding_invalid":        runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed,
+	"git_stage_changes_incomplete":                runtimecontract.RuntimeOwnerFeasibilityCategoryPolicyDisallowed,
 }

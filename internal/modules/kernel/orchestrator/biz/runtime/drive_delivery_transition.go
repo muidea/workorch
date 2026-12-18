@@ -22,7 +22,7 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 		return RuntimeAggregate{}, err
 	}
 	if aggregate.Termination != nil {
-		if isTerminalConvergenceState(aggregate.Decision.State) || aggregate.Decision.Terminal != nil {
+		if (isTerminalConvergenceState(aggregate.Decision.State) || aggregate.Decision.Terminal != nil) && !aggregate.Termination.SupersedesUnsealedConvergence {
 			return RuntimeAggregate{}, fmt.Errorf("%w: convergence and administrative terminals cannot coexist", common.ErrConflict)
 		}
 		current := aggregate.Termination.Normalized()
@@ -31,8 +31,14 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 		}
 		return RuntimeAggregate{}, fmt.Errorf("%w: termination already recorded with a different exact intent", common.ErrConflict)
 	}
+	supersedesUnsealedConvergence := false
 	if isTerminalConvergenceState(aggregate.Decision.State) {
-		return RuntimeAggregate{}, fmt.Errorf("%w: terminal runtime cannot accept administrative termination", common.ErrConflict)
+		if aggregate.Decision.State != runtimecontract.ConvergenceStateComplete ||
+			aggregate.TerminalMaterialSeal != nil ||
+			len(aggregate.DeliveryAcknowledgements) != 0 {
+			return RuntimeAggregate{}, fmt.Errorf("%w: terminal runtime cannot accept administrative termination", common.ErrConflict)
+		}
+		supersedesUnsealedConvergence = true
 	}
 	expectedRevision := aggregate.StateRevision
 	if err := retireRuntimeRecoverableWaitForTermination(&aggregate, kind); err != nil {
@@ -61,6 +67,7 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 	term := runtimecontract.RuntimeTerminationRecord{
 		Kind: kind, RequestedBy: requestedBy, Reason: reason,
 		Revision: expectedRevision + 1, RequestedAt: time.Now().UTC().Format(time.RFC3339),
+		SupersedesUnsealedConvergence: supersedesUnsealedConvergence,
 	}
 	if err := term.Validate(); err != nil {
 		return RuntimeAggregate{}, err

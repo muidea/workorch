@@ -179,11 +179,12 @@ const (
 // superseded after the handoff. completed/failed originate from an SM-2 sealed
 // terminal decision and do not use this administrative-intent record.
 type RuntimeTerminationRecord struct {
-	Kind        RuntimeTerminationKind
-	RequestedBy string
-	Reason      string
-	Revision    uint64
-	RequestedAt string
+	Kind                          RuntimeTerminationKind
+	RequestedBy                   string
+	Reason                        string
+	Revision                      uint64
+	RequestedAt                   string
+	SupersedesUnsealedConvergence bool `json:",omitempty"`
 }
 
 func (k RuntimeTerminationKind) Normalized() RuntimeTerminationKind {

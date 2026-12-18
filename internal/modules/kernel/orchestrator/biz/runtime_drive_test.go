@@ -6853,7 +6853,17 @@ func runtimeFileShellGitCandidate(command llmevents.RequestRuntimeCandidateComma
 	case "cwi-git":
 		switch command.Decision.State {
 		case runtimecontract.ConvergenceStateNeedStateChange:
-			return runtimeGitStateCandidateForCoverage(requiredOperationRefs(command.Decision.RequiredOutput.RequiredOperationSequence), coverageID, "main.go"), nil
+			var pending []string
+			for _, cs := range command.CandidateContext.Resources.CapabilityStates {
+				if cs.OwnerModuleID == runtimecontract.RuntimeModuleGit {
+					pending = append(pending, cs.PendingTargetRefs...)
+				}
+			}
+			target := "main.go"
+			if focus.TargetSelectorRef == "workspace-repository" || len(pending) > 1 {
+				target = "workspace-repository"
+			}
+			return runtimeGitStateCandidateForCoverage(requiredOperationRefs(command.Decision.RequiredOutput.RequiredOperationSequence), coverageID, target, pending...), nil
 		}
 	}
 	return runtimecontract.RuntimeCandidate{}, fmt.Errorf("unexpected focus/action %s/%s", focus.ID, command.Decision.State)
@@ -6866,7 +6876,11 @@ func runtimeManagedShellValidationCandidate(id string, coverageID common.Coverag
 	}}}}}
 }
 
-func runtimeGitStateCandidateForCoverage(requirementRefs []string, coverageID common.CoverageWorkItemID, target string) runtimecontract.RuntimeCandidate {
+func runtimeGitStateCandidateForCoverage(requirementRefs []string, coverageID common.CoverageWorkItemID, target string, pathspecs ...string) runtimecontract.RuntimeCandidate {
+	stagePathspecs := append([]string(nil), pathspecs...)
+	if len(stagePathspecs) == 0 {
+		stagePathspecs = []string{target}
+	}
 	operations := make([]runtimecontract.StateChangingOperation, 0, len(requirementRefs))
 	for _, ref := range requirementRefs {
 		operation := runtimecontract.RuntimeOperation{ID: "fresh-git-" + ref, Kind: runtimecontract.StepKindGitWrite, RequiredOperationRef: ref, TargetRefs: []string{target}}
@@ -6876,7 +6890,7 @@ func runtimeGitStateCandidateForCoverage(requirementRefs []string, coverageID co
 			operation.Parameters = []runtimecontract.OperationParameter{{Name: "operation", String: &value}}
 		case "stage-changes":
 			value := "add"
-			operation.Parameters = []runtimecontract.OperationParameter{{Name: "operation", String: &value}, {Name: "pathspecs", StringList: []string{target}}}
+			operation.Parameters = []runtimecontract.OperationParameter{{Name: "operation", String: &value}, {Name: "pathspecs", StringList: stagePathspecs}}
 		case "create-commit":
 			value, message := "commit", "fresh runtime fixture"
 			operation.Parameters = []runtimecontract.OperationParameter{{Name: "operation", String: &value}, {Name: "message", String: &message}}
