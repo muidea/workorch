@@ -189,7 +189,7 @@ type RuntimeOperationVariantContract struct {
 	CandidateConstraints        []RuntimeOperationCandidateConstraint
 	EffectScope                 RuntimeEffectScope
 	IdempotencyClass            RuntimeOperationIdempotencyClass
-	RequireTargetRefs           bool
+	RequireTargetRefs           bool `json:",omitempty"`
 }
 
 // RuntimeOperationVariantRef is the typed identity used by focus and required

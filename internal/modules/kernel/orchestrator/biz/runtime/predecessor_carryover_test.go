@@ -396,6 +396,79 @@ func TestRuntimePredecessorCarryoverMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("1b_terminal_historical_completed_dispatch_allows_prior_operation_contract_revision", func(t *testing.T) {
+		const priorOpRev = "operation-contract-prior-binary-v0"
+		cwIs := []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3"}
+		predAgg := testCarryoverAggregateFixture(t, "run-1", priorOpRev, cwIs, nil, nil, false)
+
+		tx := runtimecontract.AuthorityTransaction{
+			FocusID:                   predAgg.Facts.Focus.ID,
+			State:                     runtimecontract.ConvergenceStateNeedGovernance,
+			RequiredOutputHash:        "req-out-prior",
+			DefinitionRevision:        predAgg.Facts.DefinitionRevision,
+			EvidenceRevision:          predAgg.Facts.EvidenceRevision,
+			CapabilityStateHash:       "cap-prior",
+			PrerequisiteFreshnessHash: "fresh-prior",
+			OperationContractRevision: priorOpRev,
+			AuthorityInputID:          "auth-input-prior",
+			Attempt:                   0,
+		}
+		tx.AuthoritySnapshotID = runtimecontract.StableAuthoritySnapshotIDForTransaction(predAgg.Facts.WorkspaceID, predAgg.Facts.RunID, tx)
+		cand := runtimecontract.RuntimeCandidate{Governance: &runtimecontract.GovernanceCandidate{
+			ExternalDependency: runtimecontract.ExternalDependency{
+				Kind:       "permission",
+				SubjectRef: "remote-system",
+				Reason:     "historical predecessor dependency wait",
+			},
+		}}
+		candidateHash := runtimecontract.StableRuntimeCandidateHash(cand)
+		dispatchID := runtimecontract.StableRuntimeDispatchID(tx, candidateHash)
+		histDispatch := runtimecontract.RuntimeDispatchRecord{
+			ID:                    dispatchID,
+			WorkspaceID:           predAgg.Facts.WorkspaceID,
+			RunID:                 predAgg.Facts.RunID,
+			State:                 runtimecontract.RuntimeDispatchStateInvalidated,
+			Transaction:           tx,
+			Candidate:             cand,
+			CandidateHash:         candidateHash,
+			CandidateManifestHash: "manifest-prior",
+			CoverageBindings:      append([]runtimecontract.CoverageEvidenceBinding(nil), predAgg.Facts.Focus.CoverageEvidenceBindings...),
+			CoverageBindingHash:   runtimecontract.StableRuntimeCoverageEvidenceBindingSnapshotHash(predAgg.Facts.Focus.CoverageEvidenceBindings),
+		}
+		histDispatch.DispatchAuthorityHash = runtimecontract.StableRuntimeDispatchAuthorityHash(histDispatch)
+		predAgg.CompletedDispatches = []runtimecontract.RuntimeDispatchRecord{histDispatch}
+
+		// Non-terminal run carrying priorOpRev completed dispatch must stay rejected.
+		predAgg.Decision.State = runtimecontract.ConvergenceStateNeedStateChange
+		predAgg.Decision.Terminal = nil
+		predAgg.Termination = nil
+		if err := predAgg.Validate(); err == nil || !strings.Contains(err.Error(), "operation contract revision mismatch") {
+			t.Fatalf("non-terminal run accepted prior OperationContractRevision dispatch: %v", err)
+		}
+
+		predAgg.Decision.State = runtimecontract.ConvergenceStateFailed
+		predAgg.Decision.Terminal = &runtimecontract.RuntimeTerminalDecision{Code: "failed", Summary: "prior binary failure"}
+		if err := predAgg.Validate(); err != nil {
+			t.Fatalf("terminal run with prior OperationContractRevision dispatch failed Validate: %v", err)
+		}
+
+		// Terminal run with mismatched dispatch vs execution contract revision must stay rejected.
+		predAgg.Facts.Activation.ExecutionContract.OperationContractRevision = "operation-contract-mismatch"
+		if err := predAgg.Validate(); err == nil || !strings.Contains(err.Error(), "does not match terminal run contract revision") {
+			t.Fatalf("terminal run accepted mismatched dispatch vs execution OperationContractRevision: %v", err)
+		}
+		predAgg.Facts.Activation.ExecutionContract.OperationContractRevision = priorOpRev
+
+		settlePredecessorCarryoverSourceCWI(&predAgg, "cwi-1", carryoverSHA256Hex("file-1"))
+		settlePredecessorCarryoverSourceCWI(&predAgg, "cwi-2", carryoverSHA256Hex("file-2"))
+		currAgg := testCarryoverAggregateFixture(t, "run-2", runtimecontract.RuntimeOperationContractRevision(), cwIs, nil, nil, false)
+		_, res, _ := runCarryoverCommitWithMockOwners(t, testCarryoverRunRecord("run-1", "", &predAgg), testCarryoverRunRecord("run-2", "run-1", nil), predAgg, currAgg, nil)
+		wantAdmitted := []common.CoverageWorkItemID{"cwi-1", "cwi-2"}
+		if !reflect.DeepEqual(res.Aggregate.PredecessorCarryover.AdmittedCoverageWorkItemIDs, wantAdmitted) {
+			t.Fatalf("admitted = %v, want %v", res.Aggregate.PredecessorCarryover.AdmittedCoverageWorkItemIDs, wantAdmitted)
+		}
+	})
+
 	t.Run("2_drift_on_prerequisite_drops_dependent_cwi", func(t *testing.T) {
 		cwIs := []common.CoverageWorkItemID{"cwi-1", "cwi-2"}
 		prereqs := map[common.CoverageWorkItemID][]common.CoverageWorkItemID{"cwi-2": {"cwi-1"}}

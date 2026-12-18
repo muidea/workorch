@@ -695,6 +695,8 @@ func runtimeCandidateStructuredOutputInstruction(manifest runtimecontract.Runtim
 			}
 			if allowed := operation.Target.AllowedTargetRefs(); len(allowed) != 0 {
 				line += " Allowed targets: " + runtimeCandidateContractFieldList(allowed) + "."
+			} else if operation.Target.Policy == runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope && len(operation.Target.OwnerSelectorRefs) != 0 {
+				line += " Owner scope selectors: " + runtimeCandidateContractFieldList(operation.Target.OwnerSelectorRefs) + "."
 			}
 			if excluded := operation.Target.ExcludedTargetRefs; len(excluded) != 0 {
 				line += " Excluded targets cannot be modified by this operation: " + runtimeCandidateContractFieldList(excluded) + "."

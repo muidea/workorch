@@ -158,7 +158,7 @@ func runtimeOperationSchemaBranchesForWire(manifest runtimecontract.RuntimeCandi
 			}
 		}
 		if runtimeStringIn(rule.ProviderFields, "targetRefs") {
-			properties["targetRefs"] = runtimeOperationTargetRefsSchema(operation)
+			properties["targetRefs"] = runtimeOperationTargetRefsSchemaForRule(operation, runtimeStringIn(rule.RequiredProviderFields, "targetRefs"))
 		}
 		if runtimeStringIn(rule.ProviderFields, "parameters") {
 			properties["parameters"] = runtimeOperationParameterSchemaForWireRule(operation, rule)
@@ -189,6 +189,10 @@ func runtimeCandidateOperationManifestForKind(values []runtimecontract.RuntimeCa
 }
 
 func runtimeOperationTargetRefsSchema(operation runtimecontract.RuntimeCandidateOperationManifest) map[string]any {
+	return runtimeOperationTargetRefsSchemaForRule(operation, operation.RequireTargetRefs)
+}
+
+func runtimeOperationTargetRefsSchemaForRule(operation runtimecontract.RuntimeCandidateOperationManifest, requireTargetRefs bool) map[string]any {
 	allowedTargets := operation.Target.Normalized().AllowedTargetRefs()
 	targetItems := map[string]any{"type": "string", "maxLength": runtimeProviderStringMaxLength}
 	if excluded := operation.Target.Normalized().ExcludedTargetRefs; len(excluded) != 0 {
@@ -201,7 +205,7 @@ func runtimeOperationTargetRefsSchema(operation runtimecontract.RuntimeCandidate
 	if len(allowedTargets) > 0 {
 		targetSchema["maxItems"] = len(allowedTargets)
 	}
-	if operation.RequireTargetRefs {
+	if operation.RequireTargetRefs || requireTargetRefs {
 		targetSchema["minItems"] = 1
 	}
 	if operation.TargetCardinality == runtimecontract.RuntimeOperationTargetCardinalityOne {

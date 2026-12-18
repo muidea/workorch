@@ -27,7 +27,7 @@ func referenceRuntimeStateConsumerSession(r RuntimeStateRecord) error {
 	if err := ValidateRuntimeImplementationWorkState(r.Definition, r.Facts, r.ImplementationWork, r.SemanticPlanning, r.ActiveDispatch, r.CompletedDispatches, r.OperationReceipts, r.OperationGovernanceBindings, r.ExecutionBudget); err != nil {
 		return fmt.Errorf("runtime state implementation work: %w", err)
 	}
-	if err := ValidateRuntimeDispatchHistoryShape(r.Facts.WorkspaceID, r.Facts.RunID, r.ActiveDispatch, r.CompletedDispatches); err != nil {
+	if err := ValidateRuntimeDispatchHistoryForState(r); err != nil {
 		return fmt.Errorf("runtime state dispatch history: %w", err)
 	}
 	if err := ValidateRuntimeEvidenceLedgerSequence(r.EvidenceSequence, r.Facts, r.ActiveDispatch, r.CompletedDispatches, r.GovernanceResolutions); err != nil {

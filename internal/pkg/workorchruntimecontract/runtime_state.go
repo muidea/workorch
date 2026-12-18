@@ -498,7 +498,11 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 		}
 	}
 	if changedActiveDispatch || changedCompletedDispatches || changedFactsScope {
-		if err := validateRuntimeDispatchHistoryTransition(r.Facts.WorkspaceID, r.Facts.RunID, r.ActiveDispatch, r.CompletedDispatches, previous); err != nil {
+		allowHistorical, runOpRev := false, ""
+		if previous == nil {
+			allowHistorical, runOpRev = runtimeStateAllowsHistoricalDispatchContractRevision(r)
+		}
+		if err := validateRuntimeDispatchHistoryForState(r.Facts.WorkspaceID, r.Facts.RunID, r.ActiveDispatch, r.CompletedDispatches, previous, allowHistorical, runOpRev); err != nil {
 			return fmt.Errorf("runtime state dispatch history: %w", err)
 		}
 	}
@@ -1627,6 +1631,26 @@ func (d RuntimeDispatchRecord) ValidateWithActivation(decision RuntimeDecision, 
 // current; it deliberately does not attempt to rebuild that authority from
 // present facts.
 func (d RuntimeDispatchRecord) ValidateIntrinsic() error {
+	if err := d.validateIntrinsicPreTarget(true); err != nil {
+		return err
+	}
+	if err := ValidateRuntimeDispatchOperationTargetAuthorizations(d.Candidate, d.OperationTargetAuthorizations); err != nil {
+		return err
+	}
+	return d.validateIntrinsicPostTarget()
+}
+
+func (d RuntimeDispatchRecord) validateHistoricalIntrinsic() error {
+	if err := d.validateIntrinsicPreTarget(false); err != nil {
+		return err
+	}
+	if err := ValidateRuntimeDispatchOperationTargetAuthorizations(d.Candidate, d.OperationTargetAuthorizations); err != nil {
+		return err
+	}
+	return d.validateIntrinsicPostTarget()
+}
+
+func (d RuntimeDispatchRecord) validateIntrinsicPreTarget(requireCurrentOperationContractRevision bool) error {
 	if strings.TrimSpace(d.ID) == "" || d.WorkspaceID == "" || d.RunID == "" || strings.TrimSpace(d.CandidateHash) == "" ||
 		strings.TrimSpace(d.CandidateManifestHash) == "" ||
 		strings.TrimSpace(d.Transaction.AuthoritySnapshotID) == "" || strings.TrimSpace(d.Transaction.FocusID) == "" ||
@@ -1636,8 +1660,10 @@ func (d RuntimeDispatchRecord) ValidateIntrinsic() error {
 		strings.TrimSpace(d.Transaction.AuthorityInputID) == "" || d.Transaction.Attempt < 0 {
 		return fmt.Errorf("runtime dispatch requires id, scope, authority and candidate hash")
 	}
-	if err := ValidateRuntimeOperationContractRevision(d.Transaction.OperationContractRevision); err != nil {
-		return fmt.Errorf("runtime dispatch operation contract revision: %w", err)
+	if requireCurrentOperationContractRevision {
+		if err := ValidateRuntimeOperationContractRevision(d.Transaction.OperationContractRevision); err != nil {
+			return fmt.Errorf("runtime dispatch operation contract revision: %w", err)
+		}
 	}
 	if d.FocusTargetRole != strings.TrimSpace(d.FocusTargetRole) {
 		return fmt.Errorf("runtime dispatch focus target role must be canonical")
@@ -1670,9 +1696,10 @@ func (d RuntimeDispatchRecord) ValidateIntrinsic() error {
 			}
 		}
 	}
-	if err := ValidateRuntimeDispatchOperationTargetAuthorizations(d.Candidate, d.OperationTargetAuthorizations); err != nil {
-		return err
-	}
+	return nil
+}
+
+func (d RuntimeDispatchRecord) validateIntrinsicPostTarget() error {
 	if d.ID != StableRuntimeDispatchID(d.Transaction, d.CandidateHash) {
 		return fmt.Errorf("runtime dispatch identity mismatch")
 	}
@@ -1966,6 +1993,20 @@ func (d RuntimeDispatchRecord) Clone() RuntimeDispatchRecord {
 	return ret
 }
 
+func runtimeStateAllowsHistoricalDispatchContractRevision(r RuntimeStateRecord) (bool, string) {
+	runOpRev := strings.TrimSpace(r.Facts.Activation.ExecutionContract.OperationContractRevision)
+	isTerminal := r.Termination != nil || (r.Decision.Terminal != nil && (r.Decision.State == ConvergenceStateComplete || r.Decision.State == ConvergenceStateFailed))
+	return isTerminal && r.ActiveDispatch == nil && runOpRev != "", runOpRev
+}
+
+// ValidateRuntimeDispatchHistoryForState enforces dispatch history partition and
+// allows terminal archived runs' completed dispatches to retain the run's sealed
+// operation contract revision when loading/revalidating full state.
+func ValidateRuntimeDispatchHistoryForState(r RuntimeStateRecord) error {
+	allowHistorical, runOpRev := runtimeStateAllowsHistoricalDispatchContractRevision(r)
+	return validateRuntimeDispatchHistoryForState(r.Facts.WorkspaceID, r.Facts.RunID, r.ActiveDispatch, r.CompletedDispatches, nil, allowHistorical, runOpRev)
+}
+
 // ValidateRuntimeDispatchHistoryShape enforces the aggregate-level dispatch
 // partition without reconstructing historical decisions. Active contains only
 // the current sealed transaction; completed contains only closed transactions,
@@ -1975,6 +2016,10 @@ func ValidateRuntimeDispatchHistoryShape(workspaceID common.WorkspaceID, runID c
 }
 
 func validateRuntimeDispatchHistoryTransition(workspaceID common.WorkspaceID, runID common.RunID, active *RuntimeDispatchRecord, completed []RuntimeDispatchRecord, previous *RuntimeStateRecord) error {
+	return validateRuntimeDispatchHistoryForState(workspaceID, runID, active, completed, previous, false, "")
+}
+
+func validateRuntimeDispatchHistoryForState(workspaceID common.WorkspaceID, runID common.RunID, active *RuntimeDispatchRecord, completed []RuntimeDispatchRecord, previous *RuntimeStateRecord, allowHistoricalContractRevision bool, expectedRunOperationContractRevision string) error {
 	seen := make(map[string]struct{}, len(completed)+1)
 	if active != nil {
 		if active.WorkspaceID != workspaceID || active.RunID != runID {
@@ -2002,7 +2047,14 @@ func validateRuntimeDispatchHistoryTransition(workspaceID common.WorkspaceID, ru
 			return fmt.Errorf("runtime dispatch id %q is duplicated across active/completed history", dispatch.ID)
 		}
 		if !committedRuntimeDispatch(previous, dispatch) {
-			if err := dispatch.ValidateIntrinsic(); err != nil {
+			if allowHistoricalContractRevision {
+				if err := dispatch.validateHistoricalIntrinsic(); err != nil {
+					return fmt.Errorf("completed runtime dispatch[%d]: %w", idx, err)
+				}
+				if strings.TrimSpace(dispatch.Transaction.OperationContractRevision) != strings.TrimSpace(expectedRunOperationContractRevision) {
+					return fmt.Errorf("completed runtime dispatch[%d]: operation contract revision %q does not match terminal run contract revision %q", idx, dispatch.Transaction.OperationContractRevision, expectedRunOperationContractRevision)
+				}
+			} else if err := dispatch.ValidateIntrinsic(); err != nil {
 				return fmt.Errorf("completed runtime dispatch[%d]: %w", idx, err)
 			}
 		}

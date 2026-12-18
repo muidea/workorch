@@ -37,7 +37,13 @@ func referenceAggregateDispatchReuseValidate(a RuntimeAggregate) error {
 			return fmt.Errorf("runtime aggregate working output has no unique original live semantic work commitment")
 		}
 	}
-	if err := runtimecontract.ValidateRuntimeDispatchHistoryShape(a.Facts.WorkspaceID, a.Facts.RunID, active, completed); err != nil {
+	if err := runtimecontract.ValidateRuntimeDispatchHistoryForState(runtimecontract.RuntimeStateRecord{
+		Facts:               a.Facts,
+		Decision:            a.Decision,
+		Termination:         a.Termination,
+		ActiveDispatch:      active,
+		CompletedDispatches: completed,
+	}); err != nil {
 		return fmt.Errorf("runtime aggregate dispatch history: %w", err)
 	}
 	if err := runtimecontract.ValidateRuntimeEvidenceLedgerSequence(a.EvidenceSequence, a.Facts, active, completed, a.GovernanceResolutions); err != nil {

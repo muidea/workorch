@@ -1013,7 +1013,9 @@ func encodeRuntimeCandidateContractManifestHashNormalized(manifest RuntimeCandid
 			}
 			writeHashString(h, string(variant.EffectScope))
 			writeHashString(h, string(variant.IdempotencyClass))
-			writeHashString(h, fmt.Sprintf("%t", variant.RequireTargetRefs))
+			if variant.RequireTargetRefs {
+				writeHashString(h, "require_target_refs=true")
+			}
 		}
 		writeHashStrings(h, operation.Rules)
 		writeHashString(h, fmt.Sprintf("%t", operation.AllowsDynamicParameters))

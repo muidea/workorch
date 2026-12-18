@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -346,6 +347,11 @@ func TestRuntimeGitCarryoverClosureMainlineFromFailedPredecessor(t *testing.T) {
 	persistedPred, err := runs.GetByWorkspaceID(ctx, wsID, predRunID)
 	if err != nil || persistedPred.State != common.RunStateFailed {
 		t.Fatalf("persisted predecessor = (%+v, err=%v), want failed", persistedPred, err)
+	}
+	if predRaw, err := json.Marshal(persistedPred.RuntimeState); err != nil {
+		t.Fatal(err)
+	} else if strings.Contains(string(predRaw), `"RequireTargetRefs":false`) {
+		t.Fatalf("persisted predecessor JSON leaked zero-value RequireTargetRefs:false: %s", predRaw)
 	}
 
 	// Step 2: Create successor Run restarting from failed predecessor.

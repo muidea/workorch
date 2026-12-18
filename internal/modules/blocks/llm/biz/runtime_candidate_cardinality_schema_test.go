@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -141,5 +142,136 @@ func TestValidationManagedSessionTargetRefsSchemaMinimum(t *testing.T) {
 	})
 	if _, hasMin := optionalSchema["minItems"]; hasMin {
 		t.Fatalf("managed_session with RequireTargetRefs=false unexpectedly emitted minItems: %+v", optionalSchema)
+	}
+}
+
+func TestGitWriteVariantTargetRefsSchemaMinimum(t *testing.T) {
+	gitInv := rc.RuntimeOperationAdmissibility{
+		PrerequisiteID:   "admissibility-git",
+		OwnerModuleID:    rc.RuntimeModuleGit,
+		OperationKinds:   []string{rc.StepKindGitWrite},
+		SelectorRefs:     []string{"workspace-repository"},
+		ConstraintRefs:   []string{"repository-state-snapshot"},
+		ObservedRevision: "git-empty-v1",
+	}
+	gitInv.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(gitInv)
+
+	binding := rc.CoverageEvidenceBinding{
+		ID:                       "binding-git",
+		FocusID:                  "focus-git",
+		CoverageWorkItemID:       "cwi-git",
+		DefinitionRevision:       "def-git",
+		DeclarationRef:           "definition/deliverable/version_control_snapshot",
+		TargetSelectorRef:        "workspace-repository",
+		TargetSelectorOwnerRef:   rc.RuntimeModuleGit,
+		TargetSelectorSubjectRef: "workspace_deliverable",
+		Proofs: []rc.CoverageEvidenceProof{{
+			EvidenceKind:             rc.EvidenceKindStateChange,
+			RequiredEffectScopes:     []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			AllowedOperationKinds:    []string{rc.StepKindGitWrite},
+			AllowedOperationVariants: []rc.RuntimeOperationVariantRef{{Kind: rc.StepKindGitWrite, VariantID: "commit"}},
+		}},
+	}
+	binding.Hash = rc.StableCoverageEvidenceBindingHash(binding)
+	decision := rc.RuntimeDecision{
+		State: rc.ConvergenceStateNeedStateChange,
+		AuthoritySnapshot: rc.AuthoritySnapshot{
+			DefinitionRevision: "def-git",
+		},
+		RequiredOutput: rc.RequiredOutputContract{
+			AcceptedKinds:        []string{rc.StepKindGitWrite},
+			AcceptedEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			RequiredEffectScopes: []rc.RuntimeEffectScope{rc.RuntimeEffectWorkspaceDurable},
+			CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-git"},
+			RequiredOperationSequence: []rc.RuntimeRequiredOperationVariant{
+				{RequirementID: "repo-init", Kind: rc.StepKindGitWrite, VariantID: "init"},
+				{RequirementID: "stage-changes", Kind: rc.StepKindGitWrite, VariantID: "add", DependsOnRequirementIDs: []string{"repo-init"}},
+				{RequirementID: "create-commit", Kind: rc.StepKindGitWrite, VariantID: "commit", DependsOnRequirementIDs: []string{"stage-changes"}},
+			},
+		},
+		Focus: rc.CoverageFocus{
+			ID:                       "focus-git",
+			SliceID:                  "slice-git",
+			CoverageWorkItemIDs:      []common.CoverageWorkItemID{"cwi-git"},
+			RequiredEvidenceKinds:    []string{rc.EvidenceKindStateChange},
+			TargetSelectorRef:        "workspace-repository",
+			TargetSelectorOwnerRef:   rc.RuntimeModuleGit,
+			TargetSelectorSubjectRef: "workspace_deliverable",
+			CoverageEvidenceBindings: []rc.CoverageEvidenceBinding{binding},
+		},
+	}
+	decision = runtimeCandidateDecisionForSchemaTest(t, decision)
+	manifest, err := rc.BuildRuntimeCandidateContractManifest(decision, rc.RuntimeCandidateManifestOwnerFacts{
+		OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{gitInv},
+	})
+	if err != nil {
+		t.Fatalf("BuildRuntimeCandidateContractManifest: %v", err)
+	}
+
+	schemaText := runtimeCandidateSchemaForManifest(manifest)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(schemaText), &doc); err != nil {
+		t.Fatal(err)
+	}
+	ops := doc["properties"].(map[string]any)["operations"].(map[string]any)
+	branches := ops["items"].(map[string]any)["oneOf"].([]any)
+	if len(branches) != 3 {
+		t.Fatalf("branches = %d, want 3", len(branches))
+	}
+	for _, rawBranch := range branches {
+		branch := rawBranch.(map[string]any)
+		props := branch["properties"].(map[string]any)
+		slot := props["requiredOperationRef"].(map[string]any)["const"].(string)
+		reqList, _ := branch["required"].([]any)
+		var required []string
+		for _, item := range reqList {
+			required = append(required, fmt.Sprint(item))
+		}
+		hasTargetReq := strings.Contains(strings.Join(required, ","), "targetRefs")
+		targetProp, _ := props["targetRefs"].(map[string]any)
+		switch slot {
+		case "stage-changes":
+			if !hasTargetReq || targetProp == nil {
+				t.Fatalf("stage-changes missing required targetRefs property: %+v", branch)
+			}
+			if minVal, ok := targetProp["minItems"].(float64); !ok || minVal != 1 {
+				t.Fatalf("stage-changes targetRefs minItems = %v, want 1", targetProp["minItems"])
+			}
+		case "repo-init", "create-commit":
+			if hasTargetReq {
+				t.Fatalf("%s unexpectedly required targetRefs: %+v", slot, required)
+			}
+			if targetProp != nil {
+				if _, hasMin := targetProp["minItems"]; hasMin {
+					t.Fatalf("%s unexpectedly emitted minItems on optional targetRefs: %+v", slot, targetProp)
+				}
+			}
+		}
+	}
+
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	if err := compiler.AddResource("urn:git-write-variants", doc); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile("urn:git-write-variants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		`{"operations":[{"requiredOperationRef":"repo-init"},{"requiredOperationRef":"stage-changes","parameters":[{"name":"pathspecs","stringList":["main.go"]}]},{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"init"}]}]}`,
+		`{"operations":[{"requiredOperationRef":"repo-init"},{"requiredOperationRef":"stage-changes","targetRefs":[],"parameters":[{"name":"pathspecs","stringList":["main.go"]}]},{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"init"}]}]}`,
+	} {
+		var instance any
+		_ = json.Unmarshal([]byte(bad), &instance)
+		if err := schema.Validate(instance); err == nil {
+			t.Fatalf("schema accepted invalid git/write add without non-empty targetRefs: %s", bad)
+		}
+	}
+	valid := `{"operations":[{"requiredOperationRef":"repo-init"},{"requiredOperationRef":"stage-changes","targetRefs":["main.go"],"parameters":[{"name":"pathspecs","stringList":["main.go"]}]},{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"init"}]}]}`
+	var validDoc any
+	_ = json.Unmarshal([]byte(valid), &validDoc)
+	if err := schema.Validate(validDoc); err != nil {
+		t.Fatalf("schema rejected valid git/write sequence: %v", err)
 	}
 }
