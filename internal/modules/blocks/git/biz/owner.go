@@ -671,12 +671,23 @@ func (m *Biz) runtimeOperationFeasibility(ctx context.Context, command gitevents
 		if matchErr != nil {
 			return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_variant_invalid", matchErr.Error())
 		}
+		matched := false
 		for _, required := range snapshot.RequiredOperationSequence {
 			if required.Kind == operation.Kind && required.VariantID == variant.ID {
-				return nil
+				matched = true
+				break
 			}
 		}
-		return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_variant_not_admissible", "runtime git operation is absent from the current repository-state sequence")
+		if !matched {
+			return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_variant_not_admissible", "runtime git operation is absent from the current repository-state sequence")
+		}
+	}
+	data, dataErr := gitevents.OperationDataFromRuntimeOperation(operation)
+	if dataErr != nil {
+		return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_target_binding_invalid", dataErr.Error())
+	}
+	if bindErr := validateGitOperationTargetBinding(operation, data); bindErr != nil {
+		return runtimecontract.RuntimeOperationInfeasibleFailure(operation, "git_operation_target_binding_invalid", bindErr.Error())
 	}
 	return nil
 }

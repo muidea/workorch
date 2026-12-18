@@ -1983,14 +1983,14 @@ func (r *workspaceScopedRunRepository) create(ctx context.Context, item *runmode
 		return common.ErrConflict
 	}
 	watermark := head.Generation
-	existing, err := r.ListByWorkspaceID(ctx, item.WorkspaceID)
+	existing, err := r.ListInventory(ctx, item.WorkspaceID)
 	if err != nil {
 		return err
 	}
 	seen := map[uint64]struct{}{}
 	occupiedIDs := map[common.RunID]struct{}{}
 	for _, current := range existing {
-		if current == nil || current.WorkspaceRunGeneration == 0 || current.WorkspaceRunGeneration > watermark {
+		if current.WorkspaceRunGeneration == 0 || current.WorkspaceRunGeneration > watermark {
 			return common.ErrConflict
 		}
 		if _, duplicate := seen[current.WorkspaceRunGeneration]; duplicate {

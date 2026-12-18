@@ -135,6 +135,7 @@ func compileRuntimeOperationContractRevision() string {
 			}
 			writeHashString(h, string(v.EffectScope))
 			writeHashString(h, string(v.IdempotencyClass))
+			writeHashString(h, fmt.Sprintf("%t", v.RequireTargetRefs))
 		}
 	}
 	return "operation-contract-" + hex.EncodeToString(h.Sum(nil))[:20]
@@ -188,6 +189,7 @@ type RuntimeOperationVariantContract struct {
 	CandidateConstraints        []RuntimeOperationCandidateConstraint
 	EffectScope                 RuntimeEffectScope
 	IdempotencyClass            RuntimeOperationIdempotencyClass
+	RequireTargetRefs           bool
 }
 
 // RuntimeOperationVariantRef is the typed identity used by focus and required
@@ -444,7 +446,7 @@ func RuntimeOperationContractForKind(kind string) (RuntimeOperationContract, boo
 			Rules: []string{
 				"git/read accepts status, diff, log, show, or branch",
 				"git/write accepts init, add, or commit",
-				"add requires pathspecs and commit requires message",
+				"add requires explicit workspace-relative pathspecs (broad '.', '*', and ':/' are rejected) covered by targetRefs (matching workspace-relative paths or workspace-repository), and commit requires message",
 			},
 		}
 		contract.ValueRules = []RuntimeOperationValueRule{
@@ -462,7 +464,7 @@ func RuntimeOperationContractForKind(kind string) (RuntimeOperationContract, boo
 		} else {
 			contract.Variants = []RuntimeOperationVariantContract{
 				{ID: "init", Discriminators: []RuntimeOperationParameterPredicate{{Name: "operation", EqualsString: "init"}}, ForbiddenParameters: []string{"pathspecs", "message", "ref", "baseRef", "limit", "expectedHead"}, EffectScope: RuntimeEffectWorkspaceDurable, IdempotencyClass: RuntimeOperationIdempotencyOwnerManaged},
-				{ID: "add", Discriminators: []RuntimeOperationParameterPredicate{{Name: "operation", EqualsString: "add"}}, RequiredParameters: []string{"pathspecs"}, ValueRules: []RuntimeOperationValueRule{runtimeNonEmptyValueRule(contract.Kind, "add", "pathspecs")}, ForbiddenParameters: []string{"message", "ref", "baseRef", "limit", "expectedHead"}, EffectScope: RuntimeEffectWorkspaceDurable, IdempotencyClass: RuntimeOperationIdempotencySafeToReplay},
+				{ID: "add", Discriminators: []RuntimeOperationParameterPredicate{{Name: "operation", EqualsString: "add"}}, RequiredParameters: []string{"pathspecs"}, ValueRules: []RuntimeOperationValueRule{runtimeNonEmptyValueRule(contract.Kind, "add", "pathspecs")}, ForbiddenParameters: []string{"message", "ref", "baseRef", "limit", "expectedHead"}, EffectScope: RuntimeEffectWorkspaceDurable, IdempotencyClass: RuntimeOperationIdempotencySafeToReplay, RequireTargetRefs: true},
 				{ID: "commit", TerminalSnapshotProtocolRef: RuntimeTerminalOwnerSnapshotProtocol, Discriminators: []RuntimeOperationParameterPredicate{{Name: "operation", EqualsString: "commit"}}, RequiredParameters: []string{"message"}, ValueRules: []RuntimeOperationValueRule{runtimeNonEmptyValueRule(contract.Kind, "commit", "message")}, ForbiddenParameters: []string{"pathspecs", "ref", "baseRef", "limit"}, EffectScope: RuntimeEffectWorkspaceDurable, IdempotencyClass: RuntimeOperationIdempotencyAtMostOnce},
 			}
 		}

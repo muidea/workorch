@@ -476,3 +476,103 @@ func TestBuildCatalogFromWireKeepsBaseReadinessWhenReasoningIsInvalid(t *testing
 		}
 	}
 }
+
+type catalogReadRetryRoundTripper func(*http.Request) (*http.Response, error)
+
+func (fn catalogReadRetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+type errUnexpectedEOFReader struct {
+	prefix string
+	sent   bool
+}
+
+func (r *errUnexpectedEOFReader) Read(p []byte) (int, error) {
+	if !r.sent && len(r.prefix) > 0 {
+		r.sent = true
+		n := copy(p, r.prefix)
+		return n, nil
+	}
+	return 0, io.ErrUnexpectedEOF
+}
+
+func (r *errUnexpectedEOFReader) Close() error { return nil }
+
+func TestCatalogServiceRetriesBodyUnexpectedEOFWithinAttemptBudget(t *testing.T) {
+	t.Run("retries once on truncated body and succeeds", func(t *testing.T) {
+		var attempts atomic.Int64
+		svc := NewCatalogService()
+		svc.client = &http.Client{
+			Transport: catalogReadRetryRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if attempts.Add(1) == 1 {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       &errUnexpectedEOFReader{prefix: `{"object":"list"`},
+						Request:    req,
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body: io.NopCloser(strings.NewReader(`{
+						"object":"list",
+						"data":[{"id":"model-a","supported_endpoints":["/v1/responses"],"contextWindowTokens":8192,"maxOutputTokens":1024}]
+					}`)),
+					Request: req,
+				}, nil
+			}),
+		}
+		cfg := catalogServiceTestConfig("http://127.0.0.1:18080")
+		catalog, err := svc.GetCatalog(context.Background(), cfg, true)
+		if err != nil {
+			t.Fatalf("GetCatalog() error = %v", err)
+		}
+		if attempts.Load() != 2 || len(catalog.Models) != 1 || catalog.Models[0].Target.ModelID != "model-a" {
+			t.Fatalf("attempts=%d catalog=%+v", attempts.Load(), catalog)
+		}
+	})
+
+	t.Run("fails after two truncated body attempts", func(t *testing.T) {
+		var attempts atomic.Int64
+		svc := NewCatalogService()
+		svc.client = &http.Client{
+			Transport: catalogReadRetryRoundTripper(func(req *http.Request) (*http.Response, error) {
+				attempts.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       &errUnexpectedEOFReader{prefix: `{`},
+					Request:    req,
+				}, nil
+			}),
+		}
+		cfg := catalogServiceTestConfig("http://127.0.0.1:18080")
+		_, err := svc.GetCatalog(context.Background(), cfg, true)
+		if err == nil || !strings.Contains(err.Error(), "catalog response read failed") || attempts.Load() != 2 {
+			t.Fatalf("attempts=%d err=%v, want 2 attempts and read failed", attempts.Load(), err)
+		}
+	})
+
+	t.Run("does not retry 4xx status", func(t *testing.T) {
+		var attempts atomic.Int64
+		svc := NewCatalogService()
+		svc.client = &http.Client{
+			Transport: catalogReadRetryRoundTripper(func(req *http.Request) (*http.Response, error) {
+				attempts.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusBadRequest,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("bad request")),
+					Request:    req,
+				}, nil
+			}),
+		}
+		cfg := catalogServiceTestConfig("http://127.0.0.1:18080")
+		_, err := svc.GetCatalog(context.Background(), cfg, true)
+		if err == nil || !strings.Contains(err.Error(), "status 400") || attempts.Load() != 1 {
+			t.Fatalf("attempts=%d err=%v, want 1 attempt and status 400", attempts.Load(), err)
+		}
+	})
+}

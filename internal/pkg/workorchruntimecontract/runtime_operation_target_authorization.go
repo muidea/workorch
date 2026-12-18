@@ -61,6 +61,12 @@ func RuntimeOperationRequiresTargetRefs(contract RuntimeOperationContract, targe
 	}
 }
 
+func runtimeOperationTargetAuthorizationSelectable(target RuntimeOperationTargetAuthorization) bool {
+	target = target.Normalized()
+	return len(target.AllowedTargetRefs()) != 0 ||
+		(target.Policy == RuntimeOperationTargetPolicyExistingOwnerScope && len(target.OwnerSelectorRefs) != 0)
+}
+
 // ValidateRuntimeOperationTargetsAgainstAuthorization is the single pure
 // target-policy evaluator shared by strict candidate decoding, semantic
 // candidate admission and owner-receipt proof matching.

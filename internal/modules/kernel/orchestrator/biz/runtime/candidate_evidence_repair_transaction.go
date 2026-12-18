@@ -1194,11 +1194,13 @@ func confirmedRepairCommitmentRequiredFromRejectedEvidence(aggregate RuntimeAggr
 	if dispatch.Candidate.StateChange == nil || dispatch.Transaction.State != runtimecontract.ConvergenceStateNeedStateChange {
 		return false, nil
 	}
-	targetRefs, repairOwnerModuleID, err := confirmedRepairDispatchTargets(dispatch)
-	if err != nil || repairOwnerModuleID == "" {
-		return false, err
-	}
 	operations := candidateRuntimeOperations(dispatch.Candidate)
+	if len(operations) == 0 {
+		return false, nil
+	}
+	targetsResolved := false
+	var targetRefs []string
+	repairOwnerModuleID := ""
 	matches := 0
 	for _, fact := range rejected {
 		if fact.Kind != runtimecontract.EvidenceKindValidation || fact.FocusID != dispatch.Transaction.FocusID ||
@@ -1238,11 +1240,25 @@ func confirmedRepairCommitmentRequiredFromRejectedEvidence(aggregate RuntimeAggr
 		observation := runtimeValidationFailureObservationFromFailure(failure)
 		if observation == nil || observation.DispatchID != fact.DispatchID || observation.OperationID != fact.OperationID ||
 			observation.AuthoritySnapshotID != fact.AuthoritySnapshotID || observation.FailureSignature != fact.FailureSignature ||
-			observation.TargetRole != dispatch.FocusTargetRole || !runtimeTargetRefsWithin(targetRefs, observation.CandidateTargetRefs) {
+			observation.TargetRole != dispatch.FocusTargetRole {
 			continue
 		}
 		expectedOwner, ownerErr := runtimeExpectedRepairSurfaceOwner(aggregate, *observation)
-		if ownerErr != nil || expectedOwner != repairOwnerModuleID {
+		if ownerErr != nil || expectedOwner == "" {
+			continue
+		}
+		if !targetsResolved {
+			var err error
+			targetRefs, repairOwnerModuleID, err = confirmedRepairDispatchTargets(dispatch)
+			if err != nil {
+				return false, err
+			}
+			if repairOwnerModuleID == "" {
+				return false, nil
+			}
+			targetsResolved = true
+		}
+		if expectedOwner != repairOwnerModuleID || !runtimeTargetRefsWithin(targetRefs, observation.CandidateTargetRefs) {
 			continue
 		}
 		// Reuse the full receipt/evidence reverse proof without depending on the

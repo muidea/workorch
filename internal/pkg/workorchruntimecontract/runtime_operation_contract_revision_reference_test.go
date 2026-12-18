@@ -81,6 +81,7 @@ func referenceRuntimeOperationContractRevision() string {
 			}
 			writeHashString(h, string(v.EffectScope))
 			writeHashString(h, string(v.IdempotencyClass))
+			writeHashString(h, fmt.Sprintf("%t", v.RequireTargetRefs))
 		}
 	}
 	return "operation-contract-" + hex.EncodeToString(h.Sum(nil))[:20]

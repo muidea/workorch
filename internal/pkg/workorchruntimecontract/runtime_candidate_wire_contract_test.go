@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -234,4 +235,231 @@ func TestRuntimeCandidateProviderWireRejectsNullContainersAndFixedFieldEcho(t *t
 			}
 		})
 	}
+}
+
+func TestRuntimeCandidateWireContractGitWriteAddSingletonSelectorAndExactMultiTarget(t *testing.T) {
+	gitInventory := func(selectors ...string) RuntimeOperationAdmissibility {
+		inv := RuntimeOperationAdmissibility{
+			PrerequisiteID:   "admissibility-git",
+			OwnerModuleID:    RuntimeModuleGit,
+			OperationKinds:   []string{StepKindGitWrite},
+			SelectorRefs:     selectors,
+			ConstraintRefs:   []string{"repository-state-snapshot"},
+			ObservedRevision: "git-empty-v1",
+		}
+		inv.SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(inv)
+		return inv
+	}
+
+	t.Run("selector-only existing owner scope requires explicit targetRefs only for add", func(t *testing.T) {
+		decision := RuntimeDecision{
+			State: ConvergenceStateNeedStateChange,
+			RequiredOutput: RequiredOutputContract{
+				AcceptedKinds:        []string{StepKindGitWrite},
+				AcceptedEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+				RequiredEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+				CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-git"},
+				RequiredOperationSequence: []RuntimeRequiredOperationVariant{
+					{RequirementID: "repo-init", Kind: StepKindGitWrite, VariantID: "init"},
+					{RequirementID: "stage-changes", Kind: StepKindGitWrite, VariantID: "add", DependsOnRequirementIDs: []string{"repo-init"}},
+					{RequirementID: "create-commit", Kind: StepKindGitWrite, VariantID: "commit", DependsOnRequirementIDs: []string{"stage-changes"}},
+				},
+			},
+		}
+		decision = runtimeCandidateTestDecisionWithBindings(t, decision)
+		decision.Focus.TargetSelectorRef = "workspace-repository"
+		decision.Focus.TargetSelectorOwnerRef = RuntimeModuleGit
+		decision.Focus.TargetSelectorSubjectRef = "workspace_deliverable"
+		binding := decision.Focus.CoverageEvidenceBindings[0]
+		binding.Proofs[0].AllowedOperationVariants = []RuntimeOperationVariantRef{{Kind: StepKindGitWrite, VariantID: "commit"}}
+		binding.TargetSelectorRef = "workspace-repository"
+		binding.TargetSelectorOwnerRef = RuntimeModuleGit
+		binding.TargetSelectorSubjectRef = "workspace_deliverable"
+		binding.Hash = StableCoverageEvidenceBindingHash(binding)
+		decision.Focus.CoverageEvidenceBindings = []CoverageEvidenceBinding{binding}
+
+		manifest, err := BuildRuntimeCandidateContractManifest(decision, RuntimeCandidateManifestOwnerFacts{
+			OperationAdmissibilities: []RuntimeOperationAdmissibility{gitInventory("workspace-repository")},
+		})
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateContractManifest: %v", err)
+		}
+		wire, err := BuildRuntimeCandidateWireContract(manifest)
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateWireContract: %v", err)
+		}
+		initRule, _ := RuntimeCandidateWireRuleForRequiredOperation(wire, "repo-init")
+		stageRule, _ := RuntimeCandidateWireRuleForRequiredOperation(wire, "stage-changes")
+		commitRule, _ := RuntimeCandidateWireRuleForRequiredOperation(wire, "create-commit")
+		if len(initRule.DerivedTargetRefs) != 0 || slices.Contains(initRule.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("init rule unexpectedly required/derived targets: %+v", initRule)
+		}
+		if len(stageRule.DerivedTargetRefs) != 0 || !slices.Contains(stageRule.ProviderFields, "targetRefs") || !slices.Contains(stageRule.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("stage rule did not require explicit targetRefs under selector-only scope: %+v", stageRule)
+		}
+		if len(commitRule.DerivedTargetRefs) != 0 || slices.Contains(commitRule.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("commit rule unexpectedly required/derived targets: %+v", commitRule)
+		}
+
+		// Selector-only ExistingOwnerScope must reject missing targetRefs during strict wire decode.
+		_, missingErr := DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(`{"operations":[
+			{"requiredOperationRef":"repo-init"},
+			{"requiredOperationRef":"stage-changes","parameters":[{"name":"pathspecs","stringList":["main.go","go.mod"]}]},
+			{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"snapshot"}]}
+		]}`))
+		var diag *RuntimeCandidatePayloadDiagnostic
+		if !errors.As(missingErr, &diag) || diag.Path != "$.operations[1].targetRefs" || diag.Actual != "missing_targetRefs" {
+			t.Fatalf("missing targetRefs diagnostic = %+v err=%v", diag, missingErr)
+		}
+
+		for _, tc := range []struct {
+			name       string
+			targetRefs string
+			want       []string
+		}{
+			{name: "concrete workspace paths", targetRefs: `["main.go","go.mod"]`, want: []string{"go.mod", "main.go"}},
+			{name: "repository selector", targetRefs: `["workspace-repository"]`, want: []string{"workspace-repository"}},
+		} {
+			decoded, decErr := DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(fmt.Sprintf(`{"operations":[
+				{"requiredOperationRef":"repo-init"},
+				{"requiredOperationRef":"stage-changes","targetRefs":%s,"parameters":[{"name":"pathspecs","stringList":["main.go","go.mod"]}]},
+				{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"snapshot"}]}
+			]}`, tc.targetRefs)))
+			if decErr != nil {
+				t.Fatalf("%s: DecodeRuntimeCandidatePayloadWithManifest: %v", tc.name, decErr)
+			}
+			ops := decoded.StateChange.Operations
+			if len(ops[0].Operation.TargetRefs) != 0 ||
+				!slices.Equal(ops[1].Operation.TargetRefs, tc.want) ||
+				len(ops[2].Operation.TargetRefs) != 0 {
+				t.Fatalf("%s: decoded targetRefs mismatch: init=%v add=%v commit=%v", tc.name, ops[0].Operation.TargetRefs, ops[1].Operation.TargetRefs, ops[2].Operation.TargetRefs)
+			}
+			// Semantic admission still rejects empty targetRefs if add is mutated directly.
+			missingAddTarget := cloneRuntimeCandidate(decoded)
+			missingAddTarget.StateChange.Operations[1].Operation.TargetRefs = nil
+			if err := ValidateRuntimeCandidateAgainstManifest(manifest, missingAddTarget); err == nil || !strings.Contains(err.Error(), "targetRefs") {
+				t.Fatalf("%s: missing targetRefs on git/write add was accepted: %v", tc.name, err)
+			}
+		}
+	})
+
+	t.Run("finite exact target singleton derives targetRefs while multi exact requires explicit targetRefs", func(t *testing.T) {
+		buildExactDecision := func(targets ...string) RuntimeDecision {
+			decision := RuntimeDecision{
+				State: ConvergenceStateNeedStateChange,
+				RequiredOutput: RequiredOutputContract{
+					AcceptedKinds:        []string{StepKindGitWrite},
+					AcceptedEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+					RequiredEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+					CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-git"},
+					TargetRefs:           targets,
+					RequiredOperationSequence: []RuntimeRequiredOperationVariant{
+						{RequirementID: "stage-changes", Kind: StepKindGitWrite, VariantID: "add"},
+						{RequirementID: "create-commit", Kind: StepKindGitWrite, VariantID: "commit", DependsOnRequirementIDs: []string{"stage-changes"}},
+					},
+				},
+			}
+			decision = runtimeCandidateTestDecisionWithBindings(t, decision)
+			decision.Focus.TargetRefs = targets
+			decision.Focus.CoverageEvidenceBindings[0].TargetRefs = targets
+			decision.Focus.CoverageEvidenceBindings[0].Proofs[0].AllowedOperationVariants = []RuntimeOperationVariantRef{{Kind: StepKindGitWrite, VariantID: "commit"}}
+			decision.Focus.CoverageEvidenceBindings[0].Hash = StableCoverageEvidenceBindingHash(decision.Focus.CoverageEvidenceBindings[0])
+			return decision
+		}
+
+		singletonManifest, err := BuildRuntimeCandidateContractManifest(buildExactDecision("README.md"), RuntimeCandidateManifestOwnerFacts{})
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateContractManifest singleton: %v", err)
+		}
+		singletonWire, err := BuildRuntimeCandidateWireContract(singletonManifest)
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateWireContract singleton: %v", err)
+		}
+		singletonStage, _ := RuntimeCandidateWireRuleForRequiredOperation(singletonWire, "stage-changes")
+		if !slices.Equal(singletonStage.DerivedTargetRefs, []string{"README.md"}) || slices.Contains(singletonStage.ProviderFields, "targetRefs") {
+			t.Fatalf("finite exact singleton did not derive targetRefs: %+v", singletonStage)
+		}
+		decodedSingleton, err := DecodeRuntimeCandidatePayloadWithManifest(singletonManifest, []byte(`{"operations":[
+			{"requiredOperationRef":"stage-changes","parameters":[{"name":"pathspecs","stringList":["README.md"]}]},
+			{"requiredOperationRef":"create-commit","targetRefs":["README.md"],"parameters":[{"name":"message","string":"snapshot"}]}
+		]}`))
+		if err != nil || !slices.Equal(decodedSingleton.StateChange.Operations[0].Operation.TargetRefs, []string{"README.md"}) {
+			t.Fatalf("singleton exact decode = (%+v, err=%v)", decodedSingleton, err)
+		}
+
+		multiManifest, err := BuildRuntimeCandidateContractManifest(buildExactDecision("a.go", "b.go"), RuntimeCandidateManifestOwnerFacts{})
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateContractManifest multi: %v", err)
+		}
+		multiWire, err := BuildRuntimeCandidateWireContract(multiManifest)
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateWireContract multi: %v", err)
+		}
+		multiStage, _ := RuntimeCandidateWireRuleForRequiredOperation(multiWire, "stage-changes")
+		if len(multiStage.DerivedTargetRefs) != 0 || !slices.Contains(multiStage.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("multi exact target rule = %+v, want required targetRefs", multiStage)
+		}
+		_, multiMissingErr := DecodeRuntimeCandidatePayloadWithManifest(multiManifest, []byte(`{"operations":[
+			{"requiredOperationRef":"stage-changes","parameters":[{"name":"pathspecs","stringList":["a.go"]}]},
+			{"requiredOperationRef":"create-commit","parameters":[{"name":"message","string":"snapshot"}]}
+		]}`))
+		var diag *RuntimeCandidatePayloadDiagnostic
+		if !errors.As(multiMissingErr, &diag) || diag.Path != "$.operations[0].targetRefs" || diag.Actual != "missing_targetRefs" {
+			t.Fatalf("multi exact missing targetRefs diagnostic = %+v err=%v", diag, multiMissingErr)
+		}
+	})
+
+	t.Run("multi-selector existing owner scope requires targetRefs on add only", func(t *testing.T) {
+		decision := RuntimeDecision{
+			State: ConvergenceStateNeedStateChange,
+			RequiredOutput: RequiredOutputContract{
+				AcceptedKinds:        []string{StepKindGitWrite},
+				AcceptedEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+				RequiredEffectScopes: []RuntimeEffectScope{RuntimeEffectWorkspaceDurable},
+				CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-1"},
+				RequiredOperationSequence: []RuntimeRequiredOperationVariant{
+					{RequirementID: "stage", Kind: StepKindGitWrite, VariantID: "add"},
+					{RequirementID: "commit", Kind: StepKindGitWrite, VariantID: "commit", DependsOnRequirementIDs: []string{"stage"}},
+				},
+			},
+		}
+		decision = runtimeCandidateTestDecisionWithBindings(t, decision)
+		decision.Focus.TargetSelectorRef = "repo-a"
+		decision.Focus.TargetSelectorOwnerRef = RuntimeModuleGit
+		decision.Focus.TargetSelectorSubjectRef = "workspace_deliverable"
+		binding := decision.Focus.CoverageEvidenceBindings[0]
+		binding.Proofs[0].AllowedOperationVariants = []RuntimeOperationVariantRef{{Kind: StepKindGitWrite, VariantID: "commit"}}
+		binding.TargetSelectorRef = "repo-a"
+		binding.TargetSelectorOwnerRef = RuntimeModuleGit
+		binding.TargetSelectorSubjectRef = "workspace_deliverable"
+		binding.Hash = StableCoverageEvidenceBindingHash(binding)
+		decision.Focus.CoverageEvidenceBindings = []CoverageEvidenceBinding{binding}
+
+		manifest, err := BuildRuntimeCandidateContractManifest(decision, RuntimeCandidateManifestOwnerFacts{
+			OperationAdmissibilities: []RuntimeOperationAdmissibility{gitInventory("repo-a", "repo-b")},
+		})
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateContractManifest: %v", err)
+		}
+		wire, err := BuildRuntimeCandidateWireContract(manifest)
+		if err != nil {
+			t.Fatalf("BuildRuntimeCandidateWireContract: %v", err)
+		}
+		stageRule, _ := RuntimeCandidateWireRuleForRequiredOperation(wire, "stage")
+		commitRule, _ := RuntimeCandidateWireRuleForRequiredOperation(wire, "commit")
+		if len(stageRule.DerivedTargetRefs) != 0 || !slices.Contains(stageRule.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("stage multi-selector rule = %+v, want required targetRefs", stageRule)
+		}
+		if slices.Contains(commitRule.RequiredProviderFields, "targetRefs") {
+			t.Fatalf("commit rule unexpectedly required targetRefs: %+v", commitRule)
+		}
+		_, err = DecodeRuntimeCandidatePayloadWithManifest(manifest, []byte(`{"operations":[
+			{"requiredOperationRef":"stage","parameters":[{"name":"pathspecs","stringList":["a.go"]}]},
+			{"requiredOperationRef":"commit","parameters":[{"name":"message","string":"snapshot"}]}
+		]}`))
+		var diag *RuntimeCandidatePayloadDiagnostic
+		if !errors.As(err, &diag) || diag.Path != "$.operations[0].targetRefs" || diag.Actual != "missing_targetRefs" {
+			t.Fatalf("missing targetRefs diagnostic = %+v err=%v", diag, err)
+		}
+	})
 }

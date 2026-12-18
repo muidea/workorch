@@ -218,36 +218,50 @@ func (s *CatalogService) fetchCatalog(ctx context.Context, cfg workorchconfig.LL
 	if client == nil {
 		client = &http.Client{CheckRedirect: sameHostRedirectsOnly}
 	}
-	// One retry for network/5xx within the same timeout budget.
-	var resp *http.Response
+	// One retry for network/5xx/truncated-body reads within the same timeout budget.
+	var body []byte
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		resp, lastErr = client.Do(req.Clone(reqCtx))
-		if lastErr == nil && resp.StatusCode < 500 {
-			break
+		resp, doErr := client.Do(req.Clone(reqCtx))
+		if doErr != nil {
+			lastErr = fmt.Errorf("%w: catalog request failed: %v", common.ErrInvalidArgument, doErr)
+			if attempt == 1 || reqCtx.Err() != nil {
+				break
+			}
+			continue
 		}
-		if resp != nil {
+		if resp.StatusCode >= 500 {
 			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("%w: catalog request status %d", common.ErrInvalidArgument, resp.StatusCode)
+			if attempt == 1 || reqCtx.Err() != nil {
+				break
+			}
+			continue
 		}
-		if attempt == 1 || reqCtx.Err() != nil {
-			break
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			summary := readLimitedErrorBody(resp.Body, 1024, cfg.AIProxy.APIKey)
+			_ = resp.Body.Close()
+			return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog request status %d: %s", common.ErrInvalidArgument, resp.StatusCode, summary)
 		}
+		limited := io.LimitReader(resp.Body, int64(cfg.AIProxy.MaxCatalogResponseBytes)+1)
+		readBody, readErr := io.ReadAll(limited)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			lastErr = fmt.Errorf("%w: catalog response read failed: %v", common.ErrInvalidArgument, readErr)
+			if attempt == 1 || reqCtx.Err() != nil {
+				break
+			}
+			continue
+		}
+		if len(readBody) > cfg.AIProxy.MaxCatalogResponseBytes {
+			return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog response exceeds maxCatalogResponseBytes", common.ErrInvalidArgument)
+		}
+		body = readBody
+		lastErr = nil
+		break
 	}
 	if lastErr != nil {
-		return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog request failed: %v", common.ErrInvalidArgument, lastErr)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		summary := readLimitedErrorBody(resp.Body, 1024, cfg.AIProxy.APIKey)
-		return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog request status %d: %s", common.ErrInvalidArgument, resp.StatusCode, summary)
-	}
-	limited := io.LimitReader(resp.Body, int64(cfg.AIProxy.MaxCatalogResponseBytes)+1)
-	body, err := io.ReadAll(limited)
-	if err != nil {
-		return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog response read failed: %v", common.ErrInvalidArgument, err)
-	}
-	if len(body) > cfg.AIProxy.MaxCatalogResponseBytes {
-		return llmmodels.ProviderModelCatalog{}, fmt.Errorf("%w: catalog response exceeds maxCatalogResponseBytes", common.ErrInvalidArgument)
+		return llmmodels.ProviderModelCatalog{}, lastErr
 	}
 	var wire aiProxyModelsResponse
 	if err := json.Unmarshal(body, &wire); err != nil {

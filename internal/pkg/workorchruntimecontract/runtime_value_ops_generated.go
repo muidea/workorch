@@ -20457,6 +20457,9 @@ func genEqualRuntimeOperationVariantContract(a, b RuntimeOperationVariantContrac
 	if !(a.IdempotencyClass == b.IdempotencyClass) {
 		return false
 	}
+	if !(a.RequireTargetRefs == b.RequireTargetRefs) {
+		return false
+	}
 	return true
 }
 
@@ -20528,6 +20531,11 @@ func genWriteHashRuntimeOperationVariantContract(h hash.Hash, v RuntimeOperation
 	}
 	genHashString(h, string(v.EffectScope))
 	genHashString(h, string(v.IdempotencyClass))
+	if v.RequireTargetRefs {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
 }
 
 func (v RuntimeOperationVariantContract) CloneRaw() RuntimeOperationVariantContract {

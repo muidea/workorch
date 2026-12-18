@@ -154,7 +154,7 @@ func runtimeOperationTargetAuthorizationsFromNormalizedManifest(
 		ret = append(ret, RuntimeDispatchOperationTargetAuthorization{
 			OperationID:    operation.ID,
 			OperationHash:  StableRuntimeOperationHash(operation),
-			RequireTargets: authorization.RequireTargetRefs,
+			RequireTargets: runtimeCandidateVariantRequiresTargetRefs(authorization, runtimeCandidateMatchedVariant(authorization, operation)),
 			Target:         authorization.Target.Normalized(),
 		})
 	}

@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -207,4 +209,102 @@ func TestRepairSourceProjectionGovernanceCanonicalCollection(t *testing.T) {
 			t.Fatal("governance projection mutated original")
 		}
 	}
+}
+
+func TestConfirmedRepairCommitmentIgnoresUnrelatedFocusRejectedValidationForTargetlessAndMultiOwnerStateChange(t *testing.T) {
+	fixture := newConfirmedRepairMultiOperationFixture(t)
+	source := fixture.repository.aggregate.CloneRaw()
+	if len(source.Facts.Evidence.Rejected) == 0 || source.ActiveDispatch == nil {
+		t.Fatal("expected rejected validation evidence and active dispatch in repair fixture")
+	}
+
+	initOpName, commitOpName, commitMsg := "init", "commit", "snapshot"
+	fileContent := "package main\n"
+	unrelatedDispatch := func(id string, ops []rc.StateChangingOperation) rc.RuntimeDispatchRecord {
+		tx := source.ActiveDispatch.Transaction
+		tx.FocusID = "focus-unrelated-state-change"
+		tx.EvidenceRevision = "runtime-evidence-00000000000000000999"
+		tx.State = rc.ConvergenceStateNeedStateChange
+		return rc.RuntimeDispatchRecord{
+			ID:                    id,
+			State:                 DispatchStateSealed,
+			FocusTargetRole:       source.ActiveDispatch.FocusTargetRole,
+			Transaction:           tx,
+			DispatchAuthorityHash: "auth-" + id,
+			Candidate: rc.RuntimeCandidate{
+				StateChange: &rc.StateChangeCandidate{Operations: ops},
+			},
+		}
+	}
+
+	t.Run("targetless git/write state change passes", func(t *testing.T) {
+		a := source.CloneRaw()
+		prev := a.CloneRaw()
+		prev.ActiveDispatch = nil
+		d := unrelatedDispatch("dispatch-targetless-git", []rc.StateChangingOperation{
+			{Operation: rc.RuntimeOperation{
+				ID: "op-init", Kind: rc.StepKindGitWrite, RequiredOperationRef: "repo-init",
+				Parameters: []rc.OperationParameter{{Name: "operation", String: &initOpName}},
+			}},
+			{Operation: rc.RuntimeOperation{
+				ID: "op-commit", Kind: rc.StepKindGitWrite, RequiredOperationRef: "create-commit",
+				DependsOn:  []string{"op-init"},
+				Parameters: []rc.OperationParameter{{Name: "operation", String: &commitOpName}, {Name: "message", String: &commitMsg}},
+			}},
+		})
+		a.ActiveDispatch = &d
+		assertRepairSourceProjection(t, a)
+		required, err := confirmedRepairCommitmentRequiredByRejectedObservation(a, d)
+		if err != nil || required {
+			t.Fatalf("confirmedRepairCommitmentRequiredByRejectedObservation = (%t, %v), want (false, nil)", required, err)
+		}
+		if err := validateConfirmedRepairMandatoryCommitments(a); err != nil {
+			t.Fatalf("validateConfirmedRepairMandatoryCommitments failed: %v", err)
+		}
+		if err := validateRuntimeAggregateRepairJoinsTransition(&prev, a); err != nil {
+			t.Fatalf("validateRuntimeAggregateRepairJoinsTransition rejected targetless non-repair state change: %v", err)
+		}
+	})
+
+	t.Run("multi-owner non-repair state change passes", func(t *testing.T) {
+		a := source.CloneRaw()
+		d := unrelatedDispatch("dispatch-multi-owner", []rc.StateChangingOperation{
+			{Operation: rc.RuntimeOperation{
+				ID: "op-file", Kind: rc.StepKindFileWrite, TargetRefs: []string{"main.go"},
+				Parameters: []rc.OperationParameter{{Name: "content", String: &fileContent}},
+			}},
+			{Operation: rc.RuntimeOperation{
+				ID: "op-commit", Kind: rc.StepKindGitWrite, RequiredOperationRef: "create-commit",
+				DependsOn:  []string{"op-file"},
+				Parameters: []rc.OperationParameter{{Name: "operation", String: &commitOpName}, {Name: "message", String: &commitMsg}},
+			}},
+		})
+		a.ActiveDispatch = &d
+		assertRepairSourceProjection(t, a)
+		required, err := confirmedRepairCommitmentRequiredByRejectedObservation(a, d)
+		if err != nil || required {
+			t.Fatalf("confirmedRepairCommitmentRequiredByRejectedObservation = (%t, %v), want (false, nil)", required, err)
+		}
+		if err := validateConfirmedRepairMandatoryCommitments(a); err != nil {
+			t.Fatalf("validateConfirmedRepairMandatoryCommitments failed: %v", err)
+		}
+	})
+
+	t.Run("same-focus matching rejected validation still rejects targetless repair", func(t *testing.T) {
+		a := source.CloneRaw()
+		d := *a.ActiveDispatch
+		d.RepairCommitment = nil
+		d.RepairCommitmentHash = ""
+		d.Candidate.StateChange = &rc.StateChangeCandidate{Operations: []rc.StateChangingOperation{
+			{Operation: rc.RuntimeOperation{
+				ID: "op-targetless", Kind: rc.StepKindFileWrite, TargetRefs: nil,
+				Parameters: []rc.OperationParameter{{Name: "content", String: &fileContent}},
+			}},
+		}}
+		a.ActiveDispatch = &d
+		assertRepairSourceProjection(t, a)
+		if _, err := confirmedRepairCommitmentRequiredByRejectedObservation(a, d); !errors.Is(err, common.ErrConflict) || !strings.Contains(err.Error(), "has no sealed target") {
+			t.Fatalf("same-focus targetless repair err = %v, want ErrConflict has no sealed target", err)
+		}
+	})
 }

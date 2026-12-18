@@ -771,3 +771,74 @@ func TestWorkspaceScopedEventRecordDuplicateAppendPreservesGlobalPosition(t *tes
 		t.Fatalf("duplicate Append advanced stream positions: global %q->%q run %q->%q", globalBefore, globalAfter, runBefore, runAfter)
 	}
 }
+
+func TestWorkspaceScopedCreateNextWorkspaceRunUsesInventoryWithoutDecodingRuntimeState(t *testing.T) {
+	ctx := context.Background()
+	dataRoot := t.TempDir()
+	repos := NewWorkspaceScopedFileRepositorySet(dataRoot)
+	ws := &workspacemodel.Workspace{ID: "ws-create-inv", Title: "inventory create", State: common.WorkspaceStateActive}
+	if err := repos.Workspaces.Create(ctx, ws); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	scopedCtx := common.ContextWithRuntimeWorkspaceID(ctx, ws.ID)
+	for i := 0; i < 3; i++ {
+		seed := &runmodel.Run{
+			WorkspaceID:        ws.ID,
+			GoalID:             "goal-1",
+			DoDID:              "dod-1",
+			DefinitionRevision: "def-1",
+			State:              common.RunStateFailed,
+			RuntimeState: &runtimecontract.RuntimeStateRecord{
+				StateRevision: uint64(i + 1),
+			},
+		}
+		if err := repos.Runs.CreateNextWorkspaceRun(scopedCtx, seed); err != nil {
+			t.Fatalf("seed run %d: %v", i+1, err)
+		}
+	}
+	// Replace run-001's inline RuntimeState with an external blob reference whose
+	// blob file is absent: full ListByWorkspaceID would fail decoding the missing
+	// blob, whereas CreateNextWorkspaceRun must rely strictly on ListInventory
+	// while still enforcing generation watermark and active-run uniqueness.
+	run1Path := filepath.Join(dataRoot, "internal", "workspaces", string(ws.ID), "runs", "run-001", workspaceScopedRunFile)
+	run1Raw, err := os.ReadFile(run1Path)
+	if err != nil {
+		t.Fatalf("read run-001: %v", err)
+	}
+	run1Text := string(run1Raw)
+	idx := strings.Index(run1Text, `"RuntimeState":`)
+	if idx < 0 {
+		t.Fatalf("run-001 payload missing RuntimeState key: %s", run1Text)
+	}
+	const runtimeStateHashMarker = `"RuntimeStateHash":`
+	nextKeyIdx := strings.Index(run1Text[idx:], runtimeStateHashMarker)
+	if nextKeyIdx < 0 {
+		t.Fatalf("run-001 payload missing RuntimeStateHash key after RuntimeState")
+	}
+	patched := run1Text[:idx] + `"RuntimeState":{"$workorch_blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":999},` + run1Text[idx+nextKeyIdx:]
+	if err := os.WriteFile(run1Path, []byte(patched), 0o600); err != nil {
+		t.Fatalf("write patched run-001: %v", err)
+	}
+
+	next := &runmodel.Run{
+		WorkspaceID:        ws.ID,
+		GoalID:             "goal-1",
+		DoDID:              "dod-1",
+		DefinitionRevision: "def-1",
+		State:              common.RunStatePending,
+	}
+	if err := repos.Runs.CreateNextWorkspaceRun(scopedCtx, next); err != nil {
+		t.Fatalf("CreateNextWorkspaceRun decoded RuntimeState instead of inventory: %v", err)
+	}
+	if next.ID != "run-004" || next.WorkspaceRunGeneration != 4 {
+		t.Fatalf("allocated run = (%q, gen=%d), want (run-004, gen=4)", next.ID, next.WorkspaceRunGeneration)
+	}
+	// Active-run uniqueness invariant remains strictly enforced via inventory.
+	secondActive := &runmodel.Run{
+		WorkspaceID: ws.ID, GoalID: "goal-1", DoDID: "dod-1", DefinitionRevision: "def-1",
+		State: common.RunStateActive,
+	}
+	if err := repos.Runs.CreateNextWorkspaceRun(scopedCtx, secondActive); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("concurrent active run err = %v, want ErrConflict", err)
+	}
+}

@@ -41,7 +41,7 @@ func (b *Biz) RegisterContractChangeProposal(ctx context.Context, command govern
 	if current.ActiveRunID != "" {
 		return governanceevents.RegisterContractChangeProposalResult{}, common.ErrConflict
 	}
-	runs, err := ownerreadports.ListRunsByWorkspaceOwnerCommand(bound, b.EventHub(), command.Proposal.WorkspaceID)
+	runs, err := ownerreadports.ListCompactRunsByWorkspaceOwnerCommand(bound, b.EventHub(), command.Proposal.WorkspaceID)
 	if err != nil {
 		return governanceevents.RegisterContractChangeProposalResult{}, err
 	}

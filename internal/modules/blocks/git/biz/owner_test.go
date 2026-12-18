@@ -702,3 +702,137 @@ func TestRuntimeOperationAdmissibilityProbeUsesCurrentRepositorySnapshot(t *test
 		t.Fatalf("stale repository snapshot failure = %+v", failure)
 	}
 }
+
+func TestRuntimeOperationFeasibilityEnforcesGitWriteAddTargetBinding(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "b.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init"},
+		{"config", "user.email", "test@example.local"},
+		{"config", "user.name", "WorkOrch Test"},
+	} {
+		if output, err := exec.Command("git", append([]string{"-C", workspace}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	module := &Biz{runtimeAdapter: NewRuntimeAdapter()}
+	snapshot, err := module.runtimeAdapter.CapabilityState(context.Background(), "admissibility-git", "workspace_deliverable", workspace)
+	if err != nil {
+		t.Fatalf("CapabilityState: %v", err)
+	}
+	inventory, err := runtimecontract.NewRuntimeOperationAdmissibility(
+		"admissibility-git", ModuleID, []string{StepKindWrite}, nil, []string{gitWorkspaceRepositorySelector},
+		[]string{"repository-state-snapshot:" + snapshot.SnapshotID}, snapshot.ObservedRevision,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := mustRuntimeOperationAuthorizationIdentity(t, StepKindWrite)
+	auth.Target = runtimecontract.RuntimeOperationTargetAuthorization{
+		Policy:            runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope,
+		OwnerSelectorRefs: []string{gitWorkspaceRepositorySelector},
+	}
+
+	probe := func(op runtimecontract.RuntimeOperation) *runtimecontract.FailureFact {
+		return module.runtimeOperationFeasibility(context.Background(), gitevents.ProbeRuntimeOperationFeasibilityCommand{
+			WorkspaceID: "ws-git", RunID: "run-git", WorkspaceDeliverableDirectory: workspace,
+			Transaction:           runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "snapshot-git"},
+			Admissibility:         inventory,
+			CandidateManifestHash: "manifest-git-write", OperationAuthorization: auth,
+			Operation: op,
+		})
+	}
+
+	addName, initName, commitName, commitMsg := gitcommon.OperationAdd, gitcommon.OperationInit, gitcommon.OperationCommit, "snapshot"
+	if failure := probe(runtimecontract.RuntimeOperation{
+		ID: "add-missing-target", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		TargetRefs: nil,
+		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"."}}},
+	}); failure == nil || failure.Code != "git_operation_target_binding_invalid" {
+		t.Fatalf("add with empty TargetRefs failure = %+v, want git_operation_target_binding_invalid", failure)
+	}
+	if failure := probe(runtimecontract.RuntimeOperation{
+		ID: "add-outside-target", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		TargetRefs: []string{"a.go"},
+		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"b.go"}}},
+	}); failure == nil || failure.Code != "git_operation_target_binding_invalid" {
+		t.Fatalf("add with out-of-scope pathspec failure = %+v, want git_operation_target_binding_invalid", failure)
+	}
+	if failure := probe(runtimecontract.RuntimeOperation{
+		ID: "add-broad-dot", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"."}}},
+	}); failure == nil || failure.Code != "git_operation_target_binding_invalid" || !strings.Contains(failure.Message, "broad pathspec") {
+		t.Fatalf("add with broad '.' pathspec failure = %+v, want git_operation_target_binding_invalid broad pathspec", failure)
+	}
+	if failure := probe(runtimecontract.RuntimeOperation{
+		ID: "add-selector", Kind: StepKindWrite, RequiredOperationRef: "stage-changes",
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &addName}, {Name: "pathspecs", StringList: []string{"a.go"}}},
+	}); failure != nil {
+		t.Fatalf("add with workspace-repository targetRefs and explicit pathspec failed feasibility: %+v", failure)
+	}
+	// Init is only admissible on an uninitialized workspace deliverable directory.
+	initWorkspace := t.TempDir()
+	initSnapshot, err := module.runtimeAdapter.CapabilityState(context.Background(), "admissibility-git-init", "workspace_deliverable", initWorkspace)
+	if err != nil {
+		t.Fatalf("CapabilityState(initWorkspace): %v", err)
+	}
+	initInventory, err := runtimecontract.NewRuntimeOperationAdmissibility(
+		"admissibility-git-init", ModuleID, []string{StepKindWrite}, nil, []string{gitWorkspaceRepositorySelector},
+		[]string{"repository-state-snapshot:" + initSnapshot.SnapshotID}, initSnapshot.ObservedRevision,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failure := module.runtimeOperationFeasibility(context.Background(), gitevents.ProbeRuntimeOperationFeasibilityCommand{
+		WorkspaceID: "ws-git", RunID: "run-git", WorkspaceDeliverableDirectory: initWorkspace,
+		Transaction:           runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "snapshot-git"},
+		Admissibility:         initInventory,
+		CandidateManifestHash: "manifest-git-init", OperationAuthorization: auth,
+		Operation: runtimecontract.RuntimeOperation{
+			ID: "init-targetless", Kind: StepKindWrite, RequiredOperationRef: "repo-init",
+			Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &initName}},
+		},
+	}); failure != nil {
+		t.Fatalf("init with empty TargetRefs failed feasibility: %+v", failure)
+	}
+	// Commit feasibility check when stage-changes/commit are admissible.
+	if err := os.WriteFile(filepath.Join(workspace, "a.go"), []byte("package main\n// staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("git", "-C", workspace, "add", "a.go").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, output)
+	}
+	snapshotStaged, err := module.runtimeAdapter.CapabilityState(context.Background(), "admissibility-git", "workspace_deliverable", workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventoryStaged, err := runtimecontract.NewRuntimeOperationAdmissibility(
+		"admissibility-git", ModuleID, []string{StepKindWrite}, nil, []string{gitWorkspaceRepositorySelector},
+		[]string{"repository-state-snapshot:" + snapshotStaged.SnapshotID}, snapshotStaged.ObservedRevision,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failure := module.runtimeOperationFeasibility(context.Background(), gitevents.ProbeRuntimeOperationFeasibilityCommand{
+		WorkspaceID: "ws-git", RunID: "run-git", WorkspaceDeliverableDirectory: workspace,
+		Transaction:           runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "snapshot-git"},
+		Admissibility:         inventoryStaged,
+		CandidateManifestHash: "manifest-git-commit", OperationAuthorization: auth,
+		Operation: runtimecontract.RuntimeOperation{
+			ID: "commit-targetless", Kind: StepKindWrite, RequiredOperationRef: "create-commit",
+			Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &commitName}, {Name: "message", String: &commitMsg}},
+		},
+	}); failure != nil {
+		t.Fatalf("commit with empty TargetRefs failed feasibility: %+v", failure)
+	}
+}

@@ -1220,7 +1220,8 @@ func validateRuntimeCandidatePayloadOperation(manifest RuntimeCandidateContractM
 			return &RuntimeCandidatePayloadDiagnostic{Path: path + "." + required, Actual: "missing_" + required, Required: operationManifest.RequiredOperationFields, Allowed: operationManifest.AllowedOperationFields}
 		}
 	}
-	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(operationManifest.Target, operation.TargetRefs, operationManifest.RequireTargetRefs); err != nil {
+	requireTargetRefs := runtimeCandidateVariantRequiresTargetRefs(operationManifest, runtimeCandidateMatchedVariant(operationManifest, operation))
+	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(operationManifest.Target, operation.TargetRefs, requireTargetRefs); err != nil {
 		actual, allowed, required := runtimeOperationTargetAuthorizationDiagnostic(err)
 		return &RuntimeCandidatePayloadDiagnostic{Path: path + ".targetRefs", Actual: actual, Allowed: allowed, Required: required, Cause: err}
 	}
@@ -1313,6 +1314,27 @@ func validateRuntimeCandidatePayloadParameters(operationManifest RuntimeCandidat
 		}
 	}
 	return nil
+}
+
+func runtimeCandidateMatchedVariant(operationManifest RuntimeCandidateOperationManifest, operation RuntimeOperation) *RuntimeOperationVariantContract {
+	if len(operationManifest.Variants) == 0 {
+		return nil
+	}
+	values := make(map[string]OperationParameter, len(operation.Parameters))
+	for _, parameter := range operation.Parameters {
+		values[strings.TrimSpace(parameter.Name)] = parameter
+	}
+	var matched *RuntimeOperationVariantContract
+	for _, variant := range operationManifest.Variants {
+		if runtimeCandidatePayloadVariantMatches(values, variant) {
+			if matched != nil {
+				return nil
+			}
+			v := variant
+			matched = &v
+		}
+	}
+	return matched
 }
 
 func validateRuntimeCandidatePayloadVariant(operationManifest RuntimeCandidateOperationManifest, operation RuntimeOperation, path string) error {

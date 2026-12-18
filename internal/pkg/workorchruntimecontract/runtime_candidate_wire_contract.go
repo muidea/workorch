@@ -439,17 +439,17 @@ func runtimeCandidateRequiredWireRule(operation RuntimeCandidateOperationManifes
 		rule.RequiredProviderFields = append(rule.RequiredProviderFields, "bindingRefs")
 	}
 
+	requireTargetRefs := runtimeCandidateVariantRequiresTargetRefs(operation, variant)
 	if strings.TrimSpace(requirement.TargetRef) != "" {
 		rule.DerivedTargetRefs = []string{strings.TrimSpace(requirement.TargetRef)}
-	} else if operation.RequireTargetRefs && operation.TargetCardinality == RuntimeOperationTargetCardinalityOne {
-		allowedTargets := operation.Target.AllowedTargetRefs()
-		if len(allowedTargets) == 1 {
+	} else if requireTargetRefs && (operation.TargetCardinality == RuntimeOperationTargetCardinalityOne || (variant != nil && variant.RequireTargetRefs)) {
+		if allowedTargets := operation.Target.AllowedTargetRefs(); len(allowedTargets) == 1 {
 			rule.DerivedTargetRefs = append([]string(nil), allowedTargets...)
 		}
 	}
 	if len(rule.DerivedTargetRefs) == 0 && runtimeCandidateWireContains(operation.AllowedOperationFields, "targetRefs") && runtimeCandidateWireTargetSelectable(operation) {
 		rule.ProviderFields = append(rule.ProviderFields, "targetRefs")
-		if operation.RequireTargetRefs {
+		if requireTargetRefs {
 			rule.RequiredProviderFields = append(rule.RequiredProviderFields, "targetRefs")
 		}
 	}
@@ -499,15 +499,15 @@ func runtimeCandidateAuxiliaryWireRule(operation RuntimeCandidateOperationManife
 		}
 	}
 
-	if operation.RequireTargetRefs && operation.TargetCardinality == RuntimeOperationTargetCardinalityOne {
-		allowedTargets := operation.Target.AllowedTargetRefs()
-		if len(allowedTargets) == 1 {
+	requireTargetRefs := runtimeCandidateVariantRequiresTargetRefs(operation, variant)
+	if requireTargetRefs && (operation.TargetCardinality == RuntimeOperationTargetCardinalityOne || (variant != nil && variant.RequireTargetRefs)) {
+		if allowedTargets := operation.Target.AllowedTargetRefs(); len(allowedTargets) == 1 {
 			rule.DerivedTargetRefs = append([]string(nil), allowedTargets...)
 		}
 	}
 	if len(rule.DerivedTargetRefs) == 0 && runtimeCandidateWireContains(operation.AllowedOperationFields, "targetRefs") && runtimeCandidateWireTargetSelectable(operation) {
 		rule.ProviderFields = append(rule.ProviderFields, "targetRefs")
-		if operation.RequireTargetRefs {
+		if requireTargetRefs {
 			rule.RequiredProviderFields = append(rule.RequiredProviderFields, "targetRefs")
 		}
 	}
@@ -642,11 +642,11 @@ func runtimeCandidateWireAllAuthorizationsRequireBinding(authorizations []Runtim
 }
 
 func runtimeCandidateWireTargetSelectable(operation RuntimeCandidateOperationManifest) bool {
-	target := operation.Target.Normalized()
-	if len(target.AllowedTargetRefs()) != 0 {
-		return true
-	}
-	return target.Policy == RuntimeOperationTargetPolicyExistingOwnerScope && len(target.OwnerSelectorRefs) != 0
+	return runtimeOperationTargetAuthorizationSelectable(operation.Target)
+}
+
+func runtimeCandidateVariantRequiresTargetRefs(operation RuntimeCandidateOperationManifest, variant *RuntimeOperationVariantContract) bool {
+	return operation.RequireTargetRefs || (variant != nil && variant.RequireTargetRefs && runtimeOperationTargetAuthorizationSelectable(operation.Target))
 }
 
 func RuntimeCandidateWireRuleForRequiredOperation(contract RuntimeCandidateWireContract, requiredOperationRef string) (RuntimeCandidateWireOperationRule, bool) {

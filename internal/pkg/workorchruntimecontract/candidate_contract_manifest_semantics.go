@@ -413,7 +413,8 @@ func validateRuntimeCandidateOperationAgainstManifest(manifest RuntimeCandidateC
 	if err := validateRuntimeCandidateManifestTargetCardinality(operation, operationManifest.TargetCardinality); err != nil {
 		return runtimeCandidateContractDiagnostic(operation.ID, path+".targetRefs", runtimeCandidateManifestTargetCardinalityActual(operation.TargetRefs), operationManifest.AllowedOperationFields, []string{string(operationManifest.TargetCardinality)}, nil, err)
 	}
-	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(operationManifest.Target, operation.TargetRefs, operationManifest.RequireTargetRefs); err != nil {
+	requireTargetRefs := runtimeCandidateVariantRequiresTargetRefs(operationManifest, runtimeCandidateMatchedVariant(operationManifest, operation))
+	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(operationManifest.Target, operation.TargetRefs, requireTargetRefs); err != nil {
 		actual, allowed, required := runtimeOperationTargetAuthorizationDiagnostic(err)
 		return runtimeCandidateContractDiagnostic(operation.ID, path+".targetRefs", actual, allowed, required, nil, err)
 	}

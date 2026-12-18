@@ -31,7 +31,7 @@ Owner topic、Command/Result 与 seal 类型的定义源是 `blocks/git/pkg/even
 
 - repository root 必须等于解析后的 deliverable root；父仓库、bare repository、外置或 symlink `.git` 均不取得 authority。
 - read ref/baseRef 拒绝 option-shaped、控制字符和超长输入；不提供任意 Git CLI、remote 或 history rewrite 入口。
-- write 只能使用 sealed operation 授权的 target/pathspec；`add` 根据完整 index delta 判断 changed/no-op。
+- write 只能使用 sealed operation 授权的 target/pathspec；`add` 根据完整 index delta 判断 changed/no-op，并在 `ProbeRuntimeOperationFeasibility` 阶段使用与 `handleGitOperation` 相同的 `OperationDataFromRuntimeOperation` + `validateGitOperationTargetBinding` 门禁检查 `TargetRefs` 与显式相对 `pathspecs`（拒绝对缺目标或通配 `.`/`*`/`: /` `git/write` `add` 做 SM-3 封存），详见 `TestRuntimeOperationFeasibilityEnforcesGitWriteAddTargetBinding`。
 - capability-state receipt 按 workspace 分区、不可变并 durable 发布；同 acquisition key 的不同 snapshot 必须冲突。
 - effect 前必须重验 File-owned workspace-tree revision，repository revision 与 File revision 不得相互替代。
 - 全部八个 Runtime ingress 都是 strong call：必须先确认同步 `Result` 与 exact `kernel/orchestrator` producer，再解析 concrete

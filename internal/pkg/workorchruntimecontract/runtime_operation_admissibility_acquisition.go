@@ -370,7 +370,8 @@ func ValidateRuntimeOperationFeasibilityRequest(request RuntimeOperationFeasibil
 			return err
 		}
 	}
-	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(authorization.Target, operation.TargetRefs, authorization.RequireTargetRefs); err != nil {
+	requireTargetRefs := runtimeCandidateVariantRequiresTargetRefs(authorization, runtimeCandidateMatchedVariant(authorization, operation))
+	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(authorization.Target, operation.TargetRefs, requireTargetRefs); err != nil {
 		return fmt.Errorf("runtime operation feasibility target authorization: %w", err)
 	}
 	expectedBindings := runtimeCandidateTargetParameterBindings(operation.Kind, authorization.Target, []RuntimeOperationAdmissibility{inventory}, ownerModuleID)

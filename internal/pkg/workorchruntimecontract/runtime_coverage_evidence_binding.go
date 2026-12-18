@@ -838,6 +838,14 @@ func MatchCoverageEvidenceBindingReceiptIdentity(binding CoverageEvidenceBinding
 	}
 	contract, _ := RuntimeOperationContractForKind(operation.Kind)
 	requireOperationTargets := RuntimeOperationRequiresTargetRefs(contract, targetAuthorization)
+	if !requireOperationTargets && operation.VariantID != "" && runtimeOperationTargetAuthorizationSelectable(targetAuthorization) {
+		for _, variant := range contract.Variants {
+			if variant.ID == operation.VariantID && variant.RequireTargetRefs {
+				requireOperationTargets = true
+				break
+			}
+		}
+	}
 	if err := ValidateRuntimeOperationTargetsAgainstAuthorization(targetAuthorization, operation.TargetRefs, requireOperationTargets); err != nil {
 		return fmt.Errorf("binding %q sealed operation targets are unauthorized: %w", binding.ID, err)
 	}
