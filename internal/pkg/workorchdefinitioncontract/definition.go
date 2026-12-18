@@ -24,6 +24,15 @@ type WorkspaceExecutionCommandRequest struct {
 	Intent    string `json:"intent,omitempty"`
 }
 
+// WorkspaceAbortUnresolvedExecutionRequest explicitly requests fencing and
+// settling an unresolved fresh restart reservation after operator/user review.
+type WorkspaceAbortUnresolvedExecutionRequest struct {
+	PendingRequestID   string `json:"pendingRequestId"`
+	PendingPayloadHash string `json:"pendingPayloadHash"`
+	Reason             string `json:"reason,omitempty"`
+	Source             string `json:"source,omitempty"`
+}
+
 //workorch:gen value_ops
 type Goal struct {
 	ID                     string `json:"id"`

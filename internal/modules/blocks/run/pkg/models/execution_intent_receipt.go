@@ -32,18 +32,41 @@ func ValidExecutionIntentPayloadHash(value string) bool {
 	return err == nil && len(bytes) == 32 && hex.EncodeToString(bytes) == value
 }
 
-func (r WorkspaceExecutionIntentReceipt) Validate() error {
-	a := r.Admission
-	if r.Version != WorkspaceExecutionIntentReceiptVersion || !ValidExecutionIntentPayloadHash(r.PayloadHash) || r.RecordedAt.IsZero() || a.Validate() != nil || a != a.Normalized() || a.Kind != runtimecontract.RuntimeExecutionIntentRestart || !ValidExecutionIntentIdentity(a.RequestID) || !ValidExecutionIntentIdentity(string(a.RunID)) || ValidatePreparationHistoryWorkspaceID(a.WorkspaceID) != nil {
-		return common.ErrConflict
-	}
-	// Only initial durable acceptance is evidence. Replay/continuation and
-	// governance projections cannot retroactively stand in for that response.
+func (r WorkspaceExecutionIntentReceipt) IsAccepted() bool {
+	a := r.Admission.Normalized()
 	switch a.Reason {
 	case runtimecontract.RuntimeExecutionIntentReasonNewRunActivated,
 		runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested,
 		runtimecontract.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested:
+		return (a.Outcome == runtimecontract.RuntimeExecutionIntentReconciliationRequested ||
+			a.Outcome == runtimecontract.RuntimeExecutionIntentReplacementPending) &&
+			ValidExecutionIntentIdentity(string(a.RunID))
 	default:
+		return false
+	}
+}
+
+func (r WorkspaceExecutionIntentReceipt) IsRejectedOrAborted() bool {
+	a := r.Admission.Normalized()
+	switch a.Outcome {
+	case runtimecontract.RuntimeExecutionIntentGovernanceRequired:
+		return a.Reason == runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending &&
+			ValidExecutionIntentIdentity(string(a.RunID))
+	case runtimecontract.RuntimeExecutionIntentFreshAborted:
+		return (a.Reason == runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator ||
+			a.Reason == runtimecontract.RuntimeExecutionIntentReasonRunPreconditionRejected) &&
+			a.RunID == ""
+	default:
+		return false
+	}
+}
+
+func (r WorkspaceExecutionIntentReceipt) Validate() error {
+	a := r.Admission
+	if r.Version != WorkspaceExecutionIntentReceiptVersion || !ValidExecutionIntentPayloadHash(r.PayloadHash) || r.RecordedAt.IsZero() || a.Validate() != nil || a != a.Normalized() || a.Kind != runtimecontract.RuntimeExecutionIntentRestart || !ValidExecutionIntentIdentity(a.RequestID) || ValidatePreparationHistoryWorkspaceID(a.WorkspaceID) != nil {
+		return common.ErrConflict
+	}
+	if !r.IsAccepted() && !r.IsRejectedOrAborted() {
 		return common.ErrConflict
 	}
 	return nil
@@ -55,7 +78,7 @@ func ValidateExecutionIntentReceipts(item *Run) error {
 	}
 	seen := map[string]bool{}
 	for _, r := range item.ExecutionIntentReceipts {
-		if r.Validate() != nil || r.Admission.WorkspaceID != item.WorkspaceID || r.Admission.RunID != item.ID || seen[r.Admission.RequestID] {
+		if r.Validate() != nil || !r.IsAccepted() || r.Admission.WorkspaceID != item.WorkspaceID || r.Admission.RunID != item.ID || seen[r.Admission.RequestID] {
 			return common.ErrConflict
 		}
 		expected, err := executionReceiptSourceHash(item, r)
@@ -63,6 +86,23 @@ func ValidateExecutionIntentReceipts(item *Run) error {
 			return common.ErrConflict
 		}
 		seen[r.Admission.RequestID] = true
+	}
+	return nil
+}
+
+func ValidateWorkspaceRejectedExecutionIntentReceipts(workspaceID common.WorkspaceID, receipts []WorkspaceExecutionIntentReceipt) error {
+	if ValidatePreparationHistoryWorkspaceID(workspaceID) != nil || len(receipts) > WorkspaceExecutionIntentReceiptLimit {
+		return common.ErrConflict
+	}
+	seen := make(map[string]struct{}, len(receipts))
+	for _, r := range receipts {
+		if r.Validate() != nil || !r.IsRejectedOrAborted() || r.Admission.WorkspaceID != workspaceID {
+			return common.ErrConflict
+		}
+		if _, dup := seen[r.Admission.RequestID]; dup {
+			return common.ErrConflict
+		}
+		seen[r.Admission.RequestID] = struct{}{}
 	}
 	return nil
 }
@@ -158,6 +198,10 @@ func ValidateExecutionIntentReceiptTransition(current, next *Run, allowAppend bo
 // CompileExecutionIntentReceipt consumes the complete owner inventory, not a
 // visibility-filtered projection. Absence is unknown, not a rejection fence.
 func CompileExecutionIntentReceipt(workspaceID common.WorkspaceID, requestID string, items []*Run) (*WorkspaceExecutionIntentReceipt, error) {
+	return CompileExecutionIntentReceiptWithRejectionsForRuns(workspaceID, requestID, items, nil)
+}
+
+func CompileExecutionIntentReceiptWithRejectionsForRuns(workspaceID common.WorkspaceID, requestID string, items []*Run, rejected []WorkspaceExecutionIntentReceipt) (*WorkspaceExecutionIntentReceipt, error) {
 	if ValidatePreparationHistoryWorkspaceID(workspaceID) != nil || !ValidExecutionIntentIdentity(requestID) {
 		return nil, common.ErrInvalidArgument
 	}
@@ -166,34 +210,69 @@ func CompileExecutionIntentReceipt(workspaceID common.WorkspaceID, requestID str
 		if item == nil || item.WorkspaceID != workspaceID || ValidateExecutionIntentReceipts(item) != nil {
 			return nil, common.ErrConflict
 		}
-		envelopes = append(envelopes, RunPreparationEnvelope{
-			ID:                      item.ID,
-			WorkspaceID:             item.WorkspaceID,
-			ExecutionIntentReceipts: item.ExecutionIntentReceipts,
-		})
+		env, err := PreparationEnvelopeFromRun(item)
+		if err != nil {
+			return nil, common.ErrConflict
+		}
+		envelopes = append(envelopes, env)
 	}
-	return CompileExecutionIntentReceiptFromEnvelopes(workspaceID, requestID, envelopes)
+	return CompileExecutionIntentReceiptWithRejections(workspaceID, requestID, envelopes, rejected)
 }
 
 func CompileExecutionIntentReceiptFromEnvelopes(workspaceID common.WorkspaceID, requestID string, items []RunPreparationEnvelope) (*WorkspaceExecutionIntentReceipt, error) {
+	return CompileExecutionIntentReceiptWithRejections(workspaceID, requestID, items, nil)
+}
+
+func CompileExecutionIntentReceiptWithRejections(workspaceID common.WorkspaceID, requestID string, items []RunPreparationEnvelope, rejected []WorkspaceExecutionIntentReceipt) (*WorkspaceExecutionIntentReceipt, error) {
 	if ValidatePreparationHistoryWorkspaceID(workspaceID) != nil || !ValidExecutionIntentIdentity(requestID) {
 		return nil, common.ErrInvalidArgument
 	}
+	if err := ValidateWorkspaceRejectedExecutionIntentReceipts(workspaceID, rejected); err != nil {
+		return nil, err
+	}
+	byRequest := map[string]WorkspaceExecutionIntentReceipt{}
 	var found *WorkspaceExecutionIntentReceipt
 	for _, item := range items {
 		if item.WorkspaceID != workspaceID {
 			return nil, common.ErrConflict
 		}
 		for _, receipt := range item.ExecutionIntentReceipts {
-			if receipt.Admission.RequestID != requestID {
-				continue
-			}
-			if found != nil { // duplicate across two Runs is not an arbitrary winner
+			if receipt.Validate() != nil || !receipt.IsAccepted() || receipt.Admission.WorkspaceID != workspaceID || receipt.Admission.RunID != item.ID {
 				return nil, common.ErrConflict
 			}
-			value := receipt
+			if _, dup := byRequest[receipt.Admission.RequestID]; dup {
+				return nil, common.ErrConflict
+			}
+			byRequest[receipt.Admission.RequestID] = receipt
+			if receipt.Admission.RequestID == requestID {
+				value := receipt
+				found = &value
+			}
+		}
+	}
+	for _, rej := range rejected {
+		if _, conflict := byRequest[rej.Admission.RequestID]; conflict {
+			return nil, common.ErrConflict
+		}
+		if rej.Admission.RequestID == requestID {
+			value := rej
 			found = &value
 		}
 	}
 	return found, nil
+}
+
+func RunEnvelopeHasExecutionIntentEffect(env RunPreparationEnvelope, requestID string) bool {
+	if requestID == "" {
+		return false
+	}
+	if strings.TrimSpace(env.ActivationRequestID) == requestID || strings.TrimSpace(env.ReplacementRequestID) == requestID {
+		return true
+	}
+	for _, retired := range env.RetiredReplacementRequestIDs {
+		if strings.TrimSpace(retired) == requestID {
+			return true
+		}
+	}
+	return false
 }

@@ -1,20 +1,39 @@
 package events
 
 import (
-	"github.com/muidea/workorch/internal/pkg/common"
-	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
+	"encoding/hex"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/muidea/workorch/internal/pkg/common"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// RecoverWorkspaceExecutionIntentCommand is the application POST preflight.
-// It has no bootstrap and cannot reserve or forward. The public restart input
-// contains only Workspace/request/kind; the owner retrieves the original full
-// typed payload identities from its immutable reservation, never today's input.
+type AbortUnresolvedExecutionIntentTarget struct {
+	PendingRequestID   string
+	PendingPayloadHash string
+	Reason             string
+}
+
+func (a AbortUnresolvedExecutionIntentTarget) Validate() error {
+	validIdentity := func(v string) bool {
+		return v != "" && len(v) <= 256 && strings.TrimSpace(v) == v && utf8.ValidString(v) && !strings.ContainsAny(v, "\x00\r\n")
+	}
+	decoded, err := hex.DecodeString(a.PendingPayloadHash)
+	if !validIdentity(a.PendingRequestID) || !validIdentity(a.Reason) || err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != a.PendingPayloadHash {
+		return common.ErrInvalidArgument
+	}
+	return nil
+}
+
+// RecoverWorkspaceExecutionIntentCommand is the application POST preflight
+// (and explicit operator abort-unresolved settlement command when AbortUnresolved
+// is set). It has no bootstrap and cannot reserve or forward.
 type RecoverWorkspaceExecutionIntentCommand struct {
-	WorkspaceID common.WorkspaceID
-	RequestID   string
-	Kind        runtimecontract.RuntimeExecutionIntentKind
+	WorkspaceID     common.WorkspaceID
+	RequestID       string
+	Kind            runtimecontract.RuntimeExecutionIntentKind
+	AbortUnresolved *AbortUnresolvedExecutionIntentTarget
 }
 
 func (c RecoverWorkspaceExecutionIntentCommand) Validate() error {
@@ -24,6 +43,14 @@ func (c RecoverWorkspaceExecutionIntentCommand) Validate() error {
 	}
 	if !validIdentity(workspaceID) || workspaceID == "." || workspaceID == ".." || strings.ContainsAny(workspaceID, "/\\") || !validIdentity(c.RequestID) || c.Kind != runtimecontract.RuntimeExecutionIntentRestart {
 		return common.ErrInvalidArgument
+	}
+	if c.AbortUnresolved != nil {
+		if err := c.AbortUnresolved.Validate(); err != nil {
+			return err
+		}
+		if c.RequestID != c.AbortUnresolved.PendingRequestID {
+			return common.ErrInvalidArgument
+		}
 	}
 	return nil
 }

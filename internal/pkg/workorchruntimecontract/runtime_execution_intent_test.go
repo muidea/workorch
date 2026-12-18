@@ -66,6 +66,8 @@ func TestRuntimeExecutionIntentAdmissionIsExhaustiveAndPreservesReason(t *testin
 		{RuntimeExecutionIntentGovernanceRequired, RuntimeExecutionIntentReasonDefinitionClarificationPending},
 		{RuntimeExecutionIntentFreshUnresolved, RuntimeExecutionIntentReasonFreshResultUnknown},
 		{RuntimeExecutionIntentFreshActivationRequired, RuntimeExecutionIntentReasonCreationFenceMissing},
+		{RuntimeExecutionIntentFreshAborted, RuntimeExecutionIntentReasonFreshIntentAbortedByOperator},
+		{RuntimeExecutionIntentFreshAborted, RuntimeExecutionIntentReasonRunPreconditionRejected},
 	}
 	for _, testCase := range cases {
 		if err := ValidateRuntimeExecutionIntentAdmission(testCase.outcome, testCase.reason); err != nil {
@@ -108,6 +110,26 @@ func TestRuntimeExecutionIntentUnresolvedIdentityCannotAssertAcceptanceOrRun(t *
 			mutate(&invalid)
 			if invalid.Validate() == nil {
 				t.Fatal("invalid unresolved admission was accepted")
+			}
+		})
+	}
+	aborted := RuntimeExecutionIntentAdmission{
+		WorkspaceID: "ws", RequestID: "original", Kind: RuntimeExecutionIntentRestart,
+		Outcome: RuntimeExecutionIntentFreshAborted, Reason: RuntimeExecutionIntentReasonFreshIntentAbortedByOperator,
+	}
+	if err := aborted.Validate(); err != nil {
+		t.Fatalf("valid aborted admission rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*RuntimeExecutionIntentAdmission){
+		"run_id":          func(v *RuntimeExecutionIntentAdmission) { v.RunID = "run-1" },
+		"resume_kind":     func(v *RuntimeExecutionIntentAdmission) { v.Kind = RuntimeExecutionIntentResume },
+		"pending_request": func(v *RuntimeExecutionIntentAdmission) { v.PendingRequestID = "orig" },
+	} {
+		t.Run("aborted_"+name, func(t *testing.T) {
+			invalid := aborted
+			mutate(&invalid)
+			if invalid.Validate() == nil {
+				t.Fatalf("invalid aborted admission accepted: %+v", invalid)
 			}
 		})
 	}

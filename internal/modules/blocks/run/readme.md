@@ -21,6 +21,7 @@ Last Verified: 2026-12-06
 | `kernel/governance` | `ResolveRuntimeDefinitionClarificationByReplacementCommand/Result` | Run 只提交已持久化的 exact replacement binding；Governance 独占 ticket/resolution，返回 fact 经完整校验后才进入 Run-private replacement reducer，不能直接选择 SM-1 target。 |
 | `blocks/memory` | `UpsertMemoryRecallTraceCommand/Result` | Run 在 committed creation 后交付 sealed activation memory selection；失败只影响可观测交付，不回滚 Run。 |
 | Application/read consumers | Track B `RunReadView`（Get/List Run、Get/List Step、Get RuntimeCheckpoint）与 `execution-response` / `preparation-history` Track A 只读查询 | `RunReadView` 仅向 `application/workorchd` 返回 detached copies；写与精确账本查询保留 typed EventHub。 |
+| `blocks/workspace` (fence) | `TopicRunCommandFenceAbortedExecutionIntent` (`/run/workspace-execution/receipt/abort`) | 显式中止/前置拒绝只允许对零已落盘 Run 效果、零已有正回执的请求原子写入 Workspace 级负回执围栏；若已有正回执则原样返回正回执，若已有 Run 效果则 fail closed。 |
 | projection consumers | Run lifecycle data topics、`TopicRunContinuationRequested`、`TopicRunRuntimeCommandsReady` | 通知/恢复 handoff，不是另一个 lifecycle owner。 |
 
 `TopicRunCommandRuntimeRecoveryInventory`、Runtime state readiness/read 和 retirement inventory/fact 在 setup 阶段提供给 Orchestrator；常规 query/mutation 在 owner start 后提供。每个 topic 使用 `pkg/events` 中的具体 result，不存在联合 envelope。
@@ -72,6 +73,8 @@ scope 冲突、损坏或部分库存都拒绝，不能 fallback 为普通列表�
   `<runDir>/blobs/<sha256>.blob`（目录 `0700`，拒绝符号链接；不外部化 object key、不创建空 `blobs/`）；warm CAS 通过 preimage span 缓存跳过未变化快照与 append-only 前缀段的重复扫描和散列，且与全量外部化逐字节等价；
   历史纯 JSON `run.json` 保持原样且零改写可读，冷读取与 warm CAS 均逐块校验非符号链接、精确字节数、SHA-256 及单 JSON 值或数组片段语法完整性后无损还原原值，任一校验失败均以 `common.ErrConflict` fail closed。Workspace directory cleanup 同步原子移除所属 Workspace 目录。
 - replacement 是 SM-1 subordinate transaction，不是第二个状态机 owner；successor 只能在 predecessor 的 exact termination/clarification binding 后物化。
+- 新 Run 激活（`Pending -> Active` + `NewRunActivated` 回执）与有前驱 `ReplacementIntent` 写入（`ReplacementIntent` + `PredecessorSupersedeRequested`/`TerminalPredecessorSuccessorRequested` 回执）各自在单次 Run CAS 内原子提交，闭合原双 CAS 崩溃窗口；显式重放对历史缺回执记录保持不补造。
+- 零写入确定性业务拒绝（如未修订定义的 `GovernanceRequired/DefinitionClarificationPending`）与显式 `/run/workspace-execution/receipt/abort`（`FreshAborted/FreshIntentAbortedByOperator`）通过 `RunExecutionIntentFenceWriter` 持久保存于 Workspace 级 head（memory/file/workorchrepo，与 Run 正回执严格互斥），使滞留重发永不再创建 Run 或修改状态，同时允许 Workspace 正常结算 `Pending`。
 - Restart 的 termination handoff 携带已 claim 的 `ReplacementRequestID + ReplacementIntentHash + RecoveryGeneration`。
   predecessor 的 Runtime 已有 convergence terminal 而 Run 尚未收尾时，Orchestrator 只交付原 terminal，不能增加第二个
   administrative terminal。自动 terminal delivery 已 intervention 也不重置旧预算：本次显式 Restart 的单次交付由既有

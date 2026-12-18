@@ -19,3 +19,10 @@ type RunPreparationHistoryReader interface {
 type RunExecutionIntentReceiptReader interface {
 	ReadWorkspaceExecutionIntentReceipt(context.Context, common.WorkspaceID, string) (*runmodel.WorkspaceExecutionIntentReceipt, error)
 }
+
+// RunExecutionIntentFenceWriter atomically persists a durable Workspace-scoped
+// rejection or operator-aborted fence after verifying against the complete
+// Run inventory and generation head that no accepted effect or receipt exists.
+type RunExecutionIntentFenceWriter interface {
+	RecordOrReadWorkspaceExecutionIntentRejection(context.Context, common.WorkspaceID, runmodel.WorkspaceExecutionIntentReceipt) (*runmodel.WorkspaceExecutionIntentReceipt, error)
+}

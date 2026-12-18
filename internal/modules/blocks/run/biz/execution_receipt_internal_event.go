@@ -69,17 +69,55 @@ func reduceExecutionReceiptObserved(current *runmodel.Run, fact executionReceipt
 	return &next, false, nil
 }
 
+func buildExecutionIntentReceipt(command runevents.WorkspaceExecutionIntentCommand, response runevents.WorkspaceExecutionIntentResult) (runmodel.WorkspaceExecutionIntentReceipt, error) {
+	command = command.Normalized()
+	identity, err := runevents.WorkspaceExecutionIntentPayloadHash(command)
+	if err != nil || response.Validate() != nil || response.WorkspaceID != command.WorkspaceID || response.RequestID != command.RequestID || response.Kind != command.Kind {
+		return runmodel.WorkspaceExecutionIntentReceipt{}, common.ErrConflict
+	}
+	receipt := runmodel.WorkspaceExecutionIntentReceipt{
+		Version:     runmodel.WorkspaceExecutionIntentReceiptVersion,
+		PayloadHash: identity,
+		RecordedAt:  time.Now().UTC(),
+		Admission:   response.RuntimeExecutionIntentAdmission,
+	}
+	if receipt.Validate() != nil {
+		return runmodel.WorkspaceExecutionIntentReceipt{}, common.ErrConflict
+	}
+	return receipt, nil
+}
+
+func (m *Biz) recordExecutionIntentRejection(ctx context.Context, command runevents.WorkspaceExecutionIntentCommand, response runevents.WorkspaceExecutionIntentResult) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	receipt, err := buildExecutionIntentReceipt(command, response)
+	if err != nil || !receipt.IsRejectedOrAborted() {
+		return nil, common.ErrConflict
+	}
+	writer, ok := m.runs.(repository.RunExecutionIntentFenceWriter)
+	if !ok {
+		return nil, fmt.Errorf("%w: execution intent fence writer unavailable", common.ErrConflict)
+	}
+	stored, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, command.WorkspaceID, receipt)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || stored.PayloadHash != receipt.PayloadHash {
+		return nil, common.ErrConflict
+	}
+	return stored, nil
+}
+
 // This records a response actually selected by the Run owner. It never
 // reconstructs one from a pending/active/terminal lifecycle snapshot. A crash
 // before this CAS leaves unknown; read-only reconciliation cannot fill the cut.
 func (m *Biz) recordExecutionIntentResponse(ctx context.Context, command runevents.WorkspaceExecutionIntentCommand, response runevents.WorkspaceExecutionIntentResult) error {
-	identity, err := runevents.WorkspaceExecutionIntentPayloadHash(command)
-	if err != nil || response.Validate() != nil || response.WorkspaceID != command.WorkspaceID || response.RequestID != command.RequestID || response.Kind != command.Kind || response.RunID == "" {
+	if response.RunID == "" {
 		return common.ErrConflict
 	}
-	return m.submitExecutionReceiptObserved(ctx, executionReceiptObserved{Command: command.Normalized(), Receipt: runmodel.WorkspaceExecutionIntentReceipt{
-		Version: runmodel.WorkspaceExecutionIntentReceiptVersion, PayloadHash: identity, RecordedAt: time.Now().UTC(), Admission: response.RuntimeExecutionIntentAdmission,
-	}})
+	receipt, err := buildExecutionIntentReceipt(command, response)
+	if err != nil || !receipt.IsAccepted() {
+		return common.ErrConflict
+	}
+	return m.submitExecutionReceiptObserved(ctx, executionReceiptObserved{Command: command.Normalized(), Receipt: receipt})
 }
 
 func (m *Biz) submitExecutionReceiptObserved(ctx context.Context, fact executionReceiptObserved) error {

@@ -23,6 +23,7 @@ type lifecycleTransition struct {
 	TerminalDelivery        *runtimecontract.RuntimeTerminalDeliveryIdentity
 	TerminalResultID        common.ResultID
 	ReconciliationRequestID string
+	ExecutionIntentReceipt  *runmodel.WorkspaceExecutionIntentReceipt
 	// Noop means the input was accepted without rewriting owner state
 	// (duplicate, already-terminal, or already-converged).
 	Noop       bool
@@ -34,11 +35,19 @@ type activateRunFact struct {
 	RunID                   common.RunID
 	CausationID             string
 	ReconciliationRequestID string
+	ExecutionIntentReceipt  *runmodel.WorkspaceExecutionIntentReceipt
 }
 
 func (f activateRunFact) validate() error {
 	if f.WorkspaceID == "" || f.RunID == "" {
 		return fmt.Errorf("%w: activate run requires workspace and run", common.ErrInvalidArgument)
+	}
+	if f.ExecutionIntentReceipt != nil {
+		r := f.ExecutionIntentReceipt
+		if r.Validate() != nil || !r.IsAccepted() || r.Admission.WorkspaceID != f.WorkspaceID || r.Admission.RunID != f.RunID ||
+			r.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonNewRunActivated {
+			return fmt.Errorf("%w: activate run execution receipt is invalid", common.ErrInvalidArgument)
+		}
 	}
 	return nil
 }
@@ -70,10 +79,30 @@ func reduceActivateRun(current *runmodel.Run, cmd activateRunFact) (lifecycleTra
 	if startedAt == "" {
 		startedAt = lifecycleNow()
 	}
+	var receipt *runmodel.WorkspaceExecutionIntentReceipt
+	if cmd.ExecutionIntentReceipt != nil {
+		value := *cmd.ExecutionIntentReceipt
+		for _, prior := range current.ExecutionIntentReceipts {
+			if prior.Admission.RequestID == value.Admission.RequestID {
+				if prior.PayloadHash != value.PayloadHash {
+					return lifecycleTransition{}, common.ErrConflict
+				}
+				value = runmodel.WorkspaceExecutionIntentReceipt{}
+				break
+			}
+		}
+		if value.Version != "" {
+			if len(current.ExecutionIntentReceipts) >= runmodel.WorkspaceExecutionIntentReceiptLimit {
+				return lifecycleTransition{}, common.ErrConflict
+			}
+			receipt = &value
+		}
+	}
 	return lifecycleTransition{
 		Target:                  common.RunStateActive,
 		StartedAt:               startedAt,
 		ReconciliationRequestID: strings.TrimSpace(cmd.ReconciliationRequestID),
+		ExecutionIntentReceipt:  receipt,
 	}, nil
 }
 
@@ -305,6 +334,9 @@ func applyLifecycleTransition(current *runmodel.Run, transition lifecycleTransit
 	}
 	if transition.ReconciliationRequestID != "" {
 		next.ReconciliationRequestID = strings.TrimSpace(transition.ReconciliationRequestID)
+	}
+	if transition.ExecutionIntentReceipt != nil {
+		next.ExecutionIntentReceipts = append(append([]runmodel.WorkspaceExecutionIntentReceipt(nil), current.ExecutionIntentReceipts...), *transition.ExecutionIntentReceipt)
 	}
 	if transition.Target == common.RunStateSuperseded {
 		lineage := next.Lineage

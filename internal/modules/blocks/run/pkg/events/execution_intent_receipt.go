@@ -9,6 +9,50 @@ import (
 )
 
 const TopicQueryWorkspaceExecutionIntentReceipt = "/run/workspace-execution/receipt/query"
+const TopicRunCommandFenceAbortedExecutionIntent = "/run/workspace-execution/receipt/abort"
+
+type FenceAbortedWorkspaceExecutionIntentCommand struct {
+	WorkspaceID common.WorkspaceID
+	RequestID   string
+	PayloadHash string
+	Reason      string
+}
+
+func (c FenceAbortedWorkspaceExecutionIntentCommand) Validate() error {
+	if runmodel.ValidatePreparationHistoryWorkspaceID(c.WorkspaceID) != nil ||
+		!runmodel.ValidExecutionIntentIdentity(c.RequestID) ||
+		!runmodel.ValidExecutionIntentPayloadHash(c.PayloadHash) ||
+		!runmodel.ValidExecutionIntentIdentity(c.Reason) {
+		return common.ErrInvalidArgument
+	}
+	return nil
+}
+
+type FenceAbortedWorkspaceExecutionIntentResult struct {
+	WorkspaceID common.WorkspaceID
+	RequestID   string
+	PayloadHash string
+	ObservedAt  time.Time
+	Receipt     *runmodel.WorkspaceExecutionIntentReceipt
+}
+
+func (r FenceAbortedWorkspaceExecutionIntentResult) Clone() FenceAbortedWorkspaceExecutionIntentResult {
+	if r.Receipt != nil {
+		value := *r.Receipt
+		r.Receipt = &value
+	}
+	return r
+}
+
+func (r FenceAbortedWorkspaceExecutionIntentResult) ValidateFor(c FenceAbortedWorkspaceExecutionIntentCommand) error {
+	if c.Validate() != nil || r.WorkspaceID != c.WorkspaceID || r.RequestID != c.RequestID || r.PayloadHash != c.PayloadHash || r.ObservedAt.IsZero() || r.Receipt == nil {
+		return common.ErrConflict
+	}
+	if r.Receipt.Validate() != nil || r.Receipt.Admission.WorkspaceID != c.WorkspaceID || r.Receipt.Admission.RequestID != c.RequestID || r.Receipt.PayloadHash != c.PayloadHash {
+		return common.ErrConflict
+	}
+	return nil
+}
 
 type QueryWorkspaceExecutionIntentReceiptCommand struct {
 	WorkspaceID common.WorkspaceID

@@ -50,3 +50,39 @@ func (m *Biz) queryRunExecutionIntentReceipt(ctx context.Context, c runevents.Qu
 	}
 	return r.Clone(), nil
 }
+
+func (m *Biz) fenceRunAbortedExecutionIntent(ctx context.Context, c runevents.FenceAbortedWorkspaceExecutionIntentCommand) (runevents.FenceAbortedWorkspaceExecutionIntentResult, error) {
+	if m == nil || m.EventHub() == nil || ctx == nil || c.Validate() != nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, common.ErrInvalidArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, err
+	}
+	bound, err := common.BindRuntimeWorkspaceContext(ctx, c.WorkspaceID)
+	if err != nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, err
+	}
+	bounded, cancel := context.WithTimeout(bound, 2*time.Second)
+	defer cancel()
+	ev := magicevent.NewEventWithContext(runevents.TopicRunCommandFenceAbortedExecutionIntent, ModuleID, runevents.CommandDestination, magicevent.NewHeader(), bounded, c)
+	ev.BindLaneKey(workorchevents.EventHubLaneKeyFor(runevents.Contracts(), ev.ID(), eventcontract.LaneScope{WorkspaceID: string(c.WorkspaceID)}))
+	response := m.SendEvent(ev)
+	if response == nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, common.ErrConflict
+	}
+	if err := response.Error(); err != nil {
+		if err.Cause != nil {
+			return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, err.Cause
+		}
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, err
+	}
+	data, resultErr := response.Get()
+	if resultErr != nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, resultErr
+	}
+	r, ok := data.(runevents.FenceAbortedWorkspaceExecutionIntentResult)
+	if !ok || r.ValidateFor(c) != nil {
+		return runevents.FenceAbortedWorkspaceExecutionIntentResult{}, common.ErrConflict
+	}
+	return r.Clone(), nil
+}

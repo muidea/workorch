@@ -64,6 +64,10 @@ func (r *executionReceiptCutRepository) ReadWorkspaceExecutionIntentReceipt(ctx 
 	return r.RunRepository.(repository.RunExecutionIntentReceiptReader).ReadWorkspaceExecutionIntentReceipt(ctx, ws, id)
 }
 
+func (r *executionReceiptCutRepository) RecordOrReadWorkspaceExecutionIntentRejection(ctx context.Context, ws common.WorkspaceID, rejection runmodel.WorkspaceExecutionIntentReceipt) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	return r.RunRepository.(repository.RunExecutionIntentFenceWriter).RecordOrReadWorkspaceExecutionIntentRejection(ctx, ws, rejection)
+}
+
 func (r *executionReceiptCutRepository) CompareAndSwap(ctx context.Context, item *runmodel.Run, revision uint64) error {
 	current, err := r.RunRepository.GetByWorkspaceID(ctx, item.WorkspaceID, item.ID)
 	if err != nil {
@@ -106,14 +110,26 @@ func TestExecutionReceiptOriginalResponseSurvivesOwnerReopenAndWriteCuts(t *test
 				t.Fatal(err)
 			}
 			hub.Terminate(ctx)
-			child := exec.Command(os.Args[0], "-test.run=^TestExecutionReceiptReadOnlyProcessReopen$", "-test.count=1")
-			child.Env = append(os.Environ(), "WORKORCH_TEST_EXEC_RECEIPT_PATH="+path, "WORKORCH_TEST_EXEC_RECEIPT_CUT="+cut)
-			if output, err := child.CombinedOutput(); err != nil {
-				t.Fatalf("fresh process receipt read: %s %v", output, err)
+			if cut != "before" {
+				// For "none" and "after", the atomic activation+receipt CAS is durable
+				// (state=active), so cold process startup must remain strictly read-only.
+				child := exec.Command(os.Args[0], "-test.run=^TestExecutionReceiptReadOnlyProcessReopen$", "-test.count=1")
+				child.Env = append(os.Environ(), "WORKORCH_TEST_EXEC_RECEIPT_PATH="+path, "WORKORCH_TEST_EXEC_RECEIPT_CUT="+cut)
+				if output, err := child.CombinedOutput(); err != nil {
+					t.Fatalf("fresh process receipt read: %s %v", output, err)
+				}
 			}
 			// A fresh owner reads the persisted response. It never invokes the
 			// explicit Restart replay path, which would publish continuation.
 			reopened := filerepo.NewRunRepository(path)
+			preConfigure, _ := reopened.List(ctx)
+			wantPreState := common.RunStateActive
+			if cut == "before" {
+				wantPreState = common.RunStatePending
+			}
+			if len(preConfigure) != 1 || preConfigure[0].State != wantPreState {
+				t.Fatalf("pre-configure Run state = %v, want %v (cut=%s)", preConfigure, wantPreState, cut)
+			}
 			hub = magicevent.NewHub(32)
 			defer hub.Terminate(ctx)
 			owner = New()
@@ -132,7 +148,7 @@ func TestExecutionReceiptOriginalResponseSurvivesOwnerReopenAndWriteCuts(t *test
 			defer observer.Unsubscribe(runevents.TopicRunContinuationRequested)
 			before, _ := reopened.List(ctx)
 			if len(before) != 1 || before[0].State != common.RunStateActive {
-				t.Fatal("fixture did not reach real activation")
+				t.Fatalf("fixture Run state = %v, want active after Configure recovery (cut=%s)", before, cut)
 			}
 			for i := 0; i < 2; i++ {
 				r := hub.Send(magicevent.NewEventWithContext(runevents.TopicQueryWorkspaceExecutionIntentReceipt, "blocks/workspace", runevents.CommandDestination, nil, ctx, q))
@@ -146,7 +162,7 @@ func TestExecutionReceiptOriginalResponseSurvivesOwnerReopenAndWriteCuts(t *test
 				}
 				if cut == "before" {
 					if value.Receipt != nil {
-						t.Fatal("activation snapshot was promoted to missing response")
+						t.Fatal("failed atomic activation/receipt CAS fabricated a response")
 					}
 				} else if value.Receipt == nil || value.Receipt.Admission.RunID != before[0].ID || value.Receipt.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonNewRunActivated {
 					t.Fatalf("lost original response: %+v", value)
@@ -659,7 +675,7 @@ func TestExecutionReceiptQueryNotBlockedByPredecessorMaterializationCAS(t *testi
 }
 
 func TestRestartPredecessorRecordsReceiptBeforeSchedulingRecovery(t *testing.T) {
-	for _, cutMode := range []string{"none", "before"} {
+	for _, cutMode := range []string{"none", "before", "after"} {
 		t.Run(cutMode, func(t *testing.T) {
 			wsID := common.WorkspaceID("ws-order-" + cutMode)
 			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
@@ -708,21 +724,170 @@ func TestRestartPredecessorRecordsReceiptBeforeSchedulingRecovery(t *testing.T) 
 			defer owner.Stop(context.Background())
 
 			_, err := owner.restartWorkspaceExecutionIntent(ctx, cmd)
-			if (cutMode == "none" && err != nil) || (cutMode == "before" && err == nil) {
+			if (cutMode == "none" && err != nil) || (cutMode != "none" && err == nil) {
 				t.Fatalf("cut=%s restart err = %v", cutMode, err)
 			}
-			if schedules.Load() != 1 {
-				t.Fatalf("schedule count = %d, want 1", schedules.Load())
+			wantSchedules := int64(0)
+			if cutMode == "none" {
+				wantSchedules = 1
 			}
-			if !lockFreeAtSchedule.Load() {
-				t.Fatal("scheduleReplacementRecovery ran while workspaceExecutionMu was held")
+			if schedules.Load() != wantSchedules {
+				t.Fatalf("schedule count = %d, want %d (cut=%s)", schedules.Load(), wantSchedules, cutMode)
 			}
-			if cutMode == "none" && !receiptAtSchedule.Load() {
-				t.Fatal("scheduleReplacementRecovery ran before durable receipt CAS committed")
-			}
-			if cutMode == "before" && receiptAtSchedule.Load() {
-				t.Fatal("receipt existed despite cut=before")
+			if wantSchedules == 1 {
+				if !lockFreeAtSchedule.Load() {
+					t.Fatal("scheduleReplacementRecovery ran while workspaceExecutionMu was held")
+				}
+				if !receiptAtSchedule.Load() {
+					t.Fatal("scheduleReplacementRecovery ran before durable receipt CAS committed")
+				}
+			} else {
+				stored, readErr := runs.ReadWorkspaceExecutionIntentReceipt(ctx, cmd.WorkspaceID, cmd.RequestID)
+				if readErr != nil {
+					t.Fatalf("cut=%s read receipt err=%v", cutMode, readErr)
+				}
+				if cutMode == "before" && stored != nil {
+					t.Fatalf("cut=before left unexpected receipt=%+v", stored)
+				}
+				if cutMode == "after" && (stored == nil || stored.Admission.RequestID != cmd.RequestID) {
+					t.Fatalf("cut=after lost durable receipt=%+v", stored)
+				}
 			}
 		})
+	}
+}
+
+func TestFenceAbortedExecutionIntentBlocksGhostRestartAndPreservesPositive(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-receipt")
+	hub := magicevent.NewHub(32)
+	defer hub.Terminate(ctx)
+
+	path := filepath.Join(t.TempDir(), "runs.json")
+	defer filerepo.EvictMapFileCache(path)
+	runs := filerepo.NewRunRepository(path)
+	owner := New()
+	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Stop(context.Background())
+
+	c := receiptRestartCommand(t)
+	q := receiptQueryCommand(t, c)
+	fenceCmd := runevents.FenceAbortedWorkspaceExecutionIntentCommand{
+		WorkspaceID: c.WorkspaceID,
+		RequestID:   c.RequestID,
+		PayloadHash: q.PayloadHash,
+		Reason:      "operator_abort_unresolved",
+	}
+
+	// Reject wrong source.
+	wrongSource := hub.Send(magicevent.NewEventWithContext(runevents.TopicRunCommandFenceAbortedExecutionIntent, "application/workorchd", runevents.CommandDestination, nil, ctx, fenceCmd))
+	if wrongSource == nil || wrongSource.Error() == nil {
+		t.Fatalf("wrong source accepted: %v", wrongSource)
+	}
+
+	resp := hub.Send(magicevent.NewEventWithContext(runevents.TopicRunCommandFenceAbortedExecutionIntent, "blocks/workspace", runevents.CommandDestination, nil, ctx, fenceCmd))
+	if resp == nil || resp.Error() != nil {
+		var err error
+		if resp != nil {
+			err = resp.Error()
+		}
+		t.Fatalf("fence abort command failed: %v", err)
+	}
+	data, err := resp.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fenced, ok := data.(runevents.FenceAbortedWorkspaceExecutionIntentResult)
+	if !ok || fenced.ValidateFor(fenceCmd) != nil ||
+		fenced.Receipt.Admission.Outcome != runtimecontract.RuntimeExecutionIntentFreshAborted ||
+		fenced.Receipt.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator {
+		t.Fatalf("unexpected fence result: %+v", data)
+	}
+
+	// Ghost restart replay after abort must NOT create a Run and returns FreshAborted.
+	ghostResp, ghostErr := owner.restartWorkspaceExecutionIntent(ctx, c)
+	if ghostErr != nil || ghostResp.Outcome != runtimecontract.RuntimeExecutionIntentFreshAborted || ghostResp.RunID != "" {
+		t.Fatalf("ghost restart after abort = %+v err=%v", ghostResp, ghostErr)
+	}
+	if list, _ := runs.ListByWorkspaceID(ctx, c.WorkspaceID); len(list) != 0 {
+		t.Fatalf("ghost restart created Run after abort fence: %+v", list)
+	}
+
+	// Now accept a second distinct request, and verify aborting it returns the positive receipt instead.
+	c2 := c
+	c2.RequestID = "accepted-request-2"
+	q2 := receiptQueryCommand(t, c2)
+	acceptedResp, acceptedErr := owner.restartWorkspaceExecutionIntent(ctx, c2)
+	if acceptedErr != nil || acceptedResp.Outcome != runtimecontract.RuntimeExecutionIntentReconciliationRequested {
+		t.Fatalf("second restart = %+v err=%v", acceptedResp, acceptedErr)
+	}
+	fenceAccepted := hub.Send(magicevent.NewEventWithContext(runevents.TopicRunCommandFenceAbortedExecutionIntent, "blocks/workspace", runevents.CommandDestination, nil, ctx, runevents.FenceAbortedWorkspaceExecutionIntentCommand{
+		WorkspaceID: c2.WorkspaceID, RequestID: c2.RequestID, PayloadHash: q2.PayloadHash, Reason: "late_abort",
+	}))
+	if fenceAccepted == nil || fenceAccepted.Error() != nil {
+		t.Fatalf("fence on accepted failed: %v", fenceAccepted)
+	}
+	gotAccepted, err := fenceAccepted.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resAccepted := gotAccepted.(runevents.FenceAbortedWorkspaceExecutionIntentResult)
+	if resAccepted.Receipt == nil || resAccepted.Receipt.Admission != acceptedResp.RuntimeExecutionIntentAdmission {
+		t.Fatalf("fence overwrote accepted positive receipt: %+v vs %+v", resAccepted.Receipt, acceptedResp)
+	}
+}
+
+func TestClarificationUnrevisedPersistsDurableRejectionReceipt(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-clarify-receipt")
+	hub := magicevent.NewHub(32)
+	defer hub.Terminate(ctx)
+
+	runs := memory.NewRunRepository()
+	bootstrap := restartTestBootstrap(t, "ws-clarify-receipt")
+	d := bootstrap.Definition.Normalized()
+	pred := &runmodel.Run{
+		WorkspaceID:        "ws-clarify-receipt",
+		State:              common.RunStateBlockedOnDecision,
+		GoalID:             d.GoalID,
+		DoDID:              d.DoDID,
+		DefinitionRevision: d.Revision,
+		StartupInputHash:   d.StartupInputHash,
+		BlockingTicketID:   "runtime-definition-clarification:ticket-1",
+		RuntimeBootstrap:   &bootstrap,
+	}
+	if err := runs.CreateNextWorkspaceRun(ctx, pred); err != nil {
+		t.Fatal(err)
+	}
+	owner := New()
+	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Stop(context.Background())
+
+	cmd := runevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID:        "ws-clarify-receipt",
+		RequestID:          "restart-unrevised",
+		Kind:               runtimecontract.RuntimeExecutionIntentRestart,
+		GoalID:             d.GoalID,
+		DoDID:              d.DoDID,
+		DefinitionRevision: d.Revision,
+		StartupInputHash:   d.StartupInputHash,
+		Bootstrap:          &bootstrap,
+	}
+	resp, err := owner.restartWorkspaceExecutionIntent(ctx, cmd)
+	if err != nil || resp.Outcome != runtimecontract.RuntimeExecutionIntentGovernanceRequired ||
+		resp.Reason != runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending || resp.RunID != pred.ID {
+		t.Fatalf("unrevised restart = %+v err=%v", resp, err)
+	}
+	stored := queryReceipt(t, owner, receiptQueryCommand(t, cmd))
+	if stored.Receipt == nil || stored.Receipt.Admission != resp.RuntimeExecutionIntentAdmission {
+		t.Fatalf("unrevised governance rejection did not persist receipt: %+v", stored.Receipt)
 	}
 }

@@ -28,6 +28,14 @@ func (r runBizTestBoundRuns) ReadWorkspaceExecutionIntentReceipt(ctx context.Con
 	return reader.ReadWorkspaceExecutionIntentReceipt(ctx, workspaceID, requestID)
 }
 
+func (r runBizTestBoundRuns) RecordOrReadWorkspaceExecutionIntentRejection(ctx context.Context, workspaceID common.WorkspaceID, rejection runmodel.WorkspaceExecutionIntentReceipt) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	writer, ok := r.RunRepository.(repository.RunExecutionIntentFenceWriter)
+	if !ok {
+		return nil, common.ErrConflict
+	}
+	return writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, workspaceID, rejection)
+}
+
 type runBizTestBoundSteps struct {
 	repository.StepRepository
 	binding repository.RunOwnerRepositoryBinding

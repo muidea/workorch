@@ -1373,21 +1373,23 @@ type memoryRunStatePreimage struct {
 }
 
 type RunRepository struct {
-	mu                   sync.RWMutex
-	items                map[string]*run.Run
-	statePreimages       map[string]memoryRunStatePreimage
-	workspaceGenerations map[common.WorkspaceID]uint64
-	workspaceRetirements map[common.WorkspaceID]run.WorkspaceRetirementFence
-	ownerBinding         repository.RunOwnerRepositoryBinding
+	mu                        sync.RWMutex
+	items                     map[string]*run.Run
+	statePreimages            map[string]memoryRunStatePreimage
+	workspaceGenerations      map[common.WorkspaceID]uint64
+	workspaceRetirements      map[common.WorkspaceID]run.WorkspaceRetirementFence
+	workspaceRejectedReceipts map[common.WorkspaceID][]run.WorkspaceExecutionIntentReceipt
+	ownerBinding              repository.RunOwnerRepositoryBinding
 }
 
 func NewRunRepository() *RunRepository {
 	return &RunRepository{
-		items:                map[string]*run.Run{},
-		statePreimages:       map[string]memoryRunStatePreimage{},
-		workspaceGenerations: map[common.WorkspaceID]uint64{},
-		workspaceRetirements: map[common.WorkspaceID]run.WorkspaceRetirementFence{},
-		ownerBinding:         repository.NewRunOwnerRepositoryBinding(),
+		items:                     map[string]*run.Run{},
+		statePreimages:            map[string]memoryRunStatePreimage{},
+		workspaceGenerations:      map[common.WorkspaceID]uint64{},
+		workspaceRetirements:      map[common.WorkspaceID]run.WorkspaceRetirementFence{},
+		workspaceRejectedReceipts: map[common.WorkspaceID][]run.WorkspaceExecutionIntentReceipt{},
+		ownerBinding:              repository.NewRunOwnerRepositoryBinding(),
 	}
 }
 

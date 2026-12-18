@@ -148,8 +148,23 @@ func (m *Biz) restartWorkspaceExecutionIntentLocked(ctx context.Context, cmd run
 	m.workspaceExecutionMu.Lock()
 	defer m.workspaceExecutionMu.Unlock()
 	var actions restartPostUnlockActions
-	if _, err := runevents.WorkspaceExecutionIntentPayloadHash(cmd); err != nil {
+	cmdPayloadHash, err := runevents.WorkspaceExecutionIntentPayloadHash(cmd)
+	if err != nil {
 		return runevents.WorkspaceExecutionIntentResult{}, actions, err
+	}
+	if reader, ok := m.runs.(repository.RunExecutionIntentReceiptReader); ok {
+		priorReceipt, readErr := reader.ReadWorkspaceExecutionIntentReceipt(ctx, cmd.WorkspaceID, cmd.RequestID)
+		if readErr != nil {
+			return runevents.WorkspaceExecutionIntentResult{}, actions, readErr
+		}
+		if priorReceipt != nil {
+			if priorReceipt.PayloadHash != cmdPayloadHash {
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: restart request identity was reused with different sealed input", common.ErrConflict)
+			}
+			if priorReceipt.IsRejectedOrAborted() {
+				return runevents.WorkspaceExecutionIntentResult{RuntimeExecutionIntentAdmission: priorReceipt.Admission}, actions, nil
+			}
+		}
 	}
 	requestedIntent := replacementIntentFromCommand(cmd)
 	facts, err := m.runs.ListInventory(ctx, cmd.WorkspaceID)
@@ -317,39 +332,49 @@ func (m *Biz) restartWorkspaceExecutionIntentLocked(ctx context.Context, cmd run
 		if err != nil {
 			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
-		actions.recallRun = created
-		if err := m.activateWorkspaceExecutionReplacement(ctx, created, cmd.RequestID); err != nil {
-			return runevents.WorkspaceExecutionIntentResult{}, actions, err
-		}
 		response := runExecutionIntentResult(cmd, created.ID, runtimecontract.RuntimeExecutionIntentReconciliationRequested, runtimecontract.RuntimeExecutionIntentReasonNewRunActivated)
-		if err := m.recordExecutionIntentResponse(ctx, cmd, response); err != nil {
+		receipt, err := buildExecutionIntentReceipt(cmd, response)
+		if err != nil {
 			return runevents.WorkspaceExecutionIntentResult{}, actions, err
 		}
+		if err := m.activateWorkspaceExecutionReplacementWithReceipt(ctx, created, cmd.RequestID, &receipt); err != nil {
+			return runevents.WorkspaceExecutionIntentResult{}, actions, err
+		}
+		actions.recallRun = created
 		return response, actions, nil
 	}
 	requestedIntent = replacementIntentForPredecessor(requestedIntent, predecessor)
 	if runtimeDefinitionClarificationInputNotRevised(predecessor, requestedIntent) {
-		return runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending), actions, nil
+		response := runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending)
+		if _, ok := m.runs.(repository.RunExecutionIntentFenceWriter); ok {
+			rec, recErr := m.recordExecutionIntentRejection(ctx, cmd, response)
+			if recErr != nil {
+				return runevents.WorkspaceExecutionIntentResult{}, actions, recErr
+			}
+			return runevents.WorkspaceExecutionIntentResult{RuntimeExecutionIntentAdmission: rec.Admission}, actions, nil
+		}
+		return response, actions, nil
 	}
 	if err := m.requireFreshExecutionReceiptSink(ctx, cmd); err != nil {
 		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
-	if err := m.persistReplacementIntent(ctx, predecessor, requestedIntent); err != nil {
-		return runevents.WorkspaceExecutionIntentResult{}, actions, err
-	}
-	// Record the durable original response under workspaceExecutionMu BEFORE
-	// waking background replacement recovery after unlock, avoiding CAS races
-	// and lock starvation against receipt reads.
-	actions.scheduleRecoveryWS = predecessor.WorkspaceID
-	actions.scheduleRecoveryID = predecessor.ID
 	reason := runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested
 	if runStateIsTerminal(predecessor.State) {
 		reason = runtimecontract.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested
 	}
 	response := runExecutionIntentResult(cmd, predecessor.ID, runtimecontract.RuntimeExecutionIntentReplacementPending, reason)
-	if err := m.recordExecutionIntentResponse(ctx, cmd, response); err != nil {
+	receipt, err := buildExecutionIntentReceipt(cmd, response)
+	if err != nil {
 		return runevents.WorkspaceExecutionIntentResult{}, actions, err
 	}
+	if err := m.persistReplacementIntentWithReceipt(ctx, predecessor, requestedIntent, &receipt); err != nil {
+		return runevents.WorkspaceExecutionIntentResult{}, actions, err
+	}
+	// Persist replacement intent + durable original receipt atomically BEFORE
+	// waking background replacement recovery after unlock, avoiding CAS races
+	// and lock starvation against receipt reads.
+	actions.scheduleRecoveryWS = predecessor.WorkspaceID
+	actions.scheduleRecoveryID = predecessor.ID
 	return response, actions, nil
 }
 
@@ -439,6 +464,10 @@ func replacementIntentFromCommand(cmd runevents.WorkspaceExecutionIntentCommand)
 }
 
 func (m *Biz) persistReplacementIntent(ctx context.Context, predecessor *runmodel.Run, intent runmodel.ReplacementIntent) error {
+	return m.persistReplacementIntentWithReceipt(ctx, predecessor, intent, nil)
+}
+
+func (m *Biz) persistReplacementIntentWithReceipt(ctx context.Context, predecessor *runmodel.Run, intent runmodel.ReplacementIntent, receipt *runmodel.WorkspaceExecutionIntentReceipt) error {
 	if predecessor == nil || predecessor.ID == "" || predecessor.WorkspaceID == "" || intent.State != "" {
 		return common.ErrInvalidArgument
 	}
@@ -448,9 +477,15 @@ func (m *Biz) persistReplacementIntent(ctx context.Context, predecessor *runmode
 		}
 	}
 	clone := runmodel.CloneReplacementIntent(intent)
+	var receiptClone *runmodel.WorkspaceExecutionIntentReceipt
+	if receipt != nil {
+		value := *receipt
+		receiptClone = &value
+	}
 	_, err := m.submitReplacementInternalEvent(ctx, m.runs, replacementInternalEvent{
 		Kind: replacementInternalEventRequested, WorkspaceID: predecessor.WorkspaceID, RunID: predecessor.ID, Requested: &clone,
-		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
+		RequestedExecutionReceipt: receiptClone,
+		OccurredAt:                time.Now().UTC().Format(time.RFC3339Nano),
 	})
 	return err
 }
@@ -534,10 +569,22 @@ func (m *Biz) createWorkspaceExecutionReplacementLocked(ctx context.Context, int
 }
 
 func (m *Biz) activateWorkspaceExecutionReplacement(ctx context.Context, run *runmodel.Run, requestID string) error {
+	return m.activateWorkspaceExecutionReplacementWithReceipt(ctx, run, requestID, nil)
+}
+
+func (m *Biz) activateWorkspaceExecutionReplacementWithReceipt(ctx context.Context, run *runmodel.Run, requestID string, receipt *runmodel.WorkspaceExecutionIntentReceipt) error {
 	if run == nil {
 		return common.ErrInvalidArgument
 	}
-	_, err := m.applyRunActivation(ctx, activateRunFact{WorkspaceID: run.WorkspaceID, RunID: run.ID, CausationID: "workspace-execution/restart/" + requestID})
+	var receiptClone *runmodel.WorkspaceExecutionIntentReceipt
+	if receipt != nil {
+		value := *receipt
+		receiptClone = &value
+	}
+	_, err := m.applyRunActivation(ctx, activateRunFact{
+		WorkspaceID: run.WorkspaceID, RunID: run.ID, CausationID: "workspace-execution/restart/" + requestID,
+		ExecutionIntentReceipt: receiptClone,
+	})
 	return err
 }
 

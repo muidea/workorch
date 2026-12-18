@@ -125,7 +125,9 @@ func TestOwnerEventContractsAreCompleteAndUnique(t *testing.T) {
 	// topics with detached-clone *ReadView interfaces resolved via workorchdeps:
 	// eventstream (-2), result (-7), run (-5), catalog (-11), governance (-8),
 	// orchestrator (-6), workspace (-8), and workorchd /cli/* (-27): 322 -> 248 (<= 250).
-	const expectedProductionTopicCount = 248
+	// Run adds /run/workspace-execution/receipt/abort (+1) for operator/precondition
+	// fencing of unresolved fresh execution intents: 248 -> 249 (<= 250).
+	const expectedProductionTopicCount = 249
 	if len(contracts) > 250 {
 		t.Fatalf("production EventHub topic inventory = %d exceeds <= 250 ceiling", len(contracts))
 	}

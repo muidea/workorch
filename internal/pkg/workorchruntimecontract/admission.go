@@ -41,7 +41,8 @@ func PresentAdmission(admission RuntimeExecutionIntentAdmission) (AdmissionPrese
 	case RuntimeExecutionIntentRestartRequired,
 		RuntimeExecutionIntentFreshActivationRequired,
 		RuntimeExecutionIntentDefinitionChanged,
-		RuntimeExecutionIntentGovernanceRequired:
+		RuntimeExecutionIntentGovernanceRequired,
+		RuntimeExecutionIntentFreshAborted:
 	case RuntimeExecutionIntentFreshUnresolved:
 		return AdmissionPresentation{HTTPStatusCode: admissionHTTPStatusConflict, Display: AdmissionDisplayPending,
 			Diagnostic: RuntimeExecutionIntentReasonSummary(admission.Reason)}, nil

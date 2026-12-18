@@ -539,6 +539,47 @@ func registerWorkspaceExecutionWriteRoute(router engine.RouteRegistry, state *se
 		}
 		writeJSON(w, statusCode, response)
 	})
+
+	router.AddHandler("/api/v1/workorch/workspaces/:workspaceId/execution-activations/abort-unresolved", http.MethodPost, func(_ context.Context, w http.ResponseWriter, r *http.Request) {
+		workspaceID, resourceID, ok := workspaceResourceIDFromPath(r.URL.Path, "execution-activations")
+		if !ok || resourceID != "abort-unresolved" {
+			http.NotFound(w, r)
+			return
+		}
+		var req workorchdefinitioncontract.WorkspaceAbortUnresolvedExecutionRequest
+		if err := decodeJSON(r, &req); err != nil {
+			writeBusinessError(w, err)
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if reason == "" {
+			reason = "operator_abort_unresolved"
+		}
+		source := strings.TrimSpace(req.Source)
+		if source == "" {
+			source = "http"
+		}
+		req.Reason = reason
+		req.Source = source
+		result, commandErr := state.abortUnresolvedWorkspaceExecution(r.Context(), common.WorkspaceID(workspaceID), req)
+		if commandErr != nil {
+			writeBusinessError(w, commandErr)
+			return
+		}
+		command := workorchdevents.WorkspaceRunRequestedCommand{
+			WorkspaceID: common.WorkspaceID(workspaceID),
+			RequestID:   strings.TrimSpace(req.PendingRequestID),
+			Intent:      "restart",
+			Reason:      reason,
+			Source:      source,
+		}
+		response, _, responseErr := executionAdmissionHTTPResponse(state.config, "abort-unresolved", command, result)
+		if responseErr != nil {
+			writeBusinessError(w, fmt.Errorf("%w: %v", common.ErrConflict, responseErr))
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
 }
 
 func registerWorkspaceContextWriteRoute(router engine.RouteRegistry, state *serverState) {

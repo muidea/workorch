@@ -31,6 +31,7 @@ const (
 	RuntimeExecutionIntentDefinitionChanged       RuntimeExecutionIntentOutcome = "definition_changed_requires_restart"
 	RuntimeExecutionIntentGovernanceRequired      RuntimeExecutionIntentOutcome = "governance_required"
 	RuntimeExecutionIntentFreshUnresolved         RuntimeExecutionIntentOutcome = "fresh_intent_unresolved"
+	RuntimeExecutionIntentFreshAborted            RuntimeExecutionIntentOutcome = "fresh_intent_aborted"
 )
 
 // RuntimeExecutionIntentReason preserves the exact owner-authored factual
@@ -56,6 +57,8 @@ const (
 	RuntimeExecutionIntentReasonDefinitionClarificationPending        RuntimeExecutionIntentReason = "definition_clarification_pending"
 	RuntimeExecutionIntentReasonFreshResultUnknown                    RuntimeExecutionIntentReason = "fresh_intent_result_unknown"
 	RuntimeExecutionIntentReasonCreationFenceMissing                  RuntimeExecutionIntentReason = "preparation_creation_fence_missing"
+	RuntimeExecutionIntentReasonFreshIntentAbortedByOperator          RuntimeExecutionIntentReason = "fresh_intent_aborted_by_operator"
+	RuntimeExecutionIntentReasonRunPreconditionRejected               RuntimeExecutionIntentReason = "run_precondition_rejected"
 )
 
 // RuntimeExecutionIntentAdmission is the immutable, owner-neutral admission
@@ -101,6 +104,9 @@ func (a RuntimeExecutionIntentAdmission) Validate() error {
 	} else if a.PendingRequestID != "" || a.PendingStartupInputHash != "" || a.PendingPayloadHash != "" {
 		return fmt.Errorf("resolved execution outcome cannot carry an unresolved identity")
 	}
+	if a.Outcome == RuntimeExecutionIntentFreshAborted && (a.Kind != RuntimeExecutionIntentRestart || a.RunID != "") {
+		return fmt.Errorf("aborted fresh intent requires restart kind and no asserted Run")
+	}
 	return ValidateRuntimeExecutionIntentAdmission(a.Outcome, a.Reason)
 }
 
@@ -130,6 +136,8 @@ func ValidateRuntimeExecutionIntentAdmission(outcome RuntimeExecutionIntentOutco
 		valid = reason == RuntimeExecutionIntentReasonRuntimeBootstrapMissing || reason == RuntimeExecutionIntentReasonDefinitionAdmissionMissing || reason == RuntimeExecutionIntentReasonDefinitionAdmissionMismatch || reason == RuntimeExecutionIntentReasonCreationFenceMissing
 	case RuntimeExecutionIntentFreshUnresolved:
 		valid = reason == RuntimeExecutionIntentReasonFreshResultUnknown
+	case RuntimeExecutionIntentFreshAborted:
+		valid = reason == RuntimeExecutionIntentReasonFreshIntentAbortedByOperator || reason == RuntimeExecutionIntentReasonRunPreconditionRejected
 	case RuntimeExecutionIntentDefinitionChanged:
 		valid = reason == RuntimeExecutionIntentReasonDefinitionChanged
 	case RuntimeExecutionIntentGovernanceRequired:
@@ -181,6 +189,10 @@ func RuntimeExecutionIntentReasonSummary(reason RuntimeExecutionIntentReason) st
 		return "original fresh intent result remains unresolved; no new execution was forwarded"
 	case RuntimeExecutionIntentReasonCreationFenceMissing:
 		return "Workspace has no preparation creation identity; fresh execution is blocked"
+	case RuntimeExecutionIntentReasonFreshIntentAbortedByOperator:
+		return "unresolved fresh execution intent aborted after Run owner fence verification"
+	case RuntimeExecutionIntentReasonRunPreconditionRejected:
+		return "Run owner rejected restart preconditions before mutating state"
 	default:
 		return ""
 	}

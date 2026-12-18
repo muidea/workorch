@@ -2361,8 +2361,9 @@ type RunRepository struct {
 }
 
 type runWorkspacePersistenceHead struct {
-	Generation uint64                        `json:"generation"`
-	Retirement *run.WorkspaceRetirementFence `json:"retirement,omitempty"`
+	Generation                      uint64                                `json:"generation"`
+	Retirement                      *run.WorkspaceRetirementFence         `json:"retirement,omitempty"`
+	RejectedExecutionIntentReceipts []run.WorkspaceExecutionIntentReceipt `json:"rejectedExecutionIntentReceipts,omitempty"`
 }
 
 func NewRunRepository(path string) *RunRepository {
@@ -2580,7 +2581,7 @@ func validatePersistedRunGenerationWatermarks(items map[common.RunID]run.Run, he
 
 func validateRunGenerationHeads(heads map[common.WorkspaceID]runWorkspacePersistenceHead) error {
 	for workspaceID, head := range heads {
-		if workspaceID == "" || (head.Generation == 0 && head.Retirement == nil) {
+		if workspaceID == "" || (head.Generation == 0 && head.Retirement == nil && len(head.RejectedExecutionIntentReceipts) == 0) {
 			return fmt.Errorf("%w: Run workspace head is incomplete", common.ErrConflict)
 		}
 		if head.Retirement != nil {
@@ -2588,6 +2589,9 @@ func validateRunGenerationHeads(heads map[common.WorkspaceID]runWorkspacePersist
 			if fence.Validate() != nil || fence.WorkspaceID != workspaceID || fence.WorkspaceRunGeneration != head.Generation {
 				return fmt.Errorf("%w: Run workspace retirement head is inconsistent", common.ErrConflict)
 			}
+		}
+		if err := run.ValidateWorkspaceRejectedExecutionIntentReceipts(workspaceID, head.RejectedExecutionIntentReceipts); err != nil {
+			return fmt.Errorf("%w: Run workspace rejected execution receipts invalid", err)
 		}
 	}
 	return nil

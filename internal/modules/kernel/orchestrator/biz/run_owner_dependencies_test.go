@@ -39,6 +39,14 @@ func (r orchestratorTestBoundRuns) ReadWorkspaceExecutionIntentReceipt(ctx conte
 	return reader.ReadWorkspaceExecutionIntentReceipt(ctx, workspaceID, requestID)
 }
 
+func (r orchestratorTestBoundRuns) RecordOrReadWorkspaceExecutionIntentRejection(ctx context.Context, workspaceID common.WorkspaceID, rejection runmodel.WorkspaceExecutionIntentReceipt) (*runmodel.WorkspaceExecutionIntentReceipt, error) {
+	writer, ok := r.RunRepository.(repository.RunExecutionIntentFenceWriter)
+	if !ok {
+		return nil, common.ErrConflict
+	}
+	return writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, workspaceID, rejection)
+}
+
 type orchestratorTestBoundSteps struct {
 	repository.StepRepository
 	binding repository.RunOwnerRepositoryBinding

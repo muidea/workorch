@@ -138,13 +138,13 @@ func TestRunLifecycleFailedUnsubscribeKeepsOwnerAndResumesLedger(t *testing.T) {
 		}
 		seen[topic] = true
 	}
-	if len(seen) != 19 || !seen[runevents.TopicObserveWorkspacePreparationHistory] || !seen[runevents.TopicQueryWorkspaceExecutionIntentReceipt] || hub.unsubscribeCalls != 20 {
+	if len(seen) != 20 || !seen[runevents.TopicObserveWorkspacePreparationHistory] || !seen[runevents.TopicQueryWorkspaceExecutionIntentReceipt] || !seen[runevents.TopicRunCommandFenceAbortedExecutionIntent] || hub.unsubscribeCalls != 21 {
 		t.Fatalf("release ledger: topics=%d calls=%d", len(seen), hub.unsubscribeCalls)
 	}
 	if err := manager.TeardownChecked(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if hub.unsubscribeCalls != 20 {
+	if hub.unsubscribeCalls != 21 {
 		t.Fatal("duplicate manager teardown repeated release")
 	}
 }

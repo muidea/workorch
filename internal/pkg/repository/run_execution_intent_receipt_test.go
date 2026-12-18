@@ -197,3 +197,123 @@ func TestExecutionReceiptFileRawCorruptionIsRejectedWithoutRepair(t *testing.T) 
 		t.Fatal("read repaired persistent history")
 	}
 }
+
+func TestExecutionReceiptFenceWriterRejectsEffectPreservesPositiveAndSurvivesColdReload(t *testing.T) {
+	for _, backend := range []string{"memory", "file", "scoped"} {
+		t.Run(backend, func(t *testing.T) {
+			root := t.TempDir()
+			wsID := common.WorkspaceID("ws-fence")
+			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+			open := func() repository.RunRepository {
+				switch backend {
+				case "file":
+					return filerepo.NewRunRepository(filepath.Join(root, "runs.json"))
+				case "scoped":
+					return workorchrepo.NewWorkspaceScopedFileRepositorySet(root).Runs
+				default:
+					return memory.NewRunRepository()
+				}
+			}
+			runs := open()
+			writer := runs.(repository.RunExecutionIntentFenceWriter)
+			reader := runs.(repository.RunExecutionIntentReceiptReader)
+
+			payloadHash := strings.Repeat("a", 64)
+			aborted := runmodel.WorkspaceExecutionIntentReceipt{
+				Version:     runmodel.WorkspaceExecutionIntentReceiptVersion,
+				PayloadHash: payloadHash,
+				RecordedAt:  time.Now().UTC(),
+				Admission: runtimecontract.RuntimeExecutionIntentAdmission{
+					WorkspaceID: wsID,
+					RequestID:   "req-aborted-0",
+					Kind:        runtimecontract.RuntimeExecutionIntentRestart,
+					Outcome:     runtimecontract.RuntimeExecutionIntentFreshAborted,
+					Reason:      runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator,
+				},
+			}
+			// 1. Generation == 0 workspace records abort fence and survives cold reopen.
+			stored, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, wsID, aborted)
+			if err != nil || stored == nil || stored.Admission != aborted.Admission {
+				t.Fatalf("record gen=0 rejection = %+v err=%v", stored, err)
+			}
+			// Idempotent replay with same hash/admission succeeds.
+			again, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, wsID, aborted)
+			if err != nil || again == nil || again.Admission != aborted.Admission {
+				t.Fatalf("idempotent rejection replay = %+v err=%v", again, err)
+			}
+			// Different PayloadHash conflicts.
+			mismatch := aborted
+			mismatch.PayloadHash = strings.Repeat("b", 64)
+			if _, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, wsID, mismatch); !errors.Is(err, common.ErrConflict) {
+				t.Fatalf("mismatched hash accepted: %v", err)
+			}
+			if backend != "memory" {
+				runs = open()
+				writer = runs.(repository.RunExecutionIntentFenceWriter)
+				reader = runs.(repository.RunExecutionIntentReceiptReader)
+			}
+			reopened, err := reader.ReadWorkspaceExecutionIntentReceipt(ctx, wsID, "req-aborted-0")
+			if err != nil || reopened == nil || reopened.Admission != aborted.Admission {
+				t.Fatalf("reopen lost gen=0 rejection = %+v err=%v", reopened, err)
+			}
+
+			// 2. Subsequent CreateNextWorkspaceRun preserves RejectedExecutionIntentReceipts.
+			b := runtimecontract.RuntimeBootstrap{Definition: runtimecontract.RuntimeDefinitionContext{GoalID: "goal", DoDID: "dod", Revision: "def", StartupInputHash: "startup"}}
+			b = b.Clone()
+			runHash, err := runmodel.ExecutionIntentPayloadHash(wsID, "req-pos", b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			posRun := &runmodel.Run{
+				WorkspaceID: wsID, State: common.RunStateCompleted, GoalID: "goal", DoDID: "dod", DefinitionRevision: "def", StartupInputHash: "startup",
+				ActivationRequestID: "req-pos", RuntimeBootstrap: &b,
+			}
+			if err := runs.CreateNextWorkspaceRun(ctx, posRun); err != nil {
+				t.Fatal(err)
+			}
+			posReceipt := runmodel.WorkspaceExecutionIntentReceipt{
+				Version: runmodel.WorkspaceExecutionIntentReceiptVersion, PayloadHash: runHash, RecordedAt: time.Now().UTC(),
+				Admission: runtimecontract.RuntimeExecutionIntentAdmission{
+					WorkspaceID: wsID, RunID: posRun.ID, RequestID: "req-pos", Kind: runtimecontract.RuntimeExecutionIntentRestart,
+					Outcome: runtimecontract.RuntimeExecutionIntentReconciliationRequested, Reason: runtimecontract.RuntimeExecutionIntentReasonNewRunActivated,
+				},
+			}
+			posRun.ExecutionIntentReceipts = []runmodel.WorkspaceExecutionIntentReceipt{posReceipt}
+			if err := runs.CompareAndSwap(ctx, posRun, posRun.Revision); err != nil {
+				t.Fatal(err)
+			}
+			// Rejected receipt from gen=0 is still preserved after Run creation.
+			if afterCreate, err := reader.ReadWorkspaceExecutionIntentReceipt(ctx, wsID, "req-aborted-0"); err != nil || afterCreate == nil || afterCreate.Admission != aborted.Admission {
+				t.Fatalf("Run creation overwrote head rejection: %+v err=%v", afterCreate, err)
+			}
+
+			// 3. Attempting to abort an already-accepted Run returns the existing positive receipt cleanly.
+			abortPos := aborted
+			abortPos.Admission.RequestID = "req-pos"
+			abortPos.PayloadHash = runHash
+			gotPos, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, wsID, abortPos)
+			if err != nil || gotPos == nil || gotPos.Admission != posReceipt.Admission {
+				t.Fatalf("aborting positive receipt did not preserve positive: %+v err=%v", gotPos, err)
+			}
+
+			// 4. Attempting to fence a Run that already carries ActivationRequestID without a receipt fails closed.
+			unreceipted := &runmodel.Run{
+				WorkspaceID: wsID, State: common.RunStateCompleted, GoalID: "goal", DoDID: "dod", DefinitionRevision: "def", StartupInputHash: "startup",
+				ActivationRequestID: "req-no-receipt", RuntimeBootstrap: &b,
+			}
+			if err := runs.CreateNextWorkspaceRun(ctx, unreceipted); err != nil {
+				t.Fatal(err)
+			}
+			unreceiptedHash, err := runmodel.ExecutionIntentPayloadHash(wsID, "req-no-receipt", b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			abortEffect := aborted
+			abortEffect.Admission.RequestID = "req-no-receipt"
+			abortEffect.PayloadHash = unreceiptedHash
+			if _, err := writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, wsID, abortEffect); !errors.Is(err, common.ErrConflict) {
+				t.Fatalf("fence writer allowed aborting Run with ActivationRequestID: %v", err)
+			}
+		})
+	}
+}

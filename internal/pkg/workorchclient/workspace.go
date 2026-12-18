@@ -225,3 +225,34 @@ func (c *Client) ResumeWorkspaceExecution(ctx context.Context, workspaceID strin
 	}
 	return &admission, nil
 }
+
+// AbortUnresolvedWorkspaceExecution explicitly fences and settles a stranded
+// fresh restart reservation after Run-owner receipt verification.
+func (c *Client) AbortUnresolvedWorkspaceExecution(ctx context.Context, workspaceID string, req *workorchdefinitioncontract.WorkspaceAbortUnresolvedExecutionRequest) (*runtimecontract.RuntimeExecutionIntentAdmission, error) {
+	if req == nil || strings.TrimSpace(req.PendingRequestID) == "" || strings.TrimSpace(req.PendingPayloadHash) == "" {
+		return nil, common.ErrInvalidArgument
+	}
+	path := fmt.Sprintf("/api/v1/workorch/workspaces/%s/execution-activations/abort-unresolved", escapePath(workspaceID))
+	resp, err := c.send(ctx, http.MethodPost, path, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiErrorFromResponse(resp)
+	}
+	defer resp.Body.Close()
+	var response runtimecontract.WorkspaceExecutionAdmissionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return nil, fmt.Errorf("decode abort unresolved admission: %w", err)
+	}
+	admission, err := response.Admission()
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode abort unresolved admission: %v", common.ErrConflict, err)
+	}
+	if string(admission.WorkspaceID) != strings.TrimSpace(workspaceID) ||
+		admission.RequestID != strings.TrimSpace(req.PendingRequestID) ||
+		admission.Kind != runtimecontract.RuntimeExecutionIntentRestart {
+		return nil, fmt.Errorf("%w: abort unresolved admission identity mismatch", common.ErrConflict)
+	}
+	return &admission, nil
+}

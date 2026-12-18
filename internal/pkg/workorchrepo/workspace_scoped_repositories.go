@@ -778,8 +778,9 @@ func (s *workspaceScopedFileStore) workspaceRunGenerationPath(workspaceID common
 }
 
 type workspaceRunGenerationHead struct {
-	Generation uint64                             `json:"generation"`
-	Retirement *runmodel.WorkspaceRetirementFence `json:"retirement,omitempty"`
+	Generation                      uint64                                     `json:"generation"`
+	Retirement                      *runmodel.WorkspaceRetirementFence         `json:"retirement,omitempty"`
+	RejectedExecutionIntentReceipts []runmodel.WorkspaceExecutionIntentReceipt `json:"rejectedExecutionIntentReceipts,omitempty"`
 }
 
 func (s *workspaceScopedFileStore) loadWorkspaceRunGenerationHead(workspaceID common.WorkspaceID) (workspaceRunGenerationHead, error) {
@@ -794,7 +795,7 @@ func (s *workspaceScopedFileStore) loadWorkspaceRunGenerationHead(workspaceID co
 	if err := decodeCurrentJSON(data, &value); err != nil {
 		return workspaceRunGenerationHead{}, err
 	}
-	if value.Generation == 0 && value.Retirement == nil {
+	if value.Generation == 0 && value.Retirement == nil && len(value.RejectedExecutionIntentReceipts) == 0 {
 		return workspaceRunGenerationHead{}, common.ErrConflict
 	}
 	if value.Retirement != nil {
@@ -804,11 +805,14 @@ func (s *workspaceScopedFileStore) loadWorkspaceRunGenerationHead(workspaceID co
 		}
 		value.Retirement = &fence
 	}
+	if err := runmodel.ValidateWorkspaceRejectedExecutionIntentReceipts(workspaceID, value.RejectedExecutionIntentReceipts); err != nil {
+		return workspaceRunGenerationHead{}, err
+	}
 	return value, nil
 }
 
 func (s *workspaceScopedFileStore) saveWorkspaceRunGenerationHead(workspaceID common.WorkspaceID, value workspaceRunGenerationHead) error {
-	if workspaceID == "" || (value.Generation == 0 && value.Retirement == nil) {
+	if workspaceID == "" || (value.Generation == 0 && value.Retirement == nil && len(value.RejectedExecutionIntentReceipts) == 0) {
 		return common.ErrInvalidArgument
 	}
 	if value.Retirement != nil {
@@ -817,6 +821,9 @@ func (s *workspaceScopedFileStore) saveWorkspaceRunGenerationHead(workspaceID co
 			return common.ErrInvalidArgument
 		}
 		value.Retirement = &fence
+	}
+	if err := runmodel.ValidateWorkspaceRejectedExecutionIntentReceipts(workspaceID, value.RejectedExecutionIntentReceipts); err != nil {
+		return err
 	}
 	path := s.workspaceRunGenerationPath(workspaceID)
 	data, err := json.Marshal(value)

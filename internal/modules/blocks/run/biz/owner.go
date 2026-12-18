@@ -146,6 +146,9 @@ func (m *Biz) Start() error {
 	if err := m.subscribeOwnerTopic(runevents.TopicRunCommandWorkspaceExecutionIntent, m.handleWorkspaceExecutionIntent); err != nil {
 		return err
 	}
+	if err := m.subscribeOwnerTopic(runevents.TopicRunCommandFenceAbortedExecutionIntent, m.handleFenceAbortedExecutionIntent); err != nil {
+		return err
+	}
 	workorchdeps.RegisterRunReadView(m.EventHub(), m.ReadView())
 	m.commandMu.Lock()
 	m.started = true

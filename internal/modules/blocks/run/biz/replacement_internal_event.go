@@ -104,16 +104,17 @@ type replacementInternalEvent struct {
 	RunID       common.RunID
 	OccurredAt  string
 
-	Requested               *runmodel.ReplacementIntent
-	RecoveryClaimed         *replacementRecoveryClaimedFact
-	RecoveryFailed          *replacementRecoveryFailedFact
-	RecoveryRecovered       *replacementRecoveryRecoveredFact
-	TerminationDeferred     *replacementTerminationDeferredFact
-	TerminationAcknowledged *replacementTerminationAcknowledgedFact
-	TerminalPredecessor     *replacementTerminalPredecessorFact
-	SuccessorMaterialized   *replacementSuccessorMaterializedFact
-	SuccessorActivated      *replacementSuccessorActivatedFact
-	ClarificationResolution *replacementClarificationResolutionFact
+	Requested                 *runmodel.ReplacementIntent
+	RequestedExecutionReceipt *runmodel.WorkspaceExecutionIntentReceipt
+	RecoveryClaimed           *replacementRecoveryClaimedFact
+	RecoveryFailed            *replacementRecoveryFailedFact
+	RecoveryRecovered         *replacementRecoveryRecoveredFact
+	TerminationDeferred       *replacementTerminationDeferredFact
+	TerminationAcknowledged   *replacementTerminationAcknowledgedFact
+	TerminalPredecessor       *replacementTerminalPredecessorFact
+	SuccessorMaterialized     *replacementSuccessorMaterializedFact
+	SuccessorActivated        *replacementSuccessorActivatedFact
+	ClarificationResolution   *replacementClarificationResolutionFact
 }
 
 type replacementTransition struct {
@@ -148,6 +149,9 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 	if payloadCount != 1 {
 		return replacementInternalEvent{}, common.ErrInvalidArgument
 	}
+	if event.RequestedExecutionReceipt != nil && event.Kind != replacementInternalEventRequested {
+		return replacementInternalEvent{}, common.ErrInvalidArgument
+	}
 	switch event.Kind {
 	case replacementInternalEventRequested:
 		if event.Requested == nil || event.Requested.WorkspaceID != event.WorkspaceID || event.Requested.State != "" ||
@@ -161,6 +165,16 @@ func normalizeReplacementInternalEvent(event replacementInternalEvent) (replacem
 			if err := runtimecontract.ValidateRuntimeBootstrapRaw(*event.Requested.Bootstrap); err != nil {
 				return replacementInternalEvent{}, err
 			}
+		}
+		if event.RequestedExecutionReceipt != nil {
+			r := *event.RequestedExecutionReceipt
+			if r.Validate() != nil || !r.IsAccepted() || r.Admission.WorkspaceID != event.WorkspaceID || r.Admission.RunID != event.RunID ||
+				r.Admission.RequestID != event.Requested.RequestID ||
+				(r.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested &&
+					r.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonTerminalPredecessorSuccessorRequested) {
+				return replacementInternalEvent{}, common.ErrInvalidArgument
+			}
+			event.RequestedExecutionReceipt = &r
 		}
 		intent := runmodel.CloneReplacementIntent(*event.Requested)
 		event.Requested = &intent
@@ -280,7 +294,7 @@ func reduceReplacementInternalEvent(current *runmodel.Run, event replacementInte
 	}
 	switch event.Kind {
 	case replacementInternalEventRequested:
-		return reduceReplacementRequested(current, *event.Requested, event.OccurredAt)
+		return reduceReplacementRequestedWithReceipt(current, *event.Requested, event.OccurredAt, event.RequestedExecutionReceipt)
 	case replacementInternalEventRecoveryClaimed:
 		return reduceReplacementRecoveryClaimed(current, *event.RecoveryClaimed)
 	case replacementInternalEventRecoveryFailed:
@@ -305,6 +319,10 @@ func reduceReplacementInternalEvent(current *runmodel.Run, event replacementInte
 }
 
 func reduceReplacementRequested(current *runmodel.Run, requested runmodel.ReplacementIntent, requestedAt string) (replacementTransition, error) {
+	return reduceReplacementRequestedWithReceipt(current, requested, requestedAt, nil)
+}
+
+func reduceReplacementRequestedWithReceipt(current *runmodel.Run, requested runmodel.ReplacementIntent, requestedAt string, receipt *runmodel.WorkspaceExecutionIntentReceipt) (replacementTransition, error) {
 	requested.State = runmodel.ReplacementIntentPending
 	stage := runmodel.ReplacementRecoveryAdministrativeTermination
 	if runStateIsTerminal(current.State) {
@@ -346,6 +364,24 @@ func reduceReplacementRequested(current *runmodel.Run, requested runmodel.Replac
 	}
 	intent := runmodel.CloneReplacementIntent(requested)
 	next.ReplacementIntent = &intent
+	if receipt != nil {
+		alreadyRecorded := false
+		for _, prior := range next.ExecutionIntentReceipts {
+			if prior.Admission.RequestID == receipt.Admission.RequestID {
+				if prior.PayloadHash != receipt.PayloadHash {
+					return replacementTransition{}, common.ErrConflict
+				}
+				alreadyRecorded = true
+				break
+			}
+		}
+		if !alreadyRecorded {
+			if len(next.ExecutionIntentReceipts) >= runmodel.WorkspaceExecutionIntentReceiptLimit {
+				return replacementTransition{}, common.ErrConflict
+			}
+			next.ExecutionIntentReceipts = append(next.ExecutionIntentReceipts, *receipt)
+		}
+	}
 	if !intent.ValidFor(next) {
 		return replacementTransition{}, common.ErrConflict
 	}

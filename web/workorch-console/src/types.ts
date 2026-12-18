@@ -558,6 +558,7 @@ export type RuntimeExecutionIntentOutcome =
   | 'reconciliation_requested'
   | 'replacement_pending'
   | 'fresh_intent_unresolved'
+  | 'fresh_intent_aborted'
   | 'restart_required'
   | 'fresh_activation_required'
   | 'definition_changed_requires_restart'
@@ -581,7 +582,9 @@ export type RuntimeExecutionIntentReason =
   | 'definition_admission_mismatch'
   | 'definition_clarification_pending'
   | 'fresh_intent_result_unknown'
-  | 'preparation_creation_fence_missing';
+  | 'preparation_creation_fence_missing'
+  | 'fresh_intent_aborted_by_operator'
+  | 'run_precondition_rejected';
 // The unresolved identity is an owner fact, not permission to retry execution.
 
 export type WorkspaceExecutionAdmission = {

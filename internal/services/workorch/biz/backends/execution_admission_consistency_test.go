@@ -29,6 +29,8 @@ func TestLocalAndRemoteRunBackendsReturnTheSameOwnerAdmission(t *testing.T) {
 		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonGovernancePending},
 		{runtimecontract.RuntimeExecutionIntentGovernanceRequired, runtimecontract.RuntimeExecutionIntentReasonDefinitionClarificationPending},
 		{runtimecontract.RuntimeExecutionIntentFreshUnresolved, runtimecontract.RuntimeExecutionIntentReasonFreshResultUnknown},
+		{runtimecontract.RuntimeExecutionIntentFreshAborted, runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator},
+		{runtimecontract.RuntimeExecutionIntentFreshAborted, runtimecontract.RuntimeExecutionIntentReasonRunPreconditionRejected},
 	}
 	for _, test := range tests {
 		t.Run(string(test.outcome), func(t *testing.T) {
@@ -41,6 +43,9 @@ func TestLocalAndRemoteRunBackendsReturnTheSameOwnerAdmission(t *testing.T) {
 				admission.PendingRequestID = "original-request"
 				admission.PendingStartupInputHash = "original-startup"
 				admission.PendingPayloadHash = strings.Repeat("a", 64)
+			}
+			if test.outcome == runtimecontract.RuntimeExecutionIntentFreshAborted {
+				admission.Kind, admission.RunID = runtimecontract.RuntimeExecutionIntentRestart, ""
 			}
 			var remoteCalls atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

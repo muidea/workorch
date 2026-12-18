@@ -557,6 +557,11 @@ payload 和独立 Run payload 身份；二者在首次 reservation 同时封存�
 继续编译当前输入，新请求仍须独立准入及 reservation CAS 才可 forward。原回执未知时返回本次 request 与原 pending
 的独立身份，查询失败或身份冲突则明确失败并保留 pending。并发／响应丢失只收敛同一原 settlement，不授第二次 forward。
 未知结果返回 `fresh_intent_unresolved/fresh_intent_result_unknown`，不是已接纳或确定拒绝。
+若管理员或用户显式发起含 `AbortUnresolved` 目标身份（精确匹配 `PendingRequestID` + `PendingPayloadHash`）的
+`/workspace/command/recover-execution-intent`，Workspace 在精确校验 `Settled` 幂等或当前 `Pending` 后，先经由
+Run-owned `/run/workspace-execution/receipt/abort` 原子确认零已生效 Run/Replacement 并写入 `fresh_intent_aborted`
+持久负回执围栏（若 Run 实际已生效则返回原正回执而非中止），随后经既有 `reconcileOriginalFreshIdentity` +
+`submitWorkspaceFreshIntentSettlement` CAS 将 `Pending` 追加结算至 `Settled`；普通 Restart 请求继续维持只读不清除规则。
 缺 creation fence 的 Workspace 新 Restart 明确返回 `preparation_creation_fence_missing`，不自动迁移；Resume 不补标记、保持原义，
 但不得复用已登记 fresh RequestID。当前不签发 readiness/M3，不新增 SM-1～SM-4 authority。
 独立子进程覆盖文件 owner 的 pending/settled 冷重载及原字节不变；这不是生产服务

@@ -2,12 +2,17 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
 
+	magicevent "github.com/muidea/magicCommon/event"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
+	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -165,5 +170,130 @@ func TestNewRestartOriginalQueryFailuresPreserveReservation(t *testing.T) {
 				t.Fatal("failed query cleared pending or forwarded")
 			}
 		})
+	}
+}
+
+func TestExplicitAbortUnresolvedFencesOnRunSettlesAndUnblocksNewRestart(t *testing.T) {
+	ctx := context.Background()
+	f := newWorkspaceExecutionIntentFixture(t, freshAccepted)
+	b := f.seedWorkspace(t, "abort-unresolved-ws", "prior-run", true)
+	hub := magicevent.NewHub(32)
+	defer hub.Terminate(ctx)
+	runOwner := runbiz.New()
+	runs := memory.NewRunOwnerRepositorySet()
+	if err := runOwner.Configure(runbiz.Dependencies{OwnerRepositories: runs, EventHub: hub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOwner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer runOwner.Stop(ctx)
+
+	original := workspaceevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID: "abort-unresolved-ws",
+		RequestID:   "original-before-cut",
+		Kind:        runtimecontract.RuntimeExecutionIntentRestart,
+		Bootstrap:   &b,
+	}
+	// Simulate pre-Run drop after Workspace reserved Pending.
+	f.biz.Base = basebiz.New(ModuleID, &ingressFaultHub{Hub: hub, forwardCut: "before"}, nil)
+	if _, err := f.execute(ctx, original); err == nil {
+		t.Fatal("forwardCut=before did not fail")
+	}
+	f.biz.Base = basebiz.New(ModuleID, hub, nil)
+
+	// Normal next restart still keeps Pending unresolved.
+	next := original
+	next.RequestID = "next-before-abort"
+	r, err := f.biz.recoverExecutionIntent(recoveryEvent(next))
+	if err != nil || r.Admission == nil || r.Admission.Outcome != runtimecontract.RuntimeExecutionIntentFreshUnresolved || r.Admission.PendingRequestID != original.RequestID {
+		t.Fatalf("normal recover unexpectedly cleared pending: %+v err=%v", r, err)
+	}
+
+	ws, _ := f.workspaces.Get(ctx, original.WorkspaceID)
+	pending := ws.PreparationFence.Pending
+
+	// Mismatched hash or request identity must be rejected.
+	badHash := workspaceevents.RecoverWorkspaceExecutionIntentCommand{
+		WorkspaceID: original.WorkspaceID, RequestID: pending.RequestID, Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		AbortUnresolved: &workspaceevents.AbortUnresolvedExecutionIntentTarget{
+			PendingRequestID: pending.RequestID, PendingPayloadHash: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", Reason: "abort",
+		},
+	}
+	if _, err := f.biz.recoverExecutionIntent(magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandRecoverExecutionIntent, workspaceExecutionIngressSource, workspaceevents.CommandDestination, nil, ctx, badHash)); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("mismatched pending payload hash accepted: %v", err)
+	}
+
+	// Exact AbortUnresolved settles Pending -> Settled via Run fence.
+	abortCmd := workspaceevents.RecoverWorkspaceExecutionIntentCommand{
+		WorkspaceID: original.WorkspaceID, RequestID: pending.RequestID, Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		AbortUnresolved: &workspaceevents.AbortUnresolvedExecutionIntentTarget{
+			PendingRequestID: pending.RequestID, PendingPayloadHash: pending.PayloadHash, Reason: "operator_abort",
+		},
+	}
+	for range 2 {
+		aborted, err := f.biz.recoverExecutionIntent(magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandRecoverExecutionIntent, workspaceExecutionIngressSource, workspaceevents.CommandDestination, nil, ctx, abortCmd))
+		if err != nil || aborted.Admission == nil ||
+			aborted.Admission.Outcome != runtimecontract.RuntimeExecutionIntentFreshAborted ||
+			aborted.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator ||
+			aborted.Admission.RequestID != original.RequestID {
+			t.Fatalf("explicit abort unresolved = %+v err=%v", aborted, err)
+		}
+	}
+	afterAbort, _ := f.workspaces.Get(ctx, original.WorkspaceID)
+	if afterAbort.PreparationFence.Pending != nil || len(afterAbort.PreparationFence.Settled) != 1 || afterAbort.PreparationFence.PreparationEpoch != 1 {
+		t.Fatalf("abort did not settle Pending cleanly: %+v", afterAbort.PreparationFence)
+	}
+
+	// Now a new explicit restart succeeds cleanly.
+	rNext, err := f.execute(ctx, next)
+	if err != nil || rNext.Reason != runtimecontract.RuntimeExecutionIntentReasonNewRunActivated {
+		t.Fatalf("new restart after abort = %+v err=%v", rNext, err)
+	}
+}
+
+func TestExplicitAbortUnresolvedPreservesActuallyAcceptedOriginal(t *testing.T) {
+	ctx := context.Background()
+	f := newWorkspaceExecutionIntentFixture(t, freshAccepted)
+	b := f.seedWorkspace(t, "abort-race-accepted-ws", "prior-run", true)
+	hub := magicevent.NewHub(32)
+	defer hub.Terminate(ctx)
+	runOwner := runbiz.New()
+	runs := memory.NewRunOwnerRepositorySet()
+	if err := runOwner.Configure(runbiz.Dependencies{OwnerRepositories: runs, EventHub: hub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOwner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer runOwner.Stop(ctx)
+
+	original := workspaceevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID: "abort-race-accepted-ws",
+		RequestID:   "original-after-cut",
+		Kind:        runtimecontract.RuntimeExecutionIntentRestart,
+		Bootstrap:   &b,
+	}
+	// Simulate lost reply AFTER Run actually accepted & persisted Run+receipt.
+	f.biz.Base = basebiz.New(ModuleID, &ingressFaultHub{Hub: hub, forwardCut: "after"}, nil)
+	if _, err := f.execute(ctx, original); err == nil {
+		t.Fatal("forwardCut=after did not fail")
+	}
+	f.biz.Base = basebiz.New(ModuleID, hub, nil)
+
+	ws, _ := f.workspaces.Get(ctx, original.WorkspaceID)
+	pending := ws.PreparationFence.Pending
+	abortCmd := workspaceevents.RecoverWorkspaceExecutionIntentCommand{
+		WorkspaceID: original.WorkspaceID, RequestID: pending.RequestID, Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		AbortUnresolved: &workspaceevents.AbortUnresolvedExecutionIntentTarget{
+			PendingRequestID: pending.RequestID, PendingPayloadHash: pending.PayloadHash, Reason: "operator_abort",
+		},
+	}
+	recovered, err := f.biz.recoverExecutionIntent(magicevent.NewEventWithContext(workspaceevents.TopicWorkspaceCommandRecoverExecutionIntent, workspaceExecutionIngressSource, workspaceevents.CommandDestination, nil, ctx, abortCmd))
+	if err != nil || recovered.Admission == nil ||
+		recovered.Admission.Outcome != runtimecontract.RuntimeExecutionIntentReconciliationRequested ||
+		recovered.Admission.Reason != runtimecontract.RuntimeExecutionIntentReasonNewRunActivated ||
+		recovered.Admission.RunID == "" {
+		t.Fatalf("abort overwrote accepted original: %+v err=%v", recovered, err)
 	}
 }

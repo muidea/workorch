@@ -36,6 +36,7 @@ func Contracts() []eventcontract.Contract {
 		TopicRunCommandPrepareWorkspaceRetirement,
 		TopicRunCommandFinalizeWorkspaceRetirement,
 		TopicRunCommandWorkspaceExecutionIntent,
+		TopicRunCommandFenceAbortedExecutionIntent,
 		TopicRunFactGovernanceWait,
 		TopicRunFactContinuationEligible,
 		TopicRunFactTerminalDelivery,
@@ -52,6 +53,7 @@ func Contracts() []eventcontract.Contract {
 	)
 	ret = eventcontract.Annotate(ret, eventcontract.RuntimeMetadata(eventcontract.CommandClassWrite, eventcontract.StateMachineSM1, eventcontract.ScopePolicyWorkspaceRun, eventcontract.IdentityPolicyRuntimeAuthority, true),
 		TopicRunCommandWorkspaceExecutionIntent,
+		TopicRunCommandFenceAbortedExecutionIntent,
 		TopicRunFactGovernanceWait, TopicRunFactContinuationEligible,
 		TopicRunFactTerminalDelivery,
 	)

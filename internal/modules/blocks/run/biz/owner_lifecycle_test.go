@@ -67,7 +67,7 @@ func TestRunLifecycleCanceledQueuedRecoveryIsNotCompletedUntilCallbackReturns(t 
 	}
 	key := replacementRecoveryTaskKey(predecessor.WorkspaceID, predecessor.ID)
 	acquiredTopics := append([]string(nil), owner.topics...)
-	if len(acquiredTopics) != 19 { // Display step and checkpoint queries moved to RunReadView.
+	if len(acquiredTopics) != 20 { // Display step and checkpoint queries moved to RunReadView.
 		t.Fatalf("unexpected acquired topic inventory: %v", acquiredTopics)
 	}
 	owner.BeginShutdown()

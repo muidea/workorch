@@ -51,16 +51,20 @@ func (h WorkspacePreparationHistory) Validate() error {
 // by owner preparation-history and execution-intent-receipt readers after
 // verifying all bootstrap, replacement-intent and receipt invariants.
 type RunPreparationEnvelope struct {
-	ID                      common.RunID
-	WorkspaceID             common.WorkspaceID
-	Revision                uint64
-	WorkspaceRunGeneration  uint64
-	State                   common.RunState
-	HasReplacementIntent    bool
-	ExecutionIntentReceipts []WorkspaceExecutionIntentReceipt
+	ID                           common.RunID
+	WorkspaceID                  common.WorkspaceID
+	Revision                     uint64
+	WorkspaceRunGeneration       uint64
+	State                        common.RunState
+	ActivationRequestID          string
+	HasReplacementIntent         bool
+	ReplacementRequestID         string
+	RetiredReplacementRequestIDs []string
+	ExecutionIntentReceipts      []WorkspaceExecutionIntentReceipt
 }
 
 func (e RunPreparationEnvelope) Clone() RunPreparationEnvelope {
+	e.RetiredReplacementRequestIDs = slices.Clone(e.RetiredReplacementRequestIDs)
 	e.ExecutionIntentReceipts = slices.Clone(e.ExecutionIntentReceipts)
 	return e
 }
@@ -72,14 +76,28 @@ func PreparationEnvelopeFromRun(item *Run) (RunPreparationEnvelope, error) {
 	if item.ReplacementIntent != nil && !item.ReplacementIntent.ValidFor(item) {
 		return RunPreparationEnvelope{}, common.ErrConflict
 	}
+	replacementRequestID := ""
+	if item.ReplacementIntent != nil {
+		replacementRequestID = item.ReplacementIntent.RequestID
+	}
+	var retiredRequestIDs []string
+	if len(item.RetiredReplacementIntents) > 0 {
+		retiredRequestIDs = make([]string, 0, len(item.RetiredReplacementIntents))
+		for _, retired := range item.RetiredReplacementIntents {
+			retiredRequestIDs = append(retiredRequestIDs, retired.RequestID)
+		}
+	}
 	return RunPreparationEnvelope{
-		ID:                      item.ID,
-		WorkspaceID:             item.WorkspaceID,
-		Revision:                item.Revision,
-		WorkspaceRunGeneration:  item.WorkspaceRunGeneration,
-		State:                   item.State,
-		HasReplacementIntent:    item.ReplacementIntent != nil,
-		ExecutionIntentReceipts: slices.Clone(item.ExecutionIntentReceipts),
+		ID:                           item.ID,
+		WorkspaceID:                  item.WorkspaceID,
+		Revision:                     item.Revision,
+		WorkspaceRunGeneration:       item.WorkspaceRunGeneration,
+		State:                        item.State,
+		ActivationRequestID:          item.ActivationRequestID,
+		HasReplacementIntent:         item.ReplacementIntent != nil,
+		ReplacementRequestID:         replacementRequestID,
+		RetiredReplacementRequestIDs: retiredRequestIDs,
+		ExecutionIntentReceipts:      slices.Clone(item.ExecutionIntentReceipts),
 	}, nil
 }
 

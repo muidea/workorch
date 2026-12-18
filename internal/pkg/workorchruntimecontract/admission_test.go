@@ -36,6 +36,21 @@ func TestPresentAdmissionClassifiesAllCanonicalOutcomes(t *testing.T) {
 			}
 		})
 	}
+	for _, reason := range []RuntimeExecutionIntentReason{
+		RuntimeExecutionIntentReasonFreshIntentAbortedByOperator,
+		RuntimeExecutionIntentReasonRunPreconditionRejected,
+	} {
+		got, err := PresentAdmission(RuntimeExecutionIntentAdmission{
+			WorkspaceID: "ws-1", RequestID: "request-1", Kind: RuntimeExecutionIntentRestart,
+			Outcome: RuntimeExecutionIntentFreshAborted, Reason: reason,
+		})
+		if err != nil {
+			t.Fatalf("present aborted admission %q: %v", reason, err)
+		}
+		if got.Accepted || got.HTTPStatusCode != http.StatusConflict || got.Display != AdmissionDisplayRejected {
+			t.Fatalf("aborted presentation = %+v", got)
+		}
+	}
 }
 
 func TestUnresolvedAdmissionRoundTripPreservesBothRequestIdentities(t *testing.T) {

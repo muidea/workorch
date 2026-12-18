@@ -12,6 +12,7 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -43,6 +44,19 @@ func (a *fixedWorkspaceExecutionAdmission) AdmitWorkspaceExecution(_ context.Con
 		Kind:        runtimecontract.RuntimeExecutionIntentKind(command.Intent),
 		Outcome:     a.outcome,
 		Reason:      a.reason,
+	}, nil
+}
+
+func (a *fixedWorkspaceExecutionAdmission) AbortUnresolvedWorkspaceExecution(_ context.Context, workspaceID common.WorkspaceID, req workorchdefinitioncontract.WorkspaceAbortUnresolvedExecutionRequest) (workorchdevents.WorkspaceRunRequestedResult, error) {
+	if a.failure != nil {
+		return workorchdevents.WorkspaceRunRequestedResult{}, a.failure
+	}
+	return workorchdevents.WorkspaceRunRequestedResult{
+		WorkspaceID: workspaceID,
+		RequestID:   req.PendingRequestID,
+		Kind:        runtimecontract.RuntimeExecutionIntentRestart,
+		Outcome:     runtimecontract.RuntimeExecutionIntentFreshAborted,
+		Reason:      runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator,
 	}, nil
 }
 
@@ -239,4 +253,42 @@ func registerTestWorkspaceExecutionAdmission(t *testing.T, hub magicevent.Hub, s
 		}
 	})
 	t.Cleanup(func() { observer.Unsubscribe(workorchdevents.TopicWorkorchDCommandWorkspaceRunRequested) })
+}
+
+func TestWorkspaceExecutionHTTPAbortUnresolved(t *testing.T) {
+	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+	port := &fixedWorkspaceExecutionAdmission{}
+	state.workspaceExecutionAdmission = port
+	handler := newMuxWithState(state)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workorch/workspaces/ws-abort-http/execution-activations/abort-unresolved",
+		strings.NewReader(`{"pendingRequestId":"pending-req-1","pendingPayloadHash":"`+strings.Repeat("a", 64)+`","reason":"operator_abort"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("abort-unresolved status = %d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp runtimecontract.WorkspaceExecutionAdmissionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	admission, err := resp.Admission()
+	if err != nil || resp.Action != "abort-unresolved" || resp.Accepted || resp.State != runtimecontract.AdmissionDisplayRejected ||
+		admission.Outcome != runtimecontract.RuntimeExecutionIntentFreshAborted ||
+		admission.Reason != runtimecontract.RuntimeExecutionIntentReasonFreshIntentAbortedByOperator ||
+		admission.RequestID != "pending-req-1" {
+		t.Fatalf("unexpected abort-unresolved response = %+v err=%v", resp, err)
+	}
+
+	// Conflict propagates as 409.
+	port.failure = common.ErrConflict
+	conflictReq := httptest.NewRequest(http.MethodPost, "/api/v1/workorch/workspaces/ws-abort-http/execution-activations/abort-unresolved",
+		strings.NewReader(`{"pendingRequestId":"pending-req-1","pendingPayloadHash":"`+strings.Repeat("a", 64)+`"}`))
+	conflictReq.Header.Set("Content-Type", "application/json")
+	conflictRec := httptest.NewRecorder()
+	handler.ServeHTTP(conflictRec, conflictReq)
+	if conflictRec.Code != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409", conflictRec.Code)
+	}
 }

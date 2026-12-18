@@ -25,6 +25,10 @@ const canonicalReasons: Record<RuntimeExecutionIntentOutcome, readonly RuntimeEx
     'terminal_predecessor_successor_requested'
   ],
   fresh_intent_unresolved: ['fresh_intent_result_unknown'],
+  fresh_intent_aborted: [
+    'fresh_intent_aborted_by_operator',
+    'run_precondition_rejected'
+  ],
   restart_required: [
     'workspace_active_run_absent',
     'selected_run_absent',

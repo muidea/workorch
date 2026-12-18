@@ -57,15 +57,17 @@ POST /api/v1/workorch/workspaces/:workspaceId/execution-activations
   公开 POST 在重新编译当前 bootstrap 前先对账原登记；原完成结果仍按原身份返回，不受当前规格漂移影响。
   未决项阻塞新请求并返回 `fresh_intent_unresolved/fresh_intent_result_unknown`、`409`、`accepted=false`、`state=pending`；
   `requestId` 保持本次调用身份，`pendingRequestId/pendingStartupInputHash/pendingPayloadHash` 保留阻塞原身份。
-  这不声明确定拒绝、没有 Run 或本次没有转发。只有独立 Run owner 的精确持久原回执可结算。
+  这不声明确定拒绝、没有 Run 或本次没有转发。只有独立 Run owner 的精确持久原回执（含 Run 原子正回执、确定性前置拒绝负回执，或经显式围栏后的中止回执）可结算。
+  对于确实无 Run 效果但因写前失败/中断长期滞留 `fresh_intent_unresolved` 的预约，提供显式接口
+  `POST /api/v1/workorch/workspaces/:workspaceId/execution-activations/abort-unresolved`（携带 `pendingRequestId`、`pendingPayloadHash`、`reason`）：先由 Run owner 原子核验零生效并写入中止围栏（若原请求实际已生效则返回原 `runId` 正回执），再经 Workspace 私有 settlement CAS 结算 `Pending`；普通 `execution-activations` 永远保持只读对账，不自动清除未知 `Pending`。
   缺创建期 preparation fence 的 Workspace 新 Restart 返回 `fresh_activation_required/preparation_creation_fence_missing`，
   不自动迁移或补标记；Resume 维持原义，但不得复用已登记 fresh RequestID。此合同不签发 M3 或增加执行授权。
 - Restart 使用 fresh eligible bootstrap；runtime clarification predecessor 要求 Definition revision 与 StartupInputHash 均变化，
   任一未变化返回 `governance_required/definition_clarification_pending` 且零写入；通过后 Run owner先 seal predecessor
   `ReplacementIntent`，terminal delivery 完成后才创建 successor；
 - handler 同步等待并校验 exact Workspace owner result。只有 `reconciliation_requested|replacement_pending` 返回
-  `202`；`restart_required|fresh_activation_required|definition_changed_requires_restart|governance_required`
-  返回 typed `409`。两类响应都原样携带 `workspaceId/runId/requestId/intent/outcome/reason`，不存在
+  `202`；`restart_required|fresh_activation_required|definition_changed_requires_restart|governance_required|fresh_intent_aborted`
+  （以及 `fresh_intent_unresolved`）返回 typed `409`（显式 `abort-unresolved` 结算接口自身返回 `200`，响应体仍保持 exact owner `outcome/reason` 与 `PresentAdmission` 分类）。两类响应都原样携带 `workspaceId/runId/requestId/intent/outcome/reason`，不存在
   application-local queue/queued acknowledgement；`requestReason` 与 owner-authored `reason` 分离。
 
 响应中的 `accepted`、`state=accepted|rejected|pending`、HTTP status 和 display diagnostic 只由共享 pure admission classifier
