@@ -59,7 +59,7 @@ func DeriveRuntimeTerminalResultMaterialFromState(source RuntimeStateRecord) (Ru
 	accepted := outcome.Kind == TerminalOutcomeKindCompleted
 	terminalSummary := outcome.Summary
 	assessment := DoDAssessment{Satisfied: accepted, Summary: terminalSummary}
-	evidenceRefs := runtimeTerminalEvidenceRefs(source.Facts)
+	evidenceRefs := runtimeTerminalEvidenceRefsForOutcome(source.Facts, outcome)
 	artifactRefs := runtimeTerminalArtifactRefs(source.Facts)
 	goalCoverage := DoDCoverage{Satisfied: true}
 	acceptanceDimensions := DoDCoverage{Satisfied: true}
@@ -553,6 +553,10 @@ func runtimeOperationCloseouts(source RuntimeStateRecord) []RuntimeOperationClos
 }
 
 func runtimeTerminalEvidenceRefs(facts RuntimeFacts) []string {
+	return runtimeTerminalEvidenceRefsForOutcome(facts, TerminalOutcome{})
+}
+
+func runtimeTerminalEvidenceRefsForOutcome(facts RuntimeFacts, outcome TerminalOutcome) []string {
 	facts = facts.Normalized()
 	values := map[string]struct{}{}
 	add := func(value string) {
@@ -588,6 +592,13 @@ func runtimeTerminalEvidenceRefs(facts RuntimeFacts) []string {
 	for _, item := range facts.Coverage {
 		for _, ref := range item.EvidenceRefs {
 			add(ref)
+		}
+		if outcome.Kind == TerminalOutcomeKindCompleted &&
+			item.State == RuntimeCoverageItemStateSatisfied &&
+			item.CWIConvergenceState == RuntimeCWIConvergenceStateSettled &&
+			item.PredecessorCarryover != nil &&
+			item.PredecessorCarryover.Active {
+			add(item.PredecessorCarryover.FreshObservationRef)
 		}
 	}
 	return runtimeTerminalStringsFromSet(values)

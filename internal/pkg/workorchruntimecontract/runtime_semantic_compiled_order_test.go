@@ -331,6 +331,131 @@ func TestCompileRuntimeSingletonAndRetainedCoverageOrderValidation(t *testing.T)
 	}
 }
 
+func TestCompileRuntimeRetainedComposedCoverageOrderAndProvenance(t *testing.T) {
+	items := []RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", Order: 2},
+		{ID: "cwi-003", SliceID: "slice-2", SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", Order: 3},
+		{ID: "cwi-004", SliceID: "slice-2", SourceScope: "dodItem", SourceID: "dod-004", TargetText: "four", PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001"}, Order: 4},
+	}
+	mA := retainedOrderMultiItemManifest(t, items[:2])
+	docA := RuntimeSemanticPlanDocument{
+		SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: mA.Hash, DefinitionSeedHash: mA.DefinitionSeedHash,
+		PlanStep: RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-002", "cwi-001"},
+	}
+	mB := retainedOrderMultiItemManifest(t, items[2:3])
+	docB := RuntimeSemanticPlanDocument{
+		SchemaVersion: RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: mB.Hash, DefinitionSeedHash: mB.DefinitionSeedHash,
+		PlanStep: RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-003"},
+	}
+	history := []RuntimeSemanticPlanningGeneration{
+		{
+			RetiredAtStateRevision: 10,
+			Reason:                 RuntimeSemanticPlanningRetirementCatalogRefresh,
+			Snapshot: RuntimeSemanticPlanningLedger{
+				SchemaVersion: RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: RuntimeSemanticPlanningOrderAccepted,
+				DefinitionSeedHash: mA.DefinitionSeedHash, Manifest: &mA, CoverageOrderDocument: &docA,
+				Document: &docA, DocumentHash: StableRuntimeSemanticPlanDocumentHash(docA),
+			},
+		},
+		{
+			RetiredAtStateRevision: 20,
+			Reason:                 RuntimeSemanticPlanningRetirementCatalogRefresh,
+			Snapshot: RuntimeSemanticPlanningLedger{
+				SchemaVersion: RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: RuntimeSemanticPlanningOrderAccepted,
+				DefinitionSeedHash: mB.DefinitionSeedHash, Manifest: &mB, CoverageOrderDocument: &docB,
+				Document: &docB, DocumentHash: StableRuntimeSemanticPlanDocumentHash(docB),
+			},
+		},
+	}
+
+	// Cross-generation union of items present in history compiles with zero LLM.
+	mUnion := retainedOrderMultiItemManifest(t, items[:3])
+	unionDoc, unionCompiled, ok := CompileRuntimeRetainedCoverageOrder(mUnion, history)
+	if !ok || unionCompiled == nil || unionCompiled.Rule != runtimeRetainedComposedOrderRule {
+		t.Fatalf("expected retained_composed_ordinary_order, got ok=%t compiled=%+v", ok, unionCompiled)
+	}
+	if len(unionCompiled.SourceOrderHashes) != 2 {
+		t.Fatalf("expected 2 SourceOrderHashes, got %+v", unionCompiled.SourceOrderHashes)
+	}
+	if err := unionCompiled.Validate(&mUnion, &unionDoc); err != nil {
+		t.Fatalf("unionCompiled.Validate: %v", err)
+	}
+	if err := ValidateCompiledOrderProvenanceWithManifest(unionCompiled, &mUnion, history); err != nil {
+		t.Fatalf("ValidateCompiledOrderProvenanceWithManifest: %v", err)
+	}
+
+	// With unseen item cwi-004 WITHOUT carryover: must return false.
+	mWithNew := retainedOrderMultiItemManifest(t, items)
+	if _, _, ok := CompileRuntimeRetainedCoverageOrder(mWithNew, history); ok {
+		t.Fatal("expected unseen non-carryover item cwi-004 to reject composed order")
+	}
+
+	// With unseen item cwi-004 backed by verified PredecessorCarryover: compiles deterministically and respects prerequisite cwi-001 -> cwi-004.
+	coverageWithCarryover := []RuntimeCoverageItemFact{{
+		ID: "cwi-004",
+		PredecessorCarryover: &RuntimePredecessorCarryoverProof{
+			OriginRunID: "run-prev",
+		},
+	}}
+	coDoc, coCompiled, ok := CompileRuntimeRetainedCoverageOrderWithCarryover(mWithNew, history, coverageWithCarryover)
+	if !ok || coCompiled == nil || coCompiled.Rule != runtimeRetainedComposedOrderRule {
+		t.Fatalf("expected composed order with carryover item, got ok=%t compiled=%+v", ok, coCompiled)
+	}
+	if err := ValidateCompiledOrderProvenanceWithManifest(coCompiled, &mWithNew, history); err != nil {
+		t.Fatalf("ValidateCompiledOrderProvenanceWithManifest(carryover): %v", err)
+	}
+	coLedger := RuntimeSemanticPlanningLedger{
+		SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:                 RuntimeSemanticPlanningOrderAccepted,
+		DefinitionSeedHash:    mWithNew.DefinitionSeedHash,
+		Manifest:              &mWithNew,
+		CompiledOrder:         coCompiled,
+		CoverageOrderDocument: &coDoc,
+		Document:              &coDoc,
+		DocumentHash:          StableRuntimeSemanticPlanDocumentHash(coDoc),
+		History:               history,
+	}
+	if err := ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(coLedger, coverageWithCarryover); err != nil {
+		t.Fatalf("ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(valid): %v", err)
+	}
+	// Negative: removing carryover backing fails ValidateRuntimeSemanticCarryoverCompiledOrderProvenance.
+	if err := ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(coLedger, nil); err == nil {
+		t.Fatal("expected ValidateRuntimeSemanticCarryoverCompiledOrderProvenance to reject unseen item without carryover")
+	}
+	// Negative: empty history returns false.
+	if _, _, ok := CompileRuntimeRetainedCoverageOrderWithCarryover(mWithNew, nil, coverageWithCarryover); ok {
+		t.Fatal("expected empty history to reject composed order")
+	}
+	// Negative: tampered SourceOrderHashes fails provenance.
+	badHash := *coCompiled
+	badHash.SourceOrderHashes = []string{"forged-hash"}
+	if ValidateCompiledOrderProvenanceWithManifest(&badHash, &mWithNew, history) == nil {
+		t.Fatal("expected forged SourceOrderHashes to fail provenance")
+	}
+	// Negative: tampered SourceCoverageOrder fails provenance recomputation.
+	badOrder := *unionCompiled
+	badOrder.SourceCoverageOrder = []common.CoverageWorkItemID{"cwi-001", "cwi-002", "cwi-003"}
+	if ValidateCompiledOrderProvenanceWithManifest(&badOrder, &mUnion, history) == nil {
+		t.Fatal("expected tampered SourceCoverageOrder to fail provenance")
+	}
+	// Negative: duplicate or empty SourceOrderHashes fails persisted ledger validation.
+	dupHashLedger := coLedger.Clone()
+	dupHashOrder := dupHashLedger.CompiledOrder.Clone()
+	dupHashOrder.SourceOrderHashes = append(dupHashOrder.SourceOrderHashes, dupHashOrder.SourceOrderHashes[0])
+	dupHashLedger.CompiledOrder = &dupHashOrder
+	if err := dupHashLedger.Validate(); err == nil {
+		t.Fatal("expected duplicate SourceOrderHashes to fail ledger validation")
+	}
+	emptyHashLedger := coLedger.Clone()
+	emptyHashOrder := emptyHashLedger.CompiledOrder.Clone()
+	emptyHashOrder.SourceOrderHashes = append(emptyHashOrder.SourceOrderHashes, "   ")
+	emptyHashLedger.CompiledOrder = &emptyHashOrder
+	if err := emptyHashLedger.Validate(); err == nil {
+		t.Fatal("expected empty/whitespace SourceOrderHashes to fail ledger validation")
+	}
+}
+
 func TestRuntimeImplementationWorkAwaitingTerminalProofAfterEffect(t *testing.T) {
 	cwi := common.CoverageWorkItemID("cwi-impl")
 	// 1. Direct terminal_proof with zero implementation_effect rounds -> false.

@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	RuntimeSemanticCompiledProofBatchRuleSingletonExactOwnerFactAcquisition                 = "singleton_exact_owner_fact_acquisition"
-	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurface             = "singleton_unique_direct_validation_surface"
-	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview = "singleton_unique_direct_validation_surface_reused_review"
-	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget = "singleton_unique_direct_validation_surface_reused_target"
+	RuntimeSemanticCompiledProofBatchRuleSingletonExactOwnerFactAcquisition                          = "singleton_exact_owner_fact_acquisition"
+	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurface                      = "singleton_unique_direct_validation_surface"
+	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview          = "singleton_unique_direct_validation_surface_reused_review"
+	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedCarryoverReview = "singleton_unique_direct_validation_surface_reused_carryover_review"
+	RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget          = "singleton_unique_direct_validation_surface_reused_target"
 )
 
 // RuntimeSemanticCompiledProofBatch records deterministic code origin for a
@@ -23,11 +24,12 @@ type RuntimeSemanticCompiledProofBatch struct {
 	ManifestHash                  string
 	BatchID                       string
 	DocumentHash                  string
-	ReusedInputReviewManifestHash string `json:",omitempty"`
-	ReusedInputReviewDocumentHash string `json:",omitempty"`
-	ReusedInputReviewSubjectHash  string `json:",omitempty"`
-	ReusedTargetManifestHash      string `json:",omitempty"`
-	ReusedTargetDocumentHash      string `json:",omitempty"`
+	ReusedCarryoverOriginRunID    common.RunID `json:",omitempty"`
+	ReusedInputReviewManifestHash string       `json:",omitempty"`
+	ReusedInputReviewDocumentHash string       `json:",omitempty"`
+	ReusedInputReviewSubjectHash  string       `json:",omitempty"`
+	ReusedTargetManifestHash      string       `json:",omitempty"`
+	ReusedTargetDocumentHash      string       `json:",omitempty"`
 }
 
 func (c RuntimeSemanticCompiledProofBatch) Normalized() RuntimeSemanticCompiledProofBatch {
@@ -35,6 +37,7 @@ func (c RuntimeSemanticCompiledProofBatch) Normalized() RuntimeSemanticCompiledP
 	c.ManifestHash = strings.TrimSpace(c.ManifestHash)
 	c.BatchID = strings.TrimSpace(c.BatchID)
 	c.DocumentHash = strings.TrimSpace(c.DocumentHash)
+	c.ReusedCarryoverOriginRunID = common.RunID(strings.TrimSpace(string(c.ReusedCarryoverOriginRunID)))
 	c.ReusedInputReviewManifestHash = strings.TrimSpace(c.ReusedInputReviewManifestHash)
 	c.ReusedInputReviewDocumentHash = strings.TrimSpace(c.ReusedInputReviewDocumentHash)
 	c.ReusedInputReviewSubjectHash = strings.TrimSpace(c.ReusedInputReviewSubjectHash)
@@ -85,7 +88,8 @@ func (c *RuntimeSemanticCompiledProofBatch) ValidateWithHistory(
 	normalized := c.Normalized()
 	switch normalized.Rule {
 	case RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview:
-		if normalized.ReusedInputReviewManifestHash == "" ||
+		if normalized.ReusedCarryoverOriginRunID != "" ||
+			normalized.ReusedInputReviewManifestHash == "" ||
 			normalized.ReusedInputReviewDocumentHash == "" ||
 			normalized.ReusedInputReviewSubjectHash == "" ||
 			normalized.ReusedTargetManifestHash != "" ||
@@ -107,8 +111,43 @@ func (c *RuntimeSemanticCompiledProofBatch) ValidateWithHistory(
 			return fmt.Errorf("compiled semantic proof batch differs from exact reused-review singleton rule")
 		}
 		return nil
+	case RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedCarryoverReview:
+		if normalized.ReusedCarryoverOriginRunID == "" ||
+			normalized.ReusedInputReviewManifestHash == "" ||
+			normalized.ReusedInputReviewDocumentHash == "" ||
+			normalized.ReusedInputReviewSubjectHash == "" ||
+			normalized.ReusedTargetManifestHash != "" ||
+			normalized.ReusedTargetDocumentHash != "" {
+			return fmt.Errorf("compiled semantic proof batch reused carryover review requires complete source provenance")
+		}
+		manifest := m.Normalized()
+		batchNorm := batch.Normalized()
+		docNorm := d.Normalized()
+		if normalized.ManifestHash != manifest.Hash ||
+			normalized.BatchID != batchNorm.BatchID ||
+			normalized.DocumentHash != StableRuntimeSemanticPlanDocumentHash(docNorm) ||
+			len(batchNorm.CoverageWorkItemIDs) != 1 ||
+			len(docNorm.Proposals) != 1 {
+			return fmt.Errorf("compiled semantic proof batch reused carryover review does not match batch/document identity")
+		}
+		if err := docNorm.ValidateAgainstManifest(manifest); err != nil {
+			return fmt.Errorf("compiled semantic proof batch reused carryover review invalid against manifest: %w", err)
+		}
+		prop := docNorm.Proposals[0]
+		if prop.ValidationInputReview == nil ||
+			prop.ValidationInputReview.SubjectHash != normalized.ReusedInputReviewSubjectHash ||
+			RuntimeValidationInputReviewConclusion(*prop.ValidationInputReview) != RuntimeValidationInputConsistent {
+			return fmt.Errorf("compiled semantic proof batch reused carryover review lacks consistent matching input review")
+		}
+		binding, found := RuntimeSemanticValidationInputReviewBinding(prop, manifest.OwnerCatalogs)
+		if !found || binding.InputReview == nil || binding.InputReview.Hash != normalized.ReusedInputReviewSubjectHash ||
+			prop.ValidationInputReview.ValidateAgainstBinding(binding) != nil {
+			return fmt.Errorf("compiled semantic proof batch reused carryover review does not satisfy current input review binding")
+		}
+		return nil
 	case RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedTarget:
-		if normalized.ReusedTargetManifestHash == "" ||
+		if normalized.ReusedCarryoverOriginRunID != "" ||
+			normalized.ReusedTargetManifestHash == "" ||
 			normalized.ReusedTargetDocumentHash == "" ||
 			normalized.ReusedInputReviewManifestHash != "" ||
 			normalized.ReusedInputReviewDocumentHash != "" ||
@@ -131,7 +170,8 @@ func (c *RuntimeSemanticCompiledProofBatch) ValidateWithHistory(
 		}
 		return nil
 	}
-	if normalized.ReusedInputReviewManifestHash != "" ||
+	if normalized.ReusedCarryoverOriginRunID != "" ||
+		normalized.ReusedInputReviewManifestHash != "" ||
 		normalized.ReusedInputReviewDocumentHash != "" ||
 		normalized.ReusedInputReviewSubjectHash != "" ||
 		normalized.ReusedTargetManifestHash != "" ||
@@ -167,6 +207,20 @@ func CompileRuntimeSingletonProofBatchWithHistory(
 	batch RuntimeSemanticPlanBatch,
 	precedingHistory []RuntimeSemanticPlanningGeneration,
 ) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledProofBatch, bool) {
+	return CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(m, batch, precedingHistory, nil)
+}
+
+// CompileRuntimeSingletonProofBatchWithHistoryAndCarryover extends
+// CompileRuntimeSingletonProofBatchWithHistory to also reuse an independent
+// consistent ValidationInputReview carried over on a predecessor carryover
+// proof (including reopened items where Active has turned false) whenever the
+// current input subject hash and requirement hash match byte-for-byte.
+func CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(
+	m RuntimeSemanticPlanManifest,
+	batch RuntimeSemanticPlanBatch,
+	precedingHistory []RuntimeSemanticPlanningGeneration,
+	coverage []RuntimeCoverageItemFact,
+) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledProofBatch, bool) {
 	m = m.Normalized()
 	batch = batch.Normalized()
 	if batch.BatchID == "" || batch.ManifestHash != m.Hash || batch.DefinitionSeedHash != m.DefinitionSeedHash ||
@@ -199,7 +253,7 @@ func CompileRuntimeSingletonProofBatchWithHistory(
 		}
 		return doc, NewRuntimeSemanticCompiledProofBatch(m, batch, rule, doc), true
 	}
-	return compileRuntimeSingletonUniqueDirectValidationSurface(m, batch, obligation, declarationRef, precedingHistory)
+	return compileRuntimeSingletonUniqueDirectValidationSurface(m, batch, obligation, declarationRef, precedingHistory, coverage)
 }
 
 func compileRuntimeSingletonExactOwnerFactAcquisition(
@@ -268,6 +322,7 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 	obligation RuntimeSemanticProofObligation,
 	declarationRef string,
 	precedingHistory []RuntimeSemanticPlanningGeneration,
+	coverage []RuntimeCoverageItemFact,
 ) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledProofBatch, bool) {
 	if len(obligation.RequiredEvidenceKinds) != 1 || obligation.RequiredEvidenceKinds[0] != EvidenceKindValidation {
 		return RuntimeSemanticPlanDocument{}, nil, false
@@ -312,6 +367,7 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 			}
 			var matchedReview *RuntimeValidationInputReview
 			var sourceManifestHash, sourceDocHash string
+			var sourceCarryoverOriginRunID common.RunID
 			var sourceTarget RuntimeOperationTargetAuthorization
 			matchedBindings := 0
 			hasInputReviewBinding := false
@@ -324,22 +380,50 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 					continue
 				}
 				hasInputReviewBinding = true
-				if matchedReview != nil || len(precedingHistory) == 0 {
+				if matchedReview != nil {
 					return RuntimeSemanticPlanDocument{}, nil, false
 				}
-				review, srcManifest, srcDoc, srcTarget, found := findCommittedConsistentValidationInputReview(
-					precedingHistory,
-					obligation.CoverageWorkItemID,
-					declarationRef,
-					binding.RequirementHash,
-					binding.InputReview.Hash,
+				var (
+					review      *RuntimeValidationInputReview
+					srcManifest string
+					srcDoc      string
+					srcOrigin   common.RunID
+					srcTarget   RuntimeOperationTargetAuthorization
+					found       bool
 				)
+				if len(precedingHistory) > 0 {
+					review, srcManifest, srcDoc, srcTarget, found = findCommittedConsistentValidationInputReview(
+						precedingHistory,
+						obligation.CoverageWorkItemID,
+						declarationRef,
+						binding.RequirementHash,
+						binding.InputReview.Hash,
+					)
+				}
+				if !found && len(coverage) > 0 {
+					if carried, ok := findCarriedOverConsistentValidationInputReview(
+						coverage,
+						obligation.CoverageWorkItemID,
+						declarationRef,
+						surface.ID,
+						binding,
+					); ok {
+						cloned := carried.Review.Clone()
+						review = &cloned
+						srcManifest = carried.SourceManifestHash
+						srcDoc = carried.SourceDocumentHash
+						srcOrigin = carried.OriginRunID
+						srcTarget = carried.Target.Normalized()
+						found = true
+					}
+				}
 				if !found || review.ValidateAgainstBinding(binding) != nil {
 					return RuntimeSemanticPlanDocument{}, nil, false
 				}
 				matchedReview = review
 				sourceManifestHash = srcManifest
 				sourceDocHash = srcDoc
+				sourceCarryoverOriginRunID = srcOrigin
 				sourceTarget = srcTarget
 			}
 			if matchedReview != nil && matchedBindings > 1 {
@@ -395,8 +479,13 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 			if matchedReview != nil {
 				clonedReview := matchedReview.Clone()
 				proposal.ValidationInputReview = &clonedReview
+				rule := RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview
+				if sourceCarryoverOriginRunID != "" {
+					rule = RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedCarryoverReview
+				}
 				reusedMeta = &RuntimeSemanticCompiledProofBatch{
-					Rule:                          RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedReview,
+					Rule:                          rule,
+					ReusedCarryoverOriginRunID:    sourceCarryoverOriginRunID,
 					ReusedInputReviewManifestHash: sourceManifestHash,
 					ReusedInputReviewDocumentHash: sourceDocHash,
 					ReusedInputReviewSubjectHash:  matchedReview.SubjectHash,
@@ -435,6 +524,85 @@ func compileRuntimeSingletonUniqueDirectValidationSurface(
 		return doc, meta, true
 	}
 	return doc, NewRuntimeSemanticCompiledProofBatch(m, batch, RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurface, doc), true
+}
+
+func findCarriedOverConsistentValidationInputReview(
+	coverage []RuntimeCoverageItemFact,
+	coverageID common.CoverageWorkItemID,
+	declarationRef string,
+	validationRecipeID string,
+	binding RuntimeValidationProofRequirementBinding,
+) (*RuntimeCarryoverValidationInputReviewProof, bool) {
+	if binding.InputReview == nil || coverageID == "" || declarationRef == "" || validationRecipeID == "" {
+		return nil, false
+	}
+	var row RuntimeCoverageItemFact
+	matches := 0
+	for _, item := range coverage {
+		if item.ID == coverageID {
+			row, matches = item, matches+1
+		}
+	}
+	if matches != 1 || row.PredecessorCarryover == nil || row.PredecessorCarryover.ValidationInputReview == nil {
+		return nil, false
+	}
+	// Do not require Active==true: reopened carried-over items turn Active=false
+	// while retaining their original verified carryover proof for regression reuse.
+	carried := row.PredecessorCarryover.ValidationInputReview.Normalized()
+	if carried.Validate() != nil ||
+		carried.DeclarationRef != declarationRef ||
+		carried.ValidationRecipeID != validationRecipeID ||
+		carried.RequirementHash != binding.RequirementHash ||
+		carried.SubjectHash != binding.InputReview.Hash ||
+		carried.Review.ValidateAgainstBinding(binding) != nil {
+		return nil, false
+	}
+	return &carried, true
+}
+
+// ValidateRuntimeSemanticCarryoverProofBatchProvenance verifies every
+// reused_carryover_review compiled proof batch across ledger and history
+// against the coverage ledger's verified carryover ValidationInputReview proofs.
+func ValidateRuntimeSemanticCarryoverProofBatchProvenance(
+	ledger RuntimeSemanticPlanningLedger,
+	coverage []RuntimeCoverageItemFact,
+) error {
+	checkSnapshot := func(snap RuntimeSemanticPlanningLedger) error {
+		if len(snap.CompiledProofBatches) == 0 {
+			return nil
+		}
+		batchDocs := make(map[string]RuntimeSemanticPlanDocument, len(snap.BatchDocuments))
+		for _, doc := range snap.BatchDocuments {
+			batchDocs[doc.BatchID] = doc
+		}
+		for _, compiled := range snap.CompiledProofBatches {
+			norm := compiled.Normalized()
+			if norm.Rule != RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedCarryoverReview {
+				continue
+			}
+			if snap.Manifest == nil {
+				return fmt.Errorf("compiled carryover proof batch %q lacks manifest", norm.BatchID)
+			}
+			batch, batchFound := runtimeSemanticPlanningBatch(snap.Batches, norm.BatchID)
+			doc, docFound := batchDocs[norm.BatchID]
+			if !batchFound || !docFound {
+				return fmt.Errorf("compiled carryover proof batch %q lacks matching batch or document", norm.BatchID)
+			}
+			expected, expectedCompiled, ok := CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(*snap.Manifest, batch, nil, coverage)
+			if !ok || expectedCompiled == nil ||
+				*expectedCompiled != norm ||
+				!reflect.DeepEqual(expected.Normalized(), doc.Normalized()) {
+				return fmt.Errorf("compiled carryover proof batch %q does not match verified carryover validation input review", norm.BatchID)
+			}
+		}
+		return nil
+	}
+	for _, gen := range ledger.AllHistory() {
+		if err := checkSnapshot(gen.Snapshot); err != nil {
+			return err
+		}
+	}
+	return checkSnapshot(ledger)
 }
 
 func findCompiledProofBatchSourceGeneration(

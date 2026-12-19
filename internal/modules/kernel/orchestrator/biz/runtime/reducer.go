@@ -1583,6 +1583,9 @@ func completeOrAdvanceDecisionWithLineage(base runtimecontract.RuntimeDecision, 
 		if _, err := runtimecontract.CompileRuntimeTerminalSnapshotSources(candidateRecord); err != nil {
 			return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "terminal_snapshot_source_incomplete", err.Error()), nil
 		}
+		if err := runtimecontract.ValidateRuntimeTerminalReceiptSources(candidateRecord); err != nil {
+			return terminalDecision(base, runtimecontract.ConvergenceStateFailed, "terminal_receipt_source_incomplete", err.Error()), nil
+		}
 	}
 	return decision, nil
 }

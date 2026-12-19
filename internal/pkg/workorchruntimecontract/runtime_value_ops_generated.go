@@ -9610,6 +9610,126 @@ func (v RuntimeCarryoverFileDigest) Equal(other RuntimeCarryoverFileDigest) bool
 	return v.EqualRaw(other)
 }
 
+func genCloneRuntimeCarryoverOwnerReceiptProof(in RuntimeCarryoverOwnerReceiptProof) RuntimeCarryoverOwnerReceiptProof {
+	out := in
+	return out
+}
+
+func genEqualRuntimeCarryoverOwnerReceiptProof(a, b RuntimeCarryoverOwnerReceiptProof) bool {
+	if !(a.OriginRunID == b.OriginRunID) {
+		return false
+	}
+	if !(a.OwnerModuleID == b.OwnerModuleID) {
+		return false
+	}
+	if !(a.OperationKind == b.OperationKind) {
+		return false
+	}
+	if !(a.OperationVariantID == b.OperationVariantID) {
+		return false
+	}
+	if !(a.ObservedEffectScope == b.ObservedEffectScope) {
+		return false
+	}
+	if !(a.ReceiptHash == b.ReceiptHash) {
+		return false
+	}
+	if !(a.EvidenceRef == b.EvidenceRef) {
+		return false
+	}
+	if !(a.SourceRef == b.SourceRef) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeCarryoverOwnerReceiptProof(h hash.Hash, v RuntimeCarryoverOwnerReceiptProof) {
+	genHashString(h, string(v.OriginRunID))
+	genHashString(h, string(v.OwnerModuleID))
+	genHashString(h, string(v.OperationKind))
+	genHashString(h, string(v.OperationVariantID))
+	genHashString(h, string(v.ObservedEffectScope))
+	genHashString(h, string(v.ReceiptHash))
+	genHashString(h, string(v.EvidenceRef))
+	genHashString(h, string(v.SourceRef))
+}
+
+func (v RuntimeCarryoverOwnerReceiptProof) CloneRaw() RuntimeCarryoverOwnerReceiptProof {
+	return genCloneRuntimeCarryoverOwnerReceiptProof(v)
+}
+func (v RuntimeCarryoverOwnerReceiptProof) EqualRaw(other RuntimeCarryoverOwnerReceiptProof) bool {
+	return genEqualRuntimeCarryoverOwnerReceiptProof(v, other)
+}
+func (v RuntimeCarryoverOwnerReceiptProof) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeCarryoverOwnerReceiptProof(h, v)
+}
+func (v RuntimeCarryoverOwnerReceiptProof) Equal(other RuntimeCarryoverOwnerReceiptProof) bool {
+	return v.EqualRaw(other)
+}
+
+func genCloneRuntimeCarryoverValidationInputReviewProof(in RuntimeCarryoverValidationInputReviewProof) RuntimeCarryoverValidationInputReviewProof {
+	out := in
+	out.Target = genCloneRuntimeOperationTargetAuthorization(in.Target)
+	out.Review = genCloneRuntimeValidationInputReview(in.Review)
+	return out
+}
+
+func genEqualRuntimeCarryoverValidationInputReviewProof(a, b RuntimeCarryoverValidationInputReviewProof) bool {
+	if !(a.OriginRunID == b.OriginRunID) {
+		return false
+	}
+	if !(a.DeclarationRef == b.DeclarationRef) {
+		return false
+	}
+	if !(a.ValidationRecipeID == b.ValidationRecipeID) {
+		return false
+	}
+	if !(a.RequirementHash == b.RequirementHash) {
+		return false
+	}
+	if !(a.SubjectHash == b.SubjectHash) {
+		return false
+	}
+	if !(a.SourceManifestHash == b.SourceManifestHash) {
+		return false
+	}
+	if !(a.SourceDocumentHash == b.SourceDocumentHash) {
+		return false
+	}
+	if !(genEqualRuntimeOperationTargetAuthorization(a.Target, b.Target)) {
+		return false
+	}
+	if !(genEqualRuntimeValidationInputReview(a.Review, b.Review)) {
+		return false
+	}
+	return true
+}
+
+func genWriteHashRuntimeCarryoverValidationInputReviewProof(h hash.Hash, v RuntimeCarryoverValidationInputReviewProof) {
+	genHashString(h, string(v.OriginRunID))
+	genHashString(h, string(v.DeclarationRef))
+	genHashString(h, string(v.ValidationRecipeID))
+	genHashString(h, string(v.RequirementHash))
+	genHashString(h, string(v.SubjectHash))
+	genHashString(h, string(v.SourceManifestHash))
+	genHashString(h, string(v.SourceDocumentHash))
+	genWriteHashRuntimeOperationTargetAuthorization(h, v.Target)
+	genWriteHashRuntimeValidationInputReview(h, v.Review)
+}
+
+func (v RuntimeCarryoverValidationInputReviewProof) CloneRaw() RuntimeCarryoverValidationInputReviewProof {
+	return genCloneRuntimeCarryoverValidationInputReviewProof(v)
+}
+func (v RuntimeCarryoverValidationInputReviewProof) EqualRaw(other RuntimeCarryoverValidationInputReviewProof) bool {
+	return genEqualRuntimeCarryoverValidationInputReviewProof(v, other)
+}
+func (v RuntimeCarryoverValidationInputReviewProof) WriteCanonicalHash(h hash.Hash) {
+	genWriteHashRuntimeCarryoverValidationInputReviewProof(h, v)
+}
+func (v RuntimeCarryoverValidationInputReviewProof) Equal(other RuntimeCarryoverValidationInputReviewProof) bool {
+	return v.EqualRaw(other)
+}
+
 func genCloneRuntimeCompiledAssessmentAttempt(in RuntimeCompiledAssessmentAttempt) RuntimeCompiledAssessmentAttempt {
 	out := in
 	if in.AcceptedEvidenceIDs != nil {
@@ -21614,6 +21734,15 @@ func genCloneRuntimePredecessorCarryoverProof(in RuntimePredecessorCarryoverProo
 		v0 = genCloneRuntimeOperationExecutionContext(*in.ValidationSource)
 		out.ValidationSource = &v0
 	}
+	if in.OwnerReceiptProof != nil {
+		v0 := *in.OwnerReceiptProof
+		out.OwnerReceiptProof = &v0
+	}
+	if in.ValidationInputReview != nil {
+		var v0 RuntimeCarryoverValidationInputReviewProof
+		v0 = genCloneRuntimeCarryoverValidationInputReviewProof(*in.ValidationInputReview)
+		out.ValidationInputReview = &v0
+	}
 	if in.HistoricalAcceptance != nil {
 		v0 := *in.HistoricalAcceptance
 		out.HistoricalAcceptance = &v0
@@ -21652,6 +21781,12 @@ func genEqualRuntimePredecessorCarryoverProof(a, b RuntimePredecessorCarryoverPr
 		return false
 	}
 	if !(a.ValidationSourceReceiptHash == b.ValidationSourceReceiptHash) {
+		return false
+	}
+	if !(a.OwnerReceiptProof == b.OwnerReceiptProof || (a.OwnerReceiptProof != nil && b.OwnerReceiptProof != nil && genEqualRuntimeCarryoverOwnerReceiptProof(*a.OwnerReceiptProof, *b.OwnerReceiptProof))) {
+		return false
+	}
+	if !(a.ValidationInputReview == b.ValidationInputReview || (a.ValidationInputReview != nil && b.ValidationInputReview != nil && genEqualRuntimeCarryoverValidationInputReviewProof(*a.ValidationInputReview, *b.ValidationInputReview))) {
 		return false
 	}
 	if !(a.HistoricalAcceptance == b.HistoricalAcceptance || (a.HistoricalAcceptance != nil && b.HistoricalAcceptance != nil && genEqualRuntimeHistoricalAcceptanceSource(*a.HistoricalAcceptance, *b.HistoricalAcceptance))) {
@@ -21714,6 +21849,18 @@ func genWriteHashRuntimePredecessorCarryoverProof(h hash.Hash, v RuntimePredeces
 		genWriteHashRuntimeOperationExecutionContext(h, *v.ValidationSource)
 	}
 	genHashString(h, string(v.ValidationSourceReceiptHash))
+	if v.OwnerReceiptProof == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCarryoverOwnerReceiptProof(h, *v.OwnerReceiptProof)
+	}
+	if v.ValidationInputReview == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genWriteHashRuntimeCarryoverValidationInputReviewProof(h, *v.ValidationInputReview)
+	}
 	if v.HistoricalAcceptance == nil {
 		_, _ = h.Write([]byte{0})
 	} else {
@@ -25235,6 +25382,11 @@ func (v RuntimeResultCloseout) Equal(other RuntimeResultCloseout) bool { return 
 
 func genCloneRuntimeSemanticCompiledOrder(in RuntimeSemanticCompiledOrder) RuntimeSemanticCompiledOrder {
 	out := in
+	if in.SourceOrderHashes != nil {
+		s0 := make([]string, len(in.SourceOrderHashes))
+		copy(s0, in.SourceOrderHashes)
+		out.SourceOrderHashes = s0
+	}
 	if in.SourceCoverageOrder != nil {
 		s0 := make([]common.CoverageWorkItemID, len(in.SourceCoverageOrder))
 		copy(s0, in.SourceCoverageOrder)
@@ -25256,6 +25408,9 @@ func genEqualRuntimeSemanticCompiledOrder(a, b RuntimeSemanticCompiledOrder) boo
 	if !(a.SourceOrderHash == b.SourceOrderHash) {
 		return false
 	}
+	if !(genEqualComparableSlice[string](a.SourceOrderHashes, b.SourceOrderHashes)) {
+		return false
+	}
 	if !(genEqualComparableSlice[common.CoverageWorkItemID](a.SourceCoverageOrder, b.SourceCoverageOrder)) {
 		return false
 	}
@@ -25267,6 +25422,15 @@ func genWriteHashRuntimeSemanticCompiledOrder(h hash.Hash, v RuntimeSemanticComp
 	genHashString(h, string(v.ManifestHash))
 	genHashString(h, string(v.DocumentHash))
 	genHashString(h, string(v.SourceOrderHash))
+	if v.SourceOrderHashes == nil {
+		_, _ = h.Write([]byte{0})
+	} else {
+		_, _ = h.Write([]byte{1})
+		genHashUint64(h, uint64(len(v.SourceOrderHashes)))
+		for i0 := range v.SourceOrderHashes {
+			genHashString(h, string(v.SourceOrderHashes[i0]))
+		}
+	}
 	if v.SourceCoverageOrder == nil {
 		_, _ = h.Write([]byte{0})
 	} else {
@@ -25309,6 +25473,9 @@ func genEqualRuntimeSemanticCompiledProofBatch(a, b RuntimeSemanticCompiledProof
 	if !(a.DocumentHash == b.DocumentHash) {
 		return false
 	}
+	if !(a.ReusedCarryoverOriginRunID == b.ReusedCarryoverOriginRunID) {
+		return false
+	}
 	if !(a.ReusedInputReviewManifestHash == b.ReusedInputReviewManifestHash) {
 		return false
 	}
@@ -25332,6 +25499,7 @@ func genWriteHashRuntimeSemanticCompiledProofBatch(h hash.Hash, v RuntimeSemanti
 	genHashString(h, string(v.ManifestHash))
 	genHashString(h, string(v.BatchID))
 	genHashString(h, string(v.DocumentHash))
+	genHashString(h, string(v.ReusedCarryoverOriginRunID))
 	genHashString(h, string(v.ReusedInputReviewManifestHash))
 	genHashString(h, string(v.ReusedInputReviewDocumentHash))
 	genHashString(h, string(v.ReusedInputReviewSubjectHash))

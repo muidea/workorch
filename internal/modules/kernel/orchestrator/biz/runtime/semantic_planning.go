@@ -1131,7 +1131,7 @@ func (c *planningTransactionComponent) compileSingletonSemanticOrder(ctx context
 		compiledOrder = runtimecontract.NewRuntimeSemanticCompiledOrder(*ledger.Manifest, order)
 	} else {
 		var retained bool
-		order, compiledOrder, retained = runtimecontract.CompileRuntimeRetainedCoverageOrder(*ledger.Manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger))
+		order, compiledOrder, retained = runtimecontract.CompileRuntimeRetainedCoverageOrderWithCarryover(*ledger.Manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger), transaction.aggregate.Facts.Coverage)
 		if !retained {
 			return RuntimeAggregate{}, common.ErrConflict
 		}
@@ -1202,7 +1202,7 @@ func (c *planningTransactionComponent) compileSingletonProofBatch(ctx context.Co
 			return RuntimeAggregate{}, fmt.Errorf("%w: provider transaction already exists", common.ErrConflict)
 		}
 	}
-	doc, compiledBatch, ok := runtimecontract.CompileRuntimeSingletonProofBatchWithHistory(*ledger.Manifest, batch, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger))
+	doc, compiledBatch, ok := runtimecontract.CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(*ledger.Manifest, batch, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger), transaction.aggregate.Facts.Coverage)
 	if !ok || compiledBatch == nil {
 		return RuntimeAggregate{}, common.ErrConflict
 	}

@@ -3429,3 +3429,467 @@ func TestRuntimePredecessorCarryoverMatrix(t *testing.T) {
 		}
 	})
 }
+
+func TestCarryoverTerminalOwnerReceiptRulesAndSM2PreCompleteGate(t *testing.T) {
+	facts := multiOperationFixtureFacts(t)
+	facts.DefinitionSeed.CoverageItems = []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-source", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "source_change", TargetText: "source change"},
+		{ID: "cwi-dod", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-1", TargetText: "dod check"},
+		{ID: "cwi-val", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "validation_report", TargetText: "validation report"},
+		{ID: "cwi-git", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "version_control_snapshot", TargetText: "git commit"},
+	}
+	receiptRule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref:                 "owner-receipt",
+		Kind:                runtimecontract.RuntimeLineageTerminalOwnerReceipt,
+		ConsumptionPoint:    runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+		TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+		ReceiptSourceScope:  "deliverable",
+		ReceiptSourceID:     "source_change",
+		OwnerModuleID:       runtimecontract.RuntimeModuleFile,
+		OperationKind:       runtimecontract.RuntimeBlockKindPatchApply,
+		OperationVariantID:  "text_replace",
+		RequiredEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+	}
+	snapshotRule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref:                   "owner-snapshot",
+		Kind:                  runtimecontract.RuntimeLineageTerminalOwnerSnapshot,
+		ConsumptionPoint:      runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+		TerminalContractRef:   runtimecontract.RuntimeTerminalSnapshotProofContract,
+		OwnerModuleID:         runtimecontract.RuntimeModuleGit,
+		OperationKind:         runtimecontract.StepKindGitWrite,
+		OperationVariantID:    "commit",
+		RequiredEffectScope:   runtimecontract.RuntimeEffectWorkspaceDurable,
+		ReceiptSourceScope:    "deliverable",
+		ReceiptSourceID:       "version_control_snapshot",
+		ValidationSourceScope: "dodItem",
+		ValidationSourceID:    "dod-1",
+	}
+	facts.DefinitionFocuses = []runtimecontract.RuntimeDefinitionFocus{
+		{ID: "f-dod", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-dod"}, LineageAssertions: []runtimecontract.RuntimeLineageAssertionRule{receiptRule}},
+		{ID: "f-git", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-git"}, LineageAssertions: []runtimecontract.RuntimeLineageAssertionRule{snapshotRule}},
+	}
+
+	// Only leaf snapshot sources (cwi-git, cwi-dod) are excluded; root source_change (cwi-source) stays eligible.
+	excluded := carryoverTerminalProofCurrentSourceCWIs(facts)
+	if _, skipSource := excluded["cwi-source"]; skipSource {
+		t.Fatalf("root terminal_owner_operation_receipt source cwi-source must not be excluded by carryoverTerminalProofCurrentSourceCWIs: %+v", excluded)
+	}
+	if _, skipGit := excluded["cwi-git"]; !skipGit {
+		t.Fatalf("leaf snapshot source cwi-git must be excluded: %+v", excluded)
+	}
+	if _, skipDod := excluded["cwi-dod"]; !skipDod {
+		t.Fatalf("leaf snapshot validation source cwi-dod must be excluded: %+v", excluded)
+	}
+	receiptRules := carryoverTerminalReceiptRulesByCWI(facts)
+	if len(receiptRules["cwi-source"]) != 1 || receiptRules["cwi-source"][0].Ref != "owner-receipt" {
+		t.Fatalf("unexpected carryoverTerminalReceiptRulesByCWI = %+v", receiptRules)
+	}
+
+	// SM-2 completeOrAdvanceDecisionWithLineage rejects missing terminal_owner_operation_receipt source.
+	agg := RuntimeAggregate{
+		StateRevision: 5,
+		Facts:         facts,
+		Decision: runtimecontract.RuntimeDecision{
+			State: runtimecontract.ConvergenceStateNeedAssessment,
+			AuthoritySnapshot: runtimecontract.AuthoritySnapshot{
+				ID: "auth-1", WorkspaceID: facts.WorkspaceID, RunID: facts.RunID,
+				DefinitionRevision: facts.DefinitionRevision, EvidenceRevision: facts.EvidenceRevision,
+			},
+		},
+	}
+	agg.Facts.DefinitionFocuses = []runtimecontract.RuntimeDefinitionFocus{
+		{ID: "f-dod", AssessmentScope: "dodItem", AssessmentID: "dod-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-dod"}, LineageAssertions: []runtimecontract.RuntimeLineageAssertionRule{receiptRule}},
+	}
+	agg.Facts.Focus = runtimecontract.CoverageFocus{ID: "f-dod", AssessmentScope: "dodItem", AssessmentID: "dod-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-dod"}}
+	agg.Facts.Coverage = []runtimecontract.RuntimeCoverageItemFact{
+		{ID: "cwi-source", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "source_change", TargetText: "source change", State: runtimecontract.RuntimeCoverageItemStateSatisfied, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled},
+		{ID: "cwi-dod", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-1", TargetText: "dod check", State: runtimecontract.RuntimeCoverageItemStateSatisfied, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled},
+		{ID: "cwi-val", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "validation_report", TargetText: "validation report", State: runtimecontract.RuntimeCoverageItemStateSatisfied, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled},
+		{ID: "cwi-git", SliceID: "slice-1", SourceScope: "deliverable", SourceID: "version_control_snapshot", TargetText: "git commit", State: runtimecontract.RuntimeCoverageItemStateSatisfied, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateSettled},
+	}
+	agg.Facts.RemainingFocuses = nil
+	agg.Facts.StateChange = runtimecontract.RuntimeStateChangeLedger{Required: false, Satisfied: true}
+	agg.Facts.Activation.ExecutionContract.ProfileContracts = []runtimecontract.RuntimeProfileContract{{
+		ID: "p-1",
+		EvidenceRequirements: []runtimecontract.RuntimeProfileEvidenceRequirement{
+			{ID: "dod-1", Scope: "dodItem", RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation}, LineageAssertions: []runtimecontract.RuntimeLineageAssertionRule{receiptRule}},
+		},
+	}}
+	decision, err := completeOrAdvanceDecisionWithLineage(agg.Decision, agg.Facts, "done", &agg)
+	if err != nil {
+		t.Fatalf("completeOrAdvanceDecisionWithLineage err: %v", err)
+	}
+	if decision.State != runtimecontract.ConvergenceStateFailed || decision.Terminal == nil || decision.Terminal.Code != "terminal_receipt_source_incomplete" {
+		t.Fatalf("expected terminal_receipt_source_incomplete, got state=%s terminal=%+v", decision.State, decision.Terminal)
+	}
+}
+
+func TestCarryoverHistoricalBehaviorOwnerReceiptAndValidationInputReviewZeroLLMRegression(t *testing.T) {
+	// 1. HistoricalBehavior open/bound root item carrying OwnerReceiptProof +
+	//    HistoricalAcceptance passes PlanRuntimePredecessorCarryover/commit rules
+	//    and satisfies ValidateRuntimeTerminalReceiptSources once settled.
+	source := runtimecontract.RuntimeStateRecord{
+		StateRevision: 5,
+		Facts: runtimecontract.RuntimeFacts{
+			WorkspaceID: "ws-hb-co",
+			RunID:       "run-2",
+			Coverage: []runtimecontract.RuntimeCoverageItemFact{{
+				ID:                  "cwi-source",
+				SliceID:             "slice-1",
+				SourceScope:         "deliverable",
+				SourceID:            "source_change",
+				TargetText:          "root deliverable change",
+				State:               runtimecontract.RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateBound,
+				PredecessorCarryover: &runtimecontract.RuntimePredecessorCarryoverProof{
+					PredecessorRunID:         "run-1",
+					OriginRunID:              "run-1",
+					PredecessorStateRevision: 4,
+					PredecessorBindingID:     "bind-pred",
+					PredecessorBindingHash:   "hash-pred",
+					OwnerReceiptProof: &runtimecontract.RuntimeCarryoverOwnerReceiptProof{
+						OriginRunID:         "run-1",
+						OwnerModuleID:       runtimecontract.RuntimeModuleFile,
+						OperationKind:       runtimecontract.RuntimeBlockKindPatchApply,
+						OperationVariantID:  "text_replace",
+						ObservedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+						ReceiptHash:         "receipt-hash-1",
+						EvidenceRef:         "runtime-receipt|1",
+						SourceRef:           "dispatch-1/op-1",
+					},
+					HistoricalAcceptance: &runtimecontract.RuntimeHistoricalAcceptanceSource{
+						ContractRef:                  runtimecontract.RuntimeProfileDeliverableEvidencePurpose,
+						InventoryHash:                "inv-1",
+						HistoricalItemRef:            "hist-ref",
+						AcceptanceItemRef:            "acc-ref",
+						HistoricalCoverageWorkItemID: "cwi-source",
+						AcceptanceCoverageWorkItemID: "cwi-acc",
+						HistoricalTargetTextHash:     "h-text",
+						AcceptanceTargetTextHash:     "a-text",
+						AcceptanceChecksHash:         "a-checks",
+					},
+					ExpectedFileDigests: []runtimecontract.RuntimeCarryoverFileDigest{{
+						Path:   "main.go",
+						SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+					}},
+					ReconciliationRequestID: "req-hb-1",
+					ReconciliationBatchHash: "batch-hb-1",
+					FreshObservationRef:     "obs-hb-1",
+					VerifiedAtStateRevision: 2,
+					Active:                  true,
+				},
+			}},
+		},
+	}
+	receiptRule := runtimecontract.RuntimeLineageAssertionRule{
+		Ref:                 "root-owner-receipt",
+		Kind:                runtimecontract.RuntimeLineageTerminalOwnerReceipt,
+		ConsumptionPoint:    runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+		TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+		ReceiptSourceScope:  "deliverable",
+		ReceiptSourceID:     "source_change",
+		OwnerModuleID:       runtimecontract.RuntimeModuleFile,
+		OperationKind:       runtimecontract.RuntimeBlockKindPatchApply,
+		OperationVariantID:  "text_replace",
+		RequiredEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+	}
+	forwarded, err := runtimecontract.ExtractRuntimeCarryoverOwnerReceiptProof(source, "cwi-source", []runtimecontract.RuntimeLineageAssertionRule{receiptRule})
+	if err != nil || forwarded == nil || forwarded.OriginRunID != "run-1" || forwarded.ReceiptHash != "receipt-hash-1" {
+		t.Fatalf("expected multi-hop OwnerReceiptProof forwarding for open/bound HistoricalBehavior, got (%+v, %v)", forwarded, err)
+	}
+
+	// 2. Composed order + carryover item (absent from local SemanticPlanning history)
+	//    compiles via CompileRuntimeRetainedCoverageOrderWithCarryover and validates
+	//    through ValidateRuntimeSemanticCarryoverCompiledOrderProvenance.
+	items := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-a", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-a", TargetText: "a", Order: 1},
+		{ID: "cwi-b", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-b", TargetText: "b", Order: 2},
+		{ID: "cwi-co", SliceID: "slice-2", SourceScope: "dodItem", SourceID: "dod-co", TargetText: "co", PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-a"}, Order: 3},
+	}
+	mkManifest := func(cov []runtimecontract.RuntimeCoverageItem) runtimecontract.RuntimeSemanticPlanManifest {
+		cat := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID:   "semantic-file-catalog",
+			OwnerModuleID:    runtimecontract.RuntimeModuleFile,
+			OperationKinds:   []string{runtimecontract.StepKindFileWrite},
+			TargetRefs:       []string{"main.go"},
+			SelectorRefs:     []string{"file/workspace-relative-create"},
+			ConstraintRefs:   []string{"workspace-relative-path"},
+			ObservedRevision: "rev-1",
+			OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+				Kind: runtimecontract.StepKindFileWrite,
+				AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{
+					runtimecontract.RuntimeOperationTargetPolicyExactTarget,
+					runtimecontract.RuntimeOperationTargetPolicyExistingOwnerScope,
+					runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget,
+				},
+				SelectorRefs:   []string{"file/workspace-relative-create"},
+				ConstraintRefs: []string{"workspace-relative-path"},
+			}},
+		}
+		cat.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(cat)
+		m := runtimecontract.RuntimeSemanticPlanManifest{
+			SchemaVersion:             runtimecontract.RuntimeSemanticPlanManifestSchemaCurrent,
+			WorkspaceID:               "ws-hb-co",
+			RunID:                     "run-2",
+			DefinitionRevision:        "def-1",
+			DefinitionSeedHash:        "seed-1",
+			OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+			CoverageItems:             cov,
+			AllowedOwnerModuleIDs:     []string{runtimecontract.RuntimeModuleFile},
+			AllowedOperationKinds:     []string{runtimecontract.StepKindFileWrite},
+			AllowedTargetPolicies:     []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyProspectiveOwnerTarget},
+			OwnerCatalogs:             []runtimecontract.RuntimeOperationAdmissibility{cat},
+		}
+		for _, item := range cov {
+			m.ProofObligations = append(m.ProofObligations, runtimecontract.RuntimeSemanticProofObligation{
+				CoverageWorkItemID:    item.ID,
+				DeclarationRef:        runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID),
+				RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+			})
+		}
+		m.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(m)
+		if err := m.Validate(); err != nil {
+			t.Fatalf("mkManifest.Validate: %v", err)
+		}
+		return m
+	}
+	mA := mkManifest(items[:1])
+	docA := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: mA.Hash, DefinitionSeedHash: mA.DefinitionSeedHash,
+		PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-a"},
+	}
+	mB := mkManifest(items[1:2])
+	docB := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion: runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent, ManifestHash: mB.Hash, DefinitionSeedHash: mB.DefinitionSeedHash,
+		PlanStep: runtimecontract.RuntimeSemanticPlanStepCoverageOrder, CoverageOrder: []common.CoverageWorkItemID{"cwi-b"},
+	}
+	history := []runtimecontract.RuntimeSemanticPlanningGeneration{
+		{
+			RetiredAtStateRevision: 10,
+			Reason:                 runtimecontract.RuntimeSemanticPlanningRetirementCatalogRefresh,
+			Snapshot: runtimecontract.RuntimeSemanticPlanningLedger{
+				SchemaVersion: runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: runtimecontract.RuntimeSemanticPlanningOrderAccepted,
+				DefinitionSeedHash: mA.DefinitionSeedHash, Manifest: &mA, CoverageOrderDocument: &docA,
+				Document: &docA, DocumentHash: runtimecontract.StableRuntimeSemanticPlanDocumentHash(docA),
+			},
+		},
+		{
+			RetiredAtStateRevision: 20,
+			Reason:                 runtimecontract.RuntimeSemanticPlanningRetirementCatalogRefresh,
+			Snapshot: runtimecontract.RuntimeSemanticPlanningLedger{
+				SchemaVersion: runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent, Phase: runtimecontract.RuntimeSemanticPlanningOrderAccepted,
+				DefinitionSeedHash: mB.DefinitionSeedHash, Manifest: &mB, CoverageOrderDocument: &docB,
+				Document: &docB, DocumentHash: runtimecontract.StableRuntimeSemanticPlanDocumentHash(docB),
+			},
+		},
+	}
+	mAll := mkManifest(items)
+	coverage := []runtimecontract.RuntimeCoverageItemFact{
+		{ID: "cwi-a", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateReopened},
+		{ID: "cwi-b", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateReopened},
+		{ID: "cwi-co", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateReopened, PredecessorCarryover: &runtimecontract.RuntimePredecessorCarryoverProof{OriginRunID: "run-1"}},
+	}
+	orderDoc, compiledOrder, ok := runtimecontract.CompileRuntimeRetainedCoverageOrderWithCarryover(mAll, history, coverage)
+	if !ok || compiledOrder == nil || compiledOrder.Rule != "retained_composed_ordinary_order" {
+		t.Fatalf("expected composed retained order with carryover, got ok=%t compiled=%+v", ok, compiledOrder)
+	}
+	ledger := runtimecontract.RuntimeSemanticPlanningLedger{
+		SchemaVersion:         runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:                 runtimecontract.RuntimeSemanticPlanningOrderAccepted,
+		DefinitionSeedHash:    mAll.DefinitionSeedHash,
+		Manifest:              &mAll,
+		CompiledOrder:         compiledOrder,
+		CoverageOrderDocument: &orderDoc,
+		Document:              &orderDoc,
+		DocumentHash:          runtimecontract.StableRuntimeSemanticPlanDocumentHash(orderDoc),
+		History:               history,
+	}
+	if err := runtimecontract.ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(ledger, coverage); err != nil {
+		t.Fatalf("ValidateRuntimeSemanticCarryoverCompiledOrderProvenance: %v", err)
+	}
+	if err := runtimecontract.ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(ledger, coverage[:2]); err == nil {
+		t.Fatal("expected ValidateRuntimeSemanticCarryoverCompiledOrderProvenance to reject missing carryover provenance")
+	}
+}
+
+func TestPlanRuntimePredecessorCarryoverAttachesActiveAndMultiHopValidationInputReview(t *testing.T) {
+	cwIs := []common.CoverageWorkItemID{"cwi-1", "cwi-2"}
+	buildPair := func() (RuntimeAggregate, RuntimeAggregate, runtimecontract.RuntimeSemanticPlanManifest, runtimecontract.RuntimeValidationInputReviewSubject, runtimecontract.RuntimeValidationInputReview) {
+		predAgg := testCarryoverAggregateFixture(t, "run-1", "op-v1", cwIs, nil, nil, false)
+		settlePredecessorCarryoverSourceCWI(&predAgg, "cwi-1", carryoverSHA256Hex("file-1"))
+		currAgg := testCarryoverAggregateFixture(t, "run-2", "op-v1", cwIs, nil, nil, false)
+
+		item := predAgg.Facts.DefinitionSeed.CoverageItems[0]
+		declRef := runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(item.SourceScope, item.SourceID)
+		recipeID := "recipe/check"
+		reqHash := carryoverSHA256Hex("req-cwi-1")
+		inputBody := "package checks\nfunc TestOne(t *testing.T) {}\n"
+		binding := runtimecontract.RuntimeValidationProofRequirementBinding{
+			RequirementHash:    reqHash,
+			DefinitionRevision: predAgg.Facts.DefinitionRevision,
+			CoverageWorkItemID: "cwi-1",
+			DeclarationRef:     declRef,
+			ValidationRecipeID: recipeID,
+			RequiredCheckRefs:  []string{"check-1"},
+			CheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{
+				RequiredCheckRef:       "check-1",
+				ObservationProtocolRef: "shell/go-test-json",
+				NativeCheckRef:         "TestOne",
+			}},
+		}
+		subject := runtimecontract.RuntimeValidationInputReviewSubject{
+			ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+			Files: []runtimecontract.RuntimeValidationInputReviewFile{{
+				TargetRef:   "checks/input_test.go",
+				Content:     inputBody,
+				ContentHash: runtimecontract.RuntimeValidationInputContentHash(inputBody),
+			}},
+		}
+		subject.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(subject, binding)
+		binding.InputReview = &subject
+		review := runtimecontract.RuntimeValidationInputReview{
+			SubjectHash: subject.Hash,
+			Checks: []runtimecontract.RuntimeValidationInputCheckReview{{
+				RequiredCheckRef: "check-1",
+				Conclusion:       runtimecontract.RuntimeValidationInputConsistent,
+				Reason:           "Consistent with original requirement.",
+				InputTargetRefs:  []string{"checks/input_test.go"},
+				Obligations: []runtimecontract.RuntimeValidationInputObligationReview{{
+					CriterionText:   item.TargetText,
+					Finding:         runtimecontract.RuntimeValidationInputCovered,
+					Reason:          "Covered",
+					InputTargetRefs: []string{"checks/input_test.go"},
+				}},
+			}},
+		}
+		cat := runtimecontract.RuntimeOperationAdmissibility{
+			PrerequisiteID:   "semantic-shell-catalog",
+			OwnerModuleID:    runtimecontract.RuntimeModuleShell,
+			OperationKinds:   []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			TargetRefs:       []string{"file_cwi-1.go"},
+			SelectorRefs:     []string{"shell/validation"},
+			ConstraintRefs:   []string{"workspace-relative-path"},
+			ObservedRevision: "rev-shell-1",
+			OperationVariants: []runtimecontract.RuntimeOperationAdmissibilityVariant{{
+				Kind:                  runtimecontract.RuntimeBlockKindManagedValidationSession,
+				AllowedTargetPolicies: []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+				SelectorRefs:          []string{"shell/validation"},
+				ConstraintRefs:        []string{"workspace-relative-path"},
+			}},
+			ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+				ID:                       recipeID,
+				OwnerModuleID:            runtimecontract.RuntimeModuleShell,
+				OperationKind:            runtimecontract.RuntimeBlockKindManagedValidationSession,
+				ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{binding},
+			}},
+			ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{{
+				ID:                     recipeID,
+				AdapterRef:             "owner/review",
+				Command:                "check",
+				InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+			}},
+		}
+		cat.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(cat)
+		manifest := runtimecontract.RuntimeSemanticPlanManifest{
+			SchemaVersion:             runtimecontract.RuntimeSemanticPlanManifestSchemaCurrent,
+			WorkspaceID:               predAgg.Facts.WorkspaceID,
+			RunID:                     predAgg.Facts.RunID,
+			DefinitionRevision:        predAgg.Facts.DefinitionRevision,
+			DefinitionSeedHash:        predAgg.Facts.DefinitionSeed.Hash,
+			OperationContractRevision: runtimecontract.RuntimeOperationContractRevision(),
+			CoverageItems:             []runtimecontract.RuntimeCoverageItem{item},
+			AllowedOwnerModuleIDs:     []string{runtimecontract.RuntimeModuleShell},
+			AllowedOperationKinds:     []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+			AllowedTargetPolicies:     []runtimecontract.RuntimeOperationTargetPolicy{runtimecontract.RuntimeOperationTargetPolicyExactTarget},
+			OwnerCatalogs:             []runtimecontract.RuntimeOperationAdmissibility{cat},
+			ProofObligations: []runtimecontract.RuntimeSemanticProofObligation{{
+				CoverageWorkItemID:    "cwi-1",
+				DeclarationRef:        declRef,
+				RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			}},
+		}
+		manifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(manifest)
+		return predAgg, currAgg, manifest, subject, review
+	}
+
+	// Subcase 1: Active top-level SemanticPlanning ledger (History == nil) attaches ValidationInputReview.
+	predAgg, currAgg, manifest, subject, review := buildPair()
+	batch := runtimecontract.RuntimeSemanticPlanBatch{
+		BatchID:             "batch-1",
+		Sequence:            0,
+		ManifestHash:        manifest.Hash,
+		DefinitionSeedHash:  manifest.DefinitionSeedHash,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"},
+		State:               runtimecontract.RuntimeSemanticPlanBatchFeasibilityPending,
+	}
+	doc := runtimecontract.RuntimeSemanticPlanDocument{
+		SchemaVersion:            runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:             manifest.Hash,
+		DefinitionSeedHash:       manifest.DefinitionSeedHash,
+		PlanStep:                 runtimecontract.RuntimeSemanticPlanStepProofBatch,
+		BatchID:                  batch.BatchID,
+		BatchSequence:            0,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"},
+		Proposals: []runtimecontract.RuntimeSemanticProofProposal{{
+			CoverageWorkItemID:    "cwi-1",
+			OwnerModuleID:         runtimecontract.RuntimeModuleShell,
+			OperationKind:         runtimecontract.RuntimeBlockKindManagedValidationSession,
+			Target:                runtimecontract.RuntimeOperationTargetAuthorization{Policy: runtimecontract.RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"file_cwi-1.go"}},
+			RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindValidation},
+			RequiredEffectScopes:  []runtimecontract.RuntimeEffectScope{runtimecontract.RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    "recipe/check",
+			DeclarationRef:        manifest.ProofObligations[0].DeclarationRef,
+			ValidationInputReview: &review,
+		}},
+	}.Normalized()
+	batch.DocumentHash = runtimecontract.StableRuntimeSemanticPlanDocumentHash(doc)
+	batch.Hash = runtimecontract.StableRuntimeSemanticPlanBatchHash(batch)
+	predAgg.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+		SchemaVersion:      runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:              runtimecontract.RuntimeSemanticPlanningSealed,
+		DefinitionSeedHash: manifest.DefinitionSeedHash,
+		Manifest:           &manifest,
+		Batches:            []runtimecontract.RuntimeSemanticPlanBatch{batch},
+		BatchDocuments:     []runtimecontract.RuntimeSemanticPlanDocument{doc},
+	}
+	plan1 := PlanRuntimePredecessorCarryover(testCarryoverRunRecord("run-1", "", &predAgg), testCarryoverRunRecord("run-2", "run-1", nil), predAgg, currAgg)
+	if len(plan1.Candidates) != 1 || plan1.Candidates[0].ValidationInputReview == nil {
+		t.Fatalf("expected active top-level ValidationInputReview to be attached, got candidates=%+v skipped=%+v", plan1.Candidates, plan1.SkippedItems)
+	}
+	if plan1.Candidates[0].ValidationInputReview.OriginRunID != "run-1" || plan1.Candidates[0].ValidationInputReview.SubjectHash != subject.Hash {
+		t.Fatalf("unexpected active ValidationInputReview: %+v", plan1.Candidates[0].ValidationInputReview)
+	}
+
+	// Subcase 2: Predecessor re-validated via reused_carryover_review (Active == false, no direct LLM review)
+	// preserves earlier OriginRunID ("run-0") even though candidate OriginRunID is "run-1".
+	predAgg2, currAgg2, manifest2, _, _ := buildPair()
+	carriedFromRun0 := plan1.Candidates[0].ValidationInputReview.Clone()
+	carriedFromRun0.OriginRunID = "run-0"
+	predAgg2.Facts.Coverage[0].PredecessorCarryover = &runtimecontract.RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-0",
+		OriginRunID:              "run-0",
+		PredecessorStateRevision: 5,
+		PredecessorBindingID:     "bind-0",
+		PredecessorBindingHash:   "hash-0",
+		ValidationInputReview:    &carriedFromRun0,
+		ReconciliationRequestID:  "req-0",
+		ReconciliationBatchHash:  "batch-hash-0",
+		FreshObservationRef:      "obs-0",
+		VerifiedAtStateRevision:  2,
+		Active:                   false,
+	}
+	predAgg2.SemanticPlanning = runtimecontract.RuntimeSemanticPlanningLedger{
+		SchemaVersion:      runtimecontract.RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:              runtimecontract.RuntimeSemanticPlanningSealed,
+		DefinitionSeedHash: manifest2.DefinitionSeedHash,
+		Manifest:           &manifest2,
+	}
+	plan2 := PlanRuntimePredecessorCarryover(testCarryoverRunRecord("run-1", "run-0", &predAgg2), testCarryoverRunRecord("run-2", "run-1", nil), predAgg2, currAgg2)
+	if len(plan2.Candidates) != 1 || plan2.Candidates[0].ValidationInputReview == nil {
+		t.Fatalf("expected multi-hop ValidationInputReview from run-0 to be preserved, got candidates=%+v skipped=%+v", plan2.Candidates, plan2.SkippedItems)
+	}
+	if plan2.Candidates[0].OriginRunID != "run-1" || plan2.Candidates[0].ValidationInputReview.OriginRunID != "run-0" {
+		t.Fatalf("expected candidate OriginRunID=run-1 and review OriginRunID=run-0, got cand=%q review=%q",
+			plan2.Candidates[0].OriginRunID, plan2.Candidates[0].ValidationInputReview.OriginRunID)
+	}
+}

@@ -204,7 +204,7 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 	}
 	if expected.PlanStep == runtimecontract.RuntimeSemanticPlanStepCoverageOrder && ledger.Attempt == 0 {
 		_, singleton := runtimecontract.CompileRuntimeSingletonCoverageOrder(manifest)
-		_, _, retained := runtimecontract.CompileRuntimeRetainedCoverageOrder(manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger))
+		_, _, retained := runtimecontract.CompileRuntimeRetainedCoverageOrderWithCarryover(manifest, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger), aggregate.Facts.Coverage)
 		if singleton || retained {
 			if _, hasSession := runtimeCandidateRequestSession(aggregate, ledger.LogicalRequestID); !hasSession {
 				result, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{Kind: runtime.RuntimeInternalEventSemanticSingletonOrderCompiled, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Transaction: &runtime.RuntimeInternalTransactionPayload{LogicalRequestID: ledger.LogicalRequestID}})
@@ -214,7 +214,7 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 	}
 	if expected.PlanStep == runtimecontract.RuntimeSemanticPlanStepProofBatch && ledger.Attempt == 0 && ledger.FailureInputReview == nil {
 		if activeBatch := activeRuntimeSemanticBatch(ledger); activeBatch != nil {
-			if _, _, compiled := runtimecontract.CompileRuntimeSingletonProofBatchWithHistory(manifest, *activeBatch, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger)); compiled {
+			if _, _, compiled := runtimecontract.CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(manifest, *activeBatch, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger), aggregate.Facts.Coverage); compiled {
 				if _, hasSession := runtimeCandidateRequestSession(aggregate, ledger.LogicalRequestID); !hasSession {
 					result, err := m.submitRuntimeInternalEvent(ctx, runtime.RuntimeInternalEvent{Kind: runtime.RuntimeInternalEventSemanticSingletonProofBatchCompiled, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: aggregate.Facts.WorkspaceID, RunID: aggregate.Facts.RunID}, Transaction: &runtime.RuntimeInternalTransactionPayload{LogicalRequestID: ledger.LogicalRequestID}})
 					return result.Aggregate, err

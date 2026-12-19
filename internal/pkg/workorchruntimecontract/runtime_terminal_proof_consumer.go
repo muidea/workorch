@@ -228,10 +228,135 @@ func runtimeTerminalMaterialAssertionInSession(source RuntimeStateRecord, materi
 				}
 			}
 		}
+		if freshRef, ok := runtimeCarryoverTerminalOwnerReceiptValid(source, id, rule); ok &&
+			slices.Contains(refs, freshRef) && slices.Contains(material.EvidenceRefs, freshRef) {
+			return nil
+		}
 		return fmt.Errorf("original accepted owner receipt is absent from selected terminal requirement")
 	default:
 		return fmt.Errorf("unsupported terminal material consumer")
 	}
+}
+
+func runtimeCarryoverTerminalOwnerReceiptValid(source RuntimeStateRecord, id common.CoverageWorkItemID, rule RuntimeLineageAssertionRule) (string, bool) {
+	var coverage RuntimeCoverageItemFact
+	matches := 0
+	for _, row := range source.Facts.Coverage {
+		if row.ID == id {
+			coverage, matches = row, matches+1
+		}
+	}
+	if matches != 1 ||
+		coverage.State != RuntimeCoverageItemStateSatisfied ||
+		coverage.CWIConvergenceState != RuntimeCWIConvergenceStateSettled ||
+		coverage.PredecessorCarryover == nil ||
+		!coverage.PredecessorCarryover.Active ||
+		coverage.PredecessorCarryover.OwnerReceiptProof == nil {
+		return "", false
+	}
+	binding, found := runtimeTerminalCurrentCoverageBinding(source.Facts, coverage)
+	if !found || validateRuntimeTerminalPredecessorCarryoverCoverage(source, coverage, binding) != nil ||
+		len(coverage.PredecessorCarryover.ExpectedFileDigests) == 0 {
+		return "", false
+	}
+	proof := coverage.PredecessorCarryover.OwnerReceiptProof.Normalized()
+	if proof.Validate() != nil || proof.OriginRunID != coverage.PredecessorCarryover.OriginRunID ||
+		!runtimeCarryoverOwnerReceiptMatchesRule(proof, rule) {
+		return "", false
+	}
+	freshRef := strings.TrimSpace(coverage.PredecessorCarryover.FreshObservationRef)
+	if freshRef == "" {
+		return "", false
+	}
+	return freshRef, true
+}
+
+// ValidateRuntimeTerminalReceiptSources checks that every declared
+// terminal_owner_operation_receipt rule can resolve a unique accepted owner
+// receipt from either the current Run's committed dispatches or a verified
+// active predecessor carryover carrying OwnerReceiptProof.
+func ValidateRuntimeTerminalReceiptSources(source RuntimeStateRecord) error {
+	outcome, terminal, err := DeriveRuntimeTerminalOutcome(source.Decision, source.Termination)
+	if err != nil {
+		return err
+	}
+	if !terminal || outcome.Kind != TerminalOutcomeKindCompleted {
+		return nil
+	}
+	bindings, err := RuntimeDeliveryLineageBindingsFromState(source)
+	if err != nil {
+		return err
+	}
+	sources := runtimeLineageSourcesFromRecord(source)
+	for _, binding := range bindings {
+		for _, assertion := range binding.Assertions {
+			rule := assertion.Rule
+			if rule.Kind != RuntimeLineageTerminalOwnerReceipt {
+				continue
+			}
+			var id common.CoverageWorkItemID
+			matches := 0
+			for _, item := range source.Facts.DefinitionSeed.CoverageItems {
+				if item.SourceScope == rule.ReceiptSourceScope && item.SourceID == rule.ReceiptSourceID {
+					id, matches = item.ID, matches+1
+				}
+			}
+			if matches != 1 {
+				return fmt.Errorf("terminal receipt %q requires unique original source", rule.Ref)
+			}
+			satisfied := false
+			for _, dispatch := range source.CompletedDispatches {
+				if dispatch.State != RuntimeDispatchStateCommitted || dispatch.ImplementationWorkCommitment != nil {
+					continue
+				}
+				for _, operation := range runtimeCandidateAdmissionOperations(dispatch.Candidate) {
+					if rule.ReceiptChoiceContractRef == "" && operation.Kind != rule.OperationKind {
+						continue
+					}
+					contract, found := RuntimeOperationContractForKind(operation.Kind)
+					if !found {
+						continue
+					}
+					variantID := ""
+					if len(contract.Variants) != 0 {
+						variant, err := MatchRuntimeOperationVariant(operation, contract)
+						if err != nil {
+							continue
+						}
+						variantID = variant.ID
+					}
+					fact, receipt, valid := runtimeLineageOperationFact(dispatch, operation, sources, true)
+					if !runtimeTerminalReceiptOperationMatches(rule, operation.Kind, variantID) || !valid ||
+						receipt.ObservedEffectScope != rule.RequiredEffectScope ||
+						!slices.Contains(fact.CoverageWorkItemIDs, id) ||
+						EvidenceRevisionAfter(fact.Revision, source.Facts.EvidenceRevision) {
+						continue
+					}
+					for _, dispatchBinding := range dispatch.CoverageBindings {
+						if dispatchBinding.CoverageWorkItemID == id && slices.Contains(operation.BindingRefs, dispatchBinding.ID) && slices.Contains(fact.BindingRefs, dispatchBinding.ID) {
+							satisfied = true
+							break
+						}
+					}
+					if satisfied {
+						break
+					}
+				}
+				if satisfied {
+					break
+				}
+			}
+			if !satisfied {
+				if _, ok := runtimeCarryoverTerminalOwnerReceiptValid(source, id, rule); ok {
+					satisfied = true
+				}
+			}
+			if !satisfied {
+				return fmt.Errorf("terminal receipt %q CWI %q lacks accepted current or verified carryover owner receipt", rule.Ref, binding.CoverageWorkItemID)
+			}
+		}
+	}
+	return nil
 }
 
 func runtimeTerminalAcceptedRefs(material RuntimeTerminalResultMaterial, id common.CoverageWorkItemID) ([]string, error) {
@@ -278,9 +403,25 @@ func runtimeTerminalResultIndex(source RuntimeStateRecord, material RuntimeTermi
 		if matches != 1 || !found {
 			return fmt.Errorf("Result index requires original current DoD binding")
 		}
+		carryoverActive := coverage.State == RuntimeCoverageItemStateSatisfied &&
+			coverage.CWIConvergenceState == RuntimeCWIConvergenceStateSettled &&
+			coverage.PredecessorCarryover != nil &&
+			coverage.PredecessorCarryover.Active
+		if carryoverActive {
+			if err := validateRuntimeTerminalPredecessorCarryoverCoverage(source, coverage, binding); err != nil {
+				return fmt.Errorf("Result index invalid carryover proof: %w", err)
+			}
+		}
+		carryoverFreshRef := ""
+		if carryoverActive {
+			carryoverFreshRef = strings.TrimSpace(coverage.PredecessorCarryover.FreshObservationRef)
+		}
 		for _, ref := range refs {
 			if !slices.Contains(material.EvidenceRefs, ref) || !slices.Contains(material.RuntimeCloseout.AcceptedEvidenceRefs, ref) {
 				return fmt.Errorf("Result item evidence is absent from the formal index")
+			}
+			if carryoverActive && ref != "" && ref == carryoverFreshRef {
+				continue
 			}
 			facts := 0
 			for _, fact := range source.Facts.Evidence.Accepted {

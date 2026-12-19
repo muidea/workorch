@@ -108,6 +108,123 @@ func (s RuntimePredecessorCarryoverSkippedItem) Validate() error {
 	return nil
 }
 
+// RuntimeCarryoverOwnerReceiptProof preserves an owner-attested durable
+// operation receipt across verified restarts so downstream
+// terminal_owner_operation_receipt proofs do not force re-executing unchanged
+// root state_change CWIs (which would cascade-reopen dependent validations).
+type RuntimeCarryoverOwnerReceiptProof struct {
+	OriginRunID         common.RunID       `json:",omitempty"`
+	OwnerModuleID       string             `json:",omitempty"`
+	OperationKind       string             `json:",omitempty"`
+	OperationVariantID  string             `json:",omitempty"`
+	ObservedEffectScope RuntimeEffectScope `json:",omitempty"`
+	ReceiptHash         string             `json:",omitempty"`
+	EvidenceRef         string             `json:",omitempty"`
+	SourceRef           string             `json:",omitempty"`
+}
+
+func (p RuntimeCarryoverOwnerReceiptProof) Normalized() RuntimeCarryoverOwnerReceiptProof {
+	p.OriginRunID = common.RunID(strings.TrimSpace(string(p.OriginRunID)))
+	p.OwnerModuleID = strings.TrimSpace(p.OwnerModuleID)
+	p.OperationKind = CanonicalRuntimeBlockKind(p.OperationKind)
+	p.OperationVariantID = strings.TrimSpace(p.OperationVariantID)
+	p.ObservedEffectScope = NormalizeRuntimeEffectScope(p.ObservedEffectScope)
+	p.ReceiptHash = strings.TrimSpace(p.ReceiptHash)
+	p.EvidenceRef = strings.TrimSpace(p.EvidenceRef)
+	p.SourceRef = strings.TrimSpace(p.SourceRef)
+	return p
+}
+
+func (p RuntimeCarryoverOwnerReceiptProof) Clone() RuntimeCarryoverOwnerReceiptProof {
+	return p.Normalized()
+}
+
+func (p RuntimeCarryoverOwnerReceiptProof) Validate() error {
+	p = p.Normalized()
+	if p.OriginRunID == "" || p.OwnerModuleID == "" || p.OperationKind == "" ||
+		p.ObservedEffectScope == "" || p.ObservedEffectScope == RuntimeEffectUnknown ||
+		p.ReceiptHash == "" || p.EvidenceRef == "" || p.SourceRef == "" {
+		return fmt.Errorf("carryover owner receipt proof requires complete origin, owner, operation, effect, and receipt identity")
+	}
+	descriptor, found := RuntimeOperationDescriptorForKind(p.OperationKind)
+	if !found || strings.TrimSpace(descriptor.OwnerModuleID) != p.OwnerModuleID {
+		return fmt.Errorf("carryover owner receipt proof owner %q does not match operation kind %q", p.OwnerModuleID, p.OperationKind)
+	}
+	return nil
+}
+
+func CloneRuntimeCarryoverOwnerReceiptProof(value *RuntimeCarryoverOwnerReceiptProof) *RuntimeCarryoverOwnerReceiptProof {
+	if value == nil {
+		return nil
+	}
+	cloned := value.Clone()
+	return &cloned
+}
+
+// RuntimeCarryoverValidationInputReviewProof preserves an independent,
+// consistent ValidationInputReview committed in an earlier Run (or carried
+// forward transitively) so a reopened carried-over CWI can deterministically
+// reuse that review when its current input bytes and requirement hash match.
+type RuntimeCarryoverValidationInputReviewProof struct {
+	OriginRunID        common.RunID
+	DeclarationRef     string
+	ValidationRecipeID string
+	RequirementHash    string
+	SubjectHash        string
+	SourceManifestHash string
+	SourceDocumentHash string
+	Target             RuntimeOperationTargetAuthorization
+	Review             RuntimeValidationInputReview
+}
+
+func (p RuntimeCarryoverValidationInputReviewProof) Normalized() RuntimeCarryoverValidationInputReviewProof {
+	p.OriginRunID = common.RunID(strings.TrimSpace(string(p.OriginRunID)))
+	p.DeclarationRef = strings.TrimSpace(p.DeclarationRef)
+	p.ValidationRecipeID = strings.TrimSpace(p.ValidationRecipeID)
+	p.RequirementHash = strings.TrimSpace(p.RequirementHash)
+	p.SubjectHash = strings.TrimSpace(p.SubjectHash)
+	p.SourceManifestHash = strings.TrimSpace(p.SourceManifestHash)
+	p.SourceDocumentHash = strings.TrimSpace(p.SourceDocumentHash)
+	p.Target = p.Target.Normalized()
+	p.Review = p.Review.Clone()
+	return p
+}
+
+func (p RuntimeCarryoverValidationInputReviewProof) Clone() RuntimeCarryoverValidationInputReviewProof {
+	return p.Normalized()
+}
+
+func (p RuntimeCarryoverValidationInputReviewProof) Validate() error {
+	p = p.Normalized()
+	if p.OriginRunID == "" ||
+		p.DeclarationRef == "" ||
+		p.ValidationRecipeID == "" ||
+		p.RequirementHash == "" ||
+		p.SubjectHash == "" ||
+		p.SourceManifestHash == "" ||
+		p.SourceDocumentHash == "" {
+		return fmt.Errorf("carryover validation input review proof requires complete provenance identity")
+	}
+	if err := validateRuntimeSemanticProposalTarget(p.Target); err != nil {
+		return fmt.Errorf("carryover validation input review target: %w", err)
+	}
+	if p.Review.SubjectHash != p.SubjectHash {
+		return fmt.Errorf("carryover validation input review subject hash %q mismatches %q", p.Review.SubjectHash, p.SubjectHash)
+	}
+	if RuntimeValidationInputReviewConclusion(p.Review) != RuntimeValidationInputConsistent {
+		return fmt.Errorf("carryover validation input review proof requires consistent conclusion")
+	}
+	return nil
+}
+
+func CloneRuntimeCarryoverValidationInputReviewProof(value *RuntimeCarryoverValidationInputReviewProof) *RuntimeCarryoverValidationInputReviewProof {
+	if value == nil {
+		return nil
+	}
+	cloned := value.Clone()
+	return &cloned
+}
+
 // RuntimePredecessorCarryoverProof attests that a settled CWI on a restarted
 // Run was verified conflict-free against its immediate predecessor and checked
 // byte-for-byte against current owner state without inventing new evidence.
@@ -119,10 +236,12 @@ type RuntimePredecessorCarryoverProof struct {
 	PredecessorBindingHash      string
 	PredecessorAssessmentID     string
 	PredecessorEvidenceRefs     []string
-	ValidationSource            *RuntimeOperationExecutionContext  `json:",omitempty"`
-	ValidationSourceReceiptHash string                             `json:",omitempty"`
-	HistoricalAcceptance        *RuntimeHistoricalAcceptanceSource `json:",omitempty"`
-	ExpectedFileDigests         []RuntimeCarryoverFileDigest       `json:",omitempty"`
+	ValidationSource            *RuntimeOperationExecutionContext           `json:",omitempty"`
+	ValidationSourceReceiptHash string                                      `json:",omitempty"`
+	OwnerReceiptProof           *RuntimeCarryoverOwnerReceiptProof          `json:",omitempty"`
+	ValidationInputReview       *RuntimeCarryoverValidationInputReviewProof `json:",omitempty"`
+	HistoricalAcceptance        *RuntimeHistoricalAcceptanceSource          `json:",omitempty"`
+	ExpectedFileDigests         []RuntimeCarryoverFileDigest                `json:",omitempty"`
 	ReconciliationRequestID     string
 	ReconciliationBatchHash     string
 	FreshObservationRef         string
@@ -142,6 +261,12 @@ func (p RuntimePredecessorCarryoverProof) Normalized() RuntimePredecessorCarryov
 		p.ValidationSource = &source
 	}
 	p.ValidationSourceReceiptHash = strings.TrimSpace(p.ValidationSourceReceiptHash)
+	if p.OwnerReceiptProof != nil {
+		p.OwnerReceiptProof = CloneRuntimeCarryoverOwnerReceiptProof(p.OwnerReceiptProof)
+	}
+	if p.ValidationInputReview != nil {
+		p.ValidationInputReview = CloneRuntimeCarryoverValidationInputReviewProof(p.ValidationInputReview)
+	}
 	if p.HistoricalAcceptance != nil {
 		p.HistoricalAcceptance = cloneRuntimeHistoricalAcceptanceSource(p.HistoricalAcceptance)
 	}
@@ -158,6 +283,12 @@ func (p RuntimePredecessorCarryoverProof) Clone() RuntimePredecessorCarryoverPro
 	if p.ValidationSource != nil {
 		source := p.ValidationSource.Clone()
 		p.ValidationSource = &source
+	}
+	if p.OwnerReceiptProof != nil {
+		p.OwnerReceiptProof = CloneRuntimeCarryoverOwnerReceiptProof(p.OwnerReceiptProof)
+	}
+	if p.ValidationInputReview != nil {
+		p.ValidationInputReview = CloneRuntimeCarryoverValidationInputReviewProof(p.ValidationInputReview)
 	}
 	if p.HistoricalAcceptance != nil {
 		p.HistoricalAcceptance = cloneRuntimeHistoricalAcceptanceSource(p.HistoricalAcceptance)
@@ -187,6 +318,25 @@ func (p RuntimePredecessorCarryoverProof) Validate() error {
 		}
 		if err := ValidateRuntimeOperationExecutionContextScope(*p.ValidationSource); err != nil {
 			return fmt.Errorf("predecessor carryover validation source: %w", err)
+		}
+	}
+	if p.OwnerReceiptProof != nil {
+		if err := p.OwnerReceiptProof.Validate(); err != nil {
+			return fmt.Errorf("predecessor carryover owner receipt proof: %w", err)
+		}
+		if p.OwnerReceiptProof.OriginRunID != p.OriginRunID {
+			return fmt.Errorf("predecessor carryover owner receipt origin run %q differs from origin run %q", p.OwnerReceiptProof.OriginRunID, p.OriginRunID)
+		}
+		if len(p.ExpectedFileDigests) == 0 {
+			return fmt.Errorf("predecessor carryover owner receipt proof requires verified file digests")
+		}
+	}
+	if p.ValidationInputReview != nil {
+		if err := p.ValidationInputReview.Validate(); err != nil {
+			return fmt.Errorf("predecessor carryover validation input review proof: %w", err)
+		}
+		if p.HistoricalAcceptance != nil {
+			return fmt.Errorf("historical predecessor carryover cannot carry validation input review proof")
 		}
 	}
 	if p.HistoricalAcceptance != nil {
@@ -594,4 +744,260 @@ func validateRuntimeTerminalPredecessorCarryoverCoverage(source RuntimeStateReco
 		return fmt.Errorf("terminal carryover coverage %q binding mismatch", coverage.ID)
 	}
 	return nil
+}
+
+func runtimeCarryoverOwnerReceiptMatchesRule(proof RuntimeCarryoverOwnerReceiptProof, rule RuntimeLineageAssertionRule) bool {
+	proof = proof.Normalized()
+	return rule.Kind == RuntimeLineageTerminalOwnerReceipt &&
+		proof.OwnerModuleID == rule.OwnerModuleID &&
+		proof.ObservedEffectScope == rule.RequiredEffectScope &&
+		runtimeTerminalReceiptOperationMatches(rule, proof.OperationKind, proof.OperationVariantID)
+}
+
+func runtimeCarryoverOwnerReceiptMatchesAllRules(proof RuntimeCarryoverOwnerReceiptProof, rules []RuntimeLineageAssertionRule) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	for _, rule := range rules {
+		if !runtimeCarryoverOwnerReceiptMatchesRule(proof, rule) {
+			return false
+		}
+	}
+	return true
+}
+
+// ExtractRuntimeCarryoverOwnerReceiptProof extracts or transitively forwards
+// an exact owner-attested receipt proof from a settled predecessor CWI matching
+// every declared terminal_owner_operation_receipt rule.
+func ExtractRuntimeCarryoverOwnerReceiptProof(
+	source RuntimeStateRecord,
+	coverageID common.CoverageWorkItemID,
+	rules []RuntimeLineageAssertionRule,
+) (*RuntimeCarryoverOwnerReceiptProof, error) {
+	coverageID = common.CoverageWorkItemID(strings.TrimSpace(string(coverageID)))
+	if coverageID == "" || len(rules) == 0 {
+		return nil, fmt.Errorf("carryover owner receipt extraction requires coverage item and rules")
+	}
+	for _, rule := range rules {
+		if rule.Kind != RuntimeLineageTerminalOwnerReceipt || rule.Validate() != nil {
+			return nil, fmt.Errorf("carryover owner receipt extraction requires valid terminal_owner_operation_receipt rules")
+		}
+	}
+	var predRow RuntimeCoverageItemFact
+	matches := 0
+	for _, row := range source.Facts.Coverage {
+		if row.ID == coverageID {
+			predRow, matches = row, matches+1
+		}
+	}
+	settledPred := predRow.State == RuntimeCoverageItemStateSatisfied && predRow.CWIConvergenceState == RuntimeCWIConvergenceStateSettled
+	historicalHandoffPred := predRow.State == RuntimeCoverageItemStateOpen && predRow.CWIConvergenceState == RuntimeCWIConvergenceStateBound && predRow.HasHistoricalBehavior()
+	if matches != 1 || (!settledPred && !historicalHandoffPred) {
+		return nil, fmt.Errorf("predecessor coverage item %q is not uniquely satisfied/settled or completed historical handoff", coverageID)
+	}
+	// Case A: transitive multi-hop carryover forwarding.
+	if predRow.PredecessorCarryover != nil && predRow.PredecessorCarryover.Active {
+		if predRow.PredecessorCarryover.OwnerReceiptProof == nil {
+			return nil, fmt.Errorf("carried-over predecessor coverage item %q lacks owner receipt proof", coverageID)
+		}
+		if len(predRow.PredecessorCarryover.ExpectedFileDigests) == 0 {
+			return nil, fmt.Errorf("carried-over predecessor coverage item %q lacks verified file digests", coverageID)
+		}
+		if historicalHandoffPred && predRow.PredecessorCarryover.HistoricalAcceptance == nil {
+			return nil, fmt.Errorf("carried-over historical predecessor coverage item %q lacks historical acceptance source", coverageID)
+		}
+		proof := predRow.PredecessorCarryover.OwnerReceiptProof.Normalized()
+		if err := proof.Validate(); err != nil {
+			return nil, err
+		}
+		if proof.OriginRunID != predRow.PredecessorCarryover.OriginRunID {
+			return nil, fmt.Errorf("carried-over predecessor owner receipt origin %q mismatches carryover origin %q", proof.OriginRunID, predRow.PredecessorCarryover.OriginRunID)
+		}
+		if !runtimeCarryoverOwnerReceiptMatchesAllRules(proof, rules) {
+			return nil, fmt.Errorf("carried-over predecessor owner receipt for %q does not satisfy terminal receipt rules", coverageID)
+		}
+		return &proof, nil
+	}
+	// Case B: direct execution in predecessor Run.
+	if historicalHandoffPred && predRow.HistoricalBehavior == nil {
+		return nil, fmt.Errorf("predecessor historical coverage item %q lacks direct historical behavior completion", coverageID)
+	}
+	predBinding, found := runtimeTerminalCurrentCoverageBinding(source.Facts, predRow)
+	if !found {
+		return nil, fmt.Errorf("predecessor coverage item %q lacks current binding", coverageID)
+	}
+	requiredDispatchID := ""
+	if predRow.HistoricalBehavior != nil {
+		requiredDispatchID = strings.TrimSpace(predRow.HistoricalBehavior.DispatchID)
+		if requiredDispatchID == "" {
+			return nil, fmt.Errorf("predecessor historical coverage item %q lacks dispatch identity", coverageID)
+		}
+	}
+	sources := runtimeLineageSourcesFromRecord(source)
+	for _, dispatch := range source.CompletedDispatches {
+		if dispatch.State != RuntimeDispatchStateCommitted || dispatch.ImplementationWorkCommitment != nil {
+			continue
+		}
+		if requiredDispatchID != "" && dispatch.ID != requiredDispatchID {
+			continue
+		}
+		for _, operation := range runtimeCandidateAdmissionOperations(dispatch.Candidate) {
+			if !slices.Contains(operation.BindingRefs, predBinding.ID) {
+				continue
+			}
+			contract, found := RuntimeOperationContractForKind(operation.Kind)
+			if !found {
+				continue
+			}
+			variantID := ""
+			if len(contract.Variants) != 0 {
+				variant, err := MatchRuntimeOperationVariant(operation, contract)
+				if err != nil {
+					continue
+				}
+				variantID = variant.ID
+			}
+			descriptor, descFound := RuntimeOperationDescriptorForKind(operation.Kind)
+			if !descFound {
+				continue
+			}
+			fact, receipt, valid := runtimeLineageOperationFact(dispatch, operation, sources, true)
+			if !valid || !slices.Contains(fact.CoverageWorkItemIDs, coverageID) || !slices.Contains(fact.BindingRefs, predBinding.ID) ||
+				EvidenceRevisionAfter(fact.Revision, source.Facts.EvidenceRevision) {
+				continue
+			}
+			receiptHash := ""
+			for _, exec := range dispatch.OperationExecutions {
+				if exec.OperationID == operation.ID {
+					receiptHash = strings.TrimSpace(exec.OwnerReceiptHash)
+					break
+				}
+			}
+			if receiptHash == "" {
+				receiptHash = StableRuntimeOperationReceiptHash(receipt)
+			}
+			proof := (RuntimeCarryoverOwnerReceiptProof{
+				OriginRunID:         source.Facts.RunID,
+				OwnerModuleID:       descriptor.OwnerModuleID,
+				OperationKind:       operation.Kind,
+				OperationVariantID:  variantID,
+				ObservedEffectScope: receipt.ObservedEffectScope,
+				ReceiptHash:         receiptHash,
+				EvidenceRef:         string(fact.ID),
+				SourceRef:           fact.SourceRef,
+			}).Normalized()
+			if proof.Validate() == nil && runtimeCarryoverOwnerReceiptMatchesAllRules(proof, rules) {
+				return &proof, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("predecessor coverage item %q has no accepted owner receipt matching terminal receipt rules", coverageID)
+}
+
+// ExtractRuntimeCarryoverValidationInputReviewProof extracts or transitively
+// forwards the latest committed independent consistent ValidationInputReview
+// for coverageID matching declarationRef from a predecessor Run.
+func ExtractRuntimeCarryoverValidationInputReviewProof(
+	source RuntimeStateRecord,
+	coverageID common.CoverageWorkItemID,
+	declarationRef string,
+) (*RuntimeCarryoverValidationInputReviewProof, bool) {
+	coverageID = common.CoverageWorkItemID(strings.TrimSpace(string(coverageID)))
+	declarationRef = strings.TrimSpace(declarationRef)
+	if coverageID == "" || declarationRef == "" {
+		return nil, false
+	}
+	var predRow RuntimeCoverageItemFact
+	matches := 0
+	for _, row := range source.Facts.Coverage {
+		if row.ID == coverageID {
+			predRow, matches = row, matches+1
+		}
+	}
+	if matches != 1 {
+		return nil, false
+	}
+	extractFromSnapshot := func(snap RuntimeSemanticPlanningLedger) (*RuntimeCarryoverValidationInputReviewProof, bool) {
+		if snap.Manifest == nil || snap.Phase == RuntimeSemanticPlanningRequired || snap.Phase == RuntimeSemanticPlanningFailed {
+			return nil, false
+		}
+		compiledBatchIDs := make(map[string]struct{}, len(snap.CompiledProofBatches))
+		for _, compiled := range snap.CompiledProofBatches {
+			compiledBatchIDs[compiled.BatchID] = struct{}{}
+		}
+		for _, doc := range snap.BatchDocuments {
+			if _, isCompiled := compiledBatchIDs[doc.BatchID]; isCompiled {
+				continue
+			}
+			batch, batchFound := runtimeSemanticPlanningBatch(snap.Batches, doc.BatchID)
+			if !batchFound ||
+				batch.State == RuntimeSemanticPlanBatchPending ||
+				batch.State == RuntimeSemanticPlanBatchRequesting ||
+				batch.State == RuntimeSemanticPlanBatchFailed {
+				continue
+			}
+			docHash := StableRuntimeSemanticPlanDocumentHash(doc)
+			if batch.DocumentHash != docHash {
+				continue
+			}
+			for _, proposal := range doc.Proposals {
+				if proposal.CoverageWorkItemID != coverageID ||
+					proposal.DeclarationRef != declarationRef ||
+					proposal.ValidationInputReview == nil {
+					continue
+				}
+				if RuntimeValidationInputReviewConclusion(*proposal.ValidationInputReview) != RuntimeValidationInputConsistent {
+					continue
+				}
+				sourceBinding, bindingFound := RuntimeSemanticValidationInputReviewBinding(proposal, snap.Manifest.OwnerCatalogs)
+				if !bindingFound || sourceBinding.InputReview == nil ||
+					proposal.ValidationInputReview.SubjectHash != sourceBinding.InputReview.Hash ||
+					proposal.ValidationInputReview.ValidateAgainstBinding(sourceBinding) != nil {
+					continue
+				}
+				proof := (RuntimeCarryoverValidationInputReviewProof{
+					OriginRunID:        source.Facts.RunID,
+					DeclarationRef:     declarationRef,
+					ValidationRecipeID: proposal.ValidationRecipeID,
+					RequirementHash:    sourceBinding.RequirementHash,
+					SubjectHash:        sourceBinding.InputReview.Hash,
+					SourceManifestHash: snap.Manifest.Hash,
+					SourceDocumentHash: docHash,
+					Target:             proposal.Target.Normalized(),
+					Review:             proposal.ValidationInputReview.Clone(),
+				}).Normalized()
+				if proof.Validate() == nil {
+					return &proof, true
+				}
+			}
+		}
+		return nil, false
+	}
+	// Case A: active transitive multi-hop forwarding from predecessor carryover proof.
+	if predRow.PredecessorCarryover != nil && predRow.PredecessorCarryover.Active && predRow.PredecessorCarryover.ValidationInputReview != nil {
+		carried := predRow.PredecessorCarryover.ValidationInputReview.Normalized()
+		if carried.DeclarationRef == declarationRef && carried.Validate() == nil {
+			return &carried, true
+		}
+	}
+	// Case B: direct committed non-compiled review from predecessor semantic planning
+	// (active top-level ledger first, then retired history newest-to-oldest).
+	if proof, ok := extractFromSnapshot(source.SemanticPlanning); ok {
+		return proof, true
+	}
+	history := CollectRuntimeSemanticPlanningHistory(source.SemanticPlanning)
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		if proof, ok := extractFromSnapshot(history[idx].Snapshot); ok {
+			return proof, true
+		}
+	}
+	// Case C: inactive carryover fallback when predecessor reopened and re-validated
+	// via reused_carryover_review without producing a new direct LLM review.
+	if predRow.PredecessorCarryover != nil && !predRow.PredecessorCarryover.Active && predRow.PredecessorCarryover.ValidationInputReview != nil {
+		carried := predRow.PredecessorCarryover.ValidationInputReview.Normalized()
+		if carried.DeclarationRef == declarationRef && carried.Validate() == nil {
+			return &carried, true
+		}
+	}
+	return nil, false
 }

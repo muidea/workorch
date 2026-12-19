@@ -1155,4 +1155,271 @@ func TestRuntimeGitSnapshotClosureMainline(t *testing.T) {
 	t.Run("C2_persisted_supersede_and_exhausted_replacement_retires_adopts_heals_and_converges", func(t *testing.T) {
 		runClosureWithStaleCompletedLedger(t, "ws-git-snapshot-c2", true)
 	})
+
+	t.Run("D_carryover_owner_receipt_proof_multi_hop_zero_reopen", func(t *testing.T) {
+		const wsID = common.WorkspaceID("ws-git-snapshot-d")
+		ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+		hub := magicevent.NewHub(64)
+		t.Cleanup(func() { hub.Terminate(ctx) })
+
+		root := t.TempDir()
+		deliverable := filepath.Join(root, "deliverable")
+		internalDir := filepath.Join(root, "internal")
+		if err := os.MkdirAll(deliverable, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(internalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		bootstrap := runtimeGitSnapshotClosureBootstrap()
+		// Add ReopenDependencies from root cwi-1 -> cwi-2 on state_change, plus
+		// RuntimeLineageTerminalOwnerReceipt (referencing cwi-1) and
+		// RuntimeLineageTerminalResultIndex on cwi-2, mirroring software-dev.
+		var cwi1Scope, cwi1SourceID string
+		for i := range bootstrap.CoverageItems {
+			if bootstrap.CoverageItems[i].ID == "cwi-1" {
+				bootstrap.CoverageItems[i].SourceScope = "deliverable"
+				bootstrap.CoverageItems[i].SourceID = "cwi-1"
+				cwi1Scope = bootstrap.CoverageItems[i].SourceScope
+				cwi1SourceID = bootstrap.CoverageItems[i].SourceID
+				bootstrap.CoverageItems[i].ReopenDependencies = []runtimecontract.RuntimeCoverageReopenDependency{{
+					CoverageWorkItemID:   "cwi-2",
+					TriggerEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange},
+				}}
+			}
+		}
+		receiptRule := runtimecontract.RuntimeLineageAssertionRule{
+			Ref:                 "root-source-owner-receipt",
+			Kind:                runtimecontract.RuntimeLineageTerminalOwnerReceipt,
+			ConsumptionPoint:    runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+			TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+			ReceiptSourceScope:  cwi1Scope,
+			ReceiptSourceID:     cwi1SourceID,
+			OwnerModuleID:       runtimecontract.RuntimeModuleFile,
+			OperationKind:       runtimecontract.StepKindFileEdit,
+			RequiredEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+		}
+		indexRule := runtimecontract.RuntimeLineageAssertionRule{
+			Ref:                 "formal-result-index",
+			Kind:                runtimecontract.RuntimeLineageTerminalResultIndex,
+			ConsumptionPoint:    runtimecontract.RuntimeProofPhasePostTerminalDelivery,
+			TerminalContractRef: runtimecontract.RuntimeTerminalReceiptProofContract,
+		}
+		for i := range bootstrap.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements {
+			req := &bootstrap.Activation.ExecutionContract.ProfileContracts[0].EvidenceRequirements[i]
+			if req.ID == "cwi-2" {
+				req.LineageAssertions = append(req.LineageAssertions, indexRule, receiptRule)
+			}
+		}
+		for i := range bootstrap.DefinitionFocuses {
+			if slices.Contains(bootstrap.DefinitionFocuses[i].CoverageWorkItemIDs, common.CoverageWorkItemID("cwi-2")) {
+				bootstrap.DefinitionFocuses[i].LineageAssertions = append(bootstrap.DefinitionFocuses[i].LineageAssertions, indexRule, receiptRule)
+			}
+		}
+		bootstrap = runtimeTestBootstrapWithBindings(bootstrap)
+
+		runtimeTestPrepareNativeValidationThroughOwners(t, bootstrap, deliverable, func(preparation runtimecontract.RuntimeValidationProofPreparation) string {
+			var source strings.Builder
+			source.WriteString("package workorch_validation\nimport (\"testing\"; subject \"example.com/workorch-runtime-native-fixture\")\n")
+			for _, check := range preparation.CheckAttestations {
+				fmt.Fprintf(&source, "func %s(t *testing.T) { if subject.DeliveredValue() != 4 { t.Fatal(\"expected DeliveredValue() == 4\") } }\n", check.NativeCheckRef)
+			}
+			return source.String()
+		})
+		if err := os.WriteFile(filepath.Join(deliverable, "subject.go"), []byte("package fixture\nfunc DeliveredValue() int { return 2 }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		runs := filerepository.NewRunRepository(filepath.Join(root, "runs.json"))
+		workspaces := filerepository.NewWorkspaceRepository(filepath.Join(root, "workspaces.json"))
+		results := filerepository.NewResultRepository(filepath.Join(root, "results.json"))
+
+		const run1ID = common.RunID("run-001")
+		boot := bootstrap.Clone()
+		if err := runs.Create(ctx, &runmodel.Run{
+			ID: run1ID, WorkspaceID: wsID,
+			GoalID: boot.Definition.GoalID, DoDID: boot.Definition.DoDID,
+			DefinitionRevision: boot.Definition.Revision, StartupInputHash: boot.Definition.StartupInputHash,
+			Lineage:          runmodel.RunLineage{LineageState: runmodel.RunLineageStateActive},
+			RuntimeBootstrap: &boot, ReconciliationScope: runtimecontract.RuntimeCWIReconciliationScopeCurrentRun,
+			State: common.RunStateActive,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := workspaces.Create(ctx, runtimeWorkspaceForPersistedRunTest(t, ctx, runs, wsID, run1ID, deliverable, internalDir)); err != nil {
+			t.Fatal(err)
+		}
+
+		biz := startRealFileShellGitHarnessWithRunBackground(t, ctx, hub, root, runs, workspaces, results)
+		termObs := magicevent.NewSimpleObserver(ModuleID, hub)
+		if err := termObs.Subscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination, biz.handleRuntimeTerminationRequest); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { termObs.Unsubscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination) })
+
+		llmObs := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		if err := llmObs.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+				resp, err := runtimeGitSnapshotClosureSemanticResult(command)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				result.Set(resp, nil)
+				return
+			}
+			if command.Decision.State == runtimecontract.ConvergenceStateNeedStateChange &&
+				len(command.Decision.Focus.CoverageWorkItemIDs) == 1 &&
+				command.Decision.Focus.CoverageWorkItemIDs[0] == "cwi-git" {
+				result.Set(buildGitWriteCandidateFromContext(t, command, false), nil)
+				return
+			}
+			result.Set(scriptedCarryoverCandidateResponse(t, command), nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { llmObs.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+		driveAndSettle := func(runID common.RunID) {
+			t.Helper()
+			driveRes, err := biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: runID})
+			if err != nil || driveRes.State != runtimecontract.ConvergenceStateComplete {
+				loaded, _ := biz.loadRuntime(ctx, wsID, runID)
+				t.Fatalf("%s driveRuntime = (state=%s, err=%v) terminal=%+v failure=%+v carryover=%+v",
+					runID, driveRes.State, err, loaded.Decision.Terminal, loaded.Facts.Failure, loaded.PredecessorCarryover)
+			}
+			loaded, err := biz.loadRuntime(ctx, wsID, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := biz.deliverRuntimeTerminal(ctx, loaded); err != nil {
+				t.Fatalf("deliver %s terminal: %v", runID, err)
+			}
+			sealed, err := biz.loadRuntime(ctx, wsID, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sealed.TerminalMaterialSeal == nil || len(sealed.DeliveryAcknowledgements) != 3 {
+				t.Fatalf("%s expected seal + 3 ACKs, got seal=%v acks=%d", runID, sealed.TerminalMaterialSeal != nil, len(sealed.DeliveryAcknowledgements))
+			}
+		}
+
+		restartToSuccessor := func(predRunID common.RunID, reqID string) common.RunID {
+			t.Helper()
+			restartBoot := bootstrap.Clone()
+			restartCmd := runevents.WorkspaceExecutionIntentCommand{
+				WorkspaceID:        wsID,
+				RequestID:          reqID,
+				Kind:               runtimecontract.RuntimeExecutionIntentRestart,
+				GoalID:             restartBoot.Definition.GoalID,
+				DoDID:              restartBoot.Definition.DoDID,
+				DefinitionRevision: restartBoot.Definition.Revision,
+				StartupInputHash:   restartBoot.Definition.StartupInputHash,
+				Bootstrap:          &restartBoot,
+			}
+			resp := hub.Send(magicevent.NewEventWithContext(
+				runevents.TopicRunCommandWorkspaceExecutionIntent,
+				workspacemodule.ModuleID,
+				runevents.CommandDestination,
+				magicevent.NewHeader(),
+				ctx,
+				restartCmd,
+			))
+			if resp == nil || resp.Error() != nil {
+				t.Fatalf("restart %s err = %v", reqID, resp)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			var succID common.RunID
+			for {
+				stored, err := runs.GetByWorkspaceID(ctx, wsID, predRunID)
+				if err == nil && stored.ReplacementIntent != nil &&
+					stored.ReplacementIntent.State == runmodel.ReplacementIntentCompleted &&
+					stored.Lineage.SuccessorRunID != "" {
+					succID = stored.Lineage.SuccessorRunID
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("timed out waiting for %s replacement: %+v err=%v", predRunID, stored, err)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			succ, err := runs.GetByWorkspaceID(ctx, wsID, succID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if succ.State == common.RunStatePending {
+				replayResp := hub.Send(magicevent.NewEventWithContext(
+					runevents.TopicRunCommandWorkspaceExecutionIntent,
+					workspacemodule.ModuleID,
+					runevents.CommandDestination,
+					magicevent.NewHeader(),
+					ctx,
+					restartCmd,
+				))
+				if replayResp == nil || replayResp.Error() != nil {
+					t.Fatalf("activate successor %s err = %v", succID, replayResp)
+				}
+			}
+			return succID
+		}
+
+		// Run 1 establishes original cwi-1 owner receipt, cwi-2 validation, and git snapshot.
+		driveAndSettle(run1ID)
+
+		// Run 2 carries over cwi-1 with OwnerReceiptProof (0 reopens, 0 edits on cwi-1).
+		// Write an unrelated file so cwi-git has a pending target while subject.go stays intact.
+		if err := os.WriteFile(filepath.Join(deliverable, "release_note_run2.txt"), []byte("run 2 release note\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run2ID := restartToSuccessor(run1ID, "restart-d-run-2")
+		driveAndSettle(run2ID)
+		agg2, err := biz.loadRuntime(ctx, wsID, run2ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agg2.PredecessorCarryover == nil || !slices.Contains(agg2.PredecessorCarryover.AdmittedCoverageWorkItemIDs, common.CoverageWorkItemID("cwi-1")) {
+			t.Fatalf("Run 2 must carry over cwi-1, got %+v", agg2.PredecessorCarryover)
+		}
+		var cwi1Run2 *runtimecontract.RuntimeCoverageItemFact
+		for i := range agg2.Facts.Coverage {
+			if agg2.Facts.Coverage[i].ID == "cwi-1" {
+				cwi1Run2 = &agg2.Facts.Coverage[i]
+			}
+			if len(agg2.Facts.Coverage[i].ReopenLineage) != 0 {
+				t.Fatalf("Run 2 must have zero reopens when cwi-1 is carried over, got %s: %+v", agg2.Facts.Coverage[i].ID, agg2.Facts.Coverage[i].ReopenLineage)
+			}
+		}
+		if cwi1Run2 == nil || cwi1Run2.PredecessorCarryover == nil || !cwi1Run2.PredecessorCarryover.Active ||
+			cwi1Run2.PredecessorCarryover.OwnerReceiptProof == nil ||
+			cwi1Run2.PredecessorCarryover.OwnerReceiptProof.OriginRunID != run1ID {
+			t.Fatalf("Run 2 cwi-1 missing active OwnerReceiptProof from %s: %+v", run1ID, cwi1Run2)
+		}
+
+		// Run 3 verifies multi-hop OwnerReceiptProof forwarding through Run 2 with zero reopens.
+		if err := os.WriteFile(filepath.Join(deliverable, "release_note_run3.txt"), []byte("run 3 release note\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run3ID := restartToSuccessor(run2ID, "restart-d-run-3")
+		driveAndSettle(run3ID)
+		agg3, err := biz.loadRuntime(ctx, wsID, run3ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cwi1Run3 *runtimecontract.RuntimeCoverageItemFact
+		for i := range agg3.Facts.Coverage {
+			if agg3.Facts.Coverage[i].ID == "cwi-1" {
+				cwi1Run3 = &agg3.Facts.Coverage[i]
+			}
+			if len(agg3.Facts.Coverage[i].ReopenLineage) != 0 {
+				t.Fatalf("Run 3 must have zero reopens on multi-hop carryover, got %s: %+v", agg3.Facts.Coverage[i].ID, agg3.Facts.Coverage[i].ReopenLineage)
+			}
+		}
+		if cwi1Run3 == nil || cwi1Run3.PredecessorCarryover == nil || !cwi1Run3.PredecessorCarryover.Active ||
+			cwi1Run3.PredecessorCarryover.OwnerReceiptProof == nil ||
+			cwi1Run3.PredecessorCarryover.OwnerReceiptProof.OriginRunID != run1ID {
+			t.Fatalf("Run 3 cwi-1 missing transitively forwarded OwnerReceiptProof from %s: %+v", run1ID, cwi1Run3)
+		}
+	})
 }

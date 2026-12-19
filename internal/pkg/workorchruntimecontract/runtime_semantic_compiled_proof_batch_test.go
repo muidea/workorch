@@ -943,3 +943,398 @@ func TestCompileRuntimeSingletonProofBatchReusesCommittedValidationTarget(t *tes
 		t.Fatal("reused target across ValidationProofRequirement / RequirementHash change")
 	}
 }
+
+func TestCompileRuntimeSingletonProofBatchWithCarryoverReviewReuseAndRejectsDrift(t *testing.T) {
+	manifest1, orderDoc1, binding1, review1 := reusedReviewSingletonManifestFixture(t, "package checks\nfunc TestOK(t *testing.T) {}\n")
+	cwi := manifest1.CoverageItems[0].ID
+	batch1 := compiledProofBatchForManifest(manifest1, cwi)
+	batch1.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(orderDoc1)
+	variant1, ok := compileRuntimeSingletonVariantID(manifest1.OwnerCatalogs[0], RuntimeBlockKindManagedValidationSession)
+	if !ok {
+		t.Fatal("missing singleton variant")
+	}
+	doc1 := RuntimeSemanticPlanDocument{
+		SchemaVersion:            RuntimeSemanticPlanDocumentSchemaCurrent,
+		ManifestHash:             manifest1.Hash,
+		DefinitionSeedHash:       manifest1.DefinitionSeedHash,
+		PlanStep:                 RuntimeSemanticPlanStepProofBatch,
+		BatchID:                  batch1.BatchID,
+		BatchSequence:            batch1.Sequence,
+		BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{cwi},
+		Proposals: []RuntimeSemanticProofProposal{{
+			CoverageWorkItemID:    cwi,
+			OwnerModuleID:         RuntimeModuleShell,
+			OperationKind:         RuntimeBlockKindManagedValidationSession,
+			OperationVariantID:    variant1,
+			Target:                RuntimeOperationTargetAuthorization{Policy: RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"main.go"}},
+			RequiredEvidenceKinds: []string{EvidenceKindValidation},
+			RequiredEffectScopes:  []RuntimeEffectScope{RuntimeEffectEphemeralSession},
+			ValidationRecipeID:    manifest1.OwnerCatalogs[0].ValidationSurfaces[0].ID,
+			DeclarationRef:        RuntimeSemanticCurrentDeclarationRef(manifest1.ProofObligations[0]),
+			ValidationInputReview: &review1,
+		}},
+	}.Normalized()
+	if err := doc1.ValidateAgainstManifest(manifest1); err != nil {
+		t.Fatalf("source doc1 invalid: %v", err)
+	}
+	batch1.DocumentHash = StableRuntimeSemanticPlanDocumentHash(doc1)
+	batch1.State = RuntimeSemanticPlanBatchFeasibilityPending
+	batch1.Hash = StableRuntimeSemanticPlanBatchHash(batch1)
+
+	predSource := RuntimeStateRecord{
+		Facts: RuntimeFacts{
+			RunID: "run-origin-1",
+			Coverage: []RuntimeCoverageItemFact{{
+				ID:                  cwi,
+				State:               RuntimeCoverageItemStateSatisfied,
+				CWIConvergenceState: RuntimeCWIConvergenceStateSettled,
+			}},
+		},
+		SemanticPlanning: RuntimeSemanticPlanningLedger{
+			SchemaVersion:      RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:              RuntimeSemanticPlanningSealed,
+			DefinitionSeedHash: manifest1.DefinitionSeedHash,
+			Manifest:           &manifest1,
+			Batches:            []RuntimeSemanticPlanBatch{batch1},
+			BatchDocuments:     []RuntimeSemanticPlanDocument{doc1},
+			History: []RuntimeSemanticPlanningGeneration{{
+				RetiredAtStateRevision: 10,
+				Reason:                 RuntimeSemanticPlanningRetirementCatalogRefresh,
+				Snapshot: RuntimeSemanticPlanningLedger{
+					SchemaVersion:      RuntimeSemanticPlanningLedgerSchemaCurrent,
+					Phase:              RuntimeSemanticPlanningSealed,
+					DefinitionSeedHash: manifest1.DefinitionSeedHash,
+					Manifest:           &manifest1,
+					Batches:            []RuntimeSemanticPlanBatch{batch1},
+					BatchDocuments:     []RuntimeSemanticPlanDocument{doc1},
+				},
+			}},
+		},
+	}
+	extracted, ok := ExtractRuntimeCarryoverValidationInputReviewProof(predSource, cwi, manifest1.ProofObligations[0].DeclarationRef)
+	if !ok || extracted == nil {
+		t.Fatal("expected ExtractRuntimeCarryoverValidationInputReviewProof to extract consistent review")
+	}
+	if extracted.OriginRunID != "run-origin-1" || extracted.SubjectHash != binding1.InputReview.Hash || extracted.RequirementHash != binding1.RequirementHash {
+		t.Fatalf("unexpected extracted carryover review proof: %+v", extracted)
+	}
+	if RuntimeValidationInputReviewConclusion(review1) != RuntimeValidationInputConsistent {
+		t.Fatal("fixture review must be consistent")
+	}
+
+	// Build a reopened carried-over CWI row (Active == false!) in Run 2 with NO local SemanticPlanning history.
+	coverage := []RuntimeCoverageItemFact{{
+		ID:                  cwi,
+		State:               RuntimeCoverageItemStateOpen,
+		CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+		PredecessorCarryover: &RuntimePredecessorCarryoverProof{
+			PredecessorRunID:         "run-origin-1",
+			OriginRunID:              "run-origin-1",
+			PredecessorStateRevision: 10,
+			PredecessorBindingID:     "pred-binding",
+			PredecessorBindingHash:   "pred-hash",
+			ValidationInputReview:    extracted,
+			ReconciliationRequestID:  "req-co-1",
+			ReconciliationBatchHash:  "batch-co-1",
+			FreshObservationRef:      "obs-co-1",
+			VerifiedAtStateRevision:  2,
+			Active:                   false,
+		},
+	}}
+
+	manifest2 := manifest1.Clone()
+	manifest2.OwnerCatalogs[0].ObservedRevision = "shell-rev-run-2"
+	manifest2.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(manifest2.OwnerCatalogs[0])
+	manifest2.Hash = StableRuntimeSemanticPlanManifestHash(manifest2)
+	batch2 := compiledProofBatchForManifest(manifest2, cwi)
+	doc2, compiled2, compiledOK := CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(manifest2, batch2, nil, coverage)
+	if !compiledOK || compiled2 == nil {
+		t.Fatal("expected reopened carried-over CWI with identical input bytes to reuse carryover ValidationInputReview")
+	}
+	if compiled2.Rule != RuntimeSemanticCompiledProofBatchRuleSingletonUniqueDirectValidationSurfaceReusedCarryoverReview ||
+		compiled2.ReusedCarryoverOriginRunID != "run-origin-1" ||
+		compiled2.ReusedInputReviewSubjectHash != binding1.InputReview.Hash {
+		t.Fatalf("unexpected compiled carryover proof batch metadata: %+v", compiled2)
+	}
+	if err := compiled2.ValidateWithHistory(&manifest2, &batch2, &doc2, nil); err != nil {
+		t.Fatalf("compiled2.ValidateWithHistory: %v", err)
+	}
+	ledger := RuntimeSemanticPlanningLedger{
+		SchemaVersion:        RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:                RuntimeSemanticPlanningProofBatchDocumentAccepted,
+		DefinitionSeedHash:   manifest2.DefinitionSeedHash,
+		Manifest:             &manifest2,
+		Batches:              []RuntimeSemanticPlanBatch{batch2},
+		BatchDocuments:       []RuntimeSemanticPlanDocument{doc2},
+		CompiledProofBatches: []RuntimeSemanticCompiledProofBatch{*compiled2},
+	}
+	if err := ValidateRuntimeSemanticCarryoverProofBatchProvenance(ledger, coverage); err != nil {
+		t.Fatalf("ValidateRuntimeSemanticCarryoverProofBatchProvenance: %v", err)
+	}
+
+	// Negative 1: 1-byte change in input_test.go (SubjectHash mismatch) must reject reuse.
+	driftedManifest, _, _, _ := reusedReviewSingletonManifestFixture(t, "package checks\nfunc TestOK(t *testing.T) { /* 1 byte drift */ }\n")
+	driftedManifest.Hash = StableRuntimeSemanticPlanManifestHash(driftedManifest)
+	if _, _, ok := CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(driftedManifest, compiledProofBatchForManifest(driftedManifest, driftedManifest.CoverageItems[0].ID), nil, coverage); ok {
+		t.Fatal("expected 1-byte input drift to reject carryover ValidationInputReview reuse")
+	}
+
+	// Negative 2: removing carryover review from coverage fails provenance validation.
+	noReviewCoverage := []RuntimeCoverageItemFact{coverage[0]}
+	noReviewCoverage[0].PredecessorCarryover = nil
+	if err := ValidateRuntimeSemanticCarryoverProofBatchProvenance(ledger, noReviewCoverage); err == nil {
+		t.Fatal("expected ValidateRuntimeSemanticCarryoverProofBatchProvenance to reject missing carryover review")
+	}
+
+	// Negative 3: forged ReusedCarryoverOriginRunID fails carryover provenance validation.
+	tampered := *compiled2
+	tampered.ReusedCarryoverOriginRunID = "forged-origin"
+	tamperedLedger := ledger.Clone()
+	tamperedLedger.CompiledProofBatches = []RuntimeSemanticCompiledProofBatch{tampered}
+	if err := ValidateRuntimeSemanticCarryoverProofBatchProvenance(tamperedLedger, coverage); err == nil {
+		t.Fatal("expected ValidateRuntimeSemanticCarryoverProofBatchProvenance to reject forged ReusedCarryoverOriginRunID")
+	}
+
+	// Negative 4: non-consistent review is never extracted.
+	badReviewSource := predSource.Clone()
+	badReviewSource.SemanticPlanning.BatchDocuments[0].Proposals[0].ValidationInputReview.Checks[0].Conclusion = RuntimeValidationInputConflict
+	badActiveBatch := badReviewSource.SemanticPlanning.Batches[0]
+	badActiveBatch.DocumentHash = StableRuntimeSemanticPlanDocumentHash(badReviewSource.SemanticPlanning.BatchDocuments[0])
+	badReviewSource.SemanticPlanning.Batches[0] = badActiveBatch
+	badReviewSource.SemanticPlanning.History[0].Snapshot.BatchDocuments[0].Proposals[0].ValidationInputReview.Checks[0].Conclusion = RuntimeValidationInputConflict
+	badBatch := badReviewSource.SemanticPlanning.History[0].Snapshot.Batches[0]
+	badBatch.DocumentHash = StableRuntimeSemanticPlanDocumentHash(badReviewSource.SemanticPlanning.History[0].Snapshot.BatchDocuments[0])
+	badReviewSource.SemanticPlanning.History[0].Snapshot.Batches[0] = badBatch
+	if _, ok := ExtractRuntimeCarryoverValidationInputReviewProof(badReviewSource, cwi, manifest1.ProofObligations[0].DeclarationRef); ok {
+		t.Fatal("expected ExtractRuntimeCarryoverValidationInputReviewProof to reject non-consistent review")
+	}
+}
+
+func TestExtractRuntimeCarryoverValidationInputReviewProofActiveLedgerAndMultiHop(t *testing.T) {
+	inputSrc1 := "package checks\nfunc TestOK(t *testing.T) {}\n"
+	manifest1, orderDoc1, binding1, review1 := reusedReviewSingletonManifestFixture(t, inputSrc1)
+	cwi := manifest1.CoverageItems[0].ID
+	declRef := manifest1.ProofObligations[0].DeclarationRef
+
+	makeBatchAndDoc := func(m RuntimeSemanticPlanManifest, orderDoc RuntimeSemanticPlanDocument, rev RuntimeValidationInputReview) (RuntimeSemanticPlanBatch, RuntimeSemanticPlanDocument) {
+		batch := compiledProofBatchForManifest(m, cwi)
+		batch.CoverageOrderHash = StableRuntimeSemanticPlanCoverageOrderHash(orderDoc)
+		variantID, ok := compileRuntimeSingletonVariantID(m.OwnerCatalogs[0], RuntimeBlockKindManagedValidationSession)
+		if !ok {
+			t.Fatal("missing singleton variant")
+		}
+		doc := RuntimeSemanticPlanDocument{
+			SchemaVersion:            RuntimeSemanticPlanDocumentSchemaCurrent,
+			ManifestHash:             m.Hash,
+			DefinitionSeedHash:       m.DefinitionSeedHash,
+			PlanStep:                 RuntimeSemanticPlanStepProofBatch,
+			BatchID:                  batch.BatchID,
+			BatchSequence:            batch.Sequence,
+			BatchCoverageWorkItemIDs: []common.CoverageWorkItemID{cwi},
+			Proposals: []RuntimeSemanticProofProposal{{
+				CoverageWorkItemID:    cwi,
+				OwnerModuleID:         RuntimeModuleShell,
+				OperationKind:         RuntimeBlockKindManagedValidationSession,
+				OperationVariantID:    variantID,
+				Target:                RuntimeOperationTargetAuthorization{Policy: RuntimeOperationTargetPolicyExactTarget, ExactTargetRefs: []string{"main.go"}},
+				RequiredEvidenceKinds: []string{EvidenceKindValidation},
+				RequiredEffectScopes:  []RuntimeEffectScope{RuntimeEffectEphemeralSession},
+				ValidationRecipeID:    m.OwnerCatalogs[0].ValidationSurfaces[0].ID,
+				DeclarationRef:        RuntimeSemanticCurrentDeclarationRef(m.ProofObligations[0]),
+				ValidationInputReview: &rev,
+			}},
+		}.Normalized()
+		if err := doc.ValidateAgainstManifest(m); err != nil {
+			t.Fatalf("doc.ValidateAgainstManifest: %v", err)
+		}
+		batch.DocumentHash = StableRuntimeSemanticPlanDocumentHash(doc)
+		batch.State = RuntimeSemanticPlanBatchFeasibilityPending
+		batch.Hash = StableRuntimeSemanticPlanBatchHash(batch)
+		return batch, doc
+	}
+
+	batch1, doc1 := makeBatchAndDoc(manifest1, orderDoc1, review1)
+
+	// Case 1: Active top-level ledger ONLY (History == nil) extracts the review.
+	activeOnly := RuntimeStateRecord{
+		Facts: RuntimeFacts{
+			RunID: "run-1",
+			Coverage: []RuntimeCoverageItemFact{{
+				ID:                  cwi,
+				State:               RuntimeCoverageItemStateSatisfied,
+				CWIConvergenceState: RuntimeCWIConvergenceStateSettled,
+			}},
+		},
+		SemanticPlanning: RuntimeSemanticPlanningLedger{
+			SchemaVersion:      RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:              RuntimeSemanticPlanningSealed,
+			DefinitionSeedHash: manifest1.DefinitionSeedHash,
+			Manifest:           &manifest1,
+			Batches:            []RuntimeSemanticPlanBatch{batch1},
+			BatchDocuments:     []RuntimeSemanticPlanDocument{doc1},
+		},
+	}
+	extracted1, ok := ExtractRuntimeCarryoverValidationInputReviewProof(activeOnly, cwi, declRef)
+	if !ok || extracted1 == nil || extracted1.OriginRunID != "run-1" || extracted1.SubjectHash != binding1.InputReview.Hash {
+		t.Fatalf("Case 1 active-only extraction = (%+v, %t), want OriginRunID=run-1 SubjectHash=%s", extracted1, ok, binding1.InputReview.Hash)
+	}
+
+	// Case 2: Active top-level ledger overrides stale History[0].
+	inputSrc2 := "package checks\nfunc TestOK(t *testing.T) { /* v2 */ }\n"
+	manifest2, orderDoc2, binding2, review2 := reusedReviewSingletonManifestFixture(t, inputSrc2)
+	batch2, doc2 := makeBatchAndDoc(manifest2, orderDoc2, review2)
+	if binding1.InputReview.Hash == binding2.InputReview.Hash {
+		t.Fatal("fixture must produce distinct SubjectHash values")
+	}
+	activeOverridesHistory := RuntimeStateRecord{
+		Facts: RuntimeFacts{
+			RunID: "run-2",
+			Coverage: []RuntimeCoverageItemFact{{
+				ID:                  cwi,
+				State:               RuntimeCoverageItemStateSatisfied,
+				CWIConvergenceState: RuntimeCWIConvergenceStateSettled,
+			}},
+		},
+		SemanticPlanning: RuntimeSemanticPlanningLedger{
+			SchemaVersion:      RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:              RuntimeSemanticPlanningSealed,
+			DefinitionSeedHash: manifest2.DefinitionSeedHash,
+			Manifest:           &manifest2,
+			Batches:            []RuntimeSemanticPlanBatch{batch2},
+			BatchDocuments:     []RuntimeSemanticPlanDocument{doc2},
+			History: []RuntimeSemanticPlanningGeneration{{
+				RetiredAtStateRevision: 10,
+				Reason:                 RuntimeSemanticPlanningRetirementCatalogRefresh,
+				Snapshot: RuntimeSemanticPlanningLedger{
+					SchemaVersion:      RuntimeSemanticPlanningLedgerSchemaCurrent,
+					Phase:              RuntimeSemanticPlanningSealed,
+					DefinitionSeedHash: manifest1.DefinitionSeedHash,
+					Manifest:           &manifest1,
+					Batches:            []RuntimeSemanticPlanBatch{batch1},
+					BatchDocuments:     []RuntimeSemanticPlanDocument{doc1},
+				},
+			}},
+		},
+	}
+	extracted2, ok := ExtractRuntimeCarryoverValidationInputReviewProof(activeOverridesHistory, cwi, declRef)
+	if !ok || extracted2 == nil || extracted2.OriginRunID != "run-2" || extracted2.SubjectHash != binding2.InputReview.Hash {
+		t.Fatalf("Case 2 active-overrides-history extraction = (%+v, %t), want OriginRunID=run-2 SubjectHash=%s", extracted2, ok, binding2.InputReview.Hash)
+	}
+
+	// Case 3: 3-hop reopen + new direct LLM review in run-2 (Active == false on carried R1).
+	run2WithNewReview := activeOverridesHistory.Clone()
+	run2WithNewReview.SemanticPlanning.History = nil
+	run2WithNewReview.Facts.Coverage[0].PredecessorCarryover = &RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-1",
+		OriginRunID:              "run-1",
+		PredecessorStateRevision: 10,
+		PredecessorBindingID:     "pred-binding-1",
+		PredecessorBindingHash:   "pred-hash-1",
+		ValidationInputReview:    extracted1,
+		ReconciliationRequestID:  "req-co-1",
+		ReconciliationBatchHash:  "batch-co-1",
+		FreshObservationRef:      "obs-co-1",
+		VerifiedAtStateRevision:  2,
+		Active:                   false,
+	}
+	extracted3, ok := ExtractRuntimeCarryoverValidationInputReviewProof(run2WithNewReview, cwi, declRef)
+	if !ok || extracted3 == nil || extracted3.OriginRunID != "run-2" || extracted3.SubjectHash != binding2.InputReview.Hash {
+		t.Fatalf("Case 3 reopen+new-review extraction = (%+v, %t), want R2 (OriginRunID=run-2, SubjectHash=%s)", extracted3, ok, binding2.InputReview.Hash)
+	}
+
+	// Case 4: 3-hop reopen + reused_carryover_review in run-2 (Active == false, only compiled batch in run-2).
+	manifestRun2 := manifest1.Clone()
+	manifestRun2.OwnerCatalogs[0].ObservedRevision = "shell-rev-run-2"
+	manifestRun2.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(manifestRun2.OwnerCatalogs[0])
+	manifestRun2.Hash = StableRuntimeSemanticPlanManifestHash(manifestRun2)
+	batchRun2 := compiledProofBatchForManifest(manifestRun2, cwi)
+	run2CarryoverCoverage := []RuntimeCoverageItemFact{{
+		ID:                  cwi,
+		State:               RuntimeCoverageItemStateOpen,
+		CWIConvergenceState: RuntimeCWIConvergenceStateReopened,
+		PredecessorCarryover: &RuntimePredecessorCarryoverProof{
+			PredecessorRunID:         "run-1",
+			OriginRunID:              "run-1",
+			PredecessorStateRevision: 10,
+			PredecessorBindingID:     "pred-binding-1",
+			PredecessorBindingHash:   "pred-hash-1",
+			ValidationInputReview:    extracted1,
+			ReconciliationRequestID:  "req-co-1",
+			ReconciliationBatchHash:  "batch-co-1",
+			FreshObservationRef:      "obs-co-1",
+			VerifiedAtStateRevision:  2,
+			Active:                   false,
+		},
+	}}
+	docRun2, compiledRun2, ok := CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(manifestRun2, batchRun2, nil, run2CarryoverCoverage)
+	if !ok || compiledRun2 == nil {
+		t.Fatal("Case 4 expected run-2 to reuse R1 via reused_carryover_review")
+	}
+	run2CompiledSource := RuntimeStateRecord{
+		Facts: RuntimeFacts{
+			RunID: "run-2",
+			Coverage: []RuntimeCoverageItemFact{{
+				ID:                   cwi,
+				State:                RuntimeCoverageItemStateSatisfied,
+				CWIConvergenceState:  RuntimeCWIConvergenceStateSettled,
+				PredecessorCarryover: run2CarryoverCoverage[0].PredecessorCarryover,
+			}},
+		},
+		SemanticPlanning: RuntimeSemanticPlanningLedger{
+			SchemaVersion:        RuntimeSemanticPlanningLedgerSchemaCurrent,
+			Phase:                RuntimeSemanticPlanningSealed,
+			DefinitionSeedHash:   manifestRun2.DefinitionSeedHash,
+			Manifest:             &manifestRun2,
+			Batches:              []RuntimeSemanticPlanBatch{batchRun2},
+			BatchDocuments:       []RuntimeSemanticPlanDocument{docRun2},
+			CompiledProofBatches: []RuntimeSemanticCompiledProofBatch{*compiledRun2},
+		},
+	}
+	extracted4, ok := ExtractRuntimeCarryoverValidationInputReviewProof(run2CompiledSource, cwi, declRef)
+	if !ok || extracted4 == nil || extracted4.OriginRunID != "run-1" || extracted4.SubjectHash != binding1.InputReview.Hash {
+		t.Fatalf("Case 4 reopen+reused_carryover_review extraction = (%+v, %t), want R1 (OriginRunID=run-1)", extracted4, ok)
+	}
+	run3Proof := &RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-2",
+		OriginRunID:              "run-2",
+		PredecessorStateRevision: 20,
+		PredecessorBindingID:     "pred-binding-2",
+		PredecessorBindingHash:   "pred-hash-2",
+		ValidationInputReview:    extracted4,
+		ReconciliationRequestID:  "req-co-2",
+		ReconciliationBatchHash:  "batch-co-2",
+		FreshObservationRef:      "obs-co-2",
+		VerifiedAtStateRevision:  2,
+		Active:                   false,
+	}
+	if err := run3Proof.Validate(); err != nil {
+		t.Fatalf("Case 4 run-3 carryover proof with independent review OriginRunID must validate: %v", err)
+	}
+	run3Coverage := []RuntimeCoverageItemFact{{
+		ID:                   cwi,
+		State:                RuntimeCoverageItemStateOpen,
+		CWIConvergenceState:  RuntimeCWIConvergenceStateReopened,
+		PredecessorCarryover: run3Proof,
+	}}
+	manifestRun3 := manifest1.Clone()
+	manifestRun3.OwnerCatalogs[0].ObservedRevision = "shell-rev-run-3"
+	manifestRun3.OwnerCatalogs[0].SnapshotID = StableRuntimeOperationAdmissibilitySnapshotID(manifestRun3.OwnerCatalogs[0])
+	manifestRun3.Hash = StableRuntimeSemanticPlanManifestHash(manifestRun3)
+	batchRun3 := compiledProofBatchForManifest(manifestRun3, cwi)
+	docRun3, compiledRun3, ok := CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(manifestRun3, batchRun3, nil, run3Coverage)
+	if !ok || compiledRun3 == nil || compiledRun3.ReusedCarryoverOriginRunID != "run-1" {
+		t.Fatalf("Case 4 expected run-3 to compile reused_carryover_review with origin run-1, got ok=%t compiled=%+v", ok, compiledRun3)
+	}
+	run3Ledger := RuntimeSemanticPlanningLedger{
+		SchemaVersion:        RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:                RuntimeSemanticPlanningProofBatchDocumentAccepted,
+		DefinitionSeedHash:   manifestRun3.DefinitionSeedHash,
+		Manifest:             &manifestRun3,
+		Batches:              []RuntimeSemanticPlanBatch{batchRun3},
+		BatchDocuments:       []RuntimeSemanticPlanDocument{docRun3},
+		CompiledProofBatches: []RuntimeSemanticCompiledProofBatch{*compiledRun3},
+	}
+	if err := ValidateRuntimeSemanticCarryoverProofBatchProvenance(run3Ledger, run3Coverage); err != nil {
+		t.Fatalf("Case 4 ValidateRuntimeSemanticCarryoverProofBatchProvenance(run-3): %v", err)
+	}
+}

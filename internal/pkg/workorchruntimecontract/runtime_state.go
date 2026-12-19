@@ -579,6 +579,14 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 			return fmt.Errorf("runtime semantic planning ledger: %w", err)
 		}
 	}
+	if changedFactsCoverage || changedSemanticPlanning {
+		if err := ValidateRuntimeSemanticCarryoverProofBatchProvenance(r.SemanticPlanning, r.Facts.Coverage); err != nil {
+			return fmt.Errorf("runtime semantic carryover proof batch: %w", err)
+		}
+		if err := ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(r.SemanticPlanning, r.Facts.Coverage); err != nil {
+			return fmt.Errorf("runtime semantic carryover compiled order: %w", err)
+		}
+	}
 	if changedFactsActivation || changedSemanticPlanning {
 		if err := ValidateRuntimeSemanticProofBatchLimits(r.SemanticPlanning, r.Facts.Activation.ExecutionContract.ExecutionLimits); err != nil {
 			return err
