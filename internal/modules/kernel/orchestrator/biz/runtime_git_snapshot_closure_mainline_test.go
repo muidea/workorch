@@ -831,4 +831,328 @@ func TestRuntimeGitSnapshotClosureMainline(t *testing.T) {
 			t.Fatalf("expected clean git status after Run 2 commit (including external_dirty.txt), got:\n%s", status)
 		}
 	})
+
+	runClosureWithStaleCompletedLedger := func(t *testing.T, wsID common.WorkspaceID, seedPersistedExhaustedSupersede bool) {
+		t.Helper()
+		ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), wsID)
+		hub := magicevent.NewHub(64)
+		t.Cleanup(func() { hub.Terminate(ctx) })
+
+		root := t.TempDir()
+		deliverable := filepath.Join(root, "deliverable")
+		internalDir := filepath.Join(root, "internal")
+		if err := os.MkdirAll(deliverable, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(internalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bootstrap := runtimeGitSnapshotClosureBootstrap()
+		runtimeTestPrepareNativeValidationThroughOwners(t, bootstrap, deliverable, func(preparation runtimecontract.RuntimeValidationProofPreparation) string {
+			var source strings.Builder
+			source.WriteString("package workorch_validation\nimport (\"testing\"; subject \"example.com/workorch-runtime-native-fixture\")\n")
+			for _, check := range preparation.CheckAttestations {
+				fmt.Fprintf(&source, "func %s(t *testing.T) { if subject.DeliveredValue() != 4 { t.Fatal(\"expected DeliveredValue() == 4\") } }\n", check.NativeCheckRef)
+			}
+			return source.String()
+		})
+		if err := os.WriteFile(filepath.Join(deliverable, "subject.go"), []byte("package fixture\nfunc DeliveredValue() int { return 2 }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		runs := filerepository.NewRunRepository(filepath.Join(root, "runs.json"))
+		workspaces := filerepository.NewWorkspaceRepository(filepath.Join(root, "workspaces.json"))
+		results := filerepository.NewResultRepository(filepath.Join(root, "results.json"))
+
+		const run1ID = common.RunID("run-001")
+		boot := bootstrap.Clone()
+		if err := runs.Create(ctx, &runmodel.Run{
+			ID: run1ID, WorkspaceID: wsID,
+			GoalID: boot.Definition.GoalID, DoDID: boot.Definition.DoDID,
+			DefinitionRevision: boot.Definition.Revision, StartupInputHash: boot.Definition.StartupInputHash,
+			Lineage:          runmodel.RunLineage{LineageState: runmodel.RunLineageStateActive},
+			RuntimeBootstrap: &boot, ReconciliationScope: runtimecontract.RuntimeCWIReconciliationScopeCurrentRun,
+			State: common.RunStateActive,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := workspaces.Create(ctx, runtimeWorkspaceForPersistedRunTest(t, ctx, runs, wsID, run1ID, deliverable, internalDir)); err != nil {
+			t.Fatal(err)
+		}
+
+		biz := startRealFileShellGitHarnessWithRunBackground(t, ctx, hub, root, runs, workspaces, results)
+		termObs := magicevent.NewSimpleObserver(ModuleID, hub)
+		if err := termObs.Subscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination, biz.handleRuntimeTerminationRequest); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { termObs.Unsubscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination) })
+
+		llmObs := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
+		if err := llmObs.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
+			command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
+			if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+				resp, err := runtimeGitSnapshotClosureSemanticResult(command)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				result.Set(resp, nil)
+				return
+			}
+			if command.Decision.State == runtimecontract.ConvergenceStateNeedStateChange &&
+				len(command.Decision.Focus.CoverageWorkItemIDs) == 1 &&
+				command.Decision.Focus.CoverageWorkItemIDs[0] == "cwi-git" {
+				result.Set(buildGitWriteCandidateFromContext(t, command, false), nil)
+				return
+			}
+			result.Set(scriptedCarryoverCandidateResponse(t, command), nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { llmObs.Unsubscribe(llmevents.TopicRequestRuntimeCandidate) })
+
+		driveRes1, err := biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: run1ID})
+		if err != nil || driveRes1.State != runtimecontract.ConvergenceStateComplete {
+			loaded, _ := biz.loadRuntime(ctx, wsID, run1ID)
+			t.Fatalf("Run 1 driveRuntime = (state=%s, err=%v) terminal=%+v", driveRes1.State, err, loaded.Decision.Terminal)
+		}
+		if err := os.WriteFile(filepath.Join(deliverable, "external_dirty.txt"), []byte("uncommitted mutation after complete\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		persistedBefore, err := runs.GetByWorkspaceID(ctx, wsID, run1ID)
+		if err != nil || persistedBefore.RuntimeState == nil {
+			t.Fatalf("load persisted Run 1: err=%v run=%+v", err, persistedBefore)
+		}
+		completedOutcome, ok, err := runtimecontract.DeriveRuntimeTerminalOutcome(persistedBefore.RuntimeState.Decision, nil)
+		if err != nil || !ok {
+			t.Fatalf("DeriveRuntimeTerminalOutcome(completed) = (%+v, %t, %v)", completedOutcome, ok, err)
+		}
+		completedDeliveryID := runtimecontract.StableTerminalDeliveryID(
+			wsID, run1ID, persistedBefore.RuntimeState.Decision.AuthoritySnapshot.ID, completedOutcome,
+		)
+		oldRuntimeRev := persistedBefore.RuntimeState.StateRevision
+		persistedBefore.RuntimeState.StateRevision++
+		persistedBefore.RuntimeState.Facts.Recovery.TerminalDeliveryAttempts = 5
+		persistedBefore.RuntimeState.Facts.Recovery.TerminalDeliveryRequest = runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{
+			RequestID:             runtimecontract.StableRuntimeTerminalDeliveryRecoveryRequestID(completedDeliveryID, 4),
+			TerminalDeliveryID:    completedDeliveryID,
+			FailedLeaseGeneration: 4,
+		}
+		persistedBefore.RuntimeState.Facts.Recovery.TerminalDeliveryIntervention = runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{
+			RequestID:             runtimecontract.StableRuntimeTerminalDeliveryRecoveryRequestID(completedDeliveryID, 5),
+			TerminalDeliveryID:    completedDeliveryID,
+			FailedLeaseGeneration: 5,
+		}
+
+		oldReqID := "restart-exhausted-old"
+		if seedPersistedExhaustedSupersede {
+			persistedBefore.RuntimeState.Termination = &runtimecontract.RuntimeTerminationRecord{
+				Kind:                          runtimecontract.RuntimeTerminationSuperseded,
+				RequestedBy:                   "blocks/run",
+				Reason:                        "workspace execution restart/" + oldReqID,
+				Revision:                      persistedBefore.RuntimeState.StateRevision,
+				RequestedAt:                   "2026-12-18T13:37:36Z",
+				SupersedesUnsealedConvergence: true,
+			}
+		}
+		if persistedBefore.RuntimeLifecycleFence != nil {
+			persistedBefore.RuntimeLifecycleFence.RuntimeStateRevision = persistedBefore.RuntimeState.StateRevision
+			persistedBefore.RuntimeLifecycleFence.RuntimeStateHash = runtimecontract.StableRuntimeStateRecordHash(*persistedBefore.RuntimeState)
+		}
+		if err := runs.CompareAndSwapRuntimeState(ctx, persistedBefore, persistedBefore.Revision, oldRuntimeRev); err != nil {
+			t.Fatalf("seed stale completed recovery runtime state: %v", err)
+		}
+		if seedPersistedExhaustedSupersede {
+			oldBoot := bootstrap.Clone()
+			oldIntent := runmodel.ReplacementIntent{
+				RequestID:           oldReqID,
+				WorkspaceID:         wsID,
+				GoalID:              oldBoot.Definition.GoalID,
+				DoDID:               oldBoot.Definition.DoDID,
+				DefinitionRevision:  oldBoot.Definition.Revision,
+				StartupInputHash:    oldBoot.Definition.StartupInputHash,
+				Bootstrap:           &oldBoot,
+				ReconciliationScope: runtimecontract.RuntimeCWIReconciliationScopeWorkspaceFull,
+				Kind:                runtimecontract.RuntimeTerminationSuperseded,
+				Reason:              "workspace execution restart/" + oldReqID,
+				State:               runmodel.ReplacementIntentPending,
+			}
+			oldIntent.Recovery = runmodel.ReplacementRecoveryLease{
+				RequestID:   oldIntent.RequestID,
+				IntentHash:  runmodel.StableReplacementIntentHash(oldIntent),
+				Stage:       runmodel.ReplacementRecoveryAdministrativeTermination,
+				State:       runmodel.ReplacementRecoveryExhausted,
+				Generation:  9,
+				Attempt:     8,
+				MaxAttempts: 8,
+				LastError:   "runtime state terminal delivery recovery request does not match sealed terminal",
+			}
+			persistedBefore.ReplacementIntent = &oldIntent
+			if err := runs.CompareAndSwap(ctx, persistedBefore, persistedBefore.Revision); err != nil {
+				t.Fatalf("seed exhausted replacement intent: %v", err)
+			}
+		}
+		seededRunRev := persistedBefore.Revision
+
+		makeRestartCmd := func(reqID string) runevents.WorkspaceExecutionIntentCommand {
+			restartBoot := bootstrap.Clone()
+			return runevents.WorkspaceExecutionIntentCommand{
+				WorkspaceID:        wsID,
+				RequestID:          reqID,
+				Kind:               runtimecontract.RuntimeExecutionIntentRestart,
+				GoalID:             restartBoot.Definition.GoalID,
+				DoDID:              restartBoot.Definition.DoDID,
+				DefinitionRevision: restartBoot.Definition.Revision,
+				StartupInputHash:   restartBoot.Definition.StartupInputHash,
+				Bootstrap:          &restartBoot,
+			}
+		}
+
+		if seedPersistedExhaustedSupersede {
+			// Exact replay of the exhausted RequestID remains non-mutating.
+			replayResp := hub.Send(magicevent.NewEventWithContext(
+				runevents.TopicRunCommandWorkspaceExecutionIntent,
+				workspacemodule.ModuleID,
+				runevents.CommandDestination,
+				magicevent.NewHeader(),
+				ctx,
+				makeRestartCmd(oldReqID),
+			))
+			if replayResp == nil || replayResp.Error() != nil {
+				t.Fatalf("exact exhausted replay err = %v", replayResp)
+			}
+			replayData, replayGetErr := replayResp.Get()
+			if replayGetErr != nil {
+				t.Fatalf("exact exhausted replay Get err = %v", replayGetErr)
+			}
+			replayRes, ok := replayData.(runevents.WorkspaceExecutionIntentResult)
+			if !ok || replayRes.Outcome != runtimecontract.RuntimeExecutionIntentReplacementPending ||
+				replayRes.Reason != runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart {
+				t.Fatalf("unexpected exact exhausted replay result = %+v", replayRes)
+			}
+			afterReplay, err := runs.GetByWorkspaceID(ctx, wsID, run1ID)
+			if err != nil || afterReplay.Revision != seededRunRev ||
+				afterReplay.ReplacementIntent == nil ||
+				afterReplay.ReplacementIntent.Recovery.State != runmodel.ReplacementRecoveryExhausted {
+				t.Fatalf("exact exhausted replay mutated run state: %+v err=%v", afterReplay, err)
+			}
+		}
+
+		newReqID := "restart-fresh-after-intervention"
+		if seedPersistedExhaustedSupersede {
+			newReqID = "restart-retire-exhausted-supersede"
+		}
+		restartCmd := makeRestartCmd(newReqID)
+		restartResp := hub.Send(magicevent.NewEventWithContext(
+			runevents.TopicRunCommandWorkspaceExecutionIntent,
+			workspacemodule.ModuleID,
+			runevents.CommandDestination,
+			magicevent.NewHeader(),
+			ctx,
+			restartCmd,
+		))
+		if restartResp == nil || restartResp.Error() != nil {
+			t.Fatalf("WorkspaceExecutionIntent(restart) err = %v", restartResp)
+		}
+		restartData, dataErr := restartResp.Get()
+		if dataErr != nil {
+			t.Fatalf("WorkspaceExecutionIntent(restart) Get err = %v", dataErr)
+		}
+		intentRes, ok := restartData.(runevents.WorkspaceExecutionIntentResult)
+		if !ok ||
+			intentRes.RunID != run1ID ||
+			intentRes.Outcome != runtimecontract.RuntimeExecutionIntentReplacementPending ||
+			intentRes.Reason != runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested {
+			t.Fatalf("unexpected restart result = %+v", intentRes)
+		}
+
+		var persistedRun1 *runmodel.Run
+		recoveryDeadline := time.Now().Add(5 * time.Second)
+		for {
+			stored, loadErr := runs.GetByWorkspaceID(ctx, wsID, run1ID)
+			if loadErr == nil && stored.State == common.RunStateSuperseded &&
+				stored.ReplacementIntent != nil && stored.ReplacementIntent.State == runmodel.ReplacementIntentCompleted &&
+				stored.Lineage.SuccessorRunID != "" {
+				persistedRun1 = stored
+				break
+			}
+			if time.Now().After(recoveryDeadline) {
+				t.Fatalf("timed out waiting for Run 1 settlement: run1=%+v err=%v", stored, loadErr)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if seedPersistedExhaustedSupersede &&
+			(len(persistedRun1.RetiredReplacementIntents) != 1 || persistedRun1.RetiredReplacementIntents[0].RequestID != oldReqID) {
+			t.Fatalf("expected retired exhausted intent %q, got %+v", oldReqID, persistedRun1.RetiredReplacementIntents)
+		}
+		supersededAgg, err := biz.loadRuntime(ctx, wsID, run1ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recovery := supersededAgg.Facts.Recovery.Normalized()
+		if supersededAgg.Termination == nil ||
+			!supersededAgg.Termination.SupersedesUnsealedConvergence ||
+			supersededAgg.TerminalMaterialSeal == nil ||
+			supersededAgg.TerminalMaterialSeal.Identity.Outcome.Kind != runtimecontract.TerminalOutcomeKindSuperseded ||
+			len(supersededAgg.DeliveryAcknowledgements) != 3 ||
+			recovery.TerminalDeliveryRequest != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) ||
+			recovery.TerminalDeliveryIntervention != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) {
+			t.Fatalf("unexpected superseded Run 1 state: term=%+v seal=%v acks=%d recovery=%+v",
+				supersededAgg.Termination, supersededAgg.TerminalMaterialSeal != nil, len(supersededAgg.DeliveryAcknowledgements), recovery)
+		}
+
+		run2ID := persistedRun1.Lineage.SuccessorRunID
+		persistedRun2, err := runs.GetByWorkspaceID(ctx, wsID, run2ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if persistedRun2.State == common.RunStatePending {
+			replayResp := hub.Send(magicevent.NewEventWithContext(
+				runevents.TopicRunCommandWorkspaceExecutionIntent,
+				workspacemodule.ModuleID,
+				runevents.CommandDestination,
+				magicevent.NewHeader(),
+				ctx,
+				restartCmd,
+			))
+			if replayResp == nil || replayResp.Error() != nil {
+				t.Fatalf("activate pending successor Run 2 err = %v", replayResp)
+			}
+		}
+
+		driveRes2, err := biz.driveRuntime(ctx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: run2ID})
+		if err != nil || driveRes2.State != runtimecontract.ConvergenceStateComplete {
+			loaded2, _ := biz.loadRuntime(ctx, wsID, run2ID)
+			t.Fatalf("Run 2 driveRuntime = (state=%s, err=%v) terminal=%+v failure=%+v carryover=%+v",
+				driveRes2.State, err, loaded2.Decision.Terminal, loaded2.Facts.Failure, loaded2.PredecessorCarryover)
+		}
+		loaded2, err := biz.loadRuntime(ctx, wsID, run2ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := biz.deliverRuntimeTerminal(ctx, loaded2); err != nil {
+			t.Fatalf("deliver Run 2 terminal: %v", err)
+		}
+		sealed2, err := biz.loadRuntime(ctx, wsID, run2ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sealed2.PredecessorCarryover == nil ||
+			!slices.Contains(sealed2.PredecessorCarryover.AdmittedCoverageWorkItemIDs, common.CoverageWorkItemID("cwi-1")) ||
+			slices.Contains(sealed2.PredecessorCarryover.AdmittedCoverageWorkItemIDs, common.CoverageWorkItemID("cwi-2")) {
+			t.Fatalf("unexpected Run 2 carryover admission = %+v", sealed2.PredecessorCarryover)
+		}
+		if status := strings.TrimSpace(runtimeGitOutput(t, deliverable, "status", "--porcelain")); status != "" {
+			t.Fatalf("expected clean git status after Run 2 commit, got:\n%s", status)
+		}
+	}
+
+	t.Run("C1_unsealed_complete_with_completed_intervention_closes_cleanly_on_restart", func(t *testing.T) {
+		runClosureWithStaleCompletedLedger(t, "ws-git-snapshot-c1", false)
+	})
+
+	t.Run("C2_persisted_supersede_and_exhausted_replacement_retires_adopts_heals_and_converges", func(t *testing.T) {
+		runClosureWithStaleCompletedLedger(t, "ws-git-snapshot-c2", true)
+	})
 }

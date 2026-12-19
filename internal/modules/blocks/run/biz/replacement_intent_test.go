@@ -277,3 +277,139 @@ func restartTestBootstrapWithDefinition(t *testing.T, workspaceID common.Workspa
 	}
 	return bootstrap
 }
+
+func TestExplicitNewRestartRetiresExhaustedAdministrativeTerminationOnly(t *testing.T) {
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-retire-exhausted")
+	runs := memory.NewRunRepository()
+	biz := New()
+	if err := biz.Configure(runBizTestDependencies(runs, nil, nil, magicevent.NewHub(16), nil)); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := restartTestBootstrap(t, "ws-retire-exhausted")
+
+	firstCmd := runevents.WorkspaceExecutionIntentCommand{
+		WorkspaceID: "ws-retire-exhausted", RequestID: "restart-1", Kind: runtimecontract.RuntimeExecutionIntentRestart,
+		GoalID: "goal-1", DoDID: "dod-1", DefinitionRevision: "def-1", StartupInputHash: "startup-input-test", Bootstrap: &bootstrap,
+	}
+	first := replacementIntentFromCommand(firstCmd)
+	first.State = runmodel.ReplacementIntentPending
+	first.Recovery = runmodel.ReplacementRecoveryLease{
+		RequestID: first.RequestID, IntentHash: runmodel.StableReplacementIntentHash(first),
+		Stage: runmodel.ReplacementRecoveryAdministrativeTermination, State: runmodel.ReplacementRecoveryExhausted,
+		Generation: 9, Attempt: 8, MaxAttempts: 8, LastError: "exhausted termination attempt",
+	}
+	predecessor := &runmodel.Run{
+		ID: "run-001", WorkspaceID: "ws-retire-exhausted", GoalID: "goal-1", DoDID: "dod-1",
+		DefinitionRevision: "def-1", StartupInputHash: "startup-input-test",
+		State: common.RunStateActive, ReplacementIntent: &first,
+	}
+	if err := runs.Create(ctx, predecessor); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exact replay of the exhausted RequestID stays non-mutating.
+	beforeRev := predecessor.Revision
+	replayRes, err := biz.restartWorkspaceExecutionIntent(ctx, firstCmd)
+	if err != nil || replayRes.Outcome != runtimecontract.RuntimeExecutionIntentReplacementPending || replayRes.Reason != runtimecontract.RuntimeExecutionIntentReasonDuplicateRestart {
+		t.Fatalf("exact exhausted replay = (%+v, err=%v)", replayRes, err)
+	}
+	afterReplay, err := runs.GetByWorkspaceID(ctx, predecessor.WorkspaceID, predecessor.ID)
+	if err != nil || afterReplay.Revision != beforeRev || afterReplay.ReplacementIntent.Recovery.State != runmodel.ReplacementRecoveryExhausted {
+		t.Fatalf("exact exhausted replay mutated run: %+v err=%v", afterReplay, err)
+	}
+
+	// Explicit new RequestID retires the exhausted administrative_termination intent.
+	secondCmd := firstCmd
+	secondCmd.RequestID = "restart-2"
+	secondRes, err := biz.restartWorkspaceExecutionIntent(ctx, secondCmd)
+	if err != nil || secondRes.Outcome != runtimecontract.RuntimeExecutionIntentReplacementPending || secondRes.Reason != runtimecontract.RuntimeExecutionIntentReasonPredecessorSupersedeRequested {
+		t.Fatalf("new restart retiring exhausted intent = (%+v, err=%v)", secondRes, err)
+	}
+	stored, err := runs.GetByWorkspaceID(ctx, predecessor.WorkspaceID, predecessor.ID)
+	if err != nil || stored.ReplacementIntent == nil || stored.ReplacementIntent.RequestID != "restart-2" ||
+		stored.ReplacementIntent.State != runmodel.ReplacementIntentPending ||
+		stored.ReplacementIntent.Recovery.Stage != runmodel.ReplacementRecoveryAdministrativeTermination ||
+		stored.ReplacementIntent.Recovery.State != runmodel.ReplacementRecoveryScheduled ||
+		len(stored.RetiredReplacementIntents) != 1 || stored.RetiredReplacementIntents[0].RequestID != "restart-1" ||
+		stored.RetiredReplacementIntents[0].Recovery.State != runmodel.ReplacementRecoveryExhausted {
+		t.Fatalf("unexpected retired/active replacement state: active=%+v retired=%+v err=%v", stored.ReplacementIntent, stored.RetiredReplacementIntents, err)
+	}
+
+	// Reusing the retired RequestID directly at the reducer boundary must conflict.
+	if err := biz.persistReplacementIntent(ctx, stored, replacementIntentFromCommand(firstCmd)); !errors.Is(err, common.ErrConflict) {
+		t.Fatalf("reused retired RequestID err = %v, want ErrConflict", err)
+	}
+
+	// Non-retirable states remain blocked under new RequestIDs.
+	for name, setup := range map[string]func(*runmodel.Run){
+		"active_scheduled_pending": func(r *runmodel.Run) {
+			intent := replacementIntentFromCommand(firstCmd)
+			intent.State = runmodel.ReplacementIntentPending
+			intent.Recovery = newReplacementRecoveryLease(intent, runmodel.ReplacementRecoveryAdministrativeTermination, 1, time.Now().UTC().Format(time.RFC3339Nano))
+			r.ReplacementIntent = &intent
+		},
+		"exhausted_successor_materialization": func(r *runmodel.Run) {
+			intent := replacementIntentFromCommand(firstCmd)
+			intent.State = runmodel.ReplacementIntentTerminationAcknowledged
+			intent.TerminalDeliveryID = "terminal-1"
+			intent.RuntimeStateRevision = 10
+			intent.Recovery = runmodel.ReplacementRecoveryLease{
+				RequestID: intent.RequestID, IntentHash: runmodel.StableReplacementIntentHash(intent),
+				Stage: runmodel.ReplacementRecoverySuccessorMaterialization, State: runmodel.ReplacementRecoveryExhausted,
+				Generation: 9, Attempt: 8, MaxAttempts: 8, LastError: "mat exhausted",
+			}
+			r.State = common.RunStateSuperseded
+			r.TerminalResultID = "ws/run/result/dod-assessment"
+			r.TerminalDelivery = &runtimecontract.RuntimeTerminalDeliveryIdentity{TerminalDeliveryID: "terminal-1"}
+			r.Lineage.LineageState = runmodel.RunLineageStateSuperseded
+			r.ReplacementIntent = &intent
+		},
+		"exhausted_clarification_bound": func(r *runmodel.Run) {
+			r.DefinitionRevision = "def-old"
+			r.StartupInputHash = "startup-old"
+			r.State = common.RunStateBlockedOnDecision
+			r.BlockingTicketID = "runtime-definition-clarification:ticket-bound"
+			intent := replacementIntentFromCommand(firstCmd)
+			intent = replacementIntentForPredecessor(intent, r)
+			intent.ClarificationResolutionID = "res-1"
+			intent.ClarificationResolutionBindingHash = "binding-1"
+			intent.State = runmodel.ReplacementIntentClarificationResolutionBound
+			intent.Recovery = runmodel.ReplacementRecoveryLease{
+				RequestID: intent.RequestID, IntentHash: runmodel.StableReplacementIntentHash(intent),
+				Stage: runmodel.ReplacementRecoveryAdministrativeTermination, State: runmodel.ReplacementRecoveryExhausted,
+				Generation: 9, Attempt: 8, MaxAttempts: 8, LastError: "clarification termination exhausted",
+			}
+			r.ReplacementIntent = &intent
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wsID := common.WorkspaceID("ws-non-retire-" + name)
+			localRuns := memory.NewRunRepository()
+			localBiz := New()
+			if err := localBiz.Configure(runBizTestDependencies(localRuns, nil, nil, magicevent.NewHub(16), nil)); err != nil {
+				t.Fatal(err)
+			}
+			pred := &runmodel.Run{
+				ID: "run-001", WorkspaceID: wsID, GoalID: "goal-1", DoDID: "dod-1",
+				DefinitionRevision: "def-1", StartupInputHash: "startup-input-test",
+				State: common.RunStateActive,
+			}
+			bs := restartTestBootstrap(t, wsID)
+			cmd := firstCmd
+			cmd.WorkspaceID = wsID
+			cmd.Bootstrap = &bs
+			setup(pred)
+			pred.ReplacementIntent.WorkspaceID = wsID
+			pred.ReplacementIntent.Bootstrap = &bs
+			pred.ReplacementIntent.Recovery.IntentHash = runmodel.StableReplacementIntentHash(*pred.ReplacementIntent)
+			if err := localRuns.Create(common.ContextWithRuntimeWorkspaceID(ctx, wsID), pred); err != nil {
+				t.Fatal(err)
+			}
+			newCmd := cmd
+			newCmd.RequestID = "restart-new"
+			if _, err := localBiz.restartWorkspaceExecutionIntent(common.ContextWithRuntimeWorkspaceID(ctx, wsID), newCmd); !errors.Is(err, common.ErrConflict) {
+				t.Fatalf("expected ErrConflict for %s, got %v", name, err)
+			}
+		})
+	}
+}

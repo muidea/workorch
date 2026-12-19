@@ -237,9 +237,10 @@ type Run struct {
 	// The successor is materialized only after the final Run delivery proves
 	// that Result and Workspace acknowledgements were already persisted.
 	ReplacementIntent *ReplacementIntent
-	// RetiredReplacementIntents preserves rejected clarification attempts when
-	// a user submits a new explicit Restart. Entries are immutable audit
-	// lineage; recovery and delivery only inspect ReplacementIntent.
+	// RetiredReplacementIntents preserves rejected clarification and retired
+	// exhausted administrative-termination attempts when a user submits a new
+	// explicit Restart. Entries are immutable audit lineage; recovery and
+	// delivery only inspect ReplacementIntent.
 	RetiredReplacementIntents []ReplacementIntent
 	// ReconciliationRequestID is a Run-owner continuation identity.  It is
 	// emitted with the pending->active state fact so Orchestrator cannot lose a

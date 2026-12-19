@@ -123,3 +123,182 @@ func TestRuntimeTerminationSupersedesUnsealedConvergenceContract(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRuntimeStateTerminalDeliveryLedgerAndSealBoundaries(t *testing.T) {
+	source := terminalSourceObligationFixture(t)
+	source.Decision.AuthoritySnapshot.WorkspaceID = source.Facts.WorkspaceID
+	source.Decision.AuthoritySnapshot.RunID = source.Facts.RunID
+	source.Decision.AuthoritySnapshot.DefinitionRevision = source.Facts.DefinitionRevision
+	source.Decision.AuthoritySnapshot.EvidenceRevision = source.Facts.EvidenceRevision
+
+	completedOutcome, terminal, err := DeriveRuntimeTerminalOutcome(source.Decision, nil)
+	if err != nil || !terminal {
+		t.Fatalf("DeriveRuntimeTerminalOutcome(completed) = (%+v, %t, %v)", completedOutcome, terminal, err)
+	}
+	completedDeliveryID := StableTerminalDeliveryID(source.Facts.WorkspaceID, source.Facts.RunID, source.Decision.AuthoritySnapshot.ID, completedOutcome)
+	completedReq := RuntimeTerminalDeliveryRecoveryRequest{
+		RequestID:             StableRuntimeTerminalDeliveryRecoveryRequestID(completedDeliveryID, 4),
+		TerminalDeliveryID:    completedDeliveryID,
+		FailedLeaseGeneration: 4,
+	}
+	completedInt := RuntimeTerminalDeliveryRecoveryRequest{
+		RequestID:             StableRuntimeTerminalDeliveryRecoveryRequestID(completedDeliveryID, 5),
+		TerminalDeliveryID:    completedDeliveryID,
+		FailedLeaseGeneration: 5,
+	}
+	supersede := &RuntimeTerminationRecord{
+		Kind:                          RuntimeTerminationSuperseded,
+		RequestedBy:                   "blocks/run",
+		Reason:                        "restart unsealed",
+		Revision:                      source.StateRevision + 1,
+		SupersedesUnsealedConvergence: true,
+	}
+
+	// Unsealed 0-ACK SupersedesUnsealedConvergence temporarily tolerates the exact
+	// superseded completed delivery ID so persisted pre-cleanup states can still
+	// load and heal, while forged IDs and post-ACK states are strictly rejected.
+	tolerable := RuntimeRecoveryLedger{
+		TerminalDeliveryAttempts:     5,
+		TerminalDeliveryRequest:      completedReq,
+		TerminalDeliveryIntervention: completedInt,
+	}
+	if err := ValidateRuntimeStateTerminalDeliveryLedger(source.Decision, supersede, nil, tolerable); err != nil {
+		t.Fatalf("expected unsealed 0-ACK SupersedesUnsealedConvergence with prior completed ledger to pass: %v", err)
+	}
+
+	forgedID := "terminal-delivery:forged/completed/other"
+	forged := RuntimeRecoveryLedger{
+		TerminalDeliveryAttempts: 5,
+		TerminalDeliveryRequest: RuntimeTerminalDeliveryRecoveryRequest{
+			RequestID:             StableRuntimeTerminalDeliveryRecoveryRequestID(forgedID, 4),
+			TerminalDeliveryID:    forgedID,
+			FailedLeaseGeneration: 4,
+		},
+	}
+	if err := ValidateRuntimeStateTerminalDeliveryLedger(source.Decision, supersede, nil, forged); err == nil || !strings.Contains(err.Error(), "recovery request does not match") {
+		t.Fatalf("expected forged delivery request to fail, got %v", err)
+	}
+	forgedInt := RuntimeRecoveryLedger{
+		TerminalDeliveryAttempts: 5,
+		TerminalDeliveryIntervention: RuntimeTerminalDeliveryRecoveryRequest{
+			RequestID:             StableRuntimeTerminalDeliveryRecoveryRequestID(forgedID, 5),
+			TerminalDeliveryID:    forgedID,
+			FailedLeaseGeneration: 5,
+		},
+	}
+	if err := ValidateRuntimeStateTerminalDeliveryLedger(source.Decision, supersede, nil, forgedInt); err == nil || !strings.Contains(err.Error(), "intervention does not match") {
+		t.Fatalf("expected forged intervention to fail, got %v", err)
+	}
+
+	supersededOutcome, _, err := DeriveRuntimeTerminalOutcome(source.Decision, supersede)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supersededDeliveryID := StableTerminalDeliveryID(source.Facts.WorkspaceID, source.Facts.RunID, source.Decision.AuthoritySnapshot.ID, supersededOutcome)
+	acked := []RuntimeDeliveryAcknowledgement{{
+		Owner:               RuntimeDeliveryOwnerResult,
+		WorkspaceID:         source.Facts.WorkspaceID,
+		RunID:               source.Facts.RunID,
+		TerminalDeliveryID:  supersededDeliveryID,
+		AuthoritySnapshotID: source.Decision.AuthoritySnapshot.ID,
+		CausationID:         "terminal-delivery/" + supersededDeliveryID,
+		ResultID:            RuntimeTerminalResultID(source.Facts.WorkspaceID, source.Facts.RunID),
+		AcknowledgedState:   RuntimeDeliveryAcknowledgedResultRecorded,
+		Outcome:             supersededOutcome,
+	}}
+	if err := ValidateRuntimeStateTerminalDeliveryLedger(source.Decision, supersede, acked, tolerable); err == nil {
+		t.Fatalf("expected ACKed SupersedesUnsealedConvergence with prior completed ledger to fail")
+	}
+
+	// Incremental write transition gate (CompileRuntimeOwnerStateTransition) must
+	// enforce ValidateRuntimeStateTerminalDeliveryLedger and reject forged
+	// delivery ledgers even when TerminalMaterialSeal stays nil.
+	base := source.Clone()
+	base.Facts.Recovery = tolerable
+	forgedNext := base.Clone()
+	forgedNext.StateRevision++
+	forgedNext.Termination = &RuntimeTerminationRecord{
+		Kind:                          RuntimeTerminationSuperseded,
+		RequestedBy:                   "blocks/run",
+		Reason:                        "restart unsealed",
+		Revision:                      forgedNext.StateRevision,
+		SupersedesUnsealedConvergence: true,
+	}
+	forgedNext.Facts.Recovery = forged
+	incErr := CompileRuntimeOwnerStateTransition(base, RuntimeOwnerStateSourceImage{
+		Converted:      &forgedNext,
+		AggregateJoins: func(*RuntimeOwnerInvariantSourceGate) error { return nil },
+	})
+	if incErr == nil || !strings.Contains(incErr.Error(), "recovery request does not match") {
+		t.Fatalf("expected incremental write transition rejection for forged recovery ledger, got %v", incErr)
+	}
+
+	// Changing DeliveryAcknowledgements without changing TerminalMaterialSeal must
+	// also be rejected by ValidateRuntimeStateTerminalDeliveryLedger on incremental write.
+	ackedNext := base.Clone()
+	ackedNext.StateRevision++
+	ackedNext.Termination = supersede
+	ackedNext.DeliveryAcknowledgements = acked
+	ackWriteErr := CompileRuntimeOwnerStateTransition(base, RuntimeOwnerStateSourceImage{
+		Converted:      &ackedNext,
+		AggregateJoins: func(*RuntimeOwnerInvariantSourceGate) error { return nil },
+	})
+	if ackWriteErr == nil || !strings.Contains(ackWriteErr.Error(), "recovery request does not match") {
+		t.Fatalf("expected incremental write transition rejection for ACKed stale recovery, got %v", ackWriteErr)
+	}
+
+	// Sealed TerminalMaterialSeal must reject non-empty prior completed recovery
+	// fields in either Facts.Recovery or seal.RecoveryLedger.
+	cleanForSeal := source.Clone()
+	cleanForSeal.StateRevision++
+	cleanForSeal.Termination = supersede
+	material, err := DeriveRuntimeTerminalResultMaterialFromState(cleanForSeal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := RuntimeTerminalMaterialSeal{
+		Identity: RuntimeTerminalDeliveryIdentity{
+			TerminalDeliveryID:  supersededDeliveryID,
+			WorkspaceID:         cleanForSeal.Facts.WorkspaceID,
+			RunID:               cleanForSeal.Facts.RunID,
+			AuthoritySnapshotID: cleanForSeal.Decision.AuthoritySnapshot.ID,
+			DefinitionRevision:  cleanForSeal.Facts.DefinitionRevision,
+			EvidenceRevision:    cleanForSeal.Facts.EvidenceRevision,
+			DispatchID:          cleanForSeal.Decision.AuthoritySnapshot.ID,
+			Outcome:             supersededOutcome,
+		},
+		GenerationStateRevision: cleanForSeal.StateRevision,
+		RecoveryPolicy:          cleanForSeal.Facts.RecoveryPolicy,
+		RecoveryLedger:          cleanForSeal.Facts.Recovery,
+		Material:                material.CloneRaw(),
+	}
+	seal.MaterialHash, err = seal.Material.CanonicalHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRuntimeTerminalMaterialSeal(&seal, cleanForSeal); err != nil {
+		t.Fatalf("clean supersede seal should validate: %v", err)
+	}
+	staleRecord := cleanForSeal.Clone()
+	staleRecord.Facts.Recovery = tolerable
+	if err := ValidateRuntimeTerminalMaterialSeal(&seal, staleRecord); err == nil || !strings.Contains(err.Error(), "seal recovery ledger") {
+		t.Fatalf("expected seal with stale Facts.Recovery to fail, got %v", err)
+	}
+	staleSealRecord := cleanForSeal.Clone()
+	staleSealRecord.Facts.Recovery = tolerable
+	staleSealMat, err := DeriveRuntimeTerminalResultMaterialFromState(staleSealRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleSeal := seal.CloneRaw()
+	staleSeal.RecoveryLedger = tolerable
+	staleSeal.Material = staleSealMat
+	staleSeal.Material.RuntimeCloseout.RecoveryLedger = tolerable
+	staleSeal.MaterialHash, err = staleSeal.Material.CanonicalHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRuntimeTerminalMaterialSeal(&staleSeal, staleSealRecord); err == nil || !strings.Contains(err.Error(), "seal recovery ledger") {
+		t.Fatalf("expected seal carrying stale RecoveryLedger to fail, got %v", err)
+	}
+}

@@ -427,6 +427,7 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 	changedDecision := diff.Decision
 	changedDefinition := diff.Definition
 	changedDefinitionClarification := diff.DefinitionClarification
+	changedDeliveryAcknowledgements := diff.DeliveryAcknowledgements
 	changedDriveLease := diff.DriveLease
 	changedEvidenceSequence := diff.EvidenceSequence
 	changedExecutionBudget := diff.ExecutionBudget
@@ -1012,7 +1013,13 @@ func (r RuntimeStateRecord) validateInSourceSession(semanticSession *runtimeSema
 			}
 		}
 	}
-	if changedTerminalMaterialSeal {
+	if changedDecision || changedTermination || changedDeliveryAcknowledgements || changedFactsRecovery || changedFactsScope {
+		if err := ValidateRuntimeStateTerminalDeliveryLedger(r.Decision, r.Termination, r.DeliveryAcknowledgements, r.Facts.Recovery); err != nil {
+			return err
+		}
+	}
+	if changedTerminalMaterialSeal || changedDeliveryAcknowledgements ||
+		(r.TerminalMaterialSeal != nil && (changedStateRevision || changedDecision || changedTermination || changedFactsScope || changedFactsRecovery)) {
 		if err := validateRuntimeTerminalMaterialSealInSession(r.TerminalMaterialSeal, r, historicalSession); err != nil {
 			return err
 		}
@@ -1088,12 +1095,22 @@ func ValidateRuntimeStateTerminalDeliveryLedger(
 	workspaceID := decision.AuthoritySnapshot.WorkspaceID
 	runID := decision.AuthoritySnapshot.RunID
 	expectedDeliveryID := StableTerminalDeliveryID(workspaceID, runID, decision.AuthoritySnapshot.ID, outcome)
+	supersededCompletedDeliveryID := ""
+	if termination != nil && termination.Normalized().SupersedesUnsealedConvergence && len(acknowledgements) == 0 {
+		if priorOutcome, priorTerminal, priorErr := DeriveRuntimeTerminalOutcome(decision, nil); priorErr == nil && priorTerminal {
+			supersededCompletedDeliveryID = StableTerminalDeliveryID(workspaceID, runID, decision.AuthoritySnapshot.ID, priorOutcome)
+		}
+	}
+	terminalDeliveryMatches := func(deliveryID string) bool {
+		return deliveryID == expectedDeliveryID ||
+			(supersededCompletedDeliveryID != "" && deliveryID == supersededCompletedDeliveryID)
+	}
 	recoveryRequest := normalizedRecovery.TerminalDeliveryRequest
 	if recoveryRequest.RequestID != "" {
 		if err := recoveryRequest.Validate(); err != nil {
 			return fmt.Errorf("runtime state terminal delivery recovery request: %w", err)
 		}
-		if recoveryRequest.TerminalDeliveryID != expectedDeliveryID {
+		if !terminalDeliveryMatches(recoveryRequest.TerminalDeliveryID) {
 			return fmt.Errorf("runtime state terminal delivery recovery request does not match sealed terminal")
 		}
 	}
@@ -1102,7 +1119,7 @@ func ValidateRuntimeStateTerminalDeliveryLedger(
 		if err := intervention.Validate(); err != nil {
 			return fmt.Errorf("runtime state terminal delivery intervention: %w", err)
 		}
-		if intervention.TerminalDeliveryID != expectedDeliveryID {
+		if !terminalDeliveryMatches(intervention.TerminalDeliveryID) {
 			return fmt.Errorf("runtime state terminal delivery intervention does not match sealed terminal")
 		}
 	}

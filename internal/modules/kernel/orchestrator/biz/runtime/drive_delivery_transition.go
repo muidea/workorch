@@ -27,6 +27,18 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 		}
 		current := aggregate.Termination.Normalized()
 		if current.Kind == kind && current.RequestedBy == requestedBy && current.Reason == reason {
+			if current.SupersedesUnsealedConvergence &&
+				aggregate.TerminalMaterialSeal == nil &&
+				len(aggregate.DeliveryAcknowledgements) == 0 &&
+				aggregate.DriveLease == nil &&
+				hasStaleSupersededCompletedDeliveryRecovery(aggregate) {
+				expectedRevision := aggregate.StateRevision
+				clearSupersededCompletedDeliveryRecovery(&aggregate.Facts.Recovery)
+				aggregate.StateRevision++
+				if err := c.transitions.Commit(ctx, aggregate, expectedRevision); err != nil {
+					return RuntimeAggregate{}, err
+				}
+			}
 			return aggregate, nil
 		}
 		return RuntimeAggregate{}, fmt.Errorf("%w: termination already recorded with a different exact intent", common.ErrConflict)
@@ -44,11 +56,20 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 	if err := retireRuntimeRecoverableWaitForTermination(&aggregate, kind); err != nil {
 		return RuntimeAggregate{}, err
 	}
+	if supersedesUnsealedConvergence {
+		clearSupersededCompletedDeliveryRecovery(&aggregate.Facts.Recovery)
+	}
 	// Any prior scheduled/running drive is superseded by this administrative
 	// delivery handoff. Its stale worker is generation-fenced; if its in-flight
 	// owner delivery subsequently fails, only the canonical terminal-delivery
-	// path may replace the retired generation with G+1.
-	if aggregate.DriveLease != nil && aggregate.DriveLease.State == runtimecontract.RuntimeDriveLeaseRunning {
+	// path may replace the retired generation with G+1. Canonical terminal-delivery
+	// leases for the superseded completed outcome are cleared instead of retired
+	// because RetiredTerminalDeliveryLease only preserves pre-terminal authority.
+	retirePriorLease := aggregate.DriveLease != nil && aggregate.DriveLease.State == runtimecontract.RuntimeDriveLeaseRunning &&
+		!(supersedesUnsealedConvergence &&
+			aggregate.DriveLease.Reason == runtimecontract.RuntimeDriveLeaseReasonDeliveryRetry &&
+			aggregate.DriveLease.FailureSignature == "terminal-delivery")
+	if retirePriorLease {
 		aggregate.Facts.Recovery.RetiredTerminalDeliveryLease = aggregate.DriveLease.Clone()
 		aggregate.Facts.Recovery.RetiredTerminalDeliveryLeaseRecoveryRequestID = ""
 	} else {
@@ -79,6 +100,31 @@ func (c *driveDeliveryComponent) requestTermination(ctx context.Context, workspa
 		return RuntimeAggregate{}, err
 	}
 	return aggregate, nil
+}
+
+func hasStaleSupersededCompletedDeliveryRecovery(aggregate RuntimeAggregate) bool {
+	priorOutcome, priorTerminal, err := DeriveTerminalOutcome(aggregate.Decision, nil)
+	if err != nil || !priorTerminal {
+		return false
+	}
+	priorDeliveryID := runtimecontract.StableTerminalDeliveryID(
+		aggregate.Facts.WorkspaceID,
+		aggregate.Facts.RunID,
+		aggregate.Decision.AuthoritySnapshot.ID,
+		priorOutcome,
+	)
+	recovery := aggregate.Facts.Recovery.Normalized()
+	return (recovery.TerminalDeliveryRequest.RequestID != "" && recovery.TerminalDeliveryRequest.TerminalDeliveryID == priorDeliveryID) ||
+		(recovery.TerminalDeliveryIntervention.RequestID != "" && recovery.TerminalDeliveryIntervention.TerminalDeliveryID == priorDeliveryID)
+}
+
+func clearSupersededCompletedDeliveryRecovery(recovery *runtimecontract.RuntimeRecoveryLedger) {
+	if recovery == nil {
+		return
+	}
+	recovery.TerminalDeliveryAttempts = 0
+	recovery.TerminalDeliveryRequest = runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}
+	recovery.TerminalDeliveryIntervention = runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}
 }
 
 func retireRuntimeRecoverableWaitForTermination(aggregate *RuntimeAggregate, kind runtimecontract.RuntimeTerminationKind) error {

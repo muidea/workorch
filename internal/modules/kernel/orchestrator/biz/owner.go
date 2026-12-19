@@ -16,6 +16,7 @@ import (
 	"github.com/muidea/magicCommon/task"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
+	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	modulecommon "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/common"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
@@ -292,8 +293,17 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 		setOrchestratorAck(result, common.ErrInvalidArgument)
 		return
 	}
-	if cmd.Kind.Normalized() == runtimecontract.RuntimeTerminationSuperseded && m.handleRestartTerminalPredecessor(ev.Context(), cmd, result) {
-		return
+	var (
+		observedRun        *runmodel.Run
+		loadedAggregate    runtime.RuntimeAggregate
+		hasLoadedAggregate bool
+	)
+	if cmd.Kind.Normalized() == runtimecontract.RuntimeTerminationSuperseded {
+		var handled bool
+		handled, observedRun, loadedAggregate, hasLoadedAggregate = m.handleRestartTerminalPredecessor(ev.Context(), cmd, result)
+		if handled {
+			return
+		}
 	}
 	key := runtimeDriveKey(cmd.WorkspaceID, cmd.RunID)
 	gateToken, acquiredGate := m.beginRuntimeDriveWithToken(key)
@@ -303,8 +313,12 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 		return
 	}
 	settlementCtx := m.orchestratorBackgroundContext(ev.Context(), cmd.WorkspaceID)
+	effectiveCmd := cmd
+	if hasLoadedAggregate {
+		effectiveCmd.Reason = resolveEffectiveRuntimeTerminationReason(cmd, observedRun, loadedAggregate)
+	}
 	terminated, err := m.submitRuntimeInternalEvent(ev.Context(), runtime.RuntimeInternalEvent{
-		Kind: runtime.RuntimeInternalEventTerminationRequested, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID}, Delivery: &runtime.RuntimeInternalDeliveryPayload{TerminationKind: cmd.Kind, RequestedBy: cmd.RequestedBy, Reason: cmd.Reason},
+		Kind: runtime.RuntimeInternalEventTerminationRequested, Scope: runtime.RuntimeInternalEventScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID}, Delivery: &runtime.RuntimeInternalDeliveryPayload{TerminationKind: effectiveCmd.Kind, RequestedBy: effectiveCmd.RequestedBy, Reason: effectiveCmd.Reason},
 	})
 	if err != nil {
 		// The termination CAS may have committed while its response was lost.
@@ -325,7 +339,9 @@ func (m *Biz) handleRuntimeTerminationRequest(ev magicevent.Event, result magice
 			setOrchestratorAck(result, err)
 			return
 		}
-		if !runtimeTerminationCommandMatchesAggregate(cmd, fresh) {
+		effectiveFreshCmd := cmd
+		effectiveFreshCmd.Reason = resolveEffectiveRuntimeTerminationReason(cmd, observedRun, fresh)
+		if !runtimeTerminationCommandMatchesAggregate(effectiveFreshCmd, fresh) {
 			if acquiredGate {
 				m.settleRuntimeDriveGateAtOwnerExit(settlementCtx, runtimeDriveGateSettlementRequest{
 					WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID, DriveKey: key,

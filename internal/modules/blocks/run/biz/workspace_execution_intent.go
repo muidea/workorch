@@ -290,7 +290,9 @@ func (m *Biz) restartWorkspaceExecutionIntentLocked(ctx context.Context, cmd run
 			if item.ReplacementIntent == nil || !item.ReplacementIntent.ValidFor(item) {
 				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: persisted replacement intent is invalid", common.ErrConflict)
 			}
-			return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: another Workspace replacement transaction is still open", common.ErrConflict)
+			if !replacementIntentExhaustedRetirable(item) {
+				return runevents.WorkspaceExecutionIntentResult{}, actions, fmt.Errorf("%w: another Workspace replacement transaction is still open", common.ErrConflict)
+			}
 		}
 	}
 	var predecessorFact *runmodel.RunInventoryItem

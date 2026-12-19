@@ -349,7 +349,10 @@ func reduceReplacementRequestedWithReceipt(current *runmodel.Run, requested runm
 			intent := runmodel.CloneReplacementIntent(*current.ReplacementIntent)
 			return replacementTransition{Intent: &intent, Noop: true}, nil
 		}
-		if current.ReplacementIntent.State != runmodel.ReplacementIntentClarificationResolutionRejected || current.ReplacementIntent.ClarificationConflictKind != string(governanceevents.RuntimeDefinitionClarificationScopeMismatch) || !current.ReplacementIntent.ValidFor(current) {
+		clarificationRejected := current.ReplacementIntent.State == runmodel.ReplacementIntentClarificationResolutionRejected &&
+			current.ReplacementIntent.ClarificationConflictKind == string(governanceevents.RuntimeDefinitionClarificationScopeMismatch) &&
+			current.ReplacementIntent.ValidFor(current)
+		if !clarificationRejected && !replacementIntentExhaustedRetirable(current) {
 			return replacementTransition{}, common.ErrConflict
 		}
 		for idx := range current.RetiredReplacementIntents {
@@ -679,6 +682,19 @@ func replacementRecoveryDueAfter(dueAt, observedAt string) bool {
 	due, dueErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(dueAt))
 	observed, observedErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(observedAt))
 	return dueErr != nil || observedErr != nil || due.After(observed)
+}
+
+func replacementIntentExhaustedRetirable(current *runmodel.Run) bool {
+	if current == nil || current.ReplacementIntent == nil || runStateIsTerminal(current.State) {
+		return false
+	}
+	intent := current.ReplacementIntent
+	return intent.State == runmodel.ReplacementIntentPending &&
+		intent.ClarificationTicketID == "" &&
+		intent.SuccessorRunID == "" &&
+		intent.Recovery.Stage == runmodel.ReplacementRecoveryAdministrativeTermination &&
+		intent.Recovery.State == runmodel.ReplacementRecoveryExhausted &&
+		intent.ValidFor(current)
 }
 
 func cloneReplacementIntentPointer(intent *runmodel.ReplacementIntent) *runmodel.ReplacementIntent {

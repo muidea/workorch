@@ -21,16 +21,16 @@ import (
 // retry authority is the Run owner's already claimed replacement generation,
 // including after automatic terminal delivery entered intervention. Neither ledger
 // is reset here.
-func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestratorevents.RequestRuntimeTerminationCommand, result magicevent.Result) bool {
+func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestratorevents.RequestRuntimeTerminationCommand, result magicevent.Result) (bool, *runmodel.Run, runtime.RuntimeAggregate, bool) {
 	aggregate, err := m.runtimeController.Load(ctx, cmd.WorkspaceID, cmd.RunID)
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, nil, runtime.RuntimeAggregate{}, false
 	}
 	_, terminal, err := runtime.DeriveTerminalOutcome(aggregate.Decision, aggregate.Termination)
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, nil, aggregate, true
 	}
 	observed, err := (runSnapshotReader{hub: m.EventHub()}).Read(ctx, cmd.WorkspaceID, cmd.RunID)
 	if err == nil {
@@ -38,16 +38,16 @@ func (m *Biz) handleRestartTerminalPredecessor(ctx context.Context, cmd orchestr
 	}
 	if err != nil {
 		setOrchestratorAck(result, err)
-		return true
+		return true, nil, aggregate, true
 	}
 	if !terminal || aggregate.Termination != nil {
-		return false
+		return false, observed, aggregate, true
 	}
 	handled, fallback := m.attemptRestartTerminalPredecessorDelivery(ctx, cmd, result, aggregate)
 	if fallback {
-		return false
+		return false, observed, aggregate, true
 	}
-	return handled
+	return handled, observed, aggregate, true
 }
 
 func (m *Biz) attemptRestartTerminalPredecessorDelivery(ctx context.Context, cmd orchestratorevents.RequestRuntimeTerminationCommand, result magicevent.Result, aggregate runtime.RuntimeAggregate) (bool, bool) {
@@ -181,4 +181,31 @@ func validateRestartTerminalDeliveryCommand(cmd orchestratorevents.RequestRuntim
 		return fmt.Errorf("%w: restart terminal delivery has no matching claimed replacement generation", common.ErrConflict)
 	}
 	return nil
+}
+
+func resolveEffectiveRuntimeTerminationReason(cmd orchestratorevents.RequestRuntimeTerminationCommand, observed *runmodel.Run, aggregate runtime.RuntimeAggregate) string {
+	reason := strings.TrimSpace(cmd.Reason)
+	if cmd.Kind.Normalized() != runtimecontract.RuntimeTerminationSuperseded ||
+		strings.TrimSpace(cmd.RequestedBy) != "blocks/run" ||
+		observed == nil || aggregate.Termination == nil {
+		return reason
+	}
+	recorded := aggregate.Termination.Normalized()
+	if recorded.Kind != runtimecontract.RuntimeTerminationSuperseded ||
+		recorded.RequestedBy != "blocks/run" ||
+		recorded.Reason == reason {
+		return reason
+	}
+	for idx := range observed.RetiredReplacementIntents {
+		retired := observed.RetiredReplacementIntents[idx]
+		if retired.ValidFor(observed) &&
+			retired.Kind == runtimecontract.RuntimeTerminationSuperseded &&
+			strings.TrimSpace(retired.Reason) == recorded.Reason &&
+			retired.State == runmodel.ReplacementIntentPending &&
+			retired.Recovery.Stage == runmodel.ReplacementRecoveryAdministrativeTermination &&
+			retired.Recovery.State == runmodel.ReplacementRecoveryExhausted {
+			return recorded.Reason
+		}
+	}
+	return reason
 }

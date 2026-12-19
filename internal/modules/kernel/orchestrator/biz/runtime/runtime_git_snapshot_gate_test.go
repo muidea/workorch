@@ -215,3 +215,123 @@ func TestRequestTerminationSupersedesUnsealedCompleteOnlyWithoutSealOrAcks(t *te
 		t.Fatalf("expected ErrConflict for sealed complete run, got %v", err)
 	}
 }
+
+func TestRequestTerminationClearsPriorCompletedRecoveryLedgerAndCanonicalLease(t *testing.T) {
+	ctx := context.Background()
+	completedDeliveryID := func(agg RuntimeAggregate) string {
+		outcome, terminal, err := DeriveTerminalOutcome(agg.Decision, nil)
+		if err != nil || !terminal {
+			t.Fatalf("DeriveTerminalOutcome(completed) = (%+v, %t, %v)", outcome, terminal, err)
+		}
+		return runtimecontract.StableTerminalDeliveryID(agg.Facts.WorkspaceID, agg.Facts.RunID, agg.Decision.AuthoritySnapshot.ID, outcome)
+	}
+	staleCompletedRecovery := func(deliveryID string) runtimecontract.RuntimeRecoveryLedger {
+		return runtimecontract.RuntimeRecoveryLedger{
+			TerminalDeliveryAttempts: 5,
+			TerminalDeliveryRequest: runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{
+				RequestID:             runtimecontract.StableRuntimeTerminalDeliveryRecoveryRequestID(deliveryID, 4),
+				TerminalDeliveryID:    deliveryID,
+				FailedLeaseGeneration: 4,
+			},
+			TerminalDeliveryIntervention: runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{
+				RequestID:             runtimecontract.StableRuntimeTerminalDeliveryRecoveryRequestID(deliveryID, 5),
+				TerminalDeliveryID:    deliveryID,
+				FailedLeaseGeneration: 5,
+			},
+		}
+	}
+
+	for _, withCanonicalLease := range []bool{false, true} {
+		name := "intervention_only"
+		if withCanonicalLease {
+			name = "with_running_canonical_terminal_delivery_lease"
+		}
+		t.Run("fresh_supersede_"+name, func(t *testing.T) {
+			controller, agg := newRealCompleteAggregateControllerForTest(t, "run-fresh-"+name)
+			repo := controller.repository.(*controllerRepository)
+			priorID := completedDeliveryID(agg)
+			repo.aggregate.Facts.Recovery = runtimecontract.RuntimeRecoveryLedger{
+				TerminalDeliveryAttempts: 4,
+				TerminalDeliveryRequest: runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{
+					RequestID:             runtimecontract.StableRuntimeTerminalDeliveryRecoveryRequestID(priorID, 3),
+					TerminalDeliveryID:    priorID,
+					FailedLeaseGeneration: 3,
+				},
+			}
+			if !withCanonicalLease {
+				repo.aggregate.Facts.Recovery = staleCompletedRecovery(priorID)
+			} else {
+				repo.aggregate.DriveLease = &runtimecontract.RuntimeDriveLease{
+					WorkspaceID:        agg.Facts.WorkspaceID,
+					RunID:              agg.Facts.RunID,
+					AggregateRevision:  agg.StateRevision,
+					RecoveryGeneration: 4,
+					Reason:             runtimecontract.RuntimeDriveLeaseReasonDeliveryRetry,
+					FailureSignature:   "terminal-delivery",
+					RecoveryRequestID:  repo.aggregate.Facts.Recovery.TerminalDeliveryRequest.RequestID,
+					DueAt:              "2026-12-18T12:00:00Z",
+					State:              runtimecontract.RuntimeDriveLeaseRunning,
+				}
+			}
+			terminated, err := controller.requestTermination(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID, runtimecontract.RuntimeTerminationSuperseded, "blocks/run", "workspace execution restart/restart-fresh")
+			if err != nil {
+				t.Fatalf("requestTermination(fresh supersede %s): %v", name, err)
+			}
+			recovery := terminated.Facts.Recovery.Normalized()
+			if !terminated.Termination.SupersedesUnsealedConvergence ||
+				terminated.DriveLease != nil ||
+				recovery.TerminalDeliveryAttempts != 0 ||
+				recovery.TerminalDeliveryRequest != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) ||
+				recovery.TerminalDeliveryIntervention != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) ||
+				runtimecontract.RuntimeDriveLeasePresent(recovery.RetiredTerminalDeliveryLease) {
+				t.Fatalf("expected clean recovery ledger and cleared canonical lease, got lease=%+v recovery=%+v", terminated.DriveLease, recovery)
+			}
+			if _, err := controller.driveDelivery.sealTerminalMaterial(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID); err != nil {
+				t.Fatalf("sealTerminalMaterial after fresh supersede: %v", err)
+			}
+		})
+	}
+
+	t.Run("persisted_supersedes_unsealed_with_stale_completed_ledger_heals_on_replay", func(t *testing.T) {
+		controller, agg := newRealCompleteAggregateControllerForTest(t, "run-persisted-115")
+		repo := controller.repository.(*controllerRepository)
+		priorID := completedDeliveryID(agg)
+		repo.aggregate.StateRevision++
+		repo.aggregate.Termination = &runtimecontract.RuntimeTerminationRecord{
+			Kind:                          runtimecontract.RuntimeTerminationSuperseded,
+			RequestedBy:                   "blocks/run",
+			Reason:                        "workspace execution restart/restart-old",
+			Revision:                      repo.aggregate.StateRevision,
+			RequestedAt:                   "2026-12-18T13:37:36Z",
+			SupersedesUnsealedConvergence: true,
+		}
+		repo.aggregate.Facts.Recovery = staleCompletedRecovery(priorID)
+
+		// Sealing before clearing stale completed recovery must fail closed.
+		if _, err := controller.driveDelivery.sealTerminalMaterial(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID); err == nil {
+			t.Fatal("expected sealTerminalMaterial to fail while stale completed recovery remains")
+		}
+
+		// Idempotent replay with matching Termination clears stale completed ledger in 1 CAS.
+		healed, err := controller.requestTermination(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID, runtimecontract.RuntimeTerminationSuperseded, "blocks/run", "workspace execution restart/restart-old")
+		if err != nil {
+			t.Fatalf("requestTermination(heal replay): %v", err)
+		}
+		if healed.StateRevision != repo.aggregate.StateRevision ||
+			healed.Facts.Recovery.TerminalDeliveryAttempts != 0 ||
+			healed.Facts.Recovery.TerminalDeliveryRequest != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) ||
+			healed.Facts.Recovery.TerminalDeliveryIntervention != (runtimecontract.RuntimeTerminalDeliveryRecoveryRequest{}) {
+			t.Fatalf("expected healed recovery ledger after replay, got rev=%d recovery=%+v", healed.StateRevision, healed.Facts.Recovery)
+		}
+
+		// Subsequent replay without stale recovery stays zero-write.
+		savesBefore := repo.saves
+		second, err := controller.requestTermination(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID, runtimecontract.RuntimeTerminationSuperseded, "blocks/run", "workspace execution restart/restart-old")
+		if err != nil || second.StateRevision != healed.StateRevision || repo.saves != savesBefore {
+			t.Fatalf("second replay = (rev=%d, saves=%d->%d, err=%v), want zero-write", second.StateRevision, savesBefore, repo.saves, err)
+		}
+		if _, err := controller.driveDelivery.sealTerminalMaterial(ctx, agg.Facts.WorkspaceID, agg.Facts.RunID); err != nil {
+			t.Fatalf("sealTerminalMaterial after heal replay: %v", err)
+		}
+	})
+}

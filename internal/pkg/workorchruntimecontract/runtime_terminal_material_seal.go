@@ -88,6 +88,16 @@ func validateRuntimeTerminalMaterialSealInSession(seal *RuntimeTerminalMaterialS
 	if !terminal || seal.Identity != expected || seal.GenerationStateRevision > revision {
 		return fmt.Errorf("terminal material seal does not match sealed terminal authority")
 	}
+	currentRecovery := facts.Recovery.Normalized()
+	if (currentRecovery.TerminalDeliveryRequest.RequestID != "" && currentRecovery.TerminalDeliveryRequest.TerminalDeliveryID != expected.TerminalDeliveryID) ||
+		(currentRecovery.TerminalDeliveryIntervention.RequestID != "" && currentRecovery.TerminalDeliveryIntervention.TerminalDeliveryID != expected.TerminalDeliveryID) {
+		return fmt.Errorf("terminal material seal recovery ledger does not match sealed terminal")
+	}
+	sealedRecovery := seal.RecoveryLedger.Normalized()
+	if (sealedRecovery.TerminalDeliveryRequest.RequestID != "" && sealedRecovery.TerminalDeliveryRequest.TerminalDeliveryID != expected.TerminalDeliveryID) ||
+		(sealedRecovery.TerminalDeliveryIntervention.RequestID != "" && sealedRecovery.TerminalDeliveryIntervention.TerminalDeliveryID != expected.TerminalDeliveryID) {
+		return fmt.Errorf("terminal material seal recovery ledger does not match sealed terminal")
+	}
 	// 历史 recovery 与 generation 仅从 owner seal 取；绝不以待验证回执填回期望值。
 	preimage := source
 	preimage.StateRevision = seal.GenerationStateRevision
