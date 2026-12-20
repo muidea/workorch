@@ -4,7 +4,7 @@ Status: active
 
 Type: initiator-contract
 
-Last Verified: 2026-08-30
+Last Verified: 2026-12-20
 
 ## 功能范围与边界
 

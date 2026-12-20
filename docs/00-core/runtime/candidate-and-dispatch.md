@@ -4,7 +4,7 @@ Status: normative
 
 Type: core-contract-part
 
-Last Verified: 2026-09-10
+Last Verified: 2026-12-20
 
 ## 规范化候选合同
 

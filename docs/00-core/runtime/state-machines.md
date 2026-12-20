@@ -4,7 +4,7 @@ Status: normative
 
 Type: core-contract-part
 
-Last Verified: 2026-09-11
+Last Verified: 2026-12-20
 
 ## 四个协调状态机
 

@@ -2,7 +2,7 @@
 
 Status: active
 
-Last Verified: 2026-12-09
+Last Verified: 2026-12-20
 
 WorkOrch 是 local-first 的 Workspace 编排服务。正常 Web 创建输入为 Template、Goal、Resources 和可选用户验收要求；
 系统持久化创作输入，派生 DoD，完成六类独立审查，再由用户精确确认并通过 Workspace owner 准入，形成正式 Goal/DoD。
@@ -31,7 +31,7 @@ Cross-owner communication uses a strict Track A / Track B split: Track A uses Ev
 events for all mutations, authority ingress, STEP04/authoring admission queries, and Kernel/Block-to-Kernel/Block reads;
 Track B exposes Hub-scoped detached-clone `*ReadView` interfaces via `internal/pkg/workorchdeps` exclusively for
 `application/workorchd` display reads (and `ApplicationReadView` for `internal/services/workorch`), and is forbidden
-between Kernel and Block owners. The production EventHub catalog contains 248 typed topics (under the `<= 250` production
+between Kernel and Block owners. The production EventHub catalog contains 249 typed topics (under the `<= 250` production
 ceiling). Shell's frozen-input structure inspection (SM-3) and sealed CWI reconciliation batch (SM-2) are read-only
 participant queries; they confer no execution, transition or acceptance authority. Their owner contracts are in the
 [Shell README](internal/modules/blocks/shell/readme.md).

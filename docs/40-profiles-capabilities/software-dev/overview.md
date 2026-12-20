@@ -4,7 +4,7 @@ Status: normative
 
 Type: profile-capability-index
 
-Last Verified: 2026-09-05
+Last Verified: 2026-12-20
 
 | Topic | Contract |
 | --- | --- |

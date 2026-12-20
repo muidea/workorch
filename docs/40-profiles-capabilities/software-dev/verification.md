@@ -4,7 +4,7 @@ Status: normative
 
 Type: verification-contract
 
-Last Verified: 2026-09-10
+Last Verified: 2026-12-20
 
 ## Purpose
 

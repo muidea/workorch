@@ -4,7 +4,7 @@ Status: normative
 
 Type: core-contract-part
 
-Last Verified: 2026-09-03
+Last Verified: 2026-12-20
 
 ## Runtime 生产主链
 

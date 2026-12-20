@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-12-09
+Last Verified: 2026-12-20
 
 ## Purpose
 

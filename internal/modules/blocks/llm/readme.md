@@ -8,7 +8,7 @@ instruction 区分未来义务映射与真实 owner facts，明确普通 operati
 
 Type: capability-block-contract
 
-Last Verified: 2026-09-10
+Last Verified: 2026-12-20
 
 ## 功能范围与边界
 

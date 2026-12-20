@@ -4,7 +4,7 @@ Status: normative
 
 Type: component-contract-index
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-20
 
 ## Purpose
 

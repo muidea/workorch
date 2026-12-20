@@ -4,7 +4,7 @@ Status: normative
 
 Type: verification
 
-Last Verified: 2026-09-04
+Last Verified: 2026-12-20
 
 The versioned applicability boundary is verified by
 `workorchruntimecontract/runtime_evidence_applicability_identity_test.go` (semantic identity and original assessment prefix),

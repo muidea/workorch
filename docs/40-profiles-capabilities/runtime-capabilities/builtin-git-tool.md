@@ -4,7 +4,7 @@ Status: normative
 
 Type: profile-capability
 
-Last Verified: 2026-08-16
+Last Verified: 2026-12-20
 
 ## Ownership
 
@@ -41,6 +41,8 @@ surface。不得用 `shell/command` 绕过缺失的 Git variant 或 evidence req
 - init/add/commit receipts describe the actual repository transition.
 - a version-control snapshot requirement normally needs a matching accepted `git/write:commit` receipt; shell `git log` or a
   text summary cannot substitute.
+- when the working tree and index are completely clean on an initialized non-detached repository with valid `HEAD` (and matching `expectedHead`), `git/write:commit` verifies the existing clean `HEAD` without creating an empty commit (`ExistingSnapshot`, tagged `"git-snapshot:existing-clean-head"`, `Outcome=accepted`, `ObservedEffectScope=workspace_durable`, `Changed=false`, `BeforeHash==AfterHash==HEAD`); dirty working trees are rejected with `git_workspace_not_clean_for_commit` and unborn repositories stay fail-closed `no_op`.
+- immutable commit snapshots are archived under the Git-owned restricted store as `git/commit-object-snapshot/v1` and queried read-only via `QueryRuntimeCommitSnapshot`. Single-object retention and total graph budget are both `4 MiB` (max `1,024` unique objects, max depth `64`, remaining-budget bounded reads), complete porcelain status is capped at `256 KiB`, and generic short CLI output remains `64 KiB`.
 - only Orchestrator can bind the receipt to current CWI/coverage and accept it.
 
 ## Failure Semantics
