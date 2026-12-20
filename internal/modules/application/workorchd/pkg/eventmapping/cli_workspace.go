@@ -142,21 +142,6 @@ func TemplateManagement(item workorchdevents.CLITemplateInfo) (workorchdefinitio
 	return workorchdefinitioncontract.WorkspaceTemplate{ID: item.ID, Name: item.Name, Description: item.Description, GoalText: item.GoalText, DoDItems: append([]string(nil), item.DoDItems...), DefaultSoulID: string(item.DefaultSoulID), SoulBindings: soulbinding.StringMap(item.SoulBindings), ContextHints: item.ContextHints.Map(), EvidencePolicies: workorcheventpayload.MapSlice(item.EvidencePolicies)}, nil
 }
 
-func TemplateManagements(items []workorchdevents.CLITemplateInfo) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
-	if items == nil {
-		return nil, nil
-	}
-	ret := make([]workorchdefinitioncontract.WorkspaceTemplate, 0, len(items))
-	for _, item := range items {
-		template, err := TemplateManagement(item)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, template)
-	}
-	return ret, nil
-}
-
 func cliSoulBindingsFromStringMap(input map[string]string) []soulbinding.Binding {
 	return soulbinding.FromStringMap(input)
 }

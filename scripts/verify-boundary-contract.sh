@@ -4228,8 +4228,7 @@ validation_repair_profile_parser="$({
 })"
 if ! grep -q -F 'return runtimeprofiledecode.ValidationFailureRepairConvergence(input)' internal/pkg/runtimeprojection/projection.go ||
     ! grep -q -F 'ret.ProfileContracts = runtimeprofiledecode.Decode(input["profileContracts"])' internal/pkg/runtimeprojection/projection.go ||
-    ! grep -q -F 'return runtimeprojection.RuntimeExecutionContract(input)' internal/modules/application/workorchd/biz/appservice/activationports/runtime_activation.go ||
-    ! grep -q -F 'return runtimeprojection.RuntimeValidationFailureRepairConvergence(input)' internal/modules/application/workorchd/biz/appservice/activationports/runtime_activation.go; then
+    ! grep -q -F 'return runtimeprojection.RuntimeExecutionContract(input)' internal/modules/application/workorchd/biz/appservice/activationports/runtime_activation.go; then
 	echo "boundary contract violation: activation bypasses shared Profile decoder" >&2
 	exit 1
 fi
@@ -4353,13 +4352,16 @@ fi
 # delegate to it while the checks below still scan every recursive gate.
 for marker in \
     'return runtimeprojection.ValidateRuntimePresealTargetDeclarations(executionContract, evidencePolicies)' \
-    'return runtimeprojection.ValidateRuntimeEvidencePolicyInputs(owner, items)' \
     'return runtimeprojection.CompileRuntimeEvidencePolicies(owner, items)'; do
     if ! grep -q -F "$marker" internal/modules/application/workorchd/biz/appservice/activationports/runtime_activation.go; then
         echo "boundary contract violation: activation bypasses pure projection ($marker)" >&2
         exit 1
     fi
 done
+if ! grep -q -F 'if err := ValidateRuntimeEvidencePolicyInputs(owner, items); err != nil {' internal/pkg/runtimeprojection/projection.go; then
+    echo "boundary contract violation: CompileRuntimeEvidencePolicies bypasses ValidateRuntimeEvidencePolicyInputs" >&2
+    exit 1
+fi
 runtime_preseal_input_guard="$({
 	sed -n '/^func ValidateRuntimePresealTargetDeclarations(/,/^}/p' internal/pkg/runtimeprojection/projection.go
 	sed -n '/^func validateRuntimePresealTargetDeclarations(/,/^}/p' internal/pkg/runtimeprojection/projection.go

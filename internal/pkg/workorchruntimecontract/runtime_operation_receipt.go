@@ -526,20 +526,6 @@ func ValidateRuntimeOperationExecutionRecords(values []RuntimeOperationExecution
 	return nil
 }
 
-func SameRuntimeOperationExecutionRecords(left []RuntimeOperationExecutionRecord, right []RuntimeOperationExecutionRecord) bool {
-	left = NormalizeRuntimeOperationExecutionRecords(left)
-	right = NormalizeRuntimeOperationExecutionRecords(right)
-	if len(left) != len(right) {
-		return false
-	}
-	for idx := range left {
-		if left[idx] != right[idx] {
-			return false
-		}
-	}
-	return true
-}
-
 func (r RuntimeOperationReceipt) Normalized() RuntimeOperationReceipt {
 	if r.Evidence.OwnerSnapshot != nil {
 		identity := *r.Evidence.OwnerSnapshot

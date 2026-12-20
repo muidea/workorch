@@ -19,26 +19,6 @@ type runtimeChangeReviewBodySource struct {
 
 const runtimeChangeReviewReferenceRule = "changeReviewFileRefs replace only empty changeReview.current[current].content with the exact same-request source path. Target and contentHash must match; expand all references before review. No external lookup, summary, authority or credit is implied."
 
-func changeReviewBodySources(work *rc.RuntimeImplementationWorkContent, workPath string, contexts []runtimeValidationGenerationContextProjection, generationPath string) []runtimeChangeReviewBodySource {
-	var ret []runtimeChangeReviewBodySource
-	if work != nil {
-		for i, s := range work.Snapshots {
-			ret = append(ret, runtimeChangeReviewBodySource{fmt.Sprintf("%s.snapshots[%d].Content", workPath, i), rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content}})
-		}
-		for i, s := range work.ReviewSnapshots {
-			ret = append(ret, runtimeChangeReviewBodySource{fmt.Sprintf("%s.reviewSnapshots[%d].Content", workPath, i), rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content}})
-		}
-	}
-	for gi, g := range contexts {
-		if g.Context == nil {
-			continue
-		}
-		for fi, f := range g.Context.Files {
-			ret = append(ret, runtimeChangeReviewBodySource{fmt.Sprintf("%s[%d].context.Files[%d].content", generationPath, gi, fi), f})
-		}
-	}
-	return ret
-}
 func compactChangeReviewFiles(c *rc.RuntimeChangeReviewContext, sources []runtimeChangeReviewBodySource) []runtimeChangeReviewFileRef {
 	if c == nil {
 		return nil

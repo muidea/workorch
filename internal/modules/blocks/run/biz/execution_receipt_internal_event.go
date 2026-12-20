@@ -106,20 +106,6 @@ func (m *Biz) recordExecutionIntentRejection(ctx context.Context, command runeve
 	return stored, nil
 }
 
-// This records a response actually selected by the Run owner. It never
-// reconstructs one from a pending/active/terminal lifecycle snapshot. A crash
-// before this CAS leaves unknown; read-only reconciliation cannot fill the cut.
-func (m *Biz) recordExecutionIntentResponse(ctx context.Context, command runevents.WorkspaceExecutionIntentCommand, response runevents.WorkspaceExecutionIntentResult) error {
-	if response.RunID == "" {
-		return common.ErrConflict
-	}
-	receipt, err := buildExecutionIntentReceipt(command, response)
-	if err != nil || !receipt.IsAccepted() {
-		return common.ErrConflict
-	}
-	return m.submitExecutionReceiptObserved(ctx, executionReceiptObserved{Command: command.Normalized(), Receipt: receipt})
-}
-
 func (m *Biz) submitExecutionReceiptObserved(ctx context.Context, fact executionReceiptObserved) error {
 	command := fact.Command
 	identity, err := runevents.WorkspaceExecutionIntentPayloadHash(command)

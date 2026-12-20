@@ -2,6 +2,7 @@ package contextregistryports
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -34,7 +35,7 @@ func UpdateMCPServer(ctx context.Context, hub magicevent.Hub, cmd workorchdefini
 		if err != nil {
 			return workorchdefinitioncontract.MCPServer{}, err
 		}
-		cmd.EnvironmentRefs = cloneStringMap(existing.Env)
+		cmd.EnvironmentRefs = maps.Clone(existing.Env)
 	}
 	if hub == nil {
 		return workorchdefinitioncontract.MCPServer{}, common.ErrInvalidArgument

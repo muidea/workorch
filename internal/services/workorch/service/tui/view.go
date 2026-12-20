@@ -890,34 +890,6 @@ func convergenceActivationText(item *projectioncontract.ConvergenceStatus) strin
 	return "nextActivationRequired"
 }
 
-func artifactContinuationProgressText(payload map[string]any) string {
-	state := firstPayloadString(payload, "state", "State", backend.PayloadKeyState)
-	targetRef := firstPayloadString(payload, "targetRef", "TargetRef", backend.PayloadKeyTargetRef)
-	artifactID := firstPayloadString(payload, "artifactId", "ArtifactID")
-	expected := payloadIntValue(payload, "expectedSequence", "ExpectedSequence")
-	received := len(payloadStringSliceValue(payload, "receivedSequences", "ReceivedSequences"))
-	bytesWritten := payloadIntValue(payload, "bytesWritten", "BytesWritten")
-	failure := firstPayloadString(payload, "failureReason", "FailureReason", "error", "Error")
-	target := nonEmpty(targetRef, artifactID, firstPayloadString(payload, "artifactContinuationId", "ID", "id"))
-	parts := []string{"Artifact"}
-	if state != "" {
-		parts = append(parts, state)
-	}
-	if target != "" {
-		parts = append(parts, target)
-	}
-	if expected > 0 || received > 0 {
-		parts = append(parts, fmt.Sprintf("seq %d/%s", received, artifactExpectedSequenceText(expected)))
-	}
-	if bytesWritten > 0 {
-		parts = append(parts, fmt.Sprintf("%dB", bytesWritten))
-	}
-	if failure != "" {
-		parts = append(parts, failure)
-	}
-	return strings.Join(parts, " ")
-}
-
 func renderGovernanceCompact(decisions []projectioncontract.Decision, approvals []projectioncontract.Approval, width int, limit int) string {
 	openDecisions := filterOpenDecisions(decisions)
 	pendingApprovals := filterPendingApprovals(approvals)

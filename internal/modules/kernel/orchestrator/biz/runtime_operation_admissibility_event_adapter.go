@@ -432,16 +432,6 @@ func normalizeStaleRuntimeOperationObservation(command runtimecontract.RuntimeOp
 	return response, nil
 }
 
-func validateAdmissibilityOwnerKinds(owner string, kinds []string) error {
-	for _, kind := range kinds {
-		descriptor, ok := runtimecontract.RuntimeOperationDescriptorForKind(kind)
-		if !ok || descriptor.OwnerModuleID != owner {
-			return fmt.Errorf("runtime operation kind %q does not belong to admissibility owner %q", kind, owner)
-		}
-	}
-	return nil
-}
-
 func containsRuntimeOperationKind(values []string, wanted string) bool {
 	wanted = runtimecontract.CanonicalRuntimeBlockKind(wanted)
 	for _, value := range values {

@@ -193,26 +193,6 @@ func workspaceSnapshotFromClient(input projectioncontract.WorkspaceSnapshot) pro
 	return projectioncontract.CloneWorkspaceSnapshot(input)
 }
 
-func cloneRunProjectionPointer(item *projectioncontract.Run) *projectioncontract.Run {
-	if item == nil {
-		return nil
-	}
-	ret := projectioncontract.CloneRun(*item)
-	return &ret
-}
-
-func cloneResultProjectionPointer(item *projectioncontract.Result) *projectioncontract.Result {
-	if item == nil {
-		return nil
-	}
-	ret := projectioncontract.CloneResult(*item)
-	return &ret
-}
-
-func runProjectionsFromClient(items []projectioncontract.Run) []projectioncontract.Run {
-	return projectioncontract.CloneRuns(items)
-}
-
 func (b *remoteWorkspaceBackend) Delete(ctx context.Context, id common.WorkspaceID, purge bool) error {
 	return b.cl.DeleteWorkspace(ctx, string(id), purge)
 }
@@ -365,11 +345,6 @@ func (b *remoteDecisionBackend) Get(ctx context.Context, wsID common.WorkspaceID
 	}
 	ret := projectioncontract.CloneDecision(*d)
 	return &ret, nil
-}
-
-func payloadFromRemoteMap(input map[string]any) workorcheventpayload.Payload {
-	payload, _ := workorcheventpayload.FromMap(input)
-	return payload
 }
 
 // ── Remote Approval ──

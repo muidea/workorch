@@ -190,11 +190,6 @@ func runtimeRepairHistoryBindingTargets(binding CoverageEvidenceBinding, repair 
 	return slices.Clone(targets), nil
 }
 
-// runtimeRepairThenFreshValidationSatisfied 只接受原完整 CWI 的新普通 proof，不能借 repair credit。
-func runtimeRepairThenFreshValidationSatisfied(binding CoverageEvidenceBinding, sources RuntimeLineageAssertionSources, cutoff string) bool {
-	return runtimeRepairThenFreshValidationInSession(binding, sources, cutoff, &runtimeHistoricalPreimageSession{})
-}
-
 func runtimeRepairThenFreshValidationInSession(binding CoverageEvidenceBinding, sources RuntimeLineageAssertionSources, cutoff string, session *runtimeHistoricalPreimageSession) bool {
 	entries, err := session.preimages(sources.Semantic)
 	if err != nil {

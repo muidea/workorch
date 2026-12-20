@@ -664,31 +664,3 @@ func (s *decisionMutationService) markRuntimeGovernanceDelivery(ctx context.Cont
 	}
 	return s.applyDecisionLifecycleInternalEvent(ctx, current, decisionLifecycleInternalEvent{Kind: kind, TicketID: current.ID})
 }
-
-// PurgeDecisionAggregate is the sole physical deletion path for Ticket and
-// Resolution. A persisted deletion marker hides the aggregate from public
-// reads before either repository item is removed, so a crash can only leave a
-// recoverable owner-private tombstone, never a visible orphan.
-func (s *decisionMutationService) PurgeDecisionAggregate(ctx context.Context, ticket *governancemodel.Ticket) error {
-	if s == nil || ticket == nil || ticket.ID == "" || ticket.WorkspaceID == "" {
-		return common.ErrInvalidArgument
-	}
-	ctx, err := common.BindRuntimeWorkspaceContext(ctx, ticket.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	current, err := s.tickets.Get(ctx, ticket.ID)
-	if err != nil {
-		return err
-	}
-	if current.WorkspaceID != ticket.WorkspaceID {
-		return common.ErrConflict
-	}
-	if err := s.resolutions.DeleteByTicketID(ctx, current.ID); err != nil && !errors.Is(err, common.ErrNotFound) {
-		return err
-	}
-	if err := s.tickets.Delete(ctx, current.ID); err != nil && !errors.Is(err, common.ErrNotFound) {
-		return err
-	}
-	return nil
-}

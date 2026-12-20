@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	magicevent "github.com/muidea/magicCommon/event"
 	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
@@ -261,5 +260,3 @@ func (m *Biz) recoverWorkspaceRuntimeQuiescenceGates(ctx context.Context) error 
 	}
 	return nil
 }
-
-func currentTimestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }

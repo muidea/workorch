@@ -768,22 +768,6 @@ func (m *Biz) recoverScheduledRuntimeDriveExitPanic(ctx context.Context, request
 	}
 }
 
-func (m *Biz) mountScheduledRuntimeDriveLeaseAfterExitPanic(ctx context.Context, request scheduledRuntimeDriveRequest, lease runtimecontract.RuntimeDriveLease) bool {
-	if lease.Validate() != nil || lease.WorkspaceID != request.workspaceID || lease.RunID != request.runID || lease.State != runtimecontract.RuntimeDriveLeaseScheduled {
-		return false
-	}
-	if !m.enqueueRuntimeDriveLeaseTimer(ctx, lease, request.source+":exit_panic_durable_successor") {
-		slog.Warn("workorch Runtime exit panic retained unmounted durable lease", "source", request.source, "workspaceID", request.workspaceID, "runID", request.runID, "generation", lease.RecoveryGeneration)
-		return false
-	}
-	m.clearPersistedRuntimeDriveLeaseMount(request.driveKey, lease.RecoveryGeneration)
-	m.observeRuntimeDrive(ctx, orchestratorevents.RuntimeDriveObservedData{
-		WorkspaceID: lease.WorkspaceID, RunID: lease.RunID, Kind: orchestratorevents.RuntimeDriveObservationRetryTimerScheduled,
-		AggregateRevision: lease.AggregateRevision, RecoveryGeneration: lease.RecoveryGeneration, FailureCategory: string(lease.Reason), LeaseState: lease.State, Source: request.source + ":exit_panic_durable_successor",
-	})
-	return true
-}
-
 // loadRuntimeAggregateAfterScheduledDrivePanic is itself panic-safe because a
 // repository fault may have caused the original panic. If the owner repository
 // remains unavailable, finishScheduledRuntimeDrive still receives a non-nil
@@ -1852,19 +1836,6 @@ func (m *Biz) retainRuntimeDriveGateForPersistedLease(key string, lease runtimec
 		return true
 	}
 	return false
-}
-
-// takePersistedRuntimeDriveLeaseMount is called only by the current gate
-// owner. It either retains that gate for the exact persisted lease or releases
-// the gate in the same critical section, so a concurrent handoff cannot land
-// between the final check and gate release.
-func (m *Biz) takePersistedRuntimeDriveLeaseMount(key string) (runtimecontract.RuntimeDriveLease, bool) {
-	gate, ok := m.currentRuntimeDriveGate(key)
-	if !ok {
-		return runtimecontract.RuntimeDriveLease{}, false
-	}
-	lease, retained, _ := m.takePersistedRuntimeDriveLeaseMountExact(key, gate.Epoch, gate.Token, true)
-	return lease, retained
 }
 
 func (m *Biz) takePersistedRuntimeDriveLeaseMountExact(key string, epoch uint64, gateToken uint64, releaseIfAbsent bool) (runtimecontract.RuntimeDriveLease, bool, bool) {

@@ -143,10 +143,6 @@ func compileRuntimeTerminalSnapshotSourcesInSession(source RuntimeStateRecord, s
 	return result, nil
 }
 
-func runtimeTerminalSnapshotOperationSource(source RuntimeStateRecord, scope, id string, rule *RuntimeLineageAssertionRule) (RuntimeTerminalSnapshotReceiptSource, RuntimeOperationReceipt, *RuntimeValidationProofRequirementBinding, error) {
-	return runtimeTerminalSnapshotOperationSourceInSession(source, scope, id, rule, &runtimeHistoricalPreimageSession{semantic: newRuntimeSemanticValidationSession()})
-}
-
 func runtimeTerminalSnapshotOperationSourceInSession(source RuntimeStateRecord, scope, id string, rule *RuntimeLineageAssertionRule, session *runtimeHistoricalPreimageSession) (RuntimeTerminalSnapshotReceiptSource, RuntimeOperationReceipt, *RuntimeValidationProofRequirementBinding, error) {
 	if session == nil {
 		session = &runtimeHistoricalPreimageSession{semantic: newRuntimeSemanticValidationSession()}

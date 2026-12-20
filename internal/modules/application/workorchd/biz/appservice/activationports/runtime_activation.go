@@ -83,84 +83,15 @@ func RuntimeActivationContext(
 func validateRuntimePresealTargetDeclarations(executionContract map[string]any, evidencePolicies []workorcheventpayload.Payload) error {
 	return runtimeprojection.ValidateRuntimePresealTargetDeclarations(executionContract, evidencePolicies)
 }
-func runtimeExecutionContractContainsBootstrapArtifactField(executionContract map[string]any, fieldName string) bool {
-	return runtimeprojection.RuntimeExecutionContractContainsBootstrapArtifactField(executionContract, fieldName)
-}
-func runtimeValueContainsField(value any, fieldName string) bool {
-	return runtimeprojection.RuntimeValueContainsField(value, fieldName)
-}
-func runtimePayloadFieldsContainField(fields []workorcheventpayload.Field, fieldName string) bool {
-	return runtimeprojection.RuntimePayloadFieldsContainField(fields, fieldName)
-}
-func runtimePayloadValueContainsField(value workorcheventpayload.Value, fieldName string) bool {
-	return runtimeprojection.RuntimePayloadValueContainsField(value, fieldName)
-}
-func validateRuntimeEvidencePolicyInputs(owner string, items []workorcheventpayload.Payload) error {
-	return runtimeprojection.ValidateRuntimeEvidencePolicyInputs(owner, items)
-}
 func RuntimeDefinitionChangeImpact(input map[string]any) *runtimecontract.RuntimeDefinitionChangeImpact {
 	return runtimeprojection.RuntimeDefinitionChangeImpact(input)
-}
-func runtimeDefinitionChangeSet(input map[string]any, effectiveKey, latestKey, previousKey, allKey, constrainKey string) runtimecontract.RuntimeDefinitionChangeSet {
-	return runtimeprojection.RuntimeDefinitionChangeSet(input, effectiveKey, latestKey, previousKey, allKey, constrainKey)
 }
 func runtimeExecutionContract(input map[string]any) runtimecontract.RuntimeExecutionContract {
 	return runtimeprojection.RuntimeExecutionContract(input)
 }
-func runtimeValidationFailureRepairConvergence(input map[string]any) *runtimecontract.RuntimeValidationFailureRepairConvergence {
-	return runtimeprojection.RuntimeValidationFailureRepairConvergence(input)
-}
-func runtimeValidationFailureRepairConvergenceHasExactShape(raw map[string]any) bool {
-	return runtimeprojection.RuntimeValidationFailureRepairConvergenceHasExactShape(raw)
-}
-func runtimeValidationFailureRepairRouteHasExactShape(raw map[string]any) bool {
-	return runtimeprojection.RuntimeValidationFailureRepairRouteHasExactShape(raw)
-}
-func runtimeObjectSliceExact(value any) ([]map[string]any, bool) {
-	return runtimeprojection.RuntimeObjectSliceExact(value)
-}
-func runtimeStringListHasExactShape(value any) bool {
-	return runtimeprojection.RuntimeStringListHasExactShape(value)
-}
-func runtimeIntegerHasExactShape(value any) bool {
-	return runtimeprojection.RuntimeIntegerHasExactShape(value)
-}
 func compileRuntimeEvidencePolicies(owner string, items []workorcheventpayload.Payload) ([]runtimecontract.RuntimeEvidencePolicy, error) {
 	return runtimeprojection.CompileRuntimeEvidencePolicies(owner, items)
 }
-func runtimeEvidencePolicy(item workorcheventpayload.Payload) runtimecontract.RuntimeEvidencePolicy {
-	return runtimeprojection.RuntimeEvidencePolicy(item)
-}
-func payloadString(input workorcheventpayload.Payload, key string) string {
-	return runtimeprojection.PayloadString(input, key)
-}
-func payloadBool(input workorcheventpayload.Payload, key string) bool {
-	return runtimeprojection.PayloadBool(input, key)
-}
-func payloadInt(input workorcheventpayload.Payload, key string) int64 {
-	return runtimeprojection.PayloadInt(input, key)
-}
-func payloadStrings(input workorcheventpayload.Payload, key string) []string {
-	return runtimeprojection.PayloadStrings(input, key)
-}
-func payloadCoverageEvidenceRequirements(input workorcheventpayload.Payload, key string) []runtimecontract.RuntimeCoverageEvidenceRequirement {
-	return runtimeprojection.PayloadCoverageEvidenceRequirements(input, key)
-}
-func runtimeOperationVariantsFromPayload(input workorcheventpayload.Payload, key string) []runtimecontract.RuntimeOperationVariantRef {
-	return runtimeprojection.RuntimeOperationVariantsFromPayload(input, key)
-}
-func runtimeCoverageEvidenceRequirements(value any) []runtimecontract.RuntimeCoverageEvidenceRequirement {
-	return runtimeprojection.RuntimeCoverageEvidenceRequirements(value)
-}
-func runtimeOperationVariants(value any) []runtimecontract.RuntimeOperationVariantRef {
-	return runtimeprojection.RuntimeOperationVariants(value)
-}
-func runtimeMapSlice(value any) []map[string]any { return runtimeprojection.RuntimeMapSlice(value) }
-func runtimeMap(value any) map[string]any        { return runtimeprojection.RuntimeMap(value) }
-func runtimeStrings(value any) []string          { return runtimeprojection.RuntimeStrings(value) }
-func runtimeString(value any) string             { return runtimeprojection.RuntimeString(value) }
-func runtimeBool(value any) bool                 { return runtimeprojection.RuntimeBool(value) }
-func runtimeInt(value any) int                   { return runtimeprojection.RuntimeInt(value) }
 func runtimeSoulContext(item *catalogmodel.Soul) *runtimecontract.RuntimeSoulContext {
 	return runtimeprojection.RuntimeSoulContext(item)
 }
@@ -173,9 +104,6 @@ func runtimeMCPServerIDs(values []string) []common.MCPServerID {
 func runtimeMCPCapabilityContexts(items []*catalogmodel.Capability) []runtimecontract.RuntimeMCPCapabilityContext {
 	return runtimeprojection.RuntimeMCPCapabilityContexts(items)
 }
-func capabilityAvailability(enabled bool) string {
-	return runtimeprojection.CapabilityAvailability(enabled)
-}
 func runtimeMCPOperationPolicies(capabilities []runtimecontract.RuntimeMCPCapabilityContext) []runtimecontract.RuntimeOperationPolicyFact {
 	return runtimeprojection.RuntimeMCPOperationPolicies(capabilities)
 }
@@ -184,16 +112,4 @@ func runtimeMemoryContexts(items []*catalogmodel.MemoryItem) []runtimecontract.R
 }
 func runtimeMemorySelectionEvidence(input *runtimeprojection.MemorySelectionEvidence) *workorchgovernancecontract.RecallSelectionEvidence {
 	return runtimeprojection.RuntimeMemorySelectionEvidence(input)
-}
-func runtimeMemorySelectionEvidenceDepth(input *runtimeprojection.MemorySelectionEvidence, depth int) *workorchgovernancecontract.RecallSelectionEvidence {
-	return runtimeprojection.RuntimeMemorySelectionEvidenceDepth(input, depth)
-}
-func runtimeMemoryIDs(values []string) []common.MemoryID {
-	return runtimeprojection.RuntimeMemoryIDs(values)
-}
-func runtimeExecutionLimits(input map[string]any) *runtimecontract.RuntimeExecutionLimits {
-	return runtimeprojection.RuntimeExecutionLimits(input)
-}
-func validateRuntimeExecutionLimitsInput(input map[string]any) error {
-	return runtimeprojection.ValidateRuntimeExecutionLimitsInput(input)
 }

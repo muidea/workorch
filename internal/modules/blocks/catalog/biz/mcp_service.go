@@ -832,14 +832,3 @@ func validBoundedString(value string, maxBytes int, required bool) bool {
 	}
 	return !required || value != ""
 }
-
-func cloneStringMap(input map[string]string) map[string]string {
-	if len(input) == 0 {
-		return nil
-	}
-	ret := make(map[string]string, len(input))
-	for key, value := range input {
-		ret[key] = value
-	}
-	return ret
-}

@@ -23,19 +23,6 @@ func bindOwnerCommandLane(event magicevent.Event, ownerContracts []eventcontract
 	}))
 }
 
-func bindGovernanceCommandLane(event magicevent.Event, ownerContracts []eventcontract.Contract, topic string, subjectType string, subjectID string, workspaceID common.WorkspaceID, runID common.RunID, stepID common.StepID) {
-	if event == nil {
-		return
-	}
-	event.BindLaneKey(events.EventHubLaneKeyFor(ownerContracts, topic, eventcontract.LaneScope{
-		SubjectType: subjectType,
-		SubjectID:   subjectID,
-		WorkspaceID: string(workspaceID),
-		RunID:       string(runID),
-		StepID:      string(stepID),
-	}))
-}
-
 func runCommandResponse[Result any](response magicevent.Result, topic string) (Result, error) {
 	var zero Result
 	if response == nil {

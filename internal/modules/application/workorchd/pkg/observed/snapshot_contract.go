@@ -166,7 +166,3 @@ func cloneSnapshotValue(value any) any {
 		return typed
 	}
 }
-
-func cloneMap(input map[string]any) map[string]any {
-	return cloneSnapshotMap(input)
-}

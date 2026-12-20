@@ -102,57 +102,6 @@ func (a *Agent) RunWithBackend(ctx context.Context, workspaceID string, goalText
 	return fmt.Errorf("%w: Goal-first agent 执行已退休，请通过 Web 完成规格创作、审查与确认，再显式提交工作空间执行意图", common.ErrConflict)
 }
 
-func (a *Agent) handleBackendEvent(ctx context.Context, evt backend.Event, runDone chan<- error) {
-	switch evt.Type {
-	case backend.EventDecisionCreated:
-		ticketID := firstString(evt.Payload, "ticketId", "ID", "id", backend.PayloadKeyBlockingTicketID)
-		if ticketID == "" {
-			ticketID = string(evt.RunID)
-		}
-		a.mu.Lock()
-		if ticketID == a.notifiedDecision {
-			a.mu.Unlock()
-			return
-		}
-		a.notifiedDecision = ticketID
-		a.mu.Unlock()
-		info := DecisionInfo{
-			TicketID:    ticketID,
-			Question:    firstString(evt.Payload, "question", "Question"),
-			Reason:      firstString(evt.Payload, "reason", "Reason", backend.PayloadKeyReason),
-			WorkspaceID: string(evt.WorkspaceID),
-			RunID:       string(evt.RunID),
-		}
-		a.Send(Event{Type: EventDecision, Decision: &info})
-	case backend.EventResultAccepted:
-		a.mu.Lock()
-		a.lastResult = RunCompletedInfo{
-			RunID:   string(evt.RunID),
-			Summary: firstString(evt.Payload, "summary", "Summary", backend.PayloadKeySummary),
-			Sources: a.webSourceLabels(ctx, evt.WorkspaceID, evt.RunID),
-		}
-		a.mu.Unlock()
-	case backend.EventRunStateChanged:
-		state := firstString(evt.Payload, "state", "State", backend.PayloadKeyState)
-		switch common.RunState(state) {
-		case common.RunStateCompleted:
-			info := a.completedInfo(evt.RunID)
-			a.Send(Event{Type: EventRunCompleted, RunCompleted: &info})
-			select {
-			case runDone <- nil:
-			default:
-			}
-		case common.RunStateFailed:
-			err := fmt.Errorf("%s", firstString(evt.Payload, "failureReason", "FailureReason", backend.PayloadKeyFailureReason))
-			a.Send(Event{Type: EventRunFailed, Error: err})
-			select {
-			case runDone <- err:
-			default:
-			}
-		}
-	}
-}
-
 func (a *Agent) ResolveDecision(ctx context.Context, workspaceID string, ticketID string, resolutionType string, note string) error {
 	if a.be == nil {
 		return fmt.Errorf("agent backend is required")
@@ -186,13 +135,6 @@ func (a *Agent) ResolveApproval(ctx context.Context, workspaceID string, approva
 	}
 	_, err := a.be.Approval().Reject(ctx, wsID, common.ApprovalID(approvalID), workorcheventpayload.Payload{})
 	return err
-}
-
-func (a *Agent) ClearNotified() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.notifiedDecision = ""
-	a.notifiedApproval = ""
 }
 
 func (a *Agent) completedInfo(runID common.RunID) RunCompletedInfo {
@@ -271,19 +213,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func mapFromPayload(payload map[string]any, keys ...string) map[string]any {
-	for _, key := range keys {
-		value, ok := payload[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		out := make(map[string]any, len(value))
-		for k, v := range value {
-			out[k] = v
-		}
-		return out
-	}
-	return nil
 }

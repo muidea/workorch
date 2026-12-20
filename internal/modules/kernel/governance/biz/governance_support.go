@@ -89,25 +89,6 @@ func containsAnyToken(input []string, terms []string) bool {
 	return false
 }
 
-func tokenSetFromText(input string) []string {
-	input = normalize(input)
-	if input == "" {
-		return nil
-	}
-	parts := strings.FieldsFunc(input, func(r rune) bool {
-		return r == ' ' || r == ',' || r == '，' || r == ';' || r == '；' || r == ':' || r == '：'
-	})
-	ret := make([]string, 0, len(parts))
-	for _, item := range parts {
-		item = strings.TrimSpace(item)
-		if len(item) < 2 {
-			continue
-		}
-		ret = append(ret, item)
-	}
-	return compactUniqueStrings(ret)
-}
-
 func compactUniqueStrings(items []string) []string {
 	if len(items) == 0 {
 		return nil

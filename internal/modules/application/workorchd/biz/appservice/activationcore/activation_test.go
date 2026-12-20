@@ -12,7 +12,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
-	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -91,51 +90,6 @@ func TestEffectiveWorkspaceDoDMergesReadyItems(t *testing.T) {
 	}
 }
 
-func TestBuildActivationMemoryRecallTrace(t *testing.T) {
-	runID := common.RunID("run-001")
-	workspaceID := common.WorkspaceID("ws-001")
-	trace := BuildRuntimeActivationMemoryRecallTrace(runID, workspaceID, &runtimecontract.RuntimeBootstrap{Activation: runtimecontract.RuntimeActivationContext{
-		Memories: []runtimecontract.RuntimeMemoryContext{
-			{ID: "mem-001", Summary: "first", VectorScore: 0.25},
-			{ID: "mem-002", Summary: "second", VectorScore: 0.5},
-		},
-		MemorySelection: &workorchgovernancecontract.RecallSelectionEvidence{
-			Policy:             "test_selection",
-			Status:             "selected",
-			CandidateMemoryIDs: []common.MemoryID{"mem-001", "mem-002"},
-			SelectedMemoryIDs:  []common.MemoryID{"mem-001", "mem-002"},
-			RetrievedMemoryIDs: []common.MemoryID{"mem-001", "mem-002"},
-			SelectionScores: []workorchgovernancecontract.RecallSelectionScore{
-				{ID: "mem-001", Score: 1, Reason: "selected_within_context_budget"},
-				{ID: "mem-002", Score: 2, Reason: "selected_within_context_budget"},
-			},
-			RetrievedMemoryHits: []workorchgovernancecontract.RecallHit{{ID: "mem-001", Summary: "first"}, {ID: "mem-002", Summary: "second"}},
-			ContextBudget: workorchgovernancecontract.RecallContextBudget{
-				MaxItems: 8, MaxBytes: 16 * 1024, MaxEstimatedTokens: 4096,
-				UsedItems: 2, UsedBytes: 11, EstimatedTokens: 4,
-			},
-		},
-	}}, "2026-06-04T00:00:00Z")
-	if trace == nil {
-		t.Fatal("BuildActivationMemoryRecallTrace returned nil")
-	}
-	if trace.ID != "run-001/memory-recall/activation" {
-		t.Fatalf("trace ID = %s", trace.ID)
-	}
-	if trace.WorkspaceID != workspaceID || trace.RunID != runID {
-		t.Fatalf("trace scope = workspace:%s run:%s", trace.WorkspaceID, trace.RunID)
-	}
-	if trace.Policy != "test_selection" || trace.Status != "selected" {
-		t.Fatalf("trace policy/status = %s/%s", trace.Policy, trace.Status)
-	}
-	if len(trace.RetrievedMemoryIDs) != 2 || trace.RetrievedMemoryIDs[0] != "mem-001" || trace.RetrievedMemoryIDs[1] != "mem-002" {
-		t.Fatalf("retrieved memory IDs = %#v", trace.RetrievedMemoryIDs)
-	}
-	if len(trace.SelectedMemoryIDs) != 2 || trace.SelectedMemoryIDs[0] != "mem-001" || trace.SelectedMemoryIDs[1] != "mem-002" {
-		t.Fatalf("selected memory IDs = %#v", trace.SelectedMemoryIDs)
-	}
-}
-
 func TestActiveRunDefinitionContextStale(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-001")
 	goal := &workspacemodel.Goal{ID: "goal-001", WorkspaceID: workspaceID, Text: "ship it"}
@@ -210,30 +164,6 @@ func TestDialogLanguageUsesRequestedThenFallback(t *testing.T) {
 	}
 	if got := DialogLanguage("  ", " en "); got != "en" {
 		t.Fatalf("DialogLanguage fallback = %q, want en", got)
-	}
-}
-
-func TestCurrentWorkspaceDefinitionRevisionContextUsesEffectiveDefinitions(t *testing.T) {
-	workspaceID := common.WorkspaceID("ws-revision-context")
-	goal := &workspacemodel.Goal{ID: "goal-revision-context", WorkspaceID: workspaceID, Text: "ship"}
-	dod := &workspacemodel.DoD{ID: "dod-revision-context", WorkspaceID: workspaceID, Items: []string{"done"}}
-
-	revision := CurrentWorkspaceDefinitionRevisionContext(
-		goal,
-		[]map[string]any{{"id": "goal-old"}, {"id": string(goal.ID)}},
-		dod,
-		[]map[string]any{{"id": "dod-old"}, {"id": string(dod.ID)}},
-	)
-	if revision["policy"] != "workspace_goal_dod_cumulative" ||
-		revision["effectiveGoalId"] != string(goal.ID) ||
-		revision["effectiveDoDId"] != string(dod.ID) {
-		t.Fatalf("definitionRevision = %+v, want effective definitions", revision)
-	}
-	if got := revision["goalIds"].([]string); len(got) != 2 || got[0] != "goal-old" || got[1] != string(goal.ID) {
-		t.Fatalf("goalIds = %+v, want ordered goal ids", revision["goalIds"])
-	}
-	if got := revision["doDIds"].([]string); len(got) != 2 || got[0] != "dod-old" || got[1] != string(dod.ID) {
-		t.Fatalf("doDIds = %+v, want ordered DoD ids", revision["doDIds"])
 	}
 }
 
@@ -397,7 +327,6 @@ func TestCumulativeDefinitionContextCarriesIdentityInsteadOfCopyingStableBodies(
 	goal := &workspacemodel.Goal{ID: "goal-0511", WorkspaceID: "ws-large-definition", Text: "effective goal"}
 	dod := &workspacemodel.DoD{ID: "dod-0511", WorkspaceID: goal.WorkspaceID, Items: []string{"effective DoD"}}
 	values := []map[string]any{
-		CurrentWorkspaceDefinitionRevisionContext(goal, goalContexts, dod, dodContexts),
 		DefinitionChangeImpactFromDefinitions(goal, goalContexts, nil, dod, dodContexts, nil),
 	}
 	for index, value := range values {

@@ -279,12 +279,6 @@ func runtimeObservationDependsOnWorkspaceTreeRevision(observation RuntimePrerequ
 	return false
 }
 
-func sameRuntimeValidationRecipe(left, right RuntimeValidationRecipe) bool {
-	left = left.Normalized()
-	right = right.Normalized()
-	return left.ID == right.ID && left.AdapterRef == right.AdapterRef && left.InputReviewProtocolRef == right.InputReviewProtocolRef && left.Command == right.Command && left.TimeoutMillis == right.TimeoutMillis && sameStrings(left.Args, right.Args)
-}
-
 func runtimeValidationRecipeConfirmsDeclaration(declared, confirmed RuntimeValidationRecipe) bool {
 	declared = declared.Normalized()
 	confirmed = confirmed.Normalized()

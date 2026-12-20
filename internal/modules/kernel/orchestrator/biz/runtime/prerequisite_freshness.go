@@ -222,20 +222,6 @@ func coverageIDsSubset(required, available []common.CoverageWorkItemID) bool {
 	return true
 }
 
-// runtimeSemanticCatalogCoversFocusTargets distinguishes an exact target
-// catalog from a closed owner selector. Capability owners may
-// authorize an existing owner scope without enumerating workspace target
-// refs; repeatedly reacquiring that unchanged catalog cannot make its target
-// list grow. The selector is authority only when the exact accepted
-// kind/variant publishes the typed policy.
-func runtimeSemanticCatalogCoversFocusTargets(catalog runtimecontract.RuntimeOperationAdmissibility, focus runtimecontract.CoverageFocus, requiredTargets []string) bool {
-	return grounding.CatalogCoversFocusTargets(catalog, focus, requiredTargets)
-}
-
-func allRuntimeTargetRefsContained(required, available []string) bool {
-	return grounding.TargetRefsContained(required, available)
-}
-
 func runtimeSemanticCatalogScopeGapSignature(gap RuntimeSemanticCatalogScopeGap) string {
 	if len(gap.RequiredValidationCoverageIDs) != 0 {
 		ids := normalizeCoverageIDs(gap.RequiredValidationCoverageIDs)

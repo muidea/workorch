@@ -557,19 +557,6 @@ func validateRuntimeCandidateManagedValidationRecipe(manifest RuntimeCandidateOp
 	return nil
 }
 
-func runtimeCandidateManifestBindingRefsMatch(allowed, actual []string) bool {
-	actual = normalizeStrings(actual)
-	if len(actual) == 0 {
-		return false
-	}
-	for _, ref := range actual {
-		if !runtimeCandidatePayloadContains(allowed, ref) {
-			return false
-		}
-	}
-	return true
-}
-
 func runtimeCandidateManifestBindingRefsAllowed(allowed, actual []string) bool {
 	actual = normalizeStrings(actual)
 	for _, ref := range actual {

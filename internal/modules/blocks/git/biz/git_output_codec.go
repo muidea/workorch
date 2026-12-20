@@ -182,17 +182,6 @@ func classifyGitError(result gitCommandResult, err error) string {
 	}
 }
 
-func truncateString(value string, limit int64) (string, bool) {
-	if limit <= 0 || int64(len(value)) <= limit {
-		return value, false
-	}
-	n := int(limit)
-	if limit < 32 {
-		return value[:n], true
-	}
-	return value[:n] + "\n[truncated]", true
-}
-
 func limitChangedFiles(files []GitFileChange) []GitFileChange {
 	if len(files) <= maxChangedFiles {
 		return files

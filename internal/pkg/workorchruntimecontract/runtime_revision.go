@@ -15,7 +15,3 @@ func EvidenceRevisionAfter(left string, right string) bool {
 	}
 	return left > right
 }
-
-func evidenceRevisionAfter(left string, right string) bool {
-	return EvidenceRevisionAfter(left, right)
-}

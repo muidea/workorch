@@ -28,17 +28,6 @@ func cloneRuntimeStateRawSlice[T any](in []T, clone func(T) T) []T {
 	return out
 }
 
-func cloneRuntimeStateRawMap[K comparable, V any](in map[K]V, cloneKey func(K) K, cloneValue func(V) V) map[K]V {
-	if in == nil {
-		return nil
-	}
-	out := make(map[K]V, len(in))
-	for key, value := range in {
-		out[cloneKey(key)] = cloneValue(value)
-	}
-	return out
-}
-
 func clipRuntimeStateRawSliceCap[T any](items []T) []T {
 	if items == nil {
 		return nil
@@ -178,22 +167,6 @@ func snapshotRuntimeImplementationWorkRoundFromStored(in RuntimeImplementationWo
 	out.ScopeRequest = snapshotRuntimeImplementationWorkScopeRequestFromStored(in.ScopeRequest)
 	out.ScopeObservation = cloneRuntimeStateRawPointer(in.ScopeObservation, snapshotRuntimeImplementationWorkScopeObservationFromStored)
 	out.WorkingBinding = cloneRuntimeStateRawPointer(in.WorkingBinding, snapshotRuntimeImplementationWorkingBindingFromStored)
-	return out
-}
-
-func snapshotRuntimeCandidateContractManifestFromStored(in RuntimeCandidateContractManifest) RuntimeCandidateContractManifest {
-	out := in
-	out.MutationInputCatalogs = clipRuntimeStateRawSliceCap(in.MutationInputCatalogs)
-	out.ImplementationWorkingBinding = cloneRuntimeStateRawPointer(in.ImplementationWorkingBinding, snapshotRuntimeImplementationWorkingBindingFromStored)
-	out.EffectPolicy.AllowedOperationEffects = clipRuntimeStateRawSliceCap(in.EffectPolicy.AllowedOperationEffects)
-	out.EffectPolicy.AllowedAcceptedReceiptEffects = clipRuntimeStateRawSliceCap(in.EffectPolicy.AllowedAcceptedReceiptEffects)
-	out.RequiredTopLevelFields = clipRuntimeStateRawSliceCap(in.RequiredTopLevelFields)
-	out.AllowedTopLevelFields = clipRuntimeStateRawSliceCap(in.AllowedTopLevelFields)
-	out.ForbiddenTopLevelFields = clipRuntimeStateRawSliceCap(in.ForbiddenTopLevelFields)
-	out.Bindings = clipRuntimeStateRawSliceCap(in.Bindings)
-	out.TargetRefs = clipRuntimeStateRawSliceCap(in.TargetRefs)
-	out.RequiredOperationSequence = clipRuntimeStateRawSliceCap(in.RequiredOperationSequence)
-	out.Operations = clipRuntimeStateRawSliceCap(in.Operations)
 	return out
 }
 

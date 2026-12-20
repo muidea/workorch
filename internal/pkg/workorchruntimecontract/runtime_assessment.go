@@ -111,26 +111,6 @@ func normalizedCoverageSubsetDelta(previous, current []common.CoverageWorkItemID
 	return narrowed, expanded
 }
 
-func normalizedStringSubsetDelta(previous, current []string) (narrowed, expanded bool) {
-	prior := make(map[string]struct{}, len(previous))
-	for _, value := range previous {
-		prior[value] = struct{}{}
-	}
-	next := make(map[string]struct{}, len(current))
-	for _, value := range current {
-		next[value] = struct{}{}
-		if _, found := prior[value]; !found {
-			expanded = true
-		}
-	}
-	for value := range prior {
-		if _, found := next[value]; !found {
-			narrowed = true
-		}
-	}
-	return narrowed, expanded
-}
-
 func (i RuntimeAssessmentItemFact) Normalized() RuntimeAssessmentItemFact {
 	i.CoverageWorkItemID = common.CoverageWorkItemID(strings.TrimSpace(string(i.CoverageWorkItemID)))
 	i.Reason = strings.TrimSpace(i.Reason)

@@ -1,7 +1,5 @@
 package workorchruntimecontract
 
-import "strings"
-
 // Extended failure taxonomy for RVC-R5/R13. Existing FailureClass values remain valid.
 // New classes separate provider, owner, CAS, contract, and delivery failures so budgets
 // and reducer disposition stay independent (INV budgets).
@@ -29,8 +27,3 @@ const (
 	FailureClassRecoverableWaitExhausted        FailureClass = "recoverable_wait_exhausted"
 	FailureClassSemanticObservationInconclusive FailureClass = "semantic_observation_inconclusive"
 )
-
-// NormalizeFailureClass trims the class string.
-func NormalizeFailureClass(class FailureClass) FailureClass {
-	return FailureClass(strings.TrimSpace(string(class)))
-}

@@ -132,15 +132,6 @@ func scanJSONStringEnd(data []byte, start int) (int, bool) {
 	return 0, false
 }
 
-func isJSONObjectKey(data []byte, afterString int) bool {
-	for i := afterString; i < len(data); i++ {
-		if !isJSONWhitespace(data[i]) {
-			return data[i] == ':'
-		}
-	}
-	return false
-}
-
 func isLowerHex64(s string) bool {
 	if len(s) != 64 {
 		return false

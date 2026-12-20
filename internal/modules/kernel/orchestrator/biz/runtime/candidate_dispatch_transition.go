@@ -713,28 +713,6 @@ func candidateApplicabilityConstraintFailure(operation runtimecontract.RuntimeOp
 	}
 }
 
-func candidateProposalContainsOperation(candidate runtimecontract.RuntimeCandidate, wanted string) bool {
-	wanted = strings.TrimSpace(wanted)
-	if wanted == "" {
-		return false
-	}
-	if candidate.StateChange != nil {
-		for _, value := range candidate.StateChange.Operations {
-			if value.Operation.Normalized().ID == wanted {
-				return true
-			}
-		}
-	}
-	if candidate.Validation != nil {
-		for _, value := range candidate.Validation.Operations {
-			if value.Operation.Normalized().ID == wanted {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // compileDeterministicValidationCandidate compiles and commits pending attempt 0
 // for an unambiguous single-recipe need_validation decision without creating an
 // operations CandidateRequestSession. Only the subsequent feasibility probes and

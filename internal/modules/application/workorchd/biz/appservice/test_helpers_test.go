@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -118,8 +117,6 @@ type testNoopSkillHubRunner struct{}
 func (testNoopSkillHubRunner) RunSkillHub(context.Context, string, ...string) ([]byte, error) {
 	return []byte(`{"items":[]}`), nil
 }
-
-var testSharedBackendSessionCleanup sync.Map
 
 func completeAppserviceTestExports(value any) bootstrap.Exports {
 	var infrastructure bootstrap.InfrastructureExports
@@ -350,51 +347,11 @@ func createWorkspaceWithIDWithBackend(ctx context.Context, backend string, dataR
 	return createWorkspaceWithIDWithSession(ctx, session, workspaceID, title, description, deliverableDirectory)
 }
 
-func cleanupSharedBackendSession(t *testing.T, backend string, dataRoot string) {
-	t.Helper()
-	key := fmt.Sprintf("%s|%s", backend, dataRoot)
-	if _, loaded := testSharedBackendSessionCleanup.LoadOrStore(key, struct{}{}); loaded {
-		return
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := closeSharedBackendSession(ctx, backend, dataRoot); err != nil {
-			t.Errorf("close shared backend session: %v", err)
-		}
-		// Drain residual background file writers so t.TempDir cleanup does not
-		// fail with "directory not empty" after async Runtime drives finish.
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if err := removeIfEmptyTree(dataRoot); err == nil {
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	})
-}
-
 // openFileRepositories opens file-backed repositories for test seeding without
 // starting a second runtimecore.Session (avoids dual-session TempDir races).
 func openFileRepositories(t *testing.T, dataRoot string) testkit.RepositoryExports {
 	t.Helper()
 	return testkit.OpenRepositories("file", dataRoot)
-}
-
-func removeIfEmptyTree(root string) error {
-	// Best-effort: if residual writers still hold files, return error so caller retries.
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	// Do not delete content; only signal residual activity for wait loop.
-	return fmt.Errorf("data root still has %d entries", len(entries))
 }
 
 func waitRunWithBackend(t *testing.T, backend string, dataRoot string, runID string, timeout time.Duration, accept func(appmodelcore.Run) bool) appmodelcore.Run {

@@ -212,16 +212,6 @@ func runtimeOperationSuspensionFinding(aggregate RuntimeAggregate, dispatch runt
 	return governancecheck.EvaluateOperationSuspension(dispatch.ID, execution, persisted, response, requirement)
 }
 
-func operationExecutionState(values []runtimecontract.RuntimeOperationExecutionRecord, operationID string) (runtimecontract.RuntimeOperationExecutionState, bool) {
-	operationID = strings.TrimSpace(operationID)
-	for _, value := range values {
-		if value.Normalized().OperationID == operationID {
-			return value.State.Normalized(), true
-		}
-	}
-	return "", false
-}
-
 func operationExecutionRecord(values []runtimecontract.RuntimeOperationExecutionRecord, operationID string) (runtimecontract.RuntimeOperationExecutionRecord, bool) {
 	operationID = strings.TrimSpace(operationID)
 	for _, value := range values {

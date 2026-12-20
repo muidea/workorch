@@ -552,10 +552,6 @@ func runtimeOperationCloseouts(source RuntimeStateRecord) []RuntimeOperationClos
 	return ret
 }
 
-func runtimeTerminalEvidenceRefs(facts RuntimeFacts) []string {
-	return runtimeTerminalEvidenceRefsForOutcome(facts, TerminalOutcome{})
-}
-
 func runtimeTerminalEvidenceRefsForOutcome(facts RuntimeFacts, outcome TerminalOutcome) []string {
 	facts = facts.Normalized()
 	values := map[string]struct{}{}

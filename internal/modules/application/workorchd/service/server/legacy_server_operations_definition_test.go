@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitionquality"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 )
@@ -79,15 +78,6 @@ func (s *serverState) configureDefinitionOperations(session *runtimecore.Session
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ListDoDsWithSession(ctx, session, workspaceID)
-			return err
-		})
-		return ret, err
-	}
-	s.checkGoalDoDQuality = func(ctx context.Context, _, _ string, cmd definitionquality.Command) (definitionquality.Check, error) {
-		var ret definitionquality.Check
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.CheckGoalDoDQualityWithSession(ctx, session, cmd)
 			return err
 		})
 		return ret, err

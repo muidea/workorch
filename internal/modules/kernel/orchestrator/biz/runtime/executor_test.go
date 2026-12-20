@@ -42,10 +42,11 @@ func TestRuntimeOperationReceiptJudgmentPreservesRejectedOwnerDiagnostic(t *test
 			OriginalDiagnostic: diagnostic,
 		},
 	}
-	result := RuntimeOperationExecutionResult{Status: ExecutionEvidenceStatusAccepted, Receipt: receipt}
-	if err := adjudicateRuntimeOperationResult(runtimecontract.RuntimeDecision{State: runtimecontract.ConvergenceStateNeedStateChange}, execution, operation, &result); err != nil {
+	status, failure, err := runtimeOperationReceiptEvidenceJudgment(runtimecontract.RuntimeDecision{State: runtimecontract.ConvergenceStateNeedStateChange}, execution, operation, receipt)
+	if err != nil {
 		t.Fatal(err)
 	}
+	result := RuntimeOperationExecutionResult{Status: status, Failure: failure, Receipt: receipt}
 	if result.Status != ExecutionEvidenceStatusRejected || result.Failure == nil ||
 		result.Failure.Class != runtimecontract.FailureClassExecutionFailure || result.Failure.Code != "patch_replay_proof_mismatch" ||
 		result.Failure.OriginalDiagnostic == nil || result.Failure.OriginalDiagnostic.OriginalCode != "patch_replay_proof_mismatch" {

@@ -38,14 +38,6 @@ func cloneRuntimeAssessmentAuthorityInput(value *runtimecontract.RuntimeAssessme
 	return &copy
 }
 
-func cloneRuntimeAssessmentAdjudication(value *runtimecontract.RuntimeAssessmentAdjudication) *runtimecontract.RuntimeAssessmentAdjudication {
-	if value == nil {
-		return nil
-	}
-	copy := value.Clone()
-	return &copy
-}
-
 type DispatchStepInput struct {
 	DispatchID    string
 	Transaction   runtimecontract.AuthorityTransaction

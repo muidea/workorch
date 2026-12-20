@@ -1458,14 +1458,6 @@ func runtimeStringsContain(values []string, wanted string) bool {
 	return false
 }
 
-// hasOwnerGroundedCreationScope is the empty-scope counterpart to an existing
-// target snapshot. It is true only for a persisted owner creation observation;
-// the reducer never derives a target from Goal, DoD, inventory ordering, or
-// provider text.
-func hasOwnerGroundedCreationScope(facts runtimecontract.RuntimeFacts) bool {
-	return grounding.HasOwnerGroundedCreationScope(facts)
-}
-
 func hasOwnerGroundedTargetScope(facts runtimecontract.RuntimeFacts) bool {
 	return grounding.HasOwnerGroundedTargetScope(facts)
 }
@@ -1557,12 +1549,6 @@ func governanceDependencyForFacts(facts runtimecontract.RuntimeFacts) (runtimeco
 	return runtimecontract.ExternalDependency{
 		Kind: string(runtimecontract.GovernanceConfiguration), SubjectRef: target.ProviderID + "/" + target.ModelID, Reason: reason,
 	}, true
-}
-
-// completeOrAdvanceDecision completes the current focus only when remaining focuses are empty
-// and the Run-level state-change ledger satisfies the sealed activation policy.
-func completeOrAdvanceDecision(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, summary string) (runtimecontract.RuntimeDecision, error) {
-	return completeOrAdvanceDecisionWithLineage(base, facts, summary, nil)
 }
 
 func completeOrAdvanceDecisionWithLineage(base runtimecontract.RuntimeDecision, facts runtimecontract.RuntimeFacts, summary string, lineage *RuntimeAggregate) (runtimecontract.RuntimeDecision, error) {

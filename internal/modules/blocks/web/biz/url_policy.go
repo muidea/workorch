@@ -30,14 +30,6 @@ func (a *RuntimeAdapter) classifyURL(ctx context.Context, rawURL string, provide
 	return mergeURLAndAddressPolicy(decision, classifyAddresses(addresses))
 }
 
-func (a *RuntimeAdapter) classifyHostIPs(ctx context.Context, host string) policyDecision {
-	addresses, err := a.resolveHostAddresses(ctx, host)
-	if err != nil {
-		return policyDecision{Decision: policyDenied, Reasons: []string{"dns_lookup_failed"}}
-	}
-	return classifyAddresses(addresses)
-}
-
 func parseWebURLPolicy(rawURL string, provider webmodels.ProviderConfig) (*url.URL, policyDecision) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" || len(rawURL) > webURLMaxBytes {

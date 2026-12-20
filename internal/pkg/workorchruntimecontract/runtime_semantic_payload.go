@@ -1453,10 +1453,6 @@ func attachRuntimeDefinitionGapSchemaForRequest(schema map[string]any, normalReq
 	schema["allOf"] = append(allOf, claimCondition)
 }
 
-func stringArraySchema() map[string]any {
-	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
-}
-
 func stringEnumSchema(values []string) map[string]any {
 	values = normalizeStrings(values)
 	if values == nil {

@@ -750,12 +750,3 @@ func (m *Biz) orchestratorBackgroundContext(ctx context.Context, workspaceID com
 
 	return bgCtx
 }
-
-func runtimeRunIsTerminal(state common.RunState) bool {
-	switch state {
-	case common.RunStateCompleted, common.RunStateFailed, common.RunStateCancelled, common.RunStateSuperseded:
-		return true
-	default:
-		return false
-	}
-}

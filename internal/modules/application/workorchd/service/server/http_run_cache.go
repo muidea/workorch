@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -67,20 +66,6 @@ func (s *serverState) readRunStatusWithWait(ctx context.Context, runID string, v
 		case <-timer.C:
 		}
 	}
-}
-
-func requestRunWorkspaceContext(ctx context.Context, r *http.Request) context.Context {
-	if r == nil {
-		return ctx
-	}
-	workspaceID, _, _, ok := workspaceRunActionFromPath(r.URL.Path)
-	if !ok {
-		workspaceID = strings.TrimSpace(r.URL.Query().Get("workspaceId"))
-	}
-	if workspaceID == "" {
-		return ctx
-	}
-	return common.ContextWithRuntimeWorkspaceID(ctx, common.WorkspaceID(workspaceID))
 }
 
 func (s *serverState) warmRunSnapshotCache(ctx context.Context, runID string, state string) {
@@ -384,28 +369,6 @@ func (s *serverState) finishRunSnapshotInflight(ctx context.Context, runID strin
 	}
 }
 
-func (s *serverState) cachedRunSnapshotByArtifactURI(artifactURI string) (readmodelcore.RunSnapshotState, bool) {
-	if s == nil || strings.TrimSpace(artifactURI) == "" {
-		return readmodelcore.RunSnapshotState{}, false
-	}
-	s.runSnapshotCacheMu.Lock()
-	defer s.runSnapshotCacheMu.Unlock()
-	now := time.Now()
-	for key, entry := range s.runSnapshotEntries {
-		cached, ok := freshRunSnapshotCachedEntry(entry, now)
-		if !ok {
-			s.clearRunSnapshotCachedEntryLocked(key, entry)
-			continue
-		}
-		for _, artifact := range cached.snapshot.Artifacts {
-			if strings.TrimSpace(artifact.URI) == artifactURI {
-				return cached.snapshot, true
-			}
-		}
-	}
-	return readmodelcore.RunSnapshotState{}, false
-}
-
 func (s *serverState) cacheRunSnapshot(snapshot readmodelcore.RunSnapshotState) {
 	if s == nil || snapshot.Run.ID == "" || !terminalRunState(snapshot.Run.State) {
 		return
@@ -549,39 +512,6 @@ func durationFromMillisQuery(values url.Values, key string, fallback time.Durati
 	ret := time.Duration(millis) * time.Millisecond
 	if maxValue > 0 && ret > maxValue {
 		return maxValue
-	}
-	return ret
-}
-
-func runIDsFromDecisions(items []projectioncontract.Decision) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.RunID)
-	}
-	return ret
-}
-
-func runIDsFromApprovals(items []projectioncontract.Approval) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.RunID)
-	}
-	return ret
-}
-
-func uniqueNonEmptyStrings(items []string) []string {
-	seen := map[string]struct{}{}
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		ret = append(ret, item)
 	}
 	return ret
 }

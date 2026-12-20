@@ -435,11 +435,6 @@ func validateRuntimeCandidateCorrectionWitnessAgainstObservation(observation Run
 	return nil
 }
 
-func runtimeCandidateCorrectionDiagnosticReportsFieldAbsence(diagnostic RuntimeCandidateFailureDiagnostic) bool {
-	rejected, found := RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic)
-	return found && rejected == runtimeCandidateCorrectionFieldAbsent
-}
-
 func validateRuntimeCandidateSchemaWitnessAgainstObservation(diagnostic RuntimeCandidateFailureDiagnostic, witness RuntimeCandidateCorrectionWitness) error {
 	if witness.OperationKind != "" || witness.Path != diagnostic.Path || witness.Path == "" {
 		return fmt.Errorf("runtime candidate schema correction witness path differs from observation")

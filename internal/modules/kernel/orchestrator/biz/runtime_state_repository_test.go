@@ -15,6 +15,8 @@ import (
 
 	cd "github.com/muidea/magicCommon/def"
 	llmevents "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/events"
+	llmmodels "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
+	"github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/requestcontent"
 
 	magicevent "github.com/muidea/magicCommon/event"
 	fileevents "github.com/muidea/workorch/internal/modules/blocks/file/pkg/events"
@@ -5670,6 +5672,47 @@ func runtimeCoverageProofLineageForRepositoryTest(t *testing.T, aggregate runtim
 		t.Fatalf("build runtime proof lineage: %v", err)
 	}
 	return []runtimecontract.RuntimeCoverageProofLineage{source, resolution}
+}
+
+func runtimeCandidateRequestIdentity(
+	aggregate runtime.RuntimeAggregate,
+	stablePrefixHash string,
+	candidateContext runtimecontract.RuntimeCandidateContext,
+	manifest runtimecontract.RuntimeCandidateContractManifest,
+	previousFailure *runtimecontract.RuntimeCandidateFailure,
+	previousCorrection *runtimecontract.RuntimeCandidateCorrectionDirective,
+	sequence int,
+	correctionInput *llmmodels.RuntimeCandidateCorrectionInput,
+) (logicalRequestID, physicalCallID string, err error) {
+	if aggregate.Facts.WorkspaceID == "" || aggregate.Facts.RunID == "" || strings.TrimSpace(stablePrefixHash) == "" || sequence <= 0 {
+		return "", "", fmt.Errorf("runtime candidate request identity requires scope, stable prefix and sequence")
+	}
+	transaction := aggregate.Decision.AuthorityTransaction()
+	if err := runtimecontract.ValidateAuthorityTransaction(aggregate.Decision, transaction); err != nil {
+		return "", "", err
+	}
+	if err := runtime.ValidateRuntimeCandidateContractManifestForAggregate(aggregate, manifest); err != nil {
+		return "", "", err
+	}
+	observation, err := requestcontent.ProjectRuntimeCandidateCorrectionObservation(previousFailure, previousCorrection)
+	if err != nil {
+		return "", "", err
+	}
+	correctionHash := correctionInput.StableRequestCorrectionHash(observation)
+	logicalRequestID = runtimecontract.StableRuntimeCandidateRequestSessionID(
+		runtimecontract.RuntimeProviderDocumentOperations,
+		aggregate.Facts.WorkspaceID,
+		aggregate.Facts.RunID,
+		transaction,
+		stablePrefixHash,
+		manifest.Hash,
+		correctionHash,
+	)
+	physicalCallID = runtimecontract.StableRuntimeCandidatePhysicalCallID(logicalRequestID, sequence)
+	if err := (runtimecontract.RuntimeCandidateRequestIdentity{LogicalRequestID: logicalRequestID, Sequence: sequence, PhysicalCallID: physicalCallID}).Validate(); err != nil {
+		return "", "", err
+	}
+	return logicalRequestID, physicalCallID, nil
 }
 
 func runtimeCandidateRequestContentID(t *testing.T, aggregate runtime.RuntimeAggregate, stablePrefixHash string, attempt int) common.ArtifactContinuationID {

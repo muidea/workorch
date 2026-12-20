@@ -156,14 +156,6 @@ func (p RuntimeImplementationWorkPolicy) Clone() RuntimeImplementationWorkPolicy
 	return p
 }
 
-func cloneRuntimeImplementationWorkPolicy(p *RuntimeImplementationWorkPolicy) *RuntimeImplementationWorkPolicy {
-	if p == nil {
-		return nil
-	}
-	v := p.Clone()
-	return &v
-}
-
 func (p RuntimeImplementationWorkPolicy) Normalized() RuntimeImplementationWorkPolicy {
 	p = p.Clone()
 	p.ProtocolRef = strings.TrimSpace(p.ProtocolRef)

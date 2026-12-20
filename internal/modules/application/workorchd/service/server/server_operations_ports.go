@@ -33,16 +33,15 @@ type workspaceOperations struct {
 }
 
 type definitionOperations struct {
-	authoring           DefinitionAuthoringPorts
-	defineGoal          DefineGoalFunc
-	updateGoal          UpdateGoalFunc
-	readGoal            ReadGoalFunc
-	listGoals           ListGoalsFunc
-	defineDoD           DefineDoDFunc
-	updateDoD           UpdateDoDFunc
-	readDoD             ReadDoDFunc
-	listDoDs            ListDoDsFunc
-	checkGoalDoDQuality CheckGoalDoDQualityFunc
+	authoring  DefinitionAuthoringPorts
+	defineGoal DefineGoalFunc
+	updateGoal UpdateGoalFunc
+	readGoal   ReadGoalFunc
+	listGoals  ListGoalsFunc
+	defineDoD  DefineDoDFunc
+	updateDoD  UpdateDoDFunc
+	readDoD    ReadDoDFunc
+	listDoDs   ListDoDsFunc
 }
 
 type runOperations struct {

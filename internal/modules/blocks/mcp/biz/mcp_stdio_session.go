@@ -322,21 +322,6 @@ func mergeEnv(base []string, extra map[string]string) []string {
 	return ret
 }
 
-func cloneStringEnv(input map[string]string) map[string]string {
-	if input == nil {
-		return nil
-	}
-	ret := make(map[string]string, len(input))
-	for key, value := range input {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
-		}
-		ret[key] = value
-	}
-	return ret
-}
-
 func resolveEnvironmentReferences(input map[string]string, request RuntimeOperationRequest) (map[string]string, error) {
 	if input == nil {
 		return nil, nil

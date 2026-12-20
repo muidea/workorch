@@ -457,14 +457,6 @@ func webRuntimeIngressCommand[T any](event magicevent.Event, result magicevent.R
 	})
 }
 
-func setWebRuntimeIngressInvalid(result magicevent.Result, message string) {
-	if result == nil {
-		return
-	}
-	err := fmt.Errorf("%w: %s", common.ErrInvalidArgument, message)
-	result.Set(nil, &cd.Error{Code: cd.IllegalParam, Message: err.Error(), Cause: err})
-}
-
 func setCapabilityError(result magicevent.Result, err error) {
 	if result != nil {
 		result.Set(nil, &cd.Error{Code: cd.Unexpected, Message: err.Error(), Cause: err})

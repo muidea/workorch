@@ -177,13 +177,6 @@ func runtimeCandidateSourcesRequiringAdmission(previous *RuntimeStateRecord, act
 	return pending, inputs
 }
 
-func committedRuntimeCandidateSource(previous *RuntimeStateRecord, dispatch RuntimeDispatchRecord, attempt RuntimeCandidateAttemptRecord, session RuntimeCandidateRequestSession) bool {
-	if previous == nil {
-		return false
-	}
-	return committedRuntimeCandidateAttempt(previous, attempt) && committedRuntimeDispatchPreSealLineage(previous, dispatch) && committedRuntimeCandidateRequest(previous, session)
-}
-
 func committedRuntimeCandidateAttempt(previous *RuntimeStateRecord, attempt RuntimeCandidateAttemptRecord) bool {
 	if previous != nil {
 		for _, old := range previous.CandidateAttempts {

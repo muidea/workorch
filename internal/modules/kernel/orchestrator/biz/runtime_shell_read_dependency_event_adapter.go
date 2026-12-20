@@ -12,17 +12,6 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func (m *Biz) queryRuntimeShellApplicabilityFromAggregate(ctx context.Context, aggregate runtime.RuntimeAggregate, dispatchID, operationID, receiptHash, requestID string) (*runtimecontract.RuntimeOwnerRevisionSet, bool, error) {
-	if m == nil || m.EventHub() == nil {
-		return nil, false, common.ErrInvalidArgument
-	}
-	source, err := runtime.CompileRuntimeOperationReadSource(aggregate, dispatchID, operationID, receiptHash)
-	if err != nil {
-		return nil, false, err
-	}
-	return m.queryRuntimeShellApplicabilityFromSource(ctx, source, aggregate.StateRevision, requestID)
-}
-
 func (m *Biz) queryRuntimeShellApplicabilityFromSource(ctx context.Context, source runtime.RuntimeOperationReadSource, stateRevision uint64, requestID string) (*runtimecontract.RuntimeOwnerRevisionSet, bool, error) {
 	results, err := m.queryRuntimeShellApplicabilityBatch(ctx, source.Context.WorkspaceID, source.Context.RunID, stateRevision, []runtime.RuntimeEvidenceApplicabilityReadItem{{
 		Request: runtimecontract.RuntimeEvidenceApplicabilityRequest{RequestID: requestID, IssuedAtStateRevision: stateRevision},

@@ -7,7 +7,3 @@ import "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/inte
 func runtimeCandidateOutputHash(value string) string {
 	return requestcontent.ContentHash(value)
 }
-
-func runtimeCandidateOutputTail(value string, max int) string {
-	return requestcontent.ContentTail(value, max)
-}

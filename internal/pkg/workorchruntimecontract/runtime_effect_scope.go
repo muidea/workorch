@@ -155,18 +155,6 @@ func RuntimeEffectScopesAsStrings(values []RuntimeEffectScope) []string {
 	return ret
 }
 
-// RuntimeEffectScopesFromStrings parses strings into scopes (unknown values become unknown).
-func RuntimeEffectScopesFromStrings(values []string) []RuntimeEffectScope {
-	if len(values) == 0 {
-		return nil
-	}
-	ret := make([]RuntimeEffectScope, 0, len(values))
-	for _, value := range values {
-		ret = append(ret, NormalizeRuntimeEffectScope(RuntimeEffectScope(value)))
-	}
-	return NormalizeRuntimeEffectScopes(ret)
-}
-
 // ValidateEffectScopesCompatibleWithState enforces INV-02 convergence-state/effect compatibility.
 func ValidateEffectScopesCompatibleWithState(state ConvergenceState, scopes []RuntimeEffectScope) error {
 	scopes = NormalizeRuntimeEffectScopes(scopes)

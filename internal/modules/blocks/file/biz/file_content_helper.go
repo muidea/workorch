@@ -3,7 +3,6 @@ package file
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -27,57 +26,6 @@ func replaceOccurrence(content string, oldText string, newText string, occurrenc
 	return content
 }
 
-func unifiedDiffForEdit(path string, before string, after string) string {
-	beforeLines, _ := splitEditTextLines(before)
-	afterLines, _ := splitEditTextLines(after)
-	prefix := 0
-	for prefix < len(beforeLines) && prefix < len(afterLines) && beforeLines[prefix] == afterLines[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(beforeLines)-prefix &&
-		suffix < len(afterLines)-prefix &&
-		beforeLines[len(beforeLines)-1-suffix] == afterLines[len(afterLines)-1-suffix] {
-		suffix++
-	}
-	const contextLines = 3
-	contextStart := prefix - contextLines
-	if contextStart < 0 {
-		contextStart = 0
-	}
-	beforeChangeEnd := len(beforeLines) - suffix
-	afterChangeEnd := len(afterLines) - suffix
-	beforeEnd := beforeChangeEnd + contextLines
-	if beforeEnd > len(beforeLines) {
-		beforeEnd = len(beforeLines)
-	}
-	afterEnd := afterChangeEnd + contextLines
-	if afterEnd > len(afterLines) {
-		afterEnd = len(afterLines)
-	}
-	oldCount := beforeEnd - contextStart
-	newCount := afterEnd - contextStart
-	oldStart := contextStart + 1
-	newStart := contextStart + 1
-	var b strings.Builder
-	b.WriteString("--- a/" + path + "\n")
-	b.WriteString("+++ b/" + path + "\n")
-	b.WriteString(fmt.Sprintf("@@ -%d,%d +%d,%d @@\n", oldStart, oldCount, newStart, newCount))
-	for i := contextStart; i < prefix; i++ {
-		b.WriteString(" " + beforeLines[i] + "\n")
-	}
-	for i := prefix; i < beforeChangeEnd; i++ {
-		b.WriteString("-" + beforeLines[i] + "\n")
-	}
-	for i := prefix; i < afterChangeEnd; i++ {
-		b.WriteString("+" + afterLines[i] + "\n")
-	}
-	for i := beforeChangeEnd; i < beforeEnd; i++ {
-		b.WriteString(" " + beforeLines[i] + "\n")
-	}
-	return b.String()
-}
-
 func splitEditTextLines(content string) ([]string, bool) {
 	if content == "" {
 		return nil, false
@@ -88,22 +36,6 @@ func splitEditTextLines(content string) ([]string, bool) {
 		return []string{""}, finalNewline
 	}
 	return strings.Split(content, "\n"), finalNewline
-}
-
-func diffLineStats(diff string) (int, int) {
-	added := 0
-	deleted := 0
-	for _, line := range strings.Split(strings.ReplaceAll(diff, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
-			continue
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			deleted++
-		}
-	}
-	return added, deleted
 }
 
 func sha256Hex(data []byte) string {

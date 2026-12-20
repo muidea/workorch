@@ -7,7 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitionquality"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -59,10 +58,6 @@ func defaultReadDoD(ctx context.Context, backend string, dataRoot string, worksp
 
 func defaultListDoDs(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]workorchdefinitioncontract.DoD, error) {
 	return appservice.ListDoDsWithBackend(ctx, backend, dataRoot, workspaceID)
-}
-
-func defaultCheckGoalDoDQuality(ctx context.Context, backend string, dataRoot string, cmd definitionquality.Command) (definitionquality.Check, error) {
-	return appservice.CheckGoalDoDQualityWithBackend(ctx, backend, dataRoot, cmd)
 }
 
 func defaultReadWorkspace(ctx context.Context, backend string, dataRoot string, workspaceID string) (appmodelcore.Workspace, error) {

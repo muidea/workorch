@@ -17,7 +17,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/doditems"
 	"github.com/muidea/workorch/internal/pkg/governancesemantics"
-	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -1594,19 +1593,6 @@ func memoryRecallHitSummary(items []workorchgovernancecontract.RecallHit, memory
 	return ""
 }
 
-func (m *AppModel) upsertPatch(next projectioncontract.Patch) {
-	if next.ID == "" && next.TargetRef == "" && next.State == "" {
-		return
-	}
-	for idx := range m.patches {
-		if next.ID != "" && m.patches[idx].ID == next.ID {
-			m.patches[idx] = mergePatchInfo(m.patches[idx], next)
-			return
-		}
-	}
-	m.patches = append(m.patches, next)
-}
-
 func mergePatchInfo(existing projectioncontract.Patch, next projectioncontract.Patch) projectioncontract.Patch {
 	if next.WorkspaceID != "" {
 		existing.WorkspaceID = next.WorkspaceID
@@ -1642,19 +1628,6 @@ func mergePatchInfo(existing projectioncontract.Patch, next projectioncontract.P
 		existing.DeletedLines = next.DeletedLines
 	}
 	return existing
-}
-
-func (m *AppModel) upsertArtifactContinuation(next projectioncontract.ArtifactContinuation) {
-	if next.ID == "" && next.TargetRef == "" && next.State == "" {
-		return
-	}
-	for idx := range m.artifactContinuations {
-		if next.ID != "" && m.artifactContinuations[idx].ID == next.ID {
-			m.artifactContinuations[idx] = mergeArtifactContinuationInfo(m.artifactContinuations[idx], next)
-			return
-		}
-	}
-	m.artifactContinuations = append(m.artifactContinuations, next)
 }
 
 func mergeArtifactContinuationInfo(existing projectioncontract.ArtifactContinuation, next projectioncontract.ArtifactContinuation) projectioncontract.ArtifactContinuation {
@@ -1698,34 +1671,6 @@ func mergeArtifactContinuationInfo(existing projectioncontract.ArtifactContinuat
 		existing.Progress = projectioncontract.CloneArtifactContinuations([]projectioncontract.ArtifactContinuation{next})[0].Progress
 	}
 	return existing
-}
-
-func eventPayloadFromMap(input map[string]any) workorcheventpayload.Payload {
-	payload, _ := workorcheventpayload.FromMap(input)
-	return payload
-}
-
-func memoryIDsFromStrings(items []string) []common.MemoryID {
-	ret := make([]common.MemoryID, 0, len(items))
-	for _, item := range items {
-		if strings.TrimSpace(item) != "" {
-			ret = append(ret, common.MemoryID(strings.TrimSpace(item)))
-		}
-	}
-	return ret
-}
-
-func (m *AppModel) upsertMemoryRecall(next projectioncontract.MemoryRecallTrace) {
-	if next.ID == "" && next.Status == "" && len(next.RetrievedMemoryIDs) == 0 {
-		return
-	}
-	for idx := range m.memoryRecalls {
-		if next.ID != "" && m.memoryRecalls[idx].ID == next.ID {
-			m.memoryRecalls[idx] = next
-			return
-		}
-	}
-	m.memoryRecalls = append(m.memoryRecalls, next)
 }
 
 func renderDoDItems(items []string, width int, limit int) string {
@@ -2694,27 +2639,6 @@ func workspaceLabel(ws projectioncontract.Workspace) string {
 	return shortID(string(ws.ID))
 }
 
-func governanceProgressText(fallbackStatus string, payload map[string]any) string {
-	itemType := strings.TrimSpace(firstPayloadString(payload, backend.PayloadKeyItemType, "itemType", "ItemType"))
-	action := strings.TrimSpace(firstPayloadString(payload, backend.PayloadKeyAction, "action", "Action"))
-	status := strings.TrimSpace(firstPayloadString(payload, backend.PayloadKeyStatus, "status", "Status"))
-	risk := strings.TrimSpace(firstPayloadString(payload, backend.PayloadKeyRisk, "risk", "Risk"))
-	if status == "" {
-		status = fallbackStatus
-	}
-	if itemType == "" {
-		itemType = "item"
-	}
-	if action == "" {
-		action = "process"
-	}
-	base := fmt.Sprintf("Auto governance %s: %s/%s", status, itemType, action)
-	if risk != "" {
-		base += " (" + risk + ")"
-	}
-	return base
-}
-
 func workspaceName(ws projectioncontract.Workspace) string {
 	if strings.TrimSpace(ws.Title) != "" {
 		return strings.TrimSpace(ws.Title)
@@ -2773,14 +2697,6 @@ func workspacePanelLine(prefix string, ws projectioncontract.Workspace, counts m
 		return truncateDisplay(prefix+id+"  "+state, width)
 	}
 	return prefix + truncateDisplay(name, nameWidth) + suffix
-}
-
-func workspaceStatusLine(ws projectioncontract.Workspace) string {
-	state := string(ws.State)
-	if strings.TrimSpace(state) == "" {
-		state = "unknown"
-	}
-	return shortID(string(ws.ID)) + "  " + state
 }
 
 func progressLabel(state progressState) string {
@@ -2867,43 +2783,6 @@ func payloadIntValue(payload map[string]any, keys ...string) int {
 	return 0
 }
 
-func payloadIntSliceValue(payload map[string]any, keys ...string) []int {
-	for _, key := range keys {
-		value, ok := payload[key]
-		if !ok {
-			continue
-		}
-		switch typed := value.(type) {
-		case []int:
-			return append([]int(nil), typed...)
-		case []int64:
-			ret := make([]int, 0, len(typed))
-			for _, item := range typed {
-				ret = append(ret, int(item))
-			}
-			return ret
-		case []any:
-			ret := make([]int, 0, len(typed))
-			for _, item := range typed {
-				switch v := item.(type) {
-				case int:
-					ret = append(ret, v)
-				case int64:
-					ret = append(ret, int(v))
-				case float64:
-					ret = append(ret, int(v))
-				case float32:
-					ret = append(ret, int(v))
-				}
-			}
-			if len(ret) > 0 {
-				return ret
-			}
-		}
-	}
-	return nil
-}
-
 func payloadBoolValue(payload map[string]any, keys ...string) bool {
 	if len(payload) == 0 {
 		return false
@@ -2935,10 +2814,6 @@ func payloadMap(payload map[string]any, keys ...string) map[string]any {
 	return nil
 }
 
-func payloadMapValue(payload map[string]any, keys ...string) map[string]any {
-	return clonePayloadMap(payloadMap(payload, keys...))
-}
-
 func clonePayloadMap(input map[string]any) map[string]any {
 	if input == nil {
 		return nil
@@ -2948,16 +2823,6 @@ func clonePayloadMap(input map[string]any) map[string]any {
 		ret[key] = value
 	}
 	return ret
-}
-
-func (m *AppModel) rememberFailureHint(value string) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return
-	}
-	if m.failureHint == "" || !isTransientFailureText(value) {
-		m.failureHint = value
-	}
 }
 
 func failureMessageFromPayload(payload map[string]any) string {
@@ -2997,44 +2862,6 @@ func isTransientFailureText(value string) bool {
 	return strings.Contains(normalized, "context deadline exceeded") ||
 		strings.Contains(normalized, "context cancellation while reading body") ||
 		strings.Contains(normalized, "client.timeout")
-}
-
-func hasPayloadKey(payload map[string]any, keys ...string) bool {
-	for _, key := range keys {
-		if _, ok := payload[key]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func artifactPayloadStrings(payload map[string]any) []string {
-	for _, key := range []string{"artifacts", "artifactRefs", "artifactReferences", "ArtifactReferences"} {
-		value, ok := payload[key]
-		if !ok {
-			continue
-		}
-		switch typed := value.(type) {
-		case []string:
-			return typed
-		case []any:
-			out := make([]string, 0, len(typed))
-			for _, item := range typed {
-				switch v := item.(type) {
-				case string:
-					out = append(out, v)
-				case map[string]any:
-					out = append(out, nonEmpty(firstPayloadString(v, "name", "Name"), firstPayloadString(v, "path", "Path"), firstPayloadString(v, "id", "ID")))
-				}
-			}
-			return compactStrings(out)
-		case string:
-			if strings.TrimSpace(typed) != "" {
-				return []string{typed}
-			}
-		}
-	}
-	return nil
 }
 
 func snapshotResultSummary(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) string {
@@ -3741,29 +3568,6 @@ func splitDisplayLine(value string, width int) []string {
 	return lines
 }
 
-func wrapLines(value string, width int, maxLines int) string {
-	if width <= 0 {
-		return ""
-	}
-	var lines []string
-	for _, raw := range strings.Split(value, "\n") {
-		remaining := raw
-		for lipgloss.Width(remaining) > width {
-			part := takeDisplayPrefix(remaining, width)
-			lines = append(lines, part)
-			remaining = strings.TrimPrefix(remaining, part)
-			if len(lines) >= maxLines {
-				return strings.Join(lines, "\n")
-			}
-		}
-		lines = append(lines, remaining)
-		if len(lines) >= maxLines {
-			break
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 func truncateDisplay(value string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return ""
@@ -3830,44 +3634,4 @@ func min(a, b int) int {
 		return a
 	}
 	return b
-}
-
-func payloadInt64(payload map[string]any, keys ...string) int64 {
-	for _, key := range keys {
-		switch value := payload[key].(type) {
-		case int64:
-			return value
-		case int:
-			return int64(value)
-		case float64:
-			return int64(value)
-		case float32:
-			return int64(value)
-		}
-	}
-	return 0
-}
-
-func payloadUint64(payload map[string]any, keys ...string) uint64 {
-	for _, key := range keys {
-		switch value := payload[key].(type) {
-		case uint64:
-			return value
-		case uint:
-			return uint64(value)
-		case int64:
-			if value >= 0 {
-				return uint64(value)
-			}
-		case int:
-			if value >= 0 {
-				return uint64(value)
-			}
-		case float64:
-			if value >= 0 {
-				return uint64(value)
-			}
-		}
-	}
-	return 0
 }

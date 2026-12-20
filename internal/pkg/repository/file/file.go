@@ -1228,10 +1228,6 @@ func (r *EventRecordRepository) eventSegmentDir() string {
 	return filepath.Join(r.eventLogRoot(), "events")
 }
 
-func (r *EventRecordRepository) eventPayloadDir() string {
-	return filepath.Join(r.eventLogRoot(), "payloads")
-}
-
 func (r *EventRecordRepository) deletedMarkerPath(id common.EventRecordID) string {
 	return filepath.Join(r.eventLogRoot(), "deleted", safeEventRecordFileName(string(id))+".marker")
 }
@@ -1367,10 +1363,6 @@ func eventRecordSegmentName(index int) string {
 	return fmt.Sprintf("%s%06d%s", eventRecordSegmentPrefix, index, eventRecordSegmentSuffix)
 }
 
-func (r *EventRecordRepository) scanEventRecords(fn func(*eventstream.EventRecord) error) error {
-	return r.scanEventRecordsWithClone(true, fn)
-}
-
 func (r *EventRecordRepository) scanEventRecordsReadOnly(fn func(*eventstream.EventRecord) error) error {
 	return r.scanEventRecordsWithClone(false, fn)
 }
@@ -1500,10 +1492,6 @@ func decodeEventSegmentLine(data []byte, spans []eventRecordSegmentLineSpan, dec
 		decoded[idx] = &recordLine
 	}
 	return &decoded[idx].Record, nil
-}
-
-func (r *EventRecordRepository) scanEventRecordSegment(path string, fn func(*eventstream.EventRecord) error) error {
-	return r.scanEventRecordSegmentWithClone(path, true, fn)
 }
 
 func (r *EventRecordRepository) scanEventRecordSegmentWithClone(path string, clone bool, fn func(*eventstream.EventRecord) error) error {
@@ -1804,17 +1792,6 @@ func readJSONItemFile[T any](path string) (T, error) {
 		return item, err
 	}
 	return item, nil
-}
-
-func readResultPersistenceFile(path string) (resultmodel.Result, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return resultmodel.Result{}, common.ErrNotFound
-		}
-		return resultmodel.Result{}, err
-	}
-	return decodeResultPersistence(data)
 }
 
 type workspacePersistenceAlias workspace.Workspace
@@ -4217,18 +4194,6 @@ func loadMapChecked[K comparable, V any](path string, check func(map[K]V) error)
 	return cloneStoredMap(items), nil
 }
 
-func deleteMapItem[K comparable, V any](path string, id K) error {
-	items, err := loadMap[K, V](path)
-	if err != nil {
-		return err
-	}
-	if _, ok := items[id]; !ok {
-		return common.ErrNotFound
-	}
-	delete(items, id)
-	return saveMap(path, items)
-}
-
 func saveMap[K comparable, V any](path string, items map[K]V) error {
 	return saveMapWithCommit(path, items, commitFileAtomically)
 }
@@ -4433,40 +4398,6 @@ func cloneMCPServer(item *catalogmodel.Server) *catalogmodel.Server {
 
 func cloneMCPCapability(item *catalogmodel.Capability) *catalogmodel.Capability {
 	return repository.CloneMCPCapability(item)
-}
-
-func listResults(items map[common.ResultID]resultmodel.Result, matches func(resultmodel.Result) bool) []*resultmodel.Result {
-	ret := make([]*resultmodel.Result, 0)
-	for _, item := range items {
-		if !matches(item) {
-			continue
-		}
-		ret = append(ret, cloneResult(&item))
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
-}
-
-func listArtifacts(items map[common.ArtifactID]resultmodel.Artifact, matches func(resultmodel.Artifact) bool) []*resultmodel.Artifact {
-	ret := make([]*resultmodel.Artifact, 0)
-	for _, item := range items {
-		if !matches(item) {
-			continue
-		}
-		ret = append(ret, cloneArtifact(&item))
-	}
-	sort.Slice(ret, func(i, j int) bool {
-		return string(ret[i].ID) < string(ret[j].ID)
-	})
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
 }
 
 func applyEventRecordCursorAndLimit(items []*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) []*eventstream.EventRecord {
@@ -4897,11 +4828,6 @@ var stepSummaryNestedKeys = []string{
 	"patchType",
 	"diff",
 	"matchedTerms",
-}
-
-func stringFromAny(value any) string {
-	typed, _ := value.(string)
-	return typed
 }
 
 func cloneMapSlice(input []map[string]any) []map[string]any {

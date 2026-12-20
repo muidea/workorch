@@ -102,11 +102,6 @@ func (m *Biz) workspaceRetirementGate(workspaceID common.WorkspaceID) (runevents
 	return fence, ok
 }
 
-func (m *Biz) observeDurableWorkspaceRetirement(ctx context.Context, workspaceID common.WorkspaceID) (bool, error) {
-	fence, observed, err := m.observeWorkspaceRetirementFence(ctx, workspaceID)
-	return observed && fence.Phase == runmodel.WorkspaceRetirementPhaseRetired, err
-}
-
 // observeWorkspaceRetirementFence imports only the Run owner's typed fact
 // into a process-local admission cache. The cache never becomes authority:
 // Run still validates every opaque CAS, and deletion seal re-queries the exact

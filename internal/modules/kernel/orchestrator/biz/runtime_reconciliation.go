@@ -17,14 +17,6 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// reconcileRuntimeWorkspace persists the request and a complete batch of
-// current owner observations for the activation. It never infers an
-// observation from persisted coverage: an unavailable owner is represented by
-// a typed unverifiable fact so the SM-2 reducer can reopen/prerequisite it.
-func (m *Biz) reconcileRuntimeWorkspace(ctx context.Context, run *runmodel.Run, aggregate runtime.RuntimeAggregate) (runtime.RuntimeAggregate, bool, error) {
-	return m.reconcileRuntimeWorkspaceWithCommand(ctx, run, aggregate, orchestratorevents.DriveRuntimeCommand{})
-}
-
 func (m *Biz) reconcileRuntimeWorkspaceWithCommand(ctx context.Context, run *runmodel.Run, aggregate runtime.RuntimeAggregate, command orchestratorevents.DriveRuntimeCommand) (runtime.RuntimeAggregate, bool, error) {
 	if m == nil || run == nil || aggregate.Facts.ReconciliationContract.SchemaVersion == "" {
 		return aggregate, false, nil

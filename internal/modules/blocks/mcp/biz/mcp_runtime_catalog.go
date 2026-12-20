@@ -226,32 +226,3 @@ func runtimeMCPValidationSurface(capability *mcpmodel.Capability) runtimecontrac
 	}
 	return surface.Normalized()
 }
-
-// EffectiveCapabilities returns the registry owner's detached capability facts
-// for the enabled MCP surface. Runtime never derives effect metadata from a
-// server risk label or tool name; an absent capability catalog is therefore an
-// explicit prerequisite failure for semantic proof feasibility.
-func (a *RuntimeAdapter) EffectiveCapabilities(ctx context.Context) ([]*mcpmodel.Capability, error) {
-	if a == nil || a.service == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	reader, ok := a.service.(registrySnapshotGetter)
-	if !ok {
-		return nil, &runtimecontract.RuntimeCapabilityCatalogUnavailableError{
-			OwnerModuleID: ModuleID,
-			SubjectRef:    "mcp_capability_catalog",
-			Reason:        "owner_unavailable",
-		}
-	}
-	snapshot, _, err := reader.RegistrySnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ret := make([]*mcpmodel.Capability, 0, len(snapshot.Capabilities))
-	for _, item := range snapshot.Capabilities {
-		if item != nil && item.Enabled {
-			ret = append(ret, mcpmodel.CloneCapability(item))
-		}
-	}
-	return ret, nil
-}

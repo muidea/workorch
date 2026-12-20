@@ -39,38 +39,12 @@ func MCPServerDTO(item workorchdefinitioncontract.MCPServer) workorchdevents.CLI
 	return workorchdevents.CLIMCPServer(MCPServerMutationDTO(workorchdefinitioncontract.MCPServerMutation(item)))
 }
 
-func MCPServerDTOs(items []workorchdefinitioncontract.MCPServer) []workorchdevents.CLIMCPServer {
-	if items == nil {
-		return nil
-	}
-	ret := make([]workorchdevents.CLIMCPServer, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, MCPServerDTO(item))
-	}
-	return ret
-}
-
 func MCPServerManagement(item workorchdevents.CLIMCPServer) (workorchdefinitioncontract.MCPServer, error) {
 	mutation, err := MCPServerMutation(workorchdevents.CLIMCPServerMutation(item))
 	if err != nil {
 		return workorchdefinitioncontract.MCPServer{}, err
 	}
 	return workorchdefinitioncontract.MCPServer(mutation), nil
-}
-
-func MCPServerManagements(items []workorchdevents.CLIMCPServer) ([]workorchdefinitioncontract.MCPServer, error) {
-	if items == nil {
-		return nil, nil
-	}
-	ret := make([]workorchdefinitioncontract.MCPServer, 0, len(items))
-	for _, item := range items {
-		server, err := MCPServerManagement(item)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, server)
-	}
-	return ret, nil
 }
 
 func MCPCapabilityDTO(item workorchdefinitioncontract.MCPCapability) (workorchdevents.CLIMCPCapability, error) {
@@ -88,21 +62,6 @@ func MCPCapabilityDTO(item workorchdefinitioncontract.MCPCapability) (workorchde
 	}, nil
 }
 
-func MCPCapabilityDTOs(items []workorchdefinitioncontract.MCPCapability) ([]workorchdevents.CLIMCPCapability, error) {
-	if items == nil {
-		return nil, nil
-	}
-	ret := make([]workorchdevents.CLIMCPCapability, 0, len(items))
-	for _, item := range items {
-		dto, err := MCPCapabilityDTO(item)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, dto)
-	}
-	return ret, nil
-}
-
 func MCPCapabilityManagement(item workorchdevents.CLIMCPCapability) workorchdefinitioncontract.MCPCapability {
 	return workorchdefinitioncontract.MCPCapability{
 		ID: item.ID, ServerID: item.ServerID, Kind: item.Kind, Name: item.Name, DisplayName: item.DisplayName,
@@ -112,17 +71,6 @@ func MCPCapabilityManagement(item workorchdevents.CLIMCPCapability) workorchdefi
 		Schema: item.Schema.Map(), URI: item.URI, Enabled: item.Enabled, ApprovalPolicy: item.ApprovalPolicy,
 		Source: item.Source, SourceRef: item.SourceRef, Revision: item.Revision,
 	}
-}
-
-func MCPCapabilityManagements(items []workorchdevents.CLIMCPCapability) []workorchdefinitioncontract.MCPCapability {
-	if items == nil {
-		return nil
-	}
-	ret := make([]workorchdefinitioncontract.MCPCapability, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, MCPCapabilityManagement(item))
-	}
-	return ret
 }
 
 func stringEntries(input map[string]string) []workorchdevents.CLIStringEntry {

@@ -40,25 +40,6 @@ func minPositive64(value int64, fallback int64) int64 {
 	return fallback
 }
 
-func splitCSV(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	ret := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			ret = append(ret, part)
-		}
-	}
-	return ret
-}
-
-func boolValue(raw string) bool {
-	return strings.EqualFold(strings.TrimSpace(raw), "true")
-}
-
 func stableHash(parts ...string) string {
 	hash := sha256.New()
 	for _, part := range parts {
@@ -81,23 +62,6 @@ func uniqueStrings(input []string) []string {
 		}
 		seen[item] = struct{}{}
 		ret = append(ret, item)
-	}
-	return ret
-}
-
-func containsString(items []string, want string) bool {
-	for _, item := range items {
-		if item == want {
-			return true
-		}
-	}
-	return false
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	ret := map[string]string{}
-	for key, value := range input {
-		ret[key] = value
 	}
 	return ret
 }

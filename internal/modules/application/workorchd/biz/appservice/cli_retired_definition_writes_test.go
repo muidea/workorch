@@ -41,15 +41,13 @@ func TestCLIDispatcherRejectsRetiredDefinitionWritesWithoutOwner(t *testing.T) {
 					t.Fatal("退休命令仍注册到 dispatcher 生命周期")
 				}
 			}
-			// 直接检查防御 handler；不为已退休命令保留可达订阅。
-			result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
 			if test.topic == "/cli/workspace/create" {
+				// 直接检查防御 handler；不为已退休命令保留可达订阅。
+				result := magicevent.NewResult(event.ID(), event.Source(), event.Destination())
 				dispatcher.handleTypedCLIWorkspace(event, result)
-			} else {
-				dispatcher.handleTypedCLIDefinition(event, result)
-			}
-			if result.Error() == nil || !strings.Contains(result.Error().Error(), "已退休") {
-				t.Fatalf("退休命令未在 owner 调用前拒绝: %v", result.Error())
+				if result.Error() == nil || !strings.Contains(result.Error().Error(), "已退休") {
+					t.Fatalf("退休命令未在 owner 调用前拒绝: %v", result.Error())
+				}
 			}
 		})
 	}

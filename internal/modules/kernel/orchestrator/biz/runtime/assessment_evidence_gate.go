@@ -163,12 +163,3 @@ func runtimeEvidenceShowsExecutableBehaviorWithLineage(facts runtimecontract.Run
 func coverageWorkItemIDIncluded(values []common.CoverageWorkItemID, expected common.CoverageWorkItemID) bool {
 	return proof.CoverageWorkItemIncluded(values, expected)
 }
-
-func stringIncluded(values []string, expected string) bool {
-	for _, value := range values {
-		if runtimecontract.CanonicalRuntimeBlockKind(value) == expected {
-			return true
-		}
-	}
-	return false
-}

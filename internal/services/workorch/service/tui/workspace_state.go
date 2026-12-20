@@ -512,14 +512,6 @@ func (m *AppModel) activeWorkspaceRunID() string {
 	return m.activeRunID
 }
 
-func (m *AppModel) activeWorkspaceStateIsLive() bool {
-	ws := m.activeWorkspaceOverview()
-	if ws == nil {
-		return false
-	}
-	return ws.State == string(common.WorkspaceStateActive) && ws.ActiveRunID != ""
-}
-
 func (m *AppModel) activeGovernanceDisplay() projectioncontract.GovernanceDisplay {
 	entry := m.workspaceRuntimeState(m.activeWorkspaceID)
 	if entry == nil {
@@ -566,14 +558,6 @@ func (m *AppModel) activeWorkspaceBlockerProgress() (progressState, bool) {
 	return "", false
 }
 
-func (m *AppModel) activeWorkspaceHasDecisionBlocker() bool {
-	return m.activeBlockingDecision() != nil
-}
-
-func (m *AppModel) activeWorkspaceHasApprovalBlocker() bool {
-	return m.activeBlockingApproval() != nil
-}
-
 func (m *AppModel) ensureActiveBlockingDecisionFromOverview() bool {
 	if m.activeGovernancePromptMode() != workspacePromptModeDecision {
 		return false
@@ -602,19 +586,6 @@ func (m *AppModel) ensureActiveBlockingApprovalFromOverview() bool {
 		m.progressText = "Approval lifecycle handoff pending; refreshing owner projections"
 	}
 	return true
-}
-
-func (m *AppModel) syncActiveWorkspaceBlockerOverview() tea.Cmd {
-	ws := m.activeWorkspaceOverview()
-	if ws == nil {
-		return nil
-	}
-	switch ws.State {
-	case string(common.WorkspaceStateActive), string(common.WorkspaceStateBlockedOnApproval):
-		return m.syncActiveWorkspaceOverview()
-	default:
-		return nil
-	}
 }
 
 func (m *AppModel) restoreActiveWorkspaceBlockerFromOverview() bool {
@@ -957,11 +928,6 @@ func (m *AppModel) applyWorkspaceRuntimeView(view projectioncontract.WorkspaceRu
 		return
 	}
 	m.followMainViewportTailUnlessUserScrolled()
-}
-
-func clearDirtyAtOrBelow(dirty, applied projectioncontract.WorkspaceRefreshRevision) projectioncontract.WorkspaceRefreshRevision {
-	cleared, _ := clearDirtyAtOrBelowForRun(dirty, "", applied, "")
-	return cleared
 }
 
 func clearDirtyAtOrBelowForRun(dirty projectioncontract.WorkspaceRefreshRevision, dirtyRunID string, applied projectioncontract.WorkspaceRefreshRevision, appliedRunID string) (projectioncontract.WorkspaceRefreshRevision, string) {
@@ -1579,10 +1545,6 @@ func decisionInfoEqual(a, b *projectioncontract.Decision) bool {
 
 func approvalInfoEqual(a, b *projectioncontract.Approval) bool {
 	return reflect.DeepEqual(a, b)
-}
-
-func runtimeViewRevisionAcceptable(current, incoming projectioncontract.WorkspaceRefreshRevision) bool {
-	return runtimeViewRevisionAcceptableForRun(current, "", incoming, "")
 }
 
 func runtimeViewRevisionAcceptableForRun(current projectioncontract.WorkspaceRefreshRevision, currentRunID string, incoming projectioncontract.WorkspaceRefreshRevision, incomingRunID string) bool {

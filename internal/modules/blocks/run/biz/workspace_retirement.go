@@ -128,16 +128,6 @@ func runWorkspaceRetirementFenceFromModel(fence runmodel.WorkspaceRetirementFenc
 	}
 }
 
-func runWorkspaceRetirementFenceToModel(fence runevents.RunWorkspaceRetirementFence) runmodel.WorkspaceRetirementFence {
-	fence = fence.Normalized()
-	return runmodel.WorkspaceRetirementFence{
-		WorkspaceID: fence.WorkspaceID, DeletionID: fence.DeletionID, DeletionGeneration: fence.DeletionGeneration,
-		DataDispositionIntent: fence.DataDispositionIntent, WorkspaceIntentHash: fence.WorkspaceIntentHash, Phase: fence.Phase,
-		FenceRevision: fence.FenceRevision, WorkspaceRunGeneration: fence.WorkspaceRunGeneration,
-		QuiescenceID: fence.QuiescenceID, RuntimeInventoryHash: fence.RuntimeInventoryHash,
-	}
-}
-
 func buildWorkspaceRetirementInventory(items []runmodel.WorkspaceRetirementFence, command runevents.QueryWorkspaceRetirementInventoryCommand) (runevents.QueryWorkspaceRetirementInventoryResult, error) {
 	limit := command.Limit
 	if limit <= 0 || limit > 500 {

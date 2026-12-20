@@ -44,22 +44,6 @@ func (m *Biz) executeEnsureResolvedCommand(ctx context.Context, data any) (gover
 	return governanceevents.EnsureResolvedResult{Ticket: governancemodel.CloneTicket(ticket), Resolution: governancemodel.CloneResolution(resolution)}, nil
 }
 
-func (m *Biz) executeGetResolutionCommand(ctx context.Context, data any) (governanceevents.GetResolutionResult, error) {
-	cmd, ok := data.(governanceevents.GetResolutionCommand)
-	if !ok || cmd.TicketID == "" {
-		return governanceevents.GetResolutionResult{}, common.ErrInvalidArgument
-	}
-	resolutionCtx, err := m.resolveResolutionTicketContextForCommand(ctx, cmd.TicketID, governanceCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
-	if err != nil {
-		return governanceevents.GetResolutionResult{}, err
-	}
-	item, err := m.resolutions.GetByTicketID(resolutionCtx, cmd.TicketID)
-	if err != nil {
-		return governanceevents.GetResolutionResult{}, err
-	}
-	return governanceevents.GetResolutionResult{Resolution: governancemodel.CloneResolution(item)}, nil
-}
-
 func resolveTicketContract(cmd governanceevents.EnsureResolvedCommand) governancecontracts.ResolveTicketCommand {
 	return governancecontracts.ResolveTicketCommand{
 		ResolutionID:       cmd.ResolutionID,

@@ -2438,14 +2438,6 @@ func (r *workspaceScopedRunRepository) ListWorkspaceRetirements(_ context.Contex
 	return ret, nil
 }
 
-func (r *workspaceScopedRunRepository) rootForRun(ctx context.Context, runID common.RunID) (string, error) {
-	item, err := r.Get(ctx, runID)
-	if err != nil {
-		return "", err
-	}
-	return r.store.runRoot(item.WorkspaceID, item.ID), nil
-}
-
 func (r *workspaceScopedRunRepository) withRunResourceMutation(ctx context.Context, runID common.RunID, mutate func(common.WorkspaceID, string) error) error {
 	if r == nil || runID == "" || mutate == nil {
 		return common.ErrInvalidArgument

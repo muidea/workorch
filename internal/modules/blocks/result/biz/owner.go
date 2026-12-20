@@ -171,10 +171,6 @@ func (m *Biz) Teardown(ctx context.Context) error {
 	return nil
 }
 
-func (m *Biz) replayTerminalNotifications(ctx context.Context) error {
-	return m.replayTerminalNotificationsPass(ctx, false)
-}
-
 func (m *Biz) replayTerminalNotificationsPass(ctx context.Context, fromTimer bool) error {
 	if m == nil {
 		return common.ErrInvalidArgument

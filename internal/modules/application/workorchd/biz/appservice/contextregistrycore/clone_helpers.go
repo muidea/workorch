@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,41 +26,17 @@ func GenerateContextID(prefix string) string {
 }
 
 func CloneStrings(input []string) []string {
-	if input == nil {
-		return nil
-	}
-	return append([]string(nil), input...)
+	return slices.Clone(input)
 }
 
 func CloneMap(input map[string]any) map[string]any {
-	if input == nil {
-		return nil
-	}
-	out := make(map[string]any, len(input))
-	for key, value := range input {
-		out[key] = value
-	}
-	return out
+	return maps.Clone(input)
 }
 
 func CloneFloats(input []float64) []float64 {
-	if input == nil {
-		return nil
-	}
-	return append([]float64(nil), input...)
+	return slices.Clone(input)
 }
 
 func CloneStringMap(input map[string]string) map[string]string {
-	if input == nil {
-		return nil
-	}
-	ret := make(map[string]string, len(input))
-	for key, value := range input {
-		ret[key] = value
-	}
-	return ret
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	return CloneStringMap(input)
+	return maps.Clone(input)
 }

@@ -124,12 +124,6 @@ func validateRuntimeTerminalProofMaterialInSession(source RuntimeStateRecord, ma
 	return nil
 }
 
-func runtimeTerminalMaterialAssertion(source RuntimeStateRecord, material RuntimeTerminalResultMaterial, rule RuntimeLineageAssertionRule) error {
-	var snapshotSources []RuntimeTerminalSnapshotSource
-	var snapshotSourcesLoaded bool
-	return runtimeTerminalMaterialAssertionInSession(source, material, rule, &runtimeHistoricalPreimageSession{semantic: newRuntimeSemanticValidationSession()}, &snapshotSources, &snapshotSourcesLoaded)
-}
-
 func runtimeTerminalMaterialAssertionInSession(source RuntimeStateRecord, material RuntimeTerminalResultMaterial, rule RuntimeLineageAssertionRule, session *runtimeHistoricalPreimageSession, snapshotSources *[]RuntimeTerminalSnapshotSource, snapshotSourcesLoaded *bool) error {
 	if session == nil {
 		session = &runtimeHistoricalPreimageSession{semantic: newRuntimeSemanticValidationSession()}

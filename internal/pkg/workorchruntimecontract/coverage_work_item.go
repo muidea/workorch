@@ -42,17 +42,6 @@ func CloneCoverageWorkItem(item *CoverageWorkItem) *CoverageWorkItem {
 	return &cloned
 }
 
-func CloneCoverageWorkItems(items []*CoverageWorkItem) []*CoverageWorkItem {
-	if items == nil {
-		return nil
-	}
-	ret := make([]*CoverageWorkItem, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, CloneCoverageWorkItem(item))
-	}
-	return ret
-}
-
 func (item *CoverageWorkItem) IsActive() bool {
 	if item == nil {
 		return false

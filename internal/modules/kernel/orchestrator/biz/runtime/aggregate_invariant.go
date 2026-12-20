@@ -998,16 +998,6 @@ func runtimeEvidenceCommitFactProjectionForID(a RuntimeAggregate, id common.Evid
 	return projection, nil
 }
 
-func validateRuntimeAggregateEvidenceCommitFact(
-	a RuntimeAggregate,
-	dispatches []runtimecontract.RuntimeDispatchRecord,
-	execution runtimecontract.RuntimeOperationExecutionRecord,
-	projection runtimeEvidenceCommitFactProjection,
-) error {
-	index := newEvidenceCommitLedgerIndex(a, dispatches)
-	return validateRuntimeAggregateEvidenceCommitFactIndexed(a, &index, execution, projection)
-}
-
 func validateRuntimeAggregateEvidenceCommitFactIndexed(
 	a RuntimeAggregate,
 	index *evidenceCommitLedgerIndex,
@@ -1119,21 +1109,6 @@ func runtimeEvidenceFactFailureMatches(fact runtimecontract.EvidenceFact, expect
 	want := expected.Normalized()
 	return fact.FailureClass == want.Class && fact.FailureCode == want.Code &&
 		fact.FailureSignature == want.Signature && fact.FailureMessage == want.Message
-}
-
-func sealedDispatchByID(values []runtimecontract.RuntimeDispatchRecord, id string) (runtimecontract.RuntimeDispatchRecord, bool) {
-	var matched runtimecontract.RuntimeDispatchRecord
-	found := false
-	for _, dispatch := range values {
-		if dispatch.ID != id {
-			continue
-		}
-		if found {
-			return runtimecontract.RuntimeDispatchRecord{}, false
-		}
-		matched, found = dispatch, true
-	}
-	return matched, found
 }
 
 // operationReceiptFeedbackDispatch resolves the dispatch that actually owns a

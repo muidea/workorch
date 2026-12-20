@@ -344,27 +344,6 @@ func runtimeCandidateProviderWirePayloadForCandidate(manifest RuntimeCandidateCo
 	return payload, nil
 }
 
-func runtimeCandidateOperationPayloadForCandidate(stateChanges []StateChangingOperation, validations []ValidationOperation) runtimeCandidateOperationPayload {
-	operations := make([]RuntimeOperation, 0, len(stateChanges)+len(validations))
-	for _, operation := range stateChanges {
-		operations = append(operations, operation.Operation)
-	}
-	for _, operation := range validations {
-		operations = append(operations, operation.Operation)
-	}
-	payload := runtimeCandidateOperationPayload{Operations: make([]runtimeCandidateOperation, 0, len(operations))}
-	for _, operation := range operations {
-		value := runtimeCandidateOperation{Kind: operation.Kind, RequiredOperationRef: operation.RequiredOperationRef,
-			BindingRefs: append([]string(nil), operation.BindingRefs...),
-			TargetRefs:  append([]string(nil), operation.TargetRefs...), Parameters: make([]runtimeCandidateParameter, 0, len(operation.Parameters))}
-		for _, parameter := range operation.Parameters {
-			value.Parameters = append(value.Parameters, runtimeCandidateParameter{Name: parameter.Name, String: parameter.String, Integer: parameter.Integer, Boolean: parameter.Boolean, StringList: append([]string(nil), parameter.StringList...)})
-		}
-		payload.Operations = append(payload.Operations, value)
-	}
-	return payload
-}
-
 func runtimeCandidateAssessmentPayloadForCandidate(assessment AssessmentCandidate) runtimeCandidateAssessmentPayload {
 	value := runtimeCandidateAssessmentPayload{FocusID: assessment.FocusID, SliceID: assessment.SliceID,
 		CoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), assessment.CoverageWorkItemIDs...), Disposition: string(assessment.Disposition),

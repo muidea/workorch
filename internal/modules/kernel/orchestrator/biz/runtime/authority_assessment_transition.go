@@ -312,19 +312,6 @@ func canonicalAssessmentEvidenceForCoverageForPurpose(aggregate RuntimeAggregate
 	return refs, true
 }
 
-// canonicalAssessmentEvidenceWithoutOwnerFactsForCoverage evaluates the
-// sealed proof transaction independently from profile-declared owner
-// postconditions. Keeping these predicates separate lets SM-2 distinguish a
-// genuine catalog postcondition gap from an ordinary missing/weak proof: only
-// the former may retire the semantic generation and reopen the CWI.
-func canonicalAssessmentEvidenceWithoutOwnerFactsForCoverage(aggregate RuntimeAggregate, coverageID common.CoverageWorkItemID) ([]string, bool) {
-	return canonicalAssessmentEvidenceWithoutOwnerFactsForCoverageForPurpose(
-		aggregate,
-		coverageID,
-		runtimecontract.RuntimeAssessmentPurposeDefinitionProof,
-	)
-}
-
 func canonicalAssessmentEvidenceWithoutOwnerFactsForCoverageForPurpose(
 	aggregate RuntimeAggregate,
 	coverageID common.CoverageWorkItemID,

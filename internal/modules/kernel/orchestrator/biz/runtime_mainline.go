@@ -410,10 +410,6 @@ type runtimeCandidateDocumentProgress struct {
 	handled   bool
 }
 
-func (m *Biz) resumeRuntimeCandidateDocumentSession(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, candidateAttempt int) (runtimeCandidateDocumentProgress, error) {
-	return m.resumeRuntimeCandidateDocumentSessionWithValidatedRevision(ctx, aggregate, manifest, session, candidateAttempt, 0)
-}
-
 func (m *Biz) resumeRuntimeCandidateDocumentSessionWithValidatedRevision(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, candidateAttempt int, manifestValidatedAtRevision uint64) (runtimeCandidateDocumentProgress, error) {
 	if aggregate.Decision.State == runtimecontract.ConvergenceStateFailed || aggregate.Decision.State == runtimecontract.ConvergenceStateComplete {
 		return runtimeCandidateDocumentProgress{aggregate: aggregate, handled: true}, nil
@@ -445,10 +441,6 @@ func (m *Biz) resumeRuntimeCandidateDocumentSessionWithValidatedRevision(ctx con
 		Message: "provider request was submitted without a durable outcome",
 	}, settlement)
 	return runtimeCandidateDocumentProgress{aggregate: failed, handled: true}, err
-}
-
-func (m *Biz) handleRuntimeCandidateProviderResponse(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, response llmevents.RequestRuntimeCandidateResult, candidateAttempt, sequence int, physicalCallID string) (runtime.RuntimeAggregate, runtimecontract.RuntimeCandidate, bool, error) {
-	return m.handleRuntimeCandidateProviderResponseWithValidatedRevision(ctx, aggregate, manifest, session, response, candidateAttempt, sequence, physicalCallID, 0)
 }
 
 func (m *Biz) handleRuntimeCandidateProviderResponseWithValidatedRevision(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, response llmevents.RequestRuntimeCandidateResult, candidateAttempt, sequence int, physicalCallID string, manifestValidatedAtRevision uint64) (runtime.RuntimeAggregate, runtimecontract.RuntimeCandidate, bool, error) {
@@ -518,10 +510,6 @@ func (m *Biz) handleRuntimeCandidateTransientFeedback(ctx context.Context, aggre
 		ObservedAt: m.runtimeNowUTC().Format(time.RFC3339Nano), RetryAfterSeconds: retryAfterSeconds,
 	}, settlement)
 	return updated, runtimecontract.RuntimeCandidate{}, false, err
-}
-
-func (m *Biz) handleRuntimeCandidateDocumentOutcome(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, response llmevents.RequestRuntimeCandidateResult, candidateAttempt, sequence int, physicalCallID string, settlement *runtime.RuntimeProviderBudgetSettlement) (runtime.RuntimeAggregate, runtimecontract.RuntimeCandidate, bool, error) {
-	return m.handleRuntimeCandidateDocumentOutcomeWithValidatedRevision(ctx, aggregate, manifest, session, response, candidateAttempt, sequence, physicalCallID, settlement, 0)
 }
 
 func (m *Biz) handleRuntimeCandidateDocumentOutcomeWithValidatedRevision(ctx context.Context, aggregate runtime.RuntimeAggregate, manifest runtimecontract.RuntimeCandidateContractManifest, session runtimecontract.RuntimeCandidateRequestSession, response llmevents.RequestRuntimeCandidateResult, candidateAttempt, sequence int, physicalCallID string, settlement *runtime.RuntimeProviderBudgetSettlement, manifestValidatedAtRevision uint64) (runtime.RuntimeAggregate, runtimecontract.RuntimeCandidate, bool, error) {

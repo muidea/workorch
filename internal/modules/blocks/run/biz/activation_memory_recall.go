@@ -72,13 +72,6 @@ func (m *Biz) publishRuntimeActivationMemoryRecall(ctx context.Context, command 
 	_ = ack.Validate(trace.WorkspaceID, trace.RunID, trace.ID)
 }
 
-func runtimeActivationMemoryRecallTrace(runID common.RunID, workspaceID common.WorkspaceID, bootstrap *runtimecontract.RuntimeBootstrap, occurredAt string) *memorymodel.MemoryRecallTrace {
-	if runID == "" || workspaceID == "" || bootstrap == nil {
-		return nil
-	}
-
-	return runtimeActivationMemoryRecallSelectionTrace(runID, workspaceID, bootstrap.Activation.MemorySelection, occurredAt)
-}
 func runtimeActivationMemoryRecallSelectionTrace(runID common.RunID, workspaceID common.WorkspaceID, input *workorchgovernancecontract.RecallSelectionEvidence, occurredAt string) *memorymodel.MemoryRecallTrace {
 	if runID == "" || workspaceID == "" || input == nil {
 		return nil

@@ -122,14 +122,6 @@ func (t *ownerStateTransaction) admit(record *runtimecontract.RuntimeStateRecord
 	return t.validate(record, aggregate)
 }
 
-func (t *ownerStateTransaction) validateAfterImage(aggregate RuntimeAggregate) error {
-	if t.original == nil || t.committed {
-		return fmt.Errorf("%w: owner transaction has no formal preimage or is closed", common.ErrInvalidArgument)
-	}
-	diff := runtimecontract.ComputeRuntimeStateTransitionDiff(*t.original, ownerStateRecord(aggregate))
-	return t.validateAfterImageWithDiff(aggregate, diff)
-}
-
 func (t *ownerStateTransaction) validateAfterImageWithDiff(aggregate RuntimeAggregate, diff runtimecontract.RuntimeStateTransitionDiff) error {
 	if t.original == nil || t.committed {
 		return fmt.Errorf("%w: owner transaction has no formal preimage or is closed", common.ErrInvalidArgument)

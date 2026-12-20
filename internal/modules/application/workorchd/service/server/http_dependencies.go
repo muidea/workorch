@@ -7,7 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/contextregistrycore"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/definitionquality"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -37,7 +36,6 @@ type DefineDoDFunc func(context.Context, string, string, string, []string) (work
 type UpdateDoDFunc func(context.Context, string, string, string, string, []string) (workorchdefinitioncontract.DoD, error)
 type ReadDoDFunc func(context.Context, string, string, string, string) (workorchdefinitioncontract.DoD, error)
 type ListDoDsFunc func(context.Context, string, string, string) ([]workorchdefinitioncontract.DoD, error)
-type CheckGoalDoDQualityFunc func(context.Context, string, string, definitionquality.Command) (definitionquality.Check, error)
 type ReadRunInstanceFunc func(context.Context, string, string, string) (appmodelcore.Run, error)
 type ReadRunSnapshotFunc func(context.Context, string, string, string) (readmodelcore.RunSnapshotState, error)
 type ListRunStepsFunc func(context.Context, string, string, projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error)

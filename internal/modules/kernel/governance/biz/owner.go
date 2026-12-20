@@ -2,7 +2,6 @@ package governance
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -734,8 +733,4 @@ func (b *Biz) lockApprovalWorkspaceLifecycleMutation(workspaceID common.Workspac
 		b.approvalLifecycleMu.Unlock()
 		unlockWorkspace()
 	}
-}
-
-func isDecisionNotFound(err error) bool {
-	return errors.Is(err, common.ErrNotFound)
 }

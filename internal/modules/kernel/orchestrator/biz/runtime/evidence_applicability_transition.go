@@ -382,21 +382,6 @@ func runtimeApplicabilityGenerationPendingForActiveScope(aggregate RuntimeAggreg
 	return false
 }
 
-// Aggregate-backed reductions also have the exact Resume/reconciliation fence.
-// Keep this separate from the facts-only helper: transaction metadata must not
-// be inferred from an old observation or added to immutable evidence facts.
-func runtimeApplicabilityGenerationPending(facts runtimecontract.RuntimeFacts, lineage []runtimecontract.RuntimeCoverageProofLineage, reconciliationRequestHash string) bool {
-	for _, fact := range facts.Evidence.Accepted {
-		if fact.ApplicabilityDependencies != nil && !runtimecontract.RuntimeEvidenceIsHistoricalEffect(fact) &&
-			!runtimecontract.RuntimeEvidenceHasFreshApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.ResourceMutationEvidenceRevision, facts.EvidenceRevision, reconciliationRequestHash) &&
-			!runtimecontract.RuntimeEvidenceHasStaleApplicability(fact, facts.EvidenceApplicabilityDependencyPool, facts.EvidenceApplicabilityObservations, facts.EvidenceRevision) &&
-			runtimeApplicabilityEvidenceAttributable(facts, fact, lineage) {
-			return true
-		}
-	}
-	return false
-}
-
 // Project the first original source that still needs a read. The dependency
 // ledger is the observation ledger, not a second acquisition/credit ledger.
 // Generic prerequisite acquisition cannot submit this kind; SM-4 must use the

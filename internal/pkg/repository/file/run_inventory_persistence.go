@@ -758,25 +758,6 @@ func (r *RunRepository) ReadPreparationEnvelopes(ctx context.Context) ([]run.Run
 	return loadRunPreparationEnvelopesForPath(r.path, "", nil, false)
 }
 
-func materializeRunInventoryImages(images runInventoryPhysicalMap) (map[common.RunID]run.Run, error) {
-	items := make(map[common.RunID]run.Run, len(images))
-	for id, image := range images {
-		if image.aggregate != nil {
-			items[id] = *image.aggregate
-			continue
-		}
-		var item run.Run
-		if err := decodeCurrentJSON(image.raw, &item); err != nil {
-			return nil, err
-		}
-		items[id] = item
-	}
-	if err := validateRunMapIntegrity(items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 // Borrow only while holding the owning repository lock. Metadata consumers
 // project their detached result before releasing that lock; no original escapes.
 func loadRunOriginalByID(ctx context.Context, path string, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {

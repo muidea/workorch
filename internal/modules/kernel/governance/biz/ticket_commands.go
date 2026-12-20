@@ -25,46 +25,6 @@ func (m *Biz) executeGetTicketCommand(ctx context.Context, data any) (governance
 	return governanceevents.GetTicketResult{Ticket: governancemodel.CloneTicket(item)}, nil
 }
 
-func (m *Biz) executeListTicketsCommand(ctx context.Context, data any) (governanceevents.ListTicketsResult, error) {
-	cmd, ok := data.(governanceevents.ListTicketsCommand)
-	if !ok || cmd.Scope != governanceevents.TicketListScopeAll {
-		return governanceevents.ListTicketsResult{}, common.ErrInvalidArgument
-	}
-	items, err := m.tickets.List(ctx)
-	if err != nil {
-		return governanceevents.ListTicketsResult{}, err
-	}
-	page, next, err := paginateDecisionTickets(items, cmd.Cursor, cmd.Limit)
-	return governanceevents.ListTicketsResult{Tickets: page, NextCursor: next}, err
-}
-
-func (m *Biz) executeListTicketsByRunCommand(ctx context.Context, data any) (governanceevents.ListTicketsByRunResult, error) {
-	cmd, ok := data.(governanceevents.ListTicketsByRunCommand)
-	if !ok || cmd.WorkspaceID == "" || cmd.RunID == "" {
-		return governanceevents.ListTicketsByRunResult{}, common.ErrInvalidArgument
-	}
-	items, err := m.tickets.ListByRunID(ctx, cmd.RunID)
-	if err != nil {
-		return governanceevents.ListTicketsByRunResult{}, err
-	}
-	items = filterTicketsByDecisionScope(items, governanceCommandScope{WorkspaceID: cmd.WorkspaceID, RunID: cmd.RunID})
-	page, next, err := paginateDecisionTickets(items, cmd.Cursor, cmd.Limit)
-	return governanceevents.ListTicketsByRunResult{Tickets: page, NextCursor: next}, err
-}
-
-func (m *Biz) executeListTicketsByWorkspaceCommand(ctx context.Context, data any) (governanceevents.ListTicketsByWorkspaceResult, error) {
-	cmd, ok := data.(governanceevents.ListTicketsByWorkspaceCommand)
-	if !ok || cmd.WorkspaceID == "" {
-		return governanceevents.ListTicketsByWorkspaceResult{}, common.ErrInvalidArgument
-	}
-	items, err := m.tickets.ListByWorkspaceID(ctx, cmd.WorkspaceID)
-	if err != nil {
-		return governanceevents.ListTicketsByWorkspaceResult{}, err
-	}
-	page, next, err := paginateDecisionTickets(items, cmd.Cursor, cmd.Limit)
-	return governanceevents.ListTicketsByWorkspaceResult{Tickets: page, NextCursor: next}, err
-}
-
 func paginateDecisionTickets(items []*governancemodel.Ticket, cursor string, limit int) ([]*governancemodel.Ticket, string, error) {
 	cursor, limit, err := governanceevents.NormalizeListWindow(cursor, limit)
 	if err != nil {

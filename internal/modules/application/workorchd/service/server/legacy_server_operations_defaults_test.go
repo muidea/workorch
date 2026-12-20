@@ -31,7 +31,6 @@ func newDefaultApplicationOperations() applicationOperations {
 	operations.updateDoD = defaultUpdateDoD
 	operations.readDoD = defaultReadDoD
 	operations.listDoDs = defaultListDoDs
-	operations.checkGoalDoDQuality = defaultCheckGoalDoDQuality
 	operations.readRun = defaultReadRun
 	operations.readRunSnapshot = defaultReadRunSnapshot
 	operations.listRunSteps = defaultListRunSteps

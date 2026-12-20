@@ -362,11 +362,6 @@ func expandRuntimeCandidateInputRevisionFileRefs(output *runtimeCandidateOutputC
 	return nil
 }
 
-func expandRuntimeCandidateSharedFiles(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection) error {
-	_, err := expandRuntimeCandidateSharedFilesWithUsed(shared, volatile, output, false)
-	return err
-}
-
 func expandRuntimeCandidateSharedFilesWithUsed(shared *runtimeCandidateSharedContextProjection, volatile *runtimeCandidateVolatileContextProjection, output *runtimeCandidateOutputContractProjection, trackExternal bool) (map[string]bool, error) {
 	if shared == nil {
 		return nil, nil

@@ -2268,14 +2268,6 @@ func runtimeSemanticTargetPoliciesAsStrings(values []RuntimeOperationTargetPolic
 	return normalizeStrings(ret)
 }
 
-func runtimeSemanticVariantIDs(contract RuntimeOperationContract) []string {
-	ret := make([]string, 0, len(contract.Variants))
-	for _, variant := range contract.Variants {
-		ret = append(ret, variant.ID)
-	}
-	return normalizeStrings(ret)
-}
-
 func StableRuntimeSemanticPlanDocumentHash(document RuntimeSemanticPlanDocument) string {
 	document = document.Normalized()
 	h := newRuntimeHashWriter()

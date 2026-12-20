@@ -270,10 +270,6 @@ func runtimeSemanticBindingProjectionState(state runtimecontract.ConvergenceStat
 		state == runtimecontract.ConvergenceStateNeedAssessment
 }
 
-func buildRuntimeSemanticBindingPreimageInventory(ledger runtimecontract.RuntimeSemanticPlanningLedger) (runtimeSemanticBindingPreimageInventory, error) {
-	return buildRuntimeSemanticBindingPreimageInventoryInGate(ledger, nil)
-}
-
 func buildRuntimeSemanticBindingPreimageInventoryInGate(ledger runtimecontract.RuntimeSemanticPlanningLedger, gate *runtimecontract.RuntimeOwnerInvariantSourceGate) (runtimeSemanticBindingPreimageInventory, error) {
 	inventory := runtimeSemanticBindingPreimageInventory{
 		byBindingID: make(map[string]runtimeSemanticBindingPreimage),
@@ -295,10 +291,6 @@ func buildRuntimeSemanticBindingPreimageInventoryInGate(ledger runtimecontract.R
 		}
 	}
 	return inventory, nil
-}
-
-func addRuntimeSemanticLedgerBindingPreimages(inventory *runtimeSemanticBindingPreimageInventory, label string, ledger runtimecontract.RuntimeSemanticPlanningLedger) error {
-	return addRuntimeSemanticLedgerBindingPreimagesInGate(inventory, label, ledger, nil)
 }
 
 func addRuntimeSemanticLedgerBindingPreimagesInGate(inventory *runtimeSemanticBindingPreimageInventory, label string, ledger runtimecontract.RuntimeSemanticPlanningLedger, gate *runtimecontract.RuntimeOwnerInvariantSourceGate) error {
