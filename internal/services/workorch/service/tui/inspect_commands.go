@@ -342,48 +342,6 @@ func renderInspectAcceptance(item projectioncontract.AcceptanceProjection) strin
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func (m AppModel) renderInspectSteps() string {
-	if len(m.taskDecomp) == 0 {
-		return "No task decomposition or step summary is available for the current workspace."
-	}
-	var b strings.Builder
-	b.WriteString("Recent steps\n")
-	count := 0
-	for _, decomp := range m.taskDecomp {
-		for _, node := range decomp.Nodes {
-			if count >= 20 {
-				b.WriteString(fmt.Sprintf("- +%d more nodes\n", taskDecompositionNodeCount(m.taskDecomp)-count))
-				return strings.TrimRight(b.String(), "\n")
-			}
-			label := strings.TrimSpace(strings.Join(compactStrings([]string{
-				node.StepState,
-				node.Kind,
-				node.Title,
-				string(node.StepID),
-			}), " "))
-			if label == "" {
-				label = node.ID
-			}
-			b.WriteString("- ")
-			b.WriteString(label)
-			b.WriteString("\n")
-			count++
-		}
-	}
-	if count == 0 {
-		return "No task decomposition nodes are available for the current workspace."
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func taskDecompositionNodeCount(items []projectioncontract.TaskDecomposition) int {
-	total := 0
-	for _, item := range items {
-		total += len(item.Nodes)
-	}
-	return total
-}
-
 func renderInspectTimeline(items []string) string {
 	if len(items) == 0 {
 		return "No runtime timeline events recorded for the current workspace."
@@ -437,20 +395,6 @@ func renderInspectActivityFeed(feed projectioncontract.WorkspaceActivityFeed, li
 	}
 	if feed.Truncated {
 		b.WriteString("(truncated; earlier history available via activity cursor)\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func renderInspectPatches(items []projectioncontract.Patch) string {
-	if len(items) == 0 {
-		return "No patches recorded for the current workspace."
-	}
-	var b strings.Builder
-	b.WriteString("Patches\n")
-	for _, item := range items {
-		b.WriteString("- ")
-		b.WriteString(patchDisplayLabel(item))
-		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

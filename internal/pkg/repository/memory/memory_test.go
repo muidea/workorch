@@ -154,63 +154,9 @@ func TestRunRepositoryRejectsAmbiguousBootstrapAuthorityOnWriteAndRead(t *testin
 	}
 }
 
-func TestStepRepository_CloneIsolation(t *testing.T) {
-	ctx := context.Background()
-	repo := NewStepRepository()
-
-	step := &runmodel.Step{
-		ID:    common.StepID("run-1/step-1"),
-		RunID: common.RunID("run-1"),
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateExecuting,
-		Input: mustMemoryStepPayload(t, map[string]any{"workspaceId": "ws-1"}),
-	}
-	if err := repo.Create(ctx, step); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-
-	got, err := repo.Get(ctx, step.ID)
-	if err != nil {
-		t.Fatalf("get step: %v", err)
-	}
-	got.Input.Fields[0].Value.String = "mutated"
-	got.Output = mustMemoryStepPayload(t, map[string]any{"result": "done"})
-
-	fresh, err := repo.Get(ctx, step.ID)
-	if err != nil {
-		t.Fatalf("get step again: %v", err)
-	}
-	workspaceID, _ := fresh.Input.String("workspaceId")
-	if workspaceID != "ws-1" {
-		t.Fatalf("step input clone isolation failed, workspaceId = %v", workspaceID)
-	}
-	if len(fresh.Output.Fields) != 0 {
-		t.Fatalf("step output should still be nil, got %#v", fresh.Output)
-	}
-
-	fresh.State = common.StepStateSucceeded
-	fresh.Output = mustMemoryStepPayload(t, map[string]any{"result": "done"})
-	if err := repo.Update(ctx, fresh); err != nil {
-		t.Fatalf("update step: %v", err)
-	}
-
-	updated, err := repo.Get(ctx, step.ID)
-	if err != nil {
-		t.Fatalf("get updated step: %v", err)
-	}
-	if updated.State != common.StepStateSucceeded {
-		t.Fatalf("step state = %q, want completed", updated.State)
-	}
-	result, _ := updated.Output.String("result")
-	if result != "done" {
-		t.Fatalf("step output result = %v, want done", result)
-	}
-}
-
-func TestMemoryRunAndStepRepositoriesRequireScopedLookupForDuplicateWorkspaceLocalIDs(t *testing.T) {
+func TestMemoryRunRepositoryRequiresScopedLookupForDuplicateWorkspaceLocalIDs(t *testing.T) {
 	ctx := context.Background()
 	runs := NewRunRepository()
-	steps := NewStepRepository()
 	for _, workspaceID := range []common.WorkspaceID{"ws-memory-a", "ws-memory-b"} {
 		scoped := common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
 		if err := runs.Create(scoped, &runmodel.Run{
@@ -220,24 +166,10 @@ func TestMemoryRunAndStepRepositoriesRequireScopedLookupForDuplicateWorkspaceLoc
 		}); err != nil {
 			t.Fatalf("create run %s: %v", workspaceID, err)
 		}
-		if err := steps.Create(scoped, &runmodel.Step{
-			ID:    "run-shared/step-001",
-			RunID: "run-shared",
-			Kind:  "llm/workspace_execution",
-			State: common.StepStateSucceeded,
-		}); err != nil {
-			t.Fatalf("create step %s: %v", workspaceID, err)
-		}
 	}
 
 	if _, err := runs.Get(ctx, "run-shared"); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("unscoped duplicate run get err = %v, want conflict", err)
-	}
-	if _, err := steps.Get(ctx, "run-shared/step-001"); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("unscoped duplicate step get err = %v, want conflict", err)
-	}
-	if _, err := steps.ListByRun(ctx, "run-shared"); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("unscoped duplicate step list err = %v, want conflict", err)
 	}
 
 	scoped := common.ContextWithRuntimeWorkspaceID(ctx, "ws-memory-b")
@@ -247,13 +179,6 @@ func TestMemoryRunAndStepRepositoriesRequireScopedLookupForDuplicateWorkspaceLoc
 	}
 	if runItem.WorkspaceID != "ws-memory-b" {
 		t.Fatalf("scoped run workspace = %q, want ws-memory-b", runItem.WorkspaceID)
-	}
-	stepItems, err := steps.ListByRun(scoped, "run-shared")
-	if err != nil {
-		t.Fatalf("scoped step list: %v", err)
-	}
-	if len(stepItems) != 1 || stepItems[0].ID != "run-shared/step-001" {
-		t.Fatalf("scoped steps = %#v, want one scoped step", stepItems)
 	}
 }
 

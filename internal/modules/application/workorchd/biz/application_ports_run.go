@@ -31,56 +31,11 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ListRunSteps = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
-		var ret readmodelcore.StepPage
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunStepsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	ports.Run.ListRunToolCalls = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
-		var ret readmodelcore.ToolCallPage
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunToolCallsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	ports.Run.ListRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
-		var ret readmodelcore.RuntimeCheckpointPage
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunRuntimeCheckpointsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
 	ports.Run.ListRunResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 		var ret readmodelcore.ResultPage
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ListRunResultsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	ports.Run.ListRunPatches = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
-		var ret readmodelcore.PatchPage
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunPatchesWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	ports.Run.ListRunValidationResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
-		var ret readmodelcore.ValidationResultPage
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunValidationResultsWithSession(ctx, session, query)
 			return err
 		})
 		return ret, err

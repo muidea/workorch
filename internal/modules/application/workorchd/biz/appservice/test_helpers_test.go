@@ -527,15 +527,6 @@ func prepareDecisionRun(t *testing.T, dataRoot string, workspaceID string, runID
 	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: common.RunID(runID), WorkspaceID: common.WorkspaceID(workspaceID), State: common.RunStateActive}); err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   "llm/workspace_execution",
-		State:  common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{"stage": "blocked_on_decision"}),
-	}); err != nil {
-		t.Fatalf("Create decision step: %v", err)
-	}
 	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
 		ID: ticketID, WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), StepID: stepID,
 		Reason: "test decision gate", DecisionKind: "provide_missing_info", Question: "provide test decision input",
@@ -584,15 +575,6 @@ func prepareApprovalRun(t *testing.T, dataRoot string, workspaceID string, runID
 	ensureTestWorkspace(t, ctx, session, workspaceID)
 	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: common.RunID(runID), WorkspaceID: common.WorkspaceID(workspaceID), State: common.RunStateActive}); err != nil {
 		t.Fatalf("CreateRun: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   "llm/workspace_execution",
-		State:  common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{"stage": "blocked_on_approval"}),
-	}); err != nil {
-		t.Fatalf("Create approval step: %v", err)
 	}
 	if err := exports.Repositories.Approvals.Create(ctx, &governancemodel.Approval{ID: approvalID, WorkspaceID: common.WorkspaceID(workspaceID), RunID: common.RunID(runID), StepID: stepID, Reason: "test approval gate", State: common.ApprovalStatePending}); err != nil {
 		t.Fatalf("CreateApproval: %v", err)

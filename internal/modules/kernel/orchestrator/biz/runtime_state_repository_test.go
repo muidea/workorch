@@ -701,7 +701,7 @@ func startRuntimeFileBackedRunOwner(t *testing.T, ctx context.Context, runs *fil
 	t.Helper()
 	hub := magicevent.NewHub(16)
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		hub.Terminate(ctx)
 		t.Fatal(err)
 	}
@@ -737,7 +737,7 @@ func TestRuntimeStateRepositoryPersistsAndLoadsThroughRunOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := runmodule.New()
-	if err := module.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := module.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -1081,7 +1081,7 @@ func assertRuntimeUnacceptedRecordRejected(t *testing.T, mutate func(*runtimecon
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	module := runmodule.New()
-	if err := module.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := module.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -1132,7 +1132,7 @@ func TestRuntimeInitializesFromPersistedRunBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1173,7 +1173,7 @@ func TestRuntimeStateRepositoryRejectsStaleRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := runmodule.New()
-	if err := module.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := module.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -1207,7 +1207,7 @@ func TestRuntimeStateRepositoryTreatsRuntimeDefinitionAsOpaque(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1234,7 +1234,7 @@ func TestRuntimeStateRepositoryRestartPersistsMCPOwnerCatalogStaleCandidateInval
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1422,7 +1422,7 @@ func TestRuntimeStateRepositoryPrerequisiteCommitCrashRestartIsAtomic(t *testing
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1539,7 +1539,7 @@ func TestRuntimeStateRepositoryValidationScratchStaleInvalidationIsAtomic(t *tes
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1631,7 +1631,7 @@ func TestRuntimeStateRepositoryTargetSelectionCommitCrashRestartIsAtomic(t *test
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1774,7 +1774,7 @@ func TestRuntimeStateRepositoryTargetSnapshotCommitCrashRestartIsAtomic(t *testi
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1956,7 +1956,7 @@ func TestRuntimeStateRepositoryOwnerPrerequisiteResponseLossIsCommittedOnly(t *t
 				t.Fatal(err)
 			}
 			runOwner := runmodule.New()
-			if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := runOwner.Start(); err != nil {
@@ -2031,7 +2031,7 @@ func TestRuntimeStateRepositoryCandidateProposalAndDispatchSealCrashRestartAreAt
 			t.Fatal(err)
 		}
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {
@@ -2372,7 +2372,7 @@ func TestRuntimeStateRepositoryValidationFailureObservationReceiptCrashRestartIs
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -2594,7 +2594,7 @@ func TestRuntimeFileBackedRestartRejectsCrossOwnerTargetObservationAtomically(t 
 	firstHub := magicevent.NewHub(16)
 	t.Cleanup(func() { firstHub.Terminate(ctx) })
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -2685,7 +2685,7 @@ func TestRuntimeFileBackedRestartRejectsCrossOwnerTargetObservationAtomically(t 
 	secondHub := magicevent.NewHub(16)
 	t.Cleanup(func() { secondHub.Terminate(ctx) })
 	secondRunOwner := runmodule.New()
-	if err := secondRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, secondHub)); err != nil {
+	if err := secondRunOwner.Configure(runOwnerTestDependencies(runs, secondHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := secondRunOwner.Start(); err != nil {
@@ -3201,7 +3201,7 @@ func TestRuntimeMainlinePreparesLocalPrerequisiteThroughPersistedController(t *t
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3298,7 +3298,7 @@ func TestRuntimeMainlineRequestsAndSealsTypedCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3381,7 +3381,7 @@ func TestRuntimeFileBackedSemanticCandidateReplayExhaustionSurvivesCASBoundaries
 			t.Fatal(err)
 		}
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {
@@ -3648,7 +3648,7 @@ func TestRuntimeMainlineRetriesSameCandidateContractOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3723,7 +3723,7 @@ func TestRuntimeMainlineMissingRequiredTargetCorrectionSurvivesRestart(t *testin
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3902,7 +3902,7 @@ func TestRuntimeMainlineSchemaCorrectionDocumentCASRestartMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			runOwner := runmodule.New()
-			if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := runOwner.Start(); err != nil {
@@ -4124,7 +4124,7 @@ func TestRuntimeMainlineCandidateAuthorityExhaustionHasNoCorrectionProviderOrBud
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4214,7 +4214,7 @@ func TestRuntimeMainlineRenderedPreflightStopsBeforeCandidateAttempt(t *testing.
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4279,7 +4279,7 @@ func TestDriveRuntimeDecisionReacquiresMissingSealedProviderCeilingBeforeLLM(t *
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4369,7 +4369,7 @@ func TestRuntimeMainlineRecordsInfeasibleCandidateBeforeDispatchSeal(t *testing.
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4487,7 +4487,7 @@ func TestRuntimeFileBackedOwnerInfeasibilityDoesNotRequestCorrection(t *testing.
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4583,7 +4583,7 @@ func TestRuntimeFileBackedOwnerInfeasibilityPersistsWithoutCorrection(t *testing
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4687,7 +4687,7 @@ func TestRuntimeMainlineExhaustsTwoInfeasibleCandidatesWithoutDispatch(t *testin
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4785,7 +4785,7 @@ func TestRuntimeMainlineRestartsFromPersistedCandidateProposalWithoutProviderRep
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -4860,7 +4860,7 @@ func TestRuntimeMainlinePartialReplayClosesAttemptThenSealsCorrectedRetry(t *tes
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -5012,7 +5012,7 @@ func TestRuntimeMainlineRestartSkipsPersistedFeasibilityProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -5115,7 +5115,7 @@ func TestRuntimeMainlinePreservesProviderProtocolDiagnosticWithoutCandidateAttem
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -5925,7 +5925,7 @@ func TestRuntimeMainlineBatchesMultiOperationConformanceAndFeasibilityInOneCASEa
 			t.Fatal(err)
 		}
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {

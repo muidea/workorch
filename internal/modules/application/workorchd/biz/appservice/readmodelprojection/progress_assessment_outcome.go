@@ -7,6 +7,7 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 
 	"github.com/muidea/workorch/internal/pkg/common"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func taskProgressAssessmentOutcome(snapshot readmodelcore.RunSnapshotState) projectioncontract.AssessmentOutcome {
@@ -105,6 +106,38 @@ func coverageDeltaSatisfiedCount(context map[string]any) int {
 		}
 	}
 	return 0
+}
+
+func coverageSummaryStatusCounts(items []map[string]any) map[string]int {
+	if len(items) == 0 {
+		return nil
+	}
+	ret := map[string]int{}
+	for _, item := range items {
+		if len(item) == 0 {
+			continue
+		}
+		ret["total"]++
+		status := strings.ToLower(strings.TrimSpace(readModelStringValue(item["status"])))
+		switch status {
+		case "satisfied":
+			ret["satisfied"]++
+		case "blocked":
+			ret["blocked"]++
+		case "skipped":
+			ret["skipped"]++
+		case "superseded":
+			ret["superseded"]++
+		default:
+			if runtimecontract.CoverageWorkItemStatusActive(status) {
+				ret["open"]++
+			}
+		}
+	}
+	if ret["total"] == 0 {
+		return nil
+	}
+	return ret
 }
 
 func intFromAny(values ...any) (int, bool) {

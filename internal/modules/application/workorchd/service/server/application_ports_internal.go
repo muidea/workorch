@@ -38,12 +38,7 @@ func applicationOperationsFromPorts(ports ApplicationPorts) applicationOperation
 		runOperations: runOperations{
 			readRun:                   ports.Run.ReadRun,
 			readRunSnapshot:           ports.Run.ReadRunSnapshot,
-			listRunSteps:              ports.Run.ListRunSteps,
-			listRunToolCalls:          ports.Run.ListRunToolCalls,
-			listRunRuntimeCheckpoints: ports.Run.ListRunRuntimeCheckpoints,
 			listRunResults:            ports.Run.ListRunResults,
-			listRunPatches:            ports.Run.ListRunPatches,
-			listRunValidationResults:  ports.Run.ListRunValidationResults,
 			listRunArtifacts:          ports.Run.ListRunArtifacts,
 			readRunStatus:             ports.Run.ReadRunStatus,
 			readRunObservability:      ports.Run.ReadRunObservability,

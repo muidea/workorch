@@ -9,7 +9,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-func TestRunStatusPrefersBlockingDecisionStep(t *testing.T) {
+func TestRunStatusCountsGovernanceItems(t *testing.T) {
 	t.Parallel()
 
 	run := &runmodel.Run{
@@ -18,65 +18,23 @@ func TestRunStatusPrefersBlockingDecisionStep(t *testing.T) {
 		State:            common.RunStateBlockedOnDecision,
 		BlockingTicketID: "ticket-blocking",
 	}
-	steps := []*runmodel.Step{
-		{ID: "step-stale", RunID: run.ID, Kind: "llm/workspace_execution", State: common.StepStateSucceeded},
-		{ID: "step-blocking", RunID: run.ID, Kind: "approval", State: common.StepStatePending},
-	}
-	checkpoints := []*runmodel.RuntimeCheckpoint{
-		{ID: "checkpoint-stale", WorkspaceID: run.WorkspaceID, RunID: run.ID, CurrentStepID: "step-stale"},
-	}
 	tickets := []*governancemodel.Ticket{
 		{ID: "ticket-blocking", WorkspaceID: run.WorkspaceID, RunID: run.ID, StepID: "step-blocking"},
 	}
 
 	got, err := RunStatus(context.Background(), RunStatusReaders{
-		Runs:        fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:       fakeRunStatusStepReader{items: steps},
-		Checkpoints: fakeRunStatusCheckpointReader{items: checkpoints},
-		Tickets:     fakeTicketReader{items: tickets},
-		Approvals:   fakeApprovalListReader{},
+		Runs:      fakeRunStatusRunReader{items: []*runmodel.Run{run}},
+		Tickets:   fakeTicketReader{items: tickets},
+		Approvals: fakeApprovalListReader{},
 	}, run.ID)
 	if err != nil {
 		t.Fatalf("RunStatus: %v", err)
 	}
-	if got.CurrentStepID != "step-blocking" {
-		t.Fatalf("CurrentStepID = %q, want step-blocking", got.CurrentStepID)
+	if got.ID != string(run.ID) || got.State != string(common.RunStateBlockedOnDecision) {
+		t.Fatalf("status = %+v, want blocked run", got)
 	}
-	if got.StepCount != 2 || got.DecisionCount != 1 || got.ApprovalCount != 0 {
-		t.Fatalf("counts = steps:%d decisions:%d approvals:%d, want 2/1/0", got.StepCount, got.DecisionCount, got.ApprovalCount)
-	}
-}
-
-func TestRunStatusUsesLatestCheckpointStep(t *testing.T) {
-	t.Parallel()
-
-	run := &runmodel.Run{ID: "run-checkpoint-status", WorkspaceID: "ws-checkpoint-status", State: common.RunStateActive}
-	steps := []*runmodel.Step{
-		{ID: "step-old", RunID: run.ID, Kind: "llm/planning", State: common.StepStateSucceeded},
-		{ID: "step-current", RunID: run.ID, Kind: "llm/workspace_execution", State: common.StepStateExecuting},
-	}
-	checkpoints := []*runmodel.RuntimeCheckpoint{
-		{ID: "checkpoint-current", WorkspaceID: run.WorkspaceID, RunID: run.ID, CurrentStepID: "step-current"},
-	}
-
-	got, err := RunStatus(context.Background(), RunStatusReaders{
-		Runs:        fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:       fakeRunStatusStepReader{items: steps},
-		Checkpoints: fakeRunStatusCheckpointReader{items: checkpoints},
-		Tickets:     fakeTicketReader{},
-		Approvals:   fakeApprovalListReader{},
-	}, run.ID)
-	if err != nil {
-		t.Fatalf("RunStatus: %v", err)
-	}
-	if got.CurrentStepID != "step-current" {
-		t.Fatalf("CurrentStepID = %q, want step-current", got.CurrentStepID)
-	}
-	if got.CurrentStepKind != "llm/workspace_execution" {
-		t.Fatalf("CurrentStepKind = %q, want llm/workspace_execution", got.CurrentStepKind)
-	}
-	if got.CurrentStepState != string(common.StepStateExecuting) {
-		t.Fatalf("CurrentStepState = %q, want dispatched", got.CurrentStepState)
+	if got.DecisionCount != 1 || got.ApprovalCount != 0 {
+		t.Fatalf("counts = decisions:%d approvals:%d, want 1/0", got.DecisionCount, got.ApprovalCount)
 	}
 }
 
@@ -110,34 +68,6 @@ func (f fakeRunStatusRunReader) ListByWorkspaceID(_ context.Context, workspaceID
 	ret := make([]*runmodel.Run, 0, len(f.items))
 	for _, item := range f.items {
 		if item != nil && item.WorkspaceID == workspaceID {
-			ret = append(ret, item)
-		}
-	}
-	return ret, nil
-}
-
-type fakeRunStatusStepReader struct {
-	items []*runmodel.Step
-}
-
-func (f fakeRunStatusStepReader) ListByRun(_ context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	ret := make([]*runmodel.Step, 0, len(f.items))
-	for _, item := range f.items {
-		if item != nil && item.RunID == runID {
-			ret = append(ret, item)
-		}
-	}
-	return ret, nil
-}
-
-type fakeRunStatusCheckpointReader struct {
-	items []*runmodel.RuntimeCheckpoint
-}
-
-func (f fakeRunStatusCheckpointReader) ListByRun(_ context.Context, runID common.RunID) ([]*runmodel.RuntimeCheckpoint, error) {
-	ret := make([]*runmodel.RuntimeCheckpoint, 0, len(f.items))
-	for _, item := range f.items {
-		if item != nil && item.RunID == runID {
 			ret = append(ret, item)
 		}
 	}

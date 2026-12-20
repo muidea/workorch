@@ -2,7 +2,6 @@ package readmodelports
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"testing"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
@@ -24,17 +22,11 @@ func TestRunSnapshotBuildsSnapshotFromReaders(t *testing.T) {
 
 	workspace := &workspacemodel.Workspace{ID: "ws-run-snapshot", Title: "run snapshot", State: common.WorkspaceStateActive}
 	run := &runmodel.Run{ID: "run-snapshot", WorkspaceID: workspace.ID, State: common.RunStateActive}
-	steps := []*runmodel.Step{{ID: "step-snapshot", RunID: run.ID, Kind: "llm/workspace_execution", State: common.StepStateExecuting}}
 	events := &fakeRunSnapshotEventReader{}
 
 	got, err := RunSnapshot(context.Background(), RunSnapshotReaders{
 		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
 		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{items: steps},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{},
 		Results:               fakeRunSnapshotResultReader{},
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
@@ -51,22 +43,8 @@ func TestRunSnapshotBuildsSnapshotFromReaders(t *testing.T) {
 	if got.Run.ID != string(run.ID) || got.Workspace.ID != string(workspace.ID) {
 		t.Fatalf("snapshot identity = run:%s workspace:%s, want seeded IDs", got.Run.ID, got.Workspace.ID)
 	}
-	if len(got.Steps) != 1 || got.Steps[0].ID != string(steps[0].ID) {
-		t.Fatalf("steps = %+v, want seeded step", got.Steps)
-	}
-	if got.Step == nil || got.Step.ID != string(steps[0].ID) {
-		t.Fatalf("current step = %+v, want seeded step %s", got.Step, steps[0].ID)
-	}
-	if got.Run.CurrentStepID != string(steps[0].ID) ||
-		got.Run.CurrentStepKind != "llm/workspace_execution" ||
-		got.Run.CurrentStepState != string(common.StepStateExecuting) {
-		t.Fatalf("snapshot run current step = %+v, want %s/llm/workspace_execution/dispatched", got.Run, steps[0].ID)
-	}
-	if got.TaskProgress.CurrentStepID != got.Run.CurrentStepID {
-		t.Fatalf("task progress current step = %q, want snapshot run current step %q", got.TaskProgress.CurrentStepID, got.Run.CurrentStepID)
-	}
-	if status := RunStatusFromSnapshot(got); status.CurrentStepID != got.Run.CurrentStepID {
-		t.Fatalf("status current step = %q, want snapshot run current step %q", status.CurrentStepID, got.Run.CurrentStepID)
+	if status := RunStatusFromSnapshot(got); status.ID != got.Run.ID {
+		t.Fatalf("status ID = %q, want %q", status.ID, got.Run.ID)
 	}
 	// RVC-14: compact snapshot issues metadata event timeline + topic-scoped usage payload query.
 	if events.calls != 2 {
@@ -127,11 +105,6 @@ func TestRunObservabilityHydratesLLMUsagePayloads(t *testing.T) {
 	got, err := RunObservability(context.Background(), RunSnapshotReaders{
 		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
 		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{},
 		Results:               fakeRunSnapshotResultReader{},
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
@@ -161,59 +134,6 @@ func TestRunObservabilityHydratesLLMUsagePayloads(t *testing.T) {
 	}
 }
 
-func TestRunSnapshotViewCompactBoundsStepsAndProjectsStepPayloads(t *testing.T) {
-	t.Parallel()
-
-	workspace := &workspacemodel.Workspace{ID: "ws-run-view-compact", Title: "run view compact", State: common.WorkspaceStateActive}
-	run := &runmodel.Run{ID: "run-view-compact", WorkspaceID: workspace.ID, State: common.RunStateFailed}
-	steps := make([]*runmodel.Step, 0, runSnapshotViewCompactStepLimit+5)
-	for idx := 0; idx < runSnapshotViewCompactStepLimit+5; idx++ {
-		steps = append(steps, &runmodel.Step{
-			ID:    common.StepID("step-view-compact-" + string(rune('a'+idx%26)) + "-" + strconv.Itoa(idx)),
-			RunID: run.ID,
-			Kind:  "llm/workspace_execution",
-			State: common.StepStateSucceeded,
-			Input: mustPortEventPayload(t, map[string]any{"large": "input"}),
-			Output: mustPortEventPayload(t, map[string]any{
-				"stage":     "llm_execution_graph_plan",
-				"rawOutput": "large output",
-			}),
-		})
-	}
-	currentStepID := steps[1].ID
-	steps[1].State = common.StepStateFailed
-
-	got, err := runSnapshot(context.Background(), RunSnapshotReaders{
-		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
-		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{items: steps},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{items: []*runmodel.RuntimeCheckpoint{{RunID: run.ID, CurrentStepID: currentStepID}}},
-		Results:               fakeRunSnapshotResultReader{},
-		Artifacts:             fakeRunSnapshotArtifactReader{},
-		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
-		EventRecords:          &fakeRunSnapshotEventReader{},
-		MemoryRecalls:         fakeRunSnapshotMemoryRecallReader{},
-		Tickets:               fakeTicketReader{},
-		Resolutions:           fakeResolutionReader{},
-		Approvals:             fakeApprovalListReader{},
-	}, run.ID, runSnapshotLoadViewCompact, false)
-	if err != nil {
-		t.Fatalf("runSnapshot view compact: %v", err)
-	}
-	if len(got.Steps) != runSnapshotViewCompactStepLimit {
-		t.Fatalf("steps = %d, want bounded %d", len(got.Steps), runSnapshotViewCompactStepLimit)
-	}
-	if got.Step == nil || got.Step.ID != string(currentStepID) {
-		t.Fatalf("current step = %+v, want checkpoint step %s retained", got.Step, currentStepID)
-	}
-	if got.Step.Input != nil || got.Step.Output["rawOutput"] != nil {
-		t.Fatalf("current step payload = input:%+v output:%+v, want compact projected view", got.Step.Input, got.Step.Output)
-	}
-}
-
 type fakeRunSnapshotWorkspaceReader struct {
 	items []*workspacemodel.Workspace
 }
@@ -229,24 +149,6 @@ func (f fakeRunSnapshotWorkspaceReader) Get(_ context.Context, id common.Workspa
 
 func (f fakeRunSnapshotWorkspaceReader) List(context.Context) ([]*workspacemodel.Workspace, error) {
 	return append([]*workspacemodel.Workspace(nil), f.items...), nil
-}
-
-type fakeRunSnapshotToolCallReader struct{}
-
-func (fakeRunSnapshotToolCallReader) ListByRun(context.Context, common.RunID) ([]*runtimeevidencemodel.ToolCall, error) {
-	return nil, nil
-}
-
-type fakeRunSnapshotPatchReader struct{}
-
-func (fakeRunSnapshotPatchReader) ListByRun(context.Context, common.RunID) ([]*runtimeevidencemodel.Patch, error) {
-	return nil, nil
-}
-
-type fakeRunSnapshotValidationReader struct{}
-
-func (fakeRunSnapshotValidationReader) ListByRun(context.Context, common.RunID) ([]*runtimeevidencemodel.ValidationResult, error) {
-	return nil, nil
 }
 
 type fakeRunSnapshotResultReader struct{}

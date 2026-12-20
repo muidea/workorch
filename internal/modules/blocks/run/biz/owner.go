@@ -51,8 +51,6 @@ type Biz struct {
 	stopping               bool
 	notifier               runStateNotifier
 	runs                   repository.RunRepository
-	steps                  repository.StepRepository
-	checkpoints            repository.RuntimeCheckpointRepository
 	topics                 []string
 	recoveryReady          bool
 	started                bool
@@ -87,8 +85,6 @@ func (m *Biz) Configure(deps Dependencies) error {
 		return err
 	}
 	m.runs = deps.OwnerRepositories.Runs()
-	m.steps = deps.OwnerRepositories.Steps()
-	m.checkpoints = deps.OwnerRepositories.Checkpoints()
 	m.stopping = false
 	m.Base = basebiz.New(modulecommon.ModuleID, deps.EventHub, deps.BackgroundRoutine)
 	m.notifier = eventRunStateNotifier{post: m.PostEvent}
@@ -529,8 +525,6 @@ func (m *Biz) Stop(ctx context.Context) error {
 	m.recoveryReady = false
 	m.started = false
 	m.runs = nil
-	m.steps = nil
-	m.checkpoints = nil
 	m.notifier = nil
 	m.commandMu.Unlock()
 	return nil

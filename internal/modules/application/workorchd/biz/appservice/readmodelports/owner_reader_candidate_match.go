@@ -37,10 +37,6 @@ func (c OwnerReaderCandidates) matchesRuntimeReaders(owner OwnerReaders) bool {
 	if !ok || runs != owner.Runs {
 		return false
 	}
-	steps, ok := c.Steps.(StepReader)
-	if !ok || steps != owner.Steps {
-		return false
-	}
 	results, ok := c.Results.(ResultReader)
 	if !ok || results != owner.Results {
 		return false
@@ -53,32 +49,12 @@ func (c OwnerReaderCandidates) matchesRuntimeReaders(owner OwnerReaders) bool {
 	if !ok || continuations != owner.ArtifactContinuations {
 		return false
 	}
-	coverageWorkItems, ok := c.CoverageWorkItems.(CoverageWorkItemReader)
-	if !ok || coverageWorkItems != owner.CoverageWorkItems {
-		return false
-	}
 	eventRecords, ok := c.EventRecords.(EventRecordReader)
 	if !ok || eventRecords != owner.EventRecords {
 		return false
 	}
 	memoryRecalls, ok := c.MemoryRecalls.(MemoryRecallTraceReader)
 	if !ok || memoryRecalls != owner.MemoryRecalls {
-		return false
-	}
-	toolCalls, ok := c.ToolCalls.(ToolCallReader)
-	if !ok || toolCalls != owner.ToolCalls {
-		return false
-	}
-	patches, ok := c.Patches.(PatchReader)
-	if !ok || patches != owner.Patches {
-		return false
-	}
-	validations, ok := c.Validations.(ValidationResultReader)
-	if !ok || validations != owner.Validations {
-		return false
-	}
-	checkpoints, ok := c.Checkpoints.(RuntimeCheckpointReader)
-	if !ok || checkpoints != owner.Checkpoints {
 		return false
 	}
 	traces, ok := c.AutoGovernanceTraces.(AutoGovernanceTraceReader)

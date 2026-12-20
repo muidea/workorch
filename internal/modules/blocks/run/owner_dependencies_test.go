@@ -5,7 +5,6 @@ import (
 	magictask "github.com/muidea/magicCommon/task"
 	runbiz "github.com/muidea/workorch/internal/modules/blocks/run/biz"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
 )
 
 type runTestBoundRuns struct {
@@ -17,42 +16,14 @@ func (r runTestBoundRuns) RunOwnerRepositoryBinding() repository.RunOwnerReposit
 	return r.binding
 }
 
-type runTestBoundSteps struct {
-	repository.StepRepository
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (r runTestBoundSteps) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return r.binding
-}
-
-type runTestBoundCheckpoints struct {
-	repository.RuntimeCheckpointRepository
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (r runTestBoundCheckpoints) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return r.binding
-}
-
 func runTestDependencies(
 	runs repository.RunRepository,
-	steps repository.StepRepository,
-	checkpoints repository.RuntimeCheckpointRepository,
 	hub magicevent.Hub,
 	background magictask.BackgroundRoutine,
 ) runbiz.Dependencies {
-	if steps == nil {
-		steps = memoryrepo.NewStepRepository()
-	}
-	if checkpoints == nil {
-		checkpoints = memoryrepo.NewRuntimeCheckpointRepository()
-	}
 	binding := repository.NewRunOwnerRepositoryBinding()
 	owner, err := repository.NewRunOwnerRepositories(
 		runTestBoundRuns{RunRepository: runs, binding: binding},
-		runTestBoundSteps{StepRepository: steps, binding: binding},
-		runTestBoundCheckpoints{RuntimeCheckpointRepository: checkpoints, binding: binding},
 	)
 	if err != nil {
 		panic(err)

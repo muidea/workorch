@@ -94,52 +94,12 @@ type runSnapshotResponse struct {
 	Snapshot projectioncontract.RunSnapshot `json:"snapshot"`
 }
 
-type runStepsResponse struct {
-	Service  string                        `json:"service"`
-	Backend  string                        `json:"backend,omitempty"`
-	DataRoot string                        `json:"dataRoot,omitempty"`
-	Steps    []projectioncontract.StepView `json:"steps,omitempty"`
-	Page     readmodelcore.StepPage        `json:"page"`
-}
-
-type runToolCallsResponse struct {
-	Service   string                        `json:"service"`
-	Backend   string                        `json:"backend,omitempty"`
-	DataRoot  string                        `json:"dataRoot,omitempty"`
-	ToolCalls []projectioncontract.ToolCall `json:"toolCalls,omitempty"`
-	Page      readmodelcore.ToolCallPage    `json:"page"`
-}
-
-type runRuntimeCheckpointsResponse struct {
-	Service            string                                 `json:"service"`
-	Backend            string                                 `json:"backend,omitempty"`
-	DataRoot           string                                 `json:"dataRoot,omitempty"`
-	RuntimeCheckpoints []projectioncontract.RuntimeCheckpoint `json:"runtimeCheckpoints,omitempty"`
-	Page               readmodelcore.RuntimeCheckpointPage    `json:"page"`
-}
-
 type runResultsResponse struct {
 	Service  string                      `json:"service"`
 	Backend  string                      `json:"backend,omitempty"`
 	DataRoot string                      `json:"dataRoot,omitempty"`
 	Results  []projectioncontract.Result `json:"results,omitempty"`
 	Page     readmodelcore.ResultPage    `json:"page"`
-}
-
-type runPatchesResponse struct {
-	Service  string                     `json:"service"`
-	Backend  string                     `json:"backend,omitempty"`
-	DataRoot string                     `json:"dataRoot,omitempty"`
-	Patches  []projectioncontract.Patch `json:"patches,omitempty"`
-	Page     readmodelcore.PatchPage    `json:"page"`
-}
-
-type runValidationResultsResponse struct {
-	Service           string                                `json:"service"`
-	Backend           string                                `json:"backend,omitempty"`
-	DataRoot          string                                `json:"dataRoot,omitempty"`
-	ValidationResults []projectioncontract.ValidationResult `json:"validationResults,omitempty"`
-	Page              readmodelcore.ValidationResultPage    `json:"page"`
 }
 
 type runArtifactsResponse struct {

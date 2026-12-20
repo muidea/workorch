@@ -255,9 +255,7 @@ func mapRunObservability(snapshot readmodelcore.RunSnapshotState) readmodelcore.
 // source: run_recovery_snapshot.go
 
 func runRecoverySnapshotFromModels(input RunSnapshotModelInput) readmodelcore.RunSnapshotState {
-	stepViews := mapSteps(input.Steps)
-	currentStep := currentRunSnapshotStep(stepViews, "", "", mapRuntimeCheckpoints(input.Checkpoints))
-	ret := baseRunSnapshotFromModels(input, stepViews, currentStep)
+	ret := baseRunSnapshotFromModels(input, nil, nil)
 	ret.TaskProgress = mapLocalizedTaskProgress(ret)
 	applyRuntimeProgress(&ret.TaskProgress, input.Run)
 	ret.RepairLoop = ret.TaskProgress.RepairLoop

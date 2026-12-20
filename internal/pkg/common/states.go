@@ -6,14 +6,9 @@ type DoDState string
 
 type RunState string
 
-type StepState string
-
 type DecisionTicketState string
 
 type ApprovalState string
-type ToolCallState string
-type PatchState string
-type ValidationResultState string
 type EvidenceQuality string
 type CheckpointType string
 type ResultState string
@@ -45,15 +40,6 @@ const (
 )
 
 const (
-	StepStatePending   StepState = "pending"
-	StepStateExecuting StepState = "executing"
-	StepStateSucceeded StepState = "succeeded"
-	StepStateFailed    StepState = "failed"
-	StepStateSkipped   StepState = "skipped"
-	StepStateCancelled StepState = "cancelled"
-)
-
-const (
 	DecisionTicketStateOpen       DecisionTicketState = "open"
 	DecisionTicketStateResolved   DecisionTicketState = "resolved"
 	DecisionTicketStateSuperseded DecisionTicketState = "superseded"
@@ -64,28 +50,6 @@ const (
 	ApprovalStateApproved   ApprovalState = "approved"
 	ApprovalStateRejected   ApprovalState = "rejected"
 	ApprovalStateSuperseded ApprovalState = "superseded"
-)
-
-const (
-	ToolCallStatePending   ToolCallState = "pending"
-	ToolCallStateRunning   ToolCallState = "running"
-	ToolCallStateCompleted ToolCallState = "completed"
-	ToolCallStateFailed    ToolCallState = "failed"
-)
-
-const (
-	PatchStateCreated   PatchState = "created"
-	PatchStatePreviewed PatchState = "previewed"
-	PatchStateApplied   PatchState = "applied"
-	PatchStateFailed    PatchState = "failed"
-	PatchStateReverted  PatchState = "reverted"
-)
-
-const (
-	ValidationResultStatePassed       ValidationResultState = "passed"
-	ValidationResultStateFailed       ValidationResultState = "failed"
-	ValidationResultStateInconclusive ValidationResultState = "inconclusive"
-	ValidationResultStateWarning      ValidationResultState = "warning"
 )
 
 const (

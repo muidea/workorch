@@ -16,7 +16,6 @@ func workspaceSnapshotFromModels(input WorkspaceSnapshotModelInput) readmodelcor
 		Results:               mapResults(input.Results),
 		Artifacts:             mapArtifacts(input.Artifacts),
 		ArtifactContinuations: mapArtifactContinuations(input.ArtifactContinuations),
-		Patches:               mapPatches(input.Patches),
 		EventRecords:          mapProjectedEventRecords(input.EventRecords),
 		Decisions:             input.Decisions,
 		Approvals:             input.Approvals,

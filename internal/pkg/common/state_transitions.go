@@ -8,12 +8,3 @@ func RunStateIsTerminal(state RunState) bool {
 		return false
 	}
 }
-
-func StepStateIsTerminal(state StepState) bool {
-	switch state {
-	case StepStateSucceeded, StepStateFailed, StepStateSkipped, StepStateCancelled:
-		return true
-	default:
-		return false
-	}
-}

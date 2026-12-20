@@ -32,56 +32,11 @@ func (s *serverState) configureRunOperations(session *runtimecore.Session) {
 		})
 		return ret, err
 	}
-	s.listRunSteps = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
-		var ret readmodelcore.StepPage
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunStepsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	s.listRunToolCalls = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
-		var ret readmodelcore.ToolCallPage
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunToolCallsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	s.listRunRuntimeCheckpoints = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
-		var ret readmodelcore.RuntimeCheckpointPage
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunRuntimeCheckpointsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
 	s.listRunResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 		var ret readmodelcore.ResultPage
 		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			var err error
 			ret, err = appservice.ListRunResultsWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	s.listRunPatches = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
-		var ret readmodelcore.PatchPage
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunPatchesWithSession(ctx, session, query)
-			return err
-		})
-		return ret, err
-	}
-	s.listRunValidationResults = func(ctx context.Context, _, _ string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
-		var ret readmodelcore.ValidationResultPage
-		err := withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ListRunValidationResultsWithSession(ctx, session, query)
 			return err
 		})
 		return ret, err

@@ -962,46 +962,6 @@ func genClonePatch(in Patch) Patch {
 func (v Patch) CloneRaw() Patch { return genClonePatch(v) }
 func (v Patch) Clone() Patch    { return v.CloneRaw() }
 
-func genClonePatchCoverageTargetRecord(in PatchCoverageTargetRecord) PatchCoverageTargetRecord {
-	out := in
-	return out
-}
-
-func (v PatchCoverageTargetRecord) CloneRaw() PatchCoverageTargetRecord {
-	return genClonePatchCoverageTargetRecord(v)
-}
-func (v PatchCoverageTargetRecord) Clone() PatchCoverageTargetRecord { return v.CloneRaw() }
-
-func genClonePatchRecord(in PatchRecord) PatchRecord {
-	out := in
-	if in.CoverageTargets != nil {
-		s0 := make([]PatchCoverageTargetRecord, len(in.CoverageTargets))
-		copy(s0, in.CoverageTargets)
-		out.CoverageTargets = s0
-	}
-	if in.AffectedFiles != nil {
-		s0 := make([]string, len(in.AffectedFiles))
-		copy(s0, in.AffectedFiles)
-		out.AffectedFiles = s0
-	}
-	if in.RiskReasons != nil {
-		s0 := make([]string, len(in.RiskReasons))
-		copy(s0, in.RiskReasons)
-		out.RiskReasons = s0
-	}
-	if in.Diagnostics != nil {
-		s0 := make([]workorcheventpayload.Payload, len(in.Diagnostics))
-		for i0 := range in.Diagnostics {
-			s0[i0] = in.Diagnostics[i0].Clone()
-		}
-		out.Diagnostics = s0
-	}
-	return out
-}
-
-func (v PatchRecord) CloneRaw() PatchRecord { return genClonePatchRecord(v) }
-func (v PatchRecord) Clone() PatchRecord    { return v.CloneRaw() }
-
 func genCloneProgressBlocker(in ProgressBlocker) ProgressBlocker {
 	out := in
 	return out
@@ -2117,17 +2077,6 @@ func genCloneRuntimeCheckpoint(in RuntimeCheckpoint) RuntimeCheckpoint {
 func (v RuntimeCheckpoint) CloneRaw() RuntimeCheckpoint { return genCloneRuntimeCheckpoint(v) }
 func (v RuntimeCheckpoint) Clone() RuntimeCheckpoint    { return v.CloneRaw() }
 
-func genCloneRuntimeCheckpointRecord(in RuntimeCheckpointRecord) RuntimeCheckpointRecord {
-	out := in
-	out.Data = in.Data.Clone()
-	return out
-}
-
-func (v RuntimeCheckpointRecord) CloneRaw() RuntimeCheckpointRecord {
-	return genCloneRuntimeCheckpointRecord(v)
-}
-func (v RuntimeCheckpointRecord) Clone() RuntimeCheckpointRecord { return v.CloneRaw() }
-
 func genCloneRuntimeConfiguration(in RuntimeConfiguration) RuntimeConfiguration {
 	out := in
 	return out
@@ -2605,16 +2554,6 @@ func genCloneSoulRecord(in SoulRecord) SoulRecord {
 func (v SoulRecord) CloneRaw() SoulRecord { return genCloneSoulRecord(v) }
 func (v SoulRecord) Clone() SoulRecord    { return v.CloneRaw() }
 
-func genCloneStepRecord(in StepRecord) StepRecord {
-	out := in
-	out.Input = in.Input.Clone()
-	out.Output = in.Output.Clone()
-	return out
-}
-
-func (v StepRecord) CloneRaw() StepRecord { return genCloneStepRecord(v) }
-func (v StepRecord) Clone() StepRecord    { return v.CloneRaw() }
-
 func genCloneTaskProgress(in TaskProgress) TaskProgress {
 	out := in
 	if in.Milestones != nil {
@@ -2676,16 +2615,6 @@ func genCloneToolCall(in ToolCall) ToolCall {
 func (v ToolCall) CloneRaw() ToolCall { return genCloneToolCall(v) }
 func (v ToolCall) Clone() ToolCall    { return v.CloneRaw() }
 
-func genCloneToolCallRecord(in ToolCallRecord) ToolCallRecord {
-	out := in
-	out.Arguments = in.Arguments.Clone()
-	out.Output = in.Output.Clone()
-	return out
-}
-
-func (v ToolCallRecord) CloneRaw() ToolCallRecord { return genCloneToolCallRecord(v) }
-func (v ToolCallRecord) Clone() ToolCallRecord    { return v.CloneRaw() }
-
 func genCloneValidationResult(in ValidationResult) ValidationResult {
 	out := in
 	if in.EvidenceTags != nil {
@@ -2698,21 +2627,6 @@ func genCloneValidationResult(in ValidationResult) ValidationResult {
 
 func (v ValidationResult) CloneRaw() ValidationResult { return genCloneValidationResult(v) }
 func (v ValidationResult) Clone() ValidationResult    { return v.CloneRaw() }
-
-func genCloneValidationResultRecord(in ValidationResultRecord) ValidationResultRecord {
-	out := in
-	if in.EvidenceTags != nil {
-		s0 := make([]string, len(in.EvidenceTags))
-		copy(s0, in.EvidenceTags)
-		out.EvidenceTags = s0
-	}
-	return out
-}
-
-func (v ValidationResultRecord) CloneRaw() ValidationResultRecord {
-	return genCloneValidationResultRecord(v)
-}
-func (v ValidationResultRecord) Clone() ValidationResultRecord { return v.CloneRaw() }
 
 func genCloneWebSearchConfiguration(in WebSearchConfiguration) WebSearchConfiguration {
 	out := in

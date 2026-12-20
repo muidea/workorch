@@ -34,52 +34,39 @@ type RunOwnerRepositoryBound interface {
 }
 
 // RunOwnerRepositories is the canonical construction surface for the
-// Run/Step/Checkpoint repository set.
+// Run repository set.
 type RunOwnerRepositories struct {
-	runs        RunRepository
-	steps       StepRepository
-	checkpoints RuntimeCheckpointRepository
-	binding     RunOwnerRepositoryBinding
+	runs    RunRepository
+	binding RunOwnerRepositoryBinding
 }
 
-func NewRunOwnerRepositories(runs RunRepository, steps StepRepository, checkpoints RuntimeCheckpointRepository) (RunOwnerRepositories, error) {
-	if runs == nil || steps == nil || checkpoints == nil {
+func NewRunOwnerRepositories(runs RunRepository) (RunOwnerRepositories, error) {
+	if runs == nil {
 		return RunOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	runBound, runOK := runs.(RunOwnerRepositoryBound)
-	stepBound, stepOK := steps.(RunOwnerRepositoryBound)
-	checkpointBound, checkpointOK := checkpoints.(RunOwnerRepositoryBound)
-	if !runOK || !stepOK || !checkpointOK {
+	if !runOK {
 		return RunOwnerRepositories{}, common.ErrConflict
 	}
 	binding := runBound.RunOwnerRepositoryBinding()
-	if !binding.Valid() || !binding.Same(stepBound.RunOwnerRepositoryBinding()) ||
-		!binding.Same(checkpointBound.RunOwnerRepositoryBinding()) {
+	if !binding.Valid() {
 		return RunOwnerRepositories{}, common.ErrConflict
 	}
-	return RunOwnerRepositories{runs: runs, steps: steps, checkpoints: checkpoints, binding: binding}, nil
+	return RunOwnerRepositories{runs: runs, binding: binding}, nil
 }
 
 func (r RunOwnerRepositories) Validate() error {
-	if r.runs == nil || r.steps == nil || r.checkpoints == nil || !r.binding.Valid() {
+	if r.runs == nil || !r.binding.Valid() {
 		return common.ErrInvalidArgument
 	}
-	for _, bound := range []RunOwnerRepositoryBound{
-		r.runs.(RunOwnerRepositoryBound), r.steps.(RunOwnerRepositoryBound), r.checkpoints.(RunOwnerRepositoryBound),
-	} {
-		if !r.binding.Same(bound.RunOwnerRepositoryBinding()) {
-			return common.ErrConflict
-		}
+	if !r.binding.Same(r.runs.(RunOwnerRepositoryBound).RunOwnerRepositoryBinding()) {
+		return common.ErrConflict
 	}
 	return nil
 }
 
 func (r RunOwnerRepositories) Present() bool {
-	return r.runs != nil || r.steps != nil || r.checkpoints != nil || r.binding.Valid()
+	return r.runs != nil || r.binding.Valid()
 }
 
 func (r RunOwnerRepositories) Runs() RunRepository { return r.runs }
-
-func (r RunOwnerRepositories) Steps() StepRepository { return r.steps }
-
-func (r RunOwnerRepositories) Checkpoints() RuntimeCheckpointRepository { return r.checkpoints }

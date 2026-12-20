@@ -99,7 +99,7 @@ func patchDTOs(items []projectioncontract.Patch) ([]workorchdevents.CLIPatchInfo
 		ret = append(ret, workorchdevents.CLIPatchInfo{
 			ID: common.PatchID(item.ID), WorkspaceID: common.WorkspaceID(item.WorkspaceID), RunID: common.RunID(item.RunID),
 			StepID: common.StepID(item.StepID), ToolCallID: common.ToolCallID(item.ToolCallID), ApprovalID: common.ApprovalID(item.ApprovalID), RevertApprovalID: common.ApprovalID(item.RevertApprovalID),
-			PatchType: item.PatchType, TargetRef: item.TargetRef, Summary: item.Summary, State: common.PatchState(item.State),
+			PatchType: item.PatchType, TargetRef: item.TargetRef, Summary: item.Summary, State: item.State,
 			AddedLines: item.AddedLines, DeletedLines: item.DeletedLines, BeforeHash: item.BeforeHash, AfterHash: item.AfterHash,
 			AffectedFiles: append([]string(nil), item.AffectedFiles...), RiskLevel: item.RiskLevel, RiskReasons: append([]string(nil), item.RiskReasons...),
 			Diagnostics: diagnostics, CreatedAt: item.CreatedAt, AppliedAt: item.AppliedAt, RevertedAt: item.RevertedAt,

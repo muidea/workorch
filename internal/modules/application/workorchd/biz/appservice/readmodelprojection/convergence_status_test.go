@@ -23,23 +23,6 @@ func TestMapConvergenceStatusProjectsCompactRunState(t *testing.T) {
 				RequiredEvidenceKinds: []string{"validation", "state_change", "validation"},
 			}},
 		},
-		Steps: []projectioncontract.StepView{
-			{
-				ID: "step-old-denied",
-				Input: map[string]any{
-					"decisionEligibilityDenied":       true,
-					"decisionEligibilityDeniedReason": "older_reason",
-				},
-			},
-			{
-				ID: "step-latest-denied",
-				Input: map[string]any{
-					"decisionEligibilityDenied":       true,
-					"decisionEligibilityDeniedReason": "continuable_next_action_available",
-					"decisionNotEligibleReason":       "legacy_alias_reason",
-				},
-			},
-		},
 	})
 	if got == nil {
 		t.Fatal("ConvergenceStatus is nil")
@@ -58,11 +41,6 @@ func TestMapConvergenceStatusProjectsCompactRunState(t *testing.T) {
 	}
 	if got.DecisionCause != "" {
 		t.Fatalf("DecisionCause = %q, want empty for active run", got.DecisionCause)
-	}
-	if !got.DecisionEligibilityDenied ||
-		got.DecisionNotEligibleReason != "continuable_next_action_available" ||
-		got.DecisionNotEligibleStepID != "step-latest-denied" {
-		t.Fatalf("decision eligibility fields = %+v, want latest denied reason projection", got)
 	}
 }
 

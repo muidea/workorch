@@ -5,9 +5,7 @@ import (
 	"strings"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
-	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func coverageSummaryFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) map[string]any {
@@ -18,48 +16,8 @@ func coverageSummaryFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) map
 			ret[key] = value
 		}
 	}
-	for key, value := range coverageSummaryStatusCounts(snapshot.CoverageWorkItems) {
-		ret[key] = value
-	}
 	if len(ret) == 0 {
 		return nil
-	}
-	return ret
-}
-
-func coverageSummaryStatusCounts(items []map[string]any) map[string]int {
-	if len(items) == 0 {
-		return nil
-	}
-	ret := map[string]int{}
-	for _, item := range items {
-		if len(item) == 0 {
-			continue
-		}
-		ret["total"]++
-		status := strings.ToLower(strings.TrimSpace(stringValue(item, "status")))
-		switch status {
-		case "satisfied":
-			ret["satisfied"]++
-		case "blocked":
-			ret["blocked"]++
-		case "skipped":
-			ret["skipped"]++
-		case "superseded":
-			ret["superseded"]++
-		default:
-			if runtimecontract.CoverageWorkItemStatusActive(status) {
-				ret["open"]++
-			}
-		}
-	}
-	if ret["total"] == 0 {
-		return nil
-	}
-	for _, key := range []string{"open", "satisfied", "blocked"} {
-		if _, ok := ret[key]; !ok {
-			ret[key] = 0
-		}
 	}
 	return ret
 }
@@ -68,132 +26,8 @@ func gapBaselineFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) *projec
 	return derivedGapBaselineFromRunSnapshot(snapshot)
 }
 
-func authorityDiagnosticsFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) []projectioncontract.GapDiagnostic {
-	var ret []projectioncontract.GapDiagnostic
-	for idx := range snapshot.Steps {
-		source := "step.input.authorityDiagnostics"
-		if snapshot.Steps[idx].ID != "" {
-			source = fmt.Sprintf("step[%s].input.authorityDiagnostics", snapshot.Steps[idx].ID)
-		}
-		ret = append(ret, authorityDiagnosticsFromRaw(source, snapshot.Steps[idx].Input["authorityDiagnostics"])...)
-	}
-	ret = append(ret, completionGateDriftDiagnosticsFromRunSnapshot(snapshot)...)
-	ret = append(ret, staleValidationResourceDiagnosticsFromRunSnapshot(snapshot)...)
-	return ret
-}
-
-func completionGateDriftDiagnosticsFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) []projectioncontract.GapDiagnostic {
-	if snapshot.Run.State != string(common.RunStateCompleted) {
-		return nil
-	}
-	open := 0
-	for _, item := range snapshot.CoverageWorkItems {
-		status := strings.ToLower(strings.TrimSpace(stringValue(item, "status")))
-		if runtimecontract.CoverageWorkItemStatusActive(status) {
-			open++
-		}
-	}
-	if open == 0 {
-		return nil
-	}
-	return []projectioncontract.GapDiagnostic{{
-		Code:      "completion_gate_failed_but_run_completed",
-		Severity:  "error",
-		Kind:      "owner_projection_drift",
-		Source:    "run.state+coverageWorkItems",
-		Candidate: fmt.Sprintf("completed_with_open_coverage:%d", open),
-		Message:   fmt.Sprintf("run is completed while %d coverage work item(s) remain active", open),
-	}}
-}
-
-func staleValidationResourceDiagnosticsFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) []projectioncontract.GapDiagnostic {
-	var ret []projectioncontract.GapDiagnostic
-	for _, step := range snapshot.Steps {
-		outputResources := mapDynamicSliceValue(step.Output["validationResources"])
-		resources := outputResources
-		sourceField := "output"
-		if len(resources) == 0 && readModelStepStateTerminal(step.State) {
-			resources = mapDynamicSliceValue(step.Input["validationResources"])
-			sourceField = "input"
-		}
-		for _, resource := range resources {
-			status := strings.ToLower(strings.TrimSpace(readModelStringValue(resource["status"])))
-			if !validationResourceStatusIssue(status, readModelStepStateTerminal(step.State)) {
-				continue
-			}
-			kind := strings.TrimSpace(readModelStringValue(resource["kind"]))
-			if kind == "" {
-				kind = "unknown"
-			}
-			source := fmt.Sprintf("step.%s.validationResources", sourceField)
-			if step.ID != "" {
-				source = fmt.Sprintf("step[%s].%s.validationResources", step.ID, sourceField)
-			}
-			message := fmt.Sprintf("validation resource %s is %s", kind, status)
-			if cleanupError := strings.TrimSpace(readModelStringValue(resource["cleanupError"])); cleanupError != "" {
-				message = fmt.Sprintf("%s: %s", message, cleanupError)
-			}
-			ret = append(ret, projectioncontract.GapDiagnostic{
-				Code:      "stale_validation_resource_lifecycle",
-				Severity:  "warning",
-				Kind:      "resource_lifecycle",
-				Source:    source,
-				Candidate: fmt.Sprintf("%s:%s", kind, status),
-				Message:   message,
-			})
-		}
-	}
-	return ret
-}
-
-func validationResourceStatusIssue(status string, ownerTerminal bool) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "released", "skipped", "removed", "cleanup_skipped", "failed", "timeout":
-		return false
-	case "pending", "active":
-		return ownerTerminal
-	default:
-		return true
-	}
-}
-
-func readModelStepStateTerminal(state string) bool {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "completed", "failed", "cancelled", "canceled", "superseded":
-		return true
-	default:
-		return false
-	}
-}
-
-func authorityDiagnosticsFromRaw(defaultSource string, value any) []projectioncontract.GapDiagnostic {
-	items := mapDynamicSliceValue(value)
-	if len(items) == 0 {
-		return nil
-	}
-	ret := make([]projectioncontract.GapDiagnostic, 0, len(items))
-	for _, item := range items {
-		diagnostic := projectioncontract.GapDiagnostic{
-			Code:             stringValue(item, "code"),
-			Severity:         stringValue(item, "severity"),
-			Kind:             stringValue(item, "kind"),
-			Source:           stringValue(item, "source"),
-			Candidate:        stringValue(item, "candidate"),
-			CurrentAuthority: stringValue(item, "currentAuthority"),
-			Message:          stringValue(item, "message"),
-		}
-		if diagnostic.Source == "" {
-			diagnostic.Source = defaultSource
-		}
-		if diagnostic.Severity == "" {
-			diagnostic.Severity = "warning"
-		}
-		if diagnostic.Code == "" && diagnostic.Message == "" {
-			continue
-		}
-		ret = append(ret, diagnostic)
-	}
-	return ret
+func authorityDiagnosticsFromRunSnapshot(_ readmodelcore.RunSnapshotState) []projectioncontract.GapDiagnostic {
+	return nil
 }
 
 func derivedGapBaselineFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) *projectioncontract.GapBaseline {
@@ -226,8 +60,6 @@ func derivedGapBaselineFromRunSnapshot(snapshot readmodelcore.RunSnapshotState) 
 		unresolved = mapDynamicSliceValue(ctx["currentFocusItems"])
 	}
 	baseline.OpenCoverageWorkItems = readModelMapSliceValue(unresolved)
-	baseline.AcceptedEvidenceRefs = gapEvidenceRefsFromCoverageItems(snapshot.CoverageWorkItems, true)
-	baseline.RejectedEvidenceRefs = gapEvidenceRefsFromCoverageItems(snapshot.CoverageWorkItems, false)
 	if refs := readModelStringSliceValue(authority["acceptedEvidenceRefs"]); len(refs) > 0 {
 		baseline.AcceptedEvidenceRefs = refs
 	}

@@ -92,28 +92,8 @@ func defaultReadRunSnapshot(ctx context.Context, backend string, dataRoot string
 	return appservice.ReadRunSnapshotWithBackend(ctx, backend, dataRoot, runID)
 }
 
-func defaultListRunSteps(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.StepPage, error) {
-	return appservice.ListRunStepsWithBackend(ctx, backend, dataRoot, query)
-}
-
-func defaultListRunToolCalls(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ToolCallPage, error) {
-	return appservice.ListRunToolCallsWithBackend(ctx, backend, dataRoot, query)
-}
-
-func defaultListRunRuntimeCheckpoints(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.RuntimeCheckpointPage, error) {
-	return appservice.ListRunRuntimeCheckpointsWithBackend(ctx, backend, dataRoot, query)
-}
-
 func defaultListRunResults(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ResultPage, error) {
 	return appservice.ListRunResultsWithBackend(ctx, backend, dataRoot, query)
-}
-
-func defaultListRunPatches(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
-	return appservice.ListRunPatchesWithBackend(ctx, backend, dataRoot, query)
-}
-
-func defaultListRunValidationResults(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
-	return appservice.ListRunValidationResultsWithBackend(ctx, backend, dataRoot, query)
 }
 
 func defaultListRunArtifacts(ctx context.Context, backend string, dataRoot string, query projectioncontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {

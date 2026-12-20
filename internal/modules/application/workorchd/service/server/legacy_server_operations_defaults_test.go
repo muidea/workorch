@@ -33,12 +33,7 @@ func newDefaultApplicationOperations() applicationOperations {
 	operations.listDoDs = defaultListDoDs
 	operations.readRun = defaultReadRun
 	operations.readRunSnapshot = defaultReadRunSnapshot
-	operations.listRunSteps = defaultListRunSteps
-	operations.listRunToolCalls = defaultListRunToolCalls
-	operations.listRunRuntimeCheckpoints = defaultListRunRuntimeCheckpoints
 	operations.listRunResults = defaultListRunResults
-	operations.listRunPatches = defaultListRunPatches
-	operations.listRunValidationResults = defaultListRunValidationResults
 	operations.listRunArtifacts = defaultListRunArtifacts
 	operations.readRunStatus = defaultReadRunStatus
 	operations.readRunObservability = defaultReadRunObservability

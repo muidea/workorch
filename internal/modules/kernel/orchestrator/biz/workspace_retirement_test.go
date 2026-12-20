@@ -134,8 +134,6 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 	ctx := context.Background()
 	hub := magicevent.NewHub(64)
 	runs := memoryrepo.NewRunRepository()
-	steps := memoryrepo.NewRunGuardedStepRepository(runs)
-	checkpoints := memoryrepo.NewRunGuardedRuntimeCheckpointRepository(runs)
 	workspaceID := common.WorkspaceID("ws-runtime-retirement")
 	runID := common.RunID("run-runtime-retirement")
 	if err := runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
@@ -143,7 +141,7 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 	}
 
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, steps, checkpoints, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -151,8 +149,9 @@ func TestWorkspaceRetirementGateSurvivesBusyConfirmationAndRestart(t *testing.T)
 	}
 
 	evidenceOwner := memoryrepo.NewOrchestratorOwnerRepositorySet()
-	if err := evidenceOwner.ToolCalls().Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &orchestratormodel.ToolCall{
-		ID: "tool-runtime-retirement", WorkspaceID: workspaceID, RunID: runID,
+	if err := evidenceOwner.EvidenceRecords().Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &runtimecontract.EvidenceRecord{
+		ID: "evidence-runtime-retirement", WorkspaceID: workspaceID, RunID: runID,
+		Kind: runtimecontract.EvidenceKindValidation, Status: runtimecontract.EvidenceStatusAccepted, SourceRef: "source",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +273,7 @@ func TestWorkspaceRetirementCommandsRejectUntrustedSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {

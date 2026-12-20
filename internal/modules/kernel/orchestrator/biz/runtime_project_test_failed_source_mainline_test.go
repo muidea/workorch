@@ -215,7 +215,7 @@ func checkSubjectFormatted(t *testing.T) {
 	}
 
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {

@@ -22,7 +22,7 @@ func TestRuntimeQueryTransfersDetachedRepositoryImage(t *testing.T) {
 				repos = workorchrepo.NewWorkspaceScopedFileRepositorySet(t.TempDir()).RunOwner
 			}
 			workspaceID := common.WorkspaceID("query-isolation-" + storage)
-			ctx, runID, _, _, _ := prepareRetiredReadFixture(t, repos, workspaceID, storage == "file")
+			ctx, runID, _ := prepareRetiredReadFixture(t, repos, workspaceID)
 			run, err := repos.Runs().GetByWorkspaceID(ctx, workspaceID, runID)
 			if err != nil {
 				t.Fatal(err)

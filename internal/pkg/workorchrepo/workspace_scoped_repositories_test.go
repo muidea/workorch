@@ -227,24 +227,10 @@ func TestWorkspaceScopedRunLocalGetRequiresUniqueUnscopedID(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("create run %s: %v", workspaceID, err)
 		}
-		if err := repos.Steps.Create(scoped, &runmodel.Step{
-			ID:    "run-shared-local/step-001",
-			RunID: "run-shared-local",
-			Kind:  "validation",
-			State: common.StepStateSucceeded,
-		}); err != nil {
-			t.Fatalf("create step %s: %v", workspaceID, err)
-		}
 	}
 
 	if _, err := repos.Runs.Get(ctx, "run-shared-local"); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("unscoped duplicate run get err = %v, want conflict", err)
-	}
-	if _, err := repos.Steps.Get(ctx, "run-shared-local/step-001"); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("unscoped duplicate step get err = %v, want conflict", err)
-	}
-	if _, err := repos.Steps.ListByRun(ctx, "run-shared-local"); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("unscoped duplicate step list err = %v, want conflict", err)
 	}
 
 	scoped := common.ContextWithRuntimeWorkspaceID(ctx, "ws-runlocal-a")
@@ -254,20 +240,6 @@ func TestWorkspaceScopedRunLocalGetRequiresUniqueUnscopedID(t *testing.T) {
 	}
 	if run.WorkspaceID != "ws-runlocal-a" {
 		t.Fatalf("scoped run workspace = %q, want ws-runlocal-a", run.WorkspaceID)
-	}
-	step, err := repos.Steps.Get(scoped, "run-shared-local/step-001")
-	if err != nil {
-		t.Fatalf("scoped step get: %v", err)
-	}
-	if step.RunID != "run-shared-local" {
-		t.Fatalf("scoped step run = %q, want run-shared-local", step.RunID)
-	}
-	steps, err := repos.Steps.ListByRun(scoped, "run-shared-local")
-	if err != nil {
-		t.Fatalf("scoped step list: %v", err)
-	}
-	if len(steps) != 1 || steps[0].ID != "run-shared-local/step-001" {
-		t.Fatalf("scoped step list = %#v, want one scoped step", steps)
 	}
 }
 

@@ -11,11 +11,7 @@ import (
 // shares one durable Workspace deletion fence; purge callbacks use the same
 // guard and receive no unrestricted repository escape hatch.
 type OrchestratorEvidenceOwnerRepositories struct {
-	toolCalls             ToolCallRepository
-	patches               PatchRepository
-	validationResults     ValidationResultRepository
 	evidenceRecords       EvidenceRecordRepository
-	coverageWorkItems     CoverageWorkItemRepository
 	artifactContinuations ArtifactContinuationRepository
 	workspaceDeletions    OrchestratorWorkspaceDeletionRepository
 	workspacePurger       OrchestratorWorkspaceEvidencePurger
@@ -35,40 +31,20 @@ func newOrchestratorEvidenceOwnerBinding() *orchestratorEvidenceOwnerBinding {
 // and constructor calls to the memory/file backend factories.
 type OrchestratorEvidenceBackend interface {
 	OrchestratorWorkspaceDeletions() OrchestratorWorkspaceDeletionRepository
-	OrchestratorToolCalls() ToolCallRepository
-	OrchestratorPatches() PatchRepository
-	OrchestratorValidationResults() ValidationResultRepository
 	OrchestratorEvidenceRecords() EvidenceRecordRepository
-	OrchestratorCoverageWorkItems() CoverageWorkItemRepository
 	OrchestratorArtifactContinuations() ArtifactContinuationRepository
 	OrchestratorWorkspacePurger() OrchestratorWorkspaceEvidencePurger
 }
 
 func (r OrchestratorEvidenceOwnerRepositories) Validate() error {
-	if r.ownerBinding == nil || r.toolCalls == nil || r.patches == nil || r.validationResults == nil || r.evidenceRecords == nil || r.coverageWorkItems == nil || r.artifactContinuations == nil || r.workspaceDeletions == nil || r.workspacePurger == nil {
+	if r.ownerBinding == nil || r.evidenceRecords == nil || r.artifactContinuations == nil || r.workspaceDeletions == nil || r.workspacePurger == nil {
 		return common.ErrInvalidArgument
 	}
 	return nil
 }
 
-func (r OrchestratorEvidenceOwnerRepositories) ToolCalls() ToolCallRepository {
-	return r.toolCalls
-}
-
-func (r OrchestratorEvidenceOwnerRepositories) Patches() PatchRepository {
-	return r.patches
-}
-
-func (r OrchestratorEvidenceOwnerRepositories) ValidationResults() ValidationResultRepository {
-	return r.validationResults
-}
-
 func (r OrchestratorEvidenceOwnerRepositories) EvidenceRecords() EvidenceRecordRepository {
 	return r.evidenceRecords
-}
-
-func (r OrchestratorEvidenceOwnerRepositories) CoverageWorkItems() CoverageWorkItemRepository {
-	return r.coverageWorkItems
 }
 
 func (r OrchestratorEvidenceOwnerRepositories) ArtifactContinuations() ArtifactContinuationRepository {
@@ -88,22 +64,14 @@ func NewOrchestratorEvidenceOwnerRepositories(backend OrchestratorEvidenceBacken
 		return OrchestratorEvidenceOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	deletions := backend.OrchestratorWorkspaceDeletions()
-	toolCalls := backend.OrchestratorToolCalls()
-	patches := backend.OrchestratorPatches()
-	validationResults := backend.OrchestratorValidationResults()
 	evidenceRecords := backend.OrchestratorEvidenceRecords()
-	coverageWorkItems := backend.OrchestratorCoverageWorkItems()
 	artifactContinuations := backend.OrchestratorArtifactContinuations()
 	workspacePurger := backend.OrchestratorWorkspacePurger()
-	if deletions == nil || toolCalls == nil || patches == nil || validationResults == nil || evidenceRecords == nil || coverageWorkItems == nil || artifactContinuations == nil || workspacePurger == nil {
+	if deletions == nil || evidenceRecords == nil || artifactContinuations == nil || workspacePurger == nil {
 		return OrchestratorEvidenceOwnerRepositories{}, common.ErrInvalidArgument
 	}
 	return OrchestratorEvidenceOwnerRepositories{
-		toolCalls:             &fencedToolCallRepository{base: toolCalls, deletions: deletions},
-		patches:               &fencedPatchRepository{base: patches, deletions: deletions},
-		validationResults:     &fencedValidationResultRepository{base: validationResults, deletions: deletions},
 		evidenceRecords:       &fencedEvidenceRecordRepository{base: evidenceRecords, deletions: deletions},
-		coverageWorkItems:     &fencedCoverageWorkItemRepository{base: coverageWorkItems, deletions: deletions},
 		artifactContinuations: &fencedArtifactContinuationRepository{base: artifactContinuations, deletions: deletions},
 		workspaceDeletions:    deletions,
 		workspacePurger:       workspacePurger,

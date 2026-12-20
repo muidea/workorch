@@ -49,7 +49,7 @@ func startRealFileShellGitHarnessWithRunBackground(
 	bg := magictask.NewBackgroundRoutine(8)
 	t.Cleanup(func() { _ = bg.Shutdown(context.Background()) })
 
-	runDeps := runOwnerTestDependencies(runs, nil, nil, hub)
+	runDeps := runOwnerTestDependencies(runs, hub)
 	runDeps.BackgroundRoutine = bg
 	runOwner := runmodule.New()
 	if err := runOwner.Configure(runDeps); err != nil {

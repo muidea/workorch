@@ -10,8 +10,8 @@ import (
 
 func projectRunStatus(item *runmodel.Run, related runStatusRelatedModels) projectioncontract.RunStatus {
 	// StepCount uses dispatch/operation units only. Candidate attempts are not steps.
-	stepCount := len(related.steps)
-	if stepCount == 0 && item.RuntimeState != nil {
+	stepCount := 0
+	if item.RuntimeState != nil {
 		stepCount = len(item.RuntimeState.CompletedDispatches)
 		if item.RuntimeState.ActiveDispatch != nil {
 			stepCount++
@@ -28,16 +28,10 @@ func projectRunStatus(item *runmodel.Run, related runStatusRelatedModels) projec
 		BlockingApprovalID: string(item.BlockingApprovalID),
 		FailureReason:      item.FailureReason,
 	}
-	if currentStep := readmodelprojection.RunProjection().CurrentStatusStep(item, related.steps, related.checkpoints, related.decisions, related.approvals); currentStep != nil {
-		ret.CurrentStepID = string(currentStep.ID)
-		ret.CurrentStepKind = readmodelprojection.RunProjection().CanonicalStepKind(currentStep.Kind)
-		ret.CurrentStepState = string(currentStep.State)
-	}
 	runView := runtimecore.MapRun(item)
 	ret.Acceptance = readmodelprojection.RunProjection().Acceptance(item)
 	ret.ConvergenceStatus = readmodelprojection.RunProjection().Convergence(readmodelcore.RunSnapshotState{
 		Run:        runView,
-		Steps:      readmodelprojection.RunProjection().Steps(related.steps),
 		Acceptance: ret.Acceptance,
 	})
 	if ret.ConvergenceStatus == nil {

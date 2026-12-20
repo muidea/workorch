@@ -17,15 +17,9 @@ func TestRunSnapshotViewsBuildDerivedViewsFromReaders(t *testing.T) {
 
 	workspace := &workspacemodel.Workspace{ID: "ws-run-snapshot-views", Title: "run snapshot views", State: common.WorkspaceStateActive}
 	run := &runmodel.Run{ID: "run-snapshot-views", WorkspaceID: workspace.ID, State: common.RunStateActive}
-	steps := []*runmodel.Step{{ID: "step-snapshot-views", RunID: run.ID, Kind: "llm/workspace_execution", State: common.StepStateSucceeded}}
 	readers := RunSnapshotReaders{
 		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
 		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{items: steps},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{},
 		Results:               fakeRunSnapshotResultReader{},
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
@@ -75,11 +69,6 @@ func TestRunObservabilityUsesCompleteEventTimeline(t *testing.T) {
 	_, err := RunObservability(context.Background(), RunSnapshotReaders{
 		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
 		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{},
 		Results:               fakeRunSnapshotResultReader{},
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
@@ -113,11 +102,6 @@ func TestRunSnapshotProjectionUsesCompactEventTimeline(t *testing.T) {
 	_, err := RunSnapshot(context.Background(), RunSnapshotReaders{
 		Workspaces:            fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{workspace}},
 		Runs:                  fakeRunStatusRunReader{items: []*runmodel.Run{run}},
-		Steps:                 fakeRunStatusStepReader{},
-		ToolCalls:             fakeRunSnapshotToolCallReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
-		Validations:           fakeRunSnapshotValidationReader{},
-		Checkpoints:           fakeRunStatusCheckpointReader{},
 		Results:               fakeRunSnapshotResultReader{},
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},

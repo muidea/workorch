@@ -98,23 +98,8 @@ func validateRunApplicationPorts(ports RunPorts) error {
 	if ports.ReadRunSnapshot == nil {
 		return fmt.Errorf("missing Run.ReadRunSnapshot application port")
 	}
-	if ports.ListRunSteps == nil {
-		return fmt.Errorf("missing Run.ListRunSteps application port")
-	}
-	if ports.ListRunToolCalls == nil {
-		return fmt.Errorf("missing Run.ListRunToolCalls application port")
-	}
-	if ports.ListRunRuntimeCheckpoints == nil {
-		return fmt.Errorf("missing Run.ListRunRuntimeCheckpoints application port")
-	}
 	if ports.ListRunResults == nil {
 		return fmt.Errorf("missing Run.ListRunResults application port")
-	}
-	if ports.ListRunPatches == nil {
-		return fmt.Errorf("missing Run.ListRunPatches application port")
-	}
-	if ports.ListRunValidationResults == nil {
-		return fmt.Errorf("missing Run.ListRunValidationResults application port")
 	}
 	if ports.ListRunArtifacts == nil {
 		return fmt.Errorf("missing Run.ListRunArtifacts application port")

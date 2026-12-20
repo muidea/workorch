@@ -3,7 +3,6 @@ package readmodelprojection
 import (
 	"strings"
 
-	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -13,7 +12,7 @@ func appliedPatchTargetCount(items []projectioncontract.Patch) int {
 	}
 	targets := map[string]struct{}{}
 	for _, item := range items {
-		if item.State != string(common.PatchStateApplied) {
+		if item.State != "applied" {
 			continue
 		}
 		target := strings.TrimSpace(item.TargetRef)

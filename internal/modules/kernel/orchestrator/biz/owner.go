@@ -117,11 +117,7 @@ func (m *Biz) Configure(deps Dependencies) error {
 	}
 	m.Base = basebiz.New(ModuleID, deps.CommandHub, deps.BackgroundRoutine)
 	m.evidence = RuntimeEvidenceRepositories{
-		ToolCalls:             deps.Evidence.ToolCalls(),
-		Patches:               deps.Evidence.Patches(),
-		ValidationResults:     deps.Evidence.ValidationResults(),
 		EvidenceRecords:       deps.Evidence.EvidenceRecords(),
-		CoverageWorkItems:     deps.Evidence.CoverageWorkItems(),
 		ArtifactContinuations: deps.Evidence.ArtifactContinuations(),
 	}
 	controller, err := runtime.NewRuntimeController(runtimeStateRepository{hub: m.EventHub()})

@@ -163,7 +163,7 @@ func runReplacementCrashProcessHelper(t *testing.T) {
 	crashing := &runReplacementCrashRepository{RunRepository: base, cut: cut, marker: marker}
 	hub := magicevent.NewHub(16)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(crashing, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(crashing, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	observeRunReplacementTermination(t, hub, owner, predecessor)
@@ -214,7 +214,7 @@ func assertRunReplacementCrashRecovery(t *testing.T, root, cut string) {
 	hub := magicevent.NewHub(32)
 	background := magictask.NewBackgroundRoutine(16)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 		t.Fatalf("configure reopened Run owner after %s: %v", cut, err)
 	}
 	configuredItems, err := runs.ListByWorkspaceID(ctx, workspaceID)

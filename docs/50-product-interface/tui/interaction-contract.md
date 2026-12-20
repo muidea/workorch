@@ -4,7 +4,7 @@ Status: normative
 
 Type: product-interface
 
-Last Verified: 2026-08-25
+Last Verified: 2026-12-20
 
 ## Mode And Authority
 
@@ -46,8 +46,7 @@ Base commands implemented by the current TUI:
 /model reasoning      /workspace
 /ws                   /goal
 /dod                  /status
-/coverage             /steps
-/timeline             /patches
+/coverage             /timeline
 /artifacts            /memory
 /result               /run resume
 /run restart          /exit
@@ -123,7 +122,7 @@ selection; a changed selection applies to a fresh activation, not an in-place Re
 
 ## Result And Inspection
 
-`/result`, `/artifacts`, `/patches`, `/steps`, `/timeline`, `/coverage`, `/memory`, `/status` expose compact projection views.
+`/result`, `/artifacts`, `/timeline`, `/coverage`, `/memory`, `/status` expose compact projection views.
 Artifact continuation content and raw provider/event payloads are not expanded by default. These views cannot trigger owner
 state transitions.
 

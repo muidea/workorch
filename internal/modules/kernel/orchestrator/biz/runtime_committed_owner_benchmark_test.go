@@ -46,7 +46,7 @@ func BenchmarkRuntimeCommittedOwnerRead(b *testing.B) {
 			hub := event.NewHub(16)
 			b.Cleanup(func() { hub.Terminate(ctx) })
 			owner := runmodule.New()
-			if err := owner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := owner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				b.Fatal(err)
 			}
 			if err := owner.Start(); err != nil {
@@ -119,7 +119,7 @@ func benchmarkRuntimeCommittedOwnerEvent(b *testing.B, scheduleLease, fileBacked
 			}
 			hub := event.NewHub(16)
 			owner := runmodule.New()
-			if err := owner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := owner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				b.Fatal(err)
 			}
 			if err := owner.Start(); err != nil {

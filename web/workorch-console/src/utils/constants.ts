@@ -2,12 +2,7 @@ export type ViewKey = 'board' | 'workspaceDetail' | 'governance' | 'runtimeContr
 
 // 分页限制
 export const runtimeEventPageLimit = 100;
-export const runtimeStepPageLimit = 100;
-export const runtimeToolCallPageLimit = 100;
-export const runtimeCheckpointPageLimit = 100;
 export const runtimeResultPageLimit = 100;
-export const runtimePatchPageLimit = 100;
-export const runtimeValidationPageLimit = 100;
 export const runtimeArtifactPageLimit = 100;
 export const governancePageLimit = 100;
 

@@ -119,7 +119,7 @@ func TestRuntimeGovernanceTicketResolutionCommitsThroughConcreteTypedEventHubCom
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -246,7 +246,7 @@ func TestRuntimeGovernanceApprovalResolutionCommitsThroughConcreteOwnerIngress(t
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -421,7 +421,7 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 	hub := magicevent.NewHub(16)
 	background := &recordingBackgroundRoutine{}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -504,7 +504,7 @@ func TestRuntimeGovernanceResolutionFileBackedRestartReplaysExactlyOnce(t *testi
 	t.Cleanup(func() { restartedHub.Terminate(ctx) })
 	restartedRuns := filerepository.NewRunRepository(runsPath)
 	restartedRunOwner := runmodule.New()
-	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedRuns, nil, nil, restartedHub)); err != nil {
+	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedRuns, restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedRunOwner.Start(); err != nil {
@@ -593,7 +593,7 @@ func TestRuntimeFileBackedBoundGovernanceRestartPreservesBindingWithoutCandidate
 
 	firstHub := magicevent.NewHub(16)
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -652,7 +652,7 @@ func TestRuntimeFileBackedBoundGovernanceRestartPreservesBindingWithoutCandidate
 	t.Cleanup(func() { restartedHub.Terminate(ctx) })
 	restartedRuns := filerepository.NewRunRepository(runsPath)
 	restartedRunOwner := runmodule.New()
-	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedRuns, nil, nil, restartedHub)); err != nil {
+	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedRuns, restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedRunOwner.Start(); err != nil {

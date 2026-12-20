@@ -61,7 +61,7 @@ type CLIPatchInfo struct {
 	PatchType        string
 	TargetRef        string
 	Summary          string
-	State            common.PatchState
+	State            string
 	AddedLines       int
 	DeletedLines     int
 	BeforeHash       string

@@ -307,11 +307,7 @@ func assertRepositoryGroupsComplete(t *testing.T, repositories repositorySet) {
 	if err := orchestratorOwner.Validate(); err != nil {
 		t.Fatalf("orchestrator owner repository group: %v", err)
 	}
-	requireNotNil(t, "orchestrator tool calls", orchestratorOwner.ToolCalls())
-	requireNotNil(t, "orchestrator patches", orchestratorOwner.Patches())
-	requireNotNil(t, "orchestrator validation results", orchestratorOwner.ValidationResults())
 	requireNotNil(t, "orchestrator evidence", orchestratorOwner.EvidenceRecords())
-	requireNotNil(t, "orchestrator coverage", orchestratorOwner.CoverageWorkItems())
 	requireNotNil(t, "orchestrator artifact continuations", orchestratorOwner.ArtifactContinuations())
 	requireNotNil(t, "orchestrator workspace deletions", orchestratorOwner.WorkspaceDeletions())
 	requireNotNil(t, "orchestrator workspace purger", orchestratorOwner.WorkspacePurger())
@@ -323,14 +319,10 @@ func assertRepositoryGroupsComplete(t *testing.T, repositories repositorySet) {
 	requireNotNil(t, "result results", resultOwner.Results())
 	requireNotNil(t, "result artifacts", resultOwner.Artifacts())
 	requireNotNil(t, "run runs", repositories.Run().Runs)
-	requireNotNil(t, "run steps", repositories.Run().Steps)
-	requireNotNil(t, "run checkpoints", repositories.Run().Checkpoints)
 	if err := repositories.Run().Owner.Validate(); err != nil {
 		t.Fatalf("run owner repository group: %v", err)
 	}
 	requireNotNil(t, "run owner runs", repositories.Run().Owner.Runs())
-	requireNotNil(t, "run owner steps", repositories.Run().Owner.Steps())
-	requireNotNil(t, "run owner checkpoints", repositories.Run().Owner.Checkpoints())
 }
 
 func TestRuntimeInitiatorRejectsUnsupportedRepositoryBackend(t *testing.T) {

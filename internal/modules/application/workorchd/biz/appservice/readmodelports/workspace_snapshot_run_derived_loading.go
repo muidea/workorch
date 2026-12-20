@@ -24,13 +24,6 @@ func (models *workspaceSnapshotModels) loadRunDerivedItems(ctx context.Context, 
 			}
 			models.ArtifactContinuations = append(models.ArtifactContinuations, items...)
 		}
-		if readers.Patches != nil {
-			items, err := readers.Patches.ListByRun(ctx, runItem.ID)
-			if err != nil {
-				return err
-			}
-			models.Patches = append(models.Patches, items...)
-		}
 		if options.includeLLMUsagePayloads && readers.EventRecords != nil && projectionRun != nil && runItem.ID == projectionRun.ID {
 			items, err := readers.EventRecords.List(ctx, readmodelcore.RunLLMUsageEventRecordOwnerQuery(runItem.ID, readmodelcore.DefaultLLMUsageEventRecordLimit))
 			if err != nil {

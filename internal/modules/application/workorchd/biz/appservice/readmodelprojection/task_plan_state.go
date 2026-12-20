@@ -2,17 +2,15 @@ package readmodelprojection
 
 import (
 	"strings"
-
-	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func taskPlanStateFromStep(state string) string {
 	switch strings.TrimSpace(state) {
-	case string(common.StepStateSucceeded):
+	case "succeeded":
 		return "accepted"
-	case string(common.StepStateFailed):
+	case "failed":
 		return "rejected"
-	case string(common.StepStateExecuting):
+	case "executing":
 		return "proposed"
 	default:
 		return "proposed"

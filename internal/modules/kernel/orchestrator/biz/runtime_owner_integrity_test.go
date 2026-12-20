@@ -37,7 +37,7 @@ func TestRuntimeOwnerReadIntegrityAndNarrowLifecycle(t *testing.T) {
 	hub := event.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	owner := runmodule.New()
-	if err := owner.Configure(runOwnerTestDependencies(reads, nil, nil, hub)); err != nil {
+	if err := owner.Configure(runOwnerTestDependencies(reads, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {

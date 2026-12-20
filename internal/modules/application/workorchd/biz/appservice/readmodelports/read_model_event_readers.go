@@ -9,18 +9,12 @@ type OwnerReaders struct {
 	Goals                 GoalReader
 	DoDs                  DoDReader
 	Runs                  RunReader
-	Steps                 StepReader
 	Results               ResultReader
 	Artifacts             ArtifactReader
 	ArtifactContinuations ArtifactContinuationReader
-	CoverageWorkItems     CoverageWorkItemReader
 	EventRecords          EventRecordReader
 	MemoryRecalls         MemoryRecallTraceReader
-	ToolCalls             ToolCallReader
 	MCPCapabilities       MCPCapabilityReader
-	Patches               PatchReader
-	Validations           ValidationResultReader
-	Checkpoints           RuntimeCheckpointReader
 	AutoGovernanceTraces  AutoGovernanceTraceReader
 	Tickets               DecisionTicketReader
 	Resolutions           DecisionResolutionReader
@@ -31,15 +25,9 @@ func (r OwnerReaders) RunSnapshotReaders(published []eventstreamevents.EventReco
 	return RunSnapshotReaders{
 		Workspaces:            r.Workspaces,
 		Runs:                  r.Runs,
-		Steps:                 r.Steps,
-		ToolCalls:             r.ToolCalls,
-		Patches:               r.Patches,
-		Validations:           r.Validations,
-		Checkpoints:           r.Checkpoints,
 		Results:               r.Results,
 		Artifacts:             r.Artifacts,
 		ArtifactContinuations: r.ArtifactContinuations,
-		CoverageWorkItems:     r.CoverageWorkItems,
 		EventRecords:          r.EventRecords,
 		MemoryRecalls:         r.MemoryRecalls,
 		Tickets:               r.Tickets,
@@ -60,9 +48,7 @@ func (r OwnerReaders) WorkspaceSnapshotReaders(published []eventstreamevents.Eve
 		Results:               r.Results,
 		Artifacts:             r.Artifacts,
 		ArtifactContinuations: r.ArtifactContinuations,
-		CoverageWorkItems:     r.CoverageWorkItems,
 		EventRecords:          r.EventRecords,
-		Patches:               r.Patches,
 		Tickets:               r.Tickets,
 		Resolutions:           r.Resolutions,
 		Approvals:             r.Approvals,
@@ -73,10 +59,8 @@ func (r OwnerReaders) WorkspaceSnapshotReaders(published []eventstreamevents.Eve
 
 func (r OwnerReaders) RunStatusReaders() RunStatusReaders {
 	return RunStatusReaders{
-		Runs:        r.Runs,
-		Steps:       r.Steps,
-		Checkpoints: r.Checkpoints,
-		Tickets:     r.Tickets,
-		Approvals:   r.Approvals,
+		Runs:      r.Runs,
+		Tickets:   r.Tickets,
+		Approvals: r.Approvals,
 	}
 }

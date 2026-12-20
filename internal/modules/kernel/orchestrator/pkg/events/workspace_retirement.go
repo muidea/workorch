@@ -131,7 +131,7 @@ func StableOrchestratorDeletionPurgeProofHash(scope runtimecontract.WorkspaceDel
 	scope = scope.Normalize()
 	material := fmt.Sprintf("orchestrator-workspace-evidence-purge\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s", scope.WorkspaceID, scope.DeletionID, scope.DeletionGeneration, scope.Mode, scope.QuiescenceID, scope.RequestHash)
 	for _, surface := range []string{
-		"tool_calls", "patches", "validation_results", "evidence_records", "coverage_work_items",
+		"evidence_records",
 		"artifact_continuations", "artifact_chunk_metadata", "artifact_chunk_content",
 		"artifact_assembled_metadata", "artifact_assembled_content",
 	} {

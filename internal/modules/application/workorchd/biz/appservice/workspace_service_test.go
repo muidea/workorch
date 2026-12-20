@@ -14,9 +14,9 @@ import (
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func TestCreateWorkspaceWithSessionReturnsInvalidArgumentWhenSessionMissing(t *testing.T) {
@@ -482,18 +482,14 @@ func TestWorkspaceSetupDefersPrivateDirectoriesUntilFirstOwnerWrite(t *testing.T
 	exports := testRuntimeExports(session.Bootstrap)
 	ctx = common.ContextWithRuntimeWorkspaceID(ctx, workspaceID)
 	runID := common.RunID("run-lazy-owner-directories")
-	stepID := common.StepID("run-lazy-owner-directories/step-1")
 	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
 		t.Fatalf("Run owner first write: %v", err)
 	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: stepID, RunID: runID, Kind: "test", State: common.StepStateSucceeded}); err != nil {
-		t.Fatalf("Run Step owner first write: %v", err)
-	}
-	if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID: "run-lazy-owner-directories/step-1/tool-1", WorkspaceID: workspaceID, RunID: runID, StepID: stepID,
-		ToolName: "test", State: common.ToolCallStateCompleted,
+	if err := exports.Repositories.EvidenceRecords.Create(ctx, &runtimecontract.EvidenceRecord{
+		ID: "evidence-lazy-owner-directories", WorkspaceID: workspaceID, RunID: runID,
+		Kind: runtimecontract.EvidenceKindValidation, Status: runtimecontract.EvidenceStatusAccepted, SourceRef: "test",
 	}); err != nil {
-		t.Fatalf("Orchestrator ToolCall owner first write: %v", err)
+		t.Fatalf("Orchestrator EvidenceRecord owner first write: %v", err)
 	}
 	if err := exports.Repositories.Artifacts.Create(ctx, &resultmodel.Artifact{
 		ID: "run-lazy-owner-directories/artifact/result-summary", WorkspaceID: workspaceID, RunID: runID,
@@ -510,8 +506,7 @@ func TestWorkspaceSetupDefersPrivateDirectoriesUntilFirstOwnerWrite(t *testing.T
 
 	for _, dir := range []string{
 		filepath.Join(workspaceRoot, "runs"),
-		filepath.Join(workspaceRoot, "runs", string(runID), "steps"),
-		filepath.Join(workspaceRoot, "runs", string(runID), "tool-calls"),
+		filepath.Join(workspaceRoot, "runs", string(runID), "evidence-records"),
 		filepath.Join(workspaceRoot, "runs", string(runID), "events"),
 		filepath.Join(workspaceRoot, "artifacts", string(runID)),
 	} {

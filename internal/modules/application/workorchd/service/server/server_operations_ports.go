@@ -47,12 +47,7 @@ type definitionOperations struct {
 type runOperations struct {
 	readRun                   ReadRunInstanceFunc
 	readRunSnapshot           ReadRunSnapshotFunc
-	listRunSteps              ListRunStepsFunc
-	listRunToolCalls          ListRunToolCallsFunc
-	listRunRuntimeCheckpoints ListRunRuntimeCheckpointsFunc
 	listRunResults            ListRunResultsFunc
-	listRunPatches            ListRunPatchesFunc
-	listRunValidationResults  ListRunValidationResultsFunc
 	listRunArtifacts          ListRunArtifactsFunc
 	readRunStatus             ReadRunStatusFunc
 	readRunObservability      ReadRunObservabilityFunc

@@ -21,11 +21,11 @@ func mapRunProgress(snapshot readmodelcore.RunSnapshotState) workorchprojectionc
 	}
 	for _, step := range snapshot.Steps {
 		switch step.State {
-		case string(common.StepStateExecuting):
+		case "executing":
 			ret.StepDispatched++
-		case string(common.StepStateSucceeded):
+		case "succeeded":
 			ret.StepCompleted++
-		case string(common.StepStateFailed):
+		case "failed":
 			ret.StepFailed++
 		}
 	}

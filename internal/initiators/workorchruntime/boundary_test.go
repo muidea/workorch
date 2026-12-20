@@ -456,10 +456,8 @@ func repositoryGroupFieldContracts() map[string]map[string]string {
 			"Owner": "ResultOwnerRepositories",
 		},
 		"RunRepositories": {
-			"Runs":        "RunRepository",
-			"Steps":       "StepRepository",
-			"Checkpoints": "RuntimeCheckpointRepository",
-			"Owner":       "RunOwnerRepositories",
+			"Runs":  "RunRepository",
+			"Owner": "RunOwnerRepositories",
 		},
 	}
 }

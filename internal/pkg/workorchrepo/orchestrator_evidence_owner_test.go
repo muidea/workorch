@@ -31,19 +31,7 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 		}
 	}
 
-	if err := repositories.ToolCalls.Create(targetCtx, &orchestratormodel.ToolCall{ID: "tool-target", WorkspaceID: workspaceID, RunID: runID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repositories.Patches.Create(targetCtx, &orchestratormodel.Patch{ID: "patch-target", WorkspaceID: workspaceID, RunID: runID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repositories.ValidationResults.Create(targetCtx, &orchestratormodel.ValidationResult{ID: "validation-target", WorkspaceID: workspaceID, RunID: runID}); err != nil {
-		t.Fatal(err)
-	}
 	if err := repositories.EvidenceRecords.Create(targetCtx, fileOrchestratorEvidenceFixture("evidence-target", workspaceID, runID)); err != nil {
-		t.Fatal(err)
-	}
-	if err := repositories.CoverageWorkItems.Create(targetCtx, fileOrchestratorCoverageFixture("coverage-target", workspaceID, runID)); err != nil {
 		t.Fatal(err)
 	}
 	continuation := &runtimecontract.ArtifactContinuation{ID: "continuation-target", WorkspaceID: workspaceID, RunID: runID}
@@ -61,7 +49,7 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 		t.Fatal(err)
 	}
 
-	if err := repositories.CoverageWorkItems.Create(otherCtx, fileOrchestratorCoverageFixture("coverage-keep", otherWorkspaceID, runID)); err != nil {
+	if err := repositories.EvidenceRecords.Create(otherCtx, fileOrchestratorEvidenceFixture("evidence-keep", otherWorkspaceID, runID)); err != nil {
 		t.Fatal(err)
 	}
 	if err := repositories.ArtifactContinuations.Create(otherCtx, &runtimecontract.ArtifactContinuation{ID: "continuation-keep", WorkspaceID: otherWorkspaceID, RunID: runID}); err != nil {
@@ -81,11 +69,7 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 		}
 	}
 	for _, surface := range []string{
-		repository.OrchestratorPurgeSurfaceToolCalls,
-		repository.OrchestratorPurgeSurfacePatches,
-		repository.OrchestratorPurgeSurfaceValidationResults,
 		repository.OrchestratorPurgeSurfaceEvidenceRecords,
-		repository.OrchestratorPurgeSurfaceCoverageWorkItems,
 		repository.OrchestratorPurgeSurfaceArtifactChunkMetadata,
 		repository.OrchestratorPurgeSurfaceArtifactChunkContent,
 		repository.OrchestratorPurgeSurfaceArtifactAssembledMetadata,
@@ -98,8 +82,8 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 	if observed[repository.OrchestratorPurgeSurfaceArtifactContinuations].ObservedBefore != 0 {
 		t.Fatalf("orphan parent count = %+v", observed[repository.OrchestratorPurgeSurfaceArtifactContinuations])
 	}
-	if items, err := repositories.CoverageWorkItems.ListByRun(otherCtx, runID); err != nil || len(items) != 1 || items[0].WorkspaceID != otherWorkspaceID {
-		t.Fatalf("other workspace coverage = %+v err=%v", items, err)
+	if items, err := repositories.EvidenceRecords.ListByRun(otherCtx, runID); err != nil || len(items) != 1 || items[0].WorkspaceID != otherWorkspaceID {
+		t.Fatalf("other workspace evidence = %+v err=%v", items, err)
 	}
 	if items, err := repositories.ArtifactContinuations.ListByRun(otherCtx, runID); err != nil || len(items) != 1 || items[0].WorkspaceID != otherWorkspaceID {
 		t.Fatalf("other workspace continuation = %+v err=%v", items, err)
@@ -108,7 +92,7 @@ func TestFileOrchestratorPurgeCountsOrphanChildrenAndPreservesSameRunOtherWorksp
 	if _, err := reopened.OrchestratorDeletions.Get(ctx, workspaceID); err != nil {
 		t.Fatalf("reopen tombstone: %v", err)
 	}
-	if err := reopened.ToolCalls.Create(targetCtx, &orchestratormodel.ToolCall{ID: "late", WorkspaceID: workspaceID, RunID: runID}); !errors.Is(err, common.ErrNotFound) {
+	if err := reopened.EvidenceRecords.Create(targetCtx, fileOrchestratorEvidenceFixture("late", workspaceID, runID)); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("late write after reopen = %v, want not found", err)
 	}
 	replayed, err := reopened.OrchestratorPurger.PurgeWorkspaceEvidence(targetCtx, scope)
@@ -127,7 +111,7 @@ func TestFileOrchestratorPendingPurgeJournalSurvivesPhysicalDeleteCrash(t *testi
 	if err := first.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.ToolCalls.Create(bound, &orchestratormodel.ToolCall{ID: "tool-before-crash", WorkspaceID: workspaceID, RunID: runID}); err != nil {
+	if err := first.EvidenceRecords.Create(bound, fileOrchestratorEvidenceFixture("evidence-before-crash", workspaceID, runID)); err != nil {
 		t.Fatal(err)
 	}
 	scope := persistFileOrchestratorFence(t, first.OrchestratorEvidence, workspaceID, runtimecontract.WorkspaceDeletionModePurge)
@@ -151,7 +135,7 @@ func TestFileOrchestratorPendingPurgeJournalSurvivesPhysicalDeleteCrash(t *testi
 	if err != nil || receipt.ValidateFor(scope) != nil {
 		t.Fatalf("reopen pending purge receipt=%+v err=%v", receipt, err)
 	}
-	if receipt.Observations[0].Surface != repository.OrchestratorPurgeSurfaceToolCalls || receipt.Observations[0].ObservedBefore != 1 {
+	if receipt.Observations[0].Surface != repository.OrchestratorPurgeSurfaceEvidenceRecords || receipt.Observations[0].ObservedBefore != 1 {
 		t.Fatalf("reopen lost pre-delete observation: %+v", receipt.Observations)
 	}
 	third := NewWorkspaceScopedFileRepositorySet(dataRoot)
@@ -174,7 +158,7 @@ func TestFileOrchestratorFenceSerializesIndependentRepositorySets(t *testing.T) 
 	results := make(chan error, 2)
 	go func() {
 		<-start
-		results <- first.ToolCalls.Create(bound, &orchestratormodel.ToolCall{ID: "tool-race", WorkspaceID: workspaceID, RunID: "run-race"})
+		results <- first.EvidenceRecords.Create(bound, fileOrchestratorEvidenceFixture("evidence-race", workspaceID, "run-race"))
 	}()
 	go func() {
 		<-start
@@ -187,10 +171,10 @@ func TestFileOrchestratorFenceSerializesIndependentRepositorySets(t *testing.T) 
 		}
 	}
 	reopened := NewWorkspaceScopedFileRepositorySet(dataRoot)
-	if _, err := reopened.ToolCalls.ListByRun(bound, "run-race"); !errors.Is(err, common.ErrNotFound) {
+	if _, err := reopened.EvidenceRecords.ListByRun(bound, "run-race"); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("post-fence query = %v, want not found", err)
 	}
-	if err := reopened.ToolCalls.Create(bound, &orchestratormodel.ToolCall{ID: "tool-late", WorkspaceID: workspaceID, RunID: "run-race"}); !errors.Is(err, common.ErrNotFound) {
+	if err := reopened.EvidenceRecords.Create(bound, fileOrchestratorEvidenceFixture("evidence-late", workspaceID, "run-race")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("post-fence write = %v, want not found", err)
 	}
 }
@@ -241,8 +225,4 @@ func fileOrchestratorQuiescingFixture(workspaceID common.WorkspaceID, mode runti
 
 func fileOrchestratorEvidenceFixture(id common.EvidenceRecordID, workspaceID common.WorkspaceID, runID common.RunID) *runtimecontract.EvidenceRecord {
 	return &runtimecontract.EvidenceRecord{ID: id, WorkspaceID: workspaceID, RunID: runID, Kind: runtimecontract.EvidenceKindValidation, Status: runtimecontract.EvidenceStatusAccepted, SourceRef: "source"}
-}
-
-func fileOrchestratorCoverageFixture(id common.CoverageWorkItemID, workspaceID common.WorkspaceID, runID common.RunID) *runtimecontract.CoverageWorkItem {
-	return &runtimecontract.CoverageWorkItem{ID: id, WorkspaceID: workspaceID, RunID: runID, DefinitionRevision: "definition", NormalizedSourceKey: "source-" + string(id), Status: "open"}
 }

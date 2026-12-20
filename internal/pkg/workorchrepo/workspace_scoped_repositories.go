@@ -11,7 +11,6 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
@@ -91,13 +90,7 @@ type workspaceScopedFileStore struct {
 	memoryItems           map[string]*fileRepo.MemoryItemRepository
 	memoryRecallTraces    map[string]*fileRepo.MemoryRecallTraceRepository
 	runs                  map[string]*fileRepo.RunRepository
-	steps                 map[string]*fileRepo.StepRepository
-	toolCalls             map[string]*fileRepo.ToolCallRepository
-	patches               map[string]*fileRepo.PatchRepository
-	validationResults     map[string]*fileRepo.ValidationResultRepository
-	runtimeCheckpoints    map[string]*fileRepo.RuntimeCheckpointRepository
 	evidenceRecords       map[string]*fileRepo.EvidenceRecordRepository
-	coverageWorkItems     map[string]*fileRepo.CoverageWorkItemRepository
 	artifactContinuations map[string]*fileRepo.ArtifactContinuationRepository
 	results               map[string]*fileRepo.ResultRepository
 	artifacts             map[string]*fileRepo.ArtifactRepository
@@ -156,14 +149,8 @@ type WorkspaceScopedFileRepositorySet struct {
 	EventRecords          repository.EventRecordRepository
 	EventStreamOwner      repository.EventStreamOwnerRepositories
 	Runs                  repository.RunRepository
-	Steps                 repository.StepRepository
 	RunOwner              repository.RunOwnerRepositories
-	ToolCalls             repository.ToolCallRepository
-	Patches               repository.PatchRepository
-	ValidationResults     repository.ValidationResultRepository
-	RuntimeCheckpoints    repository.RuntimeCheckpointRepository
 	EvidenceRecords       repository.EvidenceRecordRepository
-	CoverageWorkItems     repository.CoverageWorkItemRepository
 	ArtifactContinuations repository.ArtifactContinuationRepository
 	OrchestratorDeletions repository.OrchestratorWorkspaceDeletionRepository
 	OrchestratorPurger    repository.OrchestratorWorkspaceEvidencePurger
@@ -203,9 +190,7 @@ func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRep
 		binding:                     store.workspaceOwnerBinding,
 	}
 	runs := newWorkspaceScopedRunRepository(store)
-	steps := newWorkspaceScopedStepRepository(store, runs)
-	checkpoints := newWorkspaceScopedRuntimeCheckpointRepository(store, runs)
-	runOwner, runOwnerErr := repository.NewRunOwnerRepositories(runs, steps, checkpoints)
+	runOwner, runOwnerErr := repository.NewRunOwnerRepositories(runs)
 	if runOwnerErr != nil {
 		panic(runOwnerErr)
 	}
@@ -232,14 +217,8 @@ func NewWorkspaceScopedFileRepositorySet(dataRoot string) WorkspaceScopedFileRep
 		Artifacts:             artifacts,
 		EventRecords:          eventRecords,
 		Runs:                  runs,
-		Steps:                 steps,
 		RunOwner:              runOwner,
-		ToolCalls:             orchestratorEvidence.ToolCalls(),
-		Patches:               orchestratorEvidence.Patches(),
-		ValidationResults:     orchestratorEvidence.ValidationResults(),
-		RuntimeCheckpoints:    checkpoints,
 		EvidenceRecords:       orchestratorEvidence.EvidenceRecords(),
-		CoverageWorkItems:     orchestratorEvidence.CoverageWorkItems(),
 		ArtifactContinuations: orchestratorEvidence.ArtifactContinuations(),
 		OrchestratorDeletions: orchestratorDeletions,
 		OrchestratorPurger:    orchestratorPurger,
@@ -375,24 +354,8 @@ func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorWorkspaceDeletio
 	return p.deletions
 }
 
-func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorToolCalls() repository.ToolCallRepository {
-	return newWorkspaceScopedToolCallRepository(p.store)
-}
-
-func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorPatches() repository.PatchRepository {
-	return newWorkspaceScopedPatchRepository(p.store)
-}
-
-func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorValidationResults() repository.ValidationResultRepository {
-	return newWorkspaceScopedValidationResultRepository(p.store)
-}
-
 func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorEvidenceRecords() repository.EvidenceRecordRepository {
 	return newWorkspaceScopedEvidenceRecordRepository(p.store)
-}
-
-func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorCoverageWorkItems() repository.CoverageWorkItemRepository {
-	return newWorkspaceScopedCoverageWorkItemRepository(p.store)
 }
 
 func (p *workspaceScopedOrchestratorEvidencePurger) OrchestratorArtifactContinuations() repository.ArtifactContinuationRepository {
@@ -528,29 +491,9 @@ func (s *workspaceScopedFileStore) evictOrchestratorEvidenceRepositories(workspa
 	prefix := filepath.Clean(filepath.Join(s.workspaceRoot(workspaceID), "runs")) + string(filepath.Separator)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for path := range s.toolCalls {
-		if strings.HasPrefix(filepath.Clean(path), prefix) {
-			delete(s.toolCalls, path)
-		}
-	}
-	for path := range s.patches {
-		if strings.HasPrefix(filepath.Clean(path), prefix) {
-			delete(s.patches, path)
-		}
-	}
-	for path := range s.validationResults {
-		if strings.HasPrefix(filepath.Clean(path), prefix) {
-			delete(s.validationResults, path)
-		}
-	}
 	for path := range s.evidenceRecords {
 		if strings.HasPrefix(filepath.Clean(path), prefix) {
 			delete(s.evidenceRecords, path)
-		}
-	}
-	for path := range s.coverageWorkItems {
-		if strings.HasPrefix(filepath.Clean(path), prefix) {
-			delete(s.coverageWorkItems, path)
 		}
 	}
 	for path := range s.artifactContinuations {
@@ -571,11 +514,7 @@ func observeWorkspaceScopedOrchestratorEvidence(store *workspaceScopedFileStore,
 			surface      string
 			metadataOnly bool
 		}{
-			{name: workspaceScopedToolCallFile, surface: repository.OrchestratorPurgeSurfaceToolCalls, metadataOnly: true},
-			{name: workspaceScopedPatchFile, surface: repository.OrchestratorPurgeSurfacePatches},
-			{name: workspaceScopedValidationResultFile, surface: repository.OrchestratorPurgeSurfaceValidationResults},
 			{name: workspaceScopedEvidenceRecordDir, surface: repository.OrchestratorPurgeSurfaceEvidenceRecords},
-			{name: workspaceScopedCoverageWorkItemDir, surface: repository.OrchestratorPurgeSurfaceCoverageWorkItems},
 		} {
 			count, err := countWorkspaceScopedJSONItems(store.runPath(root, surface.name), surface.metadataOnly)
 			if err != nil {
@@ -712,13 +651,7 @@ func (s *workspaceScopedFileStore) evictWorkspaceRepos(srcDir string) {
 	deletePrefixedRepoEntries(s.memoryItems, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.memoryRecallTraces, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.runs, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.steps, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.toolCalls, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.patches, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.validationResults, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.runtimeCheckpoints, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.evidenceRecords, cleanRoot, prefix)
-	deletePrefixedRepoEntries(s.coverageWorkItems, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.artifactContinuations, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.results, cleanRoot, prefix)
 	deletePrefixedRepoEntries(s.artifacts, cleanRoot, prefix)
@@ -744,13 +677,7 @@ func newWorkspaceScopedFileStore(dataRoot string) *workspaceScopedFileStore {
 		memoryItems:             map[string]*fileRepo.MemoryItemRepository{},
 		memoryRecallTraces:      map[string]*fileRepo.MemoryRecallTraceRepository{},
 		runs:                    map[string]*fileRepo.RunRepository{},
-		steps:                   map[string]*fileRepo.StepRepository{},
-		toolCalls:               map[string]*fileRepo.ToolCallRepository{},
-		patches:                 map[string]*fileRepo.PatchRepository{},
-		validationResults:       map[string]*fileRepo.ValidationResultRepository{},
-		runtimeCheckpoints:      map[string]*fileRepo.RuntimeCheckpointRepository{},
 		evidenceRecords:         map[string]*fileRepo.EvidenceRecordRepository{},
-		coverageWorkItems:       map[string]*fileRepo.CoverageWorkItemRepository{},
 		artifactContinuations:   map[string]*fileRepo.ArtifactContinuationRepository{},
 		results:                 map[string]*fileRepo.ResultRepository{},
 		artifacts:               map[string]*fileRepo.ArtifactRepository{},
@@ -1001,32 +928,8 @@ func (s *workspaceScopedFileStore) runRepo(path string) *fileRepo.RunRepository 
 	return cachedScopedRepo(&s.mu, s.runs, path, fileRepo.NewRunRepository)
 }
 
-func (s *workspaceScopedFileStore) stepRepo(path string) *fileRepo.StepRepository {
-	return cachedScopedRepo(&s.mu, s.steps, path, fileRepo.NewStepRepository)
-}
-
-func (s *workspaceScopedFileStore) toolCallRepo(path string) *fileRepo.ToolCallRepository {
-	return cachedScopedRepo(&s.mu, s.toolCalls, path, fileRepo.NewToolCallRepository)
-}
-
-func (s *workspaceScopedFileStore) patchRepo(path string) *fileRepo.PatchRepository {
-	return cachedScopedRepo(&s.mu, s.patches, path, fileRepo.NewPatchRepository)
-}
-
-func (s *workspaceScopedFileStore) validationResultRepo(path string) *fileRepo.ValidationResultRepository {
-	return cachedScopedRepo(&s.mu, s.validationResults, path, fileRepo.NewValidationResultRepository)
-}
-
-func (s *workspaceScopedFileStore) runtimeCheckpointRepo(path string) *fileRepo.RuntimeCheckpointRepository {
-	return cachedScopedRepo(&s.mu, s.runtimeCheckpoints, path, fileRepo.NewRuntimeCheckpointRepository)
-}
-
 func (s *workspaceScopedFileStore) evidenceRecordRepo(path string) *fileRepo.EvidenceRecordRepository {
 	return cachedScopedRepo(&s.mu, s.evidenceRecords, path, fileRepo.NewEvidenceRecordRepository)
-}
-
-func (s *workspaceScopedFileStore) coverageWorkItemRepo(path string) *fileRepo.CoverageWorkItemRepository {
-	return cachedScopedRepo(&s.mu, s.coverageWorkItems, path, fileRepo.NewCoverageWorkItemRepository)
 }
 
 func (s *workspaceScopedFileStore) artifactContinuationRepo(path string) *fileRepo.ArtifactContinuationRepository {
@@ -2466,352 +2369,6 @@ func (r *workspaceScopedRunRepository) withRunResourceMutation(ctx context.Conte
 	return mutate(item.WorkspaceID, r.store.runRoot(item.WorkspaceID, runID))
 }
 
-type workspaceScopedStepRepository struct {
-	store *workspaceScopedFileStore
-	runs  *workspaceScopedRunRepository
-}
-
-func newWorkspaceScopedStepRepository(store *workspaceScopedFileStore, runs *workspaceScopedRunRepository) *workspaceScopedStepRepository {
-	return &workspaceScopedStepRepository{store: store, runs: runs}
-}
-
-func (r *workspaceScopedStepRepository) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	if r == nil || r.store == nil {
-		return repository.RunOwnerRepositoryBinding{}
-	}
-	return r.store.runOwnerBinding
-}
-
-func (r *workspaceScopedStepRepository) Create(ctx context.Context, item *runmodel.Step) error {
-	if item == nil || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.runs.withRunResourceMutation(ctx, item.RunID, func(_ common.WorkspaceID, root string) error {
-		return r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Create(ctx, item)
-	})
-}
-
-func (r *workspaceScopedStepRepository) Get(ctx context.Context, id common.StepID) (*runmodel.Step, error) {
-	if runID := runIDFromStepID(id); runID != "" {
-		if root, ok := r.store.runRootByID(ctx, runID); ok {
-			item, err := r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Get(ctx, id)
-			if err == nil {
-				return item, nil
-			}
-			if err != common.ErrNotFound {
-				return nil, err
-			}
-		}
-		if common.RuntimeWorkspaceIDFromContext(ctx) != "" {
-			return nil, common.ErrNotFound
-		}
-	}
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*runmodel.Step, error) {
-		return r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedStepRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	ret := []*runmodel.Step{}
-	roots, err := r.store.runRootsByRunID(ctx, runID)
-	if err != nil {
-		if err == common.ErrNotFound {
-			return nil, nil
-		}
-		return nil, err
-	}
-	for _, root := range roots {
-		items, err := r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).ListByRun(ctx, runID)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, items...)
-	}
-	sortSteps(ret)
-	return nilIfEmpty(ret), nil
-}
-
-func (r *workspaceScopedStepRepository) ListByRunSummary(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	ret := []*runmodel.Step{}
-	roots, err := r.store.runRootsByRunID(ctx, runID)
-	if err != nil {
-		if err == common.ErrNotFound {
-			return nil, nil
-		}
-		return nil, err
-	}
-	for _, root := range roots {
-		items, err := r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).ListByRunSummary(ctx, runID)
-		if err != nil {
-			return nil, err
-		}
-		ret = append(ret, items...)
-	}
-	sortSteps(ret)
-	return nilIfEmpty(ret), nil
-}
-
-func (r *workspaceScopedStepRepository) Update(ctx context.Context, item *runmodel.Step) error {
-	if item == nil || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	if item.RunID != "" {
-		if err := r.runs.withRunResourceMutation(ctx, item.RunID, func(_ common.WorkspaceID, root string) error {
-			return r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Update(ctx, item)
-		}); err == nil || err != common.ErrNotFound {
-			return err
-		}
-	}
-	current, err := r.Get(ctx, item.ID)
-	if err != nil {
-		return err
-	}
-	item.RunID = current.RunID
-	return r.runs.withRunResourceMutation(ctx, item.RunID, func(_ common.WorkspaceID, root string) error {
-		return r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Update(ctx, item)
-	})
-}
-
-func (r *workspaceScopedStepRepository) Delete(ctx context.Context, id common.StepID) error {
-	if id == "" {
-		return common.ErrInvalidArgument
-	}
-	current, err := r.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	return r.runs.withRunResourceMutation(ctx, current.RunID, func(_ common.WorkspaceID, root string) error {
-		return r.store.stepRepo(r.store.runPath(root, workspaceScopedStepFile)).Delete(ctx, id)
-	})
-}
-
-type workspaceScopedToolCallRepository struct {
-	store *workspaceScopedFileStore
-}
-
-func newWorkspaceScopedToolCallRepository(store *workspaceScopedFileStore) *workspaceScopedToolCallRepository {
-	return &workspaceScopedToolCallRepository{store: store}
-}
-
-func (r *workspaceScopedToolCallRepository) Create(ctx context.Context, item *runtimeevidencemodel.ToolCall) error {
-	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.store.toolCallRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedToolCallFile)).Create(ctx, item)
-}
-
-func (r *workspaceScopedToolCallRepository) Get(ctx context.Context, id common.ToolCallID) (*runtimeevidencemodel.ToolCall, error) {
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*runtimeevidencemodel.ToolCall, error) {
-		return r.store.toolCallRepo(r.store.runPath(root, workspaceScopedToolCallFile)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedToolCallRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.ToolCall, error) {
-	return runScopedListByRun(ctx, r.store, runID, func(root string) ([]*runtimeevidencemodel.ToolCall, error) {
-		return r.store.toolCallRepo(r.store.runPath(root, workspaceScopedToolCallFile)).ListByRun(ctx, runID)
-	}, sortToolCalls)
-}
-
-func (r *workspaceScopedToolCallRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.ToolCall, error) {
-	return runScopedListByStep(ctx, r.store, stepID, func(root string) ([]*runtimeevidencemodel.ToolCall, error) {
-		return r.store.toolCallRepo(r.store.runPath(root, workspaceScopedToolCallFile)).ListByStep(ctx, stepID)
-	}, sortToolCalls)
-}
-
-func (r *workspaceScopedToolCallRepository) Update(ctx context.Context, item *runtimeevidencemodel.ToolCall) error {
-	return scopedUpdate(
-		ctx, item,
-		func(v *runtimeevidencemodel.ToolCall) common.ToolCallID { return v.ID },
-		func(v *runtimeevidencemodel.ToolCall) bool { return v.WorkspaceID != "" && v.RunID != "" },
-		r.Get,
-		func(dst, src *runtimeevidencemodel.ToolCall) { dst.WorkspaceID, dst.RunID = src.WorkspaceID, src.RunID },
-		func(ctx context.Context, v *runtimeevidencemodel.ToolCall) error {
-			return r.store.toolCallRepo(r.store.runPath(r.store.runRoot(v.WorkspaceID, v.RunID), workspaceScopedToolCallFile)).Update(ctx, v)
-		},
-	)
-}
-
-func (r *workspaceScopedToolCallRepository) Delete(ctx context.Context, id common.ToolCallID) error {
-	return scopedDelete(ctx, id, r.Get, func(ctx context.Context, cur *runtimeevidencemodel.ToolCall, id common.ToolCallID) error {
-		return r.store.toolCallRepo(r.store.runPath(r.store.runRoot(cur.WorkspaceID, cur.RunID), workspaceScopedToolCallFile)).Delete(ctx, id)
-	})
-}
-
-type workspaceScopedPatchRepository struct {
-	store *workspaceScopedFileStore
-}
-
-func newWorkspaceScopedPatchRepository(store *workspaceScopedFileStore) *workspaceScopedPatchRepository {
-	return &workspaceScopedPatchRepository{store: store}
-}
-
-func (r *workspaceScopedPatchRepository) Create(ctx context.Context, item *runtimeevidencemodel.Patch) error {
-	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.store.patchRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedPatchFile)).Create(ctx, item)
-}
-
-func (r *workspaceScopedPatchRepository) Get(ctx context.Context, id common.PatchID) (*runtimeevidencemodel.Patch, error) {
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*runtimeevidencemodel.Patch, error) {
-		return r.store.patchRepo(r.store.runPath(root, workspaceScopedPatchFile)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedPatchRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.Patch, error) {
-	return runScopedListByRun(ctx, r.store, runID, func(root string) ([]*runtimeevidencemodel.Patch, error) {
-		return r.store.patchRepo(r.store.runPath(root, workspaceScopedPatchFile)).ListByRun(ctx, runID)
-	}, sortPatches)
-}
-
-func (r *workspaceScopedPatchRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.Patch, error) {
-	return runScopedListByStep(ctx, r.store, stepID, func(root string) ([]*runtimeevidencemodel.Patch, error) {
-		return r.store.patchRepo(r.store.runPath(root, workspaceScopedPatchFile)).ListByStep(ctx, stepID)
-	}, sortPatches)
-}
-
-func (r *workspaceScopedPatchRepository) Update(ctx context.Context, item *runtimeevidencemodel.Patch) error {
-	return scopedUpdate(
-		ctx, item,
-		func(v *runtimeevidencemodel.Patch) common.PatchID { return v.ID },
-		func(v *runtimeevidencemodel.Patch) bool { return v.WorkspaceID != "" && v.RunID != "" },
-		r.Get,
-		func(dst, src *runtimeevidencemodel.Patch) { dst.WorkspaceID, dst.RunID = src.WorkspaceID, src.RunID },
-		func(ctx context.Context, v *runtimeevidencemodel.Patch) error {
-			return r.store.patchRepo(r.store.runPath(r.store.runRoot(v.WorkspaceID, v.RunID), workspaceScopedPatchFile)).Update(ctx, v)
-		},
-	)
-}
-
-func (r *workspaceScopedPatchRepository) Delete(ctx context.Context, id common.PatchID) error {
-	return scopedDelete(ctx, id, r.Get, func(ctx context.Context, cur *runtimeevidencemodel.Patch, id common.PatchID) error {
-		return r.store.patchRepo(r.store.runPath(r.store.runRoot(cur.WorkspaceID, cur.RunID), workspaceScopedPatchFile)).Delete(ctx, id)
-	})
-}
-
-type workspaceScopedValidationResultRepository struct {
-	store *workspaceScopedFileStore
-}
-
-func newWorkspaceScopedValidationResultRepository(store *workspaceScopedFileStore) *workspaceScopedValidationResultRepository {
-	return &workspaceScopedValidationResultRepository{store: store}
-}
-
-func (r *workspaceScopedValidationResultRepository) Create(ctx context.Context, item *runtimeevidencemodel.ValidationResult) error {
-	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.store.validationResultRepo(r.store.runPath(r.store.runRoot(item.WorkspaceID, item.RunID), workspaceScopedValidationResultFile)).Create(ctx, item)
-}
-
-func (r *workspaceScopedValidationResultRepository) Get(ctx context.Context, id common.ValidationResultID) (*runtimeevidencemodel.ValidationResult, error) {
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*runtimeevidencemodel.ValidationResult, error) {
-		return r.store.validationResultRepo(r.store.runPath(root, workspaceScopedValidationResultFile)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedValidationResultRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runtimeevidencemodel.ValidationResult, error) {
-	return runScopedListByRun(ctx, r.store, runID, func(root string) ([]*runtimeevidencemodel.ValidationResult, error) {
-		return r.store.validationResultRepo(r.store.runPath(root, workspaceScopedValidationResultFile)).ListByRun(ctx, runID)
-	}, sortValidationResults)
-}
-
-func (r *workspaceScopedValidationResultRepository) ListByStep(ctx context.Context, stepID common.StepID) ([]*runtimeevidencemodel.ValidationResult, error) {
-	return runScopedListByStep(ctx, r.store, stepID, func(root string) ([]*runtimeevidencemodel.ValidationResult, error) {
-		return r.store.validationResultRepo(r.store.runPath(root, workspaceScopedValidationResultFile)).ListByStep(ctx, stepID)
-	}, sortValidationResults)
-}
-
-func (r *workspaceScopedValidationResultRepository) Update(ctx context.Context, item *runtimeevidencemodel.ValidationResult) error {
-	return scopedUpdate(
-		ctx, item,
-		func(v *runtimeevidencemodel.ValidationResult) common.ValidationResultID { return v.ID },
-		func(v *runtimeevidencemodel.ValidationResult) bool { return v.WorkspaceID != "" && v.RunID != "" },
-		r.Get,
-		func(dst, src *runtimeevidencemodel.ValidationResult) {
-			dst.WorkspaceID, dst.RunID = src.WorkspaceID, src.RunID
-		},
-		func(ctx context.Context, v *runtimeevidencemodel.ValidationResult) error {
-			return r.store.validationResultRepo(r.store.runPath(r.store.runRoot(v.WorkspaceID, v.RunID), workspaceScopedValidationResultFile)).Update(ctx, v)
-		},
-	)
-}
-
-func (r *workspaceScopedValidationResultRepository) Delete(ctx context.Context, id common.ValidationResultID) error {
-	return scopedDelete(ctx, id, r.Get, func(ctx context.Context, cur *runtimeevidencemodel.ValidationResult, id common.ValidationResultID) error {
-		return r.store.validationResultRepo(r.store.runPath(r.store.runRoot(cur.WorkspaceID, cur.RunID), workspaceScopedValidationResultFile)).Delete(ctx, id)
-	})
-}
-
-type workspaceScopedRuntimeCheckpointRepository struct {
-	store *workspaceScopedFileStore
-	runs  *workspaceScopedRunRepository
-}
-
-func newWorkspaceScopedRuntimeCheckpointRepository(store *workspaceScopedFileStore, runs *workspaceScopedRunRepository) *workspaceScopedRuntimeCheckpointRepository {
-	return &workspaceScopedRuntimeCheckpointRepository{store: store, runs: runs}
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	if r == nil || r.store == nil {
-		return repository.RunOwnerRepositoryBinding{}
-	}
-	return r.store.runOwnerBinding
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) Create(ctx context.Context, item *runmodel.RuntimeCheckpoint) error {
-	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.runs.withRunResourceMutation(ctx, item.RunID, func(workspaceID common.WorkspaceID, root string) error {
-		if item.WorkspaceID != workspaceID {
-			return common.ErrConflict
-		}
-		return r.store.runtimeCheckpointRepo(r.store.runPath(root, workspaceScopedRuntimeCheckpointFile)).Create(ctx, item)
-	})
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) Get(ctx context.Context, id common.CheckpointID) (*runmodel.RuntimeCheckpoint, error) {
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*runmodel.RuntimeCheckpoint, error) {
-		return r.store.runtimeCheckpointRepo(r.store.runPath(root, workspaceScopedRuntimeCheckpointFile)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.RuntimeCheckpoint, error) {
-	return runScopedListByRun(ctx, r.store, runID, func(root string) ([]*runmodel.RuntimeCheckpoint, error) {
-		return r.store.runtimeCheckpointRepo(r.store.runPath(root, workspaceScopedRuntimeCheckpointFile)).ListByRun(ctx, runID)
-	}, sortRuntimeCheckpoints)
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) Update(ctx context.Context, item *runmodel.RuntimeCheckpoint) error {
-	return scopedUpdate(
-		ctx, item,
-		func(v *runmodel.RuntimeCheckpoint) common.CheckpointID { return v.ID },
-		func(v *runmodel.RuntimeCheckpoint) bool { return v.WorkspaceID != "" && v.RunID != "" },
-		r.Get,
-		func(dst, src *runmodel.RuntimeCheckpoint) { dst.WorkspaceID, dst.RunID = src.WorkspaceID, src.RunID },
-		func(ctx context.Context, v *runmodel.RuntimeCheckpoint) error {
-			return r.runs.withRunResourceMutation(ctx, v.RunID, func(workspaceID common.WorkspaceID, root string) error {
-				if v.WorkspaceID != workspaceID {
-					return common.ErrConflict
-				}
-				return r.store.runtimeCheckpointRepo(r.store.runPath(root, workspaceScopedRuntimeCheckpointFile)).Update(ctx, v)
-			})
-		},
-	)
-}
-
-func (r *workspaceScopedRuntimeCheckpointRepository) Delete(ctx context.Context, id common.CheckpointID) error {
-	return scopedDelete(ctx, id, r.Get, func(ctx context.Context, cur *runmodel.RuntimeCheckpoint, id common.CheckpointID) error {
-		return r.runs.withRunResourceMutation(ctx, cur.RunID, func(workspaceID common.WorkspaceID, root string) error {
-			if cur.WorkspaceID != workspaceID {
-				return common.ErrConflict
-			}
-			return r.store.runtimeCheckpointRepo(r.store.runPath(root, workspaceScopedRuntimeCheckpointFile)).Delete(ctx, id)
-		})
-	})
-}
-
 type workspaceScopedEvidenceRecordRepository struct {
 	store *workspaceScopedFileStore
 }
@@ -2892,75 +2449,6 @@ func (r *workspaceScopedEvidenceRecordRepository) Delete(ctx context.Context, id
 
 func (r *workspaceScopedEvidenceRecordRepository) repoForRun(workspaceID common.WorkspaceID, runID common.RunID) *fileRepo.EvidenceRecordRepository {
 	return r.store.evidenceRecordRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedEvidenceRecordDir))
-}
-
-type workspaceScopedCoverageWorkItemRepository struct {
-	store *workspaceScopedFileStore
-}
-
-func newWorkspaceScopedCoverageWorkItemRepository(store *workspaceScopedFileStore) *workspaceScopedCoverageWorkItemRepository {
-	return &workspaceScopedCoverageWorkItemRepository{store: store}
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) Create(ctx context.Context, item *orchestratormodel.CoverageWorkItem) error {
-	if item == nil || item.WorkspaceID == "" || item.RunID == "" || item.ID == "" {
-		return common.ErrInvalidArgument
-	}
-	return r.repoForRun(item.WorkspaceID, item.RunID).Create(ctx, item)
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) Get(ctx context.Context, id common.CoverageWorkItemID) (*orchestratormodel.CoverageWorkItem, error) {
-	if id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	return findUniqueInPaths(r.store.workspaceRunRoots(common.RuntimeWorkspaceIDFromContext(ctx)), func(root string) (*orchestratormodel.CoverageWorkItem, error) {
-		return r.store.coverageWorkItemRepo(r.store.runPath(root, workspaceScopedCoverageWorkItemDir)).Get(ctx, id)
-	})
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*orchestratormodel.CoverageWorkItem, error) {
-	return runScopedListByRun(ctx, r.store, runID, func(root string) ([]*orchestratormodel.CoverageWorkItem, error) {
-		return r.store.coverageWorkItemRepo(r.store.runPath(root, workspaceScopedCoverageWorkItemDir)).ListByRun(ctx, runID)
-	}, sortCoverageWorkItems)
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) ListActiveByRun(ctx context.Context, runID common.RunID) ([]*orchestratormodel.CoverageWorkItem, error) {
-	items, err := r.ListByRun(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	ret := items[:0]
-	for _, item := range items {
-		if item.IsActive() {
-			ret = append(ret, item)
-		}
-	}
-	return nilIfEmpty(ret), nil
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) Update(ctx context.Context, item *orchestratormodel.CoverageWorkItem) error {
-	return scopedUpdate(
-		ctx, item,
-		func(v *orchestratormodel.CoverageWorkItem) common.CoverageWorkItemID { return v.ID },
-		func(v *orchestratormodel.CoverageWorkItem) bool { return v.WorkspaceID != "" && v.RunID != "" },
-		r.Get,
-		func(dst, src *orchestratormodel.CoverageWorkItem) {
-			dst.WorkspaceID, dst.RunID = src.WorkspaceID, src.RunID
-		},
-		func(ctx context.Context, v *orchestratormodel.CoverageWorkItem) error {
-			return r.repoForRun(v.WorkspaceID, v.RunID).Update(ctx, v)
-		},
-	)
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) Delete(ctx context.Context, id common.CoverageWorkItemID) error {
-	return scopedDelete(ctx, id, r.Get, func(ctx context.Context, cur *orchestratormodel.CoverageWorkItem, id common.CoverageWorkItemID) error {
-		return r.repoForRun(cur.WorkspaceID, cur.RunID).Delete(ctx, id)
-	})
-}
-
-func (r *workspaceScopedCoverageWorkItemRepository) repoForRun(workspaceID common.WorkspaceID, runID common.RunID) *fileRepo.CoverageWorkItemRepository {
-	return r.store.coverageWorkItemRepo(r.store.runPath(r.store.runRoot(workspaceID, runID), workspaceScopedCoverageWorkItemDir))
 }
 
 type workspaceScopedArtifactContinuationRepository struct {
@@ -3859,26 +3347,6 @@ func sortMemoryRecallTraces(items []*memorymodel.MemoryRecallTrace) {
 	})
 }
 
-func sortSteps(items []*runmodel.Step) {
-	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
-}
-
-func sortToolCalls(items []*runtimeevidencemodel.ToolCall) {
-	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
-}
-
-func sortPatches(items []*runtimeevidencemodel.Patch) {
-	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
-}
-
-func sortValidationResults(items []*runtimeevidencemodel.ValidationResult) {
-	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
-}
-
-func sortRuntimeCheckpoints(items []*runmodel.RuntimeCheckpoint) {
-	sort.Slice(items, func(i, j int) bool { return string(items[i].ID) < string(items[j].ID) })
-}
-
 func sortEvidenceRecords(items []*orchestratormodel.EvidenceRecord) {
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].RunID != items[j].RunID {
@@ -3889,21 +3357,6 @@ func sortEvidenceRecords(items []*orchestratormodel.EvidenceRecord) {
 		}
 		if items[i].CreatedAt != items[j].CreatedAt {
 			return items[i].CreatedAt < items[j].CreatedAt
-		}
-		return string(items[i].ID) < string(items[j].ID)
-	})
-}
-
-func sortCoverageWorkItems(items []*orchestratormodel.CoverageWorkItem) {
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].RunID != items[j].RunID {
-			return string(items[i].RunID) < string(items[j].RunID)
-		}
-		if items[i].DefinitionRevision != items[j].DefinitionRevision {
-			return items[i].DefinitionRevision < items[j].DefinitionRevision
-		}
-		if items[i].NormalizedSourceKey != items[j].NormalizedSourceKey {
-			return items[i].NormalizedSourceKey < items[j].NormalizedSourceKey
 		}
 		return string(items[i].ID) < string(items[j].ID)
 	})

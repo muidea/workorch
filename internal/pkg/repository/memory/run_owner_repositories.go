@@ -6,9 +6,7 @@ import (
 
 func NewRunOwnerRepositorySet() repository.RunOwnerRepositories {
 	runs := NewRunRepository()
-	steps := NewRunGuardedStepRepository(runs)
-	checkpoints := NewRunGuardedRuntimeCheckpointRepository(runs)
-	owner, err := repository.NewRunOwnerRepositories(runs, steps, checkpoints)
+	owner, err := repository.NewRunOwnerRepositories(runs)
 	if err != nil {
 		panic(err)
 	}

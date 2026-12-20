@@ -3,7 +3,6 @@ package run
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -19,7 +18,7 @@ import (
 func TestRunOwnerRetainRetirementHidesOrdinaryReadsButKeepsOwnerFact(t *testing.T) {
 	owner := memoryrepo.NewRunOwnerRepositorySet()
 	workspaceID := common.WorkspaceID("ws-run-retain-read-hide-memory")
-	ctx, runID, stepID, checkpointID, fence := prepareRetiredReadFixture(t, owner, workspaceID, false)
+	ctx, runID, fence := prepareRetiredReadFixture(t, owner, workspaceID)
 
 	hub := magicevent.NewHub(32)
 	t.Cleanup(func() { hub.Terminate(context.Background()) })
@@ -34,7 +33,7 @@ func TestRunOwnerRetainRetirementHidesOrdinaryReadsButKeepsOwnerFact(t *testing.
 	assertRuntimeStateRecordVisibility(t, biz, ctx, workspaceID, runID, true)
 
 	retireReadFixture(t, owner.Runs(), ctx, *fence)
-	assertRetiredOrdinaryReadsHidden(t, biz, ctx, workspaceID, runID, stepID, checkpointID)
+	assertRetiredOrdinaryReadsHidden(t, biz, ctx, workspaceID, runID)
 	assertRuntimeStateRecordVisibility(t, biz, ctx, workspaceID, runID, false)
 	assertRetiredOwnerFactVisible(t, biz, ctx, workspaceID, fence.DeletionID)
 }
@@ -43,7 +42,7 @@ func TestRunOwnerFileRetainRetirementHidesReadsAfterReopen(t *testing.T) {
 	dataRoot := t.TempDir()
 	workspaceID := common.WorkspaceID("ws-run-retain-read-hide-file")
 	first := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
-	ctx, runID, stepID, checkpointID, fence := prepareRetiredReadFixture(t, first.RunOwner, workspaceID, true)
+	ctx, runID, fence := prepareRetiredReadFixture(t, first.RunOwner, workspaceID)
 	retireReadFixture(t, first.RunOwner.Runs(), ctx, *fence)
 
 	// A fresh repository/Biz instance must derive visibility from the durable
@@ -55,12 +54,12 @@ func TestRunOwnerFileRetainRetirementHidesReadsAfterReopen(t *testing.T) {
 	if err := biz.Configure(Dependencies{OwnerRepositories: reopened.RunOwner, EventHub: hub}); err != nil {
 		t.Fatal(err)
 	}
-	assertRetiredOrdinaryReadsHidden(t, biz, ctx, workspaceID, runID, stepID, checkpointID)
+	assertRetiredOrdinaryReadsHidden(t, biz, ctx, workspaceID, runID)
 	assertRuntimeStateRecordVisibility(t, biz, ctx, workspaceID, runID, false)
 	assertRetiredOwnerFactVisible(t, biz, ctx, workspaceID, fence.DeletionID)
 }
 
-func prepareRetiredReadFixture(t *testing.T, owner repository.RunOwnerRepositories, workspaceID common.WorkspaceID, fileIDs bool) (context.Context, common.RunID, common.StepID, common.CheckpointID, *runmodel.WorkspaceRetirementFence) {
+func prepareRetiredReadFixture(t *testing.T, owner repository.RunOwnerRepositories, workspaceID common.WorkspaceID) (context.Context, common.RunID, *runmodel.WorkspaceRetirementFence) {
 	t.Helper()
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
 	item := &runmodel.Run{WorkspaceID: workspaceID, State: common.RunStateCompleted}
@@ -90,18 +89,6 @@ func prepareRetiredReadFixture(t *testing.T, owner repository.RunOwnerRepositori
 	if err := owner.Runs().CompareAndSwapRuntimeState(ctx, current, current.Revision, 0); err != nil {
 		t.Fatal(err)
 	}
-	stepID := common.StepID(string(item.ID) + "/step-1")
-	if fileIDs {
-		// Keep the path-backed fixture explicit and stable across reopen.
-		stepID = common.StepID(filepath.ToSlash(string(stepID)))
-	}
-	if err := owner.Steps().Create(ctx, &runmodel.Step{ID: stepID, RunID: item.ID, State: common.StepStateSucceeded}); err != nil {
-		t.Fatal(err)
-	}
-	checkpointID := common.CheckpointID("checkpoint-retain-read-hide")
-	if err := owner.Checkpoints().Create(ctx, &runmodel.RuntimeCheckpoint{ID: checkpointID, WorkspaceID: workspaceID, RunID: item.ID, RunStateSnapshot: common.RunStateCompleted}); err != nil {
-		t.Fatal(err)
-	}
 	fence, err := owner.Runs().PrepareWorkspaceRetirement(ctx, runmodel.WorkspaceRetirementIntent{
 		WorkspaceID: workspaceID, DeletionID: "deletion-" + string(workspaceID), DeletionGeneration: 1,
 		DataDispositionIntent: runtimecontract.WorkspaceDeletionModeRetain, WorkspaceIntentHash: "workspace-intent:" + string(workspaceID),
@@ -109,7 +96,7 @@ func prepareRetiredReadFixture(t *testing.T, owner repository.RunOwnerRepositori
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ctx, item.ID, stepID, checkpointID, fence
+	return ctx, item.ID, fence
 }
 
 func retireReadFixture(t *testing.T, runs repository.RunRepository, ctx context.Context, fence runmodel.WorkspaceRetirementFence) {
@@ -171,7 +158,7 @@ func assertRuntimeStateRecordVisibility(t *testing.T, biz *Biz, ctx context.Cont
 	}
 }
 
-func assertRetiredOrdinaryReadsHidden(t *testing.T, biz *Biz, ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, stepID common.StepID, checkpointID common.CheckpointID) {
+func assertRetiredOrdinaryReadsHidden(t *testing.T, biz *Biz, ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) {
 	t.Helper()
 	if _, err := executeRetirementReadTestCommand(biz, ctx, runevents.TopicRunCommandGet, runevents.GetRunCommand{WorkspaceID: workspaceID, RunID: runID}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("run get error=%v, want not found", err)
@@ -179,18 +166,6 @@ func assertRetiredOrdinaryReadsHidden(t *testing.T, biz *Biz, ctx context.Contex
 	view := biz.ReadView()
 	if _, err := view.GetRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("readView run get error=%v, want not found", err)
-	}
-	if _, err := view.GetStep(ctx, workspaceID, stepID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("step get error=%v, want not found", err)
-	}
-	if _, err := view.ListStepsByRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("step list error=%v, want not found", err)
-	}
-	if _, err := view.GetRuntimeCheckpoint(ctx, workspaceID, checkpointID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("checkpoint get error=%v, want not found", err)
-	}
-	if _, err := view.ListCheckpointsByRun(ctx, workspaceID, runID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("checkpoint list error=%v, want not found", err)
 	}
 	response, err := executeRetirementReadTestCommand(biz, ctx, runevents.TopicRunCommandListByWorkspace, runevents.ListRunsByWorkspaceCommand{WorkspaceID: workspaceID})
 	if err != nil || len(response.(runevents.ListRunsByWorkspaceResult).Runs) != 0 {

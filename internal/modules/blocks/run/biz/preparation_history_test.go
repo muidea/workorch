@@ -152,7 +152,7 @@ func TestPreparationHistoryRetiredOwnerFactIsNotVisibilityFiltered(t *testing.T)
 		t.Fatal(err)
 	}
 	defer owner.Stop(ctx)
-	ctx, _, _, _, fence := prepareRetiredReadFixture(t, repos, "retired-history", false)
+	ctx, _, fence := prepareRetiredReadFixture(t, repos, "retired-history")
 	retireReadFixture(t, repos.Runs(), ctx, *fence)
 	visible, err := owner.executeCommand(magicevent.NewEventWithContext(runevents.TopicRunCommandListByWorkspace, "blocks/workspace", runevents.CommandDestination, nil, ctx, runevents.ListRunsByWorkspaceCommand{WorkspaceID: "retired-history"}))
 	if err != nil || len(visible.(runevents.ListRunsByWorkspaceResult).Runs) != 0 {

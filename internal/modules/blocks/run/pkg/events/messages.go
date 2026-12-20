@@ -392,11 +392,6 @@ type ListRunsByWorkspaceResult struct {
 	Runs      []*runmodel.Run
 	Inventory []runmodel.RunInventoryItem
 }
-type GetStepResult struct{ Step *runmodel.Step }
-type ListStepsByRunResult struct{ Steps []*runmodel.Step }
-type ListStepSummariesByRunResult struct{ Steps []*runmodel.Step }
-type GetRuntimeCheckpointResult struct{ Checkpoint *runmodel.RuntimeCheckpoint }
-type ListRuntimeCheckpointsByRunResult struct{ Checkpoints []*runmodel.RuntimeCheckpoint }
 
 // StoreRuntimeStateRecordResult is the concrete opaque-CAS receipt. It exposes
 // only the canonical persistence feedback consumed by Orchestrator, not a
@@ -415,26 +410,6 @@ func (r ListRunsResult) Clone() ListRunsResult {
 
 func (r ListRunsByWorkspaceResult) Clone() ListRunsByWorkspaceResult {
 	return ListRunsByWorkspaceResult{Runs: runmodel.CloneRuns(r.Runs), Inventory: runmodel.CloneRunInventory(r.Inventory)}
-}
-
-func (r GetStepResult) Clone() GetStepResult {
-	return GetStepResult{Step: runmodel.CloneStep(r.Step)}
-}
-
-func (r ListStepsByRunResult) Clone() ListStepsByRunResult {
-	return ListStepsByRunResult{Steps: runmodel.CloneSteps(r.Steps)}
-}
-
-func (r ListStepSummariesByRunResult) Clone() ListStepSummariesByRunResult {
-	return ListStepSummariesByRunResult{Steps: runmodel.CloneSteps(r.Steps)}
-}
-
-func (r GetRuntimeCheckpointResult) Clone() GetRuntimeCheckpointResult {
-	return GetRuntimeCheckpointResult{Checkpoint: runmodel.CloneRuntimeCheckpoint(r.Checkpoint)}
-}
-
-func (r ListRuntimeCheckpointsByRunResult) Clone() ListRuntimeCheckpointsByRunResult {
-	return ListRuntimeCheckpointsByRunResult{Checkpoints: runmodel.CloneRuntimeCheckpoints(r.Checkpoints)}
 }
 
 func (r StoreRuntimeStateRecordResult) Clone() StoreRuntimeStateRecordResult {

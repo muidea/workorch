@@ -99,18 +99,8 @@ func (s *serverState) handleWorkspaceScopedRunGet(w http.ResponseWriter, r *http
 		s.writeRunInstance(ctx, w, runID)
 	case "snapshot":
 		s.writeRunSnapshot(ctx, w, runID)
-	case "steps":
-		s.writeRunSteps(ctx, w, r, workspaceID, runID)
-	case "tool-calls":
-		s.writeRunToolCalls(ctx, w, r, workspaceID, runID)
-	case "runtime-checkpoints":
-		s.writeRunRuntimeCheckpoints(ctx, w, r, workspaceID, runID)
 	case "results":
 		s.writeRunResults(ctx, w, r, workspaceID, runID)
-	case "patches":
-		s.writeRunPatches(ctx, w, r, workspaceID, runID)
-	case "validation-results":
-		s.writeRunValidationResults(ctx, w, r, workspaceID, runID)
 	case "artifacts":
 		s.writeRunArtifacts(ctx, w, r, workspaceID, runID)
 	case "status":
@@ -151,39 +141,6 @@ func (s *serverState) writeRunSnapshot(ctx context.Context, w http.ResponseWrite
 	writeJSON(w, http.StatusOK, runSnapshotResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, Snapshot: projection.PublicSnapshot(projection.Detail(item))})
 }
 
-func (s *serverState) writeRunSteps(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
-	query := stepQueryFromRequest(r)
-	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
-	page, err := s.listRunSteps(ctx, s.config.Backend, s.config.DataRoot, query)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, runStepsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, Steps: page.Steps, Page: page})
-}
-
-func (s *serverState) writeRunToolCalls(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
-	query := toolCallQueryFromRequest(r)
-	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
-	page, err := s.listRunToolCalls(ctx, s.config.Backend, s.config.DataRoot, query)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, runToolCallsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, ToolCalls: page.ToolCalls, Page: page})
-}
-
-func (s *serverState) writeRunRuntimeCheckpoints(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
-	query := runtimeCheckpointQueryFromRequest(r)
-	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
-	page, err := s.listRunRuntimeCheckpoints(ctx, s.config.Backend, s.config.DataRoot, query)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, runRuntimeCheckpointsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, RuntimeCheckpoints: page.RuntimeCheckpoints, Page: page})
-}
-
 func (s *serverState) writeRunResults(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
 	query := resultQueryFromRequest(r)
 	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
@@ -193,28 +150,6 @@ func (s *serverState) writeRunResults(ctx context.Context, w http.ResponseWriter
 		return
 	}
 	writeJSON(w, http.StatusOK, runResultsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, Results: page.Results, Page: page})
-}
-
-func (s *serverState) writeRunPatches(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
-	query := patchQueryFromRequest(r)
-	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
-	page, err := s.listRunPatches(ctx, s.config.Backend, s.config.DataRoot, query)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, runPatchesResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, Patches: page.Patches, Page: page})
-}
-
-func (s *serverState) writeRunValidationResults(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {
-	query := validationResultQueryFromRequest(r)
-	query.WorkspaceID, query.RunID = common.WorkspaceID(workspaceID), common.RunID(runID)
-	page, err := s.listRunValidationResults(ctx, s.config.Backend, s.config.DataRoot, query)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, runValidationResultsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, ValidationResults: page.ValidationResults, Page: page})
 }
 
 func (s *serverState) writeRunArtifacts(ctx context.Context, w http.ResponseWriter, r *http.Request, workspaceID, runID string) {

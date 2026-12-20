@@ -2,7 +2,6 @@ package readmodelprojection
 
 import (
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -20,11 +19,9 @@ func streamProgressTimelineItemFromPayload(id string, topic string, occurredAt s
 	displayState := firstNonEmptyTimelineString(readModelStringValue(payload[recordpayload.PayloadKeyStatus]), runState)
 	switch displayState {
 	case "completed":
-		displayState = string(common.StepStateSucceeded)
+		displayState = "succeeded"
 	case "dispatched":
-		displayState = string(common.StepStateExecuting)
-	default:
-		displayState = string(common.CanonicalStepState(common.StepState(displayState)))
+		displayState = "executing"
 	}
 	return projectioncontract.RuntimeTimelineItem{
 		Source:     "llm_stream_progress_event",
@@ -58,11 +55,9 @@ func streamProgressTimelineItemFromPersistedEvent(item projectioncontract.EventR
 	displayState = firstNonEmptyTimelineString(displayState, runState)
 	switch displayState {
 	case "completed":
-		displayState = string(common.StepStateSucceeded)
+		displayState = "succeeded"
 	case "dispatched":
-		displayState = string(common.StepStateExecuting)
-	default:
-		displayState = string(common.CanonicalStepState(common.StepState(displayState)))
+		displayState = "executing"
 	}
 	return projectioncontract.RuntimeTimelineItem{
 		Source:     "llm_stream_progress_event",

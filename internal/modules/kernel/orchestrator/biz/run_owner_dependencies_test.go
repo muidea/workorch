@@ -8,7 +8,6 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
-	memoryrepo "github.com/muidea/workorch/internal/pkg/repository/memory"
 )
 
 type orchestratorTestBoundRuns struct {
@@ -47,41 +46,13 @@ func (r orchestratorTestBoundRuns) RecordOrReadWorkspaceExecutionIntentRejection
 	return writer.RecordOrReadWorkspaceExecutionIntentRejection(ctx, workspaceID, rejection)
 }
 
-type orchestratorTestBoundSteps struct {
-	repository.StepRepository
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (r orchestratorTestBoundSteps) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return r.binding
-}
-
-type orchestratorTestBoundCheckpoints struct {
-	repository.RuntimeCheckpointRepository
-	binding repository.RunOwnerRepositoryBinding
-}
-
-func (r orchestratorTestBoundCheckpoints) RunOwnerRepositoryBinding() repository.RunOwnerRepositoryBinding {
-	return r.binding
-}
-
 func runOwnerTestDependencies(
 	runs repository.RunRepository,
-	steps repository.StepRepository,
-	checkpoints repository.RuntimeCheckpointRepository,
 	hub magicevent.Hub,
 ) runbiz.Dependencies {
-	if steps == nil {
-		steps = memoryrepo.NewStepRepository()
-	}
-	if checkpoints == nil {
-		checkpoints = memoryrepo.NewRuntimeCheckpointRepository()
-	}
 	binding := repository.NewRunOwnerRepositoryBinding()
 	owner, err := repository.NewRunOwnerRepositories(
 		orchestratorTestBoundRuns{RunRepository: runs, binding: binding},
-		orchestratorTestBoundSteps{StepRepository: steps, binding: binding},
-		orchestratorTestBoundCheckpoints{RuntimeCheckpointRepository: checkpoints, binding: binding},
 	)
 	if err != nil {
 		panic(err)

@@ -6,7 +6,6 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	run "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspace "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -127,38 +126,6 @@ func CloneRun(item *run.Run) *run.Run {
 	return run.CloneRun(item)
 }
 
-func CloneStep(item *run.Step) *run.Step {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.Input = item.Input.Clone()
-	cloned.Output = item.Output.Clone()
-	return &cloned
-}
-
-func CloneToolCall(item *runtimeevidencemodel.ToolCall) *runtimeevidencemodel.ToolCall {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.Arguments = item.Arguments.Clone()
-	cloned.Output = item.Output.Clone()
-	return &cloned
-}
-
-func ClonePatch(item *runtimeevidencemodel.Patch) *runtimeevidencemodel.Patch {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.CoverageTargets = append([]runtimeevidencemodel.PatchCoverageTarget(nil), item.CoverageTargets...)
-	cloned.AffectedFiles = cloneStringSlice(item.AffectedFiles)
-	cloned.RiskReasons = cloneStringSlice(item.RiskReasons)
-	cloned.Diagnostics = CloneEventPayloads(item.Diagnostics)
-	return &cloned
-}
-
 func CloneEventPayloads(input []workorcheventpayload.Payload) []workorcheventpayload.Payload {
 	if len(input) == 0 {
 		return nil
@@ -168,24 +135,6 @@ func CloneEventPayloads(input []workorcheventpayload.Payload) []workorcheventpay
 		ret = append(ret, item.Clone())
 	}
 	return ret
-}
-
-func CloneValidationResult(item *runtimeevidencemodel.ValidationResult) *runtimeevidencemodel.ValidationResult {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.EvidenceTags = cloneStringSlice(item.EvidenceTags)
-	return &cloned
-}
-
-func CloneRuntimeCheckpoint(item *run.RuntimeCheckpoint) *run.RuntimeCheckpoint {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.Data = item.Data.Clone()
-	return &cloned
 }
 
 func CloneResult(item *resultmodel.Result) *resultmodel.Result {

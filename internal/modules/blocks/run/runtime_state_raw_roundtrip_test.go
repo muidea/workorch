@@ -33,7 +33,7 @@ func TestRunStoreAndQueryPreserveOpaqueRuntimeStateRawShape(t *testing.T) {
 		t.Fatalf("create Run: %v", err)
 	}
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatalf("configure Run: %v", err)
 	}
 	if err := module.Start(); err != nil {

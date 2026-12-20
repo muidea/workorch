@@ -6,7 +6,6 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -22,7 +21,6 @@ type workspaceSnapshotModels struct {
 	Results               []*resultmodel.Result
 	Artifacts             []*resultmodel.Artifact
 	ArtifactContinuations []*orchestratormodel.ArtifactContinuation
-	Patches               []*runtimeevidencemodel.Patch
 	EventRecords          []*eventstreammodel.EventRecord
 	LLMUsageEventRecords  []*eventstreammodel.EventRecord
 	LLMUsageLoaded        bool
@@ -59,7 +57,6 @@ func (models workspaceSnapshotModels) projectionInput(projectionRun *runmodel.Ru
 		Results:               models.Results,
 		Artifacts:             models.Artifacts,
 		ArtifactContinuations: models.ArtifactContinuations,
-		Patches:               models.Patches,
 		EventRecords:          models.EventRecords,
 		LLMUsageEventRecords:  models.LLMUsageEventRecords,
 		LLMUsageLoaded:        models.LLMUsageLoaded,

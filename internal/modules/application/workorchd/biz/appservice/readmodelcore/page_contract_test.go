@@ -17,12 +17,7 @@ func TestPageContractsEmbedCursorMetadataWithoutChangingJSONShape(t *testing.T) 
 		HasMore:           true,
 	}
 	pages := []any{
-		readmodelcore.StepPage{CursorPage: cursor},
-		readmodelcore.ToolCallPage{CursorPage: cursor},
-		readmodelcore.RuntimeCheckpointPage{CursorPage: cursor},
 		readmodelcore.ResultPage{CursorPage: cursor},
-		readmodelcore.PatchPage{CursorPage: cursor},
-		readmodelcore.ValidationResultPage{CursorPage: cursor},
 		readmodelcore.ArtifactPage{CursorPage: cursor},
 		appmodelcore.DecisionPage{CursorPage: cursor},
 		appmodelcore.ApprovalPage{CursorPage: cursor},

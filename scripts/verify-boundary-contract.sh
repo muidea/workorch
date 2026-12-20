@@ -272,9 +272,6 @@ workorchd_content_reader_contract="$(cat \
   internal/modules/application/workorchd/biz/appservice/content/runtime_virtual_reader.go)"
 for marker in \
   'ReadArtifactContentByResultOwnerCommand' \
-  'ReadStepByOwnerCommand' \
-  'ListToolCallsByRunOwnerCommand' \
-  'ReadRuntimeCheckpointByOwnerCommand' \
   'ReadResultByOwnerCommand'; do
   if ! grep -q -F -- "$marker" <<<"$workorchd_content_reader_contract"; then
     echo "boundary contract violation: Workorchd content reader lost typed owner read $marker" >&2
@@ -283,10 +280,9 @@ for marker in \
 done
 if ! grep -q -F -- 'views.Result.ReadArtifactContent(' internal/modules/application/workorchd/biz/appservice/ownerreadports/artifact_content_read.go ||
    ! grep -q -F -- 'workorchdeps.RegisterResultReadView(' internal/modules/blocks/result/biz/owner.go ||
-   ! grep -q -F -- 'views.Run.GetStep(' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_step_reads.go ||
-   ! grep -q -F -- 'views.Run.GetRuntimeCheckpoint(' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_checkpoint_reads.go ||
+   ! grep -q -F -- 'views.Run.GetRun(' internal/modules/application/workorchd/biz/appservice/ownerreadports/run_reads.go ||
    ! grep -q -F -- 'workorchdeps.RegisterRunReadView(' internal/modules/blocks/run/biz/owner.go ||
-   ! grep -q -F -- 'view.ListToolCallsByRun(' internal/modules/application/workorchd/biz/appservice/ownerreadports/orchestrator_reads.go ||
+   ! grep -q -F -- 'view.ReadRuntimeValidationOutput(' internal/modules/application/workorchd/biz/appservice/ownerreadports/runtime_validation_output.go ||
    ! grep -q -F -- 'workorchdeps.RegisterOrchestratorReadView(' internal/modules/kernel/orchestrator/biz/owner.go; then
   echo "boundary contract violation: Workorchd content reads are not wired to their receiving owner Track B ReadViews" >&2
   exit 1

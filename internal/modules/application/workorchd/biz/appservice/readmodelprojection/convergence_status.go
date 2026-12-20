@@ -19,7 +19,7 @@ func mapConvergenceStatus(snapshot readmodelcore.RunSnapshotState) *projectionco
 	applyAcceptanceConvergenceStatus(&ret, snapshot.Acceptance)
 	applyTaskProgressConvergenceStatus(&ret, snapshot.TaskProgress)
 	applyActivationConvergenceStatus(&ret)
-	applyDecisionEligibilityConvergenceStatus(&ret, snapshot.Steps)
+	applyDecisionEligibilityConvergenceStatus(&ret)
 	if !finalizeConvergenceStatus(&ret, snapshot.Workspace.ID) {
 		return nil
 	}
@@ -130,14 +130,9 @@ func applyActivationConvergenceStatus(ret *projectioncontract.ConvergenceStatus)
 	}
 }
 
-func applyDecisionEligibilityConvergenceStatus(ret *projectioncontract.ConvergenceStatus, steps []projectioncontract.StepView) {
+func applyDecisionEligibilityConvergenceStatus(ret *projectioncontract.ConvergenceStatus) {
 	if ret == nil {
 		return
-	}
-	if denied := latestDecisionEligibilityDenied(steps); denied != nil {
-		ret.DecisionEligibilityDenied = true
-		ret.DecisionNotEligibleReason = denied.reason
-		ret.DecisionNotEligibleStepID = denied.stepID
 	}
 	ret.DecisionCause = convergenceDecisionCause(*ret)
 }
@@ -219,29 +214,6 @@ func mapWorkspaceConvergenceStatus(snapshot readmodelcore.WorkspaceSnapshotState
 		ret.IneffectiveRetry = snapshot.RunHeartbeat.IneffectiveRetry
 	}
 	return ret
-}
-
-type decisionEligibilityDeniedProjection struct {
-	stepID string
-	reason string
-}
-
-func latestDecisionEligibilityDenied(steps []projectioncontract.StepView) *decisionEligibilityDeniedProjection {
-	for idx := len(steps) - 1; idx >= 0; idx-- {
-		step := steps[idx]
-		if !readModelBoolValue(step.Input["decisionEligibilityDenied"]) {
-			continue
-		}
-		reason := firstNonEmptyString(
-			readModelStringValue(step.Input["decisionEligibilityDeniedReason"]),
-			readModelStringValue(step.Input["decisionNotEligibleReason"]),
-		)
-		return &decisionEligibilityDeniedProjection{
-			stepID: strings.TrimSpace(step.ID),
-			reason: reason,
-		}
-	}
-	return nil
 }
 
 func focusIDFromMap(item map[string]any) string {

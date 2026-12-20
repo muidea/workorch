@@ -11,7 +11,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
@@ -33,7 +32,6 @@ func TestWorkspaceSnapshotBuildsSnapshotFromReaders(t *testing.T) {
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
 		EventRecords:          events,
-		Patches:               fakeRunSnapshotPatchReader{},
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -103,7 +101,6 @@ func TestWorkspaceSnapshotMergesRunScopedLLMUsageEvents(t *testing.T) {
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
 		EventRecords:          reader,
-		Patches:               fakeRunSnapshotPatchReader{},
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -154,7 +151,6 @@ func TestWorkspaceSnapshotUsesCachedRunSnapshotForProjectionRun(t *testing.T) {
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
 		EventRecords:          &fakeRunSnapshotEventReader{},
-		Patches:               fakeRunSnapshotPatchReader{},
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -206,7 +202,6 @@ func TestWorkspaceSnapshotLoadsRunScopedLLMUsageOnlyForProjectionRun(t *testing.
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
 		EventRecords:          reader,
-		Patches:               fakeRunSnapshotPatchReader{},
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -260,7 +255,6 @@ func TestWorkspaceProjectionSnapshotSkipsLLMUsagePayloadQueries(t *testing.T) {
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: fakeRunSnapshotArtifactContinuationReader{},
 		EventRecords:          reader,
-		Patches:               fakeRunSnapshotPatchReader{},
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -285,7 +279,6 @@ func TestWorkspaceProjectionSnapshotSkipsHistoricalRunDerivedCollections(t *test
 	workspaceID := common.WorkspaceID("ws-workspace-projection-derived-skip")
 	activeRunID := common.RunID("run-workspace-projection-derived-active")
 	historicalRunID := common.RunID("run-workspace-projection-derived-history")
-	patches := &recordingWorkspacePatchReader{}
 	continuations := &recordingWorkspaceArtifactContinuationReader{}
 	cached := &readmodelcore.RunSnapshotState{
 		Workspace: appmodelcore.Workspace{
@@ -316,7 +309,6 @@ func TestWorkspaceProjectionSnapshotSkipsHistoricalRunDerivedCollections(t *test
 		Artifacts:             fakeRunSnapshotArtifactReader{},
 		ArtifactContinuations: continuations,
 		EventRecords:          &recordingWorkspaceEventReader{},
-		Patches:               patches,
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -325,9 +317,6 @@ func TestWorkspaceProjectionSnapshotSkipsHistoricalRunDerivedCollections(t *test
 		t.Fatalf("WorkspaceProjectionSnapshot: %v", err)
 	}
 
-	if len(patches.runIDs) != 0 {
-		t.Fatalf("patch run queries = %+v, want projection load to skip historical run-derived patches", patches.runIDs)
-	}
 	if len(continuations.runIDs) != 0 {
 		t.Fatalf("artifact continuation run queries = %+v, want projection load to skip historical run-derived continuations", continuations.runIDs)
 	}
@@ -391,18 +380,6 @@ func (r *workspaceEventReaderByQuery) List(_ context.Context, query projectionco
 	if query.WorkspaceID != "" && query.Topic == "/llm/usage/recorded" {
 		return r.workspaceRecords, nil
 	}
-	return nil, nil
-}
-
-type recordingWorkspacePatchReader struct {
-	mu     sync.Mutex
-	runIDs []common.RunID
-}
-
-func (r *recordingWorkspacePatchReader) ListByRun(_ context.Context, runID common.RunID) ([]*runtimeevidencemodel.Patch, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.runIDs = append(r.runIDs, runID)
 	return nil, nil
 }
 
@@ -558,7 +535,6 @@ func TestWorkspaceProjectionSnapshotHydratesSelectedProjectionRunRuntimeOnly(t *
 			OccurredAt:  "2026-11-24T08:00:00Z",
 		}},
 	}
-	patches := &recordingWorkspacePatchReader{}
 	continuations := &recordingWorkspaceArtifactContinuationReader{}
 	readers := WorkspaceSnapshotReaders{
 		Workspaces: fakeRunSnapshotWorkspaceReader{items: []*workspacemodel.Workspace{{
@@ -584,7 +560,6 @@ func TestWorkspaceProjectionSnapshotHydratesSelectedProjectionRunRuntimeOnly(t *
 		}}},
 		ArtifactContinuations: continuations,
 		EventRecords:          eventReader,
-		Patches:               patches,
 		Tickets:               fakeTicketReader{},
 		Resolutions:           fakeResolutionReader{},
 		Approvals:             fakeApprovalListReader{},
@@ -617,8 +592,8 @@ func TestWorkspaceProjectionSnapshotHydratesSelectedProjectionRunRuntimeOnly(t *
 			t.Fatalf("projection snapshot unexpectedly queried LLM usage payload: %+v", query)
 		}
 	}
-	if len(patches.runIDs) != 0 || len(continuations.runIDs) != 0 {
-		t.Fatalf("projection snapshot unexpectedly queried run-derived collections: patches=%+v continuations=%+v", patches.runIDs, continuations.runIDs)
+	if len(continuations.runIDs) != 0 {
+		t.Fatalf("projection snapshot unexpectedly queried run-derived collections: continuations=%+v", continuations.runIDs)
 	}
 
 	summary, err := WorkspaceSummarySnapshot(context.Background(), readers, workspaceID, nil)

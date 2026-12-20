@@ -322,7 +322,7 @@ func newDrainingAdministrativeTerminationFixture(t *testing.T, retiredGeneration
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -369,7 +369,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsClassifyDrainingOnly(t *test
 	// Configure is the framework Setup boundary. Run.Start is deliberately not
 	// called: Orchestrator startup must acquire retirement/recovery facts before
 	// the regular Run command surface is live.
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	background := &startupReadyRecordingBackgroundRoutine{scheduled: make(chan struct{}, 1)}
@@ -438,7 +438,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsClassifyPendingDeliveryLease
 	runOwner := runmodule.New()
 	// Keep Run at Setup: startup classification may queue only the exact
 	// persisted terminal-delivery lease drain, never an ordinary Runtime drive.
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	background := &startupReadyRecordingBackgroundRoutine{scheduled: make(chan struct{}, 1)}
@@ -500,7 +500,7 @@ func TestWorkspaceRuntimeQuiescenceStartupSetupFactsSkipRetired(t *testing.T) {
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	background := &startupReadyRecordingBackgroundRoutine{scheduled: make(chan struct{}, 1)}
@@ -590,7 +590,7 @@ func TestWorkspaceRuntimeQuiescenceFileRestartRestoresTokenGateAndRunDraining(t 
 	firstRepositories := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	firstHub := magicevent.NewHub(32)
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(firstRepositories.Runs, firstRepositories.Steps, firstRepositories.RuntimeCheckpoints, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(firstRepositories.Runs, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -636,7 +636,7 @@ func TestWorkspaceRuntimeQuiescenceFileRestartRestoresTokenGateAndRunDraining(t 
 
 	secondHub := magicevent.NewHub(32)
 	secondRunOwner := runmodule.New()
-	if err := secondRunOwner.Configure(runOwnerTestDependencies(secondRepositories.Runs, secondRepositories.Steps, secondRepositories.RuntimeCheckpoints, secondHub)); err != nil {
+	if err := secondRunOwner.Configure(runOwnerTestDependencies(secondRepositories.Runs, secondHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := secondRunOwner.Start(); err != nil {
@@ -680,7 +680,7 @@ func newAdversarialRuntimeQuiescenceFixture(t *testing.T, fullyAcknowledged bool
 	hub := magicevent.NewHub(32)
 	runs := memoryrepo.NewRunRepository()
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -749,7 +749,7 @@ func newAdversarialNoRuntimeQuiescenceFixture(t *testing.T, suffix string, evide
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {

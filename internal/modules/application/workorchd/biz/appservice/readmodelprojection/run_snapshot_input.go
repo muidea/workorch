@@ -7,7 +7,6 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -16,15 +15,9 @@ import (
 type RunSnapshotModelInput struct {
 	Workspace             *workspacemodel.Workspace
 	Run                   *runmodel.Run
-	Steps                 []*runmodel.Step
-	ToolCalls             []*runtimeevidencemodel.ToolCall
-	Patches               []*runtimeevidencemodel.Patch
-	Validations           []*runtimeevidencemodel.ValidationResult
-	Checkpoints           []*runmodel.RuntimeCheckpoint
 	Results               []*resultmodel.Result
 	Artifacts             []*resultmodel.Artifact
 	ArtifactContinuations []*orchestratormodel.ArtifactContinuation
-	CoverageWorkItems     []*orchestratormodel.CoverageWorkItem
 	EventRecords          []*eventstreammodel.EventRecord
 	LLMUsageEventRecords  []*eventstreammodel.EventRecord
 	LLMUsageLoaded        bool

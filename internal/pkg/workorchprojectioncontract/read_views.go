@@ -29,16 +29,11 @@ type ResultReadView interface {
 }
 
 // RunReadView provides application/workorchd-only read-only detached clone
-// access to Run, Step, and RuntimeCheckpoint display queries.
+// access to Run display queries.
 type RunReadView interface {
 	GetRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (RunRecord, error)
 	ListRuns(ctx context.Context) ([]RunRecord, error)
 	ListRunsByWorkspace(ctx context.Context, workspaceID common.WorkspaceID) ([]RunRecord, error)
-	GetStep(ctx context.Context, workspaceID common.WorkspaceID, stepID common.StepID) (StepRecord, error)
-	ListStepsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]StepRecord, error)
-	ListStepSummariesByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]StepRecord, error)
-	GetRuntimeCheckpoint(ctx context.Context, workspaceID common.WorkspaceID, checkpointID common.CheckpointID) (RuntimeCheckpointRecord, error)
-	ListCheckpointsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]RuntimeCheckpointRecord, error)
 }
 
 // CatalogReadView provides application/workorchd-only read-only detached clone
@@ -79,10 +74,6 @@ type GovernanceReadView interface {
 // OrchestratorReadView provides application/workorchd-only read-only detached
 // clone access to Orchestrator evidence and validation output display queries.
 type OrchestratorReadView interface {
-	ListToolCallsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]ToolCallRecord, error)
-	ListPatchesByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]PatchRecord, error)
-	ListValidationResultsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]ValidationResultRecord, error)
-	ListCoverageWorkItemsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]runtimecontract.CoverageWorkItem, error)
 	ListArtifactContinuationsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]runtimecontract.ArtifactContinuation, error)
 	ReadRuntimeValidationOutput(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID, dispatchID, operationID, executionKey string, fence uint64, sourceReceiptHash, stageID, stream string, offset int64, maxBytes int) (RuntimeValidationOutputRecord, error)
 }

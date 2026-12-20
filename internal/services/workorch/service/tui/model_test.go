@@ -477,7 +477,7 @@ func TestModelWorkspaceContextPartialUpdateDoesNotClearExistingDisplay(t *testin
 	m.currentTask = "existing goal"
 	m.transcript = []transcriptItem{{Kind: "Goal", Text: "existing goal"}}
 	m.dodItems = []string{"existing dod"}
-	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "old.txt", State: string(common.PatchStateApplied)}}
+	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "old.txt", State: "applied"}}
 	m.llmUsage = projectioncontract.LLMUsageSummary{EntryTotal: 2, TotalTokens: 100}
 	m.activeRunID = "run-1"
 
@@ -1245,7 +1245,7 @@ func TestModelInspectCommandsRenderCurrentState(t *testing.T) {
 			Summary: "Working: shell/command go test ./...",
 		}},
 	}
-	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "main.go", State: string(common.PatchStateApplied)}}
+	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "main.go", State: "applied"}}
 	m.artifacts = []string{"result.md"}
 
 	for _, tc := range []struct {
@@ -1255,7 +1255,6 @@ func TestModelInspectCommandsRenderCurrentState(t *testing.T) {
 		{"/status", "finish task"},
 		{"/coverage", "dod one"},
 		{"/timeline", "go test ./..."},
-		{"/patches", "main.go"},
 		{"/artifacts", "result.md"},
 	} {
 		m.setInput(tc.input)
@@ -3287,7 +3286,7 @@ func TestModelWorkspaceContextHydratesFreshSnapshot(t *testing.T) {
 			Runs:           []projectioncontract.Run{{ID: "run-b", WorkspaceID: "ws-b", GoalID: "goal-b", State: string(common.RunStateCompleted)}},
 			Results:        []projectioncontract.Result{{ID: "result-b", RunID: "run-b", Summary: "fresh result", ArtifactRefs: []string{"result-artifact"}}},
 			Artifacts:      []projectioncontract.Artifact{{ID: "artifact-b", RunID: "run-b", Name: "artifact name"}},
-			Patches:        []projectioncontract.Patch{{ID: "patch-b", RunID: "run-b", TargetRef: "main.go", State: string(common.PatchStateApplied), AddedLines: 3, DeletedLines: 1, ApprovalID: "approval-b"}},
+			Patches:        []projectioncontract.Patch{{ID: "patch-b", RunID: "run-b", TargetRef: "main.go", State: "applied", AddedLines: 3, DeletedLines: 1, ApprovalID: "approval-b"}},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-b", WorkspaceID: "ws-b", GoalID: "goal-b", State: string(common.RunStateCompleted)},
 		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-b", Text: "fresh goal"},

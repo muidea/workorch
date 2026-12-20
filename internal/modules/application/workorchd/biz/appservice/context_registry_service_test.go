@@ -39,12 +39,19 @@ func TestUpdateMCPServerPreservesEnvWhenEnvOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exports: %v", err)
 	}
-	item, err := exports.Repositories.MCPServers.Get(ctx, "mcp-env-preserve")
+	snapshot, err := exports.Repositories.MCPRegistry.Load(ctx)
 	if err != nil {
-		t.Fatalf("get server: %v", err)
+		t.Fatalf("load mcp registry: %v", err)
 	}
-	if item.Env["SECRET"] != "env://MCP_SECRET" {
-		t.Fatalf("environment refs = %+v, want preserved reference", item.Env)
+	var foundEnv map[string]string
+	for _, srv := range snapshot.Servers {
+		if srv != nil && srv.ID == "mcp-env-preserve" {
+			foundEnv = srv.Env
+			break
+		}
+	}
+	if foundEnv["SECRET"] != "env://MCP_SECRET" {
+		t.Fatalf("environment refs = %+v, want preserved reference", foundEnv)
 	}
 	if err := session.Close(ctx); err != nil {
 		t.Fatalf("close session: %v", err)
@@ -84,12 +91,19 @@ func TestUpdateMCPServerAllowsExplicitEmptyEnvClear(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exports: %v", err)
 	}
-	item, err := exports.Repositories.MCPServers.Get(ctx, "mcp-env-clear")
+	snapshot, err := exports.Repositories.MCPRegistry.Load(ctx)
 	if err != nil {
-		t.Fatalf("get server: %v", err)
+		t.Fatalf("load mcp registry: %v", err)
 	}
-	if len(item.Env) != 0 {
-		t.Fatalf("env = %+v, want explicit clear", item.Env)
+	var foundEnv map[string]string
+	for _, srv := range snapshot.Servers {
+		if srv != nil && srv.ID == "mcp-env-clear" {
+			foundEnv = srv.Env
+			break
+		}
+	}
+	if len(foundEnv) != 0 {
+		t.Fatalf("env = %+v, want explicit clear", foundEnv)
 	}
 	if err := session.Close(ctx); err != nil {
 		t.Fatalf("close session: %v", err)

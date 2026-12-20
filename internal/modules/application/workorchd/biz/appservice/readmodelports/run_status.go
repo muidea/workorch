@@ -9,11 +9,9 @@ import (
 )
 
 type RunStatusReaders struct {
-	Runs        readmodelcore.RunReader
-	Steps       readmodelcore.StepReader
-	Checkpoints readmodelcore.RuntimeCheckpointReader
-	Tickets     readmodelcore.DecisionTicketReader
-	Approvals   readmodelcore.ApprovalReader
+	Runs      readmodelcore.RunReader
+	Tickets   readmodelcore.DecisionTicketReader
+	Approvals readmodelcore.ApprovalReader
 }
 
 func RunStatus(ctx context.Context, readers RunStatusReaders, runID common.RunID) (projectioncontract.RunStatus, error) {

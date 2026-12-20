@@ -5,13 +5,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func mapClosureTraces(snapshot readmodelcore.RunSnapshotState) []workorchprojectioncontract.ClosureTrace {
-	ret := make([]workorchprojectioncontract.ClosureTrace, 0)
-	for _, step := range snapshot.Steps {
-		trace, ok := closureTraceFromStep(step)
-		if ok {
-			ret = append(ret, trace)
-		}
-	}
-	return ret
+func mapClosureTraces(_ readmodelcore.RunSnapshotState) []workorchprojectioncontract.ClosureTrace {
+	return make([]workorchprojectioncontract.ClosureTrace, 0)
 }

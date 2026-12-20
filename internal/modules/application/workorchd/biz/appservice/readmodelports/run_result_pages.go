@@ -22,30 +22,6 @@ func ReadRunResultsPage(ctx context.Context, hub magicevent.Hub, query workorchp
 	return readmodelprojection.EvidenceProjection().PageResults(items, query), nil
 }
 
-func ReadRunPatchesPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.PatchPage, error) {
-	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
-	if err != nil {
-		return readmodelcore.PatchPage{}, err
-	}
-	items, err := ownerreadports.ListPatchesByRunOwnerCommand(ctx, hub, runID)
-	if err != nil {
-		return readmodelcore.PatchPage{}, err
-	}
-	return readmodelprojection.EvidenceProjection().PagePatches(items, query), nil
-}
-
-func ReadRunValidationResultsPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.ValidationResultPage, error) {
-	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
-	if err != nil {
-		return readmodelcore.ValidationResultPage{}, err
-	}
-	items, err := ownerreadports.ListValidationResultsByRunOwnerCommand(ctx, hub, runID)
-	if err != nil {
-		return readmodelcore.ValidationResultPage{}, err
-	}
-	return readmodelprojection.EvidenceProjection().PageValidationResults(items, query), nil
-}
-
 func ReadRunArtifactsPage(ctx context.Context, hub magicevent.Hub, query workorchprojectioncontract.RunResourcePageQuery) (readmodelcore.ArtifactPage, error) {
 	ctx, runID, err := runScopedContext(ctx, hub, query.WorkspaceID, query.RunID)
 	if err != nil {

@@ -60,7 +60,7 @@ func TestRuntimeOwnerStateTransactionRealOwnerCASAndRestart(t *testing.T) {
 					hub := magicevent.NewHub(16)
 					t.Cleanup(func() { hub.Terminate(ctx) })
 					module := runmodule.New()
-					if err := module.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+					if err := module.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 						t.Fatal(err)
 					}
 					if err := module.Start(); err != nil {
@@ -88,7 +88,7 @@ func TestRuntimeOwnerStateTransactionRealOwnerCASAndRestart(t *testing.T) {
 					}
 					// Reconstruct both the file repository and the actual Run owner.
 					freshModule := runmodule.New()
-					if err := freshModule.Configure(runOwnerTestDependencies(openRuns(), nil, nil, hub)); err != nil {
+					if err := freshModule.Configure(runOwnerTestDependencies(openRuns(), hub)); err != nil {
 						t.Fatal(err)
 					}
 					if err := freshModule.Start(); err != nil {

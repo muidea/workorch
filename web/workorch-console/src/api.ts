@@ -1,4 +1,4 @@
-import type { Approval, ApprovalPage, ArtifactPage, ContextBundle, Decision, DecisionPage, DoD, EventRecord, Goal, MCPCapability, MCPCapabilityMutation, MCPPrompt, MCPResource, MCPServer, MCPTool, MemoryItem, MemoryRecallTrace, PatchPage, ProviderInferenceSelection, ResultPage, Run, RunObservability, RunSnapshot, RuntimeCheckpointPage, ServiceConfiguration, ServiceStatus, Skill, Soul, StepPage, TaskDecomposition, TaskProgress, ToolCallPage, UpdateLLMConfigurationRequest, UpdateServerConfigurationRequest, UpdateWebSearchConfigurationRequest, ValidationResultPage, Workspace, WorkspaceExecutionIntentRequest, WorkspaceListProjection, WorkspaceSnapshotProjection, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
+import type { Approval, ApprovalPage, ArtifactPage, ContextBundle, Decision, DecisionPage, DoD, EventRecord, Goal, MCPCapability, MCPCapabilityMutation, MCPPrompt, MCPResource, MCPServer, MCPTool, MemoryItem, MemoryRecallTrace, ProviderInferenceSelection, ResultPage, Run, RunObservability, RunSnapshot, ServiceConfiguration, ServiceStatus, Skill, Soul, TaskDecomposition, TaskProgress, UpdateLLMConfigurationRequest, UpdateServerConfigurationRequest, UpdateWebSearchConfigurationRequest, Workspace, WorkspaceExecutionIntentRequest, WorkspaceListProjection, WorkspaceSnapshotProjection, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
 import type { DefinitionAuthoringCreate, DefinitionAuthoringInput, DefinitionAuthoringView, AuthoringDiagnostic, DefinitionAuthoringPreparationDiagnostic } from './types';
 import { parseWorkspaceExecutionAdmission } from './workspaceExecutionAdmission';
 import type { PreparationCheckRequest, PreparationOperation, StartupPreparationView } from './startupPreparation';
@@ -248,52 +248,12 @@ export const workorchApi = {
     const body = await request<{ snapshot: RunSnapshot }>(runPath(workspaceId, runId, 'snapshot'));
     return body.snapshot;
   },
-  listRunSteps: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
-    const suffix = runPageSuffix(query);
-    const body = await request<{ steps?: StepPage['steps']; page: StepPage }>(`${runPath(query.workspaceId, runId, 'steps')}${suffix}`);
-    return {
-      ...body.page,
-      steps: body.steps ?? body.page.steps ?? []
-    };
-  },
-  listRunToolCalls: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
-    const suffix = runPageSuffix(query);
-    const body = await request<{ toolCalls?: ToolCallPage['toolCalls']; page: ToolCallPage }>(`${runPath(query.workspaceId, runId, 'tool-calls')}${suffix}`);
-    return {
-      ...body.page,
-      toolCalls: body.toolCalls ?? body.page.toolCalls ?? []
-    };
-  },
-  listRunRuntimeCheckpoints: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
-    const suffix = runPageSuffix(query);
-    const body = await request<{ runtimeCheckpoints?: RuntimeCheckpointPage['runtimeCheckpoints']; page: RuntimeCheckpointPage }>(`${runPath(query.workspaceId, runId, 'runtime-checkpoints')}${suffix}`);
-    return {
-      ...body.page,
-      runtimeCheckpoints: body.runtimeCheckpoints ?? body.page.runtimeCheckpoints ?? []
-    };
-  },
   listRunResults: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
     const suffix = runPageSuffix(query);
     const body = await request<{ results?: ResultPage['results']; page: ResultPage }>(`${runPath(query.workspaceId, runId, 'results')}${suffix}`);
     return {
       ...body.page,
       results: body.results ?? body.page.results ?? []
-    };
-  },
-  listRunPatches: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
-    const suffix = runPageSuffix(query);
-    const body = await request<{ patches?: PatchPage['patches']; page: PatchPage }>(`${runPath(query.workspaceId, runId, 'patches')}${suffix}`);
-    return {
-      ...body.page,
-      patches: body.patches ?? body.page.patches ?? []
-    };
-  },
-  listRunValidationResults: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {
-    const suffix = runPageSuffix(query);
-    const body = await request<{ validationResults?: ValidationResultPage['validationResults']; page: ValidationResultPage }>(`${runPath(query.workspaceId, runId, 'validation-results')}${suffix}`);
-    return {
-      ...body.page,
-      validationResults: body.validationResults ?? body.page.validationResults ?? []
     };
   },
   listRunArtifacts: async (runId: string, query: { workspaceId: string; cursorAfterId?: string; limit?: number }) => {

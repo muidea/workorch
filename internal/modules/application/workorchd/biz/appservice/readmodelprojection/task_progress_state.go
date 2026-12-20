@@ -30,7 +30,7 @@ func stepProgressState(snapshot readmodelcore.RunSnapshotState) string {
 		return "pending"
 	}
 	for _, item := range snapshot.Steps {
-		if item.State == string(common.StepStateFailed) {
+		if item.State == "failed" {
 			return "failed"
 		}
 	}
@@ -43,17 +43,17 @@ func stepProgressState(snapshot readmodelcore.RunSnapshotState) string {
 // source: progress_validation_state.go
 
 func validationProgressState(snapshot readmodelcore.RunSnapshotState) string {
+	if hasAcceptedRunResult(snapshot) && snapshot.Run.State == string(common.RunStateCompleted) {
+		return "completed"
+	}
 	if len(snapshot.ValidationResults) == 0 {
 		if snapshot.Run.State == string(common.RunStateActive) {
 			return "running"
 		}
 		return "pending"
 	}
-	if hasAcceptedRunResult(snapshot) && snapshot.Run.State == string(common.RunStateCompleted) {
-		return "completed"
-	}
 	for _, item := range snapshot.ValidationResults {
-		if item.State == string(common.ValidationResultStateFailed) {
+		if item.State == "failed" {
 			return "failed"
 		}
 	}

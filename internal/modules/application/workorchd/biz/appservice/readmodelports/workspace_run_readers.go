@@ -62,22 +62,6 @@ func (r RunReader) ListByWorkspaceID(ctx context.Context, workspaceID common.Wor
 	return ownerreadports.ListRunsByWorkspaceOwnerCommand(ctx, r.Hub, workspaceID)
 }
 
-type StepReader struct {
-	Hub magicevent.Hub
-}
-
-func (r StepReader) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	return ownerreadports.ListStepsByRunOwnerCommand(ctx, r.Hub, runID)
-}
-
-type RuntimeCheckpointReader struct {
-	Hub magicevent.Hub
-}
-
-func (r RuntimeCheckpointReader) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.RuntimeCheckpoint, error) {
-	return ownerreadports.ListRuntimeCheckpointsByRunOwnerCommand(ctx, r.Hub, runID)
-}
-
 func (r RunReader) ListCompactByWorkspaceID(ctx context.Context, workspaceID common.WorkspaceID) ([]runmodel.RunInventoryItem, error) {
 	return ownerreadports.ListCompactRunsByWorkspaceOwnerCommand(ctx, r.Hub, workspaceID)
 }

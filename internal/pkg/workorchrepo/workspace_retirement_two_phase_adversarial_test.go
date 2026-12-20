@@ -8,7 +8,6 @@ import (
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/repository"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -90,16 +89,6 @@ func TestWorkspaceScopedFileRetirementStaleTokenCannotWinAcrossRepositorySets(t 
 		if _, err := third.Runs.FinalizeWorkspaceRetirement(ctx, freshToken); err != nil {
 			t.Fatalf("iteration %d fresh finalize: %v", iteration, err)
 		}
-	}
-}
-
-func TestWorkspaceScopedFileRunOwnerBundleRejectsMixedStores(t *testing.T) {
-	first := NewWorkspaceScopedFileRepositorySet(t.TempDir())
-	second := NewWorkspaceScopedFileRepositorySet(t.TempDir())
-	if mixed, err := repository.NewRunOwnerRepositories(
-		first.RunOwner.Runs(), second.RunOwner.Steps(), first.RunOwner.Checkpoints(),
-	); !errors.Is(err, common.ErrConflict) || mixed.Present() {
-		t.Fatalf("mixed file-store Run-owner bundle=%+v err=%v, want empty conflict", mixed, err)
 	}
 }
 

@@ -16,7 +16,7 @@ func projectStepView(item projectioncontract.StepView) projectioncontract.StepVi
 		Kind:          kind,
 		State:         item.State,
 		Output:        projectStepOutput(kind, item.Output),
-		ContractAudit: cloneStepViewMap(projectStepContractAudit(item.Input, item.Output, item.ContractAudit)),
+		ContractAudit: cloneReadModelMap(projectStepContractAudit(item.Input, item.Output, item.ContractAudit)),
 	}
 }
 

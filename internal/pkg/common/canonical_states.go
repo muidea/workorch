@@ -23,25 +23,6 @@ func CanonicalRunState(state RunState) RunState {
 	}
 }
 
-func CanonicalStepState(state StepState) StepState {
-	switch state {
-	case StepStateExecuting:
-		return StepStateExecuting
-	case StepStateSucceeded:
-		return StepStateSucceeded
-	case StepStatePending:
-		return StepStatePending
-	case StepStateFailed:
-		return StepStateFailed
-	case StepStateSkipped:
-		return StepStateSkipped
-	case StepStateCancelled:
-		return StepStateCancelled
-	default:
-		return state
-	}
-}
-
 func CanonicalWorkspaceOwnerState(state WorkspaceState) WorkspaceState {
 	switch state {
 	case WorkspaceStateBlockedOnApproval:
@@ -93,53 +74,6 @@ func CanonicalResultState(state ResultState) ResultState {
 		return ResultStateRejected
 	case ResultStateSuperseded:
 		return ResultStateSuperseded
-	default:
-		return state
-	}
-}
-
-func CanonicalToolCallState(state ToolCallState) ToolCallState {
-	switch state {
-	case ToolCallStatePending:
-		return ToolCallStatePending
-	case ToolCallStateRunning:
-		return ToolCallStateRunning
-	case ToolCallStateCompleted:
-		return ToolCallStateCompleted
-	case ToolCallStateFailed:
-		return ToolCallStateFailed
-	default:
-		return state
-	}
-}
-
-func CanonicalPatchState(state PatchState) PatchState {
-	switch state {
-	case PatchStateCreated:
-		return PatchStateCreated
-	case PatchStatePreviewed:
-		return PatchStatePreviewed
-	case PatchStateApplied:
-		return PatchStateApplied
-	case PatchStateFailed:
-		return PatchStateFailed
-	case PatchStateReverted:
-		return PatchStateReverted
-	default:
-		return state
-	}
-}
-
-func CanonicalValidationResultState(state ValidationResultState) ValidationResultState {
-	switch state {
-	case ValidationResultStatePassed:
-		return ValidationResultStatePassed
-	case ValidationResultStateFailed:
-		return ValidationResultStateFailed
-	case ValidationResultStateInconclusive:
-		return ValidationResultStateInconclusive
-	case ValidationResultStateWarning:
-		return ValidationResultStateWarning
 	default:
 		return state
 	}

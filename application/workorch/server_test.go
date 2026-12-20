@@ -571,7 +571,6 @@ func seedBlockedApprovalRunForProcess(t *testing.T, dataRoot string, workspaceID
 	ctx := context.Background()
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	runRepo := runScopedRepos.Runs
-	stepRepo := runScopedRepos.Steps
 	approvalRepo := runScopedRepos.Approvals
 
 	if err := createOrUpdateRunForProcess(ctx, runRepo, &runmodel.Run{
@@ -582,15 +581,6 @@ func seedBlockedApprovalRunForProcess(t *testing.T, dataRoot string, workspaceID
 		InitialStepKind:    llmcommon.StepKindWorkspaceExecution,
 	}); err != nil {
 		t.Fatalf("seed approval run: %v", err)
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   llmcommon.StepKindWorkspaceExecution,
-		State:  common.StepStateSucceeded,
-		Output: mustWorkorchStepPayload(t, map[string]any{"stage": "blocked_on_approval"}),
-	}); err != nil {
-		t.Fatalf("seed approval step: %v", err)
 	}
 	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
@@ -702,9 +692,6 @@ func assertRunSnapshot(t *testing.T, endpoint string, runID string, workspaceID 
 	if expectedState != "" && body.Snapshot.Run.State != expectedState {
 		t.Fatalf("snapshot run = %+v, want state %s", body.Snapshot.Run, expectedState)
 	}
-	if len(body.Snapshot.Steps) == 0 {
-		t.Fatalf("snapshot = %+v, want steps", body.Snapshot)
-	}
 	if requireObserved && len(body.Snapshot.Observed) == 0 {
 		t.Fatalf("snapshot = %+v, want observed items", body.Snapshot)
 	}
@@ -728,9 +715,6 @@ func assertRunStatusAvailable(t *testing.T, endpoint string, runID string, expec
 	}
 	if body.Status.ID != runID || body.Status.State != expectedState {
 		t.Fatalf("status = %+v, want %s/%s", body.Status, runID, expectedState)
-	}
-	if body.Status.StepCount == 0 || body.Status.CurrentStepID == "" || body.Status.CurrentStepState == "" {
-		t.Fatalf("status = %+v, want populated step summary", body.Status)
 	}
 	return body
 }

@@ -50,7 +50,7 @@ func TestReplacementTerminationDeferredToActiveDrivePreservesAttemptBudgetAndAdv
 	t.Cleanup(func() { observer.Unsubscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination) })
 
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,7 +91,7 @@ func TestReplacementTerminationDeferredToActiveDrivePreservesAttemptBudgetAndAdv
 	// Re-configure with a live BackgroundRoutine before 3rd-ACK arrives so
 	// reduceTerminalDelivery + applyLifecycleLocked immediately wakes successor materialization.
 	ownerWithBG := New()
-	if err := ownerWithBG.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+	if err := ownerWithBG.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 		t.Fatal(err)
 	}
 	if err := ownerWithBG.Start(); err != nil {
@@ -246,7 +246,7 @@ func TestReplacementAlreadyTerminalPredecessorWithExhaustedAdministrativeTermina
 		t.Cleanup(func() { background.Shutdown(ctx) })
 
 		owner := New()
-		if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+		if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 			t.Fatal(err)
 		}
 		if err := owner.Start(); err != nil {
@@ -266,7 +266,7 @@ func TestReplacementAlreadyTerminalPredecessorWithExhaustedAdministrativeTermina
 		hub := magicevent.NewHub(16)
 		t.Cleanup(func() { hub.Terminate(ctx) })
 		owner := New()
-		if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+		if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 			t.Fatal(err)
 		}
 
@@ -294,7 +294,7 @@ func TestReplacementAlreadyTerminalPredecessorWithExhaustedAdministrativeTermina
 		t.Cleanup(func() { background.Shutdown(ctx) })
 
 		owner := New()
-		if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+		if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 			t.Fatal(err)
 		}
 		if err := owner.Start(); err != nil {
@@ -333,7 +333,7 @@ func TestReplacementAlreadyTerminalPredecessorWithExhaustedAdministrativeTermina
 		t.Cleanup(func() { observer.Unsubscribe(orchestratorevents.TopicOrchestratorRequestRuntimeTermination) })
 
 		owner := New()
-		if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+		if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 			t.Fatal(err)
 		}
 		command := runReplacementCrashCommand(t, wsID)

@@ -10,32 +10,14 @@ import (
 )
 
 type runStatusRelatedModels struct {
-	steps       []*runmodel.Step
-	checkpoints []*runmodel.RuntimeCheckpoint
-	decisions   []*governancemodel.Ticket
-	approvals   []*governancemodel.Approval
+	decisions []*governancemodel.Ticket
+	approvals []*governancemodel.Approval
 }
 
 func loadRunStatusRelatedModels(ctx context.Context, readers RunStatusReaders, run *runmodel.Run) (runStatusRelatedModels, error) {
 	var related runStatusRelatedModels
 	ctx = common.ContextWithRuntimeWorkspaceID(ctx, run.WorkspaceID)
 	err := readmodelcore.RunTasks(
-		func() error {
-			if readers.Steps == nil {
-				return nil
-			}
-			var err error
-			related.steps, err = readers.Steps.ListByRun(ctx, run.ID)
-			return err
-		},
-		func() error {
-			if readers.Checkpoints == nil {
-				return nil
-			}
-			var err error
-			related.checkpoints, err = readers.Checkpoints.ListByRun(ctx, run.ID)
-			return err
-		},
 		func() error {
 			if readers.Tickets == nil {
 				return nil

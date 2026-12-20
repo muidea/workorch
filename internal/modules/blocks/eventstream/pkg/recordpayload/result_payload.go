@@ -39,7 +39,7 @@ type PatchPayloadData struct {
 	PatchType    string
 	TargetRef    string
 	Summary      string
-	State        common.PatchState
+	State        string
 	AddedLines   int
 	DeletedLines int
 	ContentHash  string
@@ -101,7 +101,7 @@ func (data ArtifactPayloadData) EventPayload() workorcheventpayload.Payload {
 
 func (data PatchPayloadData) EventPayload() workorcheventpayload.Payload {
 	fields := []workorcheventpayload.Field{
-		workorcheventpayload.StringField(PayloadKeyState, string(data.State)),
+		workorcheventpayload.StringField(PayloadKeyState, data.State),
 		workorcheventpayload.StringField(PayloadKeyPatchType, data.PatchType),
 		workorcheventpayload.StringField(PayloadKeyTargetRef, data.TargetRef),
 		workorcheventpayload.IntField(PayloadKeyAddedLines, int64(data.AddedLines)),

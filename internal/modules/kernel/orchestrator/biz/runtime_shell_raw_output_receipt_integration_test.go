@@ -39,7 +39,7 @@ func TestRuntimeShellRawOutputQueryPairsPersistedReceiptAuthority(t *testing.T) 
 	startRun := func() *runmodule.Module {
 		t.Helper()
 		owner := runmodule.New()
-		if err := owner.Configure(runOwnerTestDependencies(filerepository.NewRunRepository(runPath), nil, nil, hub)); err != nil {
+		if err := owner.Configure(runOwnerTestDependencies(filerepository.NewRunRepository(runPath), hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := owner.Start(); err != nil {

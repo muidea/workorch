@@ -8,18 +8,6 @@ type ResultPage struct {
 	projectioncontract.CursorPage
 }
 
-type PatchPage struct {
-	RunID   string                     `json:"runId"`
-	Patches []projectioncontract.Patch `json:"patches,omitempty"`
-	projectioncontract.CursorPage
-}
-
-type ValidationResultPage struct {
-	RunID             string                                `json:"runId"`
-	ValidationResults []projectioncontract.ValidationResult `json:"validationResults,omitempty"`
-	projectioncontract.CursorPage
-}
-
 type ArtifactPage struct {
 	RunID     string                        `json:"runId"`
 	Artifacts []projectioncontract.Artifact `json:"artifacts,omitempty"`

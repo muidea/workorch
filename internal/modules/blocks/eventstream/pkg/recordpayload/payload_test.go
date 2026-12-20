@@ -79,7 +79,7 @@ func TestTypedPatchAndGovernancePayloadDecodersRoundTrip(t *testing.T) {
 		ToolCallID:   "run-1/step-1/tool-call",
 		PatchType:    "unified_diff",
 		TargetRef:    "main.go",
-		State:        common.PatchStateApplied,
+		State:        "applied",
 		AddedLines:   2,
 		DeletedLines: 1,
 		DiffHash:     "diff-sha",
@@ -246,7 +246,7 @@ func decodePatchEventPayload(payload workorcheventpayload.Payload) (PatchPayload
 	deletedLines, _ := payload.Int64(PayloadKeyDeletedLines)
 	return PatchPayloadData{
 		PatchID: common.PatchID(patchID), StepID: common.StepID(stepID), ToolCallID: common.ToolCallID(toolCallID),
-		PatchType: patchType, TargetRef: targetRef, State: common.PatchState(state), AddedLines: int(addedLines),
+		PatchType: patchType, TargetRef: targetRef, State: state, AddedLines: int(addedLines),
 		DeletedLines: int(deletedLines), DiffHash: diffHash, ApprovalID: common.ApprovalID(approvalID), Risk: risk,
 	}, true
 }

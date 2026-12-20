@@ -184,11 +184,11 @@ func taskLifecycleMetadataFromStep(step projectioncontract.StepView) taskLifecyc
 
 func sourceOutputStateFromStep(step projectioncontract.StepView) string {
 	switch strings.TrimSpace(step.State) {
-	case string(common.StepStateSucceeded):
+	case "succeeded":
 		return "accepted"
-	case string(common.StepStateFailed):
+	case "failed":
 		return "rejected"
-	case string(common.StepStateExecuting):
+	case "executing":
 		return "running"
 	default:
 		return "proposed"
@@ -352,11 +352,11 @@ func taskRetryPlanFromStep(snapshot readmodelcore.RunSnapshotState, step project
 		meta.blockingTicketID = ticketID
 	}
 	state := "retrying"
-	if meta.blockingTicketID != "" || snapshot.Run.BlockingTicketID != "" && step.State == string(common.StepStateFailed) {
+	if meta.blockingTicketID != "" || snapshot.Run.BlockingTicketID != "" && step.State == "failed" {
 		state = "blocked_on_decision"
-	} else if step.State == string(common.StepStateFailed) {
+	} else if step.State == "failed" {
 		state = "retry_exhausted"
-	} else if step.State == string(common.StepStateSucceeded) {
+	} else if step.State == "succeeded" {
 		state = "retry_completed"
 	}
 	plan := projectioncontract.TaskPlan{

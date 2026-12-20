@@ -406,7 +406,7 @@ func TestScheduledRuntimeDrivePanicPersistsSingleOwnerSuccessorAndRestartMountsO
 				t.Fatal(err)
 			}
 			runOwner := runmodule.New()
-			if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := runOwner.Start(); err != nil {
@@ -794,7 +794,7 @@ func TestRuntimeDefinitionClarificationPersistsExactLifecycleFenceAndBlocksRun(t
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1079,7 +1079,7 @@ func TestRuntimeDefinitionClarificationLifecycleHandoffCASAndFreshReload(t *test
 			firstHub := magicevent.NewHub(16)
 			wrappedRuns := tc.wrap(baseRuns)
 			firstRunOwner := runmodule.New()
-			if err := firstRunOwner.Configure(runOwnerTestDependencies(wrappedRuns, nil, nil, firstHub)); err != nil {
+			if err := firstRunOwner.Configure(runOwnerTestDependencies(wrappedRuns, firstHub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := firstRunOwner.Start(); err != nil {
@@ -1113,7 +1113,7 @@ func TestRuntimeDefinitionClarificationLifecycleHandoffCASAndFreshReload(t *test
 			restartedHub := magicevent.NewHub(16)
 			t.Cleanup(func() { restartedHub.Terminate(ctx) })
 			restartedRunOwner := runmodule.New()
-			if err := restartedRunOwner.Configure(runOwnerTestDependencies(baseRuns, nil, nil, restartedHub)); err != nil {
+			if err := restartedRunOwner.Configure(runOwnerTestDependencies(baseRuns, restartedHub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := restartedRunOwner.Start(); err != nil {
@@ -1147,7 +1147,7 @@ func TestRuntimeStartupRecoveryRedrivesPersistedDefinitionClarificationHandoff(t
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -2852,7 +2852,7 @@ func TestRuntimeGovernanceContinuationSuccessHandoffRetainsDurableSingleSuccesso
 	baseRuns := memory.NewRunRepository()
 	hub := magicevent.NewHub(32)
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3181,7 +3181,7 @@ func TestRuntimeGovernanceContinuationHistoricalDuplicateDoesNotReplayAcrossLate
 	baseRuns := memory.NewRunRepository()
 	hub := magicevent.NewHub(32)
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3247,7 +3247,7 @@ func TestRuntimeGovernanceFailureUsesAtomicTerminalSuccessorAcrossPartialAckAndR
 	baseRuns := memory.NewRunRepository()
 	hub := magicevent.NewHub(32)
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(baseRuns, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -3504,7 +3504,7 @@ func TestRuntimeStartupRecoveryDeliversPersistedGovernanceContinuationToBlockedR
 		t.Fatal(err)
 	}
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(guardedRuns, nil, nil, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(guardedRuns, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -3592,7 +3592,7 @@ func TestRuntimeStartupRecoveryDeliversPersistedGovernanceContinuationToBlockedR
 	cutHub := magicevent.NewHub(16)
 	cutDriveGuard := &failFirstRuntimeDriveReadAfterContinuationRepository{RunRepository: cutRuns, resolutionID: resolution.ResolutionID}
 	cutRunOwner := runmodule.New()
-	if err := cutRunOwner.Configure(runOwnerTestDependencies(cutDriveGuard, nil, nil, cutHub)); err != nil {
+	if err := cutRunOwner.Configure(runOwnerTestDependencies(cutDriveGuard, cutHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := cutRunOwner.Start(); err != nil {
@@ -3672,7 +3672,7 @@ func TestRuntimeStartupRecoveryDeliversPersistedGovernanceContinuationToBlockedR
 	t.Cleanup(func() { restartedHub.Terminate(ctx) })
 	restartedDriveGuard := &failFirstRuntimeDriveReadAfterContinuationRepository{RunRepository: baseRuns, resolutionID: resolution.ResolutionID}
 	restartedRunOwner := runmodule.New()
-	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedDriveGuard, nil, nil, restartedHub)); err != nil {
+	if err := restartedRunOwner.Configure(runOwnerTestDependencies(restartedDriveGuard, restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedRunOwner.Start(); err != nil {

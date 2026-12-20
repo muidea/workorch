@@ -620,7 +620,7 @@ func %s(t *testing.T) {
 		runRepository = interruptedRun
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runRepository, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runRepository, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {

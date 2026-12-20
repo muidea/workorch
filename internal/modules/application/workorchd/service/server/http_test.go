@@ -47,7 +47,6 @@ import (
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/eventcontract"
@@ -1717,7 +1716,7 @@ func TestEventStreamReplaysPersistedRecordsAfterLastEventID(t *testing.T) {
 			StepID:      "run-persist/step-1",
 			Revision:    12,
 			Payload: mustServerEventPayload(t, map[string]any{
-				recordpayload.PayloadKeyState: string(common.StepStateSucceeded),
+				recordpayload.PayloadKeyState: "succeeded",
 			}),
 		}}, nil
 	}
@@ -1744,7 +1743,7 @@ func TestEventStreamReplaysPersistedRecordsAfterLastEventID(t *testing.T) {
 	if id != "evt-persisted-step" || replayed.Topic != "/step/state/changed" || replayed.StepID != "run-persist/step-1" {
 		t.Fatalf("replayed id=%q envelope=%+v, want persisted step state event", id, replayed)
 	}
-	if replayed.Payload[recordpayload.PayloadKeyState] != string(common.StepStateSucceeded) {
+	if replayed.Payload[recordpayload.PayloadKeyState] != "succeeded" {
 		t.Fatalf("payload = %+v, want completed state", replayed.Payload)
 	}
 }
@@ -2247,54 +2246,6 @@ func TestArtifactContentEndpointReturnsResultOwnerContent(t *testing.T) {
 	}
 }
 
-func TestRuntimePayloadEndpointReturnsRunOwnerStepPayload(t *testing.T) {
-	dataRoot := t.TempDir()
-	workspaceID := common.WorkspaceID("ws-http-raw")
-	runID := common.RunID("run-http-raw")
-	stepID := common.StepID("run-http-raw/step-1")
-	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), workspaceID)
-	session := newOwnerRuntimeSession(t, "file", dataRoot)
-	exports, err := testSessionExports(session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "http raw", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatal(err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
-		t.Fatal(err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: stepID, RunID: runID, Kind: "test", State: common.StepStateSucceeded, Input: workorcheventpayload.New(workorcheventpayload.StringField("model", "test"))}); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	handler := newTestMux(t, Config{Backend: "file", DataRoot: dataRoot})
-	stepToken := base64.RawURLEncoding.EncodeToString([]byte(stepID))
-	ref := "workorch://workspaces/" + string(workspaceID) + "/runs/" + string(runID) + "/steps/" + stepToken + "/input.json"
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/workorch/runtime/payloads?ref="+url.QueryEscape(ref), nil)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200, body=%s", rec.Code, rec.Body.String())
-	}
-	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
-		t.Fatalf("content-type = %q, want application/json", got)
-	}
-	if got := rec.Header().Get("X-Workorch-Raw-Ref"); got != ref {
-		t.Fatalf("raw ref header = %q, want %q", got, ref)
-	}
-	if got := rec.Header().Get("X-Workorch-Content-SHA256"); len(got) != 64 {
-		t.Fatalf("runtime content hash = %q, want sha256", got)
-	}
-	if rec.Body.String() != `{"model":"test"}` {
-		t.Fatalf("body = %q, want typed step input payload", rec.Body.String())
-	}
-}
-
 func TestRuntimePayloadEndpointRejectsUnownedLLMRawRef(t *testing.T) {
 	handler := newTestMux(t, Config{Backend: "file", DataRoot: t.TempDir()})
 	llmToken := base64.RawURLEncoding.EncodeToString([]byte("run-http-raw/llm-1"))
@@ -2735,12 +2686,6 @@ func TestRunSnapshotEndpointReturnsPersistedRunSnapshot(t *testing.T) {
 	if body.Snapshot.Run.ID != runID || body.Snapshot.Run.State != "blocked_on_decision" {
 		t.Fatalf("run = %+v, want blocked decision run", body.Snapshot.Run)
 	}
-	if body.Snapshot.Step == nil || body.Snapshot.Step.ID == "" {
-		t.Fatalf("step = %+v, want current step", body.Snapshot.Step)
-	}
-	if len(body.Snapshot.Steps) == 0 {
-		t.Fatalf("steps = %+v, want non-empty", body.Snapshot.Steps)
-	}
 	if len(body.Snapshot.Decisions) != 1 || body.Snapshot.Decisions[0].ID != started.BlockingTicketID {
 		t.Fatalf("decisions = %+v, want decision %s", body.Snapshot.Decisions, started.BlockingTicketID)
 	}
@@ -2816,8 +2761,6 @@ func TestRunSnapshotEndpointReturnsExecutionEvidence(t *testing.T) {
 	ctx := context.Background()
 	workspaceID := common.WorkspaceID("ws-run-evidence-http")
 	runID := common.RunID("run-evidence-http")
-	stepID := common.StepID("run-evidence-http/step-1")
-	toolCallID := common.ToolCallID("tool-call-evidence-http")
 
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	if err := runScopedRepos.Workspaces.Create(ctx, &workspacemodel.Workspace{
@@ -2834,56 +2777,6 @@ func TestRunSnapshotEndpointReturnsExecutionEvidence(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
-	if err := runScopedRepos.Steps.Create(ctx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "validation",
-		State: common.StepStateSucceeded,
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := runScopedRepos.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          toolCallID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolName:    "shell",
-		State:       common.ToolCallStateCompleted,
-		Output:      mustServerGovernancePayload(t, map[string]any{"exitCode": 0}),
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := runScopedRepos.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-evidence-http"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolCallID:  toolCallID,
-		PatchType:   "unified_diff",
-		State:       common.PatchStateApplied,
-	}); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := runScopedRepos.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:             common.ValidationResultID("validation-evidence-http"),
-		WorkspaceID:    workspaceID,
-		RunID:          runID,
-		StepID:         stepID,
-		ValidationKind: "go_test",
-		State:          common.ValidationResultStatePassed,
-	}); err != nil {
-		t.Fatalf("create validation result: %v", err)
-	}
-	if err := runScopedRepos.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:               common.CheckpointID("checkpoint-evidence-http"),
-		WorkspaceID:      workspaceID,
-		RunID:            runID,
-		CheckpointType:   common.CheckpointTypeRunState,
-		CurrentStepID:    stepID,
-		RunStateSnapshot: common.RunStateCompleted,
-	}); err != nil {
-		t.Fatalf("create runtime checkpoint: %v", err)
-	}
 
 	handler := newTestMux(t, Config{Backend: "file", DataRoot: dataRoot})
 	snapshotReq := httptest.NewRequest(http.MethodGet, "/api/v1/workorch/workspaces/"+string(workspaceID)+"/runs/"+string(runID)+"/snapshot", nil)
@@ -2897,17 +2790,8 @@ func TestRunSnapshotEndpointReturnsExecutionEvidence(t *testing.T) {
 	if err := json.Unmarshal(snapshotRec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("unmarshal run snapshot: %v", err)
 	}
-	if len(body.Snapshot.ToolCalls) != 1 || body.Snapshot.ToolCalls[0].ID != string(toolCallID) {
-		t.Fatalf("toolCalls = %+v, want %s", body.Snapshot.ToolCalls, toolCallID)
-	}
-	if len(body.Snapshot.Patches) != 1 || body.Snapshot.Patches[0].ToolCallID != string(toolCallID) {
-		t.Fatalf("patches = %+v, want tool call ref %s", body.Snapshot.Patches, toolCallID)
-	}
-	if len(body.Snapshot.ValidationResults) != 1 || body.Snapshot.ValidationResults[0].State != "passed" {
-		t.Fatalf("validationResults = %+v, want passed", body.Snapshot.ValidationResults)
-	}
-	if len(body.Snapshot.RuntimeCheckpoints) != 1 || body.Snapshot.RuntimeCheckpoints[0].RunStateSnapshot != "completed" {
-		t.Fatalf("runtimeCheckpoints = %+v, want completed checkpoint", body.Snapshot.RuntimeCheckpoints)
+	if body.Snapshot.Run.ID != string(runID) || body.Snapshot.Run.State != "completed" {
+		t.Fatalf("snapshot run = %+v, want completed %s", body.Snapshot.Run, runID)
 	}
 }
 
@@ -2931,9 +2815,6 @@ func TestRunStatusEndpointReturnsPersistedRunStatus(t *testing.T) {
 	}
 	if body.Status.ID != runID || body.Status.WorkspaceID != workspace.ID || body.Status.State != "blocked_on_approval" {
 		t.Fatalf("status = %+v, want blocked approval status", body.Status)
-	}
-	if body.Status.StepCount == 0 || body.Status.CurrentStepID == "" || body.Status.CurrentStepState == "" {
-		t.Fatalf("status = %+v, want populated step summary", body.Status)
 	}
 	if body.Status.ApprovalCount != 1 || body.Status.BlockingApprovalID != started.BlockingApprovalID {
 		t.Fatalf("status = %+v, want approval count 1 and blocking approval %s", body.Status, started.BlockingApprovalID)
@@ -5190,7 +5071,6 @@ func seedBlockedDecisionRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 	ctx := context.Background()
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	runRepo := runScopedRepos.Runs
-	stepRepo := runScopedRepos.Steps
 	ticketRepo := runScopedRepos.Tickets
 	if existing, err := runRepo.Get(ctx, common.RunID(runID)); err == nil {
 		existing.State = common.RunStateBlockedOnDecision
@@ -5208,15 +5088,6 @@ func seedBlockedDecisionRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 		}); err != nil {
 			t.Fatalf("create run: %v", err)
 		}
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   llmcommon.StepKindWorkspaceExecution,
-		State:  common.StepStateSucceeded,
-		Output: mustServerEventPayload(t, map[string]any{"stage": "blocked_on_decision"}),
-	}); err != nil {
-		t.Fatalf("create decision step: %v", err)
 	}
 	if err := ticketRepo.Create(ctx, &governancemodel.Ticket{
 		ID:           ticketID,
@@ -5256,7 +5127,6 @@ func seedBlockedDecisionRunWithTicketInWorkspaceForHTTP(t *testing.T, dataRoot s
 	ctx := context.Background()
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	runRepo := runScopedRepos.Runs
-	stepRepo := runScopedRepos.Steps
 	ticketRepo := runScopedRepos.Tickets
 	item, err := runRepo.Get(ctx, common.RunID(runID))
 	if err != nil {
@@ -5267,15 +5137,6 @@ func seedBlockedDecisionRunWithTicketInWorkspaceForHTTP(t *testing.T, dataRoot s
 	item.BlockingApprovalID = ""
 	if err := runRepo.Update(ctx, item); err != nil {
 		t.Fatalf("update decision run: %v", err)
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   llmcommon.StepKindWorkspaceExecution,
-		State:  common.StepStateSucceeded,
-		Output: mustServerEventPayload(t, map[string]any{"stage": "blocked_on_decision"}),
-	}); err != nil {
-		t.Fatalf("create decision step: %v", err)
 	}
 	if err := ticketRepo.Create(ctx, &governancemodel.Ticket{
 		ID:           common.TicketID(ticketID),
@@ -5311,7 +5172,6 @@ func seedBlockedApprovalRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 	ctx := context.Background()
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	runRepo := runScopedRepos.Runs
-	stepRepo := runScopedRepos.Steps
 	approvalRepo := runScopedRepos.Approvals
 	if existing, err := runRepo.Get(ctx, common.RunID(runID)); err == nil {
 		existing.State = common.RunStateBlockedOnApproval
@@ -5329,15 +5189,6 @@ func seedBlockedApprovalRunInWorkspaceForHTTP(t *testing.T, dataRoot string, wor
 		}); err != nil {
 			t.Fatalf("create run: %v", err)
 		}
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   llmcommon.StepKindWorkspaceExecution,
-		State:  common.StepStateSucceeded,
-		Output: mustServerEventPayload(t, map[string]any{"stage": "blocked_on_approval"}),
-	}); err != nil {
-		t.Fatalf("create approval step: %v", err)
 	}
 	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          approvalID,
@@ -5374,7 +5225,6 @@ func seedBlockedApprovalRunWithApprovalInWorkspaceForHTTP(t *testing.T, dataRoot
 	ctx := context.Background()
 	runScopedRepos := workorchrepo.NewWorkspaceScopedFileRepositorySet(dataRoot)
 	runRepo := runScopedRepos.Runs
-	stepRepo := runScopedRepos.Steps
 	approvalRepo := runScopedRepos.Approvals
 	item, err := runRepo.Get(ctx, common.RunID(runID))
 	if err != nil {
@@ -5385,15 +5235,6 @@ func seedBlockedApprovalRunWithApprovalInWorkspaceForHTTP(t *testing.T, dataRoot
 	item.BlockingTicketID = ""
 	if err := runRepo.Update(ctx, item); err != nil {
 		t.Fatalf("update approval run: %v", err)
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  common.RunID(runID),
-		Kind:   llmcommon.StepKindWorkspaceExecution,
-		State:  common.StepStateSucceeded,
-		Output: mustServerEventPayload(t, map[string]any{"stage": "blocked_on_approval"}),
-	}); err != nil {
-		t.Fatalf("create approval step: %v", err)
 	}
 	if err := approvalRepo.Create(ctx, &governancemodel.Approval{
 		ID:          common.ApprovalID(approvalID),

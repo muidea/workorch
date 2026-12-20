@@ -74,7 +74,7 @@ func TestRunLifecyclePartialSubscriptionsRemainReachableAndReleaseInReverse(t *t
 		t.Run(string(rune('A'+failAt-1)), func(t *testing.T) {
 			hub := &runLifecycleHub{Hub: newRunModuleTestHub(t), failSubscribe: failAt}
 			module := New()
-			err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, hub, nil))
+			err := module.Configure(runTestDependencies(memory.NewRunRepository(), hub, nil))
 			if err == nil {
 				err = module.Start()
 			}
@@ -84,7 +84,7 @@ func TestRunLifecyclePartialSubscriptionsRemainReachableAndReleaseInReverse(t *t
 			if module.bizPtr == nil {
 				t.Fatal("partial owner was discarded")
 			}
-			if err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+			if err := module.Configure(runTestDependencies(memory.NewRunRepository(), hub, nil)); !errors.Is(err, common.ErrConflict) {
 				t.Fatalf("overwrote partial owner: %v", err)
 			}
 			if err := module.Stop(context.Background()); err != nil {
@@ -108,7 +108,7 @@ func TestRunLifecyclePartialSubscriptionsRemainReachableAndReleaseInReverse(t *t
 func TestRunLifecycleFailedUnsubscribeKeepsOwnerAndResumesLedger(t *testing.T) {
 	hub := &runLifecycleHub{Hub: newRunModuleTestHub(t), failUnsubscribe: 3}
 	module := New()
-	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -153,7 +153,7 @@ func TestRunLifecycleUnknownSubscriptionPanicPreservedWithoutLockedCleanup(t *te
 	sentinel := &struct{ name string }{"unknown panic"}
 	hub := &runLifecycleHub{Hub: newRunModuleTestHub(t), failUnsubscribe: 1, panicValue: sentinel}
 	module := New()
-	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	func() {
@@ -191,7 +191,7 @@ func TestRunLifecycleBeginShutdownKeepsReadinessAndAcceptedCASUntilRealHandlerEx
 	defer release()
 	hub := newRunModuleTestHub(t)
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {

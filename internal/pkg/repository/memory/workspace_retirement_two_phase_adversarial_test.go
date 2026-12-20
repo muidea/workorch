@@ -9,7 +9,6 @@ import (
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
-	"github.com/muidea/workorch/internal/pkg/repository"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -121,25 +120,6 @@ func TestMemoryWorkspaceRetirementTokenIsScopedWithDuplicateRunID(t *testing.T) 
 	advanceMemoryTwoPhaseRuntime(rightUpdate)
 	if err := runs.CompareAndSwapRuntimeState(rightCtx, rightUpdate, right.Revision, right.RuntimeState.StateRevision); err != nil {
 		t.Fatalf("right Workspace CAS was affected by left retirement: %v", err)
-	}
-}
-
-func TestMemoryRunOwnerBundleRejectsMixedRepositorySets(t *testing.T) {
-	first := NewRunOwnerRepositorySet()
-	second := NewRunOwnerRepositorySet()
-	for name, build := range map[string]func() (repository.RunOwnerRepositories, error){
-		"foreign steps": func() (repository.RunOwnerRepositories, error) {
-			return repository.NewRunOwnerRepositories(first.Runs(), second.Steps(), first.Checkpoints())
-		},
-		"foreign checkpoints": func() (repository.RunOwnerRepositories, error) {
-			return repository.NewRunOwnerRepositories(first.Runs(), first.Steps(), second.Checkpoints())
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if mixed, err := build(); !errors.Is(err, common.ErrConflict) || mixed.Present() {
-				t.Fatalf("mixed Run-owner bundle = %+v err=%v, want empty conflict", mixed, err)
-			}
-		})
 	}
 }
 

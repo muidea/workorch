@@ -12,15 +12,9 @@ import (
 type RunSnapshotReaders struct {
 	Workspaces            readmodelcore.WorkspaceReader
 	Runs                  readmodelcore.RunReader
-	Steps                 readmodelcore.StepReader
-	ToolCalls             readmodelcore.ToolCallReader
-	Patches               readmodelcore.PatchReader
-	Validations           readmodelcore.ValidationResultReader
-	Checkpoints           readmodelcore.RuntimeCheckpointReader
 	Results               readmodelcore.ResultReader
 	Artifacts             readmodelcore.ArtifactReader
 	ArtifactContinuations readmodelcore.ArtifactContinuationReader
-	CoverageWorkItems     readmodelcore.CoverageWorkItemReader
 	EventRecords          readmodelcore.EventRecordReader
 	MemoryRecalls         readmodelcore.MemoryRecallTraceReader
 	Tickets               readmodelcore.DecisionTicketReader

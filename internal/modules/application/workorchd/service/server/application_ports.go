@@ -53,12 +53,7 @@ type DefinitionPorts struct {
 type RunPorts struct {
 	ReadRun                   ReadRunInstanceFunc
 	ReadRunSnapshot           ReadRunSnapshotFunc
-	ListRunSteps              ListRunStepsFunc
-	ListRunToolCalls          ListRunToolCallsFunc
-	ListRunRuntimeCheckpoints ListRunRuntimeCheckpointsFunc
 	ListRunResults            ListRunResultsFunc
-	ListRunPatches            ListRunPatchesFunc
-	ListRunValidationResults  ListRunValidationResultsFunc
 	ListRunArtifacts          ListRunArtifactsFunc
 	ReadRunStatus             ReadRunStatusFunc
 	ReadRunObservability      ReadRunObservabilityFunc

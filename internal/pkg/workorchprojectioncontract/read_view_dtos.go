@@ -130,32 +130,6 @@ type RunLineageRecord struct {
 }
 
 //workorch:gen value_ops=clone
-type StepRecord struct {
-	ID     common.StepID                `json:"id"`
-	RunID  common.RunID                 `json:"runId"`
-	Kind   string                       `json:"kind"`
-	State  common.StepState             `json:"state"`
-	Input  workorcheventpayload.Payload `json:"input,omitempty"`
-	Output workorcheventpayload.Payload `json:"output,omitempty"`
-}
-
-//workorch:gen value_ops=clone
-type RuntimeCheckpointRecord struct {
-	ID                 common.CheckpointID          `json:"id"`
-	WorkspaceID        common.WorkspaceID           `json:"workspaceId"`
-	RunID              common.RunID                 `json:"runId"`
-	CheckpointType     common.CheckpointType        `json:"checkpointType"`
-	CurrentStepID      common.StepID                `json:"currentStepId,omitempty"`
-	RunStateSnapshot   common.RunState              `json:"runStateSnapshot,omitempty"`
-	BlockingTicketID   common.TicketID              `json:"blockingTicketId,omitempty"`
-	BlockingApprovalID common.ApprovalID            `json:"blockingApprovalId,omitempty"`
-	ThreadRef          string                       `json:"threadRef,omitempty"`
-	OccurredAt         string                       `json:"occurredAt,omitempty"`
-	RestorableUntil    string                       `json:"restorableUntil,omitempty"`
-	Data               workorcheventpayload.Payload `json:"data,omitempty"`
-}
-
-//workorch:gen value_ops=clone
 type DefinitionClarificationRecord struct {
 	Class                       string              `json:"class"`
 	SchemaVersion               uint32              `json:"schemaVersion"`
@@ -389,79 +363,6 @@ type AutoGovernanceTraceRecord struct {
 	LLMDecisionPreview string                       `json:"llmDecisionPreview,omitempty"`
 	Status             string                       `json:"status"`
 	OccurredAt         string                       `json:"occurredAt,omitempty"`
-}
-
-//workorch:gen value_ops=clone
-type ToolCallRecord struct {
-	ID          common.ToolCallID            `json:"id"`
-	WorkspaceID common.WorkspaceID           `json:"workspaceId"`
-	RunID       common.RunID                 `json:"runId"`
-	StepID      common.StepID                `json:"stepId"`
-	ToolName    string                       `json:"toolName"`
-	Arguments   workorcheventpayload.Payload `json:"arguments,omitempty"`
-	State       common.ToolCallState         `json:"state"`
-	StartedAt   string                       `json:"startedAt,omitempty"`
-	EndedAt     string                       `json:"endedAt,omitempty"`
-	ExitSummary string                       `json:"exitSummary,omitempty"`
-	Output      workorcheventpayload.Payload `json:"output,omitempty"`
-	Error       string                       `json:"error,omitempty"`
-}
-
-//workorch:gen value_ops=clone
-type PatchCoverageTargetRecord struct {
-	GoalRequirementID string `json:"goalRequirementId,omitempty"`
-	TargetText        string `json:"targetText,omitempty"`
-}
-
-//workorch:gen value_ops=clone
-type PatchRecord struct {
-	ID               common.PatchID                 `json:"id"`
-	WorkspaceID      common.WorkspaceID             `json:"workspaceId"`
-	RunID            common.RunID                   `json:"runId"`
-	StepID           common.StepID                  `json:"stepId"`
-	ToolCallID       common.ToolCallID              `json:"toolCallId,omitempty"`
-	ApprovalID       common.ApprovalID              `json:"approvalId,omitempty"`
-	PatchType        string                         `json:"patchType,omitempty"`
-	TargetRef        string                         `json:"targetRef,omitempty"`
-	Content          string                         `json:"content,omitempty"`
-	Diff             string                         `json:"diff,omitempty"`
-	Summary          string                         `json:"summary,omitempty"`
-	CoverageTargets  []PatchCoverageTargetRecord    `json:"coverageTargets,omitempty"`
-	State            common.PatchState              `json:"state"`
-	BeforeHash       string                         `json:"beforeHash,omitempty"`
-	AfterHash        string                         `json:"afterHash,omitempty"`
-	AffectedFiles    []string                       `json:"affectedFiles,omitempty"`
-	AddedLines       int                            `json:"addedLines,omitempty"`
-	DeletedLines     int                            `json:"deletedLines,omitempty"`
-	RiskLevel        string                         `json:"riskLevel,omitempty"`
-	RiskReasons      []string                       `json:"riskReasons,omitempty"`
-	Diagnostics      []workorcheventpayload.Payload `json:"diagnostics,omitempty"`
-	OriginalContent  string                         `json:"originalContent,omitempty"`
-	OriginalExists   bool                           `json:"originalExists,omitempty"`
-	ReverseDiff      string                         `json:"reverseDiff,omitempty"`
-	RevertApprovalID common.ApprovalID              `json:"revertApprovalId,omitempty"`
-	RevertedAt       string                         `json:"revertedAt,omitempty"`
-	CreatedAt        string                         `json:"createdAt,omitempty"`
-	AppliedAt        string                         `json:"appliedAt,omitempty"`
-}
-
-//workorch:gen value_ops=clone
-type ValidationResultRecord struct {
-	ID              common.ValidationResultID    `json:"id"`
-	WorkspaceID     common.WorkspaceID           `json:"workspaceId"`
-	RunID           common.RunID                 `json:"runId"`
-	StepID          common.StepID                `json:"stepId"`
-	ValidationKind  string                       `json:"validationKind,omitempty"`
-	TargetRef       string                       `json:"targetRef,omitempty"`
-	State           common.ValidationResultState `json:"state"`
-	Summary         string                       `json:"summary,omitempty"`
-	EvidenceRef     string                       `json:"evidenceRef,omitempty"`
-	EvidenceQuality common.EvidenceQuality       `json:"evidenceQuality,omitempty"`
-	EvidenceReason  string                       `json:"evidenceReason,omitempty"`
-	ZeroWork        bool                         `json:"zeroWork,omitempty"`
-	EvidenceTags    []string                     `json:"evidenceTags,omitempty"`
-	StartedAt       string                       `json:"startedAt,omitempty"`
-	EndedAt         string                       `json:"endedAt,omitempty"`
 }
 
 //workorch:gen value_ops=clone

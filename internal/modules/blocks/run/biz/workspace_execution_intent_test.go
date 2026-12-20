@@ -97,7 +97,7 @@ func TestWorkspaceExecutionRestartReplaysFromFilePersistenceAfterOwnerRestart(t 
 		hub := magicevent.NewHub(32)
 		runs := filerepo.NewRunRepository(path)
 		owner := New()
-		if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+		if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 			t.Fatalf("configure Run owner: %v", err)
 		}
 		if err := owner.Start(); err != nil {
@@ -328,7 +328,7 @@ func TestRunConfigureRecoversPendingActivationBeforeRuntimeInventory(t *testing.
 
 	hub := magicevent.NewHub(32)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), hub, nil)); err != nil {
 		t.Fatalf("fresh owner Configure recovery: %v", err)
 	}
 	t.Cleanup(func() {
@@ -355,7 +355,7 @@ func TestRunConfigureRecoversPendingActivationBeforeRuntimeInventory(t *testing.
 	// additional transition or generation allocation.
 	secondHub := magicevent.NewHub(16)
 	second := New()
-	if err := second.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), nil, nil, secondHub, nil)); err != nil {
+	if err := second.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), secondHub, nil)); err != nil {
 		t.Fatalf("second fresh owner Configure: %v", err)
 	}
 	if err := second.Stop(context.Background()); err != nil {
@@ -397,7 +397,7 @@ func TestRunConfigureValidatesAllPendingActivationsBeforeAnyCAS(t *testing.T) {
 	owner := New()
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(context.Background())
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("Configure malformed inventory err=%v, want conflict", err)
 	}
 	unchanged, err := runs.GetByWorkspaceID(context.Background(), valid.WorkspaceID, valid.ID)
@@ -427,7 +427,7 @@ func TestRunConfigureRejectsMultipleCurrentRunsBeforeAnyCAS(t *testing.T) {
 	owner := New()
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(context.Background())
-	if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+	if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("Configure multiple current Runs err=%v, want conflict", err)
 	}
 	unchanged, err := base.GetByWorkspaceID(ctx, workspaceID, created.ID)
@@ -454,7 +454,7 @@ func TestRunConfigureScopesPendingReplacementPredecessorByWorkspace(t *testing.T
 			hub := magicevent.NewHub(16)
 			defer hub.Terminate(context.Background())
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); err != nil {
+			if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); err != nil {
 				t.Fatalf("Configure same RunID across Workspaces: %v", err)
 			}
 			if repo.casCalls != 0 {
@@ -487,7 +487,7 @@ func TestRunConfigureRejectsNonCanonicalPendingReplacementCoordinatesBeforeAnyCA
 			hub := magicevent.NewHub(16)
 			defer hub.Terminate(context.Background())
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+			if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); !errors.Is(err, common.ErrConflict) {
 				t.Fatalf("Configure corrupt pending successor err=%v, want conflict", err)
 			}
 			if repo.casCalls != 0 {
@@ -527,7 +527,7 @@ func TestRunConfigureRejectsNonCanonicalRootActivationBeforeAnyCAS(t *testing.T)
 			hub := magicevent.NewHub(16)
 			defer hub.Terminate(context.Background())
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+			if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); !errors.Is(err, common.ErrConflict) {
 				t.Fatalf("Configure non-canonical root activation err=%v, want conflict", err)
 			}
 			if repo.casCalls != 0 {
@@ -558,7 +558,7 @@ func TestRunConfigureRejectsRootPendingActivationWithoutRequestBeforeAnyCASOrSM4
 	hub := magicevent.NewHub(16)
 	defer hub.Terminate(context.Background())
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+	if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("Configure root activation without request err=%v, want conflict", err)
 	}
 	if repo.casCalls != 0 {
@@ -589,7 +589,7 @@ func TestRunConfigureRejectsIncompletePendingReplacementBeforeAnyCAS(t *testing.
 			hub := magicevent.NewHub(16)
 			defer hub.Terminate(context.Background())
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(repo, nil, nil, hub, nil)); !errors.Is(err, common.ErrConflict) {
+			if err := owner.Configure(runBizTestDependencies(repo, hub, nil)); !errors.Is(err, common.ErrConflict) {
 				t.Fatalf("Configure incomplete pending successor err=%v, want conflict", err)
 			}
 			if repo.casCalls != 0 {
@@ -638,7 +638,7 @@ func TestRunConfigureRetainsExhaustedPendingReplacementForOwnerRecovery(t *testi
 			hub := magicevent.NewHub(16)
 			background := magictask.NewBackgroundRoutine(8)
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+			if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 				t.Fatalf("Configure exhausted durable cut: %v", err)
 			}
 			if err := owner.Start(); err != nil {
@@ -824,7 +824,7 @@ func TestWorkspaceExecutionRestartRejectsInvalidPersistedDuplicateIntent(t *test
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(context.Background()) })
 	biz := New()
-	if err := biz.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := biz.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-invalid-intent")
@@ -918,7 +918,7 @@ func TestWorkspaceExecutionDefinitionClarificationBindsPersistedIntentAndReplays
 	runs := memory.NewRunRepository()
 	hub := magicevent.NewHub(16)
 	biz := New()
-	if err := biz.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := biz.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-1")
@@ -998,7 +998,7 @@ func TestWorkspaceExecutionDefinitionClarificationRequiresRevisedSealedInput(t *
 			hub := magicevent.NewHub(16)
 			t.Cleanup(func() { hub.Terminate(context.Background()) })
 			biz := New()
-			if err := biz.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+			if err := biz.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 				t.Fatal(err)
 			}
 			ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-revision-required")
@@ -1064,7 +1064,7 @@ func TestRuntimeClarificationRejectsForgedConflictBindingWithoutStateAdvance(t *
 	runs := memory.NewRunRepository()
 	hub := magicevent.NewHub(16)
 	biz := New()
-	if err := biz.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := biz.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-1")
@@ -1291,7 +1291,7 @@ func TestWorkspaceExecutionRestartUsesInventoryWithoutFullWorkspaceList(t *testi
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(spy, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(spy, hub, nil)); err != nil {
 		t.Fatalf("configure Run owner: %v", err)
 	}
 	if err := owner.Start(); err != nil {

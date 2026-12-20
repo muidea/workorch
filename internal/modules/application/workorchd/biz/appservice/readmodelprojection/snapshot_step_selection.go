@@ -4,7 +4,6 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	"github.com/muidea/workorch/internal/pkg/common"
 )
 
 func currentRunSnapshotStepForRun(run *runmodel.Run, steps []projectioncontract.StepView, decisionStep string, approvalStep string, checkpoints []projectioncontract.RuntimeCheckpoint) *projectioncontract.StepView {
@@ -51,7 +50,7 @@ func currentRunSnapshotStep(steps []projectioncontract.StepView, decisionStep st
 }
 
 func runningCompletedSnapshotStepWouldMasqueradeAsActive(step *projectioncontract.StepView) bool {
-	return step != nil && step.State == string(common.StepStateSucceeded)
+	return step != nil && step.State == "succeeded"
 }
 
 func currentRunSnapshotTerminalStep(steps []projectioncontract.StepView, checkpoints []projectioncontract.RuntimeCheckpoint) *projectioncontract.StepView {
@@ -63,7 +62,7 @@ func currentRunSnapshotTerminalStep(steps []projectioncontract.StepView, checkpo
 		return step
 	}
 	for idx := len(terminals) - 1; idx >= 0; idx-- {
-		if terminals[idx].State == string(common.StepStateFailed) {
+		if terminals[idx].State == "failed" {
 			return terminals[idx]
 		}
 	}
@@ -88,7 +87,7 @@ func latestFailedSnapshotStepFromCheckpoints(terminals []*projectioncontract.Ste
 			continue
 		}
 		step := terminalByID[checkpoint.CurrentStepID]
-		if step == nil || step.State != string(common.StepStateFailed) {
+		if step == nil || step.State != "failed" {
 			continue
 		}
 		if selected == nil || checkpoint.OccurredAt > selectedAt {

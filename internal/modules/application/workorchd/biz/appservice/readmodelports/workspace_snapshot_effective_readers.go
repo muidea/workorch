@@ -8,9 +8,6 @@ func effectiveWorkspaceRunSnapshotReaders(readers WorkspaceSnapshotReaders) RunS
 	if ret.Runs == nil {
 		ret.Runs = readers.Runs
 	}
-	if ret.Patches == nil {
-		ret.Patches = readers.Patches
-	}
 	if ret.Results == nil {
 		ret.Results = readers.Results
 	}
@@ -19,9 +16,6 @@ func effectiveWorkspaceRunSnapshotReaders(readers WorkspaceSnapshotReaders) RunS
 	}
 	if ret.ArtifactContinuations == nil {
 		ret.ArtifactContinuations = readers.ArtifactContinuations
-	}
-	if ret.CoverageWorkItems == nil {
-		ret.CoverageWorkItems = readers.CoverageWorkItems
 	}
 	if ret.EventRecords == nil {
 		ret.EventRecords = readers.EventRecords

@@ -4,7 +4,7 @@ Status: active
 
 Type: application-module-contract
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-20
 
 ## 功能范围与边界
 

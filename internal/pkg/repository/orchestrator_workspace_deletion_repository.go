@@ -28,11 +28,7 @@ type OrchestratorWorkspaceEvidencePurger interface {
 }
 
 const (
-	OrchestratorPurgeSurfaceToolCalls                 = "tool_calls"
-	OrchestratorPurgeSurfacePatches                   = "patches"
-	OrchestratorPurgeSurfaceValidationResults         = "validation_results"
 	OrchestratorPurgeSurfaceEvidenceRecords           = "evidence_records"
-	OrchestratorPurgeSurfaceCoverageWorkItems         = "coverage_work_items"
 	OrchestratorPurgeSurfaceArtifactContinuations     = "artifact_continuations"
 	OrchestratorPurgeSurfaceArtifactChunkMetadata     = "artifact_chunk_metadata"
 	OrchestratorPurgeSurfaceArtifactChunkContent      = "artifact_chunk_content"
@@ -41,11 +37,7 @@ const (
 )
 
 var orchestratorWorkspaceEvidencePurgeSurfaces = []string{
-	OrchestratorPurgeSurfaceToolCalls,
-	OrchestratorPurgeSurfacePatches,
-	OrchestratorPurgeSurfaceValidationResults,
 	OrchestratorPurgeSurfaceEvidenceRecords,
-	OrchestratorPurgeSurfaceCoverageWorkItems,
 	OrchestratorPurgeSurfaceArtifactContinuations,
 	OrchestratorPurgeSurfaceArtifactChunkMetadata,
 	OrchestratorPurgeSurfaceArtifactChunkContent,

@@ -112,8 +112,8 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 			{ID: "artifact-workspace-only", WorkspaceID: string(workspaceID), RunID: "run-previous", State: string(common.ArtifactStateAvailable)},
 		},
 		Patches: []projectioncontract.Patch{
-			{ID: "patch-shared", State: string(common.PatchStateApplied)},
-			{ID: "patch-workspace-only", State: string(common.PatchStateApplied)},
+			{ID: "patch-shared", State: "applied"},
+			{ID: "patch-workspace-only", State: "applied"},
 		},
 		ArtifactContinuations: []projectioncontract.ArtifactContinuation{
 			{ID: "continuation-shared", RunID: string(runID)},
@@ -126,7 +126,7 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 		Run: appmodelcore.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateCompleted)},
 		Step: &projectioncontract.StepView{
 			ID:    "step-current",
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 		},
 		TaskProgress:       projectioncontract.TaskProgress{WorkspaceID: string(workspaceID), RunID: string(runID), State: string(common.RunStateCompleted), CurrentStepID: "step-current"},
 		Acceptance:         projectioncontract.AcceptanceProjection{ActiveSliceID: "slice-run", Summary: projectioncontract.AcceptanceSummary{ActiveSlices: 1}},
@@ -136,8 +136,8 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 		ExecutionSections:  []projectioncontract.ExecutionSection{{ID: "section-run"}},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{ID: "memory-run", RunID: string(runID)}},
 		Patches: []projectioncontract.Patch{
-			{ID: "patch-shared", State: string(common.PatchStateFailed)},
-			{ID: "patch-run-only", State: string(common.PatchStateApplied)},
+			{ID: "patch-shared", State: "failed"},
+			{ID: "patch-run-only", State: "applied"},
 		},
 		ArtifactContinuations: []projectioncontract.ArtifactContinuation{
 			{ID: "continuation-shared", RunID: string(runID), State: string(common.ArtifactContinuationStateApplied), FinalReceived: true},
@@ -215,7 +215,7 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 	if got.GapBaseline == nil || got.GapBaseline.BaselineRevision != "gap-run" {
 		t.Fatalf("GapBaseline = %+v, want merged run gap baseline", got.GapBaseline)
 	}
-	if len(got.Patches) != 3 || got.Patches[0].State != string(common.PatchStateFailed) {
+	if len(got.Patches) != 3 || got.Patches[0].State != "failed" {
 		t.Fatalf("Patches = %+v, want merged run patch override", got.Patches)
 	}
 	if len(got.ArtifactContinuations) != 2 || got.ArtifactContinuations[0].State != string(common.ArtifactContinuationStateApplied) || !got.ArtifactContinuations[0].FinalReceived {

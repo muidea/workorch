@@ -131,7 +131,7 @@ func (r *failAfterResultCreateRepository) Get(ctx context.Context, id common.Res
 func startTerminalDeliveryResourceOwners(t *testing.T, ctx context.Context, hub magicevent.Hub, runs repository.RunRepository, workspaces repository.WorkspaceRepository, cleaner repository.WorkspaceDeletionMaterialCleaner) func() {
 	t.Helper()
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -333,7 +333,7 @@ func TestDeliverRuntimeTerminalCreatesResultAndProjectsOwnersIdempotently(t *tes
 		t.Fatal(err)
 	}
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -407,7 +407,7 @@ func TestDeliverRuntimeTerminalUsesTypedOwnerEventContracts(t *testing.T) {
 	results := memory.NewResultRepository()
 
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -560,7 +560,7 @@ func TestDeliverRuntimeTerminalRestartsAfterOwnerProjectionAcknowledgementLoss(t
 
 			firstHub := magicevent.NewHub(32)
 			firstRunOwner := runmodule.New()
-			if err := firstRunOwner.Configure(runOwnerTestDependencies(firstRuns, nil, nil, firstHub)); err != nil {
+			if err := firstRunOwner.Configure(runOwnerTestDependencies(firstRuns, firstHub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := firstRunOwner.Start(); err != nil {
@@ -632,7 +632,7 @@ func TestDeliverRuntimeTerminalRestartsAfterOwnerProjectionAcknowledgementLoss(t
 			restartedHub := magicevent.NewHub(32)
 			t.Cleanup(func() { restartedHub.Terminate(ctx) })
 			restartedRunOwner := runmodule.New()
-			if err := restartedRunOwner.Configure(runOwnerTestDependencies(baseRuns, nil, nil, restartedHub)); err != nil {
+			if err := restartedRunOwner.Configure(runOwnerTestDependencies(baseRuns, restartedHub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := restartedRunOwner.Start(); err != nil {
@@ -799,7 +799,7 @@ func TestDeliverRuntimeTerminalReplaysSameIdentityAfterOwnerCASConflict(t *testi
 				t.Fatal(err)
 			}
 			runOwner := runmodule.New()
-			if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+			if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 				t.Fatal(err)
 			}
 			if err := runOwner.Start(); err != nil {
@@ -1016,7 +1016,7 @@ func TestRuntimeTerminalDeliveryBudgetLimitRetainsStartupRecoveryInventory(t *te
 
 	firstHub := magicevent.NewHub(16)
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -1043,7 +1043,7 @@ func TestRuntimeTerminalDeliveryBudgetLimitRetainsStartupRecoveryInventory(t *te
 	restartedHub := magicevent.NewHub(16)
 	t.Cleanup(func() { restartedHub.Terminate(ctx) })
 	restartedRunOwner := runmodule.New()
-	if err := restartedRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, restartedHub)); err != nil {
+	if err := restartedRunOwner.Configure(runOwnerTestDependencies(runs, restartedHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := restartedRunOwner.Start(); err != nil {
@@ -1092,7 +1092,7 @@ func TestRuntimeStartupRecoveryDeliversPendingTerminalThroughOwnerChain(t *testi
 	hub := magicevent.NewHub(32)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {
@@ -1373,7 +1373,7 @@ func TestAdministrativeSupersedeRestartsAfterResultPersistenceBeforeOwnerProject
 		t.Fatal(err)
 	}
 	firstRunOwner := runmodule.New()
-	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, nil, nil, firstHub)); err != nil {
+	if err := firstRunOwner.Configure(runOwnerTestDependencies(runs, firstHub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstRunOwner.Start(); err != nil {
@@ -1807,7 +1807,7 @@ func TestTerminalDeliveryWithAggregateAvoidsRedundantLoadsAndPreservesErrorReloa
 			runsRepo = runRepoWrapper(baseRuns)
 		}
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runsRepo, nil, nil, baseHub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runsRepo, baseHub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {

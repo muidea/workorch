@@ -855,15 +855,6 @@ export type StepView = {
   output?: Record<string, unknown>;
 };
 
-export type StepPage = {
-  runId: string;
-  steps?: StepView[];
-  limit: number;
-  cursorAfterId?: string;
-  nextCursorAfterId?: string;
-  hasMore: boolean;
-};
-
 export type ToolCall = {
   id: string;
   workspaceId: string;
@@ -875,15 +866,6 @@ export type ToolCall = {
   exitSummary?: string;
   output?: Record<string, unknown>;
   error?: string;
-};
-
-export type ToolCallPage = {
-  runId: string;
-  toolCalls?: ToolCall[];
-  limit: number;
-  cursorAfterId?: string;
-  nextCursorAfterId?: string;
-  hasMore: boolean;
 };
 
 export type Patch = {
@@ -907,15 +889,6 @@ export type Patch = {
   revertedAt?: string;
 };
 
-export type PatchPage = {
-  runId: string;
-  patches?: Patch[];
-  limit: number;
-  cursorAfterId?: string;
-  nextCursorAfterId?: string;
-  hasMore: boolean;
-};
-
 export type ValidationResult = {
   id: string;
   workspaceId: string;
@@ -927,15 +900,6 @@ export type ValidationResult = {
   summary?: string;
 };
 
-export type ValidationResultPage = {
-  runId: string;
-  validationResults?: ValidationResult[];
-  limit: number;
-  cursorAfterId?: string;
-  nextCursorAfterId?: string;
-  hasMore: boolean;
-};
-
 export type RuntimeCheckpoint = {
   id: string;
   workspaceId: string;
@@ -945,15 +909,6 @@ export type RuntimeCheckpoint = {
   runStateSnapshot: string;
   blockingTicketId?: string;
   blockingApprovalId?: string;
-};
-
-export type RuntimeCheckpointPage = {
-  runId: string;
-  runtimeCheckpoints?: RuntimeCheckpoint[];
-  limit: number;
-  cursorAfterId?: string;
-  nextCursorAfterId?: string;
-  hasMore: boolean;
 };
 
 export type RuntimeSourceObligationCheck = {

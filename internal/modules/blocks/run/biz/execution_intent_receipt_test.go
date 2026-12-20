@@ -99,7 +99,7 @@ func TestExecutionReceiptOriginalResponseSurvivesOwnerReopenAndWriteCuts(t *test
 			runs := &executionReceiptCutRepository{RunRepository: filerepo.NewRunRepository(path), mode: cut}
 			hub := magicevent.NewHub(32)
 			owner := New()
-			if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+			if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 				t.Fatal(err)
 			}
 			response, err := owner.restartWorkspaceExecutionIntent(ctx, c)
@@ -133,7 +133,7 @@ func TestExecutionReceiptOriginalResponseSurvivesOwnerReopenAndWriteCuts(t *test
 			hub = magicevent.NewHub(32)
 			defer hub.Terminate(ctx)
 			owner = New()
-			if err := owner.Configure(runBizTestDependencies(reopened, nil, nil, hub, nil)); err != nil {
+			if err := owner.Configure(runBizTestDependencies(reopened, hub, nil)); err != nil {
 				t.Fatal(err)
 			}
 			if err := owner.Start(); err != nil {
@@ -212,7 +212,7 @@ func TestExecutionReceiptReadOnlyProcessReopen(t *testing.T) {
 	hub := magicevent.NewHub(32)
 	defer hub.Terminate(ctx)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(filerepo.NewRunRepository(path), hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {
@@ -595,7 +595,7 @@ func TestExecutionReceiptQueryNotBlockedByPredecessorMaterializationCAS(t *testi
 		t.Fatal(err)
 	}
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(wrapper, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(wrapper, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {
@@ -715,7 +715,7 @@ func TestRestartPredecessorRecordsReceiptBeforeSchedulingRecovery(t *testing.T) 
 				},
 			}
 			owner = New()
-			if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, bg)); err != nil {
+			if err := owner.Configure(runBizTestDependencies(runs, hub, bg)); err != nil {
 				t.Fatal(err)
 			}
 			if err := owner.Start(); err != nil {
@@ -766,7 +766,7 @@ func TestFenceAbortedExecutionIntentBlocksGhostRestartAndPreservesPositive(t *te
 	defer filerepo.EvictMapFileCache(path)
 	runs := filerepo.NewRunRepository(path)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {
@@ -863,7 +863,7 @@ func TestClarificationUnrevisedPersistsDurableRejectionReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {

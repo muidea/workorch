@@ -12,9 +12,6 @@ func TestCanonicalGovernanceAndEvidenceStates(t *testing.T) {
 		{"decision unknown preserved", CanonicalDecisionTicketState(DecisionTicketState("custom")), DecisionTicketState("custom")},
 		{"approval approved", CanonicalApprovalState(ApprovalStateApproved), ApprovalStateApproved},
 		{"result rejected", CanonicalResultState(ResultStateRejected), ResultStateRejected},
-		{"tool completed", CanonicalToolCallState(ToolCallStateCompleted), ToolCallStateCompleted},
-		{"patch applied", CanonicalPatchState(PatchStateApplied), PatchStateApplied},
-		{"validation warning", CanonicalValidationResultState(ValidationResultStateWarning), ValidationResultStateWarning},
 		{"artifact continuation applying", CanonicalArtifactContinuationState(ArtifactContinuationStateApplying), ArtifactContinuationStateApplying},
 	}
 	for _, tt := range tests {

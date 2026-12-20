@@ -32,10 +32,8 @@ type ResultRepositories struct {
 }
 
 type RunRepositories struct {
-	Runs        repository.RunRepository
-	Steps       repository.StepRepository
-	Checkpoints repository.RuntimeCheckpointRepository
-	Owner       repository.RunOwnerRepositories
+	Runs  repository.RunRepository
+	Owner repository.RunOwnerRepositories
 }
 
 type RepositoryProvider interface {

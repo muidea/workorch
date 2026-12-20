@@ -31,13 +31,13 @@ func TestParseArtifactURI(t *testing.T) {
 }
 
 func TestParseRuntimeRawRefAndContentType(t *testing.T) {
-	itemID := "run-001/step-1"
+	itemID := "run-001/result-1"
 	itemToken := base64.RawURLEncoding.EncodeToString([]byte(itemID))
-	ref, err := ParseRuntimeRawRef("workorch://workspaces/ws-001/runs/run-001/steps/" + itemToken + "/output.json")
+	ref, err := ParseRuntimeRawRef("workorch://workspaces/ws-001/runs/run-001/results/" + itemToken + "/summary-detail.json")
 	if err != nil {
 		t.Fatalf("ParseRuntimeRawRef err = %v", err)
 	}
-	if ref.WorkspaceID != "ws-001" || ref.RunID != "run-001" || ref.Collection != "steps" || ref.ItemID != itemID || ref.FileName != "output.json" {
+	if ref.WorkspaceID != "ws-001" || ref.RunID != "run-001" || ref.Collection != "results" || ref.ItemID != itemID || ref.FileName != "summary-detail.json" {
 		t.Fatalf("runtime raw ref = %+v", ref)
 	}
 	if RuntimeRawContentType(ref.FileName) != "application/json; charset=utf-8" {
@@ -46,8 +46,8 @@ func TestParseRuntimeRawRefAndContentType(t *testing.T) {
 	llmToken := base64.RawURLEncoding.EncodeToString([]byte("run-001/llm-1"))
 	for _, uri := range []string{
 		"workorch://workspaces/ws-001/runs/run-001/llm-calls/" + llmToken + "/request.json",
-		"workorch://workspaces/ws-001/runs/run-001/steps/run-001/step-1/secret.txt",
-		"workorch://workspaces/ws-001/runs/run-001/steps/not-base64/output.json",
+		"workorch://workspaces/ws-001/runs/run-001/results/run-001/result-1/secret.txt",
+		"workorch://workspaces/ws-001/runs/run-001/results/not-base64/summary-detail.json",
 	} {
 		if _, err := ParseRuntimeRawRef(uri); !errors.Is(err, common.ErrInvalidArgument) {
 			t.Fatalf("unsupported runtime ref %q err = %v, want invalid argument", uri, err)
@@ -56,8 +56,8 @@ func TestParseRuntimeRawRefAndContentType(t *testing.T) {
 }
 
 func TestRuntimeRawContentIsBoundedCopiedAndHashed(t *testing.T) {
-	itemToken := base64.RawURLEncoding.EncodeToString([]byte("run-001/step-1"))
-	ref, err := ParseRuntimeRawRef("workorch://workspaces/ws-001/runs/run-001/steps/" + itemToken + "/output.json")
+	itemToken := base64.RawURLEncoding.EncodeToString([]byte("run-001/result-1"))
+	ref, err := ParseRuntimeRawRef("workorch://workspaces/ws-001/runs/run-001/results/" + itemToken + "/summary-detail.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +84,8 @@ func TestContentReadersRejectContextAndURIWorkspaceMismatch(t *testing.T) {
 	if _, err := reader.ReadArtifact(ctx, "workorch://workspaces/ws-uri/artifacts/run-1/result.txt"); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("artifact workspace mismatch err = %v, want conflict", err)
 	}
-	itemToken := base64.RawURLEncoding.EncodeToString([]byte("run-1/step-1"))
-	runtimeRef := "workorch://workspaces/ws-uri/runs/run-1/steps/" + itemToken + "/output.json"
+	itemToken := base64.RawURLEncoding.EncodeToString([]byte("run-1/result-1"))
+	runtimeRef := "workorch://workspaces/ws-uri/runs/run-1/results/" + itemToken + "/summary-detail.json"
 	if _, err := reader.ReadRuntimeRaw(ctx, runtimeRef); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("runtime workspace mismatch err = %v, want conflict", err)
 	}

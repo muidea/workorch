@@ -5,10 +5,8 @@ func (c OwnerReaderCandidates) RunStatusReaders(owner OwnerReaders) RunStatusRea
 		return owner.RunStatusReaders()
 	}
 	return RunStatusReaders{
-		Runs:        c.Runs,
-		Steps:       c.Steps,
-		Checkpoints: c.Checkpoints,
-		Tickets:     c.Tickets,
-		Approvals:   c.Approvals,
+		Runs:      c.Runs,
+		Tickets:   c.Tickets,
+		Approvals: c.Approvals,
 	}
 }

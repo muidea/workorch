@@ -33,7 +33,7 @@ run_go_test ./internal/modules/kernel/orchestrator/biz \
 
 echo "-> display-only projection: persisted patch evidence remains queryable"
 run_go_test ./internal/modules/application/workorchd/biz/appservice \
-  -run '^(TestListRunPatchesWithSessionPaginatesProjectedPatches|TestReadRunSnapshotWithBackendReturnsExecutionEvidence)$' \
+  -run '^TestReadRunSnapshotWithBackendReturnsExecutionEvidence$' \
   -count=1
 run_go_test ./internal/services/workorch/service/cli \
   -run '^TestPatchesForRunFiltersWorkspaceSnapshotPatches$' \

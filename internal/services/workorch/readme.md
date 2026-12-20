@@ -4,7 +4,7 @@ Status: active
 
 Type: process-service-contract
 
-Last Verified: 2026-12-05
+Last Verified: 2026-12-20
 
 ## 功能说明
 

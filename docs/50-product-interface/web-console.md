@@ -4,7 +4,7 @@ Status: normative
 
 Type: product-interface
 
-Last Verified: 2026-08-23
+Last Verified: 2026-12-20
 
 ## Purpose
 
@@ -98,7 +98,7 @@ STEP02 的合同候选页从正式草稿详情或 Workspace 规格摘要进入�
 predecessor，也不构造 replacement-resolution payload。Board 遇到 exact canonical Definition blocker 时只导航到详情，
 绝不直接发送 Resume 或 Restart。
 
-`steps`、`runtime-checkpoints`、`taskProgress`、`taskDecompositions` 和 `artifactContinuations` 是历史/诊断或事实展示数据。
+`taskProgress`、`taskDecompositions` 和 `artifactContinuations` 是历史/诊断或事实展示数据；已退役的 `steps`、`runtime-checkpoints`、`tool-calls`、`patches`、`validation-results` 空页签与路由不再暴露。
 Runtime `nextAction` 兼容字段已删除。TaskProgress/ContextBundle 只展示 exact blocker、owner 要求/允许动作与独立导航提示；
 它们不能驱动按钮可用性、恢复 Runtime authority 或替代 formal Result/evidence。
 

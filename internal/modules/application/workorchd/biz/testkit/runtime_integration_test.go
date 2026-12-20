@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceports"
@@ -14,12 +13,10 @@ import (
 
 	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
@@ -96,12 +93,6 @@ func TestRuntimeStartsSystemDefaultsModule(t *testing.T) {
 	}
 	exports := RuntimeExports(rt)
 
-	if _, err := exports.Repositories.MCPServers.Get(ctx, common.MCPServerID("mcp-lsp-bridge")); err != nil {
-		t.Fatalf("mcp-lsp-bridge err = %v, want system default", err)
-	}
-	if _, err := exports.Repositories.MCPCapabilities.Get(ctx, common.MCPCapabilityID("mcp-lsp-bridge:tool:lsp_status")); err != nil {
-		t.Fatalf("lsp_status capability err = %v, want system default", err)
-	}
 	if _, err := workspaceports.ReadWorkspaceTemplateRecord(ctx, exports.Infrastructure.CommandHub, "software-dev"); err != nil {
 		t.Fatalf("software-dev template err = %v, want system default", err)
 	}
@@ -122,57 +113,6 @@ func TestNewWithBackendFilePersistsWorkspaceData(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(dataDir, "internal", "workspaces", "ws-bootstrap-file", "workspace.json")); err != nil {
 		t.Fatalf("expected workspace persistence file: %v", err)
-	}
-}
-
-func TestWorkspaceScopedStepRepositoryUsesRuntimeWorkspaceForDuplicateRunIDs(t *testing.T) {
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	rt := newRuntimeWithBackend("file", dataDir)
-	exports := RuntimeExports(rt)
-	runID := common.RunID("run-001")
-	stepID := common.StepID("run-001/step-1")
-	ctxA := common.ContextWithRuntimeWorkspaceID(ctx, "ws-step-scope-a")
-	ctxB := common.ContextWithRuntimeWorkspaceID(ctx, "ws-step-scope-b")
-
-	for _, workspaceID := range []common.WorkspaceID{"ws-step-scope-a", "ws-step-scope-b"} {
-		if err := exports.Repositories.Runs.Create(common.ContextWithRuntimeWorkspaceID(ctx, workspaceID), &runmodel.Run{
-			ID:          runID,
-			WorkspaceID: workspaceID,
-			State:       common.RunStateActive,
-		}); err != nil {
-			t.Fatalf("create run %s: %v", workspaceID, err)
-		}
-	}
-	if err := exports.Repositories.Steps.Create(ctxA, &runmodel.Step{
-		ID:     stepID,
-		RunID:  runID,
-		Kind:   "llm/workspace_execution",
-		State:  common.StepStateSucceeded,
-		Output: mustTestkitStepPayload(t, map[string]any{"status": "completed"}),
-	}); err != nil {
-		t.Fatalf("create step in workspace A: %v", err)
-	}
-	if item, err := exports.Repositories.Steps.Get(ctxA, stepID); err != nil || item.State != common.StepStateSucceeded {
-		t.Fatalf("get step in workspace A = %+v, %v; want completed", item, err)
-	}
-	if _, err := exports.Repositories.Steps.Get(ctxB, stepID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("get step in workspace B err = %v, want not found", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctxB, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "mcp/tool_call",
-		State: common.StepStateExecuting,
-	}); err != nil {
-		t.Fatalf("create duplicate step in workspace B: %v", err)
-	}
-	item, err := exports.Repositories.Steps.Get(ctxB, stepID)
-	if err != nil {
-		t.Fatalf("get step in workspace B after create: %v", err)
-	}
-	if item.Kind != "mcp/tool_call" || item.State != common.StepStateExecuting {
-		t.Fatalf("workspace B step = %+v, want dispatched mcp/tool_call", item)
 	}
 }
 
@@ -464,14 +404,6 @@ func TestWorkspaceScopedRunRepositoryResolvesDuplicateRunIDByWorkspaceContext(t 
 		}); err != nil {
 			t.Fatalf("create run %s/%s: %v", workspaceID, runID, err)
 		}
-		if err := exports.Repositories.Steps.Create(scopedCtx, &runmodel.Step{
-			ID:    common.StepID(string(runID) + "/step-" + string(workspaceID)),
-			RunID: runID,
-			Kind:  llmcommon.StepKindWorkspaceExecution,
-			State: common.StepStateSucceeded,
-		}); err != nil {
-			t.Fatalf("create step %s/%s: %v", workspaceID, runID, err)
-		}
 	}
 
 	wsBCtx := common.ContextWithRuntimeWorkspaceID(ctx, "ws-run-scope-b")
@@ -481,13 +413,6 @@ func TestWorkspaceScopedRunRepositoryResolvesDuplicateRunIDByWorkspaceContext(t 
 	}
 	if run.WorkspaceID != "ws-run-scope-b" {
 		t.Fatalf("scoped run workspace = %s, want ws-run-scope-b", run.WorkspaceID)
-	}
-	steps, err := exports.Repositories.Steps.ListByRun(wsBCtx, runID)
-	if err != nil {
-		t.Fatalf("list scoped steps: %v", err)
-	}
-	if len(steps) != 1 || !strings.Contains(string(steps[0].ID), "ws-run-scope-b") {
-		t.Fatalf("scoped steps = %+v, want only ws-run-scope-b", steps)
 	}
 	if _, err := exports.Repositories.Runs.Get(ctx, runID); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("unscoped duplicate run get err = %v, want conflict", err)
@@ -570,8 +495,15 @@ func TestNewWithBackendFileStoresSystemRepositoriesUnderSystemDirectory(t *testi
 	if err := exports.Repositories.Skills.Create(ctx, &catalogmodel.Skill{ID: common.SkillID("skill-bootstrap-system"), Name: "system skill"}); err != nil {
 		t.Fatalf("create skill: %v", err)
 	}
-	if err := exports.Repositories.MCPServers.Create(ctx, &catalogmodel.Server{ID: common.MCPServerID("mcp-bootstrap-system"), Name: "system mcp"}); err != nil {
-		t.Fatalf("create mcp server: %v", err)
+	snapshot, err := exports.Repositories.MCPRegistry.Load(ctx)
+	if err != nil {
+		t.Fatalf("load mcp registry: %v", err)
+	}
+	expectedRevision := snapshot.Revision
+	snapshot.Revision = expectedRevision + 1
+	snapshot.Servers = append(snapshot.Servers, &catalogmodel.Server{ID: common.MCPServerID("mcp-bootstrap-system"), Name: "system mcp"})
+	if err := exports.Repositories.MCPRegistry.Commit(ctx, expectedRevision, snapshot); err != nil {
+		t.Fatalf("commit mcp server: %v", err)
 	}
 
 	if _, err := os.Stat(filepath.Join(dataDir, "catalog", "souls", "soul-bootstrap-system", "soul.md")); err != nil {
@@ -609,47 +541,8 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 
 	workspaceID := common.WorkspaceID("ws-bootstrap-partition")
 	runID := common.RunID("run-bootstrap-partition")
-	stepID := common.StepID("step-bootstrap-partition")
-	toolCallID := common.ToolCallID("tool-bootstrap-partition")
 	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
 		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: stepID, RunID: runID, State: common.StepStateExecuting}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          toolCallID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		State:       common.ToolCallStateCompleted,
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := exports.Repositories.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-bootstrap-partition"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		State:       common.PatchStateApplied,
-	}); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:          common.ValidationResultID("validation-bootstrap-partition"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		State:       common.ValidationResultStatePassed,
-	}); err != nil {
-		t.Fatalf("create validation result: %v", err)
-	}
-	if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:          common.CheckpointID("checkpoint-bootstrap-partition"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-	}); err != nil {
-		t.Fatalf("create runtime checkpoint: %v", err)
 	}
 	if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{
 		ID:          common.ResultID("result-bootstrap-partition"),
@@ -713,21 +606,10 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 			t.Fatalf("unexpected root-scoped %s err=%v", fileName, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(runRoot, "steps", string(runID), "001-step-bootstrap-partition", "metadata.json")); err != nil {
-		t.Fatalf("expected item-scoped step metadata: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(runRoot, "tool-calls", string(runID), "001-tool-bootstrap-partition", "metadata.json")); err != nil {
-		t.Fatalf("expected item-scoped tool call metadata: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(runRoot, "validations", string(runID), "001-validation-bootstrap-partition", "metadata.json")); err != nil {
-		t.Fatalf("expected item-scoped validation metadata: %v", err)
-	}
 	for _, item := range []struct {
 		dir string
 		id  string
 	}{
-		{dir: "patches", id: "patch-bootstrap-partition"},
-		{dir: "checkpoints", id: "checkpoint-bootstrap-partition"},
 		{dir: "results", id: "result-bootstrap-partition"},
 		{dir: "artifacts", id: "artifact-bootstrap-partition"},
 		{dir: filepath.Join("decisions", "tickets"), id: "ticket-bootstrap-partition"},
@@ -745,9 +627,6 @@ func TestNewWithBackendFilePartitionsRunScopedRepositories(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(runRoot, "events", "events-000001.jsonl")); err != nil {
 		t.Fatalf("expected run-scoped event JSONL segment: %v", err)
-	}
-	if steps, err := exports.Repositories.Steps.ListByRun(ctx, runID); err != nil || len(steps) != 1 {
-		t.Fatalf("list run steps = %v, %v; want one", steps, err)
 	}
 	if events, err := exports.Repositories.EventRecords.List(ctx, workorchprojectioncontract.EventRecordQuery{RunID: runID}); err != nil || len(events) != 1 {
 		t.Fatalf("list run events = %v, %v; want one", events, err)

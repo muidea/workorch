@@ -6,14 +6,6 @@ import (
 )
 
 func runSnapshotFromModels(input RunSnapshotModelInput) readmodelcore.RunSnapshotState {
-	stepViews := mapSteps(input.Steps)
-	currentStep := currentRunSnapshotStepForRun(
-		input.Run,
-		stepViews,
-		decisionStepID(input.SelectedTicket),
-		approvalStepID(input.SelectedApproval),
-		mapRuntimeCheckpoints(input.Checkpoints),
-	)
 	observedItems := observed.BuildWorkorchSnapshot(
 		input.Workspace,
 		input.Run,
@@ -22,8 +14,8 @@ func runSnapshotFromModels(input RunSnapshotModelInput) readmodelcore.RunSnapsho
 		input.SelectedApproval,
 		input.PublishedEvents,
 	)
-	ret := baseRunSnapshotFromModels(input, stepViews, currentStep)
-	applyRunSnapshotDerivedReadModels(&ret, input, stepViews, observedItems)
+	ret := baseRunSnapshotFromModels(input, nil, nil)
+	applyRunSnapshotDerivedReadModels(&ret, input, nil, observedItems)
 	applyRunSnapshotGovernanceProjection(&ret)
 	return ret
 }

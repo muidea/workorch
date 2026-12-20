@@ -9,7 +9,6 @@ import (
 func applyRunSnapshotDerivedReadModels(ret *readmodelcore.RunSnapshotState, input RunSnapshotModelInput, stepViews []projectioncontract.StepView, observedItems []observed.SnapshotItem) {
 	ret.GitOperations = mapGitOperationTraces(stepViews)
 	ret.WebSources = mapWebSourceTraces(stepViews)
-	ret.CoverageWorkItems = mapCoverageWorkItems(input.CoverageWorkItems)
 	ret.GapBaseline = gapBaselineFromRunSnapshot(*ret)
 	ret.AuthorityDiagnostics = authorityDiagnosticsFromRunSnapshot(*ret)
 	ret.Observed = mapObserved(observedItems)

@@ -6,8 +6,21 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/workorchdeps"
+	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
+
+func resolveOrchestratorReadView(hub magicevent.Hub) (workorchprojectioncontract.OrchestratorReadView, error) {
+	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
+	if err != nil {
+		return nil, err
+	}
+	if views.Orchestrator == nil {
+		return nil, common.ErrNotFound
+	}
+	return views.Orchestrator, nil
+}
 
 func ListArtifactContinuationsByRunOwnerCommand(ctx context.Context, hub magicevent.Hub, runID common.RunID) ([]*orchestratormodel.ArtifactContinuation, error) {
 	if hub == nil || runID == "" {

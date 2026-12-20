@@ -170,27 +170,7 @@ func TestResultOwnerReadCommandsCarryWorkspaceScope(t *testing.T) {
 
 type stubPublisherOrchestratorReadView struct {
 	workorchprojectioncontract.OrchestratorReadView
-	listToolCalls             func(context.Context, common.WorkspaceID, common.RunID) ([]workorchprojectioncontract.ToolCallRecord, error)
-	listPatches               func(context.Context, common.WorkspaceID, common.RunID) ([]workorchprojectioncontract.PatchRecord, error)
-	listValidationResults     func(context.Context, common.WorkspaceID, common.RunID) ([]workorchprojectioncontract.ValidationResultRecord, error)
-	listCoverageWorkItems     func(context.Context, common.WorkspaceID, common.RunID) ([]runtimecontract.CoverageWorkItem, error)
 	listArtifactContinuations func(context.Context, common.WorkspaceID, common.RunID) ([]runtimecontract.ArtifactContinuation, error)
-}
-
-func (s stubPublisherOrchestratorReadView) ListToolCallsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]workorchprojectioncontract.ToolCallRecord, error) {
-	return s.listToolCalls(ctx, workspaceID, runID)
-}
-
-func (s stubPublisherOrchestratorReadView) ListPatchesByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]workorchprojectioncontract.PatchRecord, error) {
-	return s.listPatches(ctx, workspaceID, runID)
-}
-
-func (s stubPublisherOrchestratorReadView) ListValidationResultsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]workorchprojectioncontract.ValidationResultRecord, error) {
-	return s.listValidationResults(ctx, workspaceID, runID)
-}
-
-func (s stubPublisherOrchestratorReadView) ListCoverageWorkItemsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]runtimecontract.CoverageWorkItem, error) {
-	return s.listCoverageWorkItems(ctx, workspaceID, runID)
 }
 
 func (s stubPublisherOrchestratorReadView) ListArtifactContinuationsByRun(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) ([]runtimecontract.ArtifactContinuation, error) {
@@ -205,30 +185,6 @@ func TestOrchestratorOwnerReadCommandsCarryWorkspaceScope(t *testing.T) {
 	t.Cleanup(func() { rawHub.Terminate(context.Background()) })
 
 	workorchdeps.RegisterOrchestratorReadView(rawHub, stubPublisherOrchestratorReadView{
-		listToolCalls: func(gotCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID) ([]workorchprojectioncontract.ToolCallRecord, error) {
-			if gotWorkspace != workspaceID || gotRun != runID || common.RuntimeWorkspaceIDFromContext(gotCtx) != workspaceID {
-				t.Fatalf("tool calls read view = %q/%q scope=%q", gotWorkspace, gotRun, common.RuntimeWorkspaceIDFromContext(gotCtx))
-			}
-			return nil, nil
-		},
-		listPatches: func(gotCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID) ([]workorchprojectioncontract.PatchRecord, error) {
-			if gotWorkspace != workspaceID || gotRun != runID || common.RuntimeWorkspaceIDFromContext(gotCtx) != workspaceID {
-				t.Fatalf("patches read view = %q/%q scope=%q", gotWorkspace, gotRun, common.RuntimeWorkspaceIDFromContext(gotCtx))
-			}
-			return nil, nil
-		},
-		listValidationResults: func(gotCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID) ([]workorchprojectioncontract.ValidationResultRecord, error) {
-			if gotWorkspace != workspaceID || gotRun != runID || common.RuntimeWorkspaceIDFromContext(gotCtx) != workspaceID {
-				t.Fatalf("validation results read view = %q/%q scope=%q", gotWorkspace, gotRun, common.RuntimeWorkspaceIDFromContext(gotCtx))
-			}
-			return nil, nil
-		},
-		listCoverageWorkItems: func(gotCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID) ([]runtimecontract.CoverageWorkItem, error) {
-			if gotWorkspace != workspaceID || gotRun != runID || common.RuntimeWorkspaceIDFromContext(gotCtx) != workspaceID {
-				t.Fatalf("coverage work items read view = %q/%q scope=%q", gotWorkspace, gotRun, common.RuntimeWorkspaceIDFromContext(gotCtx))
-			}
-			return nil, nil
-		},
 		listArtifactContinuations: func(gotCtx context.Context, gotWorkspace common.WorkspaceID, gotRun common.RunID) ([]runtimecontract.ArtifactContinuation, error) {
 			if gotWorkspace != workspaceID || gotRun != runID || common.RuntimeWorkspaceIDFromContext(gotCtx) != workspaceID {
 				t.Fatalf("artifact continuations read view = %q/%q scope=%q", gotWorkspace, gotRun, common.RuntimeWorkspaceIDFromContext(gotCtx))
@@ -238,18 +194,6 @@ func TestOrchestratorOwnerReadCommandsCarryWorkspaceScope(t *testing.T) {
 	})
 	t.Cleanup(func() { workorchdeps.UnregisterOrchestratorReadView(rawHub) })
 
-	if _, err := ListToolCallsByRunOwnerCommand(ctx, rawHub, runID); err != nil {
-		t.Fatalf("ListToolCallsByRunOwnerCommand err = %v", err)
-	}
-	if _, err := ListPatchesByRunOwnerCommand(ctx, rawHub, runID); err != nil {
-		t.Fatalf("ListPatchesByRunOwnerCommand err = %v", err)
-	}
-	if _, err := ListValidationResultsByRunOwnerCommand(ctx, rawHub, runID); err != nil {
-		t.Fatalf("ListValidationResultsByRunOwnerCommand err = %v", err)
-	}
-	if _, err := ListCoverageWorkItemsByRunOwnerCommand(ctx, rawHub, runID); err != nil {
-		t.Fatalf("ListCoverageWorkItemsByRunOwnerCommand err = %v", err)
-	}
 	if _, err := ListArtifactContinuationsByRunOwnerCommand(ctx, rawHub, runID); err != nil {
 		t.Fatalf("ListArtifactContinuationsByRunOwnerCommand err = %v", err)
 	}

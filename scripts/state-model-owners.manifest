@@ -81,12 +81,8 @@ internal/modules/kernel/governance/pkg/models/auto_governance_trace.go|AutoGover
 internal/pkg/common/states.go|WorkspaceState|authoritative_state_machine|internal/modules/kernel/workspace|workspace.creation,workspace.lifecycle
 internal/pkg/common/states.go|DoDState|invariant_value|internal/modules/kernel/workspace|-
 internal/pkg/common/states.go|RunState|authoritative_state_machine|internal/modules/blocks/run|run.creation,sm_1
-internal/pkg/common/states.go|StepState|derived_projection|internal/modules/blocks/run|-
 internal/pkg/common/states.go|DecisionTicketState|authoritative_state_machine|internal/modules/kernel/governance|decision.lifecycle
 internal/pkg/common/states.go|ApprovalState|authoritative_state_machine|internal/modules/kernel/governance|approval.lifecycle
-internal/pkg/common/states.go|ToolCallState|immutable_outcome|internal/modules/kernel/orchestrator|-
-internal/pkg/common/states.go|PatchState|immutable_outcome|internal/modules/kernel/orchestrator|-
-internal/pkg/common/states.go|ValidationResultState|immutable_outcome|internal/modules/kernel/orchestrator|-
 internal/pkg/common/states.go|ResultState|authoritative_state_machine|internal/modules/blocks/result|result.lifecycle
 internal/pkg/common/states.go|ArtifactState|immutable_outcome|internal/modules/blocks/result|-
 internal/pkg/common/states.go|ArtifactContinuationState|owner_private_state|internal/modules/kernel/orchestrator|orchestrator.candidate_content

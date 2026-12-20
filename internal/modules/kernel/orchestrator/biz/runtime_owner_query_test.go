@@ -29,7 +29,7 @@ func TestRuntimeOwnerQueryRealReadRevisionAndRestart(t *testing.T) {
 	start := func() *runmodule.Module {
 		t.Helper()
 		m := runmodule.New()
-		if err := m.Configure(runOwnerTestDependencies(filerepository.NewRunRepository(path), nil, nil, hub)); err != nil {
+		if err := m.Configure(runOwnerTestDependencies(filerepository.NewRunRepository(path), hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.Start(); err != nil {

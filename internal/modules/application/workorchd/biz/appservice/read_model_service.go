@@ -15,18 +15,12 @@ type readModelDependencies struct {
 	goals                 readmodelcore.GoalReader
 	dods                  readmodelcore.DoDReader
 	runs                  readmodelcore.RunReader
-	steps                 readmodelcore.StepReader
 	results               readmodelcore.ResultReader
 	artifacts             readmodelcore.ArtifactReader
 	artifactContinuations readmodelcore.ArtifactContinuationReader
-	coverageWorkItems     readmodelcore.CoverageWorkItemReader
 	eventRecords          readmodelcore.EventRecordReader
 	memoryRecalls         readmodelcore.MemoryRecallTraceReader
-	toolCalls             readmodelcore.ToolCallReader
 	mcpCapabilities       readmodelcore.MCPCapabilityReader
-	patches               readmodelcore.PatchReader
-	validations           readmodelcore.ValidationResultReader
-	checkpoints           readmodelcore.RuntimeCheckpointReader
 	autoGovernanceTraces  readmodelcore.AutoGovernanceTraceReader
 	tickets               readmodelcore.DecisionTicketReader
 	resolutions           readmodelcore.DecisionResolutionReader
@@ -57,18 +51,12 @@ func readModelDependenciesFromSession(session *runtimecore.Session) (readModelDe
 		goals:                 readers.Goals,
 		dods:                  readers.DoDs,
 		runs:                  readers.Runs,
-		steps:                 readers.Steps,
 		results:               readers.Results,
 		artifacts:             readers.Artifacts,
 		artifactContinuations: readers.ArtifactContinuations,
-		coverageWorkItems:     readers.CoverageWorkItems,
 		eventRecords:          readers.EventRecords,
 		memoryRecalls:         readers.MemoryRecalls,
-		toolCalls:             readers.ToolCalls,
 		mcpCapabilities:       readers.MCPCapabilities,
-		patches:               readers.Patches,
-		validations:           readers.Validations,
-		checkpoints:           readers.Checkpoints,
 		autoGovernanceTraces:  readers.AutoGovernanceTraces,
 		tickets:               readers.Tickets,
 		resolutions:           readers.Resolutions,

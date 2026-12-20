@@ -690,7 +690,18 @@ func projectRunSnapshotRuntimeDetails(ret *readmodelcore.RunSnapshotState) {
 		limit := min(len(ret.ToolCalls), toolCallPageLimit)
 		projected := make([]projectioncontract.ToolCall, 0, limit)
 		for _, item := range ret.ToolCalls[:limit] {
-			projected = append(projected, projectToolCallView(item))
+			projected = append(projected, projectioncontract.ToolCall{
+				ID:          item.ID,
+				WorkspaceID: item.WorkspaceID,
+				RunID:       item.RunID,
+				StepID:      item.StepID,
+				ToolName:    item.ToolName,
+				State:       item.State,
+				StartedAt:   item.StartedAt,
+				EndedAt:     item.EndedAt,
+				ExitSummary: item.ExitSummary,
+				Error:       item.Error,
+			})
 		}
 		ret.ToolCalls = projected
 	}

@@ -177,7 +177,7 @@ func TestImplementationWorkReceiptProcessChild(t *testing.T) {
 	hub := magicevent.NewHub(16)
 	t.Cleanup(func() { hub.Terminate(ctx) })
 	runOwner := runmodule.New()
-	if err := runOwner.Configure(runOwnerTestDependencies(repository, nil, nil, hub)); err != nil {
+	if err := runOwner.Configure(runOwnerTestDependencies(repository, hub)); err != nil {
 		t.Fatal(err)
 	}
 	if err := runOwner.Start(); err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
-	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -69,11 +68,9 @@ func TestBuildRuntimeRecoveryInventoryContainsOnlyRunOwnedOpaqueFacts(t *testing
 }
 
 type runTestCommandResult struct {
-	Run        *runmodel.Run
-	Runs       []*runmodel.Run
-	Inventory  []runmodel.RunInventoryItem
-	Step       *runmodel.Step
-	Checkpoint *runmodel.RuntimeCheckpoint
+	Run       *runmodel.Run
+	Runs      []*runmodel.Run
+	Inventory []runmodel.RunInventoryItem
 }
 
 func sendRunTestCommand[Command any](ctx context.Context, rawHub magicevent.Hub, topic string, command Command) (runTestCommandResult, error) {
@@ -106,12 +103,7 @@ func sendRunTestCommand[Command any](ctx context.Context, rawHub magicevent.Hub,
 		return runTestCommandResult{Runs: response.Runs, Inventory: response.Inventory}, nil
 	case runevents.ListRunsByWorkspaceResult:
 		return runTestCommandResult{Runs: response.Runs, Inventory: response.Inventory}, nil
-	case runevents.GetStepResult:
-		return runTestCommandResult{Step: response.Step}, nil
-	case runevents.GetRuntimeCheckpointResult:
-		return runTestCommandResult{Checkpoint: response.Checkpoint}, nil
-	case runevents.StoreRuntimeStateRecordResult, runevents.ListStepsByRunResult,
-		runevents.ListStepSummariesByRunResult, runevents.ListRuntimeCheckpointsByRunResult:
+	case runevents.StoreRuntimeStateRecordResult:
 		return runTestCommandResult{}, nil
 	default:
 		return runTestCommandResult{}, common.ErrInvalidArgument
@@ -128,7 +120,7 @@ func TestModuleIdentityConfigureStartStopContract(t *testing.T) {
 	}
 	rawHub := newRunModuleTestHub(t)
 	if err := module.Configure(runTestDependencies(
-		memory.NewRunRepository(), memory.NewStepRepository(), memory.NewRuntimeCheckpointRepository(), rawHub, nil,
+		memory.NewRunRepository(), rawHub, nil,
 	)); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
@@ -156,7 +148,7 @@ func TestGMMR1SM4RecoveryInventoryAvailableAfterSetupBeforeRun(t *testing.T) {
 	ctx := context.Background()
 	rawHub := newRunModuleTestHub(t)
 	module := New()
-	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), rawHub, nil)); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 	// plugin.Setup invokes this immediately after Configure. Do not call Start:
@@ -209,7 +201,7 @@ func TestGMMR3RuntimeStateRecordReadIsAvailableDuringSetupWithoutRegularGet(t *t
 		t.Fatal(err)
 	}
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, rawHub, nil)); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 
@@ -284,7 +276,7 @@ func TestSM4OwnerPrivateReadCommandsRejectForgedSource(t *testing.T) {
 	ctx := context.Background()
 	rawHub := newRunModuleTestHub(t)
 	module := New()
-	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(memory.NewRunRepository(), rawHub, nil)); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 	if err := module.prepareRuntimeRecoveryInventory(); err != nil {
@@ -341,7 +333,7 @@ func TestModuleStopWaitsForInFlightOwnerCommand(t *testing.T) {
 		release:       make(chan struct{}),
 	}
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, rawHub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -395,7 +387,7 @@ func TestModuleConfigureRequiresRunRepositoryAndEventHub(t *testing.T) {
 		deps runbiz.Dependencies
 	}{
 		{name: "missing runs", deps: runbiz.Dependencies{EventHub: magicevent.NewHub(16)}},
-		{name: "missing event hub", deps: runTestDependencies(memory.NewRunRepository(), nil, nil, nil, nil)},
+		{name: "missing event hub", deps: runTestDependencies(memory.NewRunRepository(), nil, nil)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -427,7 +419,7 @@ func TestRunCommandGetHonorsWorkspaceScope(t *testing.T) {
 	}
 
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, rawHub, nil)); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	if err := module.Start(); err != nil {
@@ -492,7 +484,7 @@ func TestRunCommandListSupportsCompactStateFilter(t *testing.T) {
 	}
 
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, rawHub, nil)); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	if err := module.Start(); err != nil {
@@ -534,7 +526,7 @@ func TestRunWriteCommandsRequireWorkspaceScope(t *testing.T) {
 	}
 
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, rawHub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, rawHub, nil)); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	if err := module.Start(); err != nil {
@@ -622,7 +614,7 @@ func TestRuntimeStateUpdateRejectsNonOrchestratorSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -647,7 +639,7 @@ func TestRuntimeStateStoreRejectsLegacyLifecycleMutationBypass(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := module.Configure(runTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := module.Start(); err != nil {
@@ -696,121 +688,5 @@ func TestRuntimeStateStoreRejectsLegacyLifecycleMutationBypass(t *testing.T) {
 	}
 	if stored.RuntimeState != nil || stored.RuntimeLifecycleFence != nil || stored.Revision != 1 {
 		t.Fatalf("legacy forged Runtime store mutated Run: %+v", stored)
-	}
-}
-
-func TestRunStepReadCommandsHonorWorkspaceScope(t *testing.T) {
-	ctx := context.Background()
-	rawHub := newRunModuleTestHub(t)
-	runs := memory.NewRunRepository()
-	steps := memory.NewStepRepository()
-	runID := common.RunID("run-step-read-scope")
-	stepID := common.StepID("step-read-scope")
-	wsCtx := common.ContextWithRuntimeWorkspaceID(ctx, "ws-step-read-a")
-	if err := runs.Create(wsCtx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: "ws-step-read-a",
-		State:       common.RunStateActive,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := steps.Create(wsCtx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateExecuting,
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-
-	module := New()
-	if err := module.Configure(runTestDependencies(runs, steps, nil, rawHub, nil)); err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	if err := module.Start(); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := module.Stop(ctx); err != nil {
-			t.Fatalf("Teardown: %v", err)
-		}
-	})
-
-	views, err := workorchdeps.ResolveDisplayReadViews(rawHub, workorchdeps.ConsumerWorkorchD)
-	if err != nil || views.Run == nil {
-		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
-	}
-
-	if _, err := views.Run.GetStep(ctx, "ws-step-read-b", stepID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("wrong workspace get step err = %v, want not found", err)
-	}
-
-	if _, err := views.Run.ListStepsByRun(ctx, "ws-step-read-b", runID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("wrong workspace list steps err = %v, want not found", err)
-	}
-
-	item, err := views.Run.GetStep(ctx, "ws-step-read-a", stepID)
-	if err != nil {
-		t.Fatalf("scoped get step err = %v, want response", err)
-	}
-	if item.ID != stepID || item.RunID != runID {
-		t.Fatalf("response step = %+v, want scoped step", item)
-	}
-}
-
-func TestRunCheckpointReadCommandsHonorWorkspaceScope(t *testing.T) {
-	ctx := context.Background()
-	rawHub := newRunModuleTestHub(t)
-	runs := memory.NewRunRepository()
-	checkpoints := memory.NewRuntimeCheckpointRepository()
-	runID := common.RunID("run-checkpoint-read-scope")
-	checkpointID := common.CheckpointID("checkpoint-read-scope")
-	if err := runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: "ws-checkpoint-read-a",
-		State:       common.RunStateActive,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := checkpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:          checkpointID,
-		WorkspaceID: "ws-checkpoint-read-a",
-		RunID:       runID,
-	}); err != nil {
-		t.Fatalf("create checkpoint: %v", err)
-	}
-
-	module := New()
-	if err := module.Configure(runTestDependencies(runs, nil, checkpoints, rawHub, nil)); err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	if err := module.Start(); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := module.Stop(ctx); err != nil {
-			t.Fatalf("Teardown: %v", err)
-		}
-	})
-
-	views, err := workorchdeps.ResolveDisplayReadViews(rawHub, workorchdeps.ConsumerWorkorchD)
-	if err != nil || views.Run == nil {
-		t.Fatalf("ResolveDisplayReadViews = (%+v, %v)", views, err)
-	}
-
-	if _, err := views.Run.GetRuntimeCheckpoint(ctx, "ws-checkpoint-read-b", checkpointID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("wrong workspace get checkpoint err = %v, want not found", err)
-	}
-
-	if _, err := views.Run.ListCheckpointsByRun(ctx, "ws-checkpoint-read-b", runID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("wrong workspace list checkpoints err = %v, want not found", err)
-	}
-
-	item, err := views.Run.GetRuntimeCheckpoint(ctx, "ws-checkpoint-read-a", checkpointID)
-	if err != nil {
-		t.Fatalf("scoped get checkpoint err = %v, want response", err)
-	}
-	if item.ID != checkpointID || item.RunID != runID || item.WorkspaceID != "ws-checkpoint-read-a" {
-		t.Fatalf("response checkpoint = %+v, want scoped checkpoint", item)
 	}
 }

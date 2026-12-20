@@ -30,43 +30,15 @@ import (
 	webcommon "github.com/muidea/workorch/internal/modules/blocks/web/pkg/common"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/repository"
 	"github.com/muidea/workorch/internal/pkg/repository/memory"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	orchestratormodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-type countingStepRepository struct {
-	base           readmodelcore.StepReader
-	listByRunCalls int
-}
-
-type eventRecordRepositoryTestReader struct {
-	repository.EventRecordRepository
-}
-
-func (r eventRecordRepositoryTestReader) List(ctx context.Context, query projectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
-	return r.EventRecordRepository.List(ctx, projectioncontract.EventRecordQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, Topic: query.Topic, ExcludeTopics: append([]string(nil), query.ExcludeTopics...), SubjectType: query.SubjectType, SubjectID: query.SubjectID, CursorAfterID: query.CursorAfterID, OccurredAfter: query.OccurredAfter, OccurredBefore: query.OccurredBefore, Limit: query.Limit, IncludePayload: query.IncludePayload})
-}
-
-type memoryRecallTraceRepositoryTestReader struct {
-	repository.MemoryRecallTraceRepository
-}
-
-func (r memoryRecallTraceRepositoryTestReader) List(ctx context.Context, query projectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
-	return r.MemoryRecallTraceRepository.List(ctx, projectioncontract.MemoryRecallTraceQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, StepID: query.StepID, Stage: query.Stage, Source: query.Source, Status: query.Status, Limit: query.Limit})
-}
-
-func (r *countingStepRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	r.listByRunCalls++
-	return r.base.ListByRun(ctx, runID)
-}
 
 func TestProjectStepOutputKeepsMCPStructuredEvidence(t *testing.T) {
 	output := readmodelprojection.RunProjection().StepOutput("mcp/tool_call", map[string]any{
@@ -157,47 +129,6 @@ func (r *blockingWorkspaceRepository) Delete(ctx context.Context, id common.Work
 }
 
 var _ repository.WorkspaceRepository = (*blockingWorkspaceRepository)(nil)
-
-type blockingStepRepository struct {
-	base    repository.StepRepository
-	started chan string
-	release chan struct{}
-}
-
-func (r *blockingStepRepository) Create(ctx context.Context, item *runmodel.Step) error {
-	return r.base.Create(ctx, item)
-}
-
-func (r *blockingStepRepository) Get(ctx context.Context, id common.StepID) (*runmodel.Step, error) {
-	return r.base.Get(ctx, id)
-}
-
-func (r *blockingStepRepository) ListByRun(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	select {
-	case r.started <- string(runID):
-	default:
-	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-r.release:
-	}
-	return r.base.ListByRun(ctx, runID)
-}
-
-func (r *blockingStepRepository) ListByRunSummary(ctx context.Context, runID common.RunID) ([]*runmodel.Step, error) {
-	return r.base.ListByRunSummary(ctx, runID)
-}
-
-func (r *blockingStepRepository) Update(ctx context.Context, item *runmodel.Step) error {
-	return r.base.Update(ctx, item)
-}
-
-func (r *blockingStepRepository) Delete(ctx context.Context, id common.StepID) error {
-	return r.base.Delete(ctx, id)
-}
-
-var _ repository.StepRepository = (*blockingStepRepository)(nil)
 
 type blockingRunListRepository struct {
 	base    repository.RunRepository
@@ -324,32 +255,6 @@ func TestGetRunFromRepositoryUsesScopedGetterWithoutWorkspaceList(t *testing.T) 
 	default:
 	}
 }
-
-type countingMCPCapabilityRepository struct {
-	base      repository.MCPCapabilityRepository
-	getCalls  int
-	listCalls int
-}
-
-func (r *countingMCPCapabilityRepository) Create(ctx context.Context, item *catalogmodel.Capability) error {
-	return r.base.Create(ctx, item)
-}
-
-func (r *countingMCPCapabilityRepository) Get(ctx context.Context, id common.MCPCapabilityID) (*catalogmodel.Capability, error) {
-	r.getCalls++
-	return r.base.Get(ctx, id)
-}
-
-func (r *countingMCPCapabilityRepository) List(ctx context.Context) ([]*catalogmodel.Capability, error) {
-	r.listCalls++
-	return r.base.List(ctx)
-}
-
-func (r *countingMCPCapabilityRepository) Update(ctx context.Context, item *catalogmodel.Capability) error {
-	return r.base.Update(ctx, item)
-}
-
-var _ repository.MCPCapabilityRepository = (*countingMCPCapabilityRepository)(nil)
 
 type blockingDecisionResolutionRepository struct {
 	base    readmodelcore.DecisionResolutionReader
@@ -510,305 +415,10 @@ func TestReadRunSnapshotUsesBoundedProjectedEventRecords(t *testing.T) {
 	}
 }
 
-func TestProjectRunSnapshotDetailBoundsLargeCollectionsAndOmitsRawPayloads(t *testing.T) {
-	rawPayload := map[string]any{"content": strings.Repeat("x", 4096)}
-	governancePayload := mustAppserviceGovernancePayload(t, rawPayload)
-	rawOutput := map[string]any{"rawOutput": strings.Repeat("o", 4096), "summary": "kept"}
-	count := readModelStepPageLimit + 7
-	snapshot := readmodelcore.RunSnapshotState{
-		Step: &projectioncontract.StepView{
-			ID:     "run-large/step-current",
-			Kind:   "llm/workspace_execution",
-			State:  "completed",
-			Input:  rawPayload,
-			Output: rawOutput,
-		},
-	}
-	for idx := 0; idx < count; idx++ {
-		suffix := fmt.Sprintf("%03d", idx)
-		snapshot.Steps = append(snapshot.Steps, projectioncontract.StepView{
-			ID:     "run-large/step-" + suffix,
-			Kind:   "llm/workspace_execution",
-			State:  "completed",
-			Input:  rawPayload,
-			Output: rawOutput,
-		})
-		snapshot.ToolCalls = append(snapshot.ToolCalls, projectioncontract.ToolCall{
-			ID:        "tool-call-" + suffix,
-			RunID:     "run-large",
-			ToolName:  "neutral-tool",
-			Arguments: rawPayload,
-			State:     "completed",
-			Output:    rawPayload,
-		})
-		snapshot.RuntimeCheckpoints = append(snapshot.RuntimeCheckpoints, projectioncontract.RuntimeCheckpoint{
-			ID:               "checkpoint-" + suffix,
-			RunID:            "run-large",
-			CheckpointType:   "runtime",
-			RunStateSnapshot: "running",
-			Data:             rawPayload,
-		})
-		snapshot.Results = append(snapshot.Results, projectioncontract.Result{
-			ID:      "result-" + suffix,
-			RunID:   "run-large",
-			State:   "completed",
-			Summary: "summary",
-			DoDAssessment: &orchestratormodel.DoDAssessment{
-				Satisfied: true,
-				Summary:   strings.Repeat("d", 4096),
-			},
-			SummaryDetail: &orchestratormodel.ResultSummary{
-				ImplementationSummary: strings.Repeat("s", 4096),
-			},
-		})
-		snapshot.Patches = append(snapshot.Patches, projectioncontract.Patch{
-			ID:         "patch-" + suffix,
-			RunID:      "run-large",
-			PatchType:  "unified_diff",
-			TargetRef:  "workorch://target/" + suffix,
-			State:      "applied",
-			AddedLines: 3,
-		})
-		snapshot.ValidationResults = append(snapshot.ValidationResults, projectioncontract.ValidationResult{
-			ID:             "validation-" + suffix,
-			RunID:          "run-large",
-			ValidationKind: "generic",
-			State:          "passed",
-			Summary:        "validation summary",
-			EvidenceRef:    "workorch://evidence/" + suffix,
-		})
-		snapshot.Artifacts = append(snapshot.Artifacts, projectioncontract.Artifact{
-			ID:           "artifact-" + suffix,
-			RunID:        "run-large",
-			ArtifactType: "file",
-			State:        "created",
-			Summary:      "artifact summary",
-			Metadata:     rawPayload,
-		})
-		snapshot.Decisions = append(snapshot.Decisions, projectioncontract.Decision{
-			ID:     "decision-" + suffix,
-			RunID:  "run-large",
-			Reason: "needs input",
-			State:  "resolved",
-			Context: mustAppserviceGovernancePayload(t, map[string]any{
-				"allowedRecoveryActions": []string{"replan", "terminate"},
-				"blockerKind":            "runtime_ineffective_convergence",
-				"failedStepInput":        rawPayload,
-			}),
-			ResolutionID:      "resolution-" + suffix,
-			ResolutionType:    "resume",
-			ResolutionPayload: governancePayload,
-		})
-		snapshot.Approvals = append(snapshot.Approvals, projectioncontract.Approval{
-			ID:      "approval-" + suffix,
-			RunID:   "run-large",
-			Reason:  "needs approval",
-			Action:  "resume",
-			State:   "approved",
-			Context: governancePayload,
-		})
-	}
-
-	projected := readmodelprojection.RunProjection().Detail(snapshot)
-
-	if projected.Step == nil || projected.Step.Input != nil || projected.Step.Output["rawOutput"] != nil || projected.Step.Output["summary"] != "kept" {
-		t.Fatalf("current step projection = %+v, want raw input/output omitted and summary kept", projected.Step)
-	}
-	assertProjectedCollectionLength(t, "steps", len(projected.Steps), readModelStepPageLimit)
-	assertProjectedCollectionLength(t, "tool calls", len(projected.ToolCalls), readModelToolCallPageLimit)
-	assertProjectedCollectionLength(t, "checkpoints", len(projected.RuntimeCheckpoints), readModelCheckpointPageLimit)
-	assertProjectedCollectionLength(t, "results", len(projected.Results), readModelResultPageLimit)
-	assertProjectedCollectionLength(t, "patches", len(projected.Patches), readModelPatchPageLimit)
-	assertProjectedCollectionLength(t, "validations", len(projected.ValidationResults), readModelValidationPageLimit)
-	assertProjectedCollectionLength(t, "artifacts", len(projected.Artifacts), readModelArtifactPageLimit)
-	assertProjectedCollectionLength(t, "decisions", len(projected.Decisions), readModelDecisionPageLimit)
-	assertProjectedCollectionLength(t, "approvals", len(projected.Approvals), readModelApprovalPageLimit)
-
-	if projected.Steps[0].Input != nil || projected.Steps[0].Output["rawOutput"] != nil || projected.Steps[0].Output["summary"] != "kept" {
-		t.Fatalf("step projection = %+v, want raw input/output omitted and summary kept", projected.Steps[0])
-	}
-	if projected.ToolCalls[0].Arguments != nil || projected.ToolCalls[0].Output != nil {
-		t.Fatalf("tool call projection = %+v, want raw arguments/output omitted", projected.ToolCalls[0])
-	}
-	if projected.RuntimeCheckpoints[0].Data != nil {
-		t.Fatalf("checkpoint projection = %+v, want raw data omitted", projected.RuntimeCheckpoints[0])
-	}
-	if projected.Results[0].DoDAssessment == nil || projected.Results[0].DoDAssessment.Summary == "" ||
-		projected.Results[0].SummaryDetail == nil || projected.Results[0].SummaryDetail.ImplementationSummary == "" {
-		t.Fatalf("result projection = %+v, want structured assessment/detail retained", projected.Results[0])
-	}
-	if projected.Artifacts[0].Metadata != nil {
-		t.Fatalf("artifact projection = %+v, want metadata omitted", projected.Artifacts[0])
-	}
-	blockerKind, _ := projected.Decisions[0].Context.String("blockerKind")
-	_, hasFailedStepInput := projected.Decisions[0].Context.Field("failedStepInput")
-	content, hasContent := projected.Decisions[0].ResolutionPayload.String("content")
-	if blockerKind != "runtime_ineffective_convergence" || hasFailedStepInput || !hasContent {
-		t.Fatalf("decision projection = %+v, want bounded context and bounded resolution payload", projected.Decisions[0])
-	}
-	if len(content) > 600 {
-		t.Fatalf("decision resolution payload content length = %d, want bounded", len(content))
-	}
-	if len(projected.Approvals[0].Context.Fields) != 0 {
-		t.Fatalf("approval projection = %+v, want context omitted", projected.Approvals[0])
-	}
-}
-
 func assertProjectedCollectionLength(t *testing.T, name string, got, want int) {
 	t.Helper()
 	if got != want {
 		t.Fatalf("%s count = %d, want %d", name, got, want)
-	}
-}
-
-func TestListRunStepsWithSessionPaginatesProjectedSteps(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-step-page")
-	runID := common.RunID("run-step-page")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "step page", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 1; idx <= 3; idx++ {
-		stepID := common.StepID(fmt.Sprintf("%s/step-%d", runID, idx))
-		if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-			ID:    stepID,
-			RunID: runID,
-			Kind:  "llm/workspace_execution",
-			State: common.StepStateSucceeded,
-			Input: mustAppserviceGovernancePayload(t, map[string]any{"rawInput": strings.Repeat("i", 1024)}),
-			Output: mustAppserviceGovernancePayload(t, map[string]any{
-				"stage":       "stage-" + strconv.Itoa(idx),
-				"summary":     "summary-" + strconv.Itoa(idx),
-				"llmCallRefs": map[string]any{"requestRef": "workorch://request"},
-				"rawOutput":   strings.Repeat("o", 1024),
-			}),
-		}); err != nil {
-			t.Fatalf("create step %d: %v", idx, err)
-		}
-	}
-
-	first, err := ListRunStepsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunStepsWithSession first page: %v", err)
-	}
-	if len(first.Steps) != 2 || !first.HasMore || first.NextCursorAfterID != "run-step-page/step-2" {
-		t.Fatalf("first page = %+v, want two steps and cursor step-2", first)
-	}
-	if first.Steps[0].Input != nil {
-		t.Fatalf("first step input = %+v, want omitted projection", first.Steps[0].Input)
-	}
-	if first.Steps[0].Output["rawOutput"] != nil || first.Steps[0].Output["stage"] != "stage-1" {
-		t.Fatalf("first step output = %+v, want projected output", first.Steps[0].Output)
-	}
-
-	second, err := ListRunStepsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunStepsWithSession second page: %v", err)
-	}
-	if len(second.Steps) != 1 || second.HasMore || second.Steps[0].ID != "run-step-page/step-3" {
-		t.Fatalf("second page = %+v, want final step only", second)
-	}
-}
-
-func TestListRunToolCallsWithSessionPaginatesProjectedToolCalls(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-tool-page")
-	runID := common.RunID("run-tool-page")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "tool page", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 1; idx <= 3; idx++ {
-		toolCallID := common.ToolCallID(fmt.Sprintf("%s/tool-%d", runID, idx))
-		if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-			ID:          toolCallID,
-			WorkspaceID: workspaceID,
-			RunID:       runID,
-			StepID:      common.StepID(fmt.Sprintf("%s/step-%d", runID, idx)),
-			ToolName:    "tool-" + strconv.Itoa(idx),
-			Arguments:   mustAppserviceGovernancePayload(t, map[string]any{"rawArguments": strings.Repeat("a", 1024)}),
-			State:       common.ToolCallStateCompleted,
-			ExitSummary: "summary-" + strconv.Itoa(idx),
-			Output:      mustAppserviceGovernancePayload(t, map[string]any{"rawOutput": strings.Repeat("o", 1024)}),
-		}); err != nil {
-			t.Fatalf("create tool call %d: %v", idx, err)
-		}
-	}
-
-	first, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunToolCallsWithSession first page: %v", err)
-	}
-	if len(first.ToolCalls) != 2 || !first.HasMore || first.NextCursorAfterID != "run-tool-page/tool-2" {
-		t.Fatalf("first page = %+v, want two tool calls and cursor tool-2", first)
-	}
-	if first.ToolCalls[0].Arguments != nil || first.ToolCalls[0].Output != nil || first.ToolCalls[0].ExitSummary != "summary-1" {
-		t.Fatalf("first tool call = %+v, want projected metadata without raw payloads", first.ToolCalls[0])
-	}
-
-	second, err := ListRunToolCallsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunToolCallsWithSession second page: %v", err)
-	}
-	if len(second.ToolCalls) != 1 || second.HasMore || second.ToolCalls[0].ID != "run-tool-page/tool-3" {
-		t.Fatalf("second page = %+v, want final tool call only", second)
-	}
-}
-
-func TestListRunRuntimeCheckpointsWithSessionPaginatesProjectedCheckpoints(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-checkpoint-page")
-	runID := common.RunID("run-checkpoint-page")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "checkpoint page", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 1; idx <= 3; idx++ {
-		checkpointID := common.CheckpointID(fmt.Sprintf("%s/checkpoint-%d", runID, idx))
-		if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-			ID:               checkpointID,
-			WorkspaceID:      workspaceID,
-			RunID:            runID,
-			CheckpointType:   common.CheckpointTypeRunState,
-			CurrentStepID:    common.StepID(fmt.Sprintf("%s/step-%d", runID, idx)),
-			RunStateSnapshot: common.RunStateActive,
-			OccurredAt:       fmt.Sprintf("2026-05-16T10:0%d:00Z", idx),
-			Data:             mustAppserviceGovernancePayload(t, map[string]any{"rawData": strings.Repeat("d", 1024)}),
-		}); err != nil {
-			t.Fatalf("create checkpoint %d: %v", idx, err)
-		}
-	}
-
-	first, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunRuntimeCheckpointsWithSession first page: %v", err)
-	}
-	if len(first.RuntimeCheckpoints) != 2 || !first.HasMore || first.NextCursorAfterID != "run-checkpoint-page/checkpoint-2" {
-		t.Fatalf("first page = %+v, want two checkpoints and cursor checkpoint-2", first)
-	}
-	if first.RuntimeCheckpoints[0].Data != nil || first.RuntimeCheckpoints[0].CurrentStepID != "run-checkpoint-page/step-1" {
-		t.Fatalf("first checkpoint = %+v, want projected metadata without raw data", first.RuntimeCheckpoints[0])
-	}
-
-	second, err := ListRunRuntimeCheckpointsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunRuntimeCheckpointsWithSession second page: %v", err)
-	}
-	if len(second.RuntimeCheckpoints) != 1 || second.HasMore || second.RuntimeCheckpoints[0].ID != "run-checkpoint-page/checkpoint-3" {
-		t.Fatalf("second page = %+v, want final checkpoint only", second)
 	}
 }
 
@@ -865,107 +475,6 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 	}
 	if len(second.Results) != 1 || second.HasMore || second.Results[0].ID != "run-result-page/result-3" {
 		t.Fatalf("second page = %+v, want final result only", second)
-	}
-}
-
-func TestListRunPatchesWithSessionPaginatesProjectedPatches(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-patch-page")
-	runID := common.RunID("run-patch-page")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "patch page", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 1; idx <= 3; idx++ {
-		patchID := common.PatchID(fmt.Sprintf("%s/patch-%d", runID, idx))
-		if err := exports.Repositories.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-			ID:          patchID,
-			WorkspaceID: workspaceID,
-			RunID:       runID,
-			StepID:      common.StepID(fmt.Sprintf("%s/step-%d", runID, idx)),
-			PatchType:   "unified_diff",
-			TargetRef:   fmt.Sprintf("target-%d", idx),
-			Diff:        "+added\n-deleted\n" + strings.Repeat("x", 1024),
-			Summary:     "summary-" + strconv.Itoa(idx),
-			State:       common.PatchStateApplied,
-		}); err != nil {
-			t.Fatalf("create patch %d: %v", idx, err)
-		}
-	}
-
-	first, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunPatchesWithSession first page: %v", err)
-	}
-	if len(first.Patches) != 2 || !first.HasMore || first.NextCursorAfterID != "run-patch-page/patch-2" {
-		t.Fatalf("first page = %+v, want two patches and cursor patch-2", first)
-	}
-	if first.Patches[0].AddedLines != 1 || first.Patches[0].DeletedLines != 1 || first.Patches[0].Summary != "summary-1" {
-		t.Fatalf("first patch = %+v, want projected metadata and line stats", first.Patches[0])
-	}
-
-	second, err := ListRunPatchesWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunPatchesWithSession second page: %v", err)
-	}
-	if len(second.Patches) != 1 || second.HasMore || second.Patches[0].ID != "run-patch-page/patch-3" {
-		t.Fatalf("second page = %+v, want final patch only", second)
-	}
-}
-
-func TestListRunValidationResultsWithSessionPaginatesProjectedValidationResults(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-validation-page")
-	runID := common.RunID("run-validation-page")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "validation page", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 1; idx <= 3; idx++ {
-		validationID := common.ValidationResultID(fmt.Sprintf("%s/validation-%d", runID, idx))
-		if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-			ID:              validationID,
-			WorkspaceID:     workspaceID,
-			RunID:           runID,
-			StepID:          common.StepID(fmt.Sprintf("%s/step-%d", runID, idx)),
-			ValidationKind:  "dod",
-			TargetRef:       fmt.Sprintf("target-%d", idx),
-			State:           common.ValidationResultStatePassed,
-			Summary:         "summary-" + strconv.Itoa(idx),
-			EvidenceRef:     fmt.Sprintf("evidence-%d", idx),
-			EvidenceQuality: common.EvidenceQualityValid,
-			EvidenceReason:  strings.Repeat("reason", 256),
-			EvidenceTags:    []string{"tag"},
-		}); err != nil {
-			t.Fatalf("create validation %d: %v", idx, err)
-		}
-	}
-
-	first, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunValidationResultsWithSession first page: %v", err)
-	}
-	if len(first.ValidationResults) != 2 || !first.HasMore || first.NextCursorAfterID != "run-validation-page/validation-2" {
-		t.Fatalf("first page = %+v, want two validation results and cursor validation-2", first)
-	}
-	if first.ValidationResults[0].EvidenceRef != "evidence-1" || first.ValidationResults[0].Summary != "summary-1" {
-		t.Fatalf("first validation = %+v, want projected validation metadata", first.ValidationResults[0])
-	}
-
-	second, err := ListRunValidationResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
-	if err != nil {
-		t.Fatalf("ListRunValidationResultsWithSession second page: %v", err)
-	}
-	if len(second.ValidationResults) != 1 || second.HasMore || second.ValidationResults[0].ID != "run-validation-page/validation-3" {
-		t.Fatalf("second page = %+v, want final validation only", second)
 	}
 }
 
@@ -1036,12 +545,6 @@ func TestReadRunSnapshotWithBackendReturnsBlockedDecisionReadModel(t *testing.T)
 	}
 	if item.Run.ID != runID || item.Run.State != "blocked_on_decision" {
 		t.Fatalf("run = %+v, want blocked decision run", item.Run)
-	}
-	if item.Step == nil || item.Step.ID == "" || item.Step.State == "" {
-		t.Fatalf("step = %+v, want current step", item.Step)
-	}
-	if len(item.Steps) == 0 {
-		t.Fatalf("steps = %+v, want non-empty", item.Steps)
 	}
 	if len(item.Decisions) != 1 || item.Decisions[0].ID != started.BlockingTicketID {
 		t.Fatalf("decisions = %+v, want decision %s", item.Decisions, started.BlockingTicketID)
@@ -1135,84 +638,6 @@ func TestReadRunSnapshotReadsDecisionResolutionsConcurrently(t *testing.T) {
 	}
 }
 
-func TestReadRunSnapshotReadsWorkspaceAndRunScopedEvidenceConcurrently(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	workspaceID := common.WorkspaceID("ws-run-snapshot-concurrent")
-	runID := common.RunID("run-snapshot-concurrent")
-	baseWorkspaces := memory.NewWorkspaceRepository()
-	baseSteps := memory.NewStepRepository()
-	if err := baseWorkspaces.Create(context.Background(), &workspacemodel.Workspace{
-		ID:                   workspaceID,
-		Title:                "run snapshot concurrent",
-		State:                common.WorkspaceStateActive,
-		DeliverableDirectory: "workspaces/run-snapshot-concurrent",
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := baseSteps.Create(context.Background(), &runmodel.Step{
-		ID:     common.StepID("run-snapshot-concurrent/step-1"),
-		RunID:  runID,
-		Kind:   "llm/workspace_execution",
-		State:  common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{"summary": "done"}),
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	workspaceStarted := make(chan string, 1)
-	stepStarted := make(chan string, 1)
-	release := make(chan struct{})
-	deps := readModelDependencies{
-		workspaces: &blockingWorkspaceRepository{base: baseWorkspaces, started: workspaceStarted, release: release},
-		runs: func() readmodelcore.RunReader {
-			repo := memory.NewRunRepository()
-			if err := repo.Create(context.Background(), &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateCompleted}); err != nil {
-				t.Fatalf("create run: %v", err)
-			}
-			return runRepositoryTestReader{repo}
-		}(),
-		steps:                 &blockingStepRepository{base: baseSteps, started: stepStarted, release: release},
-		results:               memory.NewResultRepository(),
-		artifacts:             memory.NewArtifactRepository(),
-		artifactContinuations: memory.NewArtifactContinuationRepository(),
-		eventRecords:          eventRecordRepositoryTestReader{memory.NewEventRecordRepository()},
-		memoryRecalls:         memoryRecallTraceRepositoryTestReader{memory.NewMemoryRecallTraceRepository()},
-		toolCalls:             memory.NewToolCallRepository(),
-		mcpCapabilities:       memory.NewMCPCapabilityRepository(),
-		patches:               memory.NewPatchRepository(),
-		validations:           memory.NewValidationResultRepository(),
-		checkpoints:           memory.NewRuntimeCheckpointRepository(),
-		tickets:               memory.NewDecisionTicketRepository(),
-		resolutions:           memory.NewDecisionResolutionRepository(),
-		approvals:             memory.NewApprovalRepository(),
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := readRunSnapshot(ctx, deps, runID)
-		done <- err
-	}()
-
-	for _, ch := range []<-chan string{workspaceStarted, stepStarted} {
-		select {
-		case <-ch:
-		case err := <-done:
-			t.Fatalf("readRunSnapshot returned before both reads started: %v", err)
-		case <-ctx.Done():
-			t.Fatal("timed out waiting for concurrent workspace and step reads")
-		}
-	}
-	close(release)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("readRunSnapshot: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for readRunSnapshot")
-	}
-}
-
 func TestReadRunSnapshotScopesMemoryRecallTracesByWorkspace(t *testing.T) {
 	ctx := context.Background()
 	workspaceID := common.WorkspaceID("ws-memory-snapshot")
@@ -1252,17 +677,11 @@ func TestReadRunSnapshotScopesMemoryRecallTracesByWorkspace(t *testing.T) {
 	snapshot, err := readRunSnapshot(ctx, readModelDependencies{
 		workspaces:            workspaceRepo,
 		runs:                  runRepositoryTestReader{runRepo},
-		steps:                 memory.NewStepRepository(),
 		results:               memory.NewResultRepository(),
 		artifacts:             memory.NewArtifactRepository(),
 		artifactContinuations: memory.NewArtifactContinuationRepository(),
 		eventRecords:          eventRecordRepositoryTestReader{memory.NewEventRecordRepository()},
 		memoryRecalls:         memoryRecallTraceRepositoryTestReader{memoryRecallRepo},
-		toolCalls:             memory.NewToolCallRepository(),
-		mcpCapabilities:       memory.NewMCPCapabilityRepository(),
-		patches:               memory.NewPatchRepository(),
-		validations:           memory.NewValidationResultRepository(),
-		checkpoints:           memory.NewRuntimeCheckpointRepository(),
 		tickets:               memory.NewDecisionTicketRepository(),
 		resolutions:           memory.NewDecisionResolutionRepository(),
 		approvals:             memory.NewApprovalRepository(),
@@ -1283,7 +702,6 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 	workspaceID := common.WorkspaceID("ws-run-evidence-snapshot")
 	runID := common.RunID("run-evidence-snapshot")
 	stepID := common.StepID("run-evidence-snapshot/step-1")
-	toolCallID := common.ToolCallID("tool-call-evidence-snapshot")
 
 	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
 		ID:    workspaceID,
@@ -1298,61 +716,6 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 		State:       common.RunStateCompleted,
 	}); err != nil {
 		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:     stepID,
-		RunID:  runID,
-		Kind:   "validation",
-		State:  common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{"result": "done"}),
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          toolCallID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolName:    "shell",
-		Arguments:   mustAppserviceGovernancePayload(t, map[string]any{"command": "go test ./..."}),
-		State:       common.ToolCallStateCompleted,
-		Output:      mustAppserviceGovernancePayload(t, map[string]any{"exitCode": 0}),
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := exports.Repositories.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-evidence-snapshot"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolCallID:  toolCallID,
-		PatchType:   "unified_diff",
-		TargetRef:   "internal/example.go",
-		State:       common.PatchStateApplied,
-	}); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:             common.ValidationResultID("validation-evidence-snapshot"),
-		WorkspaceID:    workspaceID,
-		RunID:          runID,
-		StepID:         stepID,
-		ValidationKind: "go_test",
-		State:          common.ValidationResultStatePassed,
-		Summary:        "passed",
-	}); err != nil {
-		t.Fatalf("create validation result: %v", err)
-	}
-	if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:               common.CheckpointID("checkpoint-evidence-snapshot"),
-		WorkspaceID:      workspaceID,
-		RunID:            runID,
-		CheckpointType:   common.CheckpointTypeRunState,
-		CurrentStepID:    stepID,
-		RunStateSnapshot: common.RunStateCompleted,
-		Data:             mustAppserviceGovernancePayload(t, map[string]any{"thread": "main"}),
-	}); err != nil {
-		t.Fatalf("create runtime checkpoint: %v", err)
 	}
 	resultID := common.ResultID("result-evidence-snapshot")
 	if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{
@@ -1416,21 +779,6 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 		t.Fatalf("second ReadRunSnapshotWithBackend: %v", err)
 	}
 
-	if len(first.Steps) != 1 || first.Steps[0].ID != string(stepID) {
-		t.Fatalf("steps = %+v, want %s", first.Steps, stepID)
-	}
-	if len(first.ToolCalls) != 1 || first.ToolCalls[0].ID != string(toolCallID) {
-		t.Fatalf("toolCalls = %+v, want %s", first.ToolCalls, toolCallID)
-	}
-	if len(first.Patches) != 1 || first.Patches[0].ToolCallID != string(toolCallID) {
-		t.Fatalf("patches = %+v, want tool call ref %s", first.Patches, toolCallID)
-	}
-	if len(first.ValidationResults) != 1 || first.ValidationResults[0].State != "passed" {
-		t.Fatalf("validationResults = %+v, want passed", first.ValidationResults)
-	}
-	if len(first.RuntimeCheckpoints) != 1 || first.RuntimeCheckpoints[0].Data["thread"] != "main" {
-		t.Fatalf("runtimeCheckpoints = %+v, want checkpoint data", first.RuntimeCheckpoints)
-	}
 	if len(first.Results) != 1 || first.Results[0].Summary != "formal outcome" {
 		t.Fatalf("results = %+v, want formal outcome", first.Results)
 	}
@@ -1481,104 +829,6 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 	}
 	if len(observability.ResultQuality) != 1 || observability.ResultQuality[0].State != "passed" {
 		t.Fatalf("observability result quality = %+v, want passed result quality trace", observability.ResultQuality)
-	}
-}
-
-func TestReadRunSnapshotWithBackendReturnsSelectedAndUsedCapabilities(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-run-capability-snapshot")
-	runID := common.RunID("run-capability-snapshot")
-	stepID := common.StepID("run-capability-snapshot/block/repo-summary")
-	capabilityID := common.MCPCapabilityID("mcp-capability-read-model:tool:repo.summary")
-
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "capability snapshot", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.MCPServers.Create(ctx, &catalogmodel.Server{
-		ID: "mcp-capability-read-model", Name: "read model", Transport: "stdio", Command: "read-model", Enabled: true,
-		AllowedTools: []string{"repo.summary"},
-	}); err != nil {
-		t.Fatalf("create MCP server: %v", err)
-	}
-	if err := exports.Repositories.MCPCapabilities.Create(ctx, &catalogmodel.Capability{
-		ID:                           capabilityID,
-		ServerID:                     common.MCPServerID("mcp-capability-read-model"),
-		Kind:                         catalogmodel.CapabilityKindTool,
-		Name:                         "repo.summary",
-		DisplayName:                  "仓库摘要能力",
-		Category:                     "代码仓库",
-		RiskLevel:                    "read_only",
-		Enabled:                      true,
-		ApprovalPolicy:               "operator",
-		EffectScope:                  "none",
-		IdempotencyClass:             "safe_to_replay",
-		ValidationProofApplicability: catalogmodel.ValidationProofApplicabilityDirect,
-		Source:                       catalogmodel.CapabilitySourceUser,
-		SourceRef:                    "test",
-		Revision:                     1,
-	}); err != nil {
-		t.Fatalf("create capability: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateCompleted,
-		RuntimeBootstrap: &orchestratormodel.RuntimeBootstrap{Activation: orchestratormodel.RuntimeActivationContext{MCPCapabilities: []orchestratormodel.RuntimeMCPCapabilityContext{{
-			ID: capabilityID, ServerID: "mcp-capability-read-model", Kind: catalogmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
-		}}}},
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "mcp/tool_call",
-		State: common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{
-			"operation": "mcp/tool_call",
-			"serverId":  "mcp-capability-read-model",
-			"tool":      "repo.summary",
-			"status":    "completed",
-		}),
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-call-capability-read-model"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolName:    "mcp/tool_call",
-		State:       common.ToolCallStateCompleted,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{
-			"operation": "mcp/tool_call",
-			"serverId":  "mcp-capability-read-model",
-			"tool":      "repo.summary",
-			"status":    "completed",
-		}),
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
-	}
-	if len(snapshot.SelectedCapabilities) != 1 || snapshot.SelectedCapabilities[0].DisplayName != "仓库摘要能力" {
-		t.Fatalf("selected capabilities = %+v, want display metadata", snapshot.SelectedCapabilities)
-	}
-	if len(snapshot.UsedCapabilities) != 1 || snapshot.UsedCapabilities[0].ID != string(capabilityID) || snapshot.UsedCapabilities[0].UseCount != 1 {
-		t.Fatalf("used capabilities = %+v, want used capability evidence", snapshot.UsedCapabilities)
-	}
-	observability, err := ReadRunObservabilityWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunObservabilityWithBackend: %v", err)
-	}
-	if len(observability.SelectedCapabilities) != 1 || len(observability.UsedCapabilities) != 1 {
-		t.Fatalf("observability capabilities = selected:%+v used:%+v, want capability refs", observability.SelectedCapabilities, observability.UsedCapabilities)
 	}
 }
 
@@ -1688,110 +938,6 @@ func TestMapResultQualityFlagsWeakDoDItemEvidence(t *testing.T) {
 	}
 }
 
-func TestReadRunSnapshotLoadsCapabilityCatalogOnce(t *testing.T) {
-	ctx := context.Background()
-	workspaceID := common.WorkspaceID("ws-run-capability-catalog")
-	runID := common.RunID("run-capability-catalog")
-	stepID := common.StepID("run-capability-catalog/block/repo-summary")
-	capabilityID := common.MCPCapabilityID("mcp-capability-catalog:tool:repo.summary")
-	workspaceRepo := memory.NewWorkspaceRepository()
-	runRepo := memory.NewRunRepository()
-	stepRepo := memory.NewStepRepository()
-	toolCallRepo := memory.NewToolCallRepository()
-	capabilityRepo := &countingMCPCapabilityRepository{base: memory.NewMCPCapabilityRepository()}
-
-	if err := workspaceRepo.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "capability catalog", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := capabilityRepo.Create(ctx, &catalogmodel.Capability{
-		ID:             capabilityID,
-		ServerID:       common.MCPServerID("mcp-capability-catalog"),
-		Kind:           catalogmodel.CapabilityKindTool,
-		Name:           "repo.summary",
-		DisplayName:    "仓库摘要能力",
-		Category:       "代码仓库",
-		RiskLevel:      "read_only",
-		Enabled:        true,
-		ApprovalPolicy: "operator",
-		Source:         catalogmodel.CapabilitySourceUser,
-		SourceRef:      "test",
-		Revision:       1,
-	}); err != nil {
-		t.Fatalf("create capability: %v", err)
-	}
-	if err := runRepo.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateCompleted,
-		RuntimeBootstrap: &orchestratormodel.RuntimeBootstrap{Activation: orchestratormodel.RuntimeActivationContext{MCPCapabilities: []orchestratormodel.RuntimeMCPCapabilityContext{{
-			ID: capabilityID, ServerID: "mcp-capability-catalog", Kind: catalogmodel.CapabilityKindTool, Name: "repo.summary", Enabled: true,
-		}}}},
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := stepRepo.Create(ctx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "mcp/tool_call",
-		State: common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{
-			"operation": "mcp/tool_call",
-			"serverId":  "mcp-capability-catalog",
-			"tool":      "repo.summary",
-			"status":    "completed",
-		}),
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := toolCallRepo.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-call-capability-catalog"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolName:    "mcp/tool_call",
-		State:       common.ToolCallStateCompleted,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{
-			"operation": "mcp/tool_call",
-			"serverId":  "mcp-capability-catalog",
-			"tool":      "repo.summary",
-			"status":    "completed",
-		}),
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-
-	snapshot, err := readRunSnapshot(ctx, readModelDependencies{
-		workspaces:            workspaceRepo,
-		runs:                  runRepositoryTestReader{runRepo},
-		steps:                 stepRepo,
-		results:               memory.NewResultRepository(),
-		artifacts:             memory.NewArtifactRepository(),
-		artifactContinuations: memory.NewArtifactContinuationRepository(),
-		eventRecords:          eventRecordRepositoryTestReader{memory.NewEventRecordRepository()},
-		memoryRecalls:         memoryRecallTraceRepositoryTestReader{memory.NewMemoryRecallTraceRepository()},
-		toolCalls:             toolCallRepo,
-		mcpCapabilities:       capabilityRepo,
-		patches:               memory.NewPatchRepository(),
-		validations:           memory.NewValidationResultRepository(),
-		checkpoints:           memory.NewRuntimeCheckpointRepository(),
-		tickets:               memory.NewDecisionTicketRepository(),
-		resolutions:           memory.NewDecisionResolutionRepository(),
-		approvals:             memory.NewApprovalRepository(),
-	}, runID)
-	if err != nil {
-		t.Fatalf("readRunSnapshot: %v", err)
-	}
-	if capabilityRepo.listCalls != 1 || capabilityRepo.getCalls != 0 {
-		t.Fatalf("capability reads = list:%d get:%d, want one catalog list and no per-id get", capabilityRepo.listCalls, capabilityRepo.getCalls)
-	}
-	if len(snapshot.SelectedCapabilities) != 1 || snapshot.SelectedCapabilities[0].DisplayName != "仓库摘要能力" {
-		t.Fatalf("selected capabilities = %+v, want catalog metadata", snapshot.SelectedCapabilities)
-	}
-	if len(snapshot.UsedCapabilities) != 1 || snapshot.UsedCapabilities[0].ID != string(capabilityID) || snapshot.UsedCapabilities[0].UseCount != 1 {
-		t.Fatalf("used capabilities = %+v, want catalog metadata with use count", snapshot.UsedCapabilities)
-	}
-}
-
 func TestMapRunObservabilityReusesSnapshotProjection(t *testing.T) {
 	snapshot := readmodelcore.RunSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "ws-observability-projection"},
@@ -1848,7 +994,7 @@ func TestMapWebSourceTracesProjectsSearchAndFetchSteps(t *testing.T) {
 		{
 			ID:    "run-web/step-search",
 			Kind:  webcommon.StepKindSearch,
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"provider":   "default-http",
 				"query":      "golang latest",
@@ -1867,7 +1013,7 @@ func TestMapWebSourceTracesProjectsSearchAndFetchSteps(t *testing.T) {
 		{
 			ID:    "run-web/step-fetch",
 			Kind:  webcommon.StepKindFetch,
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"provider":    "default-http",
 				"url":         "https://go.dev/dl/",
@@ -1914,7 +1060,7 @@ func TestRuntimeTimelineProjectsPersistedWebStepEvents(t *testing.T) {
 		Steps: []projectioncontract.StepView{{
 			ID:    stepID,
 			Kind:  webcommon.StepKindSearch,
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"status":     "completed",
 				"stage":      "web_search",
@@ -1938,7 +1084,7 @@ func TestRuntimeTimelineProjectsPersistedWebStepEvents(t *testing.T) {
 			OccurredAt:  "2026-05-05T00:00:02Z",
 			Payload: mustReadModelEventPayload(t, map[string]any{
 				recordpayload.PayloadKeyKind:  webcommon.StepKindSearch,
-				recordpayload.PayloadKeyState: string(common.StepStateSucceeded),
+				recordpayload.PayloadKeyState: "succeeded",
 				recordpayload.PayloadKeyOutput: map[string]any{
 					"status":     "completed",
 					"stage":      "web_search",
@@ -1976,7 +1122,7 @@ func TestMapLLMContextBudgetTracesProjectsStructuredBudgets(t *testing.T) {
 		{
 			ID:    "run-ctx/step-1",
 			Kind:  llmcommon.StepKindWorkspaceExecution,
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"contextBudget": map[string]any{
 					"maxBytes":              98304,
@@ -2026,7 +1172,7 @@ func TestMapLLMContextBudgetTracesProjectsStructuredBudgets(t *testing.T) {
 		{
 			ID:    "run-ctx/step-shell",
 			Kind:  shellcommon.StepKindCommand,
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"status": "completed",
 			},
@@ -2136,122 +1282,8 @@ func TestReadRunStatusWithBackendReturnsBlockedApprovalSummary(t *testing.T) {
 	if item.ID != runID || item.WorkspaceID != "ws-run-status" || item.State != "blocked_on_approval" {
 		t.Fatalf("status = %+v, want blocked approval status", item)
 	}
-	if item.StepCount == 0 || item.CurrentStepID == "" || item.CurrentStepState == "" {
-		t.Fatalf("status = %+v, want populated step summary", item)
-	}
 	if item.ApprovalCount != 1 || item.BlockingApprovalID != started.BlockingApprovalID {
 		t.Fatalf("status = %+v, want approval count 1 and blocking approval %s", item, started.BlockingApprovalID)
-	}
-}
-
-func TestReadRunStatusUsesLatestCheckpointStep(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "memory", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-status-current-step")
-	runID := common.RunID("run-status-current-step")
-	initialStepID := common.StepID("run-status-current-step/step-1")
-	latestStepID := common.StepID("run-status-current-step/provider-retry-002-of-repair-001-of-planning-001")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, State: common.WorkspaceStateActive, ActiveRunID: runID}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: latestStepID, RunID: runID, Kind: "llm/workspace_execution", State: common.StepStateFailed}); err != nil {
-		t.Fatalf("create latest step: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: initialStepID, RunID: runID, Kind: "llm/workspace_execution", State: common.StepStateFailed}); err != nil {
-		t.Fatalf("create initial step: %v", err)
-	}
-	if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:               "run-status-current-step/checkpoint/1",
-		WorkspaceID:      workspaceID,
-		RunID:            runID,
-		CurrentStepID:    latestStepID,
-		RunStateSnapshot: common.RunStateActive,
-		OccurredAt:       "2026-05-12T11:20:53Z",
-		Data:             mustAppserviceGovernancePayload(t, map[string]any{"event": "step_failed"}),
-	}); err != nil {
-		t.Fatalf("create checkpoint: %v", err)
-	}
-
-	status, err := ReadRunStatusWithSession(ctx, session, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunStatusWithSession: %v", err)
-	}
-	if status.CurrentStepID != string(latestStepID) || status.CurrentStepState != string(common.StepStateFailed) {
-		t.Fatalf("status = %+v, want current latest checkpoint step %s", status, latestStepID)
-	}
-}
-
-func TestReadRunStatusPrefersBlockingDecisionStepOverStaleCheckpoint(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-status-blocking-step")
-	runID := common.RunID("run-status-blocking-step")
-	staleStepID := common.StepID("run-status-blocking-step/graph-001/001-stale")
-	blockingStepID := common.StepID("run-status-blocking-step/provider-retry-010-of-repair-001")
-	ticketID := common.TicketID("ticket-run-status-blocking-step")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, State: common.WorkspaceStateActive, ActiveRunID: runID}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:               runID,
-		WorkspaceID:      workspaceID,
-		State:            common.RunStateBlockedOnDecision,
-		BlockingTicketID: ticketID,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: staleStepID, RunID: runID, Kind: "patch/apply", State: common.StepStateSucceeded}); err != nil {
-		t.Fatalf("create stale step: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: blockingStepID, RunID: runID, Kind: "llm/workspace_execution", State: common.StepStateFailed}); err != nil {
-		t.Fatalf("create blocking step: %v", err)
-	}
-	if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:               "run-status-blocking-step/checkpoint/stale",
-		WorkspaceID:      workspaceID,
-		RunID:            runID,
-		CurrentStepID:    staleStepID,
-		RunStateSnapshot: common.RunStateBlockedOnDecision,
-		BlockingTicketID: ticketID,
-		OccurredAt:       "2026-05-12T11:20:53Z",
-	}); err != nil {
-		t.Fatalf("create checkpoint: %v", err)
-	}
-	if err := exports.Repositories.Tickets.Create(ctx, &governancemodel.Ticket{
-		ID:          ticketID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      blockingStepID,
-		Reason:      "provider retry exhausted",
-		State:       common.DecisionTicketStateOpen,
-	}); err != nil {
-		t.Fatalf("create ticket: %v", err)
-	}
-
-	status, err := ReadRunStatusWithSession(ctx, session, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunStatusWithSession: %v", err)
-	}
-	if status.CurrentStepID != string(blockingStepID) || status.CurrentStepKind != "llm/workspace_execution" || status.CurrentStepState != string(common.StepStateFailed) {
-		t.Fatalf("status = %+v, want blocking decision step %s", status, blockingStepID)
-	}
-
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
-	}
-	if snapshot.Step == nil || snapshot.Step.ID != string(blockingStepID) {
-		t.Fatalf("snapshot step = %+v, want blocking decision step %s", snapshot.Step, blockingStepID)
-	}
-	if snapshot.TaskProgress.Recovery.StepID != string(blockingStepID) {
-		t.Fatalf("recovery = %+v, want blocking decision step %s", snapshot.TaskProgress.Recovery, blockingStepID)
 	}
 }
 
@@ -2268,7 +1300,7 @@ func TestRuntimeTimelineUsesStepStateForStreamItemsWhenRunBlockedOnDecision(t *t
 		Steps: []projectioncontract.StepView{{
 			ID:    stepID,
 			Kind:  "llm/workspace_execution",
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"stage": "llm_execution_graph_plan",
 				"streamEvents": []map[string]any{
@@ -2308,7 +1340,7 @@ func TestRuntimeTimelineUsesStepStateForStreamItemsWhenRunBlockedOnDecision(t *t
 			if item.RunState == string(common.RunStateBlockedOnDecision) {
 				t.Fatalf("timeline item = %+v, want step/stream item not to inherit final blocked run state", item)
 			}
-			if item.RunState != string(common.StepStateSucceeded) {
+			if item.RunState != "succeeded" {
 				t.Fatalf("timeline item = %+v, want succeeded display state", item)
 			}
 		}
@@ -2325,7 +1357,7 @@ func TestRuntimeTimelineUsesStreamDiagnosticsWhenRawEventsAreRefOnly(t *testing.
 		Steps: []projectioncontract.StepView{{
 			ID:    stepID,
 			Kind:  "llm/workspace_execution",
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"stage": "llm_execution_graph_plan",
 				"llmCallRefs": map[string]any{
@@ -2368,7 +1400,7 @@ func TestRuntimeTimelineCompactsLargeStreamDeltaOutput(t *testing.T) {
 		Steps: []projectioncontract.StepView{{
 			ID:    stepID,
 			Kind:  "llm/workspace_execution",
-			State: string(common.StepStateSucceeded),
+			State: "succeeded",
 			Output: map[string]any{
 				"stage":        "llm_execution_graph_plan",
 				"streamEvents": streamEvents,
@@ -2408,7 +1440,6 @@ func TestReadRunTaskProgressWithBackendReturnsFormalResultProgress(t *testing.T)
 	workspaceID := common.WorkspaceID("ws-task-progress-result")
 	runID := common.RunID("run-task-progress-result")
 	stepID := common.StepID("run-task-progress-result/step-1")
-	failedStepID := common.StepID("run-task-progress-result/step-failed-before-repair")
 	resultID := common.ResultID("result-task-progress")
 	artifactID := common.ArtifactID("artifact-task-progress")
 	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "task progress", State: common.WorkspaceStateActive, StartupInput: &workspacemodel.WorkspaceStartupInputContract{StartupInputHash: "startup-progress-seal"}}); err != nil {
@@ -2416,32 +1447,6 @@ func TestReadRunTaskProgressWithBackendReturnsFormalResultProgress(t *testing.T)
 	}
 	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, GoalID: "goal-task-progress", DoDID: "dod-task-progress", StartupInputHash: "startup-progress-seal", TerminalResultID: resultID, State: common.RunStateCompleted}); err != nil {
 		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: stepID, RunID: runID, Kind: "llm/workspace_execution", State: common.StepStateSucceeded}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: failedStepID, RunID: runID, Kind: "patch/apply", State: common.StepStateFailed}); err != nil {
-		t.Fatalf("create failed historical step: %v", err)
-	}
-	if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:          common.ValidationResultID("validation-task-progress"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		State:       common.ValidationResultStatePassed,
-		Summary:     "validation passed",
-	}); err != nil {
-		t.Fatalf("create validation: %v", err)
-	}
-	if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:          common.ValidationResultID("validation-task-progress-failed-before-repair"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      failedStepID,
-		State:       common.ValidationResultStateFailed,
-		Summary:     "historical repair validation failed",
-	}); err != nil {
-		t.Fatalf("create historical failed validation: %v", err)
 	}
 	if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{
 		ID:           resultID,
@@ -2497,10 +1502,6 @@ func TestReadRunTaskProgressWithBackendReturnsFormalResultProgress(t *testing.T)
 	}
 	if !progressContainsMilestone(progress, "governance", "completed") {
 		t.Fatalf("milestones = %+v, want accepted result to complete governance milestone", progress.Milestones)
-	}
-	if !progressContainsItem(progress, string(failedStepID), "step", "recovered") ||
-		!progressContainsItem(progress, "validation-task-progress-failed-before-repair", "validation_result", "recovered") {
-		t.Fatalf("items = %+v, want historical failed step and validation marked recovered", progress.Items)
 	}
 	if !progressContainsItem(progress, string(resultID), "result", "accepted") || !progressContainsItem(progress, string(artifactID), "artifact", "available") {
 		t.Fatalf("items = %+v, want result and artifact items", progress.Items)
@@ -2680,7 +1681,7 @@ func TestMapEventRecordsPreservesWorkspacePlanStepPayload(t *testing.T) {
 		SubjectType: "step",
 		Payload: mustAppserviceGovernancePayload(t, map[string]any{
 			recordpayload.PayloadKeyKind:  llmcommon.StepKindWorkspaceExecution,
-			recordpayload.PayloadKeyState: string(common.StepStateSucceeded),
+			recordpayload.PayloadKeyState: "succeeded",
 			recordpayload.PayloadKeyOutput: map[string]any{
 				"executionGraph": map[string]any{
 					"nodes": []any{map[string]any{
@@ -2825,46 +1826,6 @@ func TestReadRunTaskProgressWithBackendReturnsDecisionRecovery(t *testing.T) {
 	}
 }
 
-func TestReadRunTaskProgressSummaryCountsAppliedPatchesAsChangedFiles(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-task-progress-patches")
-	runID := common.RunID("run-task-progress-patches")
-	stepID := common.StepID("run-task-progress-patches/graph-001/001-apply-main")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, State: common.WorkspaceStateActive, ActiveRunID: runID}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{ID: stepID, RunID: runID, Kind: "patch/apply", State: common.StepStateSucceeded}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := exports.Repositories.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("run-task-progress-patches/patch/1"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		PatchType:   "unified_diff",
-		TargetRef:   "main.go",
-		State:       common.PatchStateApplied,
-	}); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-
-	progress, err := ReadRunTaskProgressWithSession(ctx, session, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunTaskProgressWithSession: %v", err)
-	}
-	if !strings.Contains(progress.Summary, "1 changed files") {
-		t.Fatalf("summary = %q, want changed file count from applied patches", progress.Summary)
-	}
-	if !progressContainsItem(progress, "run-task-progress-patches/patch/1", "patch", string(common.PatchStateApplied)) {
-		t.Fatalf("items = %+v, want patch progress item", progress.Items)
-	}
-}
-
 func TestMapTaskProgressProjectsRepairLoopState(t *testing.T) {
 	snapshot := readmodelcore.RunSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "ws-repair-loop"},
@@ -2877,7 +1838,7 @@ func TestMapTaskProgressProjectsRepairLoopState(t *testing.T) {
 			{
 				ID:    "run-repair-loop/block/run-tests",
 				Kind:  "shell/command",
-				State: string(common.StepStateFailed),
+				State: "failed",
 				Output: map[string]any{
 					"failureClass":     "shell_command_failed",
 					"failureSignature": "kind=shell/command",
@@ -2886,7 +1847,7 @@ func TestMapTaskProgressProjectsRepairLoopState(t *testing.T) {
 			{
 				ID:    "run-repair-loop/zz-llm-repair-run-tests-1",
 				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateSucceeded),
+				State: "succeeded",
 				Input: map[string]any{
 					"runtimeRepairFollowUp": true,
 					"runtimeRepairAttempt":  1,
@@ -2895,7 +1856,7 @@ func TestMapTaskProgressProjectsRepairLoopState(t *testing.T) {
 			{
 				ID:    "run-repair-loop/zz-llm-repair-run-tests-2",
 				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateExecuting),
+				State: "executing",
 				Input: map[string]any{
 					"runtimeRepairFollowUp": true,
 					"runtimeRepairAttempt":  2,
@@ -2965,7 +1926,7 @@ func TestMapTaskProgressRepairLoopSignalsPreferCurrentFailureStep(t *testing.T) 
 			{
 				ID:    "run-current-failure-signals/graph-002/patch",
 				Kind:  "patch/apply",
-				State: string(common.StepStateFailed),
+				State: "failed",
 				Output: map[string]any{
 					"stage":            "patch_apply",
 					"error":            "invalid argument: unified diff hunk context mismatch",
@@ -2977,7 +1938,7 @@ func TestMapTaskProgressRepairLoopSignalsPreferCurrentFailureStep(t *testing.T) 
 			{
 				ID:    "run-current-failure-signals/repair-003",
 				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateExecuting),
+				State: "executing",
 				Input: map[string]any{
 					"runtimeRepairFollowUp": true,
 					"runtimeRepairAttempt":  3,
@@ -3043,7 +2004,7 @@ func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 			{
 				ID:    "run-repair-escalation/zz-llm-repair-run-tests-1",
 				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateSucceeded),
+				State: "succeeded",
 				Input: map[string]any{
 					"runtimeRepairFollowUp": true,
 					"runtimeRepairAttempt":  1,
@@ -3052,7 +2013,7 @@ func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 			{
 				ID:    "run-repair-escalation/zz-llm-repair-run-tests-2",
 				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateSucceeded),
+				State: "succeeded",
 				Input: map[string]any{
 					"runtimeRepairFollowUp": true,
 					"runtimeRepairAttempt":  2,
@@ -3085,75 +2046,6 @@ func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 	}
 }
 
-func TestMapClosureTracesProjectsGraphLimitAssessmentAndMissingDoD(t *testing.T) {
-	snapshot := readmodelcore.RunSnapshotState{
-		Workspace: appmodelcore.Workspace{ID: "ws-closure"},
-		Run: appmodelcore.Run{
-			ID:          "run-closure",
-			WorkspaceID: "ws-closure",
-			State:       string(common.RunStateActive),
-		},
-		Steps: []projectioncontract.StepView{
-			{
-				ID:    "run-closure/zz-llm-after-graph-node",
-				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateSucceeded),
-				Input: map[string]any{
-					"graphFollowUp": true,
-				},
-				Output: map[string]any{
-					"graphFollowUpExpansionLimitExceeded": true,
-					"graphFollowUpExpansionCount":         3,
-					"graphFollowUpExpansionLimit":         2,
-					"ignoredExecutionGraph":               true,
-				},
-			},
-			{
-				ID:    "run-closure/zz-llm-after-graph-limit-node-assessment",
-				Kind:  "llm/workspace_execution",
-				State: string(common.StepStateFailed),
-				Input: map[string]any{
-					"assessmentOnly":              true,
-					"graphExpansionLimitFollowUp": true,
-					"assessmentOnlyReason":        "graph_follow_up_expansion_limit_exceeded",
-					"graphFollowUpExpansionCount": 3,
-					"graphFollowUpExpansionLimit": 2,
-				},
-				Output: map[string]any{
-					"runtimeDiagnostics": map[string]any{
-						"kind": "dod_coverage_missing",
-						"missingDoDItems": []map[string]any{
-							{
-								"kind":   "leaf",
-								"item":   "missing item",
-								"state":  "failed",
-								"source": "dodAssessment",
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	snapshot.ClosureTraces = readmodelprojection.ActivityProjection().ClosureTraces(snapshot)
-	observability := readmodelprojection.RunProjection().Observability(snapshot)
-	if len(snapshot.ClosureTraces) != 2 {
-		t.Fatalf("closureTraces = %+v, want two traces", snapshot.ClosureTraces)
-	}
-	first := snapshot.ClosureTraces[0]
-	if !first.GraphFollowUp || !first.GraphFollowUpExpansionLimitExceeded || first.GraphFollowUpExpansionCount != 3 || first.GraphFollowUpExpansionLimit != 2 || !first.IgnoredExecutionGraph {
-		t.Fatalf("first closure trace = %+v, want graph expansion limit projection", first)
-	}
-	second := snapshot.ClosureTraces[1]
-	if !second.AssessmentOnly || !second.GraphExpansionLimitFollowUp || second.Reason != "graph_follow_up_expansion_limit_exceeded" || len(second.MissingDoDItems) != 1 {
-		t.Fatalf("second closure trace = %+v, want assessment-only missing DoD projection", second)
-	}
-	if len(observability.ClosureTraces) != len(snapshot.ClosureTraces) {
-		t.Fatalf("observability closureTraces = %+v, want snapshot projection reused", observability.ClosureTraces)
-	}
-}
-
 func TestReadWorkspaceTaskProgressWithBackendReturnsActiveRunProgress(t *testing.T) {
 	dataRoot := t.TempDir()
 	workspaceID := "ws-task-progress-approval"
@@ -3169,314 +2061,6 @@ func TestReadWorkspaceTaskProgressWithBackendReturnsActiveRunProgress(t *testing
 	}
 	if progress.Recovery.Mode != "wait_approval" || progress.Recovery.BlockingApprovalID != started.BlockingApprovalID {
 		t.Fatalf("recovery = %+v, want approval blocker %s", progress.Recovery, started.BlockingApprovalID)
-	}
-}
-
-func TestReadRunContextBundleWithBackendReturnsRecoveryContextAndCompressionCandidates(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-context-bundle")
-	runID := common.RunID("run-context-bundle")
-	contextSkills, contextSkillBudget, err := orchestratormodel.SealRuntimeSkillContexts([]orchestratormodel.RuntimeSkillContext{{
-		ID: "skill-context", Name: "context", Instruction: "context",
-		Provenance: workorchgovernancecontract.Provenance{
-			Source: workorchgovernancecontract.SourceWorkOrchRegistry, Scope: workorchgovernancecontract.ScopeGlobal,
-			ContentHash: workorchgovernancecontract.StableContentHash(workorchgovernancecontract.Content{ID: "skill-context", Name: "context", Instruction: "context"}),
-		},
-	}})
-	if err != nil {
-		t.Fatalf("seal context Skill: %v", err)
-	}
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
-		ID:                   workspaceID,
-		Title:                "context bundle workspace",
-		State:                common.WorkspaceStateActive,
-		DeliverableDirectory: "workspaces/context-bundle",
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateActive,
-		RuntimeBootstrap: &orchestratormodel.RuntimeBootstrap{Activation: orchestratormodel.RuntimeActivationContext{
-			Skills:             contextSkills,
-			SkillContextBudget: contextSkillBudget,
-			MCPServerIDs:       []common.MCPServerID{"mcp-context"},
-			Memories:           []orchestratormodel.RuntimeMemoryContext{{ID: "memory-context", Summary: "prior context"}},
-		}},
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	for idx := 0; idx < 11; idx++ {
-		stepID := common.StepID("run-context-bundle/step-" + strconv.Itoa(idx+1))
-		if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-			ID:     stepID,
-			RunID:  runID,
-			Kind:   "llm/workspace_execution",
-			State:  common.StepStateSucceeded,
-			Output: mustAppserviceGovernancePayload(t, map[string]any{"stage": "context_bundle_stage"}),
-		}); err != nil {
-			t.Fatalf("create step: %v", err)
-		}
-		if err := exports.Repositories.RuntimeCheckpoints.Create(ctx, &runmodel.RuntimeCheckpoint{
-			ID:               common.CheckpointID("checkpoint-context-bundle-" + strconv.Itoa(idx+1)),
-			WorkspaceID:      workspaceID,
-			RunID:            runID,
-			CheckpointType:   common.CheckpointTypeRunState,
-			CurrentStepID:    stepID,
-			RunStateSnapshot: common.RunStateActive,
-			OccurredAt:       "2026-04-29T10:00:" + twoDigitSecond(idx) + "Z",
-			Data:             mustAppserviceGovernancePayload(t, map[string]any{"event": "step_completed"}),
-		}); err != nil {
-			t.Fatalf("create checkpoint: %v", err)
-		}
-	}
-
-	bundle, err := ReadRunContextBundleWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunContextBundleWithBackend: %v", err)
-	}
-	if bundle.WorkspaceID != string(workspaceID) || bundle.RunID != string(runID) || bundle.Mode != "run_recovery" {
-		t.Fatalf("bundle identity = %+v, want run recovery bundle", bundle)
-	}
-	if bundle.TaskProgress.RunID != string(runID) || bundle.Recovery.Mode != "resume" {
-		t.Fatalf("bundle progress/recovery = %+v/%+v, want resume run progress", bundle.TaskProgress, bundle.Recovery)
-	}
-	if bundle.CompressedContext.Version != "workorch.compressedContext" ||
-		bundle.CompressedContext.Mode != "deterministic_recovery_summary" ||
-		bundle.CompressedContext.RunID != string(runID) {
-		t.Fatalf("compressedContext = %+v, want deterministic compressed context for run", bundle.CompressedContext)
-	}
-	if bundle.LatestCheckpoint == nil || bundle.LatestCheckpoint.ID != "checkpoint-context-bundle-11" {
-		t.Fatalf("latest checkpoint = %+v, want checkpoint-context-bundle-11", bundle.LatestCheckpoint)
-	}
-	if !contextBundleContainsSection(bundle, "goal") || !contextBundleContainsSection(bundle, "dod") || !contextBundleContainsSection(bundle, "task_progress") {
-		t.Fatalf("sections = %+v, want goal/dod/task_progress", bundle.Sections)
-	}
-	if len(bundle.RecentEvidence) != 12 {
-		t.Fatalf("recentEvidence = %d, want 12", len(bundle.RecentEvidence))
-	}
-	if len(bundle.CompressedContext.RecentEvidence) != 6 {
-		t.Fatalf("compressed recentEvidence = %d, want 6", len(bundle.CompressedContext.RecentEvidence))
-	}
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
-	}
-	lightweight := readmodelprojection.ContextProjection().CompressedRunContext(snapshot)
-	wantLightweight := bundle.CompressedContext
-	lightweight.SourceSectionRefs = nil
-	wantLightweight.SourceSectionRefs = nil
-	if !reflect.DeepEqual(lightweight, wantLightweight) {
-		t.Fatalf("lightweight compressedContext = %+v, want full bundle compressed context %+v", lightweight, bundle.CompressedContext)
-	}
-	deps, err := readModelDependenciesFromSession(session)
-	if err != nil {
-		t.Fatalf("readModelDependenciesFromSession: %v", err)
-	}
-	recoverySnapshot, err := readRunRecoverySnapshot(context.Background(), deps, runID)
-	if err != nil {
-		t.Fatalf("readRunRecoverySnapshot: %v", err)
-	}
-	recoveryCompressed := readmodelprojection.ContextProjection().CompressedRunContext(recoverySnapshot)
-	wantRecoveryCompressed := bundle.CompressedContext
-	recoveryCompressed.SourceSectionRefs = nil
-	wantRecoveryCompressed.SourceSectionRefs = nil
-	if !reflect.DeepEqual(recoveryCompressed, wantRecoveryCompressed) {
-		t.Fatalf("recovery compressedContext = %+v, want full bundle compressed context %+v", recoveryCompressed, bundle.CompressedContext)
-	}
-	if len(recoverySnapshot.TaskDecompositions) != 0 || len(recoverySnapshot.ExecutionSections) != 0 || len(recoverySnapshot.SelectedCapabilities) != 0 || len(recoverySnapshot.UsedCapabilities) != 0 {
-		t.Fatalf("recovery snapshot loaded display projections: taskDecompositions=%d executionSections=%d selected=%d used=%d", len(recoverySnapshot.TaskDecompositions), len(recoverySnapshot.ExecutionSections), len(recoverySnapshot.SelectedCapabilities), len(recoverySnapshot.UsedCapabilities))
-	}
-	if !contextBundleContainsCompressionCandidate(bundle, "recent_evidence") || !contextBundleContainsCompressionCandidate(bundle, "task_progress") {
-		t.Fatalf("compressionCandidates = %+v, want recent evidence and task progress candidates", bundle.CompressionCandidates)
-	}
-}
-
-func TestReadRunTaskDecompositionsWithBackendReturnsExecutionGraphProjection(t *testing.T) {
-	dataRoot := t.TempDir()
-	session, ctx := newTestRuntimeSession(t, "file", dataRoot)
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-task-decomposition")
-	runID := common.RunID("run-task-decomposition")
-	rootStepID := common.StepID("run-task-decomposition/step-1")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, Title: "task decomposition", State: common.WorkspaceStateActive}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{ID: runID, WorkspaceID: workspaceID, State: common.RunStateActive}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    rootStepID,
-		RunID: runID,
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateSucceeded,
-		Output: mustAppserviceGovernancePayload(t, map[string]any{
-			"stage": "llm_execution_graph_plan",
-			"executionGraph": map[string]any{
-				"nodes": []map[string]any{
-					{"id": "inspect", "kind": "shell/command", "input": map[string]any{"command": "hostname"}},
-					{"id": "verify", "kind": "shell/command", "dependsOn": []string{"inspect"}, "input": map[string]any{"command": "true"}},
-				},
-			},
-		}),
-	}); err != nil {
-		t.Fatalf("create root step: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    common.StepID("run-task-decomposition/block/inspect"),
-		RunID: runID,
-		Kind:  "shell/command",
-		State: common.StepStateSucceeded,
-		Input: mustAppserviceGovernancePayload(t, map[string]any{
-			"graphNodeId":     "inspect",
-			"graphRootStepId": string(rootStepID),
-		}),
-		Output: mustAppserviceGovernancePayload(t, map[string]any{"exitCode": 0}),
-	}); err != nil {
-		t.Fatalf("create inspect step: %v", err)
-	}
-	if err := exports.Repositories.ToolCalls.Create(ctx, &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-task-decomposition-inspect"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      common.StepID("run-task-decomposition/block/inspect"),
-		ToolName:    "shell/command",
-		State:       common.ToolCallStateCompleted,
-	}); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := exports.Repositories.Patches.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-task-decomposition-inspect"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      common.StepID("run-task-decomposition/block/inspect"),
-		ToolCallID:  common.ToolCallID("tool-task-decomposition-inspect"),
-		PatchType:   "file_write",
-		TargetRef:   "report.md",
-		State:       common.PatchStateApplied,
-	}); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := exports.Repositories.ValidationResults.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:             common.ValidationResultID("validation-task-decomposition-inspect"),
-		WorkspaceID:    workspaceID,
-		RunID:          runID,
-		StepID:         common.StepID("run-task-decomposition/block/inspect"),
-		ValidationKind: "runtime_step",
-		State:          common.ValidationResultStatePassed,
-		EvidenceRef:    "tool-task-decomposition-inspect",
-	}); err != nil {
-		t.Fatalf("create validation: %v", err)
-	}
-	if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{
-		ID:           common.ResultID("result-task-decomposition-inspect"),
-		WorkspaceID:  workspaceID,
-		RunID:        runID,
-		DoDID:        "dod-task-decomposition",
-		State:        common.ResultStateAccepted,
-		SourceType:   "dod_assessment",
-		SourceRef:    "run-task-decomposition/block/inspect",
-		Summary:      "inspect result accepted",
-		EvidenceRefs: []string{"run-task-decomposition/block/inspect"},
-	}); err != nil {
-		t.Fatalf("create result: %v", err)
-	}
-	if err := exports.Repositories.Artifacts.Create(ctx, &resultmodel.Artifact{
-		ID:          common.ArtifactID("artifact-task-decomposition-inspect"),
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		ResultID:    common.ResultID("result-task-decomposition-inspect"),
-		StepID:      common.StepID("run-task-decomposition/block/inspect"),
-		Name:        "Inspect report",
-		State:       common.ArtifactStateAvailable,
-	}); err != nil {
-		t.Fatalf("create artifact: %v", err)
-	}
-	if err := exports.Repositories.MemoryRecallTraces.Create(ctx, &catalogmodel.MemoryRecallTrace{
-		ID:                 common.MemoryRecallTraceID("memory-recall-task-decomposition-inspect"),
-		WorkspaceID:        workspaceID,
-		RunID:              runID,
-		StepID:             common.StepID("run-task-decomposition/block/inspect"),
-		Stage:              "execution",
-		Source:             "step_input",
-		Status:             "selected",
-		RetrievedMemoryIDs: []common.MemoryID{"memory-task-decomposition-inspect"},
-		EvidenceRef:        "memory-recall-task-decomposition-inspect",
-	}); err != nil {
-		t.Fatalf("create memory recall trace: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    common.StepID("run-task-decomposition/block/verify"),
-		RunID: runID,
-		Kind:  "shell/command",
-		State: common.StepStateExecuting,
-		Input: mustAppserviceGovernancePayload(t, map[string]any{
-			"graphNodeId":     "verify",
-			"graphRootStepId": string(rootStepID),
-		}),
-	}); err != nil {
-		t.Fatalf("create verify step: %v", err)
-	}
-
-	items, err := ReadRunTaskDecompositionsWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunTaskDecompositionsWithBackend: %v", err)
-	}
-	if len(items) != 1 {
-		t.Fatalf("task decompositions = %+v, want one graph projection", items)
-	}
-	item := items[0]
-	if item.RootStepID != string(rootStepID) || item.State != "running" || item.NodeTotal != 2 || item.NodeCompleted != 1 || item.NodeRunning != 1 {
-		t.Fatalf("task decomposition = %+v, want running 1/2 completed", item)
-	}
-	if len(item.Nodes) != 2 || item.Nodes[0].ID != "inspect" || item.Nodes[0].State != "completed" || item.Nodes[1].ID != "verify" || item.Nodes[1].State != "running" {
-		t.Fatalf("nodes = %+v, want inspect completed and verify running", item.Nodes)
-	}
-	if len(item.Nodes[1].DependsOn) != 1 || item.Nodes[1].DependsOn[0] != "inspect" {
-		t.Fatalf("verify dependsOn = %+v, want inspect", item.Nodes[1].DependsOn)
-	}
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
-	}
-	if len(snapshot.ExecutionSections) != 2 {
-		t.Fatalf("executionSections = %+v, want two sections", snapshot.ExecutionSections)
-	}
-	if len(snapshot.TaskPlans) != 1 ||
-		snapshot.TaskPlans[0].AnchorStepID != string(rootStepID) ||
-		snapshot.TaskPlans[0].Revision != 1 ||
-		snapshot.TaskPlans[0].State != "accepted" ||
-		snapshot.TaskPlans[0].NodeTotal != 2 {
-		t.Fatalf("taskPlans = %+v, want one accepted plan revision", snapshot.TaskPlans)
-	}
-	inspectSection := snapshot.ExecutionSections[0]
-	if inspectSection.GraphNodeID != "inspect" || inspectSection.State != "completed" || inspectSection.StepID != "run-task-decomposition/block/inspect" {
-		t.Fatalf("inspect section = %+v, want linked completed inspect step", inspectSection)
-	}
-	if !stringSliceContains(inspectSection.ToolCallRefs, "tool-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.PatchRefs, "patch-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.ValidationRefs, "validation-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.ResultRefs, "result-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.ArtifactRefs, "artifact-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.MemoryRecallRefs, "memory-recall-task-decomposition-inspect") ||
-		!stringSliceContains(inspectSection.MemoryIDs, "memory-task-decomposition-inspect") {
-		t.Fatalf("inspect section = %+v, want linked evidence refs", inspectSection)
-	}
-
-	bundle, err := ReadRunContextBundleWithBackend(context.Background(), "file", dataRoot, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunContextBundleWithBackend: %v", err)
-	}
-	if !contextBundleContainsSection(bundle, "task_decomposition") {
-		t.Fatalf("context bundle sections = %+v, want task_decomposition", bundle.Sections)
-	}
-	if !contextBundleContainsSection(bundle, "execution_sections") {
-		t.Fatalf("context bundle sections = %+v, want execution_sections", bundle.Sections)
 	}
 }
 
@@ -3892,162 +2476,6 @@ func TestReadWorkspaceSnapshotWithRunSnapshotReusesProjectionSections(t *testing
 	}
 }
 
-func TestReadWorkspaceSnapshotWithRunSnapshotAvoidsProjectionRunStepRead(t *testing.T) {
-	session, ctx := newTestRuntimeSession(t, "memory", "")
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-cached-run-no-step-read")
-	runID := common.RunID("run-cached-run-no-step-read")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
-		ID:          workspaceID,
-		Title:       "cached run no step read",
-		State:       common.WorkspaceStateActive,
-		ActiveRunID: runID,
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateBlockedOnDecision,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    common.StepID(string(runID) + "/step-1"),
-		RunID: runID,
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateFailed,
-	}); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-
-	deps, err := readModelDependenciesFromSession(session.Borrow())
-	if err != nil {
-		t.Fatalf("readModelDependenciesFromSession: %v", err)
-	}
-	countingSteps := &countingStepRepository{base: deps.steps}
-	deps.steps = countingSteps
-	cached := readmodelcore.RunSnapshotState{
-		Workspace: appmodelcore.Workspace{ID: string(workspaceID), State: string(common.WorkspaceStateActive), ActiveRunID: string(runID)},
-		Run:       appmodelcore.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateBlockedOnDecision)},
-		TaskProgress: projectioncontract.TaskProgress{
-			WorkspaceID: string(workspaceID),
-			RunID:       string(runID),
-			State:       string(common.RunStateBlockedOnDecision),
-			Summary:     "cached activation progress",
-		},
-	}
-
-	snapshot, err := readWorkspaceSnapshot(ctx, deps, workspaceID, &cached)
-	if err != nil {
-		t.Fatalf("readWorkspaceSnapshot: %v", err)
-	}
-	if countingSteps.listByRunCalls != 0 {
-		t.Fatalf("ListByRun calls = %d, want 0 with cached projection readmodelcore.RunSnapshotState", countingSteps.listByRunCalls)
-	}
-	if snapshot.TaskProgress.Summary != "cached activation progress" {
-		t.Fatalf("task progress summary = %q, want cached progress", snapshot.TaskProgress.Summary)
-	}
-}
-
-func TestReadWorkspaceSnapshotProjectsActiveRunAndCurrentStep(t *testing.T) {
-	session, ctx := newTestRuntimeSession(t, "memory", "")
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-active-run-current-step")
-	runID := common.RunID("run-active-run-current-step")
-	stepID := common.StepID(string(runID) + "/graph-001/002-repair")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
-		ID:          workspaceID,
-		Title:       "active run current step",
-		State:       common.WorkspaceStateActive,
-		ActiveRunID: runID,
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateActive,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    common.StepID(string(runID) + "/graph-001/001-read"),
-		RunID: runID,
-		Kind:  "file/read",
-		State: common.StepStateSucceeded,
-	}); err != nil {
-		t.Fatalf("create completed step: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateExecuting,
-	}); err != nil {
-		t.Fatalf("create current step: %v", err)
-	}
-
-	snapshot, err := ReadWorkspaceSnapshotWithSession(ctx, session.Borrow(), string(workspaceID))
-	if err != nil {
-		t.Fatalf("ReadWorkspaceSnapshotWithSession: %v", err)
-	}
-	if snapshot.Run == nil || snapshot.Run.ID != string(runID) {
-		t.Fatalf("snapshot.Run = %+v, want active run", snapshot.Run)
-	}
-	if snapshot.Step == nil || snapshot.Step.ID != string(stepID) || snapshot.Step.State != string(common.StepStateExecuting) {
-		t.Fatalf("snapshot.Step = %+v, want dispatched current step", snapshot.Step)
-	}
-	if snapshot.TaskProgress.CurrentStepID != string(stepID) ||
-		snapshot.TaskProgress.CurrentStepKind != "llm/workspace_execution" ||
-		snapshot.TaskProgress.CurrentStepState != string(common.StepStateExecuting) {
-		t.Fatalf("taskProgress current step = %+v, want active run current step", snapshot.TaskProgress)
-	}
-}
-
-func TestReadWorkspaceSnapshotCanonicalizesWorkspacePlanCurrentStepKind(t *testing.T) {
-	session, ctx := newTestRuntimeSession(t, "memory", "")
-	exports := testRuntimeExports(session.Bootstrap)
-
-	workspaceID := common.WorkspaceID("ws-active-run-current-step-alias")
-	runID := common.RunID("run-active-run-current-step-alias")
-	stepID := common.StepID(string(runID) + "/graph-001/002-repair")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
-		ID:          workspaceID,
-		Title:       "active run current step alias",
-		State:       common.WorkspaceStateActive,
-		ActiveRunID: runID,
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:              runID,
-		WorkspaceID:     workspaceID,
-		State:           common.RunStateActive,
-		InitialStepKind: llmcommon.StepKindWorkspaceExecution,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.Steps.Create(ctx, &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  llmcommon.StepKindWorkspaceExecution,
-		State: common.StepStateExecuting,
-	}); err != nil {
-		t.Fatalf("create current step: %v", err)
-	}
-
-	snapshot, err := ReadWorkspaceSnapshotWithSession(ctx, session.Borrow(), string(workspaceID))
-	if err != nil {
-		t.Fatalf("ReadWorkspaceSnapshotWithSession: %v", err)
-	}
-	if snapshot.TaskProgress.CurrentStepKind != llmcommon.StepKindWorkspaceExecution {
-		t.Fatalf("taskProgress current step kind = %q, want %q", snapshot.TaskProgress.CurrentStepKind, llmcommon.StepKindWorkspaceExecution)
-	}
-}
-
 func TestReadRunSnapshotIncludesArtifactContinuationMetadata(t *testing.T) {
 	session, ctx := newTestRuntimeSession(t, "memory", "")
 	exports := testRuntimeExports(session.Bootstrap)
@@ -4099,60 +2527,6 @@ func TestReadRunSnapshotIncludesArtifactContinuationMetadata(t *testing.T) {
 	}
 }
 
-func TestReadRunSnapshotReadsCoverageWorkItemsFromOwnerRepository(t *testing.T) {
-	session, ctx := newTestRuntimeSession(t, "memory", "")
-	exports := testRuntimeExports(session.Bootstrap)
-	workspaceID := common.WorkspaceID("ws-coverage-work-item-read-model")
-	runID := common.RunID("run-coverage-work-item-read-model")
-	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{
-		ID:    workspaceID,
-		Title: "coverage work item read model",
-		State: common.WorkspaceStateActive,
-	}); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
-	if err := exports.Repositories.Runs.Create(ctx, &runmodel.Run{
-		ID:          runID,
-		WorkspaceID: workspaceID,
-		State:       common.RunStateActive,
-	}); err != nil {
-		t.Fatalf("create run: %v", err)
-	}
-	if err := exports.Repositories.CoverageWorkItems.Create(ctx, &orchestratormodel.CoverageWorkItem{
-		ID:                    "run-coverage-work-item-read-model-cwi-001",
-		WorkspaceID:           workspaceID,
-		RunID:                 runID,
-		DefinitionRevision:    "rev-coverage-read-model",
-		NormalizedSourceKey:   "source:coverage-read-model",
-		TargetText:            "owner-backed coverage item",
-		RequiredEvidenceKinds: []string{"validation"},
-		Status:                "open",
-		CurrentGap:            "missing accepted evidence binding for required evidence kind: validation",
-		Metadata: mustAppserviceEventPayload(t, map[string]any{
-			"id":                     "cwi-001",
-			"source":                 "goal",
-			"acceptedEvidenceByKind": map[string]any{"validation": []string{"evidence-ref-001"}},
-		}),
-	}); err != nil {
-		t.Fatalf("Create coverage work item: %v", err)
-	}
-
-	snapshot, err := ReadRunSnapshotWithSession(ctx, session, string(runID))
-	if err != nil {
-		t.Fatalf("ReadRunSnapshotWithSession: %v", err)
-	}
-	if len(snapshot.CoverageWorkItems) != 1 {
-		t.Fatalf("coverage work items = %+v, want one owner item", snapshot.CoverageWorkItems)
-	}
-	item := snapshot.CoverageWorkItems[0]
-	if item["id"] != "cwi-001" || item["repositoryId"] != "run-coverage-work-item-read-model-cwi-001" {
-		t.Fatalf("coverage item ids = %+v, want context id plus repository id", item)
-	}
-	if item["targetText"] != "owner-backed coverage item" || item["status"] != "open" {
-		t.Fatalf("coverage item = %+v, want owner-backed fields", item)
-	}
-}
-
 func TestReadWorkspaceSnapshotIncludesWorkspaceGoalsAndDoDs(t *testing.T) {
 	ctx := context.Background()
 	workspaceID := common.WorkspaceID("ws-snapshot-goal-dod")
@@ -4175,17 +2549,11 @@ func TestReadWorkspaceSnapshotIncludesWorkspaceGoalsAndDoDs(t *testing.T) {
 		goals:                 goalRepo,
 		dods:                  dodRepo,
 		runs:                  runRepositoryTestReader{memory.NewRunRepository()},
-		steps:                 memory.NewStepRepository(),
 		results:               memory.NewResultRepository(),
 		artifacts:             memory.NewArtifactRepository(),
 		artifactContinuations: memory.NewArtifactContinuationRepository(),
 		eventRecords:          eventRecordRepositoryTestReader{memory.NewEventRecordRepository()},
 		memoryRecalls:         memoryRecallTraceRepositoryTestReader{memory.NewMemoryRecallTraceRepository()},
-		toolCalls:             memory.NewToolCallRepository(),
-		mcpCapabilities:       memory.NewMCPCapabilityRepository(),
-		patches:               memory.NewPatchRepository(),
-		validations:           memory.NewValidationResultRepository(),
-		checkpoints:           memory.NewRuntimeCheckpointRepository(),
 		tickets:               memory.NewDecisionTicketRepository(),
 		resolutions:           memory.NewDecisionResolutionRepository(),
 		approvals:             memory.NewApprovalRepository(),
@@ -4227,17 +2595,11 @@ func TestReadWorkspaceSnapshotReadsWorkspaceAndWorkspaceScopedItemsConcurrently(
 	deps := readModelDependencies{
 		workspaces:            &blockingWorkspaceRepository{base: baseWorkspaces, started: workspaceStarted, release: release},
 		runs:                  runRepositoryTestReader{&blockingRunListRepository{base: baseRuns, started: runListStarted, release: release}},
-		steps:                 memory.NewStepRepository(),
 		results:               memory.NewResultRepository(),
 		artifacts:             memory.NewArtifactRepository(),
 		artifactContinuations: memory.NewArtifactContinuationRepository(),
 		eventRecords:          eventRecordRepositoryTestReader{memory.NewEventRecordRepository()},
 		memoryRecalls:         memoryRecallTraceRepositoryTestReader{memory.NewMemoryRecallTraceRepository()},
-		toolCalls:             memory.NewToolCallRepository(),
-		mcpCapabilities:       memory.NewMCPCapabilityRepository(),
-		patches:               memory.NewPatchRepository(),
-		validations:           memory.NewValidationResultRepository(),
-		checkpoints:           memory.NewRuntimeCheckpointRepository(),
 		tickets:               memory.NewDecisionTicketRepository(),
 		resolutions:           memory.NewDecisionResolutionRepository(),
 		approvals:             memory.NewApprovalRepository(),
@@ -5167,6 +3529,22 @@ func TestMapWorkspaceOutcomeUsesNewerTerminalResultOverStaleRunEvents(t *testing
 
 func (r *blockingWorkspaceRepository) ListIDs(ctx context.Context) ([]common.WorkspaceID, error) {
 	return r.base.ListIDs(ctx)
+}
+
+type eventRecordRepositoryTestReader struct {
+	repository.EventRecordRepository
+}
+
+func (r eventRecordRepositoryTestReader) List(ctx context.Context, query projectioncontract.EventRecordQuery) ([]*eventstreammodel.EventRecord, error) {
+	return r.EventRecordRepository.List(ctx, projectioncontract.EventRecordQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, Topic: query.Topic, ExcludeTopics: append([]string(nil), query.ExcludeTopics...), SubjectType: query.SubjectType, SubjectID: query.SubjectID, CursorAfterID: query.CursorAfterID, OccurredAfter: query.OccurredAfter, OccurredBefore: query.OccurredBefore, Limit: query.Limit, IncludePayload: query.IncludePayload})
+}
+
+type memoryRecallTraceRepositoryTestReader struct {
+	repository.MemoryRecallTraceRepository
+}
+
+func (r memoryRecallTraceRepositoryTestReader) List(ctx context.Context, query projectioncontract.MemoryRecallTraceQuery) ([]*catalogmodel.MemoryRecallTrace, error) {
+	return r.MemoryRecallTraceRepository.List(ctx, projectioncontract.MemoryRecallTraceQuery{WorkspaceID: query.WorkspaceID, RunID: query.RunID, StepID: query.StepID, Stage: query.Stage, Source: query.Source, Status: query.Status, Limit: query.Limit})
 }
 
 type runRepositoryTestReader struct{ repository.RunRepository }

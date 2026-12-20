@@ -125,7 +125,7 @@ func TestRestartTerminalPredecessorBusyGateDoesNotDeliverOrMutate(t *testing.T) 
 		hub := magicevent.NewHub(16)
 		t.Cleanup(func() { hub.Terminate(context.Background()) })
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {
@@ -207,7 +207,7 @@ func TestRestartTerminalPredecessorBusyGateDoesNotDeliverOrMutate(t *testing.T) 
 		t.Cleanup(func() { _ = resultOwner.Stop(ctx) })
 
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {
@@ -400,7 +400,7 @@ func TestRestartTerminalPredecessorOwnerMainline(t *testing.T) {
 			background := magictask.NewBackgroundRoutine(8)
 			t.Cleanup(func() { background.Shutdown(context.Background()) })
 			runOwner := runmodule.New()
-			deps := runOwnerTestDependencies(runs, nil, nil, hub)
+			deps := runOwnerTestDependencies(runs, hub)
 			deps.BackgroundRoutine = background
 			if err := runOwner.Configure(deps); err != nil {
 				t.Fatal(err)
@@ -540,7 +540,7 @@ func TestRuntimeTerminationRequestDefersToActiveDriveAndRequiresFullThreeAck(t *
 		background := magictask.NewBackgroundRoutine(8)
 		t.Cleanup(func() { background.Shutdown(context.Background()) })
 		runOwner := runmodule.New()
-		runDeps := runOwnerTestDependencies(runs, nil, nil, hub)
+		runDeps := runOwnerTestDependencies(runs, hub)
 		runDeps.BackgroundRoutine = background
 		if err := runOwner.Configure(runDeps); err != nil {
 			t.Fatal(err)
@@ -646,7 +646,7 @@ func TestRuntimeTerminationRequestDefersToActiveDriveAndRequiresFullThreeAck(t *
 		// Start blocks/run before persisting the Running fixture so startup recovery
 		// leaves Generation=1 Running intact while EventHub read commands are active.
 		runOwner := runmodule.New()
-		if err := runOwner.Configure(runOwnerTestDependencies(runs, nil, nil, hub)); err != nil {
+		if err := runOwner.Configure(runOwnerTestDependencies(runs, hub)); err != nil {
 			t.Fatal(err)
 		}
 		if err := runOwner.Start(); err != nil {

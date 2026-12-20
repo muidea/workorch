@@ -40,14 +40,8 @@ type repositorySet struct {
 	ResultOwner           repository.ResultOwnerRepositories
 	EventStreamOwner      repository.EventStreamOwnerRepositories
 	Runs                  repository.RunRepository
-	Steps                 repository.StepRepository
 	RunOwner              repository.RunOwnerRepositories
-	ToolCalls             repository.ToolCallRepository
-	Patches               repository.PatchRepository
-	ValidationResults     repository.ValidationResultRepository
-	RuntimeCheckpoints    repository.RuntimeCheckpointRepository
 	EvidenceRecords       repository.EvidenceRecordRepository
-	CoverageWorkItems     repository.CoverageWorkItemRepository
 	ArtifactContinuations repository.ArtifactContinuationRepository
 	OrchestratorDeletions repository.OrchestratorWorkspaceDeletionRepository
 	OrchestratorPurger    repository.OrchestratorWorkspaceEvidencePurger
@@ -181,10 +175,8 @@ func (r repositorySet) Result() common.ResultRepositories {
 
 func (r repositorySet) Run() common.RunRepositories {
 	return common.RunRepositories{
-		Runs:        r.Runs,
-		Steps:       r.Steps,
-		Checkpoints: r.RuntimeCheckpoints,
-		Owner:       r.RunOwner,
+		Runs:  r.Runs,
+		Owner: r.RunOwner,
 	}
 }
 
@@ -210,14 +202,8 @@ func buildRepositories(backend string, dataRoot string) (repositorySet, error) {
 			ResultOwner:           resultOwner.OwnerRepositories(),
 			EventStreamOwner:      eventStreamOwner.OwnerRepositories(),
 			Runs:                  runOwner.Runs(),
-			Steps:                 runOwner.Steps(),
 			RunOwner:              runOwner,
-			ToolCalls:             orchestratorOwner.ToolCalls(),
-			Patches:               orchestratorOwner.Patches(),
-			ValidationResults:     orchestratorOwner.ValidationResults(),
-			RuntimeCheckpoints:    runOwner.Checkpoints(),
 			EvidenceRecords:       orchestratorOwner.EvidenceRecords(),
-			CoverageWorkItems:     orchestratorOwner.CoverageWorkItems(),
 			ArtifactContinuations: orchestratorOwner.ArtifactContinuations(),
 			OrchestratorDeletions: orchestratorOwner.WorkspaceDeletions(),
 			OrchestratorPurger:    orchestratorOwner.WorkspacePurger(),
@@ -238,14 +224,8 @@ func buildRepositories(backend string, dataRoot string) (repositorySet, error) {
 			ResultOwner:           workspaceScopedRepos.ResultOwner,
 			EventStreamOwner:      workspaceScopedRepos.EventStreamOwner,
 			Runs:                  workspaceScopedRepos.Runs,
-			Steps:                 workspaceScopedRepos.Steps,
 			RunOwner:              workspaceScopedRepos.RunOwner,
-			ToolCalls:             workspaceScopedRepos.ToolCalls,
-			Patches:               workspaceScopedRepos.Patches,
-			ValidationResults:     workspaceScopedRepos.ValidationResults,
-			RuntimeCheckpoints:    workspaceScopedRepos.RuntimeCheckpoints,
 			EvidenceRecords:       workspaceScopedRepos.EvidenceRecords,
-			CoverageWorkItems:     workspaceScopedRepos.CoverageWorkItems,
 			ArtifactContinuations: workspaceScopedRepos.ArtifactContinuations,
 			OrchestratorDeletions: workspaceScopedRepos.OrchestratorDeletions,
 			OrchestratorPurger:    workspaceScopedRepos.OrchestratorPurger,

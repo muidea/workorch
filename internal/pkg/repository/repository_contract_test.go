@@ -9,7 +9,6 @@ import (
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
-	runtimeevidencemodel "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/models"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/repository"
@@ -111,30 +110,6 @@ func TestSkillRepositoryContract_File(t *testing.T) {
 	})
 }
 
-func TestMCPServerRepositoryContract_Memory(t *testing.T) {
-	testMCPServerRepositoryContract(t, func() repository.MCPServerRepository {
-		return memory.NewMCPServerRepository()
-	})
-}
-
-func TestMCPCapabilityRepositoryContract_Memory(t *testing.T) {
-	testMCPCapabilityRepositoryContract(t, func() repository.MCPCapabilityRepository {
-		return memory.NewMCPCapabilityRepository()
-	})
-}
-
-func TestMCPServerRepositoryContract_File(t *testing.T) {
-	testMCPServerRepositoryContract(t, func() repository.MCPServerRepository {
-		return file.NewMCPServerRepository(filepath.Join(t.TempDir(), "mcp_server.json"))
-	})
-}
-
-func TestMCPCapabilityRepositoryContract_File(t *testing.T) {
-	testMCPCapabilityRepositoryContract(t, func() repository.MCPCapabilityRepository {
-		return file.NewMCPCapabilityRepository(filepath.Join(t.TempDir(), "mcp_capability.json"))
-	})
-}
-
 func TestMCPRegistryRepositoryContract_Memory(t *testing.T) {
 	testMCPRegistryRepositoryContract(t, memory.NewMCPRegistryRepository())
 }
@@ -226,66 +201,6 @@ func TestRunRepositoryContract_File(t *testing.T) {
 	})
 }
 
-func TestStepRepositoryContract_Memory(t *testing.T) {
-	testStepRepositoryContract(t, func() repository.StepRepository {
-		return memory.NewStepRepository()
-	})
-}
-
-func TestStepRepositoryContract_File(t *testing.T) {
-	testStepRepositoryContract(t, func() repository.StepRepository {
-		return file.NewStepRepository(filepath.Join(t.TempDir(), "steps"))
-	})
-}
-
-func TestToolCallRepositoryContract_Memory(t *testing.T) {
-	testToolCallRepositoryContract(t, func() repository.ToolCallRepository {
-		return memory.NewToolCallRepository()
-	})
-}
-
-func TestToolCallRepositoryContract_File(t *testing.T) {
-	testToolCallRepositoryContract(t, func() repository.ToolCallRepository {
-		return file.NewToolCallRepository(filepath.Join(t.TempDir(), "tool-calls"))
-	})
-}
-
-func TestPatchRepositoryContract_Memory(t *testing.T) {
-	testPatchRepositoryContract(t, func() repository.PatchRepository {
-		return memory.NewPatchRepository()
-	})
-}
-
-func TestPatchRepositoryContract_File(t *testing.T) {
-	testPatchRepositoryContract(t, func() repository.PatchRepository {
-		return file.NewPatchRepository(filepath.Join(t.TempDir(), "patches"))
-	})
-}
-
-func TestValidationResultRepositoryContract_Memory(t *testing.T) {
-	testValidationResultRepositoryContract(t, func() repository.ValidationResultRepository {
-		return memory.NewValidationResultRepository()
-	})
-}
-
-func TestValidationResultRepositoryContract_File(t *testing.T) {
-	testValidationResultRepositoryContract(t, func() repository.ValidationResultRepository {
-		return file.NewValidationResultRepository(filepath.Join(t.TempDir(), "validations"))
-	})
-}
-
-func TestRuntimeCheckpointRepositoryContract_Memory(t *testing.T) {
-	testRuntimeCheckpointRepositoryContract(t, func() repository.RuntimeCheckpointRepository {
-		return memory.NewRuntimeCheckpointRepository()
-	})
-}
-
-func TestRuntimeCheckpointRepositoryContract_File(t *testing.T) {
-	testRuntimeCheckpointRepositoryContract(t, func() repository.RuntimeCheckpointRepository {
-		return file.NewRuntimeCheckpointRepository(filepath.Join(t.TempDir(), "checkpoints"))
-	})
-}
-
 func TestEvidenceRecordRepositoryContract_Memory(t *testing.T) {
 	testEvidenceRecordRepositoryContract(t, func() repository.EvidenceRecordRepository {
 		return memory.NewEvidenceRecordRepository()
@@ -307,18 +222,6 @@ func TestArtifactContinuationRepositoryContract_Memory(t *testing.T) {
 func TestArtifactContinuationRepositoryContract_File(t *testing.T) {
 	testArtifactContinuationRepositoryContract(t, func() repository.ArtifactContinuationRepository {
 		return file.NewArtifactContinuationRepository(filepath.Join(t.TempDir(), "artifact-continuations"))
-	})
-}
-
-func TestCoverageWorkItemRepositoryContract_Memory(t *testing.T) {
-	testCoverageWorkItemRepositoryContract(t, func() repository.CoverageWorkItemRepository {
-		return memory.NewCoverageWorkItemRepository()
-	})
-}
-
-func TestCoverageWorkItemRepositoryContract_File(t *testing.T) {
-	testCoverageWorkItemRepositoryContract(t, func() repository.CoverageWorkItemRepository {
-		return file.NewCoverageWorkItemRepository(filepath.Join(t.TempDir(), "coverage-work-items"))
 	})
 }
 
@@ -365,8 +268,6 @@ func TestRepositoryBundleContract_Memory(t *testing.T) {
 		memoryRecallTraces:    memory.NewMemoryRecallTraceRepository(),
 		autoGovernanceTraces:  memory.NewAutoGovernanceTraceRepository(),
 		skills:                memory.NewSkillRepository(),
-		mcpServers:            memory.NewMCPServerRepository(),
-		mcpCapabilities:       memory.NewMCPCapabilityRepository(),
 		results:               memory.NewResultRepository(),
 		artifacts:             memory.NewArtifactRepository(),
 		eventRecords:          memory.NewEventRecordRepository(),
@@ -374,13 +275,7 @@ func TestRepositoryBundleContract_Memory(t *testing.T) {
 		goals:                 memory.NewGoalRepository(),
 		dods:                  memory.NewDoDRepository(),
 		runs:                  memory.NewRunRepository(),
-		steps:                 memory.NewStepRepository(),
-		toolCalls:             memory.NewToolCallRepository(),
-		patches:               memory.NewPatchRepository(),
-		validationResults:     memory.NewValidationResultRepository(),
-		runtimeCheckpoints:    memory.NewRuntimeCheckpointRepository(),
 		evidenceRecords:       memory.NewEvidenceRecordRepository(),
-		coverageWorkItems:     memory.NewCoverageWorkItemRepository(),
 		artifactContinuations: memory.NewArtifactContinuationRepository(),
 		tickets:               memory.NewDecisionTicketRepository(),
 		resolutions:           memory.NewDecisionResolutionRepository(),
@@ -398,8 +293,6 @@ func TestRepositoryBundleContract_File(t *testing.T) {
 			memoryRecallTraces:    file.NewMemoryRecallTraceRepository(filepath.Join(dir, "memory_recall_trace.json")),
 			autoGovernanceTraces:  file.NewAutoGovernanceTraceRepository(filepath.Join(dir, "auto_governance_trace.json")),
 			skills:                file.NewSkillRepository(filepath.Join(dir, "skill.json")),
-			mcpServers:            file.NewMCPServerRepository(filepath.Join(dir, "mcp_server.json")),
-			mcpCapabilities:       file.NewMCPCapabilityRepository(filepath.Join(dir, "mcp_capability.json")),
 			results:               file.NewResultRepository(filepath.Join(dir, "results")),
 			artifacts:             file.NewArtifactRepository(filepath.Join(dir, "artifacts")),
 			eventRecords:          file.NewEventRecordRepository(filepath.Join(dir, "event-records")),
@@ -407,13 +300,7 @@ func TestRepositoryBundleContract_File(t *testing.T) {
 			goals:                 file.NewGoalRepository(filepath.Join(dir, "goal.json")),
 			dods:                  file.NewDoDRepository(filepath.Join(dir, "dod.json")),
 			runs:                  file.NewRunRepository(filepath.Join(dir, "run.json")),
-			steps:                 file.NewStepRepository(filepath.Join(dir, "steps")),
-			toolCalls:             file.NewToolCallRepository(filepath.Join(dir, "tool-calls")),
-			patches:               file.NewPatchRepository(filepath.Join(dir, "patches")),
-			validationResults:     file.NewValidationResultRepository(filepath.Join(dir, "validations")),
-			runtimeCheckpoints:    file.NewRuntimeCheckpointRepository(filepath.Join(dir, "checkpoints")),
 			evidenceRecords:       file.NewEvidenceRecordRepository(filepath.Join(dir, "evidence-records")),
-			coverageWorkItems:     file.NewCoverageWorkItemRepository(filepath.Join(dir, "coverage-work-items")),
 			artifactContinuations: file.NewArtifactContinuationRepository(filepath.Join(dir, "artifact-continuations")),
 			tickets:               file.NewDecisionTicketRepository(filepath.Join(dir, "decisions", "tickets")),
 			resolutions:           file.NewDecisionResolutionRepository(filepath.Join(dir, "decisions", "resolutions")),
@@ -429,8 +316,6 @@ type repositoryBundle struct {
 	memoryRecallTraces    repository.MemoryRecallTraceRepository
 	autoGovernanceTraces  repository.AutoGovernanceTraceRepository
 	skills                repository.SkillRepository
-	mcpServers            repository.MCPServerRepository
-	mcpCapabilities       repository.MCPCapabilityRepository
 	results               repository.ResultRepository
 	artifacts             repository.ArtifactRepository
 	eventRecords          repository.EventRecordRepository
@@ -438,13 +323,7 @@ type repositoryBundle struct {
 	goals                 repository.GoalRepository
 	dods                  repository.DoDRepository
 	runs                  repository.RunRepository
-	steps                 repository.StepRepository
-	toolCalls             repository.ToolCallRepository
-	patches               repository.PatchRepository
-	validationResults     repository.ValidationResultRepository
-	runtimeCheckpoints    repository.RuntimeCheckpointRepository
 	evidenceRecords       repository.EvidenceRecordRepository
-	coverageWorkItems     repository.CoverageWorkItemRepository
 	artifactContinuations repository.ArtifactContinuationRepository
 	tickets               repository.DecisionTicketRepository
 	resolutions           repository.DecisionResolutionRepository
@@ -548,124 +427,6 @@ func testMCPRegistryRepositoryContract(t *testing.T, repo repository.MCPRegistry
 	final, err := repo.Load(ctx)
 	if err != nil || final.Revision != 2 || final.Servers[0].Name != "updated" {
 		t.Fatalf("final registry = %+v, err=%v", final, err)
-	}
-}
-
-func testMCPServerRepositoryContract(t *testing.T, factory func() repository.MCPServerRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &catalogmodel.Server{
-		ID:                    common.MCPServerID("mcp-contract"),
-		Name:                  "repo context",
-		Transport:             "stdio",
-		Endpoint:              "repo-context",
-		Enabled:               true,
-		AllowedTools:          []string{"repo.summary"},
-		AllowedResources:      []string{"repo://summary"},
-		AllowedPrompts:        []string{"delivery.plan"},
-		DefaultApprovalPolicy: "manual_for_write",
-		SessionPolicy:         "long_lived",
-		TimeoutMillis:         30000,
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create mcp server: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate mcp server create err = %v, want conflict", err)
-	}
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get mcp server: %v", err)
-	}
-	got.AllowedTools[0] = "mutated"
-	got.AllowedPrompts[0] = "mutated"
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get mcp server fresh: %v", err)
-	}
-	if fresh.AllowedTools[0] != "repo.summary" {
-		t.Fatalf("mcp server clone isolation failed, tools = %+v", fresh.AllowedTools)
-	}
-	if fresh.AllowedPrompts[0] != "delivery.plan" || fresh.SessionPolicy != "long_lived" {
-		t.Fatalf("mcp server clone isolation failed, prompts/session = %+v/%q", fresh.AllowedPrompts, fresh.SessionPolicy)
-	}
-	fresh.Enabled = false
-	if err := repo.Update(ctx, fresh); err != nil {
-		t.Fatalf("update mcp server: %v", err)
-	}
-	list, err := repo.List(ctx)
-	if err != nil {
-		t.Fatalf("list mcp servers: %v", err)
-	}
-	if len(list) != 1 || list[0].Enabled {
-		t.Fatalf("mcp servers = %+v, want disabled server", list)
-	}
-	if _, err := repo.Get(ctx, common.MCPServerID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("get missing mcp server err = %v, want not found", err)
-	}
-}
-
-func testMCPCapabilityRepositoryContract(t *testing.T, factory func() repository.MCPCapabilityRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &catalogmodel.Capability{
-		ID:             common.MCPCapabilityID("mcp-contract:tool:repo.summary"),
-		ServerID:       common.MCPServerID("mcp-contract"),
-		Kind:           "tool",
-		Name:           "repo.summary",
-		DisplayName:    "仓库摘要",
-		Description:    "获取代码仓库结构、关键文件和当前变更概览。",
-		Category:       "代码仓库",
-		Tags:           []string{"repo", "summary"},
-		UsageHint:      "规划前收集上下文。",
-		InputSummary:   "可选仓库路径。",
-		OutputSummary:  "返回仓库结构和变更摘要。",
-		StageHints:     []string{"planning"},
-		RiskLevel:      "read_only",
-		Schema:         mustRepositoryPayload(t, map[string]any{"type": "object"}),
-		Enabled:        true,
-		ApprovalPolicy: "operator",
-		Source:         catalogmodel.CapabilitySourceUser,
-		SourceRef:      "contract-test",
-		Revision:       1,
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create mcp capability: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate mcp capability create err = %v, want conflict", err)
-	}
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get mcp capability: %v", err)
-	}
-	got.Tags[0] = "mutated"
-	got.Schema = mustRepositoryPayload(t, map[string]any{"type": "mutated"})
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get mcp capability fresh: %v", err)
-	}
-	schemaType, _ := fresh.Schema.String("type")
-	if fresh.Tags[0] != "repo" || schemaType != "object" {
-		t.Fatalf("mcp capability clone isolation failed: %+v", fresh)
-	}
-	fresh.Enabled = false
-	if err := repo.Update(ctx, fresh); err != nil {
-		t.Fatalf("update mcp capability: %v", err)
-	}
-	list, err := repo.List(ctx)
-	if err != nil {
-		t.Fatalf("list mcp capabilities: %v", err)
-	}
-	if len(list) != 1 || list[0].Enabled {
-		t.Fatalf("mcp capabilities = %+v, want disabled capability", list)
-	}
-	if _, err := repo.Get(ctx, common.MCPCapabilityID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("get missing mcp capability err = %v, want not found", err)
 	}
 }
 
@@ -2106,524 +1867,6 @@ func testRunRepositoryContract(t *testing.T, factory func() repository.RunReposi
 	}
 }
 
-func testStepRepositoryContract(t *testing.T, factory func() repository.StepRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &runmodel.Step{
-		ID:    common.StepID("run-contract/step-1"),
-		RunID: common.RunID("run-contract"),
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateExecuting,
-		Input: mustRepositoryPayload(t, map[string]any{"workspaceId": "ws-contract"}),
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate create err = %v, want conflict", err)
-	}
-
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get step: %v", err)
-	}
-	got.Input.Fields[0].Value.String = "mutated"
-	got.Output = mustRepositoryPayload(t, map[string]any{"result": "done"})
-
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get fresh step: %v", err)
-	}
-	workspaceID, _ := fresh.Input.String("workspaceId")
-	if workspaceID != "ws-contract" {
-		t.Fatalf("clone isolation failed, workspaceId = %v", workspaceID)
-	}
-	if len(fresh.Output.Fields) != 0 {
-		t.Fatalf("fresh output = %#v, want nil", fresh.Output)
-	}
-
-	fresh.State = common.StepStateSucceeded
-	fresh.Output = mustRepositoryPayload(t, map[string]any{
-		"status":           "completed",
-		"failureSignature": "class=runtime_failed|targetRef=main.go",
-		"result":           "done",
-	})
-	if err := repo.Update(ctx, fresh); err != nil {
-		t.Fatalf("update step: %v", err)
-	}
-
-	updated, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get updated step: %v", err)
-	}
-	if updated.State != common.StepStateSucceeded {
-		t.Fatalf("step state = %q, want completed", updated.State)
-	}
-	result, _ := updated.Output.String("result")
-	if result != "done" {
-		t.Fatalf("output result = %v, want done", result)
-	}
-
-	if err := repo.Create(ctx, &runmodel.Step{
-		ID:    common.StepID("run-contract/step-2"),
-		RunID: common.RunID("run-contract"),
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateSucceeded,
-		Input: mustRepositoryPayload(t, map[string]any{"workspaceId": "ws-contract", "previousStepId": "run-contract/step-1"}),
-	}); err != nil {
-		t.Fatalf("create second step: %v", err)
-	}
-	if err := repo.Create(ctx, &runmodel.Step{
-		ID:    common.StepID("run-other/step-1"),
-		RunID: common.RunID("run-other"),
-		Kind:  "llm/workspace_execution",
-		State: common.StepStateSucceeded,
-	}); err != nil {
-		t.Fatalf("create other run step: %v", err)
-	}
-
-	steps, err := repo.ListByRun(ctx, common.RunID("run-contract"))
-	if err != nil {
-		t.Fatalf("list steps by run: %v", err)
-	}
-	if len(steps) != 2 {
-		t.Fatalf("list steps len = %d, want 2", len(steps))
-	}
-	if steps[0].ID != common.StepID("run-contract/step-1") || steps[1].ID != common.StepID("run-contract/step-2") {
-		t.Fatalf("listed step ids = [%s %s], want [run-contract/step-1 run-contract/step-2]", steps[0].ID, steps[1].ID)
-	}
-	for idx := range steps[0].Output.Fields {
-		if steps[0].Output.Fields[idx].Name == "result" {
-			steps[0].Output.Fields[idx].Value.String = "mutated"
-			break
-		}
-	}
-	refreshed, err := repo.Get(ctx, common.StepID("run-contract/step-1"))
-	if err != nil {
-		t.Fatalf("get refreshed step: %v", err)
-	}
-	refreshedResult, _ := refreshed.Output.String("result")
-	if refreshedResult != "done" {
-		t.Fatalf("refreshed output result = %v, want done", refreshedResult)
-	}
-
-	summaries, err := repo.ListByRunSummary(ctx, common.RunID("run-contract"))
-	if err != nil {
-		t.Fatalf("list step summaries by run: %v", err)
-	}
-	if len(summaries) != 2 {
-		t.Fatalf("list step summaries len = %d, want 2", len(summaries))
-	}
-	summaryWorkspaceID, _ := summaries[0].Input.String("workspaceId")
-	if summaryWorkspaceID != "ws-contract" {
-		t.Fatalf("summary input workspaceId = %v, want ws-contract", summaryWorkspaceID)
-	}
-	summaryStatus, _ := summaries[0].Output.String("status")
-	if summaryStatus != "completed" {
-		t.Fatalf("summary output status = %v, want completed", summaryStatus)
-	}
-	summaryFailureSignature, _ := summaries[0].Output.String("failureSignature")
-	if summaryFailureSignature != "class=runtime_failed|targetRef=main.go" {
-		t.Fatalf("summary output failureSignature = %v, want retained signature", summaryFailureSignature)
-	}
-	if _, ok := summaries[0].Output.Field("result"); ok {
-		t.Fatalf("summary retained non-whitelisted output result, want omitted")
-	}
-
-	steps, err = repo.ListByRun(ctx, common.RunID("run-missing"))
-	if err != nil {
-		t.Fatalf("list missing run steps: %v", err)
-	}
-	if len(steps) != 0 {
-		t.Fatalf("missing run steps len = %d, want 0", len(steps))
-	}
-
-	if _, err := repo.Get(ctx, common.StepID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &runmodel.Step{ID: common.StepID("missing")}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing update err = %v, want not found", err)
-	}
-}
-
-func testToolCallRepositoryContract(t *testing.T, factory func() repository.ToolCallRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-call-contract-1"),
-		WorkspaceID: common.WorkspaceID("ws-contract"),
-		RunID:       common.RunID("run-contract"),
-		StepID:      common.StepID("run-contract/step-1"),
-		ToolName:    "shell",
-		Arguments:   mustRepositoryPayload(t, map[string]any{"command": "go test ./..."}),
-		State:       common.ToolCallStateRunning,
-		StartedAt:   "2026-04-25T00:00:00Z",
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate create err = %v, want conflict", err)
-	}
-
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get tool call: %v", err)
-	}
-	got.Arguments = got.Arguments.Merge(workorcheventpayload.New(workorcheventpayload.StringField("command", "mutated")))
-	got.State = common.ToolCallStateCompleted
-	got.Output = mustRepositoryPayload(t, map[string]any{"exitCode": 0})
-	if err := repo.Update(ctx, got); err != nil {
-		t.Fatalf("update tool call: %v", err)
-	}
-
-	updated, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get updated tool call: %v", err)
-	}
-	updatedCommand, _ := updated.Arguments.String("command")
-	updatedExitCode, _ := updated.Output.Int64("exitCode")
-	if updatedCommand != "mutated" || updatedExitCode != 0 {
-		t.Fatalf("updated tool call = %+v, want updated argument and output", updated)
-	}
-	for idx := range updated.Output.Fields {
-		if updated.Output.Fields[idx].Name == "exitCode" {
-			updated.Output.Fields[idx].Value.Int = 1
-			break
-		}
-	}
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get fresh tool call: %v", err)
-	}
-	freshExitCode, _ := fresh.Output.Int64("exitCode")
-	if freshExitCode != 0 {
-		t.Fatalf("clone isolation failed, exitCode = %v", freshExitCode)
-	}
-
-	second := &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-call-contract-2"),
-		WorkspaceID: item.WorkspaceID,
-		RunID:       item.RunID,
-		StepID:      common.StepID("run-contract/step-2"),
-		ToolName:    "editor",
-		State:       common.ToolCallStateCompleted,
-	}
-	if err := repo.Create(ctx, second); err != nil {
-		t.Fatalf("create second tool call: %v", err)
-	}
-	other := &runtimeevidencemodel.ToolCall{
-		ID:          common.ToolCallID("tool-call-other-run"),
-		WorkspaceID: item.WorkspaceID,
-		RunID:       common.RunID("run-other"),
-		StepID:      common.StepID("run-other/step-1"),
-		ToolName:    "shell",
-		State:       common.ToolCallStateCompleted,
-	}
-	if err := repo.Create(ctx, other); err != nil {
-		t.Fatalf("create other run tool call: %v", err)
-	}
-
-	byRun, err := repo.ListByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list tool calls by run: %v", err)
-	}
-	if len(byRun) != 2 || byRun[0].ID != item.ID || byRun[1].ID != second.ID {
-		t.Fatalf("tool calls by run = %+v, want first two calls", byRun)
-	}
-	byStep, err := repo.ListByStep(ctx, item.StepID)
-	if err != nil {
-		t.Fatalf("list tool calls by step: %v", err)
-	}
-	if len(byStep) != 1 || byStep[0].ID != item.ID {
-		t.Fatalf("tool calls by step = %+v, want first call", byStep)
-	}
-	if _, err := repo.Get(ctx, common.ToolCallID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &runtimeevidencemodel.ToolCall{ID: common.ToolCallID("missing")}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing update err = %v, want not found", err)
-	}
-}
-
-func testPatchRepositoryContract(t *testing.T, factory func() repository.PatchRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-contract-1"),
-		WorkspaceID: common.WorkspaceID("ws-contract"),
-		RunID:       common.RunID("run-contract"),
-		StepID:      common.StepID("run-contract/step-1"),
-		ToolCallID:  common.ToolCallID("tool-call-contract-1"),
-		PatchType:   "unified_diff",
-		TargetRef:   "internal/example.go",
-		Diff:        "--- a/internal/example.go\n+++ b/internal/example.go\n@@ -1 +1 @@\n-before\n+after\n",
-		Summary:     "initial patch",
-		CoverageTargets: []runtimeevidencemodel.PatchCoverageTarget{{
-			GoalRequirementID: "goal-contract",
-			TargetText:        "contract target",
-		}},
-		State:     common.PatchStateCreated,
-		CreatedAt: "2026-04-25T00:00:00Z",
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate create err = %v, want conflict", err)
-	}
-
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get patch: %v", err)
-	}
-	got.State = common.PatchStateApplied
-	got.AppliedAt = "2026-04-25T00:01:00Z"
-	if err := repo.Update(ctx, got); err != nil {
-		t.Fatalf("update patch: %v", err)
-	}
-	updated, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get updated patch: %v", err)
-	}
-	if updated.State != common.PatchStateApplied || updated.AppliedAt == "" {
-		t.Fatalf("patch = %+v, want applied", updated)
-	}
-	if updated.Diff != item.Diff {
-		t.Fatalf("patch diff = %q, want persisted diff", updated.Diff)
-	}
-	targets := updated.CoverageTargets
-	if len(targets) != 1 {
-		t.Fatalf("coverage targets = %#v, want persisted target metadata", updated.CoverageTargets)
-	}
-	target := targets[0]
-	if target.GoalRequirementID != "goal-contract" || target.TargetText != "contract target" {
-		t.Fatalf("coverage target = %#v, want preserved structured target", updated.CoverageTargets)
-	}
-
-	second := &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-contract-2"),
-		WorkspaceID: item.WorkspaceID,
-		RunID:       item.RunID,
-		StepID:      common.StepID("run-contract/step-2"),
-		PatchType:   "file_replace",
-		Content:     "replacement content\n",
-		State:       common.PatchStateCreated,
-	}
-	if err := repo.Create(ctx, second); err != nil {
-		t.Fatalf("create second patch: %v", err)
-	}
-	if err := repo.Create(ctx, &runtimeevidencemodel.Patch{
-		ID:          common.PatchID("patch-other-run"),
-		WorkspaceID: item.WorkspaceID,
-		RunID:       common.RunID("run-other"),
-		StepID:      common.StepID("run-other/step-1"),
-		PatchType:   "unified_diff",
-		State:       common.PatchStateCreated,
-	}); err != nil {
-		t.Fatalf("create other run patch: %v", err)
-	}
-
-	byRun, err := repo.ListByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list patches by run: %v", err)
-	}
-	if len(byRun) != 2 || byRun[0].ID != item.ID || byRun[1].ID != second.ID {
-		t.Fatalf("patches by run = %+v, want first two patches", byRun)
-	}
-	byStep, err := repo.ListByStep(ctx, item.StepID)
-	if err != nil {
-		t.Fatalf("list patches by step: %v", err)
-	}
-	if len(byStep) != 1 || byStep[0].ID != item.ID {
-		t.Fatalf("patches by step = %+v, want first patch", byStep)
-	}
-	if _, err := repo.Get(ctx, common.PatchID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &runtimeevidencemodel.Patch{ID: common.PatchID("missing")}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing update err = %v, want not found", err)
-	}
-}
-
-func testValidationResultRepositoryContract(t *testing.T, factory func() repository.ValidationResultRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &runtimeevidencemodel.ValidationResult{
-		ID:             common.ValidationResultID("validation-contract-1"),
-		WorkspaceID:    common.WorkspaceID("ws-contract"),
-		RunID:          common.RunID("run-contract"),
-		StepID:         common.StepID("run-contract/step-1"),
-		ValidationKind: "go_test",
-		TargetRef:      "./...",
-		State:          common.ValidationResultStateFailed,
-		Summary:        "initial failure",
-		StartedAt:      "2026-04-25T00:00:00Z",
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create validation result: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate create err = %v, want conflict", err)
-	}
-
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get validation result: %v", err)
-	}
-	got.State = common.ValidationResultStatePassed
-	got.Summary = "passed"
-	if err := repo.Update(ctx, got); err != nil {
-		t.Fatalf("update validation result: %v", err)
-	}
-	updated, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get updated validation result: %v", err)
-	}
-	if updated.State != common.ValidationResultStatePassed || updated.Summary != "passed" {
-		t.Fatalf("validation result = %+v, want passed", updated)
-	}
-
-	second := &runtimeevidencemodel.ValidationResult{
-		ID:             common.ValidationResultID("validation-contract-2"),
-		WorkspaceID:    item.WorkspaceID,
-		RunID:          item.RunID,
-		StepID:         common.StepID("run-contract/step-2"),
-		ValidationKind: "lint",
-		State:          common.ValidationResultStateWarning,
-	}
-	if err := repo.Create(ctx, second); err != nil {
-		t.Fatalf("create second validation result: %v", err)
-	}
-	if err := repo.Create(ctx, &runtimeevidencemodel.ValidationResult{
-		ID:          common.ValidationResultID("validation-other-run"),
-		WorkspaceID: item.WorkspaceID,
-		RunID:       common.RunID("run-other"),
-		StepID:      common.StepID("run-other/step-1"),
-		State:       common.ValidationResultStatePassed,
-	}); err != nil {
-		t.Fatalf("create other run validation result: %v", err)
-	}
-
-	byRun, err := repo.ListByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list validation results by run: %v", err)
-	}
-	if len(byRun) != 2 || byRun[0].ID != item.ID || byRun[1].ID != second.ID {
-		t.Fatalf("validation results by run = %+v, want first two results", byRun)
-	}
-	byStep, err := repo.ListByStep(ctx, item.StepID)
-	if err != nil {
-		t.Fatalf("list validation results by step: %v", err)
-	}
-	if len(byStep) != 1 || byStep[0].ID != item.ID {
-		t.Fatalf("validation results by step = %+v, want first result", byStep)
-	}
-	if _, err := repo.Get(ctx, common.ValidationResultID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &runtimeevidencemodel.ValidationResult{ID: common.ValidationResultID("missing")}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing update err = %v, want not found", err)
-	}
-}
-
-func testRuntimeCheckpointRepositoryContract(t *testing.T, factory func() repository.RuntimeCheckpointRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &runmodel.RuntimeCheckpoint{
-		ID:               common.CheckpointID("checkpoint-contract-1"),
-		WorkspaceID:      common.WorkspaceID("ws-contract"),
-		RunID:            common.RunID("run-contract"),
-		CheckpointType:   common.CheckpointTypeRunState,
-		CurrentStepID:    common.StepID("run-contract/step-1"),
-		RunStateSnapshot: common.RunStateActive,
-		OccurredAt:       "2026-04-25T00:00:00Z",
-		Data:             mustRepositoryPayload(t, map[string]any{"thread": "main"}),
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create runtime checkpoint: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate create err = %v, want conflict", err)
-	}
-
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get runtime checkpoint: %v", err)
-	}
-	got.Data = got.Data.Merge(workorcheventpayload.New(workorcheventpayload.StringField("thread", "mutated")))
-	got.RunStateSnapshot = common.RunStateBlockedOnDecision
-	if err := repo.Update(ctx, got); err != nil {
-		t.Fatalf("update runtime checkpoint: %v", err)
-	}
-	updated, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get updated runtime checkpoint: %v", err)
-	}
-	updatedThread, _ := updated.Data.String("thread")
-	if updatedThread != "mutated" || updated.RunStateSnapshot != common.RunStateBlockedOnDecision {
-		t.Fatalf("runtime checkpoint = %+v, want updated", updated)
-	}
-	for idx := range updated.Data.Fields {
-		if updated.Data.Fields[idx].Name == "thread" {
-			updated.Data.Fields[idx].Value.String = "leak"
-			break
-		}
-	}
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get fresh runtime checkpoint: %v", err)
-	}
-	freshThread, _ := fresh.Data.String("thread")
-	if freshThread != "mutated" {
-		t.Fatalf("clone isolation failed, thread = %v", freshThread)
-	}
-
-	second := &runmodel.RuntimeCheckpoint{
-		ID:               common.CheckpointID("checkpoint-contract-2"),
-		WorkspaceID:      item.WorkspaceID,
-		RunID:            item.RunID,
-		CheckpointType:   common.CheckpointTypeBlocked,
-		RunStateSnapshot: common.RunStateBlockedOnApproval,
-	}
-	if err := repo.Create(ctx, second); err != nil {
-		t.Fatalf("create second runtime checkpoint: %v", err)
-	}
-	if err := repo.Create(ctx, &runmodel.RuntimeCheckpoint{
-		ID:               common.CheckpointID("checkpoint-other-run"),
-		WorkspaceID:      item.WorkspaceID,
-		RunID:            common.RunID("run-other"),
-		CheckpointType:   common.CheckpointTypeRunState,
-		RunStateSnapshot: common.RunStateActive,
-	}); err != nil {
-		t.Fatalf("create other run runtime checkpoint: %v", err)
-	}
-
-	byRun, err := repo.ListByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list runtime checkpoints by run: %v", err)
-	}
-	if len(byRun) != 2 || byRun[0].ID != item.ID || byRun[1].ID != second.ID {
-		t.Fatalf("runtime checkpoints by run = %+v, want first two checkpoints", byRun)
-	}
-	if _, err := repo.Get(ctx, common.CheckpointID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &runmodel.RuntimeCheckpoint{ID: common.CheckpointID("missing")}); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing update err = %v, want not found", err)
-	}
-}
-
 func testEvidenceRecordRepositoryContract(t *testing.T, factory func() repository.EvidenceRecordRepository) {
 	t.Helper()
 	ctx := context.Background()
@@ -2894,135 +2137,6 @@ func testArtifactContinuationRepositoryContract(t *testing.T, factory func() rep
 	}
 }
 
-func testCoverageWorkItemRepositoryContract(t *testing.T, factory func() repository.CoverageWorkItemRepository) {
-	t.Helper()
-	ctx := context.Background()
-	repo := factory()
-
-	item := &orchestratormodel.CoverageWorkItem{
-		ID:                    common.CoverageWorkItemID("cwi-contract-001"),
-		WorkspaceID:           common.WorkspaceID("ws-contract"),
-		RunID:                 common.RunID("run-contract"),
-		DefinitionRevision:    "rev-001",
-		NormalizedSourceKey:   "dod:001",
-		SourceScope:           "dod",
-		SourceRequirementID:   "dod-001",
-		SourceGoalID:          common.GoalID("goal-contract"),
-		SourceDoDID:           common.DoDID("dod-contract"),
-		TargetText:            "Requirement text",
-		RequiredEvidenceKinds: []string{"state_change", "validation"},
-		Status:                "open",
-		AcceptedEvidenceRefs:  []string{"ev:accepted"},
-		RejectedEvidenceRefs:  []string{"ev:rejected"},
-		CurrentGap:            "validation missing",
-		UpdatedByStepID:       common.StepID("run-contract/step-1"),
-		Metadata:              mustRepositoryPayload(t, map[string]any{"scope": "contract"}),
-	}
-	if err := repo.Create(ctx, item); err != nil {
-		t.Fatalf("create coverage work item: %v", err)
-	}
-	if err := repo.Create(ctx, item); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate coverage work item create err = %v, want conflict", err)
-	}
-	if err := repo.Create(ctx, &orchestratormodel.CoverageWorkItem{
-		ID:                  common.CoverageWorkItemID("cwi-contract-duplicate-active"),
-		WorkspaceID:         item.WorkspaceID,
-		RunID:               item.RunID,
-		DefinitionRevision:  item.DefinitionRevision,
-		NormalizedSourceKey: item.NormalizedSourceKey,
-		Status:              "open",
-	}); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate active coverage source create err = %v, want conflict", err)
-	}
-	got, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get coverage work item: %v", err)
-	}
-	got.Metadata = workorcheventpayload.New(workorcheventpayload.StringField("scope", "mutated"))
-	got.RequiredEvidenceKinds[0] = "mutated"
-	got.AcceptedEvidenceRefs[0] = "mutated"
-	fresh, err := repo.Get(ctx, item.ID)
-	if err != nil {
-		t.Fatalf("get fresh coverage work item: %v", err)
-	}
-	freshScope, _ := fresh.Metadata.String("scope")
-	if freshScope != "contract" ||
-		fresh.RequiredEvidenceKinds[0] != "state_change" ||
-		fresh.AcceptedEvidenceRefs[0] != "ev:accepted" ||
-		fresh.SourceGoalID != common.GoalID("goal-contract") ||
-		fresh.SourceDoDID != common.DoDID("dod-contract") ||
-		fresh.UpdatedByStepID != item.UpdatedByStepID {
-		t.Fatalf("coverage work item clone isolation failed: %+v", fresh)
-	}
-
-	closedSameSource := &orchestratormodel.CoverageWorkItem{
-		ID:                  common.CoverageWorkItemID("cwi-contract-closed-source"),
-		WorkspaceID:         item.WorkspaceID,
-		RunID:               item.RunID,
-		DefinitionRevision:  item.DefinitionRevision,
-		NormalizedSourceKey: item.NormalizedSourceKey,
-		Status:              "satisfied",
-	}
-	if err := repo.Create(ctx, closedSameSource); err != nil {
-		t.Fatalf("create closed coverage work item with same source: %v", err)
-	}
-	otherRun := &orchestratormodel.CoverageWorkItem{
-		ID:                  common.CoverageWorkItemID("cwi-contract-other-run"),
-		WorkspaceID:         item.WorkspaceID,
-		RunID:               common.RunID("run-other"),
-		DefinitionRevision:  item.DefinitionRevision,
-		NormalizedSourceKey: item.NormalizedSourceKey,
-		Status:              "open",
-	}
-	if err := repo.Create(ctx, otherRun); err != nil {
-		t.Fatalf("create other run coverage work item: %v", err)
-	}
-
-	list, err := repo.ListByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list coverage work items by run: %v", err)
-	}
-	if len(list) != 2 || list[0].ID != item.ID || list[1].ID != closedSameSource.ID {
-		t.Fatalf("coverage work items by run = %+v, want active then closed same source", list)
-	}
-	active, err := repo.ListActiveByRun(ctx, item.RunID)
-	if err != nil {
-		t.Fatalf("list active coverage work items by run: %v", err)
-	}
-	if len(active) != 1 || active[0].ID != item.ID {
-		t.Fatalf("active coverage work items = %+v, want only active item", active)
-	}
-
-	fresh.Status = "satisfied"
-	fresh.CurrentGap = ""
-	if err := repo.Update(ctx, fresh); err != nil {
-		t.Fatalf("update coverage work item: %v", err)
-	}
-	replacement := &orchestratormodel.CoverageWorkItem{
-		ID:                  common.CoverageWorkItemID("cwi-contract-replacement"),
-		WorkspaceID:         item.WorkspaceID,
-		RunID:               item.RunID,
-		DefinitionRevision:  item.DefinitionRevision,
-		NormalizedSourceKey: item.NormalizedSourceKey,
-		Status:              "open",
-	}
-	if err := repo.Create(ctx, replacement); err != nil {
-		t.Fatalf("create replacement active coverage work item: %v", err)
-	}
-	if err := repo.Delete(ctx, replacement.ID); err != nil {
-		t.Fatalf("delete replacement coverage work item: %v", err)
-	}
-	if _, err := repo.Get(ctx, replacement.ID); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("get deleted coverage work item err = %v, want not found", err)
-	}
-	if _, err := repo.Get(ctx, common.CoverageWorkItemID("missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing get err = %v, want not found", err)
-	}
-	if err := repo.Update(ctx, &orchestratormodel.CoverageWorkItem{ID: common.CoverageWorkItemID("missing")}); !errors.Is(err, common.ErrInvalidArgument) {
-		t.Fatalf("invalid missing update err = %v, want invalid argument", err)
-	}
-}
-
 func testDecisionTicketRepositoryContract(t *testing.T, factory func() repository.DecisionTicketRepository) {
 	t.Helper()
 	ctx := context.Background()
@@ -3261,9 +2375,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	toolCallID := common.ToolCallID("tool-call-bundle-contract")
 	patchID := common.PatchID("patch-bundle-contract")
 	validationResultID := common.ValidationResultID("validation-bundle-contract")
-	checkpointID := common.CheckpointID("checkpoint-bundle-contract")
 	evidenceRecordID := common.EvidenceRecordID("evidence-bundle-contract")
-	coverageWorkItemID := common.CoverageWorkItemID("cwi-bundle-contract")
 	artifactContinuationID := common.ArtifactContinuationID("artifact-continuation-bundle-contract-001")
 	resultID := common.ResultID("result-bundle-contract")
 	artifactID := common.ArtifactID("artifact-bundle-contract")
@@ -3380,37 +2492,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate skill create err = %v, want conflict", err)
 	}
 
-	mcpServer := &catalogmodel.Server{
-		ID:             mcpServerID,
-		Name:           "bundle mcp",
-		Transport:      "stdio",
-		Enabled:        true,
-		AllowedTools:   []string{"repo.summary"},
-		AllowedPrompts: []string{"delivery.plan"},
-		SessionPolicy:  "long_lived",
-		TimeoutMillis:  1000,
-	}
-	if err := bundle.mcpServers.Create(ctx, mcpServer); err != nil {
-		t.Fatalf("create mcp server: %v", err)
-	}
-	if err := bundle.mcpServers.Create(ctx, mcpServer); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate mcp server create err = %v, want conflict", err)
-	}
-	mcpCapability := &catalogmodel.Capability{
-		ID:          common.MCPCapabilityID("mcp-bundle-contract:tool:repo.summary"),
-		ServerID:    mcpServerID,
-		Kind:        "tool",
-		Name:        "repo.summary",
-		DisplayName: "仓库摘要",
-		Enabled:     true,
-	}
-	if err := bundle.mcpCapabilities.Create(ctx, mcpCapability); err != nil {
-		t.Fatalf("create mcp capability: %v", err)
-	}
-	if err := bundle.mcpCapabilities.Create(ctx, mcpCapability); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate mcp capability create err = %v, want conflict", err)
-	}
-
 	workspace := &workspacemodel.Workspace{
 		ID:    workspaceID,
 		Title: "bundle contract workspace",
@@ -3464,91 +2545,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("duplicate run create err = %v, want conflict", err)
 	}
 
-	step := &runmodel.Step{
-		ID:    stepID,
-		RunID: runID,
-		Kind:  "manual/checkpoint",
-		State: common.StepStateExecuting,
-		Input: mustRepositoryPayload(t, map[string]any{"workspaceId": string(workspaceID), "runId": string(runID)}),
-	}
-	if err := bundle.steps.Create(ctx, step); err != nil {
-		t.Fatalf("create step: %v", err)
-	}
-	if err := bundle.steps.Create(ctx, step); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate step create err = %v, want conflict", err)
-	}
-	step.State = common.StepStateSucceeded
-	step.Output = mustRepositoryPayload(t, map[string]any{"status": "completed", "ticketId": string(ticketID)})
-	if err := bundle.steps.Update(ctx, step); err != nil {
-		t.Fatalf("update step: %v", err)
-	}
-
-	toolCall := &runtimeevidencemodel.ToolCall{
-		ID:          toolCallID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolName:    "shell",
-		Arguments:   mustRepositoryPayload(t, map[string]any{"command": "go test ./..."}),
-		State:       common.ToolCallStateCompleted,
-		Output:      mustRepositoryPayload(t, map[string]any{"exitCode": 0}),
-	}
-	if err := bundle.toolCalls.Create(ctx, toolCall); err != nil {
-		t.Fatalf("create tool call: %v", err)
-	}
-	if err := bundle.toolCalls.Create(ctx, toolCall); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate tool call create err = %v, want conflict", err)
-	}
-
-	patch := &runtimeevidencemodel.Patch{
-		ID:          patchID,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		StepID:      stepID,
-		ToolCallID:  toolCallID,
-		PatchType:   "unified_diff",
-		TargetRef:   "internal/example.go",
-		State:       common.PatchStateApplied,
-	}
-	if err := bundle.patches.Create(ctx, patch); err != nil {
-		t.Fatalf("create patch: %v", err)
-	}
-	if err := bundle.patches.Create(ctx, patch); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate patch create err = %v, want conflict", err)
-	}
-
-	validationResult := &runtimeevidencemodel.ValidationResult{
-		ID:             validationResultID,
-		WorkspaceID:    workspaceID,
-		RunID:          runID,
-		StepID:         stepID,
-		ValidationKind: "go_test",
-		State:          common.ValidationResultStatePassed,
-		Summary:        "passed",
-	}
-	if err := bundle.validationResults.Create(ctx, validationResult); err != nil {
-		t.Fatalf("create validation result: %v", err)
-	}
-	if err := bundle.validationResults.Create(ctx, validationResult); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate validation result create err = %v, want conflict", err)
-	}
-
-	checkpoint := &runmodel.RuntimeCheckpoint{
-		ID:               checkpointID,
-		WorkspaceID:      workspaceID,
-		RunID:            runID,
-		CheckpointType:   common.CheckpointTypeRunState,
-		CurrentStepID:    stepID,
-		RunStateSnapshot: common.RunStateBlockedOnDecision,
-		Data:             mustRepositoryPayload(t, map[string]any{"thread": "main"}),
-	}
-	if err := bundle.runtimeCheckpoints.Create(ctx, checkpoint); err != nil {
-		t.Fatalf("create runtime checkpoint: %v", err)
-	}
-	if err := bundle.runtimeCheckpoints.Create(ctx, checkpoint); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate runtime checkpoint create err = %v, want conflict", err)
-	}
-
 	evidenceRecord := &orchestratormodel.EvidenceRecord{
 		ID:                 evidenceRecordID,
 		WorkspaceID:        workspaceID,
@@ -3561,7 +2557,7 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		SourceRef:          string(validationResultID),
 		SubjectType:        "dod",
 		SubjectID:          string(dodID),
-		CoverageItemRefs:   []string{string(coverageWorkItemID)},
+		CoverageItemRefs:   []string{"cwi-bundle-contract"},
 		CreatedAt:          "2026-05-04T00:00:03Z",
 		Metadata:           mustRepositoryPayload(t, map[string]any{"scope": "bundle"}),
 	}
@@ -3570,30 +2566,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	}
 	if err := bundle.evidenceRecords.Create(ctx, evidenceRecord); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("duplicate evidence record create err = %v, want conflict", err)
-	}
-
-	coverageWorkItem := &orchestratormodel.CoverageWorkItem{
-		ID:                    coverageWorkItemID,
-		WorkspaceID:           workspaceID,
-		RunID:                 runID,
-		DefinitionRevision:    "rev-bundle",
-		NormalizedSourceKey:   "dod:bundle",
-		SourceScope:           "dod",
-		SourceRequirementID:   "dod-bundle",
-		SourceGoalID:          goalID,
-		SourceDoDID:           dodID,
-		TargetText:            "bundle done",
-		RequiredEvidenceKinds: []string{"validation"},
-		Status:                "open",
-		CurrentGap:            "validation missing",
-		UpdatedByStepID:       stepID,
-		Metadata:              mustRepositoryPayload(t, map[string]any{"scope": "bundle"}),
-	}
-	if err := bundle.coverageWorkItems.Create(ctx, coverageWorkItem); err != nil {
-		t.Fatalf("create coverage work item: %v", err)
-	}
-	if err := bundle.coverageWorkItems.Create(ctx, coverageWorkItem); !errors.Is(err, common.ErrConflict) {
-		t.Fatalf("duplicate coverage work item create err = %v, want conflict", err)
 	}
 
 	artifactContinuation := &orchestratormodel.ArtifactContinuation{
@@ -3836,24 +2808,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("reloaded skill = %+v, want bundle skill", reloadedSkill)
 	}
 
-	reloadedMCPServer, err := reloaded.mcpServers.Get(ctx, mcpServerID)
-	if err != nil {
-		t.Fatalf("reload mcp server: %v", err)
-	}
-	if reloadedMCPServer.Name != "bundle mcp" ||
-		reloadedMCPServer.AllowedTools[0] != "repo.summary" ||
-		reloadedMCPServer.AllowedPrompts[0] != "delivery.plan" ||
-		reloadedMCPServer.SessionPolicy != "long_lived" {
-		t.Fatalf("reloaded mcp server = %+v, want bundle mcp", reloadedMCPServer)
-	}
-	reloadedMCPCapability, err := reloaded.mcpCapabilities.Get(ctx, mcpCapability.ID)
-	if err != nil {
-		t.Fatalf("reload mcp capability: %v", err)
-	}
-	if reloadedMCPCapability.DisplayName != "仓库摘要" || !reloadedMCPCapability.Enabled {
-		t.Fatalf("reloaded mcp capability = %+v, want enabled 仓库摘要", reloadedMCPCapability)
-	}
-
 	reloadedWorkspace, err := reloaded.workspaces.Get(ctx, workspaceID)
 	if err != nil {
 		t.Fatalf("reload workspace: %v", err)
@@ -3889,72 +2843,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		t.Fatalf("reloaded run blocking refs = %+v, want %q/%q", reloadedRun, ticketID, approvalID)
 	}
 
-	reloadedSteps, err := reloaded.steps.ListByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload steps by run: %v", err)
-	}
-	reloadedStepStatus := ""
-	if len(reloadedSteps) == 1 {
-		reloadedStepStatus, _ = reloadedSteps[0].Output.String("status")
-	}
-	if len(reloadedSteps) != 1 || reloadedStepStatus != "completed" {
-		t.Fatalf("reloaded steps = %+v, want completed output", reloadedSteps)
-	}
-	for idx := range reloadedSteps[0].Output.Fields {
-		if reloadedSteps[0].Output.Fields[idx].Name == "status" {
-			reloadedSteps[0].Output.Fields[idx].Value.String = "mutated"
-			break
-		}
-	}
-	stepFresh, err := reloaded.steps.Get(ctx, stepID)
-	if err != nil {
-		t.Fatalf("reload step fresh: %v", err)
-	}
-	stepFreshStatus, _ := stepFresh.Output.String("status")
-	if stepFreshStatus != "completed" {
-		t.Fatalf("step output status = %v, want completed", stepFreshStatus)
-	}
-
-	reloadedToolCalls, err := reloaded.toolCalls.ListByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload tool calls by run: %v", err)
-	}
-	hasExitCode := false
-	if len(reloadedToolCalls) == 1 {
-		_, hasExitCode = reloadedToolCalls[0].Output.Field("exitCode")
-	}
-	if len(reloadedToolCalls) != 1 || reloadedToolCalls[0].ID != toolCallID || !hasExitCode {
-		t.Fatalf("reloaded tool calls = %+v, want %q with output", reloadedToolCalls, toolCallID)
-	}
-
-	reloadedPatches, err := reloaded.patches.ListByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload patches by run: %v", err)
-	}
-	if len(reloadedPatches) != 1 || reloadedPatches[0].ID != patchID || reloadedPatches[0].State != common.PatchStateApplied {
-		t.Fatalf("reloaded patches = %+v, want applied %q", reloadedPatches, patchID)
-	}
-
-	reloadedValidationResults, err := reloaded.validationResults.ListByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload validation results by run: %v", err)
-	}
-	if len(reloadedValidationResults) != 1 || reloadedValidationResults[0].ID != validationResultID || reloadedValidationResults[0].State != common.ValidationResultStatePassed {
-		t.Fatalf("reloaded validation results = %+v, want passed %q", reloadedValidationResults, validationResultID)
-	}
-
-	reloadedCheckpoints, err := reloaded.runtimeCheckpoints.ListByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload runtime checkpoints by run: %v", err)
-	}
-	reloadedThread := ""
-	if len(reloadedCheckpoints) == 1 {
-		reloadedThread, _ = reloadedCheckpoints[0].Data.String("thread")
-	}
-	if len(reloadedCheckpoints) != 1 || reloadedCheckpoints[0].ID != checkpointID || reloadedThread != "main" {
-		t.Fatalf("reloaded runtime checkpoints = %+v, want %q", reloadedCheckpoints, checkpointID)
-	}
-
 	reloadedEvidenceRecords, err := reloaded.evidenceRecords.ListByRun(ctx, runID)
 	if err != nil {
 		t.Fatalf("reload evidence records by run: %v", err)
@@ -3970,23 +2858,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 		reloadedEvidenceRecords[0].SourceRef != string(validationResultID) ||
 		reloadedEvidenceScope != "bundle" {
 		t.Fatalf("reloaded evidence records = %+v, want %q", reloadedEvidenceRecords, evidenceRecordID)
-	}
-
-	reloadedCoverageWorkItems, err := reloaded.coverageWorkItems.ListActiveByRun(ctx, runID)
-	if err != nil {
-		t.Fatalf("reload active coverage work items by run: %v", err)
-	}
-	reloadedCoverageScope := ""
-	if len(reloadedCoverageWorkItems) == 1 {
-		reloadedCoverageScope, _ = reloadedCoverageWorkItems[0].Metadata.String("scope")
-	}
-	if len(reloadedCoverageWorkItems) != 1 ||
-		reloadedCoverageWorkItems[0].ID != coverageWorkItemID ||
-		reloadedCoverageWorkItems[0].SourceGoalID != goalID ||
-		reloadedCoverageWorkItems[0].SourceDoDID != dodID ||
-		reloadedCoverageWorkItems[0].RequiredEvidenceKinds[0] != "validation" ||
-		reloadedCoverageScope != "bundle" {
-		t.Fatalf("reloaded coverage work items = %+v, want %q", reloadedCoverageWorkItems, coverageWorkItemID)
 	}
 
 	reloadedArtifactContinuations, err := reloaded.artifactContinuations.ListByRun(ctx, runID)
@@ -4093,12 +2964,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	if _, err := reloaded.skills.Get(ctx, common.SkillID("skill-missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing skill get err = %v, want not found", err)
 	}
-	if _, err := reloaded.mcpServers.Get(ctx, common.MCPServerID("mcp-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing mcp server get err = %v, want not found", err)
-	}
-	if _, err := reloaded.mcpCapabilities.Get(ctx, common.MCPCapabilityID("mcp-capability-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing mcp capability get err = %v, want not found", err)
-	}
 	if _, err := reloaded.goals.Get(ctx, common.GoalID("goal-missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing goal get err = %v, want not found", err)
 	}
@@ -4107,21 +2972,6 @@ func testRepositoryBundleContract(t *testing.T, bundle repositoryBundle, reopen 
 	}
 	if _, err := reloaded.runs.Get(ctx, common.RunID("run-missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing run get err = %v, want not found", err)
-	}
-	if _, err := reloaded.steps.Get(ctx, common.StepID("step-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing step get err = %v, want not found", err)
-	}
-	if _, err := reloaded.toolCalls.Get(ctx, common.ToolCallID("tool-call-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing tool call get err = %v, want not found", err)
-	}
-	if _, err := reloaded.patches.Get(ctx, common.PatchID("patch-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing patch get err = %v, want not found", err)
-	}
-	if _, err := reloaded.validationResults.Get(ctx, common.ValidationResultID("validation-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing validation result get err = %v, want not found", err)
-	}
-	if _, err := reloaded.runtimeCheckpoints.Get(ctx, common.CheckpointID("checkpoint-missing")); !errors.Is(err, common.ErrNotFound) {
-		t.Fatalf("missing runtime checkpoint get err = %v, want not found", err)
 	}
 	if _, err := reloaded.artifactContinuations.Get(ctx, common.ArtifactContinuationID("artifact-continuation-missing")); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing artifact continuation get err = %v, want not found", err)

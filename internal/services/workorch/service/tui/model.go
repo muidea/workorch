@@ -1292,28 +1292,12 @@ func (m *AppModel) handleSlashCommand(text string) (tea.Model, tea.Cmd, bool) {
 		m.progressText = "Showing coverage progress"
 		m.lastError = nil
 		return m, nil, true
-	case "steps":
-		m.addInputHistory(text)
-		m.clearInput()
-		m.result = m.renderInspectSteps()
-		m.resetMainViewport()
-		m.progressText = "Showing recent steps"
-		m.lastError = nil
-		return m, nil, true
 	case "timeline":
 		m.addInputHistory(text)
 		m.clearInput()
 		m.result = renderInspectActivityFeed(m.activityFeed, 30)
 		m.resetMainViewport()
 		m.progressText = "Showing runtime timeline"
-		m.lastError = nil
-		return m, nil, true
-	case "patches":
-		m.addInputHistory(text)
-		m.clearInput()
-		m.result = renderInspectPatches(m.patches)
-		m.resetMainViewport()
-		m.progressText = "Showing patches"
 		m.lastError = nil
 		return m, nil, true
 	case "artifacts":

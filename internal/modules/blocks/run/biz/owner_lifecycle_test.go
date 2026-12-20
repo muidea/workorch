@@ -56,7 +56,7 @@ func TestRunLifecycleCanceledQueuedRecoveryIsNotCompletedUntilCallbackReturns(t 
 	defer hub.Terminate(context.Background())
 	background := &heldRunRecoveryBackground{}
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {
@@ -114,7 +114,7 @@ func TestRunLifecycleRejectedRecoverySubmissionDoesNotLeakInflight(t *testing.T)
 	defer hub.Terminate(context.Background())
 	background := &heldRunRecoveryBackground{reject: common.ErrConflict}
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, background)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, background)); err != nil {
 		t.Fatal(err)
 	}
 	owner.scheduleReplacementRecovery(predecessor.WorkspaceID, predecessor.ID)
@@ -208,7 +208,7 @@ func TestRunLifecycleNestedSendRetainsParentContextThroughShutdown(t *testing.T)
 	}
 	hub := magicevent.NewHub(16)
 	owner := New()
-	if err := owner.Configure(runBizTestDependencies(runs, nil, nil, hub, nil)); err != nil {
+	if err := owner.Configure(runBizTestDependencies(runs, hub, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Start(); err != nil {

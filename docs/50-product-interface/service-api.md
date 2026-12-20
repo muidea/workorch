@@ -8,7 +8,7 @@ bounded grants or Decision approval; non-loopback deployment requires a separate
 
 Type: product-interface
 
-Last Verified: 2026-08-26
+Last Verified: 2026-12-20
 
 ## Purpose And Authority
 

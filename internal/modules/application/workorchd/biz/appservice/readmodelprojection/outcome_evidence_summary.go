@@ -29,11 +29,11 @@ func applyRunOutcomeTerminalResult(ret *projectioncontract.RunDisplayOutcome, re
 func accumulateToolCallEvidenceStates(ret *projectioncontract.RuntimeEvidenceSummary, items []projectioncontract.ToolCall) {
 	for _, item := range items {
 		switch item.State {
-		case string(common.ToolCallStateRunning):
+		case "running":
 			ret.ToolCallRunning++
-		case string(common.ToolCallStateCompleted):
+		case "completed":
 			ret.ToolCallCompleted++
-		case string(common.ToolCallStateFailed):
+		case "failed":
 			ret.ToolCallFailed++
 		}
 	}
@@ -42,9 +42,9 @@ func accumulateToolCallEvidenceStates(ret *projectioncontract.RuntimeEvidenceSum
 func accumulatePatchEvidenceStates(ret *projectioncontract.RuntimeEvidenceSummary, items []projectioncontract.Patch) {
 	for _, item := range items {
 		switch item.State {
-		case string(common.PatchStateApplied):
+		case "applied":
 			ret.PatchApplied++
-		case string(common.PatchStateFailed):
+		case "failed":
 			ret.PatchFailed++
 		}
 	}
@@ -53,11 +53,11 @@ func accumulatePatchEvidenceStates(ret *projectioncontract.RuntimeEvidenceSummar
 func accumulateValidationEvidenceStates(ret *projectioncontract.RuntimeEvidenceSummary, items []projectioncontract.ValidationResult) {
 	for _, item := range items {
 		switch item.State {
-		case string(common.ValidationResultStatePassed):
+		case "passed":
 			ret.ValidationPassed++
-		case string(common.ValidationResultStateFailed):
+		case "failed":
 			ret.ValidationFailed++
-		case string(common.ValidationResultStateWarning):
+		case "warning":
 			ret.ValidationWarning++
 		}
 	}
@@ -67,7 +67,7 @@ func accumulateValidationEvidenceStates(ret *projectioncontract.RuntimeEvidenceS
 
 func latestNonTerminalSnapshotStep(steps []projectioncontract.StepView) *projectioncontract.StepView {
 	for idx := len(steps) - 1; idx >= 0; idx-- {
-		if steps[idx].State == string(common.StepStateExecuting) || steps[idx].State == string(common.StepStatePending) {
+		if steps[idx].State == "executing" || steps[idx].State == "pending" {
 			return &steps[idx]
 		}
 	}
@@ -80,7 +80,7 @@ func terminalSnapshotStep(steps []projectioncontract.StepView) *projectioncontra
 		return nil
 	}
 	for _, step := range terminals {
-		if step.State == string(common.StepStateExecuting) {
+		if step.State == "executing" {
 			return step
 		}
 	}
@@ -91,11 +91,11 @@ func terminalSnapshotStep(steps []projectioncontract.StepView) *projectioncontra
 
 func taskNodeStateFromStep(state string) string {
 	switch state {
-	case string(common.StepStateSucceeded):
+	case "succeeded":
 		return "completed"
-	case string(common.StepStateFailed):
+	case "failed":
 		return "failed"
-	case string(common.StepStateExecuting):
+	case "executing":
 		return "running"
 	default:
 		if state != "" {

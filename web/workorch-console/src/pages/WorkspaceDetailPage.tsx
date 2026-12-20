@@ -4,7 +4,7 @@ import { Alert, App as AntApp, Button, Checkbox, Descriptions, Dropdown, Empty, 
 import { CardGrid, PageContainer, ProCard, ProTable } from '../components/proCompat';
 import type { ProColumns } from '../components/proCompat';
 import { DownOutlined } from '@ant-design/icons';
-import type { Approval, Artifact, ArtifactContinuation, ArtifactPage, ContextBundle, Decision, DoD, EventRecord, Goal, MCPServer, MemoryItem, Patch, PatchPage, ProjectionStatus, Result, ResultPage, Run, RunObservability, RunSnapshot, RuntimeCheckpoint, RuntimeCheckpointPage, RuntimeTimelineItem, ServiceConfiguration, Skill, Soul, StepPage, StepView, ToolCall, ToolCallPage, ValidationResult, ValidationResultPage, Workspace, WorkspaceExecutionActivationRequest, WorkspaceSnapshot, WorkspaceSoulBindings } from '../types';
+import type { Approval, Artifact, ArtifactContinuation, ArtifactPage, ContextBundle, Decision, DoD, EventRecord, Goal, MCPServer, MemoryItem, ProjectionStatus, Result, ResultPage, Run, RunObservability, RunSnapshot, RuntimeTimelineItem, ServiceConfiguration, Skill, Soul, Workspace, WorkspaceExecutionActivationRequest, WorkspaceSnapshot, WorkspaceSoulBindings } from '../types';
 import { workorchApi } from '../api';
 import { WorkspaceAuthoringEditor } from './components/WorkspaceAuthoringEditor';
 import { WorkspaceAuthoringCandidate } from './components/WorkspaceAuthoringCandidate';
@@ -31,11 +31,10 @@ const {
   isNotFoundError,
   llmContextBudgetCard, llmUsageCard, memoryRecallCard,
   memoryRefIDs, mergeById, metricGrid, numberText, percentText,
-  outputText, pendingCount, primaryAcceptedResult, primaryResult,
+  pendingCount, primaryAcceptedResult, primaryResult,
 	runOutcomeState, runRawState, runStateSummary, runtimeArtifactPageLimit,
-  runtimeCapabilityTable, runtimeCheckpointPageLimit, runtimeDetailActions,
-  runtimeEventPageLimit, runtimePatchPageLimit, runtimeRawRefActions, runtimeResultPageLimit,
-  runtimeStepPageLimit, runtimeTarget, runtimeToolCallPageLimit, runtimeValidationPageLimit,
+  runtimeCapabilityTable, runtimeDetailActions,
+  runtimeEventPageLimit, runtimeRawRefActions, runtimeResultPageLimit,
   runCommandDescriptions, soulBindingStageLabel, splitLines, stageBindings,
   projectionStatusDescriptions, projectionStatusSummary, runHeartbeatDescriptions,
   convergenceStatusDescriptions,
@@ -76,30 +75,10 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
   const [runEventCursorAfterId, setRunEventCursorAfterId] = useState<string | undefined>(undefined);
   const [runEventHasMore, setRunEventHasMore] = useState(false);
   const [runEventLoading, setRunEventLoading] = useState(false);
-  const [runStepRecords, setRunStepRecords] = useState<StepView[]>([]);
-  const [runStepCursorAfterId, setRunStepCursorAfterId] = useState<string | undefined>(undefined);
-  const [runStepHasMore, setRunStepHasMore] = useState(false);
-  const [runStepLoading, setRunStepLoading] = useState(false);
-  const [runToolCallRecords, setRunToolCallRecords] = useState<ToolCall[]>([]);
-  const [runToolCallCursorAfterId, setRunToolCallCursorAfterId] = useState<string | undefined>(undefined);
-  const [runToolCallHasMore, setRunToolCallHasMore] = useState(false);
-  const [runToolCallLoading, setRunToolCallLoading] = useState(false);
-  const [runCheckpointRecords, setRunCheckpointRecords] = useState<RuntimeCheckpoint[]>([]);
-  const [runCheckpointCursorAfterId, setRunCheckpointCursorAfterId] = useState<string | undefined>(undefined);
-  const [runCheckpointHasMore, setRunCheckpointHasMore] = useState(false);
-  const [runCheckpointLoading, setRunCheckpointLoading] = useState(false);
   const [runResultRecords, setRunResultRecords] = useState<Result[]>([]);
   const [runResultCursorAfterId, setRunResultCursorAfterId] = useState<string | undefined>(undefined);
   const [runResultHasMore, setRunResultHasMore] = useState(false);
   const [runResultLoading, setRunResultLoading] = useState(false);
-  const [runPatchRecords, setRunPatchRecords] = useState<Patch[]>([]);
-  const [runPatchCursorAfterId, setRunPatchCursorAfterId] = useState<string | undefined>(undefined);
-  const [runPatchHasMore, setRunPatchHasMore] = useState(false);
-  const [runPatchLoading, setRunPatchLoading] = useState(false);
-  const [runValidationRecords, setRunValidationRecords] = useState<ValidationResult[]>([]);
-  const [runValidationCursorAfterId, setRunValidationCursorAfterId] = useState<string | undefined>(undefined);
-  const [runValidationHasMore, setRunValidationHasMore] = useState(false);
-  const [runValidationLoading, setRunValidationLoading] = useState(false);
   const [runArtifactRecords, setRunArtifactRecords] = useState<Artifact[]>([]);
   const [runArtifactCursorAfterId, setRunArtifactCursorAfterId] = useState<string | undefined>(undefined);
   const [runArtifactHasMore, setRunArtifactHasMore] = useState(false);
@@ -269,30 +248,10 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
     setRunEventCursorAfterId(undefined);
     setRunEventHasMore(false);
     setRunEventLoading(false);
-    setRunStepRecords([]);
-    setRunStepCursorAfterId(undefined);
-    setRunStepHasMore(false);
-    setRunStepLoading(false);
-    setRunToolCallRecords([]);
-    setRunToolCallCursorAfterId(undefined);
-    setRunToolCallHasMore(false);
-    setRunToolCallLoading(false);
-    setRunCheckpointRecords([]);
-    setRunCheckpointCursorAfterId(undefined);
-    setRunCheckpointHasMore(false);
-    setRunCheckpointLoading(false);
     setRunResultRecords([]);
     setRunResultCursorAfterId(undefined);
     setRunResultHasMore(false);
     setRunResultLoading(false);
-    setRunPatchRecords([]);
-    setRunPatchCursorAfterId(undefined);
-    setRunPatchHasMore(false);
-    setRunPatchLoading(false);
-    setRunValidationRecords([]);
-    setRunValidationCursorAfterId(undefined);
-    setRunValidationHasMore(false);
-    setRunValidationLoading(false);
     setRunArtifactRecords([]);
     setRunArtifactCursorAfterId(undefined);
     setRunArtifactHasMore(false);
@@ -307,151 +266,14 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
     setRunEventCursorAfterId(undefined);
     setRunEventHasMore(false);
     setRunEventLoading(false);
-    setRunStepRecords([]);
-    setRunStepCursorAfterId(undefined);
-    setRunStepHasMore(false);
-    setRunStepLoading(false);
-    setRunToolCallRecords([]);
-    setRunToolCallCursorAfterId(undefined);
-    setRunToolCallHasMore(false);
-    setRunToolCallLoading(false);
-    setRunCheckpointRecords([]);
-    setRunCheckpointCursorAfterId(undefined);
-    setRunCheckpointHasMore(false);
-    setRunCheckpointLoading(false);
     setRunResultRecords([]);
     setRunResultCursorAfterId(undefined);
     setRunResultHasMore(false);
     setRunResultLoading(false);
-    setRunPatchRecords([]);
-    setRunPatchCursorAfterId(undefined);
-    setRunPatchHasMore(false);
-    setRunPatchLoading(false);
-    setRunValidationRecords([]);
-    setRunValidationCursorAfterId(undefined);
-    setRunValidationHasMore(false);
-    setRunValidationLoading(false);
     setRunArtifactRecords([]);
     setRunArtifactCursorAfterId(undefined);
     setRunArtifactHasMore(false);
     setRunArtifactLoading(false);
-  }
-
-  function applyRunStepPage(page: StepPage, append: boolean) {
-    const items = page.steps ?? [];
-    setRunStepRecords((current) => {
-      if (!append) {
-        return items;
-      }
-      const seen = new Set(current.map((item) => item.id));
-      return [
-        ...current,
-        ...items.filter((item) => {
-          if (seen.has(item.id)) {
-            return false;
-          }
-          seen.add(item.id);
-          return true;
-        })
-      ];
-    });
-    setRunStepCursorAfterId(page.nextCursorAfterId || items.at(-1)?.id);
-    setRunStepHasMore(Boolean(page.hasMore));
-  }
-
-  async function loadRunStepPage(runId: string, cursorAfterId?: string) {
-    const targetWorkspaceId = workspaceId;
-    if (!targetWorkspaceId) {
-      return;
-    }
-    setRunStepLoading(true);
-    try {
-      const page = await workorchApi.listRunSteps(runId, {
-        workspaceId: targetWorkspaceId,
-        cursorAfterId,
-        limit: runtimeStepPageLimit
-      });
-      applyRunStepPage(page, Boolean(cursorAfterId));
-    } finally {
-      setRunStepLoading(false);
-    }
-  }
-
-  function applyRunToolCallPage(page: ToolCallPage, append: boolean) {
-    const items = page.toolCalls ?? [];
-    setRunToolCallRecords((current) => {
-      if (!append) {
-        return items;
-      }
-      const seen = new Set(current.map((item) => item.id));
-      return [
-        ...current,
-        ...items.filter((item) => {
-          if (seen.has(item.id)) {
-            return false;
-          }
-          seen.add(item.id);
-          return true;
-        })
-      ];
-    });
-    setRunToolCallCursorAfterId(page.nextCursorAfterId || items.at(-1)?.id);
-    setRunToolCallHasMore(Boolean(page.hasMore));
-  }
-
-  async function loadRunToolCallPage(runId: string, cursorAfterId?: string) {
-    const targetWorkspaceId = workspaceId;
-    if (!targetWorkspaceId) {
-      return;
-    }
-    setRunToolCallLoading(true);
-    try {
-      const page = await workorchApi.listRunToolCalls(runId, {
-        workspaceId: targetWorkspaceId,
-        cursorAfterId,
-        limit: runtimeToolCallPageLimit
-      });
-      applyRunToolCallPage(page, Boolean(cursorAfterId));
-    } finally {
-      setRunToolCallLoading(false);
-    }
-  }
-
-  function applyRunCheckpointPage(page: RuntimeCheckpointPage, append: boolean) {
-    const items = page.runtimeCheckpoints ?? [];
-    setRunCheckpointRecords((current) => {
-      if (!append) {
-        return items;
-      }
-      const seen = new Set(current.map((item) => item.id));
-      return [...current, ...items.filter((item) => {
-        if (seen.has(item.id)) {
-          return false;
-        }
-        seen.add(item.id);
-        return true;
-      })];
-    });
-    setRunCheckpointCursorAfterId(page.nextCursorAfterId || items.at(-1)?.id);
-    setRunCheckpointHasMore(Boolean(page.hasMore));
-  }
-
-  async function loadRunCheckpointPage(runId: string, cursorAfterId?: string) {
-    const targetWorkspaceId = workspaceId;
-    if (!targetWorkspaceId) {
-      return;
-    }
-    setRunCheckpointLoading(true);
-    try {
-      const page = await workorchApi.listRunRuntimeCheckpoints(runId, {
-        workspaceId: targetWorkspaceId,
-        cursorAfterId,
-        limit: runtimeCheckpointPageLimit
-      });
-      applyRunCheckpointPage(page, Boolean(cursorAfterId));
-    } finally {
-      setRunCheckpointLoading(false);
-    }
   }
 
   function applyRunResultPage(page: ResultPage, append: boolean) {
@@ -488,56 +310,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
       applyRunResultPage(page, Boolean(cursorAfterId));
     } finally {
       setRunResultLoading(false);
-    }
-  }
-
-  function applyRunPatchPage(page: PatchPage, append: boolean) {
-    const items = page.patches ?? [];
-    setRunPatchRecords((current) => mergeById(current, items, append));
-    setRunPatchCursorAfterId(page.nextCursorAfterId || items.at(-1)?.id);
-    setRunPatchHasMore(Boolean(page.hasMore));
-  }
-
-  async function loadRunPatchPage(runId: string, cursorAfterId?: string) {
-    const targetWorkspaceId = workspaceId;
-    if (!targetWorkspaceId) {
-      return;
-    }
-    setRunPatchLoading(true);
-    try {
-      const page = await workorchApi.listRunPatches(runId, {
-        workspaceId: targetWorkspaceId,
-        cursorAfterId,
-        limit: runtimePatchPageLimit
-      });
-      applyRunPatchPage(page, Boolean(cursorAfterId));
-    } finally {
-      setRunPatchLoading(false);
-    }
-  }
-
-  function applyRunValidationPage(page: ValidationResultPage, append: boolean) {
-    const items = page.validationResults ?? [];
-    setRunValidationRecords((current) => mergeById(current, items, append));
-    setRunValidationCursorAfterId(page.nextCursorAfterId || items.at(-1)?.id);
-    setRunValidationHasMore(Boolean(page.hasMore));
-  }
-
-  async function loadRunValidationPage(runId: string, cursorAfterId?: string) {
-    const targetWorkspaceId = workspaceId;
-    if (!targetWorkspaceId) {
-      return;
-    }
-    setRunValidationLoading(true);
-    try {
-      const page = await workorchApi.listRunValidationResults(runId, {
-        workspaceId: targetWorkspaceId,
-        cursorAfterId,
-        limit: runtimeValidationPageLimit
-      });
-      applyRunValidationPage(page, Boolean(cursorAfterId));
-    } finally {
-      setRunValidationLoading(false);
     }
   }
 
@@ -660,24 +432,14 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
       return;
     }
     setRunEventLoading(true);
-    setRunStepLoading(true);
-    setRunToolCallLoading(true);
-    setRunCheckpointLoading(true);
     setRunResultLoading(true);
-    setRunPatchLoading(true);
-    setRunValidationLoading(true);
     setRunArtifactLoading(true);
     try {
-      const [nextRunSnapshot, nextRunObservability, nextRunContextBundle, stepPage, toolCallPage, checkpointPage, resultPage, patchPage, validationPage, artifactPage, eventRecords] = await Promise.all([
+      const [nextRunSnapshot, nextRunObservability, nextRunContextBundle, resultPage, artifactPage, eventRecords] = await Promise.all([
         workorchApi.readRunSnapshot(runId, targetWorkspaceId),
         workorchApi.readRunObservability(runId, targetWorkspaceId),
         includeContext ? workorchApi.readRunContextBundle(runId, targetWorkspaceId) : Promise.resolve(undefined),
-        workorchApi.listRunSteps(runId, { workspaceId: targetWorkspaceId, limit: runtimeStepPageLimit }),
-        workorchApi.listRunToolCalls(runId, { workspaceId: targetWorkspaceId, limit: runtimeToolCallPageLimit }),
-        workorchApi.listRunRuntimeCheckpoints(runId, { workspaceId: targetWorkspaceId, limit: runtimeCheckpointPageLimit }),
         workorchApi.listRunResults(runId, { workspaceId: targetWorkspaceId, limit: runtimeResultPageLimit }),
-        workorchApi.listRunPatches(runId, { workspaceId: targetWorkspaceId, limit: runtimePatchPageLimit }),
-        workorchApi.listRunValidationResults(runId, { workspaceId: targetWorkspaceId, limit: runtimeValidationPageLimit }),
         workorchApi.listRunArtifacts(runId, { workspaceId: targetWorkspaceId, limit: runtimeArtifactPageLimit }),
         workorchApi.listEventRecords({ workspaceId: targetWorkspaceId, runId, limit: runtimeEventPageLimit })
       ]);
@@ -692,22 +454,12 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
       if (nextRunContextBundle) {
         setContextBundle(nextRunContextBundle);
       }
-      applyRunStepPage(stepPage, false);
-      applyRunToolCallPage(toolCallPage, false);
-      applyRunCheckpointPage(checkpointPage, false);
       applyRunResultPage(resultPage, false);
-      applyRunPatchPage(patchPage, false);
-      applyRunValidationPage(validationPage, false);
       applyRunArtifactPage(artifactPage, false);
       applyRunEventPage(eventRecords, false);
     } finally {
       setRunEventLoading(false);
-      setRunStepLoading(false);
-      setRunToolCallLoading(false);
-      setRunCheckpointLoading(false);
       setRunResultLoading(false);
-      setRunPatchLoading(false);
-      setRunValidationLoading(false);
       setRunArtifactLoading(false);
     }
   }
@@ -1043,24 +795,9 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
         setRunEventRecords([]);
         setRunEventCursorAfterId(undefined);
         setRunEventHasMore(false);
-        setRunStepRecords([]);
-        setRunStepCursorAfterId(undefined);
-        setRunStepHasMore(false);
-        setRunToolCallRecords([]);
-        setRunToolCallCursorAfterId(undefined);
-        setRunToolCallHasMore(false);
-        setRunCheckpointRecords([]);
-        setRunCheckpointCursorAfterId(undefined);
-        setRunCheckpointHasMore(false);
         setRunResultRecords([]);
         setRunResultCursorAfterId(undefined);
         setRunResultHasMore(false);
-        setRunPatchRecords([]);
-        setRunPatchCursorAfterId(undefined);
-        setRunPatchHasMore(false);
-        setRunValidationRecords([]);
-        setRunValidationCursorAfterId(undefined);
-        setRunValidationHasMore(false);
         setRunArtifactRecords([]);
         setRunArtifactCursorAfterId(undefined);
         setRunArtifactHasMore(false);
@@ -1386,9 +1123,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
               { key: 'llmContext', label: 'LLM Context', value: runLLMContextBudgets?.length ?? 0, color: (runLLMContextBudgets?.length ?? 0) > 0 ? '#1677ff' : undefined },
               { key: 'llmUsage', label: modelLabels.llmUsage, value: llmUsageValue(runLLMUsageSummary, 'entryTotal'), color: runLLMUsageSummary?.entryTotal ? '#d48806' : undefined },
               { key: 'tool', label: modelLabels.toolCall, value: runSnapshot?.toolCalls?.length ?? 0 },
-              { key: 'patch', label: modelLabels.patch, value: runPatchRecords.length || runSnapshot?.patches?.length || 0 },
-              { key: 'validation', label: modelLabels.validationResult, value: runValidationRecords.length || runSnapshot?.validationResults?.length || 0 },
-              { key: 'checkpoint', label: modelLabels.runtimeCheckpoint, value: runCheckpointRecords.length || runSnapshot?.runtimeCheckpoints?.length || 0 }
             ])}
           </ProCard>
           <ProCard title="运行摘要" className="workorch-section">
@@ -1616,27 +1350,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                   </ProCard>
                 </CardGrid>
                 <CardGrid>
-                  <ProCard title={modelLabels.toolCall} colSpan={{ xs: 24, lg: 12 }}>
-                    {runToolCallRecords.length > 0 ? (
-                      <ProTable<ToolCall>
-                        rowKey="id"
-                        search={false}
-                        options={false}
-                        pagination={{ pageSize: 5 }}
-                        loading={runToolCallLoading}
-                        size="small"
-                        columns={[
-                          { title: '工具', dataIndex: 'toolName', ellipsis: true },
-                          { title: '状态', dataIndex: 'state', width: 110, render: (_, item) => stateTag(item.state) },
-                          { title: '结果摘要', dataIndex: 'exitSummary', ellipsis: true },
-                          { title: '错误', dataIndex: 'error', ellipsis: true }
-                        ]}
-                        dataSource={runToolCallRecords}
-                      />
-                    ) : (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`当前${modelLabels.run}未产生${modelLabels.toolCall}`} />
-                    )}
-                  </ProCard>
                   <ProCard title={modelLabels.memory} colSpan={{ xs: 24, lg: 12 }}>
                     {outcomeMemories.length ? (
                       <ProTable<MemoryItem>
@@ -1786,16 +1499,11 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                   items={[
                     { title: '运行状态', description: stateLabel(runOutcomeState(runSnapshot, runObservability)), status: 'finish' },
                     { title: '步骤', description: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0}`, status: runObservability?.progress.stepFailed ? 'error' : 'finish' },
-                    { title: '工具调用', description: `${runObservability?.evidence.toolCallCompleted ?? 0}/${runObservability?.evidence.toolCallTotal ?? runToolCallRecords.length}`, status: 'finish' },
-                    { title: '校验', description: `${runObservability?.evidence.validationPassed ?? 0}/${runObservability?.evidence.validationTotal ?? (runValidationRecords.length || runSnapshot.validationResults?.length || 0)}`, status: runOutcomeState(runSnapshot, runObservability) === 'failed' ? 'error' : 'finish' },
                     { title: '终态', description: runObservability?.progress.terminal ? '已进入终态' : '尚未终态', status: runObservability?.progress.terminal ? 'finish' : 'process' }
                   ]}
                 />
                 {metricGrid([
                   { key: 'steps', label: '步骤完成', value: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0}`, color: runObservability?.progress.stepFailed ? '#cf1322' : '#0958d9' },
-                  { key: 'tools', label: '工具完成', value: `${runObservability?.evidence.toolCallCompleted ?? 0}/${runObservability?.evidence.toolCallTotal ?? runToolCallRecords.length}` },
-                  { key: 'validations', label: '校验通过', value: `${runObservability?.evidence.validationPassed ?? 0}/${runObservability?.evidence.validationTotal ?? (runValidationRecords.length || runSnapshot.validationResults?.length || 0)}`, color: runObservability?.evidence.validationFailed ? '#cf1322' : '#389e0d' },
-                  { key: 'patches', label: '补丁（Patch）应用', value: `${runObservability?.evidence.patchApplied ?? 0}/${runObservability?.evidence.patchTotal ?? (runPatchRecords.length || runSnapshot.patches?.length || 0)}` },
                   { key: 'results', label: modelLabels.result, value: runObservability?.evidence.resultTotal ?? runResultRecords.length, color: '#389e0d' },
                   { key: 'artifacts', label: modelLabels.artifact, value: runObservability?.evidence.artifactTotal ?? (runArtifactRecords.length || runSnapshot.artifacts?.length || 0) },
                   { key: 'webSources', label: 'Web 来源', value: webSourceCount, color: webSourceCount ? '#08979c' : undefined },
@@ -1810,10 +1518,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                     { key: 'currentStep', label: '当前步骤', children: runObservability?.progress.currentStepId || runSnapshot.steps?.at(-1)?.id || '-' },
                     { key: 'terminal', label: '是否终态', children: runObservability ? (runObservability.progress.terminal ? '是' : '否') : '-' },
                     { key: 'steps', label: '步骤', children: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0} 已完成` },
-                    { key: 'toolCalls', label: '工具调用', children: `${runObservability?.evidence.toolCallCompleted ?? 0}/${runObservability?.evidence.toolCallTotal ?? runToolCallRecords.length} 已完成` },
-                    { key: 'patches', label: modelLabels.patch, children: `${runObservability?.evidence.patchApplied ?? 0}/${runObservability?.evidence.patchTotal ?? (runPatchRecords.length || runSnapshot.patches?.length || 0)} 已应用` },
-                    { key: 'validations', label: modelLabels.validationResult, children: `${runObservability?.evidence.validationPassed ?? 0}/${runObservability?.evidence.validationTotal ?? (runValidationRecords.length || runSnapshot.validationResults?.length || 0)} 通过` },
-                    { key: 'checkpoints', label: modelLabels.runtimeCheckpoint, children: runObservability?.evidence.runtimeCheckpointTotal ?? runCheckpointRecords.length },
                     { key: 'results', label: modelLabels.result, children: runObservability?.evidence.resultTotal ?? runResultRecords.length },
                     { key: 'artifacts', label: modelLabels.artifact, children: runObservability?.evidence.artifactTotal ?? (runArtifactRecords.length || runSnapshot.artifacts?.length || 0) },
                     { key: 'webSources', label: 'Web 来源', children: webSourceCount },
@@ -1947,251 +1651,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                       key: 'llmUsage',
                       label: `LLM 使用量 ${llmUsageValue(runLLMUsageSummary, 'entryTotal')}`,
                       children: llmUsageCard(runLLMUsageSummary, runLLMUsageTraces)
-                    },
-                    {
-                      key: 'steps',
-                      label: `步骤 ${runObservability?.progress.stepTotal ?? runStepRecords.length}`,
-                      children: (
-                        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                          <ProTable<StepView>
-                            rowKey="id"
-                            search={false}
-                            options={false}
-                            pagination={{ pageSize: 8 }}
-                            loading={runStepLoading}
-                            size="small"
-                            columns={[
-                              { title: '步骤', dataIndex: 'id', copyable: true, ellipsis: true },
-                              { title: '类型', dataIndex: 'kind', width: 180 },
-                              { title: '状态', dataIndex: 'state', width: 120, render: (_, item) => stateTag(item.state) },
-                              { title: '操作', render: (_, item) => outputText(item.output, 'operation'), ellipsis: true },
-                              { title: '服务', render: (_, item) => outputText(item.output, 'serverId'), ellipsis: true },
-                              { title: '目标', render: (_, item) => runtimeTarget(item.output), ellipsis: true },
-                              { title: '阶段', render: (_, item) => outputText(item.output, 'stage'), ellipsis: true },
-                              { title: '下一类型', render: (_, item) => outputText(item.output, 'nextKind'), ellipsis: true }
-                            ]}
-                            expandable={{
-                              expandedRowRender: (item) => (
-                                <Space direction="vertical" size={8} className="runtime-expanded-detail">
-                                  {runtimeDetailActions(runSnapshot.workspace.id, runSnapshot.run.id, 'steps', item.id, [
-                                    { fileName: 'input.json', label: 'Input' },
-                                    { fileName: 'output.json', label: 'Output' }
-                                  ])}
-                                  {runtimeRawRefActions(item.output)}
-                                  <pre className="json-panel json-panel-large">{compactJSON(item.output)}</pre>
-                                </Space>
-                              )
-                            }}
-                            dataSource={runStepRecords}
-                          />
-                          <Space>
-                            <Button
-                              size="small"
-                              onClick={() => void loadRunStepPage(runSnapshot.run.id).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runStepLoading}
-                            >
-                              刷新步骤
-                            </Button>
-                            <Button
-                              size="small"
-                              disabled={!runStepHasMore || !runStepCursorAfterId}
-                              onClick={() => void loadRunStepPage(runSnapshot.run.id, runStepCursorAfterId).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runStepLoading}
-                            >
-                              加载更多
-                            </Button>
-                          </Space>
-                        </Space>
-                      )
-                    },
-                    {
-                      key: 'toolCalls',
-                      label: `工具调用 ${runObservability?.evidence.toolCallTotal ?? runToolCallRecords.length}`,
-                      children: (
-                        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                          <ProTable<ToolCall>
-                            rowKey="id"
-                            search={false}
-                            options={false}
-                            pagination={{ pageSize: 8 }}
-                            loading={runToolCallLoading}
-                            size="small"
-                            columns={[
-                              { title: modelLabels.toolCall, dataIndex: 'id', copyable: true, ellipsis: true },
-                              { title: '工具', dataIndex: 'toolName', ellipsis: true },
-                              { title: '状态', dataIndex: 'state', width: 120, render: (_, item) => stateTag(item.state) },
-                              { title: '步骤', dataIndex: 'stepId', copyable: true, ellipsis: true },
-                              { title: '摘要', dataIndex: 'exitSummary', ellipsis: true },
-                              { title: '错误', dataIndex: 'error', ellipsis: true }
-                            ]}
-                            expandable={{
-                              expandedRowRender: (item) => (
-                                <Space direction="vertical" size={8} className="runtime-expanded-detail">
-                                  {runtimeDetailActions(runSnapshot.workspace.id, runSnapshot.run.id, 'tool-calls', item.id, [
-                                    { fileName: 'arguments.json', label: 'Arguments' },
-                                    { fileName: 'output.json', label: 'Output' }
-                                  ])}
-                                  <pre className="json-panel json-panel-large">{compactJSON(item)}</pre>
-                                </Space>
-                              )
-                            }}
-                            dataSource={runToolCallRecords}
-                          />
-                          <Space>
-                            <Button
-                              size="small"
-                              onClick={() => void loadRunToolCallPage(runSnapshot.run.id).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runToolCallLoading}
-                            >
-                              刷新工具调用
-                            </Button>
-                            <Button
-                              size="small"
-                              disabled={!runToolCallHasMore || !runToolCallCursorAfterId}
-                              onClick={() => void loadRunToolCallPage(runSnapshot.run.id, runToolCallCursorAfterId).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runToolCallLoading}
-                            >
-                              加载更多
-                            </Button>
-                          </Space>
-                        </Space>
-                      )
-                    },
-                    {
-                      key: 'validations',
-                      label: `校验结果 ${runObservability?.evidence.validationTotal ?? runValidationRecords.length}`,
-                      children: (
-                        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                          <ProTable<ValidationResult>
-                            rowKey="id"
-                            search={false}
-                            options={false}
-                            pagination={{ pageSize: 8 }}
-                            loading={runValidationLoading}
-                            size="small"
-                            columns={[
-                              { title: modelLabels.validationResult, dataIndex: 'id', copyable: true, ellipsis: true },
-                              { title: '类型', dataIndex: 'validationKind', width: 160 },
-                              { title: '目标', dataIndex: 'targetRef', ellipsis: true },
-                              { title: '状态', dataIndex: 'state', width: 120, render: (_, item) => stateTag(item.state) },
-                              { title: '摘要', dataIndex: 'summary', ellipsis: true }
-                            ]}
-                            dataSource={runValidationRecords}
-                          />
-                          <Space>
-                            <Button
-                              size="small"
-                              onClick={() => void loadRunValidationPage(runSnapshot.run.id).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runValidationLoading}
-                            >
-                              刷新校验
-                            </Button>
-                            <Button
-                              size="small"
-                              disabled={!runValidationHasMore || !runValidationCursorAfterId}
-                              onClick={() => void loadRunValidationPage(runSnapshot.run.id, runValidationCursorAfterId).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runValidationLoading}
-                            >
-                              加载更多
-                            </Button>
-                          </Space>
-                        </Space>
-                      )
-                    },
-                    {
-                      key: 'patches',
-                      label: `${modelLabels.patch} ${runObservability?.evidence.patchTotal ?? runPatchRecords.length}`,
-                      children: (
-                        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                          <ProTable<Patch>
-                            rowKey="id"
-                            search={false}
-                            options={false}
-                            pagination={{ pageSize: 8 }}
-                            loading={runPatchLoading}
-                            size="small"
-                            columns={[
-                              { title: modelLabels.patch, dataIndex: 'id', copyable: true, ellipsis: true },
-                              { title: '类型', dataIndex: 'patchType', width: 140 },
-                              { title: '目标', dataIndex: 'targetRef', ellipsis: true },
-                              { title: '状态', dataIndex: 'state', width: 120, render: (_, item) => stateTag(item.state) },
-                              { title: '增删行', width: 100, render: (_, item) => `+${item.addedLines ?? 0}/-${item.deletedLines ?? 0}` },
-                              { title: '审批', dataIndex: 'approvalId', copyable: true, ellipsis: true, render: (_, item) => item.approvalId || item.revertApprovalId || '-' },
-                              { title: '摘要', dataIndex: 'summary', ellipsis: true }
-                            ]}
-                            dataSource={runPatchRecords}
-                          />
-                          <Space>
-                            <Button
-                              size="small"
-                              onClick={() => void loadRunPatchPage(runSnapshot.run.id).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runPatchLoading}
-                            >
-                              刷新补丁
-                            </Button>
-                            <Button
-                              size="small"
-                              disabled={!runPatchHasMore || !runPatchCursorAfterId}
-                              onClick={() => void loadRunPatchPage(runSnapshot.run.id, runPatchCursorAfterId).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runPatchLoading}
-                            >
-                              加载更多
-                            </Button>
-                          </Space>
-                        </Space>
-                      )
-                    },
-                    {
-                      key: 'checkpoints',
-                      label: `${modelLabels.runtimeCheckpoint} ${runObservability?.evidence.runtimeCheckpointTotal ?? runCheckpointRecords.length}`,
-                      children: (
-                        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                          <ProTable<RuntimeCheckpoint>
-                            rowKey="id"
-                            search={false}
-                            options={false}
-                            pagination={{ pageSize: 8 }}
-                            loading={runCheckpointLoading}
-                            size="small"
-                            columns={[
-                              { title: modelLabels.runtimeCheckpoint, dataIndex: 'id', copyable: true, ellipsis: true },
-                              { title: '类型', dataIndex: 'checkpointType', width: 180 },
-                              { title: '运行状态', dataIndex: 'runStateSnapshot', width: 140, render: (_, item) => stateTag(item.runStateSnapshot) },
-                              { title: '当前步骤', dataIndex: 'currentStepId', ellipsis: true },
-                              { title: '决策', dataIndex: 'blockingTicketId', ellipsis: true },
-                              { title: '审批', dataIndex: 'blockingApprovalId', ellipsis: true }
-                            ]}
-                            expandable={{
-                              expandedRowRender: (item) => (
-                                <Space direction="vertical" size={8} className="runtime-expanded-detail">
-                                  {runtimeDetailActions(runSnapshot.workspace.id, runSnapshot.run.id, 'runtime-checkpoints', item.id, [
-                                    { fileName: 'data.json', label: 'Data' }
-                                  ])}
-                                  <pre className="json-panel json-panel-large">{compactJSON(item)}</pre>
-                                </Space>
-                              )
-                            }}
-                            dataSource={runCheckpointRecords}
-                          />
-                          <Space>
-                            <Button
-                              size="small"
-                              onClick={() => void loadRunCheckpointPage(runSnapshot.run.id).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runCheckpointLoading}
-                            >
-                              刷新检查点
-                            </Button>
-                            <Button
-                              size="small"
-                              disabled={!runCheckpointHasMore || !runCheckpointCursorAfterId}
-                              onClick={() => void loadRunCheckpointPage(runSnapshot.run.id, runCheckpointCursorAfterId).catch((error: unknown) => message.error(errorMessage(error)))}
-                              loading={runCheckpointLoading}
-                            >
-                              加载更多
-                            </Button>
-                          </Space>
-                        </Space>
-                      )
                     },
                     {
                       key: 'results',
