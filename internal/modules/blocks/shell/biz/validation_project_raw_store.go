@@ -13,8 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -22,20 +22,10 @@ import (
 const shellProjectRawStoreProtocol = "shell/project-stage-raw/v1"
 const shellProjectRawStoreMaxBytes = 2*runtimecontract.RuntimeValidationOutputChunkMaxBytes + 8192
 
-// 仅保全 owner 的原输出，不是 operation journal 或 Runtime authority。
-// scope 仅来自已核验的原 execution 或 owner 内部 reconciliation identity。
-type shellProjectRawScope struct {
-	WorkspaceID  common.WorkspaceID
-	RunID        common.RunID
-	ExecutionKey string
-	StageID      string
-	Stream       string
-}
-
 type shellProjectRawRecord struct {
 	ProtocolRef string
-	Scope       shellProjectRawScope
-	Output      shellProjectRawFact
+	Scope       toolchain.RawScope
+	Output      toolchain.RawFact
 	SavedSHA256 string
 	Chunks      []string `json:",omitempty"`
 }
@@ -76,24 +66,12 @@ func (s *shellProjectRawStore) Close() error {
 	return s.root.Close()
 }
 
-func (scope shellProjectRawScope) Validate() error {
-	for _, value := range []string{string(scope.WorkspaceID), string(scope.RunID), scope.ExecutionKey, scope.StageID} {
-		if value == "" || len(value) > 1024 || strings.TrimSpace(value) != value || !utf8.ValidString(value) || strings.IndexFunc(value, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
-			return common.ErrInvalidArgument
-		}
-	}
-	if scope.Stream != "stdout" && scope.Stream != "stderr" {
-		return common.ErrInvalidArgument
-	}
-	return nil
-}
-
-func (record shellProjectRawRecord) Validate(scope shellProjectRawScope) error {
+func (record shellProjectRawRecord) Validate(scope toolchain.RawScope) error {
 	if scope.Validate() != nil || record.Scope != scope || record.ProtocolRef != shellProjectRawStoreProtocol {
 		return common.ErrConflict
 	}
 	raw := record.Output
-	if shellProjectOutputIdentity(raw).Validate() != nil || raw.SavedBytes > shellProjectRawOutputMaxBytes {
+	if toolchain.ProjectOutputIdentity(raw).Validate() != nil || raw.SavedBytes > shellProjectRawOutputMaxBytes {
 		return common.ErrConflict
 	}
 	digestBytes, err := hex.DecodeString(record.SavedSHA256)
@@ -123,13 +101,13 @@ func (record shellProjectRawRecord) Validate(scope shellProjectRawScope) error {
 	return nil
 }
 
-func shellProjectRawScopeDirectory(scope shellProjectRawScope) string {
+func shellProjectRawScopeDirectory(scope toolchain.RawScope) string {
 	body, _ := json.Marshal(scope)
 	digest := sha256.Sum256(body)
 	return "shell/project-stage-raw/" + hex.EncodeToString(digest[:])
 }
 
-func (s *shellProjectRawStore) directory(scope shellProjectRawScope, create bool) (*os.Root, error) {
+func (s *shellProjectRawStore) directory(scope toolchain.RawScope, create bool) (*os.Root, error) {
 	if s == nil || s.root == nil || scope.Validate() != nil {
 		return nil, common.ErrInvalidArgument
 	}
@@ -174,14 +152,14 @@ func (s *shellProjectRawStore) directory(scope shellProjectRawScope, create bool
 	return root, nil
 }
 
-func (s *shellProjectRawStore) Store(ctx context.Context, scope shellProjectRawScope, raw shellProjectRawFact) (string, error) {
+func (s *shellProjectRawStore) Store(ctx context.Context, scope toolchain.RawScope, raw toolchain.RawFact) (string, error) {
 	if ctx == nil || scope.Validate() != nil {
 		return "", common.ErrInvalidArgument
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if shellProjectOutputIdentity(raw).Validate() != nil || raw.SavedBytes != int64(len(raw.Raw)) || len(raw.Raw) > shellProjectRawOutputMaxBytes {
+	if toolchain.ProjectOutputIdentity(raw).Validate() != nil || raw.SavedBytes != int64(len(raw.Raw)) || len(raw.Raw) > shellProjectRawOutputMaxBytes {
 		return "", common.ErrConflict
 	}
 	digest := sha256.Sum256(raw.Raw)
@@ -284,7 +262,7 @@ func (s *shellProjectRawStore) publish(ctx context.Context, root *os.Root, name 
 	return nil
 }
 
-func (s *shellProjectRawStore) readMetadata(ctx context.Context, scope shellProjectRawScope, ref string) (shellProjectRawRecord, *os.Root, error) {
+func (s *shellProjectRawStore) readMetadata(ctx context.Context, scope toolchain.RawScope, ref string) (shellProjectRawRecord, *os.Root, error) {
 	if ctx == nil || scope.Validate() != nil || len(ref) != sha256.Size*2 || strings.ToLower(ref) != ref {
 		return shellProjectRawRecord{}, nil, common.ErrInvalidArgument
 	}
@@ -340,7 +318,7 @@ func readShellProjectChunk(root *os.Root, record shellProjectRawRecord, index in
 
 // ReadChunk never reads or decodes the rest of a large stream. The immutable
 // metadata binds the source and chunk hashes; only selected chunk bytes are read.
-func (s *shellProjectRawStore) ReadChunk(ctx context.Context, scope shellProjectRawScope, ref string, offset int64) (shellProjectRawRecord, []byte, error) {
+func (s *shellProjectRawStore) ReadChunk(ctx context.Context, scope toolchain.RawScope, ref string, offset int64) (shellProjectRawRecord, []byte, error) {
 	record, root, err := s.readMetadata(ctx, scope, ref)
 	if err != nil {
 		return shellProjectRawRecord{}, nil, err
@@ -369,10 +347,10 @@ func (s *shellProjectRawStore) ReadChunk(ctx context.Context, scope shellProject
 	return record, raw, ctx.Err()
 }
 
-func (s *shellProjectRawStore) Read(ctx context.Context, scope shellProjectRawScope, ref string) (shellProjectRawFact, error) {
+func (s *shellProjectRawStore) Read(ctx context.Context, scope toolchain.RawScope, ref string) (toolchain.RawFact, error) {
 	record, root, err := s.readMetadata(ctx, scope, ref)
 	if err != nil {
-		return shellProjectRawFact{}, err
+		return toolchain.RawFact{}, err
 	}
 	defer root.Close()
 	raw := record.Output
@@ -380,14 +358,14 @@ func (s *shellProjectRawStore) Read(ctx context.Context, scope shellProjectRawSc
 		for index := range record.Chunks {
 			chunk, err := readShellProjectChunk(root, record, index)
 			if err != nil {
-				return shellProjectRawFact{}, err
+				return toolchain.RawFact{}, err
 			}
 			raw.Raw = append(raw.Raw, chunk...)
 		}
 	}
 	digest := sha256.Sum256(raw.Raw)
 	if int64(len(raw.Raw)) != raw.SavedBytes || hex.EncodeToString(digest[:]) != record.SavedSHA256 {
-		return shellProjectRawFact{}, common.ErrConflict
+		return toolchain.RawFact{}, common.ErrConflict
 	}
 	return raw, ctx.Err()
 }

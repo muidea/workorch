@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +20,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func projectExecutionFixture(t *testing.T, failed bool, adapters ...string) (RuntimeCommandRequest, runtimecontract.RuntimeOperationExecutionContext) {
+func projectExecutionFixture(t *testing.T, failed bool, adapters ...string) (toolchain.CommandRequest, runtimecontract.RuntimeOperationExecutionContext) {
 	t.Helper()
 	root, internal := t.TempDir(), t.TempDir()
 	recipe := isolatedInputRecipe()
@@ -50,7 +52,7 @@ func projectExecutionFixture(t *testing.T, failed bool, adapters ...string) (Run
 		writeNativeStructureSource(t, root, ref, body)
 		refs = append(refs, ref)
 	}
-	request := RuntimeCommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+	request := toolchain.CommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 		ValidationRecipeID: recipe.ID, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -117,7 +119,7 @@ func TestProjectBehaviorDiagnosticRequiresOriginalStorageCleanupAndDeadline(t *t
 			conjunction := failed.Conjunction.Clone()
 			observation := failed.Result.ValidationObservation.Clone()
 			changed.Conjunction, changed.Result.ValidationObservation = &conjunction, &observation
-			changed.Raw = append([]shellProjectStageRawReferences(nil), failed.Raw...)
+			changed.Raw = append([]toolchain.ProjectStageRawReferences(nil), failed.Raw...)
 			var cleanupErr, contextErr error
 			switch scenario {
 			case "cleanup":
@@ -162,7 +164,7 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			if binding.InputReview == nil {
 				t.Fatal("exact source input was not published")
 			}
-			request.validationProofBinding = binding
+			request.ValidationProofBinding = binding
 			directory, err := prepareManagedValidationSandbox(&request, request.WorkspaceDeliverableDirectory)
 			if err != nil {
 				t.Fatal(err)
@@ -177,7 +179,7 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 			if known == nil || output.ValidationFailureDiagnostic == nil || len(fact.Stages) != 5 || fact.Stages[4].DiagnosticSourceRef == "" {
 				t.Fatal("fixture did not produce real original failure and independent attribution", known)
 			}
-			conjunction, err := shellProjectConjunctionObservation(fact, output.projectStageSpecs, output.projectDiagnosticStageSpecs...)
+			conjunction, err := shellProjectConjunctionObservation(fact, output.ProjectStageSpecs, output.ProjectDiagnosticStageSpecs...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,8 +201,8 @@ func TestProjectDiagnosticPublicationFailureKeepsActualSourceHistory(t *testing.
 				}
 				return link(root, old, new)
 			}
-			result := shellProjectExecutionResult{Result: output, Conjunction: &conjunction, StartedAt: time.Now(), FinishedAt: time.Now()}
-			scope := shellProjectRawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey}
+			result := toolchain.ProjectExecutionResult{Result: output, Conjunction: &conjunction, StartedAt: time.Now(), FinishedAt: time.Now()}
+			scope := toolchain.RawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey}
 			if err := persistShellProjectStageRaw(ctx, store, scope, fact, &result); !errors.Is(err, publication) {
 				t.Fatal("real storage failure was hidden", err)
 			}
@@ -265,7 +267,7 @@ func TestProjectExecutionEnvelopePreservesFactsRawScopeAndCleanup(t *testing.T) 
 			defer store.Close()
 			for index, refs := range result.Raw {
 				for stream, ref := range map[string]string{"stdout": refs.Stdout, "stderr": refs.Stderr} {
-					scope := shellProjectRawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey, StageID: refs.StageID, Stream: stream}
+					scope := toolchain.RawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey, StageID: refs.StageID, Stream: stream}
 					raw, err := store.Read(context.Background(), scope, ref)
 					identity := result.Conjunction.Stages[index].Stdout
 					if stream == "stderr" {
@@ -284,7 +286,7 @@ func TestProjectExecutionEnvelopePreservesFactsRawScopeAndCleanup(t *testing.T) 
 					}
 				}
 			}
-			if len(result.Result.validationCopiedInputs) == 0 {
+			if len(result.Result.ValidationCopiedInputs) == 0 {
 				t.Fatal("执行封套丢失实际 copied input dependencies")
 			}
 			if _, err := os.Stat(filepath.Join(request.WorkspaceDeliverableDirectory, "delivery/value.go")); err != nil {
@@ -365,19 +367,19 @@ func TestProjectExecutionCompletionKeepsKnownFailureAndRejectsCleanupDeadlineOrR
 				t.Fatal(err)
 			}
 			specs := shellProjectFixedStages([]string{"test", "-json", "-count=1", "./exact"}, "exact")
-			var stages []shellProjectStageFact
-			var refs []shellProjectStageRawReferences
+			var stages []golang.ProjectStageFact
+			var refs []toolchain.ProjectStageRawReferences
 			for index, spec := range specs {
 				at := started.Add(time.Duration(index) * time.Millisecond)
-				stages = append(stages, shellProjectStageFact{ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...), Started: true, StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Format(time.RFC3339Nano), Stdout: newShellProjectRawBuffer().fact(), Stderr: newShellProjectRawBuffer().fact(), SourceBefore: source, SourceAfter: source, TerminalComplete: true, Tests: 1, PassedTests: 1})
-				refs = append(refs, shellProjectStageRawReferences{StageID: spec.ID, Stdout: source, Stderr: source})
+				stages = append(stages, golang.ProjectStageFact{ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...), Started: true, StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Format(time.RFC3339Nano), Stdout: golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer()), Stderr: golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer()), SourceBefore: source, SourceAfter: source, TerminalComplete: true, Tests: 1, PassedTests: 1})
+				refs = append(refs, toolchain.ProjectStageRawReferences{StageID: spec.ID, Stdout: source, Stderr: source})
 			}
 			conjunction, err := shellProjectConjunctionObservation(sealShellProjectConjunction(stages, specs, []string{"delivery.go"}), specs)
 			if err != nil || !conjunction.Complete {
 				t.Fatal("反例前像不是完整有效合取")
 			}
-			result := shellProjectExecutionResult{StartedAt: started, FinishedAt: time.Now(), Conjunction: &conjunction, Raw: refs,
-				Result: RuntimeCommandResult{Status: "completed", ExitCode: 0, EvidenceQuality: string(common.EvidenceQualityValid), ValidationObservation: &runtimecontract.RuntimeValidationObservation{ProofClass: runtimecontract.RuntimeValidationProofExecuted}}}
+			result := toolchain.ProjectExecutionResult{StartedAt: started, FinishedAt: time.Now(), Conjunction: &conjunction, Raw: refs,
+				Result: toolchain.CommandResult{Status: "completed", ExitCode: 0, EvidenceQuality: string(common.EvidenceQualityValid), ValidationObservation: &runtimecontract.RuntimeValidationObservation{ProofClass: runtimecontract.RuntimeValidationProofExecuted}}}
 			var executeErr, cleanupErr, contextErr error
 			switch scenario {
 			case "cleanup":
@@ -420,7 +422,7 @@ func TestProjectStageExpiredBeforeStartKeepsActualEmptyOutputIdentity(t *testing
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	stage, err := runShellProjectStage(ctx, t.TempDir(), nil, shellProjectFixedStages(nil, "exact")[0])
-	if err == nil || stage.Started || !stage.TimedOut || !reflect.DeepEqual(stage.Stdout, newShellProjectRawBuffer().fact()) || !reflect.DeepEqual(stage.Stderr, newShellProjectRawBuffer().fact()) {
+	if err == nil || stage.Started || !stage.TimedOut || !reflect.DeepEqual(stage.Stdout, golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer())) || !reflect.DeepEqual(stage.Stderr, golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer())) {
 		t.Fatal("启动前超时补造进程或丢失实际空 bytes 身份")
 	}
 }
@@ -503,13 +505,13 @@ func TestProjectMultiFailureArtifactAdapterFailClosedPassAndFail(t *testing.T) {
 		}
 	}
 
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 		WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 		ValidationRecipeID: artifactRecipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{artifactRecipe},
 		Command: artifactRecipe.Command, Args: artifactRecipe.Args, TimeoutMillis: 60000,
 		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-		validationProofBinding: binding,
+		ValidationProofBinding: binding,
 		ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 	}
 	// Reject wrong protocol / supplement on artifact recipe.
@@ -636,13 +638,13 @@ func TestHelper(t *testing.T) {}
 				t.Fatalf("unexpected surfaces: %+v", surfaces)
 			}
 			binding := surfaces[0].ProofRequirementBindings[0]
-			request := RuntimeCommandRequest{
+			request := toolchain.CommandRequest{
 				WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 				ValidationRecipeID: artifactRecipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{artifactRecipe},
 				Command: artifactRecipe.Command, Args: artifactRecipe.Args, TimeoutMillis: 60000,
 				TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-				validationProofBinding: binding,
+				ValidationProofBinding: binding,
 				ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 			}
 			if err := resolveManagedValidationRecipe(&request); err != nil {
@@ -717,14 +719,14 @@ func TestProjectStageRawPersistenceDecoupledFromSubprocessDeadline(t *testing.T)
 	rawOut := newShellProjectRawBuffer()
 	_, _ = rawOut.Write([]byte("primary-stage-output"))
 	rawErr := newShellProjectRawBuffer()
-	stage := shellProjectStageFact{
+	stage := golang.ProjectStageFact{
 		ID: specs[0].ID, Scope: specs[0].Scope, Argv: append([]string{"go"}, specs[0].Args...),
 		Started: true, StartedAt: started.Format(time.RFC3339Nano), FinishedAt: started.Format(time.RFC3339Nano),
-		Stdout: rawOut.fact(), Stderr: rawErr.fact(), SourceBefore: sourceHash, SourceAfter: sourceHash,
+		Stdout: golang.F_shellProjectRawBufferFact(rawOut), Stderr: golang.F_shellProjectRawBufferFact(rawErr), SourceBefore: sourceHash, SourceAfter: sourceHash,
 		TerminalComplete: true,
 	}
-	fact := sealShellProjectConjunction([]shellProjectStageFact{stage}, specs[:1], nil)
-	scope := shellProjectRawScope{WorkspaceID: execution.WorkspaceID, RunID: execution.RunID, ExecutionKey: execution.Execution.ExecutionKey}
+	fact := sealShellProjectConjunction([]golang.ProjectStageFact{stage}, specs[:1], nil)
+	scope := toolchain.RawScope{WorkspaceID: execution.WorkspaceID, RunID: execution.RunID, ExecutionKey: execution.Execution.ExecutionKey}
 
 	// Simulate an already-expired deadline context while parent caller did not cancel.
 	expiredCtx, expiredCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
@@ -735,7 +737,7 @@ func TestProjectStageRawPersistenceDecoupledFromSubprocessDeadline(t *testing.T)
 		persistCtx, persistCancel = context.WithTimeout(context.WithoutCancel(expiredCtx), shellStageRawPersistTimeout)
 		defer persistCancel()
 	}
-	var result shellProjectExecutionResult
+	var result toolchain.ProjectExecutionResult
 	if err := persistShellProjectStageRaw(persistCtx, store, scope, fact, &result); err != nil {
 		t.Fatalf("expected detached raw persistence to succeed after deadline expiration, got %v", err)
 	}
@@ -746,7 +748,7 @@ func TestProjectStageRawPersistenceDecoupledFromSubprocessDeadline(t *testing.T)
 	// Explicit parent cancellation must still reject persistence.
 	canceledCtx, cancelFn := context.WithCancel(context.Background())
 	cancelFn()
-	var canceledResult shellProjectExecutionResult
+	var canceledResult toolchain.ProjectExecutionResult
 	if err := persistShellProjectStageRaw(canceledCtx, store, scope, fact, &canceledResult); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled on explicit cancel, got %v", err)
 	}
@@ -790,14 +792,14 @@ func TestProjectMultiFailureDiagnosticSkipsWhenRemainingBudgetInsufficient(t *te
 		t.Fatalf("unexpected surfaces: %+v", surfaces)
 	}
 	binding := surfaces[0].ProofRequirementBindings[0]
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: root,
 		ValidationRecipeID:            recipe.ID,
 		ValidationRecipes:             []runtimecontract.RuntimeValidationRecipe{recipe},
 		Command:                       recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
 		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-		validationProofBinding:  binding,
-		validationNativeSources: binding.InputReview.DiagnosticSources,
+		ValidationProofBinding:  binding,
+		ValidationNativeSources: binding.InputReview.DiagnosticSources,
 	}
 	sourceHash, err := shellProjectSourceSetHash(root)
 	if err != nil {
@@ -814,9 +816,9 @@ func TestProjectMultiFailureDiagnosticSkipsWhenRemainingBudgetInsufficient(t *te
 		pkgPath, checks[0].NativeCheckRef, checks[0].NativeCheckRef,
 		pkgPath, checks[0].NativeCheckRef, filepath.Base(target),
 		pkgPath, checks[0].NativeCheckRef, pkgPath)
-	original := shellProjectStageFact{
+	original := golang.ProjectStageFact{
 		ID: "reviewed-cwi-behavior", ExitCode: 1, Started: true, KnownFailure: true, TerminalComplete: true,
-		Stdout: stdout.fact(), Stderr: newShellProjectRawBuffer().fact(),
+		Stdout: golang.F_shellProjectRawBufferFact(stdout), Stderr: golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer()),
 		SourceBefore: sourceHash, SourceAfter: sourceHash,
 	}
 	jsonArgs := []string{"test", "-json", "-count=1", "./..."}
@@ -849,24 +851,24 @@ func TestProjectMultiFailureDiagnosticSkipsWhenRemainingBudgetInsufficient(t *te
 	// when primary stages completed and persisted raw outputs cleanly.
 	started := time.Now().UTC()
 	primarySpecs := shellProjectFixedStages([]string{"test", "-json", "-count=1", "./exact"}, "exact")
-	var primaryStages []shellProjectStageFact
-	var primaryRaw []shellProjectStageRawReferences
+	var primaryStages []golang.ProjectStageFact
+	var primaryRaw []toolchain.ProjectStageRawReferences
 	for index, spec := range primarySpecs {
 		at := started.Add(time.Duration(index) * time.Millisecond)
-		primaryStages = append(primaryStages, shellProjectStageFact{
+		primaryStages = append(primaryStages, golang.ProjectStageFact{
 			ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...),
 			Started: true, StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Format(time.RFC3339Nano),
-			Stdout: newShellProjectRawBuffer().fact(), Stderr: newShellProjectRawBuffer().fact(),
+			Stdout: golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer()), Stderr: golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer()),
 			SourceBefore: sourceHash, SourceAfter: sourceHash, TerminalComplete: true,
 			KnownFailure: index == 3, ExitCode: map[bool]int{true: 1}[index == 3],
 		})
-		primaryRaw = append(primaryRaw, shellProjectStageRawReferences{StageID: spec.ID, Stdout: sourceHash, Stderr: sourceHash})
+		primaryRaw = append(primaryRaw, toolchain.ProjectStageRawReferences{StageID: spec.ID, Stdout: sourceHash, Stderr: sourceHash})
 	}
 	conjunction, err := shellProjectConjunctionObservation(sealShellProjectConjunctionWithProtocol(shellProjectMultiFailureDiagnosticProtocolRef, primaryStages, primarySpecs, nil), primarySpecs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	execRes := shellProjectExecutionResult{
+	execRes := toolchain.ProjectExecutionResult{
 		StartedAt: started, FinishedAt: started.Add(time.Second), Conjunction: &conjunction, Raw: primaryRaw,
 		Result: *diagRes,
 	}

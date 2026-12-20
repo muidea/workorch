@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,30 +10,35 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCommandRequest) (RuntimeCommandResult, error) {
+func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request toolchain.CommandRequest) (toolchain.CommandResult, error) {
 	// 无原 execution 身份的局部调用不得降级执行新的四阶段合同。
-	if selected, err := shellProjectRequestSelected(request); selected || err != nil {
+	attachShellValidationFailureDiagnostic := golang.AttachShellValidationFailureDiagnostic
+	attachShellCommandFailureDiagnostics := golang.AttachShellCommandFailureDiagnostics
+	finalizeShellResult := golang.FinalizeShellResult
+	if selected, err := golang.ProjectRequestSelected(request); selected || err != nil {
 		if err == nil {
 			err = fmt.Errorf("project conjunction requires original sealed owner execution")
 		}
 		return validationRecipeUnavailableResult(request, err), err
 	}
 	// 只能由本次 scratch copy 生成，禁止沿用上次 adapter 调用的观察。
-	request.validationCopiedInputs = nil
+	request.ValidationCopiedInputs = nil
 	command, args, err := shellCommandSpec(request.Command, request.Args)
 	if err != nil {
-		return RuntimeCommandResult{}, err
+		return toolchain.CommandResult{}, err
 	}
 	deliverableDirectory, err := filepath.Abs(strings.TrimSpace(request.WorkspaceDeliverableDirectory))
 	if err != nil || deliverableDirectory == "" {
-		return RuntimeCommandResult{}, common.ErrInvalidArgument
+		return toolchain.CommandResult{}, common.ErrInvalidArgument
 	}
 	if err := os.MkdirAll(deliverableDirectory, 0o755); err != nil {
-		return RuntimeCommandResult{}, err
+		return toolchain.CommandResult{}, err
 	}
 	managedValidation := shellInputHasManagedValidation(request)
 	execCommand, execArgs, commandNormalization := normalizeShellExecutionCommand(command, args)
@@ -71,7 +75,7 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 		attachShellValidationFailureDiagnostic(&output, request, execCommand, 0, false, true, err)
 		return finalizeShellResult(output, err)
 	}
-	if err := validateShellValidationPreflight(deliverableDirectory, execCommand, execArgs, request); err != nil {
+	if err := golang.ValidateShellValidationPreflight(deliverableDirectory, execCommand, execArgs, request); err != nil {
 		now := time.Now().UTC()
 		output := shellBaseOutput(request, command, args, deliverableDirectory, commandNormalization, execCommand)
 		output.Status = "failed"
@@ -102,7 +106,7 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 	beforeTargets := shellWorkspaceTargetRevisions(deliverableDirectory, request)
 	beforeWorkspace, observationErr := shellWorkspaceFileRevisions(deliverableDirectory, request.StateChanging || managedValidation)
 	if observationErr != nil {
-		return RuntimeCommandResult{}, observationErr
+		return toolchain.CommandResult{}, observationErr
 	}
 	executionDirectory := deliverableDirectory
 	if managedValidation {
@@ -119,14 +123,14 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 			return finalizeShellResult(output, err)
 		}
 	}
-	behaviorArgs, behaviorPath, behaviorErr := prepareShellBehaviorObservation(request, execArgs, executionDirectory)
+	behaviorArgs, behaviorPath, behaviorErr := golang.PrepareShellBehaviorObservation(request, execArgs, executionDirectory)
 	processBehaviorPath := ""
 	var entrypointSources map[string]string
 	if behaviorErr == nil {
-		processBehaviorPath, behaviorErr = prepareShellProcessBehavior(request, executionDirectory)
+		processBehaviorPath, behaviorErr = golang.PrepareShellProcessBehavior(request, executionDirectory)
 	}
 	if behaviorErr == nil && processBehaviorPath != "" {
-		entrypointSources, behaviorErr = shellEntrypointSourceSnapshot(executionDirectory)
+		entrypointSources, behaviorErr = golang.EntrypointSourceSnapshot(executionDirectory)
 	}
 	if behaviorErr != nil {
 		now := time.Now().UTC()
@@ -137,7 +141,7 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 		attachShellValidationFailureDiagnostic(&output, request, execCommand, 0, false, true, behaviorErr)
 		return finalizeShellResult(output, behaviorErr)
 	}
-	execArgs = shellProcessBehaviorArgs(behaviorArgs, processBehaviorPath)
+	execArgs = golang.ShellProcessBehaviorArgs(behaviorArgs, processBehaviorPath)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -148,10 +152,10 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 	if managedValidation {
 		cmd.Env = managedValidationEnvironment(cmd.Env, request.ValidationScratchDirectory)
 	}
-	if shellRequiresWorkspaceBehavior(request) {
-		cmd.Env = shellBehaviorEnvironment(cmd.Env)
+	if golang.RequiresWorkspaceBehavior(request) {
+		cmd.Env = golang.ShellBehaviorEnvironment(cmd.Env)
 	}
-	cmd.Env = shellProcessBehaviorEnvironment(cmd.Env, processBehaviorPath, behaviorArgs)
+	cmd.Env = golang.ShellProcessBehaviorEnvironment(cmd.Env, processBehaviorPath, behaviorArgs)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -205,20 +209,20 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 		output.StderrBytes = int64(stderr.TotalBytes())
 		output.MaxOutputBytes = MaxCommandOutputBytes
 	}
-	attachShellValidationObservation(&output, command, args, request.ValidationRecipeID, managedValidation)
-	attachShellValidationCheckFailures(&output, request)
+	golang.AttachShellValidationObservation(&output, command, args, request.ValidationRecipeID, managedValidation)
+	golang.AttachShellValidationCheckFailures(&output, request)
 	applyShellEvidencePolicies(request.EvidencePolicies, command, args, request.ValidationRecipeID, &output)
 	if processBehaviorPath != "" {
-		output.workspaceProcessBehaviorTargetRefs, output.workspaceProcessBehaviorError = shellProcessBehaviorTargets(runCtx, execCommand, executionDirectory, processBehaviorPath, cmd.Env, request.ValidationScopeTargetRefs)
-		afterSources, sourceErr := shellEntrypointSourceSnapshot(executionDirectory)
-		output.validationSourcesUnchanged = sourceErr == nil && !shellWorkspaceTargetChangesChanged(shellWorkspaceTargetChanges(entrypointSources, afterSources))
+		output.WorkspaceProcessBehaviorTargetRefs, output.WorkspaceProcessBehaviorError = golang.ShellProcessBehaviorTargets(runCtx, execCommand, executionDirectory, processBehaviorPath, cmd.Env, request.ValidationScopeTargetRefs)
+		afterSources, sourceErr := golang.EntrypointSourceSnapshot(executionDirectory)
+		output.ValidationSourcesUnchanged = sourceErr == nil && !shellWorkspaceTargetChangesChanged(shellWorkspaceTargetChanges(entrypointSources, afterSources))
 		if sourceErr != nil || shellWorkspaceTargetChangesChanged(shellWorkspaceTargetChanges(entrypointSources, afterSources)) {
-			output.workspaceProcessBehaviorTargetRefs = nil
-			output.workspaceProcessBehaviorError = fmt.Errorf("validation changed the observed Go implementation or verification inputs")
+			output.WorkspaceProcessBehaviorTargetRefs = nil
+			output.WorkspaceProcessBehaviorError = fmt.Errorf("validation changed the observed deliverable or verification inputs")
 		}
 		output.DurationMillis = time.Since(startedAt).Milliseconds()
 	}
-	if behaviorErr := attachShellWorkspaceBehavior(&output, request, executionDirectory, behaviorPath); err == nil && behaviorErr != nil {
+	if behaviorErr := golang.AttachShellWorkspaceBehavior(&output, request, executionDirectory, behaviorPath); err == nil && behaviorErr != nil {
 		err = behaviorErr
 	}
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -314,30 +318,10 @@ func (a *RuntimeAdapter) ExecuteOperation(ctx context.Context, request RuntimeCo
 		}
 	}
 	attachManagedValidationResources(&output, request, pid, startedAt, time.Now().UTC(), processResourceStatus)
-	if managedValidation && output.ValidationObservation != nil && output.Status == "completed" && output.ExitCode == 0 &&
-		!output.ZeroWork && !output.OutputTruncated && output.EvidenceQuality == string(common.EvidenceQualityValid) &&
-		output.ValidationObservation.RecipeID == request.ValidationRecipeID && len(output.ValidationObservation.PassedChecks) != 0 &&
-		len(output.ValidationObservation.ExecutedChecks) != 0 && len(output.ValidationObservation.FailedChecks) == 0 &&
-		len(output.ValidationObservation.SkippedChecks) == 0 && len(output.ValidationObservation.IncompleteChecks) == 0 {
-		observation := output.ValidationObservation
-		switch {
-		case shellRequiresWorkspaceBehavior(request) && shellStringIncluded(output.EvidenceTags, "workspace_behavior_observed"):
-			observation.ProofClass = runtimemodel.RuntimeValidationProofBehavioral
-		case observation.ObservationProtocolRef == shellGoTestObservationProtocolRef &&
-			filepath.Base(strings.TrimSpace(command)) == "go" && len(args) != 0 && args[0] == "test" && shellGoTestJSONEnabled(args[1:]):
-			observation.ProofClass = runtimemodel.RuntimeValidationProofExecuted
-		}
-	}
+	golang.ClassifyExecutedProofClass(&output, request, command, args)
 	return finalizeShellResult(output, nil)
 }
 
 func terminateShellProcessGroup(pid int) error {
-	if pid <= 0 {
-		return nil
-	}
-	err := syscall.Kill(-pid, syscall.SIGKILL)
-	if err == nil || errors.Is(err, syscall.ESRCH) {
-		return nil
-	}
-	return err
+	return toolchain.TerminateProcessGroup(pid)
 }

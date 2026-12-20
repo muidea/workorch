@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -77,7 +78,7 @@ func TestProjectAdapterBindsExactStagesReviewAndOriginalRequirements(t *testing.
 }
 
 func TestProjectAdapterSummaryDoesNotReplaceOriginalRawOutput(t *testing.T) {
-	output := RuntimeCommandResult{FailureCode: "validation_project_stage_failed", Stage: "project-test", ExitCode: 1, Stdout: "原 stdout\x00\xff", Stderr: "原 stderr\r\n", ValidationObservation: &runtimecontract.RuntimeValidationObservation{ObservationProtocolRef: shellProjectConjunctionProtocolRef}}
+	output := toolchain.CommandResult{FailureCode: "validation_project_stage_failed", Stage: "project-test", ExitCode: 1, Stdout: "原 stdout\x00\xff", Stderr: "原 stderr\r\n", ValidationObservation: &runtimecontract.RuntimeValidationObservation{ObservationProtocolRef: shellProjectConjunctionProtocolRef}}
 	before := output
 	message := enrichShellFailureMessage("provider text must remain private", output)
 	if message != "复合验证阶段事实：code=validation_project_stage_failed; stage=project-test; exitCode=1" || before.Stdout != output.Stdout || before.Stderr != output.Stderr || before.ValidationObservation != output.ValidationObservation {

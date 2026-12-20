@@ -14,6 +14,12 @@ Last Verified: 2026-12-20
 - `validation/managed_session` 只执行 owner catalog 已确认的 sealed recipe，在隔离的临时 workspace 副本中运行，effect 为
   `ephemeral_session`。
 
+### 内部平台与语言工具链分层
+
+- `biz/`（21 个生产文件）：语言中立平台层，负责 EventHub owner 生命周期、命令策略、单进程执行路径、隔离沙盒底座（由工具链 `ClosureSpec` 声明 `RequiredRootFiles` / `OptionalRootFiles` 及 host cache env override）、有界原始输出存储、实际复制输入依赖与对账批处理。
+- `biz/toolchain/`：语言中立共享合同叶包（`CommandRequest`、`CommandResult`、`ClosureSpec`、`Host` 回调、`RawStore` 接口与显式静态 `ResolveAdapterKind` / `ResolveProtocolKind` 分派；未知协议 `fail-closed` 拒绝）。
+- `biz/toolchain/golang/`（34 个生产文件）：隔离的 Go 专属验证适配器，承载 Go AST/结构/入口检查、`shell/go-test-json/v1` 解析、包/模块闭包、四阶段合取与失败诊断；只依赖 `biz/toolchain`，不反向依赖 `biz/`。
+
 原始进程输出和执行细节保留在 Shell-private adapter；跨 owner 只返回有界 evidence、validation observation、effect fact 与
 `RuntimeOperationReceipt`。
 

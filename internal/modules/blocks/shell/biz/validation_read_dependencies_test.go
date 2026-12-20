@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,7 +30,7 @@ func TestShellValidationCopiedInputsPreserveActualBytesAndRejectPartialCopy(t *t
 		t.Fatalf("actual copy observation: %v %+v", err, inputs)
 	}
 	digest := sha256.Sum256(original)
-	if inputs[0] != (shellValidationCopiedInput{TargetRef: "input.bin", ContentHash: hex.EncodeToString(digest[:]), Size: int64(len(original)), Mode: 0700}) {
+	if inputs[0] != (toolchain.CopiedInput{TargetRef: "input.bin", ContentHash: hex.EncodeToString(digest[:]), Size: int64(len(original)), Mode: 0700}) {
 		t.Fatal("复制事实未绑定原始 bytes／长度／mode")
 	}
 	copied, err := os.ReadFile(filepath.Join(destination, "input.bin"))
@@ -39,7 +40,7 @@ func TestShellValidationCopiedInputsPreserveActualBytesAndRejectPartialCopy(t *t
 	if err := os.WriteFile(filepath.Join(source, "input.bin"), []byte("newer"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	request := RuntimeCommandRequest{WorkspaceID: "ws", ValidationRecipeID: "recipe", Command: "go", Args: []string{"test", "./..."}, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}
+	request := toolchain.CommandRequest{WorkspaceID: "ws", ValidationRecipeID: "recipe", Command: "go", Args: []string{"test", "./..."}, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}
 	dependencies, err := shellValidationOwnerDependencies("definition", request, inputs)
 	if err != nil || dependencies.Entries[0].Revision != hex.EncodeToString(digest[:]) {
 		t.Fatalf("依赖借用了 newer 源文件: %v", err)
@@ -70,7 +71,7 @@ func TestShellValidationCopiedInputsPreserveActualBytesAndRejectPartialCopy(t *t
 	for _, source := range []string{"definition", "recipe", "command", "args", "scope", "checks", "workspace", "mode", "size"} {
 		t.Run(source, func(t *testing.T) {
 			changedRequest, definition := request, "definition"
-			changedInputs := append([]shellValidationCopiedInput(nil), inputs...)
+			changedInputs := append([]toolchain.CopiedInput(nil), inputs...)
 			switch source {
 			case "definition":
 				definition = "other"
@@ -113,7 +114,7 @@ func TestShellValidationCopiedInputsPreserveActualBytesAndRejectPartialCopy(t *t
 		t.Fatalf("完整空复制补造了 owner 读取: %v", err)
 	}
 	for _, scenario := range []string{"definition", "workspace", "target", "content", "nil"} {
-		changedRequest, changedInputs, definition := request, append([]shellValidationCopiedInput(nil), inputs...), "definition"
+		changedRequest, changedInputs, definition := request, append([]toolchain.CopiedInput(nil), inputs...), "definition"
 		switch scenario {
 		case "definition":
 			definition = " definition"

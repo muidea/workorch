@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -147,12 +148,12 @@ func TestShellValidationFailureObservationOnlyExportsImplementationEffectCategor
 }
 
 func TestShellManagedGoDiagnosticReportsActualManifestScopedFailureTarget(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScopeTargetRefs: []string{"cmd/lsp-bridge/main.go", "internal/lspbridge/validation_surface_test.go"},
 		TargetRefs:                []string{"internal/lspbridge/validation_surface_test.go"},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
 		Stderr:           "cmd/lsp-bridge/main.go:178:23: undefined: context\ncmd/lsp-bridge/main.go:952:5: undefined: appendVal\n",
 	}
@@ -194,12 +195,12 @@ func TestShellManagedGoDiagnosticReportsActualManifestScopedFailureTarget(t *tes
 }
 
 func TestShellManagedGoJSONDiagnosticReportsActualManifestScopedFailureTarget(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		Args:                      []string{"test", "-json", "-count=1", "-run", "^(TestWorkOrchCWI_EXACT)$", "./..."},
 		ValidationScopeTargetRefs: []string{"cmd/lsp-bridge/main.go", "internal/lspbridge/native_test.go"},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
 		Command:          "go",
 		Args:             append([]string(nil), request.Args...),
@@ -221,7 +222,7 @@ func TestShellManagedGoJSONDiagnosticReportsActualManifestScopedFailureTarget(t 
 }
 
 func TestShellManagedGoJSONMixedFailurePrioritizesBuildSurface(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		Args:              []string{"test", "-json", "./..."},
 		ValidationScopeTargetRefs: []string{
@@ -230,7 +231,7 @@ func TestShellManagedGoJSONMixedFailurePrioritizesBuildSurface(t *testing.T) {
 		},
 		ValidationEvidence: runtimecontract.RuntimeValidationEvidence{DiagnosticClass: runtimecontract.ValidationDiagnosticTestFailed},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: "/tmp/workorch-shell-validation/workspace", Command: "go", Args: append([]string(nil), request.Args...),
 		ExitCode: 1, FailureCode: "shell_exit_nonzero",
 		Stdout: strings.Join([]string{
@@ -251,12 +252,12 @@ func TestShellManagedGoJSONMixedFailurePrioritizesBuildSurface(t *testing.T) {
 }
 
 func TestShellManagedGoJSONResolvesPackageRelativeTestTarget(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		Args:                      []string{"test", "-json", "./..."},
 		ValidationScopeTargetRefs: []string{"workorch_validation/cwi_workspace_validation_test.go", "other/cwi_workspace_validation_test.go"},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: "/tmp/workorch-shell-validation/workspace", Command: "go", Args: append([]string(nil), request.Args...),
 		ExitCode: 1, FailureCode: "shell_exit_nonzero",
 		Stdout: strings.Join([]string{
@@ -277,7 +278,7 @@ func TestShellManagedGoJSONResolvesPackageRelativeTestTarget(t *testing.T) {
 
 func TestShellManagedGoPackageConflictReportsBothManifestScopedTargets(t *testing.T) {
 	workingDirectory := "/tmp/workorch-shell-validation/workspace"
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScopeTargetRefs: []string{
 			"main.go",
@@ -285,7 +286,7 @@ func TestShellManagedGoPackageConflictReportsBothManifestScopedTargets(t *testin
 			"unrelated.go",
 		},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: workingDirectory,
 		Stderr:           "found packages main (main.go) and semantic (semantic_test.go) in " + workingDirectory + "\n",
 	}
@@ -305,11 +306,11 @@ func TestShellManagedGoPackageConflictReportsBothManifestScopedTargets(t *testin
 }
 
 func TestShellManagedGoModuleDiagnosticReportsOnlyManifestScopedModuleTarget(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScopeTargetRefs: []string{"go.mod", "main.go"},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
 		Stderr:           "go: errors parsing go.mod:\ngo.mod:3: unknown directive: package\noutside/go.mod:1: unknown directive: invalid",
 	}
@@ -523,7 +524,7 @@ func quotedShellTestStrings(values []string) string {
 }
 
 func TestShellOwnerSelectorOnlyMarkerDoesNotCreateRepairAuthority(t *testing.T) {
-	result := RuntimeCommandResult{
+	result := toolchain.CommandResult{
 		Stdout:                      `WORKORCH_FAILURE_TARGET={"schemaVersion":"workorch.shell.failure_target","targetRole":"implementation","targetRefs":["implementation.go"],"diagnosticClass":"validation_build_failed"}`,
 		ValidationFailureDiagnostic: &runtimecontract.ValidationFailureDiagnostic{Class: runtimecontract.ValidationDiagnosticBuildFailed},
 	}
@@ -545,7 +546,7 @@ func TestShellOwnerSelectorOnlyMarkerDoesNotCreateRepairAuthority(t *testing.T) 
 }
 
 func TestShellFailureTargetMarkerOutsideSealedScopeIsRejected(t *testing.T) {
-	result := RuntimeCommandResult{
+	result := toolchain.CommandResult{
 		Stdout:                      `WORKORCH_FAILURE_TARGET={"schemaVersion":"workorch.shell.failure_target","targetRole":"implementation","targetRefs":["outside.go"],"diagnosticClass":"validation_build_failed"}`,
 		ValidationFailureDiagnostic: &runtimecontract.ValidationFailureDiagnostic{Class: runtimecontract.ValidationDiagnosticBuildFailed},
 	}
@@ -571,7 +572,7 @@ func TestShellFailureTargetMarkerOutsideSealedScopeIsRejected(t *testing.T) {
 }
 
 func TestShellFailureTargetMarkerRejectsUnstructuredOrMismatchedRecords(t *testing.T) {
-	base := RuntimeCommandResult{
+	base := toolchain.CommandResult{
 		ValidationFailureDiagnostic: &runtimecontract.ValidationFailureDiagnostic{Class: runtimecontract.ValidationDiagnosticBuildFailed},
 	}
 	valid := `WORKORCH_FAILURE_TARGET={"schemaVersion":"workorch.shell.failure_target","targetRole":"implementation","targetRefs":["implementation.go"],"diagnosticClass":"validation_build_failed"}`
@@ -631,17 +632,17 @@ func TestShellFailureCandidateUnionRejectsParserOverflowEvenWithValidMarker(t *t
 		scope = append(scope, ref)
 		fmt.Fprintf(&stderr, "%s:1:1: compile failure\n", ref)
 	}
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScopeTargetRefs: scope,
 	}
-	result := RuntimeCommandResult{
+	result := toolchain.CommandResult{
 		ExitCode: 1,
 		Stderr:   stderr.String(),
 		Stdout:   `WORKORCH_FAILURE_TARGET={"schemaVersion":"workorch.shell.failure_target","targetRole":"implementation","targetRefs":["candidate-0.go"],"diagnosticClass":"validation_build_failed"}`,
 	}
 	attachShellValidationFailureDiagnostic(&result, request, "go", 1, false, false, fmt.Errorf("exit status 1"))
-	if !result.validationFailureTargetCandidatesInvalid || result.ValidationFailureDiagnostic == nil {
+	if !result.ValidationFailureTargetCandidatesInvalid || result.ValidationFailureDiagnostic == nil {
 		t.Fatalf("parser overflow was not retained as a fail-closed candidate transaction: %+v", result)
 	}
 	if refs, valid, _ := shellFailureTargetCandidateUnion(result, "implementation", scope); valid || len(refs) != 0 {

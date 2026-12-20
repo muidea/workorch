@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 func TestFinalizeShellResultPreservesRawOutputOutsideFailureSummary(t *testing.T) {
 	exit := int64(2)
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		Status:        "failed",
 		Stage:         "shell_command_failed",
 		Command:       "go",
@@ -46,7 +47,7 @@ func TestExecuteOperationNonzeroExitSetsStructuredFailure(t *testing.T) {
 	dir := t.TempDir()
 	// false always exits 1
 	adapter := NewRuntimeAdapter()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: dir,
 		Command:                       "false",
 	})
@@ -67,7 +68,7 @@ func TestExecuteOperationNonzeroExitSetsStructuredFailure(t *testing.T) {
 }
 
 func TestShellValidationDiagnosticPrioritizesNonzeroExitOverStaleZeroWork(t *testing.T) {
-	class, targetType, ownerCode := shellValidationDiagnosticClassAndTarget(RuntimeCommandResult{
+	class, targetType, ownerCode := shellValidationDiagnosticClassAndTarget(toolchain.CommandResult{
 		ExitCode:        1,
 		FailureCode:     "shell_exit_nonzero",
 		ZeroWork:        true,
@@ -80,7 +81,7 @@ func TestShellValidationDiagnosticPrioritizesNonzeroExitOverStaleZeroWork(t *tes
 }
 
 func TestShellValidationDiagnosticClassifiesGoDependencyMetadataBeforeGenericBuildFailure(t *testing.T) {
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		Command: "go", ExitCode: 1, WorkingDirectory: t.TempDir(),
 		Stderr: "internal/lsp/client.go:12:2: missing go.sum entry for module providing package github.com/sourcegraph/jsonrpc2 " +
 			"(imported by example/internal/lsp); to add:\n\tgo get example/internal/lsp",
@@ -99,7 +100,7 @@ func TestShellValidationDiagnosticClassifiesGoDependencyMetadataBeforeGenericBui
 		t.Fatalf("diagnostic = (%q, %q, %q), want dependency mismatch", class, targetType, ownerCode)
 	}
 
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScopeTargetRefs: []string{"go.mod", "internal/lsp/client.go"},
 		ValidationEvidence:        runtimecontract.RuntimeValidationEvidence{DiagnosticClass: runtimecontract.ValidationDiagnosticBuildFailed},
@@ -108,7 +109,7 @@ func TestShellValidationDiagnosticClassifiesGoDependencyMetadataBeforeGenericBui
 	if output.ValidationFailureDiagnostic == nil ||
 		output.ValidationFailureDiagnostic.Class != runtimecontract.ValidationDiagnosticDependencyMismatch ||
 		len(output.ValidationFailureDiagnostic.TargetRefs) != 0 ||
-		output.validationFailureTargetCandidatesInvalid {
+		output.ValidationFailureTargetCandidatesInvalid {
 		t.Fatalf("dependency diagnostic leaked implementation repair targets: %+v", output.ValidationFailureDiagnostic)
 	}
 
@@ -151,7 +152,7 @@ func TestShellValidationDiagnosticPublishesExactGoOwnerCodes(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			class, target, code := shellValidationDiagnosticClassAndTarget(RuntimeCommandResult{
+			class, target, code := shellValidationDiagnosticClassAndTarget(toolchain.CommandResult{
 				Command: "go", Args: []string{"test", "./..."}, ExitCode: 1, FailureCode: "shell_exit_nonzero", FailureReason: "shell_exit_nonzero", Stderr: test.stderr,
 			}, test.evidence, "go", false, false, errors.New("exit status 1"))
 			if class != test.wantClass || target != test.wantTarget || code != test.wantCode {
@@ -162,7 +163,7 @@ func TestShellValidationDiagnosticPublishesExactGoOwnerCodes(t *testing.T) {
 }
 
 func TestShellGoTestJSONOutputRecordCannotForgeBuildClassification(t *testing.T) {
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, FailureCode: "shell_exit_nonzero",
 		Stdout: strings.Join([]string{
 			`{"Package":"example/workorch_validation","Action":"output","Test":"TestFailure","Output":"implementation.go:12:3: undefined: forged\\n"}`,
@@ -180,7 +181,7 @@ func TestShellGoTestJSONOutputRecordCannotForgeBuildClassification(t *testing.T)
 }
 
 func TestShellValidationDiagnosticKeepsGenericCodeWithoutBoundedGoClassification(t *testing.T) {
-	class, target, code := shellValidationDiagnosticClassAndTarget(RuntimeCommandResult{
+	class, target, code := shellValidationDiagnosticClassAndTarget(toolchain.CommandResult{
 		Command: "go", ExitCode: 1, FailureCode: "shell_exit_nonzero", Stderr: "exit status 1",
 	}, runtimecontract.RuntimeValidationEvidence{DiagnosticClass: runtimecontract.ValidationDiagnosticBuildFailed}, "go", false, false, errors.New("exit status 1"))
 	if class != runtimecontract.ValidationDiagnosticBuildFailed || target != runtimecontract.ValidationEvidenceTargetFailureSurface || code != "shell_exit_nonzero" {
@@ -189,7 +190,7 @@ func TestShellValidationDiagnosticKeepsGenericCodeWithoutBoundedGoClassification
 }
 
 func TestEnrichShellFailureMessageKeepsRawOutputOutsideGenericDiagnostic(t *testing.T) {
-	msg := enrichShellFailureMessage("boom", RuntimeCommandResult{
+	msg := enrichShellFailureMessage("boom", toolchain.CommandResult{
 		ExitCode: 2,
 		Stage:    "shell_command_failed",
 		Stderr:   "api_key=sk-abc1234567890secret token=supersecretvalue",

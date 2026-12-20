@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"os/exec"
 	"os/user"
@@ -31,7 +32,7 @@ func TestManagedValidationRunsInDiscardedWorkspaceCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "isolated-write",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -77,7 +78,7 @@ func TestManagedValidationRejectsWorkspaceSymlinkBeforeExecution(t *testing.T) {
 	if err := os.Symlink(external, filepath.Join(workspace, "external-link")); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "symlink-escape",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -106,7 +107,7 @@ func TestStateChangingShellObservesUndeclaredGitControlMutation(t *testing.T) {
 	if output, err := initCommand.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, output)
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		Command:                       "sh",
 		Args:                          []string{"-c", "printf delivered > generated.txt; printf 'ref: refs/heads/other\\n' > .git/HEAD"},
@@ -127,7 +128,7 @@ func TestShellKillsBackgroundProcessGroupAfterNormalCompletion(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("sh is not available")
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		ValidationRecipeID:            "process-group-cleanup",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -187,7 +188,7 @@ func shellTestProcessRunning(pid int) bool {
 
 func TestManagedValidationSandboxRejectsUnsafeExplicitScratch(t *testing.T) {
 	workspace := t.TempDir()
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationScratchDirectory:    filepath.Join(workspace, "scratch"),
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{

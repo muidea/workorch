@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"slices"
 	"testing"
 
@@ -129,7 +130,7 @@ func %s(t *testing.T) {
 		t.Fatalf("expected Stage 3 instrumentation to preserve coverage/process behavior: %+v", plan.Stages[3].Instrumentation)
 	}
 
-	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 		WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "topology-latency-exec",
 	})
 	if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete {
@@ -138,9 +139,9 @@ func %s(t *testing.T) {
 	if execution.Result.ValidationObservation == nil || execution.Result.ValidationObservation.ProofClass != rc.RuntimeValidationProofBehavioral {
 		t.Fatalf("unexpected validation observation: %+v", execution.Result.ValidationObservation)
 	}
-	if !slices.Contains(execution.Result.workspaceBehaviorTargetRefs, "delivery/value.go") ||
+	if !slices.Contains(execution.Result.WorkspaceBehaviorTargetRefs, "delivery/value.go") ||
 		!slices.Contains(execution.Conjunction.BehaviorTargetRefs, "delivery/value.go") {
-		t.Fatalf("missing behavior target ref delivery/value.go: result=%+v conjunction=%+v", execution.Result.workspaceBehaviorTargetRefs, execution.Conjunction.BehaviorTargetRefs)
+		t.Fatalf("missing behavior target ref delivery/value.go: result=%+v conjunction=%+v", execution.Result.WorkspaceBehaviorTargetRefs, execution.Conjunction.BehaviorTargetRefs)
 	}
 	stage2 := execution.Conjunction.Stages[2]
 	if stage2.Identity.ID != "project-race" || !slices.Contains(stage2.Argv, "-race") {

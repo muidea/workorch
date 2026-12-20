@@ -1,203 +1,27 @@
 package shell
 
 import (
-	"bytes"
-	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 )
 
-func shellBaseOutput(request RuntimeCommandRequest, command string, args []string, workingDir string, commandNormalization string, execCommand string) RuntimeCommandResult {
-	var copiedInputs []shellValidationCopiedInput
-	if request.validationCopiedInputs != nil {
-		copiedInputs = append(make([]shellValidationCopiedInput, 0, len(request.validationCopiedInputs)), request.validationCopiedInputs...)
-	}
-	output := RuntimeCommandResult{
-		Command:                command,
-		ValidationRecipeID:     strings.TrimSpace(request.ValidationRecipeID),
-		Args:                   append([]string(nil), args...),
-		WorkingDirectory:       workingDir,
-		TargetRefs:             normalizeShellStrings(request.TargetRefs),
-		ValidationEvidence:     cloneRuntimeValidationEvidence(request.ValidationEvidence),
-		ManagedValidation:      request.ManagedValidation,
-		validationCopiedInputs: copiedInputs,
-	}
-	if commandNormalization != "" {
-		output.ActualCommand = filepath.Base(execCommand)
-		output.CommandNormalization = commandNormalization
-	}
-	return output
+func shellBaseOutput(request toolchain.CommandRequest, command string, args []string, workingDir string, commandNormalization string, execCommand string) toolchain.CommandResult {
+	return toolchain.BaseOutput(request, command, args, workingDir, commandNormalization, execCommand)
 }
 
-type limitedOutputBuffer struct {
-	limit int
-	total int
-	buf   bytes.Buffer
-}
-
-func newLimitedOutputBuffer(limit int) *limitedOutputBuffer {
-	if limit <= 0 {
-		limit = MaxCommandOutputBytes
-	}
-	return &limitedOutputBuffer{limit: limit}
-}
-
-func (b *limitedOutputBuffer) Write(p []byte) (int, error) {
-	if b == nil {
-		return len(p), nil
-	}
-	written := len(p)
-	b.total += len(p)
-	if b.buf.Len() >= b.limit {
-		return written, nil
-	}
-	remaining := b.limit - b.buf.Len()
-	if len(p) > remaining {
-		p = p[:remaining]
-	}
-	_, _ = b.buf.Write(p)
-	return written, nil
-}
-
-func (b *limitedOutputBuffer) String() string {
-	if b == nil {
-		return ""
-	}
-	return b.buf.String()
-}
-
-func (b *limitedOutputBuffer) Truncated() bool {
-	return b != nil && b.total > b.limit
-}
-
-func (b *limitedOutputBuffer) TotalBytes() int {
-	if b == nil {
-		return 0
-	}
-	return b.total
+func newLimitedOutputBuffer(limit int) *toolchain.LimitedOutputBuffer {
+	return toolchain.NewLimitedOutputBuffer(limit)
 }
 
 func normalizeShellExecutionCommand(command string, args []string) (string, []string, string) {
-	if shellCommandRequiresInlineShell(command, args) {
-		return "sh", []string{"-c", shellCommandInlineScript(command, args)}, "compound_command_wrapped_with_sh_c"
-	}
-	bashReason := shellCommandBashNormalizationReason(command, args)
-	if bashReason == "" {
-		return command, args, ""
-	}
-	bashPath, err := exec.LookPath("bash")
-	if err != nil {
-		return command, args, ""
-	}
-	return bashPath, args, bashReason
-}
-
-func shellCommandRequiresInlineShell(command string, args []string) bool {
-	base := filepath.Base(strings.TrimSpace(command))
-	if base == "" || base == "sh" || base == "bash" || base == "zsh" {
-		return false
-	}
-	if shellCommandIsShellBuiltin(base) && len(args) > 0 {
-		return true
-	}
-	for _, arg := range args {
-		if shellCommandArgIsShellOperator(arg) {
-			return true
-		}
-	}
-	return false
-}
-
-func shellCommandIsShellBuiltin(command string) bool {
-	switch strings.TrimSpace(command) {
-	case "cd", "export", "alias", "source", ".":
-		return true
-	default:
-		return false
-	}
-}
-
-func shellCommandArgIsShellOperator(arg string) bool {
-	switch strings.TrimSpace(arg) {
-	case "&&", "||", ";", "|", ">", ">>", "<", "2>", "2>>":
-		return true
-	default:
-		return false
-	}
-}
-
-func shellCommandInlineScript(command string, args []string) string {
-	parts := []string{shellQuoteCommandToken(command)}
-	for _, arg := range args {
-		if shellCommandArgIsShellOperator(arg) {
-			parts = append(parts, strings.TrimSpace(arg))
-			continue
-		}
-		parts = append(parts, shellQuoteCommandToken(arg))
-	}
-	return strings.TrimSpace(strings.Join(parts, " "))
-}
-
-func shellQuoteCommandToken(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "''"
-	}
-	if strings.IndexFunc(value, func(r rune) bool {
-		return !(r == '/' || r == '.' || r == '_' || r == '-' || r == ':' || r == '=' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
-	}) == -1 {
-		return value
-	}
-	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-}
-
-func shellCommandBashNormalizationReason(command string, args []string) string {
-	if filepath.Base(strings.TrimSpace(command)) != "sh" {
-		return ""
-	}
-	script, ok := inlineShellScript(args)
-	if !ok {
-		return ""
-	}
-	normalized := strings.ToLower(script)
-	if strings.Contains(normalized, "pipefail") {
-		return "sh_script_requires_bash_pipefail"
-	}
-	if strings.Contains(script, "${PIPESTATUS") || strings.Contains(script, "${PIPESTATUS[") {
-		return "sh_script_requires_bash_pipestatus"
-	}
-	return ""
-}
-
-func inlineShellScript(args []string) (string, bool) {
-	for idx, arg := range args {
-		if arg == "-c" && idx+1 < len(args) {
-			return args[idx+1], true
-		}
-	}
-	return "", false
+	return toolchain.NormalizeExecutionCommand(command, args)
 }
 
 func shellCommandTimeout(timeoutMillis int64, defaultTimeout time.Duration) (time.Duration, error) {
-	if defaultTimeout <= 0 {
-		defaultTimeout = DefaultCommandTimeout
-	}
-	if timeoutMillis == 0 {
-		return defaultTimeout, nil
-	}
-	if timeoutMillis < 1000 {
-		return 0, fmt.Errorf("%w: timeoutMillis must be at least 1000", common.ErrInvalidArgument)
-	}
-	if timeoutMillis > int64(MaxCommandTimeout/time.Millisecond) {
-		return 0, fmt.Errorf("%w: timeoutMillis must not exceed %d", common.ErrInvalidArgument, MaxCommandTimeout/time.Millisecond)
-	}
-	return time.Duration(timeoutMillis) * time.Millisecond, nil
+	return toolchain.CommandTimeout(timeoutMillis, defaultTimeout)
 }
 
 func (a *RuntimeAdapter) filteredEnv() []string {

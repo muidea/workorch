@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -83,7 +84,7 @@ if json.Unmarshal(out,&got)!=nil || got.Path!="src/"+language+"/symbol" || got.L
 			}
 			writeNativeStructureSource(t, root, target, input)
 			checks := []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "check", NativeCheckRef: native, ObservationProtocolRef: shellGoEntrypointObservationProtocolRef}}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: root, ValidationRecipeID: "versioned", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: []string{"go.mod", "fixture_test.go", "cmd/delivery/main.go", target}, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: root, ValidationRecipeID: "versioned", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: []string{"go.mod", "fixture_test.go", "cmd/delivery/main.go", target}, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 				t.Fatal(err)
 			}

@@ -2,13 +2,14 @@ package shell
 
 import (
 	"context"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"testing"
 )
 
-var runtimeShellBenchmarkResult RuntimeCommandResult
+var runtimeShellBenchmarkResult toolchain.CommandResult
 
 func BenchmarkRuntimeAdapterExecuteBoundedCommand(b *testing.B) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: b.TempDir(),
 		Command:                       "true",
 	}

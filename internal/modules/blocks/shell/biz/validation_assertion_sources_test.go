@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"strings"
 	"testing"
 
@@ -20,10 +21,10 @@ func TestA(t *testing.T) {
 func helper(t *testing.T) { t.Helper(); t.Log("helper observation") }
 `
 	subject := &runtimecontract.RuntimeValidationInputReviewSubject{Files: []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "checks/a_test.go", Content: source, ContentHash: runtimecontract.RuntimeValidationInputContentHash(source)}}}
-	makeOutput := func() *RuntimeCommandResult {
-		return &RuntimeCommandResult{WorkingDirectory: "", ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, goTestJSONFacts: &shellGoTestJSONFacts{CaseOutcomes: map[string]string{"checks\x00TestA": "fail"}, DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{Package: "checks", Test: "TestA", Action: "output", Output: "    a_test.go:4: changing elapsed_ms=123\n    a_test.go:5: changing elapsed_ms=456\n    a_test.go:6: ordinary\n    a_test.go:6: same line\n    a_test.go:7: helper observation\n"}}}}
+	makeOutput := func() *toolchain.CommandResult {
+		return &toolchain.CommandResult{WorkingDirectory: "", ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, GoTestJSONFacts: &toolchain.GoTestJSONFacts{CaseOutcomes: map[string]string{"checks\x00TestA": "fail"}, DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{{Package: "checks", Test: "TestA", Action: "output", Output: "    a_test.go:4: changing elapsed_ms=123\n    a_test.go:5: changing elapsed_ms=456\n    a_test.go:6: ordinary\n    a_test.go:6: same line\n    a_test.go:7: helper observation\n"}}}}
 	}
-	request := RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"checks/a_test.go"}, validationProofBinding: runtimecontract.RuntimeValidationProofRequirementBinding{InputReview: subject}}
+	request := toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"checks/a_test.go"}, ValidationProofBinding: runtimecontract.RuntimeValidationProofRequirementBinding{InputReview: subject}}
 	out := makeOutput()
 	attachShellValidationCheckFailures(out, request)
 	if out.ValidationObservation.FailureDetailsTruncated || len(out.ValidationObservation.CheckFailures) != 4 {
@@ -85,16 +86,16 @@ func TestNativeFailureReproductionKeepsValuesAndSourceButNotHelperMultiplicity(t
 func TestNativeFailureCapacityPreserves39AndRejectsRealOverflow(t *testing.T) {
 	for _, count := range []int{31, 32, 33, 39, runtimecontract.RuntimeValidationFailureDetailLimit, runtimecontract.RuntimeValidationFailureDetailLimit + 1} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
-			output := RuntimeCommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, goTestJSONFacts: &shellGoTestJSONFacts{}}
+			output := toolchain.CommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, GoTestJSONFacts: &toolchain.GoTestJSONFacts{}}
 			for n := range count {
-				output.goTestJSONFacts.DiagnosticRecords = append(output.goTestJSONFacts.DiagnosticRecords, shellGoTestJSONDiagnosticRecord{Test: "TestA", Action: "output", Output: fmt.Sprintf("a_test.go:%d: failure %d\n", n+1, n)})
+				output.GoTestJSONFacts.DiagnosticRecords = append(output.GoTestJSONFacts.DiagnosticRecords, toolchain.GoTestJSONDiagnosticRecord{Test: "TestA", Action: "output", Output: fmt.Sprintf("a_test.go:%d: failure %d\n", n+1, n)})
 			}
-			attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}})
+			attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}})
 			if count <= runtimecontract.RuntimeValidationFailureDetailLimit {
-				if output.ValidationObservation.FailureDetailsTruncated || len(output.ValidationObservation.CheckFailures) != count || output.validationFailureDetailIssue != nil {
+				if output.ValidationObservation.FailureDetailsTruncated || len(output.ValidationObservation.CheckFailures) != count || output.ValidationFailureDetailIssue != nil {
 					t.Fatal("complete bounded failures lost")
 				}
-			} else if !output.ValidationObservation.FailureDetailsTruncated || output.validationFailureDetailIssue == nil || !output.validationFailureDetailIssue.capacity || output.validationFailureDetailIssue.code != "validation_failure_assertion_count_exceeded" {
+			} else if !output.ValidationObservation.FailureDetailsTruncated || output.ValidationFailureDetailIssue == nil || !output.ValidationFailureDetailIssue.Capacity || output.ValidationFailureDetailIssue.Code != "validation_failure_assertion_count_exceeded" {
 				t.Fatal("overflow lost precise capacity classification")
 			}
 		})
@@ -104,9 +105,9 @@ func TestNativeFailureCapacityPreserves39AndRejectsRealOverflow(t *testing.T) {
 func TestInapplicableLargeObservationIsExcludedBeforeAssertionCapacity(t *testing.T) {
 	source := "package checks\nimport \"testing\"\nfunc TestA(t *testing.T){\n t.Log(\"observation\")\n t.Error(\"real failure\")\n}\n"
 	subject := &runtimecontract.RuntimeValidationInputReviewSubject{Files: []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "a_test.go", Content: source, ContentHash: runtimecontract.RuntimeValidationInputContentHash(source)}}}
-	output := RuntimeCommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, goTestJSONFacts: &shellGoTestJSONFacts{DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{Action: "output", Test: "TestA", Output: "    outside_test.go:1: " + strings.Repeat("outside_scope", 4000) + "\n    a_test.go:4: " + strings.Repeat("observation", 4000) + "\n        nested_test.go:999: nested log\n    a_test.go:5: real failure\n"}}}}
-	attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}, validationProofBinding: runtimecontract.RuntimeValidationProofRequirementBinding{InputReview: subject}})
-	if output.ValidationObservation.FailureDetailsTruncated || output.validationFailureDetailIssue != nil || len(output.ValidationObservation.CheckFailures) != 1 || output.ValidationObservation.CheckFailures[0].AssertionText != "real failure" {
+	output := toolchain.CommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, GoTestJSONFacts: &toolchain.GoTestJSONFacts{DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{{Action: "output", Test: "TestA", Output: "    outside_test.go:1: " + strings.Repeat("outside_scope", 4000) + "\n    a_test.go:4: " + strings.Repeat("observation", 4000) + "\n        nested_test.go:999: nested log\n    a_test.go:5: real failure\n"}}}}
+	attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}, ValidationProofBinding: runtimecontract.RuntimeValidationProofRequirementBinding{InputReview: subject}})
+	if output.ValidationObservation.FailureDetailsTruncated || output.ValidationFailureDetailIssue != nil || len(output.ValidationObservation.CheckFailures) != 1 || output.ValidationObservation.CheckFailures[0].AssertionText != "real failure" {
 		t.Fatal("inapplicable log consumed assertion capacity", output.ValidationObservation)
 	}
 }
@@ -136,7 +137,7 @@ func TestA(t *testing.T) {
 func TestNativeAssertionBodyAndAggregateCapacityHaveExactCauses(t *testing.T) {
 	for _, scenario := range []string{"body", "aggregate"} {
 		t.Run(scenario, func(t *testing.T) {
-			output := RuntimeCommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, goTestJSONFacts: &shellGoTestJSONFacts{}}
+			output := toolchain.CommandResult{ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}}, GoTestJSONFacts: &toolchain.GoTestJSONFacts{}}
 			count, size := 1, runtimecontract.RuntimeValidationAssertionMaxBytes+1
 			want := "validation_failure_assertion_body_exceeded"
 			if scenario == "aggregate" {
@@ -145,11 +146,11 @@ func TestNativeAssertionBodyAndAggregateCapacityHaveExactCauses(t *testing.T) {
 				want = "validation_failure_assertions_bytes_exceeded"
 			}
 			for n := 0; n < count; n++ {
-				output.goTestJSONFacts.DiagnosticRecords = append(output.goTestJSONFacts.DiagnosticRecords, shellGoTestJSONDiagnosticRecord{Test: "TestA", Action: "output", Output: fmt.Sprintf("a_test.go:%d: %s\n", n+1, strings.Repeat("x", size))})
+				output.GoTestJSONFacts.DiagnosticRecords = append(output.GoTestJSONFacts.DiagnosticRecords, toolchain.GoTestJSONDiagnosticRecord{Test: "TestA", Action: "output", Output: fmt.Sprintf("a_test.go:%d: %s\n", n+1, strings.Repeat("x", size))})
 			}
-			attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}})
-			if !output.ValidationObservation.FailureDetailsTruncated || output.validationFailureDetailIssue == nil || !output.validationFailureDetailIssue.capacity || output.validationFailureDetailIssue.code != want {
-				t.Fatalf("wrong capacity dimension: %+v", output.validationFailureDetailIssue)
+			attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"a_test.go"}})
+			if !output.ValidationObservation.FailureDetailsTruncated || output.ValidationFailureDetailIssue == nil || !output.ValidationFailureDetailIssue.Capacity || output.ValidationFailureDetailIssue.Code != want {
+				t.Fatalf("wrong capacity dimension: %+v", output.ValidationFailureDetailIssue)
 			}
 		})
 	}
@@ -158,11 +159,11 @@ func TestNativeAssertionBodyAndAggregateCapacityHaveExactCauses(t *testing.T) {
 func TestOversizeAssertionDropsTruncatedFragmentsAndTracksNormalizedLocations(t *testing.T) {
 	chunk := strings.Repeat("x", 4000)
 	target := "workorch_validation/project/abc/input_test.go"
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestA"}},
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			CaseOutcomes: map[string]string{"fixture/workorch_validation/project/abc\x00TestA": "fail"},
-			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+			DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{{
 				Action:  "output",
 				Package: "fixture/workorch_validation/project/abc",
 				Test:    "TestA",
@@ -180,12 +181,12 @@ func TestOversizeAssertionDropsTruncatedFragmentsAndTracksNormalizedLocations(t 
 			}},
 		},
 	}
-	attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{target}})
-	if !output.ValidationObservation.FailureDetailsTruncated || output.validationFailureDetailIssue == nil {
-		t.Fatalf("expected truncated observation and detail issue, got obs=%+v issue=%+v", output.ValidationObservation, output.validationFailureDetailIssue)
+	attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{target}})
+	if !output.ValidationObservation.FailureDetailsTruncated || output.ValidationFailureDetailIssue == nil {
+		t.Fatalf("expected truncated observation and detail issue, got obs=%+v issue=%+v", output.ValidationObservation, output.ValidationFailureDetailIssue)
 	}
-	if output.validationFailureDetailIssue.code != "validation_failure_assertion_body_exceeded" || !output.validationFailureDetailIssue.capacity {
-		t.Fatalf("unexpected issue: %+v", output.validationFailureDetailIssue)
+	if output.ValidationFailureDetailIssue.Code != "validation_failure_assertion_body_exceeded" || !output.ValidationFailureDetailIssue.Capacity {
+		t.Fatalf("unexpected issue: %+v", output.ValidationFailureDetailIssue)
 	}
 	if len(output.ValidationObservation.CheckFailures) != 1 {
 		t.Fatalf("expected zero truncated fragments and 1 valid sibling failure, got %+v", output.ValidationObservation.CheckFailures)
@@ -193,10 +194,10 @@ func TestOversizeAssertionDropsTruncatedFragmentsAndTracksNormalizedLocations(t 
 	if output.ValidationObservation.CheckFailures[0].Line != 25 || output.ValidationObservation.CheckFailures[0].AssertionText != "child test failed: exit status 1" {
 		t.Fatalf("unexpected retained CheckFailure: %+v", output.ValidationObservation.CheckFailures[0])
 	}
-	if len(output.validationFailureDetailIssue.overflowLocations) != 1 ||
-		output.validationFailureDetailIssue.overflowLocations[0].TargetRef != target ||
-		output.validationFailureDetailIssue.overflowLocations[0].Line != 14 {
-		t.Fatalf("unexpected overflowLocations: %+v", output.validationFailureDetailIssue.overflowLocations)
+	if len(output.ValidationFailureDetailIssue.OverflowLocations) != 1 ||
+		output.ValidationFailureDetailIssue.OverflowLocations[0].TargetRef != target ||
+		output.ValidationFailureDetailIssue.OverflowLocations[0].Line != 14 {
+		t.Fatalf("unexpected overflowLocations: %+v", output.ValidationFailureDetailIssue.OverflowLocations)
 	}
 }
 
@@ -206,7 +207,7 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 
 	// 1. Repeated overflow locations are deduplicated, and >16 targets remain tracked
 	// in overflowTargetRefs even though overflowLocations caps at 16.
-	var records []shellGoTestJSONDiagnosticRecord
+	var records []toolchain.GoTestJSONDiagnosticRecord
 	var scope []string
 	var bodyLines []string
 	for i := 0; i < 18; i++ {
@@ -218,7 +219,7 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 		)
 	}
 	scope = append(scope, isolatedTarget, deliverableTarget)
-	records = append(records, shellGoTestJSONDiagnosticRecord{
+	records = append(records, toolchain.GoTestJSONDiagnosticRecord{
 		Package: "workorch_validation/checkpkg",
 		Test:    "TestCheckA",
 		Action:  "output",
@@ -228,17 +229,17 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 			"    input_test.go:10: dup-overflow",
 			"        " + strings.Repeat("y", 17000),
 		}, "\n") + "\n" + strings.Join(bodyLines, "\n") + "\n",
-	}, shellGoTestJSONDiagnosticRecord{
+	}, toolchain.GoTestJSONDiagnosticRecord{
 		Package: "z_deliverable",
 		Test:    "TestDeliverable",
 		Action:  "output",
 		Output:  "    foo_test.go:22: deliverable-overflow\n        " + strings.Repeat("z", 17000) + "\n",
 	})
 
-	out := RuntimeCommandResult{
+	out := toolchain.CommandResult{
 		WorkingDirectory:      "",
 		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA", "TestDeliverable"}},
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			CaseOutcomes: map[string]string{
 				"workorch_validation/checkpkg\x00TestCheckA": "fail",
 				"z_deliverable\x00TestDeliverable":           "fail",
@@ -246,37 +247,37 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 			DiagnosticRecords: records,
 		},
 	}
-	attachShellValidationCheckFailures(&out, RuntimeCommandRequest{ValidationScopeTargetRefs: scope})
-	if out.validationFailureDetailIssue == nil || !out.validationFailureDetailIssue.capacity {
-		t.Fatalf("expected capacity issue, got %+v", out.validationFailureDetailIssue)
+	attachShellValidationCheckFailures(&out, toolchain.CommandRequest{ValidationScopeTargetRefs: scope})
+	if out.ValidationFailureDetailIssue == nil || !out.ValidationFailureDetailIssue.Capacity {
+		t.Fatalf("expected capacity issue, got %+v", out.ValidationFailureDetailIssue)
 	}
-	if len(out.validationFailureDetailIssue.overflowLocations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
-		t.Fatalf("overflowLocations exceeded cap: %d", len(out.validationFailureDetailIssue.overflowLocations))
+	if len(out.ValidationFailureDetailIssue.OverflowLocations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
+		t.Fatalf("overflowLocations exceeded cap: %d", len(out.ValidationFailureDetailIssue.OverflowLocations))
 	}
 	seenLoc := map[runtimecontract.RuntimeValidationFailureLocation]struct{}{}
-	for _, loc := range out.validationFailureDetailIssue.overflowLocations {
+	for _, loc := range out.ValidationFailureDetailIssue.OverflowLocations {
 		if _, dup := seenLoc[loc]; dup {
 			t.Fatalf("duplicate overflowLocation leaked: %+v", loc)
 		}
 		seenLoc[loc] = struct{}{}
 	}
-	if _, ok := out.validationFailureDetailIssue.overflowTargetRefs[deliverableTarget]; !ok {
-		t.Fatalf("expected untruncated overflowTargetRefs to retain %q beyond cap 16, got %+v", deliverableTarget, out.validationFailureDetailIssue.overflowTargetRefs)
+	if _, ok := out.ValidationFailureDetailIssue.OverflowTargetRefs[deliverableTarget]; !ok {
+		t.Fatalf("expected untruncated overflowTargetRefs to retain %q beyond cap 16, got %+v", deliverableTarget, out.ValidationFailureDetailIssue.OverflowTargetRefs)
 	}
-	if out.validationFailureDetailIssue.overflowUnattributed {
+	if out.ValidationFailureDetailIssue.OverflowUnattributed {
 		t.Fatalf("expected all in-scope overflows to stay attributed")
 	}
 
 	// 2. Unattributable / contract-invalid sibling failure after capacity overflow marks overflowUnattributed = true.
-	unattributedOut := RuntimeCommandResult{
+	unattributedOut := toolchain.CommandResult{
 		WorkingDirectory:      "",
 		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA", "TestCheckB"}},
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			CaseOutcomes: map[string]string{
 				"workorch_validation/checkpkg\x00TestCheckA": "fail",
 				"workorch_validation/checkpkg\x00TestCheckB": "fail",
 			},
-			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{
+			DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{
 				{
 					Package: "workorch_validation/checkpkg",
 					Test:    "TestCheckA",
@@ -292,20 +293,20 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 			},
 		},
 	}
-	attachShellValidationCheckFailures(&unattributedOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
-	if unattributedOut.validationFailureDetailIssue == nil || !unattributedOut.validationFailureDetailIssue.overflowUnattributed {
-		t.Fatalf("expected unattributed invalid sibling after overflow to mark overflowUnattributed=true, got %+v", unattributedOut.validationFailureDetailIssue)
+	attachShellValidationCheckFailures(&unattributedOut, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
+	if unattributedOut.ValidationFailureDetailIssue == nil || !unattributedOut.ValidationFailureDetailIssue.OverflowUnattributed {
+		t.Fatalf("expected unattributed invalid sibling after overflow to mark overflowUnattributed=true, got %+v", unattributedOut.ValidationFailureDetailIssue)
 	}
 
 	// 3. NativeSourceIssue is shallow-copied and non-capacity issues do not attach overflowLocations.
-	origNativeIssue := &shellFailureDetailIssue{code: "validation_failure_sources_unavailable", reason: "native source defect"}
-	nonCapOut := RuntimeCommandResult{
+	origNativeIssue := &toolchain.FailureDetailIssue{Code: "validation_failure_sources_unavailable", Reason: "native source defect"}
+	nonCapOut := toolchain.CommandResult{
 		WorkingDirectory:      "",
 		ValidationObservation: &runtimecontract.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			NativeSourceIssue: origNativeIssue,
 			CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
-			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+			DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{{
 				Package: "workorch_validation/checkpkg",
 				Test:    "TestCheckA",
 				Action:  "output",
@@ -313,11 +314,11 @@ func TestAttachValidationCheckFailuresOverflowDedupTargetsCopyAndScope(t *testin
 			}},
 		},
 	}
-	attachShellValidationCheckFailures(&nonCapOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
-	if nonCapOut.validationFailureDetailIssue == origNativeIssue {
+	attachShellValidationCheckFailures(&nonCapOut, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{isolatedTarget}})
+	if nonCapOut.ValidationFailureDetailIssue == origNativeIssue {
 		t.Fatal("expected NativeSourceIssue to be shallow-copied rather than aliased")
 	}
-	if len(origNativeIssue.overflowLocations) != 0 || len(nonCapOut.validationFailureDetailIssue.overflowLocations) != 0 {
-		t.Fatalf("non-capacity issue must not retain overflowLocations: orig=%+v copied=%+v", origNativeIssue.overflowLocations, nonCapOut.validationFailureDetailIssue.overflowLocations)
+	if len(origNativeIssue.OverflowLocations) != 0 || len(nonCapOut.ValidationFailureDetailIssue.OverflowLocations) != 0 {
+		t.Fatalf("non-capacity issue must not retain overflowLocations: orig=%+v copied=%+v", origNativeIssue.OverflowLocations, nonCapOut.ValidationFailureDetailIssue.OverflowLocations)
 	}
 }

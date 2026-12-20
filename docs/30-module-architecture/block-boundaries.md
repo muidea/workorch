@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-20
 
 ## Purpose
 
@@ -89,7 +89,7 @@ repository 与另一个 deletion fence 混装。
 | LLM | provider/model/config ceiling、request transaction、provider result | typed complete/incomplete/transport/configuration fact | choose Runtime action or evidence credit |
 | File | workspace tree/revision、file admissibility and mutation | revision/fence-bound factual receipt | interpret Goal/DoD |
 | Git | repository observation and supported Git operation | typed revision/effect receipt | become File or Shell fallback |
-| Shell | admitted command/managed validation session | bounded stdout/stderr refs and effect/check fact | bypass sealed recipe/target |
+| Shell | admitted command/managed validation session (language-neutral `biz/` platform + isolated `biz/toolchain/golang/` Go adapter) | bounded stdout/stderr refs and effect/check fact | bypass sealed recipe/target |
 | SSH / Web | remote/network operation and bounded response | owner-scoped factual result | choose governance or terminal |
 | MCP | selected MCP capability invocation | typed tool result/diagnostic | own MCP registry resources |
 

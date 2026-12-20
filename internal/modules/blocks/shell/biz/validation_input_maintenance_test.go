@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -91,7 +92,7 @@ func TestStructuralMaintenanceRetainsExactMalformedInputWithoutReview(t *testing
 		t.Fatal("original malformed bytes were changed")
 	}
 	for _, code := range []string{"native_check_analysis_limit", "native_check_source_out_of_scope", "native_check_protocol_unsupported", "native_check_source_unavailable"} {
-		if shellValidationInputMaintenance(root, refs, shellNativeCheckInspection{Code: code, TargetRefs: []string{target}}, r, recipe, checks) != nil {
+		if shellValidationInputMaintenance(root, refs, toolchain.NativeCheckInspection{Code: code, TargetRefs: []string{target}}, r, recipe, checks) != nil {
 			t.Fatal("unavailable failure acquired authority", code)
 		}
 	}
@@ -168,7 +169,7 @@ func TestProjectMethodMaintenanceIncludesOnlyAffectedNeighbor(t *testing.T) {
 		t.Fatalf("repaired method refused: %+v", got)
 	}
 	// A diagnostic cannot authorize a path absent from the observed inventory.
-	if shellValidationInputMaintenance(root, refs, shellNativeCheckInspection{Code: inspection.Code, TargetRefs: []string{"unobserved_test.go"}}, requirement, recipe, checks) != nil {
+	if shellValidationInputMaintenance(root, refs, toolchain.NativeCheckInspection{Code: inspection.Code, TargetRefs: []string{"unobserved_test.go"}}, requirement, recipe, checks) != nil {
 		t.Fatal("unobserved target authorized")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 )
 
 type cachedShellCopiedInput struct {
-	input   shellValidationCopiedInput
+	input   toolchain.CopiedInput
 	missing bool
 }
 
@@ -78,7 +79,7 @@ func (m *Biz) handleRuntimeValidationReadDependencies(event magicevent.Event, re
 			Missing:               missing,
 		}
 		if !missing {
-			set, err := shellValidationOwnerDependencies(item.Transaction.DefinitionRevision, RuntimeCommandRequest{WorkspaceID: item.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
+			set, err := shellValidationOwnerDependencies(item.Transaction.DefinitionRevision, toolchain.CommandRequest{WorkspaceID: item.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
 			if err != nil {
 				setCapabilityError(result, err)
 				return
@@ -97,7 +98,7 @@ func (m *Biz) handleRuntimeValidationReadDependencies(event magicevent.Event, re
 
 // Re-read only the exact originally copied selector. This is not a new tree
 // inventory, an atomic cross-file snapshot, or tracing all child-process reads.
-func observeShellValidationCopiedInputs(ctx context.Context, directory string, original runtimecontract.RuntimeOwnerRevisionSet) ([]shellValidationCopiedInput, bool, error) {
+func observeShellValidationCopiedInputs(ctx context.Context, directory string, original runtimecontract.RuntimeOwnerRevisionSet) ([]toolchain.CopiedInput, bool, error) {
 	if directory == "" || !filepath.IsAbs(directory) {
 		return nil, false, common.ErrInvalidArgument
 	}
@@ -109,11 +110,11 @@ func observeShellValidationCopiedInputs(ctx context.Context, directory string, o
 	return observeShellValidationCopiedInputsWithRoot(ctx, root, original, make(map[string]cachedShellCopiedInput))
 }
 
-func observeShellValidationCopiedInputsWithRoot(ctx context.Context, root *os.Root, original runtimecontract.RuntimeOwnerRevisionSet, fileCache map[string]cachedShellCopiedInput) ([]shellValidationCopiedInput, bool, error) {
+func observeShellValidationCopiedInputsWithRoot(ctx context.Context, root *os.Root, original runtimecontract.RuntimeOwnerRevisionSet, fileCache map[string]cachedShellCopiedInput) ([]toolchain.CopiedInput, bool, error) {
 	if root == nil || len(original.Entries) == 0 || len(original.Entries) > maxObservedWorkspaceFiles {
 		return nil, false, common.ErrInvalidArgument
 	}
-	inputs := make([]shellValidationCopiedInput, 0, len(original.Entries))
+	inputs := make([]toolchain.CopiedInput, 0, len(original.Entries))
 	var total int64
 	for _, entry := range original.Entries {
 		if err := ctx.Err(); err != nil {
@@ -173,13 +174,13 @@ func observeShellValidationCopiedInputsWithRoot(ctx context.Context, root *os.Ro
 	return inputs, false, nil
 }
 
-func observeShellValidationCopiedFile(ctx context.Context, file *os.File, ref string, remaining int64) (shellValidationCopiedInput, error) {
+func observeShellValidationCopiedFile(ctx context.Context, file *os.File, ref string, remaining int64) (toolchain.CopiedInput, error) {
 	info, err := file.Stat()
 	if err != nil {
-		return shellValidationCopiedInput{}, err
+		return toolchain.CopiedInput{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return shellValidationCopiedInput{}, common.ErrInvalidArgument
+		return toolchain.CopiedInput{}, common.ErrInvalidArgument
 	}
 	digest := sha256.New()
 	reader := io.LimitReader(file, remaining+1)
@@ -187,7 +188,7 @@ func observeShellValidationCopiedFile(ctx context.Context, file *os.File, ref st
 	var size int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return shellValidationCopiedInput{}, err
+			return toolchain.CopiedInput{}, err
 		}
 		n, err := reader.Read(buffer)
 		if n > 0 {
@@ -195,16 +196,16 @@ func observeShellValidationCopiedFile(ctx context.Context, file *os.File, ref st
 			size += int64(n)
 		}
 		if size > remaining {
-			return shellValidationCopiedInput{}, fmt.Errorf("Shell copied-input observation exceeds bounded bytes")
+			return toolchain.CopiedInput{}, fmt.Errorf("Shell copied-input observation exceeds bounded bytes")
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return shellValidationCopiedInput{}, err
+			return toolchain.CopiedInput{}, err
 		}
 	}
-	return shellValidationCopiedInput{TargetRef: ref, ContentHash: hex.EncodeToString(digest.Sum(nil)), Size: size, Mode: uint32(info.Mode().Perm() & 0777)}, nil
+	return toolchain.CopiedInput{TargetRef: ref, ContentHash: hex.EncodeToString(digest.Sum(nil)), Size: size, Mode: uint32(info.Mode().Perm() & 0777)}, nil
 }
 
 // Caller directories cannot authorize dependency reads; the Workspace owner

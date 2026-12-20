@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +99,7 @@ func TestExecuteOperationValidationPreflightRejectsMissingDeclaredTarget(t *test
 	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestHealthz(t *testing.T) {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: dir,
 		Command:                       "go",
 		Args:                          []string{"test", "-v", "./..."},
@@ -117,7 +118,7 @@ func TestExecuteOperationValidationPreflightReturnsStructuredFailure(t *testing.
 		t.Fatal(err)
 	}
 	adapter := NewRuntimeAdapter()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: dir,
 		Command:                       "go",
 		Args:                          []string{"test", "./...", "-run", "TestHealthz"},
@@ -167,7 +168,7 @@ func TestLiveWorkspaceGoTestPreflight(t *testing.T) {
 	}
 	t.Log(err)
 	adapter := NewRuntimeAdapter()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: root,
 		Command:                       "go",
 		Args:                          []string{"test", "-v", "-run", "TestHealthz", "./cmd/proxy"},

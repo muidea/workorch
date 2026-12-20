@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func projectExecutionFixtureWithFiles(t *testing.T, adapter string, extraFiles map[string]string, overrideCWIInput ...string) (RuntimeCommandRequest, runtimecontract.RuntimeOperationExecutionContext, runtimecontract.RuntimeValidationProofRequirementBinding) {
+func projectExecutionFixtureWithFiles(t *testing.T, adapter string, extraFiles map[string]string, overrideCWIInput ...string) (toolchain.CommandRequest, runtimecontract.RuntimeOperationExecutionContext, runtimecontract.RuntimeValidationProofRequirementBinding) {
 	t.Helper()
 	root, internal := t.TempDir(), t.TempDir()
 	recipe := isolatedInputRecipe()
@@ -52,13 +53,13 @@ func projectExecutionFixtureWithFiles(t *testing.T, adapter string, extraFiles m
 		t.Fatalf("expected ready project surface, got %+v", surfaces)
 	}
 	binding := surfaces[0].ProofRequirementBindings[0]
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 		WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 		ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
 		Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
 		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs,
-		ValidationCheckAttestations: checks, validationProofBinding: binding,
+		ValidationCheckAttestations: checks, ValidationProofBinding: binding,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 	}
 	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -183,11 +184,11 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	req, _, _ := projectExecutionFixtureWithFiles(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil)
 
 	// 1. Mixed deliverable *.go + *.test.go + orphan workorch_validation harness -> selects ONLY deliverable.go.
-	mixedOut := RuntimeCommandResult{
+	mixedOut := toolchain.CommandResult{
 		Command: "go", Args: []string{"test", "-json", "./cmd/..."}, ExitCode: 1, Stage: "project-test", WorkingDirectory: req.WorkspaceDeliverableDirectory,
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			HasBuildOutput: true,
-			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{
+			DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{
 				{Action: "build-output", Package: "fixture/delivery", Output: "delivery/value.go:2:1: undefined: BadImpl\n"},
 				{Action: "build-output", Package: "fixture/delivery", Output: "delivery/proxy_test.go:3:1: conversion from untyped int to string\n"},
 				{Action: "build-output", Package: "fixture/orphan", Output: "workorch_validation/project/0000000000000000000000000000000000000000000000000000000000000000/input_test.go:1:1: syntax error\n"},
@@ -203,8 +204,8 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	d := mixedOut.ValidationFailureDiagnostic
 	if d == nil || d.OwnerCode != modulecommon.ValidationDiagnosticCodeSourceCompileFailed ||
 		d.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetFailureSurface ||
-		!reflect.DeepEqual(d.TargetRefs, []string{"delivery/proxy_test.go", "delivery/value.go"}) || len(mixedOut.protectedBuildInputTargetRefs) != 0 {
-		t.Fatalf("mixed build diagnostic did not isolate workorch_validation cleanly: %+v protected=%v", d, mixedOut.protectedBuildInputTargetRefs)
+		!reflect.DeepEqual(d.TargetRefs, []string{"delivery/proxy_test.go", "delivery/value.go"}) || len(mixedOut.ProtectedBuildInputTargetRefs) != 0 {
+		t.Fatalf("mixed build diagnostic did not isolate workorch_validation cleanly: %+v protected=%v", d, mixedOut.ProtectedBuildInputTargetRefs)
 	}
 
 	// 2. Over-capacity deliverable build errors (>16) under project protocol -> validation_output + FailureLocations (no TargetRejection).
@@ -215,7 +216,7 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 		refs = append(refs, ref)
 		fmt.Fprintf(&stderrLines, "%s:1:1: undefined: sym%d\n", ref, i)
 	}
-	overBuildOut := RuntimeCommandResult{
+	overBuildOut := toolchain.CommandResult{
 		Command: "go", Args: []string{"build", "./..."}, ExitCode: 1, Stage: "project-build", WorkingDirectory: req.WorkspaceDeliverableDirectory,
 		Stderr: stderrLines.String(),
 	}
@@ -234,9 +235,9 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	for i := range behaviorRefs {
 		behaviorRefs[i] = fmt.Sprintf("delivery/beh-%02d.go", i)
 	}
-	overBehOut := RuntimeCommandResult{
+	overBehOut := toolchain.CommandResult{
 		Command: "go", Args: []string{"test", "./..."}, ExitCode: 1, Stage: "reviewed-cwi-behavior",
-		workspaceBehaviorTargetRefs: behaviorRefs,
+		WorkspaceBehaviorTargetRefs: behaviorRefs,
 		ValidationObservation: &runtimecontract.RuntimeValidationObservation{
 			CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{
 				{CheckRef: req.ValidationCheckAttestations[0].NativeCheckRef, TargetRef: req.TargetRefs[0], Line: 4, AssertionText: "expected 4, got 3"},
@@ -255,11 +256,11 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	}
 
 	// 4. Cross-CWI orphan workorch_validation build error is never surfaced in protectedBuildInputTargetRefs.
-	orphanOut := RuntimeCommandResult{
+	orphanOut := toolchain.CommandResult{
 		Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, Stage: "project-test", WorkingDirectory: req.WorkspaceDeliverableDirectory,
-		goTestJSONFacts: &shellGoTestJSONFacts{
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{
 			HasBuildOutput: true,
-			DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{
+			DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{
 				{Action: "build-output", Package: "fixture/orphan", Output: "workorch_validation/project/0000000000000000000000000000000000000000000000000000000000000000/input_test.go:1:1: syntax error\n"},
 			},
 		},
@@ -267,8 +268,8 @@ func TestBuildDiagnosticsPrioritizeDeliverableImplHandleOverCapacityAndIsolateCr
 	orphanReq := req
 	orphanReq.ValidationScopeTargetRefs = []string{"go.mod", "workorch_validation/project/0000000000000000000000000000000000000000000000000000000000000000/input_test.go"}
 	attachShellValidationFailureDiagnostic(&orphanOut, orphanReq, "go", 1, false, false, errors.New("exit status 1"))
-	if len(orphanOut.protectedBuildInputTargetRefs) != 0 || (orphanOut.ValidationFailureDiagnostic != nil && len(orphanOut.ValidationFailureDiagnostic.TargetRefs) != 0) {
-		t.Fatalf("cross-CWI orphan leaked into protected targets: %+v %v", orphanOut.ValidationFailureDiagnostic, orphanOut.protectedBuildInputTargetRefs)
+	if len(orphanOut.ProtectedBuildInputTargetRefs) != 0 || (orphanOut.ValidationFailureDiagnostic != nil && len(orphanOut.ValidationFailureDiagnostic.TargetRefs) != 0) {
+		t.Fatalf("cross-CWI orphan leaked into protected targets: %+v %v", orphanOut.ValidationFailureDiagnostic, orphanOut.ProtectedBuildInputTargetRefs)
 	}
 	_ = os.ErrInvalid
 	_ = filepath.Separator
@@ -314,8 +315,8 @@ func TestBuildDiagnosticsOverCapacityDeliverableTestsDegradesCleanly(t *testing.
 		d.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput {
 		t.Fatalf("expected validation_source_compile_failed with validation_output for >16 deliverable test files, got %+v", d)
 	}
-	if len(d.TargetRefs) != 0 || len(result.Result.protectedBuildInputTargetRefs) != 0 {
-		t.Fatalf("over-capacity build diagnostic leaked targets: targetRefs=%v protected=%v", d.TargetRefs, result.Result.protectedBuildInputTargetRefs)
+	if len(d.TargetRefs) != 0 || len(result.Result.ProtectedBuildInputTargetRefs) != 0 {
+		t.Fatalf("over-capacity build diagnostic leaked targets: targetRefs=%v protected=%v", d.TargetRefs, result.Result.ProtectedBuildInputTargetRefs)
 	}
 	if len(d.FailureLocations) == 0 || len(d.FailureLocations) > runtimecontract.RuntimeValidationFailureLocationMaxCount {
 		t.Fatalf("expected bounded non-empty FailureLocations on over-capacity deliverable test build failure, got %+v", d.FailureLocations)

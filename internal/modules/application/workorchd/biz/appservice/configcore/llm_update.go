@@ -12,6 +12,8 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
+// source: llm_update.go
+
 func UpdateLLMConfiguration(cmd UpdateLLMConfigurationCommand) (workorchprojectioncontract.ServiceConfiguration, error) {
 	cfg, err := workorchconfig.Persisted()
 	if err != nil {
@@ -81,4 +83,21 @@ func UpdateLLMConfigurationWithHub(ctx context.Context, hub magicevent.Hub, cmd 
 		return workorchprojectioncontract.ServiceConfiguration{}, err
 	}
 	return ReadServiceConfigurationWithCatalog(ctx, hub)
+}
+
+// source: llm_update_types.go
+
+type UpdateLLMConfigurationCommand struct {
+	// The configuration plane owns one provider only: ai-proxy. Endpoint and
+	// transport settings remain file-configured and are deliberately absent.
+	APIKey                  *string                        `json:"apiKey,omitempty"`
+	DefaultChatModelID      *string                        `json:"defaultChatModelId,omitempty"`
+	DefaultEmbeddingModelID *string                        `json:"defaultEmbeddingModelId,omitempty"`
+	ClearDefaultEmbedding   bool                           `json:"clearDefaultEmbedding,omitempty"`
+	Budget                  *UpdateLLMContextBudgetCommand `json:"budget,omitempty"`
+}
+
+type UpdateLLMContextBudgetCommand struct {
+	ContextUtilizationRatio *float64 `json:"contextUtilizationRatio,omitempty"`
+	EstimatedTokensPerByte  *float64 `json:"estimatedTokensPerByte,omitempty"`
 }

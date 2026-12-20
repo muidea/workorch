@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-12-06
+Last Verified: 2026-12-20
 
 ## Baseline
 
@@ -22,6 +22,8 @@ internal/
     blocks/
       {run,result,catalog,eventstream}/                          (4 Resource Owner Blocks)
       {llm,file,git,shell,ssh,web,mcp}/                          (7 Capability Blocks; 11 Blocks total)
+        shell/biz/toolchain/                                     (shared language-neutral toolchain contract)
+        shell/biz/toolchain/golang/                              (isolated Go validation/AST/closure adapter)
     base/                              shared Base Biz; not a framework unit
   pkg/                                 shared values/contracts/infrastructure
   services/workorch/                   process CLI/TUI/session; not a framework unit

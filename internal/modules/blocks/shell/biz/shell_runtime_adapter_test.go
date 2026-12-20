@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestRuntimeAdapter_ExecuteOperationRunsCommandInWorkspaceDirectory(t *testi
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "pwd",
 	})
@@ -271,7 +272,7 @@ func TestRuntimeAdapterRejectsStateChangingShellWithoutWorkspaceDelta(t *testing
 	deliverableDirectory := t.TempDir()
 	initShellTestGitRepo(t, deliverableDirectory)
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "printf checked"},
@@ -296,7 +297,7 @@ func TestRuntimeAdapterAllowsStateChangingShellWithWorkspaceDelta(t *testing.T) 
 	deliverableDirectory := t.TempDir()
 	initShellTestGitRepo(t, deliverableDirectory)
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "printf changed > generated.txt"},
@@ -341,7 +342,7 @@ func TestRuntimeAdapter_ExecuteOperationUsesDefaultCommandTimeout(t *testing.T) 
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "pwd",
 	})
@@ -358,7 +359,7 @@ func TestNewRuntimeAdapterFromTimeoutString(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRuntimeAdapterFromTimeoutString: %v", err)
 	}
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "pwd",
 	})
@@ -397,7 +398,7 @@ func TestRuntimeAdapter_ExecuteOperationCreatesMissingWorkspaceDirectory(t *test
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := filepath.Join(t.TempDir(), "missing", "workspace")
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "pwd",
 	})
@@ -420,7 +421,7 @@ func TestRuntimeAdapter_ExecuteOperationReturnsOutputForNonZeroExit(t *testing.T
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "echo shell-out; echo shell-err >&2; exit 7"},
@@ -451,7 +452,7 @@ func TestRuntimeAdapter_ExecuteOperationDoesNotPromoteValidationInputTargets(t *
 		t.Fatal(err)
 	}
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "echo assertion failed >&2; exit 3"},
@@ -481,7 +482,7 @@ func TestRuntimeAdapter_ExecuteOperationRejectsValidationShellMaskedExitStatus(t
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "false; echo EXIT_CODE=$?"},
@@ -508,7 +509,7 @@ func TestRuntimeAdapter_ExecuteOperationRejectsValidationShellFallbackMaskedFail
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "command -v tool && false 2>&1 || echo 'failed'"},
@@ -539,7 +540,7 @@ func TestRuntimeAdapter_ExecuteOperationCarriesManagedValidationMetadata(t *test
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                   "ws-managed-validation",
 		RunID:                         "run-managed-validation",
 		StepID:                        "run-managed-validation/verify",
@@ -590,7 +591,7 @@ func TestRuntimeAdapter_ManagedValidationRecordsSealedRecipeWithoutInventingChec
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("sh is not available")
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		ValidationRecipeID:            "presence-check",
 		Command:                       "sh",
@@ -620,7 +621,7 @@ func TestRuntimeAdapter_ExecuteOperationReleasesOrdinaryValidationScratch(t *tes
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                   "ws-validation-scratch",
 		RunID:                         "run-validation-scratch",
 		StepID:                        "run-validation-scratch/verify",
@@ -668,7 +669,7 @@ func TestRuntimeAdapter_ExecuteOperationRetainsValidationScratchWhenAutoCleanupD
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                     "ws-validation-scratch-retain",
 		RunID:                           "run-validation-scratch-retain",
 		StepID:                          "run-validation-scratch-retain/verify",
@@ -704,7 +705,7 @@ func TestRuntimeAdapter_ExecuteOperationClassifiesUnavailableCommand(t *testing.
 	deliverableDirectory := t.TempDir()
 	command := "workorch-command-that-should-not-exist"
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       command,
 	})
@@ -733,7 +734,7 @@ func TestRuntimeAdapter_ExecuteOperationClassifiesUnavailableCommand(t *testing.
 func TestRuntimeAdapter_ExecuteOperationReturnsPolicyDiagnostic(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "kill",
 		Args:                          []string{"123"},
@@ -766,7 +767,7 @@ func TestRuntimeAdapter_ExecuteOperationReleasesManagedValidationScratchOnPolicy
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                   "ws-managed-validation-policy-reject",
 		RunID:                         "run-managed-validation-policy-reject",
 		StepID:                        "run-managed-validation-policy-reject/verify",
@@ -809,7 +810,7 @@ func TestRuntimeAdapter_ExecuteOperationAllowsManagedValidationProcessLifecycle(
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                   "ws-managed-validation-process",
 		RunID:                         "run-managed-validation-process",
 		StepID:                        "run-managed-validation-process/verify",
@@ -833,7 +834,7 @@ func TestRuntimeAdapter_ExecuteOperationAllowsManagedValidationProcessLifecycle(
 
 func TestRuntimeAdapter_ExecuteOperationRejectsManagedValidationGlobalProcessTermination(t *testing.T) {
 	adapter := NewRuntimeAdapter()
-	_, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	_, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "sh",
 		Args:                          []string{"-c", "pkill -f workorch || true"},
@@ -846,7 +847,7 @@ func TestRuntimeAdapter_ExecuteOperationRejectsManagedValidationGlobalProcessTer
 
 func TestRuntimeAdapter_ExecuteOperationRejectsManagedValidationBackgroundWithoutWait(t *testing.T) {
 	adapter := NewRuntimeAdapter()
-	_, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	_, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "sh",
 		Args:                          []string{"-c", "sleep 10 & printf started"},
@@ -861,7 +862,7 @@ func TestRuntimeAdapter_ExecuteOperationBoundsCommandOutput(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "yes x | head -c 70000"},
@@ -884,7 +885,7 @@ func TestRuntimeAdapter_ExecuteOperationBoundsCommandOutput(t *testing.T) {
 func TestRuntimeAdapterAppliesConfiguredZeroWorkEvidencePolicy(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "printf 'testing: warning: no tests to run\\nPASS\\n'"},
@@ -907,7 +908,7 @@ func TestRuntimeAdapterAppliesConfiguredZeroWorkEvidencePolicy(t *testing.T) {
 func TestRuntimeAdapterPrefersWorkEvidenceMarkersOverZeroWorkMarkers(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "printf '? pkg [no test files]\\n=== RUN   TestExample\\n--- PASS: TestExample (0.00s)\\nok  pkg 0.001s\\n'"},
@@ -931,7 +932,7 @@ func TestRuntimeAdapterPrefersWorkEvidenceMarkersOverZeroWorkMarkers(t *testing.
 
 func TestRuntimeAdapterPreservesNonzeroFailureWhenOtherPackageReportsZeroWork(t *testing.T) {
 	adapter := NewRuntimeAdapter()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "sh",
 		Args: []string{"-c", "printf 'FAIL github.com/user/lsp-bridge/cmd/lsp-bridge [setup failed]\\n" +
@@ -974,7 +975,7 @@ func TestRuntimeAdapterPreservesSuccessfulCommandStderr(t *testing.T) {
 	raw := "  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n" +
 		"curl: warning: token=fixture [REDACTED]\n" +
 		"\r100    10  100    10    0     0     33      0 --:--:-- --:--:-- --:--:--    33\n"
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(), Command: "sh",
 		Args: []string{"-c", `printf 'ok\n'; printf '%s' "$1" >&2; : curl`, "fixture", raw},
 	})
@@ -987,7 +988,7 @@ func TestRuntimeAdapter_ExecuteOperationReturnsTimeoutOutput(t *testing.T) {
 	adapter := NewRuntimeAdapterWithTimeout(10 * time.Millisecond)
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "sleep 1"},
@@ -1015,7 +1016,7 @@ func TestRuntimeAdapter_ExecuteOperationTimeoutKillsProcessGroup(t *testing.T) {
 	deliverableDirectory := t.TempDir()
 
 	startedAt := time.Now()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "sleep 5 & wait"},
@@ -1039,7 +1040,7 @@ func TestRuntimeAdapter_ExecuteOperationReleasesManagedValidationResourcesOnTime
 		_ = os.RemoveAll(scratchDirectory)
 	})
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceID:                   "ws-managed-validation-timeout",
 		RunID:                         "run-managed-validation-timeout",
 		StepID:                        "run-managed-validation-timeout/verify",
@@ -1090,7 +1091,7 @@ func TestRuntimeAdapter_ExecuteOperationUsesInputTimeoutMillis(t *testing.T) {
 	adapter := NewRuntimeAdapterWithTimeout(time.Second)
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "sleep 0.2; echo done"},
@@ -1115,7 +1116,7 @@ func TestRuntimeAdapter_ExecuteOperationNormalizesShPipefailScriptToBash(t *test
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", "set -euo pipefail\nprintf ok"},
@@ -1142,7 +1143,7 @@ func TestRuntimeAdapter_ExecuteOperationNormalizesShPipeStatusScriptToBash(t *te
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "sh",
 		Args:                          []string{"-c", `false | true; printf 'first_status=%s\n' "${PIPESTATUS[0]}"`},
@@ -1169,7 +1170,7 @@ func TestRuntimeAdapter_ExecuteOperationWrapsCompoundCommandWithShell(t *testing
 	adapter := NewRuntimeAdapter()
 	deliverableDirectory := t.TempDir()
 
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: deliverableDirectory,
 		Command:                       "cd",
 		Args:                          []string{".", "&&", "pwd"},
@@ -1188,7 +1189,7 @@ func TestRuntimeAdapter_ExecuteOperationWrapsCompoundCommandWithShell(t *testing
 
 func TestRuntimeAdapter_ExecuteOperationRejectsDangerousCompoundCommandAfterWrapping(t *testing.T) {
 	adapter := NewRuntimeAdapter()
-	_, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	_, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "echo",
 		Args:                          []string{"ok", "&&", "sudo", "true"},
@@ -1200,7 +1201,7 @@ func TestRuntimeAdapter_ExecuteOperationRejectsDangerousCompoundCommandAfterWrap
 
 func TestRuntimeAdapter_ExecuteOperationRejectsInvalidInputTimeoutMillis(t *testing.T) {
 	adapter := NewRuntimeAdapter()
-	_, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	_, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: t.TempDir(),
 		Command:                       "pwd",
 		TimeoutMillis:                 500,
@@ -1233,7 +1234,7 @@ func TestRuntimeAdapter_ExecuteOperationRejectsDangerousCommands(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+			_, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 				WorkspaceDeliverableDirectory: t.TempDir(),
 				Command:                       tc.command,
 				Args:                          tc.args,

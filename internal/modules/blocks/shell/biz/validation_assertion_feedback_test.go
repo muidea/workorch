@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +58,7 @@ func TestAssertion(t *testing.T) { t.Fatalf("built %s: expected response, got no
 	var first runtimecontract.RuntimeValidationCheckFailure
 	var firstFingerprint string
 	for attempt := 0; attempt < 2; attempt++ {
-		request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "recipe", Command: "go", Args: []string{"test", "-json", "./..."}, TimeoutMillis: 60000,
+		request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "recipe", Command: "go", Args: []string{"test", "-json", "./..."}, TimeoutMillis: 60000,
 			TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: []string{"go.mod", "fixture_test.go"},
 			ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 		result, _ := NewRuntimeAdapter().ExecuteOperation(context.Background(), request)
@@ -80,7 +82,7 @@ func TestAssertion(t *testing.T) { t.Fatalf("built %s: expected response, got no
 
 func TestShellAssertionFeedbackRequiresFailedScopedNativeOutput(t *testing.T) {
 	report := "WORKORCH_ASSERTION_V1 code=shape_mismatch expected=object observed=array"
-	events := []shellGoTestJSONEvent{
+	events := []golang.GoTestJSONEvent{
 		{Action: "output", Package: "example/checks", Test: "TestA/passing", Output: "a_test.go:1: " + report},
 		{Action: "pass", Package: "example/checks", Test: "TestA/passing"},
 		{Action: "output", Package: "example/checks", Test: "TestA/failing", Output: "a_test.go:9: " + report},
@@ -99,9 +101,9 @@ func TestShellAssertionFeedbackRequiresFailedScopedNativeOutput(t *testing.T) {
 		body, _ := json.Marshal(event)
 		fmt.Fprintln(&transcript, string(body))
 	}
-	output := RuntimeCommandResult{Stdout: transcript.String(), ExitCode: 1}
+	output := toolchain.CommandResult{Stdout: transcript.String(), ExitCode: 1}
 	attachShellValidationObservation(&output, "go", []string{"test", "-json"}, "recipe", true)
-	attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"checks/a_test.go", "passing/a_test.go"}})
+	attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"checks/a_test.go", "passing/a_test.go"}})
 	o := output.ValidationObservation
 	if o == nil || o.FailureDetailProtocolRef != runtimecontract.RuntimeValidationFailureDetailProtocol || len(o.CheckFailures) != 1 || o.ValidateFailureDetails() != nil {
 		t.Fatalf("invalid typed feedback: %+v", o)

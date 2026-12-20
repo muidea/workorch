@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +51,7 @@ func TestReferenceValidationGraderRejectsWeakAndUnrelatedEvidence(t *testing.T) 
 			if err := os.WriteFile(filepath.Join(workspace, implementationRef), []byte("package fixture\n"+test.implementation+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: recipe.ID,
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: recipe.ID,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 				Command:           recipe.Command, Args: recipe.Args, TimeoutMillis: recipe.TimeoutMillis,
 				TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: []string{implementationRef, "fixture_test.go", "go.mod"}, ValidationCheckAttestations: attestations}

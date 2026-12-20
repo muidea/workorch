@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,7 +272,7 @@ func TestShellOwnerRawCommandOmissionDoesNotSetRedacted(t *testing.T) {
 func TestShellOwnerAcceptsObservedEffectsWithinMultipleSealedTargets(t *testing.T) {
 	adapter := NewRuntimeAdapter()
 	workspace := t.TempDir()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace, Command: "sh", Args: []string{"-c", "printf one > first.txt; printf two > second.txt"},
 		StateChanging: true, TargetRefs: []string{"first.txt", "second.txt"},
 	})
@@ -530,7 +531,7 @@ func shellTestWorkspaceManifestBinding(revision string, targetRefs []string) run
 }
 
 func TestResolveManagedValidationRecipeDoesNotFallbackToActivationPolicy(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ValidationRecipeID: "confirmed",
 		ManagedValidation:  runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		EvidencePolicies: []runtimecontract.RuntimeEvidencePolicy{{

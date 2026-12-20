@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +51,7 @@ func TestHungDescendant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
-	fact, err := runShellProjectStage(ctx, dir, nil, shellProjectStageSpec{
+	fact, err := runShellProjectStage(ctx, dir, nil, toolchain.StageSpec{
 		ID:           "project-test",
 		Scope:        "root-module:deliverables",
 		Args:         []string{"test", "-json", "-count=1", "./..."},

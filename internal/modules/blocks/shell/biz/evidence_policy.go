@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"path/filepath"
 	"strings"
 
@@ -8,7 +9,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func applyShellEvidencePolicies(policies []runtimecontract.RuntimeEvidencePolicy, command string, args []string, recipeID string, output *RuntimeCommandResult) {
+func applyShellEvidencePolicies(policies []runtimecontract.RuntimeEvidencePolicy, command string, args []string, recipeID string, output *toolchain.CommandResult) {
 	if output == nil {
 		return
 	}
@@ -57,7 +58,7 @@ func shellEvidencePolicyApplies(policy runtimecontract.RuntimeEvidencePolicy, co
 	return true
 }
 
-func shellEvidencePolicyZeroWork(policy runtimecontract.RuntimeEvidencePolicy, output *RuntimeCommandResult) bool {
+func shellEvidencePolicyZeroWork(policy runtimecontract.RuntimeEvidencePolicy, output *toolchain.CommandResult) bool {
 	// Zero-work markers describe a successful validation that executed no
 	// matching checks. A failed aggregate command can contain the same marker
 	// for an unrelated package; its non-zero exit remains the authoritative

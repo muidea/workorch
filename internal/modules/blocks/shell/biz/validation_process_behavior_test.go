@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -77,7 +78,7 @@ func %s(t *testing.T) {
 			if inspection := inspectShellNativeValidationChecks(workspace, refs, checks); inspection.Code != "" {
 				t.Fatalf("unchanged helper-based input not ready: %+v", inspection)
 			}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
 				TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -85,8 +86,8 @@ func %s(t *testing.T) {
 			}
 			result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), request)
 			passed := err == nil && result.Evidence.Quality == common.EvidenceQualityValid && result.ValidationObservation != nil && runtimecontract.RuntimeValidationAttestationPassed(*result.ValidationObservation, checks[0])
-			if passed != tc.pass || (len(result.workspaceProcessBehaviorTargetRefs) != 0) != tc.observed {
-				t.Fatalf("pass=%t targets=%v want=%t/%t code=%s observationError=%v err=%v stderr=%s", passed, result.workspaceProcessBehaviorTargetRefs, tc.pass, tc.observed, result.FailureCode, result.workspaceProcessBehaviorError, err, result.Stderr)
+			if passed != tc.pass || (len(result.WorkspaceProcessBehaviorTargetRefs) != 0) != tc.observed {
+				t.Fatalf("pass=%t targets=%v want=%t/%t code=%s observationError=%v err=%v stderr=%s", passed, result.WorkspaceProcessBehaviorTargetRefs, tc.pass, tc.observed, result.FailureCode, result.WorkspaceProcessBehaviorError, err, result.Stderr)
 			}
 			if result.ValidationObservation == nil || result.ValidationObservation.ObservationProtocolRef != shellGoEntrypointObservationProtocolRef {
 				t.Fatal("lost sealed v4 identity")
@@ -206,7 +207,7 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 	}
 	target := shellValidationNativeCheckTargetRef(requirement, checks...)
 
-	runConjunction := func(t *testing.T, testBody string) (RuntimeCommandRequest, RuntimeCommandResult, error) {
+	runConjunction := func(t *testing.T, testBody string) (toolchain.CommandRequest, toolchain.CommandResult, error) {
 		t.Helper()
 		root, internal := t.TempDir(), t.TempDir()
 		var src strings.Builder
@@ -231,13 +232,13 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 		if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
 			t.Fatalf("missing project binding: %+v", surfaces)
 		}
-		req := RuntimeCommandRequest{
+		req := toolchain.CommandRequest{
 			WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 			ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
 			Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
 			TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-			validationProofBinding: surfaces[0].ProofRequirementBindings[0],
+			ValidationProofBinding: surfaces[0].ProofRequirementBindings[0],
 			ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		}
 		if err := resolveManagedValidationRecipe(&req); err != nil {
@@ -370,20 +371,20 @@ func %s(t *testing.T) {
 	})
 
 	t.Run("output_truncated_stays_fail_closed", func(t *testing.T) {
-		req := RuntimeCommandRequest{
+		req := toolchain.CommandRequest{
 			Command: "go", Args: []string{"test", "./..."},
 			ValidationCheckAttestations: checks,
 			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
 		}
-		out := RuntimeCommandResult{
+		out := toolchain.CommandResult{
 			ExitCode:                      0,
 			OutputTruncated:               true,
 			FailureCode:                   "validation_workspace_behavior_unverifiable",
 			FailureReason:                 "validation_workspace_behavior_unverifiable",
 			EvidenceQuality:               string(common.EvidenceQualityInconclusive),
 			EvidenceReason:                "workspace deliverable behavior observation could not be verified because validation output was truncated",
-			validationSourcesUnchanged:    true,
-			workspaceProcessBehaviorError: fmt.Errorf("workspace behavior coverage header is \"mode: set\""),
+			ValidationSourcesUnchanged:    true,
+			WorkspaceProcessBehaviorError: fmt.Errorf("workspace behavior coverage header is \"mode: set\""),
 		}
 		attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
 		if out.ValidationFailureDiagnostic == nil {
@@ -416,20 +417,20 @@ func %s(t *testing.T) {
 			t.Fatalf("expected wrapped Canceled without instrumentation sentinel, got %v", err)
 		}
 
-		req := RuntimeCommandRequest{
+		req := toolchain.CommandRequest{
 			Command: "go", Args: []string{"test", "./..."},
 			ValidationCheckAttestations: checks,
 			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
 		}
 		for _, ctxErr := range []error{context.DeadlineExceeded, context.Canceled} {
-			out := RuntimeCommandResult{
+			out := toolchain.CommandResult{
 				ExitCode:                      0,
 				FailureCode:                   "validation_workspace_behavior_unverifiable",
 				FailureReason:                 "validation_workspace_behavior_unverifiable",
 				EvidenceQuality:               string(common.EvidenceQualityInconclusive),
 				EvidenceReason:                fmt.Sprintf("workspace deliverable behavior observation could not be verified (process behavior coverage conversion failed: %v)", ctxErr),
-				validationSourcesUnchanged:    true,
-				workspaceProcessBehaviorError: fmt.Errorf("process behavior coverage conversion failed: %w", ctxErr),
+				ValidationSourcesUnchanged:    true,
+				WorkspaceProcessBehaviorError: fmt.Errorf("process behavior coverage conversion failed: %w", ctxErr),
 			}
 			attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
 			if out.ValidationFailureDiagnostic == nil || out.ValidationFailureDiagnostic.Unavailability != "" {
@@ -439,7 +440,7 @@ func %s(t *testing.T) {
 	})
 
 	t.Run("capacity_and_host_io_errors_stay_fail_closed", func(t *testing.T) {
-		req := RuntimeCommandRequest{
+		req := toolchain.CommandRequest{
 			Command: "go", Args: []string{"test", "./..."},
 			ValidationCheckAttestations: checks,
 			ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
@@ -450,14 +451,14 @@ func %s(t *testing.T) {
 			fmt.Errorf("process behavior coverage conversion cleanup failed"),
 			fmt.Errorf("workspace module identity is unavailable"),
 		} {
-			out := RuntimeCommandResult{
+			out := toolchain.CommandResult{
 				ExitCode:                      0,
 				FailureCode:                   "validation_workspace_behavior_unverifiable",
 				FailureReason:                 "validation_workspace_behavior_unverifiable",
 				EvidenceQuality:               string(common.EvidenceQualityInconclusive),
 				EvidenceReason:                fmt.Sprintf("workspace deliverable behavior observation could not be verified (%v)", errCause),
-				validationSourcesUnchanged:    true,
-				workspaceProcessBehaviorError: errCause,
+				ValidationSourcesUnchanged:    true,
+				WorkspaceProcessBehaviorError: errCause,
 			}
 			attachShellValidationFailureDiagnostic(&out, req, "go", 0, false, false, fmt.Errorf("%s", out.EvidenceReason))
 			if out.ValidationFailureDiagnostic == nil || out.ValidationFailureDiagnostic.Unavailability != "" {
@@ -465,14 +466,14 @@ func %s(t *testing.T) {
 			}
 		}
 
-		reviewable := RuntimeCommandResult{
+		reviewable := toolchain.CommandResult{
 			ExitCode:                      0,
 			FailureCode:                   "validation_workspace_behavior_unverifiable",
 			FailureReason:                 "validation_workspace_behavior_unverifiable",
 			EvidenceQuality:               string(common.EvidenceQualityInconclusive),
 			EvidenceReason:                "workspace deliverable behavior observation could not be verified (mode: set)",
-			validationSourcesUnchanged:    true,
-			workspaceProcessBehaviorError: fmt.Errorf("%w: workspace behavior coverage header is \"mode: set\"", errShellProcessBehaviorInstrumentationDefect),
+			ValidationSourcesUnchanged:    true,
+			WorkspaceProcessBehaviorError: fmt.Errorf("%w: workspace behavior coverage header is \"mode: set\"", errShellProcessBehaviorInstrumentationDefect),
 		}
 		attachShellValidationFailureDiagnostic(&reviewable, req, "go", 0, false, false, fmt.Errorf("%s", reviewable.EvidenceReason))
 		if reviewable.ValidationFailureDiagnostic == nil || reviewable.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {

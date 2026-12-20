@@ -2,11 +2,13 @@ package shell
 
 import (
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -72,7 +74,7 @@ func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithObservationAndValid
 			if dependency.Domain != runtimemodel.RuntimeResourceWorkspaceTarget || dependency.OwnerModuleID != runtimemodel.RuntimeModuleFile {
 				continue
 			}
-			if observedRevision, ok := shellWorkspaceTargetRevision(directory, dependency.SubjectRef); !ok || observedRevision != dependency.Revision {
+			if observedRevision, ok := golang.WorkspaceTargetRevision(directory, dependency.SubjectRef); !ok || observedRevision != dependency.Revision {
 				if !ok {
 					observedRevision = "missing"
 				}
@@ -93,17 +95,17 @@ func (a *RuntimeAdapter) ProbeRuntimeOperationFeasibilityWithObservationAndValid
 	if _, err := shellCommandTimeout(request.TimeoutMillis, a.timeout); err != nil {
 		return shellOperationInfeasible(operation, "shell_command_timeout_policy_rejected", err), nil
 	}
-	if err := validateShellValidationPreflight(directory, execCommand, execArgs, request); err != nil {
+	if err := golang.ValidateShellValidationPreflight(directory, execCommand, execArgs, request); err != nil {
 		return shellOperationInfeasible(operation, "validation_target_missing", err), nil
 	}
 	return nil, nil
 }
 
-func shellProbeRequestFromOperation(workspaceDirectory string, operation runtimemodel.RuntimeOperation, recipes []runtimemodel.RuntimeValidationRecipe) (RuntimeCommandRequest, error) {
+func shellProbeRequestFromOperation(workspaceDirectory string, operation runtimemodel.RuntimeOperation, recipes []runtimemodel.RuntimeValidationRecipe) (toolchain.CommandRequest, error) {
 	if operation.Kind != runtimemodel.StepKindShellCommand && operation.Kind != runtimemodel.RuntimeBlockKindManagedValidationSession {
-		return RuntimeCommandRequest{}, common.ErrInvalidArgument
+		return toolchain.CommandRequest{}, common.ErrInvalidArgument
 	}
-	request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspaceDirectory}
+	request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspaceDirectory}
 	if operation.Kind == runtimemodel.RuntimeBlockKindManagedValidationSession {
 		request.ManagedValidation = runtimemodel.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimemodel.RuntimeBlockKindManagedValidationSession, OriginalNodeKind: runtimemodel.RuntimeBlockKindManagedValidationSession}
 	}
@@ -132,7 +134,7 @@ func shellProbeRequestFromOperation(workspaceDirectory string, operation runtime
 	if operation.Kind == runtimemodel.RuntimeBlockKindManagedValidationSession {
 		recipe, found := runtimemodel.RuntimeValidationRecipeForID(recipes, request.ValidationRecipeID)
 		if !found {
-			return RuntimeCommandRequest{}, fmt.Errorf("validation recipe %q is unavailable", request.ValidationRecipeID)
+			return toolchain.CommandRequest{}, fmt.Errorf("validation recipe %q is unavailable", request.ValidationRecipeID)
 		}
 		request.Command = recipe.Command
 		request.Args = append([]string(nil), recipe.Args...)

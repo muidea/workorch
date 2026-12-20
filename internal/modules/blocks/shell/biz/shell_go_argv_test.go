@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,7 @@ func TestExecuteGoTestArgvMatchesRecordedParameters(t *testing.T) {
 	}
 
 	adapter := NewRuntimeAdapter()
-	result, err := adapter.ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := adapter.ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: dir,
 		Command:                       "go",
 		Args:                          []string{"test", "./cmd/proxy/", "-run", "TestHealthz", "-v"},

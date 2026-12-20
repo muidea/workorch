@@ -212,6 +212,7 @@ console-test: console-deps
 
 console-build: console-deps
 	@cd $(CONSOLE_WEB) && $(NPM) run build
+	@./scripts/compute-console-source-sha256.sh > web/consoleassets/.console-source-sha256
 
 build: go-deps console-build
 	@mkdir -p $(dir $(BUILD_OUT))

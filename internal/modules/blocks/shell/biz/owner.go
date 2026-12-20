@@ -11,6 +11,8 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/magicCommon/task"
 	basebiz "github.com/muidea/workorch/internal/modules/base/biz"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
@@ -219,7 +221,7 @@ func (m *Biz) queryRuntimeCWIReconciliation(ctx context.Context, command shellev
 	if missing {
 		return unavailable("validation_dependencies_changed", "an original validation dependency is missing")
 	}
-	current, err := shellValidationOwnerDependencies(command.DefinitionRevision, RuntimeCommandRequest{WorkspaceID: command.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
+	current, err := shellValidationOwnerDependencies(command.DefinitionRevision, toolchain.CommandRequest{WorkspaceID: command.WorkspaceID, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true}}, inputs)
 	if err != nil {
 		return runtimecontract.RuntimeCWIReconciliationObservation{}, err
 	}
@@ -324,7 +326,7 @@ func (m *Biz) handleShellOperation(event magicevent.Event, result magicevent.Res
 		result.Set(shellevents.ExecuteOperationResult{Receipt: committed}, nil)
 		return
 	}
-	runtimeRequest := RuntimeCommandRequest{
+	runtimeRequest := toolchain.CommandRequest{
 		WorkspaceID: command.WorkspaceID, RunID: command.RunID,
 		StepID:                        common.StepID(command.DispatchID + "/" + command.OperationID),
 		WorkspaceDeliverableDirectory: command.WorkspaceDeliverableDirectory,
@@ -341,13 +343,13 @@ func (m *Biz) handleShellOperation(event magicevent.Event, result magicevent.Res
 		EvidencePolicies:            authorization.EvidencePolicies,
 		ValidationRecipes:           authorization.ValidationRecipes,
 		ValidationCheckAttestations: runtimecontract.CloneRuntimeValidationCheckAttestationBindings(authorization.ValidationProofBinding.CheckAttestations),
-		validationProofBinding:      authorization.ValidationProofBinding.Clone(),
+		ValidationProofBinding:      authorization.ValidationProofBinding.Clone(),
 	}
-	operationResult := RuntimeCommandResult{}
+	operationResult := toolchain.CommandResult{}
 	var executeErr error
 	if executeErr = resolveManagedValidationRecipe(&runtimeRequest); executeErr != nil {
 		operationResult = validationRecipeUnavailableResult(runtimeRequest, executeErr)
-	} else if selected, selectErr := shellProjectRequestSelected(runtimeRequest); selectErr != nil {
+	} else if selected, selectErr := golang.ProjectRequestSelected(runtimeRequest); selectErr != nil {
 		operationResult, executeErr = validationRecipeUnavailableResult(runtimeRequest, selectErr), selectErr
 	} else if selected {
 		produced, err := m.runtimeAdapter.executeShellProjectConjunction(event.Context(), runtimeRequest, command.RuntimeOperationExecutionContext)
@@ -357,8 +359,8 @@ func (m *Biz) handleShellOperation(event magicevent.Event, result magicevent.Res
 	}
 	status := runtimecontract.RuntimeOperationExecutionStatusAccepted
 	evidence := operationResult.Evidence
-	if operationResult.validationCopiedInputs != nil {
-		dependencies, dependencyErr := shellValidationOwnerDependencies(command.Transaction.DefinitionRevision, runtimeRequest, operationResult.validationCopiedInputs)
+	if operationResult.ValidationCopiedInputs != nil {
+		dependencies, dependencyErr := shellValidationOwnerDependencies(command.Transaction.DefinitionRevision, runtimeRequest, operationResult.ValidationCopiedInputs)
 		if dependencyErr != nil {
 			setCapabilityError(result, dependencyErr)
 			return
@@ -497,13 +499,35 @@ func sameShellTargetRefs(left, right []string) bool {
 }
 
 func shellStringIncluded(values []string, expected string) bool {
-	expected = strings.TrimSpace(expected)
-	for _, value := range values {
-		if strings.TrimSpace(value) == expected {
-			return true
+	return toolchain.StringIncluded(values, expected)
+}
+
+func normalizeShellStrings(values []string) []string {
+	return toolchain.NormalizeStrings(values)
+}
+
+func resolveRuntimeValidationRecipeDeclarations(recipes []runtimecontract.RuntimeValidationRecipe, manifest runtimecontract.WorkspaceManifest) []runtimecontract.RuntimeValidationRecipe {
+	filtered := make([]runtimecontract.RuntimeValidationRecipe, 0, len(recipes))
+	for _, recipe := range recipes {
+		if recipe.AdapterRef != "" && toolchain.ResolveAdapterKind(recipe.AdapterRef) != toolchain.KindGolang {
+			continue
 		}
+		filtered = append(filtered, recipe)
 	}
-	return false
+	return golang.ResolveRuntimeValidationRecipeDeclarations(filtered, manifest)
+}
+
+func (m *Biz) handleRuntimeValidationInputStructure(event magicevent.Event, result magicevent.Result) {
+	command, ok := shellRuntimeIngressCommand[shellevents.InspectRuntimeValidationInputStructureCommand](event, result)
+	if !ok {
+		return
+	}
+	observation, err := golang.InspectValidationInputPostimage(runtimecontract.RuntimeValidationInputStructureRequest(command))
+	if err != nil {
+		setCapabilityError(result, err)
+		return
+	}
+	result.Set(shellevents.InspectRuntimeValidationInputStructureResult{Observation: observation}, nil)
 }
 
 // resolveManagedValidationRecipe is the Shell-owner boundary between a sealed
@@ -511,7 +535,7 @@ func shellStringIncluded(values []string, expected string) bool {
 // command field from a Shell-owner-confirmed admissibility snapshot so no
 // provider-provided command/args can
 // reach the adapter.
-func resolveManagedValidationRecipe(request *RuntimeCommandRequest) error {
+func resolveManagedValidationRecipe(request *toolchain.CommandRequest) error {
 	if request == nil || !shellInputHasManagedValidation(*request) {
 		return nil
 	}
@@ -528,15 +552,15 @@ func resolveManagedValidationRecipe(request *RuntimeCommandRequest) error {
 	if recipe.TimeoutMillis > 0 {
 		request.TimeoutMillis = recipe.TimeoutMillis
 	}
-	return instrumentManagedValidationNativeChecks(request)
+	return golang.InstrumentManagedValidationNativeChecks(request)
 }
 
-func validationRecipeUnavailableResult(request RuntimeCommandRequest, err error) RuntimeCommandResult {
+func validationRecipeUnavailableResult(request toolchain.CommandRequest, err error) toolchain.CommandResult {
 	message := "sealed validation recipe is unavailable"
 	if err != nil {
 		message = err.Error()
 	}
-	return RuntimeCommandResult{
+	return toolchain.CommandResult{
 		Status: "failed", Stage: "validation_recipe_unavailable", FailureCode: "validation_recipe_unavailable",
 		FailureMessage: message, Reason: message, ValidationRecipeID: strings.TrimSpace(request.ValidationRecipeID),
 		ManagedValidation: request.ManagedValidation, TargetRefs: normalizeShellStrings(request.TargetRefs),
@@ -569,11 +593,7 @@ func shellValidationFailureObservation(context runtimecontract.RuntimeOperationE
 }
 
 func shellValidationDiagnosticMayIdentifyRepairSurface(diagnostic runtimecontract.ValidationFailureDiagnostic) bool {
-	return shellValidationDiagnosticMayIdentifyImplementationEffect(diagnostic.Class) ||
-		(diagnostic.Class == runtimecontract.ValidationDiagnosticDependencyMismatch &&
-			diagnostic.RecommendedEvidenceTargetType == runtimecontract.ValidationEvidenceTargetDependencyContract &&
-			diagnostic.OwnerCode == modulecommon.ValidationDiagnosticCodeModuleChecksumUpdate &&
-			len(diagnostic.TargetRefs) == 1 && diagnostic.TargetRefs[0] == "go.sum")
+	return golang.ValidationDiagnosticMayIdentifyRepairSurface(diagnostic)
 }
 
 func shellTargetRefsSubset(values, scope []string) bool {
@@ -592,12 +612,7 @@ func shellTargetRefsSubset(values, scope []string) bool {
 }
 
 func shellValidationDiagnosticMayIdentifyImplementationEffect(class string) bool {
-	switch strings.TrimSpace(class) {
-	case runtimecontract.ValidationDiagnosticBuildFailed, runtimecontract.ValidationDiagnosticTestFailed, runtimecontract.ValidationDiagnosticImplementationGap:
-		return true
-	default:
-		return false
-	}
+	return toolchain.ValidationDiagnosticMayIdentifyImplementationEffect(class)
 }
 
 // shellMutationReceiptObservation turns only the Shell owner's bounded,
@@ -605,7 +620,7 @@ func shellValidationDiagnosticMayIdentifyImplementationEffect(class string) bool
 // File as the canonical owner of workspace targets/tree: Shell observes the
 // mutation, while Orchestrator performs the neutral intersection against File
 // and Shell prerequisites. No File service/repository is consulted here.
-func shellMutationReceiptObservation(stateChanging, managedValidation bool, status runtimecontract.RuntimeOperationExecutionStatus, result RuntimeCommandResult) orchestratorevents.RuntimeOperationReceiptObservation {
+func shellMutationReceiptObservation(stateChanging, managedValidation bool, status runtimecontract.RuntimeOperationExecutionStatus, result toolchain.CommandResult) orchestratorevents.RuntimeOperationReceiptObservation {
 	observation := orchestratorevents.RuntimeOperationReceiptObservation{ObservedEffectScope: runtimecontract.RuntimeEffectNone}
 	if managedValidation {
 		observation.ObservedEffectScope = runtimecontract.RuntimeEffectEphemeralSession
@@ -653,7 +668,7 @@ func shellMutationReceiptObservation(stateChanging, managedValidation bool, stat
 	return observation
 }
 
-func shellObservedChangedWorkspaceTargets(changes []RuntimeWorkspaceTargetChange) []string {
+func shellObservedChangedWorkspaceTargets(changes []toolchain.WorkspaceTargetChange) []string {
 	ret := make([]string, 0, len(changes))
 	for _, change := range changes {
 		if target := strings.TrimSpace(change.TargetRef); target != "" && change.BeforeRevision != change.AfterRevision {
@@ -663,7 +678,7 @@ func shellObservedChangedWorkspaceTargets(changes []RuntimeWorkspaceTargetChange
 	return normalizeShellStrings(ret)
 }
 
-func shellUndeclaredWorkspaceTargets(changes []RuntimeWorkspaceTargetChange, declared []string) []string {
+func shellUndeclaredWorkspaceTargets(changes []toolchain.WorkspaceTargetChange, declared []string) []string {
 	allowed := make(map[string]struct{}, len(declared))
 	for _, target := range declared {
 		if target = strings.TrimSpace(target); target != "" {
@@ -719,7 +734,7 @@ func (m *Biz) handleRuntimeOperationAdmissibility(event magicevent.Event, result
 		setCapabilityError(result, err)
 		return
 	}
-	if err := validateDeclaredValidationTargetScope(command.WorkspaceDeliverableDirectory, command.RequiredTargetRefs); err != nil {
+	if err := golang.ValidateDeclaredValidationTargetScope(command.WorkspaceDeliverableDirectory, command.RequiredTargetRefs); err != nil {
 		setCapabilityError(result, err)
 		return
 	}
@@ -731,8 +746,8 @@ func (m *Biz) handleRuntimeOperationAdmissibility(event magicevent.Event, result
 			setCapabilityError(result, preflightErr)
 			return
 		}
-		confirmed := runtimeValidationRecipesApplicableToManifest(staticallyReady, command.WorkspaceManifestBinding.Manifest.TargetRefs)
-		inventory.ValidationSurfaces = shellValidationSurfaces(command.ValidationRecipes, staticallyReady, confirmed, command.ValidationProofRequirements, command.WorkspaceManifestBinding, inventory.ObservedRevision, command.WorkspaceDeliverableDirectory)
+		confirmed := golang.RuntimeValidationRecipesApplicableToManifest(staticallyReady, command.WorkspaceManifestBinding.Manifest.TargetRefs)
+		inventory.ValidationSurfaces = golang.ValidationSurfaces(command.ValidationRecipes, staticallyReady, confirmed, command.ValidationProofRequirements, command.WorkspaceManifestBinding, inventory.ObservedRevision, command.WorkspaceDeliverableDirectory)
 		selectableRefs := runtimecontract.RuntimeSelectableValidationRecipeRefs(inventory.ValidationSurfaces)
 		inventory.ValidationRecipeRefs = selectableRefs
 		inventory.ValidationRecipes = shellValidationRecipesForRefs(confirmed, selectableRefs)
@@ -842,7 +857,7 @@ func (m *Biz) handleRuntimeSemanticProofFeasibility(event magicevent.Event, resu
 			return
 		}
 	}
-	if err := validateDeclaredValidationTargets(command.WorkspaceDeliverableDirectory, targetRefs); err != nil {
+	if err := golang.ValidateDeclaredValidationTargets(command.WorkspaceDeliverableDirectory, targetRefs); err != nil {
 		m.setRuntimeSemanticProofFeasibility(result, command, runtimecontract.RuntimeSemanticFeasibilityInfeasible, current.ObservedRevision, targetRefs,
 			runtimecontract.RuntimeSemanticFeasibilityDiagnostic(ModuleID, "semantic_target_unavailable", "runtime Shell semantic target is outside the current validation scope", "", current.ObservedRevision, targetRefs))
 		return
@@ -948,7 +963,7 @@ func (m *Biz) handleValidationExecutionEnvironment(event magicevent.Event, resul
 		setCapabilityError(result, common.ErrInvalidArgument)
 		return
 	}
-	baseEnv := *shellObserveValidationExecutionEnvironment(true)
+	baseEnv := *golang.ObserveValidationExecutionEnvironment(true)
 	defaultTimeout := m.runtimeAdapter.timeout.Milliseconds()
 	if defaultTimeout <= 0 {
 		defaultTimeout = DefaultCommandTimeout.Milliseconds()
@@ -958,10 +973,10 @@ func (m *Biz) handleValidationExecutionEnvironment(event magicevent.Event, resul
 	for _, ref := range refs {
 		requireBehavior := ref != modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact &&
 			ref != modulecommon.ValidationRecipeAdapterProjectNative
-		adapterEnv := *shellObserveValidationExecutionEnvironment(requireBehavior)
+		adapterEnv := *golang.ObserveValidationExecutionEnvironment(requireBehavior)
 		var stageIDs []string
-		if shellProjectAdapter(ref) {
-			for _, id := range shellProjectExecutionStageIdentitiesForProtocol("owner-exact-package", shellProjectAdapterProtocol(ref)) {
+		if golang.ProjectAdapter(ref) {
+			for _, id := range golang.ProjectExecutionStageIdentitiesForProtocol("owner-exact-package", golang.ProjectAdapterProtocol(ref)) {
 				stageIDs = append(stageIDs, id.ID)
 			}
 		} else {

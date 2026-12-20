@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +19,7 @@ import (
 
 func TestShellValidationPreviewDoesNotMaskOriginalText(t *testing.T) {
 	const original = "token=example [REDACTED] password=fixture"
-	output := RuntimeCommandResult{Stdout: original}
+	output := toolchain.CommandResult{Stdout: original}
 	attachShellValidationObservation(&output, "fixture", nil, "recipe", true)
 	if output.Stdout != original || output.ValidationObservation == nil || output.ValidationObservation.OutputPreview != original {
 		t.Fatal("validation preview masked original tool text")
@@ -34,7 +36,7 @@ import "testing"
 
 func TestExisting(t *testing.T) {}
 `)
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "go-test-zero-work",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -74,7 +76,7 @@ import "testing"
 
 func TestExisting(t *testing.T) {}
 `)
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "go-test-unconfigured-zero-work",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -106,7 +108,7 @@ func TestRuntimeAdapterAttestsExecutedNativeCheckOnlyAfterActualRun(t *testing.T
 import "testing"
 func TestWorkOrchCWI_EXECUTED(t *testing.T) { if 2+2 != 4 { t.Fatal("failed") } }
 `)
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "executed-check",
 		ManagedValidation:             runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
@@ -139,7 +141,7 @@ func TestSkipped(t *testing.T) {
 	t.Skip("not applicable")
 }
 `)
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "go-test-check-observation",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -186,7 +188,7 @@ func TestDefaultManagedValidationRecipeDoesNotManufactureCWISpecificProof(t *tes
 	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 0 || len(surfaces[0].ProofRequirementPreparations) != 1 {
 		t.Fatalf("default validation surface = %+v", surfaces)
 	}
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            recipe.ID,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -240,7 +242,7 @@ func %s(t *testing.T) {
 		t.Fatalf("ready exact validation surface = %+v", surfaces)
 	}
 	ownerBinding := surfaces[0].ProofRequirementBindings[0]
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            recipe.ID,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -357,7 +359,7 @@ func TestRawWorkspaceMarkerCannotCreditManagedValidation(t *testing.T) {
 	exactCheck := requirement.RequiredCheckRefs[0]
 	recipe.Args = []string{"-c", fmt.Sprintf("printf 'WORKORCH_CHECK_PASSED=%s\\n'", exactCheck)}
 	workspace := t.TempDir()
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            recipe.ID,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -385,7 +387,7 @@ import "testing"
 func TestSkippedOne(t *testing.T) { t.Skip("not applicable") }
 func TestSkippedTwo(t *testing.T) { t.Skip("not applicable") }
 `)
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "go-test-all-skipped",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -416,7 +418,7 @@ func TestRuntimeAdapterIgnoresRawManagedValidationMarkers(t *testing.T) {
 		t.Skip("sh is not available")
 	}
 	workspace := t.TempDir()
-	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), RuntimeCommandRequest{
+	result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), toolchain.CommandRequest{
 		WorkspaceDeliverableDirectory: workspace,
 		ValidationRecipeID:            "file-presence-check",
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
@@ -514,12 +516,19 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		shellStatProcPath = origStat
 	})
 
-	shellReadProcFile = func(path string) ([]byte, error) {
+	restoreRead := golang.F_setShellReadProcFile(shellReadProcFile)
+	restoreStat := golang.F_setShellStatProcPath(shellStatProcPath)
+	t.Cleanup(func() {
+		restoreRead()
+		restoreStat()
+	})
+
+	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
 		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
 			return []byte("1\n"), nil
 		}
 		return nil, os.ErrNotExist
-	}
+	})
 	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted ||
 		got.ProcessPrivilege != runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost ||
 		got.WorkspaceIsolation != runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy ||
@@ -535,28 +544,28 @@ func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
 		t.Fatalf("artifact coverage observation = %+v", got)
 	}
 
-	shellReadProcFile = func(path string) ([]byte, error) {
+	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
 		if path == "/proc/sys/kernel/unprivileged_userns_clone" {
 			return []byte("0\n"), nil
 		}
 		return nil, os.ErrNotExist
-	}
+	})
 	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted {
 		t.Fatalf("clone=0 environment = %+v", got)
 	}
 
-	shellReadProcFile = func(path string) ([]byte, error) {
+	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
 		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
 			return []byte("0\n"), nil
 		}
 		return nil, os.ErrNotExist
-	}
+	})
 	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceAllowed {
 		t.Fatalf("allowed sysctl environment = %+v", got)
 	}
 
-	shellReadProcFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
-	shellStatProcPath = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+	golang.F_setShellReadProcFile(func(string) ([]byte, error) { return nil, os.ErrNotExist })
+	golang.F_setShellStatProcPath(func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
 	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
 		t.Fatalf("unavailable sysctl/ns environment = %+v", got)
 	}
@@ -572,7 +581,7 @@ func TestShellGoTestJSONOutputPreviewPrioritizesFailingCheckDiagnostics(t *testi
 	stdout.WriteString(`{"Action":"output","Package":"pkg/a","Test":"TestFailing","Output":"EXPECTED_FAILURE_DETAIL: exit status 1 without bwrap\n"}` + "\n")
 	stdout.WriteString(`{"Action":"fail","Package":"pkg/a","Test":"TestFailing"}` + "\n")
 
-	result := RuntimeCommandResult{Stdout: stdout.String(), Stderr: "stderr tail"}
+	result := toolchain.CommandResult{Stdout: stdout.String(), Stderr: "stderr tail"}
 	attachShellValidationObservation(&result, "go", []string{"test", "-json", "./..."}, "recipe", true)
 	if result.ValidationObservation == nil {
 		t.Fatal("missing validation observation")

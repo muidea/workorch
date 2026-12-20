@@ -4,7 +4,7 @@ Status: normative
 
 Type: module-architecture
 
-Last Verified: 2026-08-24
+Last Verified: 2026-12-20
 
 ## Purpose
 
@@ -14,6 +14,7 @@ Approval 或 capability 的正式状态。
 
 组件内部结构、named ports 和 EventHub topics 以
 [workorchd implementation contract](../../internal/modules/application/workorchd/readme.md) 为准；本文只定义跨层职责。
+`biz/appservice/` 下各领域子包已按单领域内聚文件合并收口（生产文件数压减至 `<= 450`）。
 
 ## Application Responsibilities
 

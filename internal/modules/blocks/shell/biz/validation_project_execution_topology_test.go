@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +21,7 @@ import (
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func prepareProjectTopologyExecutionRequest(t *testing.T, adapterRef string, files map[string]string, counterFile string, harnessBodyFn func(nativeRef string) string) (RuntimeCommandRequest, rc.RuntimeValidationProofRequirementBinding) {
+func prepareProjectTopologyExecutionRequest(t *testing.T, adapterRef string, files map[string]string, counterFile string, harnessBodyFn func(nativeRef string) string) (toolchain.CommandRequest, rc.RuntimeValidationProofRequirementBinding) {
 	t.Helper()
 	root, internal := t.TempDir(), t.TempDir()
 	_, multiReqTemplate, _ := conjunctiveSourceRequirement(t)
@@ -59,7 +61,7 @@ func prepareProjectTopologyExecutionRequest(t *testing.T, adapterRef string, fil
 	if binding.InputReview == nil {
 		t.Fatalf("input review unavailable: %s", reviewCode)
 	}
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceID:                   "ws-topology",
 		RunID:                         "run-topology",
 		StepID:                        "dispatch/op",
@@ -73,7 +75,7 @@ func prepareProjectTopologyExecutionRequest(t *testing.T, adapterRef string, fil
 		TargetRefs:                    []string{target},
 		ValidationScopeTargetRefs:     refs,
 		ValidationCheckAttestations:   checks,
-		validationProofBinding:        binding,
+		ValidationProofBinding:        binding,
 		ManagedValidation: rc.RuntimeManagedValidation{
 			RuntimeManaged: true,
 			Kind:           rc.RuntimeBlockKindManagedValidationSession,
@@ -119,7 +121,7 @@ func %s(t *testing.T) {
 `, nativeRef, counterFile)
 	})
 
-	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 		WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "topology-single-exec",
 	})
 	if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete {
@@ -149,7 +151,7 @@ func %s(t *testing.T) {
 		if !slices.Contains(stage.Argv, "./delivery/...") || slices.Contains(stage.Argv, "./...") {
 			t.Fatalf("deliverable stage %d ran non-deliverable selector: %+v", i, stage.Argv)
 		}
-		raw, err := store.Read(context.Background(), shellProjectRawScope{
+		raw, err := store.Read(context.Background(), toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "topology-single-exec",
 			StageID: stage.Identity.ID, Stream: "stdout",
 		}, stage.Stdout.Storage.Reference)
@@ -175,7 +177,7 @@ func TestProjectExecutionTopologyZeroNativeTestsNonGoAndFailClosedDeliverables(t
 		request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", func(nativeRef string) string {
 			return fmt.Sprintf("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\nfunc %s(t *testing.T){if delivery.Value()!=4{t.Fatal(\"wrong\")}}\n", nativeRef)
 		})
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "zero-native-tests",
 		})
 		if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete {
@@ -230,19 +232,19 @@ func TestProjectExecutionTopologyZeroNativeTestsNonGoAndFailClosedDeliverables(t
 		if binding.InputReview == nil {
 			t.Fatal("artifact input review missing")
 		}
-		request := RuntimeCommandRequest{
+		request := toolchain.CommandRequest{
 			WorkspaceID: "ws-artifact", RunID: "run-artifact", StepID: "dispatch/op",
 			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 			ValidationRecipeID: recipe.ID, ValidationRecipes: []rc.RuntimeValidationRecipe{recipe},
 			Command: recipe.Command, Args: slices.Clone(recipe.Args), TimeoutMillis: recipe.TimeoutMillis,
 			TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-			validationProofBinding: binding,
+			ValidationProofBinding: binding,
 			ManagedValidation:      rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession},
 		}
 		if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 			t.Fatal(err)
 		}
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "non-go-artifact",
 		})
 		if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete {
@@ -270,7 +272,7 @@ func TestProjectExecutionTopologyZeroNativeTestsNonGoAndFailClosedDeliverables(t
 			request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", func(nativeRef string) string {
 				return fmt.Sprintf("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\nfunc %s(t *testing.T){if delivery.Value()!=4{t.Fatal(\"wrong\")}}\n", nativeRef)
 			})
-			execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+			execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 				WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: bad.name,
 			})
 			if err == nil || execution.Conjunction == nil || execution.Conjunction.Complete || len(execution.Conjunction.Stages) < 2 || execution.Conjunction.Stages[1].FailureCode != bad.wantCode {
@@ -328,7 +330,7 @@ func %s(t *testing.T) {
 `, nativeRef, counterFile)
 	})
 
-	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 		WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-nested-go",
 	})
 	if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete {
@@ -428,11 +430,11 @@ func TestShellEventHubQueryValidationExecutionEnvironment(t *testing.T) {
 
 	// Verify sysctl observation propagates through the EventHub query on Linux.
 	if runtime.GOOS == "linux" {
-		origRead := shellReadProcFile
-		origStat := shellStatProcPath
+		restoreRead := golang.F_setShellReadProcFile(shellReadProcFile)
+		restoreStat := golang.F_setShellStatProcPath(shellStatProcPath)
 		t.Cleanup(func() {
-			shellReadProcFile = origRead
-			shellStatProcPath = origStat
+			restoreRead()
+			restoreStat()
 		})
 		for _, tc := range []struct {
 			name string
@@ -444,13 +446,13 @@ func TestShellEventHubQueryValidationExecutionEnvironment(t *testing.T) {
 			{"clone_restricted", "/proc/sys/kernel/unprivileged_userns_clone", "0\n", rc.RuntimeValidationUserNamespaceRestricted},
 			{"sysctl_allowed", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "0\n", rc.RuntimeValidationUserNamespaceAllowed},
 		} {
-			shellReadProcFile = func(p string) ([]byte, error) {
+			golang.F_setShellReadProcFile(func(p string) ([]byte, error) {
 				if p == tc.path {
 					return []byte(tc.val), nil
 				}
 				return nil, os.ErrNotExist
-			}
-			shellStatProcPath = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+			})
+			golang.F_setShellStatProcPath(func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
 			res, err := sendQuery(authoringApplicationSource, shellevents.QueryValidationExecutionEnvironmentCommand{WorkspaceID: "ws-sysctl", AdapterRefs: adapters})
 			if err != nil || res.ExecutionEnvironment.UnprivilegedUserNamespace != tc.want {
 				t.Fatalf("sysctl parity %s failed: res=%+v err=%v", tc.name, res, err)

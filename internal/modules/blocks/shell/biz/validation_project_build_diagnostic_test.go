@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,11 +18,11 @@ import (
 func TestModuleChecksumDiagnosticDoesNotRepairImportingSource(t *testing.T) {
 	for _, scenario := range []string{"missing", "existing", "scope-missing", "truncated", "timeout", "different-dependency", "marker"} {
 		t.Run(scenario, func(t *testing.T) {
-			request := RuntimeCommandRequest{
+			request := toolchain.CommandRequest{
 				ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 				ValidationScopeTargetRefs: []string{"go.mod", "internal/client.go"},
 			}
-			output := RuntimeCommandResult{Command: "go", Args: []string{"build", "./..."}, ExitCode: 1, Stage: "project-build",
+			output := toolchain.CommandResult{Command: "go", Args: []string{"build", "./..."}, ExitCode: 1, Stage: "project-build",
 				Stderr: "internal/client.go:7:2: missing go.sum entry for module providing package example.org/dependency (imported by fixture/internal); to add:\n\tgo get fixture/internal\n"}
 			switch scenario {
 			case "existing", "marker":
@@ -116,7 +117,7 @@ func TestProjectBuildFailurePublishesTypedDiagnosticAndOriginalStage(t *testing.
 				t.Fatal(err)
 			}
 			defer store.Close()
-			raw, err := store.Read(context.Background(), shellProjectRawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey, StageID: "project-build", Stream: "stderr"}, stage.Stderr.Storage.Reference)
+			raw, err := store.Read(context.Background(), toolchain.RawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: execution.Execution.ExecutionKey, StageID: "project-build", Stream: "stderr"}, stage.Stderr.Storage.Reference)
 			if err != nil || string(raw.Raw) != result.Result.Stderr {
 				t.Fatalf("original stderr not preserved: %v", err)
 			}
@@ -128,7 +129,7 @@ func TestProjectBuildFailurePublishesTypedDiagnosticAndOriginalStage(t *testing.
 }
 
 func TestShellValidationTestFailureLocationsPrioritizesSubstantiveAssertions(t *testing.T) {
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
 			RuntimeManaged: true,
 			Kind:           runtimecontract.RuntimeBlockKindManagedValidationSession,
@@ -136,7 +137,7 @@ func TestShellValidationTestFailureLocationsPrioritizesSubstantiveAssertions(t *
 		ValidationScopeTargetRefs: []string{"checks/input_test.go", "internal/config/config.go"},
 		ValidationEvidence:        runtimecontract.RuntimeValidationEvidence{DiagnosticClass: runtimecontract.ValidationDiagnosticTestFailed},
 	}
-	output := RuntimeCommandResult{
+	output := toolchain.CommandResult{
 		Command:  "go",
 		Args:     []string{"test", "./..."},
 		ExitCode: 1,

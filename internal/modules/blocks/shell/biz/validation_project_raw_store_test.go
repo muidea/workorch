@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,14 +22,14 @@ import (
 func TestProjectRawStorePreservesExactBytesAcrossReopen(t *testing.T) {
 	ctx := context.Background()
 	directory := t.TempDir()
-	scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec/ws/run/original", StageID: "project-test", Stream: "stdout"}
+	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec/ws/run/original", StageID: "project-test", Stream: "stdout"}
 	store, err := openShellProjectRawStore(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	buffer := newShellProjectRawBuffer()
 	_, _ = buffer.Write([]byte("原始输出\r\n\x00\xff\xfe TOKEN=原样"))
-	raw := buffer.fact()
+	raw := golang.F_shellProjectRawBufferFact(buffer)
 	ref, err := store.Store(ctx, scope, raw)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +103,7 @@ func TestProjectRawStorePreservesExactBytesAcrossReopen(t *testing.T) {
 func TestProjectRawStoreLargeOutputChunkRecoveryAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	directory := t.TempDir()
-	scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "large-execution", StageID: "project-test", Stream: "stdout"}
+	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "large-execution", StageID: "project-test", Stream: "stdout"}
 	store, err := openShellProjectRawStore(directory)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +113,7 @@ func TestProjectRawStoreLargeOutputChunkRecoveryAndIsolation(t *testing.T) {
 	body = append(body, []byte("FAIL late-assertion expected=4 actual=3\n")...)
 	buffer := newShellProjectRawBuffer()
 	_, _ = buffer.Write(body)
-	want := buffer.fact()
+	want := golang.F_shellProjectRawBufferFact(buffer)
 	ref, err := store.Store(ctx, scope, want)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +181,7 @@ func TestProjectRawStoreLargeOutputChunkRecoveryAndIsolation(t *testing.T) {
 
 func TestProjectRawStoreChunkPublicationFailureAndUnsafeChunk(t *testing.T) {
 	ctx := context.Background()
-	scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution", StageID: "test", Stream: "stdout"}
+	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution", StageID: "test", Stream: "stdout"}
 	for _, scenario := range []string{"metadata-publication", "symlink", "permissions"} {
 		t.Run(scenario, func(t *testing.T) {
 			directory := t.TempDir()
@@ -190,7 +192,7 @@ func TestProjectRawStoreChunkPublicationFailureAndUnsafeChunk(t *testing.T) {
 			defer store.Close()
 			buffer := newShellProjectRawBuffer()
 			_, _ = buffer.Write(bytes.Repeat([]byte("native event\n"), 20000))
-			raw := buffer.fact()
+			raw := golang.F_shellProjectRawBufferFact(buffer)
 			if scenario == "metadata-publication" {
 				store.linkFile = func(root *os.Root, old, new string) error {
 					if strings.HasSuffix(new, ".json") {
@@ -249,10 +251,10 @@ func TestProjectRawStoreRetainsExplicitIncompleteOutputAndRejectsInvalidFacts(t 
 		t.Fatal(err)
 	}
 	defer store.Close()
-	scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution", StageID: "stage", Stream: "stderr"}
+	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution", StageID: "stage", Stream: "stderr"}
 	buffer := newShellProjectRawBuffer()
 	_, _ = buffer.Write(bytes.Repeat([]byte{'x'}, shellProjectRawOutputMaxBytes+1))
-	raw := buffer.fact()
+	raw := golang.F_shellProjectRawBufferFact(buffer)
 	ref, err := store.Store(ctx, scope, raw)
 	if err != nil {
 		t.Fatal(err)
@@ -304,10 +306,10 @@ func TestProjectRawStorePublicationFailureDoesNotAcknowledgeDurability(t *testin
 				t.Fatal(err)
 			}
 			defer store.Close()
-			scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
+			scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
 			buffer := newShellProjectRawBuffer()
 			_, _ = buffer.Write([]byte("准确原文"))
-			raw := buffer.fact()
+			raw := golang.F_shellProjectRawBufferFact(buffer)
 			failure := errors.New("注入持久化错误")
 			if scenario == "before_link" {
 				store.linkFile = func(*os.Root, string, string) error { return failure }
@@ -361,10 +363,10 @@ func TestProjectRawStoreCancellationDuringSyncDoesNotAcknowledgeSuccess(t *testi
 				t.Fatal(err)
 			}
 			defer store.Close()
-			scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
+			scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
 			buffer := newShellProjectRawBuffer()
 			_, _ = buffer.Write([]byte("原文同步期间取消"))
-			raw := buffer.fact()
+			raw := golang.F_shellProjectRawBufferFact(buffer)
 			if duplicate {
 				if _, err := store.Store(context.Background(), scope, raw); err != nil {
 					t.Fatal(err)
@@ -417,10 +419,10 @@ func TestProjectRawStoreCancellationDuringSyncDoesNotAcknowledgeSuccess(t *testi
 
 func TestProjectRawStoreRejectsSymlinkAndUnrestrictedRecord(t *testing.T) {
 	ctx := context.Background()
-	scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
+	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
 	buffer := newShellProjectRawBuffer()
 	_, _ = buffer.Write(nil)
-	raw := buffer.fact()
+	raw := golang.F_shellProjectRawBufferFact(buffer)
 	for _, scenario := range []string{"owner_directory", "raw_file", "mode", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			directory, outside := t.TempDir(), t.TempDir()

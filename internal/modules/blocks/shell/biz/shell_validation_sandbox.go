@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -21,7 +22,7 @@ const managedValidationSandboxDirectory = "workspace"
 // relative writes are therefore ephemeral and discarded with the session.
 // Symlinks are rejected rather than copied so a workspace link cannot redirect
 // a supposedly non-durable recipe to a host path.
-func ensureManagedValidationScratch(request *RuntimeCommandRequest, deliverableDirectory string) (string, error) {
+func ensureManagedValidationScratch(request *toolchain.CommandRequest, deliverableDirectory string) (string, error) {
 	if request == nil || !shellInputHasManagedValidation(*request) {
 		return "", nil
 	}
@@ -49,7 +50,7 @@ func ensureManagedValidationScratch(request *RuntimeCommandRequest, deliverableD
 	return scratch, nil
 }
 
-func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverableDirectory string) (string, error) {
+func prepareManagedValidationSandbox(request *toolchain.CommandRequest, deliverableDirectory string) (string, error) {
 	if request == nil || !shellInputHasManagedValidation(*request) {
 		return deliverableDirectory, nil
 	}
@@ -65,19 +66,19 @@ func prepareManagedValidationSandbox(request *RuntimeCommandRequest, deliverable
 		return "", err
 	}
 	var isolatedPackage string
-	if pkg, pkgErr := shellIsolatedValidationPackage(request.ValidationCheckAttestations); pkgErr == nil {
+	if pkg, pkgErr := golang.IsolatedValidationPackage(request.ValidationCheckAttestations); pkgErr == nil {
 		isolatedPackage = pkg
 	}
-	var inputs []shellValidationCopiedInput
-	if request.validationProjectClosure != nil {
-		inputs, err = copyManagedValidationWorkspaceForClosure(deliverableDirectory, root, *request.validationProjectClosure)
+	var inputs []toolchain.CopiedInput
+	if request.ValidationProjectClosure != nil {
+		inputs, err = copyManagedValidationWorkspaceForClosure(deliverableDirectory, root, *request.ValidationProjectClosure)
 	} else {
 		inputs, err = copyManagedValidationWorkspaceForPackage(deliverableDirectory, root, isolatedPackage)
 	}
 	if err != nil {
 		return "", err
 	}
-	request.validationCopiedInputs = inputs
+	request.ValidationCopiedInputs = inputs
 	return root, nil
 }
 
@@ -100,15 +101,12 @@ func validateManagedValidationScratchPath(deliverableDirectory, scratch string) 
 	return nil
 }
 
-func copyManagedValidationWorkspace(source, destination string) ([]shellValidationCopiedInput, error) {
+func copyManagedValidationWorkspace(source, destination string) ([]toolchain.CopiedInput, error) {
 	return copyManagedValidationWorkspaceForPackage(source, destination, "")
 }
 
 func managedValidationTargetIncludedInIsolatedPackage(ref, isolatedPackage string) bool {
-	if isolatedPackage == "" {
-		return true
-	}
-	return !strings.HasPrefix(ref, "workorch_validation/") || ref == isolatedPackage || strings.HasPrefix(ref, isolatedPackage+"/")
+	return toolchain.TargetIncludedInIsolatedPackage(ref, isolatedPackage)
 }
 
 func managedValidationDirIncludedInIsolatedPackage(clean, isolatedPackage string) bool {
@@ -118,12 +116,12 @@ func managedValidationDirIncludedInIsolatedPackage(clean, isolatedPackage string
 	return clean == isolatedPackage || strings.HasPrefix(clean, isolatedPackage+"/") || strings.HasPrefix(isolatedPackage+"/", clean+"/")
 }
 
-func copyManagedValidationWorkspaceForPackage(source, destination, isolatedPackage string) ([]shellValidationCopiedInput, error) {
+func copyManagedValidationWorkspaceForPackage(source, destination, isolatedPackage string) ([]toolchain.CopiedInput, error) {
 	source, err := filepath.Abs(strings.TrimSpace(source))
 	if err != nil || source == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	inputs := make([]shellValidationCopiedInput, 0)
+	inputs := make([]toolchain.CopiedInput, 0)
 	var fileCount int
 	var totalBytes int64
 	err = filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
@@ -173,24 +171,24 @@ func copyManagedValidationWorkspaceForPackage(source, destination, isolatedPacka
 	return inputs, nil
 }
 
-func copySingleManagedValidationFile(source, destination, clean string, info os.FileInfo, fileCount *int, totalBytes *int64) (shellValidationCopiedInput, error) {
+func copySingleManagedValidationFile(source, destination, clean string, info os.FileInfo, fileCount *int, totalBytes *int64) (toolchain.CopiedInput, error) {
 	*fileCount++
 	if *fileCount > maxObservedWorkspaceFiles || info.Size() > maxObservedWorkspaceBytes-*totalBytes {
-		return shellValidationCopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit")
+		return toolchain.CopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit")
 	}
 	rel := filepath.FromSlash(clean)
 	target := filepath.Join(destination, rel)
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return shellValidationCopiedInput{}, err
+		return toolchain.CopiedInput{}, err
 	}
 	input, err := os.Open(filepath.Join(source, rel))
 	if err != nil {
-		return shellValidationCopiedInput{}, err
+		return toolchain.CopiedInput{}, err
 	}
 	output, createErr := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm()&0o777)
 	if createErr != nil {
 		_ = input.Close()
-		return shellValidationCopiedInput{}, createErr
+		return toolchain.CopiedInput{}, createErr
 	}
 	digest := sha256.New()
 	remaining := maxObservedWorkspaceBytes - *totalBytes
@@ -198,19 +196,19 @@ func copySingleManagedValidationFile(source, destination, clean string, info os.
 	closeOutputErr := output.Close()
 	closeInputErr := input.Close()
 	if copyErr != nil {
-		return shellValidationCopiedInput{}, copyErr
+		return toolchain.CopiedInput{}, copyErr
 	}
 	if copied > remaining {
-		return shellValidationCopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit during copy")
+		return toolchain.CopiedInput{}, fmt.Errorf("managed validation sandbox exceeds bounded file or byte limit during copy")
 	}
 	if closeOutputErr != nil {
-		return shellValidationCopiedInput{}, closeOutputErr
+		return toolchain.CopiedInput{}, closeOutputErr
 	}
 	if closeInputErr != nil {
-		return shellValidationCopiedInput{}, closeInputErr
+		return toolchain.CopiedInput{}, closeInputErr
 	}
 	*totalBytes += copied
-	return shellValidationCopiedInput{
+	return toolchain.CopiedInput{
 		TargetRef:   clean,
 		ContentHash: hex.EncodeToString(digest.Sum(nil)),
 		Size:        copied,
@@ -218,12 +216,12 @@ func copySingleManagedValidationFile(source, destination, clean string, info os.
 	}, nil
 }
 
-func copyManagedValidationWorkspaceForClosure(source, destination string, closure shellProjectValidationClosure) ([]shellValidationCopiedInput, error) {
+func copyManagedValidationWorkspaceForClosure(source, destination string, closure toolchain.ClosureSpec) ([]toolchain.CopiedInput, error) {
 	source, err := filepath.Abs(strings.TrimSpace(source))
 	if err != nil || source == "" {
 		return nil, common.ErrInvalidArgument
 	}
-	inputs := make([]shellValidationCopiedInput, 0)
+	inputs := make([]toolchain.CopiedInput, 0)
 	seen := make(map[string]struct{})
 	var fileCount int
 	var totalBytes int64
@@ -309,12 +307,16 @@ func copyManagedValidationWorkspaceForClosure(source, destination string, closur
 		})
 	}
 
-	if err := copyExactRef("go.mod"); err != nil {
-		return nil, err
-	}
-	if _, sumErr := os.Lstat(filepath.Join(source, "go.sum")); sumErr == nil || !os.IsNotExist(sumErr) {
-		if err := copyExactRef("go.sum"); err != nil {
+	for _, rootFile := range closure.RequiredRootFiles {
+		if err := copyExactRef(rootFile); err != nil {
 			return nil, err
+		}
+	}
+	for _, rootFile := range closure.OptionalRootFiles {
+		if _, statErr := os.Lstat(filepath.Join(source, filepath.FromSlash(rootFile))); statErr == nil || !os.IsNotExist(statErr) {
+			if err := copyExactRef(rootFile); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := copyTree(closure.IsolatedPackage); err != nil {
@@ -387,18 +389,11 @@ func copyManagedValidationWorkspaceForClosure(source, destination string, closur
 }
 
 func managedValidationSandboxPathExcluded(ref string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(ref), "/") {
-		for _, excluded := range managedValidationSandboxExcludedDirectories() {
-			if part == excluded {
-				return true
-			}
-		}
-	}
-	return false
+	return toolchain.SandboxPathExcluded(ref)
 }
 
 func managedValidationSandboxExcludedDirectories() []string {
-	return []string{".git", "node_modules", "vendor", "dist", "build", ".workorch-data", ".workorch-workspaces"}
+	return toolchain.SandboxExcludedDirectories()
 }
 
 func managedValidationEnvironment(base []string, scratch string) []string {
@@ -416,19 +411,10 @@ func managedValidationEnvironment(base []string, scratch string) []string {
 		"TMPDIR":         filepath.Join(scratch, "tmp"),
 		"XDG_CACHE_HOME": filepath.Join(scratch, "cache"),
 	}
-	// Go's content-addressed build/module caches are owner technical caches, not
-	// workspace authority. Reuse their explicit host locations so every managed
-	// validation does not cold-compile the toolchain or download dependencies.
-	// All recipe-relative writes, HOME, TMPDIR and other XDG caches remain inside
-	// the disposable session copy, and at-most-once replay semantics account for
-	// these non-authoritative ephemeral cache effects.
-	if cache := managedValidationHostCachePath(values["GOCACHE"], hostHome, filepath.Join(".cache", "go-build")); cache != "" {
-		overrides["GOCACHE"] = cache
-	} else {
-		overrides["GOCACHE"] = filepath.Join(scratch, "cache", "go-build")
-	}
-	if cache := managedValidationHostCachePath(values["GOMODCACHE"], hostHome, filepath.Join("go", "pkg", "mod")); cache != "" {
-		overrides["GOMODCACHE"] = cache
+	// Delegate toolchain-specific host cache directory resolution so the
+	// platform sandbox remains language-neutral.
+	for key, value := range golang.HostCacheOverrides(values, hostHome, scratch) {
+		overrides[key] = value
 	}
 	for key, value := range overrides {
 		values[key] = value
@@ -443,26 +429,4 @@ func managedValidationEnvironment(base []string, scratch string) []string {
 		ret = append(ret, key+"="+values[key])
 	}
 	return ret
-}
-
-func managedValidationHostCachePath(explicit, hostHome, homeRelative string) string {
-	value := strings.TrimSpace(explicit)
-	if value == "off" {
-		return ""
-	}
-	if value == "" {
-		resolvedHome := strings.TrimSpace(hostHome)
-		if resolvedHome == "" {
-			if current, err := user.Current(); err == nil {
-				resolvedHome = strings.TrimSpace(current.HomeDir)
-			}
-		}
-		if resolvedHome != "" {
-			value = filepath.Join(resolvedHome, homeRelative)
-		}
-	}
-	if value == "" || !filepath.IsAbs(value) {
-		return ""
-	}
-	return filepath.Clean(value)
 }

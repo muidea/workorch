@@ -2,6 +2,7 @@ package shell
 
 import (
 	"errors"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,14 +25,14 @@ func TestValidationFailureAttributionKeepsFactAndRepairBoundaries(t *testing.T) 
 		{"dependency", shellGoEntrypointObservationProtocolRef, "no required module provides package example.invalid/pkg", runtimecontract.ValidationDiagnosticDependencyMismatch, "shell_exit_nonzero", false, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			request := RuntimeCommandRequest{
+			request := toolchain.CommandRequest{
 				ManagedValidation:           runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 				ValidationScopeTargetRefs:   []string{"implementation.go", "fixture_test.go"},
 				ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "check", NativeCheckRef: "TestCheck", ObservationProtocolRef: tc.protocol}},
 			}
-			output := RuntimeCommandResult{Command: "go", Args: []string{"test", "./..."}, ExitCode: 1, FailureCode: "shell_exit_nonzero", FailureReason: "shell_exit_nonzero", Stdout: tc.text, OutputTruncated: tc.truncated, CapabilityMissing: tc.missing}
+			output := toolchain.CommandResult{Command: "go", Args: []string{"test", "./..."}, ExitCode: 1, FailureCode: "shell_exit_nonzero", FailureReason: "shell_exit_nonzero", Stdout: tc.text, OutputTruncated: tc.truncated, CapabilityMissing: tc.missing}
 			if tc.observed {
-				output.workspaceBehaviorTargetRefs = []string{"implementation.go"}
+				output.WorkspaceBehaviorTargetRefs = []string{"implementation.go"}
 			}
 			attachShellValidationFailureDiagnostic(&output, request, "go", 1, tc.timeout, false, errors.New("exit status 1"))
 			got := output.ValidationFailureDiagnostic

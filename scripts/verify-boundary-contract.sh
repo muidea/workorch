@@ -5235,7 +5235,7 @@ for shared_bound_consumer in \
 	internal/pkg/workorchruntimecontract/candidate_contract_manifest.go \
 	internal/modules/blocks/file/biz/owner.go \
 	internal/modules/blocks/file/biz/file_runtime_target.go \
-	internal/modules/blocks/shell/biz/shell_runtime_validation.go; do
+	internal/modules/blocks/shell/biz/toolchain/golang/shell_runtime_validation.go; do
 	if ! grep -q -F -- 'RuntimeProspectiveTargetRefsMaxCount' "$shared_bound_consumer"; then
 		echo "boundary contract violation: prospective acquisition does not consume the shared max=8 bound: $shared_bound_consumer" >&2
 		exit 1
@@ -5867,7 +5867,7 @@ if ! grep -q -F 'ValidationRecipeAdapterProjectNative = "shell/project-native-va
 	echo "boundary contract violation: project-native validation recipe is not resolved solely inside the Shell owner from the bound File manifest" >&2
 	exit 1
 fi
-if ! grep -q -E '^[[:space:]]*shellGoTestObservationProtocolRef[[:space:]]*=[[:space:]]*"shell/go-test-json/v1"' internal/modules/blocks/shell/biz/shell_runtime_validation.go; then
+if ! grep -q -E '^[[:space:]]*shellGoTestObservationProtocolRef[[:space:]]*=[[:space:]]*"shell/go-test-json/v1"' internal/modules/blocks/shell/biz/toolchain/golang/shell_runtime_validation.go; then
 	echo "boundary contract violation: Shell Go-native proof adapter lost its owner-defined observation protocol" >&2
 	exit 1
 fi
@@ -5980,6 +5980,35 @@ for regression in \
 		exit 1
 	fi
 done
+
+# Embedded Web console assets must match current source inputs and index.html refs.
+console_stamp_file="web/consoleassets/.console-source-sha256"
+if [[ ! -f "$console_stamp_file" ]]; then
+	echo "boundary contract violation: missing $console_stamp_file (run make console-build)" >&2
+	exit 1
+fi
+expected_console_sha="$(./scripts/compute-console-source-sha256.sh)"
+actual_console_sha="$(tr -d '[:space:]' < "$console_stamp_file")"
+if [[ "$expected_console_sha" != "$actual_console_sha" ]]; then
+	echo "boundary contract violation: embedded console assets are stale (expected $expected_console_sha, got $actual_console_sha; run make console-build)" >&2
+	exit 1
+fi
+while IFS= read -r asset_ref; do
+	[[ -n "$asset_ref" ]] || continue
+	if [[ ! -f "web/consoleassets/dist/${asset_ref#/}" ]]; then
+		echo "boundary contract violation: console index.html references missing asset $asset_ref" >&2
+		exit 1
+	fi
+done < <(grep -oE '/assets/[^"'"'"' ]+' web/consoleassets/dist/index.html | sort -u)
+
+# blocks/shell/biz root production files must stay language-neutral; Go-specific
+# validation/AST/closure/protocol rules live under biz/toolchain/golang/.
+shell_platform_go_hits="$(grep -nE 'go\.mod|go\.sum|"go/ast"|"go/parser"|shell/go-test-json/v1|"GOCACHE"|"GOMODCACHE"' $(find internal/modules/blocks/shell/biz -maxdepth 1 -name '*.go' ! -name '*_test.go' | sort) || true)"
+if [[ -n "$shell_platform_go_hits" ]]; then
+	echo "boundary contract violation: Go toolchain literals remain in language-neutral blocks/shell/biz root files:" >&2
+	echo "$shell_platform_go_hits" >&2
+	exit 1
+fi
 
 go run ./scripts/generate-runtime-value-ops.go -dir ./internal/pkg/workorchruntimecontract -output runtime_value_ops_generated.go -closure -check
 go run ./scripts/generate-runtime-value-ops.go -dir ./internal/pkg/workorchdefinitioncontract -output definition_value_ops_generated.go -closure -check

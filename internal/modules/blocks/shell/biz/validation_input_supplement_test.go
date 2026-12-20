@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,9 +43,9 @@ func TestValidationInputSupplementRequiresOriginalAndDeliveryBehavior(t *testing
 			writeNativeStructureSource(t, workspace, "fixture.go", fmt.Sprintf("package fixture\nfunc DeliveredValue(v int) int { return v+%d }\n", delta))
 			base := runtimecontract.RuntimeValidationCheckAttestationBinding{RequiredCheckRef: "check", NativeCheckRef: native, ObservationProtocolRef: shellGoBehaviorObservationProtocolRef}
 			refs := []string{"go.mod", "fixture.go", "fixture_test.go"}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "behavior", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000, TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs,
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "behavior", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000, TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}, ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{base}}
-			execute := func(req RuntimeCommandRequest) (RuntimeCommandResult, error) {
+			execute := func(req toolchain.CommandRequest) (toolchain.CommandResult, error) {
 				t.Helper()
 				if err := instrumentManagedValidationNativeChecks(&req); err != nil {
 					t.Fatal(err)
@@ -136,13 +137,13 @@ func TestMultiCheckProjectSupplementSelectionExecutionAndSecondRoundTermination(
 	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
 		t.Fatalf("missing multi-check binding: %+v", surfaces)
 	}
-	baseReq := RuntimeCommandRequest{
+	baseReq := toolchain.CommandRequest{
 		WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 		WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 		ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
 		Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000,
 		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-		validationProofBinding: surfaces[0].ProofRequirementBindings[0],
+		ValidationProofBinding: surfaces[0].ProofRequirementBindings[0],
 		ManagedValidation:      runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 	}
 	if err := resolveManagedValidationRecipe(&baseReq); err != nil {
@@ -204,7 +205,7 @@ func TestMultiCheckProjectSupplementSelectionExecutionAndSecondRoundTermination(
 	supReq.Args = append([]string(nil), recipe.Args...)
 	supReq.ValidationScopeTargetRefs = supRefs
 	supReq.ValidationCheckAttestations = supChecks
-	supReq.validationProofBinding = supSurfaces[0].ProofRequirementBindings[0]
+	supReq.ValidationProofBinding = supSurfaces[0].ProofRequirementBindings[0]
 	if err := resolveManagedValidationRecipe(&supReq); err != nil {
 		t.Fatal(err)
 	}

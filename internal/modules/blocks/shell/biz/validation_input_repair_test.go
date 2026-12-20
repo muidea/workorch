@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,7 +27,7 @@ func TestValidationInputCompileDiagnosticAttestsOnlyExactCaseDelta(t *testing.T)
 	if inspection := inspectShellNativeValidationChecks(workspace, refs, checks); inspection.Code != "" {
 		t.Fatalf("historical input must be structurally ready: %+v", inspection)
 	}
-	request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "input", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
+	request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "input", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
 		TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -58,9 +59,9 @@ func TestValidationInputRepairRefusesAmbiguityAndNonSymbolChanges(t *testing.T) 
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			input := "package checks\nconst workorchValue = 1\nfunc helper() int { return workOrchValue }\n"
-			request := RuntimeCommandRequest{ValidationScopeTargetRefs: []string{target}, ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "required", NativeCheckRef: native, SupplementalNativeCheckRef: shellSupplementCheckRef(native), ObservationProtocolRef: shellGoEntrypointObservationProtocolRef}}, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
-			record := shellGoTestJSONDiagnosticRecord{Action: "build-output", Output: target + ":3:28: undefined: workOrchValue\n"}
-			output := RuntimeCommandResult{WorkingDirectory: root, Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, validationSourcesUnchanged: true}
+			request := toolchain.CommandRequest{ValidationScopeTargetRefs: []string{target}, ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "required", NativeCheckRef: native, SupplementalNativeCheckRef: shellSupplementCheckRef(native), ObservationProtocolRef: shellGoEntrypointObservationProtocolRef}}, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
+			record := toolchain.GoTestJSONDiagnosticRecord{Action: "build-output", Output: target + ":3:28: undefined: workOrchValue\n"}
+			output := toolchain.CommandResult{WorkingDirectory: root, Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, ValidationSourcesUnchanged: true}
 			switch scenario {
 			case "ambiguous declaration":
 				input += "const WORKORCHVALUE = 2\n"
@@ -79,7 +80,7 @@ func TestValidationInputRepairRefusesAmbiguityAndNonSymbolChanges(t *testing.T) 
 			case "truncated":
 				output.OutputTruncated = true
 			case "input changed":
-				output.validationSourcesUnchanged = false
+				output.ValidationSourcesUnchanged = false
 			case "function declaration":
 				input = strings.ReplaceAll(input, "const workorchValue = 1", "func workorchValue() int { return 1 }")
 			case "assertion failure":
@@ -92,7 +93,7 @@ func TestValidationInputRepairRefusesAmbiguityAndNonSymbolChanges(t *testing.T) 
 				}
 			}
 			writeNativeStructureSource(t, root, target, input)
-			output.goTestJSONFacts = &shellGoTestJSONFacts{DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{record}}
+			output.GoTestJSONFacts = &toolchain.GoTestJSONFacts{DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{record}}
 			_, repair := shellValidationInputCompileFact(output, request, "go")
 			if (repair != nil) != (scenario == "exact") {
 				t.Fatalf("unsafe/absent repair: %+v", repair)
@@ -114,14 +115,14 @@ func TestValidationInputCompileDiagnosticSupportsMultiCheckSupplement(t *testing
 		{RequiredCheckRef: "workorch-cwi-check-1", NativeCheckRef: native, SupplementalNativeCheckRef: shellSupplementCheckRef(native), ObservationProtocolRef: shellGoConjunctiveEntrypointObservationProtocolRef},
 		{RequiredCheckRef: "workorch-obligation-check-1", NativeCheckRef: otherNative, ObservationProtocolRef: shellGoConjunctiveEntrypointObservationProtocolRef},
 	}
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		ValidationScopeTargetRefs:   []string{target, otherTarget},
 		ValidationCheckAttestations: checks,
 		ManagedValidation:           runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 	}
-	record := shellGoTestJSONDiagnosticRecord{Action: "build-output", Output: target + ":3:28: undefined: workOrchValue\n"}
-	output := RuntimeCommandResult{WorkingDirectory: root, Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, validationSourcesUnchanged: true,
-		goTestJSONFacts: &shellGoTestJSONFacts{DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{record}}}
+	record := toolchain.GoTestJSONDiagnosticRecord{Action: "build-output", Output: target + ":3:28: undefined: workOrchValue\n"}
+	output := toolchain.CommandResult{WorkingDirectory: root, Command: "go", Args: []string{"test", "-json", "./..."}, ExitCode: 1, ValidationSourcesUnchanged: true,
+		GoTestJSONFacts: &toolchain.GoTestJSONFacts{DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{record}}}
 	locations, repair := shellValidationInputCompileFact(output, request, "go")
 	if len(locations) != 1 || repair == nil || repair.RequiredCheckRef != checks[0].RequiredCheckRef || repair.TargetRef != target {
 		t.Fatalf("multi-check supplement input repair failed: locations=%+v repair=%+v", locations, repair)

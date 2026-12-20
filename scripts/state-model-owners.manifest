@@ -69,7 +69,7 @@ internal/modules/kernel/workspace/pkg/models/dod.go|DoD.LineageState|immutable_t
 internal/modules/kernel/workspace/pkg/models/goal.go|Goal.LineageState|immutable_trace|internal/modules/kernel/workspace|-
 internal/modules/kernel/workspace/pkg/models/workspace_deletion.go|WorkspaceDeletionPhase|owner_private_state|internal/modules/kernel/workspace|workspace.deletion
 internal/modules/application/workorchd/biz/appservice/readmodelports/run_snapshot_models.go|runSnapshotLoadMode|ephemeral_technical|internal/modules/application/workorchd|-
-internal/modules/application/workorchd/biz/appservice/readmodelports/workspace_snapshot_load_mode.go|workspaceSnapshotLoadMode|ephemeral_technical|internal/modules/application/workorchd|-
+internal/modules/application/workorchd/biz/appservice/readmodelports/workspace_snapshot.go|workspaceSnapshotLoadMode|ephemeral_technical|internal/modules/application/workorchd|-
 internal/modules/application/workorchd/biz/appservice/workspaceviewcore/types.go|projectionLifecycleState|owner_private_state|internal/modules/application/workorchd|workorchd.projection_lifecycle
 internal/modules/kernel/orchestrator/biz/runtime/candidate_admission.go|CandidateAdmissionDisposition|pure_disposition|internal/modules/kernel/orchestrator|-
 internal/modules/kernel/orchestrator/biz/runtime/dispatch_commit.go|CommitDisposition|pure_disposition|internal/modules/kernel/orchestrator|-

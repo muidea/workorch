@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
@@ -54,7 +56,7 @@ func (m *Biz) handleRuntimeValidationRawOutput(event magicevent.Event, result ma
 		(receipt.ObservedEffectScope != runtimecontract.RuntimeEffectEphemeralSession &&
 			!(receipt.Outcome == runtimecontract.RuntimeOperationOutcomeRejected && receipt.ObservedEffectScope == runtimecontract.RuntimeEffectUnknown)) ||
 		(receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted && receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected) ||
-		!shellProjectObservationProtocol(receipt.Evidence.Validation.ObservationProtocolRef) || receipt.Evidence.Validation.ExecutionConjunction == nil {
+		!golang.ProjectObservationProtocol(receipt.Evidence.Validation.ObservationProtocolRef) || receipt.Evidence.Validation.ExecutionConjunction == nil {
 		setCapabilityError(result, fmt.Errorf("%w: raw output requires exact persisted project validation receipt", common.ErrConflict))
 		return
 	}
@@ -105,7 +107,7 @@ func (m *Biz) handleRuntimeValidationRawOutput(event magicevent.Event, result ma
 		setCapabilityError(result, err)
 		return
 	}
-	record, chunk, readErr := store.ReadChunk(event.Context(), shellProjectRawScope{WorkspaceID: command.WorkspaceID, RunID: command.RunID, ExecutionKey: receipt.ExecutionKey, StageID: command.StageID, Stream: command.Stream}, identity.Storage.Reference, command.Offset)
+	record, chunk, readErr := store.ReadChunk(event.Context(), toolchain.RawScope{WorkspaceID: command.WorkspaceID, RunID: command.RunID, ExecutionKey: receipt.ExecutionKey, StageID: command.StageID, Stream: command.Stream}, identity.Storage.Reference, command.Offset)
 	closeErr := store.Close()
 	if readErr != nil {
 		setCapabilityError(result, readErr)
@@ -117,7 +119,7 @@ func (m *Biz) handleRuntimeValidationRawOutput(event magicevent.Event, result ma
 	}
 	expected := identity.Clone()
 	expected.Storage = nil
-	if shellProjectOutputIdentity(record.Output) != expected {
+	if toolchain.ProjectOutputIdentity(record.Output) != expected {
 		setCapabilityError(result, fmt.Errorf("%w: saved raw output does not match original receipt", common.ErrConflict))
 		return
 	}

@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"reflect"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestProjectFailureDiagnosticAdapterIsExplicitAndPreservesOldMappings(t *tes
 			t.Fatal("v7 changed required all-of proof")
 		}
 	}
-	request := RuntimeCommandRequest{ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, ValidationCheckAttestations: checks}
+	request := toolchain.CommandRequest{ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, ValidationCheckAttestations: checks}
 	if selected, err := shellProjectRequestSelected(request); err != nil || !selected {
 		t.Fatal("v7 exact recipe rejected", err)
 	}
@@ -73,11 +74,11 @@ func TestProjectFailureDiagnosticRealOwnerNeverCreditsFailedProject(t *testing.T
 				writeNativeStructureSource(t, root, ref, body)
 				refs = append(refs, ref)
 			}
-			request := RuntimeCommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal, ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
+			request := toolchain.CommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal, ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 				t.Fatal(err)
 			}
-			scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "diagnostic/exact"}
+			scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "diagnostic/exact"}
 			result, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, scope)
 			if err == nil || result.Conjunction == nil || result.Conjunction.Complete || result.Result.Evidence.Quality == common.EvidenceQualityValid || (result.Result.ExitCode == 0 && scenario != "skip") || result.Conjunction.Validate() != nil {
 				t.Fatalf("failed project was credited: err=%v result=%+v", err, result)

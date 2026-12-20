@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func projectClosureFixture(t *testing.T, extraFiles map[string]string, cwiBodyFunc func(checkName string) string) (RuntimeCommandRequest, runtimecontract.RuntimeOperationExecutionContext, string, string) {
+func projectClosureFixture(t *testing.T, extraFiles map[string]string, cwiBodyFunc func(checkName string) string) (toolchain.CommandRequest, runtimecontract.RuntimeOperationExecutionContext, string, string) {
 	t.Helper()
 	root, internal := t.TempDir(), t.TempDir()
 	recipe := isolatedInputRecipe()
@@ -44,7 +45,7 @@ func projectClosureFixture(t *testing.T, extraFiles map[string]string, cwiBodyFu
 		refs = append(refs, ref)
 	}
 	slices.Sort(refs)
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceID:                   "ws",
 		RunID:                         "run",
 		StepID:                        "dispatch/op",
@@ -85,9 +86,9 @@ func projectClosureFixture(t *testing.T, extraFiles map[string]string, cwiBodyFu
 	return request, execution, root, target
 }
 
-func copiedTargetSet(result RuntimeCommandResult) map[string]bool {
-	out := make(map[string]bool, len(result.validationCopiedInputs))
-	for _, in := range result.validationCopiedInputs {
+func copiedTargetSet(result toolchain.CommandResult) map[string]bool {
+	out := make(map[string]bool, len(result.ValidationCopiedInputs))
+	for _, in := range result.ValidationCopiedInputs {
 		out[in.TargetRef] = true
 	}
 	return out
@@ -117,11 +118,11 @@ func TestProjectPackageClosureNarrowsSandboxAndHonestOwnerRevisionSet(t *testing
 		t.Fatalf("Stage 1 = %+v, want only 1 closure test executed under ./pkg/...", completed.Conjunction.Stages[1])
 	}
 
-	reqForDeps := RuntimeCommandRequest{
+	reqForDeps := toolchain.CommandRequest{
 		WorkspaceID:       request.WorkspaceID,
 		ManagedValidation: request.ManagedValidation,
 	}
-	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.validationCopiedInputs)
+	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.ValidationCopiedInputs)
 	if err != nil {
 		t.Fatalf("shellValidationOwnerDependencies: %v", err)
 	}
@@ -239,11 +240,11 @@ func TestShellProjectPackageClosureExcludesUnreferencedRootNonGoFiles(t *testing
 			t.Fatalf("unreferenced file %q must not appear in package_closure OwnerRevisionSet, got %v", excluded, copied)
 		}
 	}
-	reqForDeps := RuntimeCommandRequest{
+	reqForDeps := toolchain.CommandRequest{
 		WorkspaceID:       request.WorkspaceID,
 		ManagedValidation: request.ManagedValidation,
 	}
-	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.validationCopiedInputs)
+	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.ValidationCopiedInputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		slices.Contains(reviewedTargets, "pkg/b/b.go") {
 		t.Fatalf("pure Go package_closure InputReview.Files unexpected: %v", reviewedTargets)
 	}
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		WorkspaceID:                   "ws",
 		RunID:                         "run",
 		StepID:                        "dispatch/op",
@@ -335,7 +336,7 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		TargetRefs:                    []string{target},
 		ValidationScopeTargetRefs:     refs,
 		ValidationCheckAttestations:   checks,
-		validationProofBinding:        binding,
+		ValidationProofBinding:        binding,
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{
 			RuntimeManaged: true,
 			Kind:           runtimecontract.RuntimeBlockKindManagedValidationSession,
@@ -383,11 +384,11 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		t.Fatalf("expected attributed failure target pkg/a/a.go in diagnostic TargetRefs, got %v", diag.TargetRefs)
 	}
 
-	reqForDeps := RuntimeCommandRequest{
+	reqForDeps := toolchain.CommandRequest{
 		WorkspaceID:       request.WorkspaceID,
 		ManagedValidation: request.ManagedValidation,
 	}
-	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.validationCopiedInputs)
+	ownerSet, err := shellValidationOwnerDependencies("definition", reqForDeps, completed.Result.ValidationCopiedInputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,23 +421,23 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		writeNativeStructureSource(t, sandboxCopy, ref, string(srcBytes))
 	}
 	reqCheck := request
-	reqCheck.validationProjectClosure = &shellProjectValidationClosure{IsolatedPackage: path.Dir(target)}
-	reqCheck.validationCopiedInputs = append([]shellValidationCopiedInput(nil), completed.Result.validationCopiedInputs...)
+	reqCheck.ValidationProjectClosure = &toolchain.ClosureSpec{IsolatedPackage: path.Dir(target)}
+	reqCheck.ValidationCopiedInputs = append([]toolchain.CopiedInput(nil), completed.Result.ValidationCopiedInputs...)
 	if !shellProjectDiagnosticInputCurrent(sandboxCopy, reqCheck) {
 		t.Fatal("expected shellProjectDiagnosticInputCurrent to match intact closure sandbox even after root README/config edit")
 	}
 
 	// Negative fail-closed checks for shellProjectDiagnosticInputCurrent:
 	// 1) Missing mandatory go.mod or isolated check file must fail closed.
-	withoutGoMod := slices.DeleteFunc(slices.Clone(reqCheck.validationCopiedInputs), func(in shellValidationCopiedInput) bool { return in.TargetRef == "go.mod" })
+	withoutGoMod := slices.DeleteFunc(slices.Clone(reqCheck.ValidationCopiedInputs), func(in toolchain.CopiedInput) bool { return in.TargetRef == "go.mod" })
 	reqNoGoMod := reqCheck
-	reqNoGoMod.validationCopiedInputs = withoutGoMod
+	reqNoGoMod.ValidationCopiedInputs = withoutGoMod
 	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoGoMod) {
 		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when go.mod is omitted")
 	}
-	withoutTarget := slices.DeleteFunc(slices.Clone(reqCheck.validationCopiedInputs), func(in shellValidationCopiedInput) bool { return in.TargetRef == target })
+	withoutTarget := slices.DeleteFunc(slices.Clone(reqCheck.ValidationCopiedInputs), func(in toolchain.CopiedInput) bool { return in.TargetRef == target })
 	reqNoTarget := reqCheck
-	reqNoTarget.validationCopiedInputs = withoutTarget
+	reqNoTarget.ValidationCopiedInputs = withoutTarget
 	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoTarget) {
 		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when isolated check file is omitted")
 	}
@@ -526,13 +527,13 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 				t.Fatalf("README.md in InputReview.Files = %v, want %v (reviewed=%v)", slices.Contains(reviewed, "README.md"), wantDocInReview, reviewed)
 			}
 
-			request := RuntimeCommandRequest{
+			request := toolchain.CommandRequest{
 				WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
 				WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 				ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
 				Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 120000,
 				TargetRefs: []string{target}, ValidationScopeTargetRefs: refs,
-				ValidationCheckAttestations: checks, validationProofBinding: binding,
+				ValidationCheckAttestations: checks, ValidationProofBinding: binding,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 			}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -558,7 +559,7 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 			if copied["pkg/b/b.go"] != wantPkgBInCopied {
 				t.Fatalf("pkg/b/b.go copied = %v, want %v", copied["pkg/b/b.go"], wantPkgBInCopied)
 			}
-			ownerSet, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.validationCopiedInputs)
+			ownerSet, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.ValidationCopiedInputs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -660,7 +661,7 @@ func TestProjectGoModuleClosureExcludesUnreferencedRootNonGoFilesDespiteDelivera
 				t.Fatalf("go_module_closure leaked unrelated validation harness %q", ref)
 			}
 		}
-		ownerSet, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.validationCopiedInputs)
+		ownerSet, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.ValidationCopiedInputs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -670,7 +671,7 @@ func TestProjectGoModuleClosureExcludesUnreferencedRootNonGoFilesDespiteDelivera
 		if err != nil || missing {
 			t.Fatalf("observe after doc edit: missing=%v err=%v", missing, err)
 		}
-		afterEdit, err := shellValidationOwnerDependencies("definition", RuntimeCommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observed)
+		afterEdit, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observed)
 		if err != nil || afterEdit.SetHash != ownerSet.SetHash {
 			t.Fatalf("doc edit invalidated go_module_closure OwnerRevisionSet: err=%v before=%s after=%s", err, ownerSet.SetHash, afterEdit.SetHash)
 		}

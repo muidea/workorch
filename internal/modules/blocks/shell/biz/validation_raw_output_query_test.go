@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -57,7 +58,7 @@ func testValidationRawOutputQueryScopeAndBytes(t *testing.T, native bool) {
 		if code != "" {
 			t.Fatal(code)
 		}
-		request.validationProofBinding = binding
+		request.ValidationProofBinding = binding
 	}
 	produced, err := NewRuntimeAdapter().executeShellProjectConjunction(ctx, request, execution)
 	if err != nil || produced.Conjunction == nil || !produced.Conjunction.Complete {
@@ -119,7 +120,7 @@ func testValidationRawOutputQueryScopeAndBytes(t *testing.T, native bool) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	var streams []shellProjectStageRawReferences
+	var streams []toolchain.ProjectStageRawReferences
 	for _, refs := range produced.Raw {
 		streams = append(streams, refs)
 		streams = append(streams, refs.Native...)
@@ -130,7 +131,7 @@ func testValidationRawOutputQueryScopeAndBytes(t *testing.T, native bool) {
 	for _, refs := range streams {
 		for stream, ref := range map[string]string{"stdout": refs.Stdout, "stderr": refs.Stderr} {
 			command.StageID, command.Stream = refs.StageID, stream
-			raw, err := store.Read(ctx, shellProjectRawScope{WorkspaceID: command.WorkspaceID, RunID: command.RunID, ExecutionKey: command.ExecutionKey, StageID: command.StageID, Stream: command.Stream}, ref)
+			raw, err := store.Read(ctx, toolchain.RawScope{WorkspaceID: command.WorkspaceID, RunID: command.RunID, ExecutionKey: command.ExecutionKey, StageID: command.StageID, Stream: command.Stream}, ref)
 			if err != nil {
 				t.Fatal(err)
 			}

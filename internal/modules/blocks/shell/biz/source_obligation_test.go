@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,7 @@ func TestShellSourceObligationActualOwnerExecutionRequiresBoth(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(workspace, "fixture.go"), []byte("package fixture\nfunc compute(v int) int { return v+7 }\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: recipe.ID, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: recipe.TimeoutMillis,
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: recipe.ID, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: recipe.TimeoutMillis,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}, TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: []string{"fixture.go", "fixture_test.go", "go.mod"}, ValidationCheckAttestations: attestations}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 				t.Fatal(err)

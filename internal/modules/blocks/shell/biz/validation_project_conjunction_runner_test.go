@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,7 +69,7 @@ func TestProjectConjunctionOwnerRunnerKeepsProjectAndCWIAllOf(t *testing.T) {
 				writeNativeStructureSource(t, root, ref, content)
 				refs = append(refs, ref)
 			}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: root, ValidationRecipeID: recipe.ID, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: root, ValidationRecipeID: recipe.ID, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 				t.Fatal(err)
 			}
@@ -129,8 +130,8 @@ func TestProjectConjunctionOwnerRunnerKeepsProjectAndCWIAllOf(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, stage := range fact.Stages {
-				for stream, raw := range map[string]shellProjectRawFact{"stdout": stage.Stdout, "stderr": stage.Stderr} {
-					scope := shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "private-runner/original", StageID: stage.ID, Stream: stream}
+				for stream, raw := range map[string]toolchain.RawFact{"stdout": stage.Stdout, "stderr": stage.Stderr} {
+					scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "private-runner/original", StageID: stage.ID, Stream: stream}
 					ref, err := store.Store(context.Background(), scope, raw)
 					if err != nil {
 						t.Fatal(err)
@@ -165,13 +166,13 @@ func TestProjectConjunctionOwnerRunnerRejectsUnboundedContextBeforePreparation(t
 		if duration != 0 {
 			ctx, cancel = context.WithTimeout(ctx, duration)
 		}
-		result, fact, err := runShellProjectConjunction(ctx, t.TempDir(), nil, RuntimeCommandRequest{})
+		result, fact, err := runShellProjectConjunction(ctx, t.TempDir(), nil, toolchain.CommandRequest{})
 		cancel()
 		if err == nil || fact.Complete || len(fact.Stages) != 0 || result.FailureCode != "validation_project_deadline_invalid" {
 			t.Fatal("无效 operation deadline 仍进入准备或实际进程执行")
 		}
 	}
-	for _, request := range []RuntimeCommandRequest{{TimeoutMillis: -1}, {TimeoutMillis: 999}, {TimeoutMillis: MaxCommandTimeout.Milliseconds() + 1}, {TimeoutMillis: 1000}} {
+	for _, request := range []toolchain.CommandRequest{{TimeoutMillis: -1}, {TimeoutMillis: 999}, {TimeoutMillis: MaxCommandTimeout.Milliseconds() + 1}, {TimeoutMillis: 1000}} {
 		ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
 		result, fact, err := runShellProjectConjunction(ctx, t.TempDir(), nil, request)
 		cancel()

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	magicevent "github.com/muidea/magicCommon/event"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	shellevents "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -86,7 +87,7 @@ func validateShellProspectiveValidationRecipeIdentities(request runtimecontract.
 	if !found {
 		return fmt.Errorf("%w: prospective Shell validation surface %q has no exact owner-confirmed recipe", common.ErrConflict, constraint.ValidationRecipeID)
 	}
-	if schemaHash := shellValidationRecipeSchemaHash(recipe); schemaHash != constraint.InputSchemaHash {
+	if schemaHash := golang.ValidationRecipeSchemaHash(recipe); schemaHash != constraint.InputSchemaHash {
 		return fmt.Errorf("%w: prospective Shell validation surface %q recipe identity drift", common.ErrConflict, constraint.ValidationRecipeID)
 	}
 	if !runtimecontract.RuntimeProspectiveTargetsSatisfyConstraint(
@@ -112,7 +113,7 @@ func shellProspectiveSelectableValidationRecipeRefs(request runtimecontract.Runt
 		Revision:   request.ProspectiveWorkspaceManifestDelta.BaseWorkspaceManifestRevision,
 		TargetRefs: shellProspectiveBaseTargetRefs(request.ProspectiveWorkspaceManifestDelta),
 	})
-	applicable := runtimeValidationRecipesApplicableToManifest(
+	applicable := golang.RuntimeValidationRecipesApplicableToManifest(
 		resolved,
 		request.ProspectiveWorkspaceManifestDelta.ResultingTargetRefs,
 	)

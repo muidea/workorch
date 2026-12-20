@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"strings"
 	"testing"
 
@@ -73,19 +75,19 @@ func TestShellStage3ProtectedInputContractViolationsAcrossProtocols(t *testing.T
 				if binding.InputReview == nil {
 					t.Fatal("input review missing")
 				}
-				request := RuntimeCommandRequest{
+				request := toolchain.CommandRequest{
 					WorkspaceID: "ws-topology", RunID: "run-topology", StepID: "dispatch/op",
 					WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
 					ValidationRecipeID: recipe.ID, ValidationRecipes: []rc.RuntimeValidationRecipe{recipe},
 					Command: recipe.Command, Args: append([]string(nil), recipe.Args...), TimeoutMillis: recipe.TimeoutMillis,
 					TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
-					validationProofBinding: binding,
+					ValidationProofBinding: binding,
 					ManagedValidation:      rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession},
 				}
 				if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 					t.Fatal(err)
 				}
-				execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+				execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 					WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-source-changed-" + adapter,
 				})
 				if err == nil {
@@ -155,7 +157,7 @@ func %s(t *testing.T) {
 }
 `, nativeRef)
 		})
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-skip",
 		})
 		if err == nil {
@@ -188,7 +190,7 @@ func TestDeliverableSkipped(t *testing.T) { t.Skip("skipped deliverable") }
 		request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, badFiles, "", func(nativeRef string) string {
 			return fmt.Sprintf("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\nfunc %s(t *testing.T){if delivery.Value()!=4{t.Fatal(\"wrong\")}}\n", nativeRef)
 		})
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage1-deliverable-skip",
 		})
 		if err == nil {
@@ -228,16 +230,16 @@ func %s(t *testing.T) {
 	_ = os.WriteFile("template.txt", []byte("dirty"), 0o600)
 }
 `, checks[0].NativeCheckRef))
-	request := RuntimeCommandRequest{
+	request := toolchain.CommandRequest{
 		Command:                       "go",
 		Args:                          []string{"test", "-v", "./..."},
 		WorkspaceDeliverableDirectory: dir,
 		ValidationCheckAttestations:   checks,
 		ManagedValidation:             rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession},
 	}
-	baseStage := shellProjectStageFact{
+	baseStage := golang.ProjectStageFact{
 		ID: "reviewed-cwi-behavior", ExitCode: 0, Started: true,
-		Stdout: shellProjectRawFact{Complete: true}, Stderr: shellProjectRawFact{Complete: true},
+		Stdout: toolchain.RawFact{Complete: true}, Stderr: toolchain.RawFact{Complete: true},
 		FailureCode:        "validation_project_source_changed",
 		ChangedSourcePaths: []string{"added:bin/ai-proxy"},
 	}
@@ -278,9 +280,9 @@ func %s(t *testing.T) {
 	Exit(0)
 }
 `, checks[0].NativeCheckRef))
-	exitStage := shellProjectStageFact{
+	exitStage := golang.ProjectStageFact{
 		ID: "reviewed-cwi-behavior", ExitCode: 0, Started: true,
-		Stdout: shellProjectRawFact{Complete: true}, Stderr: shellProjectRawFact{Complete: true},
+		Stdout: toolchain.RawFact{Complete: true}, Stderr: toolchain.RawFact{Complete: true},
 		FailureCode: "validation_project_test_empty",
 	}
 	exitReq := request
@@ -303,54 +305,54 @@ func %s(t *testing.T) {
 	}
 
 	// Clean non-contract-violation and host/infra/truncation/timeout/sourceErr conditions must remain nil (fail-closed).
-	for name, mutate := range map[string]func(*shellProjectStageFact){
-		"timed_out":         func(s *shellProjectStageFact) { s.TimedOut = true },
-		"stdout_incomplete": func(s *shellProjectStageFact) { s.Stdout.Complete = false },
-		"stderr_incomplete": func(s *shellProjectStageFact) { s.Stderr.Complete = false },
-		"cleanup_failed":    func(s *shellProjectStageFact) { s.CleanupFailed = true },
-		"pure_known_failure": func(s *shellProjectStageFact) {
+	for name, mutate := range map[string]func(*golang.ProjectStageFact){
+		"timed_out":         func(s *golang.ProjectStageFact) { s.TimedOut = true },
+		"stdout_incomplete": func(s *golang.ProjectStageFact) { s.Stdout.Complete = false },
+		"stderr_incomplete": func(s *golang.ProjectStageFact) { s.Stderr.Complete = false },
+		"cleanup_failed":    func(s *golang.ProjectStageFact) { s.CleanupFailed = true },
+		"pure_known_failure": func(s *golang.ProjectStageFact) {
 			s.KnownFailure = true
 			s.ExitCode = 1
 			s.FailureCode = "validation_project_stage_failed"
 			s.ChangedSourcePaths = nil
 		},
-		"known_failure_parent_invalid": func(s *shellProjectStageFact) {
+		"known_failure_parent_invalid": func(s *golang.ProjectStageFact) {
 			s.KnownFailure = true
 			s.ExitCode = 1
 			s.FailureCode = "validation_project_stage_failed"
 			s.NativeSourceFailure = "validation_native_source_parent_invalid"
 			s.ChangedSourcePaths = nil
 		},
-		"known_failure_peer_invalid": func(s *shellProjectStageFact) {
+		"known_failure_peer_invalid": func(s *golang.ProjectStageFact) {
 			s.KnownFailure = true
 			s.ExitCode = 1
 			s.FailureCode = "validation_project_stage_failed"
 			s.NativeSourceFailure = "validation_native_source_peer_invalid"
 			s.ChangedSourcePaths = nil
 		},
-		"known_failure_raw_capacity": func(s *shellProjectStageFact) {
+		"known_failure_raw_capacity": func(s *golang.ProjectStageFact) {
 			s.KnownFailure = true
 			s.ExitCode = 1
 			s.FailureCode = "validation_project_stage_failed"
 			s.NativeSourceFailure = "validation_native_source_raw_capacity_exceeded"
 			s.ChangedSourcePaths = nil
 		},
-		"known_failure_exec_child_timeout": func(s *shellProjectStageFact) {
+		"known_failure_exec_child_timeout": func(s *golang.ProjectStageFact) {
 			s.KnownFailure = true
 			s.ExitCode = 1
 			s.FailureCode = "validation_project_stage_failed"
 			s.NativeSourceFailure = "validation_native_source_execution_incomplete"
 			s.ChangedSourcePaths = nil
-			s.NativeExecutions = []shellNativeExecutionFact{{
+			s.NativeExecutions = []golang.NativeExecutionFact{{
 				Identity: rc.RuntimeValidationNativeExecution{TimedOut: true},
-				Stdout:   shellProjectRawFact{Complete: true},
-				Stderr:   shellProjectRawFact{Complete: true},
+				Stdout:   toolchain.RawFact{Complete: true},
+				Stderr:   toolchain.RawFact{Complete: true},
 			}}
 		},
-		"empty_diff":                func(s *shellProjectStageFact) { s.ChangedSourcePaths = nil },
-		"infra_capacity":            func(s *shellProjectStageFact) { s.FailureCode = "validation_native_source_raw_capacity_exceeded" },
-		"timeout_code":              func(s *shellProjectStageFact) { s.FailureCode = "validation_project_timeout" },
-		"execution_sources_changed": func(s *shellProjectStageFact) { s.FailureCode = "validation_execution_sources_changed" },
+		"empty_diff":                func(s *golang.ProjectStageFact) { s.ChangedSourcePaths = nil },
+		"infra_capacity":            func(s *golang.ProjectStageFact) { s.FailureCode = "validation_native_source_raw_capacity_exceeded" },
+		"timeout_code":              func(s *golang.ProjectStageFact) { s.FailureCode = "validation_project_timeout" },
+		"execution_sources_changed": func(s *golang.ProjectStageFact) { s.FailureCode = "validation_execution_sources_changed" },
 	} {
 		s := baseStage
 		mutate(&s)
@@ -410,7 +412,7 @@ func %s(t *testing.T) {
 }
 `, nativeRef)
 		})
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-known-failure-native-identity",
 		})
 		if err == nil {
@@ -480,7 +482,7 @@ func %s(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", tc.bodyFn)
-				execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+				execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 					WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-known-" + tc.name,
 				})
 				if err == nil {
@@ -519,7 +521,7 @@ func %s(t *testing.T) {
 }
 `, nativeRef)
 		})
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
 			WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage3-native-identity-overflow-fail-closed",
 		})
 		if err == nil {
@@ -533,25 +535,25 @@ func %s(t *testing.T) {
 	})
 
 	t.Run("attachShellValidationCheckFailures_keeps_FailureDetailsTruncated_and_tracks_assertionDetailsTruncated", func(t *testing.T) {
-		cleanOut := RuntimeCommandResult{
+		cleanOut := toolchain.CommandResult{
 			ValidationObservation: &rc.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
-			goTestJSONFacts: &shellGoTestJSONFacts{
-				NativeSourceIssue: &shellFailureDetailIssue{code: "validation_native_source_identity_invalid", reason: "identity invalid"},
+			GoTestJSONFacts: &toolchain.GoTestJSONFacts{
+				NativeSourceIssue: &toolchain.FailureDetailIssue{Code: "validation_native_source_identity_invalid", Reason: "identity invalid"},
 				CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
 			},
 		}
-		attachShellValidationCheckFailures(&cleanOut, RuntimeCommandRequest{})
-		if !cleanOut.ValidationObservation.FailureDetailsTruncated || cleanOut.assertionDetailsTruncated {
+		attachShellValidationCheckFailures(&cleanOut, toolchain.CommandRequest{})
+		if !cleanOut.ValidationObservation.FailureDetailsTruncated || cleanOut.AssertionDetailsTruncated {
 			t.Fatalf("expected FailureDetailsTruncated=true and assertionDetailsTruncated=false without assertion overflow, got obs=%v assert=%v",
-				cleanOut.ValidationObservation.FailureDetailsTruncated, cleanOut.assertionDetailsTruncated)
+				cleanOut.ValidationObservation.FailureDetailsTruncated, cleanOut.AssertionDetailsTruncated)
 		}
 
-		overflowOut := RuntimeCommandResult{
+		overflowOut := toolchain.CommandResult{
 			ValidationObservation: &rc.RuntimeValidationObservation{FailedChecks: []string{"TestCheckA"}},
-			goTestJSONFacts: &shellGoTestJSONFacts{
-				NativeSourceIssue: &shellFailureDetailIssue{code: "validation_native_source_identity_invalid", reason: "identity invalid"},
+			GoTestJSONFacts: &toolchain.GoTestJSONFacts{
+				NativeSourceIssue: &toolchain.FailureDetailIssue{Code: "validation_native_source_identity_invalid", Reason: "identity invalid"},
 				CaseOutcomes:      map[string]string{"workorch_validation/checkpkg\x00TestCheckA": "fail"},
-				DiagnosticRecords: []shellGoTestJSONDiagnosticRecord{{
+				DiagnosticRecords: []toolchain.GoTestJSONDiagnosticRecord{{
 					Package: "workorch_validation/checkpkg",
 					Test:    "TestCheckA",
 					Action:  "output",
@@ -559,10 +561,10 @@ func %s(t *testing.T) {
 				}},
 			},
 		}
-		attachShellValidationCheckFailures(&overflowOut, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"workorch_validation/checkpkg/input_test.go"}})
-		if !overflowOut.ValidationObservation.FailureDetailsTruncated || !overflowOut.assertionDetailsTruncated {
+		attachShellValidationCheckFailures(&overflowOut, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"workorch_validation/checkpkg/input_test.go"}})
+		if !overflowOut.ValidationObservation.FailureDetailsTruncated || !overflowOut.AssertionDetailsTruncated {
 			t.Fatalf("expected both FailureDetailsTruncated=true and assertionDetailsTruncated=true on overflow, got obs=%v assert=%v",
-				overflowOut.ValidationObservation.FailureDetailsTruncated, overflowOut.assertionDetailsTruncated)
+				overflowOut.ValidationObservation.FailureDetailsTruncated, overflowOut.AssertionDetailsTruncated)
 		}
 	})
 }

@@ -7,19 +7,12 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// 仅记录 Shell 在复制 scratch 时实际读取的文件，不代表子进程的全部读取。
-type shellValidationCopiedInput struct {
-	TargetRef   string
-	ContentHash string
-	Size        int64
-	Mode        uint32
-}
-
-func shellValidationOwnerDependencies(definition string, request RuntimeCommandRequest, inputs []shellValidationCopiedInput) (runtimecontract.RuntimeOwnerRevisionSet, error) {
-	if definition == "" || definition != strings.TrimSpace(definition) || request.WorkspaceID == "" || string(request.WorkspaceID) != strings.TrimSpace(string(request.WorkspaceID)) || !shellInputHasManagedValidation(request) || inputs == nil {
+func shellValidationOwnerDependencies(definition string, request toolchain.CommandRequest, inputs []toolchain.CopiedInput) (runtimecontract.RuntimeOwnerRevisionSet, error) {
+	if definition == "" || definition != strings.TrimSpace(definition) || request.WorkspaceID == "" || string(request.WorkspaceID) != strings.TrimSpace(string(request.WorkspaceID)) || !toolchain.InputHasManagedValidation(request) || inputs == nil {
 		return runtimecontract.RuntimeOwnerRevisionSet{}, fmt.Errorf("Shell validation dependencies require exact definition, workspace and managed execution")
 	}
 	set := runtimecontract.RuntimeOwnerRevisionSet{DefinitionRevision: definition}
@@ -29,7 +22,7 @@ func shellValidationOwnerDependencies(definition string, request RuntimeCommandR
 		}
 		preimage := struct {
 			WorkspaceID         string
-			Input               shellValidationCopiedInput
+			Input               toolchain.CopiedInput
 			CopyProtocol        string
 			ExcludedDirectories []string
 			MaxFiles            int

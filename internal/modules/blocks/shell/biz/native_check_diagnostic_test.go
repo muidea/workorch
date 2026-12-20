@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestNativeCheckDiagnosticBoundsTargetsWithoutExportingSource(t *testing.T) 
 	for index := 0; index <= runtimecontract.RuntimeFailureTargetObservationMaxTargetRefs; index++ {
 		refs = append(refs, fmt.Sprintf("checks/check-%02d_test.go", index))
 	}
-	diagnostic := shellNativeCheckReadinessDiagnostic(shellNativeCheckInspection{Code: "native_check_ambiguous", CheckRef: "TestWorkOrchCWI_A", TargetRefs: refs}, requirement, runtimecontract.WorkspaceManifest{Revision: "tree"}, "catalog", "checks/new_test.go")
+	diagnostic := shellNativeCheckReadinessDiagnostic(toolchain.NativeCheckInspection{Code: "native_check_ambiguous", CheckRef: "TestWorkOrchCWI_A", TargetRefs: refs}, requirement, runtimecontract.WorkspaceManifest{Revision: "tree"}, "catalog", "checks/new_test.go")
 	if err := diagnostic.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestNativeCheckAcceptsNamedSubtestAndTestingTBHelperAndRejectsNonAssertingN
 	check := attestations[0].NativeCheckRef
 	pkg := shellProjectNativePackage(check)
 	targetRef := pkg + "/input_test.go"
-	runCheck := func(t *testing.T, source string) shellNativeCheckInspection {
+	runCheck := func(t *testing.T, source string) toolchain.NativeCheckInspection {
 		t.Helper()
 		return inspectShellNativeValidationSources([]string{targetRef}, attestations, func(ref string) ([]byte, error) {
 			if ref != targetRef {

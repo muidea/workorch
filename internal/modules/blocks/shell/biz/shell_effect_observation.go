@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,100 +13,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// shellWorkspaceFileRevisions is an owner-local, bounded observation of the
-// authority-relevant workspace tree plus .git control state and symlink
-// identity. Generated directories excluded by the File-owner manifest are not
-// authority targets. Shell may not silently mutate repository metadata, and
-// managed validation uses this view to prove that its owner-isolated execution
-// did not escape back into the authoritative workspace.
 func shellWorkspaceFileRevisions(deliverableDirectory string, required bool) (map[string]string, error) {
-	if !required {
-		return nil, nil
-	}
-	root, err := filepath.Abs(strings.TrimSpace(deliverableDirectory))
-	if err != nil || root == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	values := map[string]string{}
-	var count int
-	var totalBytes int64
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == root {
-			return nil
-		}
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil || rel == "." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return common.ErrInvalidArgument
-		}
-		if entry.IsDir() {
-			if shellWorkspaceObservationPathExcluded(filepath.ToSlash(rel)) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			target, linkErr := os.Readlink(path)
-			if linkErr != nil {
-				return linkErr
-			}
-			hash := sha256.Sum256([]byte("symlink\x00" + target))
-			values[filepath.ToSlash(rel)] = "symlink:" + hex.EncodeToString(hash[:])
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("workspace observation cannot safely address special entry %q", filepath.ToSlash(rel))
-		}
-		info, infoErr := entry.Info()
-		if infoErr != nil {
-			return infoErr
-		}
-		count++
-		totalBytes += info.Size()
-		if count > maxObservedWorkspaceFiles || totalBytes > maxObservedWorkspaceBytes {
-			return fmt.Errorf("workspace observation exceeds bounded file or byte limit")
-		}
-		input, openErr := os.Open(path)
-		if openErr != nil {
-			return openErr
-		}
-		hash := sha256.New()
-		_, _ = fmt.Fprintf(hash, "mode=%o\x00", info.Mode().Perm())
-		_, readErr := io.Copy(hash, input)
-		closeErr := input.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		values[filepath.ToSlash(rel)] = hex.EncodeToString(hash.Sum(nil))
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return values, nil
+	return toolchain.WorkspaceFileRevisions(deliverableDirectory, required)
 }
 
-// shellWorkspaceObservationPathExcluded mirrors the File-owner manifest's
-// non-authoritative generated-directory exclusions. The Shell snapshot still
-// includes .git control state: arbitrary shell/command must not hide a Git
-// metadata mutation behind a declared deliverable target.
 func shellWorkspaceObservationPathExcluded(ref string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(ref), "/") {
-		switch part {
-		case "node_modules", "vendor", "dist", "build", ".workorch-data", ".workorch-workspaces":
-			return true
-		}
-	}
-	return false
+	return toolchain.WorkspaceObservationPathExcluded(ref)
 }
 
 // validateShellWorkspaceSymlinkScope rejects links that resolve outside the
@@ -139,7 +55,7 @@ func validateShellWorkspaceSymlinkScope(deliverableDirectory string) error {
 	})
 }
 
-func shellWorkspaceTargetRevisions(deliverableDirectory string, request RuntimeCommandRequest) map[string]string {
+func shellWorkspaceTargetRevisions(deliverableDirectory string, request toolchain.CommandRequest) map[string]string {
 	if !request.StateChanging {
 		return nil
 	}
@@ -171,7 +87,7 @@ func shellWorkspaceTargetRevisions(deliverableDirectory string, request RuntimeC
 	return ret
 }
 
-func shellWorkspaceTargetChanges(before map[string]string, after map[string]string) []RuntimeWorkspaceTargetChange {
+func shellWorkspaceTargetChanges(before map[string]string, after map[string]string) []toolchain.WorkspaceTargetChange {
 	seen := make(map[string]struct{}, len(before)+len(after))
 	for ref := range before {
 		seen[ref] = struct{}{}
@@ -184,7 +100,7 @@ func shellWorkspaceTargetChanges(before map[string]string, after map[string]stri
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	ret := make([]RuntimeWorkspaceTargetChange, 0, len(refs))
+	ret := make([]toolchain.WorkspaceTargetChange, 0, len(refs))
 	for _, ref := range refs {
 		beforeRevision, afterRevision := before[ref], after[ref]
 		if beforeRevision == "" {
@@ -193,12 +109,12 @@ func shellWorkspaceTargetChanges(before map[string]string, after map[string]stri
 		if afterRevision == "" {
 			afterRevision = "missing"
 		}
-		ret = append(ret, RuntimeWorkspaceTargetChange{TargetRef: ref, BeforeRevision: beforeRevision, AfterRevision: afterRevision})
+		ret = append(ret, toolchain.WorkspaceTargetChange{TargetRef: ref, BeforeRevision: beforeRevision, AfterRevision: afterRevision})
 	}
 	return ret
 }
 
-func shellWorkspaceTargetChangesChanged(values []RuntimeWorkspaceTargetChange) bool {
+func shellWorkspaceTargetChangesChanged(values []toolchain.WorkspaceTargetChange) bool {
 	for _, value := range values {
 		if strings.TrimSpace(value.TargetRef) != "" && value.BeforeRevision != value.AfterRevision {
 			return true
@@ -263,7 +179,7 @@ func gitCommandOutput(ctx context.Context, dir string, args ...string) string {
 	return stdout.String()
 }
 
-func attachManagedValidationResources(output *RuntimeCommandResult, request RuntimeCommandRequest, pid int, startedAt time.Time, finishedAt time.Time, processStatus string) {
+func attachManagedValidationResources(output *toolchain.CommandResult, request toolchain.CommandRequest, pid int, startedAt time.Time, finishedAt time.Time, processStatus string) {
 	if output == nil || !shellInputHasValidationResourceLifecycle(request) {
 		return
 	}
@@ -312,18 +228,18 @@ func attachManagedValidationResources(output *RuntimeCommandResult, request Runt
 	}
 }
 
-func shellInputHasValidationResourceLifecycle(request RuntimeCommandRequest) bool {
+func shellInputHasValidationResourceLifecycle(request toolchain.CommandRequest) bool {
 	return shellInputHasManagedValidation(request) || strings.TrimSpace(request.ValidationScratchDirectory) != ""
 }
 
-func shellInputHasManagedValidation(request RuntimeCommandRequest) bool {
+func shellInputHasManagedValidation(request toolchain.CommandRequest) bool {
 	managed := request.ManagedValidation
 	return managed.RuntimeManaged ||
 		strings.TrimSpace(managed.Kind) == runtimemodel.RuntimeBlockKindManagedValidationSession ||
 		strings.TrimSpace(managed.OriginalNodeKind) == runtimemodel.RuntimeBlockKindManagedValidationSession
 }
 
-func shellManagedValidationResourceID(request RuntimeCommandRequest, kind string) string {
+func shellManagedValidationResourceID(request toolchain.CommandRequest, kind string) string {
 	return strings.Join([]string{string(request.WorkspaceID), string(request.RunID), string(request.StepID), strings.TrimSpace(kind)}, ":")
 }
 
@@ -338,7 +254,7 @@ func managedValidationResourcesReleased(resources []runtimemodel.RuntimeValidati
 	return true
 }
 
-func cleanupManagedValidationScratch(request RuntimeCommandRequest) error {
+func cleanupManagedValidationScratch(request toolchain.CommandRequest) error {
 	if !managedValidationScratchAutoCleanupEnabled(request) {
 		return nil
 	}
@@ -370,7 +286,7 @@ func cleanupManagedValidationScratch(request RuntimeCommandRequest) error {
 	return os.RemoveAll(scratchAbs)
 }
 
-func managedValidationScratchAutoCleanupEnabled(request RuntimeCommandRequest) bool {
+func managedValidationScratchAutoCleanupEnabled(request toolchain.CommandRequest) bool {
 	if request.ManagedValidation.AutoCleanupSet {
 		return request.ManagedValidation.AutoCleanup
 	}

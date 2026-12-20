@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"go/parser"
 	"go/token"
 	"os"
@@ -77,7 +79,7 @@ func nativeChannelTestSetup(t *testing.T) (context.Context, string, []string, []
 
 func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 	ctx, root, env, sources := nativeChannelTestSetup(t)
-	spec := shellProjectStageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources}
+	spec := toolchain.StageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources}
 	stage, err := runShellProjectStage(ctx, root, env, spec)
 	if err == nil || stage.ExitCode != 1 || !stage.TerminalComplete || stage.NativeSourceFailure != "" || len(stage.NativeExecutions) != 3 {
 		t.Fatalf("original stage: %+v err=%v", stage, err)
@@ -100,12 +102,12 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 	if strings.Contains(string(stage.Stdout.Raw), "identical native failure") {
 		t.Fatal("child raw output leaked into shared parent stdout")
 	}
-	original := RuntimeCommandResult{WorkingDirectory: root, Stdout: string(stage.Stdout.Raw), Stderr: string(stage.Stderr.Raw), ExitCode: 1}
+	original := toolchain.CommandResult{WorkingDirectory: root, Stdout: string(stage.Stdout.Raw), Stderr: string(stage.Stderr.Raw), ExitCode: 1}
 	attachShellValidationObservation(&original, "go", spec.Args, "recipe", true)
 	attachShellNativeExecutionFacts(&original, stage)
-	attachShellValidationCheckFailures(&original, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"input_test.go"}})
-	if original.validationFailureDetailIssue != nil || original.ValidationObservation.FailureDetailsTruncated {
-		t.Fatalf("native facts: %+v", original.validationFailureDetailIssue)
+	attachShellValidationCheckFailures(&original, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"input_test.go"}})
+	if original.ValidationFailureDetailIssue != nil || original.ValidationObservation.FailureDetailsTruncated {
+		t.Fatalf("native facts: %+v", original.ValidationFailureDetailIssue)
 	}
 	for _, name := range []string{"TestA", "TestB", "TestC"} {
 		found := 0
@@ -129,17 +131,17 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 		if err == nil || diagnostic.NativeSourceFailure != "" || len(diagnostic.NativeExecutions) != 1 {
 			t.Fatalf("isolated %s: failure=%s err=%v", name, diagnostic.NativeSourceFailure, err)
 		}
-		output := RuntimeCommandResult{WorkingDirectory: root, Stdout: string(diagnostic.Stdout.Raw), Stderr: string(diagnostic.Stderr.Raw), ExitCode: 1}
+		output := toolchain.CommandResult{WorkingDirectory: root, Stdout: string(diagnostic.Stdout.Raw), Stderr: string(diagnostic.Stderr.Raw), ExitCode: 1}
 		attachShellValidationObservation(&output, "go", isolated.Args, "recipe", true)
 		attachShellNativeExecutionFacts(&output, diagnostic)
-		attachShellValidationCheckFailures(&output, RuntimeCommandRequest{ValidationScopeTargetRefs: []string{"input_test.go"}})
+		attachShellValidationCheckFailures(&output, toolchain.CommandRequest{ValidationScopeTargetRefs: []string{"input_test.go"}})
 		var expected []rc.RuntimeValidationCheckFailure
 		for _, detail := range original.ValidationObservation.CheckFailures {
 			if detail.CheckRef == name {
 				expected = append(expected, detail)
 			}
 		}
-		if output.validationFailureDetailIssue != nil || !shellSameFailureAssertions(expected, output.ValidationObservation.CheckFailures) {
+		if output.ValidationFailureDetailIssue != nil || !shellSameFailureAssertions(expected, output.ValidationObservation.CheckFailures) {
 			t.Fatalf("original/isolated source mismatch %s: %+v / %+v", name, expected, output.ValidationObservation.CheckFailures)
 		}
 	}
@@ -150,8 +152,8 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	result := shellProjectExecutionResult{}
-	if err := persistShellProjectStageRaw(ctx, store, shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution"}, shellProjectConjunctionFact{Stages: []shellProjectStageFact{stage}}, &result); err != nil {
+	result := toolchain.ProjectExecutionResult{}
+	if err := persistShellProjectStageRaw(ctx, store, toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution"}, golang.ProjectConjunctionFact{Stages: []golang.ProjectStageFact{stage}}, &result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Raw) != 1 || len(result.Raw[0].Native) != 3 {
@@ -166,7 +168,7 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reload []shellNativeExecutionFact
+	var reload []golang.NativeExecutionFact
 	if json.Unmarshal(encoded, &reload) != nil || len(reload) != 3 {
 		t.Fatal("native reload failed")
 	}
@@ -199,7 +201,7 @@ func TestNativeSourceChannelRejectsUnboundAndDuplicateExecutions(t *testing.T) {
 				input = strings.ReplaceAll(input, "t.Error(\"identical native failure\")", "fmt.Print(\"=== RUN   TestForeign\\n    input_test.go:9: identical native failure\\n--- FAIL: TestForeign (0.00s)\\n\");t.Error(\"identical native failure\")")
 			}
 			writeNativeStructureSource(t, root, "input_test.go", input)
-			stage, err := runShellProjectStage(ctx, root, env, shellProjectStageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
+			stage, err := runShellProjectStage(ctx, root, env, toolchain.StageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
 			if err == nil || stage.NativeSourceFailure == "" {
 				t.Fatalf("%s accepted: failure=%s err=%v", mode, stage.NativeSourceFailure, err)
 			}
@@ -216,7 +218,7 @@ func TestNativeSourceChannelKeepsActualUnlinkedExecutable(t *testing.T) {
 	// disappears. Shell must inspect and execute that inode, not reopen a path.
 	input := strings.Replace(nativeChannelFixture, " t.Parallel()", " _ = os.Remove(os.Args[0])\n t.Parallel()", 1)
 	writeNativeStructureSource(t, root, "input_test.go", input)
-	stage, err := runShellProjectStage(ctx, root, env, shellProjectStageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
+	stage, err := runShellProjectStage(ctx, root, env, toolchain.StageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
 	if err == nil || stage.ExitCode != 1 || stage.NativeSourceFailure != "" || len(stage.NativeExecutions) != 3 {
 		t.Fatal("actual unlinked parent executable was replaced or lost", stage.NativeSourceFailure, err)
 	}
@@ -365,9 +367,9 @@ func TestNativeSourceChannelCancellationAndRawBudget(t *testing.T) {
 	for _, mode := range []string{"cancel", "raw-budget"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, root, env, sources := nativeChannelTestSetup(t)
-			budget := &shellProjectRawBudget{remaining: shellProjectExecutionRawMaxBytes}
+			budget := toolchain.NewRawBudget(shellProjectExecutionRawMaxBytes)
 			if mode == "raw-budget" {
-				budget.remaining = 256
+				budget.SetRemaining(256)
 			} else {
 				input := strings.Replace(nativeChannelFixture, `switch t.Name()`, `for {time.Sleep(time.Millisecond)};switch t.Name()`, 1)
 				writeNativeStructureSource(t, root, "input_test.go", input)
@@ -408,7 +410,7 @@ func TestNativeSourceChannelCancellationAndRawBudget(t *testing.T) {
 					}
 				})
 			}
-			stage, err := runShellProjectStageWithBudget(ctx, root, env, shellProjectStageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources}, budget)
+			stage, err := runShellProjectStageWithBudget(ctx, root, env, toolchain.StageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources}, budget)
 			if err == nil || stage.NativeSourceFailure == "" || len(stage.NativeExecutions) != 3 || stage.CleanupFailed {
 				t.Fatalf("native cancellation/capacity facts lost: %s children=%d err=%v", stage.NativeSourceFailure, len(stage.NativeExecutions), err)
 			}
@@ -427,7 +429,7 @@ func TestNativeSourceChannelWorkspaceIsolation(t *testing.T) {
 			t.Parallel()
 			ctx, root, env, sources := nativeChannelTestSetup(t)
 			writeNativeStructureSource(t, root, "input_test.go", strings.ReplaceAll(nativeChannelFixture, "identical native failure", workspace))
-			stage, err := runShellProjectStage(ctx, root, env, shellProjectStageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
+			stage, err := runShellProjectStage(ctx, root, env, toolchain.StageSpec{ID: "project-test", Scope: "root-module:./...", Args: []string{"test", "-json", "-count=1", "./..."}, JSON: true, NativeSources: sources})
 			if err == nil || stage.NativeSourceFailure != "" || len(stage.NativeExecutions) != 3 {
 				t.Fatal("isolated native stage missing", stage.NativeSourceFailure)
 			}

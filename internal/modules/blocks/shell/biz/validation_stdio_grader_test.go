@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -85,7 +86,7 @@ func TestStdioEnvelopeReferenceGraderCalibration(t *testing.T) {
 			if inspection := inspectShellNativeValidationChecks(workspace, refs, checks); inspection.Code != "" {
 				t.Fatalf("reference grader is not ready: %+v", inspection)
 			}
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint/envelope", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint/envelope", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
 				TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
@@ -94,7 +95,7 @@ func TestStdioEnvelopeReferenceGraderCalibration(t *testing.T) {
 			result, err := NewRuntimeAdapter().ExecuteOperation(context.Background(), request)
 			observation := result.ValidationObservation
 			passed := err == nil && result.Evidence.Quality == common.EvidenceQualityValid && observation != nil && runtimecontract.RuntimeValidationAttestationPassed(*observation, checks[0])
-			if passed != tc.pass || observation == nil || !reflect.DeepEqual(result.workspaceProcessBehaviorTargetRefs, []string{"cmd/delivery/main.go"}) {
+			if passed != tc.pass || observation == nil || !reflect.DeepEqual(result.WorkspaceProcessBehaviorTargetRefs, []string{"cmd/delivery/main.go"}) {
 				t.Fatalf("reference verdict pass=%t want=%t observation=%+v code=%s err=%v stderr=%s", passed, tc.pass, observation, result.FailureCode, err, result.Stderr)
 			}
 			if tc.pass {

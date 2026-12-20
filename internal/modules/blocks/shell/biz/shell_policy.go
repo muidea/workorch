@@ -6,16 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 func shellCommandSpec(command string, args []string) (string, []string, error) {
-	command = strings.TrimSpace(command)
-	if command == "" {
-		return "", nil, common.ErrInvalidArgument
-	}
-	return command, append([]string(nil), args...), nil
+	return toolchain.CommandSpec(command, args)
 }
 
 func validateShellCommandPolicy(command string, args []string, deliverableDirectory string, allowManagedProcessControl bool) error {
@@ -56,7 +53,7 @@ func validateShellCommandPolicy(command string, args []string, deliverableDirect
 }
 
 func validateValidationShellEvidencePolicy(evidence runtimemodel.RuntimeValidationEvidence, command string, args []string) error {
-	if runtimeValidationEvidenceEmpty(evidence) {
+	if toolchain.RuntimeValidationEvidenceEmpty(evidence) {
 		return nil
 	}
 	base := filepath.Base(strings.TrimSpace(command))

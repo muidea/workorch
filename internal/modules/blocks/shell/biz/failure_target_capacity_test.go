@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"reflect"
 	"strings"
 	"testing"
@@ -17,8 +18,8 @@ func TestShellFailureTargetCapacityMatchesProducerAndTypedConsumer(t *testing.T)
 			for i := range refs {
 				refs[i] = fmt.Sprintf("internal/part-%02d.go", i)
 			}
-			output := RuntimeCommandResult{Command: "go", Args: []string{"test", "./..."}, workspaceBehaviorTargetRefs: refs, ExitCode: 1}
-			request := RuntimeCommandRequest{ValidationEvidence: rc.RuntimeValidationEvidence{DiagnosticClass: rc.ValidationDiagnosticTestFailed}, ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
+			output := toolchain.CommandResult{Command: "go", Args: []string{"test", "./..."}, WorkspaceBehaviorTargetRefs: refs, ExitCode: 1}
+			request := toolchain.CommandRequest{ValidationEvidence: rc.RuntimeValidationEvidence{DiagnosticClass: rc.ValidationDiagnosticTestFailed}, ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
 			// Real project adapter selects independently observed implementation behavior.
 			request.ValidationCheckAttestations = []rc.RuntimeValidationCheckAttestationBinding{{ObservationProtocolRef: shellGoBehaviorObservationProtocolRef}}
 			attachShellValidationFailureDiagnostic(&output, request, "go", 1, false, false, fmt.Errorf("exit status 1"))
@@ -49,8 +50,8 @@ func TestShellCompilerTargetOverflowRetainsWholeRejectedCount(t *testing.T) {
 		refs = append(refs, ref)
 		fmt.Fprintf(&output, "%s:1:1: undefined: missing\n", ref)
 	}
-	result := RuntimeCommandResult{Command: "go", Args: []string{"build", "./..."}, Stderr: output.String(), ExitCode: 1}
-	request := RuntimeCommandRequest{ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
+	result := toolchain.CommandResult{Command: "go", Args: []string{"build", "./..."}, Stderr: output.String(), ExitCode: 1}
+	request := toolchain.CommandRequest{ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
 	attachShellValidationFailureDiagnostic(&result, request, "go", 1, false, false, fmt.Errorf("exit status 1"))
 	if result.ValidationFailureDiagnostic == nil || len(result.ValidationFailureDiagnostic.TargetRefs) != 0 {
 		t.Fatal("compiler overflow published a partial target surface")
@@ -69,8 +70,8 @@ func TestShellBehaviorSurfaceExcludesAssertionLocationCapacity(t *testing.T) {
 		refs = append(refs, ref)
 		fmt.Fprintf(&output, "%s:1:1: assertion failed\n", ref)
 	}
-	result := RuntimeCommandResult{Command: "go", Args: []string{"test", "./..."}, Stderr: output.String(), ExitCode: 1, workspaceBehaviorTargetRefs: []string{"implementation.go"}}
-	request := RuntimeCommandRequest{ValidationEvidence: rc.RuntimeValidationEvidence{DiagnosticClass: rc.ValidationDiagnosticTestFailed}, ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}, ValidationCheckAttestations: []rc.RuntimeValidationCheckAttestationBinding{{ObservationProtocolRef: shellGoBehaviorObservationProtocolRef}}}
+	result := toolchain.CommandResult{Command: "go", Args: []string{"test", "./..."}, Stderr: output.String(), ExitCode: 1, WorkspaceBehaviorTargetRefs: []string{"implementation.go"}}
+	request := toolchain.CommandRequest{ValidationEvidence: rc.RuntimeValidationEvidence{DiagnosticClass: rc.ValidationDiagnosticTestFailed}, ValidationScopeTargetRefs: refs, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}, ValidationCheckAttestations: []rc.RuntimeValidationCheckAttestationBinding{{ObservationProtocolRef: shellGoBehaviorObservationProtocolRef}}}
 	attachShellValidationFailureDiagnostic(&result, request, "go", 1, false, false, fmt.Errorf("exit status 1"))
 	got, valid, rejection := shellFailureTargetCandidateUnion(result, "implementation", refs)
 	if !valid || rejection != nil || !reflect.DeepEqual(got, []string{"implementation.go"}) {
@@ -95,7 +96,7 @@ func TestShellFailureCandidateRejectsCompleteMarkerUnionAndScope(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			marker, _ := json.Marshal(shellFailureTargetRecord{SchemaVersion: shellFailureTargetMarkerSchema, TargetRole: "implementation", TargetRefs: tt.marker, DiagnosticClass: rc.ValidationDiagnosticTestFailed})
-			output := RuntimeCommandResult{Stdout: shellFailureTargetMarkerPrefix + string(marker), ValidationFailureDiagnostic: &rc.ValidationFailureDiagnostic{Class: rc.ValidationDiagnosticTestFailed, TargetRefs: refs}}
+			output := toolchain.CommandResult{Stdout: shellFailureTargetMarkerPrefix + string(marker), ValidationFailureDiagnostic: &rc.ValidationFailureDiagnostic{Class: rc.ValidationDiagnosticTestFailed, TargetRefs: refs}}
 			got, valid, issue := shellFailureTargetCandidateUnion(output, "implementation", tt.scope)
 			if valid || len(got) != 0 || issue == nil || issue.Code != tt.code || issue.Validate() != nil {
 				t.Fatalf("partial union/ambiguous rejection: refs=%v valid=%t issue=%+v", got, valid, issue)
@@ -108,7 +109,7 @@ func TestShellFailureCandidateRetainsTypedRejectionWithoutLocalParserState(t *te
 	issue := &rc.RuntimeValidationFailureTargetRejection{Code: rc.RuntimeFailureTargetsOverCapacity, CandidateCount: 17, Limit: rc.RuntimeFailureTargetObservationMaxTargetRefs}
 	// Owner DTO copies do not carry private parser state. The typed result must
 	// itself preserve the complete rejected transaction, never resurrect a subset.
-	output := RuntimeCommandResult{ValidationFailureDiagnostic: &rc.ValidationFailureDiagnostic{Class: rc.ValidationDiagnosticTestFailed, TargetRejection: issue}}
+	output := toolchain.CommandResult{ValidationFailureDiagnostic: &rc.ValidationFailureDiagnostic{Class: rc.ValidationDiagnosticTestFailed, TargetRejection: issue}}
 	refs, valid, got := shellFailureTargetCandidateUnion(output, "implementation", []string{"target"})
 	if valid || len(refs) != 0 || !reflect.DeepEqual(got, issue) {
 		t.Fatal("typed rejection was lost without the private parser flag")

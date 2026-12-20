@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
@@ -82,7 +83,7 @@ func shellReconciliationQueryCommand(t *testing.T, workspace string, recipe runt
 	}
 }
 
-func checkEntrypointReconciliation(t *testing.T, request RuntimeCommandRequest) {
+func checkEntrypointReconciliation(t *testing.T, request toolchain.CommandRequest) {
 	t.Helper()
 	ctx := context.Background()
 	hub := magicevent.NewHub(16)

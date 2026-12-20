@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"reflect"
 	"slices"
 	"strings"
@@ -25,8 +26,8 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 	var previous rc.RuntimeValidationProofRequirementBinding
 	var original *rc.RuntimeValidationInputReviewSubject
 	var firstTarget, secondTarget string
-	var firstRequest RuntimeCommandRequest
-	var firstCopied []shellValidationCopiedInput
+	var firstRequest toolchain.CommandRequest
+	var firstCopied []toolchain.CopiedInput
 	for ordinal := 0; ordinal < 2; ordinal++ {
 		requirement := shellValidationProofRequirementForTest(t, recipe.ID, common.CoverageWorkItemID(fmt.Sprintf("cwi-%d", ordinal)))
 		checks, ok := shellValidationCheckAttestations(recipe, requirement)
@@ -53,21 +54,21 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 			}
 		}
 		original, previous = binding.InputReview, binding
-		request := RuntimeCommandRequest{WorkspaceID: "ws-sequential", RunID: "run-sequential", StepID: common.StepID("dispatch/" + fmt.Sprint(ordinal)),
+		request := toolchain.CommandRequest{WorkspaceID: "ws-sequential", RunID: "run-sequential", StepID: common.StepID("dispatch/" + fmt.Sprint(ordinal)),
 			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: t.TempDir(), ValidationRecipeID: recipe.ID, ValidationRecipes: []rc.RuntimeValidationRecipe{recipe},
 			Command: recipe.Command, Args: slices.Clone(recipe.Args), TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: slices.Clone(refs),
-			ValidationCheckAttestations: checks, validationProofBinding: binding, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
+			ValidationCheckAttestations: checks, ValidationProofBinding: binding, ManagedValidation: rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession}}
 		if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 			t.Fatal(err)
 		}
-		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "operation-" + fmt.Sprint(ordinal)})
+		execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "operation-" + fmt.Sprint(ordinal)})
 		if err != nil || execution.Conjunction == nil || !execution.Conjunction.Complete || len(execution.Conjunction.NativeSources) != 2 {
 			t.Fatalf("sequential execution %d: %v result=%+v", ordinal, err, execution.Conjunction)
 		}
 		if ordinal == 0 {
 			firstTarget = target
 			firstRequest = request
-			firstCopied = slices.Clone(execution.Result.validationCopiedInputs)
+			firstCopied = slices.Clone(execution.Result.ValidationCopiedInputs)
 		} else {
 			secondTarget = target
 			for _, src := range execution.Conjunction.NativeSources {
@@ -75,9 +76,9 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 					t.Fatalf("sibling CWI harness leaked into NativeSources: %s", firstTarget)
 				}
 			}
-			for _, ci := range execution.Result.validationCopiedInputs {
+			for _, ci := range execution.Result.ValidationCopiedInputs {
 				if ci.TargetRef == firstTarget {
-					t.Fatalf("sibling CWI harness leaked into validationCopiedInputs: %s", firstTarget)
+					t.Fatalf("sibling CWI harness leaked into ValidationCopiedInputs: %s", firstTarget)
 				}
 			}
 		}

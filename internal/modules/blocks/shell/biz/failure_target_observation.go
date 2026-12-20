@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"io"
 	"sort"
 	"strings"
@@ -37,7 +38,7 @@ type shellFailureTargetMarkerCandidate struct {
 // present-but-invalid marker is deliberately distinct from an absent marker:
 // the former invalidates the complete marker+tool candidate transaction and
 // must never let the caller fall back to only the tool-derived subset.
-func decodeShellFailureTargetMarkerCandidate(result RuntimeCommandResult, targetRole string) shellFailureTargetMarkerCandidate {
+func decodeShellFailureTargetMarkerCandidate(result toolchain.CommandResult, targetRole string) shellFailureTargetMarkerCandidate {
 	diagnostic := result.ValidationFailureDiagnostic
 	if diagnostic == nil || strings.TrimSpace(diagnostic.Class) == "" || strings.TrimSpace(targetRole) == "" {
 		return shellFailureTargetMarkerCandidate{}
@@ -78,12 +79,12 @@ func decodeShellFailureTargetMarkerCandidate(result RuntimeCommandResult, target
 // candidate transaction against the matching sealed per-operation scope.  The
 // boolean reports whether the whole transaction was admissible; an empty but
 // admissible result simply means there is no scope-bound observation.
-func shellFailureTargetCandidateUnion(result RuntimeCommandResult, targetRole string, validationScopeTargetRefs []string) ([]string, bool, *runtimecontract.RuntimeValidationFailureTargetRejection) {
+func shellFailureTargetCandidateUnion(result toolchain.CommandResult, targetRole string, validationScopeTargetRefs []string) ([]string, bool, *runtimecontract.RuntimeValidationFailureTargetRejection) {
 	reject := func(code string, count int) ([]string, bool, *runtimecontract.RuntimeValidationFailureTargetRejection) {
 		return nil, false, &runtimecontract.RuntimeValidationFailureTargetRejection{Code: code, CandidateCount: count, Limit: shellValidationDiagnosticMaxTargetRefs}
 	}
 	diagnostic := result.ValidationFailureDiagnostic
-	if diagnostic == nil || diagnostic.TargetRejection != nil || result.validationFailureTargetCandidatesInvalid {
+	if diagnostic == nil || diagnostic.TargetRejection != nil || result.ValidationFailureTargetCandidatesInvalid {
 		if diagnostic != nil && diagnostic.TargetRejection != nil {
 			return nil, false, diagnostic.TargetRejection.Clone()
 		}

@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"slices"
 	"testing"
 
@@ -52,18 +53,18 @@ func %s(t *testing.T) {
 	if binding.InputReview == nil {
 		t.Fatal("missing independently observable input")
 	}
-	request := RuntimeCommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal, ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, validationProofBinding: binding, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
+	request := toolchain.CommandRequest{WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op", WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal, ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe}, Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks, ValidationProofBinding: binding, ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
 	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "nested-real-input"})
+	result, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "nested-real-input"})
 	if err != nil || result.Conjunction == nil || !result.Conjunction.Complete {
 		store, openErr := openShellProjectRawStore(internal)
 		if openErr == nil {
 			defer store.Close()
 			for _, refs := range result.Raw {
 				for stream, ref := range map[string]string{"stdout": refs.Stdout, "stderr": refs.Stderr} {
-					if raw, readErr := store.Read(context.Background(), shellProjectRawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "nested-real-input", StageID: refs.StageID, Stream: stream}, ref); readErr == nil {
+					if raw, readErr := store.Read(context.Background(), toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "nested-real-input", StageID: refs.StageID, Stream: stream}, ref); readErr == nil {
 						t.Logf("original owner %s/%s output: %s", refs.StageID, stream, raw.Raw)
 					}
 				}

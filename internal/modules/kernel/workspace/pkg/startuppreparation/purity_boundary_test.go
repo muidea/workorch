@@ -25,7 +25,7 @@ func TestPreparationPureCompilationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths = append(paths, filepath.Join(root, "internal/modules/application/workorchd/biz/appservice/activationcore/prepared_bootstrap.go"), filepath.Join(root, "internal/modules/application/workorchd/biz/appservice/activationcore/runtime_bootstrap.go"))
+	paths = append(paths, filepath.Join(root, "internal/modules/application/workorchd/biz/appservice/activationcore/bootstrap_pure.go"))
 	paths = append(paths, filepath.Join(root, "internal/modules/application/workorchd/biz/appservice/activationports/prepared_execution_policy.go"))
 	paths = append(paths, filepath.Join(root, "internal/modules/application/workorchd/biz/appservice/activationports/prepared_bootstrap.go"))
 	configurationPaths, err := filepath.Glob(filepath.Join(root, "internal/pkg/definitionconfiguration/*.go"))

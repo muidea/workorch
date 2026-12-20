@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +34,7 @@ func TestWorkspaceBehaviorProofRequiresDeliveryExecutionAndProtectsAssertionInpu
 		t.Run(test.name, func(t *testing.T) {
 			workspace := newGoValidationWorkspace(t, fmt.Sprintf("package fixture\nimport (\"testing\"; \"os\"; \"strings\")\nvar _ = os.ReadFile; var _ = strings.Contains\nfunc %s(t *testing.T) { %s }\n%s\n", check, test.body, test.helpers))
 			writeNativeStructureSource(t, workspace, "fixture.go", "package fixture\nfunc compute(v int) int { return v+7 }\n")
-			request := RuntimeCommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "behavior",
+			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "behavior",
 				Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000, TargetRefs: []string{"fixture_test.go"},
 				ValidationScopeTargetRefs:   []string{"go.mod", "fixture.go", "fixture_test.go"},
 				ManagedValidation:           runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
@@ -55,8 +56,8 @@ func TestWorkspaceBehaviorProofRequiresDeliveryExecutionAndProtectsAssertionInpu
 			if !test.wantPass && result.Evidence.Validation.ProofClass != "" {
 				t.Fatal("incomplete or failed workspace behavior claimed behavioral grade")
 			}
-			if (len(result.workspaceBehaviorTargetRefs) != 0) != test.wantObserved {
-				t.Fatalf("observed implementation=%v", result.workspaceBehaviorTargetRefs)
+			if (len(result.WorkspaceBehaviorTargetRefs) != 0) != test.wantObserved {
+				t.Fatalf("observed implementation=%v", result.WorkspaceBehaviorTargetRefs)
 			}
 			if !test.wantObserved && len(result.ValidationObservation.IncompleteChecks) == 0 && len(result.ValidationObservation.CheckFailures) == 0 {
 				t.Fatal("weak behavior could satisfy a check-only consumer")
@@ -116,7 +117,7 @@ func TestWorkspaceBehaviorObservationRejectsForeignHarnessAndIncompleteCoverage(
 }
 
 func TestWorkspaceBehaviorInstrumentationPreservesLegacyAndRejectsOverrides(t *testing.T) {
-	legacy := RuntimeCommandRequest{Command: "go", Args: []string{"test", "./..."}, ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "old", NativeCheckRef: "TestWorkOrchCWI_OLD", ObservationProtocolRef: shellGoTestObservationProtocolRef}}}
+	legacy := toolchain.CommandRequest{Command: "go", Args: []string{"test", "./..."}, ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "old", NativeCheckRef: "TestWorkOrchCWI_OLD", ObservationProtocolRef: shellGoTestObservationProtocolRef}}}
 	if err := instrumentManagedValidationNativeChecks(&legacy); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestWorkspaceBehaviorProtocolIsOwnedByProjectNativeAdapter(t *testing.T) {
 }
 
 func TestWorkspaceBehaviorInstrumentationSealsCompleteBoundedCheckSet(t *testing.T) {
-	request := RuntimeCommandRequest{Command: "go", Args: []string{"test", "./..."},
+	request := toolchain.CommandRequest{Command: "go", Args: []string{"test", "./..."},
 		ManagedValidation:          runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
 		ValidationScratchDirectory: t.TempDir(),
 		ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{
