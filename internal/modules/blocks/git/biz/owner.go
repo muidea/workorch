@@ -855,13 +855,27 @@ func (m *Biz) handleGitOperation(event magicevent.Event, result magicevent.Resul
 	if operation.Kind == runtimecontract.StepKindGitWrite {
 		observation.ObservedEffectScope = runtimecontract.RuntimeEffectUnknown
 		if status == runtimecontract.RuntimeOperationExecutionStatusAccepted {
-			observation.ObservedEffectScope = runtimecontract.RuntimeEffectWorkspaceDurable
-			observation.Changed = !operationResult.ZeroWork
-			observation.NoOp = operationResult.ZeroWork
-			if observation.NoOp {
-				observation.ObservedEffectScope = runtimecontract.RuntimeEffectNone
-			} else if after, afterErr := m.runtimeAdapter.CapabilityState(event.Context(), "runtime-receipt/"+command.OperationID, "workspace_deliverable", command.WorkspaceDeliverableDirectory); afterErr == nil {
-				observation.ResourceChanges = gitReceiptResourceChanges(command.CapabilityStates, after)
+			if operationResult.ExistingSnapshot {
+				if evidence.OwnerSnapshot == nil || evidence.ContentAddress == nil || evidence.OwnerRevisionSet == nil {
+					observation.ObservedEffectScope = runtimecontract.RuntimeEffectNone
+					observation.Changed = false
+					observation.NoOp = true
+					evidence.ZeroWork = true
+				} else {
+					observation.ObservedEffectScope = runtimecontract.RuntimeEffectWorkspaceDurable
+					observation.Changed = false
+					observation.NoOp = false
+					observation.ResourceChanges = nil
+				}
+			} else {
+				observation.ObservedEffectScope = runtimecontract.RuntimeEffectWorkspaceDurable
+				observation.Changed = !operationResult.ZeroWork
+				observation.NoOp = operationResult.ZeroWork
+				if observation.NoOp {
+					observation.ObservedEffectScope = runtimecontract.RuntimeEffectNone
+				} else if after, afterErr := m.runtimeAdapter.CapabilityState(event.Context(), "runtime-receipt/"+command.OperationID, "workspace_deliverable", command.WorkspaceDeliverableDirectory); afterErr == nil {
+					observation.ResourceChanges = gitReceiptResourceChanges(command.CapabilityStates, after)
+				}
 			}
 		}
 	}

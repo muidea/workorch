@@ -164,6 +164,15 @@ func (a *RuntimeAdapter) commitOwnerEvidence(ctx context.Context, scope runtimec
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if output.ExistingSnapshot {
+		statusBefore, err := a.completeTerminalSnapshotStatus(ctx, output.RepoRoot)
+		if err != nil {
+			return evidence, fmt.Errorf("Git existing snapshot clean-status observation: %w", err)
+		}
+		if statusBefore != "" {
+			return evidence, fmt.Errorf("%w: Git workspace/index is not clean for existing snapshot attestation", common.ErrConflict)
+		}
+	}
 	head, err := a.gitOutput(ctx, output.RepoRoot, a.timeout, "--no-replace-objects", "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return evidence, fmt.Errorf("Git commit snapshot HEAD observation: %w", err)
@@ -186,6 +195,15 @@ func (a *RuntimeAdapter) commitOwnerEvidence(ctx context.Context, scope runtimec
 	if headAfter != head {
 		return evidence, fmt.Errorf("Git commit snapshot HEAD changed during capture")
 	}
+	if output.ExistingSnapshot {
+		statusAfter, err := a.completeTerminalSnapshotStatus(ctx, output.RepoRoot)
+		if err != nil {
+			return evidence, fmt.Errorf("Git existing snapshot final clean-status observation: %w", err)
+		}
+		if statusAfter != "" {
+			return evidence, fmt.Errorf("%w: Git workspace/index changed during existing snapshot attestation", common.ErrConflict)
+		}
+	}
 	evidence.OwnerRevisionSet = dependencies
 	if scope.WorkspaceInternalDirectory == "" {
 		// Adapter-only callers have no owner archive location. Dependencies
@@ -204,6 +222,9 @@ func (a *RuntimeAdapter) commitOwnerEvidence(ctx context.Context, scope runtimec
 	evidence.ContentHash, evidence.ContentAddress = address.Digest, &address
 	evidence.OwnerSnapshot = &runtimecontract.RuntimeOwnerSnapshotIdentity{ProtocolRef: runtimecontract.RuntimeTerminalOwnerSnapshotProtocol, SnapshotID: record.Head, RootSnapshotID: record.RootTree}
 	evidence.EvidenceRefs = append(append([]string(nil), evidence.EvidenceRefs...), address.Ref)
+	if output.ExistingSnapshot {
+		evidence.EvidenceTags = append(append([]string(nil), evidence.EvidenceTags...), "git-snapshot:existing-clean-head")
+	}
 	return evidence, nil
 }
 

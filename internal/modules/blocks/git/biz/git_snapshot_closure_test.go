@@ -232,3 +232,149 @@ func TestExecuteCommitRejectsDirtyWorkingTreeAndReconciliationRequiresClean(t *t
 		t.Fatalf("clean reconciliation observation = %+v, want satisfied", cleanObs)
 	}
 }
+
+func TestExecuteCommitDirtyTreeUnbornAndExistingCleanSnapshotClosure(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	adapter := NewRuntimeAdapter()
+
+	// 1. Dirty working tree with ZERO staged files must reject with ErrorWorkspaceNotClean (NOT no_op).
+	dirtyRepo := newTestRepo(t)
+	writeNestedTestFile(t, filepath.Join(dirtyRepo, "dirty.txt"), "unstaged\n")
+	dirtyRes, dirtyErr := adapter.ExecuteOperation(ctx, RuntimeOperationRequest{
+		Kind: gitcommon.StepKindWrite, WorkspaceDeliverableDirectory: dirtyRepo,
+		Operation: gitcommon.OperationCommit, Message: "must reject dirty tree",
+	})
+	if dirtyErr == nil || dirtyRes.Status != "rejected" || dirtyRes.ErrorCode != gitcommon.ErrorWorkspaceNotClean {
+		t.Fatalf("dirty unstaged commit = (%+v, %v), want rejected/%s", dirtyRes, dirtyErr, gitcommon.ErrorWorkspaceNotClean)
+	}
+
+	// 2. Unborn HEAD with clean working tree and zero staged files remains fail-closed no_op.
+	unbornRepo := t.TempDir()
+	runGitForTest(t, unbornRepo, "init", "-q")
+	runGitForTest(t, unbornRepo, "config", "user.email", "workorch@example.test")
+	runGitForTest(t, unbornRepo, "config", "user.name", "WorkOrch Test")
+	unbornRes, unbornErr := adapter.ExecuteOperation(ctx, RuntimeOperationRequest{
+		Kind: gitcommon.StepKindWrite, WorkspaceDeliverableDirectory: unbornRepo,
+		Operation: gitcommon.OperationCommit, Message: "empty unborn",
+	})
+	if unbornErr != nil || unbornRes.Status != "completed" || !unbornRes.ZeroWork || unbornRes.ExistingSnapshot || unbornRes.ErrorCode != gitcommon.ErrorNoStagedChanges {
+		t.Fatalf("unborn clean commit = (%+v, %v), want completed ZeroWork/no_staged_changes", unbornRes, unbornErr)
+	}
+
+	// 3. Clean initialized repo with valid HEAD returns ExistingSnapshot=true with zero new commit.
+	cleanRepo := newTestRepo(t)
+	headBefore := gitOutputForTest(t, cleanRepo, "rev-parse", "HEAD")
+	countBefore := gitOutputForTest(t, cleanRepo, "rev-list", "--count", "HEAD")
+	existingRes, existingErr := adapter.ExecuteOperation(ctx, RuntimeOperationRequest{
+		Kind: gitcommon.StepKindWrite, WorkspaceDeliverableDirectory: cleanRepo,
+		Operation: gitcommon.OperationCommit, Message: "verify clean head snapshot",
+	})
+	if existingErr != nil || existingRes.Status != "completed" || existingRes.ZeroWork || !existingRes.ExistingSnapshot ||
+		existingRes.BeforeHash != headBefore || existingRes.AfterHash != headBefore || existingRes.CommitHash != headBefore {
+		t.Fatalf("existing clean snapshot = (%+v, %v), want ExistingSnapshot=true head=%s", existingRes, existingErr, headBefore)
+	}
+	if headAfter := gitOutputForTest(t, cleanRepo, "rev-parse", "HEAD"); headAfter != headBefore {
+		t.Fatalf("HEAD moved from %s to %s on clean snapshot attestation", headBefore, headAfter)
+	}
+	if countAfter := gitOutputForTest(t, cleanRepo, "rev-list", "--count", "HEAD"); countAfter != countBefore {
+		t.Fatalf("commit count moved from %s to %s on clean snapshot attestation", countBefore, countAfter)
+	}
+
+	// 4. Adapter/owner call WITH WorkspaceInternalDirectory archives git/commit-object-snapshot/v1,
+	//    sets git-snapshot:existing-clean-head tag, and satisfies RuntimeReceiptIsVerifiedExistingOwnerSnapshot.
+	//    QueryRuntimeCommitSnapshot accepts the existing snapshot receipt and verifies WorkspaceClean=true.
+	internalDir := t.TempDir()
+	wsID := "ws-existing-snap"
+	runID := "run-existing-snap"
+	dispatchID := "dispatch-existing-snap"
+	opName, msg := gitcommon.OperationCommit, "verify clean head snapshot"
+	op := runtimecontract.RuntimeOperation{
+		ID: "op-existing-snap", Kind: runtimecontract.StepKindGitWrite,
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{
+			{Name: "operation", String: &opName},
+			{Name: "message", String: &msg},
+		},
+	}.Normalized()
+	sealedOp, err := gitevents.SealRuntimeOperation(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execCtx := runtimecontract.RuntimeOperationExecutionContext{
+		WorkspaceID: "ws-existing-snap", RunID: "run-existing-snap", DispatchID: dispatchID,
+		OperationID: op.ID, TargetRefs: op.TargetRefs, EvidenceKind: runtimecontract.EvidenceKindStateChange,
+		Transaction: runtimecontract.AuthorityTransaction{
+			DefinitionRevision: "def-1", AuthoritySnapshotID: "auth-1", RequiredOutputHash: "req-out-1",
+		},
+		Execution: gitTestExecutionEnvelope(op, runtimecontract.RuntimeOperationExecutionEnvelope{
+			ExecutionKey:        runtimecontract.StableRuntimeOperationExecutionKey("ws-existing-snap", "run-existing-snap", dispatchID, op.ID),
+			Fence:               1,
+			ExpectedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+		}),
+		WorkspaceDeliverableDirectory: cleanRepo,
+		WorkspaceInternalDirectory:    internalDir,
+	}
+	ownerEvidence, evErr := adapter.commitOwnerEvidence(ctx, execCtx, existingRes)
+	if evErr != nil {
+		t.Fatalf("commitOwnerEvidence(existing snapshot): %v", evErr)
+	}
+	if ownerEvidence.OwnerSnapshot == nil || ownerEvidence.OwnerSnapshot.SnapshotID != headBefore ||
+		ownerEvidence.ContentAddress == nil || ownerEvidence.OwnerRevisionSet == nil {
+		t.Fatalf("missing archive/identity on existing snapshot evidence: %+v", ownerEvidence)
+	}
+	hasTag := false
+	for _, tag := range ownerEvidence.EvidenceTags {
+		if tag == "git-snapshot:existing-clean-head" {
+			hasTag = true
+		}
+	}
+	if !hasTag {
+		t.Fatalf("expected git-snapshot:existing-clean-head tag, got %+v", ownerEvidence.EvidenceTags)
+	}
+	_ = wsID
+	_ = runID
+	// Fail-closed: WITHOUT WorkspaceInternalDirectory, commitOwnerEvidence omits OwnerSnapshot/ContentAddress,
+	// so handleGitOperation must downgrade to no_op (none).
+	noInternalCtx := execCtx
+	noInternalCtx.WorkspaceInternalDirectory = ""
+	noInternalEvidence, noInternalErr := adapter.commitOwnerEvidence(ctx, noInternalCtx, existingRes)
+	if noInternalErr != nil {
+		t.Fatalf("commitOwnerEvidence(no internal dir): %v", noInternalErr)
+	}
+	if noInternalEvidence.OwnerSnapshot != nil || noInternalEvidence.ContentAddress != nil {
+		t.Fatalf("expected no archive claim without WorkspaceInternalDirectory, got %+v", noInternalEvidence)
+	}
+	_ = sealedOp
+	// Verify observeOriginalCommitSnapshot accepts the archived clean snapshot record with WorkspaceClean=true.
+	receipt := runtimecontract.RuntimeOperationReceipt{
+		ExecutionKey: execCtx.Execution.ExecutionKey, Fence: execCtx.Execution.Fence, OperationID: op.ID,
+		Outcome: runtimecontract.RuntimeOperationOutcomeAccepted, ObservedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+		Changed: false, BeforeHash: headBefore, AfterHash: headBefore, TargetRefs: op.TargetRefs, Evidence: ownerEvidence,
+	}.Normalized()
+	if err := receipt.Validate(); err != nil {
+		t.Fatalf("existing snapshot receipt.Validate: %v", err)
+	}
+	if !runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt) {
+		t.Fatal("expected RuntimeReceiptIsVerifiedExistingOwnerSnapshot == true")
+	}
+	queryCtx := execCtx
+	queryCtx.WorkspaceDeliverableDirectory = ""
+	queryCtx.WorkspaceInternalDirectory = ""
+	queryCmd := gitevents.QueryRuntimeCommitSnapshotCommand{
+		RuntimeOperationExecutionContext: queryCtx,
+		SealedOperation:                  sealedOp,
+		ProtocolRef:                      gitevents.RuntimeCommitSnapshotQueryProtocol,
+		RequestID:                        "req-existing-snap-query",
+		IssuedAtStateRevision:            1,
+		SourceReceiptHash:                runtimecontract.StableRuntimeOperationReceiptHash(receipt),
+		SnapshotAddress:                  *ownerEvidence.ContentAddress,
+		OriginalDependencies:             *ownerEvidence.OwnerRevisionSet,
+	}
+	obs, obsErr := adapter.observeOriginalCommitSnapshot(ctx, queryCmd, internalDir, cleanRepo)
+	if obsErr != nil || obs.CurrentDependencies == nil || obs.ObservedHead != headBefore || obs.SnapshotHead != headBefore {
+		t.Fatalf("observeOriginalCommitSnapshot(existing clean snapshot) = (%+v, %v)", obs, obsErr)
+	}
+}

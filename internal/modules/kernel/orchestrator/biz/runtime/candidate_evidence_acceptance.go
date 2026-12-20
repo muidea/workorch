@@ -25,10 +25,13 @@ func applyAcceptedExecutionEvidence(aggregate *RuntimeAggregate, admission execu
 	if err := applyAcceptedEvidenceCoverageCredit(aggregate, fact, finding, validationFailureRepair); err != nil {
 		return err
 	}
-	if err := applyAcceptedEvidenceReopen(aggregate, fact); err != nil {
-		return err
+	existingSnapshot := evidence.Receipt != nil && runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(*evidence.Receipt)
+	if !existingSnapshot {
+		if err := applyAcceptedEvidenceReopen(aggregate, fact); err != nil {
+			return err
+		}
 	}
-	applyAcceptedEvidenceStateChange(aggregate, fact)
+	applyAcceptedEvidenceStateChange(aggregate, fact, evidence.Receipt)
 	applyAcceptedEvidenceProgress(aggregate, admission, fact, validationFailureRepair)
 	return nil
 }
@@ -102,8 +105,11 @@ func applyAcceptedEvidenceReopen(aggregate *RuntimeAggregate, fact runtimecontra
 	return err
 }
 
-func applyAcceptedEvidenceStateChange(aggregate *RuntimeAggregate, fact runtimecontract.EvidenceFact) {
+func applyAcceptedEvidenceStateChange(aggregate *RuntimeAggregate, fact runtimecontract.EvidenceFact, receipt *runtimecontract.RuntimeOperationReceipt) {
 	if fact.Kind != runtimecontract.EvidenceKindStateChange {
+		return
+	}
+	if receipt != nil && runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(*receipt) {
 		return
 	}
 	currentCoverage := append([]common.CoverageWorkItemID(nil), aggregate.Facts.Focus.CoverageWorkItemIDs...)

@@ -79,6 +79,9 @@ func finalizeExecutionEvidence(
 }
 
 func runtimeReceiptMutatedResources(receipt runtimecontract.RuntimeOperationReceipt) bool {
+	if runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt) {
+		return false
+	}
 	if receipt.Changed || len(receipt.ResourceChanges) != 0 {
 		return true
 	}

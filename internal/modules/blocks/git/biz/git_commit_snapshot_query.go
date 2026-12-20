@@ -40,7 +40,8 @@ func (m *Biz) handleRuntimeCommitSnapshotQuery(event magicevent.Event, result ma
 		return
 	}
 	if !found || runtimecontract.StableRuntimeOperationReceiptHash(receipt) != command.SourceReceiptHash ||
-		receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted || !receipt.Changed ||
+		receipt.Outcome != runtimecontract.RuntimeOperationOutcomeAccepted ||
+		(!receipt.Changed && !runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt)) ||
 		receipt.ObservedEffectScope != runtimecontract.RuntimeEffectWorkspaceDurable ||
 		!reflect.DeepEqual(receipt.Evidence.OwnerRevisionSet, &command.OriginalDependencies) ||
 		!reflect.DeepEqual(receipt.Evidence.ContentAddress, &command.SnapshotAddress) || receipt.Evidence.ContentHash != command.SnapshotAddress.Digest {

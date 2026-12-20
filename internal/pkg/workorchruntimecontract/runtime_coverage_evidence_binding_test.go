@@ -405,6 +405,68 @@ func TestCoverageEvidenceBindingReceiptMatchDoesNotBorrowAcrossProofKinds(t *tes
 	if err := MatchCoverageEvidenceBindingReceipt(binding, EvidenceKindStateChange, stateOperation, unchangedStateReceipt); err == nil || !strings.Contains(err.Error(), "changed owner receipt") {
 		t.Fatalf("unchanged durable receipt received state-change credit: %v", err)
 	}
+
+	// Verified existing clean owner snapshot receipt (Changed=false, BeforeHash==AfterHash==SnapshotID,
+	// non-ZeroWork, ContentAddress + OwnerRevisionSet + OwnerSnapshot) IS accepted for state_change.
+	snapID := strings.Repeat("a", 40)
+	rootID := strings.Repeat("b", 40)
+	addrDigest := strings.Repeat("c", 64)
+	addr := &RuntimeEvidenceContentAddress{Algorithm: RuntimeEvidenceDigestSHA256, Digest: addrDigest, Ref: "git/commit-object-snapshot/v1/" + addrDigest}
+	revSet := (&RuntimeOwnerRevisionSet{
+		DefinitionRevision: binding.DefinitionRevision,
+		Entries: []RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "owner/ws", ResourceKind: "object",
+			ResourceID: snapID, SnapshotID: snapID, Revision: strings.Repeat("d", 64), DependencyHash: strings.Repeat("e", 64),
+		}},
+	}).WithHash()
+	existingSnapReceipt := stateReceipt
+	existingSnapReceipt.Changed = false
+	existingSnapReceipt.BeforeHash = snapID
+	existingSnapReceipt.AfterHash = snapID
+	existingSnapReceipt.Evidence.ZeroWork = false
+	existingSnapReceipt.Evidence.ContentHash = addrDigest
+	existingSnapReceipt.Evidence.ContentAddress = addr
+	existingSnapReceipt.Evidence.EvidenceRefs = []string{addr.Ref}
+	existingSnapReceipt.Evidence.OwnerRevisionSet = &revSet
+	existingSnapReceipt.Evidence.OwnerSnapshot = &RuntimeOwnerSnapshotIdentity{
+		ProtocolRef: RuntimeTerminalOwnerSnapshotProtocol, SnapshotID: snapID, RootSnapshotID: rootID,
+	}
+	if !RuntimeReceiptIsVerifiedExistingOwnerSnapshot(existingSnapReceipt) {
+		t.Fatal("expected valid existing owner snapshot receipt to pass RuntimeReceiptIsVerifiedExistingOwnerSnapshot")
+	}
+	if err := existingSnapReceipt.Validate(); err != nil {
+		t.Fatalf("existingSnapReceipt.Validate: %v", err)
+	}
+	if err := MatchCoverageEvidenceBindingReceipt(binding, EvidenceKindStateChange, stateOperation, existingSnapReceipt); err != nil {
+		t.Fatalf("expected MatchCoverageEvidenceBindingReceipt to accept verified existing owner snapshot: %v", err)
+	}
+
+	// Negative matrix for RuntimeReceiptIsVerifiedExistingOwnerSnapshot and Validate().
+	for name, mutate := range map[string]func(*RuntimeOperationReceipt){
+		"before_after_mismatch": func(r *RuntimeOperationReceipt) { r.BeforeHash = strings.Repeat("f", 40) },
+		"zero_work":             func(r *RuntimeOperationReceipt) { r.Evidence.ZeroWork = true },
+		"missing_snapshot":      func(r *RuntimeOperationReceipt) { r.Evidence.OwnerSnapshot = nil },
+		"missing_address":       func(r *RuntimeOperationReceipt) { r.Evidence.ContentAddress = nil },
+		"missing_deps":          func(r *RuntimeOperationReceipt) { r.Evidence.OwnerRevisionSet = nil },
+		"snapshot_id_mismatch":  func(r *RuntimeOperationReceipt) { r.Evidence.OwnerSnapshot.SnapshotID = strings.Repeat("9", 40) },
+		"non_durable_scope":     func(r *RuntimeOperationReceipt) { r.ObservedEffectScope = RuntimeEffectNone },
+	} {
+		t.Run("existing_snapshot_"+name, func(t *testing.T) {
+			bad := existingSnapReceipt.CloneRaw()
+			mutate(&bad)
+			if RuntimeReceiptIsVerifiedExistingOwnerSnapshot(bad) {
+				t.Fatalf("case %s should not satisfy RuntimeReceiptIsVerifiedExistingOwnerSnapshot", name)
+			}
+			if bad.Evidence.OwnerSnapshot != nil {
+				if err := bad.Validate(); err == nil {
+					t.Fatalf("case %s should fail RuntimeOperationReceipt.Validate", name)
+				}
+			}
+			if err := MatchCoverageEvidenceBindingReceipt(binding, EvidenceKindStateChange, stateOperation, bad); err == nil {
+				t.Fatalf("case %s should be rejected by MatchCoverageEvidenceBindingReceipt", name)
+			}
+		})
+	}
 }
 
 func TestCoverageEvidenceBindingManifestOnlyExposesCurrentEvidenceKind(t *testing.T) {

@@ -585,6 +585,25 @@ func (r RuntimeOperationReceipt) Normalized() RuntimeOperationReceipt {
 	return r
 }
 
+// RuntimeReceiptIsVerifiedExistingOwnerSnapshot reports whether an accepted
+// durable receipt with Changed=false attests an owner-archived immutable
+// existing snapshot (exact BeforeHash==AfterHash==OwnerSnapshot.SnapshotID,
+// non-zero-work, with archived ContentAddress and OwnerRevisionSet).
+func RuntimeReceiptIsVerifiedExistingOwnerSnapshot(r RuntimeOperationReceipt) bool {
+	r = r.Normalized()
+	return r.Outcome == RuntimeOperationOutcomeAccepted &&
+		RuntimeEffectIsDurable(r.ObservedEffectScope) &&
+		!r.Changed &&
+		!r.Evidence.ZeroWork &&
+		r.BeforeHash != "" &&
+		r.BeforeHash == r.AfterHash &&
+		r.Evidence.OwnerSnapshot != nil &&
+		r.Evidence.OwnerSnapshot.Validate() == nil &&
+		r.Evidence.OwnerSnapshot.SnapshotID == r.AfterHash &&
+		r.Evidence.ContentAddress != nil &&
+		r.Evidence.OwnerRevisionSet != nil
+}
+
 func (r RuntimeOperationReceipt) Validate() error {
 	if err := ValidateRuntimeEvidenceDependencyPair(r.Evidence.OwnerRevisionSet, r.Evidence.ApplicabilityDependencies, ""); err != nil {
 		return fmt.Errorf("operation receipt dependency pair: %w", err)
@@ -626,6 +645,9 @@ func (r RuntimeOperationReceipt) Validate() error {
 		}
 		if r.Outcome != RuntimeOperationOutcomeAccepted || r.Evidence.ContentAddress == nil || r.Evidence.OwnerRevisionSet == nil {
 			return fmt.Errorf("owner snapshot requires original accepted archived read dependencies")
+		}
+		if !r.Changed && !RuntimeReceiptIsVerifiedExistingOwnerSnapshot(r) {
+			return fmt.Errorf("existing owner snapshot receipt requires durable non-zero-work exact snapshot hash identity")
 		}
 	}
 	if r.Outcome != RuntimeOperationOutcomeRejected && r.Feedback != nil {

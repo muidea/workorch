@@ -814,7 +814,7 @@ func MatchCoverageEvidenceBindingReceiptIdentity(binding CoverageEvidenceBinding
 	case common.EvidenceQualityInvalid, common.EvidenceQualityInconclusive, common.EvidenceQualitySkipped:
 		return fmt.Errorf("binding %q cannot use weak owner evidence quality %q", binding.ID, receipt.Evidence.Quality)
 	}
-	if evidenceKind == EvidenceKindStateChange && !receipt.Changed {
+	if evidenceKind == EvidenceKindStateChange && !receipt.Changed && !RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt) {
 		return fmt.Errorf("binding %q state-change proof requires a changed owner receipt", binding.ID)
 	}
 	if len(proof.AllowedOperationVariants) != 0 {

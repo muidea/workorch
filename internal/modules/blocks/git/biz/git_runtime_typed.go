@@ -50,6 +50,7 @@ type RuntimeOperationResult struct {
 	Summary            string
 	Message            string
 	ZeroWork           bool
+	ExistingSnapshot   bool
 	Initialized        bool
 	ExistingRepository bool
 	Pathspecs          []string

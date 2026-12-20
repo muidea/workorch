@@ -175,18 +175,6 @@ func (a *RuntimeAdapter) executeCommit(ctx context.Context, request RuntimeOpera
 		err := fmt.Errorf("%w: git HEAD mismatch", common.ErrInvalidArgument)
 		return a.failedResultWithRepo(request, gitcommon.OperationCommit, repo, gitcommon.ErrorHeadMismatch, err)
 	}
-	staged, err := a.stagedFiles(ctx, repo.RepoRoot, timeout)
-	if err != nil {
-		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, gitCommandResult{}, gitcommon.ErrorGitCommandFailed, err)
-	}
-	if len(staged) == 0 {
-		output := a.baseOutput(request, repo, gitcommon.OperationCommit, gitCommandResult{}, "completed")
-		output.ZeroWork = true
-		output.ErrorCode = gitcommon.ErrorNoStagedChanges
-		output.StagedFiles = []GitFileChange{}
-		output.Summary = "git commit completed with no staged changes"
-		return finalizeGitResult(output, nil)
-	}
 	statusRaw, statusErr := a.completeTerminalSnapshotStatus(ctx, repo.RepoRoot)
 	if statusErr != nil {
 		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, gitCommandResult{}, gitcommon.ErrorGitCommandFailed, statusErr)
@@ -202,6 +190,34 @@ func (a *RuntimeAdapter) executeCommit(ctx context.Context, request RuntimeOpera
 		}
 		cleanErr := fmt.Errorf("%w: git commit requires a clean working tree with all changes staged (%d unstaged/untracked paths remaining, sample: %s)", common.ErrInvalidArgument, len(pendingTargets), strings.Join(sample, ", "))
 		return a.rejectedResultWithRepo(request, gitcommon.OperationCommit, repo, gitcommon.ErrorWorkspaceNotClean, cleanErr)
+	}
+	staged, err := a.stagedFiles(ctx, repo.RepoRoot, timeout)
+	if err != nil {
+		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, gitCommandResult{}, gitcommon.ErrorGitCommandFailed, err)
+	}
+	if len(staged) == 0 {
+		if repo.UnbornHead || !gitDependencyObjectID(repo.HeadCommit) || statusRaw != "" {
+			output := a.baseOutput(request, repo, gitcommon.OperationCommit, gitCommandResult{}, "completed")
+			output.ZeroWork = true
+			output.ErrorCode = gitcommon.ErrorNoStagedChanges
+			output.StagedFiles = []GitFileChange{}
+			output.Summary = "git commit completed with no staged changes"
+			return finalizeGitResult(output, nil)
+		}
+		output := a.baseOutput(request, repo, gitcommon.OperationCommit, gitCommandResult{}, "completed")
+		output.ExistingSnapshot = true
+		output.ZeroWork = false
+		output.HeadCommitBefore = repo.HeadCommit
+		output.HeadCommitAfter = repo.HeadCommit
+		output.BeforeHash = repo.HeadCommit
+		output.AfterHash = repo.HeadCommit
+		output.Message = message
+		output.StagedFiles = []GitFileChange{}
+		output.CommittedFiles = []GitFileChange{}
+		output.ChangedFiles = []GitFileChange{}
+		output.CommitHash = repo.HeadCommit
+		output.Summary = "git commit verified existing clean HEAD snapshot " + repo.HeadCommit
+		return finalizeGitResult(output, nil)
 	}
 	cmd, err := a.runGit(ctx, repo.RepoRoot, timeout, maxOutputBytes, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message)
 	if err != nil {

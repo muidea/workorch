@@ -59,6 +59,7 @@ Owner topic、Command/Result 与 seal 类型的定义源是 `blocks/git/pkg/even
   `ContentAddress/ContentHash/EvidenceRefs` 绑定整个原 record SHA256。没有 internal directory 的 adapter-only caller 不声明原文归档。
 - capture 前后真实 HEAD 必须等于实际 commit output；这是提交时观察，不是终态 fresh HEAD、工作树一致或已评审输入证明。
   原文归档不新增 Runtime 状态机、credit 或 owner 查询权限，也不替代独立的最终快照消费者。
+- `executeCommit` 在检查 `len(staged) == 0` 之前先执行完整工作树洁净校验（`completeTerminalSnapshotStatus` + `gitPorcelainV1ZPendingTargets`）：任何未暂存/未跟踪路径直接以 `git_workspace_not_clean_for_commit` 拒绝，不再误报 `no_op`。当工作树与暂存区均完全干净且无暂存变更时：`UnbornHead` 或无效 `HEAD` 仍保持 fail-closed `no_op`（`no_staged_changes`，无 `OwnerSnapshot`）；已初始化非 detached 仓库且 `HEAD` 合法（`ExpectedHead` 匹配）时，不执行 `--allow-empty`，而是以 `ExistingSnapshot=true` 在读取 `HEAD` 与完整递归对象图前后双重确认工作树洁净与 `HEAD` 不变、写入受限 `git/commit-object-snapshot/v1` 归档并附加标签 `"git-snapshot:existing-clean-head"`，签发 `Outcome=accepted`、`ObservedEffectScope=workspace_durable`、`Changed=false`、`BeforeHash==AfterHash==HEAD`、`ResourceChanges=nil` 回执（无 `WorkspaceInternalDirectory` 无法归档时 fail-closed 退回 `no_op`）。`QueryRuntimeCommitSnapshot` 同步放行 `RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt)`，下游 `observeOriginalCommitSnapshot` 保持完全相同的归档字节图、实时 `HEAD`、实时 `WorkspaceClean=true` 与输入/验证成员校验强度。
 - 已持久 receipt 的 shutdown drain/owner 重建重放保持原对象集合，不重新 commit 或用当前 HEAD 替换归档。
   `git_commit_read_dependencies_test.go` 覆盖完整原 bytes、raw/重载/返回隔离、非法 scope、缺失/超限对象、
   真实 EventHub commit、receipt persistence 后响应丢失与 exact receipt 重放。

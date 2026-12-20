@@ -314,7 +314,9 @@ func runtimeLineageOperationFactFromLedgers(dispatch RuntimeDispatchRecord, oper
 	if matches != 1 || receipt.Validate() != nil || receipt.OperationID != operation.ID || receipt.PrerequisiteStale != nil || receipt.ObservedEffectScope != execution.ExpectedEffectScope && !diagnosticUnknown || StableRuntimeOperationReceiptHash(receipt) != execution.OwnerReceiptHash || execution.OwnerReceiptRef != "runtime-receipt/"+receipt.ExecutionKey || !slices.Equal(receipt.TargetRefs, operation.TargetRefs) {
 		return EvidenceFact{}, RuntimeOperationReceipt{}, false
 	}
-	if accepted && (receipt.Outcome != RuntimeOperationOutcomeAccepted || (RuntimeEffectIsDurable(receipt.ObservedEffectScope) && (!receipt.Changed || receipt.BeforeHash == receipt.AfterHash || receipt.AfterHash == ""))) {
+	durableChanged := receipt.Changed && receipt.BeforeHash != receipt.AfterHash && receipt.AfterHash != ""
+	if accepted && (receipt.Outcome != RuntimeOperationOutcomeAccepted ||
+		(RuntimeEffectIsDurable(receipt.ObservedEffectScope) && !durableChanged && !RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt))) {
 		return EvidenceFact{}, RuntimeOperationReceipt{}, false
 	}
 	if !accepted && receipt.Outcome != RuntimeOperationOutcomeRejected {

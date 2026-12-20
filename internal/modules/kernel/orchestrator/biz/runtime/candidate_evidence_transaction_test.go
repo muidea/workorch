@@ -83,3 +83,74 @@ func TestCommitEvidenceKeepsIndependentPreimageLoadsAndOneTransitionCAS(t *testi
 		t.Fatalf("stale owner calls: loads=%d saves=%d, want 2/1", repository.loads, repository.saves)
 	}
 }
+
+func TestExistingOwnerSnapshotDoesNotSatisfyStateChangeOrMutateResources(t *testing.T) {
+	snapID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	rootID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	digest := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	addr := &runtimecontract.RuntimeEvidenceContentAddress{
+		Algorithm: runtimecontract.RuntimeEvidenceDigestSHA256, Digest: digest, Ref: "snapshot/v1/" + digest,
+	}
+	revSet := (&runtimecontract.RuntimeOwnerRevisionSet{
+		DefinitionRevision: "def-1",
+		Entries: []runtimecontract.RuntimeOwnerRevisionRef{{
+			OwnerKind: "capability", OwnerInstanceID: "owner/ws", ResourceKind: "object",
+			ResourceID: snapID, SnapshotID: snapID,
+			Revision:       "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+			DependencyHash: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		}},
+	}).WithHash()
+	receipt := runtimecontract.RuntimeOperationReceipt{
+		ExecutionKey:        "exec/ws/run/d/op",
+		Fence:               1,
+		OperationID:         "op-1",
+		Outcome:             runtimecontract.RuntimeOperationOutcomeAccepted,
+		ObservedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+		Changed:             false,
+		BeforeHash:          snapID,
+		AfterHash:           snapID,
+		Evidence: runtimecontract.RuntimeOperationEvidence{
+			Summary:          "verified existing snapshot",
+			ContentHash:      digest,
+			ContentAddress:   addr,
+			EvidenceRefs:     []string{addr.Ref},
+			OwnerRevisionSet: &revSet,
+			OwnerSnapshot: &runtimecontract.RuntimeOwnerSnapshotIdentity{
+				ProtocolRef: runtimecontract.RuntimeTerminalOwnerSnapshotProtocol,
+				SnapshotID:  snapID, RootSnapshotID: rootID,
+			},
+		},
+	}.Normalized()
+	if !runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(receipt) {
+		t.Fatal("fixture must satisfy RuntimeReceiptIsVerifiedExistingOwnerSnapshot")
+	}
+	if runtimeReceiptMutatedResources(receipt) {
+		t.Fatal("existing unchanged owner snapshot must report zero resource mutation")
+	}
+	agg := RuntimeAggregate{
+		Facts: runtimecontract.RuntimeFacts{
+			StateChange: runtimecontract.RuntimeStateChangeLedger{Required: true, Satisfied: false},
+			Focus:       runtimecontract.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}},
+		},
+	}
+	fact := runtimecontract.EvidenceFact{
+		ID: "ev-existing-snap", Kind: runtimecontract.EvidenceKindStateChange,
+		CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"},
+	}
+	applyAcceptedEvidenceStateChange(&agg, fact, &receipt)
+	if agg.Facts.StateChange.Satisfied {
+		t.Fatal("existing unchanged owner snapshot must NOT satisfy StateChange.Required")
+	}
+	// Contrast: a real changed durable receipt satisfies StateChange.Required.
+	changedReceipt := receipt
+	changedReceipt.Changed = true
+	changedReceipt.BeforeHash = "1111111111111111111111111111111111111111"
+	changedReceipt.Evidence.OwnerSnapshot = nil
+	if !runtimeReceiptMutatedResources(changedReceipt) {
+		t.Fatal("changed durable receipt must report resource mutation")
+	}
+	applyAcceptedEvidenceStateChange(&agg, fact, &changedReceipt)
+	if !agg.Facts.StateChange.Satisfied {
+		t.Fatal("changed durable receipt must satisfy StateChange.Required")
+	}
+}
