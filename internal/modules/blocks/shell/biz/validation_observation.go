@@ -331,10 +331,6 @@ func appendUniqueShellEvidenceTag(values []string, tag string) []string {
 	return append(values, tag)
 }
 
-func goTestValidationObservation(stdout, stderr string) runtimecontract.RuntimeValidationObservation {
-	return shellValidationObservation(stdout, stderr, true)
-}
-
 func shellValidationObservation(stdout, stderr string, includeGoTestChecks bool) runtimecontract.RuntimeValidationObservation {
 	observation := runtimecontract.RuntimeValidationObservation{}
 	scanner := bufio.NewScanner(strings.NewReader(strings.Join([]string{stdout, stderr}, "\n")))

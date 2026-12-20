@@ -1394,3 +1394,7 @@ func TestLoadRunPhysicalImagesForCASColdDecodeReleasesCacheLockHonorsCancelAndDe
 		t.Fatal("loadRunPhysicalImagesForCAS did not finish after inflight completion")
 	}
 }
+
+func loadRunMap(path string) (map[common.RunID]run.Run, error) {
+	return loadRunMapContext(context.Background(), path)
+}

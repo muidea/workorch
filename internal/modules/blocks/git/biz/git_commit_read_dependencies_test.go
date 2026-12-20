@@ -268,20 +268,45 @@ func testGitOwnerCommitDependencies(t *testing.T, mode string) {
 	}
 	t.Cleanup(func() { _ = owner.Teardown(ctx) })
 	if !replayMode {
+		if mode == "invalid-scope" {
+			result := hub.Send(magicevent.NewEventWithContext(gitevents.TopicExecuteOperation, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, command))
+			_, err := result.Get()
+			if err == nil || len(receipts) != 0 {
+				t.Fatal("依赖失败仍发布 fabricated completed/rejected receipt")
+			}
+			afterHead := gitOutputForTest(t, repo, "rev-parse", "HEAD")
+			if afterHead != beforeHead {
+				t.Fatal("非 exact scope 已发生 commit")
+			}
+			return
+		}
+		objectsBefore := listGitLooseObjectsForTest(t, repo)
 		result := hub.Send(magicevent.NewEventWithContext(gitevents.TopicExecuteOperation, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, command))
-		_, err := result.Get()
-		if err == nil || len(receipts) != 0 {
-			t.Fatal("依赖失败仍发布 fabricated completed/rejected receipt")
+		rawResp, err := result.Get()
+		if err != nil {
+			t.Fatalf("pre-commit budget rejection should return typed rejected receipt, got err: %v", err)
+		}
+		typedResp, ok := rawResp.(gitevents.ExecuteOperationResult)
+		if !ok || typedResp.Receipt.Outcome != runtimecontract.RuntimeOperationOutcomeRejected || typedResp.Receipt.Changed || len(receipts) != 1 {
+			t.Fatalf("pre-commit budget rejection did not persist single rejected receipt: %+v", rawResp)
 		}
 		afterHead := gitOutputForTest(t, repo, "rev-parse", "HEAD")
-		if mode == "invalid-scope" && afterHead != beforeHead {
-			t.Fatal("非 exact scope 已发生 commit")
+		if afterHead != beforeHead {
+			t.Fatalf("pre-commit budget rejection still advanced HEAD: before=%s after=%s", beforeHead, afterHead)
 		}
-		if mode == "oversized-blob" && (afterHead == beforeHead || !strings.Contains(err.Error(), "not completely retained")) {
-			t.Fatalf("已发生 effect 的不完整单对象依赖未明确报告: %v", err)
+		objectsAfter := listGitLooseObjectsForTest(t, repo)
+		if len(objectsAfter) != len(objectsBefore) {
+			t.Fatalf("stage-1 pre-commit budget rejection wrote new git objects: before=%d after=%d", len(objectsBefore), len(objectsAfter))
 		}
-		if mode == "oversized-total-graph" && (afterHead == beforeHead || !strings.Contains(err.Error(), "object bytes limit")) {
-			t.Fatalf("已发生 effect 的超总字节图依赖未明确报告: %v", err)
+		reason := ""
+		if typedResp.Receipt.Feedback != nil && typedResp.Receipt.Feedback.OriginalDiagnostic != nil {
+			reason = typedResp.Receipt.Feedback.OriginalDiagnostic.OriginalMessage
+		}
+		if mode == "oversized-blob" && !strings.Contains(reason, "not completely retained") {
+			t.Fatalf("oversized-blob rejected receipt missing reason: %q", reason)
+		}
+		if mode == "oversized-total-graph" && !strings.Contains(reason, "object bytes limit") {
+			t.Fatalf("oversized-total-graph rejected receipt missing reason: %q", reason)
 		}
 		return
 	}
@@ -410,5 +435,92 @@ func TestGitCommitDependenciesAcceptAndArchiveBlobAboveGenericCLIOutputLimit(t *
 	}
 	if !found {
 		t.Fatal("archived snapshot did not retain exact >64KiB blob bytes")
+	}
+}
+
+func listGitLooseObjectsForTest(t *testing.T, repo string) []string {
+	t.Helper()
+	var objects []string
+	root := filepath.Join(repo, ".git", "objects")
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(rel, "pack"+string(filepath.Separator)) || strings.HasPrefix(rel, "info"+string(filepath.Separator)) {
+			return nil
+		}
+		objects = append(objects, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk git objects: %v", err)
+	}
+	return objects
+}
+
+func TestGitOwnerCommitExistingOversizedSnapshotDoesNotForgeReceipt(t *testing.T) {
+	ctx := context.Background()
+	hub := magicevent.NewHub(16)
+	t.Cleanup(func() { hub.Terminate(ctx) })
+	receipts := map[string][]byte{}
+	observer := magicevent.NewSimpleObserver(orchestratorevents.CommandDestination, hub)
+	observer.Subscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		result.Set(orchestratorevents.QueryRuntimeOperationReceiptResult{Found: false}, nil)
+	})
+	observer.Subscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt, func(event magicevent.Event, result magicevent.Result) {
+		command := event.Data().(orchestratorevents.CommitRuntimeOperationReceiptCommand)
+		encoded, _ := json.Marshal(command.Receipt)
+		receipts[command.Receipt.ExecutionKey] = encoded
+		result.Set(orchestratorevents.CommitRuntimeOperationReceiptResult{Receipt: command.Receipt}, nil)
+	})
+	t.Cleanup(func() {
+		observer.Unsubscribe(orchestratorevents.TopicOrchestratorCommitRuntimeOperationReceipt)
+		observer.Unsubscribe(orchestratorevents.TopicOrchestratorQueryRuntimeOperationReceipt)
+	})
+	repo := newTestRepo(t)
+	writeFile(t, filepath.Join(repo, "oversized.bin"), strings.Repeat("z", gitSnapshotMaxObjectBytes+1))
+	runGitForTest(t, repo, "add", "oversized.bin")
+	runGitForTest(t, repo, "commit", "-m", "preexisting oversized snapshot")
+	operationName, message := gitcommon.OperationCommit, "核验既有超限快照"
+	operation := runtimecontract.RuntimeOperation{
+		ID: "git-commit-existing", Kind: runtimecontract.StepKindGitWrite,
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{
+			{Name: "operation", String: &operationName},
+			{Name: "message", String: &message},
+		},
+	}
+	sealed, err := gitevents.SealRuntimeOperation(operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := gitevents.ExecuteOperationCommand{
+		RuntimeOperationExecutionContext: runtimecontract.RuntimeOperationExecutionContext{
+			WorkspaceID: "ws-git", RunID: "run-git", DispatchID: "dispatch-git", OperationID: operation.ID,
+			Transaction:                   runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-git", RequiredOutputHash: "output-git", DefinitionRevision: "definition-git"},
+			Execution:                     gitTestExecutionEnvelope(operation, runtimecontract.RuntimeOperationExecutionEnvelope{ExecutionKey: "exec/ws-git/run-git/dispatch-git/git-commit-existing", Fence: 1, ExpectedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable}),
+			EvidenceKind:                  runtimecontract.EvidenceKindStateChange,
+			WorkspaceDeliverableDirectory: repo,
+			WorkspaceInternalDirectory:    t.TempDir(),
+			TargetRefs:                    operation.TargetRefs,
+		},
+		SealedOperation: sealed,
+	}
+	owner := &Biz{Base: basebiz.New(ModuleID, hub, nil), runtimeAdapter: NewRuntimeAdapter()}
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Teardown(ctx) })
+	result := hub.Send(magicevent.NewEventWithContext(gitevents.TopicExecuteOperation, runtimecontract.RuntimeModuleOrchestrator, ModuleID, magicevent.NewHeader(), ctx, command))
+	_, err = result.Get()
+	if err == nil || len(receipts) != 0 || !strings.Contains(err.Error(), "not completely retained") {
+		t.Fatalf("existing oversized snapshot forged receipt or lost reason: err=%v receipts=%d", err, len(receipts))
 	}
 }

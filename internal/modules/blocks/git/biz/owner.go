@@ -885,7 +885,6 @@ func (m *Biz) handleGitOperation(event magicevent.Event, result magicevent.Resul
 		receipt.Feedback.OriginalDiagnostic.ContentType = "text/plain"
 		receipt.Feedback.OriginalDiagnostic.OmittedReason = "raw_git_command_output"
 		receipt.Feedback.OriginalDiagnostic.Truncated = operationResult.Truncated
-		receipt.Feedback.OriginalDiagnostic.Redacted = true
 	}
 	committed, err := m.commitRuntimeOperationReceipt(event.Context(), command.WorkspaceID, command.RunID, command.Transaction.AuthoritySnapshotID, command.DispatchID, command.Execution, receipt)
 	if err != nil {

@@ -219,6 +219,9 @@ func (a *RuntimeAdapter) executeCommit(ctx context.Context, request RuntimeOpera
 		output.Summary = "git commit verified existing clean HEAD snapshot " + repo.HeadCommit
 		return finalizeGitResult(output, nil)
 	}
+	if err := a.preflightCommitSnapshotBudget(ctx, repo.RepoRoot, repo.HeadCommit, message, timeout); err != nil {
+		return a.rejectedResultWithRepo(request, gitcommon.OperationCommit, repo, gitcommon.ErrorOperationDenied, err)
+	}
 	cmd, err := a.runGit(ctx, repo.RepoRoot, timeout, maxOutputBytes, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message)
 	if err != nil {
 		return a.commandFailureResult(request, repo, gitcommon.OperationCommit, cmd, classifyGitError(cmd, err), err)

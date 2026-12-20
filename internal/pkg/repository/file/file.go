@@ -2418,7 +2418,7 @@ func (r *RunRepository) create(ctx context.Context, item *run.Run, allocatedGene
 		if err != nil {
 			return err
 		}
-		if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+		if err := validatePersistedRunGenerationWatermarksForPath(r.path, heads); err != nil {
 			return err
 		}
 		head := heads[item.WorkspaceID]
@@ -2478,50 +2478,59 @@ func (r *RunRepository) workspaceGenerationPath() string {
 	return r.path + ".workspace-generations"
 }
 
-func loadRunMap(path string) (map[common.RunID]run.Run, error) {
-	return loadRunMapContext(context.Background(), path)
-}
-
 func loadRunMapContext(ctx context.Context, path string) (map[common.RunID]run.Run, error) {
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	if !cache.loaded {
-		data, err := readRunPhysicalFile(path)
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		items := map[common.RunID]run.Run{}
-		if err == nil {
-			if err := decodeCurrentJSON(data, &items); err != nil {
-				return nil, err
-			}
-			if err := validateRunMapIntegrity(items); err != nil {
-				return nil, err
-			}
-		}
-		cache.items, cache.loaded = items, true
+	images, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
+		cache.mu.Unlock()
+		return nil, err
 	}
-	if images, ok := cache.items.(runInventoryPhysicalMap); ok {
-		detached := make(map[common.RunID]run.Run, len(images))
-		for id, image := range images {
-			decoded, err := decodeRunPhysicalImage(ctx, path, id, image)
+	type imageSnapshot struct {
+		id    common.RunID
+		image runInventoryPhysicalImage
+	}
+	snapshots := make([]imageSnapshot, 0, len(images))
+	for id, image := range images {
+		snapshots = append(snapshots, imageSnapshot{id: id, image: image})
+	}
+	cache.mu.Unlock()
+
+	detached := make(map[common.RunID]run.Run, len(snapshots))
+	type backfillEntry struct {
+		id      common.RunID
+		orig    runInventoryPhysicalImage
+		decoded *run.Run
+	}
+	var backfills []backfillEntry
+	for _, snap := range snapshots {
+		decoded := snap.image.aggregate
+		if decoded == nil {
+			decoded, err = decodeRunPhysicalImage(ctx, path, snap.id, snap.image)
 			if err != nil {
 				return nil, err
 			}
 			if !fileRunStateIsTerminal(decoded.State) {
-				image.aggregate = decoded
-				images[id] = image
+				backfills = append(backfills, backfillEntry{id: snap.id, orig: snap.image, decoded: decoded})
 			}
-			detached[id] = *cloneRun(decoded)
 		}
-		return detached, nil
+		detached[snap.id] = *cloneRun(decoded)
 	}
-	items, ok := cache.items.(map[common.RunID]run.Run)
-	if !ok {
-		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
+	if len(backfills) > 0 {
+		cache.mu.Lock()
+		if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+			for _, entry := range backfills {
+				if curImg, stillFound := curItems[entry.id]; stillFound && curImg.aggregate == nil &&
+					curImg.metadata.Revision == entry.orig.metadata.Revision &&
+					curImg.metadata.RuntimeStateHash == entry.orig.metadata.RuntimeStateHash {
+					curImg.aggregate = entry.decoded
+					curItems[entry.id] = curImg
+				}
+			}
+		}
+		cache.mu.Unlock()
 	}
-	return cloneStoredMap(items), nil
+	return detached, nil
 }
 
 func validateRunMapIntegrity(items map[common.RunID]run.Run) error {
@@ -2537,23 +2546,15 @@ func validateRunMapIntegrity(items map[common.RunID]run.Run) error {
 	return nil
 }
 
-func validatePersistedRunGenerationWatermarks(items map[common.RunID]run.Run, heads map[common.WorkspaceID]runWorkspacePersistenceHead) error {
-	seen := map[common.WorkspaceID]map[uint64]struct{}{}
-	for _, item := range items {
-		if item.ID == "" || item.WorkspaceID == "" || item.WorkspaceRunGeneration == 0 || heads[item.WorkspaceID].Generation < item.WorkspaceRunGeneration {
-			return fmt.Errorf("%w: Run workspace generation persistence is incomplete", common.ErrConflict)
-		}
-		workspaceSeen := seen[item.WorkspaceID]
-		if workspaceSeen == nil {
-			workspaceSeen = map[uint64]struct{}{}
-			seen[item.WorkspaceID] = workspaceSeen
-		}
-		if _, duplicate := workspaceSeen[item.WorkspaceRunGeneration]; duplicate {
-			return fmt.Errorf("%w: duplicate Run workspace generation", common.ErrConflict)
-		}
-		workspaceSeen[item.WorkspaceRunGeneration] = struct{}{}
+func validatePersistedRunGenerationWatermarksForPath(path string, heads map[common.WorkspaceID]runWorkspacePersistenceHead) error {
+	cache := mapCacheEntry(path)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	images, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
+		return err
 	}
-	return validateRunGenerationHeads(heads)
+	return validatePersistedRunGenerationWatermarksPhysical(images, heads)
 }
 
 func validateRunGenerationHeads(heads map[common.WorkspaceID]runWorkspacePersistenceHead) error {
@@ -2647,87 +2648,68 @@ func (r *RunRepository) ListByWorkspaceID(ctx context.Context, workspaceID commo
 }
 
 func listRunOriginalsFromInventory(ctx context.Context, path string, filterWorkspace bool, workspaceID common.WorkspaceID) ([]*run.Run, error) {
-	if _, err := loadRunInventory(path); err != nil {
-		return nil, err
-	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-
-	switch items := cache.items.(type) {
-	case map[common.RunID]run.Run:
-		ids := make([]string, 0, len(items))
-		for id, item := range items {
-			if !filterWorkspace || item.WorkspaceID == workspaceID {
-				ids = append(ids, string(id))
-			}
-		}
-		sort.Strings(ids)
-		ret := make([]*run.Run, 0, len(ids))
-		for _, id := range ids {
-			item := items[common.RunID(id)]
-			ret = append(ret, &item)
-		}
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
 		cache.mu.Unlock()
-		return ret, nil
-	case runInventoryPhysicalMap:
-		type imageSnapshot struct {
-			id    common.RunID
-			image runInventoryPhysicalImage
-		}
-		ids := make([]string, 0, len(items))
-		for id, image := range items {
-			if !filterWorkspace || image.metadata.WorkspaceID == workspaceID {
-				ids = append(ids, string(id))
-			}
-		}
-		sort.Strings(ids)
-		snapshots := make([]imageSnapshot, 0, len(ids))
-		for _, id := range ids {
-			runID := common.RunID(id)
-			snapshots = append(snapshots, imageSnapshot{id: runID, image: items[runID]})
-		}
-		cache.mu.Unlock()
-
-		ret := make([]*run.Run, 0, len(snapshots))
-		type backfillEntry struct {
-			id      common.RunID
-			orig    runInventoryPhysicalImage
-			decoded *run.Run
-		}
-		var backfills []backfillEntry
-		for _, snap := range snapshots {
-			decoded := snap.image.aggregate
-			if decoded == nil {
-				var err error
-				decoded, err = decodeRunPhysicalImage(ctx, path, snap.id, snap.image)
-				if err != nil {
-					return nil, err
-				}
-				if !fileRunStateIsTerminal(decoded.State) {
-					backfills = append(backfills, backfillEntry{id: snap.id, orig: snap.image, decoded: decoded})
-				}
-			}
-			ret = append(ret, decoded)
-		}
-		if len(backfills) > 0 {
-			cache.mu.Lock()
-			if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
-				for _, entry := range backfills {
-					if curImg, stillFound := curItems[entry.id]; stillFound && curImg.aggregate == nil &&
-						curImg.metadata.Revision == entry.orig.metadata.Revision &&
-						curImg.metadata.RuntimeStateHash == entry.orig.metadata.RuntimeStateHash {
-						curImg.aggregate = entry.decoded
-						curItems[entry.id] = curImg
-					}
-				}
-			}
-			cache.mu.Unlock()
-		}
-		return ret, nil
-	default:
-		cache.mu.Unlock()
-		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
+		return nil, err
 	}
+
+	type imageSnapshot struct {
+		id    common.RunID
+		image runInventoryPhysicalImage
+	}
+	ids := make([]string, 0, len(items))
+	for id, image := range items {
+		if !filterWorkspace || image.metadata.WorkspaceID == workspaceID {
+			ids = append(ids, string(id))
+		}
+	}
+	sort.Strings(ids)
+	snapshots := make([]imageSnapshot, 0, len(ids))
+	for _, id := range ids {
+		runID := common.RunID(id)
+		snapshots = append(snapshots, imageSnapshot{id: runID, image: items[runID]})
+	}
+	cache.mu.Unlock()
+
+	ret := make([]*run.Run, 0, len(snapshots))
+	type backfillEntry struct {
+		id      common.RunID
+		orig    runInventoryPhysicalImage
+		decoded *run.Run
+	}
+	var backfills []backfillEntry
+	for _, snap := range snapshots {
+		decoded := snap.image.aggregate
+		if decoded == nil {
+			var err error
+			decoded, err = decodeRunPhysicalImage(ctx, path, snap.id, snap.image)
+			if err != nil {
+				return nil, err
+			}
+			if !fileRunStateIsTerminal(decoded.State) {
+				backfills = append(backfills, backfillEntry{id: snap.id, orig: snap.image, decoded: decoded})
+			}
+		}
+		ret = append(ret, decoded)
+	}
+	if len(backfills) > 0 {
+		cache.mu.Lock()
+		if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+			for _, entry := range backfills {
+				if curImg, stillFound := curItems[entry.id]; stillFound && curImg.aggregate == nil &&
+					curImg.metadata.Revision == entry.orig.metadata.Revision &&
+					curImg.metadata.RuntimeStateHash == entry.orig.metadata.RuntimeStateHash {
+					curImg.aggregate = entry.decoded
+					curItems[entry.id] = curImg
+				}
+			}
+		}
+		cache.mu.Unlock()
+	}
+	return ret, nil
 }
 
 func (r *RunRepository) Update(ctx context.Context, item *run.Run) error {
@@ -2759,7 +2741,7 @@ func (r *RunRepository) Update(ctx context.Context, item *run.Run) error {
 		return err
 	}
 	if len(heads) > 0 {
-		if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+		if err := validatePersistedRunGenerationWatermarksForPath(r.path, heads); err != nil {
 			return err
 		}
 		if heads[current.WorkspaceID].Retirement != nil {
@@ -2911,7 +2893,36 @@ func (r *RunRepository) Delete(ctx context.Context, id common.RunID) error {
 	if err != nil {
 		return err
 	}
-	return publishRunPhysicalBytes(r.path, items, data, 0o644, commitFileAtomically)
+	evictTerminalDecodeCache(r.path, id)
+	cache := mapCacheEntry(r.path)
+	cache.mu.Lock()
+	var remainingPhysical runInventoryPhysicalMap
+	if existing, ok := cache.items.(runInventoryPhysicalMap); ok {
+		remainingPhysical = cloneStoredMap(existing)
+		delete(remainingPhysical, id)
+	}
+	cache.mu.Unlock()
+	if remainingPhysical == nil {
+		remainingPhysical = make(runInventoryPhysicalMap, len(items))
+		for otherID, other := range items {
+			otherCopy := other
+			raw, err := marshalRunPhysicalSingle(&otherCopy, false)
+			if err != nil {
+				return err
+			}
+			img, err := readRunInventoryPhysicalImage(raw)
+			if err != nil {
+				return err
+			}
+			img.rawCanonical = true
+			if !fileRunStateIsTerminal(otherCopy.State) {
+				img.aggregate = cloneRun(&otherCopy)
+			}
+			remainingPhysical[otherID] = img
+		}
+		compactTerminalRunPhysicalMap(remainingPhysical)
+	}
+	return publishRunPhysicalBytes(r.path, remainingPhysical, data, 0o644, commitFileAtomically)
 }
 
 func (r *RunRepository) PrepareWorkspaceRetirement(ctx context.Context, intent run.WorkspaceRetirementIntent) (*run.WorkspaceRetirementFence, error) {
@@ -2932,7 +2943,7 @@ func (r *RunRepository) PrepareWorkspaceRetirement(ctx context.Context, intent r
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+	if err := validatePersistedRunGenerationWatermarksForPath(r.path, heads); err != nil {
 		return nil, err
 	}
 	head := heads[intent.WorkspaceID]
@@ -2990,7 +3001,7 @@ func (r *RunRepository) FinalizeWorkspaceRetirement(ctx context.Context, token r
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
+	if err := validatePersistedRunGenerationWatermarksForPath(r.path, heads); err != nil {
 		return nil, err
 	}
 	head, ok := heads[token.WorkspaceID]

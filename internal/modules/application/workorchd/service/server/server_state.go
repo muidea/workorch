@@ -40,6 +40,7 @@ type serverState struct {
 	workspaceProjection         WorkspaceProjection
 	workspaceProjectionWriter   WorkspaceProjectionWriter
 	runSnapshotCacheMu          sync.Mutex
+	runSnapshotCacheGen         uint64
 	runSnapshotEntries          map[string]*runSnapshotCacheEntry
 	workspaceSnapshotInflightMu sync.Mutex
 	workspaceSnapshotInflights  map[string]*workspaceSnapshotInflight
@@ -64,6 +65,7 @@ type runSnapshotCacheEntry struct {
 
 type runSnapshotInflight struct {
 	done     chan struct{}
+	gen      uint64
 	snapshot readmodelcore.RunSnapshotState
 	err      error
 }

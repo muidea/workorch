@@ -588,10 +588,8 @@ func decodeRunPhysicalFromDiskStreaming(path string, id common.RunID) (*run.Run,
 	return &item, nil
 }
 
-func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
-	cache := mapCacheEntry(path)
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
+// ensureRunInventoryLoadedLocked requires cache.mu to be held by the caller.
+func ensureRunInventoryLoadedLocked(path string, cache *mapFileCacheEntry) (runInventoryPhysicalMap, error) {
 	if !cache.loaded {
 		data, err := os.ReadFile(path)
 		if err != nil && !os.IsNotExist(err) {
@@ -618,22 +616,26 @@ func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
 		compactTerminalRunPhysicalMap(physical)
 		cache.items, cache.loaded = physical, true
 	}
-	switch items := cache.items.(type) {
-	case map[common.RunID]run.Run:
-		facts := make([]run.RunInventoryItem, 0, len(items))
-		for _, item := range items {
-			facts = append(facts, run.InventoryFromRun(&item))
-		}
-		return facts, nil
-	case runInventoryPhysicalMap:
-		facts := make([]run.RunInventoryItem, 0, len(items))
-		for _, item := range items {
-			facts = append(facts, item.inventory())
-		}
-		return facts, nil
-	default:
+	items, ok := cache.items.(runInventoryPhysicalMap)
+	if !ok {
 		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
 	}
+	return items, nil
+}
+
+func loadRunInventory(path string) ([]run.RunInventoryItem, error) {
+	cache := mapCacheEntry(path)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
+		return nil, err
+	}
+	facts := make([]run.RunInventoryItem, 0, len(items))
+	for _, item := range items {
+		facts = append(facts, item.inventory())
+	}
+	return facts, nil
 }
 
 // Materialization occurs only for a full aggregate read/write. It consumes the
@@ -693,57 +695,35 @@ func decodeRunPreparationEnvelopeImage(path string, id common.RunID, originals *
 }
 
 func loadRunPreparationEnvelopesForPath(path string, workspaceID common.WorkspaceID, heads map[common.WorkspaceID]runWorkspacePersistenceHead, checkWatermarks bool) ([]run.RunPreparationEnvelope, error) {
-	if _, err := loadRunInventory(path); err != nil {
-		return nil, err
-	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	switch items := cache.items.(type) {
-	case map[common.RunID]run.Run:
-		if checkWatermarks {
-			if err := validatePersistedRunGenerationWatermarks(items, heads); err != nil {
-				return nil, err
-			}
-		}
-		ret := make([]run.RunPreparationEnvelope, 0, len(items))
-		for id := range items {
-			item := items[id]
-			env, err := run.PreparationEnvelopeFromRun(&item)
-			if err != nil {
-				return nil, err
-			}
-			if workspaceID == "" || env.WorkspaceID == workspaceID {
-				ret = append(ret, env)
-			}
-		}
-		return ret, nil
-	case runInventoryPhysicalMap:
-		if checkWatermarks {
-			if err := validatePersistedRunGenerationWatermarksPhysical(items, heads); err != nil {
-				return nil, err
-			}
-		}
-		var originals map[common.RunID]json.RawMessage
-		ret := make([]run.RunPreparationEnvelope, 0, len(items))
-		for id, image := range items {
-			env, err := decodeRunPreparationEnvelopeImage(path, id, &originals, image)
-			if err != nil {
-				return nil, err
-			}
-			if image.envelope == nil {
-				cached := env.Clone()
-				image.envelope = &cached
-				items[id] = image
-			}
-			if workspaceID == "" || env.WorkspaceID == workspaceID {
-				ret = append(ret, env.Clone())
-			}
-		}
-		return ret, nil
-	default:
-		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
+		return nil, err
 	}
+	if checkWatermarks {
+		if err := validatePersistedRunGenerationWatermarksPhysical(items, heads); err != nil {
+			return nil, err
+		}
+	}
+	var originals map[common.RunID]json.RawMessage
+	ret := make([]run.RunPreparationEnvelope, 0, len(items))
+	for id, image := range items {
+		env, err := decodeRunPreparationEnvelopeImage(path, id, &originals, image)
+		if err != nil {
+			return nil, err
+		}
+		if image.envelope == nil {
+			cached := env.Clone()
+			image.envelope = &cached
+			items[id] = image
+		}
+		if workspaceID == "" || env.WorkspaceID == workspaceID {
+			ret = append(ret, env.Clone())
+		}
+	}
+	return ret, nil
 }
 
 func (r *RunRepository) ReadPreparationEnvelopes(ctx context.Context) ([]run.RunPreparationEnvelope, error) {
@@ -761,78 +741,57 @@ func (r *RunRepository) ReadPreparationEnvelopes(ctx context.Context) ([]run.Run
 // Borrow only while holding the owning repository lock. Metadata consumers
 // project their detached result before releasing that lock; no original escapes.
 func loadRunOriginalByID(ctx context.Context, path string, workspaceID common.WorkspaceID, id common.RunID) (*run.Run, error) {
-	if _, err := loadRunInventory(path); err != nil {
-		return nil, err
-	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	switch items := cache.items.(type) {
-	case map[common.RunID]run.Run:
-		item, found := items[id]
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
 		cache.mu.Unlock()
-		if !found || workspaceID != "" && item.WorkspaceID != workspaceID {
-			return nil, common.ErrNotFound
-		}
-		return &item, nil
-	case runInventoryPhysicalMap:
-		image, found := items[id]
-		if !found || workspaceID != "" && image.metadata.WorkspaceID != workspaceID {
-			cache.mu.Unlock()
-			return nil, common.ErrNotFound
-		}
-		if image.aggregate != nil {
-			agg := image.aggregate
-			cache.mu.Unlock()
-			return agg, nil
-		}
-		cache.mu.Unlock()
-
-		decoded, err := decodeRunPhysicalImage(ctx, path, id, image)
-		if err != nil {
-			return nil, err
-		}
-		if !fileRunStateIsTerminal(decoded.State) {
-			cache.mu.Lock()
-			if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
-				if curImg, stillFound := curItems[id]; stillFound && curImg.aggregate == nil &&
-					curImg.metadata.Revision == image.metadata.Revision &&
-					curImg.metadata.RuntimeStateHash == image.metadata.RuntimeStateHash {
-					curImg.aggregate = decoded
-					curItems[id] = curImg
-				}
-			}
-			cache.mu.Unlock()
-		}
-		return decoded, nil
-	default:
-		cache.mu.Unlock()
-		return nil, fmt.Errorf("file repository cache type mismatch for %s", path)
+		return nil, err
 	}
+	image, found := items[id]
+	if !found || workspaceID != "" && image.metadata.WorkspaceID != workspaceID {
+		cache.mu.Unlock()
+		return nil, common.ErrNotFound
+	}
+	if image.aggregate != nil {
+		agg := image.aggregate
+		cache.mu.Unlock()
+		return agg, nil
+	}
+	cache.mu.Unlock()
+
+	decoded, err := decodeRunPhysicalImage(ctx, path, id, image)
+	if err != nil {
+		return nil, err
+	}
+	if !fileRunStateIsTerminal(decoded.State) {
+		cache.mu.Lock()
+		if curItems, ok := cache.items.(runInventoryPhysicalMap); ok {
+			if curImg, stillFound := curItems[id]; stillFound && curImg.aggregate == nil &&
+				curImg.metadata.Revision == image.metadata.Revision &&
+				curImg.metadata.RuntimeStateHash == image.metadata.RuntimeStateHash {
+				curImg.aggregate = decoded
+				curItems[id] = curImg
+			}
+		}
+		cache.mu.Unlock()
+	}
+	return decoded, nil
 }
 
 func loadRunCASPreconditionByID(path string, workspaceID common.WorkspaceID, id common.RunID) (uint64, common.RunState, error) {
-	if _, err := loadRunInventory(path); err != nil {
-		return 0, "", err
-	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	switch items := cache.items.(type) {
-	case map[common.RunID]run.Run:
-		item, found := items[id]
-		if !found || (workspaceID != "" && item.WorkspaceID != workspaceID) || item.WorkspaceID == "" || item.ID == "" {
-			return 0, "", common.ErrNotFound
-		}
-		return item.Revision, item.State, nil
-	case runInventoryPhysicalMap:
-		image, found := items[id]
-		if !found || (workspaceID != "" && image.metadata.WorkspaceID != workspaceID) || image.metadata.WorkspaceID == "" || image.metadata.ID == "" {
-			return 0, "", common.ErrNotFound
-		}
-		return image.metadata.Revision, image.metadata.State, nil
-	default:
-		return 0, "", fmt.Errorf("file repository cache type mismatch for %s", path)
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
+		return 0, "", err
 	}
+	image, found := items[id]
+	if !found || (workspaceID != "" && image.metadata.WorkspaceID != workspaceID) || image.metadata.WorkspaceID == "" || image.metadata.ID == "" {
+		return 0, "", common.ErrNotFound
+	}
+	return image.metadata.Revision, image.metadata.State, nil
 }
 
 func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, written *run.Run) error {
@@ -900,98 +859,57 @@ func saveRunMapWithPhysicalCache(path string, items map[common.RunID]run.Run, wr
 }
 
 func loadRunPhysicalImagesForCAS(ctx context.Context, path string, workspaceID common.WorkspaceID, id common.RunID, expectedRevision uint64) (runInventoryPhysicalMap, run.Run, error) {
-	if _, err := loadRunInventory(path); err != nil {
-		return nil, run.Run{}, err
-	}
 	cache := mapCacheEntry(path)
 	cache.mu.Lock()
-	switch items := cache.items.(type) {
-	case runInventoryPhysicalMap:
-		image, found := items[id]
-		if !found {
-			cache.mu.Unlock()
-			return nil, run.Run{}, common.ErrNotFound
-		}
-		if image.metadata.WorkspaceID != workspaceID || image.metadata.Revision != expectedRevision {
-			cache.mu.Unlock()
-			return nil, run.Run{}, common.ErrConflict
-		}
-		decoded := image.aggregate
-		if decoded == nil {
-			expectedHash := image.metadata.RuntimeStateHash
-			cache.mu.Unlock()
-			var err error
-			decoded, err = decodeRunPhysicalImage(ctx, path, id, image)
-			if err != nil {
-				return nil, run.Run{}, err
-			}
-			cache.mu.Lock()
-			curItems, ok := cache.items.(runInventoryPhysicalMap)
-			if !ok {
-				cache.mu.Unlock()
-				return nil, run.Run{}, fmt.Errorf("file repository cache type mismatch for %s", path)
-			}
-			curImg, stillFound := curItems[id]
-			if !stillFound || curImg.metadata.WorkspaceID != workspaceID || curImg.metadata.Revision != expectedRevision || curImg.metadata.RuntimeStateHash != expectedHash {
-				cache.mu.Unlock()
-				return nil, run.Run{}, common.ErrConflict
-			}
-			if curImg.aggregate != nil {
-				decoded = curImg.aggregate
-			}
-			items = curItems
-			image = curImg
-			image.aggregate = decoded
-		}
-		if !fileRunStateIsTerminal(decoded.State) || shouldKeepTerminalRunCached(image) {
-			cached := image
-			cached.prevAlloc = nil
-			items[id] = cached
-		}
-		ret := cloneStoredMap(items)
-		ret[id] = image
+	items, err := ensureRunInventoryLoadedLocked(path, cache)
+	if err != nil {
 		cache.mu.Unlock()
-		return ret, detachRunForCASRead(decoded), nil
-	case map[common.RunID]run.Run:
-		current, found := items[id]
-		if !found {
-			cache.mu.Unlock()
-			return nil, run.Run{}, common.ErrNotFound
-		}
-		if current.WorkspaceID != workspaceID || current.Revision != expectedRevision {
-			cache.mu.Unlock()
-			return nil, run.Run{}, common.ErrConflict
-		}
-		physical := make(runInventoryPhysicalMap, len(items))
-		for otherID, other := range items {
-			if otherID == id {
-				physical[otherID] = runInventoryPhysicalImage{
-					metadata:  current,
-					aggregate: cloneRun(&current),
-				}
-				continue
-			}
-			otherCopy := other
-			raw, err := marshalRunPhysicalSingle(&otherCopy, false)
-			if err != nil {
-				cache.mu.Unlock()
-				return nil, run.Run{}, err
-			}
-			img, err := readRunInventoryPhysicalImage(raw)
-			if err != nil {
-				cache.mu.Unlock()
-				return nil, run.Run{}, err
-			}
-			img.rawCanonical = true
-			img.aggregate = cloneRun(&otherCopy)
-			physical[otherID] = img
-		}
-		cache.mu.Unlock()
-		return physical, detachRunForCASRead(&current), nil
-	default:
-		cache.mu.Unlock()
-		return nil, run.Run{}, fmt.Errorf("file repository cache type mismatch for %s", path)
+		return nil, run.Run{}, err
 	}
+	image, found := items[id]
+	if !found {
+		cache.mu.Unlock()
+		return nil, run.Run{}, common.ErrNotFound
+	}
+	if image.metadata.WorkspaceID != workspaceID || image.metadata.Revision != expectedRevision {
+		cache.mu.Unlock()
+		return nil, run.Run{}, common.ErrConflict
+	}
+	decoded := image.aggregate
+	if decoded == nil {
+		expectedHash := image.metadata.RuntimeStateHash
+		cache.mu.Unlock()
+		decoded, err = decodeRunPhysicalImage(ctx, path, id, image)
+		if err != nil {
+			return nil, run.Run{}, err
+		}
+		cache.mu.Lock()
+		curItems, ok := cache.items.(runInventoryPhysicalMap)
+		if !ok {
+			cache.mu.Unlock()
+			return nil, run.Run{}, fmt.Errorf("file repository cache type mismatch for %s", path)
+		}
+		curImg, stillFound := curItems[id]
+		if !stillFound || curImg.metadata.WorkspaceID != workspaceID || curImg.metadata.Revision != expectedRevision || curImg.metadata.RuntimeStateHash != expectedHash {
+			cache.mu.Unlock()
+			return nil, run.Run{}, common.ErrConflict
+		}
+		if curImg.aggregate != nil {
+			decoded = curImg.aggregate
+		}
+		items = curItems
+		image = curImg
+		image.aggregate = decoded
+	}
+	if !fileRunStateIsTerminal(decoded.State) || shouldKeepTerminalRunCached(image) {
+		cached := image
+		cached.prevAlloc = nil
+		items[id] = cached
+	}
+	ret := cloneStoredMap(items)
+	ret[id] = image
+	cache.mu.Unlock()
+	return ret, detachRunForCASRead(decoded), nil
 }
 
 func validatePersistedRunGenerationWatermarksPhysical(images runInventoryPhysicalMap, heads map[common.WorkspaceID]runWorkspacePersistenceHead) error {

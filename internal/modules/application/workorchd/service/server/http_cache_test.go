@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/content"
@@ -233,5 +235,72 @@ func TestClearRunSnapshotCachePreventsStaleSnapshotInjectionInSingleflight(t *te
 	}
 	if sawCached {
 		t.Fatal("cleared runSnapshotCache still injected stale CachedRunSnapshot into singleflight loader context")
+	}
+}
+
+func TestRunSnapshotInflightWarmDoesNotRepopulateAfterClear(t *testing.T) {
+	state := newTestServerState(t, normalizeConfig(Config{Backend: "memory"}))
+	ctx := common.ContextWithRuntimeWorkspaceID(context.Background(), "ws-epoch")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var callCount atomic.Int32
+	state.readRunSnapshot = func(context.Context, string, string, string) (readmodelcore.RunSnapshotState, error) {
+		if callCount.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return readmodelcore.RunSnapshotState{
+			Workspace: appmodelcore.Workspace{ID: "ws-epoch", State: string(common.WorkspaceStateActive)},
+			Run:       appmodelcore.Run{ID: "run-epoch", WorkspaceID: "ws-epoch", State: string(common.RunStateCompleted)},
+		}, nil
+	}
+
+	state.warmRunSnapshotCache(ctx, "run-epoch", string(common.RunStateCompleted))
+	<-started
+
+	waitDone := make(chan struct{})
+	var waiterSnap readmodelcore.RunSnapshotState
+	var waiterErr error
+	var waiterAttached bool
+	go func() {
+		defer close(waitDone)
+		waiterSnap, waiterErr, waiterAttached = state.waitRunSnapshotInflight(ctx, "run-epoch")
+	}()
+	// Wait briefly for the waiter goroutine to register on inflight.done before clearing.
+	time.Sleep(20 * time.Millisecond)
+
+	state.clearRunSnapshotCache()
+	close(release)
+	<-waitDone
+
+	if !waiterAttached || waiterErr != nil || waiterSnap.Run.ID != "run-epoch" {
+		t.Fatalf("waiter result attached=%v err=%v runID=%q, want attached=true err=nil runID=run-epoch", waiterAttached, waiterErr, waiterSnap.Run.ID)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state.runSnapshotCacheMu.Lock()
+		entry := state.runSnapshotEntries[runSnapshotCacheKey(ctx, "run-epoch")]
+		busy := entry != nil && entry.inflight != nil
+		state.runSnapshotCacheMu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if _, ok := state.cachedRunSnapshot(ctx, "run-epoch"); ok {
+		t.Fatal("stale in-flight warm repopulated runSnapshotCache after clearRunSnapshotCache")
+	}
+
+	state.warmRunSnapshotCache(ctx, "run-epoch", string(common.RunStateCompleted))
+	var cachedOK bool
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, cachedOK = state.cachedRunSnapshot(ctx, "run-epoch"); cachedOK {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !cachedOK {
+		t.Fatal("subsequent warm without invalidation did not populate runSnapshotCache")
 	}
 }

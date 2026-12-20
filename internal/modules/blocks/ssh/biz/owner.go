@@ -284,7 +284,6 @@ func attachSSHOutputDiagnostic(receipt *runtimecontract.RuntimeOperationReceipt,
 	diagnostic.ContentType = "application/vnd.workorch.ssh-output-metadata"
 	diagnostic.OmittedReason = "raw_ssh_command_output"
 	diagnostic.Truncated = result.OutputTruncated
-	diagnostic.Redacted = true
 }
 
 func (m *Biz) handleRuntimeCapabilities(event magicevent.Event, result magicevent.Result) {

@@ -259,18 +259,6 @@ func attachShellValidationFailureDiagnostic(output *RuntimeCommandResult, reques
 	}
 }
 
-func markProtectedBuildInputOverCapacity(diagnostic *runtimemodel.ValidationFailureDiagnostic) {
-	if diagnostic == nil {
-		return
-	}
-	diagnostic.Class = runtimemodel.ValidationDiagnosticOutputInconclusive
-	diagnostic.Unavailability = runtimemodel.ValidationDiagnosticCapacityExceeded
-	diagnostic.RecommendedEvidenceTargetType = runtimemodel.ValidationEvidenceTargetValidationOutput
-	diagnostic.OwnerCode = "validation_failure_sources_over_capacity"
-	diagnostic.TargetRefs = nil
-	diagnostic.Reason = "protected validation input build failures exceed bounded input review capacity: " + diagnostic.Reason
-}
-
 func shellValidationDiagnosticClassAndTarget(output RuntimeCommandResult, validationEvidence runtimemodel.RuntimeValidationEvidence, execCommand string, timedOut bool, policyViolation bool, err error) (string, string, string) {
 	ownerCode := func(class, fallback string) string {
 		return shellValidationOwnerDiagnosticCode(output, validationEvidence, execCommand, class, fallback)

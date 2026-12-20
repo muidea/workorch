@@ -297,10 +297,6 @@ func shellProjectDeliverablePackages(targetRefs []string) ([]string, bool, error
 	return selectors, hasDeliverableTests, nil
 }
 
-func shellProjectFinalStageArgs(exactArgs []string) []string {
-	return shellProjectFinalStageArgsForRace(exactArgs, true)
-}
-
 func shellProjectFinalStageArgsForRace(exactArgs []string, withRace bool) []string {
 	if len(exactArgs) == 0 {
 		return nil
@@ -310,10 +306,6 @@ func shellProjectFinalStageArgsForRace(exactArgs []string, withRace bool) []stri
 		ret = append([]string{"test", "-race"}, ret[1:]...)
 	}
 	return ret
-}
-
-func shellProjectFinalStageArgsWithSources(exactArgs []string, pkg string, sources []runtimecontract.RuntimeValidationDiagnosticSource) []string {
-	return shellProjectFinalStageArgsWithSourcesForRace(exactArgs, pkg, sources, true)
 }
 
 func shellProjectFinalStageArgsWithSourcesForRace(exactArgs []string, pkg string, sources []runtimecontract.RuntimeValidationDiagnosticSource, withRace bool) []string {
@@ -376,10 +368,6 @@ func shellProjectFixedStagesWithStage3Race(exactArgs []string, pkg string, requi
 		{ID: "project-race", Scope: "root-module:deliverables", Args: []string{"test", "-race", "-json", "-count=1", "./..."}, JSON: true},
 		{ID: shellProjectFinalStageID(requireBehavior), Scope: "reviewed-package:" + pkg, Args: shellProjectFinalStageArgsForRace(exactArgs, stage3Race), JSON: true, RequireTests: true},
 	}
-}
-
-func shellProjectExecutionStages(exactArgs []string, pkg string, targetRefs []string, requireBehavior bool) ([]shellProjectStageSpec, error) {
-	return shellProjectExecutionStagesWithStage3Race(exactArgs, pkg, targetRefs, requireBehavior, true)
 }
 
 func shellProjectExecutionStagesWithStage3Race(exactArgs []string, pkg string, targetRefs []string, requireBehavior, stage3Race bool) ([]shellProjectStageSpec, error) {

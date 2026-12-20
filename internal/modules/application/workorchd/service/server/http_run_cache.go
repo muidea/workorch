@@ -108,11 +108,12 @@ func (s *serverState) readRunSnapshotCached(ctx context.Context, runID string) (
 	if item, err, ok := s.waitRunSnapshotInflight(ctx, runID); ok {
 		return item, err
 	}
+	gen := s.currentRunSnapshotCacheGen()
 	item, err := s.readRunSnapshot(ctx, s.config.Backend, s.config.DataRoot, runID)
 	if err != nil {
 		return readmodelcore.RunSnapshotState{}, err
 	}
-	s.cacheRunSnapshot(item)
+	s.cacheRunSnapshotIfGen(item, gen)
 	return item, nil
 }
 
@@ -301,7 +302,7 @@ func (s *serverState) ensureRunSnapshotInflight(ctx context.Context, runID strin
 	if entry.inflight != nil {
 		return entry.inflight, true
 	}
-	current := &runSnapshotInflight{done: make(chan struct{})}
+	current := &runSnapshotInflight{done: make(chan struct{}), gen: s.runSnapshotCacheGen}
 	entry.inflight = current
 	return current, false
 }
@@ -343,7 +344,7 @@ func (s *serverState) completeRunSnapshotInflight(ctx context.Context, runID str
 	current := entry.inflight
 	current.snapshot = snapshot
 	current.err = err
-	if err == nil && snapshot.Run.ID != "" && terminalRunState(snapshot.Run.State) {
+	if current.gen == s.runSnapshotCacheGen && err == nil && snapshot.Run.ID != "" && terminalRunState(snapshot.Run.State) {
 		cacheKey := runSnapshotCacheKeyForSnapshot(snapshot)
 		cacheEntry := s.ensureRunSnapshotEntryLocked(cacheKey)
 		cacheEntry.cached = cachedRunSnapshot{snapshot: snapshot, cachedAt: time.Now()}
@@ -369,12 +370,35 @@ func (s *serverState) finishRunSnapshotInflight(ctx context.Context, runID strin
 	}
 }
 
+func (s *serverState) currentRunSnapshotCacheGen() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.runSnapshotCacheMu.Lock()
+	defer s.runSnapshotCacheMu.Unlock()
+	return s.runSnapshotCacheGen
+}
+
 func (s *serverState) cacheRunSnapshot(snapshot readmodelcore.RunSnapshotState) {
 	if s == nil || snapshot.Run.ID == "" || !terminalRunState(snapshot.Run.State) {
 		return
 	}
 	s.runSnapshotCacheMu.Lock()
 	defer s.runSnapshotCacheMu.Unlock()
+	entry := s.ensureRunSnapshotEntryLocked(runSnapshotCacheKeyForSnapshot(snapshot))
+	entry.cached = cachedRunSnapshot{snapshot: snapshot, cachedAt: time.Now()}
+	entry.hasCache = true
+}
+
+func (s *serverState) cacheRunSnapshotIfGen(snapshot readmodelcore.RunSnapshotState, gen uint64) {
+	if s == nil || snapshot.Run.ID == "" || !terminalRunState(snapshot.Run.State) {
+		return
+	}
+	s.runSnapshotCacheMu.Lock()
+	defer s.runSnapshotCacheMu.Unlock()
+	if s.runSnapshotCacheGen != gen {
+		return
+	}
 	entry := s.ensureRunSnapshotEntryLocked(runSnapshotCacheKeyForSnapshot(snapshot))
 	entry.cached = cachedRunSnapshot{snapshot: snapshot, cachedAt: time.Now()}
 	entry.hasCache = true
@@ -401,6 +425,7 @@ func (s *serverState) clearRunSnapshotCache() {
 	}
 	s.runSnapshotCacheMu.Lock()
 	defer s.runSnapshotCacheMu.Unlock()
+	s.runSnapshotCacheGen++
 	for key, entry := range s.runSnapshotEntries {
 		if entry == nil {
 			delete(s.runSnapshotEntries, key)
