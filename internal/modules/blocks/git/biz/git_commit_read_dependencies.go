@@ -64,16 +64,32 @@ func gitCommitObjectDependencies(definition, workspace string, objects []gitSnap
 }
 
 func (a *RuntimeAdapter) readDependencyObject(ctx context.Context, repo, kind, id string) (string, error) {
+	return a.readDependencyObjectWithBudget(ctx, repo, kind, id, gitSnapshotMaxObjectBytes, gitSnapshotMaxObjectBytes)
+}
+
+func (a *RuntimeAdapter) readDependencyObjectWithBudget(ctx context.Context, repo, kind, id string, readLimit, remainingGraphBytes int) (string, error) {
 	// 不读取 replace ref 指向的替代正文；bounded runner 必须证明完整输出。
 	if !gitDependencyObjectID(id) || (kind != "commit" && kind != "tree" && kind != "blob") {
 		return "", fmt.Errorf("Git dependency requires an exact commit/tree/blob object")
 	}
-	result, err := a.runGit(ctx, repo, a.timeout, maxOutputBytes, "--no-replace-objects", "cat-file", kind, id)
+	if readLimit <= 0 || readLimit > gitSnapshotMaxObjectBytes {
+		readLimit = gitSnapshotMaxObjectBytes
+	}
+	result, err := a.runGit(ctx, repo, a.timeout, int64(readLimit), "--no-replace-objects", "cat-file", kind, id)
 	if err != nil {
 		return "", fmt.Errorf("Git dependency object %s/%s was not read: %w", kind, id, err)
 	}
-	if result.Truncated {
+	if result.StderrBytes > maxOutputBytes {
 		return "", fmt.Errorf("Git dependency object %s/%s was not completely retained: stdout=%d stderr=%d limit=%d", kind, id, result.StdoutBytes, result.StderrBytes, maxOutputBytes)
+	}
+	if result.StdoutBytes > int64(gitSnapshotMaxObjectBytes) {
+		return "", fmt.Errorf("Git dependency object %s/%s was not completely retained: stdout=%d stderr=%d limit=%d", kind, id, result.StdoutBytes, result.StderrBytes, gitSnapshotMaxObjectBytes)
+	}
+	if remainingGraphBytes >= 0 && result.StdoutBytes > int64(remainingGraphBytes) {
+		return "", fmt.Errorf("Git snapshot exceeds complete object bytes limit %d", gitSnapshotMaxBytes)
+	}
+	if result.Truncated {
+		return "", fmt.Errorf("Git dependency object %s/%s was not completely retained: stdout=%d stderr=%d limit=%d", kind, id, result.StdoutBytes, result.StderrBytes, readLimit)
 	}
 	if err := validateGitSnapshotObject(gitSnapshotObject{Kind: kind, ID: id, Body: []byte(result.Stdout)}); err != nil {
 		return "", err
@@ -83,7 +99,7 @@ func (a *RuntimeAdapter) readDependencyObject(ctx context.Context, repo, kind, i
 
 func validateGitSnapshotObject(object gitSnapshotObject) error {
 	kind, id := object.Kind, object.ID
-	if !gitDependencyObjectID(id) || (kind != "commit" && kind != "tree" && kind != "blob") || len(object.Body) > maxOutputBytes {
+	if !gitDependencyObjectID(id) || (kind != "commit" && kind != "tree" && kind != "blob") || len(object.Body) > gitSnapshotMaxObjectBytes {
 		return fmt.Errorf("Git snapshot requires complete bounded commit/tree/blob bytes")
 	}
 	var objectHash hash.Hash = sha1.New()

@@ -264,8 +264,12 @@ func TestExecuteCommitDirtyTreeUnbornAndExistingCleanSnapshotClosure(t *testing.
 		t.Fatalf("unborn clean commit = (%+v, %v), want completed ZeroWork/no_staged_changes", unbornRes, unbornErr)
 	}
 
-	// 3. Clean initialized repo with valid HEAD returns ExistingSnapshot=true with zero new commit.
+	// 3. Clean initialized repo with valid HEAD (including a >64KiB tracked blob) returns ExistingSnapshot=true with zero new commit.
 	cleanRepo := newTestRepo(t)
+	largeFile := strings.Repeat("// generated fixture line above 64KiB\n", 2600) // ~98.8 KiB > 64 KiB
+	writeFile(t, filepath.Join(cleanRepo, "input_large_test.go"), largeFile)
+	runGitForTest(t, cleanRepo, "add", "input_large_test.go")
+	runGitForTest(t, cleanRepo, "commit", "-m", "seed tracked file above 64KiB")
 	headBefore := gitOutputForTest(t, cleanRepo, "rev-parse", "HEAD")
 	countBefore := gitOutputForTest(t, cleanRepo, "rev-list", "--count", "HEAD")
 	existingRes, existingErr := adapter.ExecuteOperation(ctx, RuntimeOperationRequest{

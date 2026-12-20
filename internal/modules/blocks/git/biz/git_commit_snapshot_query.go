@@ -181,12 +181,12 @@ func (a *RuntimeAdapter) observeOriginalCommitSnapshot(ctx context.Context, comm
 }
 
 func (a *RuntimeAdapter) completeTerminalSnapshotStatus(ctx context.Context, repo string) (string, error) {
-	result, err := a.runGit(ctx, repo, a.timeout, maxOutputBytes, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	result, err := a.runGit(ctx, repo, a.timeout, gitSnapshotMaxStatusBytes, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return "", err
 	}
 	if result.Truncated {
-		return "", fmt.Errorf("Git terminal status was not completely retained: stdout=%d stderr=%d limit=%d", result.StdoutBytes, result.StderrBytes, maxOutputBytes)
+		return "", fmt.Errorf("Git terminal status was not completely retained: stdout=%d stderr=%d limit=%d", result.StdoutBytes, result.StderrBytes, gitSnapshotMaxStatusBytes)
 	}
 	return result.Stdout, nil
 }

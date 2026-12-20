@@ -46,8 +46,8 @@ Owner topic、Command/Result 与 seal 类型的定义源是 `blocks/git/pkg/even
   并以完整原 bytes 的 SHA256 与字段/对象 selector 编译 receipt `Evidence.OwnerRevisionSet`。
 - 对象读取禁用 replace refs；原 binary tree grammar 只识别 tree、普通/可执行 blob 和 symlink blob，不将文件名解析为 argv。
   gitlink/submodule 明确拒绝，不能声称保存另一 repository 的 bytes。共享对象只读取一次，但每条可达路径仍验证深度。
-- 同一次有界 capture 最多 1024 个不同对象、总原 bytes 4MiB、深度 64，单对象上限为 64KiB。
-  缺失、损坏、类型不符、取消或超限均返回错误，不把部分对象标为完整；graph capture 和 HEAD 前后观察共用 owner timeout。
+- 同一次有界 capture 最多 1024 个不同对象、总原 bytes 4MiB、单对象上限 4MiB（且按当前剩余图预算限制在途读取）、深度 64；完整 porcelain status 上限 256KiB，通用短命令 stdout/stderr 仍保持 64KiB。
+  常量唯一定义源为 `blocks/git/pkg/events`。缺失、损坏、类型不符、取消或超限均返回错误，不把部分对象标为完整；graph capture 和 HEAD 前后观察共用 owner timeout。
   effect 可能已经发生的读取失败不发布 fabricated completed/rejected/no-op receipt；原 SM-3 unknown 身份、预算与对账路径保留。
 - 该集合只证明 owner 实际读取的 commit/tree/blob 对象，不代表当前工作树、子模块、测试或终验结果。
   不读取整个 repository hash，不从 authority/evidence revision 合成来源；无关工作树变化不改变 immutable 对象依赖。

@@ -1495,6 +1495,11 @@ func TestRuntimeGitSnapshotClosureMainline(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(deliverable, "subject.go"), []byte("package fixture\nfunc DeliveredValue() int { return 2 }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		// Include a >64KiB tracked file to prove full object-graph retention, archive, and V3 terminal proof closure.
+		largeFixture := "package fixture\n// " + strings.Repeat("x", 96*1024) + "\n"
+		if err := os.WriteFile(filepath.Join(deliverable, "large_fixture_data.go"), []byte(largeFixture), 0o644); err != nil {
+			t.Fatal(err)
+		}
 
 		runs := filerepository.NewRunRepository(filepath.Join(root, "runs.json"))
 		workspaces := filerepository.NewWorkspaceRepository(filepath.Join(root, "workspaces.json"))

@@ -223,7 +223,7 @@ func TestGitCommitObjectGraphRejectsSubmoduleAndOversizedBlob(t *testing.T) {
 				head := gitOutputForTest(t, repo, "rev-parse", "HEAD")
 				runGitForTest(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+head+",submodule")
 			} else {
-				writeFile(t, filepath.Join(repo, "large"), strings.Repeat("x", maxOutputBytes+1))
+				writeFile(t, filepath.Join(repo, "large"), strings.Repeat("x", gitSnapshotMaxObjectBytes+1))
 				runGitForTest(t, repo, "add", "large")
 			}
 			runGitForTest(t, repo, "commit", "-m", "unsupported graph")
@@ -358,7 +358,8 @@ func TestGitCommitSnapshotCountAndTotalBytesBoundaries(t *testing.T) {
 			t.Fatalf("complete object count boundary %d: %v", count+2, err)
 		}
 	}
-	base := gitSnapshotFlatRecordForTest(64, maxOutputBytes, maxOutputBytes)
+	blobChunk := gitSnapshotMaxBytes / 4
+	base := gitSnapshotFlatRecordForTest(4, blobChunk, blobChunk)
 	overhead := 0
 	for _, object := range base.Objects {
 		if object.Kind != "blob" {
@@ -366,7 +367,7 @@ func TestGitCommitSnapshotCountAndTotalBytesBoundaries(t *testing.T) {
 		}
 	}
 	for _, excess := range []int{0, 1} {
-		record := gitSnapshotFlatRecordForTest(64, maxOutputBytes, maxOutputBytes-overhead+excess)
+		record := gitSnapshotFlatRecordForTest(4, blobChunk, blobChunk-overhead+excess)
 		bytes := 0
 		for _, object := range record.Objects {
 			bytes += len(object.Body)
@@ -420,9 +421,10 @@ func TestGitCommitObjectGraphCaptureCountAndBytesLimitsReturnNoPartialProof(t *t
 			t.Run(fmt.Sprintf("%s-excess-%d", dimension, excess), func(t *testing.T) {
 				record := gitSnapshotFlatRecordForTest(gitSnapshotMaxObjects-2+excess, 16, 16)
 				if dimension == "bytes" {
-					base := gitSnapshotFlatRecordForTest(64, maxOutputBytes, maxOutputBytes)
+					blobChunk := gitSnapshotMaxBytes / 4
+					base := gitSnapshotFlatRecordForTest(4, blobChunk, blobChunk)
 					overhead := len(base.Objects[0].Body) + len(base.Objects[len(base.Objects)-1].Body)
-					record = gitSnapshotFlatRecordForTest(64, maxOutputBytes, maxOutputBytes-overhead+excess)
+					record = gitSnapshotFlatRecordForTest(4, blobChunk, blobChunk-overhead+excess)
 				}
 				repo := newTestRepo(t)
 				gitSnapshotInstallObjectsForTest(t, repo, record)
@@ -583,5 +585,87 @@ func TestGitCommitSnapshotArchiveRejectsUnsafeFileAndDirectoryWithoutRepair(t *t
 				t.Fatal("unsafe owner archive was silently repaired or reused")
 			}
 		})
+	}
+}
+
+func TestGitCommitObjectGraphExactBudgetAllowsEmptyBlobAndRejectsOneByteOver(t *testing.T) {
+	makeRecord := func(extra []byte) gitCommitSnapshotRecord {
+		extraBlob := gitSnapshotObjectForTest("blob", extra)
+		// Compute exact overhead with 1-byte filler first so total bytes equal gitSnapshotMaxBytes + len(extra).
+		tempFiller := gitSnapshotObjectForTest("blob", bytes.Repeat([]byte{'a'}, gitSnapshotMaxBytes))
+		tempTree := gitSnapshotObjectForTest("tree", append(gitSnapshotTreeEntryForTest("a-big", tempFiller), gitSnapshotTreeEntryForTest("z-extra", extraBlob)...))
+		tempCommit := gitSnapshotObjectForTest("commit", []byte("tree "+tempTree.ID+"\nauthor Test <t@example.test> 1 +0000\ncommitter Test <t@example.test> 1 +0000\n\nsnapshot\n"))
+		overhead := len(tempTree.Body) + len(tempCommit.Body)
+		filler := gitSnapshotObjectForTest("blob", bytes.Repeat([]byte{'a'}, gitSnapshotMaxBytes-overhead))
+		root := gitSnapshotObjectForTest("tree", append(gitSnapshotTreeEntryForTest("a-big", filler), gitSnapshotTreeEntryForTest("z-extra", extraBlob)...))
+		return gitSnapshotRecordForTest(root, []gitSnapshotObject{filler, extraBlob, root})
+	}
+	for _, tc := range []struct {
+		name      string
+		extra     []byte
+		wantError bool
+	}{
+		{name: "exact_4MiB_with_empty_blob_allowed", extra: nil, wantError: false},
+		{name: "exact_4MiB_plus_one_byte_rejected", extra: []byte{'z'}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := makeRecord(tc.extra)
+			totalBytes := 0
+			for _, obj := range record.Objects {
+				totalBytes += len(obj.Body)
+			}
+			if totalBytes != gitSnapshotMaxBytes+len(tc.extra) {
+				t.Fatalf("fixture totalBytes=%d, want %d", totalBytes, gitSnapshotMaxBytes+len(tc.extra))
+			}
+			repo := newTestRepo(t)
+			gitSnapshotInstallObjectsForTest(t, repo, record)
+			adapter := NewRuntimeAdapter()
+			adapter.timeout = 30 * time.Second
+			graph, err := adapter.readCommitObjectGraph(context.Background(), repo, record.Head)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "object bytes limit") || graph != nil {
+					t.Fatalf("expected object bytes limit error with nil graph, got (%v, %d objects)", err, len(graph))
+				}
+				return
+			}
+			if err != nil || len(graph) != len(record.Objects) {
+				t.Fatalf("expected exact 4MiB + empty blob capture to succeed, got (%v, %d objects)", err, len(graph))
+			}
+		})
+	}
+}
+
+func TestGitCommitSnapshotAcceptsLargeBlobsAbove64KiB(t *testing.T) {
+	ctx := context.Background()
+	repo := newTestRepo(t)
+	body96 := strings.Repeat("A", 96*1024)
+	body300 := strings.Repeat("B", 300*1024)
+	writeFile(t, filepath.Join(repo, "blob_96k.go"), body96)
+	writeFile(t, filepath.Join(repo, "blob_300k.txt"), body300)
+	runGitForTest(t, repo, "add", "blob_96k.go", "blob_300k.txt")
+	runGitForTest(t, repo, "commit", "-m", "large blobs above 64KiB")
+	head := gitOutputForTest(t, repo, "rev-parse", "HEAD")
+	tree := gitOutputForTest(t, repo, "rev-parse", "HEAD^{tree}")
+	adapter := NewRuntimeAdapter()
+	objects, err := adapter.readCommitObjectGraph(ctx, repo, head)
+	if err != nil {
+		t.Fatalf("readCommitObjectGraph(>64KiB blobs): %v", err)
+	}
+	scope := gitCommitSnapshotScope{
+		WorkspaceID: "ws-large", RunID: "run-large", DispatchID: "dispatch-large", OperationID: "commit-large",
+		DefinitionRevision: "def-large", ExecutionKey: "exec/ws-large/run-large/dispatch-large/commit-large",
+		Fence: 1, OperationHash: "op-hash", AuthorityHash: "auth-hash",
+	}
+	record := gitCommitSnapshotRecord{
+		ProtocolRef: gitCommitSnapshotProtocol, Scope: scope, Head: head, RootTree: tree, Objects: objects,
+	}
+	internalDir := t.TempDir()
+	address, err := storeGitCommitSnapshot(ctx, internalDir, record)
+	if err != nil {
+		t.Fatalf("storeGitCommitSnapshot(>64KiB blobs): %v", err)
+	}
+	reloaded, err := readGitCommitSnapshot(ctx, internalDir, scope, address)
+	if err != nil || !reflect.DeepEqual(reloaded, record) {
+		t.Fatalf("readGitCommitSnapshot(>64KiB blobs) mismatch: %v", err)
 	}
 }

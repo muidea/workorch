@@ -6,12 +6,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	gitevents "github.com/muidea/workorch/internal/modules/blocks/git/pkg/events"
 )
 
 const (
-	gitSnapshotMaxObjects = 1024
-	gitSnapshotMaxBytes   = 4 * 1024 * 1024
-	gitSnapshotMaxDepth   = 64
+	gitSnapshotMaxObjects     = gitevents.RuntimeCommitSnapshotMaxObjects
+	gitSnapshotMaxBytes       = gitevents.RuntimeCommitSnapshotMaxBytes
+	gitSnapshotMaxObjectBytes = gitevents.RuntimeCommitSnapshotMaxObjectBytes
+	gitSnapshotMaxDepth       = gitevents.RuntimeCommitSnapshotMaxDepth
+	gitSnapshotMaxStatusBytes = 256 * 1024
 )
 
 // Body 保留完整 binary object bytes；不能使用 JSON string 保存 tree/blob，
@@ -118,7 +122,12 @@ func (a *RuntimeAdapter) readCommitObjectGraph(ctx context.Context, repo, commit
 		if len(objects) >= gitSnapshotMaxObjects {
 			return fmt.Errorf("Git snapshot exceeds complete object count limit %d", gitSnapshotMaxObjects)
 		}
-		body, err := a.readDependencyObject(ctx, repo, kind, id)
+		remaining := gitSnapshotMaxBytes - byteCount
+		readLimit := remaining
+		if readLimit <= 0 {
+			readLimit = 1
+		}
+		body, err := a.readDependencyObjectWithBudget(ctx, repo, kind, id, readLimit, remaining)
 		if err != nil {
 			return err
 		}

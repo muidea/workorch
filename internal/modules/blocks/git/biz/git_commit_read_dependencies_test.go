@@ -120,7 +120,7 @@ func TestGitCommitDependencyReadRejectsMissingOversizedAndInvalidObjects(t *test
 			t.Fatal("接受非 exact scope")
 		}
 	}
-	message := strings.Repeat("原文", maxOutputBytes)
+	message := strings.Repeat("x", gitSnapshotMaxObjectBytes+1)
 	messagePath := filepath.Join(t.TempDir(), "commit-message.txt")
 	if err := os.WriteFile(messagePath, []byte(message), 0o600); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestGitOwnerCommitSnapshotLostReceiptReplyReplaysOriginalArchive(t *testing
 }
 
 func TestGitOwnerCommitDependencyFailureDoesNotForgeReceipt(t *testing.T) {
-	for _, mode := range []string{"invalid-scope", "oversized-commit", "oversized-blob"} {
+	for _, mode := range []string{"invalid-scope", "oversized-blob", "oversized-total-graph"} {
 		t.Run(mode, func(t *testing.T) { testGitOwnerCommitDependencies(t, mode) })
 	}
 }
@@ -233,12 +233,15 @@ func testGitOwnerCommitDependencies(t *testing.T, mode string) {
 	writeFile(t, filepath.Join(repo, "delivered.txt"), "first\n")
 	runGitForTest(t, repo, "add", "delivered.txt")
 	operationName, message := gitcommon.OperationCommit, "交付本地提交"
-	if mode == "oversized-commit" {
-		message = strings.Repeat("文", maxOutputBytes/2)
-	}
 	if mode == "oversized-blob" {
-		writeFile(t, filepath.Join(repo, "delivered.txt"), strings.Repeat("x", maxOutputBytes+1))
+		writeFile(t, filepath.Join(repo, "delivered.txt"), strings.Repeat("x", gitSnapshotMaxObjectBytes+1))
 		runGitForTest(t, repo, "add", "delivered.txt")
+	}
+	if mode == "oversized-total-graph" {
+		partSize := gitSnapshotMaxBytes/2 + 1024
+		writeFile(t, filepath.Join(repo, "part-a.bin"), strings.Repeat("a", partSize))
+		writeFile(t, filepath.Join(repo, "part-b.bin"), strings.Repeat("b", partSize))
+		runGitForTest(t, repo, "add", "part-a.bin", "part-b.bin")
 	}
 	operation := runtimecontract.RuntimeOperation{ID: "git-commit", Kind: runtimecontract.StepKindGitWrite, TargetRefs: []string{gitWorkspaceRepositorySelector}, Parameters: []runtimecontract.OperationParameter{{Name: "operation", String: &operationName}, {Name: "message", String: &message}}}
 	sealed, err := gitevents.SealRuntimeOperation(operation)
@@ -274,8 +277,11 @@ func testGitOwnerCommitDependencies(t *testing.T, mode string) {
 		if mode == "invalid-scope" && afterHead != beforeHead {
 			t.Fatal("非 exact scope 已发生 commit")
 		}
-		if (mode == "oversized-commit" || mode == "oversized-blob") && (afterHead == beforeHead || !strings.Contains(err.Error(), "not completely retained")) {
-			t.Fatalf("已发生 effect 的不完整依赖未明确报告: %v", err)
+		if mode == "oversized-blob" && (afterHead == beforeHead || !strings.Contains(err.Error(), "not completely retained")) {
+			t.Fatalf("已发生 effect 的不完整单对象依赖未明确报告: %v", err)
+		}
+		if mode == "oversized-total-graph" && (afterHead == beforeHead || !strings.Contains(err.Error(), "object bytes limit")) {
+			t.Fatalf("已发生 effect 的超总字节图依赖未明确报告: %v", err)
 		}
 		return
 	}
@@ -335,5 +341,74 @@ func testGitOwnerCommitDependencies(t *testing.T, mode string) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, "delivered.txt")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitCommitDependenciesAcceptAndArchiveBlobAboveGenericCLIOutputLimit(t *testing.T) {
+	ctx := context.Background()
+	repo := newTestRepo(t)
+	largeContent := strings.Repeat("line-above-64kib-retention-boundary\n", 2700) // ~97.2 KiB > 64 KiB
+	if len(largeContent) <= maxOutputBytes {
+		t.Fatalf("fixture must exceed maxOutputBytes=%d, got %d", maxOutputBytes, len(largeContent))
+	}
+	writeFile(t, filepath.Join(repo, "large_test.go"), largeContent)
+	runGitForTest(t, repo, "add", "large_test.go")
+	adapter := NewRuntimeAdapter()
+	output, err := adapter.ExecuteOperation(ctx, RuntimeOperationRequest{
+		Kind: gitcommon.StepKindWrite, WorkspaceDeliverableDirectory: repo,
+		Operation: gitcommon.OperationCommit, Message: "commit file above 64KiB",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	internalDir := t.TempDir()
+	opName, msg := gitcommon.OperationCommit, "commit file above 64KiB"
+	op := runtimecontract.RuntimeOperation{
+		ID: "op-large-blob", Kind: runtimecontract.StepKindGitWrite,
+		TargetRefs: []string{gitWorkspaceRepositorySelector},
+		Parameters: []runtimecontract.OperationParameter{
+			{Name: "operation", String: &opName},
+			{Name: "message", String: &msg},
+		},
+	}.Normalized()
+	scope := runtimecontract.RuntimeOperationExecutionContext{
+		WorkspaceID: "ws-large-blob", RunID: "run-large-blob", DispatchID: "dispatch-large-blob",
+		OperationID: op.ID, TargetRefs: op.TargetRefs, EvidenceKind: runtimecontract.EvidenceKindStateChange,
+		Transaction: runtimecontract.AuthorityTransaction{
+			DefinitionRevision: "def-large-blob", AuthoritySnapshotID: "auth-large-blob", RequiredOutputHash: "out-large-blob",
+		},
+		Execution: gitTestExecutionEnvelope(op, runtimecontract.RuntimeOperationExecutionEnvelope{
+			ExecutionKey:        runtimecontract.StableRuntimeOperationExecutionKey("ws-large-blob", "run-large-blob", "dispatch-large-blob", op.ID),
+			Fence:               1,
+			ExpectedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+		}),
+		WorkspaceDeliverableDirectory: repo,
+		WorkspaceInternalDirectory:    internalDir,
+	}
+	evidence, err := adapter.commitOwnerEvidence(ctx, scope, output)
+	if err != nil {
+		t.Fatalf("commitOwnerEvidence rejected >64KiB blob: %v", err)
+	}
+	if evidence.ContentAddress == nil || evidence.OwnerRevisionSet == nil || evidence.OwnerSnapshot == nil {
+		t.Fatalf("missing archive/dependencies/snapshot identity: %+v", evidence)
+	}
+	reloaded, err := readGitCommitSnapshot(ctx, internalDir, gitCommitSnapshotScopeForExecution(scope), *evidence.ContentAddress)
+	if err != nil {
+		t.Fatalf("readGitCommitSnapshot: %v", err)
+	}
+	found := false
+	expectedSum := sha256.Sum256([]byte(largeContent))
+	for _, obj := range reloaded.Objects {
+		if obj.Kind == "blob" && string(obj.Body) == largeContent {
+			found = true
+			for _, dep := range evidence.OwnerRevisionSet.Entries {
+				if dep.ResourceID == obj.ID && dep.Revision != hex.EncodeToString(expectedSum[:]) {
+					t.Fatalf("dependency revision mismatch for large blob %s", obj.ID)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("archived snapshot did not retain exact >64KiB blob bytes")
 	}
 }

@@ -18,6 +18,13 @@ const RuntimeCommitSnapshotInputQueryProtocol = "git/commit-input-membership-que
 const RuntimeCommitSnapshotTerminalQueryProtocol = "git/terminal-commit-snapshot-query"
 const RuntimeCommitSnapshotProtocol = "git/commit-object-snapshot/v1"
 
+const (
+	RuntimeCommitSnapshotMaxObjects     = 1024
+	RuntimeCommitSnapshotMaxBytes       = 4 * 1024 * 1024
+	RuntimeCommitSnapshotMaxObjectBytes = RuntimeCommitSnapshotMaxBytes
+	RuntimeCommitSnapshotMaxDepth       = 64
+)
+
 // This is an original-receipt read, not another execution authorization. Directory
 // authority is obtained by Git from Workspace, never from this caller's context.
 type QueryRuntimeCommitSnapshotCommand struct {
@@ -87,7 +94,7 @@ func (c QueryRuntimeCommitSnapshotCommand) Validate() error {
 			}
 		}
 		set := c.ValidationDependencies
-		if set == nil || set.DefinitionRevision != c.Transaction.DefinitionRevision || len(set.Entries) == 0 || len(set.Entries) > 1024 || set.Validate() != nil || !reflect.DeepEqual(*set, set.Normalized()) {
+		if set == nil || set.DefinitionRevision != c.Transaction.DefinitionRevision || len(set.Entries) == 0 || len(set.Entries) > RuntimeCommitSnapshotMaxObjects || set.Validate() != nil || !reflect.DeepEqual(*set, set.Normalized()) {
 			return fmt.Errorf("Git terminal snapshot requires complete original validation read set")
 		}
 		for _, entry := range set.Entries {
@@ -158,7 +165,7 @@ func (c QueryRuntimeCommitSnapshotCommand) Validate() error {
 }
 
 func validateCommitSnapshotDependencies(c runtimecontract.RuntimeOperationExecutionContext, set *runtimecontract.RuntimeOwnerRevisionSet) error {
-	if set == nil || len(set.Entries) < 2 || len(set.Entries) > 1024 || set.DefinitionRevision != c.Transaction.DefinitionRevision ||
+	if set == nil || len(set.Entries) < 2 || len(set.Entries) > RuntimeCommitSnapshotMaxObjects || set.DefinitionRevision != c.Transaction.DefinitionRevision ||
 		!reflect.DeepEqual(*set, set.Normalized()) {
 		return fmt.Errorf("Git snapshot query requires complete raw-canonical object dependencies")
 	}
@@ -224,7 +231,7 @@ func (r QueryRuntimeCommitSnapshotResult) ValidateFor(c QueryRuntimeCommitSnapsh
 		r.SourceReceiptHash != c.SourceReceiptHash || r.SnapshotAddress != c.SnapshotAddress ||
 		!commitSnapshotObjectID(r.SnapshotHead) || !commitSnapshotObjectID(r.SnapshotRootTree) || !commitSnapshotObjectID(r.ObservedHead) ||
 		len(r.SnapshotHead) != len(r.SnapshotRootTree) || len(r.SnapshotHead) != len(r.ObservedHead) ||
-		r.ObjectCount != len(c.OriginalDependencies.Entries) || r.ObjectBytes < 1 || r.ObjectBytes > 4*1024*1024 {
+		r.ObjectCount != len(c.OriginalDependencies.Entries) || r.ObjectBytes < 1 || r.ObjectBytes > RuntimeCommitSnapshotMaxBytes {
 		return fmt.Errorf("Git snapshot query observation identity or complete bounds mismatch")
 	}
 	for _, id := range []string{r.SnapshotHead, r.SnapshotRootTree} {
