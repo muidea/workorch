@@ -16,9 +16,12 @@ import (
 
 func TestValidationInputSupplementRequiresOriginalAndDeliveryBehavior(t *testing.T) {
 	const native = "TestWorkOrchCWI_INPUT"
+	// AST readiness rejection for deleted assertions, TestMain, and init overrides
+	// is tested directly in toolchain/golang/validation_process_behavior_unit_test.go
+	// (TestValidationInputSupplementNotReadyASTGuards).
 	for _, test := range []struct {
-		name, body, extra                                   string
-		wrongImplementation, originalFails, valid, notReady bool
+		name, body, extra                         string
+		wrongImplementation, originalFails, valid bool
 	}{
 		{name: "delivery entry", body: `if delivery.DeliveredValue(4) != 11 { t.Fatal("delivery result") }`, valid: true},
 		{name: "incorrect delivery", body: `if delivery.DeliveredValue(4) != 11 { t.Fatal("delivery result") }`, wrongImplementation: true},
@@ -29,9 +32,6 @@ func TestValidationInputSupplementRequiresOriginalAndDeliveryBehavior(t *testing
 		{name: "test replacement", body: `fake:=func(v int) int { return v+7 }; if fake(4)!=11 { t.Fatal("fake") }`},
 		{name: "required check skipped", body: `t.Skip("not available"); if delivery.DeliveredValue(4)!=11 { t.Fatal("delivery") }`},
 		{name: "required subcheck skipped", body: `t.Run("required",func(t *testing.T){ t.Skip("not available"); if delivery.DeliveredValue(4)!=11 { t.Fatal("delivery") } })`},
-		{name: "deleted assertions", body: `_ = delivery.DeliveredValue(4)`, notReady: true},
-		{name: "test main override", body: `if delivery.DeliveredValue(4)!=11 { t.Fatal("delivery") }`, extra: `func TestMain(m *testing.M) { os.Exit(0) }`, notReady: true},
-		{name: "initialization override", body: `if delivery.DeliveredValue(4)!=11 { t.Fatal("delivery") }`, extra: `func init() { os.Exit(0) }`, notReady: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			original := fmt.Sprintf("package fixture\nimport (\"testing\";\"os\";\"strings\")\nfunc %s(t *testing.T){ b,e:=os.ReadFile(\"fixture.go\"); if e!=nil || !strings.Contains(string(b),\"DeliveredValue\") { t.Fatal(\"source\") }; %s }\n", native, map[bool]string{true: `t.Fatal("original criterion remains required")`}[test.originalFails])
@@ -69,20 +69,6 @@ func TestValidationInputSupplementRequiresOriginalAndDeliveryBehavior(t *testing
 			checks := shellValidationSupplementAttestations([]runtimecontract.RuntimeValidationCheckAttestationBinding{base}, refs)
 			if checks[0].NativeCheckRef != native || checks[0].SupplementalNativeCheckRef != shellSupplementCheckRef(native) || checks[0].ObservationProtocolRef != shellGoSupplementObservationProtocolRef {
 				t.Fatal("supplement replaced original")
-			}
-			if test.notReady {
-				recipe := runtimecontract.RuntimeValidationRecipe{ID: "behavior", Command: "go", Args: []string{"test", "./..."}, AdapterRef: modulecommon.ValidationRecipeAdapterProjectNative}
-				reqModel := shellValidationProofRequirementForTest(t, recipe.ID, "supplement-not-ready")
-				// Reuse base native identity via the real owner surface check on the workspace files.
-				manifest := shellTestWorkspaceManifestBinding("supp-not-ready", refs)
-				surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{reqModel}, manifest, "policy", workspace)
-				// Also verify direct supplement execution never grants valid proof credit.
-				request.ValidationScopeTargetRefs, request.ValidationCheckAttestations = refs, checks
-				res, err := execute(request)
-				if err == nil && res.Evidence.Quality == common.EvidenceQualityValid && len(surfaces) > 0 && len(surfaces[0].ProofRequirementBindings) > 0 {
-					t.Fatal("invalid supplement was accepted")
-				}
-				return
 			}
 			request.ValidationScopeTargetRefs, request.ValidationCheckAttestations = refs, checks
 			result, err := execute(request)

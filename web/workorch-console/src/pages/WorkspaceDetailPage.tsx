@@ -30,7 +30,7 @@ const {
   evidenceCount, gapBaselineCard, goalOutcomeState, goalOutcomeSummary,
   isNotFoundError,
   llmUsageCard, memoryRecallCard,
-  memoryRefIDs, mergeById, metricGrid, numberText, percentText,
+  mergeById, metricGrid, numberText, percentText,
   pendingCount, primaryAcceptedResult, primaryResult,
 	runOutcomeState, runRawState, runStateSummary, runtimeArtifactPageLimit,
   runtimeCapabilityTable, runtimeDetailActions,
@@ -934,8 +934,7 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
   const outcomeArtifacts = outcomeResult
     ? currentArtifactRecords.filter((item) => item.resultId === outcomeResult.id || !item.resultId)
     : currentArtifactRecords;
-  const outcomeMemoryRefs = memoryRefIDs(runSnapshot);
-  const outcomeMemories = memoryItems.filter((item) => item.runId === outcomeRun?.id || outcomeMemoryRefs.has(item.id));
+  const outcomeMemories = memoryItems.filter((item) => item.runId === outcomeRun?.id);
   const outcomeDoDItems = dodAssessmentItems(runSnapshot);
   const workspaceLLMUsageSummary = snapshot?.llmUsageSummary;
   const runLLMUsageSummary = runObservability?.llmUsageSummary ?? runSnapshot?.llmUsageSummary ?? snapshot?.llmUsageSummary;

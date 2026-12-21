@@ -1617,10 +1617,6 @@ export function dodAssessmentItems(snapshot?: RunSnapshot) {
   })) : [];
 }
 
-export function memoryRefIDs(_snapshot?: RunSnapshot) {
-	return new Set<string>();
-}
-
 export function resultTimeValue(result: Result) {
 	return result.updatedAt || result.createdAt || result.id;
 }

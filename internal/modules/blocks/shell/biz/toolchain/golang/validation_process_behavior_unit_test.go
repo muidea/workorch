@@ -1,12 +1,17 @@
 package golang
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -152,5 +157,47 @@ func TestValidationInputSupplementNotReadyASTGuards(t *testing.T) {
 				t.Fatalf("expected invalid supplement %s to be rejected by readiness check", tc.name)
 			}
 		})
+	}
+}
+
+func TestProcessBehaviorInstrumentationSentinelBoundaries(t *testing.T) {
+	_, _, checks := conjunctiveSourceRequirement(t)
+	target := shellReviewedNativeCheckTarget(checks[0].NativeCheckRef)
+
+	wsDir := t.TempDir()
+	writeNativeStructureSource(t, wsDir, "go.mod", "module fixture\ngo 1.26\n")
+	covDir := t.TempDir()
+	writeNativeStructureSource(t, covDir, "covmeta.1", "dummy-meta")
+	writeNativeStructureSource(t, covDir, "covcounters.1", "dummy-counters")
+
+	expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	if _, err := shellProcessBehaviorTargets(expiredCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
+		t.Fatalf("expected wrapped DeadlineExceeded without instrumentation sentinel, got %v", err)
+	}
+
+	canceledCtx, cancelFn := context.WithCancel(context.Background())
+	cancelFn()
+	if _, err := shellProcessBehaviorTargets(canceledCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.Canceled) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
+		t.Fatalf("expected wrapped Canceled without instrumentation sentinel, got %v", err)
+	}
+
+	req := toolchain.CommandRequest{
+		Command: "go", Args: []string{"test", "./..."},
+		ValidationCheckAttestations: checks,
+		ValidationScopeTargetRefs:   []string{"go.mod", "delivery/value.go", target},
+	}
+	reviewable := toolchain.CommandResult{
+		ExitCode:                      0,
+		FailureCode:                   "validation_workspace_behavior_unverifiable",
+		FailureReason:                 "validation_workspace_behavior_unverifiable",
+		EvidenceQuality:               string(common.EvidenceQualityInconclusive),
+		EvidenceReason:                "workspace deliverable behavior observation could not be verified (mode: set)",
+		ValidationSourcesUnchanged:    true,
+		WorkspaceProcessBehaviorError: fmt.Errorf("%w: workspace behavior coverage header is \"mode: set\"", errShellProcessBehaviorInstrumentationDefect),
+	}
+	attachShellValidationFailureDiagnostic(&reviewable, req, "go", 0, false, false, fmt.Errorf("%s", reviewable.EvidenceReason))
+	if reviewable.ValidationFailureDiagnostic == nil || reviewable.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
+		t.Fatalf("expected instrumentation sentinel error to expose behavior_unobserved, got %+v", reviewable.ValidationFailureDiagnostic)
 	}
 }
