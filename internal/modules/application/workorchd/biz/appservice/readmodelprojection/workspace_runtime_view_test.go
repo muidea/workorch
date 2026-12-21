@@ -436,9 +436,6 @@ func TestDiffWorkspaceProjectionSectionsDetectsSameLengthContentMutation(t *test
 		Artifacts: []projectioncontract.Artifact{{
 			ID: "artifact-1", WorkspaceID: "ws-diff", RunID: "run-1", State: "ready", Name: "report.md",
 		}},
-		Patches: []projectioncontract.Patch{{
-			ID: "patch-1", WorkspaceID: "ws-diff", RunID: "run-1", State: "previewed", Summary: "edit",
-		}},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{
 			ID: "memory-1", WorkspaceID: "ws-diff", RunID: "run-1", Status: "selected", Policy: "semantic",
 		}},
@@ -462,8 +459,6 @@ func TestDiffWorkspaceProjectionSectionsDetectsSameLengthContentMutation(t *test
 	candidate.Results[0].Summary = "updated"
 	candidate.Artifacts = append([]projectioncontract.Artifact(nil), previous.Artifacts...)
 	candidate.Artifacts[0].Name = "report-v2.md"
-	candidate.Patches = append([]projectioncontract.Patch(nil), previous.Patches...)
-	candidate.Patches[0].State = "applied"
 	candidate.MemoryRecallTraces = append([]projectioncontract.MemoryRecallTrace(nil), previous.MemoryRecallTraces...)
 	candidate.MemoryRecallTraces[0].Status = "none_selected"
 	candidate.LLMUsageTraces = append([]projectioncontract.LLMUsageTrace(nil), previous.LLMUsageTraces...)
@@ -530,11 +525,6 @@ func TestDiffWorkspaceProjectionSectionsDetectsFullDisplayFieldMutations(t *test
 			Name: "report.md", Summary: "report", URI: "file://report.md",
 			Metadata: map[string]any{"version": "1"},
 		}},
-		Patches: []projectioncontract.Patch{{
-			ID: "patch-1", WorkspaceID: "ws-diff-full", RunID: "run-1", State: "previewed",
-			Summary: "edit", TargetRef: "main.go", RiskLevel: "low",
-			AffectedFiles: []string{"main.go"}, RiskReasons: []string{"touch core"},
-		}},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{
 			ID: "memory-1", WorkspaceID: "ws-diff-full", RunID: "run-1", Status: "selected",
 			Policy: "semantic", Source: "vector",
@@ -569,9 +559,6 @@ func TestDiffWorkspaceProjectionSectionsDetectsFullDisplayFieldMutations(t *test
 	candidate.Artifacts = append([]projectioncontract.Artifact(nil), previous.Artifacts...)
 	candidate.Artifacts[0].Metadata = map[string]any{"version": "2"}
 	candidate.Artifacts[0].Summary = "report v2"
-	candidate.Patches = append([]projectioncontract.Patch(nil), previous.Patches...)
-	candidate.Patches[0].RiskLevel = "high"
-	candidate.Patches[0].AffectedFiles = []string{"main.go", "util.go"}
 	candidate.MemoryRecallTraces = append([]projectioncontract.MemoryRecallTrace(nil), previous.MemoryRecallTraces...)
 	candidate.MemoryRecallTraces[0].SelectedMemoryIDs = []string{"m1", "m2"}
 	candidate.MemoryRecallTraces[0].RetrievedMemoryHits = []workorchgovernancecontract.RecallHit{{ID: "m2", Summary: "hit"}}
@@ -637,7 +624,7 @@ func DeriveChangedSections(changeKind string, snapshot readmodelcore.WorkspaceSn
 		if strings.TrimSpace(snapshot.DisplayOutcome.State) != "" || len(snapshot.Results) > 0 {
 			add("result")
 		}
-		if len(snapshot.Artifacts) > 0 || len(snapshot.Patches) > 0 {
+		if len(snapshot.Artifacts) > 0 {
 			add("artifacts")
 		}
 		if len(snapshot.MemoryRecallTraces) > 0 {

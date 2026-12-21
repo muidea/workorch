@@ -233,21 +233,6 @@ func WorkspaceContextBundle(ctx context.Context, readers WorkspaceSnapshotReader
 	return readmodelprojection.ContextProjection().WorkspaceBundle(snapshot, &runSnapshot), nil
 }
 
-func WorkspaceTaskDecompositions(ctx context.Context, readers WorkspaceSnapshotReaders, workspaceID common.WorkspaceID) ([]projectioncontract.TaskDecomposition, error) {
-	snapshot, err := WorkspaceSnapshot(ctx, readers, workspaceID, nil)
-	if err != nil {
-		return nil, err
-	}
-	if len(snapshot.TaskDecompositions) > 0 || snapshot.TaskProgress.RunID == "" {
-		return readmodelprojection.WorkspaceProjection().TaskDecompositionsFromSnapshots(snapshot, nil), nil
-	}
-	runSnapshot, err := RunSnapshot(ctx, effectiveWorkspaceRunSnapshotReaders(readers), common.RunID(snapshot.TaskProgress.RunID))
-	if err != nil {
-		return nil, err
-	}
-	return readmodelprojection.WorkspaceProjection().TaskDecompositionsFromSnapshots(snapshot, &runSnapshot), nil
-}
-
 // source: workspace_snapshot_effective_readers.go
 
 func effectiveWorkspaceRunSnapshotReaders(readers WorkspaceSnapshotReaders) RunSnapshotReaders {

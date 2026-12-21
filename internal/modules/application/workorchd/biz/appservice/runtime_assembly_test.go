@@ -8,8 +8,6 @@ import (
 	magicevent "github.com/muidea/magicCommon/event"
 	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
-	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -80,31 +78,12 @@ func mustManagedRuntimePayload(input map[string]any) workorcheventpayload.Payloa
 	return payload
 }
 
-func TestManagedRuntimeFromCommandHubBuildsRuntimeWithEventCollector(t *testing.T) {
-	session, ctx := newTestRuntimeSession(t, "memory", "")
+func TestManagedRuntimeFromCommandHubReturnsRuntimeWhenHubPresent(t *testing.T) {
+	session, _ := newTestRuntimeSession(t, "memory", "")
 	exports := testRuntimeExports(session.Bootstrap)
 	runtime := runtimecore.NewManagedRuntime(exports.Infrastructure.CommandHub)
 	if runtime == nil {
 		t.Fatal("expected runtime")
-	}
-
-	if err := publishManagedRuntimeRecord(ctx, exports.Infrastructure.CommandHub, managedRuntimeRecordFixture{
-		Version:     recordpayload.WorkorchEventVersion,
-		Topic:       runevents.TopicRunStateChanged,
-		SubjectType: "run",
-		SubjectID:   "run-assembly",
-		RunID:       "run-assembly",
-		Payload:     map[string]any{recordpayload.PayloadKeyState: "running"},
-	}); err != nil {
-		t.Fatalf("publish event record: %v", err)
-	}
-
-	published := runtime.PublishedEventRecords()
-	if len(published) != 1 {
-		t.Fatalf("len(published) = %d, want 1", len(published))
-	}
-	if published[0].Topic != runevents.TopicRunStateChanged {
-		t.Fatalf("topic = %s, want %s", published[0].Topic, runevents.TopicRunStateChanged)
 	}
 }
 

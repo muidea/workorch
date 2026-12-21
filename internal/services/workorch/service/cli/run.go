@@ -232,27 +232,25 @@ var runPatchesCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("get workspace snapshot: %w", err)
 		}
-		patches := patchesForRun(snapshot, common.RunID(run.ID))
+		artifacts := patchArtifactsForRun(snapshot, common.RunID(run.ID))
 		if jsonOutput {
-			printJSON(patches)
+			printJSON(artifacts)
 			return nil
 		}
-		if len(patches) == 0 {
+		if len(artifacts) == 0 {
 			fmt.Println(styleDim.Render("No patches found."))
 			return nil
 		}
 		fmt.Println(styleTitle.Render("Run Patches: " + args[0]))
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, styleHeader.Render("ID\tState\tType\tTarget\tLines\tApproval\tSummary"))
-		for _, item := range patches {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t+%d/-%d\t%s\t%s\n",
+		fmt.Fprintln(w, styleHeader.Render("ID\tState\tType\tName\tURI\tSummary"))
+		for _, item := range artifacts {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 				item.ID,
 				stateIcon(string(item.State)),
-				item.PatchType,
-				emptyDash(item.TargetRef),
-				item.AddedLines,
-				item.DeletedLines,
-				emptyDash(nonEmptyApprovalID(common.ApprovalID(item.ApprovalID), common.ApprovalID(item.RevertApprovalID))),
+				item.ArtifactType,
+				emptyDash(item.Name),
+				emptyDash(item.URI),
 				emptyDash(item.Summary),
 			)
 		}
@@ -306,16 +304,18 @@ func runCommandWorkspaceID(cmd *cobra.Command) common.WorkspaceID {
 	return common.WorkspaceID(workspaceID)
 }
 
-func patchesForRun(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.Patch {
-	if snapshot == nil || len(snapshot.Patches) == 0 {
+func patchArtifactsForRun(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.Artifact {
+	if snapshot == nil || len(snapshot.Artifacts) == 0 {
 		return nil
 	}
-	out := make([]projectioncontract.Patch, 0, len(snapshot.Patches))
-	for _, item := range snapshot.Patches {
+	out := make([]projectioncontract.Artifact, 0, len(snapshot.Artifacts))
+	for _, item := range snapshot.Artifacts {
 		if item.RunID != string(runID) {
 			continue
 		}
-		out = append(out, item)
+		if item.ArtifactType == "patch" || item.Category == "patch" || item.PatchID != "" {
+			out = append(out, item)
+		}
 	}
 	return out
 }

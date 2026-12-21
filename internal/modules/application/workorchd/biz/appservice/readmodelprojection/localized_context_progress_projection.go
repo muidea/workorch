@@ -51,14 +51,13 @@ func mapRunContextBundle(snapshot readmodelcore.RunSnapshotState) projectioncont
 	timeline := runtimeTimeline(snapshot)
 	recentEvidence := contextRecentEvidence(timeline, 12)
 	ret := projectioncontract.ContextBundle{
-		WorkspaceID:      snapshot.Run.WorkspaceID,
-		RunID:            snapshot.Run.ID,
-		Mode:             "run_recovery",
-		Summary:          contextBundleSummary(snapshot, progress),
-		TaskProgress:     progress,
-		Recovery:         progress.Recovery,
-		LatestCheckpoint: latestRuntimeCheckpoint(snapshot.RuntimeCheckpoints),
-		RecentEvidence:   recentEvidence,
+		WorkspaceID:    snapshot.Run.WorkspaceID,
+		RunID:          snapshot.Run.ID,
+		Mode:           "run_recovery",
+		Summary:        contextBundleSummary(snapshot, progress),
+		TaskProgress:   progress,
+		Recovery:       progress.Recovery,
+		RecentEvidence: recentEvidence,
 	}
 	ret.Sections = runContextBundleSections(snapshot, progress, recentEvidence)
 	ret.Sections = compactContextSections(ret.Sections)
@@ -76,8 +75,6 @@ func runContextBundleSections(snapshot readmodelcore.RunSnapshotState, progress 
 		contextGoalSection(snapshot),
 		contextDoDSection(snapshot),
 		contextTaskProgressSection(progress),
-		contextTaskDecompositionSection(snapshot.TaskDecompositions),
-		contextExecutionSectionsSection(snapshot.ExecutionSections),
 		contextMemoryRecallSection(snapshot.MemoryRecallTraces),
 		contextGovernanceSection(snapshot, localizationcore.MilestoneTitle(snapshotLanguage(snapshot), "governance")),
 		contextFormalOutputSection(snapshot),

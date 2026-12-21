@@ -150,34 +150,6 @@ func streamProgressSummaryFromEventPayload(payload workorcheventpayload.Payload)
 	}
 }
 
-// source: llm_context_budget.go
-
-func mapLLMContextBudgetTraces(steps []projectioncontract.StepView) []projectioncontract.LLMContextBudgetTrace {
-	if len(steps) == 0 {
-		return nil
-	}
-	ret := make([]projectioncontract.LLMContextBudgetTrace, 0)
-	for _, step := range steps {
-		if step.Output == nil || step.Kind != llmcommon.StepKindWorkspaceExecution {
-			continue
-		}
-		output, err := workorcheventpayload.FromMap(step.Output)
-		if err != nil {
-			continue
-		}
-		budget, ok := output.Object("contextBudget")
-		if !ok || len(budget.Fields) == 0 {
-			continue
-		}
-		usage, _ := output.Object("llmUsage")
-		ret = append(ret, llmContextBudgetTraceFromStep(step, budget, usage))
-	}
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
-}
-
 // source: context_compaction_usage_order.go
 
 // WD5 mechanical consolidation: same import contract; source list follows.

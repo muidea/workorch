@@ -82,14 +82,9 @@ type AppModel struct {
 	transcript             []transcriptItem
 	result                 string
 	artifacts              []string
-	sources                []string
-	patches                []projectioncontract.Patch
 	artifactContinuations  []projectioncontract.ArtifactContinuation
-	taskDecomp             []projectioncontract.TaskDecomposition
-	taskPlans              []projectioncontract.TaskPlan
 	memoryRecalls          []projectioncontract.MemoryRecallTrace
 	llmUsage               projectioncontract.LLMUsageSummary
-	llmContextSummary      projectioncontract.LLMContextBudgetSummary
 	llmContext             map[string]any
 	acceptance             projectioncontract.AcceptanceProjection
 	runHeartbeat           projectioncontract.RunHeartbeat
@@ -997,9 +992,7 @@ func (m *AppModel) handleSlashCommand(text string) (tea.Model, tea.Cmd, bool) {
 		m.transcript = nil
 		m.result = ""
 		m.artifacts = nil
-		m.patches = nil
 		m.llmUsage = projectioncontract.LLMUsageSummary{}
-		m.llmContextSummary = projectioncontract.LLMContextBudgetSummary{}
 		m.llmContext = nil
 		m.acceptance = projectioncontract.AcceptanceProjection{}
 		m.failureReason = ""
@@ -2476,13 +2469,9 @@ func (m *AppModel) applyRunStarted(run *projectioncontract.Run) {
 
 func (m *AppModel) clearRunDisplayState() {
 	m.clearResultDisplayState()
-	m.patches = nil
 	m.artifactContinuations = nil
-	m.taskDecomp = nil
-	m.taskPlans = nil
 	m.memoryRecalls = nil
 	m.llmUsage = projectioncontract.LLMUsageSummary{}
-	m.llmContextSummary = projectioncontract.LLMContextBudgetSummary{}
 	m.llmContext = nil
 	m.acceptance = projectioncontract.AcceptanceProjection{}
 	m.runCommand = nil
@@ -2500,7 +2489,6 @@ func (m *AppModel) clearRunDisplayState() {
 func (m *AppModel) clearResultDisplayState() {
 	m.result = ""
 	m.artifacts = nil
-	m.sources = nil
 	m.failureReason = ""
 	m.failureHint = ""
 }
@@ -3061,113 +3049,12 @@ func snapshotArtifactLabels(snapshot *projectioncontract.WorkspaceSnapshot, runI
 	return out
 }
 
-func snapshotWebSourceLabels(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []string {
-	if snapshot == nil || len(snapshot.WebSources) == 0 {
-		return nil
-	}
-	out := make([]string, 0)
-	seen := map[string]struct{}{}
-	add := func(value string) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return
-		}
-		if _, ok := seen[value]; ok {
-			return
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	_ = runID
-	for _, trace := range snapshot.WebSources {
-		for _, source := range trace.FetchedSources {
-			url := nonEmpty(source.FinalURL, source.URL)
-			if url == "" {
-				continue
-			}
-			add(webSourceLabel("fetch", source.Title, source.Source, url, source.EvidenceRef))
-		}
-		for _, source := range trace.Sources {
-			if source.URL == "" {
-				continue
-			}
-			add(webSourceLabel("search", source.Title, source.Source, source.URL, source.EvidenceRef))
-		}
-	}
-	if len(out) > 8 {
-		return out[:8]
-	}
-	return out
-}
-
-func webSourceLabel(kind string, title string, source string, url string, evidenceRef string) string {
-	label := strings.TrimSpace(nonEmpty(title, source, url))
-	if label != url {
-		label += " - " + url
-	}
-	if evidenceRef != "" {
-		label += " (" + evidenceRef + ")"
-	}
-	return kind + ": " + label
-}
-
-func snapshotPatches(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.Patch {
-	if snapshot == nil || len(snapshot.Patches) == 0 {
-		return nil
-	}
-	out := make([]projectioncontract.Patch, 0, len(snapshot.Patches))
-	for _, item := range snapshot.Patches {
-		if runID != "" && item.RunID != "" && item.RunID != string(runID) {
-			continue
-		}
-		out = append(out, item)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 func snapshotArtifactContinuations(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.ArtifactContinuation {
 	if snapshot == nil || len(snapshot.ArtifactContinuations) == 0 {
 		return nil
 	}
 	out := make([]projectioncontract.ArtifactContinuation, 0, len(snapshot.ArtifactContinuations))
 	for _, item := range snapshot.ArtifactContinuations {
-		if runID != "" && item.RunID != "" && item.RunID != string(runID) {
-			continue
-		}
-		out = append(out, item)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func snapshotTaskDecompositions(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.TaskDecomposition {
-	if snapshot == nil || len(snapshot.TaskDecompositions) == 0 {
-		return nil
-	}
-	out := make([]projectioncontract.TaskDecomposition, 0, len(snapshot.TaskDecompositions))
-	for _, item := range snapshot.TaskDecompositions {
-		if runID != "" && item.RunID != "" && item.RunID != string(runID) {
-			continue
-		}
-		out = append(out, item)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func snapshotTaskPlans(snapshot *projectioncontract.WorkspaceSnapshot, runID common.RunID) []projectioncontract.TaskPlan {
-	if snapshot == nil || len(snapshot.TaskPlans) == 0 {
-		return nil
-	}
-	out := make([]projectioncontract.TaskPlan, 0, len(snapshot.TaskPlans))
-	for _, item := range snapshot.TaskPlans {
 		if runID != "" && item.RunID != "" && item.RunID != string(runID) {
 			continue
 		}
@@ -3211,30 +3098,6 @@ func artifactExpectedSequenceText(value int) string {
 		return "-"
 	}
 	return fmt.Sprintf("%d", value)
-}
-
-func patchDisplayLabel(item projectioncontract.Patch) string {
-	parts := make([]string, 0, 5)
-	if item.State != "" {
-		parts = append(parts, string(item.State))
-	}
-	if item.TargetRef != "" {
-		parts = append(parts, item.TargetRef)
-	} else if item.ID != "" {
-		parts = append(parts, string(item.ID))
-	}
-	if item.AddedLines != 0 || item.DeletedLines != 0 {
-		parts = append(parts, fmt.Sprintf("+%d/-%d", item.AddedLines, item.DeletedLines))
-	}
-	if item.ApprovalID != "" {
-		parts = append(parts, "approval:"+string(item.ApprovalID))
-	} else if item.RevertApprovalID != "" {
-		parts = append(parts, "approval:"+string(item.RevertApprovalID))
-	}
-	if item.Summary != "" {
-		parts = append(parts, item.Summary)
-	}
-	return strings.Join(parts, "  ")
 }
 
 func compactStrings(items []string) []string {

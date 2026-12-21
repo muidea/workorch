@@ -51,19 +51,18 @@ type DefinitionPorts struct {
 }
 
 type RunPorts struct {
-	ReadRun                   ReadRunInstanceFunc
-	ReadRunSnapshot           ReadRunSnapshotFunc
-	ListRunResults            ListRunResultsFunc
-	ListRunArtifacts          ListRunArtifactsFunc
-	ReadRunStatus             ReadRunStatusFunc
-	ReadRunObservability      ReadRunObservabilityFunc
-	ReadArtifactContent       ReadArtifactContentFunc
-	ReadRuntimeRawContent     ReadRuntimeRawContentFunc
-	ReadRunTaskProgress       ReadRunTaskProgressFunc
-	ReadRunContextBundle      ReadRunContextBundleFunc
-	ReadRunTaskDecompositions ReadRunTaskDecompositionsFunc
-	ListEventRecords          ListEventRecordsFunc
-	ListRuns                  ListRunInstancesFunc
+	ReadRun               ReadRunInstanceFunc
+	ReadRunSnapshot       ReadRunSnapshotFunc
+	ListRunResults        ListRunResultsFunc
+	ListRunArtifacts      ListRunArtifactsFunc
+	ReadRunStatus         ReadRunStatusFunc
+	ReadRunObservability  ReadRunObservabilityFunc
+	ReadArtifactContent   ReadArtifactContentFunc
+	ReadRuntimeRawContent ReadRuntimeRawContentFunc
+	ReadRunTaskProgress   ReadRunTaskProgressFunc
+	ReadRunContextBundle  ReadRunContextBundleFunc
+	ListEventRecords      ListEventRecordsFunc
+	ListRuns              ListRunInstancesFunc
 }
 
 type GovernancePorts struct {

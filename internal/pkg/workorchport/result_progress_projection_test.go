@@ -7,7 +7,7 @@ import (
 	"github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestResultAndPatchProjectionPreserveCompleteDetachedFields(t *testing.T) {
+func TestResultProjectionPreservesCompleteDetachedFields(t *testing.T) {
 	summary := &workorchruntimecontract.ResultSummary{
 		EvidenceRefs: []string{"evidence-result"},
 		DoDItems:     []workorchruntimecontract.DoDAssessmentItem{{Item: "dod", EvidenceRefs: []string{"evidence-dod"}}},
@@ -15,32 +15,14 @@ func TestResultAndPatchProjectionPreserveCompleteDetachedFields(t *testing.T) {
 	results := []projectioncontract.Result{{
 		ID: "result-1", EvidenceRefs: []string{"evidence-1"}, ArtifactRefs: []string{"artifact-1"}, SummaryDetail: summary,
 	}}
-	patches := []projectioncontract.Patch{{
-		ID: "patch-1", AffectedFiles: []string{"main.go"}, RiskLevel: "medium", RiskReasons: []string{"generated"},
-		Diagnostics: []map[string]any{{"code": "warning", "detail": map[string]any{"state": "kept"}}},
-	}}
 
 	gotResults := projectioncontract.CloneResults(results)
-	gotPatches := projectioncontract.ClonePatches(patches)
 	results[0].EvidenceRefs[0] = "mutated"
 	summary.EvidenceRefs[0] = "mutated"
 	summary.DoDItems[0].EvidenceRefs[0] = "mutated"
-	patches[0].AffectedFiles[0] = "mutated.go"
-	patches[0].RiskReasons[0] = "mutated"
-	patches[0].Diagnostics[0]["code"] = "mutated"
-	patches[0].Diagnostics[0]["detail"].(map[string]any)["state"] = "mutated"
 
 	if gotResults[0].EvidenceRefs[0] != "evidence-1" || gotResults[0].SummaryDetail.EvidenceRefs[0] != "evidence-result" || gotResults[0].SummaryDetail.DoDItems[0].EvidenceRefs[0] != "evidence-dod" {
 		t.Fatalf("result projection shares source storage: %+v", gotResults[0])
-	}
-	if gotPatches[0].AffectedFiles[0] != "main.go" || gotPatches[0].RiskLevel != "medium" || gotPatches[0].RiskReasons[0] != "generated" {
-		t.Fatalf("patch projection lost complete risk fields: %+v", gotPatches[0])
-	}
-	if code, ok := gotPatches[0].Diagnostics[0]["code"].(string); !ok || code != "warning" {
-		t.Fatalf("patch diagnostic = %+v", gotPatches[0].Diagnostics)
-	}
-	if detail := gotPatches[0].Diagnostics[0]["detail"].(map[string]any); detail["state"] != "kept" {
-		t.Fatalf("nested patch diagnostic = %+v", detail)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
@@ -22,7 +21,6 @@ type RunSnapshotReaders struct {
 	Approvals             readmodelcore.ApprovalReader
 	AutoGovernanceTraces  readmodelcore.AutoGovernanceTraceReader
 	MCPCapabilities       readmodelcore.MCPCapabilityReader
-	Published             []eventstreamevents.EventRecordData
 }
 
 func RunSnapshot(ctx context.Context, readers RunSnapshotReaders, runID common.RunID) (readmodelcore.RunSnapshotState, error) {
@@ -51,7 +49,6 @@ func runSnapshot(ctx context.Context, readers RunSnapshotReaders, runID common.R
 	input.SelectedTicket = models.Decisions.SelectedTicket
 	input.SelectedResolution = models.Decisions.SelectedResolution
 	input.SelectedApproval = models.Approvals.SelectedApproval
-	input.PublishedEvents = readers.Published
 	ret := readmodelprojection.RunProjection().Snapshot(input)
 	if loadMode == runSnapshotLoadViewCompact {
 		ret = readmodelprojection.RunProjection().Compact(ret)

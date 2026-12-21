@@ -931,37 +931,6 @@ func (v MemoryRecallTraceRecord) CloneRaw() MemoryRecallTraceRecord {
 }
 func (v MemoryRecallTraceRecord) Clone() MemoryRecallTraceRecord { return v.CloneRaw() }
 
-func genClonePatch(in Patch) Patch {
-	out := in
-	if in.AffectedFiles != nil {
-		s0 := make([]string, len(in.AffectedFiles))
-		copy(s0, in.AffectedFiles)
-		out.AffectedFiles = s0
-	}
-	if in.RiskReasons != nil {
-		s0 := make([]string, len(in.RiskReasons))
-		copy(s0, in.RiskReasons)
-		out.RiskReasons = s0
-	}
-	if in.Diagnostics != nil {
-		s0 := make([]map[string]any, len(in.Diagnostics))
-		for i0 := range in.Diagnostics {
-			if in.Diagnostics[i0] != nil {
-				m1 := make(map[string]any, len(in.Diagnostics[i0]))
-				for mk1, mv1 := range in.Diagnostics[i0] {
-					m1[mk1] = genCloneAny(mv1)
-				}
-				s0[i0] = m1
-			}
-		}
-		out.Diagnostics = s0
-	}
-	return out
-}
-
-func (v Patch) CloneRaw() Patch { return genClonePatch(v) }
-func (v Patch) Clone() Patch    { return v.CloneRaw() }
-
 func genCloneProgressBlocker(in ProgressBlocker) ProgressBlocker {
 	out := in
 	return out
@@ -2062,21 +2031,6 @@ func (v RuntimeCapabilityState) CloneRaw() RuntimeCapabilityState {
 }
 func (v RuntimeCapabilityState) Clone() RuntimeCapabilityState { return v.CloneRaw() }
 
-func genCloneRuntimeCheckpoint(in RuntimeCheckpoint) RuntimeCheckpoint {
-	out := in
-	if in.Data != nil {
-		m0 := make(map[string]any, len(in.Data))
-		for mk0, mv0 := range in.Data {
-			m0[mk0] = genCloneAny(mv0)
-		}
-		out.Data = m0
-	}
-	return out
-}
-
-func (v RuntimeCheckpoint) CloneRaw() RuntimeCheckpoint { return genCloneRuntimeCheckpoint(v) }
-func (v RuntimeCheckpoint) Clone() RuntimeCheckpoint    { return v.CloneRaw() }
-
 func genCloneRuntimeConfiguration(in RuntimeConfiguration) RuntimeConfiguration {
 	out := in
 	return out
@@ -2592,41 +2546,6 @@ func genCloneTaskProgress(in TaskProgress) TaskProgress {
 
 func (v TaskProgress) CloneRaw() TaskProgress { return genCloneTaskProgress(v) }
 func (v TaskProgress) Clone() TaskProgress    { return v.CloneRaw() }
-
-func genCloneToolCall(in ToolCall) ToolCall {
-	out := in
-	if in.Arguments != nil {
-		m0 := make(map[string]any, len(in.Arguments))
-		for mk0, mv0 := range in.Arguments {
-			m0[mk0] = genCloneAny(mv0)
-		}
-		out.Arguments = m0
-	}
-	if in.Output != nil {
-		m0 := make(map[string]any, len(in.Output))
-		for mk0, mv0 := range in.Output {
-			m0[mk0] = genCloneAny(mv0)
-		}
-		out.Output = m0
-	}
-	return out
-}
-
-func (v ToolCall) CloneRaw() ToolCall { return genCloneToolCall(v) }
-func (v ToolCall) Clone() ToolCall    { return v.CloneRaw() }
-
-func genCloneValidationResult(in ValidationResult) ValidationResult {
-	out := in
-	if in.EvidenceTags != nil {
-		s0 := make([]string, len(in.EvidenceTags))
-		copy(s0, in.EvidenceTags)
-		out.EvidenceTags = s0
-	}
-	return out
-}
-
-func (v ValidationResult) CloneRaw() ValidationResult { return genCloneValidationResult(v) }
-func (v ValidationResult) Clone() ValidationResult    { return v.CloneRaw() }
 
 func genCloneWebSearchConfiguration(in WebSearchConfiguration) WebSearchConfiguration {
 	out := in

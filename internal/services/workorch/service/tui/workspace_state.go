@@ -21,14 +21,9 @@ type workspaceDisplayState struct {
 	Transcript            []transcriptItem
 	Result                string
 	Artifacts             []string
-	Sources               []string
-	Patches               []projectioncontract.Patch
 	ArtifactContinuations []projectioncontract.ArtifactContinuation
-	TaskDecompositions    []projectioncontract.TaskDecomposition
-	TaskPlans             []projectioncontract.TaskPlan
 	MemoryRecalls         []projectioncontract.MemoryRecallTrace
 	LLMUsage              projectioncontract.LLMUsageSummary
-	LLMContextSummary     projectioncontract.LLMContextBudgetSummary
 	LLMContext            map[string]any
 	Acceptance            projectioncontract.AcceptanceProjection
 	RunHeartbeat          projectioncontract.RunHeartbeat
@@ -753,15 +748,10 @@ func (m *AppModel) applyWorkspaceContext(msg WorkspaceContextMsg) {
 			m.result = ""
 		}
 		m.artifacts = snapshotArtifactLabels(msg.Snapshot, common.RunID(run.ID))
-		m.sources = snapshotWebSourceLabels(msg.Snapshot, common.RunID(run.ID))
-		m.patches = snapshotPatches(msg.Snapshot, common.RunID(run.ID))
 		m.artifactContinuations = snapshotArtifactContinuations(msg.Snapshot, common.RunID(run.ID))
-		m.taskDecomp = snapshotTaskDecompositions(msg.Snapshot, common.RunID(run.ID))
-		m.taskPlans = snapshotTaskPlans(msg.Snapshot, common.RunID(run.ID))
 		m.memoryRecalls = append([]projectioncontract.MemoryRecallTrace(nil), msg.Snapshot.MemoryRecallTraces...)
 		m.llmUsage = msg.Snapshot.LLMUsageSummary
-		m.llmContextSummary = msg.Snapshot.LLMContextBudgetSummary
-		m.llmContext = latestLLMContextBudget(msg.Snapshot.LLMContextBudgets, msg.Snapshot.LLMUsageTraces)
+		m.llmContext = latestLLMContextBudget(msg.Snapshot.LLMUsageTraces)
 		m.acceptance = msg.Snapshot.Acceptance
 		m.applyRunHeartbeat(msg.Snapshot.RunHeartbeat)
 		m.applyConvergenceStatus(msg.Snapshot.ConvergenceStatus)
@@ -1655,14 +1645,9 @@ func (m *AppModel) markWorkspaceContextDisplayLoaded(workspaceID string, msg Wor
 func (m *AppModel) clearRunProjectionState() {
 	m.result = ""
 	m.artifacts = nil
-	m.sources = nil
-	m.patches = nil
 	m.artifactContinuations = nil
-	m.taskDecomp = nil
-	m.taskPlans = nil
 	m.memoryRecalls = nil
 	m.llmUsage = projectioncontract.LLMUsageSummary{}
-	m.llmContextSummary = projectioncontract.LLMContextBudgetSummary{}
 	m.llmContext = nil
 	m.acceptance = projectioncontract.AcceptanceProjection{}
 	m.runHeartbeat = projectioncontract.RunHeartbeat{}
@@ -1732,11 +1717,7 @@ func (m *AppModel) resetWorkspaceView() {
 	m.transcript = nil
 	m.result = ""
 	m.artifacts = nil
-	m.sources = nil
-	m.patches = nil
 	m.artifactContinuations = nil
-	m.taskDecomp = nil
-	m.taskPlans = nil
 	m.memoryRecalls = nil
 	m.llmUsage = projectioncontract.LLMUsageSummary{}
 	m.llmContext = nil
@@ -1773,14 +1754,9 @@ func (m *AppModel) saveActiveWorkspaceDisplayState() {
 		Transcript:            append([]transcriptItem(nil), m.transcript...),
 		Result:                m.result,
 		Artifacts:             append([]string(nil), m.artifacts...),
-		Sources:               append([]string(nil), m.sources...),
-		Patches:               append([]projectioncontract.Patch(nil), m.patches...),
 		ArtifactContinuations: append([]projectioncontract.ArtifactContinuation(nil), m.artifactContinuations...),
-		TaskDecompositions:    append([]projectioncontract.TaskDecomposition(nil), m.taskDecomp...),
-		TaskPlans:             append([]projectioncontract.TaskPlan(nil), m.taskPlans...),
 		MemoryRecalls:         append([]projectioncontract.MemoryRecallTrace(nil), m.memoryRecalls...),
 		LLMUsage:              m.llmUsage,
-		LLMContextSummary:     m.llmContextSummary,
 		LLMContext:            clonePayloadMap(m.llmContext),
 		Acceptance:            m.acceptance,
 		RunHeartbeat:          m.runHeartbeat,
@@ -1820,14 +1796,9 @@ func (m *AppModel) restoreWorkspaceDisplayState(workspaceID string) bool {
 	m.transcript = append([]transcriptItem(nil), cached.Transcript...)
 	m.result = cached.Result
 	m.artifacts = append([]string(nil), cached.Artifacts...)
-	m.sources = append([]string(nil), cached.Sources...)
-	m.patches = append([]projectioncontract.Patch(nil), cached.Patches...)
 	m.artifactContinuations = append([]projectioncontract.ArtifactContinuation(nil), cached.ArtifactContinuations...)
-	m.taskDecomp = append([]projectioncontract.TaskDecomposition(nil), cached.TaskDecompositions...)
-	m.taskPlans = append([]projectioncontract.TaskPlan(nil), cached.TaskPlans...)
 	m.memoryRecalls = append([]projectioncontract.MemoryRecallTrace(nil), cached.MemoryRecalls...)
 	m.llmUsage = cached.LLMUsage
-	m.llmContextSummary = cached.LLMContextSummary
 	m.llmContext = clonePayloadMap(cached.LLMContext)
 	m.acceptance = cached.Acceptance
 	m.runHeartbeat = cached.RunHeartbeat
@@ -1904,12 +1875,7 @@ func (m *AppModel) applyConvergenceStatus(item *projectioncontract.ConvergenceSt
 	m.convergenceStatus = cloneConvergenceStatusInfoPtr(item)
 }
 
-func latestLLMContextBudget(budgets []projectioncontract.LLMContextBudgetTrace, traces []projectioncontract.LLMUsageTrace) map[string]any {
-	for idx := len(budgets) - 1; idx >= 0; idx-- {
-		if budget := llmContextBudgetTraceMap(budgets[idx]); len(budget) > 0 {
-			return budget
-		}
-	}
+func latestLLMContextBudget(traces []projectioncontract.LLMUsageTrace) map[string]any {
 	for idx := len(traces) - 1; idx >= 0; idx-- {
 		budget := traces[idx].ContextBudget
 		if len(budget.Fields) == 0 {
@@ -1918,58 +1884,6 @@ func latestLLMContextBudget(budgets []projectioncontract.LLMContextBudgetTrace, 
 		return budget.Map()
 	}
 	return nil
-}
-
-func llmContextBudgetTraceMap(item projectioncontract.LLMContextBudgetTrace) map[string]any {
-	if item.StepID == "" &&
-		item.ProviderID == "" &&
-		item.Model == "" &&
-		item.MaxBytes == 0 &&
-		item.ActualBytes == 0 &&
-		item.MaxTokens == 0 &&
-		item.EstimatedInputTokens == 0 &&
-		item.EstimatedOutputTokens == 0 &&
-		item.ActualTokens == 0 &&
-		len(item.IncludedSections) == 0 &&
-		len(item.NormalizedSections) == 0 &&
-		len(item.CompressedSections) == 0 &&
-		len(item.OmittedSections) == 0 {
-		return nil
-	}
-	ret := map[string]any{
-		"stepId":                string(item.StepID),
-		"providerId":            item.ProviderID,
-		"model":                 item.Model,
-		"maxBytes":              item.MaxBytes,
-		"actualBytes":           item.ActualBytes,
-		"maxTokens":             item.MaxTokens,
-		"estimatedInputTokens":  item.EstimatedInputTokens,
-		"estimatedOutputTokens": item.EstimatedOutputTokens,
-		"actualTokens":          item.ActualTokens,
-		"shrinkLevel":           item.ShrinkLevel,
-		"truncated":             item.Truncated,
-		"rules":                 append([]string(nil), item.Rules...),
-		"sourceRefs":            append([]string(nil), item.SourceRefs...),
-		"includedSections":      append([]string(nil), item.IncludedSections...),
-		"normalizedSections":    append([]string(nil), item.NormalizedSections...),
-		"compressedSections":    append([]string(nil), item.CompressedSections...),
-		"omittedSections":       append([]string(nil), item.OmittedSections...),
-		"goalDoDCompressed":     item.GoalDoDCompressed,
-		"overBudget":            item.OverBudget,
-		"p0Overflow":            item.P0Overflow,
-		"profileMode":           item.ProfileMode,
-		"capabilitySource":      item.CapabilitySource,
-		"contextUtilization":    item.ContextUtilization,
-		"maxRequestBytes":       item.MaxRequestBytes,
-		"stageBudgetRatio":      item.StageBudgetRatio,
-		"stageBudgetSource":     item.StageBudgetSource,
-		"tracePolicy":           item.TracePolicy,
-		"promptCaptured":        item.PromptCaptured,
-		"estimator":             item.Estimator,
-		"profile":               item.Profile.Map(),
-		"cachePlan":             item.CachePlan.Map(),
-	}
-	return ret
 }
 
 func (m *AppModel) upsertWorkspace(ws projectioncontract.Workspace) {

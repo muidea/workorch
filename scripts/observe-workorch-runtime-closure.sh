@@ -763,9 +763,6 @@ def workspace_live_summary(workspace_id, snapshot_body):
     results = list_value(snapshot.get("results"))
     run_results = [item for item in results if isinstance(item, dict) and item.get("runId") == run.get("id") and item.get("workspaceId") == workspace_id]
     artifacts = list_value(snapshot.get("artifacts"))
-    task_decompositions = list_value(snapshot.get("taskDecompositions"))
-    execution_sections = list_value(snapshot.get("executionSections"))
-    patches = list_value(snapshot.get("patches"))
     llm_usage_traces = list_value(snapshot.get("llmUsageTraces"))
     open_decisions = [
         item for item in decisions
@@ -780,7 +777,6 @@ def workspace_live_summary(workspace_id, snapshot_body):
         and ((item.get("runId") or "") == (run.get("id") or "") or item.get("id") in {workspace.get("blockingApprovalId"), run.get("blockingApprovalId")})
     ]
     latest_result = latest_by_time(run_results, "updatedAt", "acceptedAt", "createdAt")
-    latest_task_decomposition = latest_by_time(task_decompositions, "updatedAt", "createdAt")
     return {
         "workspaceId": workspace_id,
         "runtimeProgress": runtime_progress_facts(snapshot),
@@ -855,18 +851,12 @@ def workspace_live_summary(workspace_id, snapshot_body):
             "currentRunAcceptedResults": sum(1 for item in run_results if item.get("state") == "accepted"),
             "rejectedResults": sum(1 for item in results if isinstance(item, dict) and item.get("state") == "rejected"),
             "artifacts": len(artifacts),
-            "taskDecompositions": len(task_decompositions),
-            "executionSections": len(execution_sections),
-            "patches": len(patches),
             "llmUsageTraces": len(llm_usage_traces),
         },
         "stateCounts": {
             "decisions": state_counts(decisions),
             "approvals": state_counts(approvals),
             "results": state_counts(results),
-            "taskDecompositions": state_counts(task_decompositions),
-            "executionSections": state_counts(execution_sections),
-            "patches": state_counts(patches),
         },
         "blockers": {
             "openDecisions": compact_item_refs(open_decisions),
@@ -880,15 +870,6 @@ def workspace_live_summary(workspace_id, snapshot_body):
             "summary": bounded_text(latest_result.get("summary")),
             "reason": bounded_text(latest_result.get("reason")),
             "updatedAt": latest_result.get("updatedAt"),
-        },
-        "latestTaskDecomposition": {
-            "id": latest_task_decomposition.get("id"),
-            "state": latest_task_decomposition.get("state"),
-            "summary": latest_task_decomposition.get("summary"),
-            "nodeTotal": latest_task_decomposition.get("nodeTotal"),
-            "nodeCompleted": latest_task_decomposition.get("nodeCompleted"),
-            "nodeFailed": latest_task_decomposition.get("nodeFailed"),
-            "nodeRunning": latest_task_decomposition.get("nodeRunning"),
         },
         "coverage": {
             "currentFocusId": convergence.get("currentFocusId") or current_focus.get("id"),

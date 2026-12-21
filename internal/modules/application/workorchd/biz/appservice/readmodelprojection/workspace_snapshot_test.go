@@ -111,10 +111,6 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 			{ID: "artifact-result", WorkspaceID: string(workspaceID), RunID: string(runID), ResultID: "result-run", State: string(common.ArtifactStateCreated)},
 			{ID: "artifact-workspace-only", WorkspaceID: string(workspaceID), RunID: "run-previous", State: string(common.ArtifactStateAvailable)},
 		},
-		Patches: []projectioncontract.Patch{
-			{ID: "patch-shared", State: "applied"},
-			{ID: "patch-workspace-only", State: "applied"},
-		},
 		ArtifactContinuations: []projectioncontract.ArtifactContinuation{
 			{ID: "continuation-shared", RunID: string(runID)},
 		},
@@ -123,38 +119,14 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 		Approvals:      []projectioncontract.Approval{{ID: "approval-shared", State: "pending"}, {ID: "approval-workspace-only", State: "pending"}},
 	}
 	runSnapshot := &readmodelcore.RunSnapshotState{
-		Run: appmodelcore.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateCompleted)},
-		Step: &projectioncontract.StepView{
-			ID:    "step-current",
-			State: "succeeded",
-		},
+		Run:                appmodelcore.Run{ID: string(runID), WorkspaceID: string(workspaceID), State: string(common.RunStateCompleted)},
 		TaskProgress:       projectioncontract.TaskProgress{WorkspaceID: string(workspaceID), RunID: string(runID), State: string(common.RunStateCompleted), CurrentStepID: "step-current"},
 		Acceptance:         projectioncontract.AcceptanceProjection{ActiveSliceID: "slice-run", Summary: projectioncontract.AcceptanceSummary{ActiveSlices: 1}},
 		GapBaseline:        &projectioncontract.GapBaseline{WorkspaceID: string(workspaceID), RunID: string(runID), BaselineRevision: "gap-run"},
-		TaskDecompositions: []projectioncontract.TaskDecomposition{{ID: "decomposition-run"}},
-		TaskPlans:          []projectioncontract.TaskPlan{{ID: "plan-run", AnchorStepID: "step-current", Revision: 1, State: "accepted"}},
-		ExecutionSections:  []projectioncontract.ExecutionSection{{ID: "section-run"}},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{ID: "memory-run", RunID: string(runID)}},
-		Patches: []projectioncontract.Patch{
-			{ID: "patch-shared", State: "failed"},
-			{ID: "patch-run-only", State: "applied"},
-		},
 		ArtifactContinuations: []projectioncontract.ArtifactContinuation{
 			{ID: "continuation-shared", RunID: string(runID), State: string(common.ArtifactContinuationStateApplied), FinalReceived: true},
 			{ID: "continuation-run-only", RunID: string(runID), State: string(common.ArtifactContinuationStateChunking)},
-		},
-		WebSources: []projectioncontract.WebSourceTrace{{Query: "web-run"}},
-		LLMContextBudgets: []projectioncontract.LLMContextBudgetTrace{{
-			StepID:               "budget-run",
-			EstimatedInputTokens: 2048,
-			Truncated:            true,
-			ContextUtilization:   0.75,
-		}},
-		LLMContextBudgetSummary: projectioncontract.LLMContextBudgetSummary{
-			TraceTotal:            1,
-			TruncatedCount:        1,
-			MaxInputTokens:        2048,
-			MaxContextUtilization: 0.75,
 		},
 		LLMUsageTraces: []projectioncontract.LLMUsageTrace{{ID: "usage-run", StepID: "step-run", OccurredAt: "2026-06-05T00:01:00Z"}},
 		Results: []projectioncontract.Result{{
@@ -193,9 +165,6 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 	if got.Run == nil || got.Run.ID != string(runID) {
 		t.Fatalf("Run = %+v, want merged run", got.Run)
 	}
-	if got.Step == nil || got.Step.ID != "step-current" {
-		t.Fatalf("Step = %+v, want merged step", got.Step)
-	}
 	if got.Result == nil || got.Result.ID != "result-run" {
 		t.Fatalf("Result = %+v, want primary run result", got.Result)
 	}
@@ -215,25 +184,11 @@ func TestWorkspaceSnapshotWithRunSnapshotMergesRunProjection(t *testing.T) {
 	if got.GapBaseline == nil || got.GapBaseline.BaselineRevision != "gap-run" {
 		t.Fatalf("GapBaseline = %+v, want merged run gap baseline", got.GapBaseline)
 	}
-	if len(got.Patches) != 3 || got.Patches[0].State != "failed" {
-		t.Fatalf("Patches = %+v, want merged run patch override", got.Patches)
-	}
 	if len(got.ArtifactContinuations) != 2 || got.ArtifactContinuations[0].State != string(common.ArtifactContinuationStateApplied) || !got.ArtifactContinuations[0].FinalReceived {
 		t.Fatalf("ArtifactContinuations = %+v, want merged run continuation override", got.ArtifactContinuations)
 	}
 	if len(got.LLMUsageTraces) != 2 || got.LLMUsageSummary.EntryTotal != 2 {
 		t.Fatalf("LLM usage = %+v summary=%+v, want merged traces and summary", got.LLMUsageTraces, got.LLMUsageSummary)
-	}
-	if got.LLMContextBudgetSummary.TraceTotal != 1 ||
-		got.LLMContextBudgetSummary.TruncatedCount != 1 ||
-		got.LLMContextBudgetSummary.MaxInputTokens != 2048 {
-		t.Fatalf("LLM context summary = %+v, want merged run context summary", got.LLMContextBudgetSummary)
-	}
-	if len(got.TaskDecompositions) != 1 || got.TaskDecompositions[0].ID != "decomposition-run" {
-		t.Fatalf("TaskDecompositions = %+v, want run decompositions", got.TaskDecompositions)
-	}
-	if len(got.TaskPlans) != 1 || got.TaskPlans[0].ID != "plan-run" || got.TaskPlans[0].State != "accepted" {
-		t.Fatalf("TaskPlans = %+v, want run task plans", got.TaskPlans)
 	}
 	if got.TaskProgress.CurrentStepID != "step-current" {
 		t.Fatalf("TaskProgress = %+v, want run task progress", got.TaskProgress)

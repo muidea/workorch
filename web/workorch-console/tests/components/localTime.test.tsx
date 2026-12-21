@@ -3,12 +3,11 @@ import { Descriptions } from 'antd';
 import { describe, expect, it } from 'vitest';
 import {
   convergenceStatusDescriptions, llmUsageCard, projectionStatusDescriptions,
-  runHeartbeatDescriptions, timelineOccurredAtContent, webSourceCard,
+  runHeartbeatDescriptions, timelineOccurredAtContent,
 } from '../../src/helpers';
 import { LLMUsageCard } from '../../src/components/cards/LLMUsageCard';
-import { WebSourceCard } from '../../src/components/cards/WebSourceCard';
 import { formatLocalDateTime } from '../../src/utils/time';
-import type { LLMUsageSummary, LLMUsageTrace, WebSourceTrace } from '../../src/types';
+import type { LLMUsageSummary, LLMUsageTrace } from '../../src/types';
 
 const timestamp = '2026-11-01T18:30:45Z';
 const local = formatLocalDateTime(timestamp);
@@ -26,16 +25,6 @@ describe('本地时区时间展示', () => {
     expect(screen.queryByText(timestamp)).toBeNull();
     expect(heartbeat.latestActivityAt).toBe(timestamp);
   });
-
-  const sources: WebSourceTrace[] = [{ searchedAt: timestamp, sources: [{ url: 'https://example.invalid/source' }] }];
-  for (const surface of ['card', 'detail'] as const) {
-    it(`${surface} 来源时间按本地时区展示`, () => {
-      render(surface === 'card' ? <WebSourceCard items={sources} /> : webSourceCard(sources));
-      expect(screen.getByText(local)).toBeTruthy();
-      expect(screen.queryByText(timestamp)).toBeNull();
-      expect(sources[0].searchedAt).toBe(timestamp);
-    });
-  }
 
   const summary: LLMUsageSummary = {
     availability: 'complete', scope: 'run', recordLimit: 200, observedRecords: 1,

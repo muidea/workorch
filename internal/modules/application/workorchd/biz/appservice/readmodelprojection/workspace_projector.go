@@ -12,43 +12,41 @@ import (
 
 // workspaceProjector is a typed, stateless read-only facade table.
 type workspaceProjector struct {
-	Activation                      func(*workspacemodel.Workspace, *runmodel.Run, *workspacemodel.Goal, *workspacemodel.DoD) readmodelcore.WorkspaceSnapshotState
-	MapWorkspace                    func(*workspacemodel.Workspace, *runmodel.Run) appmodelcore.Workspace
-	RuntimeView                     func(readmodelcore.WorkspaceSnapshotState, int, string) projectioncontract.WorkspaceRuntimeView
-	RuntimeViewWithActivity         func(readmodelcore.WorkspaceSnapshotState, projectioncontract.WorkspaceActivityFeed, bool, int, string) projectioncontract.WorkspaceRuntimeView
-	Detail                          func(readmodelcore.WorkspaceSnapshotState) readmodelcore.WorkspaceSnapshotState
-	Summary                         func(readmodelcore.WorkspaceSnapshotState) readmodelcore.WorkspaceSnapshotState
-	SelectDisplayRunID              func(readmodelcore.WorkspaceSnapshotState) string
-	SelectProjectionRun             func(*workspacemodel.Workspace, []*runmodel.Run, []*resultmodel.Result, []*eventstreammodel.EventRecord) *runmodel.Run
-	SnapshotFromModels              func(WorkspaceSnapshotModelInput) readmodelcore.WorkspaceSnapshotState
-	SnapshotTaskProgress            func(readmodelcore.WorkspaceSnapshotState) projectioncontract.TaskProgress
-	SnapshotWithRunSnapshot         func(readmodelcore.WorkspaceSnapshotState, *readmodelcore.RunSnapshotState) readmodelcore.WorkspaceSnapshotState
-	TaskDecompositionsFromSnapshots func(readmodelcore.WorkspaceSnapshotState, *readmodelcore.RunSnapshotState) []projectioncontract.TaskDecomposition
-	DisplayOutcome                  func(readmodelcore.WorkspaceSnapshotState) projectioncontract.WorkspaceDisplayOutcome
-	PublicSnapshot                  func(readmodelcore.WorkspaceSnapshotState) projectioncontract.WorkspaceSnapshot
-	PublicExecutionActivation       func(readmodelcore.WorkspaceExecutionActivationState) projectioncontract.WorkspaceExecutionActivation
-	DiffSections                    func(readmodelcore.WorkspaceSnapshotState, readmodelcore.WorkspaceSnapshotState, string) []string
+	Activation                func(*workspacemodel.Workspace, *runmodel.Run, *workspacemodel.Goal, *workspacemodel.DoD) readmodelcore.WorkspaceSnapshotState
+	MapWorkspace              func(*workspacemodel.Workspace, *runmodel.Run) appmodelcore.Workspace
+	RuntimeView               func(readmodelcore.WorkspaceSnapshotState, int, string) projectioncontract.WorkspaceRuntimeView
+	RuntimeViewWithActivity   func(readmodelcore.WorkspaceSnapshotState, projectioncontract.WorkspaceActivityFeed, bool, int, string) projectioncontract.WorkspaceRuntimeView
+	Detail                    func(readmodelcore.WorkspaceSnapshotState) readmodelcore.WorkspaceSnapshotState
+	Summary                   func(readmodelcore.WorkspaceSnapshotState) readmodelcore.WorkspaceSnapshotState
+	SelectDisplayRunID        func(readmodelcore.WorkspaceSnapshotState) string
+	SelectProjectionRun       func(*workspacemodel.Workspace, []*runmodel.Run, []*resultmodel.Result, []*eventstreammodel.EventRecord) *runmodel.Run
+	SnapshotFromModels        func(WorkspaceSnapshotModelInput) readmodelcore.WorkspaceSnapshotState
+	SnapshotTaskProgress      func(readmodelcore.WorkspaceSnapshotState) projectioncontract.TaskProgress
+	SnapshotWithRunSnapshot   func(readmodelcore.WorkspaceSnapshotState, *readmodelcore.RunSnapshotState) readmodelcore.WorkspaceSnapshotState
+	DisplayOutcome            func(readmodelcore.WorkspaceSnapshotState) projectioncontract.WorkspaceDisplayOutcome
+	PublicSnapshot            func(readmodelcore.WorkspaceSnapshotState) projectioncontract.WorkspaceSnapshot
+	PublicExecutionActivation func(readmodelcore.WorkspaceExecutionActivationState) projectioncontract.WorkspaceExecutionActivation
+	DiffSections              func(readmodelcore.WorkspaceSnapshotState, readmodelcore.WorkspaceSnapshotState, string) []string
 }
 
 // WorkspaceProjection returns the one typed application-facing workspace
 // projection facade. It owns no Store, revision, high-watermark, or command.
 func WorkspaceProjection() workspaceProjector {
 	return workspaceProjector{
-		Activation:                      activationSnapshot,
-		MapWorkspace:                    mapWorkspaceWithRunProjection,
-		RuntimeView:                     projectWorkspaceRuntimeView,
-		RuntimeViewWithActivity:         projectWorkspaceRuntimeViewWithActivity,
-		Detail:                          projectWorkspaceSnapshotDetail,
-		Summary:                         projectWorkspaceSnapshotSummary,
-		SelectDisplayRunID:              selectDisplayRunID,
-		SelectProjectionRun:             selectWorkspaceProjectionRun,
-		SnapshotFromModels:              workspaceSnapshotFromModels,
-		SnapshotTaskProgress:            workspaceSnapshotTaskProgress,
-		SnapshotWithRunSnapshot:         workspaceSnapshotWithRunSnapshot,
-		TaskDecompositionsFromSnapshots: workspaceTaskDecompositionsFromSnapshots,
-		DisplayOutcome:                  mapWorkspaceOutcome,
-		PublicSnapshot:                  publicWorkspaceSnapshot,
-		PublicExecutionActivation:       publicWorkspaceExecutionActivation,
-		DiffSections:                    diffWorkspaceProjectionSections,
+		Activation:                activationSnapshot,
+		MapWorkspace:              mapWorkspaceWithRunProjection,
+		RuntimeView:               projectWorkspaceRuntimeView,
+		RuntimeViewWithActivity:   projectWorkspaceRuntimeViewWithActivity,
+		Detail:                    projectWorkspaceSnapshotDetail,
+		Summary:                   projectWorkspaceSnapshotSummary,
+		SelectDisplayRunID:        selectDisplayRunID,
+		SelectProjectionRun:       selectWorkspaceProjectionRun,
+		SnapshotFromModels:        workspaceSnapshotFromModels,
+		SnapshotTaskProgress:      workspaceSnapshotTaskProgress,
+		SnapshotWithRunSnapshot:   workspaceSnapshotWithRunSnapshot,
+		DisplayOutcome:            mapWorkspaceOutcome,
+		PublicSnapshot:            publicWorkspaceSnapshot,
+		PublicExecutionActivation: publicWorkspaceExecutionActivation,
+		DiffSections:              diffWorkspaceProjectionSections,
 	}
 }

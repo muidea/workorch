@@ -53,10 +53,6 @@ func TestRunSnapshotViewsBuildDerivedViewsFromReaders(t *testing.T) {
 	if bundle.RunID != string(run.ID) {
 		t.Fatalf("context bundle run ID = %q, want %q", bundle.RunID, run.ID)
 	}
-
-	if _, err := RunTaskDecompositions(context.Background(), readers, run.ID); err != nil {
-		t.Fatalf("RunTaskDecompositions: %v", err)
-	}
 }
 
 func TestRunObservabilityUsesCompleteEventTimeline(t *testing.T) {

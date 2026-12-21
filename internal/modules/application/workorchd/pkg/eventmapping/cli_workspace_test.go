@@ -7,7 +7,6 @@ import (
 
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
-	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -131,10 +130,8 @@ func TestCLIWorkspaceSnapshotMappingRoundTripAndNilSemantics(t *testing.T) {
 		Workspace:            projectioncontract.Workspace{ID: "ws-snapshot", SoulBindings: map[string]string{"execution": "soul-e"}},
 		ViewModel:            projectioncontract.WorkspaceViewModel{WorkspaceID: "ws-snapshot", Sections: map[string]projectioncontract.WorkspaceViewModelSection{"runtime": {Name: "runtime"}}},
 		Run:                  &projectioncontract.Run{ID: "run-current"},
-		Step:                 &projectioncontract.StepView{ID: "step-current", Input: map[string]any{"input": "kept"}},
 		Result:               &projectioncontract.Result{ID: "result-current"},
 		AuthorityDiagnostics: []projectioncontract.GapDiagnostic{{Code: "authority", Message: "original"}},
-		ExecutionSections:    []projectioncontract.ExecutionSection{{ID: "section-1", ActualEvidenceRefs: []string{"evidence-1"}}},
 		Goals:                nil,
 		DoDs:                 []workorchdefinitioncontract.DoD{},
 		MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{{
@@ -148,12 +145,8 @@ func TestCLIWorkspaceSnapshotMappingRoundTripAndNilSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot DTO: %v", err)
 	}
-	dto.Step.Input = workorcheventpayload.New(workorcheventpayload.StringField("input", "mutated"))
 	dto.MemoryRecallTraces[0].TypeQuota[0].Quota = 99
 	dto.MemoryRecallTraces[0].SemanticRecall.Policy = "mutated"
-	if value, _ := snapshot.Step.Input["input"].(string); value != "kept" {
-		t.Fatal("snapshot step payload shares EventHub DTO storage")
-	}
 	if snapshot.MemoryRecallTraces[0].TypeQuota["episodic"] != 1 {
 		t.Fatal("memory recall quota shares EventHub DTO storage")
 	}

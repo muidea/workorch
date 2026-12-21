@@ -5,58 +5,6 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-// WD5 mechanical consolidation: same import contract; source list follows.
-
-// source: llm_context_budget_trace.go
-
-func llmContextBudgetTraceFromStep(step projectioncontract.StepView, budget workorcheventpayload.Payload, usage workorcheventpayload.Payload) projectioncontract.LLMContextBudgetTrace {
-	return projectioncontract.LLMContextBudgetTrace{
-		StepID:                step.ID,
-		ProviderID:            llmContextBudgetProviderID(budget, usage),
-		Model:                 llmContextBudgetModel(budget, usage),
-		CapabilityRevision:    llmContextBudgetCapabilityRevision(budget),
-		ConfigurationRevision: llmContextBudgetConfigurationRevision(budget),
-		MaxBytes:              llmContextBudgetMaxBytes(budget),
-		ActualBytes:           llmContextBudgetActualBytes(budget),
-		MaxTokens:             llmContextBudgetMaxTokens(budget),
-		EstimatedInputTokens:  llmContextBudgetEstimatedInputTokens(budget),
-		EstimatedOutputTokens: llmContextBudgetEstimatedOutputTokens(budget),
-		ActualTokens:          llmContextBudgetActualTokens(budget),
-		ShrinkLevel:           llmContextBudgetShrinkLevel(budget),
-		Truncated:             llmContextBudgetTruncated(budget),
-		Rules:                 llmContextBudgetRules(budget),
-		SourceRefs:            llmContextBudgetSourceRefs(budget),
-		IncludedSections:      llmContextBudgetIncludedSections(budget),
-		NormalizedSections:    llmContextBudgetNormalizedSections(budget),
-		CompressedSections:    llmContextBudgetCompressedSections(budget),
-		OmittedSections:       llmContextBudgetOmittedSections(budget),
-		GoalDoDCompressed:     llmContextBudgetGoalDoDCompressed(budget),
-		OverBudget:            llmContextBudgetOverBudget(budget),
-		P0Overflow:            llmContextBudgetP0Overflow(budget),
-		ProfileMode:           llmContextBudgetProfileMode(budget),
-		CapabilitySource:      llmContextBudgetCapabilitySource(budget),
-		ContextUtilization:    llmContextBudgetContextUtilization(budget),
-		MaxRequestBytes:       llmContextBudgetMaxRequestBytes(budget),
-		StageBudgetRatio:      llmContextBudgetStageBudgetRatio(budget),
-		StageBudgetSource:     llmContextBudgetStageBudgetSource(budget),
-		TracePolicy:           llmContextBudgetTracePolicy(budget),
-		PromptCaptured:        llmContextBudgetPromptCaptured(budget),
-		Estimator:             llmContextBudgetEstimator(budget),
-		ProviderSubmitted:     llmContextBudgetProviderSubmitted(budget),
-		ContextGateAction:     llmContextBudgetContextGateAction(budget),
-		ContextGateReason:     llmContextBudgetContextGateReason(budget),
-		BudgetFailureClass:    llmContextBudgetBudgetFailureClass(budget),
-		RedactedPaths:         llmContextBudgetRedactedPaths(budget),
-		ProtectedFields:       llmContextBudgetProtectedFields(budget),
-		IntegrityWarnings:     llmContextBudgetIntegrityWarnings(budget),
-		SectionHashes:         llmContextBudgetSectionHashes(budget),
-		Profile:               llmContextBudgetProfile(budget),
-		CachePlan:             llmContextBudgetCachePlan(budget),
-	}
-}
-
-// source: llm_usage_cache_metrics.go
-
 type llmUsageCacheMetrics struct {
 	cacheReadKnown           bool
 	cacheWriteKnown          bool
@@ -147,4 +95,18 @@ func llmUsageCacheMeasurementKnown(payload workorcheventpayload.Payload, key str
 	}
 	value, exists := payload.Int64(key)
 	return exists && value > 0
+}
+
+func llmContextComponentArrays(section workorcheventpayload.Payload) ([]string, []workorcheventpayload.Value) {
+	paths, ok := section.StringSlice("componentPaths")
+	sizes, found := section.Field("componentBytes")
+	if !ok || !found || sizes.Kind != workorcheventpayload.ValueArray || len(paths) != len(sizes.Array) {
+		return nil, nil
+	}
+	for i, path := range paths {
+		if path == "" || sizes.Array[i].Kind != workorcheventpayload.ValueInt || sizes.Array[i].Int < 0 {
+			return nil, nil
+		}
+	}
+	return paths, sizes.Array
 }

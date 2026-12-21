@@ -167,18 +167,13 @@ func (m AppModel) renderMain(width, height int) string {
 	if section := renderAcceptanceCompact(m.acceptance, width-2); section != "" {
 		b.WriteString(section)
 	}
-	if section := renderTaskPlanSummary(m.taskPlans, width-2, 3); section != "" {
-		b.WriteString(section)
-	} else if section := renderTaskDecompositionSummary(m.taskDecomp, width-2, 3); section != "" {
-		b.WriteString(section)
-	}
 	if section := renderMemoryRecallCompact(m.memoryRecalls, width-2, 3); section != "" {
 		b.WriteString(section)
 	}
 	if section := renderLLMUsageCompact(m.llmUsage, width-2); section != "" {
 		b.WriteString(section)
 	}
-	if section := renderLLMContextCompact(m.llmContext, m.llmContextSummary, width-2); section != "" {
+	if section := renderLLMContextCompact(m.llmContext, width-2); section != "" {
 		b.WriteString(section)
 	}
 	if section := renderExecutionStreamStatus(m.running, m.progress, m.progressText, m.activeRunID, width-2); section != "" {
@@ -278,24 +273,6 @@ func (m AppModel) renderMainTail(width int, height int, usedLines int) string {
 			b.WriteString("\n")
 		}
 	}
-	if sources := m.visibleSources(); len(sources) > 0 {
-		writeMainTailSectionBreak(&b)
-		b.WriteString(Heading.Render("Sources"))
-		b.WriteString("\n")
-		for _, source := range sources {
-			b.WriteString(truncateDisplay("- "+source, width-2))
-			b.WriteString("\n")
-		}
-	}
-	if patches := m.visiblePatches(); len(patches) > 0 {
-		writeMainTailSectionBreak(&b)
-		b.WriteString(Heading.Render("Patches"))
-		b.WriteString("\n")
-		for _, patch := range patches {
-			b.WriteString(truncateDisplay("- "+patchDisplayLabel(patch), width-2))
-			b.WriteString("\n")
-		}
-	}
 	if continuations := m.visibleArtifactContinuations(); len(continuations) > 0 {
 		writeMainTailSectionBreak(&b)
 		b.WriteString(Heading.Render("Artifact Continuations"))
@@ -331,12 +308,6 @@ func (m AppModel) resultLineLimit(height int, usedLines int) int {
 	if artifacts := m.visibleArtifacts(); len(artifacts) > 0 {
 		reserved += 2 + len(artifacts)
 	}
-	if sources := m.visibleSources(); len(sources) > 0 {
-		reserved += 2 + len(sources)
-	}
-	if patches := m.visiblePatches(); len(patches) > 0 {
-		reserved += 2 + len(patches)
-	}
 	if m.lastError != nil {
 		reserved += 2
 	}
@@ -356,20 +327,6 @@ func (m AppModel) visibleArtifacts() []string {
 		return nil
 	}
 	return m.artifacts
-}
-
-func (m AppModel) visibleSources() []string {
-	if len(m.sources) <= 6 {
-		return m.sources
-	}
-	return m.sources[:6]
-}
-
-func (m AppModel) visiblePatches() []projectioncontract.Patch {
-	if len(m.patches) <= 8 {
-		return m.patches
-	}
-	return m.patches[len(m.patches)-8:]
 }
 
 func renderAcceptanceCompact(item projectioncontract.AcceptanceProjection, width int) string {
@@ -435,66 +392,6 @@ func acceptanceProjectionEmpty(item projectioncontract.AcceptanceProjection) boo
 		item.Summary.FailedSlices == 0
 }
 
-func renderTaskDecompositionSummary(items []projectioncontract.TaskDecomposition, width int, limit int) string {
-	if len(items) == 0 || width <= 0 || limit <= 0 {
-		return ""
-	}
-	if limit > len(items) {
-		limit = len(items)
-	}
-	var b strings.Builder
-	b.WriteString(Heading.Render("Task Decomposition"))
-	b.WriteString("\n")
-	for i := 0; i < limit; i++ {
-		item := items[i]
-		title := nonEmpty(item.Summary, item.ID)
-		nodes := ""
-		if item.NodeTotal > 0 {
-			nodes = fmt.Sprintf(" [%d/%d/%d/%d]", item.NodeCompleted, item.NodeRunning, item.NodeFailed, item.NodeTotal)
-		}
-		line := strings.TrimSpace(item.State + " " + title + nodes)
-		b.WriteString(truncateDisplay("- "+line, width))
-		b.WriteString("\n")
-	}
-	if len(items) > limit {
-		b.WriteString(truncateDisplay(fmt.Sprintf("+%d more decompositions", len(items)-limit), width))
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-func renderTaskPlanSummary(items []projectioncontract.TaskPlan, width int, limit int) string {
-	if len(items) == 0 || width <= 0 || limit <= 0 {
-		return ""
-	}
-	if limit > len(items) {
-		limit = len(items)
-	}
-	var b strings.Builder
-	b.WriteString(Heading.Render("Task Plans"))
-	b.WriteString("\n")
-	for i := 0; i < limit; i++ {
-		item := items[i]
-		title := nonEmpty(item.Summary, item.ID)
-		nodes := ""
-		if item.NodeTotal > 0 {
-			nodes = fmt.Sprintf(" [%d/%d/%d/%d]", item.NodeCompleted, item.NodeRunning, item.NodeFailed, item.NodeTotal)
-		}
-		line := strings.TrimSpace(strings.Join(compactStrings([]string{
-			item.State,
-			item.SourceOutputState,
-			title + nodes,
-		}), " "))
-		b.WriteString(truncateDisplay("- "+line, width))
-		b.WriteString("\n")
-	}
-	if len(items) > limit {
-		b.WriteString(truncateDisplay(fmt.Sprintf("+%d more task plans", len(items)-limit), width))
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
 func renderMemoryRecallCompact(items []projectioncontract.MemoryRecallTrace, width int, limit int) string {
 	if len(items) == 0 || width <= 0 || limit <= 0 {
 		return ""
@@ -556,7 +453,7 @@ func renderLLMUsageCompact(summary projectioncontract.LLMUsageSummary, width int
 	return b.String()
 }
 
-func renderLLMContextCompact(budget map[string]any, summary projectioncontract.LLMContextBudgetSummary, width int) string {
+func renderLLMContextCompact(budget map[string]any, width int) string {
 	if len(budget) == 0 || width <= 0 {
 		return ""
 	}
@@ -588,33 +485,6 @@ func renderLLMContextCompact(budget map[string]any, summary projectioncontract.L
 	}
 	if len(parts) > 0 {
 		b.WriteString(truncateDisplay("- "+strings.Join(parts, " | "), width))
-		b.WriteString("\n")
-	}
-	if summary.TraceTotal > 0 {
-		summaryParts := []string{
-			fmt.Sprintf("traces %d", summary.TraceTotal),
-			fmt.Sprintf("max shrink %d", summary.MaxShrinkLevel),
-		}
-		if summary.MaxContextUtilization > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("max util %.0f%%", summary.MaxContextUtilization*100))
-		}
-		if summary.AvgContextUtilization > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("avg util %.0f%%", summary.AvgContextUtilization*100))
-		}
-		if summary.OverBudgetCount > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("over budget %d", summary.OverBudgetCount))
-		}
-		if summary.RecentTraceTotal > 0 {
-			recent := fmt.Sprintf("recent %d/%d", summary.RecentTraceTotal, summary.RecentWindowSize)
-			if summary.RecentAvgUtilization > 0 {
-				recent += fmt.Sprintf(" avg %.0f%%", summary.RecentAvgUtilization*100)
-			}
-			if summary.UtilizationTrend != "" {
-				recent += " " + summary.UtilizationTrend
-			}
-			summaryParts = append(summaryParts, recent)
-		}
-		b.WriteString(truncateDisplay("- "+strings.Join(summaryParts, " | "), width))
 		b.WriteString("\n")
 	}
 	included := payloadStringSliceValue(budget, "includedSections", "IncludedSections")

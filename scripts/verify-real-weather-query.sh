@@ -445,7 +445,7 @@ if progress.get("terminal") is not True:
     errors.append(f"observability terminal is {progress.get('terminal')!r}, want true")
 if not accepted_evidence:
     errors.append("missing acceptance.audit.acceptedEvidence")
-if not mcp_ops and not (snapshot.get("toolCalls") or []):
+if not mcp_ops:
     errors.append("missing accepted MCP operation evidence")
 accepted_results = [item for item in results if item.get("state") == "accepted"]
 if not accepted_results:

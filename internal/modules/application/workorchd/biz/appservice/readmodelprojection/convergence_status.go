@@ -204,7 +204,6 @@ func mapWorkspaceConvergenceStatus(snapshot readmodelcore.WorkspaceSnapshotState
 		GapBaseline:  snapshot.GapBaseline,
 		Acceptance:   snapshot.Acceptance,
 		TaskProgress: snapshot.TaskProgress,
-		Steps:        nil,
 	}
 	ret := mapConvergenceStatus(runSnapshot)
 	if ret != nil {

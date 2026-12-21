@@ -62,9 +62,3 @@ func ReadWorkspaceContextBundleWithSession(ctx context.Context, session *runtime
 		return readWorkspaceContextBundle(ctx, deps, common.WorkspaceID(workspaceID))
 	})
 }
-
-func ReadWorkspaceTaskDecompositionsWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret []projectioncontract.TaskDecomposition, err error) {
-	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.TaskDecomposition, error) {
-		return readWorkspaceTaskDecompositions(ctx, deps, common.WorkspaceID(workspaceID))
-	})
-}

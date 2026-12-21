@@ -6,7 +6,6 @@ import (
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/pkg/llmaudit"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	"github.com/muidea/workorch/internal/pkg/workorchgovernancecontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -15,9 +14,7 @@ import (
 const (
 	workspaceSnapshotDetailRunLimit                = 10
 	workspaceSnapshotDetailLLMTraceLimit           = 20
-	workspaceSnapshotDetailLLMContextBudgetLimit   = 20
 	workspaceSnapshotDetailMemoryRecallLimit       = 20
-	workspaceSnapshotDetailExecutionSectionLimit   = 60
 	workspaceSnapshotDetailContextSectionLimit     = 12
 	workspaceSnapshotDetailRecentEvidenceLimit     = 24
 	workspaceSnapshotDetailCompressionCandidateMax = 12
@@ -155,7 +152,6 @@ func projectWorkspaceSnapshotCompactFields(ret *readmodelcore.WorkspaceSnapshotS
 	}
 	ret.Workspace.ContextHints = nil
 	ret.Workspace.EvidencePolicies = nil
-	projectWorkspaceSnapshotRuntimeFields(ret)
 	projectWorkspaceSnapshotTaskFields(ret)
 	if ret.Run != nil {
 		projected := compactWorkspaceSnapshotRun(*ret.Run)
@@ -175,33 +171,11 @@ func projectWorkspaceSnapshotCompactFields(ret *readmodelcore.WorkspaceSnapshotS
 		}
 		ret.LLMUsageTraces = projected
 	}
-	if len(ret.LLMContextBudgets) > workspaceSnapshotDetailLLMContextBudgetLimit {
-		ret.LLMContextBudgets = append([]projectioncontract.LLMContextBudgetTrace(nil), ret.LLMContextBudgets[len(ret.LLMContextBudgets)-workspaceSnapshotDetailLLMContextBudgetLimit:]...)
-	}
-	for idx := range ret.LLMContextBudgets {
-		ret.LLMContextBudgets[idx] = projectLLMContextBudgetTraceView(ret.LLMContextBudgets[idx])
-	}
 	if len(ret.MemoryRecallTraces) > workspaceSnapshotDetailMemoryRecallLimit {
 		ret.MemoryRecallTraces = append([]projectioncontract.MemoryRecallTrace(nil), ret.MemoryRecallTraces[len(ret.MemoryRecallTraces)-workspaceSnapshotDetailMemoryRecallLimit:]...)
 	}
 	for idx := range ret.MemoryRecallTraces {
 		ret.MemoryRecallTraces[idx] = projectMemoryRecallTraceView(ret.MemoryRecallTraces[idx])
-	}
-	if len(ret.ExecutionSections) > workspaceSnapshotDetailExecutionSectionLimit {
-		ret.ExecutionSections = append([]projectioncontract.ExecutionSection(nil), ret.ExecutionSections[len(ret.ExecutionSections)-workspaceSnapshotDetailExecutionSectionLimit:]...)
-	}
-	for idx := range ret.ExecutionSections {
-		ret.ExecutionSections[idx] = projectExecutionSectionView(ret.ExecutionSections[idx])
-	}
-}
-
-func projectWorkspaceSnapshotRuntimeFields(ret *readmodelcore.WorkspaceSnapshotState) {
-	if ret == nil {
-		return
-	}
-	if ret.Step != nil {
-		projected := projectStepView(*ret.Step)
-		ret.Step = &projected
 	}
 }
 
@@ -210,80 +184,6 @@ func projectWorkspaceSnapshotTaskFields(ret *readmodelcore.WorkspaceSnapshotStat
 		return
 	}
 	ret.TaskProgress = projectTaskProgressView(ret.TaskProgress)
-	if len(ret.TaskDecompositions) > 0 {
-		ret.TaskDecompositions = projectTaskDecompositionViews(ret.TaskDecompositions, workspaceSnapshotTraceSliceLimit)
-	}
-	if len(ret.TaskPlans) > 0 {
-		ret.TaskPlans = projectTaskPlanViews(ret.TaskPlans, workspaceSnapshotTraceSliceLimit)
-	}
-}
-
-func projectTaskDecompositionViews(items []projectioncontract.TaskDecomposition, limit int) []projectioncontract.TaskDecomposition {
-	if limit <= 0 || len(items) == 0 {
-		return nil
-	}
-	start := len(items) - limit
-	if start < 0 {
-		start = 0
-	}
-	ret := make([]projectioncontract.TaskDecomposition, 0, len(items[start:]))
-	for _, item := range items[start:] {
-		ret = append(ret, projectTaskDecompositionView(item))
-	}
-	return ret
-}
-
-func projectTaskPlanViews(items []projectioncontract.TaskPlan, limit int) []projectioncontract.TaskPlan {
-	if limit <= 0 || len(items) == 0 {
-		return nil
-	}
-	start := len(items) - limit
-	if start < 0 {
-		start = 0
-	}
-	ret := make([]projectioncontract.TaskPlan, 0, len(items[start:]))
-	for _, item := range items[start:] {
-		ret = append(ret, projectTaskPlanView(item))
-	}
-	return ret
-}
-
-func projectTaskDecompositionView(item projectioncontract.TaskDecomposition) projectioncontract.TaskDecomposition {
-	item.Summary = trimTraceString(item.Summary)
-	item.EvidenceRefs = compactStringSlice(item.EvidenceRefs, workspaceSnapshotTraceSliceLimit)
-	item.Nodes = projectTaskDecompositionNodeViews(item.Nodes, workspaceSnapshotTraceSliceLimit)
-	return item
-}
-
-func projectTaskPlanView(item projectioncontract.TaskPlan) projectioncontract.TaskPlan {
-	item.Summary = trimTraceString(item.Summary)
-	item.EvidenceRefs = compactStringSlice(item.EvidenceRefs, workspaceSnapshotTraceSliceLimit)
-	item.Nodes = projectTaskDecompositionNodeViews(item.Nodes, workspaceSnapshotTraceSliceLimit)
-	return item
-}
-
-func projectTaskDecompositionNodeViews(items []projectioncontract.TaskDecompositionNode, limit int) []projectioncontract.TaskDecompositionNode {
-	if limit <= 0 || len(items) == 0 {
-		return nil
-	}
-	if len(items) > limit {
-		items = items[:limit]
-	}
-	ret := make([]projectioncontract.TaskDecompositionNode, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, projectTaskDecompositionNodeView(item))
-	}
-	return ret
-}
-
-func projectTaskDecompositionNodeView(item projectioncontract.TaskDecompositionNode) projectioncontract.TaskDecompositionNode {
-	item.Title = trimTraceString(item.Title)
-	item.FailureSignature = trimTraceString(item.FailureSignature)
-	item.DependsOn = compactStringSlice(item.DependsOn, workspaceSnapshotTraceSliceLimit)
-	item.EvidenceRefs = compactStringSlice(item.EvidenceRefs, workspaceSnapshotTraceSliceLimit)
-	item.CoverageTargets = compactStringSlice(item.CoverageTargets, workspaceSnapshotTraceSliceLimit)
-	item.Input = compactTraceValueMap(item.Input, 0)
-	return item
 }
 
 func ensureWorkspaceSnapshotRunsInclude(items []appmodelcore.Run, item appmodelcore.Run) []appmodelcore.Run {
@@ -340,40 +240,6 @@ func projectLLMUsageTraceView(item projectioncontract.LLMUsageTrace) projectionc
 	return item
 }
 
-func projectLLMContextBudgetTraceView(item projectioncontract.LLMContextBudgetTrace) projectioncontract.LLMContextBudgetTrace {
-	item.Rules = compactStringSlice(item.Rules, workspaceSnapshotTraceSliceLimit)
-	item.SourceRefs = compactStringSlice(item.SourceRefs, workspaceSnapshotTraceSliceLimit)
-	item.IncludedSections = compactStringSlice(item.IncludedSections, workspaceSnapshotTraceSliceLimit)
-	item.NormalizedSections = compactStringSlice(item.NormalizedSections, workspaceSnapshotTraceSliceLimit)
-	item.CompressedSections = compactStringSlice(item.CompressedSections, workspaceSnapshotTraceSliceLimit)
-	item.OmittedSections = compactStringSlice(item.OmittedSections, workspaceSnapshotTraceSliceLimit)
-	item.RedactedPaths = compactStringSlice(item.RedactedPaths, workspaceSnapshotTraceSliceLimit)
-	item.ProtectedFields = compactStringSlice(item.ProtectedFields, workspaceSnapshotTraceSliceLimit)
-	item.IntegrityWarnings = compactStringSlice(item.IntegrityWarnings, workspaceSnapshotTraceSliceLimit)
-	item.SectionHashes = projectLLMContextBudgetSections(item.SectionHashes)
-	item.Profile = compactTracePayload(item.Profile)
-	item.CachePlan = compactTracePayload(item.CachePlan)
-	return item
-}
-
-func projectLLMContextBudgetSections(items []llmaudit.ContextSection) []llmaudit.ContextSection {
-	if len(items) > workspaceSnapshotTraceSliceLimit {
-		items = items[:workspaceSnapshotTraceSliceLimit]
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	ret := make([]llmaudit.ContextSection, 0, len(items))
-	for _, item := range items {
-		item.ID = trimTraceString(item.ID)
-		item.Hash = trimTraceString(item.Hash)
-		item.SourceRefs = compactStringSlice(item.SourceRefs, workspaceSnapshotTraceSliceLimit)
-		item.Components = append([]llmaudit.ContextComponent(nil), item.Components...)
-		ret = append(ret, item)
-	}
-	return ret
-}
-
 func compactTracePayload(input workorcheventpayload.Payload) workorcheventpayload.Payload {
 	if len(input.Fields) == 0 {
 		return workorcheventpayload.Payload{}
@@ -404,23 +270,6 @@ func projectMemoryRecallTraceView(item projectioncontract.MemoryRecallTrace) pro
 		item.RetrievedMemoryHits[idx].Summary = trimTraceString(item.RetrievedMemoryHits[idx].Summary)
 	}
 	item.Reason = trimTraceString(item.Reason)
-	return item
-}
-
-func projectExecutionSectionView(item projectioncontract.ExecutionSection) projectioncontract.ExecutionSection {
-	item.RelatedDoDItems = compactStringSlice(item.RelatedDoDItems, workspaceSnapshotTraceSliceLimit)
-	item.PlannedStepRefs = compactStringSlice(item.PlannedStepRefs, workspaceSnapshotTraceSliceLimit)
-	item.ActualEvidenceRefs = compactStringSlice(item.ActualEvidenceRefs, workspaceSnapshotTraceSliceLimit)
-	item.DecisionRefs = compactStringSlice(item.DecisionRefs, workspaceSnapshotTraceSliceLimit)
-	item.ApprovalRefs = compactStringSlice(item.ApprovalRefs, workspaceSnapshotTraceSliceLimit)
-	item.ToolCallRefs = compactStringSlice(item.ToolCallRefs, workspaceSnapshotTraceSliceLimit)
-	item.PatchRefs = compactStringSlice(item.PatchRefs, workspaceSnapshotTraceSliceLimit)
-	item.ValidationRefs = compactStringSlice(item.ValidationRefs, workspaceSnapshotTraceSliceLimit)
-	item.ResultRefs = compactStringSlice(item.ResultRefs, workspaceSnapshotTraceSliceLimit)
-	item.ArtifactRefs = compactStringSlice(item.ArtifactRefs, workspaceSnapshotTraceSliceLimit)
-	item.MemoryRecallRefs = compactStringSlice(item.MemoryRecallRefs, workspaceSnapshotTraceSliceLimit)
-	item.MemoryIDs = compactStringSlice(item.MemoryIDs, workspaceSnapshotTraceSliceLimit)
-	item.Summary = trimTraceString(item.Summary)
 	return item
 }
 
@@ -561,8 +410,6 @@ func compactTraceValue(value any, depth int) any {
 		return ret
 	case []projectioncontract.Result:
 		return compactResultTraceValues(typed, depth+1)
-	case []projectioncontract.TaskPlan:
-		return compactTaskPlanTraceValues(typed, depth+1)
 	case []projectioncontract.Decision:
 		return compactDecisionTraceValues(typed, depth+1)
 	case []projectioncontract.MemoryRecallTrace:
@@ -605,33 +452,6 @@ func compactResultTraceValues(items []projectioncontract.Result, depth int) []an
 			"sourceRef":    item.SourceRef,
 			"evidenceRefs": item.EvidenceRefs,
 			"artifactRefs": item.ArtifactRefs,
-		}, depth); value != nil {
-			ret = append(ret, value)
-		}
-	}
-	return ret
-}
-
-func compactTaskPlanTraceValues(items []projectioncontract.TaskPlan, depth int) []any {
-	limit := min(len(items), workspaceSnapshotTraceSliceLimit)
-	ret := make([]any, 0, limit)
-	for _, item := range items[:limit] {
-		if value := compactTraceValueMap(map[string]any{
-			"id":               item.ID,
-			"workspaceId":      item.WorkspaceID,
-			"runId":            item.RunID,
-			"state":            item.State,
-			"stage":            item.Stage,
-			"summary":          item.Summary,
-			"nodeTotal":        item.NodeTotal,
-			"nodeCompleted":    item.NodeCompleted,
-			"nodeFailed":       item.NodeFailed,
-			"nodeRunning":      item.NodeRunning,
-			"retryOf":          item.RetryOf,
-			"retryAttempt":     item.RetryAttempt,
-			"failureClass":     item.FailureClass,
-			"failureSignature": item.FailureSignature,
-			"evidenceRefs":     item.EvidenceRefs,
 		}, depth); value != nil {
 			ret = append(ret, value)
 		}

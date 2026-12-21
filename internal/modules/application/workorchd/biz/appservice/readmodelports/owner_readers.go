@@ -8,7 +8,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelprojection"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -114,9 +113,9 @@ type OwnerReaderCandidates struct {
 	Approvals             readmodelcore.ApprovalReader
 }
 
-func (c OwnerReaderCandidates) RunSnapshotReaders(owner OwnerReaders, published []eventstreamevents.EventRecordData) RunSnapshotReaders {
+func (c OwnerReaderCandidates) RunSnapshotReaders(owner OwnerReaders) RunSnapshotReaders {
 	if c.Matches(owner) {
-		return owner.RunSnapshotReaders(published)
+		return owner.RunSnapshotReaders()
 	}
 	return RunSnapshotReaders{
 		Workspaces:            c.Workspaces,
@@ -131,7 +130,6 @@ func (c OwnerReaderCandidates) RunSnapshotReaders(owner OwnerReaders, published 
 		Approvals:             c.Approvals,
 		AutoGovernanceTraces:  c.AutoGovernanceTraces,
 		MCPCapabilities:       c.MCPCapabilities,
-		Published:             published,
 	}
 }
 
@@ -150,9 +148,9 @@ func (c OwnerReaderCandidates) RunStatusReaders(owner OwnerReaders) RunStatusRea
 
 // source: owner_reader_workspace_candidates.go
 
-func (c OwnerReaderCandidates) WorkspaceSnapshotReaders(owner OwnerReaders, published []eventstreamevents.EventRecordData) WorkspaceSnapshotReaders {
+func (c OwnerReaderCandidates) WorkspaceSnapshotReaders(owner OwnerReaders) WorkspaceSnapshotReaders {
 	if c.Matches(owner) {
-		return owner.WorkspaceSnapshotReaders(published)
+		return owner.WorkspaceSnapshotReaders()
 	}
 	return WorkspaceSnapshotReaders{
 		Workspaces:            c.Workspaces,
@@ -167,7 +165,7 @@ func (c OwnerReaderCandidates) WorkspaceSnapshotReaders(owner OwnerReaders, publ
 		Resolutions:           c.Resolutions,
 		Approvals:             c.Approvals,
 		AutoGovernanceTraces:  c.AutoGovernanceTraces,
-		RunSnapshotReaders:    c.RunSnapshotReaders(owner, published),
+		RunSnapshotReaders:    c.RunSnapshotReaders(owner),
 	}
 }
 
@@ -199,40 +197,32 @@ func NewOwnerReaders(hub magicevent.Hub) (OwnerReaders, error) {
 
 func WorkspaceSnapshotProjection(snapshot readmodelcore.WorkspaceSnapshotState) projectioncontract.WorkspaceSnapshot {
 	ret := projectioncontract.WorkspaceSnapshot{
-		Workspace:               appmodelcore.ProjectWorkspace(snapshot.Workspace),
-		ViewModel:               projectioncontract.CloneWorkspaceViewModel(snapshot.ViewModel),
-		Step:                    projectioncontract.CloneStepView(snapshot.Step),
-		DisplayOutcome:          projectioncontract.CloneWorkspaceDisplayOutcome(snapshot.DisplayOutcome),
-		GovernanceDisplay:       snapshot.GovernanceDisplay,
-		ConsistencyDiagnostic:   projectioncontract.CloneConsistencyDiagnostic(snapshot.ConsistencyDiagnostic),
-		TaskProgress:            projectioncontract.CloneTaskProgress(snapshot.TaskProgress),
-		RunHeartbeat:            snapshot.RunHeartbeat,
-		ConvergenceStatus:       projectioncontract.CloneConvergenceStatus(snapshot.ConvergenceStatus),
-		RunCommand:              projectioncontract.CloneRunCommandStatus(snapshot.RunCommand),
-		ContextBundle:           projectioncontract.CloneContextBundle(snapshot.ContextBundle),
-		CoverageSummary:         snapshot.CoverageSummary,
-		GapBaseline:             projectioncontract.CloneGapBaseline(snapshot.GapBaseline),
-		AuthorityDiagnostics:    projectioncontract.CloneGapDiagnostics(snapshot.AuthorityDiagnostics),
-		Acceptance:              projectioncontract.CloneAcceptanceProjection(snapshot.Acceptance),
-		TaskDecompositions:      projectioncontract.CloneTaskDecompositions(snapshot.TaskDecompositions),
-		TaskPlans:               projectioncontract.CloneTaskPlans(snapshot.TaskPlans),
-		ExecutionSections:       projectioncontract.CloneExecutionSections(snapshot.ExecutionSections),
-		Goals:                   workorchdefinitioncontract.CloneGoals(snapshot.Goals),
-		DoDs:                    workorchdefinitioncontract.CloneDoDs(snapshot.DoDs),
-		Runs:                    appmodelcore.ProjectRuns(snapshot.Runs),
-		Results:                 projectioncontract.CloneResults(snapshot.Results),
-		Artifacts:               projectioncontract.CloneArtifacts(snapshot.Artifacts),
-		ArtifactContinuations:   projectioncontract.CloneArtifactContinuations(snapshot.ArtifactContinuations),
-		Patches:                 projectioncontract.ClonePatches(snapshot.Patches),
-		MemoryRecallTraces:      projectioncontract.CloneMemoryRecallTraces(snapshot.MemoryRecallTraces),
-		WebSources:              projectioncontract.CloneWebSourceTraces(snapshot.WebSources),
-		LLMContextBudgets:       projectioncontract.CloneLLMContextBudgetTraces(snapshot.LLMContextBudgets),
-		LLMContextBudgetSummary: snapshot.LLMContextBudgetSummary,
-		LLMUsageTraces:          projectioncontract.CloneLLMUsageTraces(snapshot.LLMUsageTraces),
-		LLMUsageSummary:         projectioncontract.CloneLLMUsageSummary(snapshot.LLMUsageSummary),
-		EventRecords:            projectioncontract.CloneEventRecords(snapshot.EventRecords),
-		Decisions:               projectioncontract.CloneDecisions(snapshot.Decisions),
-		Approvals:               projectioncontract.CloneApprovals(snapshot.Approvals),
+		Workspace:             appmodelcore.ProjectWorkspace(snapshot.Workspace),
+		ViewModel:             projectioncontract.CloneWorkspaceViewModel(snapshot.ViewModel),
+		DisplayOutcome:        projectioncontract.CloneWorkspaceDisplayOutcome(snapshot.DisplayOutcome),
+		GovernanceDisplay:     snapshot.GovernanceDisplay,
+		ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(snapshot.ConsistencyDiagnostic),
+		TaskProgress:          projectioncontract.CloneTaskProgress(snapshot.TaskProgress),
+		RunHeartbeat:          snapshot.RunHeartbeat,
+		ConvergenceStatus:     projectioncontract.CloneConvergenceStatus(snapshot.ConvergenceStatus),
+		RunCommand:            projectioncontract.CloneRunCommandStatus(snapshot.RunCommand),
+		ContextBundle:         projectioncontract.CloneContextBundle(snapshot.ContextBundle),
+		CoverageSummary:       snapshot.CoverageSummary,
+		GapBaseline:           projectioncontract.CloneGapBaseline(snapshot.GapBaseline),
+		AuthorityDiagnostics:  projectioncontract.CloneGapDiagnostics(snapshot.AuthorityDiagnostics),
+		Acceptance:            projectioncontract.CloneAcceptanceProjection(snapshot.Acceptance),
+		Goals:                 workorchdefinitioncontract.CloneGoals(snapshot.Goals),
+		DoDs:                  workorchdefinitioncontract.CloneDoDs(snapshot.DoDs),
+		Runs:                  appmodelcore.ProjectRuns(snapshot.Runs),
+		Results:               projectioncontract.CloneResults(snapshot.Results),
+		Artifacts:             projectioncontract.CloneArtifacts(snapshot.Artifacts),
+		ArtifactContinuations: projectioncontract.CloneArtifactContinuations(snapshot.ArtifactContinuations),
+		MemoryRecallTraces:    projectioncontract.CloneMemoryRecallTraces(snapshot.MemoryRecallTraces),
+		LLMUsageTraces:        projectioncontract.CloneLLMUsageTraces(snapshot.LLMUsageTraces),
+		LLMUsageSummary:       projectioncontract.CloneLLMUsageSummary(snapshot.LLMUsageSummary),
+		EventRecords:          projectioncontract.CloneEventRecords(snapshot.EventRecords),
+		Decisions:             projectioncontract.CloneDecisions(snapshot.Decisions),
+		Approvals:             projectioncontract.CloneApprovals(snapshot.Approvals),
 	}
 	if snapshot.Run != nil {
 		run := appmodelcore.ProjectRun(*snapshot.Run)

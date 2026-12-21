@@ -43,11 +43,7 @@ func readWorkspaceContextBundle(ctx context.Context, deps readModelDependencies,
 	return readmodelports.WorkspaceContextBundle(ctx, workspaceSnapshotReaders(deps), workspaceID)
 }
 
-func readWorkspaceTaskDecompositions(ctx context.Context, deps readModelDependencies, workspaceID common.WorkspaceID) ([]projectioncontract.TaskDecomposition, error) {
-	return readmodelports.WorkspaceTaskDecompositions(ctx, workspaceSnapshotReaders(deps), workspaceID)
-}
-
 func workspaceSnapshotReaders(deps readModelDependencies) readmodelports.WorkspaceSnapshotReaders {
 	candidates := ownerReaderCandidatesFromReadModelDependencies(deps)
-	return candidates.WorkspaceSnapshotReaders(deps.ownerReaders, deps.published)
+	return candidates.WorkspaceSnapshotReaders(deps.ownerReaders)
 }

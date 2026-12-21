@@ -1,7 +1,10 @@
 package readmodelprojection
 
 import (
+	"strings"
+
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
+	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
@@ -51,12 +54,6 @@ func compressedContextFromRunSnapshot(snapshot readmodelcore.RunSnapshotState, p
 
 func appendCompressedContextDynamicSourceSections(sections []projectioncontract.ContextSection, snapshot readmodelcore.RunSnapshotState, recentEvidence []projectioncontract.ContextEvidence) []projectioncontract.ContextSection {
 	sections = append(sections, projectioncontract.ContextSection{ID: "task_progress", Priority: 90})
-	if len(snapshot.TaskDecompositions) > 0 {
-		sections = append(sections, projectioncontract.ContextSection{ID: "task_decomposition", Priority: 85})
-	}
-	if len(snapshot.ExecutionSections) > 0 {
-		sections = append(sections, projectioncontract.ContextSection{ID: "execution_sections", Priority: 84})
-	}
 	if len(snapshot.MemoryRecallTraces) > 0 {
 		sections = append(sections, projectioncontract.ContextSection{ID: "memory_recall", Priority: 83})
 	}
@@ -176,10 +173,7 @@ func currentStepID(snapshot readmodelcore.RunSnapshotState) string {
 	if result := terminalTaskProgressResult(snapshot); result != nil {
 		return firstNonEmptyTimelineString(result.SourceRef, result.ID)
 	}
-	if snapshot.Step == nil {
-		return ""
-	}
-	return snapshot.Step.ID
+	return ""
 }
 
 func terminalTaskProgressResult(snapshot readmodelcore.RunSnapshotState) *projectioncontract.Result {
@@ -263,53 +257,7 @@ func mapDoDEvidence(snapshot readmodelcore.RunSnapshotState) []projectioncontrac
 
 // source: execution_section_item.go
 
-func executionSectionFromNode(snapshot readmodelcore.RunSnapshotState, decomposition projectioncontract.TaskDecomposition, node projectioncontract.TaskDecompositionNode, dodItems []string, refs executionEvidenceRefs) projectioncontract.ExecutionSection {
-	section := projectioncontract.ExecutionSection{
-		ID:              decomposition.ID + "/section/" + node.ID,
-		WorkspaceID:     snapshot.Run.WorkspaceID,
-		RunID:           snapshot.Run.ID,
-		Title:           firstNonEmptyTimelineString(node.Title, node.ID, node.Kind),
-		State:           node.State,
-		GraphRootStepID: decomposition.RootStepID,
-		GraphNodeID:     node.ID,
-		StepID:          node.StepID,
-		StepKind:        node.Kind,
-		RelatedDoDItems: relatedDoDItemsForSection(node, dodItems),
-		PlannedStepRefs: compactUniqueStrings([]string{decomposition.RootStepID, node.ID}),
-		Summary:         executionSectionSummary(node),
-	}
-	section.ActualEvidenceRefs = compactUniqueStrings(append(cloneReadModelStringSlice(node.EvidenceRefs), refs.evidenceByStep[node.StepID]...))
-	section.DecisionRefs = compactUniqueStrings(refs.decisionsByStep[node.StepID])
-	section.ApprovalRefs = compactUniqueStrings(refs.approvalsByStep[node.StepID])
-	section.ToolCallRefs = compactUniqueStrings(refs.toolCallsByStep[node.StepID])
-	section.PatchRefs = compactUniqueStrings(refs.patchesByStep[node.StepID])
-	section.ValidationRefs = compactUniqueStrings(refs.validationsByStep[node.StepID])
-	section.ResultRefs = compactUniqueStrings(refs.resultsByStep[node.StepID])
-	section.ArtifactRefs = compactUniqueStrings(refs.artifactsByStep[node.StepID])
-	section.MemoryRecallRefs = compactUniqueStrings(refs.memoryRecallsByStep[node.StepID])
-	section.MemoryIDs = compactUniqueStrings(refs.memoryIDsByStep[node.StepID])
-	return section
-}
-
 // source: execution_sections.go
-
-func mapExecutionSections(snapshot readmodelcore.RunSnapshotState) []projectioncontract.ExecutionSection {
-	if len(snapshot.TaskDecompositions) == 0 {
-		return nil
-	}
-	dodItems := runDoDItems(snapshot)
-	refs := executionEvidenceRefsByStep(snapshot)
-	ret := make([]projectioncontract.ExecutionSection, 0)
-	for _, decomposition := range snapshot.TaskDecompositions {
-		for _, node := range decomposition.Nodes {
-			ret = append(ret, executionSectionFromNode(snapshot, decomposition, node, dodItems, refs))
-		}
-	}
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
-}
 
 // source: progress_blockers.go
 
@@ -347,20 +295,7 @@ func taskProgressBlockers(snapshot readmodelcore.RunSnapshotState) []projectionc
 func taskProgressItems(snapshot readmodelcore.RunSnapshotState) []projectioncontract.ProgressItem {
 	results := runScopedResults(snapshot)
 	artifacts := runScopedArtifacts(snapshot)
-	ret := make([]projectioncontract.ProgressItem, 0, len(snapshot.Steps)+len(snapshot.ToolCalls)+len(snapshot.ValidationResults)+len(results)+len(artifacts)+len(snapshot.Decisions)+len(snapshot.Approvals))
-	recoveredHistoricalFailures := acceptedTerminalRun(snapshot)
-	for _, item := range snapshot.Steps {
-		ret = append(ret, stepProgressItem(item, recoveredHistoricalFailures))
-	}
-	for _, item := range snapshot.ToolCalls {
-		ret = append(ret, toolCallProgressItem(item, recoveredHistoricalFailures))
-	}
-	for _, item := range snapshot.Patches {
-		ret = append(ret, patchProgressItem(item))
-	}
-	for _, item := range snapshot.ValidationResults {
-		ret = append(ret, validationProgressItem(item, recoveredHistoricalFailures))
-	}
+	ret := make([]projectioncontract.ProgressItem, 0, len(results)+len(artifacts)+len(snapshot.Decisions)+len(snapshot.Approvals))
 	for _, item := range results {
 		ret = append(ret, resultProgressItem(item))
 	}
@@ -384,9 +319,9 @@ func taskProgressItems(snapshot readmodelcore.RunSnapshotState) []projectioncont
 func taskProgressMilestones(snapshot readmodelcore.RunSnapshotState, labels runTaskProgressLabels, results []projectioncontract.Result, artifacts []projectioncontract.Artifact) []projectioncontract.ProgressMilestone {
 	return []projectioncontract.ProgressMilestone{
 		{ID: "run_created", Title: labels.RunCreated, State: "completed", EvidenceRefs: []string{snapshot.Run.ID}},
-		{ID: "execution_steps", Title: labels.ExecutionSteps, State: stepProgressState(snapshot), EvidenceRefs: idsFromSteps(snapshot.Steps)},
+		{ID: "execution_steps", Title: labels.ExecutionSteps, State: stepProgressState(snapshot)},
 		{ID: "governance", Title: labels.Governance, State: governanceProgressState(snapshot), EvidenceRefs: governanceEvidenceRefs(snapshot)},
-		{ID: "validation", Title: labels.Validation, State: validationProgressState(snapshot), EvidenceRefs: idsFromValidations(snapshot.ValidationResults)},
+		{ID: "validation", Title: labels.Validation, State: validationProgressState(snapshot)},
 		{ID: "formal_result", Title: labels.FormalResult, State: resultProgressState(snapshot), EvidenceRefs: append(idsFromResults(results), idsFromArtifacts(artifacts)...)},
 	}
 }
@@ -394,7 +329,6 @@ func taskProgressMilestones(snapshot readmodelcore.RunSnapshotState, labels runT
 // source: progress_projection.go
 
 func mapTaskProgress(snapshot readmodelcore.RunSnapshotState, labels runTaskProgressLabels) projectioncontract.TaskProgress {
-	latestCheckpoint := latestRuntimeCheckpoint(snapshot.RuntimeCheckpoints)
 	results := runScopedResults(snapshot)
 	artifacts := runScopedArtifacts(snapshot)
 	ret := projectioncontract.TaskProgress{
@@ -407,16 +341,13 @@ func mapTaskProgress(snapshot readmodelcore.RunSnapshotState, labels runTaskProg
 		},
 	}
 	applyTaskProgressCurrentStep(&ret, snapshot)
-	if latestCheckpoint != nil {
-		ret.Recovery.CheckpointID = latestCheckpoint.ID
-	}
 
 	ret.Blockers = taskProgressBlockers(snapshot)
 	ret.Milestones = taskProgressMilestones(snapshot, labels, results, artifacts)
 	ret.Items = taskProgressItems(snapshot)
 	ret.CurrentMilestone = currentProgressMilestone(ret.Milestones)
 	ret.EvidenceRefs = taskProgressEvidenceRefs(snapshot)
-	ret.Recovery = taskProgressRecovery(snapshot, latestCheckpoint, ret.Blockers, ret.Recovery)
+	ret.Recovery = taskProgressRecovery(snapshot, ret.Blockers, ret.Recovery)
 	ret.BlockingTicketID = ret.Recovery.BlockingTicketID
 	ret.BlockingApprovalID = ret.Recovery.BlockingApprovalID
 	ret.RepairLoop = mapTaskProgressRepairLoop(snapshot, ret.Recovery)
@@ -426,7 +357,7 @@ func mapTaskProgress(snapshot readmodelcore.RunSnapshotState, labels runTaskProg
 
 // source: progress_recovery.go
 
-func taskProgressRecovery(snapshot readmodelcore.RunSnapshotState, latestCheckpoint *projectioncontract.RuntimeCheckpoint, blockers []projectioncontract.ProgressBlocker, fallback projectioncontract.RecoveryPlan) projectioncontract.RecoveryPlan {
+func taskProgressRecovery(snapshot readmodelcore.RunSnapshotState, blockers []projectioncontract.ProgressBlocker, fallback projectioncontract.RecoveryPlan) projectioncontract.RecoveryPlan {
 	ret := fallback
 	ret.RunID = snapshot.Run.ID
 	ret.BlockingTicketID = ""
@@ -438,7 +369,6 @@ func taskProgressRecovery(snapshot readmodelcore.RunSnapshotState, latestCheckpo
 	} else if item := selectRunBlockingApproval(snapshot.Run, snapshot.Approvals); item != nil {
 		applyApprovalRecoveryBlocker(&ret, item)
 	}
-	applyRecoveryCheckpoint(&ret, latestCheckpoint)
 	if applyBlockingRecovery(&ret, blockers) {
 		return ret
 	}
@@ -471,13 +401,8 @@ func mapWorkspaceTaskProgress(snapshot readmodelcore.WorkspaceSnapshotState, lab
 			Results:               snapshot.Results,
 			Artifacts:             snapshot.Artifacts,
 			ArtifactContinuations: snapshot.ArtifactContinuations,
-			Patches:               snapshot.Patches,
-			WebSources:            snapshot.WebSources,
 			Decisions:             snapshot.Decisions,
 			Approvals:             snapshot.Approvals,
-			TaskDecompositions:    snapshot.TaskDecompositions,
-			TaskPlans:             snapshot.TaskPlans,
-			ExecutionSections:     snapshot.ExecutionSections,
 			Acceptance:            snapshot.Acceptance,
 		}
 		return finalizeWorkspaceFormalProgress(mapLocalizedTaskProgress(runSnapshot), snapshot)
@@ -518,58 +443,38 @@ func newWorkspaceTaskProgressBase(snapshot readmodelcore.WorkspaceSnapshotState,
 
 // source: repair_grounding_signals.go
 
-func applyRepairGroundingStructuredSignals(ret *projectioncontract.RepairLoop, snapshot readmodelcore.RunSnapshotState, repairStep *projectioncontract.StepView, actionPackage map[string]any) {
-	if ret == nil || repairStep == nil {
-		return
-	}
-	if failedStep := stepByID(snapshot.Steps, ret.LastFailureStepID); failedStep != nil {
-		ret.StructuredFailureSignals = readModelStructuredFailureSignalsFromStep(failedStep, ret.LastFailureClass, ret.LastFailureSignature)
-	}
-	if len(ret.StructuredFailureSignals) > 0 {
-		// Current failed step wins. Repair-step inputs may still contain inherited stale signals.
-		return
-	}
-	if signals := readModelMapValue(repairStep.Input["structuredFailureSignals"]); len(signals) > 0 {
-		ret.StructuredFailureSignals = signals
-		return
-	}
-	if signals := readModelMapValue(actionPackage["structuredFailureSignals"]); len(signals) > 0 {
-		ret.StructuredFailureSignals = signals
-	}
-}
-
 // source: repair_projection.go
 
 func mapTaskProgressRepairLoop(snapshot readmodelcore.RunSnapshotState, recovery projectioncontract.RecoveryPlan) projectioncontract.RepairLoop {
 	ret := projectioncontract.RepairLoop{
 		State: "inactive",
 	}
-	attemptCount, lastAttempt, lastRepairStepID := repairAttemptProjection(snapshot.Steps)
-	ret.AttemptCount = attemptCount
-	ret.LastAttempt = lastAttempt
-	ret.LastRepairStepID = lastRepairStepID
-
-	lastFailure := latestRepairFailureProjection(snapshot)
-	if lastFailure != nil {
-		ret.LastFailureStepID = lastFailure.stepID
-		ret.LastFailureClass = lastFailure.class
-		ret.LastFailureSignature = lastFailure.signature
-		ret.LastFailureAt = lastFailure.occurredAt
-		ret.EvidenceRefs = append(ret.EvidenceRefs, lastFailure.evidenceRef)
-		if failedStep := stepByID(snapshot.Steps, lastFailure.stepID); failedStep != nil {
-			ret.MissingDoDItems = missingDoDItemsFromStepOutput(failedStep.Output)
-		}
-	}
-	projectRepairGroundingObservability(&ret, snapshot)
-
 	if ticketID, reason, escalationContext, ok := repairEscalationProjection(snapshot, recovery); ok {
 		applyRepairEscalationProjection(&ret, ticketID, reason, escalationContext)
 	} else {
-		applyRepairLoopRecoveryState(&ret, recovery, attemptCount, lastFailure != nil)
+		applyRepairLoopRecoveryState(&ret, recovery, 0, false)
 	}
-
 	ret.EvidenceRefs = compactUniqueStrings(append(ret.EvidenceRefs, ret.LastRepairStepID, ret.LastFailureStepID))
 	return ret
+}
+
+func repairEscalationProjection(snapshot readmodelcore.RunSnapshotState, recovery projectioncontract.RecoveryPlan) (ticketID string, reason string, context workorcheventpayload.Payload, ok bool) {
+	if recovery.BlockingTicketID == "" {
+		return "", "", workorcheventpayload.Payload{}, false
+	}
+	for _, item := range snapshot.Decisions {
+		if item.ID != recovery.BlockingTicketID {
+			continue
+		}
+		attempts, _ := item.Context.Int64("attempts")
+		failureClass, _ := item.Context.String("failureClass")
+		failureSignature, _ := item.Context.String("failureSignature")
+		if attempts > 0 || strings.TrimSpace(failureClass) != "" || strings.TrimSpace(failureSignature) != "" {
+			return item.ID, firstNonEmptyTimelineString(item.Reason, item.Question), item.Context.Clone(), true
+		}
+		return "", "", workorcheventpayload.Payload{}, false
+	}
+	return "", "", workorcheventpayload.Payload{}, false
 }
 
 // source: result_quality.go
@@ -653,18 +558,6 @@ func projectRunSnapshotGovernanceDetails(ret *readmodelcore.RunSnapshotState) {
 
 // source: run_snapshot_detail_patches.go
 
-func projectRunSnapshotPatchViews(ret *readmodelcore.RunSnapshotState) {
-	if len(ret.Patches) == 0 {
-		return
-	}
-	limit := min(len(ret.Patches), patchPageLimit)
-	projected := make([]projectioncontract.Patch, 0, limit)
-	for _, item := range ret.Patches[:limit] {
-		projected = append(projected, projectPatchView(item))
-	}
-	ret.Patches = projected
-}
-
 // source: run_snapshot_detail_result_views.go
 
 func projectRunSnapshotResultViews(ret *readmodelcore.RunSnapshotState) {
@@ -681,97 +574,18 @@ func projectRunSnapshotResultViews(ret *readmodelcore.RunSnapshotState) {
 
 // source: run_snapshot_detail_runtime.go
 
-func projectRunSnapshotRuntimeDetails(ret *readmodelcore.RunSnapshotState) {
-	if ret == nil {
-		return
-	}
-
-	if len(ret.ToolCalls) > 0 {
-		limit := min(len(ret.ToolCalls), toolCallPageLimit)
-		projected := make([]projectioncontract.ToolCall, 0, limit)
-		for _, item := range ret.ToolCalls[:limit] {
-			projected = append(projected, projectioncontract.ToolCall{
-				ID:          item.ID,
-				WorkspaceID: item.WorkspaceID,
-				RunID:       item.RunID,
-				StepID:      item.StepID,
-				ToolName:    item.ToolName,
-				State:       item.State,
-				StartedAt:   item.StartedAt,
-				EndedAt:     item.EndedAt,
-				ExitSummary: item.ExitSummary,
-				Error:       item.Error,
-			})
-		}
-		ret.ToolCalls = projected
-	}
-	if len(ret.RuntimeCheckpoints) > 0 {
-		limit := min(len(ret.RuntimeCheckpoints), checkpointPageLimit)
-		projected := make([]projectioncontract.RuntimeCheckpoint, 0, limit)
-		for _, item := range ret.RuntimeCheckpoints[:limit] {
-			projected = append(projected, projectRuntimeCheckpointView(item))
-		}
-		ret.RuntimeCheckpoints = projected
-	}
-}
-
 // source: run_snapshot_detail_steps.go
-
-func projectRunSnapshotStepDetails(ret *readmodelcore.RunSnapshotState) {
-	if ret == nil {
-		return
-	}
-
-	if ret.Step != nil {
-		projected := projectStepView(*ret.Step)
-		ret.Step = &projected
-	}
-	if len(ret.Steps) > 0 {
-		limit := min(len(ret.Steps), stepPageLimit)
-		projected := make([]projectioncontract.StepView, 0, limit)
-		for _, item := range ret.Steps[:limit] {
-			projected = append(projected, projectStepView(item))
-		}
-		ret.Steps = projected
-	}
-}
 
 // source: run_snapshot_detail_validations.go
 
-func projectRunSnapshotValidationViews(ret *readmodelcore.RunSnapshotState) {
-	if len(ret.ValidationResults) == 0 {
-		return
-	}
-	limit := min(len(ret.ValidationResults), validationPageLimit)
-	projected := make([]projectioncontract.ValidationResult, 0, limit)
-	for _, item := range ret.ValidationResults[:limit] {
-		projected = append(projected, projectValidationResultView(item))
-	}
-	ret.ValidationResults = projected
-}
-
 // source: runtime_evidence_state_counts.go
 
-func accumulateRuntimeEvidenceStates(ret *projectioncontract.RuntimeEvidenceSummary, snapshot readmodelcore.RunSnapshotState) {
-	accumulateToolCallEvidenceStates(ret, snapshot.ToolCalls)
-	accumulatePatchEvidenceStates(ret, snapshot.Patches)
-	accumulateValidationEvidenceStates(ret, snapshot.ValidationResults)
-}
-
-// source: runtime_evidence_summary.go
-
 func mapRuntimeEvidenceSummary(snapshot readmodelcore.RunSnapshotState, eventTotal int) projectioncontract.RuntimeEvidenceSummary {
-	ret := projectioncontract.RuntimeEvidenceSummary{
-		ToolCallTotal:          len(snapshot.ToolCalls),
-		PatchTotal:             len(snapshot.Patches),
-		ValidationTotal:        len(snapshot.ValidationResults),
-		RuntimeCheckpointTotal: len(snapshot.RuntimeCheckpoints),
-		ResultTotal:            len(snapshot.Results),
-		ArtifactTotal:          len(snapshot.Artifacts),
-		EventTotal:             eventTotal,
+	return projectioncontract.RuntimeEvidenceSummary{
+		ResultTotal:   len(snapshot.Results),
+		ArtifactTotal: len(snapshot.Artifacts),
+		EventTotal:    eventTotal,
 	}
-	accumulateRuntimeEvidenceStates(&ret, snapshot)
-	return ret
 }
 
 // source: snapshot_progress_helpers.go
@@ -783,127 +597,14 @@ func runSnapshotTaskProgress(snapshot readmodelcore.RunSnapshotState) projection
 	return mapLocalizedTaskProgress(snapshot)
 }
 
-func runSnapshotTaskDecompositions(snapshot readmodelcore.RunSnapshotState) []projectioncontract.TaskDecomposition {
-	if len(snapshot.TaskDecompositions) > 0 {
-		return snapshot.TaskDecompositions
-	}
-	return mapTaskDecompositions(snapshot)
-}
-
-func mapTaskPlansFromSnapshot(snapshot readmodelcore.RunSnapshotState) []projectioncontract.TaskPlan {
-	decompositions := runSnapshotTaskDecompositions(snapshot)
-	return mapTaskPlans(snapshot, decompositions)
-}
-
-// source: task_decomposition_projection.go
-
-func taskDecompositionFromStep(snapshot readmodelcore.RunSnapshotState, step projectioncontract.StepView, executedByNode map[string]projectioncontract.StepView) (projectioncontract.TaskDecomposition, bool) {
-	graph := taskGraphFromValue(step.Output["executionGraph"])
-	nodes := readModelMapSliceValue(graph["nodes"])
-	if len(nodes) == 0 {
-		return projectioncontract.TaskDecomposition{}, false
-	}
-	rootStepID := step.ID
-	blockingTickets := taskBlockingTicketByStep(snapshot)
-	rootMeta := taskLifecycleMetadataFromStep(step)
-	if ticketID := blockingTickets[rootStepID]; ticketID != "" {
-		rootMeta.blockingTicketID = ticketID
-	}
-	item := projectioncontract.TaskDecomposition{
-		ID:          rootStepID + "/task-decomposition",
-		WorkspaceID: snapshot.Run.WorkspaceID,
-		RunID:       snapshot.Run.ID,
-		RootStepID:  rootStepID,
-		State:       "pending",
-		Summary:     timelineStepSummary(step.Output),
-		GraphBranch: readModelStringValue(step.Output["graphBranch"]),
-		NodeTotal:   len(nodes),
-		EvidenceRefs: compactUniqueStrings([]string{
-			rootStepID,
-		}),
-	}
-	for _, node := range nodes {
-		addTaskDecompositionNode(&item, node, executedByNode, rootMeta, blockingTickets)
-	}
-	item.State = taskDecompositionState(item)
-	item.EvidenceRefs = compactUniqueStrings(item.EvidenceRefs)
-	return item, true
-}
-
-// source: task_plan_item_projection.go
-
-func projectTaskPlan(snapshot readmodelcore.RunSnapshotState, decomposition projectioncontract.TaskDecomposition, step projectioncontract.StepView, hasStep bool, occurrences map[string]string) projectioncontract.TaskPlan {
-	fields := taskPlanProjectionFields(decomposition, step, hasStep, occurrences)
-	plan := projectioncontract.TaskPlan{
-		WorkspaceID:      snapshot.Run.WorkspaceID,
-		RunID:            snapshot.Run.ID,
-		AnchorStepID:     fields.anchorStepID,
-		RevisionStepID:   decomposition.RootStepID,
-		State:            fields.state,
-		Stage:            fields.stage,
-		Summary:          decomposition.Summary,
-		GraphBranch:      decomposition.GraphBranch,
-		NodeTotal:        decomposition.NodeTotal,
-		NodeCompleted:    decomposition.NodeCompleted,
-		NodeFailed:       decomposition.NodeFailed,
-		NodeRunning:      decomposition.NodeRunning,
-		Nodes:            cloneTaskDecompositionNodes(decomposition.Nodes),
-		EvidenceRefs:     compactUniqueStrings(append([]string{decomposition.RootStepID}, decomposition.EvidenceRefs...)),
-		OccurredAt:       fields.occurredAt,
-		SourceProjection: "task_decomposition",
-	}
-	if hasStep {
-		meta := taskLifecycleMetadataFromStep(step)
-		if ticketID := taskBlockingTicketByStep(snapshot)[step.ID]; ticketID != "" {
-			meta.blockingTicketID = ticketID
-		}
-		applyTaskLifecycleToPlan(&plan, meta)
-	}
-	return plan
-}
-
-// source: task_projection.go
-
-func mapTaskDecompositions(snapshot readmodelcore.RunSnapshotState) []projectioncontract.TaskDecomposition {
-	if len(snapshot.Steps) == 0 {
-		return nil
-	}
-	stepByNodeRoot := taskExecutionStepsByRoot(snapshot.Steps)
-	ret := make([]projectioncontract.TaskDecomposition, 0)
-	for _, step := range snapshot.Steps {
-		item, ok := taskDecompositionFromStep(snapshot, step, stepByNodeRoot[step.ID])
-		if !ok {
-			continue
-		}
-		ret = append(ret, item)
-	}
-	if len(ret) == 0 {
-		return nil
-	}
-	return ret
-}
-
 // source: timeline.go
 
 func runtimeTimeline(snapshot readmodelcore.RunSnapshotState) []projectioncontract.RuntimeTimelineItem {
-	items := make([]projectioncontract.RuntimeTimelineItem, 0, len(snapshot.Steps)+len(snapshot.RuntimeCheckpoints)+len(snapshot.Observed))
-	stepOccurrences := timelineStepOccurrences(snapshot)
+	items := make([]projectioncontract.RuntimeTimelineItem, 0, len(snapshot.MemoryRecallTraces)+len(snapshot.EventRecords))
 	for _, trace := range snapshot.MemoryRecallTraces {
 		items = append(items, memoryRecallTimelineItem(trace, snapshot.Run.State))
 	}
-	for _, step := range snapshot.Steps {
-		occurredAt := stepOccurrences[step.ID]
-		stepDisplayState := firstNonEmptyTimelineString(step.State, snapshot.Run.State)
-		items = append(items, stepRuntimeTimelineItem(step, stepDisplayState, occurredAt))
-		items = append(items, streamTimelineItems(step, stepDisplayState, occurredAt)...)
-	}
-	for _, checkpoint := range snapshot.RuntimeCheckpoints {
-		items = append(items, checkpointRuntimeTimelineItem(checkpoint))
-	}
 	items = append(items, persistedEventTimelineItems(snapshot)...)
-	if len(snapshot.EventRecords) == 0 {
-		items = append(items, observedEventTimelineItems(snapshot)...)
-	}
 	sortRuntimeTimelineItems(items)
 	return items
 }
@@ -921,21 +622,6 @@ func persistedEventTimelineItems(snapshot readmodelcore.RunSnapshotState) []proj
 			continue
 		}
 		ret = append(ret, persistedEventTimelineItem(item))
-	}
-	return ret
-}
-
-func observedEventTimelineItems(snapshot readmodelcore.RunSnapshotState) []projectioncontract.RuntimeTimelineItem {
-	ret := make([]projectioncontract.RuntimeTimelineItem, 0, len(snapshot.Observed))
-	for _, item := range snapshot.Observed {
-		if item.RunID != "" && item.RunID != snapshot.Run.ID {
-			continue
-		}
-		if streamItem, ok := streamProgressTimelineItemFromObserved(item, snapshot.Run.State); ok {
-			ret = append(ret, streamItem)
-			continue
-		}
-		ret = append(ret, observedEventTimelineItem(item))
 	}
 	return ret
 }
@@ -958,16 +644,6 @@ func workspaceContextBundleFromSnapshots(snapshot readmodelcore.WorkspaceSnapsho
 	return mapWorkspaceContextBundle(snapshot)
 }
 
-func workspaceTaskDecompositionsFromSnapshots(snapshot readmodelcore.WorkspaceSnapshotState, runSnapshot *readmodelcore.RunSnapshotState) []projectioncontract.TaskDecomposition {
-	if len(snapshot.TaskDecompositions) > 0 {
-		return snapshot.TaskDecompositions
-	}
-	if snapshot.TaskProgress.RunID == "" || runSnapshot == nil {
-		return nil
-	}
-	return runSnapshot.TaskDecompositions
-}
-
 // source: workspace_snapshot_run_merge.go
 
 func workspaceSnapshotWithRunSnapshot(snapshot readmodelcore.WorkspaceSnapshotState, runSnapshot *readmodelcore.RunSnapshotState) readmodelcore.WorkspaceSnapshotState {
@@ -981,7 +657,6 @@ func workspaceSnapshotWithRunSnapshot(snapshot readmodelcore.WorkspaceSnapshotSt
 
 	run := runSnapshot.Run
 	ret.Run = &run
-	ret.Step = runSnapshot.Step
 	if result := primaryTaskProgressResult(runScopedResults(*runSnapshot)); result != nil {
 		selected := *result
 		ret.Result = &selected
@@ -996,17 +671,10 @@ func workspaceSnapshotWithRunSnapshot(snapshot readmodelcore.WorkspaceSnapshotSt
 	ret.GapBaseline = runSnapshot.GapBaseline
 	ret.AuthorityDiagnostics = append([]projectioncontract.GapDiagnostic(nil), runSnapshot.AuthorityDiagnostics...)
 	ret.Acceptance = runSnapshot.Acceptance
-	ret.TaskDecompositions = runSnapshot.TaskDecompositions
-	ret.TaskPlans = runSnapshot.TaskPlans
-	ret.ExecutionSections = runSnapshot.ExecutionSections
 	ret.MemoryRecallTraces = runSnapshot.MemoryRecallTraces
-	ret.Patches = mergeWorkspaceSnapshotPatches(ret.Patches, runSnapshot.Patches)
 	ret.ArtifactContinuations = mergeWorkspaceSnapshotArtifactContinuations(ret.ArtifactContinuations, runSnapshot.ArtifactContinuations)
 	ret.Decisions = mergeWorkspaceSnapshotDecisions(ret.Decisions, runSnapshot.Decisions)
 	ret.Approvals = mergeWorkspaceSnapshotApprovals(ret.Approvals, runSnapshot.Approvals)
-	ret.WebSources = runSnapshot.WebSources
-	ret.LLMContextBudgets = runSnapshot.LLMContextBudgets
-	ret.LLMContextBudgetSummary = runSnapshot.LLMContextBudgetSummary
 	ret.LLMUsageTraces = mergeWorkspaceLLMUsageTraces(ret.LLMUsageTraces, runSnapshot.LLMUsageTraces)
 	ret.LLMUsageSummary = mergeWorkspaceLLMUsageSummary(ret.LLMUsageTraces, snapshot.LLMUsageSummary, runSnapshot.LLMUsageSummary)
 	ret.DisplayOutcome = mapWorkspaceOutcome(ret)
@@ -1085,7 +753,6 @@ func workspaceSnapshotWithContextBundle(snapshot readmodelcore.WorkspaceSnapshot
 func projectWorkspaceSnapshotSummary(snapshot readmodelcore.WorkspaceSnapshotState) readmodelcore.WorkspaceSnapshotState {
 	ret := projectWorkspaceSnapshotDetail(snapshot)
 	ret.Run = nil
-	ret.Step = nil
 	ret.Result = nil
 	ret.ContextBundle = nil
 	ret.GapBaseline = nil
@@ -1094,9 +761,6 @@ func projectWorkspaceSnapshotSummary(snapshot readmodelcore.WorkspaceSnapshotSta
 	ret.TaskProgress.Milestones = nil
 	ret.TaskProgress.Items = nil
 	ret.TaskProgress.EvidenceRefs = nil
-	ret.TaskDecompositions = nil
-	ret.TaskPlans = nil
-	ret.ExecutionSections = nil
 	ret.MemoryRecallTraces = nil
 	ret.Goals = nil
 	ret.DoDs = nil
@@ -1104,9 +768,6 @@ func projectWorkspaceSnapshotSummary(snapshot readmodelcore.WorkspaceSnapshotSta
 	ret.Results = nil
 	ret.Artifacts = nil
 	ret.ArtifactContinuations = nil
-	ret.Patches = nil
-	ret.WebSources = nil
-	ret.LLMContextBudgets = nil
 	ret.LLMUsageTraces = nil
 	ret.EventRecords = nil
 	return ret

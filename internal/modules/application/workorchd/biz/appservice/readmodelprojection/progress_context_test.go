@@ -339,28 +339,3 @@ func TestWorkspaceSnapshotWithRunSnapshotRefreshesContextBundle(t *testing.T) {
 		t.Fatalf("context bundle = %+v, want run recovery context projection", got.ContextBundle)
 	}
 }
-
-func TestWorkspaceTaskDecompositionsFromSnapshots(t *testing.T) {
-	t.Parallel()
-
-	existing := []projectioncontract.TaskDecomposition{{ID: "workspace-decomposition"}}
-	if got := workspaceTaskDecompositionsFromSnapshots(readmodelcore.WorkspaceSnapshotState{
-		TaskDecompositions: existing,
-		TaskProgress:       projectioncontract.TaskProgress{RunID: "run-ignored"},
-	}, &readmodelcore.RunSnapshotState{TaskDecompositions: []projectioncontract.TaskDecomposition{{ID: "run-decomposition"}}}); len(got) != 1 || got[0].ID != "workspace-decomposition" {
-		t.Fatalf("existing decompositions = %+v, want workspace decomposition", got)
-	}
-
-	runSnapshot := &readmodelcore.RunSnapshotState{
-		TaskDecompositions: []projectioncontract.TaskDecomposition{{ID: "run-decomposition"}},
-	}
-	if got := workspaceTaskDecompositionsFromSnapshots(readmodelcore.WorkspaceSnapshotState{
-		TaskProgress: projectioncontract.TaskProgress{RunID: "run-decomposition"},
-	}, runSnapshot); len(got) != 1 || got[0].ID != "run-decomposition" {
-		t.Fatalf("run decompositions = %+v, want run decomposition", got)
-	}
-
-	if got := workspaceTaskDecompositionsFromSnapshots(readmodelcore.WorkspaceSnapshotState{}, nil); got != nil {
-		t.Fatalf("decompositions = %+v, want nil without run progress", got)
-	}
-}

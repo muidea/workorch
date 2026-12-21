@@ -846,71 +846,6 @@ export type MemoryRecallTrace = {
   evidenceRef?: string;
 };
 
-export type StepView = {
-  id: string;
-  runId: string;
-  kind?: string;
-  state: string;
-  input?: Record<string, unknown>;
-  output?: Record<string, unknown>;
-};
-
-export type ToolCall = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  stepId?: string;
-  toolName: string;
-  arguments?: Record<string, unknown>;
-  state: string;
-  exitSummary?: string;
-  output?: Record<string, unknown>;
-  error?: string;
-};
-
-export type Patch = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  stepId?: string;
-  toolCallId?: string;
-  approvalId?: string;
-  revertApprovalId?: string;
-  patchType: string;
-  targetRef?: string;
-  summary?: string;
-  state: string;
-  addedLines?: number;
-  deletedLines?: number;
-  beforeHash?: string;
-  afterHash?: string;
-  createdAt?: string;
-  appliedAt?: string;
-  revertedAt?: string;
-};
-
-export type ValidationResult = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  stepId?: string;
-  validationKind: string;
-  targetRef?: string;
-  state: string;
-  summary?: string;
-};
-
-export type RuntimeCheckpoint = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  checkpointType: string;
-  currentStepId?: string;
-  runStateSnapshot: string;
-  blockingTicketId?: string;
-  blockingApprovalId?: string;
-};
-
 export type RuntimeSourceObligationCheck = {
   InventoryHash: string;
   ObligationID: string;
@@ -1055,96 +990,6 @@ export type ArtifactPage = {
   cursorAfterId?: string;
   nextCursorAfterId?: string;
   hasMore: boolean;
-};
-
-export type WebSourceTrace = {
-  query?: string;
-  providerId?: string;
-  searchedAt?: string;
-  sources?: WebSource[];
-  fetchedSources?: FetchedWebSource[];
-  evidenceRefs?: string[];
-  approvalId?: string;
-  policyDecision?: string;
-};
-
-export type WebSource = {
-  title?: string;
-  url: string;
-  snippet?: string;
-  source?: string;
-  publishedAt?: string;
-  rank?: number;
-  evidenceRef?: string;
-};
-
-export type FetchedWebSource = {
-  url: string;
-  finalUrl?: string;
-  title?: string;
-  source?: string;
-  retrievedAt?: string;
-  contentHash?: string;
-  truncated?: boolean;
-  evidenceRef?: string;
-};
-
-export type LLMContextBudgetTrace = {
-  stepId: string;
-  providerId?: string;
-  model?: string;
-  capabilityRevision?: string;
-  configurationRevision?: string;
-  maxBytes: number;
-  actualBytes: number;
-  maxTokens?: number;
-  estimatedInputTokens?: number;
-  estimatedOutputTokens?: number;
-  actualTokens?: number;
-  shrinkLevel?: number;
-  truncated: boolean;
-  rules?: string[];
-  sourceRefs?: string[];
-  includedSections?: string[];
-  normalizedSections?: string[];
-  compressedSections?: string[];
-  omittedSections?: string[];
-  goalDoDCompressed: boolean;
-  overBudget: boolean;
-  p0Overflow: boolean;
-  profileMode?: string;
-  capabilitySource?: string;
-  contextUtilizationRatio?: number;
-  maxRequestBytes?: number;
-  stageBudgetRatio?: number;
-  stageBudgetSource?: string;
-  tracePolicy?: string;
-  promptCaptured: boolean;
-  estimator?: string;
-  profile?: Record<string, unknown>;
-  cachePlan?: Record<string, unknown>;
-};
-
-export type LLMContextBudgetSummary = {
-  traceTotal: number;
-  truncatedCount?: number;
-  overBudgetCount?: number;
-  p0OverflowCount?: number;
-  goalDoDCompressedCount?: number;
-  promptCapturedCount?: number;
-  maxShrinkLevel?: number;
-  maxContextUtilizationRatio?: number;
-  avgContextUtilizationRatio?: number;
-  maxInputTokens?: number;
-  maxRequestBytes?: number;
-  recentWindowSize?: number;
-  recentTraceTotal?: number;
-  recentTruncatedCount?: number;
-  recentOverBudgetCount?: number;
-  recentMaxContextUtilizationRatio?: number;
-  recentAvgContextUtilizationRatio?: number;
-  recentMaxInputTokens?: number;
-  contextUtilizationTrend?: string;
 };
 
 export type LLMUsageTrace = {
@@ -1898,99 +1743,6 @@ export type RuntimePrerequisiteResourceChange = {
   afterRevision?: string;
 };
 
-export type TaskDecomposition = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  rootStepId: string;
-  state: string;
-  summary?: string;
-  graphBranch?: string;
-  nodeTotal: number;
-  nodeCompleted: number;
-  nodeFailed: number;
-  nodeRunning: number;
-  nodes?: TaskDecompositionNode[];
-  evidenceRefs?: string[];
-};
-
-export type TaskDecompositionNode = {
-  id: string;
-  kind: string;
-  title?: string;
-  state: string;
-  dependsOn?: string[];
-  branch?: string;
-  stepId?: string;
-  stepState?: string;
-  retryOf?: string;
-  retryAttempt?: number;
-  violationType?: string;
-  violatedRule?: string;
-  failureClass?: string;
-  failureSignature?: string;
-  targetScope?: string;
-  blockingTicketId?: string;
-  evidenceRefs?: string[];
-  coverageTargets?: string[];
-  input?: Record<string, unknown>;
-};
-
-export type TaskPlan = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  anchorStepId: string;
-  revisionStepId?: string;
-  revision: number;
-  state: string;
-  stage?: string;
-  sourceOutputState?: string;
-  summary?: string;
-  graphBranch?: string;
-  nodeTotal: number;
-  nodeCompleted: number;
-  nodeFailed: number;
-  nodeRunning: number;
-  nodes?: TaskDecompositionNode[];
-  retryOf?: string;
-  retryAttempt?: number;
-  violationType?: string;
-  violatedRule?: string;
-  failureClass?: string;
-  failureSignature?: string;
-  targetScope?: string;
-  blockingTicketId?: string;
-  evidenceRefs?: string[];
-  occurredAt?: string;
-  sourceProjection?: string;
-};
-
-export type ExecutionSection = {
-  id: string;
-  workspaceId: string;
-  runId: string;
-  title: string;
-  state: string;
-  graphRootStepId?: string;
-  graphNodeId?: string;
-  stepId?: string;
-  stepKind?: string;
-  relatedDoDItems?: string[];
-  plannedStepRefs?: string[];
-  actualEvidenceRefs?: string[];
-  decisionRefs?: string[];
-  approvalRefs?: string[];
-  toolCallRefs?: string[];
-  patchRefs?: string[];
-  validationRefs?: string[];
-  resultRefs?: string[];
-  artifactRefs?: string[];
-  memoryRecallRefs?: string[];
-  memoryIds?: string[];
-  summary?: string;
-};
-
 export type ProgressMilestone = {
   id: string;
   title: string;
@@ -2066,7 +1818,6 @@ export type ContextBundle = {
   compressedContext: CompressedContext;
   taskProgress: TaskProgress;
   recovery: RecoveryPlan;
-  latestCheckpoint?: RuntimeCheckpoint;
   sections?: ContextSection[];
   recentEvidence?: ContextEvidence[];
   compressionCandidates?: ContextCompressionCandidate[];
@@ -2199,17 +1950,10 @@ export type RunObservability = {
   taskProgress: TaskProgress;
   repairLoop: RepairLoop;
   acceptance: AcceptanceProjection;
-  taskDecompositions?: TaskDecomposition[];
-  taskPlans?: TaskPlan[];
-  executionSections?: ExecutionSection[];
   memoryRecallTraces?: MemoryRecallTrace[];
-  webSources?: WebSourceTrace[];
-  llmContextBudgets?: LLMContextBudgetTrace[];
-  llmContextBudgetSummary: LLMContextBudgetSummary;
   llmUsageTraces?: LLMUsageTrace[];
   llmUsageSummary: LLMUsageSummary;
   evidence: RuntimeEvidenceSummary;
-  latestCheckpoint?: RuntimeCheckpoint;
   selectedCapabilities?: RuntimeCapability[];
   usedCapabilities?: RuntimeCapability[];
   timeline?: RuntimeTimelineItem[];
@@ -2227,20 +1971,9 @@ export type RunSnapshot = {
   acceptance: AcceptanceProjection;
   gapBaseline?: GapBaseline;
   convergenceStatus?: ConvergenceStatus;
-  taskDecompositions?: TaskDecomposition[];
-  taskPlans?: TaskPlan[];
-  executionSections?: ExecutionSection[];
   memoryRecallTraces?: MemoryRecallTrace[];
-  webSources?: WebSourceTrace[];
-  llmContextBudgets?: LLMContextBudgetTrace[];
-  llmContextBudgetSummary: LLMContextBudgetSummary;
   llmUsageTraces?: LLMUsageTrace[];
   llmUsageSummary: LLMUsageSummary;
-  steps?: StepView[];
-  toolCalls?: ToolCall[];
-  patches?: Patch[];
-  validationResults?: ValidationResult[];
-  runtimeCheckpoints?: RuntimeCheckpoint[];
   results?: Result[];
   artifacts?: Artifact[];
   artifactContinuations?: ArtifactContinuation[];
@@ -2264,19 +1997,12 @@ export type WorkspaceSnapshot = {
   coverageSummary?: Record<string, unknown>;
   gapBaseline?: GapBaseline;
   acceptance: AcceptanceProjection;
-  taskDecompositions?: TaskDecomposition[];
-  taskPlans?: TaskPlan[];
-  executionSections?: ExecutionSection[];
   goals?: Goal[];
   dods?: DoD[];
   runs?: Run[];
   results?: Result[];
   artifacts?: Artifact[];
   artifactContinuations?: ArtifactContinuation[];
-  patches?: Patch[];
-  webSources?: WebSourceTrace[];
-  llmContextBudgets?: LLMContextBudgetTrace[];
-  llmContextBudgetSummary: LLMContextBudgetSummary;
   llmUsageTraces?: LLMUsageTrace[];
   llmUsageSummary: LLMUsageSummary;
   eventRecords?: EventRecord[];

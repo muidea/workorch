@@ -99,24 +99,10 @@ func TestProjectWorkspaceSnapshotSummaryOmitsPollingHeavyRuntimeFields(t *testin
 			WorkspaceID: "ws-summary-compact",
 			State:       "running",
 		},
-		Step: &projectioncontract.StepView{
-			ID:    "run-summary-compact/step-1",
-			Kind:  "llm/workspace_execution",
-			State: "running",
-			Input: map[string]any{
-				"repairActionPackage": map[string]any{
-					"targetSnapshots": []map[string]any{{
-						"targetRef": "target.txt",
-						"content":   strings.Repeat("snapshot", 2000),
-					}},
-				},
-			},
-		},
 		ContextBundle: &projectioncontract.ContextBundle{
 			WorkspaceID: "ws-summary-compact",
 			Sections:    repeatedContextSections(3, 3),
 		},
-		ExecutionSections: repeatedExecutionSectionsForSummary(3),
 		LLMUsageTraces: []projectioncontract.LLMUsageTrace{{
 			ID: "usage-summary-compact",
 			ContextBudget: mustSnapshotDetailPayload(t, map[string]any{
@@ -128,125 +114,20 @@ func TestProjectWorkspaceSnapshotSummaryOmitsPollingHeavyRuntimeFields(t *testin
 		}},
 	})
 
-	if got.Run != nil || got.Step != nil || got.ContextBundle != nil {
-		t.Fatalf("summary retained heavy runtime fields: run=%+v step=%+v context=%+v", got.Run, got.Step, got.ContextBundle)
+	if got.Run != nil || got.ContextBundle != nil {
+		t.Fatalf("summary retained heavy runtime fields: run=%+v context=%+v", got.Run, got.ContextBundle)
 	}
-	if len(got.ExecutionSections) != 0 || len(got.LLMUsageTraces) != 0 || len(got.EventRecords) != 0 {
-		t.Fatalf("summary retained polling-heavy slices: execution=%d usage=%d events=%d", len(got.ExecutionSections), len(got.LLMUsageTraces), len(got.EventRecords))
+	if len(got.LLMUsageTraces) != 0 || len(got.EventRecords) != 0 {
+		t.Fatalf("summary retained polling-heavy slices: usage=%d events=%d", len(got.LLMUsageTraces), len(got.EventRecords))
 	}
 	if got.Workspace.ActiveRunID != "run-summary-compact" {
 		t.Fatalf("summary workspace = %+v, want lightweight active run identity retained", got.Workspace)
 	}
 }
 
-func TestProjectWorkspaceSnapshotDetailCompactsRuntimeAndTaskGraphFields(t *testing.T) {
-	t.Parallel()
-
-	largeInput := map[string]any{
-		"repairActionPackage": map[string]any{
-			"targetSnapshot": strings.Repeat("s", workspaceSnapshotTraceStringLimit*4),
-			"sectionHashes":  repeatedStrings("section-hash", workspaceSnapshotTraceSliceLimit+4),
-		},
-		"contextBudget": map[string]any{
-			"actualBytes": 731429,
-			"cachePlan":   strings.Repeat("c", workspaceSnapshotTraceStringLimit*4),
-		},
-	}
-	nodes := make([]projectioncontract.TaskDecompositionNode, 0, workspaceSnapshotTraceSliceLimit+3)
-	for idx := 0; idx < workspaceSnapshotTraceSliceLimit+3; idx++ {
-		nodes = append(nodes, projectioncontract.TaskDecompositionNode{
-			ID:               "node-" + strconv.Itoa(idx),
-			Title:            strings.Repeat("n", workspaceSnapshotTraceStringLimit+200),
-			State:            "pending",
-			DependsOn:        repeatedStrings("dependency", workspaceSnapshotTraceSliceLimit+3),
-			EvidenceRefs:     repeatedStrings("evidence", workspaceSnapshotTraceSliceLimit+3),
-			CoverageTargets:  repeatedStrings("coverage", workspaceSnapshotTraceSliceLimit+3),
-			FailureSignature: strings.Repeat("f", workspaceSnapshotTraceStringLimit+200),
-			Input:            largeInput,
-		})
-	}
-	decompositions := make([]projectioncontract.TaskDecomposition, 0, workspaceSnapshotTraceSliceLimit+3)
-	plans := make([]projectioncontract.TaskPlan, 0, workspaceSnapshotTraceSliceLimit+3)
-	for idx := 0; idx < workspaceSnapshotTraceSliceLimit+3; idx++ {
-		decompositions = append(decompositions, projectioncontract.TaskDecomposition{
-			ID:           "decomposition-" + strconv.Itoa(idx),
-			Summary:      strings.Repeat("d", workspaceSnapshotTraceStringLimit+200),
-			Nodes:        nodes,
-			EvidenceRefs: repeatedStrings("decomposition-evidence", workspaceSnapshotTraceSliceLimit+3),
-		})
-		plans = append(plans, projectioncontract.TaskPlan{
-			ID:           "plan-" + strconv.Itoa(idx),
-			Summary:      strings.Repeat("p", workspaceSnapshotTraceStringLimit+200),
-			Nodes:        nodes,
-			EvidenceRefs: repeatedStrings("plan-evidence", workspaceSnapshotTraceSliceLimit+3),
-		})
-	}
-
-	got := projectWorkspaceSnapshotDetail(readmodelcore.WorkspaceSnapshotState{
-		Workspace: appmodelcore.Workspace{ID: "ws-runtime-compact"},
-		Step: &projectioncontract.StepView{
-			ID:    "current-step",
-			Kind:  "llm/workspace_execution",
-			State: "running",
-			Output: map[string]any{
-				"summary":       "current summary",
-				"contextBudget": map[string]any{"actualBytes": 731429},
-			},
-		},
-		TaskProgress:       projectioncontract.TaskProgress{CurrentStepID: "step-1"},
-		TaskDecompositions: decompositions,
-		TaskPlans:          plans,
-	})
-
-	if got.Step == nil || got.Step.Output["summary"] != "current summary" {
-		t.Fatalf("current step = %+v, want projected summary", got.Step)
-	}
-	if budget, ok := got.Step.Output["contextBudget"].(map[string]any); !ok || budget["actualBytes"] == nil {
-		t.Fatalf("current step output = %+v, want bounded contextBudget summary", got.Step.Output)
-	} else if cachePlan, ok := budget["cachePlan"].(string); ok && len(cachePlan) > workspaceSnapshotTraceStringLimit+len("...[truncated]") {
-		t.Fatalf("current step contextBudget cachePlan length = %d, want bounded", len(cachePlan))
-	}
-	if len(got.TaskDecompositions) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("task decompositions = %d, want %d", len(got.TaskDecompositions), workspaceSnapshotTraceSliceLimit)
-	}
-	if got.TaskDecompositions[0].ID != "decomposition-3" {
-		t.Fatalf("first decomposition = %q, want latest retained", got.TaskDecompositions[0].ID)
-	}
-	if len(got.TaskDecompositions[0].Nodes) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("decomposition nodes = %d, want %d", len(got.TaskDecompositions[0].Nodes), workspaceSnapshotTraceSliceLimit)
-	}
-	if len(got.TaskPlans) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("task plans = %d, want %d", len(got.TaskPlans), workspaceSnapshotTraceSliceLimit)
-	}
-	node := got.TaskPlans[0].Nodes[0]
-	if len(node.DependsOn) != workspaceSnapshotTraceSliceLimit || len(node.EvidenceRefs) != workspaceSnapshotTraceSliceLimit || len(node.CoverageTargets) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("projected node refs = %+v, want bounded refs", node)
-	}
-	if len(node.Title) > workspaceSnapshotTraceStringLimit+len("...[truncated]") || len(node.FailureSignature) > workspaceSnapshotTraceStringLimit+len("...[truncated]") {
-		t.Fatalf("projected node text not bounded: title=%d signature=%d", len(node.Title), len(node.FailureSignature))
-	}
-	if node.Input == nil || node.Input["repairActionPackage"] == nil {
-		t.Fatalf("projected node input = %+v, want bounded diagnostic input retained", node.Input)
-	}
-	if text, ok := node.Input["contextBudget"].(map[string]any)["cachePlan"].(string); ok && len(text) > workspaceSnapshotTraceStringLimit+len("...[truncated]") {
-		t.Fatalf("projected node input cachePlan length = %d, want bounded", len(text))
-	}
-}
-
 func TestProjectWorkspaceSnapshotDetailCompactsTypedContextSectionData(t *testing.T) {
 	t.Parallel()
 
-	nodes := []projectioncontract.TaskDecompositionNode{{
-		ID:    "node-heavy",
-		Title: strings.Repeat("node-title", 200),
-		Input: map[string]any{
-			"repairActionPackage": map[string]any{
-				"targetSnapshot": strings.Repeat("snapshot", 2000),
-				"sectionHashes":  repeatedStrings("hash", workspaceSnapshotTraceSliceLimit+5),
-			},
-		},
-		EvidenceRefs: repeatedStrings("node-evidence", workspaceSnapshotTraceSliceLimit+5),
-	}}
 	result := projectioncontract.Result{
 		ID:      "result-heavy",
 		State:   "rejected",
@@ -289,10 +170,6 @@ func TestProjectWorkspaceSnapshotDetailCompactsTypedContextSectionData(t *testin
 					Summary: strings.Repeat("formal", 200),
 				},
 				{
-					ID:   "task_decomposition",
-					Data: map[string]any{"taskPlans": []projectioncontract.TaskPlan{{ID: "plan-heavy", Nodes: nodes}}},
-				},
-				{
 					ID:   "governance",
 					Data: map[string]any{"decisions": []projectioncontract.Decision{decision}},
 				},
@@ -309,7 +186,7 @@ func TestProjectWorkspaceSnapshotDetailCompactsTypedContextSectionData(t *testin
 		},
 	})
 
-	if got.ContextBundle == nil || len(got.ContextBundle.Sections) != 4 {
+	if got.ContextBundle == nil || len(got.ContextBundle.Sections) != 3 {
 		t.Fatalf("sections = %+v, want projected typed sections", got.ContextBundle)
 	}
 	for _, section := range got.ContextBundle.Sections {
@@ -322,10 +199,6 @@ func TestProjectWorkspaceSnapshotDetailCompactsTypedContextSectionData(t *testin
 	formalOutputs := contextSectionByID(got.ContextBundle.Sections, "formal_outputs")
 	if results, ok := formalOutputs.Data["results"].([]any); !ok || len(results) != 1 || results[0].(map[string]any)["id"] != "result-heavy" {
 		t.Fatalf("formal output data = %+v, want projected result id retained", formalOutputs.Data)
-	}
-	taskSection := contextSectionByID(got.ContextBundle.Sections, "task_decomposition")
-	if plans, ok := taskSection.Data["taskPlans"].([]any); !ok || len(plans) != 1 || plans[0].(map[string]any)["id"] != "plan-heavy" {
-		t.Fatalf("task data = %+v, want projected task plan id retained", taskSection.Data)
 	}
 }
 
@@ -396,14 +269,6 @@ func TestProjectWorkspaceSnapshotDetailPreservesActiveBlockingGovernance(t *test
 func TestProjectWorkspaceSnapshotDetailCompactsContextAndRunDerivedCollections(t *testing.T) {
 	t.Parallel()
 
-	sections := make([]projectioncontract.ExecutionSection, 0, workspaceSnapshotDetailExecutionSectionLimit+3)
-	for idx := 0; idx < workspaceSnapshotDetailExecutionSectionLimit+3; idx++ {
-		sections = append(sections, projectioncontract.ExecutionSection{
-			ID:                 "section-" + strconv.Itoa(idx),
-			Summary:            strings.Repeat("s", workspaceSnapshotTraceStringLimit+200),
-			ActualEvidenceRefs: repeatedStrings("evidence", workspaceSnapshotTraceSliceLimit+3),
-		})
-	}
 	recalls := make([]projectioncontract.MemoryRecallTrace, 0, workspaceSnapshotDetailMemoryRecallLimit+3)
 	for idx := 0; idx < workspaceSnapshotDetailMemoryRecallLimit+3; idx++ {
 		recalls = append(recalls, projectioncontract.MemoryRecallTrace{
@@ -413,23 +278,10 @@ func TestProjectWorkspaceSnapshotDetailCompactsContextAndRunDerivedCollections(t
 			RetrievedMemoryHits: repeatedMemoryHits(workspaceSnapshotTraceSliceLimit + 3),
 		})
 	}
-	budgets := make([]projectioncontract.LLMContextBudgetTrace, 0, workspaceSnapshotDetailLLMContextBudgetLimit+3)
-	for idx := 0; idx < workspaceSnapshotDetailLLMContextBudgetLimit+3; idx++ {
-		budgets = append(budgets, projectioncontract.LLMContextBudgetTrace{
-			StepID:     "step-" + strconv.Itoa(idx),
-			Rules:      repeatedStrings("rule", workspaceSnapshotTraceSliceLimit+3),
-			SourceRefs: repeatedStrings("source", workspaceSnapshotTraceSliceLimit+3),
-			Profile: mustSnapshotDetailPayload(t, map[string]any{
-				"long": strings.Repeat("p", workspaceSnapshotTraceStringLimit+200),
-			}),
-		})
-	}
 
 	got := projectWorkspaceSnapshotDetail(readmodelcore.WorkspaceSnapshotState{
 		Workspace:          appmodelcore.Workspace{ID: "ws-compact-derived"},
-		ExecutionSections:  sections,
 		MemoryRecallTraces: recalls,
-		LLMContextBudgets:  budgets,
 		ContextBundle: &projectioncontract.ContextBundle{
 			WorkspaceID: "ws-compact-derived",
 			Sections: repeatedContextSections(
@@ -451,15 +303,6 @@ func TestProjectWorkspaceSnapshotDetailCompactsContextAndRunDerivedCollections(t
 		},
 	})
 
-	if len(got.ExecutionSections) != workspaceSnapshotDetailExecutionSectionLimit {
-		t.Fatalf("execution sections = %d, want %d", len(got.ExecutionSections), workspaceSnapshotDetailExecutionSectionLimit)
-	}
-	if got.ExecutionSections[0].ID != "section-3" {
-		t.Fatalf("first execution section = %q, want latest retained", got.ExecutionSections[0].ID)
-	}
-	if len(got.ExecutionSections[0].ActualEvidenceRefs) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("execution evidence refs = %d, want %d", len(got.ExecutionSections[0].ActualEvidenceRefs), workspaceSnapshotTraceSliceLimit)
-	}
 	if len(got.MemoryRecallTraces) != workspaceSnapshotDetailMemoryRecallLimit {
 		t.Fatalf("memory recall traces = %d, want %d", len(got.MemoryRecallTraces), workspaceSnapshotDetailMemoryRecallLimit)
 	}
@@ -468,15 +311,6 @@ func TestProjectWorkspaceSnapshotDetailCompactsContextAndRunDerivedCollections(t
 	}
 	if len(got.MemoryRecallTraces[0].CandidateMemoryIDs) != workspaceSnapshotTraceSliceLimit {
 		t.Fatalf("candidate memory ids = %d, want %d", len(got.MemoryRecallTraces[0].CandidateMemoryIDs), workspaceSnapshotTraceSliceLimit)
-	}
-	if len(got.LLMContextBudgets) != workspaceSnapshotDetailLLMContextBudgetLimit {
-		t.Fatalf("llm context budgets = %d, want %d", len(got.LLMContextBudgets), workspaceSnapshotDetailLLMContextBudgetLimit)
-	}
-	if got.LLMContextBudgets[0].StepID != "step-3" {
-		t.Fatalf("first budget = %q, want latest retained", got.LLMContextBudgets[0].StepID)
-	}
-	if len(got.LLMContextBudgets[0].Rules) != workspaceSnapshotTraceSliceLimit {
-		t.Fatalf("budget rules = %d, want %d", len(got.LLMContextBudgets[0].Rules), workspaceSnapshotTraceSliceLimit)
 	}
 	if got.ContextBundle == nil {
 		t.Fatal("context bundle is nil")
@@ -527,17 +361,6 @@ func repeatedContextSections(count int, refs int) []projectioncontract.ContextSe
 			Data: map[string]any{
 				"long": strings.Repeat("d", workspaceSnapshotTraceStringLimit+200),
 			},
-		})
-	}
-	return ret
-}
-
-func repeatedExecutionSectionsForSummary(count int) []projectioncontract.ExecutionSection {
-	ret := make([]projectioncontract.ExecutionSection, 0, count)
-	for idx := 0; idx < count; idx++ {
-		ret = append(ret, projectioncontract.ExecutionSection{
-			ID:      "execution-summary-" + strconv.Itoa(idx),
-			Summary: strings.Repeat("execution", 2000),
 		})
 	}
 	return ret

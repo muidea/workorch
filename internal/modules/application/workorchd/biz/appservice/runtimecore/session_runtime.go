@@ -8,7 +8,6 @@ import (
 
 	magicevent "github.com/muidea/magicCommon/event"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
@@ -117,42 +116,16 @@ func CommandHubFromContext(ctx context.Context) magicevent.Hub {
 
 // source: managed.go
 
-type ManagedRuntime struct {
-	collector *eventCollector
-}
+type ManagedRuntime struct{}
 
 func NewManagedRuntime(commandHub magicevent.Hub) *ManagedRuntime {
 	if commandHub == nil {
 		return nil
 	}
-	return &ManagedRuntime{
-		collector: newEventCollector(commandHub),
-	}
+	return &ManagedRuntime{}
 }
 
-func (r *ManagedRuntime) PublishedEventRecords() []eventstreamevents.EventRecordData {
-	if r == nil {
-		return nil
-	}
-	return publishedEventRecordsFromCollector(r.collector)
-}
-
-func (r *ManagedRuntime) Close() {
-	if r == nil {
-		return
-	}
-	if r.collector != nil {
-		r.collector.Close()
-		r.collector = nil
-	}
-}
-
-func publishedEventRecordsFromCollector(collector *eventCollector) []eventstreamevents.EventRecordData {
-	if collector == nil {
-		return nil
-	}
-	return collector.PublishedEventRecords()
-}
+func (r *ManagedRuntime) Close() {}
 
 // source: session_lifecycle.go
 

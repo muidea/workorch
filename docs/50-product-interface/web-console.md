@@ -80,7 +80,7 @@ STEP02 的合同候选页从正式草稿详情或 Workspace 规格摘要进入�
 - Workspace snapshot、Soul bindings、服务配置、Soul、Skill、MCP catalog 与 Memory list；
 - 当前 Run snapshot、observability 与 context bundle；
 - current requirement/CWI的coverage、assessment、evidence三轴状态，recoverable wait condition/deadline与execution-budget摘要；
-- 按需分页的 Step、ToolCall、RuntimeCheckpoint、Result、Patch、ValidationResult 与 Artifact；
+- 按需分页的 Result 与 Artifact；
 - workspace/run-scoped EventRecord 诊断列表。
 
 页面支持创建期持久规格创作／澄清、Workspace LLM/Soul selection、execution activation 与 Workspace delete。
@@ -98,7 +98,7 @@ STEP02 的合同候选页从正式草稿详情或 Workspace 规格摘要进入�
 predecessor，也不构造 replacement-resolution payload。Board 遇到 exact canonical Definition blocker 时只导航到详情，
 绝不直接发送 Resume 或 Restart。
 
-`taskProgress`、`taskDecompositions` 和 `artifactContinuations` 是历史/诊断或事实展示数据；已退役的 `steps`、`runtime-checkpoints`、`tool-calls`、`patches`、`validation-results` 空页签与路由不再暴露。
+`taskProgress` 和 `artifactContinuations` 是历史/诊断或事实展示数据；已退役的 `steps`、`runtime-checkpoints`、`tool-calls`、`patches`、`validation-results`、`task-decompositions`、`execution-sections` 空页签与路由不再暴露。
 Runtime `nextAction` 兼容字段已删除。TaskProgress/ContextBundle 只展示 exact blocker、owner 要求/允许动作与独立导航提示；
 它们不能驱动按钮可用性、恢复 Runtime authority 或替代 formal Result/evidence。
 

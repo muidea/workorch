@@ -1,4 +1,4 @@
-import type { Approval, ApprovalPage, ArtifactPage, ContextBundle, Decision, DecisionPage, DoD, EventRecord, Goal, MCPCapability, MCPCapabilityMutation, MCPPrompt, MCPResource, MCPServer, MCPTool, MemoryItem, MemoryRecallTrace, ProviderInferenceSelection, ResultPage, Run, RunObservability, RunSnapshot, ServiceConfiguration, ServiceStatus, Skill, Soul, TaskDecomposition, TaskProgress, UpdateLLMConfigurationRequest, UpdateServerConfigurationRequest, UpdateWebSearchConfigurationRequest, Workspace, WorkspaceExecutionIntentRequest, WorkspaceListProjection, WorkspaceSnapshotProjection, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
+import type { Approval, ApprovalPage, ArtifactPage, ContextBundle, Decision, DecisionPage, DoD, EventRecord, Goal, MCPCapability, MCPCapabilityMutation, MCPPrompt, MCPResource, MCPServer, MCPTool, MemoryItem, MemoryRecallTrace, ProviderInferenceSelection, ResultPage, Run, RunObservability, RunSnapshot, ServiceConfiguration, ServiceStatus, Skill, Soul, TaskProgress, UpdateLLMConfigurationRequest, UpdateServerConfigurationRequest, UpdateWebSearchConfigurationRequest, Workspace, WorkspaceExecutionIntentRequest, WorkspaceListProjection, WorkspaceSnapshotProjection, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
 import type { DefinitionAuthoringCreate, DefinitionAuthoringInput, DefinitionAuthoringView, AuthoringDiagnostic, DefinitionAuthoringPreparationDiagnostic } from './types';
 import { parseWorkspaceExecutionAdmission } from './workspaceExecutionAdmission';
 import type { PreparationCheckRequest, PreparationOperation, StartupPreparationView } from './startupPreparation';
@@ -281,10 +281,6 @@ export const workorchApi = {
   readRunTaskProgress: async (runId: string, workspaceId: string) => {
     const body = await request<{ taskProgress: TaskProgress }>(runPath(workspaceId, runId, 'task-progress'));
     return body.taskProgress;
-  },
-  readRunTaskDecompositions: async (runId: string, workspaceId: string) => {
-    const body = await request<{ taskDecompositions: TaskDecomposition[] }>(runPath(workspaceId, runId, 'task-decompositions'));
-    return body.taskDecompositions ?? [];
   },
   readRunContextBundle: async (runId: string, workspaceId: string) => {
     const body = await request<{ contextBundle: ContextBundle }>(runPath(workspaceId, runId, 'context-bundle'));

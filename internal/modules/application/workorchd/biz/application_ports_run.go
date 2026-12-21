@@ -103,15 +103,6 @@ func (p *runtimeApplicationPorts) configureRunPorts() {
 		})
 		return ret, err
 	}
-	ports.Run.ReadRunTaskDecompositions = func(ctx context.Context, _, _, runID string) ([]projectioncontract.TaskDecomposition, error) {
-		var ret []projectioncontract.TaskDecomposition
-		err := p.withSession(ctx, func(session *runtimecore.Session) error {
-			var err error
-			ret, err = appservice.ReadRunTaskDecompositionsWithSession(ctx, session, runID)
-			return err
-		})
-		return ret, err
-	}
 	ports.Run.ListEventRecords = func(ctx context.Context, _, _ string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
 		var ret []projectioncontract.EventRecord
 		err := p.withSession(ctx, func(session *runtimecore.Session) error {

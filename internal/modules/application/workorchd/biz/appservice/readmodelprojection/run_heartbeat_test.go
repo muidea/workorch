@@ -43,9 +43,6 @@ func TestMapRunHeartbeatProjectsLatestProgressEvidence(t *testing.T) {
 		Artifacts: []projectioncontract.Artifact{
 			{RunID: "run-a", UpdatedAt: "2026-06-10T00:05:00Z"},
 		},
-		Patches: []projectioncontract.Patch{
-			{RunID: "run-a", AppliedAt: "2026-06-10T00:06:00Z"},
-		},
 	})
 
 	if got.WorkspaceID != "ws-a" || got.RunID != "run-a" || got.State != string(common.RunStateActive) {
@@ -57,7 +54,7 @@ func TestMapRunHeartbeatProjectsLatestProgressEvidence(t *testing.T) {
 	if got.LatestEvidenceRef != "latest-evidence" || got.LatestEventTopic != "latest" || got.LatestEventRevision != 2 {
 		t.Fatalf("evidence/event = %+v, want latest evidence and event", got)
 	}
-	if got.LatestEffectiveProgressAt != "" || got.LatestActivityAt != "2026-06-10T00:06:00Z" {
+	if got.LatestEffectiveProgressAt != "" || got.LatestActivityAt != "2026-06-10T00:05:00Z" {
 		t.Fatalf("activity without accepted owner evidence is not effective progress: %+v", got)
 	}
 	if got.ActivityState != "ineffective_retry" || !got.IneffectiveRetry || got.Stalled {

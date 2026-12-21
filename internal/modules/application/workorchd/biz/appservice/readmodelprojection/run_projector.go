@@ -13,7 +13,6 @@ type runProjector struct {
 	Compact             func(readmodelcore.RunSnapshotState) readmodelcore.RunSnapshotState
 	Detail              func(readmodelcore.RunSnapshotState) readmodelcore.RunSnapshotState
 	TaskProgress        func(readmodelcore.RunSnapshotState) projectioncontract.TaskProgress
-	TaskDecompositions  func(readmodelcore.RunSnapshotState) []projectioncontract.TaskDecomposition
 	Observability       func(readmodelcore.RunSnapshotState) readmodelcore.RunObservabilityState
 	Status              func(readmodelcore.RunSnapshotState) projectioncontract.RunStatus
 	Acceptance          func(*runmodel.Run) projectioncontract.AcceptanceProjection
@@ -37,7 +36,6 @@ func RunProjection() runProjector {
 		Compact:             projectRunSnapshotCompact,
 		Detail:              projectRunSnapshotDetail,
 		TaskProgress:        runSnapshotTaskProgress,
-		TaskDecompositions:  runSnapshotTaskDecompositions,
 		Observability:       mapRunObservability,
 		Status:              mapRunStatus,
 		Acceptance:          mapAcceptanceProjection,

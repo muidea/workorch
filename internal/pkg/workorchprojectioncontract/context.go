@@ -10,7 +10,6 @@ type ContextBundle struct {
 	CompressedContext     CompressedContext             `json:"compressedContext"`
 	TaskProgress          TaskProgress                  `json:"taskProgress"`
 	Recovery              RecoveryPlan                  `json:"recovery"`
-	LatestCheckpoint      *RuntimeCheckpoint            `json:"latestCheckpoint,omitempty"`
 	Sections              []ContextSection              `json:"sections,omitempty"`
 	RecentEvidence        []ContextEvidence             `json:"recentEvidence,omitempty"`
 	CompressionCandidates []ContextCompressionCandidate `json:"compressionCandidates,omitempty"`

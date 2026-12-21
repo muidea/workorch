@@ -113,8 +113,6 @@ func (s *serverState) handleWorkspaceScopedRunGet(w http.ResponseWriter, r *http
 		s.writeRunTaskProgress(ctx, w, runID)
 	case "context-bundle":
 		s.writeRunContextBundle(ctx, w, runID)
-	case "task-decompositions":
-		s.writeRunTaskDecompositions(ctx, w, runID)
 	default:
 		http.NotFound(w, r)
 	}
@@ -213,14 +211,4 @@ func (s *serverState) writeRunContextBundle(ctx context.Context, w http.Response
 		return
 	}
 	writeJSON(w, http.StatusOK, contextBundleResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, ContextBundle: item})
-}
-
-func (s *serverState) writeRunTaskDecompositions(ctx context.Context, w http.ResponseWriter, runID string) {
-	s.metrics.runTaskDecompositionRequests.Add(1)
-	items, err := s.readRunTaskDecompositions(ctx, s.config.Backend, s.config.DataRoot, runID)
-	if err != nil {
-		writeBusinessError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, taskDecompositionsResponse{Service: "workorch", Backend: s.config.Backend, DataRoot: s.config.DataRoot, TaskDecompositions: items})
 }

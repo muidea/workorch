@@ -142,7 +142,7 @@ HTTP/owner integration acceptance must prove:
   recovery re-drives the exact scope and response loss returns the same deterministic receipt; for Run and Orchestrator evidence,
   a crash after physical removal but before the owner aggregate records `purged` must reopen the owner-local pending journal and
   replay the original non-empty observations/proof rather than synthesize a zero-count receipt;
-- retain hides Workspace, Run/Step/RuntimeCheckpoint, Result/Artifact, Memory/trace, Decision, Approval and EventRecord reads without physically deleting
+- retain hides Workspace, Run, Result/Artifact, Memory/trace, Decision, Approval and EventRecord reads without physically deleting
   owner records; purge removes only each owner's own records through its exact private sink;
 - ordinary create/update/CAS/delete/purge and delayed Runtime/notification writes cannot cross an owner fence, including races
   between independently constructed file repository sets; only the Run-owned opaque Runtime CAS drain lane remains legal during

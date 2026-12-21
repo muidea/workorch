@@ -8,27 +8,6 @@ import (
 
 // source: capability_identity.go
 
-func runtimeCapabilityIdentity(toolCall projectioncontract.ToolCall) projectioncontract.RuntimeCapability {
-	source := toolCall.Output
-	if len(source) == 0 {
-		source = toolCall.Arguments
-	}
-	serverID := readModelStringValue(source["serverId"])
-	operation := readModelStringValue(source["operation"])
-	kind, name := runtimeCapabilityKindAndName(operation, source)
-	if serverID == "" || kind == "" || name == "" {
-		return projectioncontract.RuntimeCapability{}
-	}
-	id := defaultRuntimeCapabilityID(serverID, kind, name)
-	return projectioncontract.RuntimeCapability{
-		ID:          id,
-		ServerID:    serverID,
-		Kind:        kind,
-		Name:        name,
-		DisplayName: name,
-	}
-}
-
 // source: compressed_context_refs.go
 
 func compressedContextSectionRefsFromBundle(sections []projectioncontract.ContextSection) []string {
@@ -230,30 +209,6 @@ func idsFromArtifacts(items []projectioncontract.Artifact) []string {
 
 // source: progress_evidence_ids.go
 
-func idsFromSteps(items []projectioncontract.StepView) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.ID)
-	}
-	return compactUniqueStrings(ret)
-}
-
-func idsFromToolCalls(items []projectioncontract.ToolCall) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.ID)
-	}
-	return compactUniqueStrings(ret)
-}
-
-func idsFromCheckpoints(items []projectioncontract.RuntimeCheckpoint) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.ID)
-	}
-	return compactUniqueStrings(ret)
-}
-
 // source: progress_governance_items.go
 
 func decisionProgressItem(item projectioncontract.Decision) projectioncontract.ProgressItem {
@@ -323,26 +278,6 @@ func artifactProgressItem(item projectioncontract.Artifact) projectioncontract.P
 
 // source: progress_patch_validation_items.go
 
-func patchProgressItem(item projectioncontract.Patch) projectioncontract.ProgressItem {
-	return projectioncontract.ProgressItem{
-		ID:           item.ID,
-		Kind:         "patch",
-		Title:        firstNonEmptyTimelineString(item.TargetRef, item.PatchType, item.ID),
-		State:        item.State,
-		EvidenceRefs: []string{item.ID, item.ToolCallID, item.StepID},
-	}
-}
-
-func validationProgressItem(item projectioncontract.ValidationResult, recoveredHistoricalFailures bool) projectioncontract.ProgressItem {
-	return projectioncontract.ProgressItem{
-		ID:           item.ID,
-		Kind:         "validation_result",
-		Title:        firstNonEmptyTimelineString(item.ValidationKind, item.TargetRef, item.ID),
-		State:        recoveredProgressItemState(item.State, recoveredHistoricalFailures),
-		EvidenceRefs: []string{item.ID, item.EvidenceRef, item.StepID},
-	}
-}
-
 // source: progress_recovery_blockers.go
 
 func applyBlockingRecovery(recovery *projectioncontract.RecoveryPlan, blockers []projectioncontract.ProgressBlocker) bool {
@@ -368,27 +303,7 @@ func applyBlockingRecovery(recovery *projectioncontract.RecoveryPlan, blockers [
 
 // source: progress_runtime_items.go
 
-func stepProgressItem(item projectioncontract.StepView, recoveredHistoricalFailures bool) projectioncontract.ProgressItem {
-	return projectioncontract.ProgressItem{
-		ID:           item.ID,
-		Kind:         "step",
-		Title:        firstNonEmptyTimelineString(item.Kind, item.ID),
-		State:        recoveredProgressItemState(item.State, recoveredHistoricalFailures),
-		EvidenceRefs: []string{item.ID},
-	}
-}
-
 // source: progress_tool_call_item.go
-
-func toolCallProgressItem(item projectioncontract.ToolCall, recoveredHistoricalFailures bool) projectioncontract.ProgressItem {
-	return projectioncontract.ProgressItem{
-		ID:           item.ID,
-		Kind:         "tool_call",
-		Title:        firstNonEmptyTimelineString(item.ToolName, item.ID),
-		State:        recoveredProgressItemState(item.State, recoveredHistoricalFailures),
-		EvidenceRefs: []string{item.ID, item.StepID},
-	}
-}
 
 // source: repair_state.go
 
@@ -416,30 +331,6 @@ func applyRepairLoopRecoveryState(ret *projectioncontract.RepairLoop, recovery p
 
 // source: task_decomposition_node_accumulator.go
 
-func addTaskDecompositionNode(item *projectioncontract.TaskDecomposition, node map[string]any, executedByNode map[string]projectioncontract.StepView, rootMeta taskLifecycleMetadata, blockingTickets map[string]string) {
-	taskNode := taskDecompositionNode(node, executedByNode)
-	meta := rootMeta
-	if taskNode.StepID != "" && executedByNode != nil {
-		if step, ok := executedByNode[taskNode.ID]; ok {
-			meta = taskLifecycleMetadataFromStep(step)
-			if ticketID := blockingTickets[step.ID]; ticketID != "" {
-				meta.blockingTicketID = ticketID
-			}
-		}
-	}
-	applyTaskLifecycleToNode(&taskNode, taskLifecycleMetadataForNode(taskNode, meta))
-	item.Nodes = append(item.Nodes, taskNode)
-	item.EvidenceRefs = append(item.EvidenceRefs, taskNode.EvidenceRefs...)
-	switch taskNode.State {
-	case "completed":
-		item.NodeCompleted++
-	case "failed":
-		item.NodeFailed++
-	case "running":
-		item.NodeRunning++
-	}
-}
-
 // source: timeline_memory_recall_item.go
 
 func memoryRecallTimelineItem(trace projectioncontract.MemoryRecallTrace, runState string) projectioncontract.RuntimeTimelineItem {
@@ -463,32 +354,6 @@ func memoryRecallTimelineItem(trace projectioncontract.MemoryRecallTrace, runSta
 }
 
 // source: timeline_runtime_items.go
-
-func stepRuntimeTimelineItem(step projectioncontract.StepView, runState string, occurredAt string) projectioncontract.RuntimeTimelineItem {
-	return projectioncontract.RuntimeTimelineItem{
-		Source:     "step",
-		Type:       step.Kind,
-		ID:         step.ID,
-		RunState:   runState,
-		StepID:     step.ID,
-		StepState:  step.State,
-		Summary:    timelineStepSummary(step.Output),
-		OccurredAt: occurredAt,
-		Output:     boundedStreamStepOutput(step.Output),
-	}
-}
-
-func checkpointRuntimeTimelineItem(checkpoint projectioncontract.RuntimeCheckpoint) projectioncontract.RuntimeTimelineItem {
-	return projectioncontract.RuntimeTimelineItem{
-		Source:     "checkpoint",
-		Type:       checkpoint.CheckpointType,
-		ID:         checkpoint.ID,
-		RunState:   checkpoint.RunStateSnapshot,
-		StepID:     checkpoint.CurrentStepID,
-		OccurredAt: checkpoint.OccurredAt,
-		Data:       cloneReadModelMap(checkpoint.Data),
-	}
-}
 
 // source: workspace_result_artifact_merge.go
 

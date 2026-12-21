@@ -122,9 +122,6 @@ func validateRunApplicationPorts(ports RunPorts) error {
 	if ports.ReadRunContextBundle == nil {
 		return fmt.Errorf("missing Run.ReadRunContextBundle application port")
 	}
-	if ports.ReadRunTaskDecompositions == nil {
-		return fmt.Errorf("missing Run.ReadRunTaskDecompositions application port")
-	}
 	if ports.ListEventRecords == nil {
 		return fmt.Errorf("missing Run.ListEventRecords application port")
 	}

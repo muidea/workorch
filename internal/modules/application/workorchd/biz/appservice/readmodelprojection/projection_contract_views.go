@@ -74,37 +74,7 @@ func runtimeCapabilityFromContext(raw map[string]any) projectioncontract.Runtime
 
 // source: checkpoint_selection.go
 
-func latestRuntimeCheckpoint(items []projectioncontract.RuntimeCheckpoint) *projectioncontract.RuntimeCheckpoint {
-	if len(items) == 0 {
-		return nil
-	}
-	latest := items[0]
-	for _, item := range items[1:] {
-		if item.OccurredAt > latest.OccurredAt ||
-			(item.OccurredAt == latest.OccurredAt && item.ID > latest.ID) {
-			latest = item
-		}
-	}
-	return &latest
-}
-
 // source: checkpoint_view_projection.go
-
-func projectRuntimeCheckpointView(item projectioncontract.RuntimeCheckpoint) projectioncontract.RuntimeCheckpoint {
-	return projectioncontract.RuntimeCheckpoint{
-		ID:                 item.ID,
-		WorkspaceID:        item.WorkspaceID,
-		RunID:              item.RunID,
-		CheckpointType:     item.CheckpointType,
-		CurrentStepID:      item.CurrentStepID,
-		RunStateSnapshot:   item.RunStateSnapshot,
-		BlockingTicketID:   item.BlockingTicketID,
-		BlockingApprovalID: item.BlockingApprovalID,
-		ThreadRef:          item.ThreadRef,
-		OccurredAt:         item.OccurredAt,
-		RestorableUntil:    item.RestorableUntil,
-	}
-}
 
 // source: context_compression_candidates.go
 
@@ -178,22 +148,6 @@ func contextEvidenceRefs(items []projectioncontract.ContextEvidence) []string {
 }
 
 // source: context_execution_section_state.go
-
-func contextExecutionSectionStateAndEvidenceRefs(items []projectioncontract.ExecutionSection) (string, []string) {
-	refs := make([]string, 0)
-	state := "completed"
-	for _, item := range items {
-		refs = append(refs, item.ActualEvidenceRefs...)
-		if item.State == "failed" {
-			state = "failed"
-			continue
-		}
-		if item.State != "completed" && state != "failed" {
-			state = "running"
-		}
-	}
-	return state, refs
-}
 
 // source: context_recent_evidence.go
 
@@ -295,100 +249,9 @@ func projectDecisionView(item projectioncontract.Decision) projectioncontract.De
 
 // source: execution_section_summary.go
 
-func executionSectionSummary(node projectioncontract.TaskDecompositionNode) string {
-	switch node.State {
-	case "completed":
-		return "section completed with linked runtime evidence"
-	case "failed":
-		return "section failed; inspect linked evidence and governance records"
-	case "running":
-		return "section is running"
-	default:
-		return "section is planned"
-	}
-}
-
 // source: llm_context_budget_summary.go
 
 const llmContextBudgetRecentWindowSize = 10
-
-func summarizeLLMContextBudgets(items []projectioncontract.LLMContextBudgetTrace) projectioncontract.LLMContextBudgetSummary {
-	ret := projectioncontract.LLMContextBudgetSummary{}
-	if len(items) == 0 {
-		return ret
-	}
-	var utilizationTotal float64
-	var utilizationCount int
-	for _, item := range items {
-		ret.TraceTotal++
-		if item.Truncated {
-			ret.TruncatedCount++
-		}
-		if item.OverBudget {
-			ret.OverBudgetCount++
-		}
-		if item.P0Overflow {
-			ret.P0OverflowCount++
-		}
-		if item.GoalDoDCompressed {
-			ret.GoalDoDCompressedCount++
-		}
-		if item.PromptCaptured {
-			ret.PromptCapturedCount++
-		}
-		if item.ShrinkLevel > ret.MaxShrinkLevel {
-			ret.MaxShrinkLevel = item.ShrinkLevel
-		}
-		if item.EstimatedInputTokens > ret.MaxInputTokens {
-			ret.MaxInputTokens = item.EstimatedInputTokens
-		}
-		if item.ActualTokens > ret.MaxInputTokens {
-			ret.MaxInputTokens = item.ActualTokens
-		}
-		if item.MaxRequestBytes > ret.MaxRequestBytes {
-			ret.MaxRequestBytes = item.MaxRequestBytes
-		}
-		if item.ContextUtilization > 0 {
-			utilizationTotal += item.ContextUtilization
-			utilizationCount++
-			if item.ContextUtilization > ret.MaxContextUtilization {
-				ret.MaxContextUtilization = item.ContextUtilization
-			}
-		}
-	}
-	if utilizationCount > 0 {
-		ret.AvgContextUtilization = utilizationTotal / float64(utilizationCount)
-	}
-	applyLLMContextBudgetRecentWindowSummary(&ret, items)
-	return ret
-}
-
-func applyLLMContextBudgetRecentWindowSummary(summary *projectioncontract.LLMContextBudgetSummary, items []projectioncontract.LLMContextBudgetTrace) {
-	if summary == nil || len(items) == 0 {
-		return
-	}
-	windowSize := llmContextBudgetRecentWindowSize
-	if len(items) < windowSize {
-		windowSize = len(items)
-	}
-	recentStart := len(items) - windowSize
-	recent := summarizeLLMContextBudgetWindow(items[recentStart:])
-	summary.RecentWindowSize = windowSize
-	summary.RecentTraceTotal = recent.traceTotal
-	summary.RecentTruncatedCount = recent.truncatedCount
-	summary.RecentOverBudgetCount = recent.overBudgetCount
-	summary.RecentMaxUtilization = recent.maxUtilization
-	summary.RecentAvgUtilization = recent.avgUtilization
-	summary.RecentMaxInputTokens = recent.maxInputTokens
-	previousStart := recentStart - windowSize
-	if previousStart < 0 {
-		previousStart = 0
-	}
-	if previousStart < recentStart {
-		previous := summarizeLLMContextBudgetWindow(items[previousStart:recentStart])
-		summary.UtilizationTrend = llmContextBudgetUtilizationTrend(previous.avgUtilization, recent.avgUtilization)
-	}
-}
 
 type llmContextBudgetWindowSummary struct {
 	traceTotal      int
@@ -397,38 +260,6 @@ type llmContextBudgetWindowSummary struct {
 	maxUtilization  float64
 	avgUtilization  float64
 	maxInputTokens  int
-}
-
-func summarizeLLMContextBudgetWindow(items []projectioncontract.LLMContextBudgetTrace) llmContextBudgetWindowSummary {
-	ret := llmContextBudgetWindowSummary{}
-	var utilizationTotal float64
-	var utilizationCount int
-	for _, item := range items {
-		ret.traceTotal++
-		if item.Truncated {
-			ret.truncatedCount++
-		}
-		if item.OverBudget {
-			ret.overBudgetCount++
-		}
-		if item.EstimatedInputTokens > ret.maxInputTokens {
-			ret.maxInputTokens = item.EstimatedInputTokens
-		}
-		if item.ActualTokens > ret.maxInputTokens {
-			ret.maxInputTokens = item.ActualTokens
-		}
-		if item.ContextUtilization > 0 {
-			utilizationTotal += item.ContextUtilization
-			utilizationCount++
-			if item.ContextUtilization > ret.maxUtilization {
-				ret.maxUtilization = item.ContextUtilization
-			}
-		}
-	}
-	if utilizationCount > 0 {
-		ret.avgUtilization = utilizationTotal / float64(utilizationCount)
-	}
-	return ret
 }
 
 func llmContextBudgetUtilizationTrend(previous float64, recent float64) string {
@@ -534,85 +365,11 @@ func llmUsageTraceMergeKey(item projectioncontract.LLMUsageTrace) string {
 
 // source: patch_view_projection.go
 
-func projectPatchView(item projectioncontract.Patch) projectioncontract.Patch {
-	return projectioncontract.Patch{
-		ID:               item.ID,
-		WorkspaceID:      item.WorkspaceID,
-		RunID:            item.RunID,
-		StepID:           item.StepID,
-		ToolCallID:       item.ToolCallID,
-		ApprovalID:       item.ApprovalID,
-		RevertApprovalID: item.RevertApprovalID,
-		PatchType:        item.PatchType,
-		TargetRef:        item.TargetRef,
-		Summary:          item.Summary,
-		State:            item.State,
-		AddedLines:       item.AddedLines,
-		DeletedLines:     item.DeletedLines,
-		BeforeHash:       item.BeforeHash,
-		AfterHash:        item.AfterHash,
-		AffectedFiles:    cloneReadModelStringSlice(item.AffectedFiles),
-		RiskLevel:        item.RiskLevel,
-		RiskReasons:      cloneReadModelStringSlice(item.RiskReasons),
-		Diagnostics:      cloneReadModelMapSlice(item.Diagnostics),
-		CreatedAt:        item.CreatedAt,
-		AppliedAt:        item.AppliedAt,
-		RevertedAt:       item.RevertedAt,
-	}
-}
-
 // source: progress_patch_validation_evidence_ids.go
-
-func idsFromPatches(items []projectioncontract.Patch) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.ID)
-	}
-	return compactUniqueStrings(ret)
-}
-
-func idsFromValidations(items []projectioncontract.ValidationResult) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, item.ID, item.EvidenceRef)
-	}
-	return compactUniqueStrings(ret)
-}
 
 // source: repair_attempt_count.go
 
-func repairAttemptProjection(steps []projectioncontract.StepView) (count int, lastAttempt int, lastStepID string) {
-	for _, step := range steps {
-		if !readModelBoolValue(step.Input["runtimeRepairFollowUp"]) {
-			continue
-		}
-		count++
-		attempt := readModelIntValue(step.Input["runtimeRepairAttempt"])
-		if attempt <= 0 {
-			attempt = 1
-		}
-		if attempt > lastAttempt || (attempt == lastAttempt && step.ID > lastStepID) {
-			lastAttempt = attempt
-			lastStepID = step.ID
-		}
-	}
-	if count > lastAttempt {
-		lastAttempt = count
-	}
-	return count, lastAttempt, lastStepID
-}
-
 // source: repair_structured_signals.go
-
-func readModelStructuredFailureSignalsFromStep(step *projectioncontract.StepView, failureClass string, failureSignature string) map[string]any {
-	if step == nil {
-		return nil
-	}
-	if signals := readModelMapValue(step.Output["structuredFailureSignals"]); len(signals) > 0 {
-		return signals
-	}
-	return readModelFallbackStructuredFailureSignals(step.Output, failureClass, failureSignature)
-}
 
 // source: result_quality_summary_issues.go
 
@@ -636,100 +393,13 @@ func checkResultQualitySummaryFields(quality *projectioncontract.ResultQualityTr
 
 // source: snapshot_step_references.go
 
-func referencedSnapshotStepIDs(steps []projectioncontract.StepView) map[string]bool {
-	ret := map[string]bool{}
-	for _, step := range steps {
-		if previous := previousStepIDSnapshot(step); previous != "" {
-			ret[previous] = true
-		}
-	}
-	return ret
-}
-
 // source: snapshot_terminal_step_candidates.go
-
-func terminalSnapshotStepCandidates(steps []projectioncontract.StepView) []*projectioncontract.StepView {
-	referenced := referencedSnapshotStepIDs(steps)
-	var terminals []*projectioncontract.StepView
-	for idx := range steps {
-		if steps[idx].ID == "" || referenced[steps[idx].ID] {
-			continue
-		}
-		terminals = append(terminals, &steps[idx])
-	}
-	return terminals
-}
 
 // source: step_stream_timeline.go
 
-func streamTimelineItems(step projectioncontract.StepView, runState string, stepOccurredAt string) []projectioncontract.RuntimeTimelineItem {
-	if len(step.Output) == 0 {
-		return nil
-	}
-	raw, ok := step.Output["streamEvents"]
-	if !ok {
-		return streamDiagnosticsTimelineItems(step, runState, stepOccurredAt)
-	}
-	events := readModelMapSliceValue(raw)
-	if len(events) == 0 {
-		return streamDiagnosticsTimelineItems(step, runState, stepOccurredAt)
-	}
-	ret := make([]projectioncontract.RuntimeTimelineItem, 0, streamTimelineItemCapacity(len(events)))
-	omittedInserted := false
-	for idx, event := range events {
-		if streamTimelineEventOmitted(idx, len(events)) {
-			if !omittedInserted {
-				ret = append(ret, streamTimelineOmittedItem(step, runState, len(events)))
-				omittedInserted = true
-			}
-			continue
-		}
-		ret = append(ret, streamTimelineEventItem(step, runState, stepOccurredAt, idx, event))
-	}
-	return ret
-}
-
 // source: task_execution_steps.go
 
-func taskExecutionStepsByRoot(steps []projectioncontract.StepView) map[string]map[string]projectioncontract.StepView {
-	ret := map[string]map[string]projectioncontract.StepView{}
-	for _, step := range steps {
-		nodeID := readModelStringValue(step.Input["graphNodeId"])
-		if nodeID == "" {
-			continue
-		}
-		rootStepID := readModelStringValue(step.Input["graphRootStepId"])
-		if rootStepID == "" {
-			rootStepID = graphRootStepIDFromStepID(step.ID)
-		}
-		if rootStepID == "" {
-			continue
-		}
-		if ret[rootStepID] == nil {
-			ret[rootStepID] = map[string]projectioncontract.StepView{}
-		}
-		ret[rootStepID][nodeID] = step
-	}
-	return ret
-}
-
 // source: task_node_clone.go
-
-func cloneTaskDecompositionNodes(items []projectioncontract.TaskDecompositionNode) []projectioncontract.TaskDecompositionNode {
-	if len(items) == 0 {
-		return nil
-	}
-	ret := make([]projectioncontract.TaskDecompositionNode, 0, len(items))
-	for _, item := range items {
-		clone := item
-		clone.DependsOn = cloneReadModelStringSlice(item.DependsOn)
-		clone.EvidenceRefs = cloneReadModelStringSlice(item.EvidenceRefs)
-		clone.CoverageTargets = cloneReadModelStringSlice(item.CoverageTargets)
-		clone.Input = cloneReadModelMap(item.Input)
-		ret = append(ret, clone)
-	}
-	return ret
-}
 
 // source: timeline_event_filter.go
 
@@ -745,32 +415,7 @@ func timelineEvents(items []projectioncontract.RuntimeTimelineItem) []projection
 
 // source: timeline_step_checkpoint_source.go
 
-func isStepRuntimeCheckpoint(checkpoint projectioncontract.RuntimeCheckpoint) bool {
-	if checkpoint.CurrentStepID == "" || len(checkpoint.Data) == 0 {
-		return false
-	}
-	if readModelStringValue(checkpoint.Data["stepState"]) != "" {
-		return true
-	}
-	eventName := readModelStringValue(checkpoint.Data["event"])
-	return eventName == "step_dispatched" || eventName == "step_completed" || eventName == "step_failed"
-}
-
 // source: timeline_step_observed_source.go
-
-func timelineStepIDFromObservedEvent(item projectioncontract.ObservedView) (string, bool) {
-	if item.Topic != "/step/dispatched" && item.Topic != "/step/state/changed" && item.SubjectType != "step" {
-		return "", false
-	}
-	stepID := item.StepID
-	if stepID == "" && item.SubjectType == "step" {
-		stepID = item.SubjectID
-	}
-	if stepID == "" {
-		return "", false
-	}
-	return stepID, true
-}
 
 // source: timeline_step_occurrence_sources.go
 
@@ -815,26 +460,6 @@ func mergeUsedRuntimeCapability(current projectioncontract.RuntimeCapability, id
 }
 
 // source: validation_view_projection.go
-
-func projectValidationResultView(item projectioncontract.ValidationResult) projectioncontract.ValidationResult {
-	return projectioncontract.ValidationResult{
-		ID:              item.ID,
-		WorkspaceID:     item.WorkspaceID,
-		RunID:           item.RunID,
-		StepID:          item.StepID,
-		ValidationKind:  item.ValidationKind,
-		TargetRef:       item.TargetRef,
-		State:           item.State,
-		Summary:         item.Summary,
-		EvidenceRef:     item.EvidenceRef,
-		EvidenceQuality: item.EvidenceQuality,
-		EvidenceReason:  item.EvidenceReason,
-		ZeroWork:        item.ZeroWork,
-		EvidenceTags:    cloneReadModelStringSlice(item.EvidenceTags),
-		StartedAt:       item.StartedAt,
-		EndedAt:         item.EndedAt,
-	}
-}
 
 // source: workspace_artifact_continuation_merge.go
 
@@ -892,30 +517,6 @@ func mergeWorkspaceLLMUsageTraces(existing []projectioncontract.LLMUsageTrace, l
 }
 
 // source: workspace_merge.go
-
-func mergeWorkspaceSnapshotPatches(existing []projectioncontract.Patch, latest []projectioncontract.Patch) []projectioncontract.Patch {
-	if len(existing) == 0 {
-		return latest
-	}
-	if len(latest) == 0 {
-		return existing
-	}
-	seen := make(map[string]int, len(existing)+len(latest))
-	out := make([]projectioncontract.Patch, 0, len(existing)+len(latest))
-	for _, item := range existing {
-		seen[item.ID] = len(out)
-		out = append(out, item)
-	}
-	for _, item := range latest {
-		if idx, ok := seen[item.ID]; ok {
-			out[idx] = item
-			continue
-		}
-		seen[item.ID] = len(out)
-		out = append(out, item)
-	}
-	return out
-}
 
 // source: workspace_outcome_apply.go
 

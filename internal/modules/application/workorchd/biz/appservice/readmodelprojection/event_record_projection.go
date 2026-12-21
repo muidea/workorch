@@ -28,18 +28,6 @@ func persistedEventTimelineItem(item projectioncontract.EventRecord) projectionc
 	}
 }
 
-func observedEventTimelineItem(item projectioncontract.ObservedView) projectioncontract.RuntimeTimelineItem {
-	return projectioncontract.RuntimeTimelineItem{
-		Source:     "event",
-		Type:       item.SubjectType,
-		ID:         item.SubjectID,
-		Topic:      item.Topic,
-		StepID:     item.StepID,
-		OccurredAt: item.OccurredAt,
-		Data:       cloneReadModelMap(item.Payload),
-	}
-}
-
 // source: event_projected_record_item.go
 
 func mapProjectedEventRecord(item *eventstreammodel.EventRecord) (projectioncontract.EventRecord, bool) {

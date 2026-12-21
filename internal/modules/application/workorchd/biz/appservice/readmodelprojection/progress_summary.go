@@ -38,12 +38,7 @@ func taskProgressSummary(progress projectioncontract.TaskProgress, snapshot *rea
 		if snapshot.Run.FailureReason != "" {
 			return snapshot.Run.FailureReason
 		}
-		changedFiles := appliedPatchTargetCount(snapshot.Patches)
-		summary := "run " + snapshot.Run.State + " with " + strconv.Itoa(len(snapshot.Steps)) + " steps, " + strconv.Itoa(len(results)) + " results, " + strconv.Itoa(len(artifacts)) + " artifacts"
-		if changedFiles > 0 {
-			summary += ", " + strconv.Itoa(changedFiles) + " changed files"
-		}
-		return summary
+		return "run " + snapshot.Run.State + " with " + strconv.Itoa(len(results)) + " results, " + strconv.Itoa(len(artifacts)) + " artifacts"
 	}
 	if snapshot != nil {
 		return workspaceWithoutRunSummary(snapshot.Workspace)

@@ -46,7 +46,6 @@ func (m *serverMetrics) render(projection WorkspaceProjection) string {
 			"workorch_http_requests_total{endpoint=\"artifact_content\"} %d\n"+
 			"workorch_http_requests_total{endpoint=\"run_task_progress\"} %d\n"+
 			"workorch_http_requests_total{endpoint=\"run_context_bundle\"} %d\n"+
-			"workorch_http_requests_total{endpoint=\"run_task_decomposition\"} %d\n"+
 			"workorch_http_requests_total{endpoint=\"workspace_execution_activation\"} %d\n"+
 			"workorch_http_requests_total{endpoint=\"decision_list\"} %d\n"+
 			"workorch_http_requests_total{endpoint=\"decision_get\"} %d\n"+
@@ -84,7 +83,6 @@ func (m *serverMetrics) render(projection WorkspaceProjection) string {
 		m.artifactContentRequests.Load(),
 		m.runTaskProgressRequests.Load(),
 		m.runContextBundleRequests.Load(),
-		m.runTaskDecompositionRequests.Load(),
 		m.workspaceActivationRequests.Load(),
 		m.decisionListRequests.Load(),
 		m.decisionGetRequests.Load(),

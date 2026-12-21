@@ -20,13 +20,11 @@ import (
 	catalogmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	eventstreammodel "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/models"
 	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	gitcommon "github.com/muidea/workorch/internal/modules/blocks/git/pkg/common"
 	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	resultcommon "github.com/muidea/workorch/internal/modules/blocks/result/pkg/common"
 	resultmodel "github.com/muidea/workorch/internal/modules/blocks/result/pkg/models"
 	runcommon "github.com/muidea/workorch/internal/modules/blocks/run/pkg/common"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
-	shellcommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	webcommon "github.com/muidea/workorch/internal/modules/blocks/web/pkg/common"
 	governancecommon "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/common"
 	governancemodel "github.com/muidea/workorch/internal/modules/kernel/governance/pkg/models"
@@ -287,40 +285,6 @@ func (r *blockingDecisionResolutionRepository) GetByTicketID(ctx context.Context
 func TestReadRunSnapshotWithSessionReturnsInvalidArgumentWhenSessionMissing(t *testing.T) {
 	if _, err := ReadRunSnapshotWithSession(context.Background(), nil, "run-1"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want invalid argument", err)
-	}
-}
-
-func TestMapGitOperationTracesProjectsStructuredOutput(t *testing.T) {
-	traces := readmodelprojection.ActivityProjection().GitOperationTraces([]projectioncontract.StepView{
-		{
-			ID:   "step-git-commit",
-			Kind: gitcommon.StepKindWrite,
-			Output: map[string]any{
-				"status":           "completed",
-				"operation":        "commit",
-				"branch":           "main",
-				"headCommitBefore": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				"headCommitAfter":  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-				"commit": map[string]any{
-					"hash":    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-					"subject": "docs: update",
-				},
-				"changedFiles": []any{
-					map[string]any{"path": "docs/design.md", "status": "modified", "staged": true},
-				},
-				"summary": "git commit completed",
-			},
-		},
-	})
-	if len(traces) != 1 {
-		t.Fatalf("git traces = %+v, want one trace", traces)
-	}
-	trace := traces[0]
-	if trace.Operation != "commit" || trace.CommitHash == "" || trace.ChangedFiles[0].Path != "docs/design.md" {
-		t.Fatalf("git trace = %+v, want commit projection with changed file", trace)
-	}
-	if len(trace.EvidenceRefs) != 1 || trace.EvidenceRefs[0] != "step-git-commit" {
-		t.Fatalf("evidence refs = %+v, want step ref", trace.EvidenceRefs)
 	}
 }
 
@@ -882,62 +846,6 @@ func TestMapResultQualityFlagsWeakResult(t *testing.T) {
 	}
 }
 
-func TestMapResultQualityFlagsWeakDoDItemEvidence(t *testing.T) {
-	snapshot := readmodelcore.RunSnapshotState{
-		Run: appmodelcore.Run{
-			ID:          "run-quality-weak-evidence",
-			WorkspaceID: "ws-quality-weak-evidence",
-			DoDID:       "dod-quality-weak-evidence",
-		},
-		ValidationResults: []projectioncontract.ValidationResult{
-			{
-				ID:              "validation-1",
-				RunID:           "run-quality-weak-evidence",
-				State:           "passed",
-				Summary:         "validation completed without producing matching work",
-				EvidenceQuality: string(common.EvidenceQualityInconclusive),
-				ZeroWork:        true,
-			},
-		},
-		Results: []projectioncontract.Result{
-			{
-				ID:          "result-quality-weak-evidence",
-				WorkspaceID: "ws-quality-weak-evidence",
-				RunID:       "run-quality-weak-evidence",
-				DoDID:       "dod-quality-weak-evidence",
-				State:       "accepted",
-				Summary:     "weak evidence",
-				DoDAssessment: &orchestratormodel.DoDAssessment{
-					Satisfied: true,
-					Summary:   "weak evidence",
-					Items: []orchestratormodel.DoDAssessmentItem{
-						{Item: "validation evidence is produced by real executed work", State: "satisfied", EvidenceRefs: []string{"validation-1"}},
-					},
-				},
-				SummaryDetail: &orchestratormodel.ResultSummary{
-					GoalOutcome:         "validation completed",
-					VerificationSummary: "validation produced inconclusive evidence",
-					EvidenceRefs:        []string{"validation-1"},
-					KnownLimitations:    []string{"none"},
-					ResidualRisks:       []string{"assertion strength uncertain"},
-					NextActions:         []string{"add assertion coverage"},
-				},
-				EvidenceRefs: []string{"validation-1"},
-			},
-		},
-	}
-	quality := readmodelprojection.RunProjection().ResultQuality(snapshot)
-	if len(quality) != 1 {
-		t.Fatalf("result quality = %+v, want one trace", quality)
-	}
-	if quality[0].State != "failed" {
-		t.Fatalf("result quality state = %q, want failed", quality[0].State)
-	}
-	if !containsResultQualityIssueCode(quality[0].Issues, "dod_item_weak_verification_evidence") {
-		t.Fatalf("result quality issues = %+v, want dod_item_weak_verification_evidence", quality[0].Issues)
-	}
-}
-
 func TestMapRunObservabilityReusesSnapshotProjection(t *testing.T) {
 	snapshot := readmodelcore.RunSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "ws-observability-projection"},
@@ -948,107 +856,12 @@ func TestMapRunObservabilityReusesSnapshotProjection(t *testing.T) {
 			State:       string(common.RunStateCompleted),
 			Summary:     "cached task progress",
 		},
-		TaskDecompositions: []projectioncontract.TaskDecomposition{{
-			ID:      "cached-decomposition",
-			RunID:   "run-observability-projection",
-			State:   "completed",
-			Summary: "cached decomposition",
-		}},
-		TaskPlans: []projectioncontract.TaskPlan{{
-			ID:             "cached-root/plan/1",
-			RunID:          "run-observability-projection",
-			AnchorStepID:   "cached-root",
-			RevisionStepID: "cached-root",
-			Revision:       1,
-			State:          "accepted",
-			Summary:        "cached plan",
-			NodeTotal:      1,
-		}},
-		ExecutionSections: []projectioncontract.ExecutionSection{{
-			ID:      "cached-section",
-			RunID:   "run-observability-projection",
-			Title:   "cached section",
-			State:   "completed",
-			Summary: "cached section summary",
-		}},
 	}
 
 	observability := readmodelprojection.RunProjection().Observability(snapshot)
 
 	if observability.TaskProgress.Summary != "cached task progress" {
 		t.Fatalf("task progress = %+v, want cached projection", observability.TaskProgress)
-	}
-	if len(observability.TaskDecompositions) != 1 || observability.TaskDecompositions[0].ID != "cached-decomposition" {
-		t.Fatalf("task decompositions = %+v, want cached projection", observability.TaskDecompositions)
-	}
-	if len(observability.TaskPlans) != 1 || observability.TaskPlans[0].ID != "cached-root/plan/1" {
-		t.Fatalf("task plans = %+v, want cached projection", observability.TaskPlans)
-	}
-	if len(observability.ExecutionSections) != 1 || observability.ExecutionSections[0].ID != "cached-section" {
-		t.Fatalf("execution sections = %+v, want cached projection", observability.ExecutionSections)
-	}
-}
-
-func TestMapWebSourceTracesProjectsSearchAndFetchSteps(t *testing.T) {
-	items := readmodelprojection.ActivityProjection().WebSourceTraces([]projectioncontract.StepView{
-		{
-			ID:    "run-web/step-search",
-			Kind:  webcommon.StepKindSearch,
-			State: "succeeded",
-			Output: map[string]any{
-				"provider":   "default-http",
-				"query":      "golang latest",
-				"searchedAt": "2026-05-05T00:00:00Z",
-				"policy":     map[string]any{"decision": "allowed"},
-				"results": []map[string]any{{
-					"title":       "Go Downloads",
-					"url":         "https://go.dev/dl/",
-					"snippet":     "Download Go",
-					"source":      "go.dev",
-					"publishedAt": "2026-05-01",
-					"rank":        1,
-				}},
-			},
-		},
-		{
-			ID:    "run-web/step-fetch",
-			Kind:  webcommon.StepKindFetch,
-			State: "succeeded",
-			Output: map[string]any{
-				"provider":    "default-http",
-				"url":         "https://go.dev/dl/",
-				"finalUrl":    "https://go.dev/dl/",
-				"title":       "Downloads",
-				"source":      "go.dev",
-				"retrievedAt": "2026-05-05T00:00:01Z",
-				"contentHash": "hash",
-				"truncated":   true,
-				"approvalId":  "approval-web",
-				"policy":      map[string]any{"decision": "allowed"},
-			},
-		},
-	})
-	if len(items) != 2 {
-		t.Fatalf("web sources = %+v, want search and fetch traces", items)
-	}
-	if items[0].Query != "golang latest" ||
-		len(items[0].Sources) != 1 ||
-		items[0].Sources[0].EvidenceRef != "run-web/step-search" ||
-		items[0].PolicyDecision != "allowed" {
-		t.Fatalf("search trace = %+v, want normalized source", items[0])
-	}
-	if len(items[1].FetchedSources) != 1 ||
-		items[1].FetchedSources[0].ContentHash != "hash" ||
-		!items[1].FetchedSources[0].Truncated ||
-		items[1].ApprovalID != "approval-web" {
-		t.Fatalf("fetch trace = %+v, want normalized fetched source", items[1])
-	}
-	observability := readmodelprojection.RunProjection().Observability(readmodelcore.RunSnapshotState{
-		Run:        appmodelcore.Run{ID: "run-web", WorkspaceID: "ws-web"},
-		WebSources: items,
-	})
-	if len(observability.WebSources) != 2 || observability.WebSources[0].Sources[0].URL != "https://go.dev/dl/" {
-		t.Fatalf("observability web sources = %+v, want projected web sources", observability.WebSources)
 	}
 }
 
@@ -1057,22 +870,6 @@ func TestRuntimeTimelineProjectsPersistedWebStepEvents(t *testing.T) {
 	stepID := "run-web-event/step-search"
 	snapshot := readmodelcore.RunSnapshotState{
 		Run: appmodelcore.Run{ID: runID, WorkspaceID: "ws-web-event", State: string(common.RunStateCompleted)},
-		Steps: []projectioncontract.StepView{{
-			ID:    stepID,
-			Kind:  webcommon.StepKindSearch,
-			State: "succeeded",
-			Output: map[string]any{
-				"status":     "completed",
-				"stage":      "web_search",
-				"provider":   "default-http",
-				"query":      "golang latest",
-				"searchedAt": "2026-05-05T00:00:00Z",
-				"results": []map[string]any{{
-					"title": "Go Downloads",
-					"url":   "https://go.dev/dl/",
-				}},
-			},
-		}},
 		EventRecords: []projectioncontract.EventRecord{{
 			ID:          "event-web-step-completed",
 			Topic:       "/step/state/changed",
@@ -1098,114 +895,16 @@ func TestRuntimeTimelineProjectsPersistedWebStepEvents(t *testing.T) {
 				},
 			}),
 		}},
-		WebSources: []projectioncontract.WebSourceTrace{{
-			Query:        "golang latest",
-			ProviderID:   "default-http",
-			EvidenceRefs: []string{stepID},
-			Sources:      []projectioncontract.WebSource{{Title: "Go Downloads", URL: "https://go.dev/dl/", EvidenceRef: stepID}},
-		}},
 	}
 
 	observability := readmodelprojection.RunProjection().Observability(snapshot)
 
-	if observability.Evidence.EventTotal != 1 || len(observability.WebSources) != 1 {
-		t.Fatalf("observability = %+v, want event count and web source projection", observability)
+	if observability.Evidence.EventTotal != 1 {
+		t.Fatalf("observability = %+v, want event count projection", observability)
 	}
 	if !timelineContainsPersistedEvent(observability.Timeline, "/step/state/changed") ||
-		!timelineContainsStepOccurredAt(observability.Timeline, "step", stepID, "2026-05-05T00:00:02Z") {
-		t.Fatalf("timeline = %+v, want persisted web step event and step occurrence", observability.Timeline)
-	}
-}
-
-func TestMapLLMContextBudgetTracesProjectsStructuredBudgets(t *testing.T) {
-	steps := []projectioncontract.StepView{
-		{
-			ID:    "run-ctx/step-1",
-			Kind:  llmcommon.StepKindWorkspaceExecution,
-			State: "succeeded",
-			Output: map[string]any{
-				"contextBudget": map[string]any{
-					"maxBytes":              98304,
-					"actualBytes":           72440,
-					"maxTokens":             16000,
-					"estimatedInputTokens":  12000,
-					"estimatedOutputTokens": 2048,
-					"actualTokens":          14048,
-					"shrinkLevel":           3,
-					"truncated":             true,
-					"rules":                 []string{"compact provider input", "apply priority compaction (P0/P1/P2)"},
-					"sourceRefs":            []string{"runtime.definition.goal", "runtime.graphEvidence"},
-					"includedSections":      []string{"p0"},
-					"normalizedSections":    []string{"request-intent"},
-					"compressedSections":    []string{"p1", "p2"},
-					"omittedSections":       []string{"older_p1"},
-					"goalDoDCompressed":     false,
-					"p0Overflow":            true,
-					"tracePolicy":           "summary_refs_only",
-					"promptCaptured":        false,
-					"estimator":             "bytes_ratio",
-					"cachePlan": map[string]any{
-						"stablePrefixHash":        "sha256:c0",
-						"workspaceDefinitionHash": "sha256:c1",
-						"volatileTailHash":        "sha256:c4",
-						"cacheBreakers": []map[string]any{
-							{"sectionId": "C4.current-progress", "reason": "volatile_execution_tail"},
-						},
-					},
-					"profile": map[string]any{
-						"contextWindowTokens":    200000,
-						"maxInputTokens":         160000,
-						"reservedOutputTokens":   2048,
-						"safetyRatio":            0.8,
-						"bytesHardLimit":         98304,
-						"estimatedTokensPerByte": 0.25,
-					},
-				},
-				"llmUsage": map[string]any{
-					"providerId": "reasoning",
-					"provider":   "compatible",
-					"model":      "gpt-5",
-					"estimated":  true,
-				},
-			},
-		},
-		{
-			ID:    "run-ctx/step-shell",
-			Kind:  shellcommon.StepKindCommand,
-			State: "succeeded",
-			Output: map[string]any{
-				"status": "completed",
-			},
-		},
-	}
-	traces := readmodelprojection.ActivityProjection().LLMContextBudgetTraces(steps)
-	if len(traces) != 1 {
-		t.Fatalf("traces = %+v, want one llm context budget trace", traces)
-	}
-	cachePrefix, _ := traces[0].CachePlan.String("stablePrefixHash")
-	contextWindowTokens, _ := traces[0].Profile.Int64("contextWindowTokens")
-	if traces[0].StepID != "run-ctx/step-1" ||
-		traces[0].ProviderID != "reasoning" ||
-		traces[0].Model != "gpt-5" ||
-		!traces[0].Truncated ||
-		traces[0].ShrinkLevel != 3 ||
-		len(traces[0].SourceRefs) != 2 ||
-		len(traces[0].IncludedSections) != 1 ||
-		len(traces[0].CompressedSections) != 2 ||
-		traces[0].GoalDoDCompressed ||
-		!traces[0].P0Overflow ||
-		traces[0].TracePolicy != "summary_refs_only" ||
-		traces[0].PromptCaptured ||
-		cachePrefix != "sha256:c0" ||
-		contextWindowTokens != 200000 {
-		t.Fatalf("trace = %+v, want projected context budget fields", traces[0])
-	}
-	observability := readmodelprojection.RunProjection().Observability(readmodelcore.RunSnapshotState{
-		Run:               appmodelcore.Run{ID: "run-ctx", WorkspaceID: "ws-ctx"},
-		LLMContextBudgets: traces,
-	})
-	if len(observability.LLMContextBudgets) != 1 || observability.LLMContextBudgets[0].StepID != "run-ctx/step-1" {
-		t.Fatalf("observability budgets = %+v, want projected context budget traces", observability.LLMContextBudgets)
+		!timelineContainsStepOccurredAt(observability.Timeline, "persisted_event", stepID, "2026-05-05T00:00:02Z") {
+		t.Fatalf("timeline = %+v, want persisted web step event and occurrence", observability.Timeline)
 	}
 }
 
@@ -1252,21 +951,11 @@ func TestRunProjectionHelpersReuseSnapshotDerivedViews(t *testing.T) {
 			State:       string(common.RunStateActive),
 			Summary:     "cached derived progress",
 		},
-		TaskDecompositions: []projectioncontract.TaskDecomposition{{
-			ID:    "cached-derived-decomposition",
-			RunID: "run-derived-view-reuse",
-			State: "running",
-		}},
 	}
 
 	progress := readmodelprojection.RunProjection().TaskProgress(snapshot)
-	decompositions := readmodelprojection.RunProjection().TaskDecompositions(snapshot)
-
 	if progress.Summary != "cached derived progress" {
 		t.Fatalf("progress = %+v, want cached snapshot progress", progress)
-	}
-	if len(decompositions) != 1 || decompositions[0].ID != "cached-derived-decomposition" {
-		t.Fatalf("decompositions = %+v, want cached snapshot decomposition", decompositions)
 	}
 }
 
@@ -1284,151 +973,6 @@ func TestReadRunStatusWithBackendReturnsBlockedApprovalSummary(t *testing.T) {
 	}
 	if item.ApprovalCount != 1 || item.BlockingApprovalID != started.BlockingApprovalID {
 		t.Fatalf("status = %+v, want approval count 1 and blocking approval %s", item, started.BlockingApprovalID)
-	}
-}
-
-func TestRuntimeTimelineUsesStepStateForStreamItemsWhenRunBlockedOnDecision(t *testing.T) {
-	workspaceID := common.WorkspaceID("ws-stream-blocked-timeline")
-	runID := common.RunID("run-stream-blocked-timeline")
-	stepID := "run-stream-blocked-timeline/zz-llm-repair-step"
-	timeline := readmodelprojection.ActivityProjection().Timeline(readmodelcore.RunSnapshotState{
-		Run: appmodelcore.Run{
-			ID:          string(runID),
-			WorkspaceID: string(workspaceID),
-			State:       string(common.RunStateBlockedOnDecision),
-		},
-		Steps: []projectioncontract.StepView{{
-			ID:    stepID,
-			Kind:  "llm/workspace_execution",
-			State: "succeeded",
-			Output: map[string]any{
-				"stage": "llm_execution_graph_plan",
-				"streamEvents": []map[string]any{
-					{"type": "delta", "delta": `{"completionState":"continue"`},
-					{"type": "done"},
-				},
-			},
-		}},
-		EventRecords: []projectioncontract.EventRecord{{
-			ID:          "evt-stream-progress",
-			Topic:       "/run/llm_stream/progress",
-			SubjectType: "llm_stream_progress",
-			SubjectID:   stepID,
-			WorkspaceID: string(workspaceID),
-			RunID:       string(runID),
-			StepID:      stepID,
-			Payload: mustReadModelEventPayload(t, map[string]any{
-				recordpayload.PayloadKeyWorkspaceID:   string(workspaceID),
-				recordpayload.PayloadKeyRunID:         string(runID),
-				recordpayload.PayloadKeyStepID:        stepID,
-				recordpayload.PayloadKeyProviderID:    "provider-a",
-				recordpayload.PayloadKeyModel:         "model-a",
-				recordpayload.PayloadKeyChunkCount:    2,
-				recordpayload.PayloadKeyReceivedBytes: 28,
-				recordpayload.PayloadKeyElapsedMs:     0,
-				recordpayload.PayloadKeyStatus:        "completed",
-				recordpayload.PayloadKeySummary:       "llm_execution_graph_plan - completed",
-			}),
-		}},
-	})
-
-	var checked int
-	for _, item := range timeline {
-		switch item.Source {
-		case "step", "step_stream", "llm_stream_progress_event":
-			checked++
-			if item.RunState == string(common.RunStateBlockedOnDecision) {
-				t.Fatalf("timeline item = %+v, want step/stream item not to inherit final blocked run state", item)
-			}
-			if item.RunState != "succeeded" {
-				t.Fatalf("timeline item = %+v, want succeeded display state", item)
-			}
-		}
-	}
-	if checked != 4 {
-		t.Fatalf("checked timeline items = %d, want step + two stream chunks + progress event", checked)
-	}
-}
-
-func TestRuntimeTimelineUsesStreamDiagnosticsWhenRawEventsAreRefOnly(t *testing.T) {
-	stepID := "run-stream-diagnostics/llm-1"
-	timeline := readmodelprojection.ActivityProjection().Timeline(readmodelcore.RunSnapshotState{
-		Run: appmodelcore.Run{ID: "run-stream-diagnostics", WorkspaceID: "ws-stream-diagnostics", State: string(common.RunStateActive)},
-		Steps: []projectioncontract.StepView{{
-			ID:    stepID,
-			Kind:  "llm/workspace_execution",
-			State: "succeeded",
-			Output: map[string]any{
-				"stage": "llm_execution_graph_plan",
-				"llmCallRefs": map[string]any{
-					"streamRef": "workorch://workspaces/ws-stream-diagnostics/runs/run-stream-diagnostics/llm-calls/step/response.sse",
-				},
-				"streamDiagnostics": map[string]any{
-					"streaming":          true,
-					"receivedEventCount": 3,
-					"receivedDeltaCount": 2,
-					"receivedBytes":      28,
-					"doneReceived":       true,
-				},
-			},
-		}},
-	})
-
-	var found *projectioncontract.RuntimeTimelineItem
-	for idx := range timeline {
-		if timeline[idx].Source == "step_stream_summary" {
-			found = &timeline[idx]
-			break
-		}
-	}
-	if found == nil || found.Summary != "received 28 stream bytes" || found.Data["receivedEventCount"] != 3 {
-		t.Fatalf("stream diagnostics timeline item = %+v, want bounded diagnostics summary", found)
-	}
-}
-
-func TestRuntimeTimelineCompactsLargeStreamDeltaOutput(t *testing.T) {
-	stepID := "run-large-stream/step-1"
-	streamEvents := make([]map[string]any, 0, 80)
-	for idx := 0; idx < 80; idx++ {
-		streamEvents = append(streamEvents, map[string]any{
-			"type":  "delta",
-			"delta": "chunk-" + strconv.Itoa(idx+1),
-		})
-	}
-	timeline := readmodelprojection.ActivityProjection().Timeline(readmodelcore.RunSnapshotState{
-		Run: appmodelcore.Run{ID: "run-large-stream", WorkspaceID: "ws-large-stream", State: string(common.RunStateActive)},
-		Steps: []projectioncontract.StepView{{
-			ID:    stepID,
-			Kind:  "llm/workspace_execution",
-			State: "succeeded",
-			Output: map[string]any{
-				"stage":        "llm_execution_graph_plan",
-				"streamEvents": streamEvents,
-			},
-		}},
-	})
-
-	var streamCount int
-	var omitted *projectioncontract.RuntimeTimelineItem
-	for idx := range timeline {
-		item := timeline[idx]
-		if item.Source != "step_stream" {
-			continue
-		}
-		streamCount++
-		if item.Type == "omitted" {
-			omitted = &timeline[idx]
-		}
-		if item.RunState == string(common.RunStateActive) {
-			t.Fatalf("stream timeline item = %+v, want step display state", item)
-		}
-	}
-	want := 25
-	if streamCount != want {
-		t.Fatalf("stream timeline count = %d, want compact count %d", streamCount, want)
-	}
-	if omitted == nil || omitted.Data["omitted"] != 56 || omitted.Data["total"] != 80 {
-		t.Fatalf("omitted item = %+v, want compact omission metadata", omitted)
 	}
 }
 
@@ -1826,171 +1370,6 @@ func TestReadRunTaskProgressWithBackendReturnsDecisionRecovery(t *testing.T) {
 	}
 }
 
-func TestMapTaskProgressProjectsRepairLoopState(t *testing.T) {
-	snapshot := readmodelcore.RunSnapshotState{
-		Workspace: appmodelcore.Workspace{ID: "ws-repair-loop"},
-		Run: appmodelcore.Run{
-			ID:          "run-repair-loop",
-			WorkspaceID: "ws-repair-loop",
-			State:       string(common.RunStateActive),
-		},
-		Steps: []projectioncontract.StepView{
-			{
-				ID:    "run-repair-loop/block/run-tests",
-				Kind:  "shell/command",
-				State: "failed",
-				Output: map[string]any{
-					"failureClass":     "shell_command_failed",
-					"failureSignature": "kind=shell/command",
-				},
-			},
-			{
-				ID:    "run-repair-loop/zz-llm-repair-run-tests-1",
-				Kind:  "llm/workspace_execution",
-				State: "succeeded",
-				Input: map[string]any{
-					"runtimeRepairFollowUp": true,
-					"runtimeRepairAttempt":  1,
-				},
-			},
-			{
-				ID:    "run-repair-loop/zz-llm-repair-run-tests-2",
-				Kind:  "llm/workspace_execution",
-				State: "executing",
-				Input: map[string]any{
-					"runtimeRepairFollowUp": true,
-					"runtimeRepairAttempt":  2,
-					"failureTargetScope":    "target.txt",
-					"structuredFailureSignals": map[string]any{
-						"targetRefs":  []string{"target.txt"},
-						"identifiers": []string{"MissingThing"},
-					},
-					"repairInputCompaction": map[string]any{
-						"mode":          "repair_action_package_primary",
-						"omittedFields": []string{"failedStepOutput", "previousStepOutput"},
-					},
-					"repairActionPackage": map[string]any{
-						"targetRelevanceDiagnostics": map[string]any{
-							"failureTargetScope": "target.txt",
-						},
-						"repeatedTargetRepairMode": map[string]any{
-							"enabled": true,
-							"reason":  "same_target_scope_repeated_failure",
-						},
-					},
-				},
-			},
-		},
-		RuntimeCheckpoints: []projectioncontract.RuntimeCheckpoint{
-			{
-				ID:            "checkpoint-repair-failure-2",
-				RunID:         "run-repair-loop",
-				CurrentStepID: "run-repair-loop/block/run-tests",
-				OccurredAt:    "2026-05-06T10:00:02Z",
-				Data: map[string]any{
-					"event":            "step_failed",
-					"failureClass":     "shell_command_failed",
-					"failureSignature": "kind=shell/command",
-				},
-			},
-		},
-	}
-
-	progress := readmodelprojection.ContextProjection().LocalizedTaskProgress(snapshot)
-	if progress.RepairLoop.State != "repairing" ||
-		progress.RepairLoop.AttemptCount != 2 ||
-		progress.RepairLoop.LastAttempt != 2 ||
-		progress.RepairLoop.LastRepairStepID != "run-repair-loop/zz-llm-repair-run-tests-2" ||
-		progress.RepairLoop.LastFailureClass != "shell_command_failed" ||
-		progress.RepairLoop.LastFailureSignature != "kind=shell/command" ||
-		progress.RepairLoop.LastFailureStepID != "run-repair-loop/block/run-tests" ||
-		progress.RepairLoop.LastFailureTargetScope != "target.txt" ||
-		progress.RepairLoop.RepeatedFailureReason != "same_target_scope_repeated_failure" ||
-		progress.RepairLoop.LastRepairInputBytes == 0 {
-		t.Fatalf("repairLoop = %+v, want factual repairing projection", progress.RepairLoop)
-	}
-	if len(progress.RepairLoop.StructuredFailureSignals) == 0 || len(progress.RepairLoop.RepairInputCompaction) == 0 {
-		t.Fatalf("repairLoop = %+v, want repair grounding observability", progress.RepairLoop)
-	}
-}
-
-func TestMapTaskProgressRepairLoopSignalsPreferCurrentFailureStep(t *testing.T) {
-	snapshot := readmodelcore.RunSnapshotState{
-		Workspace: appmodelcore.Workspace{ID: "ws-current-failure-signals"},
-		Run: appmodelcore.Run{
-			ID:          "run-current-failure-signals",
-			WorkspaceID: "ws-current-failure-signals",
-			State:       string(common.RunStateActive),
-		},
-		Steps: []projectioncontract.StepView{
-			{
-				ID:    "run-current-failure-signals/graph-002/patch",
-				Kind:  "patch/apply",
-				State: "failed",
-				Output: map[string]any{
-					"stage":            "patch_apply",
-					"error":            "invalid argument: unified diff hunk context mismatch",
-					"targetRef":        "target.txt",
-					"failureClass":     "patch_apply_failed",
-					"failureSignature": "class=patch_apply_failed|kind=patch/apply|stage=patch_apply|targetRef=target.txt|error=context mismatch",
-				},
-			},
-			{
-				ID:    "run-current-failure-signals/repair-003",
-				Kind:  "llm/workspace_execution",
-				State: "executing",
-				Input: map[string]any{
-					"runtimeRepairFollowUp": true,
-					"runtimeRepairAttempt":  3,
-					"structuredFailureSignals": map[string]any{
-						"messages":    []string{"state-changing llm repair step returned executionGraph without patch/apply"},
-						"identifiers": []string{"llm_execution_graph_plan"},
-					},
-					"repairActionPackage": map[string]any{
-						"structuredFailureSignals": map[string]any{
-							"messages": []string{"historical graph contract violation"},
-						},
-					},
-				},
-			},
-		},
-		RuntimeCheckpoints: []projectioncontract.RuntimeCheckpoint{
-			{
-				ID:            "checkpoint-current-patch-failure",
-				RunID:         "run-current-failure-signals",
-				CurrentStepID: "run-current-failure-signals/graph-002/patch",
-				OccurredAt:    "2026-05-06T10:00:03Z",
-				Data: map[string]any{
-					"event":            "step_failed",
-					"failureClass":     "patch_apply_failed",
-					"failureSignature": "class=patch_apply_failed|kind=patch/apply|stage=patch_apply|targetRef=target.txt|error=context mismatch",
-				},
-			},
-		},
-	}
-
-	progress := readmodelprojection.ContextProjection().LocalizedTaskProgress(snapshot)
-	signals := progress.RepairLoop.StructuredFailureSignals
-	messages := readModelStringSliceValue(signals["messages"])
-	foundCurrentPatchMessage := false
-	for _, message := range messages {
-		if strings.Contains(message, "invalid argument: unified diff hunk context mismatch") {
-			foundCurrentPatchMessage = true
-			break
-		}
-	}
-	if progress.RepairLoop.LastFailureClass != "patch_apply_failed" ||
-		progress.RepairLoop.LastFailureTargetScope != "target.txt" ||
-		!foundCurrentPatchMessage {
-		t.Fatalf("repairLoop = %+v signals=%+v, want current patch failure signals", progress.RepairLoop, signals)
-	}
-	for _, message := range messages {
-		if strings.Contains(message, "executionGraph without patch/apply") || strings.Contains(message, "historical graph") {
-			t.Fatalf("signals = %+v, should not expose stale repair-step graph violation", signals)
-		}
-	}
-}
-
 func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 	snapshot := readmodelcore.RunSnapshotState{
 		Workspace: appmodelcore.Workspace{ID: "ws-repair-escalation"},
@@ -1999,26 +1378,6 @@ func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 			WorkspaceID:      "ws-repair-escalation",
 			State:            string(common.RunStateBlockedOnDecision),
 			BlockingTicketID: "ticket-repair-exhausted",
-		},
-		Steps: []projectioncontract.StepView{
-			{
-				ID:    "run-repair-escalation/zz-llm-repair-run-tests-1",
-				Kind:  "llm/workspace_execution",
-				State: "succeeded",
-				Input: map[string]any{
-					"runtimeRepairFollowUp": true,
-					"runtimeRepairAttempt":  1,
-				},
-			},
-			{
-				ID:    "run-repair-escalation/zz-llm-repair-run-tests-2",
-				Kind:  "llm/workspace_execution",
-				State: "succeeded",
-				Input: map[string]any{
-					"runtimeRepairFollowUp": true,
-					"runtimeRepairAttempt":  2,
-				},
-			},
 		},
 		Decisions: []projectioncontract.Decision{
 			{
@@ -2040,8 +1399,7 @@ func TestMapTaskProgressProjectsRepairLoopEscalation(t *testing.T) {
 	if progress.RepairLoop.State != "escalated_decision" ||
 		!progress.RepairLoop.Escalated ||
 		progress.RepairLoop.EscalationTicketID != "ticket-repair-exhausted" ||
-		progress.RepairLoop.EscalationReason == "" ||
-		progress.RepairLoop.AttemptCount != 2 {
+		progress.RepairLoop.EscalationReason == "" {
 		t.Fatalf("repairLoop = %+v, want escalated decision projection", progress.RepairLoop)
 	}
 }
@@ -2454,9 +1812,6 @@ func TestReadWorkspaceSnapshotWithRunSnapshotReusesProjectionSections(t *testing
 			State:       string(common.RunStateCompleted),
 			Summary:     "cached run task progress",
 		},
-		TaskDecompositions: []projectioncontract.TaskDecomposition{{ID: "cached-decomposition", Summary: "cached decomposition"}},
-		ExecutionSections:  []projectioncontract.ExecutionSection{{ID: "cached-section", Title: "cached section"}},
-		Patches:            []projectioncontract.Patch{{ID: "patch-cached", WorkspaceID: string(workspaceID), RunID: string(runID), TargetRef: "main.go", State: "applied", AddedLines: 2, DeletedLines: 1}},
 	}
 	snapshot, err := ReadWorkspaceSnapshotWithRunSnapshotWithSession(ctx, session.Borrow(), string(workspaceID), cached)
 	if err != nil {
@@ -2464,15 +1819,6 @@ func TestReadWorkspaceSnapshotWithRunSnapshotReusesProjectionSections(t *testing
 	}
 	if snapshot.TaskProgress.Summary != cached.TaskProgress.Summary {
 		t.Fatalf("task progress summary = %q, want cached summary", snapshot.TaskProgress.Summary)
-	}
-	if len(snapshot.TaskDecompositions) != 1 || snapshot.TaskDecompositions[0].ID != "cached-decomposition" {
-		t.Fatalf("task decompositions = %+v, want cached decomposition", snapshot.TaskDecompositions)
-	}
-	if len(snapshot.ExecutionSections) != 1 || snapshot.ExecutionSections[0].ID != "cached-section" {
-		t.Fatalf("execution sections = %+v, want cached section", snapshot.ExecutionSections)
-	}
-	if len(snapshot.Patches) != 1 || snapshot.Patches[0].ID != "patch-cached" || snapshot.Patches[0].AddedLines != 2 {
-		t.Fatalf("patches = %+v, want cached patch projection", snapshot.Patches)
 	}
 }
 

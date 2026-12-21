@@ -140,13 +140,6 @@ type contextBundleResponse struct {
 	ContextBundle projectioncontract.ContextBundle `json:"contextBundle"`
 }
 
-type taskDecompositionsResponse struct {
-	Service            string                                 `json:"service"`
-	Backend            string                                 `json:"backend,omitempty"`
-	DataRoot           string                                 `json:"dataRoot,omitempty"`
-	TaskDecompositions []projectioncontract.TaskDecomposition `json:"taskDecompositions"`
-}
-
 type eventRecordsResponse struct {
 	Service      string                           `json:"service"`
 	Backend      string                           `json:"backend,omitempty"`

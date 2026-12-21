@@ -5,7 +5,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelports"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/workorchconfig"
 )
 
@@ -26,7 +25,6 @@ type readModelDependencies struct {
 	resolutions           readmodelcore.DecisionResolutionReader
 	approvals             readmodelcore.ApprovalReader
 	commandHub            magicevent.Hub
-	published             []eventstreamevents.EventRecordData
 	loadConfig            func() (workorchconfig.Config, error)
 }
 
@@ -38,11 +36,6 @@ func readModelDependenciesFromSession(session *runtimecore.Session) (readModelDe
 	readers, err := readmodelports.NewOwnerReaders(commandHub)
 	if err != nil {
 		return readModelDependencies{}, err
-	}
-
-	var published []eventstreamevents.EventRecordData
-	if session.Runtime != nil {
-		published = session.Runtime.PublishedEventRecords()
 	}
 
 	return readModelDependencies{
@@ -62,7 +55,6 @@ func readModelDependenciesFromSession(session *runtimecore.Session) (readModelDe
 		resolutions:           readers.Resolutions,
 		approvals:             readers.Approvals,
 		commandHub:            commandHub,
-		published:             published,
 		loadConfig:            session.ConfigLoader(),
 	}, nil
 }

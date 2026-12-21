@@ -47,13 +47,11 @@ func mapRunHeartbeatAt(snapshot readmodelcore.WorkspaceSnapshotState, now time.T
 	ret.LatestLLMUsageAt = latestLLMUsageProgress(snapshot.LLMUsageTraces, runID)
 	ret.LatestResultAt = latestResultProgress(snapshot.Results, runID)
 	ret.LatestArtifactAt = latestArtifactProgress(snapshot.Artifacts, snapshot.ArtifactContinuations, runID)
-	ret.LatestPatchAt = latestPatchProgress(snapshot.Patches, runID)
 	ret.LatestActivityAt = latestStringTime(
 		ret.LatestEventAt,
 		ret.LatestLLMUsageAt,
 		ret.LatestResultAt,
 		ret.LatestArtifactAt,
-		ret.LatestPatchAt,
 		latestMemoryRecallProgress(snapshot.MemoryRecallTraces, runID),
 	)
 	if summary := snapshot.TaskProgress.Runtime; summary != nil {
@@ -218,17 +216,6 @@ func latestArtifactProgress(artifacts []projectioncontract.Artifact, continuatio
 			continue
 		}
 		latest = latestStringTime(latest, item.UpdatedAt, item.CreatedAt)
-	}
-	return latest
-}
-
-func latestPatchProgress(items []projectioncontract.Patch, runID string) string {
-	var latest string
-	for _, item := range items {
-		if item.RunID != runID {
-			continue
-		}
-		latest = latestStringTime(latest, item.AppliedAt, item.RevertedAt, item.CreatedAt)
 	}
 	return latest
 }

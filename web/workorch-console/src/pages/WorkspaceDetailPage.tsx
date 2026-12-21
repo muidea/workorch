@@ -25,11 +25,11 @@ type WorkspaceDeleteFormValues = helpers.WorkspaceDeleteFormValues;
 
 const {
   acceptanceCard,
-  boundedParagraph, checkpointTypeLabel, compactJSON, compactTags, contextBundleCard,
+  boundedParagraph, compactJSON, compactTags, contextBundleCard,
   dodAssessmentItems, errorMessage, eventPayloadDisplay, eventRecordState, eventRecordSubject, eventRecordSummary,
-  evidenceCount, executionSectionsCard, gapBaselineCard, goalOutcomeState, goalOutcomeSummary,
+  evidenceCount, gapBaselineCard, goalOutcomeState, goalOutcomeSummary,
   isNotFoundError,
-  llmContextBudgetCard, llmUsageCard, memoryRecallCard,
+  llmUsageCard, memoryRecallCard,
   memoryRefIDs, mergeById, metricGrid, numberText, percentText,
   pendingCount, primaryAcceptedResult, primaryResult,
 	runOutcomeState, runRawState, runStateSummary, runtimeArtifactPageLimit,
@@ -38,8 +38,8 @@ const {
   runCommandDescriptions, soulBindingStageLabel, splitLines, stageBindings,
   projectionStatusDescriptions, projectionStatusSummary, runHeartbeatDescriptions,
   convergenceStatusDescriptions,
-  stateLabel, stateTag, taskPlanCard, taskProgressCard, timelineLabel,
-  timelineOccurredAtContent, timelineStreamContent, webSourceCard, webSourceRows,
+  stateLabel, stateTag, taskProgressCard, timelineLabel,
+  timelineOccurredAtContent, timelineStreamContent,
   workspaceProcessItems, workspaceProjectionRunLabel, defaultSoulBindingStages
 } = helpers;
 
@@ -937,10 +937,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
   const outcomeMemoryRefs = memoryRefIDs(runSnapshot);
   const outcomeMemories = memoryItems.filter((item) => item.runId === outcomeRun?.id || outcomeMemoryRefs.has(item.id));
   const outcomeDoDItems = dodAssessmentItems(runSnapshot);
-  const runWebSources = runObservability?.webSources ?? runSnapshot?.webSources ?? snapshot?.webSources;
-  const webSourceCount = webSourceRows(runWebSources).length;
-  const runLLMContextBudgets = runObservability?.llmContextBudgets ?? runSnapshot?.llmContextBudgets ?? snapshot?.llmContextBudgets;
-  const runLLMContextBudgetSummary = runObservability?.llmContextBudgetSummary ?? runSnapshot?.llmContextBudgetSummary ?? snapshot?.llmContextBudgetSummary;
   const workspaceLLMUsageSummary = snapshot?.llmUsageSummary;
   const runLLMUsageSummary = runObservability?.llmUsageSummary ?? runSnapshot?.llmUsageSummary ?? snapshot?.llmUsageSummary;
   const runLLMUsageTraces = runObservability?.llmUsageTraces ?? runSnapshot?.llmUsageTraces ?? snapshot?.llmUsageTraces;
@@ -1115,14 +1111,10 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
               { key: 'skill', label: `${modelLabels.skill}（显式库存查询）`, value: skills ? skills.length : '未加载' },
               { key: 'mcp', label: modelLabels.mcpServer, value: mcpServers.length },
               { key: 'memory', label: modelLabels.memory, value: memoryItems.length },
-              { key: 'step', label: modelLabels.step, value: runSnapshot?.steps?.length ?? 0 },
               { key: 'result', label: modelLabels.result, value: snapshot.results?.length ?? (runResultRecords.length || runSnapshot?.results?.length || 0), color: '#389e0d' },
               { key: 'artifact', label: modelLabels.artifact, value: snapshot.artifacts?.length ?? (runArtifactRecords.length || runSnapshot?.artifacts?.length || 0) },
               { key: 'artifactContinuation', label: 'Artifact Continuation', value: currentArtifactContinuations.length, color: currentArtifactContinuations.length ? '#08979c' : undefined },
-              { key: 'webSources', label: 'Web 来源', value: webSourceCount, color: webSourceCount ? '#08979c' : undefined },
-              { key: 'llmContext', label: 'LLM Context', value: runLLMContextBudgets?.length ?? 0, color: (runLLMContextBudgets?.length ?? 0) > 0 ? '#1677ff' : undefined },
               { key: 'llmUsage', label: modelLabels.llmUsage, value: llmUsageValue(runLLMUsageSummary, 'entryTotal'), color: runLLMUsageSummary?.entryTotal ? '#d48806' : undefined },
-              { key: 'tool', label: modelLabels.toolCall, value: runSnapshot?.toolCalls?.length ?? 0 },
             ])}
           </ProCard>
           <ProCard title="运行摘要" className="workorch-section">
@@ -1373,12 +1365,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                   <ProCard title={modelLabels.memoryRecall} colSpan={{ xs: 24, lg: 12 }}>
                     {memoryRecallCard(runSnapshot.memoryRecallTraces)}
                   </ProCard>
-                  <ProCard title="Web 来源" colSpan={{ xs: 24, lg: 12 }}>
-                    {webSourceCard(runWebSources)}
-                  </ProCard>
-                  <ProCard title="LLM Context Budget" colSpan={{ xs: 24, lg: 12 }}>
-                    {llmContextBudgetCard(runLLMContextBudgets, runLLMContextBudgetSummary)}
-                  </ProCard>
                   <ProCard title={modelLabels.llmUsage} colSpan={{ xs: 24, lg: 12 }}>
                     {llmUsageCard(runLLMUsageSummary, runLLMUsageTraces)}
                   </ProCard>
@@ -1414,23 +1400,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
 			extra={<Tag>open {(runSnapshot?.gapBaseline?.todoItems ?? snapshot.gapBaseline?.todoItems)?.length ?? 0}</Tag>}
           >
             {gapBaselineCard(runSnapshot?.gapBaseline ?? snapshot.gapBaseline)}
-          </ProCard>
-          <ProCard
-            title="任务计划"
-            className="workorch-section"
-            extra={<Tag>{(runObservability?.taskPlans ?? runSnapshot?.taskPlans ?? snapshot.taskPlans ?? []).length || (runObservability?.taskDecompositions ?? runSnapshot?.taskDecompositions ?? snapshot.taskDecompositions ?? []).length} 个投影</Tag>}
-          >
-            {taskPlanCard(
-              runObservability?.taskPlans ?? runSnapshot?.taskPlans ?? snapshot.taskPlans,
-              runObservability?.taskDecompositions ?? runSnapshot?.taskDecompositions ?? snapshot.taskDecompositions
-            )}
-          </ProCard>
-          <ProCard
-            title="执行分区"
-            className="workorch-section"
-            extra={<Tag>{(runObservability?.executionSections ?? runSnapshot?.executionSections ?? snapshot.executionSections ?? []).length} 个分区</Tag>}
-          >
-            {executionSectionsCard(runObservability?.executionSections ?? runSnapshot?.executionSections ?? snapshot.executionSections)}
           </ProCard>
           <ProCard
             title="上下文恢复包"
@@ -1498,16 +1467,14 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                   size="small"
                   items={[
                     { title: '运行状态', description: stateLabel(runOutcomeState(runSnapshot, runObservability)), status: 'finish' },
-                    { title: '步骤', description: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0}`, status: runObservability?.progress.stepFailed ? 'error' : 'finish' },
+                    { title: '步骤', description: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? 0}`, status: runObservability?.progress.stepFailed ? 'error' : 'finish' },
                     { title: '终态', description: runObservability?.progress.terminal ? '已进入终态' : '尚未终态', status: runObservability?.progress.terminal ? 'finish' : 'process' }
                   ]}
                 />
                 {metricGrid([
-                  { key: 'steps', label: '步骤完成', value: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0}`, color: runObservability?.progress.stepFailed ? '#cf1322' : '#0958d9' },
+                  { key: 'steps', label: '步骤完成', value: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? 0}`, color: runObservability?.progress.stepFailed ? '#cf1322' : '#0958d9' },
                   { key: 'results', label: modelLabels.result, value: runObservability?.evidence.resultTotal ?? runResultRecords.length, color: '#389e0d' },
                   { key: 'artifacts', label: modelLabels.artifact, value: runObservability?.evidence.artifactTotal ?? (runArtifactRecords.length || runSnapshot.artifacts?.length || 0) },
-                  { key: 'webSources', label: 'Web 来源', value: webSourceCount, color: webSourceCount ? '#08979c' : undefined },
-                  { key: 'llmContextBudgets', label: 'LLM Context', value: runLLMContextBudgets?.length ?? 0, color: (runLLMContextBudgets?.length ?? 0) > 0 ? '#1677ff' : undefined },
                   { key: 'llmUsage', label: modelLabels.llmUsage, value: llmUsageValue(runLLMUsageSummary, 'entryTotal'), color: runLLMUsageSummary?.entryTotal ? '#d48806' : undefined }
                 ])}
                 <Descriptions
@@ -1515,13 +1482,11 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                   items={[
                     { key: 'run', label: '运行', children: `${runSnapshot.run.id} / ${stateLabel(runOutcomeState(runSnapshot, runObservability))}` },
                     { key: 'rawRunState', label: '原始运行状态', children: stateLabel(runRawState(runSnapshot, runObservability)) },
-                    { key: 'currentStep', label: '当前步骤', children: runObservability?.progress.currentStepId || runSnapshot.steps?.at(-1)?.id || '-' },
+                    { key: 'currentStep', label: '当前步骤', children: runObservability?.progress.currentStepId || '-' },
                     { key: 'terminal', label: '是否终态', children: runObservability ? (runObservability.progress.terminal ? '是' : '否') : '-' },
-                    { key: 'steps', label: '步骤', children: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? runSnapshot.steps?.length ?? 0} 已完成` },
+                    { key: 'steps', label: '步骤', children: `${runObservability?.progress.stepCompleted ?? 0}/${runObservability?.progress.stepTotal ?? 0} 已完成` },
                     { key: 'results', label: modelLabels.result, children: runObservability?.evidence.resultTotal ?? runResultRecords.length },
                     { key: 'artifacts', label: modelLabels.artifact, children: runObservability?.evidence.artifactTotal ?? (runArtifactRecords.length || runSnapshot.artifacts?.length || 0) },
-                    { key: 'webSources', label: 'Web 来源', children: webSourceCount },
-                    { key: 'llmContextBudgets', label: 'LLM Context', children: runLLMContextBudgets?.length ?? 0 },
                     { key: 'llmUsage', label: modelLabels.llmUsage, children: `${llmUsageValue(runLLMUsageSummary, 'entryTotal')} 次 / ${llmUsageValue(runLLMUsageSummary, 'inputTokens')} 输入 / ${llmUsageValue(runLLMUsageSummary, 'outputTokens')} 输出 / ${llmUsageValue(runLLMUsageSummary, 'totalTokens')} 总量` },
                     { key: 'selectedCapabilities', label: '选择能力', children: runObservability?.selectedCapabilities?.length ?? runSnapshot.selectedCapabilities?.length ?? 0 },
                     { key: 'usedCapabilities', label: '使用能力', children: runObservability?.usedCapabilities?.length ?? runSnapshot.usedCapabilities?.length ?? 0 },
@@ -1536,27 +1501,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                     {runtimeCapabilityTable(runObservability?.usedCapabilities ?? runSnapshot.usedCapabilities, `当前${modelLabels.run}未产生${modelLabels.mcpCapability}使用证据`)}
                   </ProCard>
                 </CardGrid>
-                <ProCard
-                  size="small"
-                  title="最新检查点"
-                  className="workorch-checkpoint-card"
-                  extra={runObservability?.latestCheckpoint ? stateTag(runObservability.latestCheckpoint.runStateSnapshot) : <Tag>暂无</Tag>}
-                >
-                  {runObservability?.latestCheckpoint ? (
-                    <Descriptions
-                      size="small"
-                      column={{ xs: 1, sm: 2, md: 4 }}
-                      items={[
-                        { key: 'type', label: '检查点类型', children: checkpointTypeLabel(runObservability.latestCheckpoint.checkpointType) },
-                        { key: 'state', label: '运行状态', children: stateLabel(runObservability.latestCheckpoint.runStateSnapshot) },
-                        { key: 'step', label: '当前步骤', children: boundedParagraph(runObservability.latestCheckpoint.currentStepId, { rows: 1, copyText: runObservability.latestCheckpoint.currentStepId }) },
-                        { key: 'blocked', label: '阻塞信息', children: runObservability.latestCheckpoint.blockingTicketId || runObservability.latestCheckpoint.blockingApprovalId || '无阻塞' }
-                      ]}
-                    />
-                  ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`当前${modelLabels.run}尚未记录${modelLabels.runtimeCheckpoint}`} />
-                  )}
-                </ProCard>
                 <Tabs
                   items={[
                     {
@@ -1636,16 +1580,6 @@ export function WorkspaceDetailPage({ selectedWorkspaceId }: Pick<ControlPlanePr
                           </Space>
                         </Space>
                       )
-                    },
-                    {
-                      key: 'webSources',
-                      label: `Web 来源 ${webSourceCount}`,
-                      children: webSourceCard(runWebSources)
-                    },
-                    {
-                      key: 'llmContextBudgets',
-                      label: `LLM Context ${runLLMContextBudgets?.length ?? 0}`,
-                      children: llmContextBudgetCard(runLLMContextBudgets, runLLMContextBudgetSummary)
                     },
                     {
                       key: 'llmUsage',

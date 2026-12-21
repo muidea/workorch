@@ -135,3 +135,56 @@ func TestNativeCacheSummaryUsesPhysicalCallsAndMeasuredDenominators(t *testing.T
 		t.Fatalf("measurement scopes mixed: %+v", native)
 	}
 }
+
+func llmContextBudgetStrings(budget workorcheventpayload.Payload, key string) []string {
+	value, ok := budget.StringSlice(key)
+	if !ok {
+		if processing, exists := budget.Object("processing"); exists {
+			value, _ = processing.StringSlice(key)
+		}
+	}
+	return value
+}
+
+func llmContextBudgetProtectedFields(budget workorcheventpayload.Payload) []string {
+	return llmContextBudgetStrings(budget, "protectedFields")
+}
+
+func llmContextBudgetSectionHashes(budget workorcheventpayload.Payload) []llmaudit.ContextSection {
+	value, ok := budget.Field("sectionHashes")
+	if !ok || value.Kind != workorcheventpayload.ValueArray {
+		return nil
+	}
+	ret := make([]llmaudit.ContextSection, 0, len(value.Array))
+	for _, item := range value.Array {
+		if item.Kind != workorcheventpayload.ValueObject {
+			continue
+		}
+		section := workorcheventpayload.Payload{Fields: item.Object}
+		id, _ := section.String("id")
+		if id == "" {
+			continue
+		}
+		hash, _ := section.String("hash")
+		size, _ := section.Int64("sizeBytes")
+		refs, _ := section.StringSlice("sourceRefs")
+		body, _ := section.Int64("bodyBytes")
+		expanded, _ := section.Int64("expandedBytes")
+		localRefs, _ := section.Int64("localReferences")
+		applicability, _ := section.String("applicability")
+		paths, sizes := llmContextComponentArrays(section)
+		applicabilityRows, _ := section.StringSlice("componentApplicability")
+		reasons, _ := section.StringSlice("componentReasons")
+		sources, _ := section.StringSlice("componentSources")
+		var components []llmaudit.ContextComponent
+		for i, path := range paths {
+			component := llmaudit.ContextComponent{Path: path, Bytes: int(sizes[i].Int)}
+			if len(applicabilityRows) == len(paths) && len(reasons) == len(paths) && len(sources) == len(paths) {
+				component.Applicability, component.Reason, component.Source = applicabilityRows[i], reasons[i], sources[i]
+			}
+			components = append(components, component)
+		}
+		ret = append(ret, llmaudit.ContextSection{ID: id, Hash: hash, SizeBytes: int(size), SourceRefs: refs, BodyBytes: int(body), ExpandedBytes: int(expanded), LocalReferences: int(localRefs), Applicability: applicability, Components: components})
+	}
+	return ret
+}

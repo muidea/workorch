@@ -7,23 +7,7 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func TestCLIGapAndStepRoundTripDetachStructuredFields(t *testing.T) {
-	step := &projectioncontract.StepView{
-		ID: "step-1", Input: map[string]any{"nested": map[string]any{"value": "input"}},
-		Output:        map[string]any{"items": []any{map[string]any{"value": "output"}}},
-		ContractAudit: map[string]any{"code": "kept"},
-	}
-	stepDTO, err := stepViewDTO(step)
-	if err != nil {
-		t.Fatalf("step DTO: %v", err)
-	}
-	step.Input["nested"].(map[string]any)["value"] = "mutated"
-	step.Output["items"].([]any)[0].(map[string]any)["value"] = "mutated"
-	stepRoundTrip := stepViewProjection(stepDTO)
-	if stepRoundTrip.Input["nested"].(map[string]any)["value"] != "input" || stepRoundTrip.Output["items"].([]any)[0].(map[string]any)["value"] != "output" {
-		t.Fatalf("step round trip shares source storage: %#v", stepRoundTrip)
-	}
-
+func TestCLIGapRoundTripDetachStructuredFields(t *testing.T) {
 	gap := &projectioncontract.GapBaseline{
 		WorkspaceID: "workspace-1", CurrentFocus: map[string]any{"nested": map[string]any{"id": "focus-1"}},
 		OpenCoverageWorkItems: []map[string]any{{"id": "cwi-1"}},

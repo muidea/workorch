@@ -50,43 +50,35 @@ type CLIWorkspaceInfo struct {
 }
 
 type CLIWorkspaceSnapshotInfo struct {
-	Workspace               CLIWorkspaceInfo
-	ViewModel               CLIWorkspaceViewModelInfo
-	Projection              projectioncontract.ProjectionStatus
-	Run                     *projectioncontract.Run
-	Step                    *CLIStepViewInfo
-	Result                  *projectioncontract.Result
-	DisplayOutcome          projectioncontract.WorkspaceDisplayOutcome
-	GovernanceDisplay       projectioncontract.GovernanceDisplay
-	ConsistencyDiagnostic   *projectioncontract.ConsistencyDiagnostic
-	TaskProgress            CLITaskProgressInfo
-	RunHeartbeat            projectioncontract.RunHeartbeat
-	ConvergenceStatus       *projectioncontract.ConvergenceStatus
-	RunCommand              *projectioncontract.RunCommandStatus
-	ContextBundle           workorcheventpayload.Payload
-	CoverageSummary         workorcheventpayload.Payload
-	GapBaseline             *CLIGapBaselineInfo
-	AuthorityDiagnostics    []projectioncontract.GapDiagnostic
-	Acceptance              projectioncontract.AcceptanceProjection
-	TaskDecompositions      []CLITaskDecompositionInfo
-	TaskPlans               []CLITaskPlanInfo
-	ExecutionSections       []projectioncontract.ExecutionSection
-	Goals                   []workorchdefinitioncontract.Goal
-	DoDs                    []workorchdefinitioncontract.DoD
-	Runs                    []projectioncontract.Run
-	Results                 []projectioncontract.Result
-	Artifacts               []CLIArtifactInfo
-	ArtifactContinuations   []CLIArtifactContinuationInfo
-	Patches                 []CLIPatchInfo
-	MemoryRecallTraces      []CLIMemoryRecallTraceInfo
-	WebSources              []projectioncontract.WebSourceTrace
-	LLMContextBudgets       []projectioncontract.LLMContextBudgetTrace
-	LLMContextBudgetSummary projectioncontract.LLMContextBudgetSummary
-	LLMUsageTraces          []projectioncontract.LLMUsageTrace
-	LLMUsageSummary         projectioncontract.LLMUsageSummary
-	EventRecords            []projectioncontract.EventRecord
-	Decisions               []projectioncontract.Decision
-	Approvals               []projectioncontract.Approval
+	Workspace             CLIWorkspaceInfo
+	ViewModel             CLIWorkspaceViewModelInfo
+	Projection            projectioncontract.ProjectionStatus
+	Run                   *projectioncontract.Run
+	Result                *projectioncontract.Result
+	DisplayOutcome        projectioncontract.WorkspaceDisplayOutcome
+	GovernanceDisplay     projectioncontract.GovernanceDisplay
+	ConsistencyDiagnostic *projectioncontract.ConsistencyDiagnostic
+	TaskProgress          CLITaskProgressInfo
+	RunHeartbeat          projectioncontract.RunHeartbeat
+	ConvergenceStatus     *projectioncontract.ConvergenceStatus
+	RunCommand            *projectioncontract.RunCommandStatus
+	ContextBundle         workorcheventpayload.Payload
+	CoverageSummary       workorcheventpayload.Payload
+	GapBaseline           *CLIGapBaselineInfo
+	AuthorityDiagnostics  []projectioncontract.GapDiagnostic
+	Acceptance            projectioncontract.AcceptanceProjection
+	Goals                 []workorchdefinitioncontract.Goal
+	DoDs                  []workorchdefinitioncontract.DoD
+	Runs                  []projectioncontract.Run
+	Results               []projectioncontract.Result
+	Artifacts             []CLIArtifactInfo
+	ArtifactContinuations []CLIArtifactContinuationInfo
+	MemoryRecallTraces    []CLIMemoryRecallTraceInfo
+	LLMUsageTraces        []projectioncontract.LLMUsageTrace
+	LLMUsageSummary       projectioncontract.LLMUsageSummary
+	EventRecords          []projectioncontract.EventRecord
+	Decisions             []projectioncontract.Decision
+	Approvals             []projectioncontract.Approval
 }
 
 type CLIWorkspaceRuntimeViewInfo struct {

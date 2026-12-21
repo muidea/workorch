@@ -62,26 +62,6 @@ func addRunResultArtifactEvidenceRefs(refs runEvidenceRefs, snapshot readmodelco
 // source: evidence_ref_runtime.go
 
 func addRunRuntimeEvidenceRefs(refs runEvidenceRefs, snapshot readmodelcore.RunSnapshotState) {
-	for _, item := range snapshot.Steps {
-		refs.add(item.ID)
-	}
-	for _, item := range snapshot.ToolCalls {
-		refs.add(item.ID)
-		refs.add(item.StepID)
-	}
-	for _, item := range snapshot.Patches {
-		refs.add(item.ID)
-		refs.add(item.StepID)
-	}
-	for _, item := range snapshot.ValidationResults {
-		refs.add(item.ID)
-		refs.add(item.StepID)
-		refs.add(item.EvidenceRef)
-	}
-	for _, item := range snapshot.RuntimeCheckpoints {
-		refs.add(item.ID)
-		refs.add(item.CurrentStepID)
-	}
 	for _, item := range snapshot.MemoryRecallTraces {
 		refs.add(item.ID)
 		refs.add(item.StepID)
@@ -98,15 +78,6 @@ func executionEvidenceRefsByStep(snapshot readmodelcore.RunSnapshotState) execut
 	}
 	for _, item := range snapshot.Approvals {
 		ret.add(ret.approvalsByStep, item.StepID, item.ID)
-	}
-	for _, item := range snapshot.ToolCalls {
-		ret.add(ret.toolCallsByStep, item.StepID, item.ID)
-	}
-	for _, item := range snapshot.Patches {
-		ret.add(ret.patchesByStep, item.StepID, item.ID)
-	}
-	for _, item := range snapshot.ValidationResults {
-		ret.add(ret.validationsByStep, item.StepID, item.ID, item.EvidenceRef)
 	}
 	for _, item := range snapshot.Results {
 		if item.SourceType == "dod_assessment" {
@@ -130,14 +101,6 @@ func taskProgressEvidenceRefs(snapshot readmodelcore.RunSnapshotState) []string 
 	results := runScopedResults(snapshot)
 	artifacts := runScopedArtifacts(snapshot)
 	refs := []string{snapshot.Run.ID}
-	if snapshot.Step != nil {
-		refs = append(refs, snapshot.Step.ID)
-	}
-	refs = append(refs, idsFromSteps(snapshot.Steps)...)
-	refs = append(refs, idsFromToolCalls(snapshot.ToolCalls)...)
-	refs = append(refs, idsFromPatches(snapshot.Patches)...)
-	refs = append(refs, idsFromValidations(snapshot.ValidationResults)...)
-	refs = append(refs, idsFromCheckpoints(snapshot.RuntimeCheckpoints)...)
 	refs = append(refs, idsFromResults(results)...)
 	refs = append(refs, idsFromArtifacts(artifacts)...)
 	refs = append(refs, governanceEvidenceRefs(snapshot)...)
@@ -194,28 +157,8 @@ type repairFailureProjection struct {
 	evidenceRef string
 }
 
-func latestRepairFailureProjection(snapshot readmodelcore.RunSnapshotState) *repairFailureProjection {
-	var latest *repairFailureProjection
-	for _, checkpoint := range snapshot.RuntimeCheckpoints {
-		candidate := repairFailureProjectionFromCheckpoint(checkpoint)
-		if candidate == nil {
-			continue
-		}
-		if latest == nil || candidate.occurredAt > latest.occurredAt || (candidate.occurredAt == latest.occurredAt && candidate.evidenceRef > latest.evidenceRef) {
-			latest = candidate
-		}
-	}
-	if latest != nil {
-		return latest
-	}
-	for _, step := range snapshot.Steps {
-		candidate := repairFailureProjectionFromStep(step)
-		if candidate == nil {
-			continue
-		}
-		latest = candidate
-	}
-	return latest
+func latestRepairFailureProjection(_ readmodelcore.RunSnapshotState) *repairFailureProjection {
+	return nil
 }
 
 // source: run_observability.go
@@ -223,43 +166,34 @@ func latestRepairFailureProjection(snapshot readmodelcore.RunSnapshotState) *rep
 func mapRunObservability(snapshot readmodelcore.RunSnapshotState) readmodelcore.RunObservabilityState {
 	timeline := runtimeTimeline(snapshot)
 	return readmodelcore.RunObservabilityState{
-		Run:                     snapshot.Run,
-		DisplayOutcome:          snapshot.DisplayOutcome,
-		GovernanceDisplay:       snapshot.GovernanceDisplay,
-		ConsistencyDiagnostic:   projectioncontract.CloneConsistencyDiagnostic(snapshot.ConsistencyDiagnostic),
-		Progress:                mapRunProgress(snapshot),
-		TaskProgress:            snapshot.TaskProgress,
-		RepairLoop:              snapshot.RepairLoop,
-		Acceptance:              snapshot.Acceptance,
-		TaskDecompositions:      snapshot.TaskDecompositions,
-		TaskPlans:               snapshot.TaskPlans,
-		ExecutionSections:       snapshot.ExecutionSections,
-		LLMContextBudgets:       snapshot.LLMContextBudgets,
-		LLMContextBudgetSummary: snapshot.LLMContextBudgetSummary,
-		LLMUsageTraces:          snapshot.LLMUsageTraces,
-		LLMUsageSummary:         snapshot.LLMUsageSummary,
-		MemoryRecallTraces:      snapshot.MemoryRecallTraces,
-		GitOperations:           snapshot.GitOperations,
-		WebSources:              snapshot.WebSources,
-		ClosureTraces:           snapshot.ClosureTraces,
-		DoDEvidence:             snapshot.DoDEvidence,
-		ResultQuality:           snapshot.ResultQuality,
-		Evidence:                mapRuntimeEvidenceSummary(snapshot, len(timelineEvents(timeline))),
-		LatestCheckpoint:        latestRuntimeCheckpoint(snapshot.RuntimeCheckpoints),
-		SelectedCapabilities:    snapshot.SelectedCapabilities,
-		UsedCapabilities:        snapshot.UsedCapabilities,
-		Timeline:                timeline,
+		Run:                   snapshot.Run,
+		DisplayOutcome:        snapshot.DisplayOutcome,
+		GovernanceDisplay:     snapshot.GovernanceDisplay,
+		ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(snapshot.ConsistencyDiagnostic),
+		Progress:              mapRunProgress(snapshot),
+		TaskProgress:          snapshot.TaskProgress,
+		RepairLoop:            snapshot.RepairLoop,
+		Acceptance:            snapshot.Acceptance,
+		LLMUsageTraces:        snapshot.LLMUsageTraces,
+		LLMUsageSummary:       snapshot.LLMUsageSummary,
+		MemoryRecallTraces:    snapshot.MemoryRecallTraces,
+		ClosureTraces:         snapshot.ClosureTraces,
+		DoDEvidence:           snapshot.DoDEvidence,
+		ResultQuality:         snapshot.ResultQuality,
+		Evidence:              mapRuntimeEvidenceSummary(snapshot, len(timelineEvents(timeline))),
+		SelectedCapabilities:  snapshot.SelectedCapabilities,
+		UsedCapabilities:      snapshot.UsedCapabilities,
+		Timeline:              timeline,
 	}
 }
 
 // source: run_recovery_snapshot.go
 
 func runRecoverySnapshotFromModels(input RunSnapshotModelInput) readmodelcore.RunSnapshotState {
-	ret := baseRunSnapshotFromModels(input, nil, nil)
+	ret := baseRunSnapshotFromModels(input)
 	ret.TaskProgress = mapLocalizedTaskProgress(ret)
 	applyRuntimeProgress(&ret.TaskProgress, input.Run)
 	ret.RepairLoop = ret.TaskProgress.RepairLoop
-	ret.TaskPlans = mapTaskPlansFromSnapshot(ret)
 	ret.DoDEvidence = mapDoDEvidence(ret)
 	ret.ResultQuality = mapResultQuality(ret)
 	applyRunSnapshotGovernanceProjection(&ret)
@@ -274,8 +208,6 @@ func projectRunSnapshotResultDetails(ret *readmodelcore.RunSnapshotState) {
 	}
 
 	projectRunSnapshotResultViews(ret)
-	projectRunSnapshotPatchViews(ret)
-	projectRunSnapshotValidationViews(ret)
 	projectRunSnapshotArtifactViews(ret)
 }
 
@@ -283,8 +215,6 @@ func projectRunSnapshotResultDetails(ret *readmodelcore.RunSnapshotState) {
 
 func projectRunSnapshotDetail(snapshot readmodelcore.RunSnapshotState) readmodelcore.RunSnapshotState {
 	ret := snapshot
-	projectRunSnapshotStepDetails(&ret)
-	projectRunSnapshotRuntimeDetails(&ret)
 	projectRunSnapshotResultDetails(&ret)
 	projectRunSnapshotGovernanceDetails(&ret)
 	ret.ConvergenceStatus = mapConvergenceStatus(ret)
@@ -293,7 +223,6 @@ func projectRunSnapshotDetail(snapshot readmodelcore.RunSnapshotState) readmodel
 
 func projectRunSnapshotCompact(snapshot readmodelcore.RunSnapshotState) readmodelcore.RunSnapshotState {
 	ret := snapshot
-	projectRunSnapshotStepDetails(&ret)
 	ret.ConvergenceStatus = mapConvergenceStatus(ret)
 	return ret
 }
@@ -316,19 +245,6 @@ func timelineStepOccurrences(snapshot readmodelcore.RunSnapshotState) map[string
 			continue
 		}
 		remember(stepID, item.OccurredAt)
-	}
-	for _, item := range snapshot.Observed {
-		stepID, ok := timelineStepIDFromObservedEvent(item)
-		if !ok {
-			continue
-		}
-		remember(stepID, item.OccurredAt)
-	}
-	for _, checkpoint := range snapshot.RuntimeCheckpoints {
-		if !isStepRuntimeCheckpoint(checkpoint) {
-			continue
-		}
-		remember(checkpoint.CurrentStepID, checkpoint.OccurredAt)
 	}
 	return ret
 }

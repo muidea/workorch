@@ -2,7 +2,7 @@ import { llmCacheTokenValue, llmCacheReadRatio, nativeCacheSummaryItems } from '
 import React, { useState } from 'react';
 import { Alert, App as AntApp, Button, Descriptions, Empty, Form, Input, List, Select, Space, Steps, Tabs, Tag, Typography } from 'antd';
 import { CardGrid, ProCard, ProTable } from './components/proCompat';
-import type { AcceptanceProjection, AcceptanceSlice, ContextBundle, ContextCompressionCandidate, ContextEvidence, ContextSection, ConvergenceStatus, Decision, DoD, EventPayload, EventPayloadValue, EventRecord, ExecutionSection, GapBaseline, GapTodoItem, Goal, LLMContextBudgetSummary, LLMContextBudgetTrace, LLMUsageProviderModelBreakdown, LLMUsageSummary, LLMUsageTrace, MemoryRecallTrace, ProgressBlocker, ProgressItem, ProjectionStatus, RepairLoop, Result, Run, RunHeartbeat, RunObservability, RunSnapshot, RuntimeCapability, RuntimeTimelineItem, RuntimeAuditAssessment, RuntimeAuditCoverageBinding, RuntimeAuditDispatch, RuntimeAuditEvidence, RuntimeAuditOperationReceipt, RuntimeSemanticPlanningItem, ServiceConfiguration, Skill, Soul, TaskDecomposition, TaskDecompositionNode, TaskPlan, TaskProgress, UpdateLLMConfigurationRequest, UpdateWebSearchConfigurationRequest, UpdateWebSearchProviderConfiguration, WebSearchProviderTemplate, WebSourceTrace, WorkspaceExecutionIntent, WorkspaceExecutionIntentRequest, WorkspaceSetupDraft, WorkspaceSnapshot, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
+import type { AcceptanceProjection, AcceptanceSlice, ContextBundle, ContextCompressionCandidate, ContextEvidence, ContextSection, ConvergenceStatus, Decision, DoD, EventPayload, EventPayloadValue, EventRecord, GapBaseline, GapTodoItem, Goal, LLMUsageProviderModelBreakdown, LLMUsageSummary, LLMUsageTrace, MemoryRecallTrace, ProgressBlocker, ProgressItem, ProjectionStatus, RepairLoop, Result, Run, RunHeartbeat, RunObservability, RunSnapshot, RuntimeCapability, RuntimeTimelineItem, RuntimeAuditAssessment, RuntimeAuditCoverageBinding, RuntimeAuditDispatch, RuntimeAuditEvidence, RuntimeAuditOperationReceipt, RuntimeSemanticPlanningItem, ServiceConfiguration, Skill, Soul, TaskProgress, UpdateLLMConfigurationRequest, UpdateWebSearchConfigurationRequest, UpdateWebSearchProviderConfiguration, WebSearchProviderTemplate, WorkspaceExecutionIntent, WorkspaceExecutionIntentRequest, WorkspaceSetupDraft, WorkspaceSnapshot, WorkspaceSoulBindings, WorkspaceTemplate } from './types';
 import { errorMessage } from './utils/errorMessage';
 import { workorchApi } from './api';
 import { modelLabels, progressKindLabels, recoveryModeLabels, repairLoopStateLabels, soulBindingStageLabels } from './utils/constants';
@@ -834,242 +834,6 @@ export function taskProgressCard(progress?: TaskProgress, repairLoopOverride?: R
   );
 }
 
-export function taskDecompositionCard(items?: TaskDecomposition[]) {
-  const decompositions = items ?? [];
-  if (decompositions.length === 0) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无任务拆分图" />;
-  }
-  const latest = decompositions.at(-1);
-  const total = decompositions.reduce((sum, item) => sum + item.nodeTotal, 0);
-  const completed = decompositions.reduce((sum, item) => sum + item.nodeCompleted, 0);
-  const failed = decompositions.reduce((sum, item) => sum + item.nodeFailed, 0);
-  const running = decompositions.reduce((sum, item) => sum + item.nodeRunning, 0);
-  return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Descriptions
-        column={{ xs: 1, md: 4 }}
-        size="small"
-        items={[
-          { key: 'graph', label: '拆分图', children: decompositions.length },
-          { key: 'node', label: '节点', children: `${completed}/${total} 已完成` },
-          { key: 'running', label: '执行中', children: running },
-          { key: 'failed', label: '失败', children: failed },
-          { key: 'latest', label: '最新根步骤', children: latest?.rootStepId ? boundedParagraph(latest.rootStepId, { rows: 1, copyText: latest.rootStepId }) : '-' },
-          { key: 'state', label: '最新状态', children: latest ? stateTag(latest.state) : '-' },
-          { key: 'branch', label: '分支', children: latest?.graphBranch || '-' },
-          { key: 'summary', label: '摘要', children: boundedParagraph(latest?.summary, { rows: 2 }) }
-        ]}
-      />
-      <Tabs
-        items={decompositions.map((item, index) => ({
-          key: item.id || `${item.rootStepId}-${index}`,
-          label: `拆分图 ${index + 1} / ${stateLabel(item.state)}`,
-          children: (
-            <Space direction="vertical" size="small" style={{ width: '100%' }}>
-              {metricGrid([
-                { key: 'nodes', label: '节点总数', value: item.nodeTotal },
-                { key: 'completed', label: '已完成', value: item.nodeCompleted, color: '#389e0d' },
-                { key: 'running', label: '执行中', value: item.nodeRunning, color: '#0958d9' },
-                { key: 'failed', label: '失败', value: item.nodeFailed, color: '#cf1322' }
-              ])}
-              <ProTable<TaskDecompositionNode>
-                rowKey={(node, nodeIndex) => `${item.id}-${node.id}-${nodeIndex}`}
-                search={false}
-                options={false}
-                pagination={{ pageSize: 8 }}
-                size="small"
-                columns={[
-                  { title: '节点', dataIndex: 'id', copyable: true, ellipsis: true },
-                  { title: '类型', dataIndex: 'kind', width: 150 },
-                  { title: '标题', dataIndex: 'title', ellipsis: true, render: (_, node) => boundedParagraph(node.title, { rows: 2 }) },
-                  { title: '状态', dataIndex: 'state', width: 110, render: (_, node) => stateTag(node.state) },
-                  { title: '依赖', dataIndex: 'dependsOn', width: 180, render: (_, node) => compactTags(node.dependsOn ?? []) },
-                  { title: '执行步骤', dataIndex: 'stepId', copyable: true, ellipsis: true }
-                ]}
-                expandable={{
-                  expandedRowRender: (node) => (
-                    <Descriptions
-                      column={1}
-                      size="small"
-                      items={[
-                        { key: 'stepState', label: '步骤状态', children: node.stepState ? stateLabel(node.stepState) : '-' },
-                        { key: 'branch', label: '分支', children: node.branch || '-' },
-                        { key: 'evidence', label: '证据', children: compactTags(node.evidenceRefs ?? [], 6) },
-                        { key: 'input', label: '输入', children: <pre className="json-panel">{compactJSON(node.input)}</pre> }
-                      ]}
-                    />
-                  )
-                }}
-                dataSource={item.nodes ?? []}
-              />
-            </Space>
-          )
-        }))}
-      />
-    </Space>
-  );
-}
-
-export function taskPlanCard(plans?: TaskPlan[], decompositions?: TaskDecomposition[]) {
-  const taskPlans = plans ?? [];
-  if (taskPlans.length === 0) {
-    return taskDecompositionCard(decompositions);
-  }
-  const latest = taskPlans.at(-1);
-  const total = taskPlans.reduce((sum, item) => sum + item.nodeTotal, 0);
-  const completed = taskPlans.reduce((sum, item) => sum + item.nodeCompleted, 0);
-  const failed = taskPlans.reduce((sum, item) => sum + item.nodeFailed, 0);
-  const running = taskPlans.reduce((sum, item) => sum + item.nodeRunning, 0);
-  return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Descriptions
-        column={{ xs: 1, md: 4 }}
-        size="small"
-        items={[
-          { key: 'plans', label: '计划修订', children: taskPlans.length },
-          { key: 'node', label: '节点', children: `${completed}/${total} 已完成` },
-          { key: 'running', label: '执行中', children: running },
-          { key: 'failed', label: '失败', children: failed },
-          { key: 'latest', label: '最新计划', children: latest ? boundedParagraph(latest.id, { rows: 1, copyText: latest.id }) : '-' },
-          { key: 'state', label: '最新状态', children: latest ? stateTag(latest.state) : '-' },
-          { key: 'source', label: '输出状态', children: latest?.sourceOutputState ? stateTag(latest.sourceOutputState) : '-' },
-          { key: 'summary', label: '摘要', children: boundedParagraph(latest?.summary, { rows: 2 }) }
-        ]}
-      />
-      <Tabs
-        items={taskPlans.map((item, index) => ({
-          key: item.id || `${item.anchorStepId}-${item.revision}-${index}`,
-          label: `计划 ${index + 1} / ${stateLabel(item.state)}`,
-          children: (
-            <Space direction="vertical" size="small" style={{ width: '100%' }}>
-              {metricGrid([
-                { key: 'nodes', label: '节点总数', value: item.nodeTotal },
-                { key: 'completed', label: '已完成', value: item.nodeCompleted, color: '#389e0d' },
-                { key: 'running', label: '执行中', value: item.nodeRunning, color: '#0958d9' },
-                { key: 'failed', label: '失败', value: item.nodeFailed, color: '#cf1322' }
-              ])}
-              <Descriptions
-                column={{ xs: 1, md: 2 }}
-                size="small"
-                items={[
-                  { key: 'anchor', label: '锚定步骤', children: item.anchorStepId ? boundedParagraph(item.anchorStepId, { rows: 1, copyText: item.anchorStepId }) : '-' },
-                  { key: 'revisionStep', label: '修订步骤', children: item.revisionStepId ? boundedParagraph(item.revisionStepId, { rows: 1, copyText: item.revisionStepId }) : '-' },
-                  { key: 'revision', label: '修订号', children: item.revision || '-' },
-                  { key: 'stage', label: '阶段', children: item.stage || '-' },
-                  { key: 'sourceProjection', label: '投影来源', children: item.sourceProjection || '-' },
-                  { key: 'branch', label: '分支', children: item.graphBranch || '-' },
-                  { key: 'retryOf', label: '重试来源', children: item.retryOf ? boundedParagraph(item.retryOf, { rows: 1, copyText: item.retryOf }) : '-' },
-                  { key: 'retryAttempt', label: '重试轮次', children: item.retryAttempt || '-' },
-                  { key: 'violation', label: '违例', children: [item.violationType, item.violatedRule].filter(Boolean).join(' / ') || '-' },
-                  { key: 'failure', label: '失败分类', children: [item.failureClass, item.failureSignature].filter(Boolean).join(' / ') || '-' },
-                  { key: 'targetScope', label: '目标范围', children: item.targetScope || '-' },
-                  { key: 'blocking', label: '阻塞决策', children: item.blockingTicketId || '-' },
-                  { key: 'evidence', label: '证据', children: compactTags(item.evidenceRefs ?? [], 6) }
-                ]}
-              />
-              <ProTable<TaskDecompositionNode>
-                rowKey={(node, nodeIndex) => `${item.id}-${node.id}-${nodeIndex}`}
-                search={false}
-                options={false}
-                pagination={{ pageSize: 8 }}
-                size="small"
-                columns={[
-                  { title: '节点', dataIndex: 'id', copyable: true, ellipsis: true },
-                  { title: '类型', dataIndex: 'kind', width: 150 },
-                  { title: '标题', dataIndex: 'title', ellipsis: true, render: (_, node) => boundedParagraph(node.title, { rows: 2 }) },
-                  { title: '状态', dataIndex: 'state', width: 130, render: (_, node) => stateTag(node.state) },
-                  { title: '重试', dataIndex: 'retryAttempt', width: 90, render: (_, node) => node.retryAttempt || '-' },
-                  { title: '违例', width: 190, ellipsis: true, render: (_, node) => [node.violationType, node.violatedRule].filter(Boolean).join(' / ') || '-' },
-                  { title: '执行步骤', dataIndex: 'stepId', copyable: true, ellipsis: true }
-                ]}
-                expandable={{
-                  expandedRowRender: (node) => (
-                    <Descriptions
-                      column={1}
-                      size="small"
-                      items={[
-                        { key: 'stepState', label: '步骤状态', children: node.stepState ? stateLabel(node.stepState) : '-' },
-                        { key: 'branch', label: '分支', children: node.branch || '-' },
-                        { key: 'retryOf', label: '重试来源', children: node.retryOf ? boundedParagraph(node.retryOf, { rows: 1, copyText: node.retryOf }) : '-' },
-                        { key: 'failure', label: '失败分类', children: [node.failureClass, node.failureSignature].filter(Boolean).join(' / ') || '-' },
-                        { key: 'targetScope', label: '目标范围', children: node.targetScope || '-' },
-                        { key: 'blocking', label: '阻塞决策', children: node.blockingTicketId || '-' },
-                        { key: 'coverageTargets', label: '覆盖目标', children: compactTags(node.coverageTargets ?? [], 6) },
-                        { key: 'evidence', label: '证据', children: compactTags(node.evidenceRefs ?? [], 6) },
-                        { key: 'input', label: '输入', children: <pre className="json-panel">{compactJSON(node.input)}</pre> }
-                      ]}
-                    />
-                  )
-                }}
-                dataSource={item.nodes ?? []}
-              />
-            </Space>
-          )
-        }))}
-      />
-    </Space>
-  );
-}
-
-export function executionSectionsCard(items?: ExecutionSection[]) {
-  const sections = items ?? [];
-  if (sections.length === 0) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`暂无${modelLabels.executionSection}`} />;
-  }
-  const completed = sections.filter((item) => item.state === 'completed').length;
-  const failed = sections.filter((item) => item.state === 'failed').length;
-  const running = sections.filter((item) => item.state === 'running').length;
-  const memoryRecallRefs = new Set(sections.flatMap((item) => item.memoryRecallRefs ?? [])).size;
-  const memoryIds = new Set(sections.flatMap((item) => item.memoryIds ?? [])).size;
-  return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {metricGrid([
-        { key: 'total', label: '分区总数', value: sections.length, color: '#1668dc' },
-        { key: 'completed', label: '已完成', value: completed, color: '#389e0d' },
-        { key: 'running', label: '执行中', value: running, color: '#0958d9' },
-        { key: 'failed', label: '失败', value: failed, color: '#cf1322' },
-        { key: 'memoryRecallRefs', label: modelLabels.memoryRecall, value: memoryRecallRefs, color: '#08979c' },
-        { key: 'memoryIds', label: `${modelLabels.memory}引用`, value: memoryIds, color: '#531dab' }
-      ])}
-      <ProTable<ExecutionSection>
-        rowKey="id"
-        search={false}
-        options={false}
-        pagination={{ pageSize: 8 }}
-        size="small"
-        columns={[
-          { title: '分区', dataIndex: 'title', ellipsis: true, render: (_, item) => boundedParagraph(item.title || item.id, { rows: 2 }) },
-          { title: '状态', dataIndex: 'state', width: 110, render: (_, item) => stateTag(item.state) },
-          { title: '图节点', dataIndex: 'graphNodeId', copyable: true, ellipsis: true },
-          { title: '步骤', dataIndex: 'stepId', copyable: true, ellipsis: true },
-          { title: modelLabels.memoryRecall, dataIndex: 'memoryRecallRefs', width: 180, render: (_, item) => compactTags(item.memoryRecallRefs ?? [], 3) },
-          { title: modelLabels.memory, dataIndex: 'memoryIds', width: 160, render: (_, item) => compactTags(item.memoryIds ?? [], 3) },
-          { title: '证据', dataIndex: 'actualEvidenceRefs', width: 220, render: (_, item) => compactTags(item.actualEvidenceRefs ?? [], 4) }
-        ]}
-        expandable={{
-          expandedRowRender: (item) => (
-            <Descriptions
-              column={1}
-              size="small"
-              items={[
-                { key: 'summary', label: '摘要', children: boundedParagraph(item.summary, { rows: 2 }) },
-                { key: 'dod', label: '关联验收项', children: compactTags(item.relatedDoDItems ?? [], 6) },
-                { key: 'planned', label: '计划引用', children: compactTags(item.plannedStepRefs ?? [], 6) },
-                { key: 'governance', label: '治理工单', children: compactTags([...(item.decisionRefs ?? []), ...(item.approvalRefs ?? [])], 6) },
-                { key: 'runtime', label: '运行证据', children: compactTags([...(item.toolCallRefs ?? []), ...(item.patchRefs ?? []), ...(item.validationRefs ?? [])], 6) },
-                { key: 'outputs', label: `${modelLabels.result}/${modelLabels.artifact}`, children: compactTags([...(item.resultRefs ?? []), ...(item.artifactRefs ?? [])], 6) },
-                { key: 'memoryRecall', label: `${modelLabels.memoryRecall}证据`, children: compactTags(item.memoryRecallRefs ?? [], 8) },
-                { key: 'memoryIds', label: `${modelLabels.memory}引用`, children: compactTags(item.memoryIds ?? [], 8) }
-              ]}
-            />
-          )
-        }}
-        dataSource={sections}
-      />
-    </Space>
-  );
-}
-
 export type MemoryRecallGroup = {
   key: string;
   source: string;
@@ -1175,112 +939,6 @@ export function memoryRecallCard(items?: MemoryRecallTrace[]) {
           )
         }}
         dataSource={groups}
-      />
-    </Space>
-  );
-}
-
-export type WebSourceRow = {
-  key: string;
-  kind: 'search' | 'fetch';
-  providerId?: string;
-  query?: string;
-  title?: string;
-  url: string;
-  finalUrl?: string;
-  source?: string;
-  occurredAt?: string;
-  contentHash?: string;
-  truncated?: boolean;
-  evidenceRef?: string;
-  approvalId?: string;
-  policyDecision?: string;
-};
-
-export function webSourceRows(items?: WebSourceTrace[]) {
-  const rows: WebSourceRow[] = [];
-  for (const trace of items ?? []) {
-    for (const source of trace.sources ?? []) {
-      rows.push({
-        key: `search-${source.evidenceRef || source.url}-${rows.length}`,
-        kind: 'search',
-        providerId: trace.providerId,
-        query: trace.query,
-        title: source.title,
-        url: source.url,
-        source: source.source,
-        occurredAt: trace.searchedAt || source.publishedAt,
-        evidenceRef: source.evidenceRef || trace.evidenceRefs?.[0],
-        approvalId: trace.approvalId,
-        policyDecision: trace.policyDecision
-      });
-    }
-    for (const source of trace.fetchedSources ?? []) {
-      rows.push({
-        key: `fetch-${source.evidenceRef || source.finalUrl || source.url}-${rows.length}`,
-        kind: 'fetch',
-        providerId: trace.providerId,
-        title: source.title,
-        url: source.url,
-        finalUrl: source.finalUrl,
-        source: source.source,
-        occurredAt: source.retrievedAt,
-        contentHash: source.contentHash,
-        truncated: source.truncated,
-        evidenceRef: source.evidenceRef || trace.evidenceRefs?.[0],
-        approvalId: trace.approvalId,
-        policyDecision: trace.policyDecision
-      });
-    }
-  }
-  return rows;
-}
-
-export function webSourceCard(items?: WebSourceTrace[]) {
-  const rows = webSourceRows(items);
-  if (rows.length === 0) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前运行未记录 Web 来源证据" />;
-  }
-  const fetched = rows.filter((item) => item.kind === 'fetch').length;
-  const approvals = new Set(rows.map((item) => item.approvalId).filter(Boolean)).size;
-  return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {metricGrid([
-        { key: 'sources', label: '来源总数', value: rows.length, color: '#1668dc' },
-        { key: 'fetched', label: '已读取来源', value: fetched, color: fetched ? '#389e0d' : undefined },
-        { key: 'approvals', label: modelLabels.approval, value: approvals, color: approvals ? '#d48806' : undefined }
-      ])}
-      <ProTable<WebSourceRow>
-        rowKey="key"
-        search={false}
-        options={false}
-        pagination={{ pageSize: 6 }}
-        size="small"
-        columns={[
-          { title: '类型', dataIndex: 'kind', width: 90, render: (_, item) => <Tag color={item.kind === 'fetch' ? 'green' : 'blue'}>{item.kind === 'fetch' ? 'Fetch' : 'Search'}</Tag> },
-          { title: '来源', render: (_, item) => boundedParagraph(item.title || item.source || item.url, { rows: 2, copyText: item.url }) },
-          { title: 'URL', render: (_, item) => <Typography.Link href={item.finalUrl || item.url} target="_blank" rel="noreferrer">{item.finalUrl || item.url}</Typography.Link>, ellipsis: true },
-          { title: '证据', dataIndex: 'evidenceRef', ellipsis: true, render: (_, item) => item.evidenceRef ? compactTags([item.evidenceRef], 1) : '-' },
-          { title: '策略', dataIndex: 'policyDecision', width: 110, render: (_, item) => item.policyDecision || '-' },
-          { title: '时间', dataIndex: 'occurredAt', width: 210, ellipsis: true, render: (_, item) => formatLocalDateTime(item.occurredAt) },
-          { title: 'Hash', dataIndex: 'contentHash', ellipsis: true, render: (_, item) => item.contentHash || '-' }
-        ]}
-        expandable={{
-          expandedRowRender: (item) => (
-            <Descriptions
-              size="small"
-              column={1}
-              items={[
-                { key: 'query', label: '查询', children: item.query || '-' },
-                { key: 'provider', label: 'Provider', children: item.providerId || '-' },
-                { key: 'approval', label: modelLabels.approval, children: item.approvalId || '-' },
-                { key: 'truncated', label: '是否截断', children: item.truncated ? '是' : '否' },
-                { key: 'url', label: '原始 URL', children: boundedParagraph(item.url, { rows: 1, copyText: item.url }) }
-              ]}
-            />
-          )
-        }}
-        dataSource={rows}
       />
     </Space>
   );
@@ -1417,72 +1075,6 @@ export function llmUsageCard(summary?: LLMUsageSummary, traces?: LLMUsageTrace[]
   );
 }
 
-export function llmContextBudgetCard(traces?: LLMContextBudgetTrace[], summary?: LLMContextBudgetSummary) {
-	const items = traces ?? [];
-	if (items.length === 0) {
-		return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前运行未记录 LLM Context Budget" />;
-	}
-	const truncatedCount = summary?.truncatedCount ?? items.filter((item) => item.truncated).length;
-	const overBudgetCount = summary?.overBudgetCount ?? items.filter((item) => item.overBudget).length;
-	const p0OverflowCount = summary?.p0OverflowCount ?? items.filter((item) => item.p0Overflow).length;
-	const goalDoDCompressedCount = summary?.goalDoDCompressedCount ?? items.filter((item) => item.goalDoDCompressed).length;
-	const traceTotal = summary?.traceTotal || items.length;
-	return (
-		<Space direction="vertical" size="middle" style={{ width: '100%' }}>
-			{metricGrid([
-				{ key: 'traceCount', label: '预算轨迹', value: numberText(traceTotal), color: '#1668dc' },
-				{ key: 'truncatedCount', label: '触发压缩', value: numberText(truncatedCount), color: truncatedCount ? '#d48806' : undefined },
-				{ key: 'overBudgetCount', label: '超预算', value: numberText(overBudgetCount), color: overBudgetCount ? '#cf1322' : undefined },
-				{ key: 'p0OverflowCount', label: 'P0 Overflow', value: numberText(p0OverflowCount), color: p0OverflowCount ? '#cf1322' : undefined },
-				{ key: 'goalDoDCompressedCount', label: 'Goal/DoD 被压缩', value: numberText(goalDoDCompressedCount), color: goalDoDCompressedCount ? '#cf1322' : '#389e0d' },
-				{ key: 'maxShrinkLevel', label: '最大压缩级别', value: numberText(summary?.maxShrinkLevel) },
-				{ key: 'maxContextUtilization', label: '最大利用率', value: percentText(summary?.maxContextUtilizationRatio), color: summary?.maxContextUtilizationRatio && summary.maxContextUtilizationRatio > 0.85 ? '#d48806' : undefined },
-				{ key: 'avgContextUtilization', label: '平均利用率', value: percentText(summary?.avgContextUtilizationRatio) },
-				{ key: 'maxInputTokens', label: '最大输入 Token', value: numberText(summary?.maxInputTokens) },
-				{ key: 'recentWindow', label: '最近窗口', value: `${numberText(summary?.recentTraceTotal)} / ${numberText(summary?.recentWindowSize)}` },
-				{ key: 'recentUtilization', label: '最近平均利用率', value: percentText(summary?.recentAvgContextUtilizationRatio), color: summary?.recentAvgContextUtilizationRatio && summary.recentAvgContextUtilizationRatio > 0.85 ? '#d48806' : undefined },
-				{ key: 'recentMaxInputTokens', label: '最近最大输入', value: numberText(summary?.recentMaxInputTokens) },
-				{ key: 'contextUtilizationTrend', label: '利用率趋势', value: summary?.contextUtilizationTrend || '-' }
-			])}
-      <ProTable<LLMContextBudgetTrace>
-        rowKey={(item, index) => `${item.stepId}-${index}`}
-        search={false}
-        options={false}
-        pagination={{ pageSize: 8 }}
-        size="small"
-        columns={[
-          { title: '步骤', dataIndex: 'stepId', copyable: true, ellipsis: true },
-          { title: 'Provider/Model', render: (_, item) => `${item.providerId || '-'} / ${item.model || '-'}`, ellipsis: true },
-          { title: '字节预算', width: 150, render: (_, item) => `${numberText(item.actualBytes)} / ${numberText(item.maxBytes)}` },
-          { title: 'Token 预算', width: 150, render: (_, item) => `${numberText(item.estimatedInputTokens)} / ${numberText(item.maxTokens)}` },
-				{ title: '压缩级别', dataIndex: 'shrinkLevel', width: 90, render: (_, item) => numberText(item.shrinkLevel) },
-				{ title: '利用率', width: 100, render: (_, item) => percentText(item.contextUtilizationRatio) },
-				{ title: '状态', width: 220, render: (_, item) => compactTags([item.truncated ? 'truncated' : 'full', item.overBudget ? 'over_budget' : '', item.p0Overflow ? 'p0_overflow' : '', item.goalDoDCompressed ? 'goal_dod_compressed' : 'goal_dod_protected'].filter(Boolean), 5) }
-        ]}
-        expandable={{
-          expandedRowRender: (item) => (
-            <Descriptions
-              size="small"
-              column={1}
-              items={[
-                { key: 'rules', label: '预算规则', children: compactTags(item.rules ?? [], 8) },
-                { key: 'sections', label: '分区处理', children: compactTags([`included:${(item.includedSections ?? []).join('|') || '-'}`, `normalized:${(item.normalizedSections ?? []).join('|') || '-'}`, `compressed:${(item.compressedSections ?? []).join('|') || '-'}`, `omitted:${(item.omittedSections ?? []).join('|') || '-'}`], 8) },
-                { key: 'refs', label: '来源引用', children: compactTags(item.sourceRefs ?? [], 8) },
-				{ key: 'profileMode', label: 'Profile', children: `${item.profileMode || '-'} / source: ${item.capabilitySource || '-'}` },
-				{ key: 'stageBudget', label: 'Stage Budget', children: `${percentText(item.stageBudgetRatio)} / source: ${item.stageBudgetSource || '-'}` },
-				{ key: 'requestBytes', label: '请求字节上限', children: numberText(item.maxRequestBytes) },
-				{ key: 'policy', label: 'trace 策略', children: `${item.tracePolicy || '-'} / estimator: ${item.estimator || '-'}` },
-                { key: 'profile', label: 'Profile', children: <pre className="json-panel">{compactJSON(item.profile)}</pre> }
-              ]}
-            />
-          )
-        }}
-        dataSource={items}
-      />
-    </Space>
-  );
-}
-
 export function contextBundleCard(bundle?: ContextBundle) {
   if (!bundle) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无上下文包" />;
@@ -1498,7 +1090,6 @@ export function contextBundleCard(bundle?: ContextBundle) {
           { key: 'run', label: `关联${modelLabels.run}`, children: bundle.runId || '-' },
           { key: 'summary', label: '摘要', children: boundedParagraph(bundle.summary, { rows: 2 }) },
 		  { key: 'recovery', label: '恢复状态', children: bundle.recovery?.mode || '-' },
-          { key: 'checkpoint', label: '恢复检查点', children: bundle.latestCheckpoint?.id ? boundedParagraph(bundle.latestCheckpoint.id, { rows: 1, copyText: bundle.latestCheckpoint.id }) : '-' },
           { key: 'compression', label: '压缩候选', children: `${bundle.compressionCandidates?.length ?? 0} 项` }
         ]}
       />
@@ -1666,11 +1257,7 @@ export function evidenceCount(snapshot?: RunSnapshot) {
   if (!snapshot) {
     return 0;
   }
-  return (snapshot.toolCalls?.length ?? 0) +
-    (snapshot.patches?.length ?? 0) +
-    (snapshot.validationResults?.length ?? 0) +
-    (snapshot.runtimeCheckpoints?.length ?? 0) +
-    (snapshot.results?.length ?? 0) +
+  return (snapshot.results?.length ?? 0) +
     (snapshot.artifacts?.length ?? 0);
 }
 
@@ -2016,13 +1603,6 @@ export function dodAssessment(snapshot?: RunSnapshot) {
   if (resultAssessment) {
     return resultAssessment as Record<string, unknown>;
   }
-  const steps = snapshot?.steps ?? [];
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
-    const assessment = asRecord(steps[index].output?.dodAssessment);
-    if (assessment) {
-      return assessment;
-    }
-  }
   return undefined;
 }
 
@@ -2037,14 +1617,8 @@ export function dodAssessmentItems(snapshot?: RunSnapshot) {
   })) : [];
 }
 
-export function memoryRefIDs(snapshot?: RunSnapshot) {
-	const refs = new Set<string>();
-	for (const step of snapshot?.steps ?? []) {
-		for (const ref of asStringArray(step.output?.memoryRefs)) {
-			refs.add(ref);
-    }
-	}
-	return refs;
+export function memoryRefIDs(_snapshot?: RunSnapshot) {
+	return new Set<string>();
 }
 
 export function resultTimeValue(result: Result) {
@@ -2613,16 +2187,6 @@ export function runtimeTarget(output?: Record<string, unknown>) {
   return outputText(output, 'tool') !== '-' ? outputText(output, 'tool') :
     outputText(output, 'uri') !== '-' ? outputText(output, 'uri') :
       outputText(output, 'prompt');
-}
-
-export function checkpointTypeLabel(type?: string) {
-  const labels: Record<string, string> = {
-    run_state: '运行状态',
-    runtime_step: '运行步骤',
-    graph_state: '执行图',
-    validation: '验收校验'
-  };
-  return type ? labels[type] ?? type : '-';
 }
 
 export type LLMConfigurationFormValues = UpdateLLMConfigurationRequest;

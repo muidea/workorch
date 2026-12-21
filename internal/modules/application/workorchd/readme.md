@@ -203,7 +203,7 @@ EventHub DTO 互不复用；response 在跨层前校验 workspace/run/item ident
   当前 failure signature 的 owner count > 1 或正式 exhausted fact，不继承旧 projection 的 retry 标记。
 - Workspace admission 保留精确 template snapshot/input hash，Run audit 保留原 startup/profile hash 与
   Soul 内容身份。此类一致性及来源证据不选择历史软件版本，不反向构造准入或 Runtime authority。
-- Artifact、Step、ToolCall 和 RuntimeCheckpoint 内容只经其 owner 的 bounded typed read；禁止以 `dataRoot/backend`、
+- Artifact 与 ArtifactContinuation 内容只经其 owner 的 bounded typed read；禁止以 `dataRoot/backend`、
   `os.ReadFile` 或 raw-file fallback 绕过 owner。
 
 ### 前置准备诊断与正式进度

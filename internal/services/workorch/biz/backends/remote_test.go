@@ -87,29 +87,23 @@ func TestWorkspaceSnapshotFromClientPreservesCompleteDetachedProjection(t *testi
 			ID:                 "run-1",
 			SealedLLMSelection: &runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "provider-1", ModelID: "model-1"}},
 		},
-		Step:                 &projectioncontract.StepView{ID: "step-1"},
 		Result:               &projectioncontract.Result{ID: "result-1", EvidenceRefs: []string{"evidence-1"}},
 		AuthorityDiagnostics: []projectioncontract.GapDiagnostic{{Code: "gap-1"}},
-		ExecutionSections: []projectioncontract.ExecutionSection{{
-			ID:              "section-1",
-			RelatedDoDItems: []string{"dod-1"},
-		}},
-		DoDs: []workorchdefinitioncontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
+		DoDs:                 []workorchdefinitioncontract.DoD{{ID: "dod-1", Items: []string{"item-1"}}},
 	}
 
 	got := workspaceSnapshotFromClient(input)
-	if got.Run == nil || got.Run.ID != "run-1" || got.Step == nil || got.Step.ID != "step-1" || got.Result == nil || got.Result.ID != "result-1" {
+	if got.Run == nil || got.Run.ID != "run-1" || got.Result == nil || got.Result.ID != "result-1" {
 		t.Fatalf("snapshot identity fields lost: %+v", got)
 	}
-	if len(got.AuthorityDiagnostics) != 1 || len(got.ExecutionSections) != 1 || len(got.DoDs) != 1 {
+	if len(got.AuthorityDiagnostics) != 1 || len(got.DoDs) != 1 {
 		t.Fatalf("snapshot collections lost: %+v", got)
 	}
 
 	got.Run.SealedLLMSelection.Target.ModelID = "changed"
 	got.Result.EvidenceRefs[0] = "changed"
-	got.ExecutionSections[0].RelatedDoDItems[0] = "changed"
 	got.DoDs[0].Items[0] = "changed"
-	if input.Run.SealedLLMSelection.Target.ModelID != "model-1" || input.Result.EvidenceRefs[0] != "evidence-1" || input.ExecutionSections[0].RelatedDoDItems[0] != "dod-1" || input.DoDs[0].Items[0] != "item-1" {
+	if input.Run.SealedLLMSelection.Target.ModelID != "model-1" || input.Result.EvidenceRefs[0] != "evidence-1" || input.DoDs[0].Items[0] != "item-1" {
 		t.Fatal("remote snapshot conversion retained mutable input aliases")
 	}
 }

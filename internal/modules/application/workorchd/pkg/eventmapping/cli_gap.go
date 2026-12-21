@@ -6,32 +6,6 @@ import (
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
-func stepViewDTO(item *projectioncontract.StepView) (*workorchdevents.CLIStepViewInfo, error) {
-	if item == nil {
-		return nil, nil
-	}
-	input, err := workorcheventpayload.FromMap(item.Input)
-	if err != nil {
-		return nil, err
-	}
-	output, err := workorcheventpayload.FromMap(item.Output)
-	if err != nil {
-		return nil, err
-	}
-	audit, err := workorcheventpayload.FromMap(item.ContractAudit)
-	if err != nil {
-		return nil, err
-	}
-	return &workorchdevents.CLIStepViewInfo{ID: item.ID, Kind: item.Kind, State: item.State, Input: input, Output: output, ContractAudit: audit}, nil
-}
-
-func stepViewProjection(item *workorchdevents.CLIStepViewInfo) *projectioncontract.StepView {
-	if item == nil {
-		return nil
-	}
-	return &projectioncontract.StepView{ID: item.ID, Kind: item.Kind, State: item.State, Input: item.Input.Map(), Output: item.Output.Map(), ContractAudit: item.ContractAudit.Map()}
-}
-
 func gapBaselineDTO(item *projectioncontract.GapBaseline) (*workorchdevents.CLIGapBaselineInfo, error) {
 	if item == nil {
 		return nil, nil

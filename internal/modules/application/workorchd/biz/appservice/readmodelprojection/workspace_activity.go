@@ -447,25 +447,8 @@ func artifactActivityItems(snapshot readmodelcore.WorkspaceSnapshotState, displa
 	return items
 }
 
-func patchActivityItems(snapshot readmodelcore.WorkspaceSnapshotState, displayRunID string) []projectioncontract.WorkspaceActivityItem {
-	workspaceID := strings.TrimSpace(snapshot.Workspace.ID)
-	items := make([]projectioncontract.WorkspaceActivityItem, 0, len(snapshot.Patches))
-	for _, patch := range snapshot.Patches {
-		if displayRunID != "" && strings.TrimSpace(patch.RunID) != "" && strings.TrimSpace(patch.RunID) != displayRunID {
-			continue
-		}
-		items = append(items, projectioncontract.WorkspaceActivityItem{
-			ID:          activityID("patch", patch.ID, patch.State),
-			WorkspaceID: workspaceID,
-			RunID:       firstNonEmptyTimelineString(patch.RunID, displayRunID),
-			Kind:        projectioncontract.WorkspaceActivityPatch,
-			State:       patch.State,
-			Title:       "patch",
-			Summary:     firstNonEmptyTimelineString(patch.TargetRef, patch.Summary, "patch "+patch.ID),
-			OccurredAt:  firstNonEmptyTimelineString(patch.AppliedAt, patch.CreatedAt),
-		})
-	}
-	return items
+func patchActivityItems(_ readmodelcore.WorkspaceSnapshotState, _ string) []projectioncontract.WorkspaceActivityItem {
+	return nil
 }
 
 func memoryActivityItems(snapshot readmodelcore.WorkspaceSnapshotState, displayRunID string) []projectioncontract.WorkspaceActivityItem {

@@ -7,7 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/localizationcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/pkg/observed"
 	"github.com/muidea/workorch/internal/pkg/common"
 	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
@@ -90,29 +89,4 @@ func snapshotLanguage(snapshot readmodelcore.RunSnapshotState) string {
 
 func workspaceSnapshotLanguage(snapshot readmodelcore.WorkspaceSnapshotState) string {
 	return localizationcore.DefaultDialogLanguage()
-}
-
-// source: observed_view_mapping.go
-
-func mapObserved(items []observed.SnapshotItem) []projectioncontract.ObservedView {
-	if len(items) == 0 {
-		return nil
-	}
-	out := make([]projectioncontract.ObservedView, 0, len(items))
-	for _, item := range items {
-		out = append(out, projectioncontract.ObservedView{
-			ID:           item.ID,
-			Version:      item.Version,
-			Topic:        item.Topic,
-			OccurredAt:   item.OccurredAt,
-			SourceModule: item.SourceModule,
-			SubjectType:  item.SubjectType,
-			SubjectID:    item.SubjectID,
-			WorkspaceID:  item.WorkspaceID,
-			RunID:        item.RunID,
-			StepID:       item.StepID,
-			Payload:      item.PayloadMap(),
-		})
-	}
-	return out
 }

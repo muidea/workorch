@@ -27,9 +27,3 @@ func ReadRunContextBundleWithSession(ctx context.Context, session *runtimecore.S
 		return readmodelports.RunContextBundle(ctx, runSnapshotReaders(deps), common.RunID(runID))
 	})
 }
-
-func ReadRunTaskDecompositionsWithSession(ctx context.Context, session *runtimecore.Session, runID string) (ret []projectioncontract.TaskDecomposition, err error) {
-	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.TaskDecomposition, error) {
-		return readmodelports.RunTaskDecompositions(ctx, runSnapshotReaders(deps), common.RunID(runID))
-	})
-}

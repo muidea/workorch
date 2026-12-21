@@ -5,9 +5,6 @@ import (
 	"testing"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-	"github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/recordpayload"
-	runevents "github.com/muidea/workorch/internal/modules/blocks/run/pkg/events"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 )
@@ -50,21 +47,8 @@ func TestOwnerReadersBuildsSnapshotAndStatusReaderBundles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOwnerReaders: %v", err)
 	}
-	payload := mustPortEventPayload(t, map[string]any{
-		recordpayload.PayloadKeyGoalID:             "goal-001",
-		recordpayload.PayloadKeyDoDID:              "dod-001",
-		recordpayload.PayloadKeyState:              string(common.RunStateActive),
-		recordpayload.PayloadKeyBlockingTicketID:   "",
-		recordpayload.PayloadKeyBlockingApprovalID: "",
-	})
-	published := []eventstreamevents.EventRecordData{{
-		Version: recordpayload.WorkorchEventVersion,
-		Topic:   runevents.TopicRunCreated,
-		RunID:   common.RunID("run-001"),
-		Payload: payload,
-	}}
 
-	runReaders := readers.RunSnapshotReaders(published)
+	runReaders := readers.RunSnapshotReaders()
 	if runReaders.Workspaces != readers.Workspaces ||
 		runReaders.Runs != readers.Runs ||
 		runReaders.Results != readers.Results ||
@@ -76,13 +60,11 @@ func TestOwnerReadersBuildsSnapshotAndStatusReaderBundles(t *testing.T) {
 		runReaders.Resolutions != readers.Resolutions ||
 		runReaders.Approvals != readers.Approvals ||
 		runReaders.AutoGovernanceTraces != readers.AutoGovernanceTraces ||
-		runReaders.MCPCapabilities != readers.MCPCapabilities ||
-		len(runReaders.Published) != 1 ||
-		runReaders.Published[0].Topic != runevents.TopicRunCreated {
-		t.Fatalf("RunSnapshotReaders did not preserve owner readers and published events")
+		runReaders.MCPCapabilities != readers.MCPCapabilities {
+		t.Fatalf("RunSnapshotReaders did not preserve owner readers")
 	}
 
-	workspaceReaders := readers.WorkspaceSnapshotReaders(published)
+	workspaceReaders := readers.WorkspaceSnapshotReaders()
 	if workspaceReaders.Workspaces != readers.Workspaces ||
 		workspaceReaders.Goals != readers.Goals ||
 		workspaceReaders.DoDs != readers.DoDs ||
@@ -95,8 +77,7 @@ func TestOwnerReadersBuildsSnapshotAndStatusReaderBundles(t *testing.T) {
 		workspaceReaders.Resolutions != readers.Resolutions ||
 		workspaceReaders.Approvals != readers.Approvals ||
 		workspaceReaders.AutoGovernanceTraces != readers.AutoGovernanceTraces ||
-		workspaceReaders.RunSnapshotReaders.Runs != readers.Runs ||
-		len(workspaceReaders.RunSnapshotReaders.Published) != 1 {
+		workspaceReaders.RunSnapshotReaders.Runs != readers.Runs {
 		t.Fatalf("WorkspaceSnapshotReaders did not preserve owner readers and nested run readers")
 	}
 
@@ -134,8 +115,8 @@ func TestOwnerReaderCandidatesReuseOwnerBundlesWhenAllReadersMatch(t *testing.T)
 	if !candidates.Matches(readers) {
 		t.Fatalf("candidates should match owner readers")
 	}
-	if candidates.RunSnapshotReaders(readers, nil).Runs != readers.Runs ||
-		candidates.WorkspaceSnapshotReaders(readers, nil).Runs != readers.Runs ||
+	if candidates.RunSnapshotReaders(readers).Runs != readers.Runs ||
+		candidates.WorkspaceSnapshotReaders(readers).Runs != readers.Runs ||
 		candidates.RunStatusReaders(readers).Runs != readers.Runs {
 		t.Fatalf("candidates did not reuse owner reader bundles")
 	}
@@ -169,8 +150,8 @@ func TestOwnerReaderCandidatesUseFallbackBundlesWhenReadersDiffer(t *testing.T) 
 	if candidates.Matches(readers) {
 		t.Fatalf("candidates should not match owner readers when one reader differs")
 	}
-	if candidates.RunSnapshotReaders(readers, nil).Runs != otherRunReader ||
-		candidates.WorkspaceSnapshotReaders(readers, nil).Runs != otherRunReader ||
+	if candidates.RunSnapshotReaders(readers).Runs != otherRunReader ||
+		candidates.WorkspaceSnapshotReaders(readers).Runs != otherRunReader ||
 		candidates.RunStatusReaders(readers).Runs != otherRunReader {
 		t.Fatalf("candidates did not use fallback reader bundles")
 	}

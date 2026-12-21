@@ -13,9 +13,6 @@ type activityProjector struct {
 	ProjectedEventRecords     func([]*eventstreammodel.EventRecord) []projectioncontract.EventRecord
 	MemoryRecallTraces        func([]*memorymodel.MemoryRecallTrace) []projectioncontract.MemoryRecallTrace
 	ClosureTraces             func(readmodelcore.RunSnapshotState) []projectioncontract.ClosureTrace
-	GitOperationTraces        func([]projectioncontract.StepView) []projectioncontract.GitOperationTrace
-	WebSourceTraces           func([]projectioncontract.StepView) []projectioncontract.WebSourceTrace
-	LLMContextBudgetTraces    func([]projectioncontract.StepView) []projectioncontract.LLMContextBudgetTrace
 	LLMUsageTracesFromRecords func([]projectioncontract.EventRecord, string) []projectioncontract.LLMUsageTrace
 	LLMUsageSummary           func([]projectioncontract.LLMUsageTrace) projectioncontract.LLMUsageSummary
 	Timeline                  func(readmodelcore.RunSnapshotState) []projectioncontract.RuntimeTimelineItem
@@ -31,9 +28,6 @@ func ActivityProjection() activityProjector {
 		ProjectedEventRecords:     mapProjectedEventRecords,
 		MemoryRecallTraces:        mapMemoryRecallTraces,
 		ClosureTraces:             mapClosureTraces,
-		GitOperationTraces:        mapGitOperationTraces,
-		WebSourceTraces:           mapWebSourceTraces,
-		LLMContextBudgetTraces:    mapLLMContextBudgetTraces,
 		LLMUsageTracesFromRecords: mapLLMUsageTracesFromEventRecords,
 		LLMUsageSummary:           summarizeLLMUsage,
 		Timeline:                  runtimeTimeline,

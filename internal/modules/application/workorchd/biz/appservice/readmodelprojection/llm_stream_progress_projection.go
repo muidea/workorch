@@ -72,11 +72,3 @@ func streamProgressTimelineItemFromPersistedEvent(item projectioncontract.EventR
 		Data:       item.Payload.Map(),
 	}, true
 }
-
-func streamProgressTimelineItemFromObserved(item projectioncontract.ObservedView, runState string) (projectioncontract.RuntimeTimelineItem, bool) {
-	if item.Topic != "/run/llm_stream/progress" {
-		return projectioncontract.RuntimeTimelineItem{}, false
-	}
-	payload := cloneReadModelMap(item.Payload)
-	return streamProgressTimelineItemFromPayload(item.SubjectID, item.Topic, item.OccurredAt, item.StepID, payload, runState), true
-}

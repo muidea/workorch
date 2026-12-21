@@ -24,5 +24,5 @@ func readRunStatus(ctx context.Context, deps readModelDependencies, runID common
 
 func runSnapshotReaders(deps readModelDependencies) readmodelports.RunSnapshotReaders {
 	candidates := ownerReaderCandidatesFromReadModelDependencies(deps)
-	return candidates.RunSnapshotReaders(deps.ownerReaders, deps.published)
+	return candidates.RunSnapshotReaders(deps.ownerReaders)
 }

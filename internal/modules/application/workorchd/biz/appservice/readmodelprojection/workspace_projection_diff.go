@@ -81,7 +81,7 @@ func appendInitialWorkspaceProjectionSections(sections *workspaceProjectionSecti
 	if strings.TrimSpace(candidate.DisplayOutcome.State) != "" || len(candidate.Results) > 0 {
 		sections.add("result")
 	}
-	if len(candidate.Artifacts) > 0 || len(candidate.Patches) > 0 {
+	if len(candidate.Artifacts) > 0 {
 		sections.add("artifacts")
 	}
 	if len(candidate.MemoryRecallTraces) > 0 {
@@ -207,7 +207,7 @@ func appendWorkspaceResultDiff(sections *workspaceProjectionSections, previous, 
 }
 
 func appendWorkspaceArtifactDiff(sections *workspaceProjectionSections, previous, candidate readmodelcore.WorkspaceSnapshotState) {
-	if artifactIdentitiesEqual(previous.Artifacts, candidate.Artifacts) && patchIdentitiesEqual(previous.Patches, candidate.Patches) {
+	if artifactIdentitiesEqual(previous.Artifacts, candidate.Artifacts) {
 		return
 	}
 	sections.add("artifacts")

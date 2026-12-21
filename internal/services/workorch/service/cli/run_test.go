@@ -11,16 +11,17 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestPatchesForRunFiltersWorkspaceSnapshotPatches(t *testing.T) {
+func TestPatchArtifactsForRunFiltersWorkspaceSnapshotArtifacts(t *testing.T) {
 	runID := common.RunID("run-1")
-	got := patchesForRun(&projectioncontract.WorkspaceSnapshot{
-		Patches: []projectioncontract.Patch{
-			{ID: "patch-1", RunID: string(runID), TargetRef: "main.go"},
-			{ID: "patch-2", RunID: "run-2", TargetRef: "other.go"},
+	got := patchArtifactsForRun(&projectioncontract.WorkspaceSnapshot{
+		Artifacts: []projectioncontract.Artifact{
+			{ID: "artifact-patch-1", RunID: string(runID), ArtifactType: "patch", PatchID: "patch-1", Name: "main.go"},
+			{ID: "artifact-text-1", RunID: string(runID), ArtifactType: "text", Name: "summary.txt"},
+			{ID: "artifact-patch-2", RunID: "run-2", ArtifactType: "patch", PatchID: "patch-2", Name: "other.go"},
 		},
 	}, runID)
-	if len(got) != 1 || got[0].ID != "patch-1" {
-		t.Fatalf("patches = %+v, want only run-1 patch", got)
+	if len(got) != 1 || got[0].ID != "artifact-patch-1" {
+		t.Fatalf("patch artifacts = %+v, want only run-1 patch artifact", got)
 	}
 }
 

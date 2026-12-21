@@ -151,10 +151,6 @@ func SnapshotDTO(item projectioncontract.WorkspaceSnapshot) (workorchdevents.CLI
 	if err != nil {
 		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
 	}
-	step, err := stepViewDTO(item.Step)
-	if err != nil {
-		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
-	}
 	gap, err := gapBaselineDTO(item.GapBaseline)
 	if err != nil {
 		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
@@ -171,33 +167,20 @@ func SnapshotDTO(item projectioncontract.WorkspaceSnapshot) (workorchdevents.CLI
 	if err != nil {
 		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
 	}
-	patches, err := patchDTOs(item.Patches)
-	if err != nil {
-		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
-	}
-	decompositions, err := taskDecompositionDTOs(item.TaskDecompositions)
-	if err != nil {
-		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
-	}
-	plans, err := taskPlanDTOs(item.TaskPlans)
-	if err != nil {
-		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
-	}
 	coverageSummary, err := workorcheventpayload.FromMap(item.CoverageSummary)
 	if err != nil {
 		return workorchdevents.CLIWorkspaceSnapshotInfo{}, err
 	}
 	return workorchdevents.CLIWorkspaceSnapshotInfo{
 		Workspace: workspace, ViewModel: WorkspaceViewModelDTO(item.ViewModel), Projection: projectioncontract.CloneProjectionStatus(item.Workspace.Projection),
-		Run: cloneRunProjection(item.Run), Step: step, Result: cloneResultInfo(item.Result),
+		Run: cloneRunProjection(item.Run), Result: cloneResultInfo(item.Result),
 		DisplayOutcome: projectioncontract.CloneWorkspaceDisplayOutcome(item.DisplayOutcome), GovernanceDisplay: item.GovernanceDisplay, ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic), TaskProgress: progress, RunHeartbeat: item.RunHeartbeat, ConvergenceStatus: projectioncontract.CloneConvergenceStatus(item.ConvergenceStatus),
 		RunCommand: projectioncontract.CloneRunCommandStatus(item.RunCommand), ContextBundle: contextBundleDTO(item.ContextBundle), CoverageSummary: coverageSummary, GapBaseline: gap, AuthorityDiagnostics: projectioncontract.CloneGapDiagnostics(item.AuthorityDiagnostics),
-		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance), TaskDecompositions: decompositions, TaskPlans: plans, ExecutionSections: projectioncontract.CloneExecutionSections(item.ExecutionSections),
-		Goals: workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
+		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance),
+		Goals:      workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
 		Results: projectioncontract.CloneResults(item.Results), Artifacts: artifacts, ArtifactContinuations: continuations,
-		Patches: patches, MemoryRecallTraces: memoryRecallTraceDTOs(item.MemoryRecallTraces), WebSources: projectioncontract.CloneWebSourceTraces(item.WebSources),
-		LLMContextBudgets: projectioncontract.CloneLLMContextBudgetTraces(item.LLMContextBudgets), LLMContextBudgetSummary: item.LLMContextBudgetSummary,
-		LLMUsageTraces: projectioncontract.CloneLLMUsageTraces(item.LLMUsageTraces), LLMUsageSummary: projectioncontract.CloneLLMUsageSummary(item.LLMUsageSummary),
+		MemoryRecallTraces: memoryRecallTraceDTOs(item.MemoryRecallTraces),
+		LLMUsageTraces:     projectioncontract.CloneLLMUsageTraces(item.LLMUsageTraces), LLMUsageSummary: projectioncontract.CloneLLMUsageSummary(item.LLMUsageSummary),
 		EventRecords: projectioncontract.CloneEventRecords(item.EventRecords), Decisions: projectioncontract.CloneDecisions(item.Decisions), Approvals: projectioncontract.CloneApprovals(item.Approvals),
 	}, nil
 }
@@ -213,14 +196,13 @@ func SnapshotPort(item workorchdevents.CLIWorkspaceSnapshotInfo) (projectioncont
 	}
 	workspace.Projection = projectioncontract.CloneProjectionStatus(item.Projection)
 	return projectioncontract.CloneWorkspaceSnapshot(projectioncontract.WorkspaceSnapshot{
-		Workspace: workspace, ViewModel: view, Run: cloneRunProjection(item.Run), Step: stepViewProjection(item.Step), Result: cloneResultInfo(item.Result), DisplayOutcome: projectioncontract.CloneWorkspaceDisplayOutcome(item.DisplayOutcome), GovernanceDisplay: item.GovernanceDisplay, ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic), TaskProgress: taskProgressProjection(item.TaskProgress), RunHeartbeat: item.RunHeartbeat,
+		Workspace: workspace, ViewModel: view, Run: cloneRunProjection(item.Run), Result: cloneResultInfo(item.Result), DisplayOutcome: projectioncontract.CloneWorkspaceDisplayOutcome(item.DisplayOutcome), GovernanceDisplay: item.GovernanceDisplay, ConsistencyDiagnostic: projectioncontract.CloneConsistencyDiagnostic(item.ConsistencyDiagnostic), TaskProgress: taskProgressProjection(item.TaskProgress), RunHeartbeat: item.RunHeartbeat,
 		ConvergenceStatus: projectioncontract.CloneConvergenceStatus(item.ConvergenceStatus), RunCommand: projectioncontract.CloneRunCommandStatus(item.RunCommand), ContextBundle: contextBundlePort(item.ContextBundle), CoverageSummary: item.CoverageSummary.Map(), GapBaseline: gapBaselineProjection(item.GapBaseline), AuthorityDiagnostics: projectioncontract.CloneGapDiagnostics(item.AuthorityDiagnostics),
-		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance), TaskDecompositions: taskDecompositionProjections(item.TaskDecompositions), TaskPlans: taskPlanProjections(item.TaskPlans), ExecutionSections: projectioncontract.CloneExecutionSections(item.ExecutionSections),
-		Goals: workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
+		Acceptance: projectioncontract.CloneAcceptanceProjection(item.Acceptance),
+		Goals:      workorchdefinitioncontract.CloneGoals(item.Goals), DoDs: workorchdefinitioncontract.CloneDoDs(item.DoDs), Runs: projectioncontract.CloneRuns(item.Runs),
 		Results: projectioncontract.CloneResults(item.Results), Artifacts: artifactProjections(item.Artifacts), ArtifactContinuations: artifactContinuationProjections(item.ArtifactContinuations),
-		Patches: patchProjections(item.Patches), MemoryRecallTraces: memoryRecallTraceProjections(item.MemoryRecallTraces), WebSources: projectioncontract.CloneWebSourceTraces(item.WebSources),
-		LLMContextBudgets: projectioncontract.CloneLLMContextBudgetTraces(item.LLMContextBudgets), LLMContextBudgetSummary: item.LLMContextBudgetSummary,
-		LLMUsageTraces: projectioncontract.CloneLLMUsageTraces(item.LLMUsageTraces), LLMUsageSummary: projectioncontract.CloneLLMUsageSummary(item.LLMUsageSummary),
+		MemoryRecallTraces: memoryRecallTraceProjections(item.MemoryRecallTraces),
+		LLMUsageTraces:     projectioncontract.CloneLLMUsageTraces(item.LLMUsageTraces), LLMUsageSummary: projectioncontract.CloneLLMUsageSummary(item.LLMUsageSummary),
 		EventRecords: projectioncontract.CloneEventRecords(item.EventRecords), Decisions: projectioncontract.CloneDecisions(item.Decisions), Approvals: projectioncontract.CloneApprovals(item.Approvals),
 	}), nil
 }

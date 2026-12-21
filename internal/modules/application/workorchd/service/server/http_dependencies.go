@@ -46,7 +46,6 @@ type ReadArtifactContentFunc func(context.Context, string, string, string) (cont
 type ReadRuntimeRawContentFunc func(context.Context, string, string, string) (content.RuntimeRawContent, error)
 type ReadRunTaskProgressFunc func(context.Context, string, string, string) (projectioncontract.TaskProgress, error)
 type ReadRunContextBundleFunc func(context.Context, string, string, string) (projectioncontract.ContextBundle, error)
-type ReadRunTaskDecompositionsFunc func(context.Context, string, string, string) ([]projectioncontract.TaskDecomposition, error)
 type ListMemoryRecallTracesFunc func(context.Context, string, string, projectioncontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error)
 type ListEventRecordsFunc func(context.Context, string, string, projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error)
 type ListRunInstancesFunc func(context.Context, string, string, string) ([]appmodelcore.Run, error)

@@ -20,24 +20,13 @@ func stepProgressState(snapshot readmodelcore.RunSnapshotState) string {
 	if snapshot.Run.State == string(common.RunStateCompleted) {
 		return "completed"
 	}
-	if len(snapshot.Steps) == 0 {
-		if snapshot.TaskProgress.Runtime != nil {
-			summary := snapshot.TaskProgress.Runtime
-			if summary.CompletedDispatchCount > 0 || summary.AcceptedEvidenceCount > 0 || summary.CandidateAttemptCount > 0 || summary.ActiveDispatchID != "" {
-				return "running"
-			}
-		}
-		return "pending"
-	}
-	for _, item := range snapshot.Steps {
-		if item.State == "failed" {
-			return "failed"
+	if snapshot.TaskProgress.Runtime != nil {
+		summary := snapshot.TaskProgress.Runtime
+		if summary.CompletedDispatchCount > 0 || summary.AcceptedEvidenceCount > 0 || summary.CandidateAttemptCount > 0 || summary.ActiveDispatchID != "" {
+			return "running"
 		}
 	}
-	if mapRunProgress(snapshot).StepCompleted == len(snapshot.Steps) && len(snapshot.Steps) > 0 {
-		return "completed"
-	}
-	return "running"
+	return "pending"
 }
 
 // source: progress_validation_state.go
@@ -46,16 +35,8 @@ func validationProgressState(snapshot readmodelcore.RunSnapshotState) string {
 	if hasAcceptedRunResult(snapshot) && snapshot.Run.State == string(common.RunStateCompleted) {
 		return "completed"
 	}
-	if len(snapshot.ValidationResults) == 0 {
-		if snapshot.Run.State == string(common.RunStateActive) {
-			return "running"
-		}
-		return "pending"
+	if snapshot.Run.State == string(common.RunStateActive) {
+		return "running"
 	}
-	for _, item := range snapshot.ValidationResults {
-		if item.State == "failed" {
-			return "failed"
-		}
-	}
-	return "completed"
+	return "pending"
 }

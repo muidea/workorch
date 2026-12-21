@@ -33,14 +33,6 @@ func RunContextBundle(ctx context.Context, readers RunSnapshotReaders, runID com
 	return readmodelprojection.ContextProjection().RunBundle(snapshot), nil
 }
 
-func RunTaskDecompositions(ctx context.Context, readers RunSnapshotReaders, runID common.RunID) ([]projectioncontract.TaskDecomposition, error) {
-	snapshot, err := RunSnapshot(ctx, readers, runID)
-	if err != nil {
-		return nil, err
-	}
-	return readmodelprojection.RunProjection().TaskDecompositions(snapshot), nil
-}
-
 func RunStatusFromSnapshot(snapshot readmodelcore.RunSnapshotState) projectioncontract.RunStatus {
 	return readmodelprojection.RunProjection().Status(snapshot)
 }

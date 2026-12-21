@@ -45,19 +45,18 @@ type definitionOperations struct {
 }
 
 type runOperations struct {
-	readRun                   ReadRunInstanceFunc
-	readRunSnapshot           ReadRunSnapshotFunc
-	listRunResults            ListRunResultsFunc
-	listRunArtifacts          ListRunArtifactsFunc
-	readRunStatus             ReadRunStatusFunc
-	readRunObservability      ReadRunObservabilityFunc
-	readArtifactContent       ReadArtifactContentFunc
-	readRuntimeRawContent     ReadRuntimeRawContentFunc
-	readRunTaskProgress       ReadRunTaskProgressFunc
-	readRunContextBundle      ReadRunContextBundleFunc
-	readRunTaskDecompositions ReadRunTaskDecompositionsFunc
-	listEventRecords          ListEventRecordsFunc
-	listRuns                  ListRunInstancesFunc
+	readRun               ReadRunInstanceFunc
+	readRunSnapshot       ReadRunSnapshotFunc
+	listRunResults        ListRunResultsFunc
+	listRunArtifacts      ListRunArtifactsFunc
+	readRunStatus         ReadRunStatusFunc
+	readRunObservability  ReadRunObservabilityFunc
+	readArtifactContent   ReadArtifactContentFunc
+	readRuntimeRawContent ReadRuntimeRawContentFunc
+	readRunTaskProgress   ReadRunTaskProgressFunc
+	readRunContextBundle  ReadRunContextBundleFunc
+	listEventRecords      ListEventRecordsFunc
+	listRuns              ListRunInstancesFunc
 }
 
 type governanceOperations struct {

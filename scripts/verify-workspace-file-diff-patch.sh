@@ -36,7 +36,7 @@ run_go_test ./internal/modules/application/workorchd/biz/appservice \
   -run '^TestReadRunSnapshotWithBackendReturnsExecutionEvidence$' \
   -count=1
 run_go_test ./internal/services/workorch/service/cli \
-  -run '^TestPatchesForRunFiltersWorkspaceSnapshotPatches$' \
+  -run '^TestPatchArtifactsForRunFiltersWorkspaceSnapshotArtifacts$' \
   -count=1
 
 echo "workspace file / diff / patch verification passed"

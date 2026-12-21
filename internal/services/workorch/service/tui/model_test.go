@@ -154,21 +154,8 @@ func TestFetchAllUsesWorkspaceListWithoutSnapshot(t *testing.T) {
 	}
 }
 
-func TestLatestLLMContextBudgetPrefersProjectedBudgetTrace(t *testing.T) {
-	got := latestLLMContextBudget([]projectioncontract.LLMContextBudgetTrace{
-		{
-			StepID:               "step-budget",
-			ProviderID:           "provider-budget",
-			Model:                "model-budget",
-			MaxTokens:            8192,
-			EstimatedInputTokens: 4096,
-			ShrinkLevel:          2,
-			IncludedSections:     []string{"p0", "p1"},
-			ProfileMode:          "auto",
-			CapabilitySource:     "provider",
-			PromptCaptured:       true,
-		},
-	}, []projectioncontract.LLMUsageTrace{
+func TestLatestLLMContextBudgetUsesUsageTraceBudget(t *testing.T) {
+	got := latestLLMContextBudget([]projectioncontract.LLMUsageTrace{
 		{
 			ID: "usage-fallback",
 			ContextBudget: workorcheventpayload.New(
@@ -177,12 +164,8 @@ func TestLatestLLMContextBudgetPrefersProjectedBudgetTrace(t *testing.T) {
 			),
 		},
 	})
-	if got["providerId"] != "provider-budget" || got["model"] != "model-budget" || got["maxTokens"] != 8192 {
-		t.Fatalf("context budget = %+v, want projected budget trace", got)
-	}
-	included, ok := got["includedSections"].([]string)
-	if !ok || len(included) != 2 || included[0] != "p0" {
-		t.Fatalf("includedSections = %+v, want projected sections", got["includedSections"])
+	if got["providerId"] != "provider-usage" || got["maxTokens"] != int64(1024) {
+		t.Fatalf("context budget = %+v, want usage trace budget", got)
 	}
 }
 
@@ -477,7 +460,6 @@ func TestModelWorkspaceContextPartialUpdateDoesNotClearExistingDisplay(t *testin
 	m.currentTask = "existing goal"
 	m.transcript = []transcriptItem{{Kind: "Goal", Text: "existing goal"}}
 	m.dodItems = []string{"existing dod"}
-	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "old.txt", State: "applied"}}
 	m.llmUsage = projectioncontract.LLMUsageSummary{EntryTotal: 2, TotalTokens: 100}
 	m.activeRunID = "run-1"
 
@@ -499,8 +481,8 @@ func TestModelWorkspaceContextPartialUpdateDoesNotClearExistingDisplay(t *testin
 	if m.currentTask != "existing goal" || len(m.dodItems) != 1 || m.dodItems[0] != "existing dod" {
 		t.Fatalf("definitions were cleared: task=%q dod=%v", m.currentTask, m.dodItems)
 	}
-	if len(m.patches) != 1 || m.llmUsage.EntryTotal != 2 {
-		t.Fatalf("display state was cleared: patches=%v llm=%+v", m.patches, m.llmUsage)
+	if m.llmUsage.EntryTotal != 2 {
+		t.Fatalf("display state was cleared: llm=%+v", m.llmUsage)
 	}
 }
 
@@ -1245,7 +1227,6 @@ func TestModelInspectCommandsRenderCurrentState(t *testing.T) {
 			Summary: "Working: shell/command go test ./...",
 		}},
 	}
-	m.patches = []projectioncontract.Patch{{ID: "patch-1", TargetRef: "main.go", State: "applied"}}
 	m.artifacts = []string{"result.md"}
 
 	for _, tc := range []struct {
@@ -3286,7 +3267,6 @@ func TestModelWorkspaceContextHydratesFreshSnapshot(t *testing.T) {
 			Runs:           []projectioncontract.Run{{ID: "run-b", WorkspaceID: "ws-b", GoalID: "goal-b", State: string(common.RunStateCompleted)}},
 			Results:        []projectioncontract.Result{{ID: "result-b", RunID: "run-b", Summary: "fresh result", ArtifactRefs: []string{"result-artifact"}}},
 			Artifacts:      []projectioncontract.Artifact{{ID: "artifact-b", RunID: "run-b", Name: "artifact name"}},
-			Patches:        []projectioncontract.Patch{{ID: "patch-b", RunID: "run-b", TargetRef: "main.go", State: "applied", AddedLines: 3, DeletedLines: 1, ApprovalID: "approval-b"}},
 		},
 		ActiveRun: &projectioncontract.Run{ID: "run-b", WorkspaceID: "ws-b", GoalID: "goal-b", State: string(common.RunStateCompleted)},
 		Goal:      &workorchdefinitioncontract.Goal{ID: "goal-b", Text: "fresh goal"},
@@ -3306,13 +3286,10 @@ func TestModelWorkspaceContextHydratesFreshSnapshot(t *testing.T) {
 			t.Fatalf("artifacts = %+v, missing %q", m.artifacts, want)
 		}
 	}
-	if len(m.patches) != 1 || m.patches[0].ID != "patch-b" {
-		t.Fatalf("patches = %+v, want hydrated patch", m.patches)
-	}
 	m.width = 100
 	m.height = 24
 	view := stripANSI(m.View())
-	if strings.Contains(view, "old task") || strings.Contains(view, "old result") || !strings.Contains(view, "fresh result") || !strings.Contains(view, "fresh goal") || !strings.Contains(view, "main.go") {
+	if strings.Contains(view, "old task") || strings.Contains(view, "old result") || !strings.Contains(view, "fresh result") || !strings.Contains(view, "fresh goal") {
 		t.Fatalf("view not fully refreshed:\n%s", view)
 	}
 }
@@ -3782,29 +3759,6 @@ func TestModelWorkspaceContextRendersBusinessSectionsFromSnapshot(t *testing.T) 
 			TaskProgress: projectioncontract.TaskProgress{
 				State: "running",
 			},
-			TaskDecompositions: []projectioncontract.TaskDecomposition{
-				{
-					ID:            "td-1",
-					RunID:         "run-1",
-					State:         "running",
-					Summary:       "分解代码任务并执行验证",
-					NodeTotal:     3,
-					NodeCompleted: 1,
-					NodeRunning:   1,
-				},
-			},
-			TaskPlans: []projectioncontract.TaskPlan{
-				{
-					ID:                "plan-1",
-					RunID:             "run-1",
-					State:             "blocked_on_decision",
-					SourceOutputState: "retrying",
-					Summary:           "按计划推进当前收敛项",
-					NodeTotal:         3,
-					NodeCompleted:     1,
-					NodeRunning:       1,
-				},
-			},
 			MemoryRecallTraces: []projectioncontract.MemoryRecallTrace{
 				{
 					ID:                 "mr-1",
@@ -3848,8 +3802,6 @@ func TestModelWorkspaceContextRendersBusinessSectionsFromSnapshot(t *testing.T) 
 		"Goal: 完成服务配置修复",
 		"DoD",
 		"变更最小化",
-		"Task Plans",
-		"按计划推进当前收敛项",
 		"Memory Recall",
 		"vector/execution: selected",
 		"LLM 用量（查询窗口）",
@@ -5448,18 +5400,6 @@ func TestModelResultArtifactsHiddenWhenResultContainsArtifactIndex(t *testing.T)
 	view := stripANSI(m.View())
 	if strings.Contains(view, "Artifacts") {
 		t.Fatalf("duplicate Artifacts section should be hidden when result has artifact index:\n%s", view)
-	}
-}
-
-func TestModelResultWebSources(t *testing.T) {
-	m := NewAppModel(newFake(t), "ws-1", "")
-	m.result = "完成"
-	m.sources = []string{"fetch: Go Downloads - https://go.dev/dl/ (run-1/step-fetch)"}
-	m.width = 100
-	m.height = 20
-	view := stripANSI(m.View())
-	if !strings.Contains(view, "Sources") || !strings.Contains(view, "https://go.dev/dl/") || strings.Contains(view, "Download Go snippet") {
-		t.Fatalf("source context missing or too verbose:\n%s", view)
 	}
 }
 

@@ -1,9 +1,5 @@
 package readmodelports
 
-import (
-	eventstreamevents "github.com/muidea/workorch/internal/modules/blocks/eventstream/pkg/events"
-)
-
 type OwnerReaders struct {
 	Workspaces            WorkspaceReader
 	Goals                 GoalReader
@@ -21,7 +17,7 @@ type OwnerReaders struct {
 	Approvals             ApprovalReader
 }
 
-func (r OwnerReaders) RunSnapshotReaders(published []eventstreamevents.EventRecordData) RunSnapshotReaders {
+func (r OwnerReaders) RunSnapshotReaders() RunSnapshotReaders {
 	return RunSnapshotReaders{
 		Workspaces:            r.Workspaces,
 		Runs:                  r.Runs,
@@ -35,11 +31,10 @@ func (r OwnerReaders) RunSnapshotReaders(published []eventstreamevents.EventReco
 		Approvals:             r.Approvals,
 		AutoGovernanceTraces:  r.AutoGovernanceTraces,
 		MCPCapabilities:       r.MCPCapabilities,
-		Published:             published,
 	}
 }
 
-func (r OwnerReaders) WorkspaceSnapshotReaders(published []eventstreamevents.EventRecordData) WorkspaceSnapshotReaders {
+func (r OwnerReaders) WorkspaceSnapshotReaders() WorkspaceSnapshotReaders {
 	return WorkspaceSnapshotReaders{
 		Workspaces:            r.Workspaces,
 		Goals:                 r.Goals,
@@ -53,7 +48,7 @@ func (r OwnerReaders) WorkspaceSnapshotReaders(published []eventstreamevents.Eve
 		Resolutions:           r.Resolutions,
 		Approvals:             r.Approvals,
 		AutoGovernanceTraces:  r.AutoGovernanceTraces,
-		RunSnapshotReaders:    r.RunSnapshotReaders(published),
+		RunSnapshotReaders:    r.RunSnapshotReaders(),
 	}
 }
 

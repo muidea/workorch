@@ -3395,10 +3395,10 @@ duplicate_owner_dto_matches="$({
 	grep -Hn -E '^type (RunLineage|RuntimeActivationStatus) struct' \
 		internal/pkg/workorchclient/*.go \
 		internal/modules/application/workorchd/biz/appservice/appmodelcore/*.go || true
-	grep -Hn -E '^type (LLMContextBudgetTrace|LLMContextBudgetSection|LLMContextBudgetSummary|LLMUsageTrace|LLMUsageSummary|LLMUsageProviderModelBreakdown) struct' \
+	grep -Hn -E '^type (LLMUsageTrace|LLMUsageSummary|LLMUsageProviderModelBreakdown) struct' \
 		internal/pkg/workorchclient/*.go \
 		internal/modules/application/workorchd/biz/appservice/readmodelcore/*.go || true
-	grep -Hn -E '^type (ToolCall|Patch|ValidationResult|Artifact|ArtifactContinuation|RuntimeCheckpoint) struct' \
+	grep -Hn -E '^type (Artifact|ArtifactContinuation) struct' \
 		internal/pkg/workorchclient/*.go \
 		internal/modules/application/workorchd/biz/appservice/readmodelcore/*.go || true
 	grep -Hn -E '^type (AcceptanceSlice|CoverageFocus|AcceptanceSummary|ConvergenceBudget|RuntimeRepairDirective|RuntimeRepairClosure|RuntimeOperationStatus|RuntimeCapabilityState|RuntimeGovernanceState|RuntimeSemanticPlanning|RuntimeSemanticPlanningItem|RuntimeSemanticFeasibilityGap|RuntimeSemanticDiagnostic) struct' \
@@ -3427,7 +3427,7 @@ duplicate_owner_dto_matches="$({
 	grep -Hn -E '^type (ProviderCatalogSummary|ProviderModelDescriptorView) struct' \
 		internal/pkg/workorchclient/*.go \
 		internal/modules/application/workorchd/biz/appservice/configcore/*.go || true
-	grep -Hn -E '^type (Decision|Approval|AutoGovernanceSummary|RepairLoop|TaskProgress|ProgressItem|ProgressBlocker|RunOutcome|WorkspaceOutcome|Result|ResultSummary|MemoryRecallTrace|MemoryRecallSelectionScore|TaskDecomposition|TaskDecompositionNode|TaskPlan) struct' \
+	grep -Hn -E '^type (Decision|Approval|AutoGovernanceSummary|RepairLoop|TaskProgress|ProgressItem|ProgressBlocker|RunOutcome|WorkspaceOutcome|Result|ResultSummary|MemoryRecallTrace|MemoryRecallSelectionScore) struct' \
 		internal/pkg/workorchclient/*.go \
 		internal/modules/application/workorchd/biz/appservice/appmodelcore/*.go \
 		internal/modules/application/workorchd/biz/appservice/governancecore/*.go \
@@ -3606,7 +3606,7 @@ EOF
 	exit 1
 fi
 
-management_port_mirrors="$(grep -RIn -E '^type (GoalInfo|DoDInfo|SoulInfo|SkillInfo|MCPServerInfo|MCPCapabilityInfo|MemoryItemInfo|TemplateInfo|DecisionInfo|ApprovalInfo|ResultInfo|ArtifactInfo|ArtifactContinuationInfo|PatchInfo|MemoryRecallTraceInfo|WebSourceTraceInfo|LLMContextBudgetTraceInfo|LLMUsageTraceInfo|LLMUsageSummaryInfo|EventRecordInfo|RecoveryPlanInfo|AssessmentOutcomeInfo|RuntimeProgressInfo|RuntimePrerequisiteRefreshInvalidationInfo|WorkspaceOutcomeInfo|RunHeartbeatInfo|RunCommandStatusInfo|WorkspaceActivityItemInfo|WorkspaceActivityFeedInfo|ConvergenceStatusInfo|TaskDecompositionNodeInfo|TaskDecompositionInfo|TaskPlanInfo|TaskProgressInfo|RepairLoopInfo|AcceptanceProjectionInfo|RuntimeSemanticPlanningInfo|RuntimeSemanticPlanningItemInfo|RuntimeSemanticFeasibilityGapInfo|RuntimeRepairDirectiveInfo|GapBaselineInfo|GapTodoItemInfo|GapDiagnosticInfo|StepViewInfo|RunStatusInfo|WorkspaceViewModelInfo|WorkspaceInfo|RunInfo) struct' internal/pkg/workorchport --include='*.go' || true)"
+management_port_mirrors="$(grep -RIn -E '^type (GoalInfo|DoDInfo|SoulInfo|SkillInfo|MCPServerInfo|MCPCapabilityInfo|MemoryItemInfo|TemplateInfo|DecisionInfo|ApprovalInfo|ResultInfo|ArtifactInfo|ArtifactContinuationInfo|MemoryRecallTraceInfo|LLMUsageTraceInfo|LLMUsageSummaryInfo|EventRecordInfo|RecoveryPlanInfo|AssessmentOutcomeInfo|RuntimeProgressInfo|RuntimePrerequisiteRefreshInvalidationInfo|WorkspaceOutcomeInfo|RunHeartbeatInfo|RunCommandStatusInfo|WorkspaceActivityItemInfo|WorkspaceActivityFeedInfo|ConvergenceStatusInfo|TaskProgressInfo|RepairLoopInfo|AcceptanceProjectionInfo|RuntimeSemanticPlanningInfo|RuntimeSemanticPlanningItemInfo|RuntimeSemanticFeasibilityGapInfo|RuntimeRepairDirectiveInfo|GapBaselineInfo|GapTodoItemInfo|GapDiagnosticInfo|RunStatusInfo|WorkspaceViewModelInfo|WorkspaceInfo|RunInfo) struct' internal/pkg/workorchport --include='*.go' || true)"
 if [[ -n "$management_port_mirrors" ]]; then
 	cat >&2 <<EOF
 boundary contract violation: process ports must reuse canonical management read

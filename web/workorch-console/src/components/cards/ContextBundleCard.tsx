@@ -29,7 +29,6 @@ export const ContextBundleCard = React.memo(function ContextBundleCard({ bundle 
 		  { key: 'recovery', label: '恢复状态', children: bundle.recovery?.mode || '-' },
           { key: 'blockingResource', label: '阻塞资源', children: bundle.recovery?.blockingResource ? `${bundle.recovery.blockingResource.ownerKind}:${bundle.recovery.blockingResource.resourceId}` : '-' },
           { key: 'requiredAction', label: 'Owner 要求', children: bundle.recovery?.blockingResource?.requiredAction || '-' },
-          { key: 'checkpoint', label: '恢复检查点', children: bundle.latestCheckpoint?.id ? <BoundedParagraph text={bundle.latestCheckpoint.id} rows={1} copyText={bundle.latestCheckpoint.id} /> : '-' },
           { key: 'compression', label: '压缩候选', children: `${bundle.compressionCandidates?.length ?? 0} 项` }
         ]}
       />

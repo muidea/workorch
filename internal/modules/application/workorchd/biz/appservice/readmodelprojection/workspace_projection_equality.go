@@ -147,43 +147,6 @@ func artifactEqual(a, b projectioncontract.Artifact) bool {
 		strings.TrimSpace(a.UpdatedAt) == strings.TrimSpace(b.UpdatedAt)
 }
 
-func patchIdentitiesEqual(a, b []projectioncontract.Patch) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !patchEqual(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func patchEqual(a, b projectioncontract.Patch) bool {
-	return strings.TrimSpace(a.ID) == strings.TrimSpace(b.ID) &&
-		strings.TrimSpace(a.WorkspaceID) == strings.TrimSpace(b.WorkspaceID) &&
-		strings.TrimSpace(a.RunID) == strings.TrimSpace(b.RunID) &&
-		strings.TrimSpace(a.StepID) == strings.TrimSpace(b.StepID) &&
-		strings.TrimSpace(a.ToolCallID) == strings.TrimSpace(b.ToolCallID) &&
-		strings.TrimSpace(a.ApprovalID) == strings.TrimSpace(b.ApprovalID) &&
-		strings.TrimSpace(a.RevertApprovalID) == strings.TrimSpace(b.RevertApprovalID) &&
-		strings.TrimSpace(a.PatchType) == strings.TrimSpace(b.PatchType) &&
-		strings.TrimSpace(a.TargetRef) == strings.TrimSpace(b.TargetRef) &&
-		strings.TrimSpace(a.Summary) == strings.TrimSpace(b.Summary) &&
-		strings.TrimSpace(a.State) == strings.TrimSpace(b.State) &&
-		a.AddedLines == b.AddedLines &&
-		a.DeletedLines == b.DeletedLines &&
-		strings.TrimSpace(a.BeforeHash) == strings.TrimSpace(b.BeforeHash) &&
-		strings.TrimSpace(a.AfterHash) == strings.TrimSpace(b.AfterHash) &&
-		stringSliceEqual(a.AffectedFiles, b.AffectedFiles) &&
-		strings.TrimSpace(a.RiskLevel) == strings.TrimSpace(b.RiskLevel) &&
-		stringSliceEqual(a.RiskReasons, b.RiskReasons) &&
-		stableMapSliceFactsEqual(a.Diagnostics, b.Diagnostics) &&
-		strings.TrimSpace(a.CreatedAt) == strings.TrimSpace(b.CreatedAt) &&
-		strings.TrimSpace(a.AppliedAt) == strings.TrimSpace(b.AppliedAt) &&
-		strings.TrimSpace(a.RevertedAt) == strings.TrimSpace(b.RevertedAt)
-}
-
 func memoryRecallIdentitiesEqual(a, b []projectioncontract.MemoryRecallTrace) bool {
 	if len(a) != len(b) {
 		return false

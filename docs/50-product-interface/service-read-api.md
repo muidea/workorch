@@ -36,7 +36,6 @@ detached projection；读取、等待、缓存或 replay 不能修改 owner stat
 | `GET` | `/runs?workspaceId=...`; `/workspaces/:workspaceId/runs` | Run summaries |
 | `GET` | `/workspaces/:workspaceId/runs/:runId` | Run detail |
 | `GET` | `/workspaces/:workspaceId/runs/:runId/{snapshot,status,observability}` | detailed/status/observability views |
-| `GET` | `/workspaces/:workspaceId/runs/:runId/task-decompositions` | bounded diagnostic projection only |
 | `GET` | `/workspaces/:workspaceId/runs/:runId/{artifacts,results}` | evidence/outcome projections |
 | `GET` | `/workspaces/:workspaceId/runs/:runId/{memory-recalls,task-progress,context-bundle}` | recall/progress/context projections |
 

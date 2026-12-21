@@ -124,18 +124,7 @@ func usedRuntimeCapabilities(snapshot readmodelcore.RunSnapshotState, run *runmo
 	selected := runtimeCapabilityIndex(snapshot.SelectedCapabilities)
 	used := map[string]projectioncontract.RuntimeCapability{}
 	order := make([]string, 0)
-	if len(snapshot.ToolCalls) > 0 {
-		for _, toolCall := range snapshot.ToolCalls {
-			identity := runtimeCapabilityIdentity(toolCall)
-			if identity.ID == "" {
-				continue
-			}
-			if _, exists := used[identity.ID]; !exists {
-				order = append(order, identity.ID)
-			}
-			used[identity.ID] = mergeUsedRuntimeCapability(used[identity.ID], identity, catalog, selected, toolCall.ID, toolCall.StepID)
-		}
-	} else if run != nil && run.RuntimeState != nil {
+	if run != nil && run.RuntimeState != nil {
 		for _, dispatch := range run.RuntimeState.CompletedDispatches {
 			if dispatch.State != runtimecontract.RuntimeDispatchStateCommitted {
 				continue

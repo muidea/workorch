@@ -23,8 +23,6 @@ func TestPublicSnapshotsExcludePrivateStateAndDetachCollections(t *testing.T) {
 		},
 		CoverageWorkItems:       []map[string]any{{"id": "cwi-1"}},
 		CoverageWorkItemContext: map[string]any{"scope": "selected"},
-		Steps:                   []projectioncontract.StepView{{ID: "step-1", Input: map[string]any{"target": "one"}}},
-		Patches:                 []projectioncontract.Patch{{ID: "patch-1", AffectedFiles: []string{"one.go"}}},
 	}
 
 	public := publicRunSnapshot(state)
@@ -43,15 +41,9 @@ func TestPublicSnapshotsExcludePrivateStateAndDetachCollections(t *testing.T) {
 	public.Workspace.SoulBindings["execution"] = "changed"
 	public.CoverageWorkItems[0]["id"] = "changed"
 	public.CoverageWorkItemContext["scope"] = "changed"
-	public.Steps[0].ID = "changed"
-	public.Steps[0].Input["target"] = "changed"
-	public.Patches[0].AffectedFiles[0] = "changed.go"
 	if state.Workspace.SoulBindings["execution"] != "soul-1" ||
 		state.CoverageWorkItems[0]["id"] != "cwi-1" ||
-		state.CoverageWorkItemContext["scope"] != "selected" ||
-		state.Steps[0].ID != "step-1" ||
-		state.Steps[0].Input["target"] != "one" ||
-		state.Patches[0].AffectedFiles[0] != "one.go" {
+		state.CoverageWorkItemContext["scope"] != "selected" {
 		t.Fatalf("public projection shares mutable top-level collections with private state: %+v", state)
 	}
 }

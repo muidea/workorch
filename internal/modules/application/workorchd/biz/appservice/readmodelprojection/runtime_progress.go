@@ -2,36 +2,19 @@ package readmodelprojection
 
 import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/readmodelcore"
-	llmcommon "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 func mapRunProgress(snapshot readmodelcore.RunSnapshotState) workorchprojectioncontract.RunProgress {
 	ret := workorchprojectioncontract.RunProgress{
-		State:     snapshot.Run.State,
-		StepTotal: len(snapshot.Steps),
-		Blocked:   snapshot.Run.BlockingTicketID != "" || snapshot.Run.BlockingApprovalID != "",
-		Terminal:  isTerminalRunState(snapshot.Run.State),
-	}
-	if snapshot.Step != nil {
-		ret.CurrentStepID = snapshot.Step.ID
-		ret.CurrentStepKind = llmcommon.CanonicalRuntimeBlockKind(snapshot.Step.Kind)
-		ret.CurrentStepState = snapshot.Step.State
-	}
-	for _, step := range snapshot.Steps {
-		switch step.State {
-		case "executing":
-			ret.StepDispatched++
-		case "succeeded":
-			ret.StepCompleted++
-		case "failed":
-			ret.StepFailed++
-		}
+		State:    snapshot.Run.State,
+		Blocked:  snapshot.Run.BlockingTicketID != "" || snapshot.Run.BlockingApprovalID != "",
+		Terminal: isTerminalRunState(snapshot.Run.State),
 	}
 	// Runtime authority progress is authoritative when step projections are empty.
 	// All counters use dispatch units so stepCompleted never exceeds stepTotal.
-	if ret.StepTotal == 0 && snapshot.TaskProgress.Runtime != nil {
+	if snapshot.TaskProgress.Runtime != nil {
 		summary := snapshot.TaskProgress.Runtime
 		completed := summary.CompletedDispatchCount
 		active := 0
