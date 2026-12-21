@@ -12,7 +12,7 @@ import (
 func TestReadWorkspaceTemplateWithBackendUsesFocusedWorkspacePort(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	created, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	created, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       " template-read ",
 		Name:     " Template Read ",
 		GoalText: "ship it",
@@ -22,7 +22,7 @@ func TestReadWorkspaceTemplateWithBackendUsesFocusedWorkspacePort(t *testing.T) 
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	read, err := ReadWorkspaceTemplateWithBackend(ctx, "file", dataRoot, " template-read ")
+	read, err := ReadWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), " template-read ")
 	if err != nil {
 		t.Fatalf("ReadWorkspaceTemplateWithBackend: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestBuiltinWorkspaceTemplatesUseProgramContentWithoutCatalogWrites(t *testi
 	ctx := context.Background()
 	root := t.TempDir()
 	for attempt := 0; attempt < 2; attempt++ {
-		templates, err := ListWorkspaceTemplatesWithBackend(ctx, "file", root)
+		templates, err := ListWorkspaceTemplatesWithSession(ctx, mustTestRuntimeSession(ctx, "file", root))
 		if err != nil || len(templates) == 0 {
 			t.Fatalf("templates: %d %v", len(templates), err)
 		}
@@ -44,7 +44,7 @@ func TestBuiltinWorkspaceTemplatesUseProgramContentWithoutCatalogWrites(t *testi
 				t.Fatalf("missing read-only provenance for %s", template.ID)
 			}
 		}
-		software, err := ReadWorkspaceTemplateWithBackend(ctx, "file", root, "software-dev")
+		software, err := ReadWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", root), "software-dev")
 		if err != nil || !software.Builtin {
 			t.Fatalf("builtin read: %v", err)
 		}

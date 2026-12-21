@@ -10,7 +10,7 @@ import (
 func TestUpdateMCPServerPreservesEnvWhenEnvOmitted(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateMCPServerWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.MCPServerMutation{
+	if _, err := CreateMCPServerWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.MCPServerMutation{
 		ID:              "mcp-env-preserve",
 		Name:            "env preserve",
 		Transport:       "stdio",
@@ -21,7 +21,7 @@ func TestUpdateMCPServerPreservesEnvWhenEnvOmitted(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateMCPServerWithBackend: %v", err)
 	}
-	if _, err := UpdateMCPServerWithBackend(ctx, "file", dataRoot, "mcp-env-preserve", workorchdefinitioncontract.MCPServerMutation{
+	if _, err := UpdateMCPServerWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "mcp-env-preserve", workorchdefinitioncontract.MCPServerMutation{
 		ID:           "mcp-env-preserve",
 		Name:         "env preserve updated",
 		Transport:    "stdio",
@@ -31,7 +31,7 @@ func TestUpdateMCPServerPreservesEnvWhenEnvOmitted(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateMCPServerWithBackend: %v", err)
 	}
-	session, err := newRuntimeSessionWithBackend(ctx, "file", dataRoot)
+	session, err := newTestBackendSession(ctx, "file", dataRoot)
 	if err != nil {
 		t.Fatalf("newRuntimeSessionWithBackend: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestUpdateMCPServerPreservesEnvWhenEnvOmitted(t *testing.T) {
 func TestUpdateMCPServerAllowsExplicitEmptyEnvClear(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateMCPServerWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.MCPServerMutation{
+	if _, err := CreateMCPServerWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.MCPServerMutation{
 		ID:              "mcp-env-clear",
 		Name:            "env clear",
 		Transport:       "stdio",
@@ -72,7 +72,7 @@ func TestUpdateMCPServerAllowsExplicitEmptyEnvClear(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateMCPServerWithBackend: %v", err)
 	}
-	if _, err := UpdateMCPServerWithBackend(ctx, "file", dataRoot, "mcp-env-clear", workorchdefinitioncontract.MCPServerMutation{
+	if _, err := UpdateMCPServerWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "mcp-env-clear", workorchdefinitioncontract.MCPServerMutation{
 		ID:              "mcp-env-clear",
 		Name:            "env clear updated",
 		Transport:       "stdio",
@@ -83,7 +83,7 @@ func TestUpdateMCPServerAllowsExplicitEmptyEnvClear(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateMCPServerWithBackend: %v", err)
 	}
-	session, err := newRuntimeSessionWithBackend(ctx, "file", dataRoot)
+	session, err := newTestBackendSession(ctx, "file", dataRoot)
 	if err != nil {
 		t.Fatalf("newRuntimeSessionWithBackend: %v", err)
 	}

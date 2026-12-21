@@ -51,33 +51,9 @@ func ReadWorkspaceProjectionSnapshotWithRunSnapshotWithSession(ctx context.Conte
 	})
 }
 
-func ReadWorkspaceProjectionSnapshotWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.WorkspaceSnapshotState, error) {
-		return ReadWorkspaceProjectionSnapshotWithSession(ctx, session, workspaceID)
-	})
-}
-
-func ReadWorkspaceDetailSnapshotWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.WorkspaceSnapshotState, error) {
-		return ReadWorkspaceDetailSnapshotWithSession(ctx, session, workspaceID)
-	})
-}
-
-func ReadWorkspaceSnapshotWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.WorkspaceSnapshotState, error) {
-		return ReadWorkspaceSnapshotWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ReadWorkspaceTaskProgressWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret projectioncontract.TaskProgress, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) (projectioncontract.TaskProgress, error) {
 		return readWorkspaceTaskProgress(ctx, deps, common.WorkspaceID(workspaceID))
-	})
-}
-
-func ReadWorkspaceTaskProgressWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (projectioncontract.TaskProgress, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.TaskProgress, error) {
-		return ReadWorkspaceTaskProgressWithSession(ctx, session, workspaceID)
 	})
 }
 
@@ -87,20 +63,8 @@ func ReadWorkspaceContextBundleWithSession(ctx context.Context, session *runtime
 	})
 }
 
-func ReadWorkspaceContextBundleWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (projectioncontract.ContextBundle, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.ContextBundle, error) {
-		return ReadWorkspaceContextBundleWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ReadWorkspaceTaskDecompositionsWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret []projectioncontract.TaskDecomposition, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.TaskDecomposition, error) {
 		return readWorkspaceTaskDecompositions(ctx, deps, common.WorkspaceID(workspaceID))
-	})
-}
-
-func ReadWorkspaceTaskDecompositionsWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]projectioncontract.TaskDecomposition, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.TaskDecomposition, error) {
-		return ReadWorkspaceTaskDecompositionsWithSession(ctx, session, workspaceID)
 	})
 }

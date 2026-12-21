@@ -24,29 +24,11 @@ func BatchResolveDecisionsWithSession(ctx context.Context, session *runtimecore.
 	})
 }
 
-func ResolveDecisionWithBackend(ctx context.Context, backend string, dataRoot string, ticketID string, cmd appmodelcore.ResolveDecisionCommand) (workorchprojectioncontract.Decision, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Decision, error) {
-		return ResolveDecisionWithSession(ctx, session, ticketID, cmd)
-	})
-}
-
-func BatchResolveDecisionsWithBackend(ctx context.Context, backend string, dataRoot string, cmd appmodelcore.BatchResolveDecisionCommand) ([]workorchprojectioncontract.Decision, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]workorchprojectioncontract.Decision, error) {
-		return BatchResolveDecisionsWithSession(ctx, session, cmd)
-	})
-}
-
 // source: decision_service.go
 
 func ReadDecisionWithSession(ctx context.Context, session *runtimecore.Session, ticketID string) (ret workorchprojectioncontract.Decision, err error) {
 	return withGovernanceSession(ctx, session, func(ctx context.Context, deps governanceSessionDependencies) (workorchprojectioncontract.Decision, error) {
 		return governanceports.DecisionView(ctx, deps.hub, deps.traces, common.TicketID(ticketID), deps.workspaceScope)
-	})
-}
-
-func ReadDecisionWithBackend(ctx context.Context, backend string, dataRoot string, ticketID string) (workorchprojectioncontract.Decision, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Decision, error) {
-		return ReadDecisionWithSession(ctx, session, ticketID)
 	})
 }
 
@@ -56,20 +38,8 @@ func ListDecisionsWithSession(ctx context.Context, session *runtimecore.Session,
 	})
 }
 
-func ListDecisionsWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, runID string) ([]workorchprojectioncontract.Decision, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]workorchprojectioncontract.Decision, error) {
-		return ListDecisionsWithSession(ctx, session, workspaceID, runID)
-	})
-}
-
 func ListDecisionPageWithSession(ctx context.Context, session *runtimecore.Session, query workorchprojectioncontract.RunResourcePageQuery) (ret appmodelcore.DecisionPage, err error) {
 	return withGovernanceSession(ctx, session, func(ctx context.Context, deps governanceSessionDependencies) (appmodelcore.DecisionPage, error) {
 		return governanceports.DecisionPage(ctx, deps.hub, deps.traces, query)
-	})
-}
-
-func ListDecisionPageWithBackend(ctx context.Context, backend string, dataRoot string, query workorchprojectioncontract.RunResourcePageQuery) (appmodelcore.DecisionPage, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.DecisionPage, error) {
-		return ListDecisionPageWithSession(ctx, session, query)
 	})
 }

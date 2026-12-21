@@ -32,7 +32,7 @@ func TestListApprovalsWithBackendReturnsFilteredApprovals(t *testing.T) {
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-list-a", "run-approval-list-a")
 	second := prepareApprovalRun(t, dataRoot, "ws-approval-list-b", "run-approval-list-b")
 
-	items, err := ListApprovalsWithBackend(context.Background(), "file", dataRoot, "", "")
+	items, err := ListApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "", "")
 	if err != nil {
 		t.Fatalf("ListApprovalsWithBackend: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestListApprovalsWithBackendReturnsFilteredApprovals(t *testing.T) {
 		t.Fatalf("approval ids = %q/%q, want %q/%q", items[0].ID, items[1].ID, first.BlockingApprovalID, second.BlockingApprovalID)
 	}
 
-	filteredByRun, err := ListApprovalsWithBackend(context.Background(), "file", dataRoot, "", "run-approval-list-b")
+	filteredByRun, err := ListApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "", "run-approval-list-b")
 	if err != nil {
 		t.Fatalf("ListApprovalsWithBackend filtered by run: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestListApprovalsWithBackendReturnsFilteredApprovals(t *testing.T) {
 		t.Fatalf("filteredByRun = %+v, want approval %s", filteredByRun, second.BlockingApprovalID)
 	}
 
-	filteredByWorkspace, err := ListApprovalsWithBackend(context.Background(), "file", dataRoot, "ws-approval-list-a", "")
+	filteredByWorkspace, err := ListApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "ws-approval-list-a", "")
 	if err != nil {
 		t.Fatalf("ListApprovalsWithBackend filtered by workspace: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("update approval context: %v", err)
 	}
 
-	page, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchprojectioncontract.RunResourcePageQuery{
+	page, err := ListApprovalPageWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workorchprojectioncontract.RunResourcePageQuery{
 		Limit: 1,
 	})
 	if err != nil {
@@ -109,7 +109,7 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("projected approval carries large context: %+v", page.Approvals[0])
 	}
 
-	next, err := ListApprovalPageWithBackend(context.Background(), "file", dataRoot, workorchprojectioncontract.RunResourcePageQuery{
+	next, err := ListApprovalPageWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workorchprojectioncontract.RunResourcePageQuery{
 		CursorAfterID: page.NextCursorAfterID,
 		Limit:         1,
 	})
@@ -120,7 +120,7 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("next page = %+v, want older first approval without more", next)
 	}
 
-	detail, err := ReadApprovalWithBackend(context.Background(), "file", dataRoot, second.BlockingApprovalID)
+	detail, err := ReadApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ReadApprovalWithBackend: %v", err)
 	}
@@ -132,11 +132,11 @@ func TestListApprovalPageWithBackendProjectsAuditPayloads(t *testing.T) {
 func TestReadApprovalWithBackendReturnsRejectedApproval(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-read", "run-approval-read")
-	if _, err := RejectApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID); err != nil {
+	if _, err := RejectApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID); err != nil {
 		t.Fatalf("RejectApprovalWithBackend: %v", err)
 	}
 
-	item, err := ReadApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	item, err := ReadApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ReadApprovalWithBackend: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestApprovalOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-scope-a", "run-approval-scope")
 
-	readSession, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	readSession, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new read session: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestApprovalOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 		t.Fatalf("ReadApprovalWithSession err = %v, want not found", err)
 	}
 
-	approveSession, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	approveSession, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new approve session: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestApprovalOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 		t.Fatalf("ApproveApprovalWithSession err = %v, want not found", err)
 	}
 
-	item, err := ReadApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	item, err := ReadApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ReadApprovalWithBackend: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestReadApprovalWithBackendIncludesAutoGovernanceSummary(t *testing.T) {
 	runID := "run-approval-autogov"
 	started := prepareApprovalRun(t, dataRoot, workspaceID, runID)
 
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestReadApprovalWithBackendIncludesAutoGovernanceSummary(t *testing.T) {
 		t.Fatalf("close session: %v", err)
 	}
 
-	item, err := ReadApprovalWithBackend(ctx, "file", dataRoot, started.BlockingApprovalID)
+	item, err := ReadApprovalWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ReadApprovalWithBackend: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestApproveApprovalWithBackendReturnsApprovedApproval(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-approve", "run-approval-approve")
 
-	item, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	item, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ApproveApprovalWithBackend: %v", err)
 	}
@@ -255,11 +255,11 @@ func TestApproveApprovalWithBackendReturnsApprovedApproval(t *testing.T) {
 func TestApproveApprovalWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-response-loss", "run-approval-response-loss")
-	first, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	first, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("first ApproveApprovalWithBackend: %v", err)
 	}
-	second, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	second, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("response-loss retry ApproveApprovalWithBackend: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestResolveApprovalWithBackendPersistsGovernanceSemanticPayload(t *testing.
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-semantic", "run-approval-semantic")
 
-	item, err := ResolveApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID, appmodelcore.ResolveApprovalCommand{
+	item, err := ResolveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID, appmodelcore.ResolveApprovalCommand{
 		Action: "approve",
 		Payload: mustAppserviceGovernancePayload(t, map[string]any{
 			"rawInput": "同意继续",
@@ -297,7 +297,7 @@ func TestRejectApprovalWithBackendReturnsRejectedApproval(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-reject", "run-approval-reject")
 
-	item, err := RejectApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID)
+	item, err := RejectApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("RejectApprovalWithBackend: %v", err)
 	}
@@ -309,11 +309,11 @@ func TestRejectApprovalWithBackendReturnsRejectedApproval(t *testing.T) {
 func TestRejectApprovalWithBackendReturnsConflictAfterApproved(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-conflict", "run-approval-conflict")
-	if _, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID); err != nil {
+	if _, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID); err != nil {
 		t.Fatalf("ApproveApprovalWithBackend: %v", err)
 	}
 
-	if _, err := RejectApprovalWithBackend(context.Background(), "file", dataRoot, started.BlockingApprovalID); !errors.Is(err, common.ErrConflict) {
+	if _, err := RejectApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingApprovalID); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
 	}
 }
@@ -389,7 +389,7 @@ func TestBatchResolveApprovalsWithBackendApprovesInRequestOrder(t *testing.T) {
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-batch-a", "run-approval-batch-a")
 	second := prepareApprovalRun(t, dataRoot, "ws-approval-batch-b", "run-approval-batch-b")
 
-	items, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	items, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{second.BlockingApprovalID, first.BlockingApprovalID},
 		Action:      "approve",
 	})
@@ -411,7 +411,7 @@ func TestBatchResolveApprovalsWithBackendRejectsInRequestOrder(t *testing.T) {
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-batch-reject-a", "run-approval-batch-reject-a")
 	second := prepareApprovalRun(t, dataRoot, "ws-approval-batch-reject-b", "run-approval-batch-reject-b")
 
-	items, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	items, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{first.BlockingApprovalID, second.BlockingApprovalID},
 		Action:      "reject",
 	})
@@ -432,7 +432,7 @@ func TestBatchResolveApprovalsWithBackendRejectsDuplicateApprovalIDs(t *testing.
 	dataRoot := t.TempDir()
 	started := prepareApprovalRun(t, dataRoot, "ws-approval-batch-dup", "run-approval-batch-dup")
 
-	if _, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	if _, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{started.BlockingApprovalID, started.BlockingApprovalID},
 		Action:      "approve",
 	}); !errors.Is(err, common.ErrInvalidArgument) {
@@ -444,17 +444,17 @@ func TestBatchResolveApprovalsWithBackendRejectsAlreadyResolvedBeforeMutation(t 
 	dataRoot := t.TempDir()
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-batch-conflict-a", "run-approval-batch-conflict-a")
 	second := prepareApprovalRun(t, dataRoot, "ws-approval-batch-conflict-b", "run-approval-batch-conflict-b")
-	if _, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, second.BlockingApprovalID); err != nil {
+	if _, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingApprovalID); err != nil {
 		t.Fatalf("ApproveApprovalWithBackend: %v", err)
 	}
 
-	if _, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	if _, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{first.BlockingApprovalID, second.BlockingApprovalID},
 		Action:      "reject",
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
 	}
-	firstApproval, err := ReadApprovalWithBackend(context.Background(), "file", dataRoot, first.BlockingApprovalID)
+	firstApproval, err := ReadApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), first.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("ReadApprovalWithBackend: %v", err)
 	}
@@ -467,12 +467,12 @@ func TestBatchResolveApprovalsWithBackendAcceptsExactResponseLossDuplicate(t *te
 	dataRoot := t.TempDir()
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-batch-idempotent-a", "run-approval-batch-idempotent-a")
 	second := prepareApprovalRun(t, dataRoot, "ws-approval-batch-idempotent-b", "run-approval-batch-idempotent-b")
-	seeded, err := ApproveApprovalWithBackend(context.Background(), "file", dataRoot, second.BlockingApprovalID)
+	seeded, err := ApproveApprovalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingApprovalID)
 	if err != nil {
 		t.Fatalf("seed approved response-loss candidate: %v", err)
 	}
 
-	items, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	items, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{first.BlockingApprovalID, second.BlockingApprovalID},
 		Action:      "approve",
 	})
@@ -489,7 +489,7 @@ func TestBatchResolveApprovalsWithBackendNormalizesSemanticAction(t *testing.T) 
 	dataRoot := t.TempDir()
 	first := prepareApprovalRun(t, dataRoot, "ws-approval-batch-semantic", "run-approval-batch-semantic")
 
-	items, err := BatchResolveApprovalsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveApprovalCommand{
+	items, err := BatchResolveApprovalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveApprovalCommand{
 		ApprovalIDs: []string{first.BlockingApprovalID},
 		Action:      "同意继续执行",
 	})

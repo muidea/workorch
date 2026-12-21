@@ -44,7 +44,7 @@ func (f *fakeWorkspaceSetupDraftGenerator) GenerateWorkspaceSetupDraft(_ context
 
 func TestGenerateWorkspaceSetupDraftWithSessionUsesTemplateAndNormalizesDoD(t *testing.T) {
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(context.Background(), "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:          "generic-template",
 		Name:        "Generic Template",
 		Description: "Template description",
@@ -53,7 +53,7 @@ func TestGenerateWorkspaceSetupDraftWithSessionUsesTemplateAndNormalizesDoD(t *t
 	}); err != nil {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionWithBackend: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestNormalizeWorkspaceSetupDraftAddsReadableClarificationForEmptyDraft(t *t
 
 func TestGenerateWorkspaceSetupDraftWithSessionPreservesCurrentDraftOnPartialOutput(t *testing.T) {
 	dataRoot := t.TempDir()
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionWithBackend: %v", err)
 	}

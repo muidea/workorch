@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice"
+	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/configcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/pkg/workorchdefinitioncontract"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
@@ -39,6 +40,13 @@ func (s *serverState) configureConfigurationOperations(session *runtimecore.Sess
 		})
 		return ret, err
 	}
+	s.readConfiguration = appservice.ReadServiceConfiguration
+	s.updateServerConfiguration = appservice.UpdateServerConfiguration
+	s.updateRuntimeConfiguration = appservice.UpdateRuntimeConfiguration
+	s.updateLLMConfiguration = func(_ context.Context, cmd configcore.UpdateLLMConfigurationCommand) (workorchprojectioncontract.ServiceConfiguration, error) {
+		return appservice.UpdateLLMConfiguration(cmd)
+	}
+	s.updateWebSearchConfiguration = appservice.UpdateWebSearchConfiguration
 	s.validate = func(ctx context.Context, _, _ string) error {
 		return withBorrowedTestSession(ctx, session, func(session *runtimecore.Session) error {
 			_, err := session.Exports()

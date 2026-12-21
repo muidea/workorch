@@ -14,43 +14,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
-// source: session_factories.go
-
-func NewSessionWithBackend(
-	backend string,
-	dataRoot string,
-	runtimeFactory ManagedRuntimeFactory,
-	bootstrapFactory func() *bootstrap.Runtime,
-) (*Session, error) {
-	bootstrapRuntime, err := BuildBootstrapRuntime(bootstrapFactory)
-	if err != nil {
-		return nil, err
-	}
-	session := NewSession(bootstrapRuntime, runtimeFactory)
-	session.SetRepositoryConfig(backend, dataRoot)
-	return session, nil
-}
-
-// source: session_eventhub_factory.go
-
-func NewSessionWithBackendAndCommandHub(
-	backend string,
-	dataRoot string,
-	commandHub magicevent.Hub,
-	runtimeFactory ManagedRuntimeFactory,
-	bootstrapFactory func(magicevent.Hub) *bootstrap.Runtime,
-) (*Session, error) {
-	bootstrapRuntime, err := BuildBootstrapRuntime(func() *bootstrap.Runtime {
-		return bootstrapFactory(commandHub)
-	})
-	if err != nil {
-		return nil, err
-	}
-	session := NewSession(bootstrapRuntime, runtimeFactory)
-	session.SetRepositoryConfig(backend, dataRoot)
-	return session, nil
-}
-
 // source: session_bootstrap.go
 
 func BuildBootstrapRuntime(factory func() *bootstrap.Runtime) (runtime *bootstrap.Runtime, err error) {

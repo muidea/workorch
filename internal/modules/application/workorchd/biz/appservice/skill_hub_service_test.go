@@ -65,7 +65,7 @@ func TestListSkillsWithBackendIncludesSkillHubGlobalSkills(t *testing.T) {
 		},
 	})
 
-	if _, err := CreateSkillWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.SkillMutation{
+	if _, err := CreateSkillWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.SkillMutation{
 		ID:          "skill-repository",
 		Name:        "Repository workorchmanagementcontract.Skill",
 		Version:     "0.1.0",
@@ -74,7 +74,7 @@ func TestListSkillsWithBackendIncludesSkillHubGlobalSkills(t *testing.T) {
 		t.Fatalf("CreateSkillWithBackend: %v", err)
 	}
 
-	items, err := ListSkillsWithBackend(ctx, "file", dataRoot)
+	items, err := ListSkillsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot))
 	if err != nil {
 		t.Fatalf("ListSkillsWithBackend: %v", err)
 	}
@@ -129,7 +129,7 @@ Use this skill for auto delivery verification.
 		},
 	})
 
-	items, err := ListSkillsWithBackend(ctx, "file", dataRoot)
+	items, err := ListSkillsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot))
 	if err != nil {
 		t.Fatalf("ListSkillsWithBackend: %v", err)
 	}
@@ -174,11 +174,11 @@ func TestListSkillsWithBackendIncludesWorkspaceSkillHubSkills(t *testing.T) {
 		},
 	})
 
-	workspace, err := CreateWorkspaceWithBackend(ctx, "file", dataRoot, "appmodelcore.Workspace SkillHub", "workspace skillhub test", deliverableDirectory)
+	workspace, err := CreateWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "appmodelcore.Workspace SkillHub", "workspace skillhub test", deliverableDirectory)
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	items, err := ListSkillsWithBackend(ctx, "file", dataRoot, contextregistrycore.SkillQuery{WorkspaceID: workspace.ID})
+	items, err := ListSkillsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), contextregistrycore.SkillQuery{WorkspaceID: workspace.ID})
 	if err != nil {
 		t.Fatalf("ListSkillsWithBackend: %v", err)
 	}
@@ -213,11 +213,11 @@ func TestSelectedSkillsCanResolveSkillHubReferences(t *testing.T) {
 			}`, deliverableDirectory, filepath.Join(skillDir, "SKILL.md"))),
 		},
 	})
-	workspace, err := CreateWorkspaceWithBackend(ctx, "file", dataRoot, "Runtime appmodelcore.Workspace", "runtime workspace skill", deliverableDirectory)
+	workspace, err := CreateWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "Runtime appmodelcore.Workspace", "runtime workspace skill", deliverableDirectory)
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	session, err := newRuntimeSessionWithBackend(ctx, "file", dataRoot)
+	session, err := newTestBackendSession(ctx, "file", dataRoot)
 	if err != nil {
 		t.Fatalf("newRuntimeSessionWithBackend: %v", err)
 	}

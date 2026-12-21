@@ -16,19 +16,19 @@ func TestUpdateGoalWithBackendUpdatesPersistedGoal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	goal, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "initial goal")
+	goal, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "initial goal")
 	if err != nil {
 		t.Fatalf("DefineGoalWithBackend: %v", err)
 	}
 
-	updated, err := UpdateGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, goal.ID, "updated goal")
+	updated, err := UpdateGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, goal.ID, "updated goal")
 	if err != nil {
 		t.Fatalf("UpdateGoalWithBackend: %v", err)
 	}
 	if updated.ID != goal.ID || updated.WorkspaceID != workspace.ID || updated.Text != "- updated goal" {
 		t.Fatalf("updated goal = %+v, want updated goal in same workspace", updated)
 	}
-	read, err := ReadGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, goal.ID)
+	read, err := ReadGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, goal.ID)
 	if err != nil {
 		t.Fatalf("ReadGoalWithBackend: %v", err)
 	}
@@ -43,11 +43,11 @@ func TestDefineGoalWithBackendMergesWorkspaceGoalAndRemovesOlderDefinitions(t *t
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	first, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "initial goal")
+	first, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "initial goal")
 	if err != nil {
 		t.Fatalf("first DefineGoalWithBackend: %v", err)
 	}
-	second, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "added goal")
+	second, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "added goal")
 	if err != nil {
 		t.Fatalf("second DefineGoalWithBackend: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestDefineGoalWithBackendMergesWorkspaceGoalAndRemovesOlderDefinitions(t *t
 	if second.Text != "- initial goal\n- added goal" {
 		t.Fatalf("merged goal text = %q, want initial plus structured added goal", second.Text)
 	}
-	list, err := ListGoalsWithBackend(context.Background(), "file", dataRoot, workspace.ID)
+	list, err := ListGoalsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID)
 	if err != nil {
 		t.Fatalf("ListGoalsWithBackend: %v", err)
 	}
@@ -72,11 +72,11 @@ func TestDefineGoalWithBackendFormatsAddedGoalAsIndependentItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	first, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "### Existing\n- keep current behavior")
+	first, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "### Existing\n- keep current behavior")
 	if err != nil {
 		t.Fatalf("first DefineGoalWithBackend: %v", err)
 	}
-	second, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "preserve each new requirement as an independent coverage target")
+	second, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "preserve each new requirement as an independent coverage target")
 	if err != nil {
 		t.Fatalf("second DefineGoalWithBackend: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestDefineGoalWithBackendFormatsPlainGoalText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	goal, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "first target；second target\nthird target")
+	goal, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "first target；second target\nthird target")
 	if err != nil {
 		t.Fatalf("DefineGoalWithBackend: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestDefineGoalWithBackendPreservesStructuredMarkdownGoalText(t *testing.T) 
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	goal, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "### Goals  \n\n- first target  \n\n\n- second target")
+	goal, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "### Goals  \n\n- first target  \n\n\n- second target")
 	if err != nil {
 		t.Fatalf("DefineGoalWithBackend: %v", err)
 	}
@@ -129,11 +129,11 @@ func TestDefineGoalWithBackendReopensCompletedWorkspaceAndInvalidatesOldOutcome(
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	goal, err := DefineGoalWithBackend(ctx, "file", dataRoot, workspace.ID, "initial goal")
+	goal, err := DefineGoalWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID, "initial goal")
 	if err != nil {
 		t.Fatalf("DefineGoalWithBackend initial: %v", err)
 	}
-	dod, err := DefineDoDWithBackend(ctx, "file", dataRoot, workspace.ID, []string{"initial dod"})
+	dod, err := DefineDoDWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID, []string{"initial dod"})
 	if err != nil {
 		t.Fatalf("DefineDoDWithBackend initial: %v", err)
 	}
@@ -168,10 +168,10 @@ func TestDefineGoalWithBackendReopensCompletedWorkspaceAndInvalidatesOldOutcome(
 		t.Fatalf("mark workspace completed: %v", err)
 	}
 
-	if _, err := DefineGoalWithBackend(ctx, "file", dataRoot, workspace.ID, "new goal requirement"); err != nil {
+	if _, err := DefineGoalWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID, "new goal requirement"); err != nil {
 		t.Fatalf("DefineGoalWithBackend new: %v", err)
 	}
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(ctx, "file", dataRoot, workspace.ID)
+	snapshot, err := ReadWorkspaceSnapshotWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -184,13 +184,13 @@ func TestDefineGoalWithBackendReopensCompletedWorkspaceAndInvalidatesOldOutcome(
 }
 
 func TestUpdateGoalWithBackendValidatesInput(t *testing.T) {
-	if _, err := UpdateGoalWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "", "updated"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "", "updated"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("empty goal id err = %v, want invalid argument", err)
 	}
-	if _, err := UpdateGoalWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "goal-missing", ""); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "goal-missing", ""); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("empty goal text err = %v, want invalid argument", err)
 	}
-	if _, err := UpdateGoalWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "goal-missing", "updated"); !errors.Is(err, common.ErrNotFound) {
+	if _, err := UpdateGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "goal-missing", "updated"); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing goal err = %v, want not found", err)
 	}
 }
@@ -201,12 +201,12 @@ func TestUpdateDoDWithBackendUpdatesPersistedDoD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	dod, err := DefineDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, []string{"initial dod"})
+	dod, err := DefineDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, []string{"initial dod"})
 	if err != nil {
 		t.Fatalf("DefineDoDWithBackend: %v", err)
 	}
 
-	updated, err := UpdateDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, dod.ID, []string{"updated dod", "second dod"})
+	updated, err := UpdateDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, dod.ID, []string{"updated dod", "second dod"})
 	if err != nil {
 		t.Fatalf("UpdateDoDWithBackend: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestDefineDoDWithBackendNormalizesMarkdownDoD(t *testing.T) {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
 
-	dod, err := DefineDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, []string{`
+	dod, err := DefineDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, []string{`
 ### 3.1 Functional
 - [ ] **Forwarding**: request reaches the configured target
 - [ ] **Traceability**:
@@ -256,11 +256,11 @@ func TestDefineDoDWithBackendMergesWorkspaceDoDAndRemovesOlderDefinitions(t *tes
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	first, err := DefineDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, []string{"initial dod", "shared dod"})
+	first, err := DefineDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, []string{"initial dod", "shared dod"})
 	if err != nil {
 		t.Fatalf("first DefineDoDWithBackend: %v", err)
 	}
-	second, err := DefineDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, []string{"shared dod", "added dod"})
+	second, err := DefineDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, []string{"shared dod", "added dod"})
 	if err != nil {
 		t.Fatalf("second DefineDoDWithBackend: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestDefineDoDWithBackendMergesWorkspaceDoDAndRemovesOlderDefinitions(t *tes
 			t.Fatalf("merged dod items = %#v, want %#v", second.Items, want)
 		}
 	}
-	list, err := ListDoDsWithBackend(context.Background(), "file", dataRoot, workspace.ID)
+	list, err := ListDoDsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID)
 	if err != nil {
 		t.Fatalf("ListDoDsWithBackend: %v", err)
 	}
@@ -286,13 +286,13 @@ func TestDefineDoDWithBackendMergesWorkspaceDoDAndRemovesOlderDefinitions(t *tes
 }
 
 func TestUpdateDoDWithBackendValidatesInput(t *testing.T) {
-	if _, err := UpdateDoDWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "", []string{"updated"}); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "", []string{"updated"}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("empty dod id err = %v, want invalid argument", err)
 	}
-	if _, err := UpdateDoDWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "dod-missing", nil); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := UpdateDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "dod-missing", nil); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("empty dod items err = %v, want invalid argument", err)
 	}
-	if _, err := UpdateDoDWithBackend(context.Background(), "file", t.TempDir(), "ws-update-validation", "dod-missing", []string{"updated"}); !errors.Is(err, common.ErrNotFound) {
+	if _, err := UpdateDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-update-validation", "dod-missing", []string{"updated"}); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("missing dod err = %v, want not found", err)
 	}
 }

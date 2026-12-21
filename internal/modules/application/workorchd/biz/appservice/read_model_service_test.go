@@ -458,7 +458,7 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunResultsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunResultsWithSession first page: %v", err)
 	}
@@ -469,7 +469,7 @@ func TestListRunResultsWithSessionPaginatesProjectedResults(t *testing.T) {
 		t.Fatalf("first result = %+v, want projected metadata without raw assessment detail", first.Results[0])
 	}
 
-	second, err := ListRunResultsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunResultsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunResultsWithSession second page: %v", err)
 	}
@@ -511,7 +511,7 @@ func TestListRunArtifactsWithSessionPaginatesProjectedArtifacts(t *testing.T) {
 		}
 	}
 
-	first, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
+	first, err := ListRunArtifactsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), projectioncontract.RunResourcePageQuery{RunID: runID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunArtifactsWithSession first page: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestListRunArtifactsWithSessionPaginatesProjectedArtifacts(t *testing.T) {
 		t.Fatalf("first artifact = %+v, want projected metadata without raw metadata map", first.Artifacts[0])
 	}
 
-	second, err := ListRunArtifactsWithBackend(ctx, "file", dataRoot, projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
+	second, err := ListRunArtifactsWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), projectioncontract.RunResourcePageQuery{RunID: runID, CursorAfterID: first.NextCursorAfterID, Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRunArtifactsWithSession second page: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestReadRunSnapshotWithBackendReturnsBlockedDecisionReadModel(t *testing.T)
 	runID := "run-decision-snapshot"
 	started := prepareDecisionRun(t, dataRoot, "ws-run-snapshot", runID)
 
-	item, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, runID)
+	item, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), runID)
 	if err != nil {
 		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
 	}
@@ -770,11 +770,11 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 		t.Fatalf("create artifact: %v", err)
 	}
 
-	first, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
+	first, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("first ReadRunSnapshotWithBackend: %v", err)
 	}
-	second, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
+	second, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("second ReadRunSnapshotWithBackend: %v", err)
 	}
@@ -820,7 +820,7 @@ func TestReadRunSnapshotWithBackendReturnsExecutionEvidence(t *testing.T) {
 	if len(first.ResultQuality[0].Issues) != 0 {
 		t.Fatalf("result quality issues = %+v, want no quality issues", first.ResultQuality[0].Issues)
 	}
-	observability, err := ReadRunObservabilityWithBackend(context.Background(), "file", dataRoot, string(runID))
+	observability, err := ReadRunObservabilityWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("ReadRunObservabilityWithBackend: %v", err)
 	}
@@ -1275,7 +1275,7 @@ func TestReadRunStatusWithBackendReturnsBlockedApprovalSummary(t *testing.T) {
 	runID := "run-approval-status"
 	started := prepareApprovalRun(t, dataRoot, "ws-run-status", runID)
 
-	item, err := ReadRunStatusWithBackend(context.Background(), "file", dataRoot, runID)
+	item, err := ReadRunStatusWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), runID)
 	if err != nil {
 		t.Fatalf("ReadRunStatusWithBackend: %v", err)
 	}
@@ -1474,7 +1474,7 @@ func TestReadRunTaskProgressWithBackendReturnsFormalResultProgress(t *testing.T)
 		t.Fatalf("create artifact: %v", err)
 	}
 
-	progress, err := ReadRunTaskProgressWithBackend(context.Background(), "file", dataRoot, string(runID))
+	progress, err := ReadRunTaskProgressWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("ReadRunTaskProgressWithBackend: %v", err)
 	}
@@ -1487,7 +1487,7 @@ func TestReadRunTaskProgressWithBackendReturnsFormalResultProgress(t *testing.T)
 	if progress.Summary != "formal task outcome" {
 		t.Fatalf("summary = %q, want formal task outcome", progress.Summary)
 	}
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
+	snapshot, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
 	}
@@ -1791,7 +1791,7 @@ func TestReadRunSnapshotWithBackendProjectsCompletedRunWithoutResultAsFailedOutc
 		t.Fatalf("create run: %v", err)
 	}
 
-	snapshot, err := ReadRunSnapshotWithBackend(context.Background(), "file", dataRoot, string(runID))
+	snapshot, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(runID))
 	if err != nil {
 		t.Fatalf("ReadRunSnapshotWithBackend: %v", err)
 	}
@@ -1811,7 +1811,7 @@ func TestReadRunTaskProgressWithBackendReturnsDecisionRecovery(t *testing.T) {
 	runID := "run-task-progress-decision"
 	started := prepareDecisionRun(t, dataRoot, "ws-task-progress-decision", runID)
 
-	progress, err := ReadRunTaskProgressWithBackend(context.Background(), "file", dataRoot, runID)
+	progress, err := ReadRunTaskProgressWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), runID)
 	if err != nil {
 		t.Fatalf("ReadRunTaskProgressWithBackend: %v", err)
 	}
@@ -2052,7 +2052,7 @@ func TestReadWorkspaceTaskProgressWithBackendReturnsActiveRunProgress(t *testing
 	runID := "run-task-progress-approval"
 	started := prepareApprovalRun(t, dataRoot, workspaceID, runID)
 
-	progress, err := ReadWorkspaceTaskProgressWithBackend(context.Background(), "file", dataRoot, workspaceID)
+	progress, err := ReadWorkspaceTaskProgressWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspaceID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceTaskProgressWithBackend: %v", err)
 	}
@@ -2216,7 +2216,7 @@ func TestReadWorkspaceSnapshotWithBackendReturnsRelatedRunsAndBlockingItems(t *t
 
 	decisionRunID := "run-decision-workspace-snapshot"
 	decisionRun := prepareDecisionRun(t, dataRoot, workspaceID, decisionRunID)
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, decisionRun.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), decisionRun.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
@@ -2254,7 +2254,7 @@ func TestReadWorkspaceSnapshotWithBackendReturnsRelatedRunsAndBlockingItems(t *t
 		t.Fatalf("update workspace active run: %v", err)
 	}
 
-	item, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, workspaceID)
+	item, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspaceID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -2291,7 +2291,7 @@ func TestReadWorkspaceSnapshotWithBackendReturnsPersistedEventRecords(t *testing
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
 
-	item, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, workspaceID)
+	item, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspaceID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -2354,7 +2354,7 @@ func TestReadWorkspaceSnapshotWithBackendSummarizesRunScopedLLMUsageRecords(t *t
 		t.Fatalf("append run scoped llm usage event: %v", err)
 	}
 
-	item, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	item, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -2408,7 +2408,7 @@ func TestReadWorkspaceSnapshotPreservesWorkspaceOwnerStateAcrossRunStates(t *tes
 			if err := exports.Repositories.Runs.Update(ctx, run); err != nil {
 				t.Fatalf("update run: %v", err)
 			}
-			snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+			snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 			if err != nil {
 				t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 			}
@@ -2715,7 +2715,7 @@ func TestReadWorkspaceSnapshotProjectsAcceptedResultOverStaleTerminalActiveRun(t
 		t.Fatalf("create result: %v", err)
 	}
 
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -2806,7 +2806,7 @@ func TestReadWorkspaceSnapshotProjectsLatestRunFailureOverHistoricalAcceptedResu
 		t.Fatalf("append failed event: %v", err)
 	}
 
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}
@@ -2899,7 +2899,7 @@ func TestReadWorkspaceSnapshotTaskProgressUsesLatestTerminalRejectedResult(t *te
 		t.Fatalf("append stale event: %v", err)
 	}
 
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatalf("ReadWorkspaceSnapshotWithBackend: %v", err)
 	}

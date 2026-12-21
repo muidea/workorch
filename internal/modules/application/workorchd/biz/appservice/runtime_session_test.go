@@ -97,7 +97,7 @@ func TestBackendSessionUsesCommandHubFromContext(t *testing.T) {
 }
 
 func TestRuntimeSessionCloseReleasesManagedAndBootstrapRuntime(t *testing.T) {
-	session, err := NewRuntimeSessionWithBackend("memory", "")
+	session, err := newTestBackendSession(context.Background(), "memory", "")
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestRuntimeSessionCloseReleasesManagedAndBootstrapRuntime(t *testing.T) {
 }
 
 func TestBorrowedRuntimeSessionCloseKeepsBootstrapRuntime(t *testing.T) {
-	owner, err := NewRuntimeSessionWithBackend("memory", "")
+	owner, err := newTestBackendSession(context.Background(), "memory", "")
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestRuntimeSessionExportsReturnsInvalidArgumentWhenBootstrapMissing(t *test
 }
 
 func TestRuntimeSessionExportsReturnsAssembledCapabilities(t *testing.T) {
-	session, err := NewRuntimeSessionWithBackend("memory", "")
+	session, err := newTestBackendSession(context.Background(), "memory", "")
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestRuntimeSessionFromExportsRejectsIncompleteExports(t *testing.T) {
 }
 
 func TestNewRuntimeSessionWithBackendReturnsInvalidArgumentWhenBackendUnsupported(t *testing.T) {
-	session, err := NewRuntimeSessionWithBackend("unsupported", "")
+	session, err := newTestBackendSession(context.Background(), "unsupported", "")
 	if session != nil {
 		t.Fatalf("session = %#v, want nil", session)
 	}
@@ -265,7 +265,7 @@ func TestNewRuntimeSessionWithBackendFileUsesDefaultDataRootWhenUnset(t *testing
 	defaultDataDir := filepath.Join(tempRoot, "workorch-data")
 	t.Setenv("TMPDIR", tempRoot)
 
-	session, err := NewRuntimeSessionWithBackend("file", "")
+	session, err := newTestBackendSession(context.Background(), "file", "")
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}

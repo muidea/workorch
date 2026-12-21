@@ -5382,10 +5382,7 @@ func resolveDecisionForHTTP(t *testing.T, dataRoot string, ticketID string, reje
 	t.Helper()
 
 	ctx := context.Background()
-	session, err := appservice.NewRuntimeSessionWithBackend("file", dataRoot)
-	if err != nil {
-		t.Fatalf("new runtime session: %v", err)
-	}
+	session := newTestServerSession("file", dataRoot)
 	defer func() {
 		if err := session.Close(ctx); err != nil {
 			t.Fatalf("close runtime session: %v", err)
@@ -5445,10 +5442,7 @@ func resolveApprovalForHTTP(t *testing.T, dataRoot string, workspaceID string, r
 	t.Helper()
 
 	ctx := context.Background()
-	session, err := appservice.NewRuntimeSessionWithBackend("file", dataRoot)
-	if err != nil {
-		t.Fatalf("new runtime session: %v", err)
-	}
+	session := newTestServerSession("file", dataRoot)
 	defer func() {
 		if err := session.Close(ctx); err != nil {
 			t.Fatalf("close runtime session: %v", err)

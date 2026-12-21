@@ -47,12 +47,3 @@ func withGovernanceSession[T any](ctx context.Context, session *runtimecore.Sess
 	defer session.CloseOnReturn(ctx, &err)
 	return read(ctx, deps)
 }
-
-func withBackendSession[T any](ctx context.Context, backend string, dataRoot string, read func(context.Context, *runtimecore.Session) (T, error)) (ret T, err error) {
-	session, err := newRuntimeSessionWithBackend(ctx, backend, dataRoot)
-	if err != nil {
-		return ret, err
-	}
-	defer session.CloseOnReturn(ctx, &err)
-	return read(ctx, session)
-}

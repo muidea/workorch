@@ -16,9 +16,11 @@ func CheckGoalDoDQualityWithSession(ctx context.Context, session *runtimecore.Se
 }
 
 func CheckGoalDoDQualityWithBackend(ctx context.Context, backend string, dataRoot string, cmd definitionquality.Command) (definitionquality.Check, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (definitionquality.Check, error) {
-		return CheckGoalDoDQualityWithSession(ctx, session, cmd)
-	})
+	session, err := newTestBackendSession(ctx, backend, dataRoot)
+	if err != nil {
+		return definitionquality.Check{}, err
+	}
+	return CheckGoalDoDQualityWithSession(ctx, session, cmd)
 }
 
 func TestCheckGoalDoDQualityWithBackendFromStoredDefinitionsReady(t *testing.T) {
@@ -27,11 +29,11 @@ func TestCheckGoalDoDQualityWithBackendFromStoredDefinitionsReady(t *testing.T) 
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	goal, err := DefineGoalWithBackend(context.Background(), "file", dataRoot, workspace.ID, "实现 workspace 级别的 Goal/DoD 质量预检接口")
+	goal, err := DefineGoalWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, "实现 workspace 级别的 Goal/DoD 质量预检接口")
 	if err != nil {
 		t.Fatalf("DefineGoalWithBackend: %v", err)
 	}
-	dod, err := DefineDoDWithBackend(context.Background(), "file", dataRoot, workspace.ID, []string{
+	dod, err := DefineDoDWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), workspace.ID, []string{
 		"执行 go test ./... 并记录结果",
 		"输出 unified_diff 和交付物索引 evidenceRefs",
 		"说明已知风险与限制",

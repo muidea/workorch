@@ -15,20 +15,8 @@ func ReadRunSnapshotWithSession(ctx context.Context, session *runtimecore.Sessio
 	})
 }
 
-func ReadRunSnapshotWithBackend(ctx context.Context, backend string, dataRoot string, runID string) (readmodelcore.RunSnapshotState, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.RunSnapshotState, error) {
-		return ReadRunSnapshotWithSession(ctx, session, runID)
-	})
-}
-
 func ReadRunStatusWithSession(ctx context.Context, session *runtimecore.Session, runID string) (ret projectioncontract.RunStatus, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) (projectioncontract.RunStatus, error) {
 		return readRunStatus(ctx, deps, common.RunID(runID))
-	})
-}
-
-func ReadRunStatusWithBackend(ctx context.Context, backend string, dataRoot string, runID string) (projectioncontract.RunStatus, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.RunStatus, error) {
-		return ReadRunStatusWithSession(ctx, session, runID)
 	})
 }

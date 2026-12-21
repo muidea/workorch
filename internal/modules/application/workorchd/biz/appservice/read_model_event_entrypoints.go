@@ -14,20 +14,8 @@ func ListMemoryRecallTracesWithSession(ctx context.Context, session *runtimecore
 	})
 }
 
-func ListMemoryRecallTracesWithBackend(ctx context.Context, backend string, dataRoot string, query projectioncontract.MemoryRecallTraceQuery) ([]projectioncontract.MemoryRecallTrace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.MemoryRecallTrace, error) {
-		return ListMemoryRecallTracesWithSession(ctx, session, query)
-	})
-}
-
 func ListEventRecordsWithSession(ctx context.Context, session *runtimecore.Session, query projectioncontract.EventRecordQuery) (ret []projectioncontract.EventRecord, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.EventRecord, error) {
 		return readmodelports.EventRecords(ctx, deps.eventRecords, query)
-	})
-}
-
-func ListEventRecordsWithBackend(ctx context.Context, backend string, dataRoot string, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.EventRecord, error) {
-		return ListEventRecordsWithSession(ctx, session, query)
 	})
 }

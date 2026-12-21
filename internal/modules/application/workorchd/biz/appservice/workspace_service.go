@@ -128,21 +128,9 @@ func ReadWorkspaceWithSession(ctx context.Context, session *runtimecore.Session,
 	})
 }
 
-func ReadWorkspaceWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (appmodelcore.Workspace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return ReadWorkspaceWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ListWorkspacesWithSession(ctx context.Context, session *runtimecore.Session) (ret []appmodelcore.Workspace, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]appmodelcore.Workspace, error) {
 		return readmodelports.ListProjectedWorkspaces(ctx, deps.workspaces, deps.runs, deps.results, deps.eventRecords)
-	})
-}
-
-func ListWorkspacesWithBackend(ctx context.Context, backend string, dataRoot string) ([]appmodelcore.Workspace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]appmodelcore.Workspace, error) {
-		return ListWorkspacesWithSession(ctx, session)
 	})
 }
 
@@ -166,18 +154,6 @@ func CreateWorkspaceWithTemplateWithSession(ctx context.Context, session *runtim
 	})
 }
 
-func CreateWorkspaceWithBackend(ctx context.Context, backend string, dataRoot string, title string, description string, deliverableDirectory string) (appmodelcore.Workspace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return CreateWorkspaceWithSession(ctx, session, title, description, deliverableDirectory)
-	})
-}
-
-func CreateWorkspaceWithTemplateWithBackend(ctx context.Context, backend string, dataRoot string, cmd workorchdefinitioncontract.WorkspaceCreateRequest) (appmodelcore.Workspace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return CreateWorkspaceWithTemplateWithSession(ctx, session, cmd)
-	})
-}
-
 func DeleteWorkspaceWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, cmd appmodelcore.DeleteWorkspaceCommand) (err error) {
 	_, err = withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (struct{}, error) {
 		return struct{}{}, workspaceports.DeleteWorkspaceView(ctx, hub, workspaceports.DeleteWorkspaceViewRequest{
@@ -188,25 +164,9 @@ func DeleteWorkspaceWithSession(ctx context.Context, session *runtimecore.Sessio
 	return err
 }
 
-func DeleteWorkspaceWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd appmodelcore.DeleteWorkspaceCommand) error {
-	_, err := withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (struct{}, error) {
-		if err := DeleteWorkspaceWithSession(ctx, session, workspaceID, cmd); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, nil
-	})
-	return err
-}
-
 func RefreshWorkspaceTemplateBindingWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret appmodelcore.Workspace, err error) {
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (appmodelcore.Workspace, error) {
 		return workspaceports.RefreshWorkspaceTemplateBinding(ctx, hub, workspaceID)
-	})
-}
-
-func RefreshWorkspaceTemplateBindingWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (appmodelcore.Workspace, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return RefreshWorkspaceTemplateBindingWithSession(ctx, session, workspaceID)
 	})
 }
 
@@ -218,38 +178,16 @@ func ReadWorkspaceSoulBindingsWithSession(ctx context.Context, session *runtimec
 	})
 }
 
-func ReadWorkspaceSoulBindingsWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
-		return ReadWorkspaceSoulBindingsWithSession(ctx, session, workspaceID)
-	})
-}
-
 func UpdateWorkspaceSoulBindingsWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, cmd workorchdefinitioncontract.WorkspaceSoulBindings) (ret workorchdefinitioncontract.WorkspaceSoulBindings, err error) {
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
 		return workspaceports.UpdateWorkspaceSoulBindingsView(ctx, hub, workspaceID, cmd)
 	})
 }
 
-func UpdateWorkspaceSoulBindingsWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, cmd workorchdefinitioncontract.WorkspaceSoulBindings) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.WorkspaceSoulBindings, error) {
-		return UpdateWorkspaceSoulBindingsWithSession(ctx, session, workspaceID, cmd)
-	})
-}
-
 // source: workspace_template_read_service.go
-
-func ListWorkspaceTemplatesWithBackend(ctx context.Context, backend string, dataRoot string) ([]workorchdefinitioncontract.WorkspaceTemplate, error) {
-	return withBackendSession(ctx, backend, dataRoot, ListWorkspaceTemplatesWithSession)
-}
 
 func ListWorkspaceTemplatesWithSession(ctx context.Context, session *runtimecore.Session) (ret []workorchdefinitioncontract.WorkspaceTemplate, err error) {
 	return withCommandHubSession(ctx, session, workspaceports.ListWorkspaceTemplates)
-}
-
-func ReadWorkspaceTemplateWithBackend(ctx context.Context, backend string, dataRoot string, templateID string) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-		return ReadWorkspaceTemplateWithSession(ctx, session, templateID)
-	})
 }
 
 func ReadWorkspaceTemplateWithSession(ctx context.Context, session *runtimecore.Session, templateID string) (ret workorchdefinitioncontract.WorkspaceTemplate, err error) {
@@ -260,21 +198,9 @@ func ReadWorkspaceTemplateWithSession(ctx context.Context, session *runtimecore.
 
 // source: workspace_template_service.go
 
-func CreateWorkspaceTemplateWithBackend(ctx context.Context, backend string, dataRoot string, template workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-		return CreateWorkspaceTemplateWithSession(ctx, session, template)
-	})
-}
-
 func CreateWorkspaceTemplateWithSession(ctx context.Context, session *runtimecore.Session, template workorchdefinitioncontract.WorkspaceTemplate) (ret workorchdefinitioncontract.WorkspaceTemplate, err error) {
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 		return workspaceports.CreateWorkspaceTemplate(ctx, hub, template)
-	})
-}
-
-func UpdateWorkspaceTemplateWithBackend(ctx context.Context, backend string, dataRoot string, templateID string, template workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-		return UpdateWorkspaceTemplateWithSession(ctx, session, templateID, template)
 	})
 }
 
@@ -282,13 +208,6 @@ func UpdateWorkspaceTemplateWithSession(ctx context.Context, session *runtimecor
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.WorkspaceTemplate, error) {
 		return workspaceports.UpdateWorkspaceTemplate(ctx, hub, templateID, template)
 	})
-}
-
-func DeleteWorkspaceTemplateWithBackend(ctx context.Context, backend string, dataRoot string, templateID string) error {
-	_, err := withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (struct{}, error) {
-		return struct{}{}, DeleteWorkspaceTemplateWithSession(ctx, session, templateID)
-	})
-	return err
 }
 
 func DeleteWorkspaceTemplateWithSession(ctx context.Context, session *runtimecore.Session, templateID string) (err error) {

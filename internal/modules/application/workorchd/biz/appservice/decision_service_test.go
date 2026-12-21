@@ -145,7 +145,7 @@ func TestListDecisionsWithBackendReturnsFilteredTickets(t *testing.T) {
 	first := prepareDecisionRun(t, dataRoot, "ws-decision-list-a", "run-decision-list-a")
 	second := prepareDecisionRun(t, dataRoot, "ws-decision-list-b", "run-decision-list-b")
 
-	items, err := ListDecisionsWithBackend(context.Background(), "file", dataRoot, "", "")
+	items, err := ListDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "", "")
 	if err != nil {
 		t.Fatalf("ListDecisionsWithBackend: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestListDecisionsWithBackendReturnsFilteredTickets(t *testing.T) {
 		t.Fatalf("ticket ids = %q/%q, want %q/%q", items[0].ID, items[1].ID, first.BlockingTicketID, second.BlockingTicketID)
 	}
 
-	filteredByRun, err := ListDecisionsWithBackend(context.Background(), "file", dataRoot, second.WorkspaceID, "run-decision-list-b")
+	filteredByRun, err := ListDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.WorkspaceID, "run-decision-list-b")
 	if err != nil {
 		t.Fatalf("ListDecisionsWithBackend filtered by run: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestListDecisionsWithBackendReturnsFilteredTickets(t *testing.T) {
 		t.Fatalf("filteredByRun = %+v, want ticket %s", filteredByRun, second.BlockingTicketID)
 	}
 
-	filteredByWorkspace, err := ListDecisionsWithBackend(context.Background(), "file", dataRoot, "ws-decision-list-a", "")
+	filteredByWorkspace, err := ListDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "ws-decision-list-a", "")
 	if err != nil {
 		t.Fatalf("ListDecisionsWithBackend filtered by workspace: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 	dataRoot := t.TempDir()
 	first := prepareDecisionRun(t, dataRoot, "ws-decision-page-a", "run-decision-page-a")
 	second := prepareDecisionRun(t, dataRoot, "ws-decision-page-b", "run-decision-page-b")
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, first.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), first.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"answer": "first decision payload"}),
 	}); err != nil {
@@ -203,7 +203,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		}
 	}
 
-	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{
+	page, err := ListDecisionPageWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), projectioncontract.RunResourcePageQuery{
 		Limit: 1,
 	})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("projected decision must hide raw context and retain safe resolution audit payload: %+v", page.Decisions[0])
 	}
 
-	next, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{
+	next, err := ListDecisionPageWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), projectioncontract.RunResourcePageQuery{
 		CursorAfterID: page.NextCursorAfterID,
 		Limit:         1,
 	})
@@ -231,7 +231,7 @@ func TestListDecisionPageWithBackendProjectsAuditPayloads(t *testing.T) {
 		t.Fatalf("next page = %+v, want second composite-key ticket without more", next)
 	}
 
-	detail, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, first.BlockingTicketID)
+	detail, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), first.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestListDecisionPageWithBackendScopesResolvedDuplicateTicketIDs(t *testing.
 		}
 	}
 
-	page, err := ListDecisionPageWithBackend(context.Background(), "file", dataRoot, projectioncontract.RunResourcePageQuery{Limit: 10})
+	page, err := ListDecisionPageWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), projectioncontract.RunResourcePageQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListDecisionPageWithBackend: %v", err)
 	}
@@ -300,13 +300,13 @@ func TestListDecisionPageWithBackendScopesResolvedDuplicateTicketIDs(t *testing.
 func TestReadDecisionWithBackendReturnsResolvedDecision(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-read", "run-decision-read")
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
-	item, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID)
+	item, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestDecisionOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-scope-a", "run-decision-scope")
 
-	readSession, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	readSession, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new read session: %v", err)
 	}
@@ -331,7 +331,7 @@ func TestDecisionOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 		t.Fatalf("ReadDecisionWithSession err = %v, want not found", err)
 	}
 
-	resolveSession, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	resolveSession, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new resolve session: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestDecisionOperationsHonorRuntimeWorkspaceScope(t *testing.T) {
 		t.Fatalf("ResolveDecisionWithSession err = %v, want not found", err)
 	}
 
-	item, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID)
+	item, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
@@ -356,7 +356,7 @@ func TestReadDecisionWithBackendIncludesAutoGovernanceSummary(t *testing.T) {
 	runID := "run-decision-autogov"
 	started := prepareDecisionRun(t, dataRoot, workspaceID, runID)
 
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -387,7 +387,7 @@ func TestReadDecisionWithBackendIncludesAutoGovernanceSummary(t *testing.T) {
 		t.Fatalf("close session: %v", err)
 	}
 
-	item, err := ReadDecisionWithBackend(ctx, "file", dataRoot, started.BlockingTicketID)
+	item, err := ReadDecisionWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), started.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestResolveDecisionWithBackendReturnsResolvedDecision(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-resolve", "run-decision-resolve")
 
-	item, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	item, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "tester"}),
 	})
@@ -482,7 +482,7 @@ func TestResolveDecisionWithBackendNormalizesSemanticIntent(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-semantic", "run-decision-semantic")
 
-	item, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	item, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: "auto",
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{
 			"answer":   "请重新规划执行方案",
@@ -958,7 +958,7 @@ func TestResolveDecisionWithBackendSupportsRejectCurrentPath(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-reject", "run-decision-reject")
 
-	item, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	item, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeRejectCurrentPath,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "tester", "reason": "not viable"}),
 	})
@@ -981,13 +981,13 @@ func TestResolveDecisionWithBackendSupportsRejectCurrentPath(t *testing.T) {
 func TestResolveDecisionWithBackendReturnsConflictAfterResolution(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-conflict", "run-decision-conflict")
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: governancecommon.ResolutionTypeRejectCurrentPath,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
@@ -998,7 +998,7 @@ func TestResolveDecisionWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t 
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-idempotent", "run-decision-idempotent")
 	payload := mustAppserviceGovernancePayload(t, map[string]any{"operator": "idempotent-tester", "note": "retry-safe"})
-	first, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	first, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: payload,
 	})
@@ -1009,7 +1009,7 @@ func TestResolveDecisionWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t 
 		t.Fatalf("first decision = %+v, want resolved", first)
 	}
 
-	second, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	second, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: payload,
 	})
@@ -1024,14 +1024,14 @@ func TestResolveDecisionWithBackendReturnsExactOwnerReadbackAfterResponseLoss(t 
 func TestResolveDecisionWithBackendReturnsConflictForDifferentPayloadAfterResolution(t *testing.T) {
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-diffpayload", "run-decision-diffpayload")
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "first"}),
 	}); err != nil {
 		t.Fatalf("first ResolveDecisionWithBackend: %v", err)
 	}
 
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeProvideMissingInfo,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "second"}),
 	}); !errors.Is(err, common.ErrConflict) {
@@ -1043,7 +1043,7 @@ func TestResolveDecisionWithBackendRejectsUnsupportedResolutionType(t *testing.T
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-invalid", "run-decision-invalid")
 
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), started.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: "unsupported_resolution",
 	}); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want invalid argument", err)
@@ -1055,7 +1055,7 @@ func TestBatchResolveDecisionsWithBackendResolvesTicketsInRequestOrder(t *testin
 	first := prepareDecisionRun(t, dataRoot, "ws-decision-batch-a", "run-decision-batch-a")
 	second := prepareDecisionRun(t, dataRoot, "ws-decision-batch-b", "run-decision-batch-b")
 
-	items, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
+	items, err := BatchResolveDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         []string{second.BlockingTicketID, first.BlockingTicketID},
 		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
@@ -1124,7 +1124,7 @@ func TestBatchResolveDecisionsWithBackendRejectsDuplicateTicketIDs(t *testing.T)
 	dataRoot := t.TempDir()
 	started := prepareDecisionRun(t, dataRoot, "ws-decision-batch-dup", "run-decision-batch-dup")
 
-	if _, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
+	if _, err := BatchResolveDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:      []string{started.BlockingTicketID, started.BlockingTicketID},
 		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); !errors.Is(err, common.ErrInvalidArgument) {
@@ -1139,14 +1139,14 @@ func TestBatchResolveDecisionsWithBackendAcceptsExactResponseLossDuplicate(t *te
 	// Seed second with the same resolution type/payload the batch will use.
 	// Its terminal owner state is a response-loss candidate; Decision owns the
 	// complete identity/payload comparison and returns the exact readback.
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
-	items, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
+	items, err := BatchResolveDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:         []string{first.BlockingTicketID, second.BlockingTicketID},
 		ResolutionType:    governancecommon.ResolutionTypeReplan,
 		ResolutionPayload: mustAppserviceGovernancePayload(t, map[string]any{"operator": "batch-tester"}),
@@ -1158,14 +1158,14 @@ func TestBatchResolveDecisionsWithBackendAcceptsExactResponseLossDuplicate(t *te
 		t.Fatalf("items = %+v, want request order with exact duplicate readback", items)
 	}
 
-	firstDecision, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, first.BlockingTicketID)
+	firstDecision, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), first.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
 	if firstDecision.State != "resolved" {
 		t.Fatalf("first decision = %+v, want resolved", firstDecision)
 	}
-	secondDecision, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, second.BlockingTicketID)
+	secondDecision, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}
@@ -1181,19 +1181,19 @@ func TestBatchResolveDecisionsWithBackendReturnsConflictForDifferentPayloadInBat
 	// Seed second with a different type. Decision rejects the non-identical
 	// terminal retry; the earlier open target retains the historical sequential
 	// batch behavior and is already resolved.
-	if _, err := ResolveDecisionWithBackend(context.Background(), "file", dataRoot, second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
+	if _, err := ResolveDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), second.BlockingTicketID, appmodelcore.ResolveDecisionCommand{
 		ResolutionType: governancecommon.ResolutionTypeProvideMissingInfo,
 	}); err != nil {
 		t.Fatalf("ResolveDecisionWithBackend: %v", err)
 	}
 
-	if _, err := BatchResolveDecisionsWithBackend(context.Background(), "file", dataRoot, appmodelcore.BatchResolveDecisionCommand{
+	if _, err := BatchResolveDecisionsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), appmodelcore.BatchResolveDecisionCommand{
 		TicketIDs:      []string{first.BlockingTicketID, second.BlockingTicketID},
 		ResolutionType: governancecommon.ResolutionTypeReplan,
 	}); !errors.Is(err, common.ErrConflict) {
 		t.Fatalf("err = %v, want conflict", err)
 	}
-	firstDecision, err := ReadDecisionWithBackend(context.Background(), "file", dataRoot, first.BlockingTicketID)
+	firstDecision, err := ReadDecisionWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), first.BlockingTicketID)
 	if err != nil {
 		t.Fatalf("ReadDecisionWithBackend: %v", err)
 	}

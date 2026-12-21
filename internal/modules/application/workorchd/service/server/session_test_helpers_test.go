@@ -12,6 +12,7 @@ import (
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/appmodelcore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/runtimecore"
 	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/workspaceviewcore"
+	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/bootstrap"
 	executionusecase "github.com/muidea/workorch/internal/modules/application/workorchd/biz/execution"
 	workorchdevents "github.com/muidea/workorch/internal/modules/application/workorchd/pkg/events"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -33,7 +34,7 @@ func newSessionBackedTestHTTPServerWithError(config Config, session *runtimecore
 }
 
 func newSessionBackedTestServerState(config Config, session *runtimecore.Session, backgroundRoutine task.BackgroundRoutine, sessionErr error) *serverState {
-	state := newServerStateBase(config, backgroundRoutine, newDefaultApplicationOperations())
+	state := newServerStateBase(config, backgroundRoutine, applicationOperations{})
 	if sessionErr != nil {
 		runtimeSessionErr := fmt.Errorf("workorch runtime session unavailable: %w", sessionErr)
 		state.validate = func(context.Context, string, string) error { return runtimeSessionErr }
@@ -74,6 +75,12 @@ func configureSessionBackedTestOperations(s *serverState, session *runtimecore.S
 		return appservice.UpdateWorkspaceLLMSelectionWithSession(ctx, session, workspaceID, selection, expectedRevision)
 	}
 	s.workspaceExecutionAdmission = sessionBackedTestExecutionAdmission{state: s, submitter: directWorkspaceExecutionSubmitter{state: s}}
+}
+
+func newTestServerSession(backend string, dataRoot string) *runtimecore.Session {
+	session := appservice.NewRuntimeSession(bootstrap.NewWithBackend(backend, dataRoot))
+	session.SetRepositoryConfig(backend, dataRoot)
+	return session
 }
 
 func withBorrowedTestSession(ctx context.Context, session *runtimecore.Session, fn func(*runtimecore.Session) error) error {

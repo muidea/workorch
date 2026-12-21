@@ -18,7 +18,7 @@ func TestReadRuntimeRawContentRejectsUnownedLLMCallFiles(t *testing.T) {
 	ref := runtimePayloadTestRef("ws-raw-content", "run-raw-content", "llm-calls", "run-raw-content/llm-1", "response.sse")
 	for _, backend := range []string{"memory", "file"} {
 		t.Run(backend, func(t *testing.T) {
-			if _, err := ReadRuntimeRawContentWithBackend(context.Background(), backend, t.TempDir(), ref); !errors.Is(err, common.ErrInvalidArgument) {
+			if _, err := ReadRuntimeRawContentWithSession(context.Background(), mustTestRuntimeSession(context.Background(), backend, t.TempDir()), ref); !errors.Is(err, common.ErrInvalidArgument) {
 				t.Fatalf("unowned llm raw read err = %v, want invalid argument", err)
 			}
 		})
@@ -128,7 +128,7 @@ func TestReadRuntimeRawContentWithBackendScopesVirtualReadsByURIWorkspace(t *tes
 	}
 
 	resultRef := runtimePayloadTestRef(workspaceB, runID, "results", string(resultID), "summary-detail.json")
-	resultPayload, err := ReadRuntimeRawContentWithBackend(context.Background(), "file", dataRoot, resultRef)
+	resultPayload, err := ReadRuntimeRawContentWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), resultRef)
 	if err != nil {
 		t.Fatalf("ReadRuntimeRawContentWithBackend result: %v", err)
 	}
@@ -145,16 +145,16 @@ func runtimePayloadTestRef(workspaceID common.WorkspaceID, runID common.RunID, c
 func TestReadRuntimeRawContentWithBackendRejectsUnsafeRefs(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := ReadRuntimeRawContentWithBackend(ctx, "file", dataRoot, "file:///tmp/secret"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadRuntimeRawContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "file:///tmp/secret"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("external ref err = %v, want invalid argument", err)
 	}
-	if _, err := ReadRuntimeRawContentWithBackend(ctx, "file", dataRoot, "workorch://workspaces/../runs/run-a/llm-calls/step/request.json"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadRuntimeRawContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "workorch://workspaces/../runs/run-a/llm-calls/step/request.json"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("unsafe workspace ref err = %v, want invalid argument", err)
 	}
-	if _, err := ReadRuntimeRawContentWithBackend(ctx, "file", dataRoot, "workorch://workspaces/ws-a/runs/run-a/llm-calls/step/secret.txt"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadRuntimeRawContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "workorch://workspaces/ws-a/runs/run-a/llm-calls/step/secret.txt"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("unknown file ref err = %v, want invalid argument", err)
 	}
-	if _, err := ReadRuntimeRawContentWithBackend(ctx, "memory", dataRoot, "workorch://workspaces/ws-a/runs/run-a/llm-calls/step/request.json"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadRuntimeRawContentWithSession(ctx, mustTestRuntimeSession(ctx, "memory", dataRoot), "workorch://workspaces/ws-a/runs/run-a/llm-calls/step/request.json"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("memory backend err = %v, want invalid argument", err)
 	}
 }

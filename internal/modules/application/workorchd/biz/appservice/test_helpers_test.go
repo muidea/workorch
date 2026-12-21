@@ -83,8 +83,29 @@ func runtimeTestContextHints(t *testing.T) workorcheventpayload.Payload {
 	return payload
 }
 
+func newTestBackendSession(ctx context.Context, backend string, dataRoot string) (*runtimecore.Session, error) {
+	commandHub := CommandHubFromContext(ctx)
+	bootstrapRuntime, err := runtimecore.BuildBootstrapRuntime(func() *bootstrap.Runtime {
+		return newBootstrapWithBackendAndCommandHub(backend, dataRoot, commandHub)
+	})
+	if err != nil {
+		return nil, err
+	}
+	session := runtimecore.NewSession(bootstrapRuntime, runtimecore.NewManagedRuntime)
+	session.SetRepositoryConfig(backend, dataRoot)
+	return session, nil
+}
+
+func mustTestRuntimeSession(ctx context.Context, backend string, dataRoot string) *runtimecore.Session {
+	session, err := newTestBackendSession(ctx, backend, dataRoot)
+	if err != nil {
+		panic(fmt.Sprintf("newTestRuntimeSession(%q, %q): %v", backend, dataRoot, err))
+	}
+	return session
+}
+
 func createRuntimeTestTemplateWithBackend(ctx context.Context, backend string, dataRoot string, template workorchdefinitioncontract.WorkspaceTemplate) (workorchdefinitioncontract.WorkspaceTemplate, error) {
-	return CreateWorkspaceTemplateWithBackend(ctx, backend, dataRoot, runtimeTestTemplate(template))
+	return CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, backend, dataRoot), runtimeTestTemplate(template))
 }
 
 func TestMain(m *testing.M) {
@@ -153,7 +174,7 @@ func newTestRuntimeSession(t *testing.T, backend string, dataRoot string) (*runt
 	useWorkorchTestConfig(t, backend, dataRoot)
 
 	ctx := context.Background()
-	session, err := NewRuntimeSessionWithBackend(backend, dataRoot)
+	session, err := newTestBackendSession(context.Background(), backend, dataRoot)
 	if err != nil {
 		t.Fatalf("new runtime session: %v", err)
 	}
@@ -339,7 +360,7 @@ func createWorkspaceWithIDWithSession(ctx context.Context, session *runtimecore.
 }
 
 func createWorkspaceWithIDWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, title string, description string, deliverableDirectory string) (appmodelcore.Workspace, error) {
-	session, err := newRuntimeSessionWithBackend(ctx, backend, dataRoot)
+	session, err := newTestBackendSession(ctx, backend, dataRoot)
 	if err != nil {
 		return appmodelcore.Workspace{}, err
 	}
@@ -360,7 +381,7 @@ func waitRunWithBackend(t *testing.T, backend string, dataRoot string, runID str
 	var last appmodelcore.Run
 	var lastErr error
 	for {
-		item, err := ReadRunWithBackend(context.Background(), backend, dataRoot, runID)
+		item, err := ReadRunWithSession(context.Background(), mustTestRuntimeSession(context.Background(), backend, dataRoot), runID)
 		if err == nil {
 			last = item
 			if accept == nil || accept(item) {
@@ -392,7 +413,7 @@ func waitRunSnapshotWithBackend(t *testing.T, backend string, dataRoot string, r
 	var last readmodelcore.RunSnapshotState
 	var lastErr error
 	for {
-		item, err := ReadRunSnapshotWithBackend(context.Background(), backend, dataRoot, runID)
+		item, err := ReadRunSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), backend, dataRoot), runID)
 		if err == nil {
 			last = item
 			if accept == nil || accept(item) {
@@ -417,7 +438,7 @@ func waitRunListWithBackend(t *testing.T, backend string, dataRoot string, works
 	var last []appmodelcore.Run
 	var lastErr error
 	for {
-		items, err := ListRunsWithBackend(context.Background(), backend, dataRoot, workspaceID)
+		items, err := ListRunsWithSession(context.Background(), mustTestRuntimeSession(context.Background(), backend, dataRoot), workspaceID)
 		if err == nil {
 			last = items
 			if accept == nil || accept(items) {

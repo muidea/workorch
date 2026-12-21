@@ -54,13 +54,13 @@ func TestReadArtifactContentWithBackendRejectsUnknownOrUnsafeURI(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
 
-	if _, err := ReadArtifactContentWithBackend(ctx, "file", dataRoot, "file:///tmp/secret"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadArtifactContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "file:///tmp/secret"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("external uri err = %v, want invalid argument", err)
 	}
-	if _, err := ReadArtifactContentWithBackend(ctx, "file", dataRoot, "workorch://workspaces/ws-a/artifacts/run-a/../secret.txt"); !errors.Is(err, common.ErrInvalidArgument) {
+	if _, err := ReadArtifactContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "workorch://workspaces/ws-a/artifacts/run-a/../secret.txt"); !errors.Is(err, common.ErrInvalidArgument) {
 		t.Fatalf("unsafe uri err = %v, want invalid argument", err)
 	}
-	if _, err := ReadArtifactContentWithBackend(ctx, "file", dataRoot, "workorch://workspaces/ws-a/artifacts/run-a/secret.txt"); !errors.Is(err, common.ErrNotFound) {
+	if _, err := ReadArtifactContentWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "workorch://workspaces/ws-a/artifacts/run-a/secret.txt"); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("unregistered uri err = %v, want not found", err)
 	}
 }

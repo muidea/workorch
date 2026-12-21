@@ -14,9 +14,3 @@ func ReadArtifactContentWithSession(ctx context.Context, session *runtimecore.Se
 		return reader.ReadArtifact(ctx, artifactURI)
 	})
 }
-
-func ReadArtifactContentWithBackend(ctx context.Context, backend string, dataRoot string, artifactURI string) (content.ArtifactContent, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (content.ArtifactContent, error) {
-		return ReadArtifactContentWithSession(ctx, session, artifactURI)
-	})
-}

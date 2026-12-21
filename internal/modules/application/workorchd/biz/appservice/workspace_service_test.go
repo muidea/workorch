@@ -28,7 +28,7 @@ func TestCreateWorkspaceWithSessionReturnsInvalidArgumentWhenSessionMissing(t *t
 func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-git-init",
 		Name:     "git init template",
 		DoDItems: []string{"git repo available"},
@@ -43,7 +43,7 @@ func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "git initialized workspace",
 		TemplateID: "template-git-init",
 	})
@@ -61,7 +61,7 @@ func TestCreateWorkspaceWithTemplateKeepsGitInitializationDeclarative(t *testing
 func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-managed-config",
 		Name:     "managed config template",
 		DoDItems: []string{"managed config available"},
@@ -85,7 +85,7 @@ func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "managed config workspace",
 		TemplateID: "template-managed-config",
 	})
@@ -106,7 +106,7 @@ func TestCreateWorkspaceWithTemplateDoesNotCopyManagedWorkspaceConfig(t *testing
 func TestCreateWorkspaceWithTemplateCopiesTemplateStagePolicies(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-stage-policy",
 		Name:     "stage policy template",
 		DoDItems: []string{"stage policy available"},
@@ -142,7 +142,7 @@ func TestCreateWorkspaceWithTemplateCopiesTemplateStagePolicies(t *testing.T) {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:      "stage policy workspace",
 		TemplateID: "template-stage-policy",
 	})
@@ -164,7 +164,7 @@ func TestCreateWorkspaceWithTemplateCopiesTemplateStagePolicies(t *testing.T) {
 		t.Fatalf("workspace contextHints copied nested common tool default: %+v", semantic)
 	}
 
-	readBack, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, item.ID)
+	readBack, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), item.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceWithBackend: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestCreateWorkspaceWithBackendReturnsCreatedWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := CreateWorkspaceWithBackend(context.Background(), "file", t.TempDir(), "appservice created workspace", "appservice description", "workspaces/appservice created workspace")
+	item, err := CreateWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "appservice created workspace", "appservice description", "workspaces/appservice created workspace")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
 	for _, id := range []string{"soul-template-default", "soul-template-planning", "soul-template-execution"} {
-		if _, err := CreateSoulWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.SoulMutation{
+		if _, err := CreateSoulWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.SoulMutation{
 			ID:     id,
 			Name:   id,
 			SoulMD: "test soul",
@@ -205,7 +205,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 			t.Fatalf("CreateSoulWithBackend %s: %v", id, err)
 		}
 	}
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:            "template-code-agent",
 		Name:          "code agent",
 		DefaultSoulID: "soul-template-default",
@@ -227,7 +227,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	item, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
+	item, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:                "software workspace",
 		DeliverableDirectory: "workspaces/software",
 		TemplateID:           "template-code-agent",
@@ -245,7 +245,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 		}
 	}
 
-	readBack, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, item.ID)
+	readBack, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), item.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceWithBackend: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestCreateWorkspaceWithTemplateBindsWorkspaceSouls(t *testing.T) {
 func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:       "template-policy-refresh",
 		Name:     "policy refresh template",
 		DoDItems: []string{"evidence is available"},
@@ -279,7 +279,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 	}); err != nil {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
-	workspace, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{
+	workspace, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{
 		Title:                "template policy refresh workspace",
 		DeliverableDirectory: "workspaces/template-policy-refresh",
 		TemplateID:           "template-policy-refresh",
@@ -291,7 +291,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 		t.Fatalf("created workspace contextHints = %+v, want v1", workspace.ContextHints)
 	}
 
-	if _, err := UpdateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, "template-policy-refresh", workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := UpdateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "template-policy-refresh", workorchdefinitioncontract.WorkspaceTemplate{
 		Name:     "policy refresh template updated",
 		DoDItems: []string{"evidence is available"},
 		ContextHints: map[string]any{
@@ -308,7 +308,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 		t.Fatalf("UpdateWorkspaceTemplateWithBackend: %v", err)
 	}
 
-	refreshed, err := RefreshWorkspaceTemplateBindingWithBackend(ctx, "file", dataRoot, workspace.ID)
+	refreshed, err := RefreshWorkspaceTemplateBindingWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID)
 	if err != nil {
 		t.Fatalf("RefreshWorkspaceTemplateBindingWithBackend: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 		t.Fatalf("refreshed evidence policies = %+v, want policy-v2", refreshed.EvidencePolicies)
 	}
 
-	readBack, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, workspace.ID)
+	readBack, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workspace.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceWithBackend: %v", err)
 	}
@@ -333,12 +333,12 @@ func TestRefreshWorkspaceTemplateBindingUpdatesTemplateBoundPolicy(t *testing.T)
 
 func TestReadWorkspaceWithBackendReturnsPersistedWorkspace(t *testing.T) {
 	dataRoot := t.TempDir()
-	created, err := CreateWorkspaceWithBackend(context.Background(), "file", dataRoot, "appservice read workspace", "read description", "workspaces/appservice read workspace")
+	created, err := CreateWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "appservice read workspace", "read description", "workspaces/appservice read workspace")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
 
-	item, err := ReadWorkspaceWithBackend(context.Background(), "file", dataRoot, created.ID)
+	item, err := ReadWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), created.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceWithBackend: %v", err)
 	}
@@ -350,11 +350,11 @@ func TestReadWorkspaceWithBackendReturnsPersistedWorkspace(t *testing.T) {
 func TestReadAndListWorkspacesProjectActiveRunState(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	created, err := CreateWorkspaceWithBackend(ctx, "file", dataRoot, "projected workspace", "", "workspaces/projected")
+	created, err := CreateWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "projected workspace", "", "workspaces/projected")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionWithBackend: %v", err)
 	}
@@ -388,14 +388,14 @@ func TestReadAndListWorkspacesProjectActiveRunState(t *testing.T) {
 		t.Fatalf("close session: %v", err)
 	}
 
-	readBack, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, created.ID)
+	readBack, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceWithBackend: %v", err)
 	}
 	if readBack.State != string(common.WorkspaceStateActive) || readBack.ActiveRunID != string(run.ID) {
 		t.Fatalf("read workspace = %+v, want canonical active owner projection", readBack)
 	}
-	items, err := ListWorkspacesWithBackend(ctx, "file", dataRoot)
+	items, err := ListWorkspacesWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot))
 	if err != nil {
 		t.Fatalf("ListWorkspacesWithBackend: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestReadAndListWorkspacesProjectActiveRunState(t *testing.T) {
 
 func TestCreateWorkspaceWithBackendDefaultsDeliverableDirectory(t *testing.T) {
 	dataRoot := t.TempDir()
-	item, err := CreateWorkspaceWithBackend(context.Background(), "file", dataRoot, "appservice default directory workspace", "", "")
+	item, err := CreateWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "appservice default directory workspace", "", "")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
@@ -428,7 +428,7 @@ func TestCreateWorkspaceWithBackendDefaultsDeliverableDirectory(t *testing.T) {
 func TestCreateWorkspaceWithBackendCreatesExplicitDeliverableDirectory(t *testing.T) {
 	dataRoot := t.TempDir()
 	deliverableDirectory := filepath.Join(t.TempDir(), "custom-project")
-	item, err := CreateWorkspaceWithBackend(context.Background(), "file", dataRoot, "appservice explicit directory workspace", "", deliverableDirectory)
+	item, err := CreateWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "appservice explicit directory workspace", "", deliverableDirectory)
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestCreateWorkspaceWithBackendCreatesExplicitDeliverableDirectory(t *testin
 
 func TestWorkspaceSetupDefersPrivateDirectoriesUntilFirstOwnerWrite(t *testing.T) {
 	dataRoot := t.TempDir()
-	item, err := CreateWorkspaceWithBackend(context.Background(), "file", dataRoot, "lazy owner directories", "", "")
+	item, err := CreateWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), "lazy owner directories", "", "")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
@@ -524,7 +524,7 @@ func TestWorkspaceSetupDefersPrivateDirectoriesUntilFirstOwnerWrite(t *testing.T
 func TestResolveWorkspaceDirectoryLayoutUsesFileBackendRoots(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	session, err := NewRuntimeSessionWithBackend("file", dataRoot)
+	session, err := newTestBackendSession(context.Background(), "file", dataRoot)
 	if err != nil {
 		t.Fatalf("NewRuntimeSessionWithBackend: %v", err)
 	}
@@ -563,7 +563,7 @@ func TestResolveWorkspaceDirectoryLayoutUsesFileBackendRoots(t *testing.T) {
 }
 
 func TestReadWorkspaceWithBackendReturnsNotFoundWhenMissing(t *testing.T) {
-	if _, err := ReadWorkspaceWithBackend(context.Background(), "file", t.TempDir(), "ws-missing"); !errors.Is(err, common.ErrNotFound) {
+	if _, err := ReadWorkspaceWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", t.TempDir()), "ws-missing"); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 }
@@ -571,18 +571,18 @@ func TestReadWorkspaceWithBackendReturnsNotFoundWhenMissing(t *testing.T) {
 func TestDeleteWorkspaceWithBackendRetiresWorkspaceAndPreservesDeliverableByDefault(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	created, err := CreateWorkspaceWithBackend(ctx, "file", dataRoot, "delete workspace", "", "")
+	created, err := CreateWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), "delete workspace", "", "")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	if _, err := DefineGoalWithBackend(ctx, "file", dataRoot, created.ID, "keep related goal"); err != nil {
+	if _, err := DefineGoalWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID, "keep related goal"); err != nil {
 		t.Fatalf("DefineGoalWithBackend: %v", err)
 	}
 
-	if err := DeleteWorkspaceWithBackend(ctx, "file", dataRoot, created.ID, appmodelcore.DeleteWorkspaceCommand{}); err != nil {
+	if err := DeleteWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID, appmodelcore.DeleteWorkspaceCommand{}); err != nil {
 		t.Fatalf("DeleteWorkspaceWithBackend: %v", err)
 	}
-	if _, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, created.ID); !errors.Is(err, common.ErrNotFound) {
+	if _, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("ReadWorkspaceWithBackend err = %v, want not found", err)
 	}
 	if info, err := os.Stat(created.DeliverableDirectory); err != nil || !info.IsDir() {
@@ -593,7 +593,7 @@ func TestDeleteWorkspaceWithBackendRetiresWorkspaceAndPreservesDeliverableByDefa
 func TestDeleteWorkspaceWithBackendPurgesWorkspaceData(t *testing.T) {
 	ctx := context.Background()
 	dataRoot := t.TempDir()
-	if _, err := CreateWorkspaceTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceTemplate{
+	if _, err := CreateWorkspaceTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceTemplate{
 		ID:   "template-purge-runtime",
 		Name: "purge Runtime workspace",
 		ContextHints: map[string]any{
@@ -615,14 +615,14 @@ func TestDeleteWorkspaceWithBackendPurgesWorkspaceData(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateWorkspaceTemplateWithBackend: %v", err)
 	}
-	created, err := CreateWorkspaceWithTemplateWithBackend(ctx, "file", dataRoot, workorchdefinitioncontract.WorkspaceCreateRequest{Title: "purge workspace", TemplateID: "template-purge-runtime"})
+	created, err := CreateWorkspaceWithTemplateWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), workorchdefinitioncontract.WorkspaceCreateRequest{Title: "purge workspace", TemplateID: "template-purge-runtime"})
 	if err != nil {
 		t.Fatalf("CreateWorkspaceWithBackend: %v", err)
 	}
-	if err := DeleteWorkspaceWithBackend(ctx, "file", dataRoot, created.ID, appmodelcore.DeleteWorkspaceCommand{Purge: true}); err != nil {
+	if err := DeleteWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID, appmodelcore.DeleteWorkspaceCommand{Purge: true}); err != nil {
 		t.Fatalf("DeleteWorkspaceWithBackend purge: %v", err)
 	}
-	if _, err := ReadWorkspaceWithBackend(ctx, "file", dataRoot, created.ID); !errors.Is(err, common.ErrNotFound) {
+	if _, err := ReadWorkspaceWithSession(ctx, mustTestRuntimeSession(ctx, "file", dataRoot), created.ID); !errors.Is(err, common.ErrNotFound) {
 		t.Fatalf("ReadWorkspaceWithBackend err = %v, want not found", err)
 	}
 	if _, err := os.Stat(filepath.Join(dataRoot, "internal", "workspaces", created.ID)); !os.IsNotExist(err) {
@@ -642,7 +642,7 @@ func TestListWorkspacesWithBackendReturnsSortedWorkspaces(t *testing.T) {
 		t.Fatalf("CreateWorkspaceWithBackend ws-a: %v", err)
 	}
 
-	items, err := ListWorkspacesWithBackend(context.Background(), "file", dataRoot)
+	items, err := ListWorkspacesWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot))
 	if err != nil {
 		t.Fatalf("ListWorkspacesWithBackend: %v", err)
 	}

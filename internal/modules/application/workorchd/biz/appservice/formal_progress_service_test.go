@@ -20,7 +20,7 @@ func TestReadWorkspaceProgressDoesNotCompleteActiveEmptyAuthoring(t *testing.T) 
 	if err := exports.Repositories.Workspaces.Create(ctx, &workspacemodel.Workspace{ID: workspaceID, State: common.WorkspaceStateActive}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestReadWorkspaceProgressIgnoresHistoricalAcceptedResultForSuccessor(t *tes
 	if err := exports.Repositories.Results.Create(ctx, &resultmodel.Result{ID: "result-old-progress", WorkspaceID: workspaceID, RunID: predecessorID, GoalID: "goal-progress", DoDID: "dod-progress", State: common.ResultStateAccepted, CreatedAt: "2026-10-03T00:00:00Z"}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := ReadWorkspaceSnapshotWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	snapshot, err := ReadWorkspaceSnapshotWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestReadWorkspaceProgressIgnoresHistoricalAcceptedResultForSuccessor(t *tes
 
 func assertWorkspaceFormalContextMatches(t *testing.T, dataRoot string, workspaceID common.WorkspaceID, progress projectioncontract.TaskProgress) {
 	t.Helper()
-	bundle, err := ReadWorkspaceContextBundleWithBackend(context.Background(), "file", dataRoot, string(workspaceID))
+	bundle, err := ReadWorkspaceContextBundleWithSession(context.Background(), mustTestRuntimeSession(context.Background(), "file", dataRoot), string(workspaceID))
 	if err != nil {
 		t.Fatal(err)
 	}

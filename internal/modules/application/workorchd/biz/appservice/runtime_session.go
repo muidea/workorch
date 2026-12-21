@@ -40,34 +40,12 @@ func NewRuntimeSessionFromCommandHub(commandHub magicevent.Hub, backgroundRoutin
 	return session, nil
 }
 
-func NewRuntimeSessionWithBackend(backend string, dataRoot string) (*runtimecore.Session, error) {
-	return runtimecore.NewSessionWithBackend(backend, dataRoot, runtimecore.NewManagedRuntime, func() *bootstrap.Runtime {
-		return newBootstrapWithBackend(backend, dataRoot)
-	})
-}
-
-func NewRuntimeSessionWithBackendAndCommandHub(backend string, dataRoot string, commandHub magicevent.Hub) (*runtimecore.Session, error) {
-	return runtimecore.NewSessionWithBackendAndCommandHub(
-		backend,
-		dataRoot,
-		commandHub,
-		runtimecore.NewManagedRuntime,
-		func(commandHub magicevent.Hub) *bootstrap.Runtime {
-			return newBootstrapWithBackendAndCommandHub(backend, dataRoot, commandHub)
-		},
-	)
-}
-
 func ContextWithCommandHub(ctx context.Context, commandHub magicevent.Hub) context.Context {
 	return runtimecore.ContextWithCommandHub(ctx, commandHub)
 }
 
 func CommandHubFromContext(ctx context.Context) magicevent.Hub {
 	return runtimecore.CommandHubFromContext(ctx)
-}
-
-func newRuntimeSessionWithBackend(ctx context.Context, backend string, dataRoot string) (*runtimecore.Session, error) {
-	return NewRuntimeSessionWithBackendAndCommandHub(backend, dataRoot, CommandHubFromContext(ctx))
 }
 
 func buildBootstrapRuntime(factory func() *bootstrap.Runtime) (runtime *bootstrap.Runtime, err error) {

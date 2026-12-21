@@ -14,9 +14,3 @@ func ReadRuntimeRawContentWithSession(ctx context.Context, session *runtimecore.
 		return reader.ReadRuntimeRaw(ctx, ref)
 	})
 }
-
-func ReadRuntimeRawContentWithBackend(ctx context.Context, backend string, dataRoot string, ref string) (content.RuntimeRawContent, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (content.RuntimeRawContent, error) {
-		return ReadRuntimeRawContentWithSession(ctx, session, ref)
-	})
-}

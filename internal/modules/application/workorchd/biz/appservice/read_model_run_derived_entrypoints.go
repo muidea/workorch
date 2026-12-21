@@ -16,21 +16,9 @@ func ReadRunObservabilityWithSession(ctx context.Context, session *runtimecore.S
 	})
 }
 
-func ReadRunObservabilityWithBackend(ctx context.Context, backend string, dataRoot string, runID string) (readmodelcore.RunObservabilityState, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.RunObservabilityState, error) {
-		return ReadRunObservabilityWithSession(ctx, session, runID)
-	})
-}
-
 func ReadRunTaskProgressWithSession(ctx context.Context, session *runtimecore.Session, runID string) (ret projectioncontract.TaskProgress, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) (projectioncontract.TaskProgress, error) {
 		return readmodelports.RunTaskProgress(ctx, runSnapshotReaders(deps), common.RunID(runID))
-	})
-}
-
-func ReadRunTaskProgressWithBackend(ctx context.Context, backend string, dataRoot string, runID string) (projectioncontract.TaskProgress, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.TaskProgress, error) {
-		return ReadRunTaskProgressWithSession(ctx, session, runID)
 	})
 }
 
@@ -40,20 +28,8 @@ func ReadRunContextBundleWithSession(ctx context.Context, session *runtimecore.S
 	})
 }
 
-func ReadRunContextBundleWithBackend(ctx context.Context, backend string, dataRoot string, runID string) (projectioncontract.ContextBundle, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.ContextBundle, error) {
-		return ReadRunContextBundleWithSession(ctx, session, runID)
-	})
-}
-
 func ReadRunTaskDecompositionsWithSession(ctx context.Context, session *runtimecore.Session, runID string) (ret []projectioncontract.TaskDecomposition, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.TaskDecomposition, error) {
 		return readmodelports.RunTaskDecompositions(ctx, runSnapshotReaders(deps), common.RunID(runID))
-	})
-}
-
-func ReadRunTaskDecompositionsWithBackend(ctx context.Context, backend string, dataRoot string, runID string) ([]projectioncontract.TaskDecomposition, error) {
-	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.TaskDecomposition, error) {
-		return ReadRunTaskDecompositionsWithSession(ctx, session, runID)
 	})
 }
