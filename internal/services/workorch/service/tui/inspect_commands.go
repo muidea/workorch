@@ -342,24 +342,6 @@ func renderInspectAcceptance(item projectioncontract.AcceptanceProjection) strin
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func renderInspectTimeline(items []string) string {
-	if len(items) == 0 {
-		return "No runtime timeline events recorded for the current workspace."
-	}
-	var b strings.Builder
-	b.WriteString("Timeline\n")
-	start := len(items) - 30
-	if start < 0 {
-		start = 0
-	}
-	for _, item := range items[start:] {
-		b.WriteString("- ")
-		b.WriteString(item)
-		b.WriteString("\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 func renderInspectActivityFeed(feed projectioncontract.WorkspaceActivityFeed, limit int) string {
 	if len(feed.Items) == 0 {
 		return "No projected activity recorded for the current workspace."

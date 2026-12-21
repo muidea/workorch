@@ -272,22 +272,6 @@ func RuntimeValidationFailureRepairConvergence(input map[string]any) *runtimecon
 	return runtimeprofiledecode.ValidationFailureRepairConvergence(input)
 }
 
-func RuntimeValidationFailureRepairConvergenceHasExactShape(raw map[string]any) bool {
-	return runtimeprofiledecode.ValidationFailureRepairConvergenceHasExactShape(raw)
-}
-
-func RuntimeValidationFailureRepairRouteHasExactShape(raw map[string]any) bool {
-	return runtimeprofiledecode.ValidationFailureRepairRouteHasExactShape(raw)
-}
-
-func RuntimeObjectSliceExact(value any) ([]map[string]any, bool) {
-	return runtimeprofiledecode.ObjectSliceExact(value)
-}
-
-func RuntimeStringListHasExactShape(value any) bool {
-	return runtimeprofiledecode.StringListHasExactShape(value)
-}
-
 func RuntimeIntegerHasExactShape(value any) bool {
 	return runtimeprofiledecode.IntegerHasExactShape(value)
 }
@@ -386,29 +370,6 @@ func RuntimeOperationVariantsFromPayload(input workorcheventpayload.Payload, key
 		ret = append(ret, runtimecontract.RuntimeOperationVariantRef{Kind: PayloadString(payload, "kind"), VariantID: PayloadString(payload, "variantId")})
 	}
 	return runtimecontract.NormalizeRuntimeOperationVariantRefs(ret)
-}
-
-func RuntimeCoverageEvidenceRequirements(value any) []runtimecontract.RuntimeCoverageEvidenceRequirement {
-	items := RuntimeMapSlice(value)
-	ret := make([]runtimecontract.RuntimeCoverageEvidenceRequirement, 0, len(items))
-	for _, item := range items {
-		ret = append(ret, runtimecontract.RuntimeCoverageEvidenceRequirement{
-			ID: RuntimeString(item["id"]), Scope: RuntimeString(item["scope"]), EvidenceRole: RuntimeString(item["evidenceRole"]),
-			TargetRole: RuntimeString(item["targetRole"]), TargetRefs: RuntimeStrings(item["targetRefs"]),
-			TargetDiscoverySources: RuntimeStrings(item["targetDiscoverySources"]), TargetSelectorRef: RuntimeString(item["targetSelectorRef"]),
-			TargetSelectorOwnerRef: RuntimeString(item["targetSelectorOwnerRef"]), TargetSelectorSubjectRef: RuntimeString(item["targetSelectorSubjectRef"]),
-			TargetSelectorCandidateRefs: RuntimeStrings(item["targetSelectorCandidateRefs"]), ProspectiveTargetAllOfConstraintRefs: RuntimeStrings(item["prospectiveTargetAllOfConstraintRefs"]), RequireTargetGrounding: RuntimeBool(item["requireTargetGrounding"]),
-			RequiredEvidenceKinds: RuntimeStrings(item["requiredEvidenceKinds"]),
-			RequireDirectEvidence: RuntimeBool(item["requireDirectEvidence"]), RequireClaimEvidence: RuntimeBool(item["requireClaimEvidence"]),
-			RequireExecutableBehaviorEvidence: RuntimeBool(item["requireExecutableBehaviorEvidence"]), RequireCoverageTargets: RuntimeBool(item["requireCoverageTargets"]),
-			AcceptedStepKinds: RuntimeStrings(item["acceptedStepKinds"]), RejectedStepKinds: RuntimeStrings(item["rejectedStepKinds"]),
-			AcceptedOperationVariants: RuntimeOperationVariants(item["acceptedOperationVariants"]),
-			ValidationRecipeID:        RuntimeString(item["validationRecipeId"]), RequiredCheckRefs: RuntimeStrings(item["requiredCheckRefs"]),
-			MetricConstraints: RuntimeStrings(item["metricConstraints"]), ArtifactRefs: RuntimeStrings(item["artifactRefs"]),
-			Description: RuntimeString(item["description"]),
-		})
-	}
-	return ret
 }
 
 func RuntimeOperationVariants(value any) []runtimecontract.RuntimeOperationVariantRef {

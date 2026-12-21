@@ -45,10 +45,6 @@ func (s *serverState) subscribeStreamEvents() (<-chan streamEvent, func()) {
 	}
 }
 
-func isMemoryBackend(backend string) bool {
-	return backend == "memory"
-}
-
 func enqueueEventStreamEnvelope(ch chan streamEvent, envelope streamEvent) {
 	if ch == nil {
 		return

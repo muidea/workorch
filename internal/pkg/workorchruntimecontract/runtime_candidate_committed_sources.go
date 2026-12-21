@@ -230,21 +230,6 @@ func sameRuntimeDispatchPreSealLineage(a, b RuntimeDispatchRecord) bool {
 	return runtimeRawEqual(stripRuntimeDispatchPostSealProgress(a), stripRuntimeDispatchPostSealProgress(b))
 }
 
-func committedRuntimeDispatchPreSealLineage(previous *RuntimeStateRecord, dispatch RuntimeDispatchRecord) bool {
-	if previous == nil {
-		return false
-	}
-	if previous.ActiveDispatch != nil && sameRuntimeDispatchPreSealLineage(*previous.ActiveDispatch, dispatch) {
-		return true
-	}
-	for _, old := range previous.CompletedDispatches {
-		if sameRuntimeDispatchPreSealLineage(old, dispatch) {
-			return true
-		}
-	}
-	return false
-}
-
 func committedRuntimeDispatch(previous *RuntimeStateRecord, dispatch RuntimeDispatchRecord) bool {
 	if previous == nil {
 		return false

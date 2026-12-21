@@ -141,12 +141,6 @@ func RuntimeOwnerInventoryTargetCount(value RuntimeOperationAdmissibility) int {
 	return len(value.Normalized().TargetRefs)
 }
 
-// RuntimeOwnerInventoryAdmissibilityWithinBudget checks one complete owner
-// admissibility fact using the same target-only count used by acquisition.
-func RuntimeOwnerInventoryAdmissibilityWithinBudget(budget RuntimeOwnerInventoryBudget, value RuntimeOperationAdmissibility) bool {
-	return RuntimeOwnerInventoryWithinBudget(budget, RuntimeOwnerInventoryTargetCount(value))
-}
-
 // RuntimeOwnerInventoryBudgetExceededError identifies an owner fact whose
 // target inventory cannot be admitted under the current request budget. It is
 // a typed owner-fact deviation, not a business or Runtime-structure failure;

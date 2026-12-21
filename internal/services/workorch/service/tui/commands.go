@@ -65,10 +65,6 @@ func FetchWorkspaceContextForSwitch(be backend.Backend, workspaceID string, requ
 	return fetchWorkspaceContext(be, workspaceID, true, optionalRequestSeq(requestSeq))
 }
 
-func FetchWorkspaceRuntimeView(be backend.Backend, workspaceID string, requestSeq ...int64) tea.Cmd {
-	return fetchWorkspaceRuntimeView(be, workspaceID, false, optionalRequestSeq(requestSeq))
-}
-
 func RetryWorkspaceContext(workspaceID string, resetMainViewport bool) tea.Cmd {
 	if workspaceID == "" {
 		return nil

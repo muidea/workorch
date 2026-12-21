@@ -58,16 +58,6 @@ func NewRuntimeSessionWithBackendAndCommandHub(backend string, dataRoot string, 
 	)
 }
 
-func NewRuntimeSessionFromEnv() (*runtimecore.Session, error) {
-	return runtimecore.NewSessionFromEnv(
-		workorchconfig.Current,
-		runtimecore.NewManagedRuntime,
-		func(cfg workorchconfig.Config) *bootstrap.Runtime {
-			return newBootstrapWithBackend(cfg.Repository.Backend, cfg.Repository.DataDir)
-		},
-	)
-}
-
 func ContextWithCommandHub(ctx context.Context, commandHub magicevent.Hub) context.Context {
 	return runtimecore.ContextWithCommandHub(ctx, commandHub)
 }

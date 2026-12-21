@@ -370,10 +370,6 @@ func firstNonEmpty(value string, fallback string) string {
 	return value
 }
 
-func writeMethodNotAllowed(w http.ResponseWriter) {
-	writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
-}
-
 func writeBusinessError(w http.ResponseWriter, err error) {
 	var actionConflict *governancecommon.ResolutionActionConflictError
 	var creationFailure *workorchdefinitioncontract.DefinitionAuthoringCreationError

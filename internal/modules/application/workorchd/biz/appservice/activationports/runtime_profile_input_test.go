@@ -14,6 +14,7 @@ import (
 	definitionadmission "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/definitionadmission"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
+	"github.com/muidea/workorch/internal/pkg/runtimeprofiledecode"
 	"github.com/muidea/workorch/internal/pkg/workorchdefaults"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -120,28 +121,28 @@ func TestRuntimeProfileInputRejectsLossyValuesAndUnknownFields(t *testing.T) {
 
 func TestRuntimeProfileInputShapeRejectsEveryWrongPrimitiveTypeWithoutMutation(t *testing.T) {
 	for _, kind := range []string{"dimension", "deliverable", "dependency", "recipe", "artifact", "evidence", "variant", "capability", "ownerFact", "convergence"} {
-		fields := runtimeProfileFields(kind)
+		fields := runtimeprofiledecode.Fields(kind)
 		for _, group := range []struct {
 			fields  string
 			valid   any
 			invalid []any
 		}{
-			{fields.text, "literal", []any{nil, true, 3, []any{"literal"}}},
-			{fields.boolean, true, []any{nil, "true", 1, []any{true}}},
-			{fields.stringList, []any{"one", "two"}, []any{nil, "one", []any{"one", nil}, []any{"one", 2}, []any{false}, []any{"one", ""}, []string{"one", " "}}},
-			{fields.integer, float64(1), []any{nil, "1", true, 1.75, math.Inf(1), math.NaN(), math.Ldexp(1, strconv.IntSize-1)}},
+			{fields.Text, "literal", []any{nil, true, 3, []any{"literal"}}},
+			{fields.Boolean, true, []any{nil, "true", 1, []any{true}}},
+			{fields.StringList, []any{"one", "two"}, []any{nil, "one", []any{"one", nil}, []any{"one", 2}, []any{false}, []any{"one", ""}, []string{"one", " "}}},
+			{fields.Integer, float64(1), []any{nil, "1", true, 1.75, math.Inf(1), math.NaN(), math.Ldexp(1, strconv.IntSize-1)}},
 		} {
 			for _, key := range strings.Fields(group.fields) {
 				t.Run(kind+"/"+key, func(t *testing.T) {
 					object := map[string]any{key: group.valid}
-					if err := validateRuntimeProfileObject(object, kind, kind); err != nil {
+					if err := runtimeprofiledecode.ValidateObject(object, kind, kind); err != nil {
 						t.Fatal(err)
 					}
 					if !reflect.DeepEqual(object, map[string]any{key: group.valid}) {
 						t.Fatal("shape check mutated input")
 					}
 					for _, bad := range group.invalid {
-						if err := validateRuntimeProfileObject(map[string]any{key: bad}, kind, kind); !errors.Is(err, common.ErrInvalidArgument) || !strings.Contains(err.Error(), kind+"."+key) {
+						if err := runtimeprofiledecode.ValidateObject(map[string]any{key: bad}, kind, kind); !errors.Is(err, common.ErrInvalidArgument) || !strings.Contains(err.Error(), kind+"."+key) {
 							t.Fatalf("%T did not receive scoped invalid-input rejection: %v", bad, err)
 						}
 					}

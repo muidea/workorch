@@ -9,7 +9,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorcheventpayload"
 	backend "github.com/muidea/workorch/internal/pkg/workorchport"
-	projectioncontract "github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
 
 type Agent struct {
@@ -135,66 +134,6 @@ func (a *Agent) ResolveApproval(ctx context.Context, workspaceID string, approva
 	}
 	_, err := a.be.Approval().Reject(ctx, wsID, common.ApprovalID(approvalID), workorcheventpayload.Payload{})
 	return err
-}
-
-func (a *Agent) completedInfo(runID common.RunID) RunCompletedInfo {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	info := a.lastResult
-	if info.RunID == "" {
-		info.RunID = string(runID)
-	}
-	return info
-}
-
-func (a *Agent) webSourceLabels(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) []string {
-	if a == nil || a.be == nil || workspaceID == "" {
-		return nil
-	}
-	snapshotBackend, ok := a.be.Workspace().(interface {
-		Snapshot(context.Context, common.WorkspaceID) (*projectioncontract.WorkspaceSnapshot, error)
-	})
-	if !ok {
-		return nil
-	}
-	snapshot, err := snapshotBackend.Snapshot(ctx, workspaceID)
-	if err != nil || snapshot == nil {
-		return nil
-	}
-	seen := map[string]struct{}{}
-	out := make([]string, 0)
-	add := func(kind string, title string, source string, url string, evidenceRef string) {
-		url = strings.TrimSpace(url)
-		if url == "" {
-			return
-		}
-		label := firstNonEmpty(strings.TrimSpace(title), strings.TrimSpace(source), url)
-		if label != url {
-			label += " - " + url
-		}
-		if evidenceRef != "" {
-			label += " (" + evidenceRef + ")"
-		}
-		label = kind + ": " + label
-		if _, ok := seen[label]; ok {
-			return
-		}
-		seen[label] = struct{}{}
-		out = append(out, label)
-	}
-	_ = runID
-	for _, trace := range snapshot.WebSources {
-		for _, source := range trace.FetchedSources {
-			add("fetch", source.Title, source.Source, firstNonEmpty(source.FinalURL, source.URL), source.EvidenceRef)
-		}
-		for _, source := range trace.Sources {
-			add("search", source.Title, source.Source, source.URL, source.EvidenceRef)
-		}
-	}
-	if len(out) > 8 {
-		return out[:8]
-	}
-	return out
 }
 
 func firstString(payload map[string]any, keys ...string) string {

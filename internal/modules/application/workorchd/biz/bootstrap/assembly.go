@@ -7,14 +7,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/workorchrepo"
 )
 
-func NewFromEnv() *Runtime {
-	cfg, err := workorchconfig.Current()
-	if err != nil {
-		panic("load workorch config: " + err.Error())
-	}
-	return newWithBackendAndCommandHub(cfg.Repository.Backend, cfg.Repository.DataDir, nil)
-}
-
 func NewWithBackend(backend string, dataRoot string) *Runtime {
 	return newWithBackendAndCommandHub(backend, dataRoot, nil)
 }

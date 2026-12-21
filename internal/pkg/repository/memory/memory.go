@@ -250,14 +250,6 @@ func validateRuntimeWorkspaceScope(ctx context.Context, workspaceID common.Works
 	return nil
 }
 
-func workspaceFromScopedKey(key string) common.WorkspaceID {
-	workspaceID, _, ok := strings.Cut(key, "/")
-	if !ok {
-		return ""
-	}
-	return common.WorkspaceID(workspaceID)
-}
-
 func findScopedMemoryKey[T any](ctx context.Context, items map[string]T, id string, itemID func(T) string) (string, error) {
 	if key, scoped := runtimeWorkspaceScopedKey(ctx, id); scoped {
 		item, ok := items[key]
@@ -2360,14 +2352,6 @@ func cloneMemoryRecallTrace(item *catalogmodel.MemoryRecallTrace) *catalogmodel.
 
 func cloneSkill(item *catalogmodel.Skill) *catalogmodel.Skill {
 	return repository.CloneSkill(item)
-}
-
-func cloneMCPServer(item *catalogmodel.Server) *catalogmodel.Server {
-	return repository.CloneMCPServer(item)
-}
-
-func cloneMCPCapability(item *catalogmodel.Capability) *catalogmodel.Capability {
-	return repository.CloneMCPCapability(item)
 }
 
 func listEventRecords(items map[string]*eventstream.EventRecord, query workorchprojectioncontract.EventRecordQuery) ([]*eventstream.EventRecord, error) {

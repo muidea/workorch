@@ -56,12 +56,3 @@ func withBackendSession[T any](ctx context.Context, backend string, dataRoot str
 	defer session.CloseOnReturn(ctx, &err)
 	return read(ctx, session)
 }
-
-func withEnvSession[T any](ctx context.Context, read func(context.Context, *runtimecore.Session) (T, error)) (ret T, err error) {
-	session, err := NewRuntimeSessionFromEnv()
-	if err != nil {
-		return ret, err
-	}
-	defer session.CloseOnReturn(ctx, &err)
-	return read(ctx, session)
-}

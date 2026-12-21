@@ -1,12 +1,5 @@
 package localizationcore
 
-func StepCompletionSummary(language string) string {
-	if PrefersChinese(language) {
-		return "runtime 步骤已完成"
-	}
-	return "runtime step completed"
-}
-
 func WorkspaceProgressText(language string, key string) string {
 	if PrefersChinese(language) {
 		switch key {

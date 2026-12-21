@@ -101,7 +101,12 @@ def _join_typed_owner_export(export: Any, report: dict[str, Any], report_path: P
         _string(row.get("URI"), f"artifactContents[{index}].URI"): _object(row, f"artifactContents[{index}]")
         for index, row in enumerate(_array(root.get("artifactContents"), "Result owner artifact content DTOs"))
     }
-    validations_by_id = _index(_array(root.get("validationResults"), "Orchestrator ValidationResult DTOs"), "validationResults", "ID")
+    raw_validations = root.get("validationResults")
+    validations_by_id = (
+        {}
+        if raw_validations is None
+        else _index(_array(raw_validations, "Orchestrator ValidationResult DTOs"), "validationResults", "ID")
+    )
 
     expected = {key: report[key] for key in evidence_lint.BINDING}
     workspace_id = _string(result.get("WorkspaceID"), "Result.WorkspaceID")

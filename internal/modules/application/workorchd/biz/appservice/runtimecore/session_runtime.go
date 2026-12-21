@@ -51,31 +51,6 @@ func NewSessionWithBackendAndCommandHub(
 	return session, nil
 }
 
-// source: session_env_factory.go
-
-func NewSessionFromEnv(
-	loadConfig func() (workorchconfig.Config, error),
-	runtimeFactory ManagedRuntimeFactory,
-	bootstrapFactory func(workorchconfig.Config) *bootstrap.Runtime,
-) (*Session, error) {
-	if loadConfig == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	cfg, err := loadConfig()
-	if err != nil {
-		return nil, err
-	}
-	bootstrapRuntime, err := BuildBootstrapRuntime(func() *bootstrap.Runtime {
-		return bootstrapFactory(cfg)
-	})
-	if err != nil {
-		return nil, err
-	}
-	session := NewSession(bootstrapRuntime, runtimeFactory)
-	session.SetRepositoryConfig(cfg.Repository.Backend, cfg.Repository.DataDir)
-	return session, nil
-}
-
 // source: session_bootstrap.go
 
 func BuildBootstrapRuntime(factory func() *bootstrap.Runtime) (runtime *bootstrap.Runtime, err error) {

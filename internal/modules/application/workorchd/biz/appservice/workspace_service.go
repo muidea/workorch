@@ -134,12 +134,6 @@ func ReadWorkspaceWithBackend(ctx context.Context, backend string, dataRoot stri
 	})
 }
 
-func ReadWorkspaceFromEnv(ctx context.Context, workspaceID string) (appmodelcore.Workspace, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return ReadWorkspaceWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ListWorkspacesWithSession(ctx context.Context, session *runtimecore.Session) (ret []appmodelcore.Workspace, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]appmodelcore.Workspace, error) {
 		return readmodelports.ListProjectedWorkspaces(ctx, deps.workspaces, deps.runs, deps.results, deps.eventRecords)
@@ -148,12 +142,6 @@ func ListWorkspacesWithSession(ctx context.Context, session *runtimecore.Session
 
 func ListWorkspacesWithBackend(ctx context.Context, backend string, dataRoot string) ([]appmodelcore.Workspace, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]appmodelcore.Workspace, error) {
-		return ListWorkspacesWithSession(ctx, session)
-	})
-}
-
-func ListWorkspacesFromEnv(ctx context.Context) ([]appmodelcore.Workspace, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) ([]appmodelcore.Workspace, error) {
 		return ListWorkspacesWithSession(ctx, session)
 	})
 }
@@ -190,12 +178,6 @@ func CreateWorkspaceWithTemplateWithBackend(ctx context.Context, backend string,
 	})
 }
 
-func CreateWorkspaceFromEnv(ctx context.Context, title string, description string, deliverableDirectory string) (ret appmodelcore.Workspace, err error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
-		return CreateWorkspaceWithSession(ctx, session, title, description, deliverableDirectory)
-	})
-}
-
 func DeleteWorkspaceWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, cmd appmodelcore.DeleteWorkspaceCommand) (err error) {
 	_, err = withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (struct{}, error) {
 		return struct{}{}, workspaceports.DeleteWorkspaceView(ctx, hub, workspaceports.DeleteWorkspaceViewRequest{
@@ -226,16 +208,6 @@ func RefreshWorkspaceTemplateBindingWithBackend(ctx context.Context, backend str
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.Workspace, error) {
 		return RefreshWorkspaceTemplateBindingWithSession(ctx, session, workspaceID)
 	})
-}
-
-func DeleteWorkspaceFromEnv(ctx context.Context, workspaceID string, cmd appmodelcore.DeleteWorkspaceCommand) error {
-	_, err := withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (struct{}, error) {
-		if err := DeleteWorkspaceWithSession(ctx, session, workspaceID, cmd); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, nil
-	})
-	return err
 }
 
 // source: workspace_soul_bindings_service.go

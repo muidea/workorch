@@ -32,12 +32,6 @@ func ResolveApprovalWithBackend(ctx context.Context, backend string, dataRoot st
 	})
 }
 
-func ApproveApprovalFromEnv(ctx context.Context, approvalID string) (workorchprojectioncontract.Approval, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Approval, error) {
-		return ApproveApprovalWithSession(ctx, session, approvalID)
-	})
-}
-
 func RejectApprovalWithSession(ctx context.Context, session *runtimecore.Session, approvalID string) (ret workorchprojectioncontract.Approval, err error) {
 	return ResolveApprovalWithSession(ctx, session, approvalID, appmodelcore.ResolveApprovalCommand{Action: "reject"})
 }
@@ -58,18 +52,6 @@ func BatchResolveApprovalsWithBackend(ctx context.Context, backend string, dataR
 	})
 }
 
-func RejectApprovalFromEnv(ctx context.Context, approvalID string) (workorchprojectioncontract.Approval, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Approval, error) {
-		return RejectApprovalWithSession(ctx, session, approvalID)
-	})
-}
-
-func BatchResolveApprovalsFromEnv(ctx context.Context, cmd appmodelcore.BatchResolveApprovalCommand) ([]workorchprojectioncontract.Approval, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) ([]workorchprojectioncontract.Approval, error) {
-		return BatchResolveApprovalsWithSession(ctx, session, cmd)
-	})
-}
-
 // source: approval_service.go
 
 func ReadApprovalWithSession(ctx context.Context, session *runtimecore.Session, approvalID string) (ret workorchprojectioncontract.Approval, err error) {
@@ -80,12 +62,6 @@ func ReadApprovalWithSession(ctx context.Context, session *runtimecore.Session, 
 
 func ReadApprovalWithBackend(ctx context.Context, backend string, dataRoot string, approvalID string) (workorchprojectioncontract.Approval, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Approval, error) {
-		return ReadApprovalWithSession(ctx, session, approvalID)
-	})
-}
-
-func ReadApprovalFromEnv(ctx context.Context, approvalID string) (workorchprojectioncontract.Approval, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchprojectioncontract.Approval, error) {
 		return ReadApprovalWithSession(ctx, session, approvalID)
 	})
 }
@@ -111,11 +87,5 @@ func ListApprovalPageWithSession(ctx context.Context, session *runtimecore.Sessi
 func ListApprovalPageWithBackend(ctx context.Context, backend string, dataRoot string, query workorchprojectioncontract.RunResourcePageQuery) (appmodelcore.ApprovalPage, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (appmodelcore.ApprovalPage, error) {
 		return ListApprovalPageWithSession(ctx, session, query)
-	})
-}
-
-func ListApprovalsFromEnv(ctx context.Context, workspaceID string, runID string) ([]workorchprojectioncontract.Approval, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) ([]workorchprojectioncontract.Approval, error) {
-		return ListApprovalsWithSession(ctx, session, workspaceID, runID)
 	})
 }

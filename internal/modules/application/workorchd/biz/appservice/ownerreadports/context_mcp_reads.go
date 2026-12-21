@@ -4,54 +4,11 @@ import (
 	"context"
 
 	magicevent "github.com/muidea/magicCommon/event"
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/ownerevent"
-	mcpevents "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/events"
 	mcpmodel "github.com/muidea/workorch/internal/modules/blocks/catalog/pkg/models"
 	"github.com/muidea/workorch/internal/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/workorchdeps"
 	"github.com/muidea/workorch/internal/pkg/workorchprojectioncontract"
 )
-
-func ReadMCPServerByOwnerCommand(ctx context.Context, hub magicevent.Hub, id common.MCPServerID) (*mcpmodel.Server, error) {
-	if hub == nil || id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	if views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD); err == nil && views.Catalog != nil {
-		item, readErr := views.Catalog.GetMCPServer(ctx, id)
-		if readErr != nil {
-			return nil, readErr
-		}
-		return mcpServerModelFromRecord(item), nil
-	}
-	event := magicevent.NewEventWithContext(mcpevents.TopicMCPCommandGetServer, sourceModule, mcpevents.CommandDestination, magicevent.NewHeader(), ctx, mcpevents.GetServerCommand{ServerID: id})
-	ownerevent.BindLane(event, mcpevents.Contracts(), mcpevents.TopicMCPCommandGetServer, "mcp_server", string(id), "", "", "")
-	result, err := ownerevent.MCP[mcpevents.GetServerResult](hub.Send(event), mcpevents.TopicMCPCommandGetServer)
-	if err != nil {
-		return nil, err
-	}
-	if result.Server == nil {
-		return nil, common.ErrInvalidArgument
-	}
-	return result.Server.Model()
-}
-
-func ReadMCPCapabilityByOwnerCommand(ctx context.Context, hub magicevent.Hub, id common.MCPCapabilityID) (*mcpmodel.Capability, error) {
-	if hub == nil || id == "" {
-		return nil, common.ErrInvalidArgument
-	}
-	views, err := workorchdeps.ResolveDisplayReadViews(hub, workorchdeps.ConsumerWorkorchD)
-	if err != nil {
-		return nil, err
-	}
-	if views.Catalog == nil {
-		return nil, common.ErrNotFound
-	}
-	item, err := views.Catalog.GetMCPCapability(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return mcpCapabilityModelFromRecord(item), nil
-}
 
 func ReadMCPSelectionSnapshot(ctx context.Context, hub magicevent.Hub, serverIDs []string, capabilityIDs []string) ([]*mcpmodel.Server, []*mcpmodel.Capability, string, error) {
 	if hub == nil {

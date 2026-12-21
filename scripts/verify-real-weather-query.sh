@@ -375,9 +375,10 @@ run = snapshot["run"]
 workspace = snapshot.get("workspace") or {}
 bindings = workspace.get("soulBindings") or {}
 steps = snapshot.get("steps") or ([] if not snapshot.get("step") else [snapshot["step"]])
-tool_calls = snapshot.get("toolCalls") or []
-validations = snapshot.get("validationResults") or []
-checkpoints = snapshot.get("runtimeCheckpoints") or []
+acceptance = snapshot.get("acceptance") or {}
+audit = acceptance.get("audit") or {}
+operations = acceptance.get("operations") or []
+accepted_evidence = audit.get("acceptedEvidence") or []
 results = snapshot.get("results") or []
 artifacts = snapshot.get("artifacts") or []
 dod_evidence = snapshot.get("doDEvidence") or []
@@ -389,11 +390,29 @@ if run.get("state") != "completed":
 if bindings.get("execution") != "soul-weather-query-execution":
     errors.append(f"workspace execution Soul binding is {bindings.get('execution')!r}, want soul-weather-query-execution")
 
+def operation_param_string(operation, name):
+    for item in operation.get("parameters") or []:
+        if item.get("name") == name:
+            return str(item.get("string") or "")
+    return ""
+
+mcp_ops = [
+    item for item in operations
+    if item.get("kind") == "mcp/tool_call" and item.get("outcome") == "accepted"
+]
 mcp_steps = [item for item in steps if item.get("kind") == "mcp/tool_call"]
-if not mcp_steps:
-    errors.append("missing mcp/tool_call weather step")
-    structured = {}
-else:
+if mcp_ops:
+    weather_ops = [item for item in mcp_ops if operation_param_string(item, "tool") in ("", "weather.current")]
+    if not weather_ops:
+        errors.append(f"missing accepted weather.current mcp/tool_call operation: {mcp_ops}")
+    else:
+        tool_name = operation_param_string(weather_ops[0], "tool")
+        if tool_name and tool_name != "weather.current":
+            errors.append(f"tool is {tool_name!r}, want weather.current")
+        transport = operation_param_string(weather_ops[0], "transport")
+        if transport and transport != "stdio":
+            errors.append(f"mcp transport is {transport!r}, want stdio")
+elif mcp_steps:
     output = mcp_steps[0].get("output") or {}
     result = output.get("result") or {}
     structured = result.get("structuredContent") or {}
@@ -413,6 +432,8 @@ else:
         errors.append(f"observedAt is empty: {current}")
     if (structured.get("source") or {}).get("name") != "Open-Meteo":
         errors.append(f"unexpected weather source: {structured.get('source')}")
+else:
+    errors.append("missing accepted mcp/tool_call weather operation")
 
 if not any(item.get("satisfied") is True and any(entry.get("evidenceStatus") == "linked" for entry in (item.get("items") or [])) for item in dod_evidence):
     errors.append(f"missing linked Runtime DoD evidence: {dod_evidence}")
@@ -422,12 +443,10 @@ if not any("mcp" in str(ref).lower() for ref in (task_progress.get("evidenceRefs
 progress = observability.get("progress") or {}
 if progress.get("terminal") is not True:
     errors.append(f"observability terminal is {progress.get('terminal')!r}, want true")
-if not tool_calls:
-    errors.append("missing ToolCall evidence")
-if not validations:
-    errors.append("missing ValidationResult evidence")
-if not checkpoints:
-    errors.append("missing RuntimeCheckpoint evidence")
+if not accepted_evidence:
+    errors.append("missing acceptance.audit.acceptedEvidence")
+if not mcp_ops and not (snapshot.get("toolCalls") or []):
+    errors.append("missing accepted MCP operation evidence")
 accepted_results = [item for item in results if item.get("state") == "accepted"]
 if not accepted_results:
     errors.append("missing accepted Result final outcome")

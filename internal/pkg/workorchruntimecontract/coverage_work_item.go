@@ -30,25 +30,6 @@ type CoverageWorkItem struct {
 	Metadata              workorcheventpayload.Payload `json:"metadata,omitempty"`
 }
 
-func CloneCoverageWorkItem(item *CoverageWorkItem) *CoverageWorkItem {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.RequiredEvidenceKinds = append([]string(nil), item.RequiredEvidenceKinds...)
-	cloned.AcceptedEvidenceRefs = append([]string(nil), item.AcceptedEvidenceRefs...)
-	cloned.RejectedEvidenceRefs = append([]string(nil), item.RejectedEvidenceRefs...)
-	cloned.Metadata = item.Metadata.Clone()
-	return &cloned
-}
-
-func (item *CoverageWorkItem) IsActive() bool {
-	if item == nil {
-		return false
-	}
-	return CoverageWorkItemStatusActive(item.Status)
-}
-
 func CoverageWorkItemStatusActive(status string) bool {
 	switch status {
 	case "satisfied", "blocked", "skipped", "superseded":

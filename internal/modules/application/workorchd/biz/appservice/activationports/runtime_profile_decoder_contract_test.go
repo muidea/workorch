@@ -54,7 +54,7 @@ func TestRuntimeProfileShapeMatchesTypedDecoderFields(t *testing.T) {
 		"acceptanceDimensions": []any{map[string]any{"id": "d", "required": true}},
 		"evidenceRequirements": []any{map[string]any{"id": "e", "scope": "dodItem", "requiredEvidenceKinds": []any{"validation"}}},
 	}}}
-	if err := validateRuntimeProfileInputShape(input); err != nil {
+	if err := runtimeprofiledecode.ValidateInputShape(input); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := runtimeExecutionContract(input).ProfileContracts, runtimeprofiledecode.Decode(input["profileContracts"]); !reflect.DeepEqual(got, want) {

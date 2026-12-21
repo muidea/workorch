@@ -92,14 +92,6 @@ func decodeResultSummaryPersistence(data json.RawMessage) (runtimecontract.Resul
 	return item, nil
 }
 
-func decodeResultPersistence(data []byte) (resultmodel.Result, error) {
-	wire := resultPersistenceWire{}
-	if err := decodeCurrentJSON(data, &wire); err != nil {
-		return resultmodel.Result{}, err
-	}
-	return resultPersistenceFromWire(wire)
-}
-
 func resultPersistenceFromWire(wire resultPersistenceWire) (resultmodel.Result, error) {
 	item := resultmodel.Result(wire.resultPersistenceValue)
 	summary, err := decodeResultSummaryPersistence(wire.SummaryDetail)
@@ -1601,42 +1593,6 @@ func repositoryMetadataDirs(root string) ([]string, error) {
 		ret = append(ret, filepath.Dir(path))
 	}
 	return ret, nil
-}
-
-func repositorySequenceScopedDir(root string, scopeID string, itemID string) string {
-	return filepath.Join(root, filepath.FromSlash(runtimepath.SequenceScopedPath(root, scopeID, itemID)))
-}
-
-func repositorySequenceScopeRoot(root string, scopeID string) string {
-	scopeSafe := runtimepath.TruncateSafeSegment(runtimepath.SafeSegment(scopeID), runtimepath.DefaultMaxSegmentLen)
-	if scopeSafe == "" {
-		scopeSafe = "scope"
-	}
-	return filepath.Join(root, scopeSafe)
-}
-
-func repositoryMetadataDirByID[T any](root string, id string, idOf func(T) string) (string, error) {
-	dirs, err := repositoryMetadataDirs(root)
-	if err != nil {
-		return "", err
-	}
-	for _, dir := range dirs {
-		data, err := os.ReadFile(filepath.Join(dir, "metadata.json"))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return "", err
-		}
-		var item T
-		if err := decodeCurrentJSON(data, &item); err != nil {
-			return "", err
-		}
-		if idOf(item) == id {
-			return dir, nil
-		}
-	}
-	return "", common.ErrNotFound
 }
 
 func repositoryFiles(root string, match string) ([]string, error) {
@@ -3318,16 +3274,6 @@ func writeJSONFileAtomic(path string, value any) error {
 		return err
 	}
 	return writeFileAtomic(path, data, 0o644)
-}
-
-func writeOptionalMapFile(path string, value map[string]any) error {
-	if value == nil {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	return writeJSONFileAtomic(path, value)
 }
 
 func readOptionalMapFile(path string) (map[string]any, error) {

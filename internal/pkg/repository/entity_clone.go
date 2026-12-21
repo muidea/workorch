@@ -298,30 +298,6 @@ func CloneSkill(item *catalogmodel.Skill) *catalogmodel.Skill {
 	return &cloned
 }
 
-func CloneMCPServer(item *catalogmodel.Server) *catalogmodel.Server {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.Args = cloneStringSlice(item.Args)
-	cloned.Env = cloneStringMap(item.Env)
-	cloned.AllowedTools = cloneStringSlice(item.AllowedTools)
-	cloned.AllowedResources = cloneStringSlice(item.AllowedResources)
-	cloned.AllowedPrompts = cloneStringSlice(item.AllowedPrompts)
-	return &cloned
-}
-
-func CloneMCPCapability(item *catalogmodel.Capability) *catalogmodel.Capability {
-	if item == nil {
-		return nil
-	}
-	cloned := *item
-	cloned.Tags = cloneStringSlice(item.Tags)
-	cloned.StageHints = cloneStringSlice(item.StageHints)
-	cloned.Schema = item.Schema.Clone()
-	return &cloned
-}
-
 func CloneAutoGovernanceTrace(item *governancemodel.AutoGovernanceTrace) *governancemodel.AutoGovernanceTrace {
 	if item == nil {
 		return nil

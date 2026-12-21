@@ -260,18 +260,6 @@ func TestNewRuntimeSessionWithBackendReturnsInvalidArgumentWhenBackendUnsupporte
 	}
 }
 
-func TestNewRuntimeSessionFromEnvReturnsInvalidArgumentWhenBackendUnsupported(t *testing.T) {
-	useWorkorchTestConfig(t, "unsupported", t.TempDir())
-
-	session, err := NewRuntimeSessionFromEnv()
-	if session != nil {
-		t.Fatalf("session = %#v, want nil", session)
-	}
-	if !errors.Is(err, common.ErrInvalidArgument) {
-		t.Fatalf("err = %v, want invalid argument", err)
-	}
-}
-
 func TestNewRuntimeSessionWithBackendFileUsesDefaultDataRootWhenUnset(t *testing.T) {
 	tempRoot := t.TempDir()
 	defaultDataDir := filepath.Join(tempRoot, "workorch-data")

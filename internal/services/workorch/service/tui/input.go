@@ -319,15 +319,6 @@ func (m AppModel) slashCommandSuggestions(input string) []slashCommandSuggestion
 	return slashCommandSuggestionsForInput(input, m.contextualSlashCommandSuggestions())
 }
 
-func slashCommandMatches(input string) []string {
-	suggestions := slashCommandSuggestionsForInput(input, nil)
-	ret := make([]string, 0, len(suggestions))
-	for _, suggestion := range suggestions {
-		ret = append(ret, suggestion.Command)
-	}
-	return ret
-}
-
 func slashCommandSuggestionsForInput(input string, contextual []slashCommandSuggestion) []slashCommandSuggestion {
 	trimmedLeft := strings.TrimLeftFunc(input, unicode.IsSpace)
 	if !strings.HasPrefix(trimmedLeft, "/") {

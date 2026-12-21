@@ -31,9 +31,3 @@ func ListEventRecordsWithBackend(ctx context.Context, backend string, dataRoot s
 		return ListEventRecordsWithSession(ctx, session, query)
 	})
 }
-
-func ListEventRecordsFromEnv(ctx context.Context, query projectioncontract.EventRecordQuery) ([]projectioncontract.EventRecord, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.EventRecord, error) {
-		return ListEventRecordsWithSession(ctx, session, query)
-	})
-}

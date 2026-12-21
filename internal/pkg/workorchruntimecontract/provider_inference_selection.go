@@ -57,7 +57,3 @@ func CloneProviderInferenceSelection(selection *ProviderInferenceSelection) *Pro
 	cloned := selection.Clone()
 	return &cloned
 }
-
-func SameProviderInferenceSelection(left ProviderInferenceSelection, right ProviderInferenceSelection) bool {
-	return left.Same(right)
-}

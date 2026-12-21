@@ -55,22 +55,7 @@ func runResourcePageQueryFromRequest(r *http.Request) workorchprojectioncontract
 	}
 }
 
-func stepQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
-	return runResourcePageQueryFromRequest(r)
-}
-func toolCallQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
-	return runResourcePageQueryFromRequest(r)
-}
-func runtimeCheckpointQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
-	return runResourcePageQueryFromRequest(r)
-}
 func resultQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
-	return runResourcePageQueryFromRequest(r)
-}
-func patchQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
-	return runResourcePageQueryFromRequest(r)
-}
-func validationResultQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {
 	return runResourcePageQueryFromRequest(r)
 }
 func artifactQueryFromRequest(r *http.Request) workorchprojectioncontract.RunResourcePageQuery {

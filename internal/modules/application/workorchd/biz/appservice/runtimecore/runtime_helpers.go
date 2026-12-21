@@ -31,25 +31,6 @@ func IsTerminalRunState(state common.RunState) bool {
 
 // source: recovery_memory_trace_compaction.go
 
-func CompactMemoryIDs(input []common.MemoryID) []common.MemoryID {
-	if len(input) == 0 {
-		return nil
-	}
-	ret := make([]common.MemoryID, 0, len(input))
-	seen := map[common.MemoryID]struct{}{}
-	for _, item := range input {
-		if item == "" {
-			continue
-		}
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		ret = append(ret, item)
-	}
-	return ret
-}
-
 func CompactStringRefs(input []string) []string {
 	if len(input) == 0 {
 		return nil
@@ -135,54 +116,6 @@ func (c *eventCollector) Close() {
 }
 
 // source: run_helpers.go
-
-func ContextIDs(items []map[string]any, key string) []string {
-	ret := make([]string, 0, len(items))
-	for _, item := range items {
-		if id, _ := item[key].(string); strings.TrimSpace(id) != "" {
-			ret = append(ret, strings.TrimSpace(id))
-		}
-	}
-	return ret
-}
-
-func StringSliceFromAny(value any) []string {
-	switch typed := value.(type) {
-	case []string:
-		return append([]string(nil), typed...)
-	case []any:
-		ret := make([]string, 0, len(typed))
-		for _, item := range typed {
-			text := strings.TrimSpace(fmt.Sprint(item))
-			if text != "" {
-				ret = append(ret, text)
-			}
-		}
-		return ret
-	default:
-		return nil
-	}
-}
-
-func ContainsString(items []string, target string) bool {
-	for _, item := range items {
-		if item == target {
-			return true
-		}
-	}
-	return false
-}
-
-func CloneContextMap(input map[string]any) map[string]any {
-	if input == nil {
-		return nil
-	}
-	ret := make(map[string]any, len(input))
-	for key, value := range input {
-		ret[key] = value
-	}
-	return ret
-}
 
 func MapRun(item *runmodel.Run) appmodelcore.Run {
 	if item == nil {

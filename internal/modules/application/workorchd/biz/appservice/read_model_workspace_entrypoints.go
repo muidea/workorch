@@ -69,12 +69,6 @@ func ReadWorkspaceSnapshotWithBackend(ctx context.Context, backend string, dataR
 	})
 }
 
-func ReadWorkspaceSnapshotFromEnv(ctx context.Context, workspaceID string) (readmodelcore.WorkspaceSnapshotState, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (readmodelcore.WorkspaceSnapshotState, error) {
-		return ReadWorkspaceSnapshotWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ReadWorkspaceTaskProgressWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret projectioncontract.TaskProgress, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) (projectioncontract.TaskProgress, error) {
 		return readWorkspaceTaskProgress(ctx, deps, common.WorkspaceID(workspaceID))
@@ -83,12 +77,6 @@ func ReadWorkspaceTaskProgressWithSession(ctx context.Context, session *runtimec
 
 func ReadWorkspaceTaskProgressWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) (projectioncontract.TaskProgress, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.TaskProgress, error) {
-		return ReadWorkspaceTaskProgressWithSession(ctx, session, workspaceID)
-	})
-}
-
-func ReadWorkspaceTaskProgressFromEnv(ctx context.Context, workspaceID string) (projectioncontract.TaskProgress, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.TaskProgress, error) {
 		return ReadWorkspaceTaskProgressWithSession(ctx, session, workspaceID)
 	})
 }
@@ -105,12 +93,6 @@ func ReadWorkspaceContextBundleWithBackend(ctx context.Context, backend string, 
 	})
 }
 
-func ReadWorkspaceContextBundleFromEnv(ctx context.Context, workspaceID string) (projectioncontract.ContextBundle, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (projectioncontract.ContextBundle, error) {
-		return ReadWorkspaceContextBundleWithSession(ctx, session, workspaceID)
-	})
-}
-
 func ReadWorkspaceTaskDecompositionsWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string) (ret []projectioncontract.TaskDecomposition, err error) {
 	return withReadModelSession(ctx, session, func(ctx context.Context, deps readModelDependencies) ([]projectioncontract.TaskDecomposition, error) {
 		return readWorkspaceTaskDecompositions(ctx, deps, common.WorkspaceID(workspaceID))
@@ -119,12 +101,6 @@ func ReadWorkspaceTaskDecompositionsWithSession(ctx context.Context, session *ru
 
 func ReadWorkspaceTaskDecompositionsWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string) ([]projectioncontract.TaskDecomposition, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.TaskDecomposition, error) {
-		return ReadWorkspaceTaskDecompositionsWithSession(ctx, session, workspaceID)
-	})
-}
-
-func ReadWorkspaceTaskDecompositionsFromEnv(ctx context.Context, workspaceID string) ([]projectioncontract.TaskDecomposition, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) ([]projectioncontract.TaskDecomposition, error) {
 		return ReadWorkspaceTaskDecompositionsWithSession(ctx, session, workspaceID)
 	})
 }

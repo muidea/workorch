@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/muidea/workorch/internal/modules/application/workorchd/biz/appservice/activationports"
 	definitionadmission "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/definitionadmission"
 	workspaceevents "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/events"
 	workspacemodel "github.com/muidea/workorch/internal/modules/kernel/workspace/pkg/models"
@@ -166,8 +165,33 @@ func TestSpecificationPreparationUsesCurrentDefaultsWithoutMaterialization(t *te
 	if err := f.owner.templates.Update(f.ctx, template); err != nil {
 		t.Fatal(err)
 	}
-	command, err := activationports.PrepareDefinitionSpecification(f.ctx, f.owner.EventHub(), f.workspaceID, nil, f.begin.Dimensions)
+	effective, err := workspacemodel.WorkspaceForCurrentTemplate(before, template)
 	if err != nil {
+		t.Fatal(err)
+	}
+	goals, err := f.owner.goals.ListByWorkspaceID(f.ctx, f.workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goal, _, err := currentGoalDefinition(goals, f.workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dods, err := f.owner.dods.ListByWorkspaceID(f.ctx, f.workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dod, _, err := currentDoDDefinition(dods, f.workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := workspaceevents.BeginDefinitionSpecificationCommand{
+		Candidate:                 specificationLedgerCandidate(effective, goal, dod, template),
+		Dimensions:                f.begin.Dimensions,
+		ExpectedWorkspaceRevision: before.Revision,
+		ExpectedConfigurationHash: workspacemodel.WorkspaceConfigurationHash(before),
+	}.Normalized()
+	if err := command.Validate(); err != nil {
 		t.Fatalf("current declaration required project materialization: %v", err)
 	}
 	unchanged, err := f.owner.workspaces.Get(f.ctx, f.workspaceID)

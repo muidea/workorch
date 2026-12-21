@@ -24,12 +24,6 @@ func DefineDoDWithBackend(ctx context.Context, backend string, dataRoot string, 
 	})
 }
 
-func DefineDoDFromEnv(ctx context.Context, workspaceID string, items []string) (workorchdefinitioncontract.DoD, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.DoD, error) {
-		return DefineDoDWithSession(ctx, session, workspaceID, items)
-	})
-}
-
 func UpdateDoDWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, dodID string, items []string) (ret workorchdefinitioncontract.DoD, err error) {
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.DoD, error) {
 		return definitionports.UpdateDoDView(ctx, hub, common.WorkspaceID(workspaceID), common.DoDID(dodID), items)
@@ -38,12 +32,6 @@ func UpdateDoDWithSession(ctx context.Context, session *runtimecore.Session, wor
 
 func UpdateDoDWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, dodID string, items []string) (workorchdefinitioncontract.DoD, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.DoD, error) {
-		return UpdateDoDWithSession(ctx, session, workspaceID, dodID, items)
-	})
-}
-
-func UpdateDoDFromEnv(ctx context.Context, workspaceID string, dodID string, items []string) (workorchdefinitioncontract.DoD, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.DoD, error) {
 		return UpdateDoDWithSession(ctx, session, workspaceID, dodID, items)
 	})
 }
@@ -86,12 +74,6 @@ func DefineGoalWithBackend(ctx context.Context, backend string, dataRoot string,
 	})
 }
 
-func DefineGoalFromEnv(ctx context.Context, workspaceID string, text string) (workorchdefinitioncontract.Goal, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.Goal, error) {
-		return DefineGoalWithSession(ctx, session, workspaceID, text)
-	})
-}
-
 func UpdateGoalWithSession(ctx context.Context, session *runtimecore.Session, workspaceID string, goalID string, text string) (ret workorchdefinitioncontract.Goal, err error) {
 	return withCommandHubSession(ctx, session, func(ctx context.Context, hub magicevent.Hub) (workorchdefinitioncontract.Goal, error) {
 		return definitionports.UpdateGoalView(ctx, hub, common.WorkspaceID(workspaceID), common.GoalID(goalID), text)
@@ -100,12 +82,6 @@ func UpdateGoalWithSession(ctx context.Context, session *runtimecore.Session, wo
 
 func UpdateGoalWithBackend(ctx context.Context, backend string, dataRoot string, workspaceID string, goalID string, text string) (workorchdefinitioncontract.Goal, error) {
 	return withBackendSession(ctx, backend, dataRoot, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.Goal, error) {
-		return UpdateGoalWithSession(ctx, session, workspaceID, goalID, text)
-	})
-}
-
-func UpdateGoalFromEnv(ctx context.Context, workspaceID string, goalID string, text string) (workorchdefinitioncontract.Goal, error) {
-	return withEnvSession(ctx, func(ctx context.Context, session *runtimecore.Session) (workorchdefinitioncontract.Goal, error) {
 		return UpdateGoalWithSession(ctx, session, workspaceID, goalID, text)
 	})
 }
